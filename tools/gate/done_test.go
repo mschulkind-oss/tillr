@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -22,34 +24,117 @@ type doneFixture struct {
 	head   string
 }
 
+var (
+	doneTemplateOnce sync.Once
+	doneTemplateRepo string
+	doneTemplateErr  error
+	doneFirstSHA     string
+	doneSecondSHA    string
+	doneHeadSHA      string
+)
+
+func initDoneTemplate(t *testing.T, gitconfig string) {
+	t.Helper()
+	doneTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "done-template-*")
+		if err != nil {
+			doneTemplateErr = err
+			return
+		}
+		registerTestBinDir(dir)
+		doneTemplateRepo = filepath.Join(dir, "repo")
+		if err := os.MkdirAll(doneTemplateRepo, 0o755); err != nil {
+			doneTemplateErr = err
+			return
+		}
+		env := append(os.Environ(),
+			"GIT_CONFIG_GLOBAL="+gitconfig,
+			"GIT_CONFIG_NOSYSTEM=1",
+		)
+		runGit := func(args ...string) (string, error) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = doneTemplateRepo
+			cmd.Env = env
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %v: %s", args, err, out)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		commit := func(text string) (string, error) {
+			if err := os.WriteFile(filepath.Join(doneTemplateRepo, "file.txt"), []byte(text+"\n"), 0o644); err != nil {
+				return "", err
+			}
+			if _, err := runGit("add", "file.txt"); err != nil {
+				return "", err
+			}
+			if _, err := runGit("commit", "-q", "-m", text); err != nil {
+				return "", err
+			}
+			return runGit("rev-parse", "HEAD")
+		}
+		if _, err := runGit("init", "-q"); err != nil {
+			doneTemplateErr = err
+			return
+		}
+		if doneFirstSHA, doneTemplateErr = commit("first"); doneTemplateErr != nil {
+			return
+		}
+		if doneSecondSHA, doneTemplateErr = commit("second"); doneTemplateErr != nil {
+			return
+		}
+		doneHeadSHA, doneTemplateErr = commit("third")
+	})
+	if doneTemplateErr != nil {
+		t.Fatal(doneTemplateErr)
+	}
+}
+
 func newDoneFixture(t *testing.T) *doneFixture {
 	t.Helper()
 	bin := buildRepoGateForTest(t)
 	root := t.TempDir()
+	gitconfig := filepath.Join(root, "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[user]\n name = fixture\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initDoneTemplate(t, gitconfig)
 	repo := filepath.Join(root, "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
+	if err := copyDirRecursive(doneTemplateRepo, repo); err != nil {
 		t.Fatal(err)
 	}
 	logFile := filepath.Join(root, "runner.log")
 	runner := filepath.Join(root, "runner")
-	runnerScript := `#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["RUNNER_LOG"], "a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\n")
-kind = "fast" if "--fast-tree" in sys.argv else "heavy"
-answer = json.loads(os.environ.get("RUNNER_" + kind.upper(), '{"code": 0, "checks": [["one", "pass"]]}'))
-if answer.get("silent"):
-    sys.exit(answer["code"])
-print(json.dumps({"payload": {"checks": [
-    {"check_id": ident, "result": result, "log_ref": "logs/" + ident + ".log"}
-    for ident, result in answer["checks"]]}}))
-sys.exit(answer["code"])
+	runnerScript := `#!/bin/sh
+{
+  printf '['
+  sep=''
+  for a in "$@"; do
+    printf '%s"%s"' "$sep" "$a"
+    sep=','
+  done
+  printf ']\n'
+} >> "$RUNNER_LOG"
+kind=HEAVY
+for a in "$@"; do
+  if [ "$a" = "--fast-tree" ]; then
+    kind=FAST
+    break
+  fi
+done
+eval "code=\${RUNNER_${kind}_CODE:-0}"
+eval "silent=\${RUNNER_${kind}_SILENT:-0}"
+eval "body=\${RUNNER_${kind}_JSON:-}"
+if [ "$silent" = "1" ]; then
+  exit "$code"
+fi
+if [ -z "$body" ]; then
+  body='{"payload":{"checks":[{"check_id":"one","result":"pass","log_ref":"logs/one.log"}]}}'
+fi
+printf '%s\n' "$body"
+exit "$code"
 `
 	if err := os.WriteFile(runner, []byte(runnerScript), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitconfig := filepath.Join(root, "gitconfig")
-	if err := os.WriteFile(gitconfig, []byte("[user]\n name = fixture\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(),
@@ -57,11 +142,17 @@ sys.exit(answer["code"])
 		"GIT_CONFIG_GLOBAL="+gitconfig,
 		"GIT_CONFIG_NOSYSTEM=1",
 	)
-	f := &doneFixture{t: t, bin: bin, repo: repo, log: logFile, runner: runner, env: env}
-	f.git("init", "-q")
-	f.first = f.commit("first")
-	f.second = f.commit("second")
-	f.head = f.commit("third")
+	f := &doneFixture{
+		t:      t,
+		bin:    bin,
+		repo:   repo,
+		log:    logFile,
+		runner: runner,
+		env:    env,
+		first:  doneFirstSHA,
+		second: doneSecondSHA,
+		head:   doneHeadSHA,
+	}
 	return f
 }
 
@@ -92,8 +183,31 @@ func (f *doneFixture) runDone(answers map[string]any, args ...string) (int, stri
 	_ = os.WriteFile(f.log, nil, 0o644)
 	env := append([]string(nil), f.env...)
 	for k, v := range answers {
-		raw, _ := json.Marshal(v)
-		env = append(env, "RUNNER_"+strings.ToUpper(k)+"="+string(raw))
+		m, ok := v.(map[string]any)
+		if !ok {
+			f.t.Fatalf("unexpected answer type for %s: %T", k, v)
+		}
+		prefix := "RUNNER_" + strings.ToUpper(k)
+		if codeVal, ok := m["code"]; ok {
+			env = append(env, fmt.Sprintf("%s_CODE=%v", prefix, codeVal))
+		}
+		if silentVal, ok := m["silent"].(bool); ok && silentVal {
+			env = append(env, prefix+"_SILENT=1")
+		}
+		if checksVal, ok := m["checks"].([][]string); ok {
+			var checks []map[string]string
+			for _, pair := range checksVal {
+				checks = append(checks, map[string]string{
+					"check_id": pair[0],
+					"result":   pair[1],
+					"log_ref":  "logs/" + pair[0] + ".log",
+				})
+			}
+			raw, _ := json.Marshal(map[string]any{
+				"payload": map[string]any{"checks": checks},
+			})
+			env = append(env, prefix+"_JSON="+string(raw))
+		}
 	}
 	fullArgs := append([]string{"done", "--runner", f.runner}, args...)
 	cmd := exec.Command(f.bin, fullArgs...)

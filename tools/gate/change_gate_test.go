@@ -18,6 +18,38 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 	_, id := loadTestContext(t)
 	personal := id[0]
 
+	baseRepo := t.TempDir()
+	baseGitEnv := append(os.Environ(),
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=user.name",
+		"GIT_CONFIG_VALUE_0="+personal[0],
+		"GIT_CONFIG_KEY_1=user.email",
+		"GIT_CONFIG_VALUE_1="+personal[1],
+	)
+	runBaseGit := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = baseRepo
+		cmd.Env = baseGitEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runBaseGit("init", "-q")
+	if err := os.MkdirAll(filepath.Join(baseRepo, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseRepo, "tools", "gate", "checks", "go-build-tree.json"), []byte(`{"reads":["tools/tillr-gate/"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseRepo, "README.md"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runBaseGit("add", ".")
+	runBaseGit("commit", "-qm", "base")
+	base := runBaseGit("rev-parse", "HEAD")
+
 	for _, tc := range []struct {
 		supported bool
 		changed   string
@@ -27,13 +59,10 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 		{true, "tools/tillr-gate/main.go"},
 	} {
 		repo := t.TempDir()
-		gitEnv := append(os.Environ(),
-			"GIT_CONFIG_COUNT=2",
-			"GIT_CONFIG_KEY_0=user.name",
-			"GIT_CONFIG_VALUE_0="+personal[0],
-			"GIT_CONFIG_KEY_1=user.email",
-			"GIT_CONFIG_VALUE_1="+personal[1],
-		)
+		if err := copyDirRecursive(baseRepo, repo); err != nil {
+			t.Fatal(err)
+		}
+		gitEnv := baseGitEnv
 		runGit := func(args ...string) string {
 			cmd := exec.Command("git", args...)
 			cmd.Dir = repo
@@ -44,19 +73,6 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 			}
 			return strings.TrimSpace(string(out))
 		}
-		runGit("init", "-q")
-		if err := os.MkdirAll(filepath.Join(repo, "tools", "gate", "checks"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "checks", "go-build-tree.json"), []byte(`{"reads":["tools/tillr-gate/"]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("base\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGit("add", ".")
-		runGit("commit", "-qm", "base")
-		base := runGit("rev-parse", "HEAD")
 
 		target := filepath.Join(repo, filepath.FromSlash(tc.changed))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -75,12 +91,15 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 		if tc.supported {
 			helpFlag = "  -scope-to-change\n    skip unrelated checks\n"
 		}
-		script := "#!/usr/bin/env python3\nimport os, sys\n" +
-			"with open(os.environ['RUNNER_LOG'], 'a') as f: f.write(' '.join(sys.argv[1:]) + '\\n')\n" +
-			"if sys.argv[1:] == ['checks', '--help']:\n" +
-			"    sys.stderr.write('Usage of checks:\\n  -fast-tree\\n" + strings.ReplaceAll(helpFlag, "\n", "\\n") + "')\n" +
-			"    sys.exit(0)\n" +
-			"assert not os.environ.get('TILLR_FAST_TREE_TIMING')\n"
+		script := "#!/bin/sh\n" +
+			"printf '%s\\n' \"$*\" >> \"$RUNNER_LOG\"\n" +
+			"if [ \"$1\" = \"checks\" ] && [ \"$2\" = \"--help\" ]; then\n" +
+			"  printf '%s' 'Usage of checks:\n  -fast-tree\n" + helpFlag + "' >&2\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"if [ -n \"$TILLR_FAST_TREE_TIMING\" ]; then\n" +
+			"  exit 1\n" +
+			"fi\n"
 		if err := os.WriteFile(runner, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +166,7 @@ func TestChangeGateStallRecordAndExitSurviveAdapter(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "fast.json")
 	record := `{"payload":{"result":"stalled","checks":[{"check_id":"blocked","result":"stalled","duration_ms":60000,"silent_samples":60,"cpu_time_ms":12,"last_output_line":"last"}]}}` + "\n"
 	runner := filepath.Join(t.TempDir(), "stub-checks")
-	script := "#!/usr/bin/env python3\nimport sys\nif sys.argv[1:] == ['checks', '--help']:\n    sys.exit(0)\nsys.stdout.write(" + `'` + record[:len(record)-1] + `\n'` + ")\nsys.exit(6)\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"checks\" ] && [ \"$2\" = \"--help\" ]; then exit 0; fi\nprintf '%s\\n' '" + record[:len(record)-1] + "'\nexit 6\n"
 	if err := os.WriteFile(runner, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

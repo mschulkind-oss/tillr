@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -83,6 +85,7 @@ var goAllowedSettlementRHS = map[string]bool{
 
 func stripGoComments(source string) string {
 	var out strings.Builder
+	out.Grow(len(source))
 	i, n := 0, len(source)
 	for i < n {
 		ch := source[i]
@@ -142,8 +145,17 @@ func stripGoComments(source string) string {
 	return out.String()
 }
 
-func rawGoComparisons(source string, fullRunnerScan bool) []int {
-	cleaned := stripGoComments(source)
+var (
+	rawCmpSwitchStartRe *regexp.Regexp
+	rawCmpSwitchRawRe   *regexp.Regexp
+	rawCmpFullEqRe      *regexp.Regexp
+	rawCmpCaseWordRe    *regexp.Regexp
+	rawCmpSideRe        *regexp.Regexp
+	rawCmpSpanEqRe      *regexp.Regexp
+	rawCmpSpanFieldRe   *regexp.Regexp
+)
+
+func init() {
 	quotedWords := make([]string, len(goResultWords))
 	for i, w := range goResultWords {
 		quotedWords[i] = regexp.QuoteMeta(`"` + w + `"`)
@@ -162,13 +174,17 @@ func rawGoComparisons(source string, fullRunnerScan bool) []int {
 	}
 	spanAlt := strings.Join(quotedSpan, "|")
 
-	switchStartRe := regexp.MustCompile(`^switch\s+[^{]+\{`)
-	switchRawRe := regexp.MustCompile(`^switch\s+(?:[\w.]+\.(?:Result|RawWord|Verdict|ExitCode\(\))|(?:exit|exitCode|exitVal|runExit|rc))\s*\{`)
-	fullEqRe := regexp.MustCompile(`(?:==|!=)\s*(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)|(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)\s*(?:==|!=)`)
-	caseWordRe := regexp.MustCompile(`^\s*case\s+.*(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)`)
-	cmpSideRe := regexp.MustCompile(`([\w.()]+)\s*(==|!=|<=|>=|<|>)\s*("[^"]*"|[\w.()]+)`)
-	spanEqRe := regexp.MustCompile(`(?:==|!=)\s*(?:` + spanAlt + `|\b(?:` + constsAlt + `)\b)|(?:` + spanAlt + `|\b(?:` + constsAlt + `)\b)\s*(?:==|!=)`)
-	spanFieldRe := regexp.MustCompile(`\.(?:Result|RawWord)\s*(?:==|!=)\s*(?:` + wordsAlt + `)`)
+	rawCmpSwitchStartRe = regexp.MustCompile(`^switch\s+[^{]+\{`)
+	rawCmpSwitchRawRe = regexp.MustCompile(`^switch\s+(?:[\w.]+\.(?:Result|RawWord|Verdict|ExitCode\(\))|(?:exit|exitCode|exitVal|runExit|rc))\s*\{`)
+	rawCmpFullEqRe = regexp.MustCompile(`(?:==|!=)\s*(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)|(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)\s*(?:==|!=)`)
+	rawCmpCaseWordRe = regexp.MustCompile(`^\s*case\s+.*(?:` + wordsAlt + `|\b(?:` + constsAlt + `)\b)`)
+	rawCmpSideRe = regexp.MustCompile(`([\w.()]+)\s*(==|!=|<=|>=|<|>)\s*("[^"]*"|[\w.()]+)`)
+	rawCmpSpanEqRe = regexp.MustCompile(`(?:==|!=)\s*(?:` + spanAlt + `|\b(?:` + constsAlt + `)\b)|(?:` + spanAlt + `|\b(?:` + constsAlt + `)\b)\s*(?:==|!=)`)
+	rawCmpSpanFieldRe = regexp.MustCompile(`\.(?:Result|RawWord)\s*(?:==|!=)\s*(?:` + wordsAlt + `)`)
+}
+
+func rawGoComparisons(source string, fullRunnerScan bool) []int {
+	cleaned := stripGoComments(source)
 
 	found := make(map[int]bool)
 	inValueSwitch := false
@@ -177,41 +193,50 @@ func rawGoComparisons(source string, fullRunnerScan bool) []int {
 	for idx, line := range strings.Split(cleaned, "\n") {
 		lineno := idx + 1
 		stripped := strings.TrimSpace(line)
-		if switchStartRe.MatchString(stripped) {
+		if strings.HasPrefix(stripped, "switch") && rawCmpSwitchStartRe.MatchString(stripped) {
 			inValueSwitch = true
 			switchDepth = braceDepth
-			if fullRunnerScan && switchRawRe.MatchString(stripped) {
+			if fullRunnerScan && rawCmpSwitchRawRe.MatchString(stripped) {
 				found[lineno] = true
 			}
 		}
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if inValueSwitch && braceDepth <= switchDepth {
-			inValueSwitch = false
+		if strings.ContainsAny(line, "{}") {
+			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+			if inValueSwitch && braceDepth <= switchDepth {
+				inValueSwitch = false
+			}
+		}
+
+		hasEqOrCmp := strings.ContainsAny(line, "=<>!")
+		if !hasEqOrCmp && !inValueSwitch {
+			continue
 		}
 
 		if fullRunnerScan {
-			if fullEqRe.MatchString(line) {
+			if hasEqOrCmp && rawCmpFullEqRe.MatchString(line) {
 				found[lineno] = true
 			}
-			if inValueSwitch && caseWordRe.MatchString(line) {
+			if inValueSwitch && strings.Contains(line, "case") && rawCmpCaseWordRe.MatchString(line) {
 				found[lineno] = true
 			}
-			for _, m := range cmpSideRe.FindAllStringSubmatch(line, -1) {
-				lhs, rhs := m[1], m[3]
-				for _, pair := range [2][2]string{{lhs, rhs}, {rhs, lhs}} {
-					side, other := pair[0], pair[1]
-					if strings.HasSuffix(side, ".Result") || strings.HasSuffix(side, ".Verdict") {
-						if !goAllowedSettlementRHS[other] {
+			if hasEqOrCmp && (strings.Contains(line, "==") || strings.Contains(line, "!=") || strings.Contains(line, "<") || strings.Contains(line, ">")) {
+				for _, m := range rawCmpSideRe.FindAllStringSubmatch(line, -1) {
+					lhs, rhs := m[1], m[3]
+					for _, pair := range [2][2]string{{lhs, rhs}, {rhs, lhs}} {
+						side, other := pair[0], pair[1]
+						if strings.HasSuffix(side, ".Result") || strings.HasSuffix(side, ".Verdict") {
+							if !goAllowedSettlementRHS[other] {
+								found[lineno] = true
+							}
+						} else if strings.HasSuffix(side, ".RawWord") || strings.HasSuffix(side, ".ExitCode()") ||
+							side == "exit" || side == "exitCode" || side == "exitVal" || side == "runExit" || side == "rc" {
 							found[lineno] = true
 						}
-					} else if strings.HasSuffix(side, ".RawWord") || strings.HasSuffix(side, ".ExitCode()") ||
-						side == "exit" || side == "exitCode" || side == "exitVal" || side == "runExit" || side == "rc" {
-						found[lineno] = true
 					}
 				}
 			}
-		} else {
-			if spanEqRe.MatchString(line) || spanFieldRe.MatchString(line) {
+		} else if hasEqOrCmp {
+			if rawCmpSpanEqRe.MatchString(line) || rawCmpSpanFieldRe.MatchString(line) {
 				found[lineno] = true
 			}
 		}
@@ -225,6 +250,7 @@ func rawGoComparisons(source string, fullRunnerScan bool) []int {
 }
 
 func TestClassificationScanJudgmentSitesHaveNoRawComparisons(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 
 	for relPath, fns := range goSites {
@@ -240,6 +266,12 @@ func TestClassificationScanJudgmentSitesHaveNoRawComparisons(t *testing.T) {
 		}
 	}
 
+	type scanJob struct {
+		relSlash string
+		absPath  string
+		fullScan bool
+	}
+	var jobs []scanJob
 	for _, rootDir := range []string{"tools/tillr-gate", "tools/tillr-drain", "tools/tillr-loop"} {
 		absDir := filepath.Join(root, filepath.FromSlash(rootDir))
 		err := filepath.WalkDir(absDir, func(p string, d fs.DirEntry, err error) error {
@@ -254,20 +286,51 @@ func TestClassificationScanJudgmentSitesHaveNoRawComparisons(t *testing.T) {
 				return err
 			}
 			relSlash := filepath.ToSlash(rel)
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			fullScan := strings.HasPrefix(relSlash, "tools/tillr-gate/")
-			if hits := rawGoComparisons(string(data), fullScan); len(hits) > 0 {
-				t.Errorf("%s: raw result comparisons at lines %v", relSlash, hits)
-			}
+			jobs = append(jobs, scanJob{
+				relSlash: relSlash,
+				absPath:  p,
+				fullScan: strings.HasPrefix(relSlash, "tools/tillr-gate/"),
+			})
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 2 {
+		workers = 2
+	}
+	jobCh := make(chan scanJob, len(jobs))
+	for _, j := range jobs {
+		jobCh <- j
+	}
+	close(jobCh)
+
+	var errMu sync.Mutex
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobCh {
+				data, err := os.ReadFile(j.absPath)
+				if err != nil {
+					errMu.Lock()
+					t.Error(err)
+					errMu.Unlock()
+					continue
+				}
+				if hits := rawGoComparisons(string(data), j.fullScan); len(hits) > 0 {
+					errMu.Lock()
+					t.Errorf("%s: raw result comparisons at lines %v", j.relSlash, hits)
+					errMu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
 	for relPath, fns := range goSites {
 		if !strings.HasPrefix(relPath, "tools/gate/") {
 			continue
