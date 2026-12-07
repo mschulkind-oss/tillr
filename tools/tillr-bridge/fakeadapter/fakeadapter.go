@@ -20,12 +20,14 @@ import (
 
 // State holds the mutable ticket store for the fake adapter.
 type State struct {
-	Seq         int                                   `json:"seq"`
-	Tickets     map[string]contract.ExternalTicket    `json:"tickets"`
-	Comments    map[string][]contract.ExternalComment `json:"comments"`
-	FileIdem    map[string]contract.FileResult        `json:"file_idem"`
-	UpdateIdem  map[string]contract.UpdateResult      `json:"update_idem"`
-	ExpiredCurs map[string]bool                       `json:"expired_curs,omitempty"`
+	Seq           int                                   `json:"seq"`
+	Tickets       map[string]contract.ExternalTicket    `json:"tickets"`
+	Comments      map[string][]contract.ExternalComment `json:"comments"`
+	FileIdem      map[string]contract.FileResult        `json:"file_idem"`
+	UpdateIdem    map[string]contract.UpdateResult      `json:"update_idem"`
+	ExpiredCurs   map[string]bool                       `json:"expired_curs,omitempty"`
+	WatchEvents   []contract.WatchEvent                 `json:"watch_events,omitempty"`
+	WatchExitCode int                                   `json:"watch_exit_code,omitempty"`
 }
 
 func newDefaultState() State {
@@ -220,6 +222,20 @@ func (a *Adapter) RunCLI(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		if a.state.ExpiredCurs[req.SinceCursor] {
 			return writeErr(stdout, contract.ErrorCodeCursorExpired, fmt.Sprintf("cursor %q has expired", req.SinceCursor))
+		}
+		if len(a.state.WatchEvents) > 0 {
+			for _, evt := range a.state.WatchEvents {
+				if code := writeEnv(stdout, stderr, contract.KindEvent, evt, ""); code != 0 {
+					return code
+				}
+			}
+			if a.state.WatchExitCode != 0 {
+				return a.state.WatchExitCode
+			}
+			return contract.ExitOK
+		}
+		if a.state.WatchExitCode != 0 {
+			return a.state.WatchExitCode
 		}
 		now := a.Now().UTC()
 		evt := contract.WatchEvent{
