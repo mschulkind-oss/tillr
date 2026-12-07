@@ -82,6 +82,9 @@
         "TestGateContractStallExit",
         "TestGateContractVerdictExamplesDecode"
       ],
+      "tools/tillr-item/contract/": [
+        "TestContractItemPackageNamesAreListed"
+      ],
       "tools/tillr-land/": [
         "TestArchitecture"
       ],
@@ -108,6 +111,7 @@
       "tools/tillr-drain/",
       "tools/tillr-drain/contract/",
       "tools/tillr-gate/contract/",
+      "tools/tillr-item/contract/",
       "tools/tillr-land/",
       "tools/tillr-loop/",
       "tools/tillr-watch/rules/",
