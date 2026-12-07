@@ -106,3 +106,56 @@ func TestTranscriptIdentitySurvivesChronologicalMerge(t *testing.T) {
 		t.Fatalf("missing identity returned another entry: %+v", missing)
 	}
 }
+
+func TestLaneNodesUsesSharedOutcomeClassifier(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
+		INSERT INTO node_runs VALUES
+			('item-seed-04',1,'n-run','run-1','running'),
+			('item-seed-04',1,'n-skip','run-s','skipped'),
+			('item-seed-04',1,'n-pass','run-p','passed'),
+			('item-seed-04',1,'n-hfail','run-hf','handled-fail'),
+			('item-seed-04',1,'n-fail','run-f','failed'),
+			('item-seed-04',1,'n-efail','run-ef','evaluated-fail'),
+			('item-seed-04',1,'n-ref','run-r','refused'),
+			('item-seed-04',1,'n-fault','run-flt','fault'),
+			('item-seed-04',1,'n-blk','run-b','blocked'),
+			('item-seed-04',1,'n-rep','run-rc','repeating-call'),
+			('item-seed-04',1,'n-sup','run-sup','superseded')`)
+	s, err := store.Open(context.Background(), h.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var nodes []laneNode
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		nodes, err = laneNodesWith(r, "item-seed-04", func() (map[string]bool, error) {
+			return map[string]bool{}, nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"n-run":   "running",
+		"n-skip":  "skipped",
+		"n-pass":  "passed",
+		"n-hfail": "passed",
+		"n-fail":  "failed",
+		"n-efail": "failed",
+		"n-ref":   "failed",
+		"n-fault": "failed",
+		"n-blk":   "failed",
+		"n-rep":   "failed",
+		"n-sup":   "failed",
+	}
+	if len(nodes) != len(want) {
+		t.Fatalf("len(nodes) = %d, want %d", len(nodes), len(want))
+	}
+	for _, n := range nodes {
+		if n.State != want[n.NodeID] {
+			t.Errorf("node %s state = %q, want %q", n.NodeID, n.State, want[n.NodeID])
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr-drain/statedending"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -60,14 +61,9 @@ func laneNodesWith(r *store.Reader, itemID string, deadRuns func() (map[string]b
 		if err := rows.Scan(&n.NodeID, &n.RunID, &n.Attempt, &n.State); err != nil {
 			return nil, err
 		}
-		switch n.State {
-		case "running":
+		n.State = statedending.ClassifyNodeOutcome(n.State)
+		if n.State == "running" {
 			hasRunning = true
-		case "skipped":
-		case "passed", "handled-fail":
-			n.State = "passed"
-		default:
-			n.State = "failed"
 		}
 		nodes = append(nodes, n)
 	}

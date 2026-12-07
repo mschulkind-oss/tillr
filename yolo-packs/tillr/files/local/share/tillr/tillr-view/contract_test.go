@@ -160,8 +160,8 @@ func TestContractExpectedReaderSymbols(t *testing.T) {
 			t.Errorf("tillr-drain/contract/readers/%s.txt does not list %s, which the view calls", pkg, symbol)
 		}
 	}
-	if len(packages) != 18 {
-		t.Errorf("the view imports %d tillr-drain reader packages, want the eighteen the drain contract lists", len(packages))
+	if len(packages) != 19 {
+		t.Errorf("the view imports %d tillr-drain reader packages, want the nineteen the drain contract lists", len(packages))
 	}
 }
 

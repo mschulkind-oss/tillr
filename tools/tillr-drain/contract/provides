@@ -42,6 +42,7 @@ package readiness readers/readiness.txt
 package restart readers/restart.txt
 package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt
+package statedending readers/statedending.txt
 package stop readers/stop.txt
 # Faces and entries the repository roller (tools/tillr-roll) and the keeper read; pinned by
 # roll_contract_test.go, keep/contract_test.go and loop_check_adapter_test.go.

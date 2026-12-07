@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	pubending "github.com/mschulkind-oss/tillr-drain/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/graphstore"
@@ -157,28 +158,14 @@ func FromStructuredInput(in StructuredInput) (graphstore.Ending, string, bool) {
 // stated ending it stands for, or false when the outcome is not terminal or maps to no
 // cause in kind's closed list (a run still running has no ending yet).
 func EndingForOutcome(kind graphstore.Kind, outcome string) (graphstore.Ending, bool) {
-	switch outcome {
-	case "passed":
-		switch kind {
-		case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
-			return graphstore.Ending{Cause: "pass"}, true
-		case graphstore.KindJoin:
-			return graphstore.Ending{Cause: "joined"}, true
-		}
-		return graphstore.Ending{Cause: "submitted"}, true
-	case "refused":
-		if kind == graphstore.KindGateRun {
-			return graphstore.Ending{Cause: "refused"}, true
-		}
-		if kind != graphstore.KindCommand && kind != graphstore.KindJoin {
-			return graphstore.Ending{Cause: "refused-by-check"}, true
-		}
-	case "failed":
-		if kind == graphstore.KindCommand || kind == graphstore.KindJudge {
-			return graphstore.Ending{Cause: "fail"}, true
-		}
-	}
-	return graphstore.Ending{}, false
+	return pubending.EndingForOutcome(kind, outcome)
+}
+
+// ClassifyNodeOutcome maps a node_runs.outcome value into the observatory's closed
+// node state vocabulary ("running", "skipped", "passed", "failed") using
+// EndingForOutcome and graphstore's ending causes.
+func ClassifyNodeOutcome(outcome string) string {
+	return pubending.ClassifyNodeOutcome(outcome)
 }
 
 type nodeEndingPayload struct {

@@ -115,3 +115,29 @@ func TestFromStructuredInput(t *testing.T) {
 		}
 	})
 }
+
+func TestClassifyNodeOutcome(t *testing.T) {
+	cases := []struct {
+		outcome string
+		want    string
+	}{
+		{"running", "running"},
+		{"skipped", "skipped"},
+		{"passed", "passed"},
+		{"handled-fail", "passed"},
+		{"failed", "failed"},
+		{"evaluated-fail", "failed"},
+		{"blocked", "failed"},
+		{"refused", "failed"},
+		{"fault", "failed"},
+		{"repeating-call", "failed"},
+		{"superseded", "failed"},
+		{"interrupted", "failed"},
+		{"", "failed"},
+	}
+	for _, tc := range cases {
+		if got := ClassifyNodeOutcome(tc.outcome); got != tc.want {
+			t.Errorf("ClassifyNodeOutcome(%q) = %q, want %q", tc.outcome, got, tc.want)
+		}
+	}
+}

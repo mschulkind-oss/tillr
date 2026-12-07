@@ -119,6 +119,7 @@ symbol shadowpartition Diagnostic
 symbol shadowpartition Partition
 symbol shadowpartition PartitionSnapshot
 symbol spend Read
+symbol statedending ClassifyNodeOutcome
 symbol stop Explain
 symbol stop Explanation
 symbol stop SessionGrace
