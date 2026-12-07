@@ -41,6 +41,7 @@
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
     "tools/statemap/",
+    "tools/tillr-bridge/",
     "tools/tillr-cli/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",

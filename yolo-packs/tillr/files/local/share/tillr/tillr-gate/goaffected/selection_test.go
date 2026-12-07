@@ -216,6 +216,7 @@ func TestDiscoverModules(t *testing.T) {
 	}
 	expected := []string{
 		"tools/tillr",
+		"tools/tillr-bridge",
 		"tools/tillr-cli",
 		"tools/tillr-drain",
 		"tools/tillr-gate",

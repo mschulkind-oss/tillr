@@ -631,6 +631,11 @@
         "TestCheckDeclarationsCoverSelectionInputs",
         "TestEdgesFileHonestAndEnvRead"
       ],
+      "tools/tillr-bridge/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
+      ],
       "tools/tillr-view/": [
         "TestCheckDeclarationsCoverSelectionInputs",
         "TestCrossModuleSourceScanningEdges",
@@ -673,6 +678,7 @@
       "tools/gate/checks/",
       "tools/gate/go-test-edges.json",
       "tools/go-test-durations.json",
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -748,6 +754,9 @@
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
+      "tools/tillr-bridge/": [
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+      ],
       "tools/tillr-view/": [
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
@@ -764,6 +773,7 @@
     "reads": [
       "tools/gate/go-test-edges.json",
       "tools/go-test-durations.json",
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -1016,6 +1026,7 @@
       "tools/gate/",
       "tools/go-test-durations.json",
       "tools/statemap/",
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -1736,6 +1747,9 @@
   "github.com/mschulkind-oss/tillr/conformance": {
     "builds": [],
     "read_tests": {
+      "tools/tillr-bridge/": [
+        "TestContracts"
+      ],
       "tools/tillr-cli/": [
         "TestContracts"
       ],
@@ -1777,6 +1791,7 @@
       ]
     },
     "reads": [
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -1838,6 +1853,9 @@
   "github.com/mschulkind-oss/tillr/definition": {
     "builds": [],
     "read_tests": {
+      "tools/tillr-bridge/": [
+        "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
+      ],
       "tools/tillr-cli/": [
         "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
       ],
@@ -1879,6 +1897,7 @@
       ]
     },
     "reads": [
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -2153,6 +2172,9 @@
       "tools/tillr-store/": [
         "TestNoDirectGroupKillOutsideHelper"
       ],
+      "tools/tillr-bridge/": [
+        "TestNoDirectGroupKillOutsideHelper"
+      ],
       "tools/tillr-trace/": [
         "TestNoDirectGroupKillOutsideHelper"
       ],
@@ -2169,6 +2191,7 @@
     "reads": [
       "tools/gate/",
       "tools/statemap/",
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -2479,6 +2502,9 @@
   "github.com/mschulkind-oss/tillr/store": {
     "builds": [],
     "read_tests": {
+      "tools/tillr-bridge/": [
+        "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit"
+      ],
       "tools/tillr-cli/": [
         "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit"
       ],
@@ -2517,6 +2543,7 @@
       ]
     },
     "reads": [
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",
@@ -2680,6 +2707,10 @@
         "TestCheckRollingEnabled",
         "TestConsumerContractStaticPositiveAndNegative"
       ],
+      "tools/tillr-bridge/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
       "tools/tillr/": [
         "TestCheckRollingEnabled",
         "TestConsumerContractStaticPositiveAndNegative"
@@ -2717,6 +2748,7 @@
       "docs/reference/tillr-consumer-contract.md",
       "docs/reference/tillr-item-graphs.md",
       "docs/reference/tillr-judge-and-lifecycle.md",
+      "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
       "tools/tillr-gate/",

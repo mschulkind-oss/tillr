@@ -1,0 +1,39 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.get-result",
+  "id": "res-get-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge-flapboard",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:00:01Z",
+  "payload": {
+    "ticket": {
+      "external_id": "T-42",
+      "project": "tillr",
+      "title": "Pre-gate fails when worktree path has spaces",
+      "body": "Full Markdown description...",
+      "kind": "bug",
+      "status": "open",
+      "priority": "normal",
+      "labels": ["gate"],
+      "reporter": "project:vantage/agent",
+      "assignee": "",
+      "url": "http://127.0.0.1:8311/tickets/T-42",
+      "created_at": "2026-12-07T06:00:00Z",
+      "updated_at": "2026-12-07T06:15:00Z",
+      "cursor": "1:409"
+    },
+    "comments": [
+      {
+        "comment_id": "c7",
+        "parent_comment_id": "c3",
+        "thread_root_id": "c1",
+        "actor": "project:vantage/agent",
+        "body": "Confirmed on Linux with bash 5.2.",
+        "created_at": "2026-12-07T06:15:00Z"
+      }
+    ]
+  }
+}

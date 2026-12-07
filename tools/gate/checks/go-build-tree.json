@@ -10,6 +10,7 @@
   "timeout_ms": 900000,
   "reads": [
     "tools/tillr/",
+    "tools/tillr-bridge/",
     "tools/tillr-store/",
     "tools/tillr-item/",
     "tools/tillr-run/",

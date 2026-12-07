@@ -1,0 +1,19 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.list-request",
+  "id": "req-list-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:00:00Z",
+  "payload": {
+    "config": {
+      "project": "tillr"
+    },
+    "since_cursor": "1:400",
+    "updated_since": "2026-12-07T05:00:00Z",
+    "limit": 50
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.file-result",
+  "id": "res-file-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge-flapboard",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:25:01Z",
+  "payload": {
+    "external_id": "V-19",
+    "project": "vantage",
+    "url": "http://127.0.0.1:8311/tickets/V-19",
+    "created_at": "2026-12-07T06:25:01Z",
+    "deduplicated": false
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.update-result",
+  "id": "res-update-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge-flapboard",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:20:01Z",
+  "payload": {
+    "external_id": "T-42",
+    "url": "http://127.0.0.1:8311/tickets/T-42",
+    "comment_id": "c8",
+    "updated_at": "2026-12-07T06:20:01Z",
+    "deduplicated": false
+  }
+}

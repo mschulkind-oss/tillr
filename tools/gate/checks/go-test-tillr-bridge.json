@@ -1,0 +1,31 @@
+{
+  "id": "go-test-tillr-bridge",
+  "label": "tools/tillr-bridge's whole Go suite passes",
+  "command": [
+    "sh",
+    "-c",
+    "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/tillr-bridge -k 6 --cache --timeout 0 --shared-verdicts --landlock"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 3600000,
+  "reads": [
+    ".tillr.toml",
+    "tools/gate/checks/go-test-tillr-bridge.json",
+    "tools/gate/disabled-tests.json",
+    "tools/gate/go-test-edges.json",
+    "tools/go-test-durations.json",
+    "tools/tillr-bridge/",
+    "tools/tillr-gate/",
+    "tools/tillr/"
+  ],
+  "lane_gate_selects": [
+    "tools/tillr-bridge/"
+  ],
+  "tools": [
+    "sh",
+    "go",
+    "git",
+    "python3"
+  ]
+}

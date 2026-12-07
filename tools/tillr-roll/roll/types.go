@@ -22,6 +22,7 @@ var Sharded = []string{
 	"tools/tillr-land",
 	"tools/tillr-drain",
 	"tools/tillr",
+	"tools/tillr-bridge",
 	"tools/tillr-cli",
 	"tools/tillr-loop",
 	"tools/tillr-roll",
