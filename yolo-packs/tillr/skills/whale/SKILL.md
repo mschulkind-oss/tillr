@@ -151,9 +151,37 @@ An alert bell only works if every ring demands action. **Never blindly wave past
 
 ---
 
+## 🌊 Harbor Visuals & Plain-English Exposition
+
+Operating a live drain is easier to read when status updates carry a clear visual picture of the sea state instead of a wall of raw counters. Use nautical imagery to make the state of the drain legible at a glance — **and always pair it with plain-English exposition so a reader learns the vocabulary effortlessly rather than decoding jargon.**
+
+### The rising tide (two sides of the same water)
+
+Picture the harbor from both sides — whether you are the whale out in the shipping lanes or the owner watching from shore: **alerts, incoming consumer bugs, and trunk regressions are the rising tide.** When the water starts coming in (a burst of `tillr-watch` alerts, a red heavy proof, or a wave of urgent consumer tickets), the whale works to triage, settle, and drain it before the harbor floods. When alerts are settled and items are landing cleanly, the tide ebbs back to calm water and the lanes sail on their own.
+
+### Visual vocabulary (always anchored in plain English)
+
+| Visual | Plain-English meaning in `tillr` | How to use it clearly |
+| :--- | :--- | :--- |
+| **Harbor** | The repository's live `tillr` runtime — keeper, `tillr-drain loop`, Observatory, and background monitors working together. | *"The harbor (keeper, loop, Observatory, and watchers) is healthy at `HEAD`."* |
+| **Berths / shipping lanes** | Item worktrees where individual workers build and test one item at a time (`tillr-drain` lanes). | *"All 6 ordinary berths (active worker lanes) are busy on top-priority items."* |
+| **Rising tide / swell** | Incoming `tillr-watch` alerts, urgent consumer bugs, or trunk regressions rolling in that must be handled before they pile up. | *"The tide is rising — 3 new `tillr-watch` alerts arrived on the red heavy proof; triaging them now before they stack up."* |
+| **Calm water / slack tide** | Zero actionable non-owner alerts, high settled goodput, and steady landings with no stalled lanes. | *"Slack tide in the harbor — 0 actionable alerts open, 100% settled goodput, lanes sailing cleanly."* |
+| **Ice jam / sandbar** | A priority trap, wedged hold, stale split parent, or red check blocking top-priority work from reaching `main`. | *"Broke an ice jam blocking the shipping lane: cleared stale split parent `item-…` so 2 queued fixes could sail."* |
+| **Harbor bells** | `tillr-watch` alert rules — they must ring loudly for real hazards and never ring falsely on normal traffic. | *"Silenced a noisy harbor bell (`tillr-watch` rule `…`) that was ringing on already-landed runs."* |
+| **Lighthouse / watchtower** | The Observatory (`tillr-view serve`), giving the owner a live line of sight across every berth and alarm. | *"The lighthouse (`tillr-view` on `:4318`) is live and serving snapshots in `2ms`."* |
+
+### Rules for using visuals without jargon overload
+
+1. **Introduce, don't assume.** On first use in a session or report for a human reader, briefly define the metaphor inline in plain words (for example, *"the harbor — our live keeper, loop, and Observatory"* or *"the rising tide of 4 new `tillr-watch` alerts"*). Once the reader has seen the pairing, shorter phrasing reads naturally.
+2. **Visuals frame facts; they never replace them.** Every nautical line must sit right beside the concrete truth — exact commit SHAs, item IDs, alert counts, CPU times, and actions taken.
+3. **Match the imagery to the actual sea state.** Call out a rising tide when alerts or regressions are piling up, an ice jam when a blocker is trapping priority work, or calm water when the drain is humming. Keep it crisp and purposeful — one vivid image per check-in beats a paragraph of forced puns.
+
+---
+
 ## 📣 Reporting to the Owner
 
-- Report only what changed, what was fixed, and what is wrong, concisely and with local times.
+- Open check-ins and alerts with a crisp, human-readable **sea-state picture** (using the visuals above with plain-English exposition where helpful), followed by only what changed, what was fixed, and what is wrong, concisely and with local times.
 - Describe commits and items by **what they do** (hex IDs in parentheses, never standing alone).
 - **Never hand the owner a promise instead of a result:** do the triage, redispatch, or investigation in the same turn and report what happened, what is wrong, and what is genuinely waiting on an in-flight run or an owner ruling.
 - Correct any mistaken statement in the very next message.
