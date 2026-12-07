@@ -57,12 +57,12 @@ func TestSegmentPredatesReplacementUsesTheCurrentSegment(t *testing.T) {
 			want     bool
 		}{
 			{"no current loop", nil, 0, false},
-			{"same session", &liveLoopSession{id: "original", startedAt: 10}, 20, false},
-			{"unknown segment start", &liveLoopSession{id: "replacement", startedAt: 40}, 0, false},
-			{"first segment survived", &liveLoopSession{id: "replacement", startedAt: 40}, 15, true},
-			{"resumed segment survived", &liveLoopSession{id: "replacement", startedAt: 40}, 25, true},
-			{"ambiguous same millisecond", &liveLoopSession{id: "replacement", startedAt: 40}, 40, false},
-			{"new segment after replacement", &liveLoopSession{id: "replacement", startedAt: 40}, 45, false},
+			{"same session", &liveLoopSession{ID: "original", StartedAt: 10}, 20, false},
+			{"unknown segment start", &liveLoopSession{ID: "replacement", StartedAt: 40}, 0, false},
+			{"first segment survived", &liveLoopSession{ID: "replacement", StartedAt: 40}, 15, true},
+			{"resumed segment survived", &liveLoopSession{ID: "replacement", StartedAt: 40}, 25, true},
+			{"ambiguous same millisecond", &liveLoopSession{ID: "replacement", StartedAt: 40}, 40, false},
+			{"new segment after replacement", &liveLoopSession{ID: "replacement", StartedAt: 40}, 45, false},
 		} {
 			got, err := segmentPredatesReplacement(r, tc.loop, "original", tc.resumeAt)
 			if err != nil || got != tc.want {

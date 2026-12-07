@@ -90,7 +90,7 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 		if st.Held != nil {
 			row.Class, row.Mover = splitClosingHoldPresentation(st.Held)
 			row.Why = st.Held.Reason
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			return nil
 		}
 		if st.Finding != nil {
@@ -101,12 +101,12 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 				why += "; prior extension refused: " + st.Refused.Reason
 			}
 			row.Why = why
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			return nil
 		}
 		row.Class, row.Mover = "waits on work", "review"
 		row.Why = "required parts have landed; waiting on the closing check"
-		row.tableReason = row.Why
+		row.SetTableReason(row.Why)
 		return nil
 	}
 	row.Class, row.Why = "waits on work", "waiting for required parts to land"
@@ -125,7 +125,7 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 				if st.Held != nil {
 					row.Class, row.Mover = splitClosingHoldPresentation(st.Held)
 					row.Why = st.Held.Reason
-					row.tableReason = row.Why
+					row.SetTableReason(row.Why)
 					return nil
 				}
 				row.Class, row.Mover = "waits on work", "design"
@@ -133,7 +133,7 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 				if st.Refused != nil && strings.TrimSpace(st.Refused.Reason) != "" {
 					row.Why += "; prior extension refused: " + st.Refused.Reason
 				}
-				row.tableReason = row.Why
+				row.SetTableReason(row.Why)
 				return nil
 			}
 			row.Class, row.Mover = "needs you", "owner; required part did not land: "+id
@@ -221,7 +221,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 			row.Class = "needs you"
 			row.Mover = "owner; required part did not land: " + id
 			row.Why = summary + "; required part did not land: " + id + " (" + states[id] + ")"
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 		case len(defectiveRequired) > 0:
 			id := defectiveRequired[0]
 			cst := splitStates[row.ItemID]
@@ -236,7 +236,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 					row.Why += "; prior extension refused: " + cst.Refused.Reason
 				}
 			}
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 		case sp.RequiredLanded == sp.RequiredParts:
 			if cst := splitStates[row.ItemID]; cst.Held != nil {
 				row.Class, row.Mover = splitClosingHoldPresentation(cst.Held)
@@ -246,7 +246,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 			} else {
 				row.Why = summary + "; waiting on the closing check"
 			}
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 		case len(sp.HeldParts) > 0:
 			heldDetails := make([]string, 0, len(sp.HeldParts))
 			heldMovers := make([]string, 0, len(sp.HeldParts))
@@ -257,7 +257,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 				}
 			}
 			row.Why = summary + "; held: " + strings.Join(heldDetails, ", ")
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			if len(heldMovers) > 0 {
 				row.Mover = strings.Join(heldMovers, "; ")
 			} else if len(unlandedRequired) > 0 {
@@ -265,7 +265,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 			}
 		default:
 			row.Why = summary
-			row.tableReason = summary
+			row.SetTableReason(summary)
 			if len(unlandedRequired) > 0 {
 				row.Mover = strings.Join(unlandedRequired, ", ")
 			}

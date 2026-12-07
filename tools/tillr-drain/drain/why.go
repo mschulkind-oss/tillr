@@ -25,17 +25,13 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
-	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
-	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
-	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -44,194 +40,6 @@ import (
 	"github.com/mschulkind-oss/tillr/watchlinks"
 )
 
-const (
-	whyRunAwaitsRecovery = "run-awaits-recovery"
-	whyDispatchDeclined  = "dispatch-declined"
-)
-
-// WhySplitHeldPart describes a held part surfaced on its split parent's row.
-type WhySplitHeldPart struct {
-	ItemID string `json:"item_id"`
-	Label  string `json:"label"`
-	Reason string `json:"reason"`
-	Mover  string `json:"mover"`
-}
-
-// WhySplitParent summarizes a split parent's parts in one queue row.
-type WhySplitParent struct {
-	TotalParts      int                `json:"total_parts"`
-	RequiredParts   int                `json:"required_parts"`
-	RequiredLanded  int                `json:"required_landed"`
-	Landed          int                `json:"landed"`
-	Working         int                `json:"working"`
-	Held            int                `json:"held"`
-	Queued          int                `json:"queued"`
-	Closed          int                `json:"closed"`
-	ProgressSummary string             `json:"progress_summary"`
-	HeldParts       []WhySplitHeldPart `json:"held_parts,omitempty"`
-}
-
-// WhySplitPart identifies the split parent and part label of an ordinary part row.
-type WhySplitPart struct {
-	ParentID    string `json:"parent_id"`
-	ParentTitle string `json:"parent_title"`
-	PartLabel   string `json:"part_label"`
-	Required    bool   `json:"required"`
-}
-
-// WhyReadyStepHold surfaces the active ready_step_holds projection row for a
-// ready-step item alongside its hold start time and elapsed duration.
-type WhyReadyStepHold struct {
-	RunID          string   `json:"run_id,omitempty"`
-	Node           string   `json:"node,omitempty"`
-	Seat           string   `json:"seat,omitempty"`
-	Reason         string   `json:"reason"`
-	DeferredBy     string   `json:"deferred_by,omitempty"`
-	ContendedPaths []string `json:"contended_paths,omitempty"`
-	FirstHeldAt    int64    `json:"first_held_at"`
-	HeldSince      string   `json:"held_since,omitempty"`
-	Duration       string   `json:"duration,omitempty"`
-	DurationMS     int64    `json:"duration_ms,omitempty"`
-	LastPassID     string   `json:"last_pass_id,omitempty"`
-}
-
-// WhyRow decorates a planner decision with references a human can follow. For a
-// lost worker, Why reports the observed hold instead of the planner's run-live
-// assumption. The presentation fields do not decide readiness.
-type WhyRow struct {
-	Place            int                      `json:"place,omitempty"`
-	ItemID           string                   `json:"item_id"`
-	Kind             string                   `json:"kind,omitempty"`
-	Title            string                   `json:"title"`
-	FiledBy          string                   `json:"filed_by,omitempty"`
-	RequestWords     string                   `json:"request_words,omitempty"`
-	CitedDecisions   []item.CitedDecision     `json:"cited_decisions,omitempty"`
-	ConflictRunID    string                   `json:"conflict_run_id,omitempty"`
-	ConflictEvidence string                   `json:"conflict_evidence,omitempty"`
-	State            string                   `json:"state"`
-	StatusBucket     string                   `json:"status_bucket,omitempty"`
-	Position         string                   `json:"position"`
-	Reason           string                   `json:"reason"`
-	Why              string                   `json:"why"`
-	Class            string                   `json:"class"`
-	Where            string                   `json:"where"`
-	Mover            string                   `json:"mover"`
-	Since            string                   `json:"since"`
-	ClassSource      string                   `json:"class_source"`
-	WaitingOn        []string                 `json:"waiting_on"`
-	Decision         Decision                 `json:"decision"`
-	LaneStatus       string                   `json:"lane_status,omitempty"`
-	LaneReason       string                   `json:"lane_reason,omitempty"`
-	Refusals         map[string]int           `json:"refusals,omitempty"`
-	Landing          *item.LandingReference   `json:"landing,omitempty"`
-	LinkedAlerts     []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
-	SplitParent      *WhySplitParent          `json:"split_parent,omitempty"`
-	SplitPart        *WhySplitPart            `json:"split_part,omitempty"`
-	DeferralSummary  *item.DeferralSummary    `json:"deferral_summary,omitempty"`
-	DeferredOrigin   *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
-	// QuestionHolds names every open question a held task waits on, with each question's
-	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
-	QuestionHolds     []rollup.Question           `json:"question_holds,omitempty"`
-	BlockedOn         []rollup.BlockerDetail      `json:"blocked_on,omitempty"`
-	ConditionWaits    []ConditionWaitRef          `json:"condition_waits,omitempty"`
-	CyclePath         []string                    `json:"cycle_path,omitempty"`
-	MissingTarget     string                      `json:"missing_target,omitempty"`
-	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
-	Rollup            *rollup.Design              `json:"rollup,omitempty"`
-	// Spend is what the item's runs have spent: totals plus the parent and child shares and
-	// the parent sessions' read and non-check shell call counts. Absent when the item has
-	// no run.
-	Spend                *runhistory.ItemSpend      `json:"spend,omitempty"`
-	ReadyStepHold        *WhyReadyStepHold          `json:"ready_step_hold,omitempty"`
-	ReadyStepTransitions []readystephold.Transition `json:"ready_step_transitions,omitempty"`
-	// Cause is a post-run hold's cause statement; CauseNote says so when such a hold
-	// carries none (a hold recorded before cause statements existed).
-	Cause       *HoldCause `json:"cause,omitempty"`
-	CauseNote   string     `json:"cause_note,omitempty"`
-	tableReason string
-}
-
-// CauseLine is the one-line cause of a post-run hold for the human table, or "" for a
-// row that is not one.
-func (row WhyRow) CauseLine() string {
-	if row.Cause != nil {
-		return "cause: stage " + row.Cause.Stage + ": " + row.Cause.Error
-	}
-	if row.CauseNote != "" {
-		return "cause: " + row.CauseNote
-	}
-	return ""
-}
-
-// TableReason is the short reason for the human-readable queue table. The
-// machine-readable reason code remains unchanged.
-func (row WhyRow) TableReason() string {
-	if row.tableReason != "" {
-		return row.tableReason
-	}
-	return row.Reason
-}
-
-type WhySummary struct {
-	Alarms         []alarms.Alarm `json:"alarms,omitempty"`
-	LanesBusy      int            `json:"lanes_busy"`
-	LanesReserved  int            `json:"lanes_reserved"`
-	LanesWorkers   int            `json:"lanes_workers"`
-	LanesExamining int            `json:"lanes_examining"`
-	LanesOffered   int            `json:"lanes_offered"`
-	Running        int            `json:"running"`
-	CouldRun       int            `json:"could_run"`
-	NotDue         int            `json:"not_due"`
-	Held           map[string]int `json:"held"`
-	OwnerWaiting   int            `json:"owner_waiting"`
-	DrainNext      int            `json:"drain_next"`
-	DesignNext     int            `json:"design_next"`
-	// HandActions counts the operator hand actions recorded in the current UTC day, by
-	// kind number "1" to "7"; a kind with none is absent.
-	HandActions  map[string]int `json:"hand_actions"`
-	BucketCounts map[string]int `json:"bucket_counts,omitempty"`
-}
-
-type WhyAnswer struct {
-	Alarms          []alarms.Alarm           `json:"alarms,omitempty"`
-	Definition      string                   `json:"definition"`
-	EventHeadSeq    int64                    `json:"event_head_seq"`
-	Lanes           []string                 `json:"lanes"`
-	LanesSource     string                   `json:"lanes_source,omitempty"`
-	Worktrees       *worktreebudget.Snapshot `json:"worktrees,omitempty"`
-	ProcessPriority *ProcessPrioritySummary  `json:"process_priority,omitempty"`
-	// DispatchStopLine is the one line that says new dispatch is stopped by a failure that
-	// holds two unrelated items, why, and which defect item releases it; empty when open.
-	DispatchStopLine string `json:"dispatch_stop_line,omitempty"`
-	// Draining lists the lanes above the offered count that still hold work, each with the
-	// item it holds. The loop serves them until that work lands or is released.
-	Draining   []DrainingLane       `json:"draining,omitempty"`
-	Rows       []WhyRow             `json:"rows"`
-	Conditions []ConditionHoldGroup `json:"conditions,omitempty"`
-	Summary    WhySummary           `json:"summary"`
-	// Trunk and TrunkLine are set only when the trunk is unproved: TrunkLine is the one line
-	// that says so, for how long, and which check is failing.
-	Trunk     *heavy.HeavyStatus `json:"trunk,omitempty"`
-	TrunkLine string             `json:"trunk_line,omitempty"`
-	// LoopRestartLine is set when a newer build is installed and the live loop is waiting
-	// its normal turn behind a gate or proof that was already running when the build landed.
-	LoopRestartLine string `json:"loop_restart_line,omitempty"`
-	// QuestionsIndexLine is set when question holds were read from an index saved at an
-	// older trunk commit rather than the current trunk tip.
-	QuestionsIndexLine string `json:"questions_index_line,omitempty"`
-	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
-	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
-	NoOrderedWork     *NoOrderedWorkStatus        `json:"no_ordered_work,omitempty"`
-	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
-	ReleaseMode       *heavy.ReleaseModeState     `json:"release_mode,omitempty"`
-	// HostedCI is each hosted CI target's latest completed run, in-flight commit count
-	// and active probe error, read-only; absent when no [ci] target is configured and no
-	// CI event exists.
-	HostedCI []HostedCITarget `json:"hosted_ci,omitempty"`
-}
-
-// Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
-// in queue order exactly as it would be by the next pass, never independently per row.
 func Why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource) (WhyAnswer, error) {
 	return why(r, tick, policy, questions, "")
 }
@@ -789,11 +597,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				detail += " · every " + formatShortDuration(*it.RecurIntervalMs)
 			}
 			row.Why = ReasonNotDue + ": " + detail
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 		}
 		if d.Reason == ReasonConditionWait && len(d.ConditionKeys) > 0 {
 			row.Why = ReasonConditionWait + ": " + strings.Join(d.ConditionKeys, ", ")
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 		}
 		if d.Reason == ReasonIcebox || strings.HasPrefix(d.Reason, "icebox: ") {
 			if entry, ok := details.IceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
@@ -813,29 +621,29 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		if d.Reason == ReasonSplitCallDesign {
 			row.Why = splitCallWhyText(d.SplitCall)
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			if d.Action != ActionHold && d.From != "running" && d.From != "candidate" {
 				row.Mover = "the design seat"
 			}
 		}
 		if d.Reason == ReasonRewriteCallDesign {
 			row.Why = rewriteCallWhyText(d.RewriteCall)
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			row.Mover = "design"
 		}
 		if d.Reason == ReasonLeftUndoneDesign {
 			row.Why = leftUndoneWhyText(d.LeftUndone)
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			row.Mover = "design"
 		}
 		if d.Reason == ReasonVerifyRepeatedUnfixed && d.RepeatedUnfixed != nil {
 			row.Why = repeatedUnfixedWhyText(*d.RepeatedUnfixed)
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			row.Mover = "design"
 		}
 		if d.Reason == ReasonFilingRead || (d.Reason == ReasonRunLive && (d.FilingRead || (d.RunRequest != nil && d.RunRequest.NodeID == ReasonFilingRead))) {
 			row.Why = "being read"
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			if d.Reason == ReasonFilingRead {
 				row.Mover = item.SeatScout
 			}
@@ -900,7 +708,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		case (d.Reason == ReasonDiagnosisTicketHeld || d.Reason == ReasonDiagnosisFleetSuspended) && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, "diagnosis ticket "+d.DeferredBy)
 			row.Why = "blocked by diagnosis ticket " + d.DeferredBy
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			row.Mover = "clear diagnosis ticket " + d.DeferredBy
 		case d.Reason == ReasonOwnerOnlyOwed && it.OwnerOwed != nil:
 			row.Why, row.Mover = it.OwnerOwed.Explanation(), it.OwnerOwed.Mover()
@@ -931,7 +739,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				exit = fmt.Sprintf(" (exit %d)", *rec.ExitCode)
 			}
 			row.Why = "design run " + d.DeferredBy + " was interrupted" + exit + " without answering"
-			row.tableReason = row.Why
+			row.SetTableReason(row.Why)
 			if slices.ContainsFunc(offered, func(lane string) bool {
 				return !tick.OutLanes[lane] && !strings.HasPrefix(lane, "desk-") && (it.Express || !isExpressLane(lane))
 			}) {
@@ -948,21 +756,21 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done || (work.Candidate == nil && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID)):
 			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, details.RetryLaneWait[it.ItemID])
 			row.Why = exp.Why
-			row.tableReason = exp.TableReason
+			row.SetTableReason(exp.TableReason)
 			row.Mover = exp.Mover
 		case d.Reason == ReasonAgentLimit:
 			runs := splitDeferredRuns(d.DeferredBy)
 			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
-				row.tableReason = "waiting for lane capacity (lanes out of rotation)"
+				row.SetTableReason("waiting for lane capacity (lanes out of rotation)")
 				row.WaitingOn = append(runs, excluded...)
-				row.Why = row.tableReason + ": " + strings.Join(row.WaitingOn, "; ")
+				row.Why = row.TableReason() + ": " + strings.Join(row.WaitingOn, "; ")
 				break
 			}
 			row.WaitingOn = append(row.WaitingOn, runs...)
 			if details.RetryLaneWait[it.ItemID] {
 				exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
 				row.Why = exp.Why
-				row.tableReason = exp.TableReason
+				row.SetTableReason(exp.TableReason)
 				if len(row.WaitingOn) > 0 {
 					row.Why += ": " + strings.Join(row.WaitingOn, "; ")
 				}
@@ -995,7 +803,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
 			row.Why = exp.Why
-			row.tableReason = exp.TableReason
+			row.SetTableReason(exp.TableReason)
 			row.WaitingOn = laneWaitHolders(lanes, it.Express, busy, works, laneLeases, assigned, details.WorkerLanes)
 			if len(row.WaitingOn) == 0 {
 				row.Why += ": no eligible lanes offered"
@@ -1098,9 +906,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		case d.Reason == ReasonNoLane:
 			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
-				row.tableReason = "waiting for lane capacity (lanes out of rotation)"
+				row.SetTableReason("waiting for lane capacity (lanes out of rotation)")
 				row.WaitingOn = append(laneWaitHolders(offered, it.Express, busy, works, leases, assigned, details.WorkerLanes), excluded...)
-				row.Why = row.tableReason + ": " + strings.Join(row.WaitingOn, "; ")
+				row.Why = row.TableReason() + ": " + strings.Join(row.WaitingOn, "; ")
 				break
 			}
 			for _, lane := range offered {
@@ -1629,7 +1437,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			return answer, readFailure(err)
 		}
 		if declined {
-			row.tableReason = ""
+			row.SetTableReason("")
 			row.Reason, row.Class, row.ClassSource = whyDispatchDeclined, "waits on work", "loop"
 			row.Why = "last dispatch on " + decline.LaneID + " declined: " + collapseSingleLine(decline.Reason)
 			row.Since = "last dispatch refusal"
@@ -1670,12 +1478,12 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		if ns, ok := noSplitCalls[it.ItemID]; ok && ns.NoSplit != nil && ns.NoSplit.Reason != "" && d.Reason != ReasonSplitCallDesign {
 			note := "no split: " + collapseSingleLine(ns.NoSplit.Reason)
-			if row.tableReason != "" {
-				row.tableReason += "; " + note
+			if row.RawTableReason() != "" {
+				row.SetTableReason(row.RawTableReason() + "; " + note)
 			} else if row.Reason != "" {
-				row.tableReason = row.Reason + "; " + note
+				row.SetTableReason(row.Reason + "; " + note)
 			} else {
-				row.tableReason = note
+				row.SetTableReason(note)
 			}
 			if row.Why != "" {
 				row.Why += "; " + note
@@ -1774,37 +1582,6 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	return answer, nil
 }
 
-func evaluateNoOrderedWork(summary WhySummary, rows []WhyRow) *NoOrderedWorkStatus {
-	in := make([]noorderedwork.RowInput, len(rows))
-	for i, row := range rows {
-		designDoc := ""
-		if row.Rollup != nil {
-			designDoc = row.Rollup.Design
-		}
-		in[i] = noorderedwork.RowInput{
-			ItemID:        row.ItemID,
-			DesignDoc:     designDoc,
-			Class:         row.Class,
-			Why:           row.Why,
-			Mover:         row.Mover,
-			WaitingOn:     row.WaitingOn,
-			QuestionHolds: row.QuestionHolds,
-		}
-	}
-	st := noorderedwork.Evaluate(noorderedwork.SummaryInput{
-		LanesBusy:  summary.LanesBusy,
-		Running:    summary.Running,
-		CouldRun:   summary.CouldRun,
-		NotDue:     summary.NotDue,
-		DrainNext:  summary.DrainNext,
-		DesignNext: summary.DesignNext,
-	}, in)
-	if !st.Idle {
-		return nil
-	}
-	return &st
-}
-
 type workerObservation struct {
 	endedAt sql.NullInt64
 	foreign bool
@@ -1839,258 +1616,6 @@ func observeWorkers(r *store.Reader, path string, work *pendingWork, live, faces
 		obs.live, obs.faces = *live, *faces
 	}
 	return obs, nil
-}
-
-func whyPresentation(d Decision) (class, where, mover string) {
-	if d.Reason == whyRunAwaitsRecovery {
-		return "waits on work", "lane", "the loop reconciles the ended run and runs the step again on the next pass; nothing is needed from the operator"
-	}
-	if strings.HasPrefix(d.Reason, "prose-criteria-count: ") {
-		return "needs you", "queue", "the owner; reconcile the original criteria"
-	}
-	if strings.HasPrefix(d.Reason, ReasonRedCap+": ") {
-		return "waits on work", "land", "the heavy runner; prove trunk or file its fixer"
-	}
-	if d.Action == ActionHold && (d.Reason == ReasonBackendClosed || d.Reason == ReasonBackendWindow || strings.HasPrefix(d.Reason, ReasonBackendMissing)) {
-		rule := holdrules.For(d.Reason)
-		return rule.Class, rule.Where, rule.Mover
-	}
-	where = "queue"
-	if c := d.BlockConflict; c != nil && c.TriageVersion != "" && c.WaitingOn == "design" {
-		if d.From == "running" || d.From == "candidate" {
-			return "moving", "lane", "triage on the design seat"
-		}
-		return "waits on work", where, "triage on the design seat"
-	}
-	if d.From == "running" || d.From == "candidate" {
-		where = "lane"
-		if d.From == "candidate" {
-			where = "gate"
-		}
-		return "moving", where, "the next pass"
-	}
-	if d.Action != ActionHold {
-		return "ready", where, "the next pass"
-	}
-	if strings.HasPrefix(d.Reason, "node-failed: ") {
-		return "needs you", "lane", "inspect the named node and authorize a retry"
-	}
-	if strings.HasPrefix(d.Reason, ReasonStagingFailed+": ") {
-		lane := strings.TrimPrefix(d.Reason, ReasonStagingFailed+": ")
-		return "needs you", "lane", "correct the reported staging cause on " + lane + "; then tillr drain retry or clear the lane condition"
-	}
-	switch d.Reason {
-	case "awaits-rewrite":
-		return "waits on work", where, "the prose rewrite to land"
-	case ReasonBlocked:
-		return "waits on work", where, "the owner; clear the item's blocked state"
-	case ReasonDeskCapacity, ReasonDocumentDeskBusy:
-		return "waits on work", "desk", d.DeferredBy
-	case ReasonForkHeld, ReasonPathHeld, ReasonFixerPackageBusy:
-		return "waits on work", where, d.DeferredBy
-	case ReasonNoLane:
-		return "waits on work", where, "the next pass"
-	case ReasonAgentLimit:
-		return "waits on work", where, "a running ordinary agent to finish"
-	case ReasonExclusiveBusy:
-		return "waits on work", where, "running work to finish so the exclusive item can run solo"
-	case ReasonExclusiveActive:
-		return "waits on work", where, "the running exclusive item to finish"
-	case ReasonExclusiveWaiting:
-		return "waits on work", where, "an earlier exclusive item waiting for idle capacity"
-	case ReasonWorktreeBound:
-		mover := "the worktree disk check (disk budget reached): a running node holding a worktree to finish"
-		if d.DeferredBy != "" {
-			mover = d.DeferredBy
-		}
-		return "waits on work", where, mover
-	case ReasonTrunkBroken:
-		return "waits on work", "trunk", "the trunk fixer"
-	case ReasonTrunkUnproved, ReasonTrunkProofPending:
-		return "waits on work", "trunk", "the heavy runner; prove the trunk"
-	case ReasonRepairStagingFailed:
-		return "needs you", "land", "correct the reported staging cause"
-	case ReasonJudgeUnreadable:
-		return "needs a cause", "judge", "inspect the judge run"
-	case ReasonEvalFailed:
-		return "waits on work", "judge", "amend the candidate against the judge's reason"
-	case ReasonGateFailed, ReasonRetryJudged:
-		return "needs you", "gate", "inspect the verdict; tillr drain retry --help"
-	case RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome:
-		return "needs a cause", "fence", "inspect the idea outcome and authorize a retry"
-	case RefusalDesignZeroOQStageMismatch:
-		return "waits on work", "design", "add an unanswered question directive or set status: accepted and stage: DECIDED"
-	case RefusalLeftUndoneNotRequest:
-		return "waits on work", "worker", "complete remaining criteria on the partial commit or report obstacle(kind: \"definition\")"
-	case ReasonBoundaryScopeEscape:
-		// Nothing in the loop acts on a boundary report, and a no-split answer leaves a
-		// cohesive candidate the item's fence cannot hold, so the hold names the owner
-		// and two commands that move it: widen the fence, or authorize another attempt.
-		return "needs you", "fence", "owner; widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item " + d.ItemID + "; or close the item"
-	case StopHostBoundaryViolation:
-		rule := holdrules.For(d.Reason)
-		return rule.Class, rule.Where, rule.Mover
-	case ReasonInfraExhausted:
-		return "waits on work", "backend", "a successful tillr-drain probe-backend or a non-infrastructure run"
-	case ReasonCommandFault:
-		return "needs a cause", "lane", "repair the command process and authorize a retry"
-	case ReasonQuestionRemoved:
-		rule := holdrules.For(d.Reason)
-		return rule.Class, rule.Where, rule.Mover
-	case ReasonQuestionOpen:
-		return "needs you", where, "answer the design question"
-	case ReasonQuestionsUnknown:
-		return "needs a cause", where, "restore the Vantage index command (--questions-cmd)"
-	case ReasonDesignDocMissing:
-		return "needs you", where, "restore the item's design document"
-	case ReasonNoPolicy:
-		return "needs you", where, "supply the loop's --policy file"
-	case ReasonCharterSyncFailed:
-		return "needs you", where, "owner; fix config/tillr/charter.json on trunk"
-	case ReasonNoFence:
-		return "needs you", where, "tillr item apply: give the item allowed_paths"
-	case ReasonNotReady:
-		return "needs you", where, "tillr item state: put the item in-queue"
-	case ReasonConflictOwner:
-		return "needs you", where, "the owner"
-	case ReasonConflictWhale:
-		return "waits on work", where, "whale"
-	case ReasonConflictDesign:
-		return "waits on work", where, "design"
-	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign, ReasonVerifyRepeatedUnfixed:
-		return "waits on work", where, "design"
-	case ReasonFilingRead:
-		return "waits on work", where, item.SeatScout
-	default:
-		// A reason with a recorded rule and no case above is shown by that rule. Only a
-		// reason with no rule at all is a run to diagnose.
-		if rule := holdrules.For(d.Reason); rule != holdrules.Unknown {
-			return rule.Class, rule.Where, rule.Mover
-		}
-		return "needs a cause", "lane", "diagnose the run; tillr drain retry --help"
-	}
-}
-
-func splitDeferredRuns(deferredBy string) []string {
-	if strings.TrimSpace(deferredBy) == "" {
-		return nil
-	}
-	parts := strings.Split(deferredBy, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
-// candidateWaitingFor describes what an idle candidate is waiting for when nothing
-// is currently acting on it, so drain why does not name the finished run as mover.
-func candidateWaitingFor(work *pendingWork, d Decision, judgeMode string) string {
-	blockAnswer := d.BlockConflict != nil && d.BlockConflict.TriageVersion == ""
-	if work != nil && work.Candidate != nil && work.Candidate.BlockConflict != nil && work.Candidate.BlockConflict.TriageVersion == "" {
-		blockAnswer = true
-	}
-	if work != nil {
-		switch {
-		case work.Candidate != nil && work.Candidate.NoChange != nil:
-			return "waiting for no-change verification"
-		case work.RepairHold != nil || (work.ConflictTrunkSHA != "" && (work.Candidate == nil || work.Candidate.BaseRef == "")):
-			return "waiting for conflict repair"
-		case work.Gated:
-			if blockAnswer {
-				return "waiting for landing and block-answer recording"
-			}
-			return "waiting for landing"
-		}
-	}
-	if blockAnswer {
-		return "waiting for gate and block-answer recording"
-	}
-	if judgeMode == "agent" {
-		return "waiting for judge"
-	}
-	return "waiting for gate"
-}
-
-func nextActorAction(mover string) string {
-	for _, prefix := range []string{"the owner; ", "owner; ", "the operator; ", "operator; ", "operator: ", "design seat; ", "drain; "} {
-		mover = strings.TrimPrefix(mover, prefix)
-	}
-	switch mover {
-	case "owner", "the owner", "operator", "the operator":
-		return "resolve the recorded hold"
-	case "plan", "design":
-		return "resolve the recorded planning hold"
-	default:
-		return mover
-	}
-}
-
-// String prints a deterministic single-line summary, including every held reason.
-func (s WhySummary) String() string {
-	keys := make([]string, 0, len(s.Held))
-	for reason := range s.Held {
-		keys = append(keys, reason)
-	}
-	sort.Strings(keys)
-	counts := []string{}
-	for _, reason := range keys {
-		counts = append(counts, fmt.Sprintf("%s=%d", reason, s.Held[reason]))
-	}
-	notDueClause := ""
-	if s.NotDue > 0 {
-		notDueClause = fmt.Sprintf("; not-due %d", s.NotDue)
-	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
-}
-
-func formatShortDuration(ms int64) string {
-	const (
-		dayMs  = 24 * 60 * 60 * 1000
-		hourMs = 60 * 60 * 1000
-		minMs  = 60 * 1000
-		secMs  = 1000
-	)
-	switch {
-	case ms%dayMs == 0:
-		return fmt.Sprintf("%dd", ms/dayMs)
-	case ms%hourMs == 0:
-		return fmt.Sprintf("%dh", ms/hourMs)
-	case ms%minMs == 0:
-		return fmt.Sprintf("%dm", ms/minMs)
-	case ms%secMs == 0:
-		return fmt.Sprintf("%ds", ms/secMs)
-	default:
-		return fmt.Sprintf("%dms", ms)
-	}
-}
-
-// handActionsLine names each kind with a recorded hand action today, or "none".
-func (s WhySummary) handActionsLine() string {
-	c := handaction.Counts{}
-	for key, n := range s.HandActions {
-		if kind, err := handaction.Parse(key); err == nil && kind != 0 {
-			c[kind] = n
-		}
-	}
-	return c.Summary()
-}
-
-// loopOwnerQuestion is the last question the loop wrote into a conflict for the owner
-// (generatedQuestion, generatedRepeatQuestion): the paragraph that starts with
-// "Question for the owner". Empty when the conflict carries none.
-func loopOwnerQuestion(text string) string {
-	i := strings.LastIndex(text, "Question for the owner")
-	if i < 0 {
-		return ""
-	}
-	q := text[i:]
-	if end := strings.Index(q, "\n\n"); end >= 0 {
-		q = q[:end]
-	}
-	return strings.TrimSpace(q)
 }
 
 type reportedWorker struct {
@@ -2151,38 +1676,6 @@ func reportLiveWorkers(r *store.Reader, work *pendingWork, d Decision, at time.T
 
 // Session ordering is not evidence of a takeover or a decision not to take
 // over. ended_at is when the old session was observed to end, possibly later.
-func segmentPredatesReplacement(r *store.Reader, current *liveLoopSession, dispatchID string, segmentStartedAt int64) (bool, error) {
-	if current == nil || current.id == dispatchID || segmentStartedAt == 0 || segmentStartedAt >= current.startedAt {
-		return false, nil
-	}
-	var prior bool
-	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM drain_sessions WHERE session_id = ? AND started_at <= ? AND ended_at IS NOT NULL)`, dispatchID, segmentStartedAt).Scan(&prior)
-	return prior, err
-}
-
-// With a locally observed prior segment, distinct local process identities
-// distinguish its owner from the replacement, even if the replacement recorded
-// the old session's end after starting. For the same process identity, require
-// the closed-before-open session boundary of an in-place exec.
-func confirmedReplacement(segmentOwner *LoopOwner, endedAt sql.NullInt64, current *liveLoopSession) bool {
-	return segmentOwner != nil && current != nil && endedAt.Valid &&
-		segmentOwner.Domain == current.owner.Domain && segmentOwner.UID == current.owner.UID &&
-		(*segmentOwner != current.owner || endedAt.Int64 <= current.startedAt)
-}
-
-type liveLoopSession struct {
-	id              string
-	startedAt       int64
-	lanes           []string
-	owner           LoopOwner
-	processPriority *ProcessPrioritySummary
-}
-
-type activeRestartBlocker struct {
-	name      string
-	startedAt time.Time
-}
-
 func activeCandidateGateStart(root, storePath, worktree, runID string) (time.Time, bool) {
 	if runID == "" {
 		return time.Time{}, false
@@ -2218,7 +1711,7 @@ func activeRestartBlockers(r *store.Reader, root, storePath string, loop *liveLo
 		if work.Examining && owner == nil {
 			owner = work.Owner
 		}
-		if owner == nil || *owner != loop.owner {
+		if owner == nil || *owner != loop.Owner {
 			continue
 		}
 		runID := work.Decision.RunRequest.RunID
@@ -2234,9 +1727,9 @@ func activeRestartBlockers(r *store.Reader, root, storePath string, loop *liveLo
 		if work.Decision.LaneID != "" {
 			name = fmt.Sprintf("gate %s on %s (%s)", work.Decision.ItemID, work.Decision.LaneID, runID)
 		}
-		blockers = append(blockers, activeRestartBlocker{name: name, startedAt: startedAt})
+		blockers = append(blockers, activeRestartBlocker{Name: name, StartedAt: startedAt})
 	}
-	rows, err := r.Query(`SELECT COALESCE(object_id, ''), ts, payload FROM events WHERE kind = ? AND ts >= ? ORDER BY seq ASC`, HeavyProgressKind, loop.startedAt)
+	rows, err := r.Query(`SELECT COALESCE(object_id, ''), ts, payload FROM events WHERE kind = ? AND ts >= ? ORDER BY seq ASC`, HeavyProgressKind, loop.StartedAt)
 	if err != nil {
 		if !strings.Contains(err.Error(), "no such table") {
 			return nil, readFailure(err)
@@ -2264,7 +1757,7 @@ func activeRestartBlockers(r *store.Reader, root, storePath string, loop *liveLo
 				if fact.TipSHA != "" {
 					name = fmt.Sprintf("trunk proof at %s", shortSHA(fact.TipSHA))
 				}
-				activeProofs[trunkID] = activeRestartBlocker{name: name, startedAt: time.UnixMilli(ts).UTC()}
+				activeProofs[trunkID] = activeRestartBlocker{Name: name, StartedAt: time.UnixMilli(ts).UTC()}
 			case "ended":
 				delete(activeProofs, trunkID)
 			}
@@ -2279,60 +1772,32 @@ func activeRestartBlockers(r *store.Reader, root, storePath string, loop *liveLo
 		}
 	}
 	sort.Slice(blockers, func(i, j int) bool {
-		if !blockers[i].startedAt.Equal(blockers[j].startedAt) {
-			return blockers[i].startedAt.Before(blockers[j].startedAt)
+		if !blockers[i].StartedAt.Equal(blockers[j].StartedAt) {
+			return blockers[i].StartedAt.Before(blockers[j].StartedAt)
 		}
-		return blockers[i].name < blockers[j].name
+		return blockers[i].Name < blockers[j].Name
 	})
 	return blockers, nil
 }
 
-func joinRestartBlockerNames(blockers []activeRestartBlocker) string {
-	names := make([]string, len(blockers))
-	for i, b := range blockers {
-		names[i] = b.name
-	}
-	return strings.Join(names, ", ")
-}
-
-func restartCommand(storePath string) string {
-	if storePath == "" {
-		return "tillr drain restart"
-	}
-	if strings.IndexFunc(storePath, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_@%+=:,./-", r))
-	}) == -1 {
-		return "tillr drain restart --store " + storePath
-	}
-	return "tillr drain restart --store '" + strings.ReplaceAll(storePath, "'", "'\"'\"'") + "'"
-}
-
-// staleLoopBuild compares the loop session's start with the mtime of the
-// executable serving why. This is the installed build the operator invoked;
-// resolving it again through the launcher could itself build a different one.
-// When no restart request is pending, why reports the alarm with the restart
-// command. When a restart request is pending, why reports a status line while
-// waiting behind a gate or proof that was already running when the request was
-// filed; if a gate or proof started after the request is running, the alarm
-// stands and names it.
 func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSession, works map[string]*pendingWork) (*alarms.Alarm, string, error) {
 	if loop == nil {
 		return nil, "", nil
 	}
 	here, err := currentLoopOwner()
-	if err != nil || loop.owner.Domain != here.Domain || loop.owner.UID != here.UID {
+	if err != nil || loop.Owner.Domain != here.Domain || loop.Owner.UID != here.UID {
 		return nil, "", nil // The recorded PID does not identify a process we can inspect here.
 	}
-	started := time.UnixMilli(loop.startedAt).UTC()
+	started := time.UnixMilli(loop.StartedAt).UTC()
 	installed, err := os.Stat("/proc/self/exe")
 	if err != nil || !installed.ModTime().After(started) {
 		return nil, "", nil
 	}
-	image, err := os.Stat(fmt.Sprintf("/proc/%d/exe", loop.owner.PID))
+	image, err := os.Stat(fmt.Sprintf("/proc/%d/exe", loop.Owner.PID))
 	if err != nil || os.SameFile(image, installed) {
 		return nil, "", nil // A changed timestamp alone does not make the running build stale.
 	}
-	if dead, err := ownerDead(&loop.owner, here); err != nil || dead {
+	if dead, err := ownerDead(&loop.Owner, here); err != nil || dead {
 		return nil, "", nil // Recheck identity after reading the process's executable.
 	}
 	installedAt := installed.ModTime().UTC()
@@ -2356,7 +1821,7 @@ func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSessi
 	}
 	var starving, waiting []activeRestartBlocker
 	for _, b := range blockers {
-		if b.startedAt.After(req.At) {
+		if b.StartedAt.After(req.At) {
 			starving = append(starving, b)
 		} else {
 			waiting = append(waiting, b)
@@ -2384,175 +1849,6 @@ func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSessi
 
 // ErrLoopPresenceUnknown is returned when LiveLoopLanes or LiveLoopProcessPriority
 // cannot check whether a recorded loop session's process is still live.
-var ErrLoopPresenceUnknown = errors.New("loop presence unknown")
-
-// LiveLoopLanes returns the lane set recorded by a currently live loop session for
-// storePath, if any.
-func LiveLoopLanes(r *store.Reader, storePath string, now time.Time) ([]string, bool, error) {
-	s, err := findLiveLoopSession(r, storePath, now)
-	if s == nil {
-		return nil, false, err
-	}
-	return s.lanes, true, nil
-}
-
-// LiveLoopProcessPriority returns the process priority summary recorded by a currently
-// live loop session for storePath, if any.
-func LiveLoopProcessPriority(r *store.Reader, storePath string, now time.Time) (*ProcessPrioritySummary, bool, error) {
-	s, err := findLiveLoopSession(r, storePath, now)
-	if s == nil || s.processPriority == nil {
-		return nil, false, err
-	}
-	return s.processPriority, true, nil
-}
-
-func findLiveLoopSession(r *store.Reader, storePath string, now time.Time) (*liveLoopSession, error) {
-	rows, err := r.Query(`SELECT session_id, started_at, loop_owner, next_pass_at, COALESCE(lanes, ''), COALESCE(process_priority, '') FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL ORDER BY started_at DESC, rowid DESC`)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	type candidate struct {
-		id          string
-		startedAt   int64
-		ownerRaw    string
-		nextPassAt  int64
-		lanesRaw    string
-		priorityRaw string
-	}
-	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.id, &c.startedAt, &c.ownerRaw, &c.nextPassAt, &c.lanesRaw, &c.priorityRaw); err != nil {
-			rows.Close()
-			return nil, readFailure(err)
-		}
-		candidates = append(candidates, c)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, readFailure(err)
-	}
-	rows.Close()
-
-	here, hereErr := currentLoopOwner()
-	identity, idErr := processStoreIdentity(storePath)
-	for _, c := range candidates {
-		if c.lanesRaw == "" {
-			continue
-		}
-		var lanes []string
-		if err := json.Unmarshal([]byte(c.lanesRaw), &lanes); err != nil {
-			return nil, readFailure(fmt.Errorf("decode drain_sessions.lanes for %s: %w", c.id, err))
-		}
-		if lanes == nil {
-			continue
-		}
-		var owner LoopOwner
-		if err := json.Unmarshal([]byte(c.ownerRaw), &owner); err != nil {
-			return nil, readFailure(fmt.Errorf("decode drain_sessions.loop_owner for %s: %w", c.id, err))
-		}
-		var procPriority *ProcessPrioritySummary
-		if c.priorityRaw != "" {
-			var parsed ProcessPrioritySummary
-			if err := json.Unmarshal([]byte(c.priorityRaw), &parsed); err != nil {
-				return nil, readFailure(fmt.Errorf("decode drain_sessions.process_priority for %s: %w", c.id, err))
-			}
-			if parsed.Mechanism != "" {
-				procPriority = &parsed
-			}
-		}
-		session := &liveLoopSession{id: c.id, startedAt: c.startedAt, lanes: lanes, owner: owner, processPriority: procPriority}
-		if hereErr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, hereErr)
-		}
-		if owner.Domain == here.Domain && owner.UID == here.UID {
-			dead, err := ownerDead(&owner, here)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, err)
-			}
-			if !dead {
-				return session, nil
-			}
-			continue
-		}
-		if !presence.SameBoot(owner.Domain, here.Domain) {
-			// A session recorded before this boot cannot be live, whatever its grace.
-			continue
-		}
-		if idErr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, idErr)
-		}
-		if identity != "" {
-			state, err := openForWriting(loopPresencePath(identity, owner))
-			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, err)
-			}
-			if state == streamWritten {
-				return session, nil
-			}
-			if state == streamUnwritten {
-				continue
-			}
-		}
-		if now.UnixMilli() <= c.nextPassAt+SessionGrace.Milliseconds() {
-			return session, nil
-		}
-	}
-	return nil, nil
-}
-
-// laneWaitHolders names the holders in offer order, excluding desks and
-// express lanes an ordinary item cannot take (the same eligibility as freeLane).
-func laneWaitHolders(offered []string, express bool, busy map[string]bool, works map[string]*pendingWork, leases []LaneLease, assigned, reserved map[string]string) []string {
-	var waits []string
-	seen := map[string]bool{}
-	for _, lane := range offered {
-		if seen[lane] || strings.HasPrefix(lane, "desk-") || (!express && isExpressLane(lane)) {
-			continue
-		}
-		seen[lane] = true
-		var holders []string
-		if busy[lane] {
-			for id, work := range works {
-				if work.Done || work.LaneReleased || work.Decision.LaneID != lane {
-					continue
-				}
-				holder := "unfinished work for " + id
-				if req := work.Decision.RunRequest; req != nil && req.RunID != "" {
-					holder += " (run " + req.RunID + ")"
-				}
-				holders = append(holders, holder)
-			}
-			sort.Strings(holders)
-			for _, lease := range leases {
-				if lease.LaneID != lane {
-					continue
-				}
-				// A lease with no expiry can be an examination or an unbounded run.
-				holder := "active lease"
-				if lease.LeasedUntil != nil {
-					holder = "run lease"
-				}
-				if lease.RunID != "" {
-					holder += " for " + lease.RunID
-				}
-				holders = append(holders, holder)
-			}
-		}
-		if id := assigned[lane]; id != "" {
-			holders = append(holders, "earlier planned item "+id)
-		} else if id := reserved[lane]; id != "" {
-			holders = append(holders, "reserved for "+id)
-		}
-		if len(holders) == 0 {
-			waits = append(waits, lane+" is unavailable in this plan")
-		} else {
-			waits = append(waits, lane+" held by "+strings.Join(holders, " and "))
-		}
-	}
-	return waits
-}
-
 func refusedLaneWaits(configured []string, express bool, refused map[string]laneRefusal) []string {
 	var waits []string
 	for _, lane := range configured {
@@ -2711,7 +2007,7 @@ func decoratePathHolds(answer *WhyAnswer) {
 		}
 		what := fmt.Sprintf("%s holds %s", d.DeferredBy, strings.Join(d.ContendedPaths, ", "))
 		row.Why = ReasonPathHeld + ": " + what
-		row.tableReason = row.Why
+		row.SetTableReason(row.Why)
 	}
 }
 
@@ -2747,9 +2043,9 @@ func decorateReadyStepHolds(answer *WhyAnswer, holds map[string]readystephold.Ho
 				}
 				base := row.TableReason()
 				if base != "" {
-					row.tableReason = base + "; " + note
+					row.SetTableReason(base + "; " + note)
 				} else {
-					row.tableReason = note
+					row.SetTableReason(note)
 				}
 			}
 			continue
@@ -2802,9 +2098,9 @@ func decorateReadyStepHolds(answer *WhyAnswer, holds map[string]readystephold.Ho
 		}
 		base := row.TableReason()
 		if base != "" {
-			row.tableReason = base + "; " + suffix
+			row.SetTableReason(base + "; " + suffix)
 		} else {
-			row.tableReason = suffix
+			row.SetTableReason(suffix)
 		}
 	}
 }
@@ -2920,7 +2216,7 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 		} else {
 			row.Why = ReasonForkHeld + ": " + what
 		}
-		row.tableReason = ReasonForkHeld + ": " + what
+		row.SetTableReason(ReasonForkHeld + ": " + what)
 		row.Mover = mover
 	}
 }
@@ -2961,7 +2257,7 @@ func applyQuestionHolds(r *store.Reader, root string, questions QuestionSource, 
 			return err
 		}
 		row.Why = res.Reason + ": " + res.Why
-		row.tableReason = row.Why
+		row.SetTableReason(row.Why)
 		row.Mover = res.Mover
 		row.CyclePath = res.CyclePath
 		row.MissingTarget = res.MissingTarget
@@ -3097,7 +2393,7 @@ func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSum
 				row.Class = "needs you"
 				row.Mover = "owner; deferred follow-up closed without owner release"
 				row.Why = fmt.Sprintf("deferred follow-up closed without owner release (from %s: %s)", orig.OriginItemID, orig.CaseText)
-				row.tableReason = row.Why
+				row.SetTableReason(row.Why)
 			}
 		}
 		if sum, ok := summaries[row.ItemID]; ok {
@@ -3112,10 +2408,10 @@ func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSum
 				row.Class = "needs you"
 				row.Mover = "owner; deferred follow-up closed without owner release: " + strings.Join(ids, ", ")
 				row.Why = "deferred follow-up closed without owner release: " + strings.Join(ids, ", ")
-				row.tableReason = row.Why
+				row.SetTableReason(row.Why)
 			} else if row.State == StateLanded && sum.Summary != "" {
 				row.Why = sum.Summary
-				row.tableReason = sum.Summary
+				row.SetTableReason(sum.Summary)
 			}
 		}
 	}
@@ -3243,48 +2539,4 @@ func ConflictStateHandlers() map[string]escalation.HandlerRef {
 		"question": {Doc: "migrate the owner question onto the published question", Fn: (*Loop).migrateOwnerQuestions},
 		"answered": {Doc: "sync the answer block back onto the item", Fn: (*Loop).syncAnswerBlock},
 	}
-}
-
-// routeBoundaryNoSplit presents a boundary-scope-escape hold whose design answer was
-// SPLIT-ANSWER: no-split on the unified ladder: the whale when one is attached, the
-// owner otherwise. ok is false for any other hold.
-func routeBoundaryNoSplit(r *store.Reader, d Decision, noSplit map[string]item.SplitCall) (class, where, mover string, ok bool, err error) {
-	if d.Reason != ReasonBoundaryScopeEscape {
-		return "", "", "", false, nil
-	}
-	if _, answered := noSplit[d.ItemID]; !answered {
-		return "", "", "", false, nil
-	}
-	whale, err := escalation.WhaleActiveInReader(r)
-	if err != nil {
-		return "", "", "", false, err
-	}
-	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID)
-	return class, where, mover, true, nil
-}
-
-func explainHoldRetryStatus(state holdlifecycle.State, d Decision, work *pendingWork, retryLaneWait bool) holdlifecycle.ExplainStatusOutput {
-	in := holdlifecycle.ExplainStatusInput{
-		ItemID:          d.ItemID,
-		Action:          d.Action,
-		Reason:          d.Reason,
-		RetryID:         d.RetryID,
-		SupersedesRunID: d.SupersedesRunID,
-		LaneID:          d.LaneID,
-		RetryLaneWait:   retryLaneWait,
-	}
-	if work != nil {
-		in.HasWork = true
-		in.WorkDone = work.Done
-		in.WorkHasCandidate = work.Candidate != nil
-		if work.Decision.RunRequest != nil {
-			in.WorkRunID = work.Decision.RunRequest.RunID
-		}
-	}
-	res, err := holdlifecycle.Step(context.Background(), state, holdlifecycle.EventExplainStatus, in, holdlifecycle.DefaultHandlers{})
-	if err != nil {
-		return holdlifecycle.ExplainStatusOutput{}
-	}
-	out, _ := res.Output.(holdlifecycle.ExplainStatusOutput)
-	return out
 }

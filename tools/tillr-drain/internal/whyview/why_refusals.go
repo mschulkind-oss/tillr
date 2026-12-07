@@ -1,20 +1,22 @@
-package drain
+package whyview
 
 import (
 	"database/sql"
 	"encoding/json"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func readWhyRefusals(r *store.Reader) (map[string]map[string]int, error) {
+func ReadWhyRefusals(r *store.Reader) (map[string]map[string]int, error) {
 	rows, err := r.Query(`SELECT COALESCE(NULLIF(json_extract(e.payload,'$.item_id'),''), runs.item_id,
  CASE WHEN e.object_type='item' THEN e.object_id END) AS item,
  json_extract(e.payload,'$.step') AS step, COUNT(*)
  FROM events e LEFT JOIN runs ON e.object_type='run' AND runs.run_id=e.object_id
  WHERE e.kind=? AND step IN (?,?,?,?) AND item IS NOT NULL GROUP BY item, step`,
-		RefusalKind, RefusalVerifyNotDone, RefusalGate, RefusalFence, RefusalConflict)
+		storelog.RefusalKind, runhistory.RefusalVerifyNotDone, runhistory.RefusalGate, runhistory.RefusalFence, runhistory.RefusalConflict)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +36,7 @@ func readWhyRefusals(r *store.Reader) (map[string]map[string]int, error) {
 	return out, rows.Err()
 }
 
-func readWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]map[string]int, error) {
+func ReadWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]map[string]int, error) {
 	out := map[string]map[string]int{}
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return out, nil
@@ -79,7 +81,7 @@ func readWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
 	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, RefusalKind)
+	events, err := r.EventsForObjects(0, objectIDs, storelog.RefusalKind)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +98,7 @@ func readWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 			}
 			batch := itemIDs[start:end]
 			args := make([]any, 0, 1+len(batch))
-			args = append(args, RefusalKind)
+			args = append(args, storelog.RefusalKind)
 			for _, id := range batch {
 				args = append(args, id)
 			}
@@ -125,7 +127,7 @@ func readWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 					continue
 				}
 				switch p.Step {
-				case RefusalVerifyNotDone, RefusalGate, RefusalFence, RefusalConflict:
+				case runhistory.RefusalVerifyNotDone, runhistory.RefusalGate, runhistory.RefusalFence, runhistory.RefusalConflict:
 				default:
 					continue
 				}
@@ -160,7 +162,7 @@ func readWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 			continue
 		}
 		switch p.Step {
-		case RefusalVerifyNotDone, RefusalGate, RefusalFence, RefusalConflict:
+		case runhistory.RefusalVerifyNotDone, runhistory.RefusalGate, runhistory.RefusalFence, runhistory.RefusalConflict:
 		default:
 			continue
 		}
