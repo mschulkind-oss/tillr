@@ -410,6 +410,14 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
+- [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](../design/gate-non-ancestor-precondition.md)
+  ([build plan](../design/gate-non-ancestor-precondition-plan.md)): closes pre-gate ancestry
+  bypasses (`nonLanding`, `BaseRef`, `early`, `fixer`/`remote-sync`, and bound `WorkerHeadSHA`/fork/reattach
+  guards) and classifies `tillr-gate` exit `4` (`--base must resolve to an ancestor of --head`) as
+  a non-retryable `candidate-record-mismatch` fault so off-base candidates replay onto their
+  recorded base where safe or hold on the first failure instead of looping on `gate-no-verdict`
+  (`gna1`–`gna2`, zero open-question waits).
+
 20. [Why the drain cannot yet run a night alone](../design/unattended-drain.md): eight structural
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
     Its next step is its implementation plan.
