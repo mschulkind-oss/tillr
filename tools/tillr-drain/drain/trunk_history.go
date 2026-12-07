@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -227,12 +228,16 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 				return h, err
 			}
 		}
-		if _, err := l.git(ctx, l.cfg.Root, "update-ref", observedTrunkRef, tip); err != nil {
-			return h, err
+		if obsOut, obsErr, obsHandled := boundaryPkg.RevParseFast(l.cfg.Root, "rev-parse", "--verify", "--quiet", observedTrunkRef); !obsHandled || obsErr != nil || strings.TrimSpace(obsOut) != tip {
+			if _, err := l.git(ctx, l.cfg.Root, "update-ref", observedTrunkRef, tip); err != nil {
+				return h, err
+			}
 		}
 		if h.Lost == "" {
-			if _, err := l.git(ctx, l.cfg.Root, "update-ref", "-d", lostTrunkRef); err != nil {
-				return h, err
+			if _, lostErr, lostHandled := boundaryPkg.RevParseFast(l.cfg.Root, "rev-parse", "--verify", "--quiet", lostTrunkRef); !lostHandled || lostErr == nil {
+				if _, err := l.git(ctx, l.cfg.Root, "update-ref", "-d", lostTrunkRef); err != nil {
+					return h, err
+				}
 			}
 		}
 		// Git and ref pins are complete before acquiring the SQLite writer.

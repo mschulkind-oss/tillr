@@ -88,6 +88,7 @@ func TestJudgeDefectiveRefusals(t *testing.T) {
 }
 
 func TestJudgeFailingDispositions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		verdicts []string
@@ -109,6 +110,7 @@ func TestJudgeFailingDispositions(t *testing.T) {
 				name += "-reversed"
 			}
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f, l, s := judgeRouteFixture(t, "pass")
 				l.cfg.Policy.Seats["design"] = "reviewer"
 				trunk := runGit(t, f.root, "rev-parse", "HEAD")

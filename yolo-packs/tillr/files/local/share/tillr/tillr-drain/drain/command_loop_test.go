@@ -66,25 +66,32 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 
 func commandLoopFixture(t *testing.T, mode, access string, commandFirst bool) (refusalLoopFixture, *Loop, *commandSteps) {
 	f, l, _ := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
-		script := `import os, sys, subprocess, time
-mode=sys.argv[1]
-if mode=='write' or mode=='dirty' or mode=='escape-commit':
-    open('tools/item-a/generated.txt','w').write('generated\n')
-    if mode!='dirty':
-        subprocess.run(['git','add','.'],check=True)
-        subprocess.run(['git','commit','-qm','regenerate'],check=True)
-if mode=='wall': time.sleep(10)
-if mode=='report-pass': print('RESULT: failed')
-if mode=='report-blocked-pass': print('RESULT: blocked')
-if mode=='report-fail': print('RESULT: done')
-sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
+		script := `#!/bin/sh
+mode="$1"
+if [ "$mode" = "write" ] || [ "$mode" = "dirty" ] || [ "$mode" = "escape-commit" ]; then
+  printf 'generated\n' > tools/item-a/generated.txt
+  if [ "$mode" != "dirty" ]; then
+    git add .
+    git commit -qm regenerate
+  fi
+fi
+if [ "$mode" = "wall" ]; then sleep 10; fi
+if [ "$mode" = "report-pass" ]; then echo 'RESULT: failed'; fi
+if [ "$mode" = "report-blocked-pass" ]; then echo 'RESULT: blocked'; fi
+if [ "$mode" = "report-fail" ]; then echo 'RESULT: done'; fi
+if [ "$mode" = "fail" ] || [ "$mode" = "report-fail" ]; then exit 1; fi
+if [ "$mode" = "fault" ]; then exit 2; fi
+exit 0
 `
-		scriptPath := filepath.Join(f.root, "tools/item-a/check.py")
+		scriptPath := filepath.Join(f.root, "tools/item-a/check.sh")
 		if err := os.MkdirAll(filepath.Dir(scriptPath), 0755); err != nil {
 			t.Fatal(err)
 		}
 		writeForkFile(t, scriptPath, script)
-		argv := []string{"python3", scriptPath, mode}
+		if err := os.Chmod(scriptPath, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		argv := []string{scriptPath, mode}
 		if mode == "missing" {
 			argv = []string{filepath.Join(f.root, "does-not-exist")}
 		}
@@ -115,10 +122,12 @@ sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
 }
 
 func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
+	t.Parallel()
 	// An exit-2 "fault" mode is not repeated here: the unopted exit-77 case below asserts the
 	// same command-fault hold, and "missing" and "wall" cover the two other fault causes.
 	for _, mode := range []string{"pass", "report-pass", "report-blocked-pass", "fail", "report-fail", "missing", "wall", "write", "dirty", "escape-commit"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			access := "read_only"
 			if mode == "write" || mode == "dirty" {
 				access = "write"

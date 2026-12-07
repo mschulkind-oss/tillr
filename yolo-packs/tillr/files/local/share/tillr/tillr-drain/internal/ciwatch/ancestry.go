@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -44,6 +45,9 @@ func isAncestor(ctx context.Context, gitDir, ancestorSHA, descendantSHA string) 
 	}
 	if ancestorSHA == descendantSHA {
 		return true, nil
+	}
+	if _, err, handled := heavy.RevParseFast(gitDir, "merge-base", "--is-ancestor", ancestorSHA, descendantSHA); handled {
+		return err == nil, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", gitDir, "merge-base", "--is-ancestor", ancestorSHA, descendantSHA)
 	err := cmd.Run()

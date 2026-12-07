@@ -64,8 +64,14 @@ func keptPieceCandidate(p *planner, itemID, runID string) *RetryCandidate {
 		return nil
 	}
 	// The kept pieces must be a line from the item base through the piece's start.
+	isAncestor := func(anc, desc string) bool {
+		if _, ferr, handled := boundaryPkg.RevParseFast(p.DocumentRoot, "merge-base", "--is-ancestor", anc, desc); handled {
+			return ferr == nil
+		}
+		return exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", anc, desc).Run() == nil
+	}
 	for _, pair := range [][2]string{{base, nodeBase}, {nodeBase, head}} {
-		if exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", pair[0], pair[1]).Run() != nil {
+		if !isAncestor(pair[0], pair[1]) {
 			return nil
 		}
 	}
@@ -78,7 +84,7 @@ func keptPieceCandidate(p *planner, itemID, runID string) *RetryCandidate {
 	if tip == "" {
 		tip = git("rev-parse", "--verify", "--quiet", trunkBranchFor(p.DocumentRoot)+"^{commit}")
 	}
-	if tip == "" || tip == base || exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", tip, base).Run() == nil {
+	if tip == "" || tip == base || isAncestor(tip, base) {
 		return c
 	}
 	// The trunk moved past the kept work's base: replay the earlier pieces, then the

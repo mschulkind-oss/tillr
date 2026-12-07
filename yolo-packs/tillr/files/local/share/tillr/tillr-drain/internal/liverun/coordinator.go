@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -482,6 +483,12 @@ func (c *Coordinator) resolveTargetTip(ctx context.Context, lastSHA string) stri
 	}
 	tip := strings.TrimSpace(out)
 	if tip == "" || tip == lastSHA {
+		return lastSHA
+	}
+	if _, err, handled := heavy.RevParseFast(c.cfg.Root, "merge-base", "--is-ancestor", lastSHA, tip); handled {
+		if err == nil {
+			return tip
+		}
 		return lastSHA
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", c.cfg.Root, "merge-base", "--is-ancestor", lastSHA, tip)

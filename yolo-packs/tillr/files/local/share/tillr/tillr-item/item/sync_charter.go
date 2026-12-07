@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -52,8 +53,14 @@ func syncCharter(ctx context.Context, r *store.Reader, tx *store.Tx, root, trunk
 		}
 	}
 	if !hasCharter {
-		lsCmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", trunkRef, "--", CharterRelPath)
-		lsOut, lsErr := lsCmd.Output()
+		var lsOut []byte
+		var lsErr error
+		if fastOut, ferr, handled := heavy.RevParseFast(root, "ls-tree", "-z", trunkRef, "--", CharterRelPath); handled {
+			lsOut, lsErr = []byte(fastOut), ferr
+		} else {
+			lsCmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", trunkRef, "--", CharterRelPath)
+			lsOut, lsErr = lsCmd.Output()
+		}
 		if lsErr != nil || len(bytes.TrimSpace(lsOut)) == 0 {
 			if fastOK && lsErr == nil {
 				storeCommitHasPath(commonDir, trunkSHA, CharterRelPath, false)

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/heavy"
 )
 
 const (
@@ -188,6 +190,9 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 func isAncestor(ctx context.Context, root, ancestor, descendant string) bool {
 	if ancestor == "" || descendant == "" {
 		return false
+	}
+	if _, err, handled := heavy.RevParseFast(root, "merge-base", "--is-ancestor", ancestor, descendant); handled {
+		return err == nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant)
 	return cmd.Run() == nil

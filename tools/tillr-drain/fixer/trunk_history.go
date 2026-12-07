@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"os/exec"
 	"strings"
 
@@ -54,6 +55,9 @@ func ReadTrunkHistory(r *store.Reader) (TrunkHistory, error) {
 // A negative ancestry answer is not a Git failure. Missing objects and other Git
 // errors refuse observation rather than fabricating a rewrite.
 func TrunkAncestor(ctx context.Context, root, old, tip string) (bool, error) {
+	if _, err, handled := heavy.RevParseFast(root, "merge-base", "--is-ancestor", old, tip); handled {
+		return err == nil, nil
+	}
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", old, tip)
 	cmd.Env = BoundaryGitEnv()
 	out, err := cmd.CombinedOutput()

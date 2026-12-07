@@ -272,6 +272,9 @@ func isAncestorCommit(ctx context.Context, repo, ancestorSHA, descendantSHA stri
 	if ancestorSHA == descendantSHA {
 		return true, nil
 	}
+	if _, err, handled := boundary.RevParseFast(repo, "merge-base", "--is-ancestor", ancestorSHA, descendantSHA); handled {
+		return err == nil, nil
+	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "merge-base", "--is-ancestor", ancestorSHA, descendantSHA)
 	err := cmd.Run()
 	if err == nil {

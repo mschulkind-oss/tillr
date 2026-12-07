@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -70,6 +71,22 @@ func GitLayoutFast(dir string) (gitDir, commonDir string, ok bool) {
 // the files git wrote, returning handled=false for any form it cannot answer with
 // certainty so the caller falls back to `git`.
 func RevParseFast(dir string, args ...string) (stdout string, err error, handled bool) {
+	if len(args) == 4 && args[0] == "merge-base" && args[1] == "--is-ancestor" {
+		isAnc, certain := isAncestorFast(dir, args[2], args[3])
+		if !certain {
+			return "", nil, false
+		}
+		if isAnc {
+			return "", nil, true
+		}
+		return "", errors.New("exit status 1"), true
+	}
+	if len(args) >= 4 && args[0] == "ls-tree" {
+		if out, ok := lsTreeSingleFast(dir, args[1:]); ok {
+			return out, nil, true
+		}
+		return "", nil, false
+	}
 	if len(args) == 3 && args[0] == "cat-file" && args[1] == "-e" {
 		if base, ok := strings.CutSuffix(args[2], "^{commit}"); ok && isHexSHA(base) {
 			if _, commonDir, ok := GitLayoutFast(dir); ok && isLooseCommit(commonDir, base) {
@@ -112,6 +129,15 @@ func RevParseFast(dir string, args ...string) (stdout string, err error, handled
 				return ".git\n", nil, true
 			}
 			return gitDir + "\n", nil, true
+		case "--git-common-dir":
+			gitDir, commonDir, ok := GitLayoutFast(dir)
+			if !ok {
+				return "", nil, false
+			}
+			if gitDir == commonDir {
+				return ".git\n", nil, true
+			}
+			return commonDir + "\n", nil, true
 		case "--show-prefix":
 			if _, _, ok := GitLayoutFast(dir); ok {
 				return "\n", nil, true
@@ -134,6 +160,13 @@ func RevParseFast(dir string, args ...string) (stdout string, err error, handled
 	switch len(rest) {
 	case 1:
 		rev = rest[0]
+	case 2:
+		if rest[0] == "--verify" {
+			verify = true
+			rev = rest[1]
+		} else {
+			return "", nil, false
+		}
 	case 3:
 		if (rest[0] == "--verify" && (rest[1] == "-q" || rest[1] == "--quiet")) ||
 			((rest[0] == "-q" || rest[0] == "--quiet") && rest[1] == "--verify") {
@@ -357,6 +390,7 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	// Case 2: empty prefix checks or loose-only refs/tillr walks.
 	var prefixes []string
 	var format string
+	var mergedTarget string
 	hasMerged := false
 	count1 := false
 	for _, a := range rest {
@@ -365,7 +399,11 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 			continue
 		}
 		if strings.HasPrefix(a, "--merged=") {
+			if hasMerged {
+				return "", false
+			}
 			hasMerged = true
+			mergedTarget = strings.TrimPrefix(a, "--merged=")
 			continue
 		}
 		if a == "--count=1" {
@@ -379,6 +417,14 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	}
 	if len(prefixes) == 0 {
 		return "", false
+	}
+	var mergedSHA string
+	if hasMerged {
+		var resolved bool
+		mergedSHA, resolved = resolveCommitSHA(gitDir, commonDir, mergedTarget)
+		if !resolved || !isLooseCommit(commonDir, mergedSHA) {
+			return "", false
+		}
 	}
 	packed, err := os.ReadFile(filepath.Join(commonDir, "packed-refs"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -400,7 +446,7 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	if allEmpty {
 		return "", true
 	}
-	if hasMerged || (format != "%(refname) %(objectname)" && format != "%(refname) %(objectname) %(symref)" && format != "%(refname)") {
+	if format != "%(refname) %(objectname)" && format != "%(refname) %(objectname) %(symref)" && format != "%(refname)" {
 		return "", false
 	}
 	type refEntry struct {
@@ -448,6 +494,19 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 			return "", false
 		}
 	}
+	if hasMerged {
+		filtered := refs[:0]
+		for _, r := range refs {
+			anc, certain := isAncestorFast(dir, r.sha, mergedSHA)
+			if !certain {
+				return "", false
+			}
+			if anc {
+				filtered = append(filtered, r)
+			}
+		}
+		refs = filtered
+	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].name < refs[j].name })
 	if count1 && len(refs) > 1 {
 		refs = refs[:1]
@@ -470,4 +529,221 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 		out.WriteByte('\n')
 	}
 	return out.String(), true
+}
+
+func resolveCommitSHA(gitDir, commonDir, rev string) (string, bool) {
+	if isHexSHA(rev) {
+		return rev, true
+	}
+	sha, found, certain := resolveRefFast(gitDir, commonDir, rev)
+	if !certain || !found {
+		return "", false
+	}
+	return sha, true
+}
+
+func readLooseCommitParents(commonDir, sha string) ([]string, bool) {
+	var buf [1024]byte
+	hdr, ok := readLooseObjectHeader(commonDir, sha, buf[:])
+	if !ok || !bytes.HasPrefix(hdr, []byte("commit ")) {
+		return nil, false
+	}
+	nul := bytes.IndexByte(hdr, 0)
+	if nul < 0 {
+		return nil, false
+	}
+	rest := hdr[nul+1:]
+	var parents []string
+	sawEnd := false
+	for len(rest) > 0 {
+		nl := bytes.IndexByte(rest, '\n')
+		if nl < 0 {
+			break
+		}
+		line := rest[:nl]
+		rest = rest[nl+1:]
+		if len(line) == 0 {
+			sawEnd = true
+			break
+		}
+		if p, ok := bytes.CutPrefix(line, []byte("parent ")); ok {
+			ps := string(p)
+			if !isHexSHA(ps) {
+				return nil, false
+			}
+			parents = append(parents, ps)
+		}
+	}
+	if !sawEnd {
+		return nil, false
+	}
+	return parents, true
+}
+
+func isAncestorFast(dir, ancRev, descRev string) (isAnc bool, certain bool) {
+	gitDir, commonDir, ok := GitLayoutFast(dir)
+	if !ok {
+		return false, false
+	}
+	ancSHA, ok := resolveCommitSHA(gitDir, commonDir, ancRev)
+	if !ok || !isLooseCommit(commonDir, ancSHA) {
+		return false, false
+	}
+	descSHA, ok := resolveCommitSHA(gitDir, commonDir, descRev)
+	if !ok || !isLooseCommit(commonDir, descSHA) {
+		return false, false
+	}
+	if ancSHA == descSHA {
+		return true, true
+	}
+	seen := map[string]bool{descSHA: true}
+	queue := []string{descSHA}
+	const maxSteps = 256
+	steps := 0
+	for ; len(queue) > 0 && steps < maxSteps; steps++ {
+		cur := queue[0]
+		queue = queue[1:]
+		parents, ok := readLooseCommitParents(commonDir, cur)
+		if !ok {
+			return false, false
+		}
+		for _, p := range parents {
+			if p == ancSHA {
+				return true, true
+			}
+			if !seen[p] {
+				seen[p] = true
+				queue = append(queue, p)
+			}
+		}
+	}
+	if len(queue) == 0 {
+		return false, true
+	}
+	return false, false
+}
+
+func lsTreeSingleFast(dir string, rest []string) (string, bool) {
+	zMode := false
+	nameOnly := false
+	i := 0
+	for i < len(rest) && strings.HasPrefix(rest[i], "-") && rest[i] != "--" {
+		switch rest[i] {
+		case "-z":
+			zMode = true
+		case "--name-only":
+			nameOnly = true
+		default:
+			return "", false
+		}
+		i++
+	}
+	if !zMode || i+2 >= len(rest) || rest[i+1] != "--" || i+3 != len(rest) {
+		return "", false
+	}
+	rev := rest[i]
+	rawPath := rest[i+2]
+	if strings.HasPrefix(rawPath, ":") {
+		return "", false
+	}
+	target := filepath.ToSlash(strings.TrimPrefix(rawPath, "./"))
+	if target == "" || target == "." ||
+		strings.HasPrefix(target, "/") || strings.HasSuffix(target, "/") ||
+		strings.Contains(target, "//") ||
+		strings.ContainsAny(target, "*?[") || strings.Contains(target, "..") {
+		return "", false
+	}
+	parts := strings.Split(target, "/")
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	gitDir, commonDir, ok := GitLayoutFast(dir)
+	if !ok {
+		return "", false
+	}
+	commitSHA, ok := resolveCommitSHA(gitDir, commonDir, rev)
+	if !ok || len(commitSHA) != 40 {
+		return "", false
+	}
+	treeSHA, ok := readLooseCommitTree(commonDir, commitSHA)
+	if !ok || len(treeSHA) != 40 {
+		return "", false
+	}
+	curTree := treeSHA
+	for idx, seg := range parts {
+		mode, entrySHA, found, certain := readLooseTreeEntry(commonDir, curTree, seg)
+		if !certain {
+			return "", false
+		}
+		if !found {
+			return "", true
+		}
+		if idx == len(parts)-1 {
+			if nameOnly {
+				return target + "\x00", true
+			}
+			objType := "blob"
+			if mode == "40000" || mode == "040000" {
+				objType = "tree"
+			} else if mode == "160000" {
+				objType = "commit"
+			}
+			if len(mode) == 5 {
+				mode = "0" + mode
+			}
+			return mode + " " + objType + " " + entrySHA + "\t" + target + "\x00", true
+		}
+		if mode != "40000" && mode != "040000" {
+			return "", true
+		}
+		curTree = entrySHA
+	}
+	return "", false
+}
+
+func readLooseTreeEntry(commonDir, treeSHA, name string) (mode, sha string, found, certain bool) {
+	if !isHexSHA(treeSHA) || len(treeSHA) != 40 {
+		return "", "", false, false
+	}
+	p := filepath.Join(commonDir, "objects", treeSHA[:2], treeSHA[2:])
+	f, err := os.Open(p)
+	if err != nil {
+		return "", "", false, false
+	}
+	defer f.Close()
+	zr, err := zlib.NewReader(f)
+	if err != nil {
+		return "", "", false, false
+	}
+	defer zr.Close()
+	raw, err := io.ReadAll(io.LimitReader(zr, 4<<20))
+	if err != nil {
+		return "", "", false, false
+	}
+	nul := bytes.IndexByte(raw, 0)
+	if nul < 0 || !bytes.HasPrefix(raw[:nul], []byte("tree ")) {
+		return "", "", false, false
+	}
+	data := raw[nul+1:]
+	for len(data) > 0 {
+		sp := bytes.IndexByte(data, ' ')
+		if sp <= 0 {
+			return "", "", false, false
+		}
+		entryMode := string(data[:sp])
+		rest := data[sp+1:]
+		entryNul := bytes.IndexByte(rest, 0)
+		if entryNul <= 0 || len(rest) < entryNul+1+20 {
+			return "", "", false, false
+		}
+		entryName := string(rest[:entryNul])
+		rawSHA := rest[entryNul+1 : entryNul+1+20]
+		data = rest[entryNul+1+20:]
+		if entryName == name {
+			return entryMode, hex.EncodeToString(rawSHA), true, true
+		}
+	}
+	return "", "", false, true
 }

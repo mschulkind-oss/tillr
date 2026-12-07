@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/disabledtests"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -139,10 +140,16 @@ func gitHeadHasPath(root, rel string) (bool, error) {
 			return has, nil
 		}
 	}
-	cmd := exec.Command("git", "-C", root, "ls-tree", "-z", "--name-only", "HEAD", "--", rel)
+	var out []byte
+	var err error
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	if fastOut, ferr, handled := heavy.RevParseFast(root, "ls-tree", "-z", "--name-only", "HEAD", "--", rel); handled {
+		out, err = []byte(fastOut), ferr
+	} else {
+		cmd := exec.Command("git", "-C", root, "ls-tree", "-z", "--name-only", "HEAD", "--", rel)
+		cmd.Stderr = &stderr
+		out, err = cmd.Output()
+	}
 	if err != nil {
 		return false, Externalf("git ls-tree HEAD -- %s: %v: %s", rel, err, strings.TrimSpace(stderr.String()))
 	}

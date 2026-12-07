@@ -320,8 +320,10 @@ func checkQuotaRefusedJudge(t *testing.T, evaluator bool) {
 }
 
 func TestJudgeRouteBeforeGate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"pass", "preflight", "not-done", "missing", "invalid", "dirty", "commit", "gate-fail", "land-fail", "mechanical"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, l, s := judgeRouteFixture(t, mode)
 			result := &LoopResult{}
 			passes := 3

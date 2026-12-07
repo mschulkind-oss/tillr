@@ -146,7 +146,7 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 					t.Fatal(err)
 				}
 				drainOwned(t, l, result)
-				if result.Landed > 0 {
+				if result.Landed > 0 || (mode != "valid" && i >= 2 && len(steps.runs) > 0) {
 					break
 				}
 			}

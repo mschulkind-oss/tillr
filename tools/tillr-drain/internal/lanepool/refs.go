@@ -137,7 +137,14 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 			}
 		}
 	}
-	if !preservedOnly && len(refs) != 0 {
+	hasRunRefs := false
+	for _, ref := range refs {
+		if strings.HasPrefix(ref.Ref, "refs/tillr/runs/") {
+			hasRunRefs = true
+			break
+		}
+	}
+	if !preservedOnly && hasRunRefs {
 		merged, err := git(ctx, req.Root, "for-each-ref", "--merged="+trunkRef, "--format=%(refname) %(objectname)", "refs/tillr/runs/")
 		if err != nil {
 			return nil, err

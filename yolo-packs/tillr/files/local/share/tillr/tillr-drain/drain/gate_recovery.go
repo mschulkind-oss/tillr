@@ -92,7 +92,15 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
 	}
-	currentDigest := l.installedGateDigest()
+	var digestCached string
+	var digestLoaded bool
+	getDigest := func() string {
+		if !digestLoaded {
+			digestCached = l.installedGateDigest()
+			digestLoaded = true
+		}
+		return digestCached
+	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -100,7 +108,7 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	var toClear []ItemFault
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
 		var err error
-		toClear, err = releasableGateFaults(tx, currentDigest)
+		toClear, err = releasableGateFaultsLazy(tx, getDigest)
 		return err
 	})
 	r.Close()
@@ -116,7 +124,7 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	var cleared []ItemFault
 	var clearedInstalled bool
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		current, err := releasableGateFaults(tx.Reader(), currentDigest)
+		current, err := releasableGateFaultsLazy(tx.Reader(), getDigest)
 		if err != nil {
 			return err
 		}
@@ -139,7 +147,8 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err == nil {
+	if err == nil && len(cleared) > 0 {
+		currentDigest := getDigest()
 		for _, f := range cleared {
 			if currentDigest != "" && f.GateDigest != "" && f.GateDigest != currentDigest {
 				l.reportf("loop: cleared %s hold on %s: installed tillr-gate digest advanced (%s -> %s)\n",
@@ -153,7 +162,7 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	return err
 }
 
-func releasableGateFaults(r *store.Reader, currentDigest string) ([]ItemFault, error) {
+func releasableGateFaultsLazy(r *store.Reader, digestFn func() string) ([]ItemFault, error) {
 	faults, err := ReadItemFaults(r)
 	if err != nil {
 		return nil, err
@@ -163,9 +172,11 @@ func releasableGateFaults(r *store.Reader, currentDigest string) ([]ItemFault, e
 		if f.Reason != ReasonGateStalled && f.Reason != StopGateHarnessError && f.Reason != ReasonInstalledGateFault {
 			continue
 		}
-		if currentDigest != "" && f.GateDigest != "" && f.GateDigest != currentDigest {
-			out = append(out, f)
-			continue
+		if f.GateDigest != "" {
+			if currentDigest := digestFn(); currentDigest != "" && f.GateDigest != currentDigest {
+				out = append(out, f)
+				continue
+			}
 		}
 		if f.Reason == ReasonInstalledGateFault && hasLaterGateVerdict(r, f) {
 			out = append(out, f)
