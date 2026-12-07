@@ -23,18 +23,26 @@ const (
 // referenced by any live process in /proc (via cwd, exe, or open fd), leaving live and
 // foreign-UID directories untouched.
 //
-// Inside a lane worker (TILLR_RUN_ID set), a scenario sandbox (TILLR_FAKE_STATE_DIR set),
-// or a nested Linux PID namespace (/proc/self/status NSpid has more than one column),
-// /proc only lists PIDs from the inner namespace while /tmp may be shared with outer
-// processes; sweeping there would delete live outer /tmp/t[chr]-<pid>-* directories and
-// is skipped. Single-level container PID namespaces (one NSpid column) have their own
-// matching /proc and /tmp and are swept.
+// Inside a lane worker (TILLR_RUN_ID or TILLR_RUN_TMPDIR set), a confined PID
+// namespace (TILLR_CONFINED_PID_NS set; inside a private /proc mount, Linux
+// /proc/self/status only shows one NSpid column), a test or caller that opted out
+// (TILLR_NO_TMP_SWEEP set), a scenario sandbox (TILLR_FAKE_STATE_DIR set), or a
+// nested Linux PID namespace sharing outer /proc (/proc/self/status NSpid has more
+// than one column), /proc only lists PIDs from the inner namespace while /tmp may
+// be shared with outer processes; sweeping there would delete live outer
+// /tmp/t[chr]-<pid>-* directories and is skipped. Single-level container PID
+// namespaces (one NSpid column) have their own matching /proc and /tmp and are swept.
 func SweepStaleTmpDirs(tmpRoot string) error {
 	return sweepStaleTmpDirs(tmpRoot, "/proc/self/status", "/proc")
 }
 
 func sweepStaleTmpDirs(tmpRoot, statusPath, procRoot string) error {
-	if os.Getenv("TILLR_RUN_ID") != "" || os.Getenv("TILLR_FAKE_STATE_DIR") != "" || inNestedPIDNamespace(statusPath) {
+	if os.Getenv("TILLR_RUN_ID") != "" ||
+		os.Getenv("TILLR_RUN_TMPDIR") != "" ||
+		os.Getenv("TILLR_CONFINED_PID_NS") != "" ||
+		os.Getenv("TILLR_NO_TMP_SWEEP") != "" ||
+		os.Getenv("TILLR_FAKE_STATE_DIR") != "" ||
+		inNestedPIDNamespace(statusPath) {
 		return nil
 	}
 	return SweepStaleTmpDirsWith(tmpRoot, procRoot, os.Getuid(), nil)

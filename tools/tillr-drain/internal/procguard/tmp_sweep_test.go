@@ -122,8 +122,44 @@ func TestSweepStaleTmpDirsSkipsInsideFakeSandbox(t *testing.T) {
 	}
 }
 
+func TestSweepStaleTmpDirsSkipsWhenRunTmpDirConfinedOrDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+		val  string
+	}{
+		{name: "run_tmpdir", env: "TILLR_RUN_TMPDIR", val: "/tmp/tc-99999999-1"},
+		{name: "confined_pid_ns", env: "TILLR_CONFINED_PID_NS", val: "1"},
+		{name: "no_tmp_sweep", env: "TILLR_NO_TMP_SWEEP", val: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TILLR_RUN_ID", "")
+			t.Setenv("TILLR_RUN_TMPDIR", "")
+			t.Setenv("TILLR_CONFINED_PID_NS", "")
+			t.Setenv("TILLR_NO_TMP_SWEEP", "")
+			t.Setenv("TILLR_FAKE_STATE_DIR", "")
+			t.Setenv(tc.env, tc.val)
+
+			tmpRoot := t.TempDir()
+			outerDir := filepath.Join(tmpRoot, "tc-99999999-1")
+			if err := os.Mkdir(outerDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := SweepStaleTmpDirs(tmpRoot); err != nil {
+				t.Fatalf("SweepStaleTmpDirs: %v", err)
+			}
+			if _, err := os.Stat(outerDir); err != nil {
+				t.Fatalf("expected outer-namespace dir %q to remain untouched with %s=%q, got err=%v", outerDir, tc.env, tc.val, err)
+			}
+		})
+	}
+}
+
 func TestSweepStaleTmpDirsSingleColumnContainerSweepsDeadAndLeavesLive(t *testing.T) {
 	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("TILLR_CONFINED_PID_NS", "")
+	t.Setenv("TILLR_NO_TMP_SWEEP", "")
 	t.Setenv("TILLR_FAKE_STATE_DIR", "")
 
 	tmpRoot := t.TempDir()
@@ -163,6 +199,9 @@ func TestSweepStaleTmpDirsSingleColumnContainerSweepsDeadAndLeavesLive(t *testin
 
 func TestSweepStaleTmpDirsMultiColumnNestedSkips(t *testing.T) {
 	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("TILLR_CONFINED_PID_NS", "")
+	t.Setenv("TILLR_NO_TMP_SWEEP", "")
 	t.Setenv("TILLR_FAKE_STATE_DIR", "")
 
 	tmpRoot := t.TempDir()

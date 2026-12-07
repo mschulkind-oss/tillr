@@ -141,7 +141,7 @@ func prepareLaneConfinementCmd(cmd *exec.Cmd, c LaneConfinement) (reason error, 
 func superviseNSTarget(path string, argv []string, env []string, dir string, statusFile *os.File) (int, error) {
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Args = argv
-	cmd.Env, cmd.Dir = env, dir
+	cmd.Env, cmd.Dir = append(withoutEnv(env, "TILLR_CONFINED_PID_NS"), "TILLR_CONFINED_PID_NS=1"), dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 16)
 	signal.Notify(sigs)

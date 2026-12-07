@@ -292,6 +292,9 @@ func TestTmpUsageLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 
 func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("TILLR_CONFINED_PID_NS", "")
+	t.Setenv("TILLR_NO_TMP_SWEEP", "")
 	t.Setenv("TILLR_FAKE_STATE_DIR", "")
 
 	f, l := passFixture(t, "item-a")

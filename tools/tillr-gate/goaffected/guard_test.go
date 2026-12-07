@@ -174,6 +174,14 @@ while True:
 }
 
 func TestNoLeftoverProcessesAfterCheckFinishes(t *testing.T) {
+	parentRunTmpDir := os.Getenv("TILLR_RUN_TMPDIR")
+	parentRunTmpDirExisted := false
+	if parentRunTmpDir != "" {
+		if _, err := os.Stat(parentRunTmpDir); err == nil {
+			parentRunTmpDirExisted = true
+		}
+	}
+
 	root := repoRoot(t)
 	tillrGateBin := buildTillrGateBinary(t, filepath.Join(t.TempDir(), "tillr-gate"))
 
@@ -280,9 +288,10 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 		t.Fatalf("AcquireInvocationScratch: %v", err)
 	}
 	overrides := map[string]string{
-		"GOCACHE":          gocache,
-		"YOLO_DURABLE_DIR": sdir,
-		"TMPDIR":           sdir,
+		"GOCACHE":            gocache,
+		"YOLO_DURABLE_DIR":   sdir,
+		"TMPDIR":             sdir,
+		"TILLR_NO_TMP_SWEEP": "1",
 	}
 	// A child inherits this test's Landlock sandbox, so it is told so too.
 	if policy := os.Getenv("TILLR_LANDLOCK_POLICY"); policy != "" {
@@ -321,6 +330,11 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 	}
 	if len(leftovers) > 0 {
 		t.Fatalf("leftover drain processes survived: %v", leftovers)
+	}
+	if parentRunTmpDirExisted {
+		if _, err := os.Stat(parentRunTmpDir); err != nil {
+			t.Fatalf("pre-existing TILLR_RUN_TMPDIR %q was removed during test: %v", parentRunTmpDir, err)
+		}
 	}
 }
 

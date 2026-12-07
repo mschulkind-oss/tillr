@@ -247,7 +247,7 @@ func newLoopFixture(t *testing.T, adapter string) loopFixture {
 		laneRoot: laneRoot,
 		store:    filepath.Join(scratch(t, "loop-store"), "board.sqlite3"),
 		count:    count,
-		env:      []string{"STUB_COUNT=" + count},
+		env:      []string{"STUB_COUNT=" + count, "TILLR_NO_TMP_SWEEP=1"},
 		policy: &drain.Policy{
 			DefaultBackend: "fixture",
 			Backends: map[string]drain.Backend{
