@@ -429,3 +429,149 @@ func TestBlockedStateRefusesDirectQueueMoveWhenRunIsUnanswered(t *testing.T) {
 		}
 	})
 }
+
+func TestBlockedTransitionCanonicalRunStates(t *testing.T) {
+	t.Run("acknowledge flags match canonical DeclaredRunMachine states", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			runID    string
+			state    string
+			endCause string
+			exitCode int
+			gateEvt  bool
+			wantCmd  string
+		}{
+			{
+				name:     "succeeded-gate-failed",
+				runID:    "run-canon-judged-1",
+				state:    "succeeded",
+				exitCode: 0,
+				gateEvt:  true,
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-judged-1 --by <who> --why <reason> --acknowledge gate-failed",
+			},
+			{
+				name:     "interrupted-time-limit",
+				runID:    "run-canon-timeout-1",
+				state:    "interrupted",
+				endCause: "time-limit",
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-timeout-1 --by <who> --why <reason> --acknowledge unjudged",
+			},
+			{
+				name:     "interrupted-stream-silence",
+				runID:    "run-canon-silence-1",
+				state:    "interrupted",
+				endCause: "stream-silence",
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-silence-1 --by <who> --why <reason> --acknowledge unjudged",
+			},
+			{
+				name:     "interrupted-lease-reclaimed",
+				runID:    "run-canon-reclaim-1",
+				state:    "interrupted",
+				endCause: "lease-reclaimed",
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-reclaim-1 --by <who> --why <reason> --acknowledge unjudged",
+			},
+			{
+				name:     "failed-wall-124",
+				runID:    "run-canon-wall-1",
+				state:    "failed",
+				exitCode: 124,
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-wall-1 --by <who> --why <reason> --acknowledge unjudged",
+			},
+			{
+				name:     "failed-to-start",
+				runID:    "run-canon-fts-1",
+				state:    "failed",
+				endCause: "failed-to-start",
+				wantCmd:  "tillr drain retry --item item_042 --run run-canon-fts-1 --by <who> --why <reason>",
+			},
+			{
+				name:    "cancelled",
+				runID:   "run-canon-cancel-1",
+				state:   "cancelled",
+				wantCmd: "tillr drain retry --item item_042 --run run-canon-cancel-1 --by <who> --why <reason>",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := filepath.Join(scratch(t, "blocked-canon-"+tc.name), "board.sqlite3")
+				if code, out := apply(t, db, envelope(t, "item.record", "rec", base("item_042", "work"))); code != 0 {
+					t.Fatalf("apply: %s", out)
+				}
+				if code, out := blockState(t, db, "design", "needs fix"); code != 0 {
+					t.Fatalf("block: %d: %s", code, out)
+				}
+				raw := seedBlockedRunTables(t, db)
+				var exitArg any
+				if tc.exitCode != 0 || tc.state == "succeeded" {
+					exitArg = tc.exitCode
+				}
+				if _, err := raw.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, end_cause, exit_code, started_at, finished_at)
+					 VALUES (?, 'item_042', 'lane-1', 'pi', ?, ?, ?, 1000, 2000)`,
+					tc.runID, tc.state, tc.endCause, exitArg,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if tc.gateEvt {
+					if _, err := raw.Exec(
+						`INSERT INTO events (ts, kind, object_type, object_id, payload)
+						 VALUES (2500, 'gate.verdict', 'run', ?, '{"result":"fail"}')`,
+						tc.runID,
+					); err != nil {
+						t.Fatal(err)
+					}
+				}
+				code, out := run(t, "state", "--store", db, "--item", "item_042", "--state", "in-queue", "--now", "2026-11-16T01:00:00Z")
+				if code != 1 {
+					t.Fatalf("state exited %d, want 1: %s", code, out)
+				}
+				got := decode(t, out)
+				if got.Payload.Rule != "blocked-use-retry" || !strings.Contains(got.Payload.Reason, tc.wantCmd) {
+					t.Fatalf("refusal = %+v, want %q", got.Payload, tc.wantCmd)
+				}
+				if !strings.Contains(tc.wantCmd, "--acknowledge") && strings.Contains(got.Payload.Reason, "--acknowledge") {
+					t.Fatalf("unexpected --acknowledge in %q", got.Payload.Reason)
+				}
+			})
+		}
+	})
+
+	t.Run("wait release records canonical terminal run_id", func(t *testing.T) {
+		for _, termState := range []string{"succeeded", "failed", "interrupted", "cancelled"} {
+			t.Run(termState, func(t *testing.T) {
+				db := filepath.Join(scratch(t, "wait-release-"+termState), "board.sqlite3")
+				if code, out := apply(t, db, envelope(t, "item.record", "rec-1", base("item_042", "work"))); code != 0 {
+					t.Fatalf("apply: %s", out)
+				}
+				if code, out := apply(t, db, envelope(t, "item.record", "rec-2", base("item_043", "blocker"))); code != 0 {
+					t.Fatalf("apply blocker: %s", out)
+				}
+				if code, out := blockState(t, db, "item:item_043", "waiting on blocker"); code != 0 {
+					t.Fatalf("block: %d: %s", code, out)
+				}
+				raw := seedBlockedRunTables(t, db)
+				runID := "run-release-" + termState
+				if _, err := raw.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at)
+					 VALUES (?, 'item_042', 'lane-1', 'pi', ?, 1000, 2000)`,
+					runID, termState,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := raw.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item_043'`); err != nil {
+					t.Fatal(err)
+				}
+				code, out := run(t, "state", "--store", db, "--item", "item_042", "--state", "in-queue", "--now", "2026-11-16T01:00:00Z")
+				if code != 0 {
+					t.Fatalf("state failed (%d): %s", code, out)
+				}
+				var payload string
+				if err := raw.QueryRow(`SELECT payload FROM events WHERE kind = 'item.wait-released' AND object_id = 'item_042' ORDER BY seq DESC LIMIT 1`).Scan(&payload); err != nil {
+					t.Fatalf("reading item.wait-released: %v", err)
+				}
+				if !strings.Contains(payload, runID) {
+					t.Fatalf("item.wait-released payload = %s, want run_id %q", payload, runID)
+				}
+			})
+		}
+	})
+}

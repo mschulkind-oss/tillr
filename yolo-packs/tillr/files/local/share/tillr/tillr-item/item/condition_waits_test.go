@@ -390,3 +390,50 @@ func TestSyncPlanConditionsAndStoreReaders(t *testing.T) {
 		t.Fatalf("resolved-elsewhere item still has %d waits", n)
 	}
 }
+
+func TestWaitConditionRecordsLatestCanonicalFinishedRun(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for _, termState := range []string{"succeeded", "failed", "interrupted", "cancelled"} {
+		t.Run(termState, func(t *testing.T) {
+			a := requestID("a")
+			s := conditionItems(t, "a")
+			defer s.Close()
+			execSQL(t, s, `CREATE TABLE runs (
+				run_id TEXT PRIMARY KEY,
+				item_id TEXT,
+				lane_id TEXT,
+				backend TEXT,
+				state TEXT NOT NULL,
+				exit_code INTEGER,
+				started_at INTEGER NOT NULL,
+				finished_at INTEGER NOT NULL,
+				event_seq INTEGER NOT NULL DEFAULT 0
+			)`)
+			runID := "run-" + termState
+			execSQL(t, s, `INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, ?, 'lane-1', 'pi', ?, 1000, 2000)`, runID, a, termState)
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.SetState(ctx, tx, a, "blocked", now, item.WaitingOn{Waiter: "owner", Reason: "needs condition"})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{
+					ItemID:    a,
+					Condition: "models present",
+					Reason:    "waiting",
+					Source:    item.ConditionSourceHand,
+					By:        "owner",
+					At:        now.Add(time.Minute),
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id=? AND condition_key='models present'`, a); got != runID {
+				t.Fatalf("held_run_id = %q, want %q", got, runID)
+			}
+		})
+	}
+}

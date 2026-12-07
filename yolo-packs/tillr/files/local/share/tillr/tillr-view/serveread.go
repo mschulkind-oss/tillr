@@ -158,6 +158,7 @@ type storeRun struct {
 	Workflow       string
 	Node           string
 	State          string
+	EndCause       string
 	ExitCode       *int
 	StartedAtMS    int64
 	FinishedAtMS   int64
@@ -1339,10 +1340,17 @@ func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([
 	return out, nil
 }
 
-const runsSelectColumns = `run_id, COALESCE(item_id, ''), lane_id, backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, exit_code, started_at, finished_at, usage_tokens, usage_cost_usd, event_seq`
+// isLiveRunState reports whether a runs.state value represents an active
+// (non-terminal) run under either the canonical DeclaredRunMachine vocabulary
+// (staged, running, stopping) or the legacy vocabulary (running).
+func isLiveRunState(state string) bool {
+	return state == "staged" || state == "running" || state == "stopping"
+}
+
+const runsSelectColumns = `run_id, COALESCE(item_id, ''), lane_id, backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, started_at, finished_at, usage_tokens, usage_cost_usd, event_seq`
 
 // queryRuns runs a `runs` SELECT and projects any absent schema-migration columns
-// (seat, workflow, node, usage_tokens, usage_cost_usd) as empty/NULL so read-only opens
+// (seat, workflow, node, end_cause, usage_tokens, usage_cost_usd) as empty/NULL so read-only opens
 // against pre-change stores succeed without migrating.
 func queryRuns(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
 	rows, err := r.Query(query, args...)
@@ -1354,6 +1362,8 @@ func queryRuns(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
 			query = strings.Replace(query, "COALESCE(workflow, '')", "''", 1)
 		case strings.Contains(err.Error(), "no such column: node"):
 			query = strings.Replace(query, "COALESCE(node, '')", "''", 1)
+		case strings.Contains(err.Error(), "no such column: end_cause"):
+			query = strings.Replace(query, "COALESCE(end_cause, '')", "''", 1)
 		case strings.Contains(err.Error(), "no such column: usage_tokens"):
 			query = strings.Replace(query, "usage_tokens", "NULL", 1)
 		case strings.Contains(err.Error(), "no such column: usage_cost_usd"):
@@ -1546,7 +1556,7 @@ func scanRun(sc rowScanner) (storeRun, error) {
 	var run storeRun
 	var exitCode, tokens sql.NullInt64
 	var cost sql.NullFloat64
-	if err := sc.Scan(&run.RunID, &run.ItemID, &run.LaneID, &run.Backend, &run.Seat, &run.Workflow, &run.Node, &run.State, &exitCode,
+	if err := sc.Scan(&run.RunID, &run.ItemID, &run.LaneID, &run.Backend, &run.Seat, &run.Workflow, &run.Node, &run.State, &run.EndCause, &exitCode,
 		&run.StartedAtMS, &run.FinishedAtMS, &tokens, &cost, &run.EventSeq); err != nil {
 		return storeRun{}, err
 	}
@@ -1916,7 +1926,7 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 			p.Underlying = "invalid cross-table state tuple"
 			return p
 		case shadowpartition.BucketTerminal:
-			if active != nil && active.State == "running" {
+			if active != nil && isLiveRunState(active.State) {
 				p.State = "working"
 				return p
 			}
@@ -1935,7 +1945,7 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 			p.State = "working"
 			return p
 		case shadowpartition.BucketSettling:
-			if active != nil && active.State == "running" {
+			if active != nil && isLiveRunState(active.State) {
 				p.State = "working"
 			} else {
 				p.State = "in_queue"
@@ -2018,7 +2028,7 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 	if enqueued != nil && p.State != "finished" {
 		p.State = "in_queue"
 	}
-	if active != nil && active.State == "running" {
+	if active != nil && isLiveRunState(active.State) {
 		p.State = "working"
 	}
 	if len(waitingOn) > 0 && !isFinishedProjected(p.State) {

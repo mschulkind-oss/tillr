@@ -425,7 +425,7 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 	// a lease is continuing (a resumed run keeps its earlier row): both are live.
 	live := liveRuns(domain.lanes, domain.runs, domain.allocations)
 	for _, run := range domain.runs {
-		if run.State == liveRunState {
+		if isLiveRunState(run.State) {
 			live = append(live, run)
 		}
 	}
@@ -479,7 +479,7 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 
 	finished := make([]storeRun, 0, len(domain.runs))
 	for _, run := range domain.runs {
-		if run.State == liveRunState || run.FinishedAtMS == 0 {
+		if isLiveRunState(run.State) || run.FinishedAtMS == 0 {
 			continue
 		}
 		finished = append(finished, run)
@@ -517,6 +517,7 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			DurationMS:   duration,
 			CostUSD:      run.CostUSD,
 			UsageTokens:  run.UsageTokens,
+			EndCause:     run.EndCause,
 		})
 	}
 
@@ -542,11 +543,15 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 // The gate event is keyed by run and the landing attempt by verdict, so the join is the
 // verdict id and never the item: a run whose item landed later does not borrow that
 // landing.
+func isTimedOutEndCause(cause string) bool {
+	return cause == "time-limit" || cause == "stream-silence" || cause == "lease-reclaimed"
+}
+
 func runOutcome(run storeRun, verdicts map[string]gateVerdict, landed map[string]storeAttempt, candidates map[string]storeCandidate) (string, string) {
-	switch run.State {
-	case "timed-out":
+	switch {
+	case run.State == "timed-out" || (run.State == "interrupted" && isTimedOutEndCause(run.EndCause)):
 		return "timed-out", ""
-	case "failed-to-start":
+	case run.State == "failed-to-start" || (run.State == "failed" && run.EndCause == "failed-to-start"):
 		return "failed-to-start", ""
 	}
 	if verdict, ok := verdicts[run.RunID]; ok {

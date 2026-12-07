@@ -296,7 +296,7 @@ func laneWorkState(lane storeLane, run storeRun) string {
 	if lane.State != laneStateLeased {
 		return "idle"
 	}
-	if len(lane.ActiveNodes) == 0 && run.State == pausedRunState {
+	if len(lane.ActiveNodes) == 0 && (run.State == pausedRunState || (run.State == "interrupted" && run.EndCause == "restart")) {
 		// A restart pauses a run's row; its continuation keeps that row until it finishes,
 		// and claims the lane with a run.resume event newer than the row.
 		if lane.ResumedSeq > run.EventSeq {
@@ -304,7 +304,7 @@ func laneWorkState(lane storeLane, run storeRun) string {
 		}
 		return "paused"
 	}
-	if len(lane.ActiveNodes) == 0 && run.State != "" && run.State != liveRunState {
+	if len(lane.ActiveNodes) == 0 && run.State != "" && !isLiveRunState(run.State) {
 		return "settling"
 	}
 	return "running"
@@ -847,7 +847,7 @@ func buildLaneStoreRows(d *storeDomain, verdicts map[string]gateVerdict, seats m
 			since = run.FinishedAtMS
 			if run.RunID != "" {
 				row.Outcome, _ = runOutcome(run, verdicts, landed, candidates)
-				if lane.DeadRunID != "" && run.RunID == lane.DeadRunID && (run.State == liveRunState || lane.DeadResumedSeq > run.EventSeq) {
+				if lane.DeadRunID != "" && run.RunID == lane.DeadRunID && (isLiveRunState(run.State) || lane.DeadResumedSeq > run.EventSeq) {
 					row.Outcome = "interrupted"
 				}
 			}

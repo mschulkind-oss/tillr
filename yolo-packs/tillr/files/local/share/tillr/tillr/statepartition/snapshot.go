@@ -164,7 +164,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 				return err
 			}
 			runItem[id] = item
-			if state == "running" {
+			if isLiveRunState(state) {
 				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID, Seat: seat})
 			}
 			return nil
@@ -436,7 +436,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		if hasSeat {
 			seatExpr = `coalesce(seat,'')`
 		}
-		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM runs WHERE item_id IN (`+ph+`) AND state = 'running'`, func(rows *sql.Rows) error {
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM runs WHERE item_id IN (`+ph+`) AND state IN ('staged', 'running', 'stopping')`, func(rows *sql.Rows) error {
 			var id, item, laneID, state, seat string
 			if err := rows.Scan(&id, &item, &laneID, &state, &seat); err != nil {
 				return err
@@ -736,6 +736,10 @@ func requiredSplitPartIDs(parentID string, raw []byte) ([]string, error) {
 	return req, nil
 }
 
+func isLiveRunState(state string) bool {
+	return state == "staged" || state == "running" || state == "stopping"
+}
+
 // attemptRunLive narrows a node_runs scan to attempts whose run is not known to have
 // finished. A settle failure can leave the row `running` after its run exited; counting
 // it would partition the item active and refuse clear-fault and retry for good.
@@ -743,5 +747,5 @@ func attemptRunLive(have map[string]bool) string {
 	if !have["runs"] {
 		return ""
 	}
-	return " AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.run_id = node_runs.run_id AND runs.state <> 'running')"
+	return " AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.run_id = node_runs.run_id AND runs.state NOT IN ('staged', 'running', 'stopping'))"
 }

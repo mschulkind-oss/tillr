@@ -40,3 +40,29 @@ func assertViewDispatchable(t *testing.T, path, when string, want int) {
 		t.Fatalf("%s: the view says %d dispatchable, want %d", when, got, want)
 	}
 }
+
+func TestBoardCountsAndProjectItemStateCanonicalRunStates(t *testing.T) {
+	t.Parallel()
+	for _, liveState := range []string{"staged", "running", "stopping"} {
+		items := []storeItem{{ItemID: "item-1", State: "in-queue"}}
+		runs := []storeRun{{RunID: "run-1", ItemID: "item-1", State: liveState}}
+		counts := boardCountsOf(items, runs, nil, nil, nil, nil, nil)
+		if counts.RunsLive != 1 {
+			t.Fatalf("state %q: RunsLive = %d, want 1", liveState, counts.RunsLive)
+		}
+		if counts.ByState["working"] != 1 {
+			t.Fatalf("state %q: ByState[working] = %d, want 1", liveState, counts.ByState["working"])
+		}
+	}
+	for _, termState := range []string{"succeeded", "failed", "interrupted", "cancelled"} {
+		items := []storeItem{{ItemID: "item-1", State: "in-queue"}}
+		runs := []storeRun{{RunID: "run-1", ItemID: "item-1", State: termState}}
+		counts := boardCountsOf(items, runs, nil, nil, nil, nil, nil)
+		if counts.RunsLive != 0 {
+			t.Fatalf("state %q: RunsLive = %d, want 0", termState, counts.RunsLive)
+		}
+		if counts.ByState["in_queue"] != 1 {
+			t.Fatalf("state %q: ByState[in_queue] = %d, want 1", termState, counts.ByState["in_queue"])
+		}
+	}
+}

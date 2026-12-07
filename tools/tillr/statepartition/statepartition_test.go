@@ -150,3 +150,97 @@ func TestReadSnapshotAndForItemsReadOnlyRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadSnapshotCanonicalAndLegacyRunStates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		runState string
+		wantLive bool
+	}{
+		{"canonical-staged", "staged", true},
+		{"canonical-running", "running", true},
+		{"canonical-stopping", "stopping", true},
+		{"canonical-succeeded", "succeeded", false},
+		{"canonical-failed", "failed", false},
+		{"canonical-interrupted", "interrupted", false},
+		{"canonical-cancelled", "cancelled", false},
+		{"legacy-exited", "exited", false},
+		{"legacy-failed-to-start", "failed-to-start", false},
+		{"legacy-timed-out", "timed-out", false},
+		{"legacy-paused", "paused", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "state.db")
+			s, err := store.Open(ctx, path, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				stmts := []string{
+					`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+					`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL)`,
+					`CREATE TABLE lanes (lane_id TEXT PRIMARY KEY, state TEXT NOT NULL, retention_state TEXT NOT NULL DEFAULT 'free', run_id TEXT, leased_until INTEGER)`,
+					`CREATE TABLE node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL, outcome TEXT NOT NULL)`,
+					`INSERT INTO items (item_id, state) VALUES ('item-1', 'in-queue')`,
+					`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES ('item-1', 1, 'build', 'run-1', 'running')`,
+				}
+				for _, q := range stmts {
+					if _, err := tx.Exec(q); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, state) VALUES ('run-1', 'item-1', 'lane-1', ?)`, tc.runState); err != nil {
+					return err
+				}
+				if tc.wantLive {
+					if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-1', 'leased', 'leased', 'run-1', 9999999999999)`); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				snap, err := ReadSnapshot(r)
+				if err != nil {
+					return err
+				}
+				scoped, err := ReadSnapshotForItems(r, []string{"item-1"})
+				if err != nil {
+					return err
+				}
+				for _, pair := range []struct {
+					label string
+					s     Snapshot
+				}{
+					{"ReadSnapshot", snap},
+					{"ReadSnapshotForItems", scoped},
+				} {
+					if got := len(pair.s.Runs) > 0; got != tc.wantLive {
+						t.Fatalf("%s(%s): runs live=%v, want %v (runs=%+v)", pair.label, tc.runState, got, tc.wantLive, pair.s.Runs)
+					}
+					if got := len(pair.s.Attempts) > 0; got != tc.wantLive {
+						t.Fatalf("%s(%s): node_runs attempts live=%v, want %v (attempts=%+v)", pair.label, tc.runState, got, tc.wantLive, pair.s.Attempts)
+					}
+					wantBucket := BucketReady
+					if tc.wantLive {
+						wantBucket = BucketActive
+					}
+					if got := PartitionOf(pair.s).Of("item-1"); got != wantBucket {
+						t.Fatalf("%s(%s): bucket=%q, want %q", pair.label, tc.runState, got, wantBucket)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

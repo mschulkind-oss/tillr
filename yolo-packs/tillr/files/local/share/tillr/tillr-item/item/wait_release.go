@@ -49,8 +49,10 @@ func recordWaitRelease(tx *store.Tx, id, blocker string, at time.Time) error {
 		return err
 	}
 	if hasRuns {
-		err := tx.QueryRow(`SELECT run_id FROM runs WHERE item_id=? AND state IN (?, ?, ?)
-			ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`, id, runStateExited, runStateFailedToStart, runStateTimedOut).Scan(&p.RunID)
+		err := tx.QueryRow(`SELECT run_id FROM runs WHERE item_id=? AND state IN (?, ?, ?, ?, ?, ?, ?)
+			ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+			id, runStateExited, runStateFailedToStart, runStateTimedOut,
+			runMachineSucceeded, runMachineFailed, runMachineInterrupted, runMachineCancelled).Scan(&p.RunID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

@@ -30,7 +30,7 @@ func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeIte
 	runsByItem := map[string][]storeRun{}
 	for _, run := range runs {
 		runsByItem[run.ItemID] = append(runsByItem[run.ItemID], run)
-		if run.State == liveRunState {
+		if isLiveRunState(run.State) {
 			counts.RunsLive++
 		}
 	}
@@ -88,7 +88,7 @@ func enqueuedCandidates(candidates []storeCandidate, attempts []storeAttempt) ma
 func activeRun(runs []storeRun) *storeRun {
 	var active *storeRun
 	for i := range runs {
-		if runs[i].State == liveRunState {
+		if isLiveRunState(runs[i].State) {
 			active = &runs[i]
 		}
 	}

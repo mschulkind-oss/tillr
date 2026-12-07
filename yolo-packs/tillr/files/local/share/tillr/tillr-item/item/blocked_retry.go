@@ -21,6 +21,11 @@ const (
 	runStateExited        = "exited"
 	runStateFailedToStart = "failed-to-start"
 	runStateTimedOut      = "timed-out"
+
+	runMachineSucceeded   = "succeeded"
+	runMachineFailed      = "failed"
+	runMachineInterrupted = "interrupted"
+	runMachineCancelled   = "cancelled"
 )
 
 func formatBlockedRetryCommand(itemID, runID, ack string) string {
@@ -58,20 +63,31 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 		return nil
 	}
 
+	hasEndCause, err := hasReaderColumn(r, "runs", "end_cause")
+	if err != nil {
+		return Internalf("checking runs.end_cause column: %v", err)
+	}
+	endCauseExpr := "''"
+	if hasEndCause {
+		endCauseExpr = "COALESCE(end_cause, '')"
+	}
+
 	var (
 		latestRunID string
 		backend     string
 		runState    string
+		endCause    string
 		exitCode    sql.NullInt64
 	)
 	err = r.QueryRow(
-		`SELECT run_id, backend, state, exit_code
+		`SELECT run_id, backend, state, `+endCauseExpr+`, exit_code
 		   FROM runs
-		  WHERE item_id = ? AND state IN (?, ?, ?)
+		  WHERE item_id = ? AND state IN (?, ?, ?, ?, ?, ?, ?)
 		  ORDER BY started_at DESC, event_seq DESC, rowid DESC
 		  LIMIT 1`,
 		itemID, runStateExited, runStateFailedToStart, runStateTimedOut,
-	).Scan(&latestRunID, &backend, &runState, &exitCode)
+		runMachineSucceeded, runMachineFailed, runMachineInterrupted, runMachineCancelled,
+	).Scan(&latestRunID, &backend, &runState, &endCause, &exitCode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -95,7 +111,7 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 		return nil
 	}
 
-	ack, err := requiredRetryAck(r, latestRunID, backend, runState, exitCode)
+	ack, err := requiredRetryAck(r, latestRunID, backend, runState, endCause, exitCode)
 	if err != nil {
 		return Internalf("checking retry acknowledgment for %q: %v", latestRunID, err)
 	}
@@ -107,6 +123,12 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 func hasReaderTable(r *store.Reader, table string) (bool, error) {
 	var count int
 	err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count)
+	return count > 0, err
+}
+
+func hasReaderColumn(r *store.Reader, table, column string) (bool, error) {
+	var count int
+	err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&count)
 	return count > 0, err
 }
 
@@ -142,7 +164,11 @@ func isRunSuperseded(r *store.Reader, itemID, runID string) (bool, error) {
 	return exists, err
 }
 
-func requiredRetryAck(r *store.Reader, runID, backend, runState string, exitCode sql.NullInt64) (string, error) {
+func isTimedOutEndCause(cause string) bool {
+	return cause == "time-limit" || cause == "stream-silence" || cause == "lease-reclaimed"
+}
+
+func requiredRetryAck(r *store.Reader, runID, backend, runState, endCause string, exitCode sql.NullInt64) (string, error) {
 	var judged bool
 	if err := r.QueryRow(
 		`SELECT EXISTS (SELECT 1 FROM events WHERE kind IN ('gate.verdict', 'drain.gate-verdict') AND object_type = 'run' AND object_id = ?)`,
@@ -153,7 +179,9 @@ func requiredRetryAck(r *store.Reader, runID, backend, runState string, exitCode
 	if judged {
 		return blockedAckGateFailed, nil
 	}
-	if backend != "command" && (runState == runStateTimedOut || (runState == runStateExited && exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit)) {
+	timedOut := runState == runStateTimedOut || (runState == runMachineInterrupted && isTimedOutEndCause(endCause))
+	exitedWall := (runState == runStateExited || runState == runMachineFailed || runState == runMachineSucceeded) && exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit
+	if backend != "command" && (timedOut || exitedWall) {
 		return blockedAckUnjudged, nil
 	}
 	return "", nil

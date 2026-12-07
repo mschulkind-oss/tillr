@@ -304,3 +304,100 @@ func TestLanesGroupsConfiguredDrainingAndIdleHistorical(t *testing.T) {
 		t.Fatalf("scaled header = %q", header)
 	}
 }
+
+func TestLaneWorkStateCanonicalRunStates(t *testing.T) {
+	exit0 := 0
+	exit1 := 1
+	cases := []struct {
+		name        string
+		lane        storeLane
+		run         storeRun
+		wantState   string
+		wantOutcome string
+	}{
+		{
+			name:      "staged",
+			lane:      storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:       storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "staged", StartedAtMS: 1000},
+			wantState: "running",
+		},
+		{
+			name:      "running",
+			lane:      storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:       storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "running", StartedAtMS: 1000},
+			wantState: "running",
+		},
+		{
+			name:      "stopping",
+			lane:      storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:       storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "stopping", StartedAtMS: 1000},
+			wantState: "running",
+		},
+		{
+			name:        "interrupted-restart-paused",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "interrupted", EndCause: "restart", StartedAtMS: 1000, FinishedAtMS: 2000, EventSeq: 5},
+			wantState:   "paused",
+			wantOutcome: "interrupted",
+		},
+		{
+			name:      "interrupted-restart-resumed",
+			lane:      storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1", ResumedSeq: 6},
+			run:       storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "interrupted", EndCause: "restart", StartedAtMS: 1000, FinishedAtMS: 2000, EventSeq: 5},
+			wantState: "running",
+		},
+		{
+			name:        "succeeded",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "succeeded", ExitCode: &exit0, StartedAtMS: 1000, FinishedAtMS: 2000},
+			wantState:   "settling",
+			wantOutcome: "exited 0",
+		},
+		{
+			name:        "failed-exit-1",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "failed", ExitCode: &exit1, StartedAtMS: 1000, FinishedAtMS: 2000},
+			wantState:   "settling",
+			wantOutcome: "exited 1",
+		},
+		{
+			name:        "failed-to-start",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "failed", EndCause: "failed-to-start", StartedAtMS: 1000, FinishedAtMS: 2000},
+			wantState:   "settling",
+			wantOutcome: "failed-to-start",
+		},
+		{
+			name:        "interrupted-time-limit",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "interrupted", EndCause: "time-limit", StartedAtMS: 1000, FinishedAtMS: 2000},
+			wantState:   "settling",
+			wantOutcome: "timed-out",
+		},
+		{
+			name:        "cancelled",
+			lane:        storeLane{LaneID: "l1", State: laneStateLeased, RunID: "r1"},
+			run:         storeRun{RunID: "r1", ItemID: "i1", LaneID: "l1", State: "cancelled", StartedAtMS: 1000, FinishedAtMS: 2000},
+			wantState:   "settling",
+			wantOutcome: "cancelled",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := laneWorkState(tc.lane, tc.run); got != tc.wantState {
+				t.Fatalf("laneWorkState = %q, want %q", got, tc.wantState)
+			}
+			d := &storeDomain{lanes: []storeLane{tc.lane}, runs: []storeRun{tc.run}}
+			rows := buildLaneStoreRows(d, nil, nil)
+			if len(rows) != 1 {
+				t.Fatalf("buildLaneStoreRows = %d rows, want 1", len(rows))
+			}
+			if rows[0].State != tc.wantState {
+				t.Fatalf("row.State = %q, want %q", rows[0].State, tc.wantState)
+			}
+			if tc.wantOutcome != "" && rows[0].Outcome != tc.wantOutcome {
+				t.Fatalf("row.Outcome = %q, want %q", rows[0].Outcome, tc.wantOutcome)
+			}
+		})
+	}
+}

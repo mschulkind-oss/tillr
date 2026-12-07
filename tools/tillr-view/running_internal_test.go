@@ -554,3 +554,46 @@ func TestRunningShowsAContinuedPausedRunAsLive(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRunningPayloadCanonicalRunStates(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	exit0 := 0
+	exit1 := 1
+	d := &storeDomain{
+		items: []storeItem{
+			{ItemID: "item-1", Title: "one", State: "in-queue"},
+		},
+		lanes: []storeLane{
+			{LaneID: "lane-staged", State: laneStateLeased, RunID: "run-staged"},
+			{LaneID: "lane-stopping", State: laneStateLeased, RunID: "run-stopping"},
+		},
+		runs: []storeRun{
+			{RunID: "run-staged", ItemID: "item-1", LaneID: "lane-staged", State: "staged", StartedAtMS: 1000},
+			{RunID: "run-stopping", ItemID: "item-1", LaneID: "lane-stopping", State: "stopping", StartedAtMS: 2000},
+			{RunID: "run-ok", ItemID: "item-1", LaneID: "lane-1", State: "succeeded", ExitCode: &exit0, StartedAtMS: 100, FinishedAtMS: 500},
+			{RunID: "run-fail", ItemID: "item-1", LaneID: "lane-1", State: "failed", ExitCode: &exit1, StartedAtMS: 100, FinishedAtMS: 400},
+			{RunID: "run-fts", ItemID: "item-1", LaneID: "lane-1", State: "failed", EndCause: "failed-to-start", StartedAtMS: 100, FinishedAtMS: 300},
+			{RunID: "run-to", ItemID: "item-1", LaneID: "lane-1", State: "interrupted", EndCause: "time-limit", StartedAtMS: 100, FinishedAtMS: 200},
+			{RunID: "run-cancel", ItemID: "item-1", LaneID: "lane-1", State: "cancelled", StartedAtMS: 100, FinishedAtMS: 150},
+		},
+	}
+	p := buildRunningPayload(now, snapshot{SchemaVersion: 1, Source: sourceStore}, d, map[string]gateVerdict{}, loopResult{}, 0, t.TempDir())
+	if len(p.Active) != 2 {
+		t.Fatalf("Active = %d, want 2 (staged + stopping): %+v", len(p.Active), p.Active)
+	}
+	wantOutcomes := map[string]string{
+		"run-ok":     "exited 0",
+		"run-fail":   "exited 1",
+		"run-fts":    "failed-to-start",
+		"run-to":     "timed-out",
+		"run-cancel": "cancelled",
+	}
+	if len(p.Finished) != len(wantOutcomes) {
+		t.Fatalf("Finished = %d, want %d: %+v", len(p.Finished), len(wantOutcomes), p.Finished)
+	}
+	for _, f := range p.Finished {
+		if want, ok := wantOutcomes[f.RunID]; !ok || f.Outcome != want {
+			t.Fatalf("Finished[%s].Outcome = %q, want %q", f.RunID, f.Outcome, want)
+		}
+	}
+}

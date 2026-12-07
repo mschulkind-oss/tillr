@@ -696,8 +696,10 @@ func latestFinishedRun(tx *store.Tx, itemID string) (string, error) {
 		return "", err
 	}
 	var run string
-	err = tx.QueryRow(`SELECT run_id FROM runs WHERE item_id=? AND state IN (?, ?, ?)
-		ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`, itemID, runStateExited, runStateFailedToStart, runStateTimedOut).Scan(&run)
+	err = tx.QueryRow(`SELECT run_id FROM runs WHERE item_id=? AND state IN (?, ?, ?, ?, ?, ?, ?)
+		ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, runStateExited, runStateFailedToStart, runStateTimedOut,
+		runMachineSucceeded, runMachineFailed, runMachineInterrupted, runMachineCancelled).Scan(&run)
 	if err != nil && err != sql.ErrNoRows {
 		return "", Internalf("reading the latest finished run of %s: %v", itemID, err)
 	}
