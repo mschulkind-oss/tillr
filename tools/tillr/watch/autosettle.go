@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
@@ -87,13 +88,26 @@ func (changes *episodeChanges) autoSettleInvestigated(rd StateQuerier, storeRd *
 		if err != nil {
 			return err
 		}
-		if !ok || (state != "landed" && state != "resolved-elsewhere") {
+		if !ok {
 			continue
 		}
 		outcome := "fix-fault"
 		if relation == "fix-rule" {
 			outcome = "fix-rule"
 		}
+		settleRes, stepErr := Step(context.Background(), StateResolved, EventSettle, SettleInput{
+			AlertID:         c.id,
+			By:              "evaluator",
+			Outcome:         outcome,
+			ItemID:          itemID,
+			ItemState:       state,
+			SettlementState: "investigated",
+			AutoSettle:      true,
+		}, episodeHandlers{})
+		if stepErr != nil {
+			continue
+		}
+		settleOut := settleRes.Output.(SettleOutput)
 		settledSeq := max(c.lastObs, lookup.seqOf(itemID))
 		receiver := "foreground"
 		_ = rd.QueryRow(`SELECT COALESCE(json_extract(payload, '$.receiver'), '') FROM `+noticeTables(rd).Events+` WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`, openedKind, c.id).Scan(&receiver)
@@ -103,7 +117,7 @@ func (changes *episodeChanges) autoSettleInvestigated(rd StateQuerier, storeRd *
 		r := Rule{ID: c.ruleID, Severity: c.severity, Delivery: Delivery{Receiver: receiver}}
 		body := map[string]any{
 			"by":          "evaluator",
-			"outcome":     outcome,
+			"outcome":     settleOut.Outcome,
 			"item_id":     itemID,
 			"item_state":  state,
 			"settled_seq": settledSeq,
@@ -111,7 +125,7 @@ func (changes *episodeChanges) autoSettleInvestigated(rd StateQuerier, storeRd *
 		id := c.id
 		nowMS := now.UnixMilli()
 		if err := changes.transition(r, c.key, id, settledKind, now, body, func(tx StateWriter) error {
-			_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',outcome=?,settled_by='evaluator',settled_at=?,settled_seq=? WHERE alert_id=? AND state='resolved' AND settlement_state='investigated'`, outcome, nowMS, settledSeq, id)
+			_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state=?,outcome=?,settled_by='evaluator',settled_at=?,settled_seq=? WHERE alert_id=? AND state='resolved' AND settlement_state='investigated'`, settleOut.SettlementState, settleOut.Outcome, nowMS, settledSeq, id)
 			return err
 		}); err != nil {
 			return err

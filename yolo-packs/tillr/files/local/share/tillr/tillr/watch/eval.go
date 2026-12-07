@@ -1603,7 +1603,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 						return err
 					}
 				}
-				if err := changes.resolveWithReason(rMeta, key, ep.id, ep.trackingItem, snapHead, now, termReason); err != nil {
+				if err := changes.resolveEpisodeWithReason(rMeta, key, ep.id, ep.state, ep.settlementState, ep.trackingItem, snapHead, now, termReason); err != nil {
 					return err
 				}
 			}
@@ -1625,7 +1625,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					return err
 				}
 			}
-			if err := changes.resolveWithReason(r, key, ep.id, ep.trackingItem, seq, now, reason); err != nil {
+			if err := changes.resolveEpisodeWithReason(r, key, ep.id, ep.state, ep.settlementState, ep.trackingItem, seq, now, reason); err != nil {
 				return err
 			}
 			exists = false
@@ -1970,6 +1970,15 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				})
 			}
 			if ep.state == "open" && ep.settlementState != "settled" && qDec.ItemID != "" {
+				if qDec.QuietActive {
+					_, _ = Step(context.Background(), StateFiring, EventHold, HoldInput{
+						AlertID:     ep.id,
+						ItemID:      qDec.ItemID,
+						ItemState:   qDec.ItemState,
+						QuietActive: true,
+						QuietReason: qDec.QuietReason,
+					}, episodeHandlers{})
+				}
 				terminalClear := !qDec.ShouldEmitWake && qDec.NextWakeCause == "" &&
 					(qDec.ItemState == "landed" || qDec.ItemState == "resolved-elsewhere")
 				if (qDec.QuietActive || terminalClear) && ep.quietWakeCause.String != "" {
@@ -1983,8 +1992,19 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 						return err
 					})
 				} else if qDec.ShouldEmitWake {
+					wakeRes, stepErr := Step(context.Background(), StateHolding, EventWake, WakeInput{
+						AlertID:        ep.id,
+						ItemID:         qDec.ItemID,
+						ItemState:      qDec.ItemState,
+						ShouldEmitWake: qDec.ShouldEmitWake,
+						WakeCause:      qDec.WakeCause,
+					}, episodeHandlers{})
+					if stepErr != nil {
+						return stepErr
+					}
+					wakeOut := wakeRes.Output.(WakeOutput)
 					body := map[string]any{
-						"cause":      qDec.WakeCause,
+						"cause":      wakeOut.WakeCause,
 						"item_id":    qDec.ItemID,
 						"item_state": qDec.ItemState,
 					}
@@ -1994,7 +2014,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					if qDec.IdleDuration > 0 {
 						body["idle_duration"] = formatDurationCompact(qDec.IdleDuration)
 					}
-					wakeCause := qDec.WakeCause
+					wakeCause := wakeOut.WakeCause
 					epID := ep.id
 					if err := changes.transition(r, key, epID, reopenedKind, now, body, func(tx StateWriter) error {
 						hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
@@ -2178,7 +2198,7 @@ func (changes *episodeChanges) resolveTerminalRemaining(rd StateQuerier, activeS
 			Severity: m.ep.severity,
 			Delivery: Delivery{Receiver: receiver},
 		}
-		if err := changes.resolveWithReason(rMeta, m.subject, m.ep.id, m.ep.trackingItem, startHead, now, termReason); err != nil {
+		if err := changes.resolveEpisodeWithReason(rMeta, m.subject, m.ep.id, m.ep.state, m.ep.settlementState, m.ep.trackingItem, startHead, now, termReason); err != nil {
 			return err
 		}
 	}
@@ -2301,6 +2321,21 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 		return nil
 	case openActionReuse:
 		id := prev.AlertID
+		var silID string
+		if plan.Silence != nil {
+			silID = plan.Silence.SilenceID
+		}
+		reuseRes, stepErr := Step(context.Background(), StateResolved, EventReopen, ReopenInput{
+			AlertID:          id,
+			Cause:            "recurred-after-clear",
+			SettlementState:  prev.SettlementState,
+			HasActiveSilence: plan.Silence != nil,
+			SilenceID:        silID,
+		}, episodeHandlers{})
+		if stepErr != nil {
+			return stepErr
+		}
+		reuseOut := reuseRes.Output.(ReopenOutput)
 		bundle, err := makeBundle(r, key, id, c)
 		if err != nil {
 			return err
@@ -2315,7 +2350,7 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 			"reopened_seq":     newest.Seq,
 		}
 		if plan.Silence != nil {
-			reopenedPayload["state"] = "silenced"
+			reopenedPayload["state"] = reuseOut.EpisodeState
 			reopenedPayload["silence_id"] = plan.Silence.SilenceID
 		}
 		return changes.transitionAfter(r, key, id, reopenedKind, now, reopenedPayload, func(tx StateWriter) error {
@@ -2459,6 +2494,22 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 	var randomID [16]byte
 	rand.Read(randomID[:])
 	id := "alrt-" + hex.EncodeToString(randomID[:])
+	sil := plan.Silence
+	var silID string
+	if sil != nil {
+		silID = sil.SilenceID
+	}
+	fireRes, stepErr := Step(context.Background(), StateUnopened, EventFire, FireInput{
+		AlertID:          id,
+		RuleID:           r.ID,
+		SubjectKey:       key,
+		HasActiveSilence: sil != nil,
+		SilenceID:        silID,
+	}, episodeHandlers{})
+	if stepErr != nil {
+		return stepErr
+	}
+	fireOut := fireRes.Output.(FireOutput)
 	bundle, err := makeBundle(r, key, id, c)
 	if err != nil {
 		return err
@@ -2467,10 +2518,9 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 	if r.When.Pattern == LagBehind {
 		lagPair = c.lag.leaderOID + ":" + c.lag.followerOID
 	}
-	sil := plan.Silence
 	openedPayload := map[string]any{"opened_seq": newest.Seq}
 	if sil != nil {
-		openedPayload["state"] = "silenced"
+		openedPayload["state"] = fireOut.EpisodeState
 		openedPayload["silence_id"] = sil.SilenceID
 	} else if plan.LiftCause != "" {
 		openedPayload["cause"] = plan.LiftCause
@@ -3138,16 +3188,29 @@ func deriveSourceLagReopenEvent(ctx context.Context, src ObservationSource, r Ru
 }
 
 func (changes *episodeChanges) resolve(r Rule, key, id string, trackingItem sql.NullString, seq int64, now time.Time) error {
-	return changes.resolveWithReason(r, key, id, trackingItem, seq, now, "condition-cleared")
+	return changes.resolveEpisodeWithReason(r, key, id, "open", "uninvestigated", trackingItem, seq, now, "condition-cleared")
 }
 
 func (changes *episodeChanges) resolveWithReason(r Rule, key, id string, trackingItem sql.NullString, seq int64, now time.Time, reason string) error {
+	return changes.resolveEpisodeWithReason(r, key, id, "open", "uninvestigated", trackingItem, seq, now, reason)
+}
+
+func (changes *episodeChanges) resolveEpisodeWithReason(r Rule, key, id, epState, settlementState string, trackingItem sql.NullString, seq int64, now time.Time, reason string) error {
+	res, stepErr := Step(context.Background(), episodeStateFor(epState, settlementState, false), EventResolve, ResolveInput{
+		AlertID:         id,
+		Reason:          reason,
+		SettlementState: settlementState,
+	}, episodeHandlers{})
+	if stepErr != nil {
+		return stepErr
+	}
+	out := res.Output.(ResolveOutput)
 	body := map[string]any{"resolved_seq": seq, "reason": reason}
 	if trackingItem.Valid && trackingItem.String != "" {
 		body["item_id"] = trackingItem.String
 	}
 	return changes.transition(r, key, id, resolvedKind, now, body, func(tx StateWriter) error {
-		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved',silence_until_ms=NULL,silence_on_fingerprint=NULL,resolved_seq=?,resolved_at=?,resolved_reason=? WHERE alert_id=?`, seq, now.UnixMilli(), reason, id)
+		_, err := tx.Exec(`UPDATE alert_episodes SET state=?,silence_until_ms=NULL,silence_on_fingerprint=NULL,resolved_seq=?,resolved_at=?,resolved_reason=? WHERE alert_id=?`, out.EpisodeState, seq, now.UnixMilli(), reason, id)
 		return err
 	})
 }

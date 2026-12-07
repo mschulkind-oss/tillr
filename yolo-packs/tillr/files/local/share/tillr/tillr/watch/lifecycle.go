@@ -287,7 +287,12 @@ func (e Evaluator) NeedsAckMigration(ctx context.Context, id, by string) (bool, 
 		if by == "" {
 			return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
 		}
-		if a.state != "open" {
+		if _, err := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventAcknowledge, AcknowledgeInput{
+			AlertID:           id,
+			By:                by,
+			HasSettlementCols: a.hasSettlementCols,
+			SettlementState:   a.settlementState,
+		}, episodeHandlers{}); err != nil {
 			return a.refuse(id)
 		}
 		need = !a.hasAckCols || !a.hasLagPairCol || !a.hasSettlementCols
@@ -328,8 +333,17 @@ func (e Evaluator) NeedsInvestigateMigration(ctx context.Context, id, by, cause,
 		if err := validateInvestigationFields(a, id, by, cause, evidence); err != nil {
 			return err
 		}
-		if a.settlementState == "settled" {
-			return fmt.Errorf("alert %s is already settled", id)
+		if _, err := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventInvestigate, InvestigateInput{
+			AlertID:         id,
+			By:              by,
+			Cause:           cause,
+			Evidence:        evidence,
+			SettlementState: a.settlementState,
+		}, episodeHandlers{}); err != nil {
+			if a.settlementState == "settled" {
+				return fmt.Errorf("alert %s is already settled", id)
+			}
+			return a.refuse(id)
 		}
 		need = !a.hasSettlementCols
 		return nil
@@ -359,11 +373,20 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 			need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol || (opts.Outcome == OutcomeExternalFix && !a.hasExternalCols)
 			return nil
 		}
-		if opts.Cause != "" || opts.Evidence != "" {
+		inline := opts.Cause != "" || opts.Evidence != ""
+		if inline {
 			if err := validateInvestigationFields(a, id, opts.By, opts.Cause, opts.Evidence); err != nil {
 				return err
 			}
-		} else if a.settlementState != "investigated" {
+		}
+		if _, err := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventSettle, SettleInput{
+			AlertID:           id,
+			By:                opts.By,
+			Outcome:           opts.Outcome,
+			ItemID:            opts.ItemID,
+			SettlementState:   a.settlementState,
+			InlineInvestigate: inline,
+		}, episodeHandlers{}); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
 		if err := validateStoreSettleItem(rd, a, id, opts); err != nil {
@@ -449,13 +472,20 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 			if by == "" {
 				return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
 			}
-			if a.state != "open" {
+			res, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventAcknowledge, AcknowledgeInput{
+				AlertID:           id,
+				By:                by,
+				HasSettlementCols: true,
+				SettlementState:   ep.settlementState,
+			}, episodeHandlers{})
+			if stepErr != nil {
 				return a.refuse(id)
 			}
+			out := res.Output.(AcknowledgeOutput)
 			a.payload["by"], a.payload["note"] = by, note
-			ep.state = "acknowledged"
-			if ep.settlementState == "" || ep.settlementState == "uninvestigated" {
-				ep.settlementState = "investigating"
+			ep.state = out.EpisodeState
+			if out.NextSettlementState != "" {
+				ep.settlementState = out.NextSettlementState
 			}
 			ep.ackedBy = sql.NullString{String: by, Valid: true}
 			if note != nil {
@@ -478,9 +508,16 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 		if by == "" {
 			return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
 		}
-		if a.state != "open" {
+		res, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventAcknowledge, AcknowledgeInput{
+			AlertID:           id,
+			By:                by,
+			HasSettlementCols: a.hasSettlementCols,
+			SettlementState:   a.settlementState,
+		}, episodeHandlers{})
+		if stepErr != nil {
 			return a.refuse(id)
 		}
+		out := res.Output.(AcknowledgeOutput)
 		if err := ensureAckColumns(tx, a); err != nil {
 			return err
 		}
@@ -494,12 +531,12 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 		}
 		a.payload["by"], a.payload["note"] = by, note
 		if a.hasSettlementCols {
-			_, err := tx.Exec(`UPDATE alert_episodes SET state='acknowledged',acked_by=?,acked_note=?,acked_at=?,acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=tracked_lag_pair,settlement_state=CASE WHEN settlement_state IN ('uninvestigated','') THEN 'investigating' ELSE settlement_state END WHERE alert_id=?`,
-				by, note, now.UnixMilli(), ackedSeq, id)
+			_, err := tx.Exec(`UPDATE alert_episodes SET state=?,acked_by=?,acked_note=?,acked_at=?,acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=tracked_lag_pair,settlement_state=? WHERE alert_id=?`,
+				out.EpisodeState, by, note, now.UnixMilli(), ackedSeq, out.NextSettlementState, id)
 			return err
 		}
-		_, err := tx.Exec(`UPDATE alert_episodes SET state='acknowledged',acked_by=?,acked_note=?,acked_at=?,acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=tracked_lag_pair WHERE alert_id=?`,
-			by, note, now.UnixMilli(), ackedSeq, id)
+		_, err := tx.Exec(`UPDATE alert_episodes SET state=?,acked_by=?,acked_note=?,acked_at=?,acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=tracked_lag_pair WHERE alert_id=?`,
+			out.EpisodeState, by, note, now.UnixMilli(), ackedSeq, id)
 		return err
 	})
 }
@@ -548,13 +585,24 @@ func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence stri
 			if err := validateInvestigationFields(a, id, by, cause, evidence); err != nil {
 				return err
 			}
-			if a.settlementState == "settled" {
-				return fmt.Errorf("alert %s is already settled", id)
+			res, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventInvestigate, InvestigateInput{
+				AlertID:         id,
+				By:              by,
+				Cause:           cause,
+				Evidence:        evidence,
+				SettlementState: a.settlementState,
+			}, episodeHandlers{})
+			if stepErr != nil {
+				if a.settlementState == "settled" {
+					return fmt.Errorf("alert %s is already settled", id)
+				}
+				return a.refuse(id)
 			}
+			out := res.Output.(InvestigateOutput)
 			a.payload["by"] = by
 			a.payload["cause"] = cause
 			a.payload["evidence"] = evidence
-			ep.settlementState = "investigated"
+			ep.settlementState = out.SettlementState
 			ep.investigatedBy = sql.NullString{String: by, Valid: true}
 			ep.investigatedAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 			ep.investigationCause = sql.NullString{String: cause, Valid: true}
@@ -566,17 +614,28 @@ func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence stri
 		if err := validateInvestigationFields(a, id, by, cause, evidence); err != nil {
 			return err
 		}
-		if a.settlementState == "settled" {
-			return fmt.Errorf("alert %s is already settled", id)
+		res, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventInvestigate, InvestigateInput{
+			AlertID:         id,
+			By:              by,
+			Cause:           cause,
+			Evidence:        evidence,
+			SettlementState: a.settlementState,
+		}, episodeHandlers{})
+		if stepErr != nil {
+			if a.settlementState == "settled" {
+				return fmt.Errorf("alert %s is already settled", id)
+			}
+			return a.refuse(id)
 		}
 		if !a.hasSettlementCols {
 			return fmt.Errorf("alert %s: settlement columns missing; migrate store first", id)
 		}
+		out := res.Output.(InvestigateOutput)
 		a.payload["by"] = by
 		a.payload["cause"] = cause
 		a.payload["evidence"] = evidence
-		_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='investigated',investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=? WHERE alert_id=?`,
-			by, now.UnixMilli(), cause, evidence, id)
+		_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state=?,investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=? WHERE alert_id=?`,
+			out.SettlementState, by, now.UnixMilli(), cause, evidence, id)
 		return err
 	})
 }
@@ -601,9 +660,19 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 				if err := validateInvestigationFields(a, id, opts.By, opts.Cause, opts.Evidence); err != nil {
 					return false, err
 				}
-			} else if a.settlementState != "investigated" {
+			}
+			settleRes, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventSettle, SettleInput{
+				AlertID:           id,
+				By:                opts.By,
+				Outcome:           opts.Outcome,
+				ItemID:            opts.ItemID,
+				SettlementState:   a.settlementState,
+				InlineInvestigate: inline,
+			}, episodeHandlers{})
+			if stepErr != nil {
 				return false, fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 			}
+			settleOut := settleRes.Output.(SettleOutput)
 			if opts.Outcome != OutcomeExternalFix {
 				if err := validateSourceSettleItem(ctx, e.Source, a, id, opts.ItemID); err != nil {
 					return false, err
@@ -619,7 +688,7 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			if ep.trackedLagPair.Valid && ep.trackedLagPair.String != "" {
 				settledSeq = max(settledSeq, e.mem.lastSourceSeq)
 			}
-			ep.settlementState = "settled"
+			ep.settlementState = settleOut.SettlementState
 			ep.outcome = sql.NullString{String: opts.Outcome, Valid: true}
 			ep.trackingItemID = sql.NullString{String: opts.ItemID, Valid: true}
 			if opts.LinkKind != "" {
@@ -658,9 +727,19 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			if err := validateInvestigationFields(a, id, opts.By, opts.Cause, opts.Evidence); err != nil {
 				return err
 			}
-		} else if a.settlementState != "investigated" {
+		}
+		settleRes, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventSettle, SettleInput{
+			AlertID:           id,
+			By:                opts.By,
+			Outcome:           opts.Outcome,
+			ItemID:            opts.ItemID,
+			SettlementState:   a.settlementState,
+			InlineInvestigate: inline,
+		}, episodeHandlers{})
+		if stepErr != nil {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
+		settleOut := settleRes.Output.(SettleOutput)
 		if err := validateStoreSettleItem(tx, a, id, opts); err != nil {
 			return err
 		}
@@ -689,8 +768,8 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			extArgs = []any{nullStringIfEmpty(opts.Repo), nullStringIfEmpty(opts.Commit), nullStringIfEmpty(opts.Ref), opts.Reason}
 		}
 		if inline {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=?,outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
-				append(append([]any{opts.By, now.UnixMilli(), opts.Cause, opts.Evidence, opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
+			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state=?,investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=?,outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
+				append(append([]any{settleOut.SettlementState, opts.By, now.UnixMilli(), opts.Cause, opts.Evidence, opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
 				return err
 			}
 			invPayload := map[string]any{
@@ -706,8 +785,8 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 				return err
 			}
 		} else {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
-				append(append([]any{opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
+			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state=?,outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
+				append(append([]any{settleOut.SettlementState, opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
 				return err
 			}
 		}

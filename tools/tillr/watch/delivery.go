@@ -438,6 +438,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			reminder       UnsettledReminder
 			trackingItemID string
 			quietWakeCause string
+			escalatedTo    string
+			triageRunID    string
+			escalationRung int
+			unsettledAt    int64
 		}
 		var candidates []pendingReminder
 		for rows.Next() {
@@ -451,9 +455,6 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &trackingItemID, &quietWakeCause, &escalationRung, &bundle); err != nil {
 				return err
 			}
-			if escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") || triageRunID != "" {
-				continue
-			}
 			if escalatedTo != "operator-session" {
 				if !effectiveMatched[r.RuleID] {
 					continue
@@ -465,10 +466,16 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					continue
 				}
 			}
-			// The batch cooldown above replaces per-episode staggering; an
-			// episode joins the batch once it has itself been unsettled for
-			// remindAfter.
-			if now.Sub(time.UnixMilli(unsettledAt)) < remindAfter {
+			if _, stepErr := Step(ctx, episodeStateFor(r.State, r.Settlement, false), EventRemind, RemindInput{
+				AlertID:           r.AlertID,
+				SettlementState:   r.Settlement,
+				EscalatedTo:       escalatedTo,
+				EscalationRung:    int64(escalationRung),
+				ActiveTriageRunID: triageRunID,
+				QuietActive:       false,
+				ElapsedMS:         now.Sub(time.UnixMilli(unsettledAt)).Milliseconds(),
+				RemindAfterMS:     remindAfter.Milliseconds(),
+			}, episodeHandlers{}); stepErr != nil {
 				continue
 			}
 			if len(bundle) > 0 {
@@ -481,6 +488,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				reminder:       r,
 				trackingItemID: trackingItemID,
 				quietWakeCause: quietWakeCause,
+				escalatedTo:    escalatedTo,
+				triageRunID:    triageRunID,
+				escalationRung: escalationRung,
+				unsettledAt:    unsettledAt,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -489,6 +500,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		rows.Close()
 		qCfg := e.quietConfig()
 		for _, c := range candidates {
+			quietActive := false
 			if e.Store != nil && hasItems {
 				govItemID, err := governingFixItemID(rd, c.reminder.AlertID, c.trackingItemID)
 				if err != nil {
@@ -507,11 +519,21 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 							QuietWakeCause:  c.quietWakeCause,
 							ConditionFiring: c.reminder.State == "open",
 						}, now, qCfg)
-						if dec.QuietActive {
-							continue
-						}
+						quietActive = dec.QuietActive
 					}
 				}
+			}
+			if _, stepErr := Step(ctx, episodeStateFor(c.reminder.State, c.reminder.Settlement, quietActive), EventRemind, RemindInput{
+				AlertID:           c.reminder.AlertID,
+				SettlementState:   c.reminder.Settlement,
+				EscalatedTo:       c.escalatedTo,
+				EscalationRung:    int64(c.escalationRung),
+				ActiveTriageRunID: c.triageRunID,
+				QuietActive:       quietActive,
+				ElapsedMS:         now.Sub(time.UnixMilli(c.unsettledAt)).Milliseconds(),
+				RemindAfterMS:     remindAfter.Milliseconds(),
+			}, episodeHandlers{}); stepErr != nil {
+				continue
 			}
 			reminders = append(reminders, c.reminder)
 		}

@@ -550,27 +550,37 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 					return err
 				}
 			}
-			newState := "silenced"
-			if keepResolved {
-				newState = "resolved"
+			silRes, stepErr := Step(ctx, episodeStateFor(a.state, a.settlementState, false), EventSilence, SilenceInput{
+				AlertID:           aid,
+				SilenceID:         silID,
+				By:                opts.By,
+				ItemID:            opts.ItemID,
+				KeepResolved:      keepResolved,
+				InlineInvestigate: plan.inlineInv,
+			}, episodeHandlers{})
+			if stepErr != nil {
+				return stepErr
 			}
+			silOut := silRes.Output.(SilenceOutput)
 			if plan.inlineInv {
 				_, err = tx.Exec(`UPDATE alert_episodes SET
-					state=?, settlement_state='settled', outcome='silence',
+					state=?, settlement_state=?, outcome=?,
 					tracking_item_id=?, silence_id=?, silence_until_ms=?, silence_on_fingerprint=?,
 					investigated_by=?, investigated_at=?, investigation_cause=?, investigation_evidence=?,
 					settled_by=?, settled_at=?, settled_seq=?, settled_fingerprint=condition_fingerprint, settled_lag_pair=tracked_lag_pair
 					WHERE alert_id=?`,
-					newState, opts.ItemID, silID, untilArg, fpArg,
+					silOut.EpisodeState, silOut.SettlementState, silOut.Outcome,
+					opts.ItemID, silID, untilArg, fpArg,
 					opts.By, now.UnixMilli(), plan.invCause, plan.invEvidence,
 					opts.By, now.UnixMilli(), settledSeq, aid)
 			} else {
 				_, err = tx.Exec(`UPDATE alert_episodes SET
-					state=?, settlement_state='settled', outcome='silence',
+					state=?, settlement_state=?, outcome=?,
 					tracking_item_id=?, silence_id=?, silence_until_ms=?, silence_on_fingerprint=?,
 					settled_by=?, settled_at=?, settled_seq=?, settled_fingerprint=condition_fingerprint, settled_lag_pair=tracked_lag_pair
 					WHERE alert_id=?`,
-					newState, opts.ItemID, silID, untilArg, fpArg,
+					silOut.EpisodeState, silOut.SettlementState, silOut.Outcome,
+					opts.ItemID, silID, untilArg, fpArg,
 					opts.By, now.UnixMilli(), settledSeq, aid)
 			}
 			if err != nil {
@@ -828,7 +838,16 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 			return err
 		}
 		for _, ep := range eps {
-			sets := `state='open',
+			reopenRes, stepErr := Step(ctx, StateSilenced, EventReopen, ReopenInput{
+				AlertID:   ep.id,
+				Cause:     "silence-lifted",
+				SilenceID: silenceID,
+			}, episodeHandlers{})
+			if stepErr != nil {
+				return stepErr
+			}
+			reopenOut := reopenRes.Output.(ReopenOutput)
+			sets := `state='` + reopenOut.EpisodeState + `',
 				silence_id=NULL,
 				silence_until_ms=NULL,
 				silence_on_fingerprint=NULL,

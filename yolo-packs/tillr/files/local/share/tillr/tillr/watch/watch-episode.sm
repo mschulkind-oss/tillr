@@ -1,0 +1,308 @@
+machine watch_episode
+  package watch
+  rationale:
+    Watch alert episode lifecycle across firing, holding, acknowledging,
+    silencing, investigating, resolving, settling, reopening, and remind-after
+    transitions in tools/tillr/watch. Unifies episode state (open,
+    acknowledged, silenced, resolved) and settlement_state (uninvestigated,
+    investigating, investigated, settled) under one statically verified
+    transition graph and compile-time-checked Step router.
+
+state unopened initial
+  rationale: No active alert episode row exists yet for (rule_id, subject_key), or a prior episode reached the terminal settled state and a new episode number is opening.
+
+state firing
+  rationale: Episode is open and actively firing without an active item-linked quiet hold. Settlement state may be uninvestigated, investigating, investigated, or settled.
+
+state holding
+  rationale: Episode is open and paused behind an actively progressing governing fix item (QuietActive); no wall-clock ceiling applies while the linked fix item remains active in-queue.
+
+state acknowledged
+  rationale: Episode has an actor single-instance acknowledgment for the current observed instance, moving settlement_state from uninvestigated to investigating.
+
+state silenced
+  rationale: Episode is suppressed by an active silence rule with settlement_state=settled and outcome=silence until the silence expires, is lifted, or its fingerprint/item changes.
+
+state resolved
+  rationale: Condition cleared (state=resolved) while settlement_state is not yet settled; the episode can still be investigated, settled manually or by auto-settle, silenced, or reopened on recurrence.
+
+state settled terminal
+  rationale: Episode is both resolved and settled (state=resolved, settlement_state=settled); no outgoing transitions are permitted. Any subsequent recurrence opens a new episode.
+
+event fire
+  input  { AlertID string, RuleID string, SubjectKey string, HasActiveSilence bool, SilenceID string }
+  output { EpisodeState string, SettlementState string }
+
+event hold
+  input  { AlertID string, ItemID string, ItemState string, QuietActive bool, QuietReason string }
+  output { QuietActive bool, QuietReason string }
+
+event wake
+  input  { AlertID string, ItemID string, ItemState string, ShouldEmitWake bool, WakeCause string }
+  output { EmitWake bool, WakeCause string, ClearQuietWake bool }
+
+event acknowledge
+  input  { AlertID string, By string, HasSettlementCols bool, SettlementState string }
+  output { EpisodeState string, NextSettlementState string }
+
+event silence
+  input  { AlertID string, SilenceID string, By string, ItemID string, KeepResolved bool, InlineInvestigate bool }
+  output { EpisodeState string, SettlementState string, Outcome string }
+
+event investigate
+  input  { AlertID string, By string, Cause string, Evidence string, SettlementState string }
+  output { SettlementState string }
+
+event settle
+  input  { AlertID string, By string, Outcome string, ItemID string, ItemState string, SettlementState string, InlineInvestigate bool, AutoSettle bool }
+  output { SettlementState string, Outcome string, ClearUnsettled bool }
+
+event resolve
+  input  { AlertID string, Reason string, SettlementState string }
+  output { EpisodeState string }
+
+event reopen
+  input  { AlertID string, Cause string, SettlementState string, HasActiveSilence bool, SilenceID string }
+  output { EpisodeState string, ClearSilence bool, ClearAck bool, ResetSettlement bool }
+
+event remind
+  input  { AlertID string, SettlementState string, EscalatedTo string, EscalationRung int64, ActiveTriageRunID string, QuietActive bool, ElapsedMS int64, RemindAfterMS int64 }
+  output { Due bool }
+
+subsystem episode_opening_and_hold
+  rationale:
+    Opens firing or silenced episodes when a rule condition fires, pauses
+    open episodes behind actively progressing governing fix items, and wakes
+    held episodes when the linked item stalls, blocks, closes, or recurs.
+
+  from unopened on fire -> silenced
+    guard  HasActiveSilence
+    effect OpenSilencedEpisode
+    actor  evaluator
+    code   "(*episodeChanges).open in tools/tillr/watch/eval.go"
+
+  from unopened on fire -> firing
+    guard  NoActiveSilence
+    effect OpenFiringEpisode
+    actor  evaluator
+    code   "(*episodeChanges).open in tools/tillr/watch/eval.go"
+
+  from firing on hold -> holding
+    guard  IsQuietHoldActive
+    effect HoldBehindFixItem
+    actor  evaluator
+    code   "evaluateItemQuietState in tools/tillr/watch/quiet.go"
+
+  from holding on wake -> firing
+    guard   ShouldWakeHeldEpisode
+    effect  WakeHeldEpisode
+    actor   evaluator
+    witness "wake_cause_recorded"
+    code    "evaluateItemQuietState in tools/tillr/watch/quiet.go"
+
+subsystem acknowledgment_and_silence
+  rationale:
+    Records single-instance operator or agent acknowledgments on open
+    episodes and applies silence rules across active or resolved episodes.
+
+  from firing on acknowledge -> acknowledged
+    guard  CanAcknowledgeEpisode
+    effect AcknowledgeEpisode
+    actor  operator
+    code   "(Evaluator).Ack in tools/tillr/watch/lifecycle.go"
+
+  from holding on acknowledge -> acknowledged
+    guard  CanAcknowledgeEpisode
+    effect AcknowledgeEpisode
+    actor  operator
+    code   "(Evaluator).Ack in tools/tillr/watch/lifecycle.go"
+
+  from firing on silence -> silenced
+    effect SilenceActiveEpisode
+    actor  operator
+    code   "(Evaluator).Silence in tools/tillr/watch/silences.go"
+
+  from holding on silence -> silenced
+    effect SilenceActiveEpisode
+    actor  operator
+    code   "(Evaluator).Silence in tools/tillr/watch/silences.go"
+
+  from acknowledged on silence -> silenced
+    effect SilenceActiveEpisode
+    actor  operator
+    code   "(Evaluator).Silence in tools/tillr/watch/silences.go"
+
+  from silenced on silence -> silenced
+    effect  SilenceActiveEpisode
+    actor   operator
+    witness "silence_updated"
+    code    "(Evaluator).Silence in tools/tillr/watch/silences.go"
+
+  from resolved on silence -> settled
+    guard  SilenceKeepsResolved
+    effect SilenceResolvedEpisode
+    actor  operator
+    code   "(Evaluator).Silence in tools/tillr/watch/silences.go"
+
+subsystem investigation_and_settlement
+  rationale:
+    Records established cause and evidence on unsettled episodes and settles
+    investigated episodes manually or via auto-settle once a governing fix
+    item reaches landed or resolved-elsewhere.
+
+  from firing on investigate -> firing
+    guard   CanInvestigateEpisode
+    effect  RecordInvestigation
+    actor   operator
+    witness "settlement_state_investigated"
+    code    "(Evaluator).Investigate in tools/tillr/watch/lifecycle.go"
+
+  from holding on investigate -> holding
+    guard   CanInvestigateEpisode
+    effect  RecordInvestigation
+    actor   operator
+    witness "settlement_state_investigated"
+    code    "(Evaluator).Investigate in tools/tillr/watch/lifecycle.go"
+
+  from acknowledged on investigate -> acknowledged
+    guard   CanInvestigateEpisode
+    effect  RecordInvestigation
+    actor   operator
+    witness "settlement_state_investigated"
+    code    "(Evaluator).Investigate in tools/tillr/watch/lifecycle.go"
+
+  from resolved on investigate -> resolved
+    guard   CanInvestigateEpisode
+    effect  RecordInvestigation
+    actor   operator
+    witness "settlement_state_investigated"
+    code    "(Evaluator).Investigate in tools/tillr/watch/lifecycle.go"
+
+  from firing on settle -> firing
+    guard   CanSettleEpisode
+    effect  SettleEpisode
+    actor   operator
+    witness "settlement_state_settled"
+    code    "(Evaluator).Settle in tools/tillr/watch/lifecycle.go"
+
+  from holding on settle -> holding
+    guard   CanSettleEpisode
+    effect  SettleEpisode
+    actor   operator
+    witness "settlement_state_settled"
+    code    "(Evaluator).Settle in tools/tillr/watch/lifecycle.go"
+
+  from acknowledged on settle -> acknowledged
+    guard   CanSettleEpisode
+    effect  SettleEpisode
+    actor   operator
+    witness "settlement_state_settled"
+    code    "(Evaluator).Settle in tools/tillr/watch/lifecycle.go"
+
+  from resolved on settle -> settled
+    guard  CanAutoOrManualSettleResolved
+    effect SettleResolvedEpisode
+    actor  evaluator
+    code   "(*episodeChanges).autoSettleInvestigated in tools/tillr/watch/autosettle.go"
+
+subsystem resolution_and_reopen
+  rationale:
+    Resolves episodes when the rule condition clears, transitions settled
+    resolved episodes to the terminal settled state, and reopens episodes on
+    new instances, silence expiry/lift, or recurrence while unsettled.
+
+  from firing on resolve -> settled
+    guard  IsEpisodeSettled
+    effect ResolveSettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from firing on resolve -> resolved
+    guard  IsEpisodeUnsettled
+    effect ResolveUnsettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from holding on resolve -> settled
+    guard  IsEpisodeSettled
+    effect ResolveSettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from holding on resolve -> resolved
+    guard  IsEpisodeUnsettled
+    effect ResolveUnsettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from acknowledged on resolve -> settled
+    guard  IsEpisodeSettled
+    effect ResolveSettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from acknowledged on resolve -> resolved
+    guard  IsEpisodeUnsettled
+    effect ResolveUnsettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from silenced on resolve -> settled
+    effect ResolveSettledEpisode
+    actor  evaluator
+    code   "(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go"
+
+  from firing on reopen -> firing
+    guard   CanReopenFiringEpisode
+    effect  ReopenEpisode
+    actor   evaluator
+    witness "reopen_watermark_advanced"
+    code    "(*episodeChanges).reopen in tools/tillr/watch/eval.go"
+
+  from acknowledged on reopen -> firing
+    guard   HasReopenCause
+    effect  ReopenEpisode
+    actor   evaluator
+    witness "reopen_watermark_advanced"
+    code    "(*episodeChanges).reopen in tools/tillr/watch/eval.go"
+
+  from silenced on reopen -> firing
+    guard   HasReopenCause
+    effect  ReopenSilencedEpisode
+    actor   evaluator
+    witness "silence_lifted_or_expired"
+    code    "LiftSilence in tools/tillr/watch/silences.go"
+
+  from resolved on reopen -> silenced
+    guard   ReuseResolvedUnderSilence
+    effect  ReuseResolvedEpisodeUnderSilence
+    actor   evaluator
+    witness "occurrence_count_incremented"
+    code    "(*episodeChanges).open in tools/tillr/watch/eval.go"
+
+  from resolved on reopen -> firing
+    guard   ReuseResolvedToFiring
+    effect  ReuseResolvedEpisode
+    actor   evaluator
+    witness "occurrence_count_incremented"
+    code    "(*episodeChanges).open in tools/tillr/watch/eval.go"
+
+subsystem remind_after
+  rationale:
+    Evaluates unsettled_remind_after eligibility for open or acknowledged
+    episodes that are not settled, not quiet-held behind an active fix item,
+    and not escalated to owner or claimed by triage.
+
+  from firing on remind -> firing
+    guard   IsReminderDue
+    effect  MarkEpisodeReminded
+    actor   evaluator
+    witness "last_reminded_at_updated"
+    code    "(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go"
+
+  from acknowledged on remind -> acknowledged
+    guard   IsReminderDue
+    effect  MarkEpisodeReminded
+    actor   evaluator
+    witness "last_reminded_at_updated"
+    code    "(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go"
