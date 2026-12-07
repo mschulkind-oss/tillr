@@ -350,3 +350,111 @@ func TestSweepStaleTmpDirsMissingProcRootDoesNotReapGoBuild(t *testing.T) {
 		t.Fatalf("expected %q to remain when procRoot cannot be read, got err=%v", staleDir, statErr)
 	}
 }
+
+func TestSweepStaleTmpDirsReapsStaleDrainAndRollDirsAndPreservesLiveAndRecent(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const myUID = 1000
+	const foreignUID = 2000
+
+	now := time.Now()
+	oldTime := now.Add(-goBuildGracePeriod - time.Minute)
+	recentTime := now.Add(-goBuildGracePeriod + time.Minute)
+
+	mustMkdirWithFile := func(name string, modTime time.Time) string {
+		dir := filepath.Join(tmpRoot, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tillr-drain"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	staleBin := mustMkdirWithFile("tillr-drain-bin-1234", oldTime)
+	staleLostWorker := mustMkdirWithFile("roll-lost-worker-5678", oldTime)
+	staleShared := mustMkdirWithFile("tillr-drain-shared-9012", oldTime)
+
+	recentBin := mustMkdirWithFile("tillr-drain-bin-recent", recentTime)
+	recentLostWorker := mustMkdirWithFile("roll-lost-worker-recent", recentTime)
+	recentShared := mustMkdirWithFile("tillr-drain-shared-recent", recentTime)
+
+	liveExeBin := mustMkdirWithFile("tillr-drain-bin-live-exe", oldTime)
+	liveCwdLostWorker := mustMkdirWithFile("roll-lost-worker-live-cwd", oldTime)
+	liveFdShared := mustMkdirWithFile("tillr-drain-shared-live-fd", oldTime)
+
+	foreignName := "tillr-drain-bin-foreign"
+	foreignBin := mustMkdirWithFile(foreignName, oldTime)
+	noDash := mustMkdirWithFile("tillr-drain-bin", oldTime)
+
+	regFile := filepath.Join(tmpRoot, "roll-lost-worker-file")
+	if err := os.WriteFile(regFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(regFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	symTarget := mustMkdirWithFile("keep-shared-target", oldTime)
+	symPath := filepath.Join(tmpRoot, "tillr-drain-shared-sym")
+	if err := os.Symlink(symTarget, symPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 201: exe inside liveExeBin.
+	pid201 := filepath.Join(procRoot, "201")
+	if err := os.MkdirAll(filepath.Join(pid201, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(liveExeBin, "tillr-drain"), filepath.Join(pid201, "exe")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 202: cwd inside liveCwdLostWorker.
+	pid202 := filepath.Join(procRoot, "202")
+	if err := os.MkdirAll(filepath.Join(pid202, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(liveCwdLostWorker, filepath.Join(pid202, "cwd")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 203: open fd inside liveFdShared.
+	pid203 := filepath.Join(procRoot, "203")
+	if err := os.MkdirAll(filepath.Join(pid203, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(liveFdShared, "tillr-drain"), filepath.Join(pid203, "fd", "4")); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerUID := func(info os.FileInfo) (int, bool) {
+		if info.Name() == foreignName {
+			return foreignUID, true
+		}
+		return myUID, true
+	}
+
+	if err := sweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID, now, goBuildGracePeriod); err != nil {
+		t.Fatalf("sweepStaleTmpDirsWith: %v", err)
+	}
+
+	for _, removed := range []string{staleBin, staleLostWorker, staleShared} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("stale dir %q still exists (err=%v)", removed, err)
+		}
+	}
+	for _, kept := range []string{
+		recentBin, recentLostWorker, recentShared,
+		liveExeBin, liveCwdLostWorker, liveFdShared,
+		foreignBin, noDash, regFile, symPath, symTarget,
+	} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Fatalf("expected %q to remain untouched, got lstat err=%v", kept, err)
+		}
+	}
+}

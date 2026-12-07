@@ -17,10 +17,11 @@ const (
 )
 
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
-// whose <pid> is no longer present under /proc, and /tmp/go-build* directories owned
-// by the current UID that are older than goBuildGracePeriod and not referenced by any
-// live process in /proc (via cwd, exe, or open fd), leaving live and foreign-UID
-// directories untouched.
+// whose <pid> is no longer present under /proc, and /tmp/go-build*,
+// /tmp/tillr-drain-bin-*, /tmp/roll-lost-worker-*, and /tmp/tillr-drain-shared-*
+// directories owned by the current UID that are older than goBuildGracePeriod and not
+// referenced by any live process in /proc (via cwd, exe, or open fd), leaving live and
+// foreign-UID directories untouched.
 //
 // Inside a lane worker (TILLR_RUN_ID set), a scenario sandbox (TILLR_FAKE_STATE_DIR set),
 // or a nested Linux PID namespace (/proc/self/status NSpid has more than one column),
@@ -97,7 +98,7 @@ func SweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 	return sweepStaleTmpDirsWith(tmpRoot, procRoot, uid, ownerUID, time.Now(), goBuildGracePeriod)
 }
 
-type goBuildCandidate struct {
+type staleTmpCandidate struct {
 	path         string
 	resolvedPath string
 }
@@ -123,12 +124,12 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 	resolvedTmpRoot := evalSymlinksOrClean(cleanTmpRoot)
 
 	var errs []error
-	var goBuildCandidates []goBuildCandidate
+	var ageGatedCandidates []staleTmpCandidate
 	for _, entry := range entries {
 		name := entry.Name()
 		pid, isScoped := parseScopedTmpPID(name)
-		isGoBuild := !isScoped && isGoBuildTmpName(name)
-		if !isScoped && !isGoBuild {
+		isAgeGated := !isScoped && isAgeGatedTmpName(name)
+		if !isScoped && !isAgeGated {
 			continue
 		}
 		path := filepath.Join(cleanTmpRoot, name)
@@ -159,17 +160,17 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 		if now.Sub(info.ModTime()) < goBuildGrace {
 			continue
 		}
-		goBuildCandidates = append(goBuildCandidates, goBuildCandidate{
+		ageGatedCandidates = append(ageGatedCandidates, staleTmpCandidate{
 			path:         path,
 			resolvedPath: filepath.Join(resolvedTmpRoot, name),
 		})
 	}
-	if len(goBuildCandidates) > 0 {
-		live, err := findLiveGoBuildDirs(procRoot, goBuildCandidates)
+	if len(ageGatedCandidates) > 0 {
+		live, err := findLiveTmpDirs(procRoot, ageGatedCandidates)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
-			for _, cand := range goBuildCandidates {
+			for _, cand := range ageGatedCandidates {
 				if live[cand.path] {
 					continue
 				}
@@ -182,8 +183,11 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 	return errors.Join(errs...)
 }
 
-func isGoBuildTmpName(name string) bool {
-	return strings.HasPrefix(name, "go-build")
+func isAgeGatedTmpName(name string) bool {
+	return strings.HasPrefix(name, "go-build") ||
+		strings.HasPrefix(name, "tillr-drain-bin-") ||
+		strings.HasPrefix(name, "roll-lost-worker-") ||
+		strings.HasPrefix(name, "tillr-drain-shared-")
 }
 
 func evalSymlinksOrClean(path string) string {
@@ -193,7 +197,7 @@ func evalSymlinksOrClean(path string) string {
 	return filepath.Clean(path)
 }
 
-func findLiveGoBuildDirs(procRoot string, candidates []goBuildCandidate) (map[string]bool, error) {
+func findLiveTmpDirs(procRoot string, candidates []staleTmpCandidate) (map[string]bool, error) {
 	live := make(map[string]bool, len(candidates))
 	procEntries, err := os.ReadDir(procRoot)
 	if err != nil {
