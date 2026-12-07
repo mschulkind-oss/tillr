@@ -1099,3 +1099,160 @@ func TestSyncStrictNonDesignFolderRouting(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncDesignExistingCompanionPlanDoesNotRequestAuthoring(t *testing.T) {
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	designDoc := "---\ntitle: \"Topic\"\nstatus: accepted\nstage: DECIDED\n---\n# Topic\n"
+	roadmapDoc := doc("docs/roadmap.md", "# Roadmap\n- [Topic](design/topic.md)\n")
+	planWithTask := func(stage string) string {
+		return "---\ntitle: \"Topic Plan\"\nstatus: accepted\nstage: " + stage + "\nplanning-actions: none\ndepends-on:\n  - topic.md\n---\n# Topic Plan\n\n## Tasks\n\n### Task t1: Build topic\n- **After:** none\n- **Seat:** build\n- **Criteria:**\n  - **c1:** Build topic.\n"
+	}
+
+	t.Run("sketch-companion-plan-exists", func(t *testing.T) {
+		s := syncStore(t)
+		idx := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "SKETCH",
+		})
+		syncWithIndex(t, s, idx, syncAt,
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("SKETCH")),
+		)
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("c1 = %q, must not request authoring an existing companion plan", got)
+		}
+	})
+
+	t.Run("decided-companion-plan-with-unfinished-task", func(t *testing.T) {
+		s := syncStore(t)
+		idx := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "DECIDED",
+		})
+		syncWithIndex(t, s, idx, syncAt,
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
+		)
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("c1 = %q, must not request authoring an existing companion plan", got)
+		}
+		if got != "Advance or settle docs/design/topic.md per its design stage" {
+			t.Fatalf("c1 = %q, want Advance or settle wording", got)
+		}
+	})
+
+	t.Run("decided-companion-plan-all-tasks-finished", func(t *testing.T) {
+		s := syncStore(t)
+		idx := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "DECIDED",
+		})
+		syncWithIndex(t, s, idx, syncAt,
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
+		)
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-topic-t1'`)
+			return err
+		}); err != nil {
+			t.Fatalf("mark companion task landed: %v", err)
+		}
+		syncWithIndex(t, s, idx, syncAt.Add(time.Minute),
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
+		)
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("c1 = %q, must not request authoring an existing companion plan", got)
+		}
+		if got != "Verify docs/design/topic.md against HEAD and advance its stage to BUILT" {
+			t.Fatalf("c1 = %q, want completion verification wording", got)
+		}
+	})
+
+	t.Run("built-companion-plan-exists", func(t *testing.T) {
+		s := syncStore(t)
+		idx := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "BUILT",
+		})
+		syncWithIndex(t, s, idx, syncAt,
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("BUILT")),
+		)
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("c1 = %q, must not request authoring an existing BUILT companion plan", got)
+		}
+		if got != "Verify docs/design/topic.md against HEAD and advance its stage to BUILT" {
+			t.Fatalf("c1 = %q, want completion verification wording", got)
+		}
+	})
+
+	t.Run("stale-authoring-criterion-heals-when-companion-plan-lands", func(t *testing.T) {
+		s := syncStore(t)
+		idxNoPlan := indexForStages(stages, map[string]string{"docs/design/topic.md": "DECIDED"})
+		syncWithIndex(t, s, idxNoPlan, syncAt,
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+		)
+		if got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`); !strings.Contains(got, "Author the companion docs/design/topic-plan.md") {
+			t.Fatalf("initial c1 = %q, want authoring wording when plan is absent", got)
+		}
+
+		idxWithPlan := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "DECIDED",
+		})
+		syncWithIndex(t, s, idxWithPlan, syncAt.Add(time.Minute),
+			roadmapDoc,
+			doc("docs/design/topic.md", designDoc),
+			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
+		)
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("healed c1 = %q, must not still request authoring once companion plan exists", got)
+		}
+	})
+
+	t.Run("sync-design-landing-with-existing-companion-plan", func(t *testing.T) {
+		s := syncStore(t)
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "docs/design/topic.md"), []byte(designDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "docs/design/topic-plan.md"), []byte(planWithTask("DECIDED")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		idx := indexForStages(stages, map[string]string{
+			"docs/design/topic.md":      "DECIDED",
+			"docs/design/topic-plan.md": "DECIDED",
+		})
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+				Root:       root,
+				DocPath:    "docs/design/topic.md",
+				DocContent: []byte(designDoc),
+				At:         syncAt,
+				Index:      idx,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("SyncDesignLanding: %v", err)
+		}
+		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
+		if strings.Contains(got, "Author the companion") {
+			t.Fatalf("SyncDesignLanding c1 = %q, must not request authoring an existing companion plan", got)
+		}
+	})
+}

@@ -930,3 +930,100 @@ func TestIsDesignItemWithSourceAndRowDistinguishesCompanionTasks(t *testing.T) {
 		t.Fatal("mirrored design item for design-* filename must be classified as a design item")
 	}
 }
+
+func TestSyncWithExistingCompanionPlanNeverRequestsAuthoringAndAdvancesOnCompletion(t *testing.T) {
+	f, l := passFixture(t)
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	l.cfg.Comments = &settings.Comments{MaxRunning: 2}
+	configureDesignAndPlanPolicy(l)
+	copyPlannedBuildWorkflow(t, f.root)
+
+	docPath := "docs/design/existing-plan.md"
+	planPath := "docs/design/existing-plan-plan.md"
+	indexJSON := `{
+		"index": {
+			"config": {
+				"stages": {"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+			},
+			"documents": [
+				{"path": "docs/design/existing-plan.md", "status": "accepted", "stage": "DECIDED", "questions": []},
+				{"path": "docs/design/existing-plan-plan.md", "status": "accepted", "stage": "DECIDED", "questions": []}
+			]
+		}
+	}`
+	indexScript := writeVantageStub(t, indexJSON)
+	l.cfg.QuestionsCmd = []string{indexScript}
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/roadmap.md"), "# Roadmap\n- [Existing Plan](design/existing-plan.md)\n")
+	writeForkFile(t, filepath.Join(f.root, docPath), "---\ntitle: \"Existing Plan\"\nstatus: accepted\nstage: DECIDED\n---\n# Existing Plan\n")
+	writeForkFile(t, filepath.Join(f.root, planPath), strings.Join([]string{
+		"---",
+		"title: \"Existing Plan Plan\"",
+		"status: accepted",
+		"stage: DECIDED",
+		"planning-actions: none",
+		"depends-on:",
+		"  - existing-plan.md",
+		"---",
+		"# Existing Plan Plan",
+		"",
+		"## Tasks",
+		"",
+		"### Task t1: Implement slice",
+		"- **After:** none",
+		"- **Seat:** build",
+		"- **Criteria:**",
+		"  - **c1:** Slice works.",
+	}, "\n"))
+	runGit(t, f.root, "add", "docs", "config")
+	runGit(t, f.root, "commit", "-qm", "decided design with existing companion plan")
+
+	binary := buildTillrItemForTest(t)
+	steps := &ProcessSteps{
+		Root:         f.root,
+		Store:        f.storePath,
+		ItemBin:      binary,
+		QuestionsCmd: []string{indexScript},
+		Now:          l.cfg.Now,
+	}
+	if _, err := steps.Sync(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	id := "item-design-design-existing-plan"
+	var c1 string
+	if err := l.readStore(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id).Scan(&c1)
+	}); err != nil {
+		t.Fatalf("read c1: %v", err)
+	}
+	if strings.Contains(c1, "Author the companion") {
+		t.Fatalf("c1 = %q, must not request authoring an existing companion plan", c1)
+	}
+
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
+		t.Fatalf("with unfinished companion task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-existing-plan-t1'`)
+		return err
+	})
+	if _, err := steps.Sync(context.Background()); err != nil {
+		t.Fatalf("re-sync after companion task landed: %v", err)
+	}
+	if err := l.readStore(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id).Scan(&c1)
+	}); err != nil {
+		t.Fatalf("read c1 after completion: %v", err)
+	}
+	if c1 != "Verify docs/design/existing-plan.md against HEAD and advance its stage to BUILT" {
+		t.Fatalf("c1 after completion = %q, want completion verification wording", c1)
+	}
+	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
+		t.Fatalf("after companion task finishes: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
+	}
+}

@@ -631,8 +631,10 @@ func designRole(index vantage.VantageIndex, byPath map[string]SyncDocument, targ
 }
 
 type companionPlanSummary struct {
+	exists                  bool
 	currentDecided          bool
 	hasUnheldUnfinishedTask bool
+	allTasksFinished        bool
 }
 
 type designMirrorDesired struct {
@@ -660,22 +662,31 @@ func summarizeCompanionPlan(
 	if !ok {
 		return companionPlanSummary{}, nil
 	}
+	summary := companionPlanSummary{exists: true}
 	planRole, err := index.StageRole(planPath)
 	if err != nil {
 		return companionPlanSummary{}, Externalf("index-unreadable: %v", err)
 	}
+	if planRole == vantage.StageRoleBuilt || planRole == vantage.StageRoleDone {
+		summary.allTasksFinished = true
+		return summary, nil
+	}
 	if planRole != vantage.StageRoleReady {
-		return companionPlanSummary{}, nil
+		return summary, nil
 	}
 	plan := parseCompanionPlan(planDoc, target, byPath, &index)
 	if len(plan.findings) > 0 {
-		return companionPlanSummary{}, nil
+		return summary, nil
 	}
-	summary := companionPlanSummary{currentDecided: true}
+	summary.currentDecided = true
+	if len(plan.tasks) > 0 {
+		summary.allTasksFinished = true
+	}
 	for _, t := range plan.tasks {
 		if st, exists := held[t.payload.ItemID]; exists && finished(st.state) {
 			continue
 		}
+		summary.allTasksFinished = false
 		refs := t.waits
 		if w, ok := recordedWaits[t.payload.ItemID]; ok {
 			refs = w.Refs
@@ -792,10 +803,17 @@ func planExistingDesignMirrorTransition(
 	desired designMirrorDesired,
 	parkedOnly bool,
 	milestone string,
+	criterionText string,
 ) (designMirrorTransition, bool) {
 	judged := judgedCriterion(stored)
 	seatChanged := judged == "" && stored.Seat != desired.seat
 	milestoneChanged := stored.RoadmapMilestone != milestone
+	criterionChanged := judged == "" &&
+		len(stored.Criteria) == 1 &&
+		stored.Criteria[0].CriterionID == "c1" &&
+		criterionText != "" &&
+		stored.Criteria[0].Text != criterionText &&
+		(seatChanged || isGeneratedDesignCriterion(stored.Criteria[0].Text))
 
 	var park, unpark bool
 	var wait *WaitingOn
@@ -805,6 +823,10 @@ func planExistingDesignMirrorTransition(
 	}
 	if milestoneChanged {
 		next.RoadmapMilestone = milestone
+	}
+	if criterionChanged {
+		next.Criteria = append([]criterion(nil), stored.Criteria...)
+		next.Criteria[0].Text = criterionText
 	}
 
 	switch {
@@ -827,7 +849,7 @@ func planExistingDesignMirrorTransition(
 		}
 	}
 
-	if !seatChanged && !milestoneChanged && !park && !unpark && wait == nil {
+	if !seatChanged && !milestoneChanged && !criterionChanged && !park && !unpark && wait == nil {
 		return designMirrorTransition{}, false
 	}
 	return designMirrorTransition{
@@ -1017,10 +1039,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			next.Seat = desired.seat
 			next.RoadmapMilestone = rd.milestoneByTarget[target]
 			next.State = desired.state
-			next.Criteria = append([]criterion(nil), stored.Criteria...)
-			for i := range next.Criteria {
-				next.Criteria[i].State = ""
-			}
+			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
 				next.Rank = ""
 				out.parkedIDs = append(out.parkedIDs, id)
@@ -1046,7 +1065,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			return out, err
 		}
 		milestone := rd.milestoneByTarget[target]
-		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, milestone)
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, milestone, designCriterionText(target, desired.seat, cp))
 		if !changed {
 			out.unchanged = append(out.unchanged, id)
 			continue
@@ -1135,7 +1154,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				Criteria: []criterion{
 					{
 						CriterionID: "c1",
-						Text:        designCriterionText(target, desired.seat),
+						Text:        designCriterionText(target, desired.seat, cp),
 						ClaimClass:  ClaimVerification,
 					},
 				},
@@ -1169,10 +1188,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			next.Seat = desired.seat
 			next.RoadmapMilestone = rd.milestoneByTarget[target]
 			next.State = desired.state
-			next.Criteria = append([]criterion(nil), stored.Criteria...)
-			for i := range next.Criteria {
-				next.Criteria[i].State = ""
-			}
+			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
 				next.Rank = ""
 				out.parkedIDs = append(out.parkedIDs, id)
@@ -1197,7 +1213,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if parkedOnly {
 			milestone = ""
 		}
-		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, parkedOnly, milestone)
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, parkedOnly, milestone, designCriterionText(target, desired.seat, cp))
 		if !changed {
 			out.unchanged = append(out.unchanged, id)
 			continue
@@ -1513,7 +1529,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
-					Text:        designCriterionText(target, desired.seat),
+					Text:        designCriterionText(target, desired.seat, cp),
 					ClaimClass:  ClaimVerification,
 				},
 			},
@@ -1571,10 +1587,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		next := stored
 		next.State = d.Ready
 		next.Seat = desired.seat
-		next.Criteria = append([]criterion(nil), stored.Criteria...)
-		for i := range next.Criteria {
-			next.Criteria[i].State = ""
-		}
+		next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
 		if desired.state != d.Blocked && InOrder(desired.state) && next.Rank == "" {
 			var last string
 			if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
@@ -1603,7 +1616,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if err != nil {
 		return SyncReport{}, err
 	}
-	tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, "")
+	tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, "", designCriterionText(target, desired.seat, cp))
 	if !changed {
 		report.Unchanged = append(report.Unchanged, id)
 		return finishReport(report), nil
@@ -1638,14 +1651,34 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	return finishReport(report), nil
 }
 
-// designCriterionText is the c1 criterion of a design item. A plan-seat item exists because
-// the design is decided and has no companion plan, so it asks for that plan by name instead
-// of the generic stage wording, which a worker that sees no open question closes as no_change.
-func designCriterionText(target, seat string) string {
-	if seat == "plan" {
+// designCriterionText is the c1 criterion of a design item. A plan-seat item without an
+// existing companion plan asks for that plan by name instead of the generic stage wording.
+// When a companion plan already exists in the repository, it never asks to author it again.
+func designCriterionText(target, seat string, cp companionPlanSummary) string {
+	if seat == "plan" && !cp.exists {
 		return fmt.Sprintf("Author the companion %s for the decided design %s", companionPlanPath(target), target)
 	}
+	if cp.exists && cp.allTasksFinished {
+		return fmt.Sprintf("Verify %s against HEAD and advance its stage to BUILT", target)
+	}
 	return fmt.Sprintf("Advance or settle %s per its design stage", target)
+}
+
+func isGeneratedDesignCriterion(text string) bool {
+	return strings.HasPrefix(text, "Author the companion ") ||
+		strings.HasPrefix(text, "Advance or settle ") ||
+		strings.HasPrefix(text, "Verify ")
+}
+
+func refreshDesignCriteria(stored []criterion, criterionText string) []criterion {
+	next := append([]criterion(nil), stored...)
+	for i := range next {
+		next[i].State = ""
+	}
+	if len(next) == 1 && next[0].CriterionID == "c1" && criterionText != "" && isGeneratedDesignCriterion(next[0].Text) {
+		next[0].Text = criterionText
+	}
+	return next
 }
 
 // noChangeSettled reports whether a finished design item was closed by a no_change finding
