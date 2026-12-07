@@ -60,15 +60,8 @@ var currentReachInAllowlist = []reachInRule{
 	{ID: "RI-18", Consumer: "tillr-item", Provider: "tillr-run", Kind: riExpect},
 
 	// Slice 8 (tillr-land <-> tillr-drain, tillr-item)
-	{ID: "RI-27", Consumer: "tillr-drain", Provider: "tillr-land", Kind: riImport},
-	{ID: "RI-27", Consumer: "tillr-land", Provider: "tillr-drain", Kind: riImport},
-	{ID: "RI-28", Consumer: "tillr-drain", Provider: "tillr-land", Kind: riSQL},
-	{ID: "RI-29", Consumer: "tillr-land", Provider: "tillr-drain", Kind: riSQL},
-	{ID: "RI-30", Consumer: "tillr-view", Provider: "tillr-land", Kind: riSQL},
-	{ID: "RI-31", Consumer: "tillr-land", Provider: "tillr-item", Kind: riSQL},
 	{ID: "RI-32", Consumer: "tillr-item", Provider: "tillr-land", Kind: riSQL},
 	{ID: "RI-32", Consumer: "tillr-item", Provider: "tillr-land", Kind: riExpect},
-	{ID: "RI-33", Consumer: "tillr-item", Provider: "tillr-land", Kind: riExpect},
 
 	// Slice 9 (tillr-gate -> readers)
 	{ID: "RI-34", Consumer: "tillr-drain", Provider: "tillr-gate", Kind: riImport},

@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	tillrrecord "github.com/mschulkind-oss/tillr/record"
 )
 
 func TestHistoryLockPublishesHolderAndReleasesGuard(t *testing.T) {
@@ -106,13 +108,13 @@ func TestHistoryLockRecoversDeadHolderButNotUnknownOrForeign(t *testing.T) {
 			// descriptor left in place) hold wherever in the attempt it falls, so load cannot
 			// change the verdict.
 			wait := 100 * time.Millisecond
-			if name == "dead-json" {
+			if name == "dead-json" || name == "dead-plain" {
 				wait = hangGuard
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
 			release, err := l.lockTrunkHistory(ctx)
-			if name == "dead-json" {
+			if name == "dead-json" || name == "dead-plain" {
 				if err != nil {
 					t.Fatalf("dead holder not recovered: %v", err)
 				}
@@ -125,6 +127,9 @@ func TestHistoryLockRecoversDeadHolderButNotUnknownOrForeign(t *testing.T) {
 				if err == nil {
 					release()
 					t.Fatal("unproven-dead holder taken over")
+				}
+				if got := ExitCode(err); got != tillrrecord.ExitExternal {
+					t.Fatalf("ExitCode(%v) = %d, want %d (ExitExternal)", err, got, tillrrecord.ExitExternal)
 				}
 				after, err := os.Stat(path)
 				if err != nil || !os.SameFile(before, after) {

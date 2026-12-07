@@ -1,9 +1,11 @@
 package drain
 
 import (
-	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
+	"github.com/mschulkind-oss/tillr-land/land"
 )
 
 func TestLandingSummaryMeasuresTheWholeHoldAndTheMedian(t *testing.T) {
@@ -25,15 +27,15 @@ func TestLandingSummaryMeasuresTheWholeHoldAndTheMedian(t *testing.T) {
 			}
 		})
 	}
-	observation := &LandObservation{Events: []LandLockEvent{{Kind: "acquired", AtNS: 10}, {Kind: "squash", AtNS: 20}, {Kind: "receipt", AtNS: 50}, {Kind: "released", AtNS: 80}}}
-	if got, ok := observation.HoldNS(); !ok || got != 70 {
+	observation := &land.LockObservation{Events: []land.LockEvent{{Kind: "acquired", AtNS: 10}, {Kind: "squash", AtNS: 20}, {Kind: "receipt", AtNS: 50}, {Kind: "released", AtNS: 80}}}
+	if got, ok := landLockHoldNS(observation); !ok || got != 70 {
 		t.Fatalf("hold=%d complete=%v", got, ok)
 	}
 }
 func TestIncompleteLandingObservationDoesNotInventAHold(t *testing.T) {
 	t.Parallel()
-	for _, o := range []*LandObservation{nil, {}, {Events: []LandLockEvent{{Kind: "acquired", AtNS: 1}}}, {Events: []LandLockEvent{{Kind: "acquired", AtNS: 9}, {Kind: "released", AtNS: 2}}}, {Events: []LandLockEvent{{Kind: "waiting", AtNS: 1}, {Kind: "released", AtNS: 2}}}} {
-		if _, ok := o.HoldNS(); ok {
+	for _, o := range []*land.LockObservation{nil, {}, {Events: []land.LockEvent{{Kind: "acquired", AtNS: 1}}}, {Events: []land.LockEvent{{Kind: "acquired", AtNS: 9}, {Kind: "released", AtNS: 2}}}, {Events: []land.LockEvent{{Kind: "waiting", AtNS: 1}, {Kind: "released", AtNS: 2}}}} {
+		if _, ok := landLockHoldNS(o); ok {
 			t.Fatalf("accepted incomplete measurement: %+v", o)
 		}
 	}

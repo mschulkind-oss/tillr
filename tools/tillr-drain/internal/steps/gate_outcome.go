@@ -3,6 +3,7 @@ package steps
 import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
+	"github.com/mschulkind-oss/tillr-land/land"
 )
 
 // The gate's candidate verdicts and harness error. A recorded stall is the
@@ -32,9 +33,9 @@ type InheritedFailure struct {
 // conflict-fix request rather than a failed candidate (design §6: no self-healing in the
 // loop, but a conflict is a fact about the moved trunk the next run can resolve).
 const (
-	LandLanded         = "landed"
-	LandRefused        = "refused"
-	LandSquashConflict = "squash-conflict"
+	LandLanded         = land.ResultLanded
+	LandRefused        = land.ResultRefused
+	LandSquashConflict = land.ResultSquashConflict
 )
 
 // VerdictPassed retires the item's criteria only after the candidate lands.

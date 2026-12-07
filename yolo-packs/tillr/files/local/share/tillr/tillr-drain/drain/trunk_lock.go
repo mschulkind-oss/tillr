@@ -5,17 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-land/land"
 )
 
-// lockTrunkHistory follows the lander's land.lock protocol: the guard serializes
-// acquisition and replacement of a dead holder's file, while a descriptor lock
-// provides mutual exclusion. Publish a live PID before releasing the guard so
-// the lander can wait with cancellation rather than taking over our descriptor.
-// Importing the landing package would also register its schema in the drain.
+// lockTrunkHistory takes the lander's land.lock via land.OpenLock.
 func (l *Loop) lockTrunkHistory(ctx context.Context) (func(), error) {
 	return l.acquireTrunkHistory(ctx, true)
 }
@@ -27,35 +22,24 @@ func (l *Loop) acquireTrunkHistory(ctx context.Context, wait bool) (func(), erro
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(strings.TrimSpace(raw), "land.lock")
-	for {
-		guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0644)
+	lock, err := land.OpenLock(filepath.Join(strings.TrimSpace(raw), "land.lock"))
+	if err != nil {
+		return nil, Externalf("opening trunk history lock: %v", err)
+	}
+	if !wait {
+		acquired, err := lock.TryAcquire()
 		if err != nil {
-			return nil, Externalf("opening history lock guard: %v", err)
+			return nil, Externalf("locking trunk history: %v", err)
 		}
-		guardErr := syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if guardErr == nil {
-			file, acquired, err := fixer.AcquireHistoryLock(path)
-			guard.Close()
-			if err != nil {
-				return nil, Externalf("locking trunk history: %v", err)
-			}
-			if acquired {
-				return func() { file.Close() }, nil
-			}
-		} else {
-			guard.Close()
-			if !fixer.LockContended(guardErr) {
-				return nil, Externalf("locking trunk history guard: %v", guardErr)
-			}
-		}
-		if !wait {
+		if !acquired {
 			return nil, nil
 		}
-		if !waitFor(ctx, 20*time.Millisecond) {
-			return nil, Externalf("waiting for trunk history lock: %v", ctx.Err())
-		}
+		return lock.Release, nil
 	}
+	if _, err := lock.Acquire(ctx, 0); err != nil {
+		return nil, Externalf("waiting for trunk history lock: %v", err)
+	}
+	return lock.Release, nil
 }
 
 func lockContended(err error) bool {

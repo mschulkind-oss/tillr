@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-land/land"
 )
 
 var errLandRecordMissing = errors.New("land record missing")
@@ -17,14 +19,22 @@ var errLandRecordMissing = errors.New("land record missing")
 // and ends at the sample immediately before release.
 const LandObservationFile = "land.observation.json"
 
-func (s *ProcessSteps) saveLandObservation(runID string, o *LandObservation) error {
+func landLockHoldNS(o *land.LockObservation) (int64, bool) {
+	if o == nil || len(o.Events) < 2 {
+		return 0, false
+	}
+	first, last := o.Events[0], o.Events[len(o.Events)-1]
+	return last.AtNS - first.AtNS, first.Kind == "acquired" && last.Kind == "released" && last.AtNS >= first.AtNS
+}
+
+func (s *ProcessSteps) saveLandObservation(runID string, o *land.LockObservation) error {
 	if o == nil {
 		return fmt.Errorf("%w: land observation for %s is missing", errLandRecordMissing, runID)
 	}
 	if o.RunID != runID {
 		return Internalf("land observation for %s names %s", runID, o.RunID)
 	}
-	if _, ok := o.HoldNS(); !ok {
+	if _, ok := landLockHoldNS(o); !ok {
 		return Internalf("land observation for %s has no complete hold", runID)
 	}
 	raw, err := json.Marshal(o)

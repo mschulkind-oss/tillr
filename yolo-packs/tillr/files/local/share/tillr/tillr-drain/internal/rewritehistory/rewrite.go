@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -30,14 +31,14 @@ const (
 	observedTrunkRef    = "refs/tillr/trunk-history/observed"
 	lostTrunkRef        = "refs/tillr/trunk-history/lost"
 	acceptedTrunkPrefix = "refs/tillr/trunk-history/accepted/"
-	landedPrefix        = "refs/tillr/landed/"
-	publishedPrefix     = "refs/tillr/published/"
+	landedPrefix        = land.LandedRefPrefix
+	publishedPrefix     = land.PublishedRefPrefix
 	runsPrefix          = "refs/tillr/runs/"
 	runsLongPrefix      = "refs/tillr/runs-long/"
 	heldPrefix          = "refs/tillr/held/"
 	recoveryPrefix      = "refs/tillr/recovery/"
 	headsRecoveryPrefix = "refs/heads/recovery/"
-	ownerRecoveryPrefix = "refs/tillr/owner-recovery/"
+	ownerRecoveryPrefix = land.RecoveryPrefix
 	tillrBranchPrefix   = "refs/heads/tillr/"
 )
 
@@ -1089,34 +1090,14 @@ func pidAlive(pid int) bool {
 }
 
 func acquireLandLock(ctx context.Context, commonDir string) (func(), error) {
-	path := filepath.Join(commonDir, "land.lock")
-	for {
-		guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0644)
-		if err != nil {
-			return nil, fmt.Errorf("opening history lock guard: %w", err)
-		}
-		guardErr := syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if guardErr == nil {
-			file, acquired, err := fixer.AcquireHistoryLock(path)
-			guard.Close()
-			if err != nil {
-				return nil, fmt.Errorf("locking land.lock: %w", err)
-			}
-			if acquired {
-				return func() { file.Close() }, nil
-			}
-		} else {
-			guard.Close()
-			if !fixer.LockContended(guardErr) {
-				return nil, fmt.Errorf("locking land.lock.guard: %w", guardErr)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
+	lock, err := land.OpenLock(filepath.Join(commonDir, "land.lock"))
+	if err != nil {
+		return nil, err
 	}
+	if _, err := lock.Acquire(ctx, 0); err != nil {
+		return nil, err
+	}
+	return lock.Release, nil
 }
 
 var pendingCandidateKinds = []string{

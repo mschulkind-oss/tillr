@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -11,7 +12,7 @@ import (
 // LandAlreadyOnTrunk is the lander's refusal for a change the trunk already carries
 // (tillr-land's `already-on-trunk`): the squash reproduced the tip's own tree, so nothing
 // moved and no commit was written.
-const LandAlreadyOnTrunk = "already-on-trunk"
+const LandAlreadyOnTrunk = land.ReasonAlreadyOnTrunk
 
 // StateResolvedElsewhere is the item state for work whose change reached the trunk by
 // another route. It is one of the item model's finished states in the store’s definition, so the

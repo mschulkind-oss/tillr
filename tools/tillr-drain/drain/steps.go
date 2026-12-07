@@ -20,8 +20,8 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
-	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -1429,14 +1429,7 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	if err != nil {
 		return LandOutcome{}, Internalf("reading the land record for %s: %v", candidate.ItemID, err)
 	}
-	var landing struct {
-		TrunkAfter      string           `json:"trunk_after"`
-		LockObservation *LandObservation `json:"lock_observation"`
-		RedCap          *redcap.Hold     `json:"red_cap"`
-		Result          string           `json:"result"`
-		Reason          string           `json:"reason"`
-		ConflictPaths   []string         `json:"conflict_paths"`
-	}
+	var landing land.Landing
 	if err := json.Unmarshal(env.Payload, &landing); err != nil {
 		return LandOutcome{}, Internalf("reading the land payload for %s: %v", candidate.ItemID, err)
 	}
@@ -1447,7 +1440,16 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	outcome.RedCap = landing.RedCap
 	outcome.Reason = landing.Reason
 	outcome.ConflictPaths = landing.ConflictPaths
-	outcome.LockObservation = landing.LockObservation
+	if landing.LockObservation != nil {
+		events := make([]LandLockEvent, len(landing.LockObservation.Events))
+		for i, ev := range landing.LockObservation.Events {
+			events[i] = LandLockEvent{Kind: ev.Kind, AtNS: ev.AtNS}
+		}
+		outcome.LockObservation = &LandObservation{
+			RunID:  landing.LockObservation.RunID,
+			Events: events,
+		}
+	}
 	if err := s.saveLandObservation(candidate.RunID, landing.LockObservation); err != nil {
 		return LandOutcome{}, landingMeasurementError(err)
 	}

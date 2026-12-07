@@ -40,6 +40,10 @@ table tillr-run lanes
 table tillr-run read_only_runs
 table tillr-run quota_pauses
 write-functions tillr-run run-table-writes
+# Slice 8: tillr-drain links tillr-land/land and reads landings and landing_claims.
+package tillr-land land
+table tillr-land landings
+table tillr-land landing_claims
 # Slice 9a: the drain decodes the gate's own verdict examples and exit codes (gate_contract_test.go).
 example tillr-gate gate.verdict.pass
 example tillr-gate gate.verdict.fail
