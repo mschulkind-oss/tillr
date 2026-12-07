@@ -115,3 +115,7 @@ form passes, so a green document breaks when it later gains a `4`.
 - **Backend policy:** The backend policy in force is passed with `--policy` from outside the repository; the tracked [`config/tillr/backend-policy.json`](./config/tillr/backend-policy.json) is only an example with placeholder model names.
 - **Watch rules:** [`config/tillr/watch`](./tools/tillr-watch/rules).
 - **Unrelated flakes during rolls or gates:** Under the global rule that a flake is a defect, never erase a red verdict with a silent re-run — instead, file a fix item (and quarantine the test if it keeps blocking under [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md)) so the defect is durably tracked, then re-run immediately to unblock unrelated work or binary rolls.
+
+## Flapboard
+
+- Project: `tillr` — run the `flapboard` skill to check in and absorb accepted tickets into [`docs/tillr/roadmap.md`](./docs/tillr/roadmap.md).
