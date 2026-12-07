@@ -1,7 +1,7 @@
 ---
 title: "Fast Gate Runtime — Companion Build Plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 created: 2026-11-30
 updated: 2026-12-05
 tags: [design, tillr, gate, performance, plan]
