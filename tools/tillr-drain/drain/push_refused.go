@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/settings"
 )
@@ -29,6 +30,9 @@ func (l *Loop) healRefusedPush(ctx context.Context, p settings.Push, refused err
 }
 
 func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refused error) (healResult, error) {
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	root := l.cfg.Root
 	var res healResult
 	remote, ref, err := pushDestination(ctx, root, p)
@@ -87,6 +91,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 		return fail("%v", err)
 	}
 	trunk.SetContext(ctx)
+	trunk.Env = l.cfg.ChildEnv
 	cur := remoteTip
 	known := &rewriteAbsorption{Lost: tip, Pairs: map[string]string{}}
 	for _, line := range strings.Split(strings.TrimSpace(listed), "\n") {
@@ -99,7 +104,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 		}
 		c, parent := f[0], f[1]
 		mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+parent, cur, c)
-		mt.Env = boundaryGitEnv()
+		mt.Env = append(boundaryGitEnv(), l.cfg.ChildEnv...)
 		var mtErr bytes.Buffer
 		mt.Stderr = &mtErr
 		tree, err := mt.Output()

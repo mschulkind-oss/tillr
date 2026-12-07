@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
@@ -31,6 +33,7 @@ func requirePublicationRewindStopped(t *testing.T, p *pushFixture, previous, for
 }
 
 func TestPushGreenRecordsForwardFetchBeforeRewind(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	ctx := context.Background()
 	root := p.f.root
@@ -54,6 +57,7 @@ func TestPushGreenRecordsForwardFetchBeforeRewind(t *testing.T) {
 }
 
 func TestPushRecordsForwardFetchDespiteServerDecline(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{settings.PushTip, settings.PushAfterLand, settings.PushAfterPostGate} {
 		t.Run(mode, func(t *testing.T) {
 			checkPublicationAfterPushFailure(t, mode, "pre-receive", pushKindRemoteDeclined)
@@ -62,6 +66,7 @@ func TestPushRecordsForwardFetchDespiteServerDecline(t *testing.T) {
 }
 
 func TestPushRecordsForwardFetchDespiteLocalFailure(t *testing.T) {
+	t.Parallel()
 	checkPublicationAfterPushFailure(t, settings.PushTip, "pre-push", pushKindFailed)
 }
 
@@ -108,6 +113,7 @@ func checkPublicationAfterPushFailure(t *testing.T, mode, hookName, kind string)
 }
 
 func TestRefusedGreenRecordsRemoteAlreadyUnderMain(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	ctx := context.Background()
 	root := p.f.root
@@ -137,6 +143,7 @@ func TestRefusedGreenRecordsRemoteAlreadyUnderMain(t *testing.T) {
 }
 
 func TestPublishedPointerKeepsNewerAcceptedFetch(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -150,30 +157,25 @@ func TestPublishedPointerKeepsNewerAcceptedFetch(t *testing.T) {
 	}
 	shim := t.TempDir()
 	paused, resume := filepath.Join(shim, "paused"), filepath.Join(shim, "resume")
-	t.Setenv("PUBLICATION_TEST_GIT", git)
-	t.Setenv("PUBLICATION_TEST_REF", pubRef)
-	t.Setenv("PUBLICATION_TEST_R1", r1)
-	t.Setenv("PUBLICATION_TEST_PAUSED", paused)
-	t.Setenv("PUBLICATION_TEST_RESUME", resume)
 	// Pause outside Git's lock, after the writer's ancestry check but before
 	// Git can compare and swap the pointer. Other Git commands run normally.
-	script := `#!/bin/sh
+	script := fmt.Sprintf(`#!/bin/sh
 if [ "$3" = update-ref ]; then
     case "$4" in
         --no-deref) ref=$5; tip=$6 ;;
         *) ref=$4; tip=$5 ;;
     esac
-    if [ "$ref" = "$PUBLICATION_TEST_REF" ] && [ "$tip" = "$PUBLICATION_TEST_R1" ]; then
-        touch "$PUBLICATION_TEST_PAUSED"
-        while [ ! -e "$PUBLICATION_TEST_RESUME" ]; do sleep 0.01; done
+    if [ "$ref" = %q ] && [ "$tip" = %q ]; then
+        touch %q
+        while [ ! -e %q ]; do sleep 0.01; done
     fi
 fi
-exec "$PUBLICATION_TEST_GIT" "$@"
-`
+exec %q "$@"
+`, pubRef, r1, paused, resume, git)
 	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx = heavy.WithGitEnv(ctx, []string{"PATH=" + shim + string(os.PathListSeparator) + os.Getenv("PATH")})
 	turn := func() error {
 		prev := priorPublished(ctx, root, "origin", ref)
 		tip, err := fetchPushDestination(ctx, root, "origin", ref)

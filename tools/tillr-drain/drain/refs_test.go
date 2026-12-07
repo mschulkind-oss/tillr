@@ -36,7 +36,12 @@ func seedRefLanding(t *testing.T, f refusalLoopFixture, id, item, head, after st
 }
 func sweepFixture(t *testing.T, f refusalLoopFixture, dry bool) []RefDisposition {
 	t.Helper()
-	refs, err := SweepRefs(context.Background(), RefSweepRequest{Root: f.root, Store: f.storePath, DryRun: dry})
+	return sweepFixtureEnv(t, f, dry, nil)
+}
+
+func sweepFixtureEnv(t *testing.T, f refusalLoopFixture, dry bool, gitEnv []string) []RefDisposition {
+	t.Helper()
+	refs, err := SweepRefs(context.Background(), RefSweepRequest{Root: f.root, Store: f.storePath, DryRun: dry, GitEnv: gitEnv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +53,7 @@ func refExists(t *testing.T, f refusalLoopFixture, ref string) bool {
 }
 
 func TestRefSweepCoordinatesWithLandingBeforeEnumeratingRefs(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -72,11 +78,11 @@ os.execv(%q, [%q] + sys.argv[1:])
 	if err := writeForkSafe(filepath.Join(scratch, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", scratch+string(os.PathListSeparator)+os.Getenv("PATH"))
-	sweepFixture(t, f, false)
+	sweepFixtureEnv(t, f, false, []string{"PATH=" + scratch + string(os.PathListSeparator) + os.Getenv("PATH")})
 }
 
 func TestRefSweepKeepsOffTrunkPinsAfterSquashAndKeepsOperatorRefs(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	lane := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "candidate\n")
@@ -146,6 +152,7 @@ func TestRefSweepKeepsOffTrunkPinsAfterSquashAndKeepsOperatorRefs(t *testing.T) 
 }
 
 func TestRefSweepKeepsReopenedItemsUnlandedPin(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	landed := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefLanding(t, f, "first", "item-a", landed, landed)
@@ -169,6 +176,7 @@ func TestRefSweepKeepsReopenedItemsUnlandedPin(t *testing.T) {
 }
 
 func TestRefSweepRetiresSetAsideResetBaseWithItsItem(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefRun(t, f, "attempt", "item-a", 1)
@@ -196,6 +204,7 @@ func TestRefSweepRetiresSetAsideResetBaseWithItsItem(t *testing.T) {
 }
 
 func TestDrainRetiresSetAsideResetBaseAfterClosure(t *testing.T) {
+	t.Parallel()
 	p := newPendingTerminalFixture(t, true, "")
 	l := p.replacement(t, &terminalSteps{})
 	ref, err := l.SetAside(context.Background(), "item-a", "needs rework")
@@ -222,6 +231,7 @@ func TestDrainRetiresSetAsideResetBaseAfterClosure(t *testing.T) {
 }
 
 func TestRefSweepKeepsLiveLaneRetryableAndUnrecordedMarker(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefRun(t, f, "live", "item-a", 1)
@@ -254,6 +264,7 @@ func TestRefSweepKeepsLiveLaneRetryableAndUnrecordedMarker(t *testing.T) {
 }
 
 func TestRefSweepKeepsRunsThatHaveNoItemLink(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	seedRefRun(t, f, "known", "item-a", 1)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -269,6 +280,7 @@ func TestRefSweepKeepsRunsThatHaveNoItemLink(t *testing.T) {
 }
 
 func TestRefSweepBoundsExaminedRetryPins(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	for i := 0; i < RetryPinLimit+3; i++ {
@@ -291,6 +303,7 @@ func TestRefSweepBoundsExaminedRetryPins(t *testing.T) {
 }
 
 func TestRefSweepForkMarkerSurvivesSiblingBoundaryComparison(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a", "item-b")
 	// Claim a sibling exactly as the loop does, with its bracket still open.
 	plans := mustPlan(t, l)
@@ -340,6 +353,7 @@ func TestRefSweepForkMarkerSurvivesSiblingBoundaryComparison(t *testing.T) {
 }
 
 func TestRefSweepForkMarkerDoesNotWaitForSupersededHistory(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefLanding(t, f, "fork-final", "item-a", head, head)
@@ -361,6 +375,7 @@ func TestRefSweepForkMarkerDoesNotWaitForSupersededHistory(t *testing.T) {
 }
 
 func TestRefSweepNeverDereferencesSymbolicPinsIntoOperatorRefs(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	for _, name := range []string{"held", "recovery"} {
@@ -386,6 +401,7 @@ func TestRefSweepNeverDereferencesSymbolicPinsIntoOperatorRefs(t *testing.T) {
 }
 
 func TestRefSweepDeletionDoesNotFollowAnAliasCreatedAfterEnumeration(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	seedRefRun(t, f, "sampled", "item-a", 1)
 	finishByHand(t, f, "closed")
@@ -408,8 +424,7 @@ func TestRefSweepDeletionDoesNotFollowAnAliasCreatedAfterEnumeration(t *testing.
 	if err := os.Chmod(wrapper, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	sweepFixture(t, f, false)
+	sweepFixtureEnv(t, f, false, []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")})
 	if !refExists(t, f, held) {
 		t.Fatal("concurrent alias caused deletion of operator ref")
 	}
@@ -422,6 +437,7 @@ func TestRefSweepDeletionDoesNotFollowAnAliasCreatedAfterEnumeration(t *testing.
 }
 
 func TestRefSweepOrdinaryMarkerDoesNotWaitForSibling(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefLanding(t, f, "ordinary", "item-a", head, head)
@@ -440,6 +456,7 @@ func TestRefSweepOrdinaryMarkerDoesNotWaitForSibling(t *testing.T) {
 }
 
 func TestSavedEditCleanupDoesNotDeleteAnOperatorRefThroughAnAlias(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	seedRefRun(t, f, "saved-alias", "item-a", 1)
@@ -467,6 +484,7 @@ func TestSavedEditCleanupDoesNotDeleteAnOperatorRefThroughAnAlias(t *testing.T) 
 }
 
 func TestRefSweepPassSurvivesVanishedRefAndRetriesFailures(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"vanished", "git failure"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -504,7 +522,7 @@ exec %q "$@"
 			if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			l.cfg.ChildEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 			if stop, err := l.passMode(ctx, &LoopResult{}); stop != StopQueueDrained || err != nil {
 				t.Fatalf("pass stopped: %q, %v", stop, err)
 			}
@@ -534,6 +552,7 @@ exec %q "$@"
 }
 
 func TestRefSweepSettlesSavesInSeparateRepository(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	repo := scratchUnderDurable(t)
@@ -568,6 +587,7 @@ func TestRefSweepSettlesSavesInSeparateRepository(t *testing.T) {
 }
 
 func TestRefSweepSavedEditsUseExistingRetention(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	seedRefRun(t, f, "saved", "item-a", 1)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
@@ -131,6 +132,9 @@ func (l *Loop) maybeRecoverClearedPushHold(ctx context.Context) {
 }
 
 func (l *Loop) triggerPushNow(ctx context.Context) {
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	p := l.postLandingSettings().Push
 	if !HasUnpublishedCommits(ctx, l.cfg.Root, p) {
 		return

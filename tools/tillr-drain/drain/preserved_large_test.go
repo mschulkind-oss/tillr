@@ -16,6 +16,7 @@ import (
 )
 
 func TestCleanForkPreservationHoldNamesCauseAndClearCommand(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldForkFixture(t)
 	ctx := context.Background()
 	var log bytes.Buffer
@@ -30,7 +31,7 @@ func TestCleanForkPreservationHoldNamesCauseAndClearCommand(t *testing.T) {
 	if err := writeForkSafe(filepath.Join(dir, "git"), []byte(wrapper), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
 	if stop := l.abandonFromBase(ctx, c.LaneID, c.RunID, c.HeadSHA, c.BaseSHA, "blocked"); stop != stopLaneRetained {
 		t.Fatalf("abandon = %q, want lane retained", stop)
 	}
@@ -83,6 +84,7 @@ func TestCleanForkPreservationHoldNamesCauseAndClearCommand(t *testing.T) {
 }
 
 func TestPreservationKeepsThousandsOfFiles(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"committed fork", "dirty worktree"} {
 		t.Run(state, func(t *testing.T) {
 			const count = 3000

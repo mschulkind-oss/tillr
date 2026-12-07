@@ -12,6 +12,7 @@ import (
 )
 
 func TestPassRecordsSharedCoreWorktreeWithoutChangingConfig(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t)
 	ctx := context.Background()
 	config := filepath.Join(f.root, ".git", "config")
@@ -83,6 +84,7 @@ func TestPassRecordsSharedCoreWorktreeWithoutChangingConfig(t *testing.T) {
 }
 
 func TestObserveTrunkCoreWorktreeSkipsNonLanding(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t)
 	l.nonLanding = true
 	calls := filepath.Join(t.TempDir(), "git-calls")
@@ -91,7 +93,7 @@ func TestObserveTrunkCoreWorktreeSkipsNonLanding(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexit 99\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + binDir + ":" + os.Getenv("PATH")}
 	if err := l.observeTrunkCoreWorktree(context.Background()); err != nil {
 		t.Fatalf("non-landing observeTrunkCoreWorktree: %v", err)
 	}

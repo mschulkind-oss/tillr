@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/auditsched"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
@@ -380,6 +381,9 @@ func (l *Loop) fileRestartRequest(ctx context.Context, role string) error {
 }
 
 func (l *Loop) submitTipPush(ctx context.Context, p settings.Push, tip string) {
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	what := p.What
 	if what == "" {
 		what = settings.PushAfterLand
@@ -450,6 +454,9 @@ func isGreenAdvance(trigger string) bool {
 // advance. It is also called once at loop start, so a remote left behind while no loop ran
 // catches up.
 func (l *Loop) afterGreen(ctx context.Context, advanced string) {
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	p := l.postLandingSettings().Push
 	if p.What != settings.PushAfterPostGate {
 		return

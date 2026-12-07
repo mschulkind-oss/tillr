@@ -36,6 +36,7 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 }
 
 func TestSettlementSavesBlockedNoCandidateAndOrphanedWork(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []string{"blocked", "no-candidate", "orphaned"} {
 		t.Run(cause, func(t *testing.T) {
 			f, l, d, rec := savedFixture(t)
@@ -81,6 +82,7 @@ func TestSettlementSavesBlockedNoCandidateAndOrphanedWork(t *testing.T) {
 }
 
 func TestPreservationBriefsAndRetention(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"landed", "closed"} {
 		t.Run(state, func(t *testing.T) {
 			f, l, d, _ := savedFixture(t)
@@ -126,6 +128,7 @@ func TestPreservationBriefsAndRetention(t *testing.T) {
 }
 
 func TestInfrastructureHoldPreservesWorkBeforeSameBackendSettlement(t *testing.T) {
+	t.Parallel()
 	f, l, d, rec := savedFixture(t)
 	ctx := context.Background()
 	l.cfg.Policy.Backends["other"] = Backend{Adapter: "other"}
@@ -200,6 +203,7 @@ func TestInfrastructureHoldPreservesWorkBeforeSameBackendSettlement(t *testing.T
 }
 
 func TestPreservationReplayAfterRefBeforeEvent(t *testing.T) {
+	t.Parallel()
 	f, l, d, _ := savedFixture(t)
 	ctx := context.Background()
 	ref := preservedPrefix + d.RunRequest.RunID
@@ -231,6 +235,7 @@ func TestPreservationReplayAfterRefBeforeEvent(t *testing.T) {
 }
 
 func TestPreservationFailureDoesNotResetOrExamine(t *testing.T) {
+	t.Parallel()
 	f, l, d, rec := savedFixture(t)
 	dir := scratchUnderDurable(t)
 	realGit, err := exec.LookPath("git")
@@ -241,7 +246,7 @@ func TestPreservationFailureDoesNotResetOrExamine(t *testing.T) {
 	if err := writeForkSafe(filepath.Join(dir, "git"), []byte(wrapper), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
 	out := l.settle(context.Background(), d, rec, "RESULT: done\n", runGit(t, f.root, "rev-parse", TrunkRef), "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
 	if out.stop != stopLaneRetained {
 		t.Fatalf("preservation failure did not retain the lane: %+v", out)
@@ -264,6 +269,7 @@ func TestPreservationFailureDoesNotResetOrExamine(t *testing.T) {
 // only when the loop holds no SQLite write transaction; the negative control
 // deliberately holds one and proves the same probe refuses Git.
 func TestPreservationGitOutsideWriteTransaction(t *testing.T) {
+	t.Parallel()
 	f, l, d, _ := savedFixture(t)
 	dir := scratchUnderDurable(t)
 	realGit, err := exec.LookPath("git")
@@ -278,8 +284,11 @@ func TestPreservationGitOutsideWriteTransaction(t *testing.T) {
 	if err := writeForkSafe(filepath.Join(dir, "git"), []byte(wrapper), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_PRESERVE_PROBE", f.storePath)
+	l.cfg.ChildEnv = []string{
+		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"TILLR_PRESERVE_PROBE=" + f.storePath,
+		"TILLR_DRAIN_SKIP_EAGER_BINS=1",
+	}
 	if err := l.preserveWork(context.Background(), d.LaneID, d.RunRequest.RunID, "blocked"); err != nil {
 		t.Fatal(err)
 	}
@@ -314,6 +323,7 @@ func TestPreservationGitProbe(t *testing.T) {
 }
 
 func TestWorkflowBlockedPreservesWorkRef(t *testing.T) {
+	t.Parallel()
 	f, l, _ := workflowLoopFixture(t, "")
 	ctx := context.Background()
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -361,6 +371,7 @@ func TestWorkflowBlockedPreservesWorkRef(t *testing.T) {
 }
 
 func TestParallelBlockedPreservesWorkRef(t *testing.T) {
+	t.Parallel()
 	f, l, steps := parallelFixture(t)
 	result := &LoopResult{}
 	if _, err := l.pass(context.Background(), result); err != nil {
@@ -396,6 +407,7 @@ func TestParallelBlockedPreservesWorkRef(t *testing.T) {
 }
 
 func TestReturnToWorkerKeepsLiveEditsOnRetainedSession(t *testing.T) {
+	t.Parallel()
 	f, l, d, rec := savedFixture(t)
 	ctx := context.Background()
 	declareWorkerResumeFixture(t, l)
@@ -425,6 +437,7 @@ func TestReturnToWorkerKeepsLiveEditsOnRetainedSession(t *testing.T) {
 }
 
 func TestFinishedRunCannotBeSettledTwiceAcrossConcurrentOrConsecutivePasses(t *testing.T) {
+	t.Parallel()
 	t.Run("concurrent-claims-and-applyPlan", func(t *testing.T) {
 		f, l, d, _ := savedFixture(t)
 		ctx := context.Background()

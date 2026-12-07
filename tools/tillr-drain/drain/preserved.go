@@ -73,7 +73,7 @@ func (l *Loop) prunePreservedRepositories(ctx context.Context, skip string, mode
 	}
 	var sweepErr error
 	for _, repo := range due {
-		refs, err := sweepRefs(ctx, RefSweepRequest{Root: repo, Store: l.cfg.Store, At: l.cfg.Now()}, mode|sweepPreservedOnly)
+		refs, err := sweepRefs(ctx, RefSweepRequest{Root: repo, Store: l.cfg.Store, At: l.cfg.Now(), GitEnv: l.cfg.ChildEnv}, mode|sweepPreservedOnly)
 		if err != nil {
 			sweepErr = errors.Join(sweepErr, fmt.Errorf("%s: %w", repo, err))
 			continue

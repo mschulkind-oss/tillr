@@ -59,13 +59,15 @@ func (p *pushFixture) refused(t *testing.T) error {
 
 // Use three different identities so a replay cannot accidentally use the
 // original author or the ambient Git committer as its committer.
-func setReplayIdentity(t *testing.T, root string) {
+func setReplayIdentity(t *testing.T, root string) []string {
 	t.Helper()
 	config := filepath.Join(filepath.Dir(root), "replay.gitconfig")
 	writeForkFile(t, config, "[user]\n name = Replay Lander\n email = replay@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	t.Setenv("GIT_COMMITTER_NAME", "Ambient Committer")
-	t.Setenv("GIT_COMMITTER_EMAIL", "ambient@example.invalid")
+	return []string{
+		"GIT_CONFIG_GLOBAL=" + config,
+		"GIT_COMMITTER_NAME=Ambient Committer",
+		"GIT_COMMITTER_EMAIL=ambient@example.invalid",
+	}
 }
 
 func assertReplayIdentity(t *testing.T, root, old, replayed string) {
@@ -82,11 +84,12 @@ func assertReplayIdentity(t *testing.T, root, old, replayed string) {
 // The remote has a commit the trunk lacks: the unpublished commits are replayed on top of
 // it, linear, every one present by patch, green carried by patch, and the next push works.
 func TestRefusedPushRebasesOntoTheMovedRemote(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	ctx := context.Background()
 	remoteTip := p.remoteCommit(t, "remote.txt", "remote\n")
 	err := p.refused(t)
-	setReplayIdentity(t, p.f.root)
+	p.l.cfg.ChildEnv = setReplayIdentity(t, p.f.root)
 	n, herr := p.l.healRefusedPush(ctx, settings.Push{}, err)
 	if herr != nil || n != 3 {
 		t.Fatalf("heal = %d, %v", n, herr)
@@ -125,6 +128,7 @@ func TestRefusedPushRebasesOntoTheMovedRemote(t *testing.T) {
 
 // A refused push files work without touching main; a gated repair makes it publishable.
 func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{settings.PushAfterPostGate, settings.PushAfterLand, settings.PushTip} {
 		t.Run(mode, func(t *testing.T) {
 			p := newPushFixture(t)
@@ -135,7 +139,7 @@ func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
 			recordFixtureLandings(t, p.f.storePath, remoteTip)
 			runGit(t, p.remote, "config", "receive.denyNonFastForwards", "true")
 			trace := filepath.Join(t.TempDir(), "git-trace")
-			t.Setenv("GIT_TRACE", trace)
+			p.l.cfg.ChildEnv = []string{"GIT_TRACE=" + trace}
 			before := runGit(t, root, "rev-parse", "HEAD")
 			green := runGit(t, root, "rev-parse", GreenRef)
 			p.l.triggerPushNow(ctx)
@@ -231,6 +235,7 @@ func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
 
 // Owner content on a path the move changes is not overwritten.
 func TestRefusedPushDirtyPathChangesNothing(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	p.remoteCommit(t, "remote.txt", "remote\n")
 	err := p.refused(t)
@@ -249,6 +254,7 @@ func TestRefusedPushDirtyPathChangesNothing(t *testing.T) {
 
 // A push that fails for another reason is no refusal: nothing is fetched or rebased.
 func TestOrdinaryPushFailureDoesNotRebase(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	p.remoteCommit(t, "remote.txt", "remote\n")
 	before := runGit(t, p.f.root, "rev-parse", "HEAD")
@@ -272,6 +278,7 @@ func TestOrdinaryPushFailureDoesNotRebase(t *testing.T) {
 // Through the loop's own push action: a refused green push rebases the trunk, records the
 // outcome, and leaves the remote alone until the new tip is proved.
 func TestRefusedGreenPushHealsThroughTheAction(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	remoteTip := p.remoteCommit(t, "remote.txt", "remote\n")
 	green := runGit(t, p.f.root, "rev-parse", GreenRef)
@@ -289,6 +296,7 @@ func TestRefusedGreenPushHealsThroughTheAction(t *testing.T) {
 }
 
 func TestRefusedPushPinsFetchedTip(t *testing.T) {
+	t.Parallel()
 	p := newPushFixture(t)
 	ctx := context.Background()
 	runGit(t, p.other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "commit", "-q", "--allow-empty", "-m", "from another machine")

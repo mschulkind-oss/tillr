@@ -17,6 +17,7 @@ import (
 )
 
 func TestBusyWriteRecordedAtNextSuccessfulWrite(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	var offset atomic.Int64
 	base := l.cfg.Now()
@@ -140,6 +141,7 @@ func (w *busyPassReportWriter) String() string {
 }
 
 func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	l.cfg.ExitWhenDrained = true
 	l.cfg.BackoffBase = time.Millisecond
@@ -187,6 +189,7 @@ func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
 }
 
 func TestSweepRefsDoesNotHoldWriteLockDuringGitDelete(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	seedRefRun(t, f, "run-1", "item-a", 1)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -226,12 +229,12 @@ func TestSweepRefsDoesNotHoldWriteLockDuringGitDelete(t *testing.T) {
 	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	gitEnv := []string{"PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	ctx := context.Background()
 	sweepDone := make(chan error, 1)
 	go func() {
-		_, err := sweepRefs(ctx, RefSweepRequest{Root: f.root, Store: f.storePath, At: l.cfg.Now()}, sweepIfUnlocked)
+		_, err := sweepRefs(ctx, RefSweepRequest{Root: f.root, Store: f.storePath, At: l.cfg.Now(), GitEnv: gitEnv}, sweepIfUnlocked)
 		sweepDone <- err
 	}()
 

@@ -105,8 +105,8 @@ func (l *Loop) lanepoolHost() lanepool.RepoHost {
 		Now: l.cfg.Now, Git: l.git, RevParse: l.revParse, LaneDirPath: l.laneDirPath,
 		LaneTarget: l.laneTarget, LaneBase: l.laneBase, LaneWorktreeMissing: l.laneWorktreeMissing,
 		ClearStaleIndexLock: l.clearStaleIndexLock, Reportf: l.reportf, TrunkRef: l.trunkRef,
-		SettleMissingWorktree: l.settleMissingWorktreeForLanepool,
-		Bounds:                l.preservationBounds(),
+		SettleMissingWorktree: l.settleMissingWorktreeForLanepool, GitEnv: l.cfg.ChildEnv,
+		Bounds: l.preservationBounds(),
 	}
 }
 

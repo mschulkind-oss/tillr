@@ -21,6 +21,7 @@ import (
 type Trunk struct {
 	repo string
 	ctx  context.Context
+	Env  []string
 }
 
 // OpenTrunk answers the trunk of the repository at repo. A path that is not a git work
@@ -782,7 +783,11 @@ func (t *Trunk) runGitStdin(dir string, stdin []byte, extraEnv []string, args ..
 		ctx = context.Background()
 	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = gitEnvWith(extraEnv)
+	if len(t.Env) > 0 {
+		cmd.Env = gitEnvWith(append(append([]string(nil), t.Env...), extraEnv...))
+	} else {
+		cmd.Env = gitEnvWith(extraEnv)
+	}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

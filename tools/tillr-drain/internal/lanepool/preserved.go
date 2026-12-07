@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -53,6 +52,7 @@ type RepoHost struct {
 	SettleMissingWorktree func(ctx context.Context, lane, runID, reason string) error
 	Reportf               func(format string, args ...any)
 	TrunkRef              func() string
+	GitEnv                []string
 	// Bounds are the untracked-file limits of a save; zero fields take the defaults.
 	Bounds preserved.UntrackedBounds
 }
@@ -525,7 +525,7 @@ func (h RepoHost) WritePreservedRef(ctx context.Context, target string, p preser
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", target}, args...)...)
+	cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target}, args...)...)
 	cmd.Stdin = bytes.NewReader(body)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -660,8 +660,8 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	}
 	defer os.Remove(name)
 	withIndex := func(index string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", target}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+		cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target}, args...)...)
+		cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -734,8 +734,8 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 
 // addPaths stages exactly paths (never a pathspec pattern) into the index file.
 func (h RepoHost) addPaths(ctx context.Context, target, index string, paths []string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", target, "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul")
-	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+	cmd := gitCommandContext(ctx, h.GitEnv, "-C", target, "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul")
+	cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -997,8 +997,8 @@ func (h RepoHost) ApplyPreservedDiff(ctx context.Context, target, from, to strin
 	if index {
 		args = append(args, "--index")
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := gitCommandContext(ctx, h.GitEnv, args...)
+	cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 	cmd.Stdin = strings.NewReader(patch)
 	var stderrBuf strings.Builder
 	cmd.Stderr = &stderrBuf

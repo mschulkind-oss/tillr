@@ -93,8 +93,27 @@ func RawGit(ctx context.Context, dir string, stdin []byte, args ...string) (stri
 			return out, nil
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = BoundaryGitEnv()
+	gitBin := "git"
+	gitEnv := heavy.GitEnv(ctx)
+	if len(gitEnv) > 0 {
+		for i := len(gitEnv) - 1; i >= 0; i-- {
+			if pathVal, ok := strings.CutPrefix(gitEnv[i], "PATH="); ok {
+				for _, dir := range filepath.SplitList(pathVal) {
+					if dir == "" {
+						continue
+					}
+					cand := filepath.Join(dir, "git")
+					if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+						gitBin = cand
+						break
+					}
+				}
+				break
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(BoundaryGitEnv(), gitEnv...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

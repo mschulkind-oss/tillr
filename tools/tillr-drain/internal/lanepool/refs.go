@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -33,6 +34,7 @@ type RefSweepRequest struct {
 	Root, Store string
 	DryRun      bool
 	At          time.Time
+	GitEnv      []string
 }
 
 // RefDisposition explains one ref in the sweep, including operator-owned refs.
@@ -127,7 +129,7 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 		refs = append(refs, ref)
 		if OperatorRef(fields[0]) {
 			operators[fields[1]] = append(operators[fields[1]], fields[0])
-			cmd := exec.CommandContext(ctx, "git", "-C", req.Root, "merge-base", "--is-ancestor", fields[1], TrunkBranchFor(req.Root))
+			cmd := gitCommandContext(ctx, req.GitEnv, "-C", req.Root, "merge-base", "--is-ancestor", fields[1], TrunkBranchFor(req.Root))
 			if err := cmd.Run(); err == nil {
 				contained[fields[0]] = true
 			} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
@@ -196,7 +198,7 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 		if err != nil {
 			return refs, err
 		}
-		if err := DeleteSettledRefs(ctx, req.Root, refs); err != nil {
+		if err := deleteSettledRefsWithEnv(ctx, req.Root, refs, req.GitEnv); err != nil {
 			return refs, err
 		}
 		var pruned []preserved.PreservedWork
@@ -230,6 +232,10 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 
 // DeleteSettledRefs keeps the expected-old guard on every retry.
 func DeleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) error {
+	return deleteSettledRefsWithEnv(ctx, root, refs, nil)
+}
+
+func deleteSettledRefsWithEnv(ctx context.Context, root string, refs []RefDisposition, gitEnv []string) error {
 	var pending []int
 	for i := range refs {
 		ref := &refs[i]
@@ -240,7 +246,7 @@ func DeleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) 
 			pending = append(pending, i)
 			continue
 		}
-		absent, err := RefAbsent(ctx, root, ref.Ref)
+		absent, err := refAbsentWithEnv(ctx, root, ref.Ref, gitEnv)
 		if err != nil {
 			return err
 		}
@@ -265,7 +271,7 @@ func DeleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) 
 			ref := refs[i]
 			fmt.Fprintf(&commands, "option no-deref\ndelete %s %s\n", ref.Ref, ref.SHA)
 		}
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "--stdin")
+		cmd := gitCommandContext(ctx, gitEnv, "-C", root, "update-ref", "--stdin")
 		cmd.Stdin = strings.NewReader("start\n" + commands.String() + "prepare\ncommit\n")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -273,7 +279,7 @@ func DeleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) 
 		}
 		remaining := pending[:0]
 		for _, i := range pending {
-			absent, checkErr := RefAbsent(ctx, root, refs[i].Ref)
+			absent, checkErr := refAbsentWithEnv(ctx, root, refs[i].Ref, gitEnv)
 			if checkErr == nil && absent {
 				refs[i].Reason += "; already absent"
 			} else {
@@ -289,7 +295,11 @@ func DeleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) 
 }
 
 func RefAbsent(ctx context.Context, root, ref string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "show-ref", "--exists", ref).CombinedOutput()
+	return refAbsentWithEnv(ctx, root, ref, nil)
+}
+
+func refAbsentWithEnv(ctx context.Context, root, ref string, gitEnv []string) (bool, error) {
+	out, err := gitCommandContext(ctx, gitEnv, "-C", root, "show-ref", "--exists", ref).CombinedOutput()
 	if err == nil {
 		return false, nil
 	}
@@ -297,6 +307,32 @@ func RefAbsent(ctx context.Context, root, ref string) (bool, error) {
 		return true, nil
 	}
 	return false, drainmodel.Externalf("checking existence of %s: %v: %s", ref, err, out)
+}
+
+func gitCommandContext(ctx context.Context, gitEnv []string, args ...string) *exec.Cmd {
+	gitBin := "git"
+	if len(gitEnv) > 0 {
+		for i := len(gitEnv) - 1; i >= 0; i-- {
+			if pathVal, ok := strings.CutPrefix(gitEnv[i], "PATH="); ok {
+				for _, dir := range filepath.SplitList(pathVal) {
+					if dir == "" {
+						continue
+					}
+					cand := filepath.Join(dir, "git")
+					if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+						gitBin = cand
+						break
+					}
+				}
+				break
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, gitBin, args...)
+	if len(gitEnv) > 0 {
+		cmd.Env = append(os.Environ(), gitEnv...)
+	}
+	return cmd
 }
 
 func OperatorRef(ref string) bool {

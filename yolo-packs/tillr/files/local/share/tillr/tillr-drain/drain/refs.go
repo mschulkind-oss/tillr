@@ -27,7 +27,7 @@ func sweepRefs(ctx context.Context, req RefSweepRequest, mode refSweepMode) ([]R
 			return l.acquireTrunkHistory(ctx, false)
 		},
 		Git: func(ctx context.Context, root string, args ...string) (string, error) {
-			l := &Loop{cfg: LoopConfig{Root: root}}
+			l := &Loop{cfg: LoopConfig{Root: root, ChildEnv: req.GitEnv}}
 			return l.git(ctx, root, args...)
 		},
 		TrunkRef: func(root string) string {
@@ -72,7 +72,7 @@ func (l *Loop) pruneRunRefs(ctx context.Context) error {
 	}
 	// The pass's cleanup is opportunistic. A busy lander leaves these refs
 	// for the next pass, not the finished workers waiting to be examined.
-	refs, sweepErr := sweepRefs(ctx, RefSweepRequest{Root: root, Store: l.cfg.Store, At: l.cfg.Now()}, sweepIfUnlocked)
+	refs, sweepErr := sweepRefs(ctx, RefSweepRequest{Root: root, Store: l.cfg.Store, At: l.cfg.Now(), GitEnv: l.cfg.ChildEnv}, sweepIfUnlocked)
 	if sweepErr == nil {
 		l.reportPrunedRefs(refs)
 	}

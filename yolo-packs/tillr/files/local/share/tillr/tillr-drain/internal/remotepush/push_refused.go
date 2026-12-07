@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 )
 
 // RefusedPushError marks a push the remote refused because it has moved.
@@ -23,7 +25,7 @@ var RefusedLine = regexp.MustCompile(`(?m)^!\t[^\t]*\t\[rejected\] \((fetch firs
 func PushCommand(ctx context.Context, root string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"push", "--porcelain"}, args...)...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(append(os.Environ(), heavy.GitEnv(ctx)...), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
