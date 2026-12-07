@@ -512,6 +512,13 @@ func TestWorkflowToolBinaryCacheReusesWithoutGo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if os.Getenv("GOCACHE") == "" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			if gc := strings.TrimSpace(string(out)); gc != "" {
+				t.Setenv("GOCACHE", gc)
+			}
+		}
+	}
 	cacheRoot := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheRoot)
 	env := workflowGoEnv()

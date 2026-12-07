@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,10 +34,20 @@ func TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit(t *testing.T) {
 		}
 	}
 	cache := filepath.Join(dir, "cache")
+	goCache := os.Getenv("GOCACHE")
+	if goCache == "" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			goCache = strings.TrimSpace(string(out))
+		}
+	}
 	run := func() {
 		t.Helper()
 		cmd := exec.Command(launcher)
-		cmd.Env = append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+		if goCache != "" {
+			env = append(env, "GOCACHE="+goCache)
+		}
+		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("launcher: %v\n%s", err, out)
 		}

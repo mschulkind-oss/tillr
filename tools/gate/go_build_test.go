@@ -961,14 +961,16 @@ func TestGoBuildCacheReusedAcrossWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both runs are real builds on purpose: the second must hit the shared GOCACHE.
+	// Use a library package with zero stdlib imports so an empty GOCACHE only compiles
+	// the fixture package instead of the entire Go standard library.
 	build := func(dir string) string {
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fixture/reuse\n\ngo 1.24\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "lib.go"), []byte("package lib\nfunc Value() int { return 1 }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("go", "build", "-x", "-o", os.DevNull, "-toolexec", toolexec, "./...")
+		cmd := exec.Command("go", "build", "-x", "-toolexec", toolexec, "./...")
 		cmd.Dir = dir
 		cmd.Env = append(buildEnvFrom(os.Environ()), "GOCACHE="+cache)
 		out, err := cmd.CombinedOutput()
