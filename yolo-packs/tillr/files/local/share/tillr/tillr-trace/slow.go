@@ -722,8 +722,10 @@ func buildSlowBottlenecks(phases []SlowPhaseEntry, checks []SlowGateCheck) []Slo
 	return out
 }
 
-func qSlowRun(c *Corpus, runID, checkFilter string) SlowRunReport {
-	c.storeRuns()
+func qSlowRun(c *Corpus, runID, checkFilter string) (SlowRunReport, error) {
+	if _, err := c.storeRuns(); err != nil {
+		return SlowRunReport{}, err
+	}
 	files := c.slowFilesForRun(runID)
 	unreadable := []SlowUnreadable{}
 
@@ -763,7 +765,7 @@ func qSlowRun(c *Corpus, runID, checkFilter string) SlowRunReport {
 		Bottlenecks:   bottlenecks,
 		ProcSummary:   procSummary,
 		Unreadable:    unreadable,
-	}
+	}, nil
 }
 
 func percentileInt64(sorted []int64, pct float64) int64 {
@@ -781,8 +783,11 @@ func percentileInt64(sorted []int64, pct float64) int64 {
 	return sorted[idx]
 }
 
-func qSlowAggregate(c *Corpus, runsN int, checkFilter string) SlowAggregateReport {
-	runIDs := c.runIDs(runsN)
+func qSlowAggregate(c *Corpus, runsN int, checkFilter string) (SlowAggregateReport, error) {
+	runIDs, err := c.runIDs(runsN)
+	if err != nil {
+		return SlowAggregateReport{}, err
+	}
 
 	phaseSamples := make(map[string][]int64)
 	type checkAcc struct {
@@ -933,5 +938,5 @@ func qSlowAggregate(c *Corpus, runsN int, checkFilter string) SlowAggregateRepor
 		TopTests:         topTests,
 		StructuralCounts: structuralCounts,
 		Unreadable:       unreadable,
-	}
+	}, nil
 }

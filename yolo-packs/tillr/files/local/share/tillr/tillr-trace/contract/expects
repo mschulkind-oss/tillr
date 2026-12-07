@@ -1,5 +1,4 @@
 # tillr-trace contract: expects (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slices 10 and 13a.
 # Slice 9a: the trace parses the gate's own examples (gate_contract_test.go).
 example tillr-gate gate.plan
 example tillr-gate gate.verdict.pass
@@ -7,3 +6,7 @@ example tillr-gate gate.verdict.fail
 example tillr-gate gate.verdict.error
 example tillr-gate gate.verdict.stalled
 example tillr-gate gate.verdict.pass-inherited
+table tillr-run runs
+table tillr-drain dispatches
+seed tillr-run runs
+seed tillr-drain dispatches

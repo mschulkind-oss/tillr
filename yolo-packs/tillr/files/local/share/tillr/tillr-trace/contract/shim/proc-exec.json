@@ -1,0 +1,16 @@
+{
+  "cmd": "go test ./...",
+  "cwd": "/workspace",
+  "duration_ms": 1000,
+  "exit_code": 0,
+  "kind": "proc.exec",
+  "lane_id": "lane-1",
+  "pid": 1001,
+  "ppid": 1000,
+  "repo_rel_cwd": ".",
+  "run_id": "run-seed-01",
+  "seam": "bash-shim",
+  "span_id": "sh-00001",
+  "ts": "2026-11-16T00:00:01.000Z",
+  "ts_end": "2026-11-16T00:00:02.000Z"
+}

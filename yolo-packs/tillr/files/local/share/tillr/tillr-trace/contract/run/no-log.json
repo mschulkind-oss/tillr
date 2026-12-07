@@ -1,0 +1,59 @@
+{
+  "run": {
+    "run_id": "run-seed-01",
+    "lane_id": "lane-1",
+    "item_id": null,
+    "backend": "pi",
+    "store_state": "exited",
+    "exit_code": 0,
+    "started_at": 1794787200000,
+    "finished_at": 1794787260000,
+    "log_path": null,
+    "log_state": "missing",
+    "proc_path": null,
+    "proc_state": "missing",
+    "git_path": null,
+    "git_state": "retired",
+    "brief_path": null,
+    "fence_path": null,
+    "base_sha": null,
+    "head_sha": null,
+    "tree_sha": null,
+    "detail": "no log path recorded"
+  },
+  "claims": [],
+  "events": [
+    {
+      "obs_id": "obs-dispatch-dec-seed-01",
+      "kind": "tick.decision",
+      "ts_start": "2025-11-16T00:00:00.000Z",
+      "ts_end": null,
+      "duration_ms": null,
+      "seam": "",
+      "span_id": "dec-seed-01",
+      "summary": "dispatch ready",
+      "payload": {
+        "outcome": "dispatch",
+        "reason": "ready"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-unreadable-run-log",
+      "kind": "unreadable",
+      "ts_start": "2026-11-16T00:02:00.000Z",
+      "ts_end": null,
+      "duration_ms": null,
+      "seam": "reader",
+      "span_id": "unreadable-run-log",
+      "summary": "run-log: unreadable (missing: no log path recorded)",
+      "payload": {
+        "artifact": "run-log",
+        "path": "",
+        "reason": "missing: no log path recorded"
+      }
+    }
+  ],
+  "shim_refusals": [],
+  "shim_bypasses": []
+}
+

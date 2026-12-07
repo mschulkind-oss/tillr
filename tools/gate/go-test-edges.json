@@ -1358,12 +1358,58 @@
   "github.com/mschulkind-oss/tillr-trace": {
     "builds": [],
     "read_tests": {
+      "tools/tillr-drain/contract/": [
+        "TestAToolResultShapedAsTextIsStillARow",
+        "TestBashShimRecordsACommandAndKeepsTheExitCode",
+        "TestClaudeLogParsingAndAudit",
+        "TestContractRunExamples",
+        "TestCostAttributesTokensToLaneAndRoute",
+        "TestCostClaudeOnlyAndMixedModels",
+        "TestDiscrepanciesDoesNotFlagASuiteThatRanAfterTheLastEdit",
+        "TestDiscrepanciesFlagsASuiteThatRanBeforeTheLastEdit",
+        "TestEmptyProcExecIsAbsentEvidenceNotProof",
+        "TestLoopDirectorySuppliesProcAndGateRecords",
+        "TestNoCommandWritesAnIndex",
+        "TestOneUnparseableRunDoesNotAbortTheRead",
+        "TestRenamedColumnReportsSQLError",
+        "TestRunDocumentIsTheShapeTillrViewReads",
+        "TestRunRecordUsagePrecedenceAndFallback",
+        "TestRunsBoundsTheRunsAnAggregateReads",
+        "TestSinceComparesTheRunFinishTime",
+        "TestStoreIsOpenedReadOnly",
+        "TestTheLogTheRunRecordNamesIsRead",
+        "TestUnrecognizedLogIsUnreadableAndClaimsUnverified"
+      ],
       "tools/tillr-gate/contract/": [
         "TestGateContractExamplesParse"
+      ],
+      "tools/tillr-run/contract/": [
+        "TestAToolResultShapedAsTextIsStillARow",
+        "TestBashShimRecordsACommandAndKeepsTheExitCode",
+        "TestClaudeLogParsingAndAudit",
+        "TestContractRunExamples",
+        "TestCostAttributesTokensToLaneAndRoute",
+        "TestCostClaudeOnlyAndMixedModels",
+        "TestDiscrepanciesDoesNotFlagASuiteThatRanAfterTheLastEdit",
+        "TestDiscrepanciesFlagsASuiteThatRanBeforeTheLastEdit",
+        "TestEmptyProcExecIsAbsentEvidenceNotProof",
+        "TestLoopDirectorySuppliesProcAndGateRecords",
+        "TestNoCommandWritesAnIndex",
+        "TestOneUnparseableRunDoesNotAbortTheRead",
+        "TestRenamedColumnReportsSQLError",
+        "TestRunDocumentIsTheShapeTillrViewReads",
+        "TestRunRecordUsagePrecedenceAndFallback",
+        "TestRunsBoundsTheRunsAnAggregateReads",
+        "TestSinceComparesTheRunFinishTime",
+        "TestStoreIsOpenedReadOnly",
+        "TestTheLogTheRunRecordNamesIsRead",
+        "TestUnrecognizedLogIsUnreadableAndClaimsUnverified"
       ]
     },
     "reads": [
-      "tools/tillr-gate/contract/"
+      "tools/tillr-drain/contract/",
+      "tools/tillr-gate/contract/",
+      "tools/tillr-run/contract/"
     ]
   },
   "github.com/mschulkind-oss/tillr-view": {

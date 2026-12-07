@@ -114,7 +114,6 @@ type RunMeta struct {
 type RunSources struct {
 	Log         string
 	Proc        string
-	Manifest    string
 	RunRecord   string
 	BaseSHA     string
 	Brief       string
@@ -183,23 +182,30 @@ func (c *Corpus) runDirs() map[string][]string {
 	return c.runDirsCache
 }
 
-func (c *Corpus) storeRuns() map[string]StoreRun {
+func (c *Corpus) storeRuns() (map[string]StoreRun, error) {
 	if c.storeRunsCache == nil {
 		store := openStore(c.StorePath)
 		defer store.Close()
 		c.storeState = store.State
 		c.storeDetail = store.Detail
+		runs, err := store.runs()
+		if err != nil {
+			return nil, err
+		}
 		m := make(map[string]StoreRun)
-		for _, r := range store.runs() {
+		for _, r := range runs {
 			m[r.RunID] = r
 		}
 		c.storeRunsCache = m
 	}
-	return c.storeRunsCache
+	return c.storeRunsCache, nil
 }
 
-func (c *Corpus) runIDs(limit int) []string {
-	sr := c.storeRuns()
+func (c *Corpus) runIDs(limit int) ([]string, error) {
+	sr, err := c.storeRuns()
+	if err != nil {
+		return nil, err
+	}
 	dirs := c.runDirs()
 	seen := make(map[string]bool)
 	var all []string
@@ -239,17 +245,21 @@ func (c *Corpus) runIDs(limit int) []string {
 	})
 
 	if limit > 0 && len(all) > limit {
-		return all[:limit]
+		return all[:limit], nil
 	}
-	return all
+	return all, nil
 }
 
-func (c *Corpus) known(runID string) bool {
-	if _, ok := c.storeRuns()[runID]; ok {
-		return true
+func (c *Corpus) known(runID string) (bool, error) {
+	sr, err := c.storeRuns()
+	if err != nil {
+		return false, err
+	}
+	if _, ok := sr[runID]; ok {
+		return true, nil
 	}
 	_, ok := c.runDirs()[runID]
-	return ok
+	return ok, nil
 }
 
 func (c *Corpus) logPath(runID string, dirs []string, storeRow *StoreRun) string {
@@ -271,48 +281,53 @@ func (c *Corpus) logPath(runID string, dirs []string, storeRow *StoreRun) string
 	return named
 }
 
-func (c *Corpus) runSources(runID string) RunSources {
+func (c *Corpus) runSources(runID string) (RunSources, error) {
 	dirs := c.runDirs()[runID]
+	srMap, err := c.storeRuns()
+	if err != nil {
+		return RunSources{}, err
+	}
 	var storeRowPtr *StoreRun
-	if sr, ok := c.storeRuns()[runID]; ok {
+	if sr, ok := srMap[runID]; ok {
 		storeRowPtr = &sr
 	}
 	loopDir := filepath.Join(c.LoopRoot, runID)
 	return RunSources{
 		Log:         c.logPath(runID, dirs, storeRowPtr),
 		Proc:        runArtifact(dirs, "proc-exec.jsonl"),
-		Manifest:    runArtifact(dirs, "manifest.json"),
 		RunRecord:   runArtifact(dirs, "run.record.json"),
 		BaseSHA:     runArtifact(dirs, "base_sha"),
 		Brief:       runArtifact(dirs, "brief.md"),
 		Fence:       runArtifact(dirs, "fence.txt"),
 		GatePlan:    filepath.Join(loopDir, "gate.plan.json"),
 		GateVerdict: filepath.Join(loopDir, "gate.verdict.json"),
+	}, nil
+}
+
+func (c *Corpus) load(runIDs []string, kinds map[string]bool, claims bool) error {
+	if _, err := c.storeRuns(); err != nil {
+		return err
 	}
-}
-
-func (c *Corpus) tickOf(runID string) string {
-	m := readJSONMap(c.runSources(runID).Manifest)
-	t, _ := asString(m["tick_id"])
-	return t
-}
-
-func (c *Corpus) load(runIDs []string, kinds map[string]bool, claims bool) {
-	c.storeRuns()
 	c.syncUnreadableStore()
 	runSet := make(map[string]bool, len(runIDs))
 	for _, runID := range runIDs {
 		runSet[runID] = true
-		c.derive(runID, kinds, claims)
+		if err := c.derive(runID, kinds, claims); err != nil {
+			return err
+		}
 	}
-	c.tickDecisions(runSet)
+	return c.tickDecisions(runSet)
 }
 
 var parseRunLogFn = parseRunLog
 
-func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
+func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) error {
+	srMap, err := c.storeRuns()
+	if err != nil {
+		return err
+	}
 	var storeRow *StoreRun
-	if sr, ok := c.storeRuns()[runID]; ok {
+	if sr, ok := srMap[runID]; ok {
 		storeRow = &sr
 	}
 	trace := &TraceContext{RunID: runID}
@@ -321,18 +336,15 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 		trace.ItemID = storeRow.ItemID
 	}
 	dirs := c.runDirs()[runID]
-	sources := c.runSources(runID)
-	manifest := readJSONMap(sources.Manifest)
-	runRec := parseRunRecord(sources.RunRecord)
-	if tickID, ok := asString(manifest["tick_id"]); ok && tickID != "" {
-		trace.TickID = &tickID
+	sources, err := c.runSources(runID)
+	if err != nil {
+		return err
 	}
+	runRec := parseRunRecord(sources.RunRecord)
 	if storeRow != nil && storeRow.Backend != nil && *storeRow.Backend != "" {
 		trace.Backend = storeRow.Backend
 	} else if runRec.Backend != nil && *runRec.Backend != "" {
 		trace.Backend = runRec.Backend
-	} else if b, ok := asString(manifest["backend"]); ok && b != "" {
-		trace.Backend = &b
 	}
 	if trace.LaneID == nil && runRec.LaneID != nil && *runRec.LaneID != "" {
 		trace.LaneID = runRec.LaneID
@@ -382,11 +394,6 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 			if s != "" {
 				baseSHA = &s
 			}
-		}
-	}
-	if baseSHA == nil {
-		if s, ok := asString(manifest["base_sha"]); ok && s != "" {
-			baseSHA = &s
 		}
 	}
 
@@ -443,8 +450,6 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 		BriefPath:  existingArtifact(dirs, "brief.md"),
 		FencePath:  existingArtifact(dirs, "fence.txt"),
 		BaseSHA:    baseSHA,
-		HeadSHA:    strPtr(manifest["head_sha"]),
-		TreeSHA:    strPtr(manifest["tree_sha"]),
 		Detail:     strings.Join(detailBits, "; "),
 	}
 
@@ -500,6 +505,7 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 			args...,
 		)
 	}
+	return nil
 }
 
 func (c *Corpus) insertRows(rows *Rows) {
@@ -537,13 +543,17 @@ func (c *Corpus) insertUnreadable(trace *TraceContext, artifact, path, reason st
 	c.insertRows(rows)
 }
 
-func (c *Corpus) tickDecisions(runIDs map[string]bool) {
+func (c *Corpus) tickDecisions(runIDs map[string]bool) error {
 	store := openStore(c.StorePath)
 	defer store.Close()
-	if store.State != "ok" || !store.Tables["dispatches"] {
-		return
+	if store.State == "missing" {
+		return nil
 	}
-	for _, d := range store.dispatches() {
+	dispatches, err := store.dispatches()
+	if err != nil {
+		return err
+	}
+	for _, d := range dispatches {
 		if d.RunID == nil || !runIDs[*d.RunID] {
 			continue
 		}
@@ -561,6 +571,7 @@ func (c *Corpus) tickDecisions(runIDs map[string]bool) {
 			d.DecisionID, sum, payload, c.StorePath,
 		)
 	}
+	return nil
 }
 
 func (c *Corpus) syncUnreadableStore() {

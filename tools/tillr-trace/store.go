@@ -93,16 +93,19 @@ func (s *Store) Close() {
 	}
 }
 
-func (s *Store) runs() []StoreRun {
+func (s *Store) runs() ([]StoreRun, error) {
+	if s.State == "missing" {
+		return nil, nil
+	}
 	if s.DB == nil {
-		return nil
+		return nil, fmt.Errorf("store %s %s: %s", s.Path, s.State, s.Detail)
 	}
 	rows, err := s.DB.Query(
 		"SELECT run_id, item_id, lane_id, backend, state, exit_code," +
 			" started_at, finished_at, artifact_refs FROM runs",
 	)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("query runs in %s: %w", s.Path, err)
 	}
 	defer rows.Close()
 	var out []StoreRun
@@ -112,23 +115,29 @@ func (s *Store) runs() []StoreRun {
 			&r.RunID, &r.ItemID, &r.LaneID, &r.Backend, &r.State, &r.ExitCode,
 			&r.StartedAt, &r.FinishedAt, &r.ArtifactRefs,
 		); err != nil {
-			return nil
+			return nil, fmt.Errorf("scan runs in %s: %w", s.Path, err)
 		}
 		out = append(out, r)
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate runs in %s: %w", s.Path, err)
+	}
+	return out, nil
 }
 
-func (s *Store) dispatches() []StoreDispatch {
+func (s *Store) dispatches() ([]StoreDispatch, error) {
+	if s.State == "missing" {
+		return nil, nil
+	}
 	if s.DB == nil {
-		return nil
+		return nil, fmt.Errorf("store %s %s: %s", s.Path, s.State, s.Detail)
 	}
 	rows, err := s.DB.Query(
 		"SELECT decision_id, item_id, lane_id, run_id, action, reason," +
 			" dispatched_at FROM dispatches",
 	)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("query dispatches in %s: %w", s.Path, err)
 	}
 	defer rows.Close()
 	var out []StoreDispatch
@@ -138,13 +147,16 @@ func (s *Store) dispatches() []StoreDispatch {
 		if err := rows.Scan(
 			&d.DecisionID, &d.ItemID, &d.LaneID, &d.RunID, &action, &reason, &d.DispatchedAt,
 		); err != nil {
-			return nil
+			return nil, fmt.Errorf("scan dispatches in %s: %w", s.Path, err)
 		}
 		d.Action = action.String
 		d.Reason = reason.String
 		out = append(out, d)
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate dispatches in %s: %w", s.Path, err)
+	}
+	return out, nil
 }
 
 func parseArtifactRefs(raw *string) map[string]string {

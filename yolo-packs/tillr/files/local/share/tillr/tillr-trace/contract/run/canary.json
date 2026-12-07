@@ -1,0 +1,419 @@
+{
+  "run": {
+    "run_id": "run-seed-01",
+    "lane_id": "lane-1",
+    "item_id": null,
+    "backend": "pi",
+    "store_state": "exited",
+    "exit_code": 0,
+    "started_at": 1794787200000,
+    "finished_at": 1794787260000,
+    "log_path": "loop/run-seed-01/run-seed-01.log",
+    "log_state": "ok",
+    "proc_path": "loop/run-seed-01/proc-exec.jsonl",
+    "proc_state": "ok",
+    "git_path": null,
+    "git_state": "retired",
+    "brief_path": null,
+    "fence_path": null,
+    "base_sha": null,
+    "head_sha": null,
+    "tree_sha": null,
+    "detail": "14 rows"
+  },
+  "claims": [
+    {
+      "claim_id": "claim-run-seed-01-candidate_commit-fcce65a1",
+      "claim_kind": "candidate_commit",
+      "claim_text": "RESULT: done",
+      "observed_status": "unverified",
+      "discrepancy_reason": "no candidate shas recorded for this run",
+      "observed_at": "2026-11-16T00:02:00Z"
+    },
+    {
+      "claim_id": "claim-run-seed-01-command_exit-72f52307",
+      "claim_kind": "command_exit",
+      "claim_text": "`just done`",
+      "observed_status": "unverified",
+      "discrepancy_reason": "command appears in no proc.exec row",
+      "observed_at": "2026-11-16T00:02:00Z"
+    }
+  ],
+  "events": [
+    {
+      "obs_id": "obs-dispatch-dec-seed-01",
+      "kind": "tick.decision",
+      "ts_start": "2025-11-16T00:00:00.000Z",
+      "ts_end": null,
+      "duration_ms": null,
+      "seam": "",
+      "span_id": "dec-seed-01",
+      "summary": "dispatch ready",
+      "payload": {
+        "outcome": "dispatch",
+        "reason": "ready"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-f4d103d1b10b-000000",
+      "kind": "proc.exec",
+      "ts_start": "2026-11-12T19:10:02.000Z",
+      "ts_end": "2026-11-12T19:10:03.000Z",
+      "duration_ms": 1000,
+      "seam": "bash-shim",
+      "span_id": "sh-00001",
+      "summary": "go test ./...",
+      "payload": {
+        "argv": [
+          "go test ./..."
+        ],
+        "cwd": "/workspace",
+        "exit_code": 0,
+        "pid": 1001,
+        "repo_rel_cwd": ".",
+        "signal": null,
+        "stdout_sha256": null,
+        "tail_excerpt": ""
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000000",
+      "kind": "run.lifecycle",
+      "ts_start": "2026-11-12T23:29:42.989Z",
+      "ts_end": null,
+      "duration_ms": null,
+      "seam": "pi-log",
+      "span_id": "session-header",
+      "summary": "session 01a1d218-7e4d-7390-84fd-6cf3ec180a15",
+      "payload": {
+        "cwd": "/workspace/.yolo/durable/canary/lanes/lane-1/worktree",
+        "state": "started",
+        "version": 3
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000001",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:42.989Z",
+      "ts_end": null,
+      "duration_ms": 128,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-8e178d16ba1efe5b",
+      "summary": "bash cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git status --porcelain && echo \"---BRANCH---\" && git rev-parse --abbrev-ref HEAD && echo \"---HEAD---\" && git rev-parse HEAD && echo \"--",
+      "payload": {
+        "command_preview": "cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git status --porcelain && echo \"---BRANCH---\" && git rev-parse --abbrev-ref HEAD && echo \"---HEAD---\" && git rev-parse HEAD && echo \"---ROOT",
+        "duration_ms": 128,
+        "exit_code": 0,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 755,
+        "target_path": null,
+        "tool_call_id": "chatcmpl-tool-8e178d16ba1efe5b",
+        "tool_name": "bash",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000002",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:44.710Z",
+      "ts_end": "2026-11-12T23:29:44.724Z",
+      "duration_ms": 2341,
+      "seam": "pi-log",
+      "span_id": "turn-001",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.003512124,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 0,
+          "cache_write": 0,
+          "in": 35223,
+          "out": 205,
+          "reasoning": 58
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000003",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:44.724Z",
+      "ts_end": null,
+      "duration_ms": 18,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-ae67117df929bda5",
+      "summary": "bash cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git check-ignore -v CANARY.md; echo \"ignore-exit=$?\"; echo \"---IDENT---\"; git config user.name; git config user.email",
+      "payload": {
+        "command_preview": "cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git check-ignore -v CANARY.md; echo \"ignore-exit=$?\"; echo \"---IDENT---\"; git config user.name; git config user.email",
+        "duration_ms": 18,
+        "exit_code": 0,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 243,
+        "target_path": null,
+        "tool_call_id": "chatcmpl-tool-ae67117df929bda5",
+        "tool_name": "bash",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000004",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:47.210Z",
+      "ts_end": "2026-11-12T23:29:47.211Z",
+      "duration_ms": 2299,
+      "seam": "pi-log",
+      "span_id": "turn-002",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00019373032,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 35328,
+          "cache_write": 0,
+          "in": 308,
+          "out": 203,
+          "reasoning": 94
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000005",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:47.211Z",
+      "ts_end": null,
+      "duration_ms": 1,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-915226fb0940c586",
+      "summary": "write /workspace/.yolo/durable/canary/lanes/lane-1/worktree/CANARY.md",
+      "payload": {
+        "command_preview": null,
+        "duration_ms": 1,
+        "exit_code": null,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 124,
+        "target_path": "/workspace/.yolo/durable/canary/lanes/lane-1/worktree/CANARY.md",
+        "tool_call_id": "chatcmpl-tool-915226fb0940c586",
+        "tool_name": "write",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000006",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:49.534Z",
+      "ts_end": "2026-11-12T23:29:49.534Z",
+      "duration_ms": 1654,
+      "seam": "pi-log",
+      "span_id": "turn-003",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00016369528,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 35712,
+          "cache_write": 0,
+          "in": 158,
+          "out": 147,
+          "reasoning": 65
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000007",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:49.534Z",
+      "ts_end": null,
+      "duration_ms": 118,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-ba681e2c83a757e4",
+      "summary": "bash cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && cat -A CANARY.md && wc -l CANARY.md && git add CANARY.md && git status --porcelain",
+      "payload": {
+        "command_preview": "cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && cat -A CANARY.md && wc -l CANARY.md && git add CANARY.md && git status --porcelain",
+        "duration_ms": 118,
+        "exit_code": 0,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 213,
+        "target_path": null,
+        "tool_call_id": "chatcmpl-tool-ba681e2c83a757e4",
+        "tool_name": "bash",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000008",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:51.197Z",
+      "ts_end": "2026-11-12T23:29:51.197Z",
+      "duration_ms": 1421,
+      "seam": "pi-log",
+      "span_id": "turn-004",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00014435792,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 35968,
+          "cache_write": 0,
+          "in": 88,
+          "out": 102,
+          "reasoning": 0
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000009",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:51.197Z",
+      "ts_end": null,
+      "duration_ms": 41,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-acdcaaad465dfb3b",
+      "summary": "bash cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git commit -m \"chore: add canary marker file\" -q && git log --oneline -1 && echo \"---STATUS---\" && git status --porcelain && echo \"---S",
+      "payload": {
+        "command_preview": "cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && git commit -m \"chore: add canary marker file\" -q && git log --oneline -1 && echo \"---STATUS---\" && git status --porcelain && echo \"---SHOW--",
+        "duration_ms": 41,
+        "exit_code": 0,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 635,
+        "target_path": null,
+        "tool_call_id": "chatcmpl-tool-acdcaaad465dfb3b",
+        "tool_name": "bash",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000010",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:52.743Z",
+      "ts_end": "2026-11-12T23:29:52.743Z",
+      "duration_ms": 1350,
+      "seam": "pi-log",
+      "span_id": "turn-005",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00016198224,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 36096,
+          "cache_write": 0,
+          "in": 90,
+          "out": 160,
+          "reasoning": 0
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000011",
+      "kind": "tool.call",
+      "ts_start": "2026-11-12T23:29:52.743Z",
+      "ts_end": null,
+      "duration_ms": 40,
+      "seam": "pi-log",
+      "span_id": "chatcmpl-tool-b769a853edc50e3c",
+      "summary": "bash cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && echo \"== git status --porcelain ==\"; git status --porcelain; echo \"(end, empty above means clean)\"; echo \"== cat CANARY.md ==\"; cat CAN",
+      "payload": {
+        "command_preview": "cd /workspace/.yolo/durable/canary/lanes/lane-1/worktree && echo \"== git status --porcelain ==\"; git status --porcelain; echo \"(end, empty above means clean)\"; echo \"== cat CANARY.md ==\"; cat CANARY.m",
+        "duration_ms": 40,
+        "exit_code": 0,
+        "is_error": false,
+        "repo_rel_cwd": null,
+        "result_bytes": 675,
+        "target_path": null,
+        "tool_call_id": "chatcmpl-tool-b769a853edc50e3c",
+        "tool_name": "bash",
+        "ts_source": "derived_from_preceding_clock"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000012",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:54.140Z",
+      "ts_end": "2026-11-12T23:29:54.141Z",
+      "duration_ms": 3295,
+      "seam": "pi-log",
+      "span_id": "turn-006",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00025428256,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "toolUse",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 36224,
+          "cache_write": 0,
+          "in": 227,
+          "out": 427,
+          "reasoning": 120
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    },
+    {
+      "obs_id": "obs-run-seed-01-994ccd2559b3-000013",
+      "kind": "llm.turn",
+      "ts_start": "2026-11-12T23:29:57.482Z",
+      "ts_end": "2026-11-12T23:29:57.482Z",
+      "duration_ms": 6207,
+      "seam": "pi-log",
+      "span_id": "turn-007",
+      "summary": "openrouter/deepseek/deepseek-v4.1-flash-1017 high",
+      "payload": {
+        "cost_usd": 0.00031623816,
+        "credential_fp": "967fba49",
+        "model": "deepseek/deepseek-v4.1-flash-1017:floor",
+        "provider": "openrouter",
+        "response_model": "deepseek/deepseek-v4.1-flash-1017",
+        "stop_reason": "stop",
+        "thinking_level": "high",
+        "tokens": {
+          "cache_read": 36864,
+          "cache_write": 0,
+          "in": 102,
+          "out": 673,
+          "reasoning": 101
+        },
+        "upstream_route": "deepseek/deepseek-v4.1-flash-1017:floor"
+      }
+    }
+  ],
+  "shim_refusals": [],
+  "shim_bypasses": []
+}
+

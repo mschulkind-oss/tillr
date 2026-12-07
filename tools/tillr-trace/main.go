@@ -390,28 +390,30 @@ func runCLI(args []string) int {
 	}
 	defer corpus.Close()
 
+	fail := func(err error) int {
+		fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
+		return 1
+	}
+
 	switch cmd {
 	case "tick":
-		allRuns := corpus.runIDs(0)
-		ticks := make(map[string]string, len(allRuns))
-		for _, rid := range allRuns {
-			t := corpus.tickOf(rid)
-			ticks[rid] = t
-			if tickLast && tickID == "" && t != "" {
-				tickID = t
-			}
+		_ = tickLast
+		if _, err := corpus.runIDs(0); err != nil {
+			return fail(err)
 		}
-		var matching []string
-		for _, rid := range allRuns {
-			if t := ticks[rid]; t != "" && t == tickID {
-				matching = append(matching, rid)
-			}
+		if err := corpus.load(nil, nil, false); err != nil {
+			return fail(err)
 		}
-		corpus.load(matching, nil, false)
 		fmt.Println(renderTick(qTick(corpus.DB, tickID)))
 	case "audit":
-		if corpus.known(runID) {
-			corpus.load([]string{runID}, nil, true)
+		known, err := corpus.known(runID)
+		if err != nil {
+			return fail(err)
+		}
+		if known {
+			if err := corpus.load([]string{runID}, nil, true); err != nil {
+				return fail(err)
+			}
 		}
 		audit := renderAudit(qAudit(corpus.DB, runID))
 		if refs, byps := runShimRecords(runID, corpus.runDirs()[runID]); len(refs)+len(byps) > 0 {
@@ -419,42 +421,63 @@ func runCLI(args []string) int {
 		}
 		fmt.Println(audit)
 	case "run":
-		if corpus.known(runID) {
-			corpus.load([]string{runID}, nil, true)
+		known, err := corpus.known(runID)
+		if err != nil {
+			return fail(err)
+		}
+		if known {
+			if err := corpus.load([]string{runID}, nil, true); err != nil {
+				return fail(err)
+			}
 		}
 		doc := qRun(corpus.DB, runID)
 		doc.ShimRefusals, doc.ShimBypasses = runShimRecords(runID, corpus.runDirs()[runID])
 		if err := writeRun(doc, os.Stdout); err != nil {
-			fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
-			return 1
+			return fail(err)
 		}
 	case "cost":
-		corpus.load(corpus.runIDs(runsN), map[string]bool{"llm.turn": true}, false)
+		runIDs, err := corpus.runIDs(runsN)
+		if err != nil {
+			return fail(err)
+		}
+		if err := corpus.load(runIDs, map[string]bool{"llm.turn": true}, false); err != nil {
+			return fail(err)
+		}
 		fmt.Println(renderCost(qCost(corpus.DB)))
 	case "discrepancies":
-		corpus.load(corpus.runIDs(runsN), map[string]bool{}, true)
+		runIDs, err := corpus.runIDs(runsN)
+		if err != nil {
+			return fail(err)
+		}
+		if err := corpus.load(runIDs, map[string]bool{}, true); err != nil {
+			return fail(err)
+		}
 		fmt.Println(renderDiscrepancies(qDiscrepancies(corpus.DB, since, allClaims), allClaims))
 	case "slow":
 		if runID != "" {
-			report := qSlowRun(corpus, runID, checkID)
+			report, err := qSlowRun(corpus, runID, checkID)
+			if err != nil {
+				return fail(err)
+			}
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetEscapeHTML(false)
 				if err := enc.Encode(report); err != nil {
-					fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
-					return 1
+					return fail(err)
 				}
 			} else {
 				fmt.Println(renderSlowRun(report))
 			}
 		} else {
-			report := qSlowAggregate(corpus, runsN, checkID)
+			report, err := qSlowAggregate(corpus, runsN, checkID)
+			if err != nil {
+				return fail(err)
+			}
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetEscapeHTML(false)
 				if err := enc.Encode(report); err != nil {
-					fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
-					return 1
+					return fail(err)
 				}
 			} else {
 				fmt.Println(renderSlowAggregate(report))

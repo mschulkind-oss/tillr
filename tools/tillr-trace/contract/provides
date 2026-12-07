@@ -1,2 +1,7 @@
 # tillr-trace contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slice 13a.
+face run
+record run.canary run/canary.json
+record run.no-log run/no-log.json
+record run.unknown run/unknown.json
+record shim.proc-exec shim/proc-exec.json
+place bash-shim places/bash-shim.txt

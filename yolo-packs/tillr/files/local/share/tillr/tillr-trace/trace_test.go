@@ -19,29 +19,24 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const storeDDL = `
-CREATE TABLE lanes (lane_id TEXT PRIMARY KEY, state TEXT NOT NULL, run_id TEXT,
-  leased_until INTEGER);
-CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT NOT NULL,
-  backend TEXT NOT NULL, state TEXT NOT NULL, exit_code INTEGER,
-  started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
-  artifact_refs TEXT NOT NULL DEFAULT '[]', event_seq INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, body_ref TEXT,
-  state TEXT NOT NULL, design_doc TEXT, updated_at INTEGER NOT NULL,
-  event_seq INTEGER NOT NULL DEFAULT 0, allowed_paths TEXT NOT NULL DEFAULT '');
-CREATE TABLE candidates (candidate_id TEXT PRIMARY KEY, item_id TEXT NOT NULL,
-  base_ref TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL,
-  tree_sha TEXT NOT NULL, state TEXT NOT NULL, enqueued_at INTEGER NOT NULL,
-  event_seq INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE decisions (decision_id TEXT PRIMARY KEY, text TEXT NOT NULL,
-  scope_kind TEXT NOT NULL, scope_ref TEXT NOT NULL DEFAULT '',
-  decided_by TEXT NOT NULL, decided_at INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active', supersedes TEXT,
-  session_id TEXT NOT NULL DEFAULT '');
-CREATE TABLE dispatches (decision_id TEXT PRIMARY KEY, item_id TEXT NOT NULL,
-  lane_id TEXT, run_id TEXT, action TEXT NOT NULL, reason TEXT NOT NULL,
-  dispatched_at INTEGER NOT NULL);
-`
+func execProviderSeeds(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, rel := range []string{
+		filepath.Join("..", "tillr-run", "contract", "seed", "runs.sql"),
+		filepath.Join("..", "tillr-drain", "contract", "seed", "dispatches.sql"),
+	} {
+		raw, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read provider seed %s: %v", rel, err)
+		}
+		if _, err := db.Exec(string(raw)); err != nil {
+			t.Fatalf("exec provider seed %s: %v", rel, err)
+		}
+	}
+	if _, err := db.Exec("DELETE FROM runs; DELETE FROM dispatches;"); err != nil {
+		t.Fatalf("clear seed rows: %v", err)
+	}
+}
 
 var (
 	measuredTotals = struct {
@@ -216,16 +211,6 @@ func writeTraceRun(t *testing.T, root, runID string, logLines []map[string]any, 
 	if err := os.WriteFile(filepath.Join(runDir, "base_sha"), []byte(baseSHA+"\n"), 0o644); err != nil {
 		t.Fatalf("write base_sha: %v", err)
 	}
-	manifest, _ := json.Marshal(map[string]any{
-		"run_id":   runID,
-		"base_sha": baseSHA,
-		"head_sha": baseSHA,
-		"tree_sha": baseSHA,
-		"tick_id":  "tick-1",
-	})
-	if err := os.WriteFile(filepath.Join(runDir, "manifest.json"), manifest, 0o644); err != nil {
-		t.Fatalf("write manifest.json: %v", err)
-	}
 	return runDir
 }
 
@@ -249,9 +234,7 @@ func makeStore(t *testing.T, path string, rows []storeRunSeed) {
 		t.Fatalf("open sqlite %s: %v", path, err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(storeDDL); err != nil {
-		t.Fatalf("exec store DDL: %v", err)
-	}
+	execProviderSeeds(t, db)
 	for _, row := range rows {
 		startedAt := row.startedAt
 		if startedAt == 0 {
@@ -506,16 +489,6 @@ func TestDiscrepanciesFlagsASuiteThatRanBeforeTheLastEdit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runDir, "proc-exec.jsonl"), procBuf.Bytes(), 0o644); err != nil {
 		t.Fatalf("write proc-exec.jsonl: %v", err)
 	}
-	manifest, _ := json.Marshal(map[string]any{
-		"run_id":   "run-stale-1",
-		"base_sha": strings.Repeat("a", 40),
-		"head_sha": strings.Repeat("a", 40),
-		"tree_sha": strings.Repeat("b", 40),
-		"tick_id":  "tick-1",
-	})
-	if err := os.WriteFile(filepath.Join(runDir, "manifest.json"), manifest, 0o644); err != nil {
-		t.Fatalf("write manifest.json: %v", err)
-	}
 	store := filepath.Join(work, "stale-store.db")
 	makeStore(t, store, []storeRunSeed{{runID: "run-stale-1", itemID: "574", laneID: "lane-1"}})
 
@@ -527,7 +500,6 @@ func TestDiscrepanciesFlagsASuiteThatRanBeforeTheLastEdit(t *testing.T) {
 		"disproved",
 		"owed_suite",
 		"suite passed only before the last edit",
-		"uncommitted_worktree_with_result_done",
 	} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("missing %q in discrepancies output:\n%s", want, res.stdout)
@@ -538,7 +510,7 @@ func TestDiscrepanciesFlagsASuiteThatRanBeforeTheLastEdit(t *testing.T) {
 func TestDiscrepanciesDoesNotFlagASuiteThatRanAfterTheLastEdit(t *testing.T) {
 	work := t.TempDir()
 	root := filepath.Join(work, "fresh-root")
-	runDir := writeTraceRun(t, root, "run-fresh-1", []map[string]any{
+	writeTraceRun(t, root, "run-fresh-1", []map[string]any{
 		{"type": "request_start", "timestamp": int64(1794510838000)},
 		{"type": "tool_execution_start", "toolCallId": "call-edit-1", "toolName": "edit",
 			"args": map[string]any{"path": "/w/lane-1/worktree/tools/tillr-store/read.go"}},
@@ -549,16 +521,6 @@ func TestDiscrepanciesDoesNotFlagASuiteThatRanAfterTheLastEdit(t *testing.T) {
 	}, []map[string]any{
 		procFixture("2026-11-12T19:20:02.000Z", []string{"go", "test", "./..."}, "tools/tillr-store", 0, "sh-00009"),
 	})
-
-	manifestPath := filepath.Join(runDir, "manifest.json")
-	raw, _ := os.ReadFile(manifestPath)
-	var manifest map[string]any
-	_ = json.Unmarshal(raw, &manifest)
-	manifest["head_sha"] = strings.Repeat("c", 40)
-	updated, _ := json.Marshal(manifest)
-	if err := os.WriteFile(manifestPath, updated, 0o644); err != nil {
-		t.Fatalf("write manifest.json: %v", err)
-	}
 
 	store := filepath.Join(work, "fresh-store.db")
 	makeStore(t, store, []storeRunSeed{{runID: "run-fresh-1", itemID: "574", laneID: "lane-1"}})
@@ -813,14 +775,6 @@ func TestEmptyProcExecIsAbsentEvidenceNotProof(t *testing.T) {
 	if err := os.WriteFile(procPath, nil, 0o644); err != nil {
 		t.Fatalf("write empty proc-exec.jsonl: %v", err)
 	}
-	manifest, _ := json.Marshal(map[string]any{
-		"run_id":   runID,
-		"base_sha": strings.Repeat("a", 40),
-		"head_sha": strings.Repeat("c", 40),
-		"tree_sha": strings.Repeat("b", 40),
-		"tick_id":  "tick-1",
-	})
-	_ = os.WriteFile(filepath.Join(runDir, "manifest.json"), manifest, 0o644)
 	store := filepath.Join(work, "emptyproc-store.db")
 	makeStore(t, store, []storeRunSeed{{runID: runID, itemID: "574", laneID: "lane-1"}})
 
@@ -1028,7 +982,13 @@ func TestOneUnparseableRunDoesNotAbortTheRead(t *testing.T) {
 		t.Fatalf("newCorpus: %v", err)
 	}
 	defer corpus.Close()
-	corpus.load(corpus.runIDs(0), nil, true)
+	runIDs, err := corpus.runIDs(0)
+	if err != nil {
+		t.Fatalf("runIDs: %v", err)
+	}
+	if err := corpus.load(runIDs, nil, true); err != nil {
+		t.Fatalf("load: %v", err)
+	}
 
 	var turns []string
 	rows, err := corpus.DB.Query("SELECT run_id FROM obs_events WHERE kind = 'llm.turn'")
@@ -1708,5 +1668,48 @@ func TestCostClaudeOnlyAndMixedModels(t *testing.T) {
 	}
 	if mixedLine == "" || !strings.Contains(mixedLine, "3000") || !strings.Contains(mixedLine, "0.250000") {
 		t.Fatalf("unexpected mixed line in per-model table (%q):\n%s", mixedLine, res.stdout)
+	}
+}
+
+func TestRenamedColumnReportsSQLError(t *testing.T) {
+	work := t.TempDir()
+	store := filepath.Join(work, "broken-runs.db")
+	makeStore(t, store, []storeRunSeed{{runID: "run-sql-err", itemID: "1", laneID: "lane-1"}})
+	db, err := sql.Open("sqlite", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE runs RENAME COLUMN artifact_refs TO artifact_refs_renamed`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	res := runCLIProc(t, "--store", store, "run", "run-sql-err")
+	if res.code == 0 {
+		t.Fatalf("expected non-zero exit for renamed column in runs, got 0 (stdout=%s)", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "artifact_refs") {
+		t.Fatalf("expected error naming missing column artifact_refs, got stderr=%q", res.stderr)
+	}
+
+	dispatchBroken := filepath.Join(work, "broken-dispatches.db")
+	makeStore(t, dispatchBroken, []storeRunSeed{{runID: "run-sql-err-2", itemID: "1", laneID: "lane-1"}})
+	db2, err := sql.Open("sqlite", dispatchBroken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db2.Exec(`ALTER TABLE dispatches RENAME COLUMN dispatched_at TO dispatched_at_renamed`); err != nil {
+		_ = db2.Close()
+		t.Fatal(err)
+	}
+	_ = db2.Close()
+
+	res2 := runCLIProc(t, "--store", dispatchBroken, "run", "run-sql-err-2")
+	if res2.code == 0 {
+		t.Fatalf("expected non-zero exit for renamed column in dispatches, got 0 (stdout=%s)", res2.stdout)
+	}
+	if !strings.Contains(res2.stderr, "dispatched_at") {
+		t.Fatalf("expected error naming missing column dispatched_at, got stderr=%q", res2.stderr)
 	}
 }
