@@ -185,3 +185,13 @@ example tillr-gate gate.verdict.pass-inherited
 # Slice 8: tillr-view reads retired tillr-land tables.
 table tillr-land candidates
 table tillr-land landing_attempts
+# Slice 13a: run-states and run tables from tillr-run, and run examples from tillr-trace.
+name-set tillr-run run-states
+table tillr-run runs
+table tillr-run lanes
+table tillr-run read_only_runs
+table tillr-run quota_pauses
+face tillr-trace run
+record tillr-trace run.canary
+record tillr-trace run.no-log
+record tillr-trace run.unknown

@@ -110,6 +110,7 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 		if err != nil {
 			return err
 		}
+		traceRead, traceErr := newTraceReader(resolveTraceBin(filepath.Dir(storeDir), ""), *storePath, *loopDir).run(run.RunID)
 		result = runFaceOutput{
 			Run: runDetail{
 				RunID:       run.RunID,
@@ -126,7 +127,7 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 				UsageTokens: run.UsageTokens,
 				CostUSD:     run.CostUSD,
 			},
-			Timing:             computeRunTiming(run, usage, *laneRoot, *loopDir, now),
+			Timing:             computeRunTiming(run, usage, *laneRoot, *loopDir, now, procTimingFromTrace(traceRead, traceErr)),
 			Schedule:           schedule,
 			OutsideWork:        owRecords,
 			OutsideWorkSummary: owSummary,

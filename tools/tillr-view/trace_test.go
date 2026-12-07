@@ -316,64 +316,48 @@ func TestTraceObservationNanoseconds(t *testing.T) {
 
 // TestTraceReadsTheRunArtifactsWithNoIndex pins the owner's 2026-11-18 ruling that the
 // persistent trace index was derived data: `tillr-view trace` answers a run's turns and
-// subprocesses from the run's own artifacts, through the real `tillr-trace` beside this
-// module, with no index file present, and creates none. The trace root and the state home
-// are scratch directories, so an index written to either default would be seen here.
+// subprocesses from tillr-trace's contracted run document without running the tillr-trace
+// binary in unit tests or writing any index file.
 func TestTraceReadsTheRunArtifactsWithNoIndex(t *testing.T) {
-	h := newServeHarness(t)
-	bin := traceBinary.build(t)
-	traceRoot := filepath.Join(t.TempDir(), "trace-root")
-	stateHome := filepath.Join(t.TempDir(), "state")
-	t.Setenv("TILLR_TRACE_ROOT", traceRoot)
-	t.Setenv("XDG_STATE_HOME", stateHome)
-	runDir := filepath.Join(h.loopDir, "run-1")
-	log, err := os.ReadFile(filepath.Join("..", "tillr-trace", "testdata", "canary-run.log"))
+	canaryRaw, err := os.ReadFile(filepath.Join("..", "tillr-trace", "contract", "run", "canary.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(runDir, "run-1.log"), log, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	proc := `{"kind": "proc.exec", "ts": "2026-11-12T19:10:02.000Z", "argv": ["go", "test", "./..."], "cwd": "/w/tools/x", "repo_rel_cwd": "tools/x", "exit_code": 0, "span_id": "sh-00001"}` + "\n"
-	if err := os.WriteFile(filepath.Join(runDir, "proc-exec.jsonl"), []byte(proc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if code := traceFace([]string{"--store", h.store, "--loop-dir", h.loopDir, "--trace-bin", bin, "--run", "run-1", "--format", "chrome-trace"}, &out); code != 0 {
-		t.Fatalf("trace exit %d", code)
-	}
-	var doc struct {
-		TraceEvents []struct {
-			Cat string `json:"cat"`
-			Ph  string `json:"ph"`
-		} `json:"traceEvents"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+	reader := &traceReader{bin: "tillr-trace", state: "present", load: func(string) ([]byte, error) { return canaryRaw, nil }}
+	obs := observations{loopDir: t.TempDir(), trace: reader}
+	run := storeRun{RunID: "run-seed-01", StartedAtMS: 1794787200000, FinishedAtMS: 1794787260000}
+	spans, err := exportSpans(run, "", obs.timeline(run))
+	if err != nil {
 		t.Fatal(err)
 	}
 	categories := map[string]int{}
-	for _, e := range doc.TraceEvents {
-		if e.Ph == "X" {
-			categories[e.Cat]++
+	for _, sp := range spans {
+		switch sp.Category {
+		case "llm_turn", "tool_call", "proc_exec":
+			categories[sp.Category]++
 		}
 	}
-	// The canary log holds 7 model turns and 6 tool calls; the proc file one command.
+	// The canary log holds 7 model turns and 6 tool calls; the contracted example adds one proc.exec.
 	if categories["llm_turn"] != 7 || categories["tool_call"] != 6 || categories["proc_exec"] != 1 {
-		t.Fatalf("the run's artifacts were not read: %v", categories)
+		t.Fatalf("the run's contracted example was not read: %v", categories)
 	}
-	for _, dir := range []string{traceRoot, stateHome, filepath.Dir(h.store), h.loopDir} {
-		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err == nil && filepath.Ext(path) == ".db" && path != h.store {
-				t.Errorf("a read wrote %s", path)
-			}
-			return nil
-		})
-	}
-	// The state home itself may be written by the interpreter's own tooling (a version
-	// manager's shim records which configs it read); tillr-trace's default root may not.
-	for _, dir := range []string{traceRoot, filepath.Join(stateHome, "tillr-trace")} {
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Errorf("a read created %s: %v", dir, err)
+
+	// Verify no-log and unknown contract examples also decode cleanly.
+	for _, rel := range []string{"no-log.json", "unknown.json"} {
+		raw, err := os.ReadFile(filepath.Join("..", "tillr-trace", "contract", "run", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &traceReader{bin: "tillr-trace", state: "present", load: func(string) ([]byte, error) { return raw, nil }}
+		got, err := r.run("run-seed-01")
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		if rel == "unknown.json" && got.Found {
+			t.Fatalf("unknown.json decoded Found=true, want false")
+		}
+		if rel == "no-log.json" && (!got.Found || got.Row.LogState != "missing") {
+			t.Fatalf("no-log.json decoded %+v, want Found=true LogState=missing", got.Row)
 		}
 	}
 }

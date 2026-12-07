@@ -20,6 +20,7 @@ type transcriptHarness struct {
 	laneRoot string
 	runID    string
 	laneID   string
+	traceDoc []byte
 }
 
 func newTranscriptHarness(t *testing.T) *transcriptHarness {
@@ -43,7 +44,16 @@ func newTranscriptHarness(t *testing.T) *transcriptHarness {
 
 // obs is the observations handle the reader takes.
 func (h *transcriptHarness) obs() *observations {
-	return &observations{loopDir: h.loopDir, laneRoot: h.laneRoot}
+	var trace *traceReader
+	if h.traceDoc != nil {
+		doc := h.traceDoc
+		trace = &traceReader{
+			bin:   "tillr-trace",
+			state: "present",
+			load:  func(string) ([]byte, error) { return doc, nil },
+		}
+	}
+	return &observations{loopDir: h.loopDir, laneRoot: h.laneRoot, trace: trace}
 }
 
 // run is the store row the reader answers for.
@@ -89,7 +99,53 @@ func (h *transcriptHarness) writeSteps(lines ...string) {
 
 func (h *transcriptHarness) writeProc(lines ...string) {
 	h.t.Helper()
-	h.writeLines(filepath.Join(h.loopDir, h.runID, "proc-exec.jsonl"), lines)
+	events := make([]traceObsEvent, 0, len(lines))
+	for i, raw := range lines {
+		var row struct {
+			TS         string `json:"ts"`
+			TSEnd      string `json:"ts_end"`
+			DurationMS int64  `json:"duration_ms"`
+			ExitCode   *int   `json:"exit_code"`
+			Cmd        string `json:"cmd"`
+			RepoRelCwd string `json:"repo_rel_cwd"`
+		}
+		if err := json.Unmarshal([]byte(raw), &row); err != nil {
+			h.t.Fatalf("unmarshaling test proc line: %v", err)
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"exit_code":    row.ExitCode,
+			"repo_rel_cwd": row.RepoRelCwd,
+		})
+		tsEnd := row.TSEnd
+		dur := row.DurationMS
+		events = append(events, traceObsEvent{
+			ObsID:      fmt.Sprintf("obs-proc-%d", i),
+			Kind:       "proc.exec",
+			TSStart:    row.TS,
+			TSEnd:      &tsEnd,
+			DurationMS: &dur,
+			Seam:       "bash-shim",
+			SpanID:     fmt.Sprintf("sh-%05d", i),
+			Summary:    row.Cmd,
+			Payload:    payload,
+		})
+	}
+	procPath := "loop/" + h.runID + "/proc-exec.jsonl"
+	doc := traceRunDocument{
+		Run: &traceRunMeta{
+			RunID:     h.runID,
+			ProcPath:  &procPath,
+			ProcState: "ok",
+			LogState:  "missing",
+			GitState:  "missing",
+		},
+		Events: events,
+	}
+	rawDoc, err := json.Marshal(doc)
+	if err != nil {
+		h.t.Fatalf("marshaling trace doc: %v", err)
+	}
+	h.traceDoc = rawDoc
 }
 
 func (h *transcriptHarness) writeLines(path string, lines []string) {

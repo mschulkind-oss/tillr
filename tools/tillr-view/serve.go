@@ -2422,16 +2422,16 @@ func (s *server) runPayload(r *store.Reader, req *http.Request) (any, *apiFailur
 		return nil, unreadable(err)
 	}
 	out.Stages = s.stages(r, run)
-	out.Timing = computeRunTiming(run, out.Usage, s.obs.laneRoot, s.obs.loopDir, s.clock().UnixMilli())
+	// One read of the run's artifacts answers the timing proc fallback, the claims, the turn
+	// count and the stream states: each read parses them again.
+	read, readErr := s.obs.trace.run(id)
+	out.Timing = computeRunTiming(run, out.Usage, s.obs.laneRoot, s.obs.loopDir, s.clock().UnixMilli(), procTimingFromTrace(read, readErr))
 	if out.Schedule, err = readRunSchedule(r, run, s.obs.loopDir); err != nil {
 		return nil, unreadable(err)
 	}
 	if out.OutsideWork, out.OutsideWorkSummary, err = readRunOutsideWork(r, id); err != nil {
 		return nil, unreadable(err)
 	}
-	// One read of the run's artifacts answers the claims, the turn count and the stream
-	// states: each read parses them again.
-	read, readErr := s.obs.trace.run(id)
 	for _, c := range read.Claims {
 		state := stateObserved
 		if c.ObservedStatus == "unverified" {

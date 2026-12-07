@@ -58,8 +58,6 @@ var currentReachInAllowlist = []reachInRule{
 	// Slice 6 / 13 (tillr-run <-> tillr-drain, tillr-item, tillr-view)
 	{ID: "RI-18", Consumer: "tillr-item", Provider: "tillr-run", Kind: riSQL},
 	{ID: "RI-18", Consumer: "tillr-item", Provider: "tillr-run", Kind: riExpect},
-	{ID: "RI-20", Consumer: "tillr-view", Provider: "tillr-run", Kind: riSQL},
-	{ID: "RI-20", Consumer: "tillr-item", Provider: "tillr-run", Kind: riExpect},
 
 	// Slice 8 (tillr-land <-> tillr-drain, tillr-item)
 	{ID: "RI-27", Consumer: "tillr-drain", Provider: "tillr-land", Kind: riImport},
@@ -100,11 +98,6 @@ var currentReachInAllowlist = []reachInRule{
 
 	// Slice 6 (tillr-run reading items.title)
 	{ID: "RI-21", Consumer: "tillr-run", Provider: "tillr-item", Kind: riSQL, Target: "items"},
-
-	// Slice 13 (tillr-trace, tillr-view)
-	{ID: "RI-55", Consumer: "tillr-trace", Provider: "tillr-run", Kind: riSQL},
-	{ID: "RI-55", Consumer: "tillr-trace", Provider: "tillr-drain", Kind: riSQL},
-	{ID: "RI-57", Consumer: "tillr-view", Provider: "tillr-trace", Kind: riExec},
 
 	// Bench helper in tools/tillr/bench invoking tillr-run
 	{ID: "RI-19", Consumer: "tillr", Provider: "tillr-run", Kind: riExec},
@@ -472,15 +465,19 @@ func validateExpectation(consumer string, e manifestEntry, contracts map[string]
 	if consumer == "tillr-view" {
 		switch e.kind {
 		case "name-set":
-			if len(e.fields) >= 1 && hasProviderEntry(contracts["tillr-drain"], "name-set", e.fields[0], "") {
-				return ""
+			if len(e.fields) == 1 {
+				if hasProviderEntry(contracts["tillr-drain"], "name-set", e.fields[0], "") {
+					return ""
+				}
+				return fmt.Sprintf("%s: expects %s %s not found in tillr-drain/contract/provides", consumer, e.kind, strings.Join(e.fields, " "))
 			}
-			return fmt.Sprintf("%s: expects %s %s not found in tillr-drain/contract/provides", consumer, e.kind, strings.Join(e.fields, " "))
 		case "record":
-			if len(e.fields) >= 2 && hasProviderEntry(contracts["tillr-drain"], "record", e.fields[0], e.fields[1]) {
-				return ""
+			if len(e.fields) >= 2 && contracts[e.fields[0]] == nil {
+				if hasProviderEntry(contracts["tillr-drain"], "record", e.fields[0], e.fields[1]) {
+					return ""
+				}
+				return fmt.Sprintf("%s: expects %s %s not found in tillr-drain/contract/provides", consumer, e.kind, strings.Join(e.fields, " "))
 			}
-			return fmt.Sprintf("%s: expects %s %s not found in tillr-drain/contract/provides", consumer, e.kind, strings.Join(e.fields, " "))
 		case "field":
 			if len(e.fields) >= 2 {
 				recKind := strings.TrimSuffix(e.fields[0], "-row")

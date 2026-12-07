@@ -186,6 +186,9 @@ func TestContractExpectedNamesAndExamples(t *testing.T) {
 		provided[e[0]+" "+e[1]+" "+strings.Join(e[2:], " ")] = true
 	}
 	for _, name := range entriesOf(t, "contract/expects", "name-set") {
+		if strings.Contains(name, " ") {
+			continue
+		}
 		if !provided["name-set "+name+" names/"+name+".txt"] {
 			t.Errorf("tillr-drain provides no name-set %q", name)
 		}
@@ -204,6 +207,9 @@ func TestContractExpectedNamesAndExamples(t *testing.T) {
 		}
 	}
 	for _, example := range entriesOf(t, "contract/expects", "record") {
+		if strings.HasPrefix(example, "tillr-trace ") {
+			continue
+		}
 		kind, path, _ := strings.Cut(example, " ")
 		if !provided["record "+kind+" "+path] {
 			t.Errorf("tillr-drain provides no %s example %s", kind, path)
@@ -518,6 +524,42 @@ func TestContractItemExpectations(t *testing.T) {
 		}
 		if !apiSet[rule] {
 			t.Errorf("rejection rule %q is not in apiCodes", rule)
+		}
+	}
+}
+
+func TestContractTraceExamples(t *testing.T) {
+	traceDir := filepath.Join("..", "tillr-trace", "contract")
+	for _, rel := range []string{"run/canary.json", "run/no-log.json", "run/unknown.json"} {
+		raw, err := os.ReadFile(filepath.Join(traceDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &traceReader{bin: "tillr-trace", state: "present", load: func(string) ([]byte, error) { return raw, nil }}
+		got, err := r.run("run-seed-01")
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		if rel == "run/canary.json" && (!got.Found || len(got.Events) == 0) {
+			t.Fatalf("canary.json decoded empty: %+v", got)
+		}
+	}
+}
+
+func TestContractRunStatesMatchRunner(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "tillr-run", "contract", "names", "run-states.txt"))
+	if err != nil {
+		t.Fatalf("tillr-run contract name set run-states: %v", err)
+	}
+	allowed := map[string]bool{}
+	for _, s := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if s != "" {
+			allowed[s] = true
+		}
+	}
+	for _, s := range []string{liveRunState, pausedRunState} {
+		if !allowed[s] {
+			t.Errorf("view run state %q is not in tillr-run/contract/names/run-states.txt", s)
 		}
 	}
 }

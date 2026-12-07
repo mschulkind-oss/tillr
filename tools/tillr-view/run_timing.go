@@ -231,41 +231,43 @@ type procTiming struct {
 	shardRunnerSeen bool
 }
 
-func readProcTiming(path string) procTiming {
+func procTimingFromTrace(read runTrace, err error) procTiming {
 	var out procTiming
-	if path == "" {
+	if err != nil || !read.Found {
 		return out
 	}
-	stream, err := openJSONStream(path, 0)
-	if err != nil {
-		return out
+	if read.Row.ProcState != "" && read.Row.ProcState != "missing" {
+		out.present = true
 	}
-	defer stream.close()
-	out.present = true
-	for {
-		raw, _, err := stream.next()
-		if err != nil {
-			return out
-		}
-		var row procLine
-		if json.Unmarshal(raw, &row) != nil {
+	for _, ev := range read.Events {
+		if ev.Kind != "proc.exec" {
 			continue
 		}
+		out.present = true
 		out.rowsSeen++
-		if strings.Contains(row.Cmd, "go-test-shards") {
+		if strings.Contains(ev.Summary, "go-test-shards") {
 			out.shardRunnerSeen = true
 		}
-		startMS, startOK := parseISOClock(row.TS)
-		endMS, endOK := parseISOClock(row.TSEnd)
+		startMS, startOK := parseISOClock(ev.TSStart)
+		var endMS int64
+		var endOK bool
+		if ev.TSEnd != nil {
+			endMS, endOK = parseISOClock(*ev.TSEnd)
+		}
+		var dur int64
+		if ev.DurationMS != nil {
+			dur = *ev.DurationMS
+		}
 		switch {
 		case startOK && endOK && endMS >= startMS:
 			out.intervals = append(out.intervals, msInterval{startMS, endMS})
-		case endOK && row.DurationMS > 0:
-			out.intervals = append(out.intervals, msInterval{endMS - row.DurationMS, endMS})
-		case startOK && row.DurationMS > 0:
-			out.intervals = append(out.intervals, msInterval{startMS, startMS + row.DurationMS})
+		case endOK && dur > 0:
+			out.intervals = append(out.intervals, msInterval{endMS - dur, endMS})
+		case startOK && dur > 0:
+			out.intervals = append(out.intervals, msInterval{startMS, startMS + dur})
 		}
 	}
+	return out
 }
 
 type timingLogMessage struct {
@@ -588,7 +590,7 @@ func usageTurnIntervals(turns []turnUsage) []msInterval {
 
 // computeRunTiming assembles the wall-time split for one run. `now` is the clock an
 // unfinished run's wall time is measured against.
-func computeRunTiming(run storeRun, usage runUsage, laneRoot, loopDir string, now int64) runTiming {
+func computeRunTiming(run storeRun, usage runUsage, laneRoot, loopDir string, now int64, proc procTiming) runTiming {
 	var t runTiming
 	var runEnd int64
 	switch {
@@ -607,10 +609,6 @@ func computeRunTiming(run storeRun, usage runUsage, laneRoot, loopDir string, no
 		path = run.TranscriptPath
 	}
 	log := readLogTiming(path, run.StartedAtMS)
-	var proc procTiming
-	if loopDir != "" {
-		proc = readProcTiming(filepath.Join(loopDir, run.RunID, "proc-exec.jsonl"))
-	}
 
 	missing := "the run's log is not present, so its model and tool time are not recorded"
 	if run.Backend == "command" {

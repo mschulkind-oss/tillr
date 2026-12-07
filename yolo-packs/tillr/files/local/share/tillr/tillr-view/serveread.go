@@ -2021,6 +2021,50 @@ type shimRecord struct {
 	Target string   `json:"target,omitempty"`
 }
 
+// traceRunDocument is the contracted JSON document printed by `tillr-trace run <id>`.
+type traceRunDocument struct {
+	Run          *traceRunMeta     `json:"run"`
+	Events       []traceObsEvent   `json:"events"`
+	Claims       []traceClaimCheck `json:"claims"`
+	ShimRefusals []shimRecord      `json:"shim_refusals"`
+	ShimBypasses []shimRecord      `json:"shim_bypasses"`
+}
+
+type traceRunMeta struct {
+	RunID     string  `json:"run_id"`
+	LogPath   *string `json:"log_path"`
+	LogState  string  `json:"log_state"`
+	ProcPath  *string `json:"proc_path"`
+	ProcState string  `json:"proc_state"`
+	GitPath   *string `json:"git_path"`
+	GitState  string  `json:"git_state"`
+	BriefPath *string `json:"brief_path"`
+	FencePath *string `json:"fence_path"`
+	BaseSHA   *string `json:"base_sha"`
+	Detail    string  `json:"detail"`
+}
+
+type traceObsEvent struct {
+	ObsID      string          `json:"obs_id"`
+	Kind       string          `json:"kind"`
+	TSStart    string          `json:"ts_start"`
+	TSEnd      *string         `json:"ts_end"`
+	DurationMS *int64          `json:"duration_ms"`
+	Seam       string          `json:"seam"`
+	SpanID     string          `json:"span_id"`
+	Summary    string          `json:"summary"`
+	Payload    json.RawMessage `json:"payload"`
+}
+
+type traceClaimCheck struct {
+	ClaimID           string  `json:"claim_id"`
+	ClaimKind         string  `json:"claim_kind"`
+	ClaimText         string  `json:"claim_text"`
+	ObservedStatus    string  `json:"observed_status"`
+	DiscrepancyReason *string `json:"discrepancy_reason"`
+	ObservedAt        string  `json:"observed_at"`
+}
+
 // run reads one run's artifacts. Each call parses them again, so a handler reads once and
 // passes the answer on; a large run (268,000 subprocess rows) takes about ten seconds.
 func (t *traceReader) run(runID string) (runTrace, error) {
@@ -2031,42 +2075,7 @@ func (t *traceReader) run(runID string) (runTrace, error) {
 	if err != nil {
 		return runTrace{}, err
 	}
-	var doc struct {
-		Run *struct {
-			RunID     string  `json:"run_id"`
-			LogPath   *string `json:"log_path"`
-			LogState  string  `json:"log_state"`
-			ProcPath  *string `json:"proc_path"`
-			ProcState string  `json:"proc_state"`
-			GitPath   *string `json:"git_path"`
-			GitState  string  `json:"git_state"`
-			BriefPath *string `json:"brief_path"`
-			FencePath *string `json:"fence_path"`
-			BaseSHA   *string `json:"base_sha"`
-			Detail    string  `json:"detail"`
-		} `json:"run"`
-		Events []struct {
-			ObsID      string          `json:"obs_id"`
-			Kind       string          `json:"kind"`
-			TSStart    string          `json:"ts_start"`
-			TSEnd      *string         `json:"ts_end"`
-			DurationMS *int64          `json:"duration_ms"`
-			Seam       string          `json:"seam"`
-			SpanID     string          `json:"span_id"`
-			Summary    string          `json:"summary"`
-			Payload    json.RawMessage `json:"payload"`
-		} `json:"events"`
-		Claims []struct {
-			ClaimID           string  `json:"claim_id"`
-			ClaimKind         string  `json:"claim_kind"`
-			ClaimText         string  `json:"claim_text"`
-			ObservedStatus    string  `json:"observed_status"`
-			DiscrepancyReason *string `json:"discrepancy_reason"`
-			ObservedAt        string  `json:"observed_at"`
-		} `json:"claims"`
-		ShimRefusals []shimRecord `json:"shim_refusals"`
-		ShimBypasses []shimRecord `json:"shim_bypasses"`
-	}
+	var doc traceRunDocument
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return runTrace{}, fmt.Errorf("%s run %s answered a document that is not the run shape: %v", t.bin, runID, err)
 	}

@@ -242,14 +242,29 @@ func TestRunTimingHarnessesTurnEndProcFallbackAndLiveClaude(t *testing.T) {
 		t.Fatalf("deduplicated tool_ms = %v, want 2500 (%s)", got, raw)
 	}
 
-	// 2. proc-exec.jsonl fallback when log carries no tool durations.
+	// 2. proc-exec.jsonl fallback when log carries no tool durations, read through tillr-trace.
 	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-proc.log"),
 		`{"type":"turn_end","message":{"role":"assistant","responseId":"r-p","timestamp":1763632800000,"durationMs":1000,"content":[{"type":"text","text":"running"}]}}`+"\n")
-	writeTestFile(t, filepath.Join(h.loopDir, "run-proc", "proc-exec.jsonl"), strings.Join([]string{
-		`{"ts":"2025-11-20T10:00:02.000Z","ts_end":"2025-11-20T10:00:05.000Z","duration_ms":3000,"cmd":"git status"}`,
-		`{"ts":"2025-11-20T10:00:04.000Z","ts_end":"2025-11-20T10:00:06.000Z","duration_ms":2000,"cmd":"git diff"}`,
-	}, "\n")+"\n")
+	origTrace := h.srv.obs.trace
+	h.srv.obs.trace = &traceReader{
+		bin:   "tillr-trace",
+		state: "present",
+		load: func(runID string) ([]byte, error) {
+			if runID != "run-proc" {
+				return []byte(`{"run":null,"events":[],"claims":[],"shim_refusals":[],"shim_bypasses":[]}`), nil
+			}
+			return []byte(`{
+				"run":{"run_id":"run-proc","log_state":"ok","proc_state":"ok","git_state":"missing","detail":"2 rows"},
+				"events":[
+					{"obs_id":"obs-1","kind":"proc.exec","ts_start":"2025-11-20T10:00:02.000Z","ts_end":"2025-11-20T10:00:05.000Z","duration_ms":3000,"seam":"bash-shim","span_id":"sh-1","summary":"git status","payload":{}},
+					{"obs_id":"obs-2","kind":"proc.exec","ts_start":"2025-11-20T10:00:04.000Z","ts_end":"2025-11-20T10:00:06.000Z","duration_ms":2000,"seam":"bash-shim","span_id":"sh-2","summary":"git diff","payload":{}}
+				],
+				"claims":[],"shim_refusals":[],"shim_bypasses":[]
+			}`), nil
+		},
+	}
 	_, body, raw = h.get("/api/v1/runs/run-proc")
+	h.srv.obs.trace = origTrace
 	pr := body["data"].(map[string]any)
 	if m := timingMetricOf(t, pr, "tool_ms"); m["ms"] != float64(4000) || m["epistemic_state"] != "derived" || m["source"] != "proc-exec.jsonl" {
 		t.Fatalf("proc-exec fallback tool_ms = %+v, want derived 4000 (%s)", m, raw)

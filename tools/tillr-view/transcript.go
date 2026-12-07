@@ -325,6 +325,8 @@ type transcriptSource struct {
 	// records when this source has nothing held.
 	offset      int64
 	resumeIndex int
+	// preloaded holds pre-decoded lines (used for proc.exec events from tillr-trace).
+	preloaded []*transcriptLine
 	// held is the line whose entries are being emitted.
 	held *transcriptLine
 	// clock is the last clock this source recorded; a line without one inherits it.
@@ -361,6 +363,20 @@ func (s *transcriptSource) advance() bool {
 		if s.done {
 			return false
 		}
+		if s.preloaded != nil {
+			if int(s.offset) >= len(s.preloaded) {
+				s.done = true
+				continue
+			}
+			s.held = s.preloaded[s.offset]
+			s.lines++
+			s.produced += len(s.held.entries)
+			if s.resumeIndex != 0 {
+				s.held.next = s.resumeIndex
+				s.resumeIndex = 0
+			}
+			continue
+		}
 		raw, end, err := s.stream.next()
 		if err != nil {
 			s.done = true
@@ -388,7 +404,11 @@ func (s *transcriptSource) at() int64 {
 }
 
 // close releases the source's file.
-func (s *transcriptSource) close() { s.stream.close() }
+func (s *transcriptSource) close() {
+	if s.stream != nil {
+		s.stream.close()
+	}
+}
 
 // resolveClock is the one place a line's clock is decided: the one it recorded, else the
 // last one its source did, and the entry says which. A source that has never recorded a
@@ -493,20 +513,6 @@ type logBlock struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Result    json.RawMessage `json:"content"`
 	IsError   bool            `json:"is_error"`
-}
-
-// procLine is one line of the bash shim's subprocess record. The shim writes the row from
-// the shell's EXIT trap, so a row's position is the order its command *finished* in and
-// `ts_end` is the clock the file is sorted by; `ts` is when the command started, and 26 of
-// this run's 761 rows start before their predecessor finished.
-type procLine struct {
-	TS         string `json:"ts"`
-	TSEnd      string `json:"ts_end"`
-	DurationMS int64  `json:"duration_ms"`
-	ExitCode   *int   `json:"exit_code"`
-	Cmd        string `json:"cmd"`
-	Cwd        string `json:"cwd"`
-	RepoRelCwd string `json:"repo_rel_cwd"`
 }
 
 // stepLine is one line of the tick's step record.
@@ -759,38 +765,6 @@ func (s *transcriptSource) toolResultEntries(message *logMessage, at *int64, sta
 	return []transcriptEntry{entry}
 }
 
-// parseProc turns one line of the shim's record into one entry: the command a shell ran,
-// its exit code and its duration. This is the record of what actually ran, as distinct from
-// the tool call that asked for it.
-func (s *transcriptSource) parseProc(raw json.RawMessage, start, end int64) *transcriptLine {
-	line := &transcriptLine{start: start, end: end}
-	var row procLine
-	if err := json.Unmarshal(raw, &row); err != nil {
-		line.entries = []transcriptEntry{{
-			Source: transcriptSourceProc, Kind: entryNotice, EpistemicState: stateUnreadable,
-			Text: fmt.Sprintf("a line of the subprocess record could not be read as JSON: %v", err),
-		}}
-		return line
-	}
-	// the row is written on exit, so its clock is the completion: a merge by the start
-	// would put a long command after the short ones that overtook it
-	recorded, recordedOK := parseISOClock(row.TSEnd)
-	if !recordedOK {
-		recorded, recordedOK = parseISOClock(row.TS)
-	}
-	clock, have, state := s.resolveClock(recorded, recordedOK)
-	entry := transcriptEntry{
-		Source: transcriptSourceProc, Kind: entryProc, AtMS: clockPointer(clock, have),
-		EpistemicState: state, ExitCode: row.ExitCode, Note: row.RepoRelCwd,
-	}
-	duration := row.DurationMS
-	entry.DurationMS = &duration
-	entry.body(row.Cmd)
-	line.clock, line.haveClock = clock, have
-	line.entries = []transcriptEntry{entry}
-	return line
-}
-
 // parseStep turns one line of the tick's step record into one entry: the run's own step,
 // with the argv it was invoked with and the exit code it ended on.
 func (s *transcriptSource) parseStep(raw json.RawMessage, start, end int64) *transcriptLine {
@@ -828,8 +802,6 @@ func (s *transcriptSource) parse(raw json.RawMessage, start, end int64) *transcr
 	switch s.name {
 	case transcriptSourceSteps:
 		return s.parseStep(raw, start, end)
-	case transcriptSourceProc:
-		return s.parseProc(raw, start, end)
 	default:
 		return s.parseLog(raw, start, end)
 	}
@@ -1159,18 +1131,18 @@ func (obs *observations) openTranscript(run storeRun, start transcriptCursor) (*
 	}{
 		{transcriptSourceSteps, filepath.Join(runDir, "steps.jsonl"), start.Steps, start.StepsIndex},
 		{transcriptSourceLog, runLogPath(obs.laneRoot, run.LaneID, run.RunID), start.Log, start.LogIndex},
-		{transcriptSourceProc, filepath.Join(runDir, "proc-exec.jsonl"), start.Proc, start.ProcIndex},
 	}
 	if run.TranscriptPath != "" {
-		paths[0].path, paths[2].path = "", "" // No supervisor steps or shell trace belongs to this child.
+		paths[0].path = "" // No supervisor steps belong to this child.
 		paths[1].path = run.TranscriptPath
 	}
-	sources := make([]*transcriptSource, 0, len(paths))
+	sources := make([]*transcriptSource, 0, len(paths)+1)
 	for _, p := range paths {
 		source := openTranscriptSource(p.name, p.path, p.offset)
 		source.resumeIndex = p.index
 		sources = append(sources, source)
 	}
+	sources = append(sources, obs.openProcSource(run, runDir, start.Proc, start.ProcIndex))
 	walk := &transcriptWalk{sources: sources}
 
 	// The transcript's own provenance is the harness's stream: the other two records are the
@@ -1228,6 +1200,107 @@ func openTranscriptSource(name, path string, offset int64) *transcriptSource {
 	source.done = false
 	source.offset = offset
 	source.stream = stream
+	return source
+}
+
+// openProcSource reads the run's subprocess events through tillr-trace instead of
+// opening proc-exec.jsonl directly.
+func (obs *observations) openProcSource(run storeRun, runDir string, offset int64, resumeIndex int) *transcriptSource {
+	if run.TranscriptPath != "" {
+		return &transcriptSource{
+			name:  transcriptSourceProc,
+			state: stateAbsent,
+			note:  "the run names no lane, so its stream has no path to be at",
+			done:  true,
+		}
+	}
+	path := ""
+	if runDir != "" {
+		path = filepath.Join(runDir, "proc-exec.jsonl")
+	}
+	source := &transcriptSource{
+		name:        transcriptSourceProc,
+		path:        path,
+		state:       stateAbsent,
+		offset:      offset,
+		resumeIndex: resumeIndex,
+		done:        true,
+	}
+	if obs.trace == nil || !obs.trace.available() {
+		source.note = "no writer produced this file at this path"
+		return source
+	}
+	read, err := obs.trace.run(run.RunID)
+	if err != nil {
+		source.state = stateUnreadable
+		source.note = err.Error()
+		return source
+	}
+	if !read.Found {
+		source.note = "no writer produced this file at this path"
+		return source
+	}
+	if source.path == "" && read.Row.ProcPath != nil {
+		source.path = *read.Row.ProcPath
+	}
+	switch read.Row.ProcState {
+	case "ok":
+		source.state = statePresent
+	case "empty":
+		source.state = stateEmpty
+		source.note = "the file is there and holds no bytes"
+	case "unreadable":
+		source.state = stateUnreadable
+		source.note = read.Row.Detail
+	default:
+		source.state = stateAbsent
+		source.note = "no writer produced this file at this path"
+	}
+	var lines []*transcriptLine
+	for _, ev := range read.Events {
+		if ev.Kind != "proc.exec" {
+			continue
+		}
+		var recorded int64
+		var recordedOK bool
+		if ev.TSEnd != nil {
+			recorded, recordedOK = parseISOClock(*ev.TSEnd)
+		}
+		if !recordedOK {
+			recorded, recordedOK = parseISOClock(ev.TSStart)
+		}
+		clock, have, epState := source.resolveClock(recorded, recordedOK)
+		var payload struct {
+			ExitCode   *int   `json:"exit_code"`
+			RepoRelCwd string `json:"repo_rel_cwd"`
+		}
+		if len(ev.Payload) > 0 {
+			_ = json.Unmarshal([]byte(ev.Payload), &payload)
+		}
+		entry := transcriptEntry{
+			Source:         transcriptSourceProc,
+			Kind:           entryProc,
+			AtMS:           clockPointer(clock, have),
+			EpistemicState: epState,
+			ExitCode:       payload.ExitCode,
+			Note:           payload.RepoRelCwd,
+			DurationMS:     ev.DurationMS,
+		}
+		entry.body(ev.Summary)
+		idx := int64(len(lines))
+		lines = append(lines, &transcriptLine{
+			start:     idx,
+			end:       idx + 1,
+			clock:     clock,
+			haveClock: have,
+			entries:   []transcriptEntry{entry},
+		})
+	}
+	if len(lines) > 0 && source.state == stateAbsent {
+		source.state = statePresent
+	}
+	source.preloaded = lines
+	source.done = len(lines) == 0 || int(offset) >= len(lines)
 	return source
 }
 

@@ -45,6 +45,5 @@ func (b *siblingBinary) build(t *testing.T) string {
 }
 
 var (
-	traceBinary = &siblingBinary{dir: "../tillr-trace", name: "tillr-trace", env: []string{"CGO_ENABLED=0"}}
-	runBinary   = &siblingBinary{dir: "../tillr-run", name: "tillr-run"}
+	runBinary = &siblingBinary{dir: "../tillr-run", name: "tillr-run"}
 )

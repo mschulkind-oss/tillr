@@ -33,20 +33,23 @@ func TestRunSlowEndpoint(t *testing.T) {
 		t.Fatalf("unavailable error code = %v, want %s", errObj["code"], codeTraceUnavailable)
 	}
 
-	// 3. 200 delegating to real tillr-trace binary (tillr-trace slow <id> --json)
-	traceBin := traceBinary.build(t)
-
-	runDir := filepath.Join(h.loopDir, "run-1")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(runDir, "steps.jsonl"),
-		[]byte(`{"step":"gate","started_at_ms":1000,"finished_at_ms":1500,"exit_code":0}`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(runDir, "gate.slowness-profile.json"),
-		[]byte(`{"record_version":1,"kind":"gate.slowness-profile","checks":[{"check_id":"go-affected","execution":"ran","result":"pass","wall_ms":450,"cpu_time_ms":300,"cpu_source":"kernel task-clock counter","budget":{},"top_tests":[],"parallelism":{},"builds":{"test_subprocess_builds":[]},"structural_findings":[]}]}`),
-		0o644); err != nil {
+	// 3. 200 delegating to tillr-trace (tillr-trace slow <id> --json) via stubbed executable
+	traceBin := filepath.Join(t.TempDir(), "tillr-trace")
+	stubScript := `#!/bin/sh
+case "$*" in
+  *"slow --runs "*)
+    printf '%s\n' '{"mode":"aggregate","runs":10,"check_filter":"go-affected","checks":[{"check_id":"go-affected","wall_ms":450}]}'
+    ;;
+  *"slow run-1 --json"*)
+    printf '%s\n' '{"mode":"single","run_id":"run-1","phases":[{"step":"gate","wall_ms":500}],"gate_checks":[{"check_id":"go-affected","wall_ms":450}]}'
+    ;;
+  *)
+    echo "unexpected args: $*" >&2
+    exit 2
+    ;;
+esac
+`
+	if err := os.WriteFile(traceBin, []byte(stubScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

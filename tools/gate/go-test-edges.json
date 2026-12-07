@@ -1435,18 +1435,13 @@
         "TestCopiedUsageAbsentLeavesEverySpendViewUnchanged",
         "TestCopiedUsageCorrectionLowersItemAndObservatoryTotals",
         "TestCopiedUsagePassCorrectionMatchesOnlyInvalidatedPair"
-      ],
-      "github.com/mschulkind-oss/tillr-trace": [
-        "TestRunSlowEndpoint",
-        "TestTraceReadsTheRunArtifactsWithNoIndex"
       ]
     },
     "builds": [
       "github.com/mschulkind-oss/tillr-cli",
       "github.com/mschulkind-oss/tillr-drain",
       "github.com/mschulkind-oss/tillr-item",
-      "github.com/mschulkind-oss/tillr-run",
-      "github.com/mschulkind-oss/tillr-trace"
+      "github.com/mschulkind-oss/tillr-run"
     ],
     "read_tests": {
       "config/tillr/workflows/": [
@@ -1491,8 +1486,11 @@
       "tools/tillr-item/contract/": [
         "TestContractItemExpectations"
       ],
-      "tools/tillr-trace/": [
-        "TestRunSlowEndpoint",
+      "tools/tillr-run/contract/": [
+        "TestContractRunStatesMatchRunner"
+      ],
+      "tools/tillr-trace/contract/": [
+        "TestContractTraceExamples",
         "TestTraceReadsTheRunArtifactsWithNoIndex"
       ],
       "tools/tillr-view/": [
@@ -1523,7 +1521,8 @@
       "tools/tillr-gate/contract/",
       "tools/tillr-item/",
       "tools/tillr-item/contract/",
-      "tools/tillr-trace/",
+      "tools/tillr-run/contract/",
+      "tools/tillr-trace/contract/",
       "tools/tillr-view/",
       "tools/tillr/",
       "yolo-packs/tillr/files/",
