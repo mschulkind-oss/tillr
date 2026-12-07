@@ -3,6 +3,7 @@ package run_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,45 @@ import (
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestHelperSilenceProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_SILENCE_HELPER") != "1" {
+		return
+	}
+	switch os.Getenv("TILLR_SILENCE_MODE") {
+	case "active":
+		stepDir := os.Getenv("TILLR_SILENCE_STEP_DIR")
+		for i := 0; i < 4; i++ {
+			fmt.Printf("tick %d\n", i)
+			if i < 3 {
+				stepFile := filepath.Join(stepDir, fmt.Sprintf("step-%d", i))
+				for {
+					if _, err := os.Stat(stepFile); err == nil {
+						break
+					}
+					runtime.Gosched()
+				}
+			}
+		}
+	case "unbounded":
+		readyFile := os.Getenv("TILLR_SILENCE_READY")
+		finishFile := os.Getenv("TILLR_SILENCE_FINISH")
+		fmt.Println("started")
+		if err := os.WriteFile(readyFile, nil, 0o644); err != nil {
+			os.Exit(2)
+		}
+		fmt.Println("heartbeat")
+		for {
+			if _, err := os.Stat(finishFile); err == nil {
+				break
+			}
+			runtime.Gosched()
+		}
+	default:
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
 
 func TestSilenceWatchdogTerminatesWedgedProcessGroupAndDetachedChild(t *testing.T) {
 	dir := scratch(t)
@@ -53,7 +93,7 @@ func TestSilenceWatchdogTerminatesWedgedProcessGroupAndDetachedChild(t *testing.
 	opts := run.ExecOptions{
 		LaneRoot:       root,
 		Now:            time.Now().UTC(),
-		SilenceTimeout: 120 * time.Millisecond,
+		SilenceTimeout: 300 * time.Millisecond,
 		PausePoll:      20 * time.Millisecond,
 	}
 	env, err := run.Exec(ctx, s, req, opts)
@@ -124,28 +164,26 @@ func TestSilenceWatchdogDoesNotTriggerWhileOutputContinues(t *testing.T) {
 	}
 	defer s.Close()
 
-	adapter := filepath.Join(dir, "run-active")
-	// Script writes 8 lines spaced 35ms apart (~280ms total), exceeding the 100ms
-	// silence threshold in total duration while never staying silent for 100ms.
-	script := "#!/bin/sh\n" +
-		"i=0\n" +
-		"while [ $i -lt 8 ]; do\n" +
-		"  echo \"tick $i\"\n" +
-		"  i=$((i + 1))\n" +
-		"  sleep 0.035\n" +
-		"done\n" +
-		"exit 0\n"
-	if err := os.WriteFile(adapter, []byte(script), 0o755); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	stepDir := filepath.Join(dir, "steps")
+	if err := os.MkdirAll(stepDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_WANT_SILENCE_HELPER", "1")
+	t.Setenv("TILLR_SILENCE_MODE", "active")
+	t.Setenv("TILLR_SILENCE_STEP_DIR", stepDir)
 
+	resetCh := make(chan chan time.Time, 16)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	req := run.Request{
 		RunID:      "run-active",
 		LaneID:     "lane-active",
 		Backend:    "stub",
-		Command:    []string{adapter},
+		Command:    []string{self, "-test.run=^TestHelperSilenceProcess$"},
 		WorkingDir: ".",
 		TimeoutMS:  0,
 	}
@@ -153,14 +191,75 @@ func TestSilenceWatchdogDoesNotTriggerWhileOutputContinues(t *testing.T) {
 		LaneRoot:       filepath.Join(dir, "lanes"),
 		Now:            time.Now().UTC(),
 		SilenceTimeout: 120 * time.Millisecond,
-		PausePoll:      15 * time.Millisecond,
+		PausePoll:      10 * time.Millisecond,
+		SilenceAfter: func(time.Duration) <-chan time.Time {
+			ch := make(chan time.Time, 1)
+			resetCh <- ch
+			return ch
+		},
 	}
-	env, err := run.Exec(ctx, s, req, opts)
-	if err != nil {
-		t.Fatalf("Exec: %v", err)
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		env, err := run.Exec(ctx, s, req, opts)
+		done <- result{payload: env.Payload, err: err}
+	}()
+
+	// Initial timer channel from newSilenceWatchdog.
+	var prevCh chan time.Time
+	select {
+	case prevCh = <-resetCh:
+	case res := <-done:
+		t.Fatalf("run ended before initial silence timer: %v", res.err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for initial silence timer")
+	}
+
+	logPath := filepath.Join(dir, "lanes", "lane-active", "run-active.log")
+	for i := 0; i < 3; i++ {
+		wantLine := fmt.Sprintf("tick %d", i)
+		for {
+			rawLog, _ := os.ReadFile(logPath)
+			if strings.Contains(string(rawLog), wantLine) {
+				break
+			}
+			select {
+			case res := <-done:
+				t.Fatalf("run ended prematurely before %q: %v", wantLine, res.err)
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for %q", wantLine)
+			default:
+				runtime.Gosched()
+			}
+		}
+		// Fire the previous timer channel after output is present: if PausePoll hasn't
+		// already reset the watchdog, waitForPause must observe progress and reset it
+		// rather than timing out.
+		select {
+		case prevCh <- time.Now():
+		default:
+		}
+		select {
+		case prevCh = <-resetCh:
+		case res := <-done:
+			t.Fatalf("run ended prematurely waiting for watchdog reset %d: %v", i, res.err)
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for watchdog reset %d", i)
+		}
+		if err := os.WriteFile(filepath.Join(stepDir, fmt.Sprintf("step-%d", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("Exec: %v", res.err)
 	}
 	var rec run.Record
-	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+	if err := json.Unmarshal(res.payload, &rec); err != nil {
 		t.Fatal(err)
 	}
 	if rec.State != run.StateExited {
@@ -183,29 +282,25 @@ func TestSilenceWatchdogPreservesDRW1UnboundedWall(t *testing.T) {
 		}
 		defer s.Close()
 
-		adapter := filepath.Join(dir, "run-unbounded")
-		readyFile := filepath.Join(dir, "ready")
-		finishFile := filepath.Join(dir, "finish")
-		// Script emits output every 30ms until the test creates finishFile.
-		script := "#!/bin/sh\n" +
-			"echo started\n" +
-			"touch \"" + readyFile + "\"\n" +
-			"while [ ! -f \"" + finishFile + "\" ]; do\n" +
-			"  echo heartbeat\n" +
-			"  sleep 0.03\n" +
-			"done\n" +
-			"exit 0\n"
-		if err := os.WriteFile(adapter, []byte(script), 0o755); err != nil {
+		self, err := os.Executable()
+		if err != nil {
 			t.Fatal(err)
 		}
+		readyFile := filepath.Join(dir, "ready")
+		finishFile := filepath.Join(dir, "finish")
+		t.Setenv("GO_WANT_SILENCE_HELPER", "1")
+		t.Setenv("TILLR_SILENCE_MODE", "unbounded")
+		t.Setenv("TILLR_SILENCE_READY", readyFile)
+		t.Setenv("TILLR_SILENCE_FINISH", finishFile)
 
+		resetCh := make(chan chan time.Time, 16)
 		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 		req := run.Request{
 			RunID:      "run-drw1-unbounded",
 			LaneID:     "lane-drw1",
 			Backend:    "stub",
-			Command:    []string{adapter},
+			Command:    []string{self, "-test.run=^TestHelperSilenceProcess$"},
 			WorkingDir: ".",
 			TimeoutMS:  0,
 		}
@@ -213,7 +308,12 @@ func TestSilenceWatchdogPreservesDRW1UnboundedWall(t *testing.T) {
 			LaneRoot:       filepath.Join(dir, "lanes"),
 			Now:            time.Now().UTC(),
 			SilenceTimeout: 200 * time.Millisecond,
-			PausePoll:      15 * time.Millisecond,
+			PausePoll:      10 * time.Millisecond,
+			SilenceAfter: func(time.Duration) <-chan time.Time {
+				ch := make(chan time.Time, 1)
+				resetCh <- ch
+				return ch
+			},
 		}
 		type result struct {
 			payload []byte
@@ -224,6 +324,15 @@ func TestSilenceWatchdogPreservesDRW1UnboundedWall(t *testing.T) {
 			env, err := run.Exec(ctx, s, req, opts)
 			done <- result{payload: env.Payload, err: err}
 		}()
+
+		var prevCh chan time.Time
+		select {
+		case prevCh = <-resetCh:
+		case res := <-done:
+			t.Fatalf("run ended before initial silence timer: %v", res.err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for initial silence timer")
+		}
 
 		for {
 			if _, err := os.Stat(readyFile); err == nil {
@@ -253,21 +362,33 @@ func TestSilenceWatchdogPreservesDRW1UnboundedWall(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Let it run past SilenceTimeout while keeping output alive (8+ heartbeats at 30ms each > 200ms).
+		// Wait for heartbeat output, then fire the silence timer channel to prove
+		// progress resets the watchdog rather than terminating the unbounded run.
 		logPath := filepath.Join(dir, "lanes", "lane-drw1", "run-drw1-unbounded.log")
 		for {
 			rawLog, _ := os.ReadFile(logPath)
-			if strings.Count(string(rawLog), "heartbeat") >= 8 {
+			if strings.Contains(string(rawLog), "heartbeat") {
 				break
 			}
 			select {
 			case res := <-done:
 				t.Fatalf("run ended prematurely: %v", res.err)
 			case <-ctx.Done():
-				t.Fatal("timed out waiting for heartbeats")
+				t.Fatal("timed out waiting for heartbeat")
 			default:
 				runtime.Gosched()
 			}
+		}
+		select {
+		case prevCh <- time.Now():
+		default:
+		}
+		select {
+		case <-resetCh:
+		case res := <-done:
+			t.Fatalf("run ended prematurely waiting for watchdog reset: %v", res.err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for watchdog reset")
 		}
 		if err := os.WriteFile(finishFile, nil, 0o644); err != nil {
 			t.Fatal(err)
