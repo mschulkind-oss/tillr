@@ -570,11 +570,13 @@ printf 'RESULT: done\n'
 
 	doneWT := filepath.Join(laneRoot, doneID, "worktree")
 	doneScratch := filepath.Join(laneRoot, doneID, "scratch")
+	doneLog := filepath.Join(laneRoot, doneID, doneRunID+".log")
 	collectDeadline := time.Now().Add(hangGuard)
 	for time.Now().Before(collectDeadline) {
 		_, wtErr := os.Stat(doneWT)
 		_, scErr := os.Stat(doneScratch)
-		if os.IsNotExist(wtErr) && os.IsNotExist(scErr) {
+		_, logErr := os.Stat(doneLog)
+		if os.IsNotExist(wtErr) && os.IsNotExist(scErr) && os.IsNotExist(logErr) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -602,7 +604,6 @@ printf 'RESULT: done\n'
 	if runPin != doneHead {
 		t.Errorf("pinned run ref refs/tillr/runs/%s = %s, want %s", doneRunID, runPin, doneHead)
 	}
-	doneLog := filepath.Join(laneRoot, doneID, doneRunID+".log")
 	if _, err := os.Stat(doneLog); !os.IsNotExist(err) {
 		t.Errorf("ended item run log %s still present after collection: err=%v", doneLog, err)
 	}
