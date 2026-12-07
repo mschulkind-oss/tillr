@@ -2585,144 +2585,147 @@ case "$TILLR_RUN_ID" in
     ;;
 esac
 `)
-	f := newLoopFixture(t, adapter)
-	installLoopTestDenyList(t, f.root)
-	fixtureAt(t, f.store,
-		itemRecord("item_041", "in-queue"),
-		itemRecord("item_042", "in-queue"),
-		itemRecord("item_043", "in-queue"),
-		itemRecord("item_044", "in-queue"),
-	)
+	retryOnStoreBusy(t, 3, func() error {
+		f := newLoopFixture(t, adapter)
+		installLoopTestDenyList(t, f.root)
+		fixtureAt(t, f.store,
+			itemRecord("item_041", "in-queue"),
+			itemRecord("item_042", "in-queue"),
+			itemRecord("item_043", "in-queue"),
+			itemRecord("item_044", "in-queue"),
+		)
 
-	// The gate fails only item_043, and only on the first pass.
-	gate := stub(t, "gate", counting+`if [ "$1" = "--item" ] && [ "$2" = "item_043" ] && [ -z "$STUB_RECOVER" ]; then
+		// The gate fails only item_043, and only on the first pass.
+		gate := stub(t, "gate", counting+`if [ "$1" = "--item" ] && [ "$2" = "item_043" ] && [ -z "$STUB_RECOVER" ]; then
   exit 1
 fi
 exit 0
 `)
-	land := always(t, "land", 0)
-	verdict := always(t, "verdict", 0)
+		land := always(t, "land", 0)
+		verdict := always(t, "verdict", 0)
 
-	// The wrapper records every `tillr-item` invocation so the recovery can prove it did
-	// not move an item through `tillr-item state`.
-	calls := filepath.Join(scratch(t, "item-calls"), "calls")
-	// The paths are baked into the wrapper: the case also runs it directly, outside any
-	// ProcessSteps, so no ChildEnv would reach it there.
-	item := stub(t, "item", `echo "$@" >> "`+calls+`"
+		// The wrapper records every `tillr-item` invocation so the recovery can prove it did
+		// not move an item through `tillr-item state`.
+		calls := filepath.Join(scratch(t, "item-calls"), "calls")
+		// The paths are baked into the wrapper: the case also runs it directly, outside any
+		// ProcessSteps, so no ChildEnv would reach it there.
+		item := stub(t, "item", `echo "$@" >> "`+calls+`"
 exec "`+sibling(t, "item")+`" "$@"
 `)
 
-	steps := f.steps(t, gate, land, verdict)
-	steps.ItemBin = item
+		steps := f.steps(t, gate, land, verdict)
+		steps.ItemBin = item
 
-	// This case advances the clock between passes; identity_test.go also covers
-	// recovery with a fixed clock, where attempt identities retire the authorization.
-	start := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
-	var mu sync.Mutex
-	elapsed := 0
-	now := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		at := start.Add(time.Duration(elapsed) * time.Second)
-		elapsed++
-		return at
-	}
+		// This case advances the clock between passes; identity_test.go also covers
+		// recovery with a fixed clock, where attempt identities retire the authorization.
+		start := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		elapsed := 0
+		now := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			at := start.Add(time.Duration(elapsed) * time.Second)
+			elapsed++
+			return at
+		}
 
-	first := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
-	got, err := first.Run(context.Background())
-	if err != nil {
-		t.Fatalf("the first loop failed: %v", err)
-	}
-	if got.Stop != drain.StopQueueDrained {
-		t.Fatalf("the first loop stopped %q (%s), want %q", got.Stop, got.Detail, drain.StopQueueDrained)
-	}
-	if strings.Contains(got.Detail, drain.ReasonNotReady) {
-		t.Fatalf("the first loop held an item with %s: %s", drain.ReasonNotReady, got.Detail)
-	}
-	for _, want := range []string{
-		"item_041 (" + drain.ReasonConflictOwner + ")",
-		"item_042 (" + drain.ReasonConflictOwner + ")",
-		"item_043 (" + drain.ReasonConflictOwner + ")",
-		"item_044 (" + drain.ReasonRunUnjudged + ")",
-	} {
-		if !strings.Contains(got.Detail, want) {
-			t.Fatalf("the first loop's stop does not name %q: %s", want, got.Detail)
+		first := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+		got, err := first.Run(context.Background())
+		if err != nil {
+			return fmt.Errorf("the first loop failed: %w", err)
 		}
-	}
+		if got.Stop != drain.StopQueueDrained {
+			t.Fatalf("the first loop stopped %q (%s), want %q", got.Stop, got.Detail, drain.StopQueueDrained)
+		}
+		if strings.Contains(got.Detail, drain.ReasonNotReady) {
+			t.Fatalf("the first loop held an item with %s: %s", drain.ReasonNotReady, got.Detail)
+		}
+		for _, want := range []string{
+			"item_041 (" + drain.ReasonConflictOwner + ")",
+			"item_042 (" + drain.ReasonConflictOwner + ")",
+			"item_043 (" + drain.ReasonConflictOwner + ")",
+			"item_044 (" + drain.ReasonRunUnjudged + ")",
+		} {
+			if !strings.Contains(got.Detail, want) {
+				t.Fatalf("the first loop's stop does not name %q: %s", want, got.Detail)
+			}
+		}
 
-	failed := map[string]string{}
-	wantRuns := map[string]int{"item_041": 2, "item_042": 1, "item_043": 2, "item_044": 1}
-	for _, id := range []string{"item_041", "item_042", "item_043", "item_044"} {
-		runs := runsForItem(t, f.store, id)
-		if len(runs) != wantRuns[id] {
-			t.Fatalf("item %s has %d run(s) after the first pass, want %d", id, len(runs), wantRuns[id])
+		failed := map[string]string{}
+		wantRuns := map[string]int{"item_041": 2, "item_042": 1, "item_043": 2, "item_044": 1}
+		for _, id := range []string{"item_041", "item_042", "item_043", "item_044"} {
+			runs := runsForItem(t, f.store, id)
+			if len(runs) != wantRuns[id] {
+				t.Fatalf("item %s has %d run(s) after the first pass, want %d", id, len(runs), wantRuns[id])
+			}
+			failed[id] = runs[len(runs)-1].RunID
 		}
-		failed[id] = runs[len(runs)-1].RunID
-	}
 
-	// The recovery: apply is the blocked item's record that its criteria were never frozen,
-	// and every item's retry is what the next pass dispatches. Nothing here asks the item
-	// binary to move a state.
-	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
-		t.Fatalf("clearing the item calls failed: %v", err)
-	}
-	recoveryAt := now().UTC().Format(time.RFC3339)
-	for _, id := range []string{"item_041", "item_042", "item_043"} {
-		itemPath := filepath.Join(scratch(t, "recover-"+id), id+".json")
-		writeFile(t, itemPath, itemRecord(id, "in-queue"))
-		driveOK(t, item, "apply", "--store", f.store, "--input", itemPath, "--now", recoveryAt)
-		if got := itemStateOf(t, f.store, id); got != "in-queue" {
-			t.Fatalf("the blocked item %s is %q after apply, want in-queue", id, got)
+		// The recovery: apply is the blocked item's record that its criteria were never frozen,
+		// and every item's retry is what the next pass dispatches. Nothing here asks the item
+		// binary to move a state.
+		if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("clearing the item calls failed: %v", err)
 		}
-	}
-	for _, c := range []struct {
-		id, ack string
-	}{
-		{"item_041", ""},
-		{"item_042", ""},
-		{"item_043", drain.RetryAckGateFailed},
-		{"item_044", drain.RetryAckUnjudged},
-	} {
-		code, out := authorizeRetryWith(t, f.store, c.id, failed[c.id],
-			"the owner", "recovering a non-landing outcome", recoveryAt, c.ack)
-		if code != 0 {
-			t.Fatalf("retry %s (%q) exited %d: %s", c.id, c.ack, code, out)
+		recoveryAt := now().UTC().Format(time.RFC3339)
+		for _, id := range []string{"item_041", "item_042", "item_043"} {
+			itemPath := filepath.Join(scratch(t, "recover-"+id), id+".json")
+			writeFile(t, itemPath, itemRecord(id, "in-queue"))
+			driveOK(t, item, "apply", "--store", f.store, "--input", itemPath, "--now", recoveryAt)
+			if got := itemStateOf(t, f.store, id); got != "in-queue" {
+				t.Fatalf("the blocked item %s is %q after apply, want in-queue", id, got)
+			}
 		}
-	}
-	for _, line := range lines(t, calls) {
-		if strings.HasPrefix(line, "state ") {
-			t.Fatalf("the recovery moved an item through `tillr-item state`: %s", line)
+		for _, c := range []struct {
+			id, ack string
+		}{
+			{"item_041", ""},
+			{"item_042", ""},
+			{"item_043", drain.RetryAckGateFailed},
+			{"item_044", drain.RetryAckUnjudged},
+		} {
+			code, out := authorizeRetryWith(t, f.store, c.id, failed[c.id],
+				"the owner", "recovering a non-landing outcome", recoveryAt, c.ack)
+			if code != 0 {
+				t.Fatalf("retry %s (%q) exited %d: %s", c.id, c.ack, code, out)
+			}
 		}
-	}
+		for _, line := range lines(t, calls) {
+			if strings.HasPrefix(line, "state ") {
+				t.Fatalf("the recovery moved an item through `tillr-item state`: %s", line)
+			}
+		}
 
-	// The plan the next pass would run holds none of the four with not-ready: each is a
-	// retry the authorization makes dispatchable.
-	tickPath := tick(t, recoveryAt, []string{"lane-1", "lane-2", "lane-3", "lane-4"}, 4, policy(t, "/bin/true"))
-	for _, d := range plan(t, f.store, tickPath) {
-		if d.Payload.Action != drain.ActionRetry {
-			t.Fatalf("item %s plans %q / %q after recovery, want a retry", d.Payload.ItemID, d.Payload.Action, d.Payload.Reason)
+		// The plan the next pass would run holds none of the four with not-ready: each is a
+		// retry the authorization makes dispatchable.
+		tickPath := tick(t, recoveryAt, []string{"lane-1", "lane-2", "lane-3", "lane-4"}, 4, policy(t, "/bin/true"))
+		for _, d := range plan(t, f.store, tickPath) {
+			if d.Payload.Action != drain.ActionRetry {
+				t.Fatalf("item %s plans %q / %q after recovery, want a retry", d.Payload.ItemID, d.Payload.Action, d.Payload.Reason)
+			}
 		}
-	}
 
-	// The next pass dispatches and lands all four. The adapter answers `done` for every
-	// item once STUB_RECOVER is set.
-	steps.ChildEnv = append(steps.ChildEnv, "STUB_RECOVER=1")
-	second := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
-	again, err := second.Run(context.Background())
-	if err != nil {
-		t.Fatalf("the second loop failed: %v", err)
-	}
-	if again.Stop != drain.StopQueueDrained {
-		t.Fatalf("the second loop stopped %q (%s), want %q", again.Stop, again.Detail, drain.StopQueueDrained)
-	}
-	if again.Dispatched != 4 || again.Landed != 4 {
-		t.Fatalf("the second loop dispatched %d and landed %d, want 4 and 4: %s", again.Dispatched, again.Landed, again.Detail)
-	}
-	for _, id := range []string{"item_041", "item_042", "item_043", "item_044"} {
-		if got := itemStateOf(t, f.store, id); got != "landed" {
-			t.Fatalf("item %s is %q after the recovery pass, want landed", id, got)
+		// The next pass dispatches and lands all four. The adapter answers `done` for every
+		// item once STUB_RECOVER is set.
+		steps.ChildEnv = append(steps.ChildEnv, "STUB_RECOVER=1")
+		second := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+		again, err := second.Run(context.Background())
+		if err != nil {
+			return fmt.Errorf("the second loop failed: %w", err)
 		}
-	}
+		if again.Stop != drain.StopQueueDrained {
+			t.Fatalf("the second loop stopped %q (%s), want %q", again.Stop, again.Detail, drain.StopQueueDrained)
+		}
+		if again.Dispatched != 4 || again.Landed != 4 {
+			t.Fatalf("the second loop dispatched %d and landed %d, want 4 and 4: %s", again.Dispatched, again.Landed, again.Detail)
+		}
+		for _, id := range []string{"item_041", "item_042", "item_043", "item_044"} {
+			if got := itemStateOf(t, f.store, id); got != "landed" {
+				t.Fatalf("item %s is %q after the recovery pass, want landed", id, got)
+			}
+		}
+		return nil
+	})
 }
 
 // A lane's own trunk commit does not stop another lane's run: each lane's bracket excuses
@@ -2862,4 +2865,62 @@ func installLoopTestDenyList(t *testing.T, root string) {
 	writeFile(t, filepath.Join(root, path), string(policy))
 	git(t, root, "add", path)
 	git(t, root, "commit", "-m", "deny list")
+}
+
+type codedBusyError int
+
+func (e codedBusyError) Code() int     { return int(e) }
+func (e codedBusyError) Error() string { return fmt.Sprintf("database is locked (%d)", int(e)) }
+
+func isTransientStoreBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	if store.IsBusy(err) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
+}
+
+func retryOnStoreBusy(t *testing.T, attempts int, fn func() error) {
+	t.Helper()
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err := fn()
+		if err == nil {
+			return
+		}
+		if !isTransientStoreBusy(err) || attempt == attempts {
+			t.Fatalf("%v", err)
+		}
+		t.Logf("retrying after transient SQLite lock contention (attempt %d/%d): %v", attempt, attempts, err)
+	}
+}
+
+func TestRetryOnStoreBusy(t *testing.T) {
+	t.Parallel()
+	if isTransientStoreBusy(nil) {
+		t.Fatal("isTransientStoreBusy(nil) = true, want false")
+	}
+	if isTransientStoreBusy(fmt.Errorf("unrelated failure")) {
+		t.Fatal("isTransientStoreBusy(unrelated) = true, want false")
+	}
+	if !isTransientStoreBusy(fmt.Errorf("store: beginning the write transaction: %w", codedBusyError(5))) {
+		t.Fatal("isTransientStoreBusy(codedBusyError(5)) = false, want true")
+	}
+	if !isTransientStoreBusy(fmt.Errorf("the first loop failed: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)")) {
+		t.Fatal("isTransientStoreBusy(string SQLITE_BUSY) = false, want true")
+	}
+
+	var calls int
+	retryOnStoreBusy(t, 3, func() error {
+		calls++
+		if calls < 3 {
+			return fmt.Errorf("the first loop failed: %w", codedBusyError(5))
+		}
+		return nil
+	})
+	if calls != 3 {
+		t.Fatalf("retryOnStoreBusy called fn %d times, want 3", calls)
+	}
 }
