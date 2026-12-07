@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/completionq"
+	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
@@ -43,6 +44,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
+	tillrpolicy "github.com/mschulkind-oss/tillr/domainpolicy"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/reviewrules"
@@ -234,6 +236,8 @@ type LoopConfig struct {
 	// MigrateOwnerQuestions converts only existing owner decisions, through ordinary
 	// command runs and the design gate, then exits without dispatching other work.
 	MigrateOwnerQuestions bool
+	// DomainPolicy holds the pre-compiled immutable EffectivePolicy for this loop.
+	DomainPolicy *tillrpolicy.EffectivePolicy
 	// Root is the repository the loop stages lanes from and lands onto. It is the main
 	// checkout, and its refs and worktrees are the boundary every run is bracketed by.
 	Root string
@@ -489,6 +493,7 @@ type Loop struct {
 	// process: a conflict's run base and dispatch record never change, so one read answers.
 	staleBaseChecked      map[string]bool
 	gatePolicy            GatePolicy
+	domainPolicy          *drainpolicy.Holder
 	extRollAction         landingAction
 	restartMu             sync.Mutex
 	restartReplaced       atomic.Bool
@@ -864,6 +869,7 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	}
 	l := &Loop{
 		gatePolicy:       gatePolicy,
+		domainPolicy:     drainpolicy.NewHolder(cfg.DomainPolicy),
 		cfg:              cfg,
 		gateBudget:       budget,
 		build:            buildStamp,
@@ -985,6 +991,14 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 		l.reportf("workflow-invalid: %s\n", diagnostic)
 	}
 	return l, nil
+}
+
+// DomainPolicy returns the active immutable EffectivePolicy for the current pass.
+func (l *Loop) DomainPolicy() *tillrpolicy.EffectivePolicy {
+	if l == nil || l.domainPolicy == nil {
+		return nil
+	}
+	return l.domainPolicy.Current()
 }
 
 // Run drives ticks until a stopping condition, and answers what happened.
@@ -1347,7 +1361,13 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		dispatched := result.Dispatched
 		l.mu.Unlock()
 		passStart := time.Now()
+		if l.domainPolicy != nil {
+			l.domainPolicy.BeginPass()
+		}
 		done, err := l.passMode(ctx, result)
+		if l.domainPolicy != nil {
+			l.domainPolicy.EndPass()
+		}
 		l.passTimer = nil
 		if err != nil {
 			// A stop that arrived while the tick was reading the store is still the

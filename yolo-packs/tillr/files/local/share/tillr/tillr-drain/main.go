@@ -33,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/forkgate"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
@@ -1345,6 +1346,13 @@ func loopFace(args []string) int {
 	explicitSteps := map[string]bool{}
 	fs.Visit(func(set *flag.Flag) { explicitSteps[set.Name] = true })
 
+	// Compile and validate EffectivePolicy before opening any SQLite transaction
+	// or reading store state.
+	compiledDomainPolicy, err := drainpolicy.Compile(*root)
+	if err != nil {
+		return failStartup(drain.Usagef("domain policy: %v", err))
+	}
+
 	// A missing store must not mask invalid repository settings, including
 	// when --check is run before the first loop startup.
 	repositorySettings, err := settings.Read(*root)
@@ -1821,7 +1829,7 @@ func loopFace(args []string) int {
 		},
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
-		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner,
+		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy,
 		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr,

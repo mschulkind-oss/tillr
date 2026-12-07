@@ -284,6 +284,17 @@ func defaultValidateLoops(ctx LoopsValidationContext) error {
 }
 
 func defaultValidateEscalation(ctx EscalationValidationContext) error {
+	allRungs := map[string]bool{}
+	for _, item := range ctx.Escalations {
+		for _, lad := range item.Spec.Ladder {
+			for _, r := range lad.Rungs {
+				if strings.TrimSpace(r) != "" {
+					allRungs[r] = true
+				}
+			}
+		}
+	}
+
 	seenHolds := map[string]string{}
 	for _, item := range ctx.Escalations {
 		file := item.File
@@ -338,6 +349,12 @@ func defaultValidateEscalation(ctx EscalationValidationContext) error {
 					return fmt.Errorf("%s: retry.%s.backoff %q must be a positive duration", file, name, b)
 				}
 			}
+			if strings.HasPrefix(ret.OnExhausted, "escalate:") && len(allRungs) > 0 {
+				rungName := strings.TrimPrefix(ret.OnExhausted, "escalate:")
+				if !allRungs[rungName] {
+					return fmt.Errorf("%s: retry.%s.on_exhausted references unknown rung %q", file, name, rungName)
+				}
+			}
 		}
 
 		for i, h := range sp.Holds {
@@ -368,6 +385,13 @@ func defaultValidateEscalation(ctx EscalationValidationContext) error {
 			if strings.TrimSpace(h.HandlerID) == "" {
 				return fmt.Errorf("%s: hold %q handler_id must be non-empty", file, h.ID)
 			}
+			if strings.HasPrefix(h.HandlerID, "rung:") && len(allRungs) > 0 {
+				rest := strings.TrimPrefix(h.HandlerID, "rung:")
+				rungName, _, _ := strings.Cut(rest, ":")
+				if !allRungs[rungName] {
+					return fmt.Errorf("%s: hold %q handler_id %q references unknown rung %q", file, h.ID, h.HandlerID, rungName)
+				}
+			}
 			if strings.TrimSpace(h.SMState) == "" {
 				return fmt.Errorf("%s: hold %q sm_state must be non-empty", file, h.ID)
 			}
@@ -378,6 +402,12 @@ func defaultValidateEscalation(ctx EscalationValidationContext) error {
 				}
 				if strings.TrimSpace(h.OnTimeout) == "" {
 					return fmt.Errorf("%s: hold %q with timeout must declare on_timeout", file, h.ID)
+				}
+				if strings.HasPrefix(h.OnTimeout, "escalate:") && len(allRungs) > 0 {
+					rungName := strings.TrimPrefix(h.OnTimeout, "escalate:")
+					if !allRungs[rungName] {
+						return fmt.Errorf("%s: hold %q on_timeout %q references unknown rung %q", file, h.ID, h.OnTimeout, rungName)
+					}
 				}
 			}
 		}
