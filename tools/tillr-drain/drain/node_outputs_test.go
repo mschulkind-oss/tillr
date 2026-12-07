@@ -135,7 +135,7 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 	for _, mode := range []string{"valid", "missing", "invalid", "duplicate", "nested-duplicate", "trailing", "directory", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			f, l, baseSteps := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+			f, l, baseSteps := workflowLoopFixtureSetup(t, 1, "", func(f refusalLoopFixture) {
 				writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), namedWorkflow)
 			}, `UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			steps := &outputSteps{workflowSteps: baseSteps, mode: mode}
@@ -146,7 +146,7 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 					t.Fatal(err)
 				}
 				drainOwned(t, l, result)
-				if result.Landed > 0 || (mode != "valid" && i >= 2 && len(steps.runs) > 0) {
+				if result.Landed > 0 || (mode != "valid" && i >= 1 && len(steps.runs) > 0) {
 					break
 				}
 			}

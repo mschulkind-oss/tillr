@@ -65,7 +65,7 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 }
 
 func commandLoopFixture(t *testing.T, mode, access string, commandFirst bool) (refusalLoopFixture, *Loop, *commandSteps) {
-	f, l, _ := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+	f, l, _ := workflowLoopFixtureSetup(t, 1, "", func(f refusalLoopFixture) {
 		script := `#!/bin/sh
 mode="$1"
 if [ "$mode" = "write" ] || [ "$mode" = "dirty" ] || [ "$mode" = "escape-commit" ]; then

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/store"
@@ -134,6 +135,8 @@ func runTrunkLoop(t *testing.T, f loopFixture, steps *trunkSteps, report io.Writ
 		Policy: f.policy, Steps: steps,
 		Stage: trunkStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root},
 		Now:   steps.Now, Report: report,
+		NoNotify:          true,
+		StorePollInterval: 250 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("building the loop failed: %v", err)

@@ -1021,6 +1021,10 @@ func (l *Loop) passPlansGeneration(ctx context.Context, at time.Time, generation
 }
 
 func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
+	return l.passPlansModeWithHousekeeping(ctx, at, generation, true)
+}
+
+func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool) ([]plannedApplication, []LaneLease, error) {
 	if len(l.cfg.ChildEnv) > 0 {
 		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
 	}
@@ -1048,12 +1052,14 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		return plans, leases, err
 	}
 
-	if !l.nonLanding {
-		l.migrateDisabledMarkers(ctx)
-		l.disableContradictedTests(ctx)
-	}
-	if err := l.refreshQuotas(ctx); err != nil {
-		return nil, nil, err
+	if runHousekeeping {
+		if !l.nonLanding {
+			l.migrateDisabledMarkers(ctx)
+			l.disableContradictedTests(ctx)
+		}
+		if err := l.refreshQuotas(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
 	at = l.cfg.Now()
 	s, err := store.Open(ctx, l.cfg.Store, true)
@@ -1061,36 +1067,38 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		return nil, nil, err
 	}
 	defer s.Close()
-	var localGen string
-	reapGen := generation
-	if reapGen == nil {
-		reapGen = &localGen
-	}
-	beforeGen := *reapGen
-	if _, err := l.reapDeadAndExpired(ctx, at, reapGen); err != nil {
-		return nil, nil, err
-	}
-	if generation == nil && *reapGen != "" && *reapGen != beforeGen {
-		if err := l.recordReapPassTiming(ctx, *reapGen, at); err != nil {
+	if runHousekeeping {
+		var localGen string
+		reapGen := generation
+		if reapGen == nil {
+			reapGen = &localGen
+		}
+		beforeGen := *reapGen
+		if _, err := l.reapDeadAndExpired(ctx, at, reapGen); err != nil {
 			return nil, nil, err
 		}
-	}
-	if err := l.releaseIdleHeldCandidates(ctx); err != nil {
-		return nil, nil, err
-	}
-	// Reaping above may have just ended a run and freed its lane. Discover
-	// surviving children after those writes and before offering any lane, for
-	// hook definitions too; only the Git fingerprint checks are landing-specific.
-	if l.nonLanding {
-		err = l.recheckLaneChildren(ctx)
-	} else {
-		err = l.recheckLanes(ctx)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := l.releaseCountedVerifyHolds(ctx, s); err != nil {
-		return nil, nil, err
+		if generation == nil && *reapGen != "" && *reapGen != beforeGen {
+			if err := l.recordReapPassTiming(ctx, *reapGen, at); err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := l.releaseIdleHeldCandidates(ctx); err != nil {
+			return nil, nil, err
+		}
+		// Reaping above may have just ended a run and freed its lane. Discover
+		// surviving children after those writes and before offering any lane, for
+		// hook definitions too; only the Git fingerprint checks are landing-specific.
+		if l.nonLanding {
+			err = l.recheckLaneChildren(ctx)
+		} else {
+			err = l.recheckLanes(ctx)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := l.releaseCountedVerifyHolds(ctx, s); err != nil {
+			return nil, nil, err
+		}
 	}
 	if !l.isRestartReplaced() {
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -1294,35 +1302,35 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			questions = l.lastGoodSource()
 		}
 	}
-	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
-	if err != nil {
-		return err
-	}
-	decisions := make([]Decision, len(envs))
-	needContentVersions := false
-	for i, env := range envs {
-		if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
-			return err
-		}
-		if decisions[i].Reason == ReasonNoPolicy {
-			return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
-		}
-		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
-			needContentVersions = true
-		}
-	}
+	var decisions []Decision
 	var folds versionFolds
 	var expressByID, finishedByID map[string]bool
-	versions := make([]string, len(decisions))
-	heldVersions := make([]string, len(decisions))
-	if err := readTx(func(r *store.Reader) error {
-		var err error
+	var versions, heldVersions []string
+	planRead := func(r *store.Reader) error {
+		localReadTx := func(fn func(*store.Reader) error) error { return fn(r) }
+		envs, err := planDefinitionWith(localReadTx, r, tick, l.cfg.Policy, questions, declaredDef)
+		if err != nil {
+			return err
+		}
+		decisions = make([]Decision, len(envs))
+		needContentVersions := false
+		for i, env := range envs {
+			if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
+				return err
+			}
+			if decisions[i].Reason == ReasonNoPolicy {
+				return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
+			}
+			if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
+				needContentVersions = true
+			}
+		}
+		versions = make([]string, len(decisions))
+		heldVersions = make([]string, len(decisions))
 		folds, err = readVersionFolds(r)
-		return err
-	}); err != nil {
-		return err
-	}
-	if err := readTx(func(r *store.Reader) error {
+		if err != nil {
+			return err
+		}
 		planItems, err := readItems(r)
 		if err != nil {
 			return err
@@ -1333,24 +1341,17 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			expressByID[row.ItemID] = row.Express
 			finishedByID[row.ItemID] = finishedState(declaredDef, row.State)
 		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if needContentVersions {
-		if err := readTx(func(r *store.Reader) error {
+		if needContentVersions {
 			schema, err := readVersionSchema(r)
 			if err != nil {
 				return err
 			}
 			folds.contentVersions, err = readAllItemContentVersions(r, schema)
-			return err
-		}); err != nil {
-			return err
+			if err != nil {
+				return err
+			}
 		}
-	}
-	for i := range decisions {
-		if err := readTx(func(r *store.Reader) error {
+		for i := range decisions {
 			reason, held, err := l.heldFor(r, decisions[i].ItemID)
 			if err != nil {
 				return err
@@ -1371,8 +1372,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 					return err
 				}
 			}
-			return nil
-		}); err != nil {
+		}
+		return nil
+	}
+	if singleReader != nil {
+		if err := planRead(singleReader); err != nil {
+			return err
+		}
+	} else {
+		if err := readTx(planRead); err != nil {
 			return err
 		}
 	}
@@ -3358,7 +3366,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		l.mu.Unlock()
 		passSignals = l.actors.PassSignals.Load()
 		endPlan := l.startPassPhase("plan")
-		plans, leases, err := l.passPlansMode(ctx, at, generation)
+		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass)
 		endPlan()
 		return plans, leases, err
 	}

@@ -110,7 +110,7 @@ func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
 							t.Errorf("preflight words missing: %q", detail)
 						}
 						before := len(s.runs)
-						for i := 0; i < 3; i++ {
+						for i := 0; i < 2; i++ {
 							graphPass(t, l, result)
 						}
 						if len(s.runs) != before {

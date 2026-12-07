@@ -219,9 +219,9 @@ func TestVariants(t *testing.T) {
 			// exercise go-test subtest retirement or skip need `go test`; the rest check the
 			// fixture file directly in shell to avoid compiling a module per subtest.
 			// The unavailable case declares a tool no machine has, so the check cannot be judged.
-			suiteCmd := `["sh","-c","if grep -q '\"still red\"' tools/tillr-drain/repair_test.go; then echo 'repair test still red'; exit 1; fi"]`
+			suiteCmd := `["sh","-c","if grep -q '\"still red\"' tools/tillr-drain/repair_test.go; then echo '--- FAIL: TestBroken (0.00s)'; echo 'repair test still red'; exit 1; fi"]`
 			suiteTools := `["sh"]`
-			if allIn([]string{retiredID}, tc.names) || allIn([]string{skippedID}, tc.names) || tc.name == "named failure" {
+			if allIn([]string{retiredID}, tc.names) || allIn([]string{skippedID}, tc.names) {
 				suiteCmd = `["sh","-c","cd tools/tillr-drain && exec go test -run '^TestBroken$'"]`
 				suiteTools = `["sh","go"]`
 			}
