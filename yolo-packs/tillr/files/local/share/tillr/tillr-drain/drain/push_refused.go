@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-land/land"
@@ -23,54 +21,11 @@ import (
 // A merge among unpublished commits or a checkout that cannot be reset safely requires
 // the operator. Never force a push or write a merge commit on main.
 
-// refusedPushError marks a push the remote refused because it has moved.
-type refusedPushError struct{ detail string }
-
-func (e *refusedPushError) Error() string { return e.detail }
-
-var refusedLine = regexp.MustCompile(`(?m)^!\t[^\t]*\t\[rejected\] \((fetch first|non-fast-forward|stale info)\)`)
-
-// pushCommand runs `git push --porcelain` and answers a *refusedPushError when the porcelain
-// status for the ref says the remote moved. Server declines, hook failures and
-// transport failures do not trigger replay.
-func pushCommand(ctx context.Context, root string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"push", "--porcelain"}, args...)...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if err == nil {
-		return nil
-	}
-	lines := strings.Split(strings.TrimRight(stdout.String()+stderr.String(), "\n"), "\n")
-	if len(lines) > 20 {
-		lines = lines[len(lines)-20:]
-	}
-	detail := fmt.Sprintf("git: %v: %s", err, strings.Join(lines, "\n"))
-	switch {
-	case refusedLine.MatchString(stdout.String()):
-		return &refusedPushError{detail: detail}
-	case remoteRejectedLine.MatchString(stdout.String()):
-		return &pushStateError{kind: pushKindRemoteDeclined, detail: detail, escalated: "operator"}
-	default:
-		return &pushStateError{kind: pushKindFailed, detail: detail, noRefLine: !porcelainRefLine.MatchString(stdout.String())}
-	}
-}
-
-// healResult describes a refused-push replay, including superseded commits in replayed.
-type healResult struct {
-	replayed  int
-	remoteTip string
-	base      string
-	newTip    string
-}
-
 // healRefusedPush replays the unpublished trunk commits onto the remote's tip. It answers
 // the number of commits replayed, or an error that names the mover and the commands.
 func (l *Loop) healRefusedPush(ctx context.Context, p settings.Push, refused error) (int, error) {
 	res, err := l.healRefusedPushResult(ctx, p, refused)
-	return res.replayed, err
+	return res.Replayed, err
 }
 
 func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refused error) (healResult, error) {
@@ -91,7 +46,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 	if err != nil {
 		return fail("%v", err)
 	}
-	res.remoteTip = remoteTip
+	res.RemoteTip = remoteTip
 	if err := checkPublishedAncestry(ctx, root, remote, ref, prev, remoteTip); err != nil {
 		return res, err
 	}
@@ -121,7 +76,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 		return fail("the remote tip %s is already under the trunk, so a moved remote does not explain the refusal", shortSHA(remoteTip))
 	}
 	if base, err := rawGit(ctx, root, nil, "merge-base", remoteTip, tip); err == nil {
-		res.base = strings.TrimSpace(base)
+		res.Base = strings.TrimSpace(base)
 	}
 	listed, err := rawGit(ctx, root, nil, "rev-list", "--reverse", "--topo-order", "--parents", remoteTip+".."+tip)
 	if err != nil {
@@ -150,9 +105,9 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 		tree, err := mt.Output()
 		if err != nil {
 			if paths, detail := parseMergeTreeConflict(string(tree)); len(paths) > 0 && l.cfg.Store != "" {
-				remoteMsgs, commitMsg, summary := l.collectRemoteSyncContext(ctx, res.base, remoteTip, c)
+				remoteMsgs, commitMsg, summary := l.collectRemoteSyncContext(ctx, res.Base, remoteTip, c)
 				st := remoteSyncState{ItemID: RemoteSyncItemID(remoteTip), Remote: remote, Ref: ref, RemoteTip: remoteTip,
-					MergeBase: res.base, BaseSHA: cur, ConflictCommit: c, ConflictParent: parent,
+					MergeBase: res.Base, BaseSHA: cur, ConflictCommit: c, ConflictParent: parent,
 					ConflictPaths: paths, ConflictOutput: detail, RemoteMessages: remoteMsgs, CommitMessage: commitMsg,
 					LandingSummary: summary, OldTrunk: tip, ReplayedPairs: known.Pairs, ReplayedOrder: known.Order}
 				conflict, err := l.fileOrUpdateRemoteSyncItemLocked(ctx, st, "")
@@ -185,8 +140,8 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 	// Move the trunk, and the checkout with it. `reset --keep` refuses, changing nothing,
 	// when a path the move touches has local changes, and keeps changes elsewhere.
 	dirty := func(detail string) (healResult, error) {
-		return res, &pushStateError{kind: pushKindWorktreeDirty, remoteTip: remoteTip,
-			resetTarget: cur, escalated: "operator", detail: fmt.Sprintf("%v\nmover: operator. %s", refused, detail)}
+		return res, &pushStateError{Kind: pushKindWorktreeDirty, RemoteTip: remoteTip,
+			ResetTarget: cur, Escalated: "operator", Detail: fmt.Sprintf("%v\nmover: operator. %s", refused, detail)}
 	}
 	if got, err := rawGit(ctx, root, nil, "rev-parse", "refs/heads/"+trunkRef); err != nil || strings.TrimSpace(got) != tip {
 		return fail("the trunk moved while the replay was built")
@@ -207,7 +162,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 			return fail("advancing %s: %v", trunkRef, err)
 		}
 	}
-	res.replayed, res.newTip = len(known.Order), cur
+	res.Replayed, res.NewTip = len(known.Order), cur
 	release()
 	// Prefer patch matching; the pairs built under the lock cover changed patches.
 	if len(known.Order) == 0 {

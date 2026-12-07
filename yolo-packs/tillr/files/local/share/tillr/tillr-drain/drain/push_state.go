@@ -7,44 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
-	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
-)
-
-const (
-	pushKindOK             = "push-ok"
-	pushKindRemoteDeclined = "push-remote-declined"
-	pushKindPatchMoveHeld  = "push-patch-move-held"
-	pushKindFailed         = "push-failed"
-	pushKindRewritten      = "remote-rewritten"
-	pushKindProving        = "remote-sync-proving"
-	pushKindHeldDisabled   = "push-held-disabled"
-	pushKindWorktreeDirty  = "remote-sync-worktree-dirty"
-)
-
-// pushStateError records what the push reported without changing its detail for older readers.
-type pushStateError struct {
-	kind, detail           string
-	remoteTip, previousTip string
-	rebasedTip             string
-	resetTarget            string
-	noRefLine              bool
-	escalated              string
-}
-
-func (e *pushStateError) Error() string { return e.detail }
-
-var (
-	remoteRejectedLine = regexp.MustCompile(`(?m)^!\t[^\t]*\t\[remote rejected\]`)
-	porcelainRefLine   = regexp.MustCompile(`(?m)^[ +\-*=!]\t[^\t]*:[^\t]*\t`)
 )
 
 // A local pre-push rejection emits no status for the ref, just like a transport
@@ -54,10 +23,10 @@ func (l *Loop) classifyPushFailure(ctx context.Context, failure error) (string, 
 	if !errors.As(failure, &state) {
 		return pushKindFailed, nil
 	}
-	if state.kind == pushKindFailed && state.noRefLine && l.patchMoveHeld(ctx) {
+	if state.Kind == pushKindFailed && state.NoRefLine && l.patchMoveHeld(ctx) {
 		return pushKindPatchMoveHeld, state
 	}
-	return state.kind, state
+	return state.Kind, state
 }
 
 func (l *Loop) patchMoveHeld(ctx context.Context) bool {
@@ -73,102 +42,6 @@ func (l *Loop) patchMoveHeld(ctx context.Context) bool {
 		return err
 	})
 	return err == nil && held
-}
-
-// publishedRef names the published pointer of a remote branch.
-func publishedRef(remote, ref string) string {
-	return land.PublishedRefPrefix + remote + "/" + strings.TrimPrefix(ref, "refs/heads/")
-}
-
-// optionalCommit answers the commit a ref names, or "" when it cannot be resolved.
-func optionalCommit(ctx context.Context, root, ref string) string {
-	out, err := rawGit(ctx, root, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
-}
-
-// advancePublished is the only writer of the published pointer. A tip confirmed
-// by a fetch or a successful push may be stale by the time we record it.
-func advancePublished(ctx context.Context, root, remote, ref, sha string) error {
-	pointer := publishedRef(remote, ref)
-	cur := optionalCommit(ctx, root, pointer)
-	for cur != sha {
-		if cur != "" {
-			if forward, err := trunkAncestor(ctx, root, cur, sha); err != nil || !forward {
-				return err
-			}
-		}
-		// An empty old value requires the pointer not to exist. If another
-		// writer won the swap, check ancestry against its value before retrying.
-		_, err := rawGit(ctx, root, nil, "update-ref", "--no-deref", pointer, sha, cur)
-		if err == nil {
-			return nil
-		}
-		next := optionalCommit(ctx, root, pointer)
-		if next == cur || ctx.Err() != nil {
-			return fmt.Errorf("recording %s as the published pointer failed: %w", shortSHA(sha), err)
-		}
-		cur = next
-	}
-	return nil
-}
-
-// priorPublished uses the tracking ref until this clone has a published pointer.
-func priorPublished(ctx context.Context, root, remote, ref string) string {
-	if sha := optionalCommit(ctx, root, publishedRef(remote, ref)); sha != "" {
-		return sha
-	}
-	return optionalCommit(ctx, root, "refs/remotes/"+remote+"/"+strings.TrimPrefix(ref, "refs/heads/"))
-}
-
-func guardPublished(ctx context.Context, root, remote, ref string) (string, error) {
-	prev := priorPublished(ctx, root, remote, ref)
-	if prev == "" {
-		return "", nil
-	}
-	tip, err := fetchPushDestination(ctx, root, remote, ref)
-	if err != nil {
-		return "", err
-	}
-	if err := checkPublishedAncestry(ctx, root, remote, ref, prev, tip); err != nil {
-		return "", err
-	}
-	if err := advancePublished(ctx, root, remote, ref, tip); err != nil {
-		return "", err
-	}
-	return tip, nil
-}
-
-func fetchPushDestination(ctx context.Context, root, remote, ref string) (string, error) {
-	// Fetch only into FETCH_HEAD: a rejected observation must not replace the
-	// tracking fallback or change any other ref.
-	if _, err := rawGit(ctx, root, nil, "fetch", "--refmap=", "--no-tags", "--no-prune", "--no-recurse-submodules", "--", remote, ref); err != nil {
-		return "", &pushStateError{kind: pushKindFailed, detail: fmt.Sprintf("fetching %s %s failed: %v", remote, ref, err)}
-	}
-	out, err := rawGit(ctx, root, nil, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
-	if err != nil {
-		return "", &pushStateError{kind: pushKindFailed, detail: err.Error()}
-	}
-	return strings.TrimSpace(out), nil
-}
-
-func checkPublishedAncestry(ctx context.Context, root, remote, ref, prev, tip string) error {
-	if prev == "" {
-		return nil
-	}
-	forward, err := trunkAncestor(ctx, root, prev, tip)
-	if err != nil {
-		return &pushStateError{kind: pushKindFailed, detail: err.Error()}
-	}
-	if forward {
-		return nil
-	}
-	branch := strings.TrimPrefix(ref, "refs/heads/")
-	return &pushStateError{kind: pushKindRewritten, remoteTip: tip, previousTip: prev, escalated: "operator",
-		detail: fmt.Sprintf("remote-rewritten: %s/%s was force-pushed (%s -> %s); automatic pushes stopped so the commits it dropped are not published again.\nmover: operator; reconcile force-pushed %s/%s (%s -> %s). Nothing was changed",
-			remote, branch, shortSHA(prev), shortSHA(tip), remote, branch, shortSHA(prev), shortSHA(tip))}
 }
 
 // greenProofHold reads replay facts independently of later push outcomes. Only
@@ -228,48 +101,27 @@ func (l *Loop) greenProofHold(ctx context.Context, remote, ref, green string) (s
 	return "", nil
 }
 
-func awaitingRebasedProof(tip string) string {
-	return "mover: the heavy runner; prove rebased tip " + shortSHA(tip) + " before pushing"
-}
-
 // rollAfterRemoteSync checks the imported range, not the replayed local commit.
 func (l *Loop) rollAfterRemoteSync(ctx context.Context, res healResult) {
-	changed, err := actionCommand(ctx, l.cfg.Root, "git", "diff", "--name-only", "--no-renames", "-z", res.base, res.remoteTip, "--")
+	changed, err := actionCommand(ctx, l.cfg.Root, "git", "diff", "--name-only", "--no-renames", "-z", res.Base, res.RemoteTip, "--")
 	if err != nil {
-		l.reportRollFailure(res.newTip, "", err)
-		l.recordAction(ctx, "roll", res.newTip, err)
+		l.reportRollFailure(res.NewTip, "", err)
+		l.recordAction(ctx, "roll", res.NewTip, err)
 		return
 	}
-	l.rollChanged(ctx, l.postLandingSettings().Roll, changed, res.newTip)
+	l.rollChanged(ctx, l.postLandingSettings().Roll, changed, res.NewTip)
 }
 
 // Always persist the range: even if the replay carried green, PushOnce may
 // exit before an asynchronous roll could run. The loop owns deployment.
 func (l *Loop) maybeRollAfterRemoteSync(ctx context.Context, res healResult) {
-	if l.postLandingSettings().Roll.Command == "" || res.base == "" || res.remoteTip == "" || res.base == res.remoteTip {
+	if l.postLandingSettings().Roll.Command == "" || res.Base == "" || res.RemoteTip == "" || res.Base == res.RemoteTip {
 		return
 	}
 	err := l.writeRemoteSync(ctx, func(tx *store.Tx) error {
-		return appendEffectOn(tx, remoteRollPending, "trunk", res.remoteTip, remoteRollRange{Base: res.base}, l.cfg.Now().UTC())
+		return appendEffectOn(tx, remoteRollPending, "trunk", res.RemoteTip, remoteRollRange{Base: res.Base}, l.cfg.Now().UTC())
 	})
-	l.reportRollFailure(res.newTip, "remote sync", err)
-}
-
-const (
-	remoteRollPending = "drain.remote-roll-pending"
-	remoteRollClaimed = "drain.remote-roll-claimed"
-)
-
-type remoteRollRange struct {
-	Base string `json:"base"`
-}
-
-func init() {
-	for _, kind := range []string{remoteRollPending, remoteRollClaimed} {
-		if err := event.Register(kind, Utility); err != nil {
-			panic(err)
-		}
-	}
+	l.reportRollFailure(res.NewTip, "remote sync", err)
 }
 
 func (l *Loop) writeRemoteSync(ctx context.Context, write func(*store.Tx) error) error {
@@ -345,28 +197,9 @@ func (l *Loop) flushPendingRemoteRoll(ctx context.Context, green string) {
 		if err != nil {
 			l.reportRollFailure(green, "remote sync", err)
 		} else if claimed {
-			l.rollAfterRemoteSync(ctx, healResult{base: p.Base, remoteTip: p.remoteTip, newTip: green})
+			l.rollAfterRemoteSync(ctx, healResult{Base: p.Base, RemoteTip: p.remoteTip, NewTip: green})
 		}
 	}
-}
-
-// pushCounts counts what the known remote tip lacks, or returns -1 for an unknown count.
-func pushCounts(ctx context.Context, root, remoteTip string) (green, main int) {
-	count := func(ref string) int {
-		if remoteTip == "" {
-			return -1
-		}
-		out, err := rawGit(ctx, root, nil, "rev-list", "--count", remoteTip+".."+ref, "--")
-		if err != nil {
-			return -1
-		}
-		n, err := strconv.Atoi(strings.TrimSpace(out))
-		if err != nil {
-			return -1
-		}
-		return n
-	}
-	return count(GreenRef), count("refs/heads/" + trunkBranchFor(root))
 }
 
 func (l *Loop) recordPushState(ctx context.Context, what, tip, kind string, state *pushStateError, failure error) (PushOutcome, error) {
@@ -379,9 +212,9 @@ func (l *Loop) recordPushState(ctx context.Context, what, tip, kind string, stat
 	if remote, ref, err := pushDestination(ctx, root, l.postLandingSettings().Push); err == nil {
 		payload["remote"], payload["ref"] = remote, ref
 		remoteTip := priorPublished(ctx, root, remote, ref)
-		if state != nil && state.remoteTip != "" {
-			remoteTip = state.remoteTip
-			payload["previous_remote_tip"] = state.previousTip
+		if state != nil && state.RemoteTip != "" {
+			remoteTip = state.RemoteTip
+			payload["previous_remote_tip"] = state.PreviousTip
 		}
 		if remoteTip != "" {
 			payload["remote_tip"] = remoteTip
@@ -395,14 +228,14 @@ func (l *Loop) recordPushState(ctx context.Context, what, tip, kind string, stat
 		}
 	}
 	if state != nil {
-		out.Mover = state.escalated
-		if state.resetTarget != "" {
-			payload["reset_target"] = state.resetTarget
+		out.Mover = state.Escalated
+		if state.ResetTarget != "" {
+			payload["reset_target"] = state.ResetTarget
 		}
-		if state.rebasedTip != "" {
-			payload["rebased_tip"] = state.rebasedTip
+		if state.RebasedTip != "" {
+			payload["rebased_tip"] = state.RebasedTip
 			if kind == pushKindProving {
-				out.Mover = strings.TrimPrefix(awaitingRebasedProof(state.rebasedTip), "mover: ")
+				out.Mover = strings.TrimPrefix(awaitingRebasedProof(state.RebasedTip), "mover: ")
 			}
 		}
 	}
@@ -427,12 +260,6 @@ func (l *Loop) recordPushState(ctx context.Context, what, tip, kind string, stat
 		return out, Externalf("%s", out.Detail)
 	}
 	return out, nil
-}
-
-type pushRecord struct {
-	Kind        string `json:"kind"`
-	Since       string `json:"since_ts"`
-	ResetTarget string `json:"reset_target"`
 }
 
 func (l *Loop) lastPushRecord(ctx context.Context) pushRecord {

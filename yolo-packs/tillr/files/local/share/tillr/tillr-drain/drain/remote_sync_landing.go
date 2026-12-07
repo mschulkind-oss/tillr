@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -117,8 +116,8 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 	dirty := func(detail string) (string, bool, error) {
 		release()
 		l.recordPush(ctx, l.postLandingSettings().Push.What, before, &pushStateError{
-			kind: pushKindWorktreeDirty, remoteTip: st.RemoteTip, resetTarget: known.Tip, escalated: "operator",
-			detail: detail + "\nmover: operator; commit, stash, or restore clashing paths in the " + trunkRef + " checkout",
+			Kind: pushKindWorktreeDirty, RemoteTip: st.RemoteTip, ResetTarget: known.Tip, Escalated: "operator",
+			Detail: detail + "\nmover: operator; commit, stash, or restore clashing paths in the " + trunkRef + " checkout",
 		})
 		return "", false, l.holdDirty(ctx, c, nil)
 	}
@@ -303,135 +302,17 @@ func (l *Loop) stampRemoteSyncPrefix(ctx context.Context, trunk *land.Trunk, st 
 	return st, nil
 }
 
-func replayRemoteSyncSuffix(ctx context.Context, trunk *land.Trunk, root string, st remoteSyncState, repair, before string) (*rewriteAbsorption, *remoteSyncState, error) {
-	known := &rewriteAbsorption{
-		Lost: before, Tip: repair, Pairs: make(map[string]string),
-		Order:    append(append([]string{}, st.ReplayedOrder...), st.ConflictCommit),
-		Evidence: "linear replay onto " + shortSHA(st.RemoteTip) + " with conflict repair " + st.ItemID + " under the landing lock",
-	}
-	for old, replacement := range st.ReplayedPairs {
-		known.Pairs[old] = replacement
-	}
-	known.Pairs[st.ConflictCommit] = repair
-	listed, err := rawGit(ctx, root, nil, "rev-list", "--reverse", "--topo-order", "--parents", st.ConflictCommit+".."+before)
-	if err != nil {
-		return nil, nil, err
-	}
-	previous := st.ConflictCommit
-	for _, line := range strings.Split(strings.TrimSpace(listed), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 0 {
-			continue
-		}
-		if len(f) != 2 || f[1] != previous {
-			return nil, nil, Externalf("commit %s is not part of the linear suffix after %s", shortSHA(f[0]), shortSHA(st.ConflictCommit))
-		}
-		old, parent := f[0], f[1]
-		previous = old
-		mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+parent, known.Tip, old)
-		mt.Env = boundaryGitEnv()
-		var stderr strings.Builder
-		mt.Stderr = &stderr
-		out, err := mt.Output()
-		if err != nil {
-			paths, output := parseMergeTreeConflict(string(out))
-			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || len(paths) == 0 {
-				return nil, nil, Externalf("replaying %s onto %s failed: %v\n%s", shortSHA(old), shortSHA(known.Tip), err, strings.TrimSpace(stderr.String()))
-			}
-			next := st
-			next.FirstConflictParent = remoteSyncFirstConflictParent(st)
-			next.BaseSHA, next.OldTrunk = known.Tip, before
-			next.ConflictCommit, next.ConflictParent = old, parent
-			next.ConflictPaths, next.ConflictOutput = paths, output
-			next.ReplayedOrder, next.ReplayedPairs = known.Order, known.Pairs
-			return nil, &next, nil
-		}
-		tree, _, _ := strings.Cut(string(out), "\x00")
-		currentTree, err := rawGit(ctx, root, nil, "rev-parse", known.Tip+"^{tree}")
-		if err != nil {
-			return nil, nil, err
-		}
-		if tree != strings.TrimSpace(currentTree) {
-			known.Tip, err = commitReplay(ctx, trunk, root, tree, known.Tip, old)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		known.Order = append(known.Order, old)
-		known.Pairs[old] = known.Tip
-	}
-	return known, nil, nil
-}
-
-// commitReplay keeps the original authorship and message, but Tillr is the
-// committer of the replacement. Use the same protected config as a landing.
-func commitReplay(ctx context.Context, trunk *land.Trunk, root, tree, parent, old string) (string, error) {
-	identity, err := trunk.LandingIdentity()
-	if err != nil {
-		return "", err
-	}
-	meta, err := rawGit(ctx, root, nil, "log", "-1", "--date=raw", "--format=%an%x00%ae%x00%ad", old)
-	if err != nil {
-		return "", err
-	}
-	author := strings.Split(strings.TrimSuffix(meta, "\n"), "\x00")
-	if len(author) != 3 {
-		return "", Externalf("commit %s has unreadable author data", shortSHA(old))
-	}
-	msg, err := rawGit(ctx, root, nil, "log", "-1", "--format=%B", old)
-	if err != nil {
-		return "", err
-	}
-	ct := exec.CommandContext(ctx, "git", "-C", root, "commit-tree", tree, "-p", parent)
-	ct.Env = append(boundaryGitEnv(),
-		"GIT_AUTHOR_NAME="+author[0], "GIT_AUTHOR_EMAIL="+author[1], "GIT_AUTHOR_DATE="+author[2],
-		"GIT_COMMITTER_NAME="+identity.Name, "GIT_COMMITTER_EMAIL="+identity.Email)
-	ct.Stdin = strings.NewReader(msg)
-	var stderr strings.Builder
-	ct.Stderr = &stderr
-	out, err := ct.Output()
-	if err != nil {
-		return "", Externalf("recreating %s failed: %v: %s", shortSHA(old), err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-func remoteSyncFirstConflictParent(st remoteSyncState) string {
-	if st.FirstConflictParent != "" {
-		return st.FirstConflictParent
-	}
-	return st.ConflictParent
-}
-
-func remoteSyncGreen(ctx context.Context, root string, st remoteSyncState, pairs map[string]string) (string, error) {
-	green := optionalCommit(ctx, root, GreenRef)
-	if green == "" {
-		// Still identify an authoritative repair replay, without creating green.
-		return st.MergeBase, nil
-	}
-	if preceded, err := trunkAncestor(ctx, root, green, remoteSyncFirstConflictParent(st)); err != nil {
-		return "", err
-	} else if preceded {
-		if mapped := pairs[green]; mapped != "" {
-			return mapped, nil
-		}
-		return green, nil
-	}
-	base, err := rawGit(ctx, root, nil, "merge-base", green, st.MergeBase)
-	return strings.TrimSpace(base), err
-}
-
 func (l *Loop) publishRemoteSyncReplay(ctx context.Context, itemID string, res healResult) {
 	p := l.postLandingSettings().Push
 	switch p.What {
 	case settings.PushTip, settings.PushAfterLand:
 		l.rollAfterRemoteSync(ctx, res)
-		l.submitTipPush(ctx, p, res.newTip)
+		l.submitTipPush(ctx, p, res.NewTip)
 	case settings.PushAfterPostGate:
 		l.maybeRollAfterRemoteSync(ctx, res)
-		l.recordPush(ctx, settings.PushAfterPostGate, res.newTip, &pushStateError{
-			kind: pushKindProving, remoteTip: res.remoteTip, rebasedTip: res.newTip,
-			detail: fmt.Sprintf("rebased %d local commit(s) onto remote %s via %s; %s", res.replayed, shortSHA(res.remoteTip), itemID, awaitingRebasedProof(res.newTip)),
+		l.recordPush(ctx, settings.PushAfterPostGate, res.NewTip, &pushStateError{
+			Kind: pushKindProving, RemoteTip: res.RemoteTip, RebasedTip: res.NewTip,
+			Detail: fmt.Sprintf("rebased %d local commit(s) onto remote %s via %s; %s", res.Replayed, shortSHA(res.RemoteTip), itemID, awaitingRebasedProof(res.NewTip)),
 		})
 	}
 }

@@ -596,8 +596,8 @@ func pushGreenChecked(ctx context.Context, root string, p settings.Push, proofHo
 			if alreadyPublished {
 				detail = errAlreadyPublished.Error()
 			}
-			return green, &pushStateError{kind: pushKindProving, rebasedTip: rebased,
-				detail: detail + "; " + awaitingRebasedProof(rebased)}
+			return green, &pushStateError{Kind: pushKindProving, RebasedTip: rebased,
+				Detail: detail + "; " + awaitingRebasedProof(rebased)}
 		}
 	}
 	if alreadyPublished {
@@ -635,7 +635,7 @@ func (l *Loop) recordPush(ctx context.Context, what, tip string, failure error) 
 	}
 	if kind == pushKindProving {
 		l.reportf("loop: push of %s %s waits for proof: %s\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))
-	} else if kind == pushKindConflict && state != nil && state.escalated == "" {
+	} else if kind == pushKindConflict && state != nil && state.Escalated == "" {
 		l.reportf("loop: push of %s %s waits for conflict repair: %s\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))
 	} else if kind == pushKindHeldDisabled {
 		l.reportf("loop: push of %s %s %s (released when the list is empty at the proved commit)\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))

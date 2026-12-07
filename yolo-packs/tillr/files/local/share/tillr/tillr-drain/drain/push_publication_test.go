@@ -19,7 +19,7 @@ func requirePublicationRewindStopped(t *testing.T, p *pushFixture, previous, for
 	ref := "refs/heads/" + TrunkRef
 	runGit(t, p.remote, "update-ref", ref, previous, forward)
 	var state *pushStateError
-	if err := pushTrunk(ctx, p.f.root, settings.Push{}); !errors.As(err, &state) || state.kind != pushKindRewritten {
+	if err := pushTrunk(ctx, p.f.root, settings.Push{}); !errors.As(err, &state) || state.Kind != pushKindRewritten {
 		t.Errorf("push after rewind = %v, want remote-rewritten", err)
 	}
 	if got := optionalCommit(ctx, p.remote, ref); got != previous {
@@ -95,7 +95,7 @@ func checkPublicationAfterPushFailure(t *testing.T, mode, hookName, kind string)
 		err = pushTrunk(ctx, root, settings.Push{})
 	}
 	var state *pushStateError
-	if !errors.As(err, &state) || state.kind != kind {
+	if !errors.As(err, &state) || state.Kind != kind {
 		t.Fatalf("push = %v, want %s", err, kind)
 	}
 	if got := optionalCommit(ctx, root, publishedRef("origin", ref)); got != forward {

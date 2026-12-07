@@ -385,11 +385,11 @@ func TestTrunkBranchMainCheckoutOnOtherBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("healRefusedPushResult: %v", err)
 	}
-	if res.newTip == "" || res.newTip == localAhead {
-		t.Fatalf("healRefusedPushResult newTip = %q, want replayed tip", res.newTip)
+	if res.NewTip == "" || res.NewTip == localAhead {
+		t.Fatalf("healRefusedPushResult newTip = %q, want replayed tip", res.NewTip)
 	}
-	if got := git("rev-parse", "refs/heads/dev"); got != res.newTip {
-		t.Fatalf("refs/heads/dev = %s, want %s", got, res.newTip)
+	if got := git("rev-parse", "refs/heads/dev"); got != res.NewTip {
+		t.Fatalf("refs/heads/dev = %s, want %s", got, res.NewTip)
 	}
 	if got := git("symbolic-ref", "--short", "HEAD"); got != "work" {
 		t.Fatalf("main checkout moved to %q after replay, want work", got)

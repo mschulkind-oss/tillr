@@ -113,7 +113,7 @@ func TestGreenProofHoldReadsRefsAndReplayFacts(t *testing.T) {
 
 	// A newer replay fact off main and a newer success event cannot mask a
 	// recorded replay that is still on main and ahead of green.
-	offMain := &pushStateError{kind: pushKindProving, rebasedTip: p.local[2]}
+	offMain := &pushStateError{Kind: pushKindProving, RebasedTip: p.local[2]}
 	p.l.recordPushState(ctx, settings.PushAfterPostGate, green, pushKindProving, offMain, offMain)
 	p.l.recordPushState(ctx, settings.PushAfterPostGate, green, pushKindOK, nil, nil)
 	checkHold(rebased)

@@ -5,49 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const pushKindConflictCleared = "remote-sync-cleared"
-
-type openRemoteSyncStage struct {
-	stage remoteSyncState
-	state string
-}
-
-func openRemoteSyncStages(r *store.Reader) ([]openRemoteSyncStage, error) {
-	declared, err := definition.ForReader(r)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := r.Query(`SELECT i.state, e.payload FROM items i JOIN events e ON e.seq = (
- SELECT newer.seq FROM events newer WHERE newer.kind=? AND newer.object_type='run' AND newer.object_id=i.item_id
- ORDER BY newer.seq DESC LIMIT 1) WHERE i.item_id LIKE ? ORDER BY e.seq DESC`, remoteSyncStagedKind, RemoteSyncItemPrefix+"%")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var open []openRemoteSyncStage
-	for rows.Next() {
-		var st openRemoteSyncStage
-		var raw []byte
-		if err := rows.Scan(&st.state, &raw); err != nil {
-			return nil, err
-		}
-		if finishedState(declared.Parsed, st.state) {
-			continue
-		}
-		if err := json.Unmarshal(raw, &st.stage); err != nil {
-			return nil, err
-		}
-		open = append(open, st)
-	}
-	return open, rows.Err()
-}
 
 // activeRemoteSyncConflict reads the newest open, pinned repair for this destination,
 // regardless of the latest attempt's result or whether the remote is reachable.
@@ -70,47 +31,15 @@ func (l *Loop) activeRemoteSyncConflict(ctx context.Context) (conflict *pushStat
 			return err
 		}
 		for _, row := range open {
-			st := row.stage
+			st := row.Stage
 			if st.Remote == remote && st.Ref == ref && st.BaseSHA != "" && optionalCommit(ctx, l.cfg.Root, remoteSyncPinRef(st.ItemID)) == st.BaseSHA {
-				conflict, err = readRemoteSyncConflict(r, l.trunkRef(), st, row.state)
+				conflict, err = readRemoteSyncConflict(r, l.trunkRef(), st, row.State)
 				return err
 			}
 		}
 		return nil
 	})
 	return conflict, err
-}
-
-// Both human movers are represented by an owner wait. Use the conflict that
-// owns the wait to recover the more specific obstacle routing decision.
-func readRemoteSyncConflict(r *store.Reader, trunkRef string, st remoteSyncState, state string) (*pushStateError, error) {
-	if state != StateBlocked {
-		return remoteSyncConflictError(st, trunkRef, "", ""), nil
-	}
-	wait, _, err := item.ReadWaitingOn(r, st.ItemID)
-	if err != nil {
-		return nil, err
-	}
-	if wait == nil || wait.Waiter != "owner" {
-		return remoteSyncConflictError(st, trunkRef, "", ""), nil
-	}
-	who, reason := wait.Waiter, wait.Reason
-	if id, ok := strings.CutPrefix(wait.Source, "conflict:"); ok {
-		var raw []byte
-		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id=? AND json_extract(payload,'$.conflict_id')=? ORDER BY seq DESC LIMIT 1`,
-			item.ConflictKind, st.ItemID, id).Scan(&raw); err != nil {
-			return nil, err
-		}
-		var c item.Conflict
-		if err := json.Unmarshal(raw, &c); err != nil {
-			return nil, err
-		}
-		who, reason = remoteSyncObstacleMover(parseObstacle(c.Text).Kind)
-		if strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
-			who, reason = "operator", "repeated ending"
-		}
-	}
-	return remoteSyncConflictError(st, trunkRef, who, reason), nil
 }
 
 func (l *Loop) closeRemoteSyncItem(ctx context.Context, st remoteSyncState) error {
@@ -173,7 +102,7 @@ func (l *Loop) closeStaleRemoteSyncItems(ctx context.Context) error {
 	if len(open) != 0 {
 		tip := optionalCommit(ctx, l.cfg.Root, "refs/heads/"+l.trunkRef())
 		for _, row := range open {
-			st := row.stage
+			st := row.Stage
 			if tip == "" || st.RemoteTip == "" {
 				continue
 			}

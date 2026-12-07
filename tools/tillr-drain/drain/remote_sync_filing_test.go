@@ -83,7 +83,7 @@ func TestRemoteSyncConflictFilesRepairItemAndPins(t *testing.T) {
 	retry.BaseSHA = remote // A retry cannot replace the original staged prefix.
 	for _, attempt := range []remoteSyncState{st, retry} {
 		conflict, err := p.l.fileOrUpdateRemoteSyncItem(ctx, attempt)
-		if err != nil || conflict == nil || conflict.kind != pushKindConflict || !strings.Contains(conflict.Error(), "mover: "+st.ItemID) {
+		if err != nil || conflict == nil || conflict.Kind != pushKindConflict || !strings.Contains(conflict.Error(), "mover: "+st.ItemID) {
 			t.Fatalf("filing = %v, %v", conflict, err)
 		}
 	}
@@ -224,7 +224,7 @@ func testRemoteSyncOwnerFence(t *testing.T, excluded string, mixed bool) (*pushF
 		t.Fatalf("conflict paths = %q", st.ConflictPaths)
 	}
 	conflict, err := p.l.fileOrUpdateRemoteSyncItem(context.Background(), st)
-	if err != nil || conflict == nil || conflict.kind != pushKindConflict || conflict.escalated != "owner" {
+	if err != nil || conflict == nil || conflict.Kind != pushKindConflict || conflict.Escalated != "owner" {
 		t.Fatalf("filing = %v, %v; want owner escalation", conflict, err)
 	}
 	row, waiting, _ := filedRemoteSyncItem(t, p, st.ItemID)

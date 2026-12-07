@@ -8,22 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/settings"
 )
-
-// PushOutcome is the recorded result of a synchronous publication turn.
-type PushOutcome struct {
-	Action string `json:"action"`
-	What   string `json:"what"`
-	Kind   string `json:"kind"`
-	Tip    string `json:"tip,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Mover  string `json:"escalated_mover,omitempty"`
-	OK     bool   `json:"ok"`
-}
 
 func (l *Loop) escalateRemoteSyncPushState(ctx context.Context, itemID, who, reason string) {
 	st, ok, err := l.readRemoteSyncState(ctx, itemID)
@@ -31,18 +19,6 @@ func (l *Loop) escalateRemoteSyncPushState(ctx context.Context, itemID, who, rea
 		return
 	}
 	l.recordPush(ctx, l.postLandingSettings().Push.What, st.OldTrunk, remoteSyncConflictError(st, l.trunkRef(), who, reason))
-}
-
-func remoteSyncObstacleMover(kind string) (who, reason string) {
-	who = "operator"
-	if kind == ObstacleOwner || kind == ObstacleAccess {
-		who = "owner"
-	}
-	reason = kind
-	if reason == "" {
-		reason = "repeated or unresolved block"
-	}
-	return who, reason
 }
 
 // PushOnce uses the loop's publication and locked replay paths. The loop owns deployment.
@@ -118,17 +94,12 @@ func (l *Loop) pushGreenOnce(ctx context.Context, p settings.Push) (string, erro
 		res, err := l.healRefusedPushResult(ctx, p, err)
 		if err == nil {
 			l.maybeRollAfterRemoteSync(ctx, res)
-			err = &pushStateError{kind: pushKindProving, remoteTip: res.remoteTip, rebasedTip: res.newTip,
-				detail: fmt.Sprintf("the remote had moved: %d unpublished commits were rebased onto it; %s", res.replayed, awaitingRebasedProof(res.newTip))}
+			err = &pushStateError{Kind: pushKindProving, RemoteTip: res.RemoteTip, RebasedTip: res.NewTip,
+				Detail: fmt.Sprintf("the remote had moved: %d unpublished commits were rebased onto it; %s", res.Replayed, awaitingRebasedProof(res.NewTip))}
 		}
 		return green, err
 	}
 	return green, err
-}
-
-func onTrunk(ctx context.Context, root, trunkRef string) bool {
-	head, err := rawGit(ctx, root, nil, "symbolic-ref", "-q", "HEAD")
-	return err == nil && strings.TrimSpace(head) == "refs/heads/"+trunkRef
 }
 
 // Only a previously blocked push can be woken by a pass. Checking for clearance
@@ -194,14 +165,14 @@ func (l *Loop) disabledHold(ctx context.Context) (string, error) {
 	}
 	list, err := disabledListAt(ctx, l.cfg.Root, green, filepath.ToSlash(l.postLandingSettings().DisabledTestsPath()))
 	if err != nil {
-		return green, &pushStateError{kind: pushKindHeldDisabled, detail: "push held: the disabled-test list at the proved commit cannot be read: " + err.Error()}
+		return green, &pushStateError{Kind: pushKindHeldDisabled, Detail: "push held: the disabled-test list at the proved commit cannot be read: " + err.Error()}
 	}
 	if n := len(list.Disabled); n > 0 {
 		noun := "tests"
 		if n == 1 {
 			noun = "test"
 		}
-		return green, &pushStateError{kind: pushKindHeldDisabled, detail: fmt.Sprintf("held by [push] hold_while_disabled: %d disabled %s", n, noun)}
+		return green, &pushStateError{Kind: pushKindHeldDisabled, Detail: fmt.Sprintf("held by [push] hold_while_disabled: %d disabled %s", n, noun)}
 	}
 	return green, nil
 }

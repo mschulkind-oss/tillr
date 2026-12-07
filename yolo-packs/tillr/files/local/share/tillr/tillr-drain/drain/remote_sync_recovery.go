@@ -107,5 +107,5 @@ func (l *Loop) completeRemoteSyncWithoutSteps(ctx context.Context, c Candidate) 
 
 func (r *remoteSyncReplay) publication() healResult {
 	p := remotesync.PublicationFor(len(r.Rewrite.Order), r.Stage.RemoteTip, r.Stage.MergeBase, r.Rewrite.Tip)
-	return healResult{replayed: p.Replayed, remoteTip: p.RemoteTip, base: p.Base, newTip: p.NewTip}
+	return healResult{Replayed: p.Replayed, RemoteTip: p.RemoteTip, Base: p.Base, NewTip: p.NewTip}
 }

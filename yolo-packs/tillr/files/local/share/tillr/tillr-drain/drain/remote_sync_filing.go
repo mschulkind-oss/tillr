@@ -135,7 +135,7 @@ func (l *Loop) fileOrUpdateRemoteSyncItemLocked(ctx context.Context, st remoteSy
 				return err
 			}
 			for _, row := range open {
-				old := row.stage
+				old := row.Stage
 				if old.Remote == st.Remote && old.Ref == st.Ref && old.RemoteTip != st.RemoteTip {
 					if older, _ := trunkAncestor(ctx, l.cfg.Root, old.RemoteTip, st.RemoteTip); older {
 						superseded = append(superseded, old)
@@ -257,11 +257,4 @@ func (l *Loop) advanceRemoteSyncStep(ctx context.Context, tx *store.Tx, st remot
 
 func remoteSyncDestination(st remoteSyncState) string {
 	return remotesync.RemoteSyncDestination(st)
-}
-
-func remoteSyncConflictError(st remoteSyncState, trunkRef, who, reason string) *pushStateError {
-	return &pushStateError{
-		kind: pushKindConflict, remoteTip: st.RemoteTip, escalated: who,
-		detail: remotesync.RemoteSyncConflictError(st, trunkRef, who, reason),
-	}
 }
