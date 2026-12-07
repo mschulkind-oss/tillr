@@ -1,0 +1,28 @@
+[[rule]]
+id = "drain-conflict-whale"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["item.conflict"]
+projections = ["items", "charter"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.status == "whale" and item.state != charter.closed and item.state not in charter.finished'
+clear_when = 'event.status != "whale"'
+window = "24h"
+
+[rule.guidance]
+summary = "Item {{subject}} conflict {{event.conflict_id}} escalated to the whale (waiting_on={{event.waiting_on}})."
+check = [
+  "Run tillr drain why {{subject}} --store <path> to read the conflict and prior escalation."
+]
+do = [
+  "Answer with tillr drain retry --item {{subject}} --run {{event.run_id}} --by <who> --why <answer>, or amend/close the item; if no progress is made within 30m, drain:whaleBoundPromote promotes it to the owner."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
