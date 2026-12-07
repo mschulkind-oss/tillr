@@ -187,7 +187,14 @@ func readGateTimingChecksWith(dir string, classify func(checkresult.Observation)
 	return gatespans.ReadGateTimingChecksWith(dir, classify, spans...)
 }
 
-func gateUsageError(stderr string) bool                { return gatespans.GateUsageError(stderr) }
+func gateUsageError(stderr string) bool { return gatespans.GateUsageError(stderr) }
+func gateNonAncestorError(stderr, triage string) bool {
+	return gatespans.GateNonAncestorError(stderr, triage)
+}
+func gateNonAncestorDetail(baseSHA, headSHA, stderr, triage string) string {
+	return gatespans.GateNonAncestorDetail(baseSHA, headSHA, stderr, triage)
+}
+func isGateNonAncestorDetail(detail string) bool       { return gatespans.IsGateNonAncestorDetail(detail) }
 func gateErrorLines(stderr string, max int) string     { return gatespans.GateErrorLines(stderr, max) }
 func gateBinaryDisagreement(paths []string) string     { return gatespans.GateBinaryDisagreement(paths) }
 func gateErrorDetail(stderr string, p []string) string { return gatespans.GateErrorDetail(stderr, p) }

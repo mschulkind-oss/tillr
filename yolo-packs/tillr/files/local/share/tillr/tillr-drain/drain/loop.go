@@ -5387,6 +5387,15 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		// against this candidate or refused its own arguments answers the same on every
 		// pass, so the item is held for the operator with the gate's error as the reason,
 		// and its lane is released like any held one.
+		// A non-ancestor precondition refusal is a candidate-record-mismatch fault and
+		// never invokes acquitInstalledGateFault or raises gate-start-failed.
+		if gate.PreconditionError || isGateNonAncestorDetail(gate.ErrorDetail) {
+			detail := gate.ErrorDetail
+			if detail == "" {
+				detail = gateNonAncestorDetail(candidate.BaseSHA, candidate.HeadSHA, "", "")
+			}
+			return "", false, l.candidateFault(ctx, candidate, detail)
+		}
 		if gate.ErrorDetail != "" {
 			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, StopGateHarnessError, gate.ErrorDetail); acqErr != nil {
 				return "", false, acqErr

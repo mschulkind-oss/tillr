@@ -752,4 +752,42 @@ func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
 			t.Fatalf("gateCalls = %d, want 1", steps.gateCalls)
 		}
 	})
+
+	t.Run("Phase 2 PreconditionError holds as candidate-record-mismatch", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileTrunkFixer(ctx, base, nil, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail := gateNonAncestorDetail(base, base, "tillr-gate checks: could not judge: --base must resolve to an ancestor of --head", "")
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			gateOutcome: GateOutcome{
+				Outcome:           GateErrored,
+				ErrorDetail:       detail,
+				PreconditionError: true,
+			},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-precond", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if accepted || !errors.Is(err, errItemFaultHeld) {
+			t.Fatalf("settleFixerGate = (accepted=%v, err=%v), want (false, errItemFaultHeld)", accepted, err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, held := faults[fixerID]
+			if !held || fault.Reason != ReasonCandidateMismatch || fault.Detail != detail {
+				t.Errorf("fixer fault = %+v (held %v), want %s with %q", fault, held, ReasonCandidateMismatch, detail)
+			}
+			return nil
+		})
+	})
 }

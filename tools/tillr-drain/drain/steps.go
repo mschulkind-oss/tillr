@@ -1105,9 +1105,13 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		}
 	}
 	if outcome.Outcome == GateErrored && outcome.ErrorDetail == "" {
-		if detail := gateStartErrorDetail(span.StderrTail, s.gateErrorTriage(candidate)); detail != "" {
+		triage := s.gateErrorTriage(candidate)
+		if detail := gateStartErrorDetail(span.StderrTail, triage); detail != "" {
 			outcome.ErrorDetail = detail
 			outcome.StartError = true
+		} else if gateNonAncestorError(span.StderrTail, triage) {
+			outcome.ErrorDetail = gateNonAncestorDetail(candidate.BaseSHA, candidate.HeadSHA, span.StderrTail, triage)
+			outcome.PreconditionError = true
 		} else if gateUsageError(span.StderrTail) {
 			outcome.ErrorDetail = gateErrorDetail(span.StderrTail, candidateChangedPaths(ctx, candidate))
 		}

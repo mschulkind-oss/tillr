@@ -392,6 +392,13 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 			if err := gate.FinishJudgment(); err != nil {
 				return false, err
 			}
+			if gate.Outcome == GateErrored && (gate.PreconditionError || isGateNonAncestorDetail(gate.ErrorDetail)) {
+				detail := gate.ErrorDetail
+				if detail == "" {
+					detail = gateNonAncestorDetail(c.BaseSHA, c.HeadSHA, "", "")
+				}
+				return false, l.candidateFault(ctx, *c, detail)
+			}
 			return false, l.gateFault(ctx, *c, gate.ErrorDetail)
 		}
 	}

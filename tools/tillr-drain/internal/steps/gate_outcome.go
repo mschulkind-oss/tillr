@@ -69,6 +69,10 @@ type GateOutcome struct {
 	// StartError is true when ErrorDetail came from a gate program that could not start
 	// (distinct from a gate that started and refused its own arguments).
 	StartError bool
+	// PreconditionError is true when ErrorDetail came from a deterministic gate
+	// precondition refusal (for example, --base not an ancestor of --head) that should
+	// hold as candidate-record-mismatch without acquitting the installed gate.
+	PreconditionError bool
 	// FailingChecks is the check ids the gate recorded as failed. It is the set the
 	// trunk-already-red replay re-runs on the base; a gate failure that names none cannot
 	// be replayed and takes the ordinary refusal.
