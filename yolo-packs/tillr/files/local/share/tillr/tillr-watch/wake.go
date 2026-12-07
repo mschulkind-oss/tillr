@@ -26,6 +26,8 @@ const (
 	initialReconnectBackoff  = 100 * time.Millisecond
 	maxReconnectBackoff      = time.Second
 	defaultMinNotifyInterval = 250 * time.Millisecond
+	defaultMaxNotifyCooldown = 5 * time.Second
+	notifyCooldownMultiplier = 9
 )
 
 var (
@@ -149,6 +151,8 @@ type notifyWakeSource struct {
 	onCoalesce        func() func()
 	onRelayProgress   func(bool, notify.Frame)
 	lastNotifyWake    time.Time
+	passStart         time.Time
+	cooldownUntil     time.Time
 	deadlineExpired   bool
 	flushedDeadline   bool
 
@@ -349,6 +353,7 @@ func (s *notifyWakeSource) readLoop(ctx context.Context, sub *notify.Subscriptio
 }
 
 func (s *notifyWakeSource) beginPass() {
+	s.passStart = time.Now()
 	select {
 	case <-s.wakes:
 	default:
@@ -382,6 +387,24 @@ func (s *notifyWakeSource) next(ctx context.Context, deadline <-chan time.Time) 
 	default:
 	}
 
+	if s.minNotifyInterval > 0 && !s.lastNotifyWake.IsZero() {
+		now := time.Now()
+		var passDur time.Duration
+		if !s.passStart.IsZero() {
+			passDur = max(0, now.Sub(s.passStart))
+		}
+		cooldown := s.minNotifyInterval
+		if scaled := passDur * notifyCooldownMultiplier; scaled > cooldown {
+			cooldown = min(scaled, max(s.minNotifyInterval, defaultMaxNotifyCooldown))
+		}
+		until := now.Add(cooldown)
+		if minEnd := s.lastNotifyWake.Add(s.minNotifyInterval); minEnd.After(until) {
+			until = minEnd
+		}
+		s.cooldownUntil = until
+	}
+	s.passStart = time.Time{}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -402,7 +425,7 @@ func (s *notifyWakeSource) next(ctx context.Context, deadline <-chan time.Time) 
 			return timerWake, nil
 		case <-s.wakes:
 			if s.minNotifyInterval > 0 && !s.lastNotifyWake.IsZero() {
-				if rem := time.Until(s.lastNotifyWake.Add(s.minNotifyInterval)); rem > 0 {
+				if rem := time.Until(s.cooldownUntil); rem > 0 {
 					timer := time.NewTimer(rem)
 					if s.onCoalesce != nil {
 						if leave := s.onCoalesce(); leave != nil {

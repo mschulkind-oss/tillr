@@ -2005,3 +2005,242 @@ receiver = "operator-session"
 		t.Fatalf("wait output missing reopened notice for %s:\n%s", alertID, waitOut.String())
 	}
 }
+
+func TestWatchWaitBoundsCPUWhenEvalExceedsMinNotifyInterval(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	s, rules := fixture(t, false)
+	startExternalRelay(t, s.Path())
+	if err := event.Register("watch-bench.slow-eval", "watch-test"); err != nil && !strings.Contains(err.Error(), "already") {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	var initOut, initErr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &initOut, &initErr); code != 0 || initErr.Len() != 0 {
+		t.Fatalf("init eval: code=%d out=%q err=%q", code, &initOut, &initErr)
+	}
+
+	var seenHead int64
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		seenHead, err = tx.Append(event.Event{
+			Kind:       "watch-bench.slow-eval",
+			ObjectType: "run",
+			At:         time.Now().UTC(),
+			Payload:    []byte(`{}`),
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO foreground_delivery(owner_handle, seen_seq, shown_seq) VALUES ('whale', ?, ?)
+			ON CONFLICT(owner_handle) DO UPDATE SET seen_seq=excluded.seen_seq, shown_seq=excluded.shown_seq`, seenHead, seenHead)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const evalDelay = 260 * time.Millisecond
+	var evalCount atomic.Int64
+	var coalesceCount atomic.Int64
+	idle := make(chan struct{}, 4)
+	deadline := make(chan time.Time)
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+
+	hooks := &waitTestHooks{
+		deadline: deadline,
+		onEvaluate: func() error {
+			evalCount.Add(1)
+			timer := time.NewTimer(evalDelay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-waitCtx.Done():
+			}
+			return nil
+		},
+		onCoalesce: func() func() {
+			coalesceCount.Add(1)
+			return nil
+		},
+		onIdle: func(bool) {
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		},
+	}
+
+	var waitCode int
+	var waitOut, waitErr bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		waitCode = runWithWaitHooks(waitCtx, []string{
+			"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules",
+			"--owner", "whale", "--unsettled-remind-after", "4h", "--seen-through", fmt.Sprint(seenHead),
+		}, &waitOut, &waitErr, make(chan time.Time), hooks)
+	}()
+
+	select {
+	case <-idle:
+	case <-done:
+		t.Fatalf("wait exited before idle: code=%d out=%q err=%q", waitCode, waitOut.String(), waitErr.String())
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not reach idle")
+	}
+
+	evalsBefore := evalCount.Load()
+	const burstWindow = 1500 * time.Millisecond
+	const commits = 30
+	startWall := time.Now()
+	for i := 0; i < commits; i++ {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       "watch-bench.slow-eval",
+				ObjectType: "run",
+				At:         time.Now().UTC(),
+				Payload:    []byte(`{}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = notify.PublishContext(ctx, s.Path(), notify.Frame{Topic: notify.TopicQueueChanged})
+		if sleep := time.Until(startWall.Add(time.Duration(i+1) * burstWindow / commits)); sleep > 0 {
+			time.Sleep(sleep)
+		}
+	}
+
+	evalsDuring := evalCount.Load() - evalsBefore
+	coalesces := coalesceCount.Load()
+	close(deadline)
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not exit on deadline")
+	}
+
+	if coalesces < 1 {
+		t.Fatalf("coalesceCount = %d during %s burst with %s evals, want >= 1", coalesces, burstWindow, evalDelay)
+	}
+	if evalsDuring > 2 {
+		t.Fatalf("evalCount during %s burst = %d (with %s eval delay), want <= 2", burstWindow, evalsDuring, evalDelay)
+	}
+}
+
+func TestWatchWaitIdleCPUWithUnsettledRemindersUnderCommits(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if err := event.Register("watch-bench.unsettled-idle", "watch-test"); err != nil && !strings.Contains(err.Error(), "already") {
+		t.Fatal(err)
+	}
+	f := newTrunkProofFixture(t)
+	ctx := t.Context()
+
+	var initOut, initErr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", f.s.Path(), "--rules", "rules", "--no-shipped-rules", "--root", f.root}, &initOut, &initErr); code != 0 || initErr.Len() != 0 {
+		t.Fatalf("init eval: code=%d out=%q err=%q", code, &initOut, &initErr)
+	}
+
+	now := time.Now().UTC()
+	var seenHead int64
+	if err := f.s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 20; i++ {
+			aid := fmt.Sprintf("alrt-unsettled-%02d", i)
+			seq, err := tx.Append(event.Event{
+				Kind:       "watch.alert.opened",
+				ObjectType: "alert",
+				ObjectID:   &aid,
+				At:         now,
+				Payload:    []byte(`{"receiver":"whale"}`),
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO alert_episodes (
+				alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+				opened_seq, opened_at, last_observed_seq, last_observed_at, unsettled_at, settlement_state, bundle_json
+			) VALUES (?, 'retired-rule', ?, 1, 'open', 'warning', 'fp', ?, ?, ?, ?, ?, 'unsettled', '{}')`,
+				aid, fmt.Sprintf("subj-%02d", i), seq, now.UnixMilli(), seq, now.UnixMilli(), now.UnixMilli()); err != nil {
+				return err
+			}
+		}
+		var err error
+		seenHead, err = tx.Append(event.Event{
+			Kind:       "watch-bench.unsettled-idle",
+			ObjectType: "run",
+			At:         now,
+			Payload:    []byte(`{}`),
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO foreground_delivery(owner_handle, seen_seq, shown_seq, last_reminder_batch_at) VALUES ('whale', ?, ?, ?)
+			ON CONFLICT(owner_handle) DO UPDATE SET seen_seq=excluded.seen_seq, shown_seq=excluded.shown_seq, last_reminder_batch_at=excluded.last_reminder_batch_at`,
+			seenHead, seenHead, now.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	storePath := f.s.Path()
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s = reopened
+	t.Cleanup(func() { f.s.Close() })
+
+	child := startCLIChild(t, "wait", "--store", f.s.Path(), "--rules", "rules", "--no-shipped-rules", "--root", f.root, "--owner", "whale", "--unsettled-remind-after", "4h", "--seen-through", fmt.Sprint(seenHead))
+	eventually(t, func() bool {
+		var attached bool
+		if err := f.s.ReadTx(ctx, func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE owner_handle='whale' AND waiting_since IS NOT NULL)`).Scan(&attached)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return attached
+	})
+	time.Sleep(50 * time.Millisecond)
+
+	startTicks := readProcCPUTicks(t, child.cmd.Process.Pid)
+	startWall := time.Now()
+	const commits = 60
+	const window = 2 * time.Second
+	for i := 0; i < commits; i++ {
+		if err := f.s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       "watch-bench.unsettled-idle",
+				ObjectType: "run",
+				At:         time.Now().UTC(),
+				Payload:    []byte(`{}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if sleep := time.Until(startWall.Add(time.Duration(i+1) * window / commits)); sleep > 0 {
+			time.Sleep(sleep)
+		}
+	}
+	wall := time.Since(startWall)
+	endTicks := readProcCPUTicks(t, child.cmd.Process.Pid)
+	select {
+	case err := <-child.done:
+		t.Fatalf("idle wait exited early: err=%v out=%q stderr=%q", err, &child.out, &child.stderr)
+	default:
+	}
+
+	const clkTck = 100.0
+	cpuSeconds := float64(endTicks-startTicks) / clkTck
+	coreFraction := cpuSeconds / wall.Seconds()
+	t.Logf("unsettled-reminder wait CPU: %.2f%% of one core (%.3fs CPU over %.2fs across %d store commits)",
+		coreFraction*100, cpuSeconds, wall.Seconds(), commits)
+	if coreFraction >= 0.05 {
+		t.Fatalf("wait used %.2f%% of one core (%.3fs CPU over %.2fs across %d store commits), want < 5%%",
+			coreFraction*100, cpuSeconds, wall.Seconds(), commits)
+	}
+}

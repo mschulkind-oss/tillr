@@ -238,7 +238,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			lastNotices = notices
 		}
 		var reminders []watch.UnsettledReminder
-		if changed || !checkedDelivery || opts.unsettledRemindAfter > 0 {
+		if changed || !checkedDelivery || (tick && opts.unsettledRemindAfter > 0) {
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 				var err error
 				reminders, err = e.UnsettledReminders(ctx, opts.owner, opts.unsettledRemindAfter)
