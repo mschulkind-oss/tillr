@@ -284,7 +284,7 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 					// that write never lands in the log the cycle is about to restart.
 					err = l.checkpointIfDue(ctx)
 					if err == nil {
-						l.recordProcessCPUIfDue(ctx)
+						l.recordProcessCPUSync(ctx)
 						if sweepErr := l.sweepStaleTmpDirsIfDue(); sweepErr != nil {
 							l.reportf("loop: tmp sweep: %v\n", sweepErr)
 						}

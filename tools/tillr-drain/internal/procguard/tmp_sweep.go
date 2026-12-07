@@ -50,7 +50,9 @@ func SweepStaleTmpDirsIfDue(mu *sync.Mutex, last **ProcessCPUSnapshot, tmpRoot s
 		}
 		tmpRoot = defaultTmpPath
 	}
-	mu.Lock()
+	if !mu.TryLock() {
+		return nil
+	}
 	if *last == nil {
 		*last = &ProcessCPUSnapshot{at: now.UTC()}
 	}

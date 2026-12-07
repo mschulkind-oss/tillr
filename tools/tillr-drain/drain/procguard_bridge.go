@@ -29,6 +29,7 @@ type (
 	RunScratchProcessEntry  = procguard.RunScratchProcessEntry
 	RunScratchProcessFact   = procguard.RunScratchProcessFact
 	processCPUSnapshot      = procguard.ProcessCPUSnapshot
+	asyncProcessCPUTracker  = procguard.AsyncCPUTracker
 	survivingProcess        = procguard.SurvivingProcess
 	survivingProcessesError = procguard.SurvivingProcessesError
 	Worker                  = procguard.Worker
@@ -124,7 +125,7 @@ func (s *ProcessSteps) applyHeavyPriority(ctx context.Context, cmd *exec.Cmd) er
 }
 
 func (l *Loop) primeProcessCPU() {
-	procguard.PrimeProcessCPU(&l.processCPUMu, &l.lastProcessCPU, l.procRoot, l.selfPID, l.cfg.Now())
+	procguard.PrimeProcessCPU(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.procRoot, l.selfPID, l.cfg.Now())
 }
 
 func (l *Loop) processCPUSessionInfo() (string, bool) {
@@ -134,17 +135,29 @@ func (l *Loop) processCPUSessionInfo() (string, bool) {
 }
 
 func (l *Loop) sweepStaleTmpDirsIfDue() error {
-	return procguard.SweepStaleTmpDirsIfDue(&l.processCPUMu, &l.lastProcessCPU, l.cfg.TmpUsagePath, l.cfg.Now())
+	return procguard.SweepStaleTmpDirsIfDue(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.cfg.TmpUsagePath, l.cfg.Now())
+}
+
+func (l *Loop) processCPUParams(at time.Time) procguard.CPUTrackerParams {
+	return procguard.CPUTrackerParams{
+		ProcRoot: l.procRoot, SelfPID: l.selfPID,
+		TmpPath: l.cfg.TmpUsagePath, TmpStatfs: l.cfg.TmpUsageStatfs,
+		LaneRoot: l.cfg.LaneRoot, InFlightRunIDs: l.inFlightRunIDs,
+		Now: l.cfg.Now, At: at, StorePath: l.cfg.Store, SessionInfo: l.processCPUSessionInfo,
+		SessionOptions: l.sessionOptions, Reportf: l.reportf,
+	}
 }
 
 func (l *Loop) recordProcessCPUIfDue(ctx context.Context) {
-	procguard.RecordProcessCPUIfDue(ctx, procguard.CPUTrackerParams{
-		Mu: &l.processCPUMu, Last: &l.lastProcessCPU, ProcRoot: l.procRoot, SelfPID: l.selfPID,
-		TmpPath: l.cfg.TmpUsagePath, TmpStatfs: l.cfg.TmpUsageStatfs,
-		LaneRoot: l.cfg.LaneRoot, InFlightRunIDs: l.inFlightRunIDs,
-		Now: l.cfg.Now, StorePath: l.cfg.Store, SessionInfo: l.processCPUSessionInfo,
-		SessionOptions: l.sessionOptions, Reportf: l.reportf,
-	})
+	l.processCPUTelemetry.Trigger(ctx, l.processCPUParams(l.cfg.Now().UTC()))
+}
+
+func (l *Loop) recordProcessCPUSync(ctx context.Context) {
+	l.processCPUTelemetry.RunSync(ctx, l.processCPUParams(l.cfg.Now().UTC()))
+}
+
+func (l *Loop) waitProcessCPU() {
+	l.processCPUTelemetry.Wait()
 }
 
 func examinationRunIDs(work *pendingWork) []string {

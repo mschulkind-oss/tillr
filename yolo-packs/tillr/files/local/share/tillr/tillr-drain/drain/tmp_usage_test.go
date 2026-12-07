@@ -106,6 +106,7 @@ func TestTmpUsageActivePassCadenceAndIdleExclusion(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if events := readTmpUsageEvents(t, f.storePath); len(events) != 0 {
 		t.Fatalf("expected 0 %s events at baseline t0, got %+v", TmpUsageKind, events)
 	}
@@ -115,6 +116,7 @@ func TestTmpUsageActivePassCadenceAndIdleExclusion(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if events := readTmpUsageEvents(t, f.storePath); len(events) != 0 {
 		t.Fatalf("expected 0 %s events at +30s, got %+v", TmpUsageKind, events)
 	}
@@ -124,6 +126,7 @@ func TestTmpUsageActivePassCadenceAndIdleExclusion(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	events := readTmpUsageEvents(t, f.storePath)
 	if len(events) != 1 {
 		t.Fatalf("expected 1 %s event at +1m, got %d", TmpUsageKind, len(events))
@@ -140,6 +143,7 @@ func TestTmpUsageActivePassCadenceAndIdleExclusion(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if events := readTmpUsageEvents(t, f.storePath); len(events) != 2 {
 		t.Fatalf("expected 2 %s events at +2m, got %d", TmpUsageKind, len(events))
 	}
@@ -263,6 +267,7 @@ func TestTmpUsageLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	// Advance 1 minute while store is busy; should log and not fail.
 	now = now.Add(time.Minute)
 	l.recordProcessCPUIfDue(context.Background())
+	l.waitProcessCPU()
 
 	holdCancel()
 	<-released
@@ -279,6 +284,7 @@ func TestTmpUsageLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 
 	// Next call after lock release should succeed.
 	l.recordProcessCPUIfDue(context.Background())
+	l.waitProcessCPU()
 	if got := readTmpUsageEvents(t, f.storePath); len(got) != 1 {
 		t.Fatalf("expected 1 %s event after lock release, got %d", TmpUsageKind, len(got))
 	}
@@ -330,6 +336,7 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if _, err := os.Stat(deadDir1); err != nil {
 		t.Fatalf("expected %q to remain at baseline t0, got %v", deadDir1, err)
 	}
@@ -339,6 +346,7 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if _, err := os.Stat(deadDir1); err != nil {
 		t.Fatalf("expected %q to remain at +30s, got %v", deadDir1, err)
 	}
@@ -348,6 +356,7 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if _, err := os.Stat(deadDir1); !os.IsNotExist(err) {
 		t.Fatalf("expected dead-PID dir %q to be reaped at +1m, got err=%v", deadDir1, err)
 	}
@@ -364,6 +373,7 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
+	l.waitProcessCPU()
 	if _, err := os.Stat(deadDir2); !os.IsNotExist(err) {
 		t.Fatalf("expected second dead-PID dir %q to be reaped at +2m, got err=%v", deadDir2, err)
 	}

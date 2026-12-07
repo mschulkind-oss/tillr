@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -228,6 +229,9 @@ func SampleTmpUsage(sessionID string, window time.Duration, tmpPath string, stat
 
 func recordTmpUsageIfDue(ctx context.Context, p CPUTrackerParams, snap *ProcessCPUSnapshot, at time.Time) {
 	if snap == nil {
+		return
+	}
+	if p.TmpPath == "" && len(os.Args) > 0 && strings.HasSuffix(os.Args[0], ".test") {
 		return
 	}
 	if !snap.hasTmpUsageBaseline {

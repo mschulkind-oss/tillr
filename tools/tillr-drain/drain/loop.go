@@ -596,8 +596,7 @@ type Loop struct {
 	lastLoopPassAt       time.Time
 	passTimer            *loopPassTimer
 	beforeRecordLoopPass func()
-	processCPUMu         sync.Mutex
-	lastProcessCPU       *processCPUSnapshot
+	processCPUTelemetry  asyncProcessCPUTracker
 	procRoot             string
 	selfPID              int
 	// keepWAL and walKeeper are the store's checkpoint owner, lastCheckpoint is the clock
@@ -1114,6 +1113,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			}
 			result, err = faultResult(result, heartbeatErr)
 		}
+		l.waitProcessCPU()
 	}()
 	// Deferred calls run last-first: the end-runs sweep below runs after the
 	// examinations are cancelled and drained, so a wall continuation an

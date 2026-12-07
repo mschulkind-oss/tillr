@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -78,6 +79,8 @@ type procSample struct {
 type ProcessCPUSnapshot struct {
 	at                  time.Time
 	ticks               map[procIdentity]uint64
+	hasCPUBaseline      bool
+	sampling            bool
 	lastCgroupPidsAt    time.Time
 	hasCgroupBaseline   bool
 	lastForkFailuresMax int64
@@ -89,6 +92,60 @@ type ProcessCPUSnapshot struct {
 	hasRunScratchScan   bool
 	runScratchSeeded    bool
 	activeScratchRuns   map[string]scratchRunState
+}
+
+func (s *ProcessCPUSnapshot) cloneForSampling() ProcessCPUSnapshot {
+	cp := *s
+	if s.ticks != nil {
+		cp.ticks = make(map[procIdentity]uint64, len(s.ticks))
+		for k, v := range s.ticks {
+			cp.ticks[k] = v
+		}
+	}
+	if s.activeScratchRuns != nil {
+		cp.activeScratchRuns = make(map[string]scratchRunState, len(s.activeScratchRuns))
+		for k, v := range s.activeScratchRuns {
+			cp.activeScratchRuns[k] = v
+		}
+	}
+	return cp
+}
+
+// AsyncCPUTracker coordinates non-blocking periodic telemetry sampling so a slow
+// sampler, busy store write, or contended mutex never stalls a drain loop pass.
+type AsyncCPUTracker struct {
+	Mu      sync.Mutex
+	Last    *ProcessCPUSnapshot
+	running atomic.Bool
+	wg      sync.WaitGroup
+}
+
+func (a *AsyncCPUTracker) Trigger(ctx context.Context, p CPUTrackerParams) {
+	if !a.running.CompareAndSwap(false, true) {
+		return
+	}
+	p.Mu = &a.Mu
+	p.Last = &a.Last
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer a.running.Store(false)
+		RecordProcessCPUIfDue(ctx, p)
+	}()
+}
+
+func (a *AsyncCPUTracker) RunSync(ctx context.Context, p CPUTrackerParams) {
+	if !a.running.CompareAndSwap(false, true) {
+		return
+	}
+	defer a.running.Store(false)
+	p.Mu = &a.Mu
+	p.Last = &a.Last
+	RecordProcessCPUIfDue(ctx, p)
+}
+
+func (a *AsyncCPUTracker) Wait() {
+	a.wg.Wait()
 }
 
 // CPUTrackerParams provides the loop state and callbacks needed by RecordProcessCPUIfDue.
@@ -103,6 +160,7 @@ type CPUTrackerParams struct {
 	InFlightRunIDs func() map[string]bool
 	SelfPID        int
 	Now            func() time.Time
+	At             time.Time
 	StorePath      string
 	SessionInfo    func() (id string, initialized bool)
 	SessionOptions []store.OpenOption
@@ -126,7 +184,7 @@ func resolveSelfPID(selfPID int) int {
 func PrimeProcessCPU(mu *sync.Mutex, last **ProcessCPUSnapshot, procRoot string, selfPID int, now time.Time) {
 	mu.Lock()
 	defer mu.Unlock()
-	if *last != nil {
+	if *last != nil && (*last).hasCPUBaseline {
 		return
 	}
 	at := now.UTC()
@@ -136,6 +194,9 @@ func PrimeProcessCPU(mu *sync.Mutex, last **ProcessCPUSnapshot, procRoot string,
 		snap.hasTmpUsageBaseline = true
 		snap.lastTmpSweepAt = at
 		snap.hasTmpSweepBaseline = true
+		if *last != nil {
+			snap.sampling = (*last).sampling
+		}
 		*last = snap
 	}
 }
@@ -145,27 +206,51 @@ func PrimeProcessCPU(mu *sync.Mutex, last **ProcessCPUSnapshot, procRoot string,
 // baseline ticks without appending an event; write errors are logged and never stop
 // the loop.
 func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
-	p.Mu.Lock()
-	defer p.Mu.Unlock()
-
 	procRoot := resolveProcRoot(p.ProcRoot)
 	selfPID := resolveSelfPID(p.SelfPID)
-	at := p.Now().UTC()
+	at := p.At.UTC()
+	if p.At.IsZero() {
+		at = p.Now().UTC()
+	}
+
+	p.Mu.Lock()
 	if *p.Last == nil {
-		if samples, ok := readProcessCPUSamples(procRoot, selfPID); ok {
-			*p.Last = snapshotFromSamples(at, samples)
-		} else {
-			*p.Last = &ProcessCPUSnapshot{at: at}
-		}
-		recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
-		recordTmpUsageIfDue(ctx, p, *p.Last, at)
-		recordRunScratchProcessesIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
+		*p.Last = &ProcessCPUSnapshot{}
+	}
+	if (*p.Last).sampling {
+		p.Mu.Unlock()
 		return
 	}
-	recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
-	recordTmpUsageIfDue(ctx, p, *p.Last, at)
-	recordRunScratchProcessesIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
-	elapsed := at.Sub((*p.Last).at)
+	(*p.Last).sampling = true
+	snap := (*p.Last).cloneForSampling()
+	p.Mu.Unlock()
+
+	defer func() {
+		p.Mu.Lock()
+		snap.lastTmpSweepAt = (*p.Last).lastTmpSweepAt
+		snap.hasTmpSweepBaseline = (*p.Last).hasTmpSweepBaseline
+		snap.sampling = false
+		*(*p.Last) = snap
+		p.Mu.Unlock()
+	}()
+
+	if !snap.hasCPUBaseline {
+		if samples, ok := readProcessCPUSamples(procRoot, selfPID); ok {
+			snap.at = at
+			snap.ticks = ticksFromSamples(samples)
+		} else {
+			snap.at = at
+		}
+		snap.hasCPUBaseline = true
+		recordCgroupPidsIfDue(ctx, p, &snap, procRoot, selfPID, at)
+		recordTmpUsageIfDue(ctx, p, &snap, at)
+		recordRunScratchProcessesIfDue(ctx, p, &snap, procRoot, selfPID, at)
+		return
+	}
+	recordCgroupPidsIfDue(ctx, p, &snap, procRoot, selfPID, at)
+	recordTmpUsageIfDue(ctx, p, &snap, at)
+	recordRunScratchProcessesIfDue(ctx, p, &snap, procRoot, selfPID, at)
+	elapsed := at.Sub(snap.at)
 	if elapsed < processCPUInterval || p.StorePath == "" {
 		return
 	}
@@ -179,7 +264,7 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		id = "loop"
 	}
 
-	fact := buildProcessCPUFact(id, elapsed, *p.Last, samples)
+	fact := buildProcessCPUFact(id, elapsed, &snap, samples)
 	body, err := json.Marshal(fact)
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
@@ -215,27 +300,20 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		}
 		return
 	}
-	next := snapshotFromSamples(at, samples)
-	next.lastCgroupPidsAt = (*p.Last).lastCgroupPidsAt
-	next.hasCgroupBaseline = (*p.Last).hasCgroupBaseline
-	next.lastForkFailuresMax = (*p.Last).lastForkFailuresMax
-	next.lastTmpUsageAt = (*p.Last).lastTmpUsageAt
-	next.hasTmpUsageBaseline = (*p.Last).hasTmpUsageBaseline
-	next.lastTmpSweepAt = (*p.Last).lastTmpSweepAt
-	next.hasTmpSweepBaseline = (*p.Last).hasTmpSweepBaseline
-	next.lastRunScratchAt = (*p.Last).lastRunScratchAt
-	next.hasRunScratchScan = (*p.Last).hasRunScratchScan
-	next.runScratchSeeded = (*p.Last).runScratchSeeded
-	next.activeScratchRuns = (*p.Last).activeScratchRuns
-	*p.Last = next
+	snap.at = at
+	snap.ticks = ticksFromSamples(samples)
 }
 
-func snapshotFromSamples(at time.Time, samples []procSample) *ProcessCPUSnapshot {
+func ticksFromSamples(samples []procSample) map[procIdentity]uint64 {
 	ticks := make(map[procIdentity]uint64, len(samples))
 	for _, s := range samples {
 		ticks[procIdentity{pid: s.pid, startTime: s.startTime}] = s.ticks
 	}
-	return &ProcessCPUSnapshot{at: at, ticks: ticks}
+	return ticks
+}
+
+func snapshotFromSamples(at time.Time, samples []procSample) *ProcessCPUSnapshot {
+	return &ProcessCPUSnapshot{at: at, ticks: ticksFromSamples(samples), hasCPUBaseline: true}
 }
 
 func buildProcessCPUFact(sessionID string, elapsed time.Duration, prev *ProcessCPUSnapshot, samples []procSample) ProcessCPUFact {
