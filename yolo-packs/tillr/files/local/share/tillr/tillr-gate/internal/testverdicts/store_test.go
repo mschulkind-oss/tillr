@@ -132,3 +132,21 @@ func TestOpenResolvesGitCommonDirAcrossWorktrees(t *testing.T) {
 		t.Fatalf("unexpected store dir %q", s1.Dir())
 	}
 }
+
+func TestUnitKeyWithBinarySensitivity(t *testing.T) {
+	if got := UnitKeyWithBinary("", "abc", ""); got != "" {
+		t.Fatalf("empty packageDigest should yield empty key, got %q", got)
+	}
+	if a, b := UnitKeyWithBinary("pkg", "", ""), UnitKey("pkg", ""); a != b {
+		t.Fatalf("empty binaryDigest should match UnitKey: %q vs %q", a, b)
+	}
+	k1 := UnitKeyWithBinary("pkg", "bin1", "")
+	k2 := UnitKeyWithBinary("pkg", "bin2", "")
+	k3 := UnitKeyWithBinary("pkg", "bin1", "")
+	if k1 == k2 {
+		t.Fatalf("different binary digests produced same key %q", k1)
+	}
+	if k1 != k3 {
+		t.Fatalf("identical inputs produced different keys %q vs %q", k1, k3)
+	}
+}

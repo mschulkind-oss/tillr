@@ -1,6 +1,8 @@
 package shards
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -18,6 +21,9 @@ import (
 	"strings"
 	"sync"
 )
+
+// TargetShardDuration is the target runtime in seconds for duration-balanced shards.
+const TargetShardDuration = 25.0
 
 var cacheOutputLineRe = regexp.MustCompile(`(?m)^(?:ok|FAIL|\?)\s`)
 
@@ -67,8 +73,33 @@ func RunCachedGroup(
 ) ([]TestEvent, string, error) {
 	return runCachedGroupWithLandlock(
 		pkg, cwd, names, index, scratchKey, durable, timeout,
-		baseEnv, gitValues, explicitScratch, edgeDigest, runPattern, opts, progress, nil,
+		baseEnv, gitValues, explicitScratch, edgeDigest, runPattern, opts, progress, nil, "",
 	)
+}
+
+func compileCachedTestBinary(module, pkg, outPath string, baseEnv map[string]string) (string, error) {
+	env := make(map[string]string, len(baseEnv)+2)
+	for k, v := range baseEnv {
+		env[k] = v
+	}
+	env["CGO_ENABLED"] = "0"
+	args := []string{"test", "-c", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg}
+	cmd := exec.Command("go", args...)
+	cmd.Dir = module
+	cmd.Env = EnvMapToSlice(env)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go test -c %s: %w: %s", pkg, err, strings.TrimSpace(string(out)))
+	}
+	f, err := os.Open(outPath)
+	if err != nil {
+		return "", fmt.Errorf("open compiled binary %s: %w", outPath, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("hash compiled binary %s: %w", outPath, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func runCachedGroupWithLandlock(
@@ -83,18 +114,22 @@ func runCachedGroupWithLandlock(
 	opts RunOptions,
 	progress *ProgressTracker,
 	llOpts *landlock.PolicyOptions,
+	compiledBinary string,
 ) ([]TestEvent, string, error) {
 	opts = opts.normalized()
 	label := fmt.Sprintf("%s shard %d", pkg, index)
-	command := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1"}
-	if !opts.Parallel {
-		command = append(command, "-parallel", "1")
-	}
-	if runPattern != "" {
-		command = append(command, "-run", runPattern)
-	}
-	if skip := opts.Disabled.SkipFor(pkg); skip != "" {
-		command = append(command, "-skip", skip)
+	var command []string
+	if compiledBinary == "" {
+		command = []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1"}
+		if !opts.Parallel {
+			command = append(command, "-parallel", "1")
+		}
+		if runPattern != "" {
+			command = append(command, "-run", runPattern)
+		}
+		if skip := opts.Disabled.SkipFor(pkg); skip != "" {
+			command = append(command, "-skip", skip)
+		}
 	}
 
 	scratchDir, scratchCleanup, err := AcquireInvocationScratch(durable, scratchKey)
@@ -123,7 +158,7 @@ func runCachedGroupWithLandlock(
 	} else {
 		delete(env, "TILLR_GATE_EDGE_INPUTS")
 	}
-	if opts.linkCacheDir != "" && opts.ExePath != "" {
+	if compiledBinary == "" && opts.linkCacheDir != "" && opts.ExePath != "" {
 		env[LinkCacheDirEnv] = opts.linkCacheDir
 		command = append(command, "-toolexec", quotedLinkCacheCommand(opts.ExePath))
 	} else {
@@ -131,6 +166,12 @@ func runCachedGroupWithLandlock(
 	}
 	if llOpts != nil && opts.ExePath != "" {
 		polOpts := *llOpts
+		if compiledBinary != "" {
+			rp := make([]string, len(polOpts.ReadPaths)+1)
+			copy(rp, polOpts.ReadPaths)
+			rp[len(polOpts.ReadPaths)] = compiledBinary
+			polOpts.ReadPaths = rp
+		}
 		polOpts.ScratchDir = scratchDir
 		if gc := env["GOCACHE"]; gc != "" {
 			polOpts.GoCacheDir = gc
@@ -156,9 +197,28 @@ func runCachedGroupWithLandlock(
 		if !strings.Contains(env["GOFLAGS"], "-buildvcs=") {
 			env["GOFLAGS"] = strings.TrimSpace(env["GOFLAGS"] + " -buildvcs=false")
 		}
-		command = append(command, "-exec", landlock.QuotedExecCommand(opts.ExePath))
+		if compiledBinary == "" {
+			command = append(command, "-exec", landlock.QuotedExecCommand(opts.ExePath))
+		}
 	}
-	command = append(command, pkg)
+	if compiledBinary != "" {
+		command = []string{"go", "tool", "test2json", "-t", "-p", pkg}
+		if llOpts != nil && opts.ExePath != "" {
+			command = append(command, opts.ExePath, landlock.ExecFace)
+		}
+		command = append(command, compiledBinary, "-test.v=test2json", "-test.count=1", "-test.timeout="+timeout)
+		if !opts.Parallel {
+			command = append(command, "-test.parallel=1")
+		}
+		if runPattern != "" {
+			command = append(command, "-test.run="+runPattern)
+		}
+		if skip := opts.Disabled.SkipFor(pkg); skip != "" {
+			command = append(command, "-test.skip="+skip)
+		}
+	} else {
+		command = append(command, pkg)
+	}
 
 	outFile, err := os.CreateTemp(scratchDir, "cached-out-*")
 	if err != nil {
@@ -471,12 +531,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			digestCache.Disabled = goaffected.NewDisabledTestsForModule(modRel, opts.Disabled.ByPackage())
 		}
 	}
-	unitKeyFor := func(importPath string, activeTests []string) string {
+	unitKeyFor := func(importPath string, activeTests []string, binaryDigest string) string {
 		if tvStore == nil || gaGraph == nil || gaEdges == nil {
 			return ""
 		}
 		dig := goaffected.ComputePackageVerdictDigest(repoRoot, importPath, gaGraph, gaEdges, activeTests, digestCache)
-		return testverdicts.UnitKey(dig, "")
+		return testverdicts.UnitKeyWithBinary(dig, binaryDigest, "")
 	}
 
 	var goCacheDir, goRootDir, goModCacheDir string
@@ -512,16 +572,19 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 
 	type cachedJob struct {
-		ip         string
-		names      []string
-		unitTests  []string
-		shardIdx   int
-		scratchKey string
-		edgeDigest string
-		runPattern string
-		unitKey    string
-		llOpts     *landlock.PolicyOptions
-		parallel   bool
+		ip             string
+		dir            string
+		names          []string
+		unitTests      []string
+		shardIdx       int
+		scratchKey     string
+		edgeDigest     string
+		runPattern     string
+		unitKey        string
+		compiledBinary string
+		binaryDigest   string
+		llOpts         *landlock.PolicyOptions
+		parallel       bool
 	}
 	var jobs []cachedJob
 	plannedGroups := make(map[string]int)
@@ -553,7 +616,49 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			progress.RecordPackage("discovered " + ip)
 		}
 
-		if len(names) < ShardThreshold || count <= 1 {
+		hasEdgeTest := false
+		var nonEdge []string
+		for _, n := range names {
+			if n == "TestEdgeInputs" {
+				hasEdgeTest = true
+			} else {
+				nonEdge = append(nonEdge, n)
+			}
+		}
+
+		pkgDurations := durations[ip]
+		shardCount := 1
+		if count > 1 {
+			if len(pkgDurations) > 0 {
+				estTotal := 0.0
+				for _, n := range nonEdge {
+					d := 0.1
+					if v, ok := pkgDurations[n]; ok {
+						d = v
+					}
+					estTotal += d
+				}
+				if len(nonEdge) >= 2 && estTotal >= TargetShardDuration {
+					shardCount = int(math.Ceil(estTotal / TargetShardDuration))
+					if shardCount < 2 {
+						shardCount = 2
+					}
+					if shardCount > len(nonEdge) {
+						shardCount = len(nonEdge)
+					}
+				}
+			} else if len(names) >= ShardThreshold {
+				shardCount = count
+				if calc := len(nonEdge) / 125; calc > shardCount {
+					shardCount = calc
+				}
+				if shardCount > MaxShards {
+					shardCount = MaxShards
+				}
+			}
+		}
+
+		if shardCount <= 1 {
 			plannedGroups[ip] = 1
 			runPattern := ""
 			if len(names) == 0 {
@@ -564,35 +669,20 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			jobs = append(jobs, cachedJob{
 				parallel:   pkgParallel,
 				ip:         ip,
+				dir:        pkg.Dir,
 				names:      names,
 				unitTests:  nil,
 				shardIdx:   0,
 				scratchKey: ip,
 				edgeDigest: digestFor(ip, nil),
 				runPattern: runPattern,
-				unitKey:    unitKeyFor(ip, nil),
+				unitKey:    unitKeyFor(ip, nil, ""),
 				llOpts:     landlockOptsFor(pkg.Dir, ip, nil),
 			})
 			continue
 		}
 
-		hasEdgeTest := false
-		var nonEdge []string
-		for _, n := range names {
-			if n == "TestEdgeInputs" {
-				hasEdgeTest = true
-			} else {
-				nonEdge = append(nonEdge, n)
-			}
-		}
-		shardCount := count
-		if calc := len(nonEdge) / 125; calc > shardCount {
-			shardCount = calc
-		}
-		if shardCount > MaxShards {
-			shardCount = MaxShards
-		}
-		buckets := Assign(nonEdge, durations[ip], shardCount)
+		buckets := Assign(nonEdge, pkgDurations, shardCount)
 		pkgJobCount := 0
 		for shardIdx, bucket := range buckets {
 			if len(bucket) == 0 {
@@ -606,18 +696,85 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			jobs = append(jobs, cachedJob{
 				parallel:   pkgParallel,
 				ip:         ip,
+				dir:        pkg.Dir,
 				names:      shardNames,
 				unitTests:  bucket,
 				shardIdx:   shardIdx,
 				scratchKey: fmt.Sprintf("%s#shard-%d", ip, shardIdx),
 				edgeDigest: digestFor(ip, bucket),
 				runPattern: pattern,
-				unitKey:    unitKeyFor(ip, bucket),
+				unitKey:    unitKeyFor(ip, bucket, ""),
 				llOpts:     landlockOptsFor(pkg.Dir, ip, bucket),
 			})
 			pkgJobCount++
 		}
 		plannedGroups[ip] = pkgJobCount
+	}
+
+	maxWorkers := count
+	if maxWorkers < 4 {
+		maxWorkers = 4
+	}
+
+	type compiledPkg struct {
+		binary string
+		digest string
+		err    error
+	}
+	compiledPkgs := make(map[string]compiledPkg)
+	if tvStore != nil && opts.runCachedGroupFn == nil {
+		var shardedIPs []string
+		for ip, n := range plannedGroups {
+			if n >= 2 {
+				shardedIPs = append(shardedIPs, ip)
+			}
+		}
+		sort.Strings(shardedIPs)
+		if len(shardedIPs) > 0 {
+			binCacheRoot, bcErr := os.MkdirTemp(durable, ".go-shards-bin-*")
+			if bcErr == nil {
+				defer os.RemoveAll(binCacheRoot)
+			}
+			compileWorkers := maxWorkers
+			if len(shardedIPs) < compileWorkers {
+				compileWorkers = len(shardedIPs)
+			}
+			compileCh := make(chan int, len(shardedIPs))
+			for idx := range shardedIPs {
+				compileCh <- idx
+			}
+			close(compileCh)
+			var compileMu sync.Mutex
+			var compileWG sync.WaitGroup
+			for w := 0; w < compileWorkers; w++ {
+				compileWG.Add(1)
+				go func() {
+					defer compileWG.Done()
+					for idx := range compileCh {
+						ip := shardedIPs[idx]
+						if bcErr != nil {
+							compileMu.Lock()
+							compiledPkgs[ip] = compiledPkg{err: fmt.Errorf("create binary cache dir: %w", bcErr)}
+							compileMu.Unlock()
+							continue
+						}
+						binPath := filepath.Join(binCacheRoot, fmt.Sprintf("pkg-%d.test", idx))
+						dig, cerr := compileCachedTestBinary(module, ip, binPath, baseEnv)
+						compileMu.Lock()
+						compiledPkgs[ip] = compiledPkg{binary: binPath, digest: dig, err: cerr}
+						compileMu.Unlock()
+					}
+				}()
+			}
+			compileWG.Wait()
+			for i := range jobs {
+				if cp, ok := compiledPkgs[jobs[i].ip]; ok && cp.err == nil {
+					jobs[i].compiledBinary = cp.binary
+					jobs[i].binaryDigest = cp.digest
+					jobs[i].unitKey = unitKeyFor(jobs[i].ip, jobs[i].unitTests, cp.digest)
+				}
+			}
+		}
 	}
 
 	type jobResult struct {
@@ -638,6 +795,9 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		pkgSeq := 0
 		for ip, n := range plannedGroups {
 			if n > 1 {
+				if _, precompiled := compiledPkgs[ip]; precompiled {
+					continue
+				}
 				dir := filepath.Join(linkCacheRoot, fmt.Sprintf("pkg-%d", pkgSeq))
 				pkgSeq++
 				if os.MkdirAll(dir, 0o755) == nil {
@@ -651,10 +811,6 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		remainingByPkg[job.ip]++
 	}
 
-	maxWorkers := count
-	if maxWorkers < 4 {
-		maxWorkers = 4
-	}
 	sem := make(chan struct{}, maxWorkers)
 
 	resCh := make(chan jobResult, len(jobs))
@@ -670,6 +826,15 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		jobOpts.Parallel = job.parallel
 		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()
+			if cp, ok := compiledPkgs[j.ip]; ok && cp.err != nil {
+				resCh <- jobResult{
+					jobIndex: idx,
+					ip:       j.ip,
+					shardIdx: j.shardIdx,
+					err:      &ShardError{Message: cp.err.Error()},
+				}
+				return
+			}
 			if tvStore != nil && j.unitKey != "" {
 				if ok, _, _ := tvStore.HasReusablePass(j.unitKey); ok {
 					resCh <- jobResult{
@@ -694,32 +859,38 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress,
 				)
 			} else {
+				jobCwd := module
+				if j.compiledBinary != "" && j.dir != "" {
+					jobCwd = j.dir
+				}
 				evs, gc, rerr = runCachedGroupWithLandlock(
-					j.ip, module, j.names, j.shardIdx, j.scratchKey,
+					j.ip, jobCwd, j.names, j.shardIdx, j.scratchKey,
 					durable, timeout, baseEnv, gitValues,
-					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress, j.llOpts,
+					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress, j.llOpts, j.compiledBinary,
 				)
 			}
 			contradicted := false
 			if canWriteShared && tvStore != nil && j.unitKey != "" {
 				if rerr == nil {
 					_ = tvStore.RecordPass(j.unitKey, testverdicts.Verdict{
-						Context:  "shards",
-						Module:   modRel,
-						Package:  j.ip,
-						Tests:    j.unitTests,
-						Disabled: opts.Disabled.ByPackage()[j.ip],
-						Landlock: true,
+						Context:      "shards",
+						Module:       modRel,
+						Package:      j.ip,
+						BinaryDigest: j.binaryDigest,
+						Tests:        j.unitTests,
+						Disabled:     opts.Disabled.ByPackage()[j.ip],
+						Landlock:     true,
 					})
 				} else {
 					var cErr error
 					contradicted, cErr = tvStore.RecordFail(j.unitKey, testverdicts.Verdict{
-						Context:  "shards",
-						Module:   modRel,
-						Package:  j.ip,
-						Tests:    j.unitTests,
-						Disabled: opts.Disabled.ByPackage()[j.ip],
-						Landlock: true,
+						Context:      "shards",
+						Module:       modRel,
+						Package:      j.ip,
+						BinaryDigest: j.binaryDigest,
+						Tests:        j.unitTests,
+						Disabled:     opts.Disabled.ByPackage()[j.ip],
+						Landlock:     true,
 					})
 					if cErr == nil && contradicted {
 						fmt.Fprintf(os.Stderr, "go-test-shards: contradiction on %s (pass+fail on unit key %s)\n", j.ip, j.unitKey)

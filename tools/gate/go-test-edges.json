@@ -444,6 +444,7 @@
         "TestGitShimBypassAndAutoMaintenanceOff",
         "TestGoAffectedFailsWhenTestRunsUvxEvenWithUvxOnHostPath",
         "TestGoTmpdirInsideSlotScratchAndCleanedOnSignal",
+        "TestMultiShardLinkDeduplicationPreservesCachedHits",
         "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled",
         "TestStalledRunPrintsNothingWithoutTestEvents",
@@ -508,7 +509,8 @@
     ],
     "read_tests": {
       "config/tillr/backend-policy.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestSelectionRules"
       ],
       "config/tillr/commands.json": [
         "TestNoLeftoverProcessesAfterCheckFinishes"
@@ -518,6 +520,7 @@
       ],
       "config/tillr/gate-policy.json": [
         "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
         "TestResolveDeferredPackagesPreGateBudgetAndRepo"
       ],
       "config/tillr/plan-guidance.md": [
@@ -528,7 +531,10 @@
       ],
       "tools/gate/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCrossModuleSourceScanningEdges",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/gate/checks/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
@@ -559,59 +565,96 @@
         "TestStreamsProgressLinesBeforeRunEnds"
       ],
       "tools/go-test-durations.json": [
-        "TestResolveDeferredPackagesPreGateBudgetAndRepo"
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestResolveDeferredPackagesPreGateBudgetAndRepo",
+        "TestSelectionRules"
       ],
       "tools/tillr-cli/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-drain/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCrossModuleSourceScanningEdges",
+        "TestDrainSubpackageIsolation",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestSelectAffectedPackagesContractConsumers",
+        "TestSelectionRules"
       ],
       "tools/tillr-gate/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCrossModuleSourceScanningEdges",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-item/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-land/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-loop/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
         "TestEdgesFileHonestAndEnvRead"
       ],
       "tools/tillr-loop/drain-argv.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestSelectionRules"
       ],
       "tools/tillr-roll/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
         "TestEdgesFileHonestAndEnvRead"
       ],
       "tools/tillr-run/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-run/backends/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestSelectionRules"
       ],
       "tools/tillr-store/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr-trace/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
         "TestEdgesFileHonestAndEnvRead"
       ],
       "tools/tillr-view/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCrossModuleSourceScanningEdges",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectAffectedPackagesContractConsumers",
+        "TestSelectionRules"
       ],
       "tools/tillr-watch/": [
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
-        "TestEdgesFileHonestAndEnvRead"
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCrossModuleSourceScanningEdges",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectionRules"
       ],
       "tools/tillr/examples/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestSelectionRules"
       ],
       "yolo-packs/tillr/pack.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestSelectionRules"
       ],
       "yolo-packs/tillr/programs/": [
         "TestNoLeftoverProcessesAfterCheckFinishes"

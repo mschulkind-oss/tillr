@@ -26,18 +26,19 @@ const (
 // Verdict is one content-keyed test unit pass or fail record under
 // <git-common-dir>/tillr-gate/test-verdicts/.
 type Verdict struct {
-	Format   int      `json:"format"`
-	Key      string   `json:"key"`
-	Result   string   `json:"result"`
-	Context  string   `json:"context,omitempty"`
-	Module   string   `json:"module,omitempty"`
-	Package  string   `json:"package"`
-	Tests    []string `json:"tests,omitempty"`
-	Disabled []string `json:"disabled,omitempty"`
-	Landlock bool     `json:"landlock,omitempty"`
-	Time     string   `json:"time"`
-	Commit   string   `json:"commit,omitempty"`
-	Output   string   `json:"output,omitempty"`
+	Format       int      `json:"format"`
+	Key          string   `json:"key"`
+	Result       string   `json:"result"`
+	Context      string   `json:"context,omitempty"`
+	Module       string   `json:"module,omitempty"`
+	Package      string   `json:"package"`
+	BinaryDigest string   `json:"binary_digest,omitempty"`
+	Tests        []string `json:"tests,omitempty"`
+	Disabled     []string `json:"disabled,omitempty"`
+	Landlock     bool     `json:"landlock,omitempty"`
+	Time         string   `json:"time"`
+	Commit       string   `json:"commit,omitempty"`
+	Output       string   `json:"output,omitempty"`
 }
 
 // Tombstone marks a unit key forgotten at Time; any verdict written at or before
@@ -259,6 +260,28 @@ func UnitKey(packageDigest, sandboxPolicyVersion string) string {
 	h := sha256.New()
 	h.Write([]byte("unit-verdict-v1\x00"))
 	h.Write([]byte(packageDigest))
+	h.Write([]byte{0})
+	h.Write([]byte(sandboxPolicyVersion))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// UnitKeyWithBinary computes the canonical content-keyed test unit identifier from a
+// package verdict digest, an optional compiled test binary digest, and sandbox policy version.
+func UnitKeyWithBinary(packageDigest, binaryDigest, sandboxPolicyVersion string) string {
+	if packageDigest == "" {
+		return ""
+	}
+	if binaryDigest == "" {
+		return UnitKey(packageDigest, sandboxPolicyVersion)
+	}
+	if sandboxPolicyVersion == "" {
+		sandboxPolicyVersion = "landlock-v1"
+	}
+	h := sha256.New()
+	h.Write([]byte("unit-verdict-v2\x00"))
+	h.Write([]byte(packageDigest))
+	h.Write([]byte{0})
+	h.Write([]byte(binaryDigest))
 	h.Write([]byte{0})
 	h.Write([]byte(sandboxPolicyVersion))
 	return hex.EncodeToString(h.Sum(nil))
