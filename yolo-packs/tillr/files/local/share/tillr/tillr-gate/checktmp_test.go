@@ -22,6 +22,7 @@ func tcDirs(t *testing.T) map[string]bool {
 }
 
 func TestCheckPrivateTmpIsRemovedAndNodeCacheDisabled(t *testing.T) {
+	t.Setenv("TILLR_RUN_TMPDIR", "")
 	dir := scratch(t, "checktmp")
 	probe := filepath.Join(dir, "probe")
 	script := `echo "$TMPDIR" > ` + probe + `; [ "$TMPDIR" = "$GOTMPDIR" ] || exit 3; [ "$NODE_DISABLE_COMPILE_CACHE" = 1 ] || exit 4
@@ -61,6 +62,7 @@ func TestCheckEnvOverrideKeepsExplicitTmp(t *testing.T) {
 }
 
 func TestCanceledCheckRemovesPrivateTmp(t *testing.T) {
+	t.Setenv("TILLR_RUN_TMPDIR", "")
 	dir := scratch(t, "checktmp-cancel")
 	ready := filepath.Join(dir, "ready")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -109,6 +111,7 @@ func TestWithCheckTmpExportsNotifyDirUnlessOverridden(t *testing.T) {
 }
 
 func TestFailingCheckPreservesBoundedDiagnosticArtifactsAndPassingWritesNone(t *testing.T) {
+	t.Setenv("TILLR_RUN_TMPDIR", "")
 	workDir := scratch(t, "checktmp-artifacts-work")
 	passLogs := scratch(t, "checktmp-artifacts-pass")
 	gotPass := runCheck(PlanCheck{
@@ -167,5 +170,55 @@ exit 2`
 	}
 	if total == 0 || total > maxCheckArtifactsBytes {
 		t.Fatalf("preserved bytes = %d, want in (0, %d]", total, maxCheckArtifactsBytes)
+	}
+}
+
+func TestCheckPrivateTmpUsesRunTmpDirWhenSet(t *testing.T) {
+	runTmp := scratch(t, "run-tmpdir")
+	t.Setenv("TILLR_RUN_TMPDIR", runTmp)
+
+	workDir := scratch(t, "checktmp-runtmp-work")
+	probe := filepath.Join(workDir, "probe")
+	before := tcDirs(t)
+	got := runCheck(PlanCheck{
+		CheckID: "runtmp",
+		Scope:   "change",
+		Command: []string{"sh", "-c", `printf '%s\n' "$TMPDIR" > ` + probe + `; [ "$TMPDIR" = "$GOTMPDIR" ] || exit 3; echo ok > "$TMPDIR/work"`},
+	}, workDir, workDir, 0)
+	if got.Result != ResultPass {
+		t.Fatalf("check with TILLR_RUN_TMPDIR: %+v", got)
+	}
+	body, err := os.ReadFile(probe)
+	if err != nil {
+		t.Fatalf("read probe: %v", err)
+	}
+	tmp := strings.TrimSpace(string(body))
+	wantPrefix := filepath.Join(runTmp, "tc-")
+	if !strings.HasPrefix(tmp, wantPrefix) {
+		t.Fatalf("TMPDIR = %q, want prefix %q", tmp, wantPrefix)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Fatalf("private tmp left behind: %v", err)
+	}
+	if after := tcDirs(t); len(after) != len(before) {
+		t.Fatalf("unexpected /tmp/tc-* dirs created: %v", after)
+	}
+
+	// Non-existent TILLR_RUN_TMPDIR falls back to /tmp/tc-*.
+	t.Setenv("TILLR_RUN_TMPDIR", filepath.Join(workDir, "missing-run-tmpdir"))
+	got = runCheck(PlanCheck{
+		CheckID: "runtmp-fallback",
+		Scope:   "change",
+		Command: []string{"sh", "-c", `printf '%s\n' "$TMPDIR" > ` + probe},
+	}, workDir, workDir, 0)
+	if got.Result != ResultPass {
+		t.Fatalf("check fallback: %+v", got)
+	}
+	body, err = os.ReadFile(probe)
+	if err != nil {
+		t.Fatalf("read fallback probe: %v", err)
+	}
+	if fallbackTmp := strings.TrimSpace(string(body)); !strings.HasPrefix(fallbackTmp, "/tmp/tc-") {
+		t.Fatalf("fallback TMPDIR = %q, want /tmp/tc-*", fallbackTmp)
 	}
 }

@@ -1080,10 +1080,21 @@ func preserveCheckTmpArtifacts(srcDir, destDir string, budget int64) int64 {
 
 var checkTmpSeq atomic.Uint64
 
-// makeCheckTmp creates the private /tmp/tc-<pid>-<seq> directory one check
-// gets as TMPDIR and GOTMPDIR; it returns "" when it cannot be made.
+// makeCheckTmp creates the private tc-<pid>-<seq> directory one check gets as
+// TMPDIR and GOTMPDIR; it returns "" when it cannot be made. When
+// TILLR_RUN_TMPDIR is set to an existing directory, the directory is created
+// inside it so outer-host tmp sweepers do not mistake an inner-namespace PID
+// for a dead host process. Otherwise it is created under /tmp.
 func makeCheckTmp() string {
-	dir := fmt.Sprintf("/tmp/tc-%d-%d", os.Getpid(), checkTmpSeq.Add(1))
+	parent := "/tmp"
+	if runTmp := strings.TrimSpace(os.Getenv("TILLR_RUN_TMPDIR")); runTmp != "" {
+		if abs, err := filepath.Abs(runTmp); err == nil {
+			if info, err := os.Stat(abs); err == nil && info.IsDir() {
+				parent = abs
+			}
+		}
+	}
+	dir := filepath.Join(parent, fmt.Sprintf("tc-%d-%d", os.Getpid(), checkTmpSeq.Add(1)))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return ""
 	}
