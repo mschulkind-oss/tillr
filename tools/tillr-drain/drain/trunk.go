@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
@@ -1730,6 +1731,51 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	if l.cfg.Root != "" {
 		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
 	}
+	var wm heavy.CheckWatermarks
+	if l.cfg.Root != "" {
+		if dir, err := heavy.Directory(ctx, l.cfg.Root); err == nil {
+			if _, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile)); statErr == nil {
+				if loaded, wmErr := heavy.ReadCheckWatermarks(ctx, l.cfg.Root, dir, l.cfg.Store, nil); wmErr == nil {
+					wm = loaded
+				}
+			}
+		}
+	}
+	supersededOpen := map[string]bool{}
+	if l.cfg.Root != "" && l.cfg.Store != "" && (greenSHA != "" || len(wm.Checks) > 0) {
+		type openFixerCandidate struct{ id, text string }
+		var candidates []openFixerCandidate
+		_ = l.readStore(ctx, func(r *store.Reader) error {
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			rows, err := r.Query(`SELECT i.item_id,i.state,COALESCE(c.text,'') FROM items i LEFT JOIN item_criteria c ON i.item_id=c.item_id AND c.criterion_id='trunk-green' WHERE i.item_id LIKE 'fixer-main-%'`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, state, text string
+				if err := rows.Scan(&id, &state, &text); err != nil {
+					return err
+				}
+				if !finishedState(declared.Parsed, state) {
+					candidates = append(candidates, openFixerCandidate{id: id, text: text})
+				}
+			}
+			return rows.Err()
+		})
+		for _, c := range candidates {
+			if (greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, c.id)) || fixerSupersededByWatermarks(ctx, l.cfg.Root, wm, c.id, c.text) {
+				supersededOpen[c.id] = true
+			}
+		}
+	}
+	incomingChecks := scopeChecks
+	if len(incomingChecks) == 0 {
+		incomingChecks = failing
+	}
 	checkLogs := l.snapshotCheckLogs(filepath.Join(".fixers", fixerID), filterCheckLogs(gate.CheckLogs, failing))
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -1764,7 +1810,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if finishedState(declared.Parsed, state) {
 				continue
 			}
-			if IsTrunkFixer(id) && greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
+			if supersededOpen[id] {
+				continue
+			}
+			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) {
 				continue
 			}
 			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
@@ -1980,38 +2029,68 @@ func (l *Loop) snapshotCheckLogs(location string, checkLogs map[string]string) m
 	return out
 }
 
-// trunkFixerOpen answers the open fixer id, or "" when the trunk is green.
-//
-// Open means a fixer item the store holds in a state that is not terminal. The planner
-// reads this once per tick and holds every ordinary item behind it: dispatching ordinary
-// work onto a red trunk would stage it from a base whose checks never passed, which is
-// the defect the whole file exists to prevent.
-func trunkFixerOpen(items []itemRow, declarations ...definition.Definition) string {
-	return trunkFixerOpenInRepo(context.Background(), "", items, declarations...)
-}
-
-func trunkFixerOpenInRepo(ctx context.Context, root string, items []itemRow, declarations ...definition.Definition) string {
-	def := defaultDefinition()
-	if len(declarations) != 0 {
-		def = declarations[0]
+func fixerSupersededByWatermarks(ctx context.Context, root string, wm heavy.CheckWatermarks, itemID, text string) bool {
+	if root == "" || len(wm.Checks) == 0 || !IsTrunkFixer(itemID) {
+		return false
 	}
-	greenSHA := ""
-	greenResolved := false
-	for _, item := range items {
-		if IsTrunkFixer(item.ItemID) && !finishedState(def, item.State) {
-			if !greenResolved {
-				greenResolved = true
-				if root != "" {
-					greenSHA, _ = resolveCommit(ctx, root, GreenRef)
-				}
+	sha := TrunkFixerSHA(itemID)
+	if sha == "" {
+		return false
+	}
+	red, err := resolveCommit(ctx, root, sha)
+	if err != nil || red == "" {
+		return false
+	}
+	checks := fixer.FixerRecordedChecks(text)
+	if len(checks) == 0 {
+		return false
+	}
+	for _, chk := range checks {
+		cw, ok := wm.Checks[chk]
+		if !ok || cw.Status != "green" || cw.GreenCommit == "" {
+			return false
+		}
+		if cw.GreenCommit != red {
+			ok, err := containsCommit(ctx, root, red, cw.GreenCommit)
+			if err != nil || !ok {
+				return false
 			}
-			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, root, greenSHA, item.ItemID) {
-				continue
-			}
-			return item.ItemID
 		}
 	}
-	return ""
+	return true
+}
+
+func blockedFixerExactRepeat(id, fixerID, text, redSHA string, incoming []string) bool {
+	if IsTrunkFixer(id) {
+		fixerSHA := TrunkFixerSHA(id)
+		redPrefix := TrunkFixerSHA(TrunkFixerID(redSHA))
+		if fixerSHA == "" || !strings.EqualFold(fixerSHA, redPrefix) {
+			return false
+		}
+	} else if id != fixerID {
+		return false
+	}
+	existing := fixer.FixerRecordedChecks(text)
+	if len(incoming) == 0 {
+		return len(existing) == 0
+	}
+	seenIncoming := make(map[string]bool, len(incoming))
+	for _, chk := range incoming {
+		chk = strings.TrimSpace(chk)
+		if chk == "" {
+			continue
+		}
+		seenIncoming[chk] = true
+		if !containsString(existing, chk) && !mechanicjob.Covers(text, chk) {
+			return false
+		}
+	}
+	for _, old := range existing {
+		if !seenIncoming[old] {
+			return false
+		}
+	}
+	return true
 }
 
 func fixerSupersededByGreenCommit(ctx context.Context, root, greenSHA, itemID string) bool {

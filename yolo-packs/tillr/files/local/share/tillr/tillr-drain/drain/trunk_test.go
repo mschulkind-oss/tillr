@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
@@ -104,24 +105,6 @@ func TestCheckWatchesIsStableAndDeduplicated(t *testing.T) {
 	want := []string{"src/a.go", "src/shared.go", "src/b.go"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CheckWatches = %v, want %v", got, want)
-	}
-}
-
-// An open fixer is the first fixer item the store holds in a non-terminal state; a landed
-// fixer releases the queue.
-func TestTrunkFixerOpenReadsOnlyNonTerminalFixers(t *testing.T) {
-	t.Parallel()
-	if got := trunkFixerOpen([]itemRow{{ItemID: "item_041", State: StateInQueue}}); got != "" {
-		t.Fatalf("an ordinary item was read as an open fixer: %q", got)
-	}
-	if got := trunkFixerOpen([]itemRow{{ItemID: "fixer-main-abc", State: StateLanded}}); got != "" {
-		t.Fatalf("a landed fixer still holds the queue: %q", got)
-	}
-	if got := trunkFixerOpen([]itemRow{
-		{ItemID: "item_041", State: StateInQueue},
-		{ItemID: "fixer-main-abc", State: StateInQueue},
-	}); got != "fixer-main-abc" {
-		t.Fatalf("an open fixer was not found: %q", got)
 	}
 }
 
@@ -242,18 +225,6 @@ func TestBlockedSupersededFixerAutoResolvesAndAllowsNewFixer(t *testing.T) {
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "newer red tip")
 	newRed := runGit(t, f.root, "rev-parse", TrunkRef)
 	newFixer := TrunkFixerID(newRed)
-
-	// trunkFixerOpenInRepo ignores the superseded blocked fixer, while still
-	// reporting a non-superseded fixer.
-	if got := trunkFixerOpenInRepo(ctx, f.root, []itemRow{{ItemID: oldFixer, State: StateBlocked}}); got != "" {
-		t.Fatalf("trunkFixerOpenInRepo returned superseded blocked fixer %q, want empty", got)
-	}
-	if got := trunkFixerOpenInRepo(ctx, f.root, []itemRow{
-		{ItemID: oldFixer, State: StateBlocked},
-		{ItemID: newFixer, State: StateBlocked},
-	}); got != newFixer {
-		t.Fatalf("trunkFixerOpenInRepo = %q, want non-superseded %q", got, newFixer)
-	}
 
 	// openFixerFor ignores the superseded blocked fixer as well.
 	if open, err := l.openFixerFor(ctx, []string{"go-tool/unit"}); err != nil {
@@ -573,26 +544,16 @@ func TestWhyFixerPackageBusy_ShowsActiveFixerAndFault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Mark fixer1 as blocked on owner so it cannot progress.
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, fixer1); err != nil {
-			return err
-		}
-		return appendEffectOn(tx, "item.conflict", "item", fixer1, map[string]any{
-			"conflict_id": "repair",
-			"item_id":     fixer1,
-			"run_id":      "run-fixer1",
-			"text":        "needs tools/tillr-drain/fixer/outside.go outside fence",
-			"status":      "owner",
-			"waiting_on":  "owner",
-		}, l.cfg.Now())
-	})
-
+	// When fixer1 is dispatchable (in-queue), planning dispatches fixer1 on lane-1 and
+	// holds fixer2 under fixer-package-busy deferred by fixer1.
 	plans, _, err := l.passPlans(ctx, l.cfg.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range plans {
+		if p.decision.ItemID == fixer1 && p.decision.Action != ActionDispatch {
+			t.Fatalf("fixer1 decision = %+v, want dispatch", p.decision)
+		}
 		if p.decision.ItemID == fixer2 {
 			if p.decision.Action != ActionHold || p.decision.Reason != ReasonFixerPackageBusy || p.decision.DeferredBy != fixer1 {
 				t.Fatalf("fixer2 decision = %+v, want hold(%s) deferred_by=%s", p.decision, ReasonFixerPackageBusy, fixer1)
@@ -618,15 +579,43 @@ func TestWhyFixerPackageBusy_ShowsActiveFixerAndFault(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	foundWhy := false
 	for _, row := range answer.Rows {
 		if row.ItemID == fixer2 {
-			if row.Class != "needs you" || !strings.Contains(row.Mover, fixer1) {
-				t.Fatalf("why row for %s = %+v, want class='needs you' naming %s", fixer2, row, fixer1)
+			if row.Class != "waits on work" || !strings.Contains(row.Mover, fixer1) {
+				t.Fatalf("why row for %s = %+v, want class='waits on work' naming %s", fixer2, row, fixer1)
 			}
-			return
+			foundWhy = true
+			break
 		}
 	}
-	t.Fatalf("missing why row for %s", fixer2)
+	if !foundWhy {
+		t.Fatalf("missing why row for %s", fixer2)
+	}
+
+	// Once fixer1 transitions to StateBlocked, it must no longer starve fixer2.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, fixer1); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "item.conflict", "item", fixer1, map[string]any{
+			"conflict_id": "repair",
+			"item_id":     fixer1,
+			"run_id":      "run-fixer1",
+			"text":        "needs tools/tillr-drain/fixer/outside.go outside fence",
+			"status":      "owner",
+			"waiting_on":  "owner",
+		}, l.cfg.Now())
+	})
+	plans, _, err = l.passPlans(ctx, l.cfg.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plans {
+		if p.decision.ItemID == fixer2 && p.decision.Action != ActionDispatch {
+			t.Fatalf("fixer2 decision after fixer1 blocked = %+v, want dispatch", p.decision)
+		}
+	}
 }
 
 func TestBroaderVerificationDiagnosticLinesInTrunkAndSteps(t *testing.T) {
@@ -809,5 +798,202 @@ func TestRouteTrunkFixer_CoalescesSubtestsAndSupersedesOlderOpenFixers(t *testin
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFileSingleScopedFixer_SkipsSupersededByCheckWatermark(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	l.cfg.Lanes = []string{"lane-1"}
+
+	oldRed := runGit(t, f.root, "rev-parse", TrunkRef)
+	oldFixer, err := l.fileTrunkFixer(ctx, oldRed, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(oldRed): %v", err)
+	}
+
+	// Advance trunk and record check-watermarks.json with go-tool/unit green at a commit
+	// after oldRed (while refs/tillr/green remains behind oldRed).
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "green for unit")
+	unitGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "new red tip")
+	newRed := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	dir, err := heavy.Directory(ctx, f.root)
+	if err != nil {
+		t.Fatalf("heavy.Directory: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wm := heavy.CheckWatermarks{
+		Version: heavy.CheckWatermarksVersion,
+		Checks: map[string]heavy.CheckWatermark{
+			"go-tool/unit": {
+				CheckID:     "go-tool/unit",
+				Status:      "green",
+				GreenCommit: unitGreen,
+			},
+		},
+	}
+	rawWM, err := json.Marshal(wm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, heavy.CheckWatermarksFile), rawWM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	filed, err := l.fileTrunkFixer(ctx, newRed, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(newRed): %v", err)
+	}
+	wantNew := TrunkFixerID(newRed)
+	if filed != wantNew || filed == oldFixer {
+		t.Fatalf("fileTrunkFixer = %q, want new fixer %q (old superseded %q)", filed, wantNew, oldFixer)
+	}
+}
+
+func TestRouteTrunkFixer_ParallelScopedFixersOnExpandedFailures(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+
+	tip1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	narrowID, err := l.fileTrunkFixer(ctx, tip1, []string{"go-test:tools/tillr-drain:./drain:TestA"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(tip1): %v", err)
+	}
+
+	// On a newer tip, additional disjoint checks fail alongside TestA.
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "expanded failures")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	_, err = l.fileTrunkFixer(ctx, tip2, []string{
+		"go-test:tools/tillr-drain:./drain:TestA",
+		"go-test:tools/tillr-view:.:TestView",
+		"tillr-docs",
+	}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go", "tools/tillr-view/waiting.go", "docs/README.md"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(tip2): %v", err)
+	}
+
+	// Exact same failure set repeated on tip2 must not create duplicates.
+	_, err = l.fileTrunkFixer(ctx, tip2, []string{
+		"go-test:tools/tillr-drain:./drain:TestA",
+		"go-test:tools/tillr-view:.:TestView",
+		"tillr-docs",
+	}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go", "tools/tillr-view/waiting.go", "docs/README.md"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(tip2 repeat): %v", err)
+	}
+
+	s, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var openCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%' AND state = ?`, StateInQueue).Scan(&openCount); err != nil {
+			return err
+		}
+		if openCount != 3 {
+			t.Fatalf("open fixer count = %d, want 3 (1 narrow %s + 2 new parallel scopes, no duplicates)", openCount, narrowID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileSingleScopedFixer_BlockedFixerNonAbsorptionVsExactRepeat(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+
+	tip1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	blockedID, err := l.fileTrunkFixer(ctx, tip1, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(tip1): %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, blockedID, StateBlocked, l.cfg.Now(), item.WaitingOn{
+			Waiter: "owner",
+			Reason: "conflict-owner",
+		})
+		return err
+	})
+
+	// 1. Exact-same-tip, exact-same-failure-set repeat attaches to blockedID without duplicating.
+	repeatID, err := l.fileTrunkFixer(ctx, tip1, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(exact repeat): %v", err)
+	}
+	if repeatID != blockedID {
+		t.Fatalf("exact repeat = %q, want %q", repeatID, blockedID)
+	}
+
+	// 2. Expanded failure set on the same tip does NOT attach to blockedID.
+	expandedID, err := l.fileTrunkFixer(ctx, tip1, []string{"go-tool/unit", "go-tool/lint"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(expanded same tip): %v", err)
+	}
+	if expandedID == blockedID {
+		t.Fatalf("expanded failure set on same tip attached to blocked fixer %q", blockedID)
+	}
+
+	// 3. Newer tip with same check does NOT attach to blockedID.
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "tip2")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	newerID, err := l.fileTrunkFixer(ctx, tip2, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer(tip2): %v", err)
+	}
+	if newerID != TrunkFixerID(tip2) || newerID == blockedID {
+		t.Fatalf("newer tip = %q, want %q (not blocked %q)", newerID, TrunkFixerID(tip2), blockedID)
+	}
+	if got := fixerState(t, f, blockedID); got != StateBlocked {
+		t.Fatalf("blocked fixer state = %q, want %s", got, StateBlocked)
+	}
+}
+
+func TestSeedActiveFixers_ExcludesBlockedAndFaultedFixers(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	l.cfg.Policy = &Policy{
+		Backends: map[string]Backend{"fixture": {}},
+		Seats:    map[string]string{TrunkFixerSeat: "fixture"},
+	}
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3"}
+
+	blockedID, err := l.fileTrunkFixer(ctx, "111111111111", []string{"go-test:tools/tillr-drain:./drain:TestA"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	faultedID, err := l.fileTrunkFixer(ctx, "222222222222", []string{"go-test:tools/tillr-drain:./drain:TestB"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/b.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshID, err := l.fileTrunkFixer(ctx, "333333333333", []string{"go-test:tools/tillr-drain:./drain:TestC"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/c.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, blockedID); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "drain.item-fault", "item", faultedID, map[string]any{
+			"item_id": faultedID,
+			"reason":  "gate-harness-error",
+			"detail":  "broken test fault",
+		}, l.cfg.Now())
+	})
+
+	decisions := mustPlan(t, l)
+	byItem := map[string]Decision{}
+	for _, p := range decisions {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem[freshID]; d.Action != ActionDispatch {
+		t.Fatalf("fresh fixer %s = %+v, want dispatch (must not be starved by blocked %s or faulted %s)", freshID, d, blockedID, faultedID)
 	}
 }

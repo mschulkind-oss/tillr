@@ -3501,13 +3501,14 @@ func (p *planner) seedActiveFixers(items []itemRow, works map[string]*pendingWor
 		if p.finished(it.State) || !(IsTrunkFixer(it.ItemID) || IsDisabledRepair(it.ItemID)) {
 			continue
 		}
+		_, faulted := faults[it.ItemID]
+		if it.State == StateBlocked || faulted {
+			continue
+		}
 		work := works[it.ItemID]
 		_, waiting := p.waits[it.ItemID]
-		_, faulted := faults[it.ItemID]
 		active := (work != nil && !work.Done && p.movingWork(it.ItemID, work, waiting)) ||
-			it.State == StateInProgress ||
-			faulted ||
-			it.State == StateBlocked
+			it.State == StateInProgress
 		if active {
 			p.activeFixers = append(p.activeFixers, activeFixerClaim{
 				itemID:   it.ItemID,
