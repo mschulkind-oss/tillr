@@ -267,7 +267,7 @@ func TestRunWatchStopWithFullLineBufferDoesNotRace(t *testing.T) {
 	script := writeTestScript(t, fmt.Sprintf(`
 cat >/dev/null
 i=0
-while [ "$i" -lt 100 ]; do
+while [ "$i" -lt 18 ]; do
   printf '{"record_version":1,"kind":"ticket.adapter.event","id":"e1","producer":{"system":"tillr","utility":"fake","version":"0.1.0"},"created_at":"2026-12-07T00:00:00Z","payload":{"event_type":"heartbeat","cursor":"1:1","timestamp":"2026-12-07T00:00:00Z"}}\n'
   i=$((i + 1))
 done
@@ -283,7 +283,7 @@ sleep 10
 		t.Fatal(err)
 	}
 	stopErr := errors.New("stop watch")
-	// Wait until the child has emitted all 100 lines (filling lineCh) before returning stopErr.
+	// Wait until the child has emitted all 18 lines (filling lineCh, buffer 16, without exceeding a 4KB pipe buffer) before returning stopErr.
 	err = sup.RunWatch(context.Background(), contract.WatchRequest{Config: map[string]any{}}, func(evt contract.WatchEvent) error {
 		for {
 			if _, serr := os.Stat(readyFile); serr == nil {
