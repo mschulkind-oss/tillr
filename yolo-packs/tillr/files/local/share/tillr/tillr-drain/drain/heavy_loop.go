@@ -1462,3 +1462,7 @@ func (l *Loop) scheduleQueueProof(ctx context.Context, tip string, checks []stri
 func (l *Loop) runQueueFullProof(ctx context.Context, tip string, checks []string, exec ProofCheckExec) (FullProofOutcome, error) {
 	return heavyproof.RunFullProof(ctx, graphwire.Writer{Path: l.cfg.Store}, l.trunkRef(), tip, checks, exec, nil)
 }
+
+func (l *Loop) runQueueBisectProof(ctx context.Context, checkID, greenSHA, redSHA string, parentProofID graphstore.NodeID, commits []BisectCommit, exec ProofCheckExec) (BisectOutcome, error) {
+	return heavyproof.RunBisectProof(ctx, graphwire.Writer{Path: l.cfg.Store}, checkID, greenSHA, redSHA, parentProofID, commits, exec, nil)
+}

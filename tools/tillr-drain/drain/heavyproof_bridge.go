@@ -22,6 +22,8 @@ type (
 	ProofCheckResult   = heavyproof.CheckResult
 	ProofCheckExec     = heavyproof.CheckExec
 	FullProofOutcome   = heavyproof.FullProofOutcome
+	BisectCommit       = heavyproof.BisectCommit
+	BisectOutcome      = heavyproof.BisectOutcome
 	ScheduledUnit      = heavyproof.ScheduledUnit
 )
 
