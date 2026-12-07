@@ -11,10 +11,15 @@ import (
 	"time"
 )
 
-const tmpSweepInterval = time.Minute
+const (
+	tmpSweepInterval   = time.Minute
+	goBuildGracePeriod = 5 * time.Minute
+)
 
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
-// whose <pid> is no longer present under /proc, leaving live-PID and foreign-UID
+// whose <pid> is no longer present under /proc, and /tmp/go-build* directories owned
+// by the current UID that are older than goBuildGracePeriod and not referenced by any
+// live process in /proc (via cwd, exe, or open fd), leaving live and foreign-UID
 // directories untouched.
 //
 // Inside a lane worker (TILLR_RUN_ID set), a scenario sandbox (TILLR_FAKE_STATE_DIR set),
@@ -87,6 +92,15 @@ func statusHasNestedPIDNamespace(status string) bool {
 // SweepStaleTmpDirsWith is the testable form of SweepStaleTmpDirs. When ownerUID
 // is nil, ownership is read from syscall.Stat_t.Uid.
 func SweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.FileInfo) (int, bool)) error {
+	return sweepStaleTmpDirsWith(tmpRoot, procRoot, uid, ownerUID, time.Now(), goBuildGracePeriod)
+}
+
+type goBuildCandidate struct {
+	path         string
+	resolvedPath string
+}
+
+func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.FileInfo) (int, bool), now time.Time, goBuildGrace time.Duration) error {
 	if tmpRoot == "" {
 		tmpRoot = "/tmp"
 	}
@@ -103,13 +117,19 @@ func SweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 		}
 		return err
 	}
+	cleanTmpRoot := filepath.Clean(tmpRoot)
+	resolvedTmpRoot := evalSymlinksOrClean(cleanTmpRoot)
+
 	var errs []error
+	var goBuildCandidates []goBuildCandidate
 	for _, entry := range entries {
-		pid, ok := parseScopedTmpPID(entry.Name())
-		if !ok {
+		name := entry.Name()
+		pid, isScoped := parseScopedTmpPID(name)
+		isGoBuild := !isScoped && isGoBuildTmpName(name)
+		if !isScoped && !isGoBuild {
 			continue
 		}
-		path := filepath.Join(tmpRoot, entry.Name())
+		path := filepath.Join(cleanTmpRoot, name)
 		info, err := os.Lstat(path)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -125,14 +145,114 @@ func SweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 		if !ok || entryUID != uid {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
+		if isScoped {
+			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
+				continue
+			}
+			if err := os.RemoveAll(path); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
-		if err := os.RemoveAll(path); err != nil {
+		if now.Sub(info.ModTime()) < goBuildGrace {
+			continue
+		}
+		goBuildCandidates = append(goBuildCandidates, goBuildCandidate{
+			path:         path,
+			resolvedPath: filepath.Join(resolvedTmpRoot, name),
+		})
+	}
+	if len(goBuildCandidates) > 0 {
+		live, err := findLiveGoBuildDirs(procRoot, goBuildCandidates)
+		if err != nil {
 			errs = append(errs, err)
+		} else {
+			for _, cand := range goBuildCandidates {
+				if live[cand.path] {
+					continue
+				}
+				if err := os.RemoveAll(cand.path); err != nil {
+					errs = append(errs, err)
+				}
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func isGoBuildTmpName(name string) bool {
+	return strings.HasPrefix(name, "go-build")
+}
+
+func evalSymlinksOrClean(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(path)
+}
+
+func findLiveGoBuildDirs(procRoot string, candidates []goBuildCandidate) (map[string]bool, error) {
+	live := make(map[string]bool, len(candidates))
+	procEntries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	markTarget := func(target string) {
+		if target == "" {
+			return
+		}
+		for _, cand := range candidates {
+			if live[cand.path] {
+				continue
+			}
+			if pathWithinTmpDir(target, cand.path) || (cand.resolvedPath != cand.path && pathWithinTmpDir(target, cand.resolvedPath)) {
+				live[cand.path] = true
+			}
+		}
+	}
+	for _, pe := range procEntries {
+		if len(live) == len(candidates) {
+			break
+		}
+		pid, err := strconv.Atoi(pe.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		pidDir := filepath.Join(procRoot, pe.Name())
+		markTarget(readProcLinkTarget(filepath.Join(pidDir, "cwd")))
+		markTarget(readProcLinkTarget(filepath.Join(pidDir, "exe")))
+		if len(live) == len(candidates) {
+			break
+		}
+		fdDir := filepath.Join(pidDir, "fd")
+		fdEntries, err := os.ReadDir(fdDir)
+		if err != nil {
+			continue
+		}
+		for _, fe := range fdEntries {
+			markTarget(readProcLinkTarget(filepath.Join(fdDir, fe.Name())))
+			if len(live) == len(candidates) {
+				break
+			}
+		}
+	}
+	return live, nil
+}
+
+func readProcLinkTarget(linkPath string) string {
+	target, err := os.Readlink(linkPath)
+	if err != nil {
+		return ""
+	}
+	target = strings.TrimSuffix(target, " (deleted)")
+	if target == "" {
+		return ""
+	}
+	return filepath.Clean(target)
+}
+
+func pathWithinTmpDir(target, dir string) bool {
+	return target == dir || strings.HasPrefix(target, dir+string(filepath.Separator))
 }
 
 func parseScopedTmpPID(name string) (int, bool) {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestSweepStaleTmpDirsRemovesDeadOwnedLeavesLiveAndForeign(t *testing.T) {
@@ -190,5 +191,162 @@ func TestStatusHasNestedPIDNamespace(t *testing.T) {
 	}
 	if !statusHasNestedPIDNamespace("Name:\tgo\nNSpid:\t12345\t42\n") {
 		t.Fatalf("two NSpid columns must be treated as nested PID namespace")
+	}
+}
+
+func TestSweepStaleTmpDirsReapsStaleGoBuildAndPreservesLiveAndRecent(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const myUID = 1000
+	const foreignUID = 2000
+
+	now := time.Now()
+	oldTime := now.Add(-goBuildGracePeriod - time.Minute)
+	recentTime := now.Add(-goBuildGracePeriod + time.Minute)
+
+	mustMkdirWithFile := func(name string, modTime time.Time) string {
+		dir := filepath.Join(tmpRoot, name)
+		if err := os.MkdirAll(filepath.Join(dir, "b001", "exe"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "b001", "pkg.a"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	staleDir := mustMkdirWithFile("go-build1", oldTime)
+	staleDir2 := mustMkdirWithFile("go-build999", oldTime)
+	recentDir := mustMkdirWithFile("go-build-recent", recentTime)
+	liveCwdDir := mustMkdirWithFile("go-build-cwd", oldTime)
+	liveExeDir := mustMkdirWithFile("go-build-exe", oldTime)
+	liveFdDir := mustMkdirWithFile("go-build10", oldTime)
+	foreignName := "go-build-foreign"
+	foreignDir := mustMkdirWithFile(foreignName, oldTime)
+
+	regFile := filepath.Join(tmpRoot, "go-build-file")
+	if err := os.WriteFile(regFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(regFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	symTarget := mustMkdirWithFile("keep-go-build-target", oldTime)
+	symPath := filepath.Join(tmpRoot, "go-build-sym")
+	if err := os.Symlink(symTarget, symPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 101: cwd inside liveCwdDir.
+	pid101 := filepath.Join(procRoot, "101")
+	if err := os.MkdirAll(filepath.Join(pid101, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(liveCwdDir, "b001"), filepath.Join(pid101, "cwd")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 102: exe inside liveExeDir (with " (deleted)" suffix).
+	pid102 := filepath.Join(procRoot, "102")
+	if err := os.MkdirAll(filepath.Join(pid102, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(liveExeDir, "b001", "exe", "pkg.test")+" (deleted)", filepath.Join(pid102, "exe")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process 103: open fd inside liveFdDir ("go-build10" must not protect "go-build1").
+	pid103 := filepath.Join(procRoot, "103")
+	if err := os.MkdirAll(filepath.Join(pid103, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(liveFdDir, "b001", "pkg.a"), filepath.Join(pid103, "fd", "3")); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerUID := func(info os.FileInfo) (int, bool) {
+		if info.Name() == foreignName {
+			return foreignUID, true
+		}
+		return myUID, true
+	}
+
+	if err := sweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID, now, goBuildGracePeriod); err != nil {
+		t.Fatalf("sweepStaleTmpDirsWith: %v", err)
+	}
+
+	for _, removed := range []string{staleDir, staleDir2} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("stale go-build dir %q still exists (err=%v)", removed, err)
+		}
+	}
+	for _, kept := range []string{recentDir, liveCwdDir, liveExeDir, liveFdDir, foreignDir, regFile, symPath, symTarget} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Fatalf("expected %q to remain untouched, got lstat err=%v", kept, err)
+		}
+	}
+}
+
+func TestSweepStaleTmpDirsRealProcPreservesOpenFDGoBuild(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	activeDir := filepath.Join(tmpRoot, "go-build-active-fd")
+	if err := os.Mkdir(activeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(activeDir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	staleDir := filepath.Join(tmpRoot, "go-build-orphaned")
+	if err := os.Mkdir(staleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	oldTime := time.Now().Add(-goBuildGracePeriod - time.Minute)
+	if err := os.Chtimes(activeDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(staleDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SweepStaleTmpDirsWith(tmpRoot, "/proc", os.Getuid(), nil); err != nil {
+		t.Fatalf("SweepStaleTmpDirsWith: %v", err)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("expected active go-build dir %q with open fd to remain, got err=%v", activeDir, err)
+	}
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected orphaned go-build dir %q to be removed, got err=%v", staleDir, err)
+	}
+}
+
+func TestSweepStaleTmpDirsMissingProcRootDoesNotReapGoBuild(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	missingProc := filepath.Join(t.TempDir(), "missing-proc")
+	staleDir := filepath.Join(tmpRoot, "go-build-orphan")
+	if err := os.Mkdir(staleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	oldTime := now.Add(-goBuildGracePeriod - time.Minute)
+	if err := os.Chtimes(staleDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	err := sweepStaleTmpDirsWith(tmpRoot, missingProc, os.Getuid(), nil, now, goBuildGracePeriod)
+	if err == nil {
+		t.Fatalf("expected error when procRoot does not exist")
+	}
+	if _, statErr := os.Stat(staleDir); statErr != nil {
+		t.Fatalf("expected %q to remain when procRoot cannot be read, got err=%v", staleDir, statErr)
 	}
 }
