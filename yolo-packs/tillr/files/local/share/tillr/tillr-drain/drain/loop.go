@@ -5820,9 +5820,11 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 				return "", false, err
 			}
 			if h.Lost == "" {
-				// History was restored after the lock-time refusal. Retain the gated
-				// candidate for the next pass, not a refusal or a second gate.
-				return "", false, errTrunkRewritten
+				detail := fmt.Sprintf("step land refused %s while trunk history reports no lost tip (observed %s)", ReasonTrunkRewritten, h.Observed)
+				if holdErr := l.holdItemFault(ctx, candidate, ReasonTrunkRewritten, detail); holdErr != nil {
+					return "", false, holdErr
+				}
+				return "", false, errItemFaultHeld
 			}
 			return "", false, l.holdRewrite(ctx, candidate, h)
 		case "trunk-worktree-uncommitted":

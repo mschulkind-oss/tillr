@@ -125,3 +125,149 @@ func TestTwoCommitsPulledAfterGateLandWithoutSecondGate(t *testing.T) {
 		}
 	}
 }
+
+type rewrittenLandSteps struct {
+	dirtyPathSteps
+	refuseRewritten bool
+}
+
+func (s *rewrittenLandSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	if s.refuseRewritten {
+		s.lands++
+		return LandOutcome{Result: LandRefused, Reason: ReasonTrunkRewritten}, nil
+	}
+	return s.dirtyPathSteps.Land(ctx, c)
+}
+
+func TestTrunkRewrittenRefusalStopsRetryingStepLandAndReleasesLaneLock(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	steps := &rewrittenLandSteps{
+		dirtyPathSteps:  dirtyPathSteps{t: t, root: f.root, store: f.storePath},
+		refuseRewritten: true,
+	}
+	l.cfg.Steps = steps
+	candidate := historyCandidate(t, f, l, base)
+	if _, err := steps.Gate(context.Background(), candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendJudgment(context.Background(), f.storePath, candidateGatedKind, "run", candidate.RunID, candidate, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	var result LoopResult
+	historyPass(t, l, &result)
+	if steps.lands != 1 {
+		t.Fatalf("first pass lands = %d, want 1", steps.lands)
+	}
+
+	// Lane lock (lease) must be released while waiting to be resolved.
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane after ReasonTrunkRewritten = (%q, %q), want (%q, \"\")", state, runID, run.LaneStateIdle)
+	}
+
+	// An item fault must be recorded so neither pass nor land coordinator retries step land.
+	var faultSeq int64
+	r := openFixture(t, f.storePath)
+	defer r.Close()
+	if err := r.ReadTx(context.Background(), func(tx *store.Reader) error {
+		faults, err := ReadItemFaults(tx)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults[candidate.ItemID]
+		if !ok || fault.Reason != ReasonTrunkRewritten {
+			t.Fatalf("item fault = %+v (ok=%v), want ReasonTrunkRewritten", fault, ok)
+		}
+		faultSeq = fault.Seq
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Subsequent passes and land coordinator scans must not retry step land or hold the lane lock.
+	for i := 0; i < 3; i++ {
+		historyPass(t, l, &result)
+		l.scanAndLand(context.Background(), &result)
+		drainOwned(t, l, &result)
+	}
+	if steps.lands != 1 {
+		t.Fatalf("retried step land while unresolved: lands = %d, want 1", steps.lands)
+	}
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane after repeated passes = (%q, %q), want (%q, \"\")", state, runID, run.LaneStateIdle)
+	}
+	d := mustPlan(t, l)[0].decision
+	if d.Action != ActionHold {
+		t.Fatalf("planned decision = %+v, want ActionHold", d)
+	}
+
+	// Once resolved, the retained candidate lands without re-gating.
+	steps.refuseRewritten = false
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return ClearItemFault(tx, candidate.ItemID, faultSeq, l.cfg.Now().UTC())
+	})
+	historyPass(t, l, &result)
+	if steps.lands != 2 || steps.gates != 1 || result.Landed != 1 {
+		t.Fatalf("after resolution: lands=%d gates=%d landed=%d, want 2/1/1", steps.lands, steps.gates, result.Landed)
+	}
+}
+
+func TestTrunkRewrittenLostTipHoldStopsLandCoordinatorAndReleasesLaneLock(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &dirtyPathSteps{t: t, root: f.root, store: f.storePath}
+	l.cfg.Steps = steps
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	ownerCommit(t, f.root, "one.txt")
+	lost := ownerCommit(t, f.root, "two.txt")
+	candidate := historyCandidate(t, f, l, lost)
+	if _, err := steps.Gate(context.Background(), candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendJudgment(context.Background(), f.storePath, candidateGatedKind, "run", candidate.RunID, candidate, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.observeTrunk(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rewrite trunk after candidate is gated; observeTrunk sees h.Lost == lost.
+	runGit(t, f.root, "reset", "-q", "--hard", base)
+	var result LoopResult
+	historyPass(t, l, &result)
+	if steps.lands != 0 {
+		t.Fatalf("landed over lost tip: lands=%d", steps.lands)
+	}
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane while trunk-rewritten held = (%q, %q), want (%q, \"\")", state, runID, run.LaneStateIdle)
+	}
+
+	// Land coordinator must not claim the lane or call step land while h.Lost != "".
+	for i := 0; i < 3; i++ {
+		l.scanAndLand(context.Background(), &result)
+		if stop, err := l.drainCompletions(context.Background(), &result); stop != "" || err != nil {
+			t.Fatalf("drainCompletions: %s / %v", stop, err)
+		}
+	}
+	if steps.lands != 0 {
+		t.Fatalf("land coordinator retried step land while h.Lost != \"\": lands=%d", steps.lands)
+	}
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane after scanAndLand = (%q, %q), want (%q, \"\")", state, runID, run.LaneStateIdle)
+	}
+
+	// Restore trunk and observe it; scanAndLand now lands the retained candidate.
+	runGit(t, f.root, "reset", "-q", "--hard", lost)
+	if _, err := l.observeTrunk(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	l.scanAndLand(context.Background(), &result)
+	if stop, err := l.drainCompletions(context.Background(), &result); stop != "" || err != nil {
+		t.Fatalf("drainCompletions: %s / %v", stop, err)
+	}
+	if steps.lands != 1 || steps.gates != 1 || result.Landed != 1 {
+		t.Fatalf("after trunk restored: lands=%d gates=%d landed=%d, want 1/1/1", steps.lands, steps.gates, result.Landed)
+	}
+}

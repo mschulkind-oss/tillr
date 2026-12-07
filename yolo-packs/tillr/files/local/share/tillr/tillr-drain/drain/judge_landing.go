@@ -317,6 +317,13 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 		if err != nil {
 			return err
 		}
+		trunkHist, err := readTrunkHistory(r)
+		if err != nil {
+			return err
+		}
+		if trunkHist.Lost != "" {
+			return nil
+		}
 		declared, err := definition.ForReader(r)
 		if err != nil {
 			return readFailure(err)
@@ -457,6 +464,13 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 			return err
 		}
 		if _, faulted := faults[itemID]; faulted {
+			return nil
+		}
+		trunkHist, err := readTrunkHistory(r)
+		if err != nil {
+			return err
+		}
+		if trunkHist.Lost != "" {
 			return nil
 		}
 		declared, err := definition.ForReader(r)
