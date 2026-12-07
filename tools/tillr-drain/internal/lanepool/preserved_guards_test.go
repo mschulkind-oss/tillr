@@ -481,3 +481,53 @@ func TestWritePreservedRefIdempotentForSameRunOrTree(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyPreservedWorkDropsEmptyAlreadyUpstreamCommits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+	wt := filepath.Join(laneRoot, "lane-1", "worktree")
+
+	// Lane has two commits on top of base: commit 1 modifies base.txt, commit 2 adds extra.txt.
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "upstreamed\n")
+	runGitTest(t, wt, "add", "base.txt")
+	runGitTest(t, wt, "commit", "-qm", "lane commit 1")
+
+	writeTestFile(t, filepath.Join(wt, "extra.txt"), "extra\n")
+	runGitTest(t, wt, "add", "extra.txt")
+	runGitTest(t, wt, "commit", "-qm", "lane commit 2")
+	parent := runGitTest(t, wt, "rev-parse", "HEAD")
+
+	// Preserve uncommitted work on top of lane commit 2.
+	writeTestFile(t, filepath.Join(wt, "extra.txt"), "extra\nworking\n")
+	tree := runGitTest(t, wt, "write-tree")
+	_ = tree
+	runGitTest(t, wt, "add", "extra.txt")
+	stagedTree := runGitTest(t, wt, "write-tree")
+	ref := "refs/tillr/preserved/run-empty-cp"
+	preservedSHA := runGitTest(t, wt, "commit-tree", stagedTree, "-p", parent, "-m", "preserved")
+	runGitTest(t, wt, "update-ref", ref, preservedSHA)
+
+	// Reset lane back to main, then advance main with commit 1's exact change so
+	// cherry-picking mb..parent hits an empty commit for lane commit 1.
+	runGitTest(t, wt, "reset", "--hard", "main")
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "upstreamed\n")
+	runGitTest(t, wt, "add", "base.txt")
+	runGitTest(t, wt, "commit", "-qm", "main already has commit 1")
+
+	conflict, err := h.ApplyPreservedWork(ctx, "lane-1", wt, preserved.PreservedWork{Ref: ref})
+	if err != nil {
+		t.Fatalf("ApplyPreservedWork = %v, want nil (empty commit dropped)", err)
+	}
+	if conflict != nil {
+		t.Fatalf("ApplyPreservedWork conflict = %+v, want nil", conflict)
+	}
+	gotExtra, err := os.ReadFile(filepath.Join(wt, "extra.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotExtra) != "extra\nworking\n" {
+		t.Fatalf("extra.txt = %q, want %q", string(gotExtra), "extra\nworking\n")
+	}
+}

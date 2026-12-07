@@ -254,10 +254,17 @@ func isPreserveUntrackedStageFault(f ItemFault) bool {
 	return f.Reason == ReasonStageFailed && strings.Contains(f.Detail, "untracked files left unsaved and on disk")
 }
 
+func isEmptyCherryPickPreserveStageFault(f ItemFault) bool {
+	return f.Reason == ReasonStageFailed &&
+		strings.Contains(f.Detail, "apply preserved work: applying preserved commit") &&
+		strings.Contains(f.Detail, "The previous cherry-pick is now empty")
+}
+
 // releasePreserveStageFaults clears stage-failed holds recorded when preserving a
 // workflow lane hit an untracked-file bound once the lane's worktree is missing or its
 // untracked files are back within bounds (for example after .gitignore updates or
-// cleanup on disk).
+// cleanup on disk), or when applying preserved work failed on an empty cherry-pick
+// that is now dropped automatically.
 func (l *Loop) releasePreserveStageFaults(ctx context.Context) error {
 	if l.nonLanding || l.cfg.Store == "" {
 		return nil
@@ -285,6 +292,11 @@ func (l *Loop) releasePreserveStageFaults(ctx context.Context) error {
 	var toClear []ItemFault
 	reasons := map[string]string{}
 	for _, f := range faults {
+		if isEmptyCherryPickPreserveStageFault(f) {
+			toClear = append(toClear, f)
+			reasons[f.ItemID] = "empty preserved commit cherry-pick is now dropped automatically"
+			continue
+		}
 		if !isPreserveUntrackedStageFault(f) {
 			continue
 		}

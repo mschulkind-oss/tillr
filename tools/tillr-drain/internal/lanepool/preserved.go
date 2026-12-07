@@ -941,7 +941,7 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 			} else if mergeBase, mbErr := h.git(ctx, target, "merge-base", "HEAD", parent); mbErr == nil {
 				mb := strings.TrimSpace(mergeBase)
 				if mb != "" && mb != parent {
-					if _, cpErr := h.git(ctx, target, "cherry-pick", mb+".."+parent); cpErr != nil {
+					if _, cpErr := h.git(ctx, target, "cherry-pick", "--empty=drop", mb+".."+parent); cpErr != nil {
 						unmerged, _ := h.git(ctx, target, "diff", "--name-only", "--diff-filter=U", "-z")
 						var paths []string
 						for _, path := range strings.Split(strings.TrimSuffix(unmerged, "\x00"), "\x00") {

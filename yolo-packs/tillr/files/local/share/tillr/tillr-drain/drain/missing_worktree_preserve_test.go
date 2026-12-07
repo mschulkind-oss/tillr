@@ -444,4 +444,21 @@ func TestReleasePreserveStageFaultsClearsWhenBoundsClearedOrWorktreeRemoved(t *t
 		}
 		assertFaultActive(t, f, d.ItemID, false)
 	})
+
+	t.Run("empty-cherry-pick-clears-stage-failed", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		const detail = "apply preserved work: applying preserved commit (1f215ef9c4ab9220d9053f2294368a58931540fb..cedd191c956d7e1c8751f6eea31efba4286bdaff): git cherry-pick 1f215ef9c4ab9220d9053f2294368a58931540fb..cedd191c956d7e1c8751f6eea31efba4286bdaff in /tmp/wt: exit status 1: The previous cherry-pick is now empty, possibly due to conflict resolution."
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-b", LaneID: d.LaneID}, ReasonStageFailed, "stage: unrelated error"); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := l.releasePreserveStageFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertFaultActive(t, f, d.ItemID, false)
+		assertFaultActive(t, f, "item-b", true)
+	})
 }
