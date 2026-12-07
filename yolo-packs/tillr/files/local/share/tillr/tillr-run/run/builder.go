@@ -1,0 +1,169 @@
+package run
+
+import "database/sql"
+
+// SQLExecutor is satisfied by *sql.DB and *sql.Tx so test builders can seed
+// runner rows inside an existing transaction or directly on a database.
+type SQLExecutor interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// SeedRun describes one row of the `runs` table for tests.
+type SeedRun struct {
+	RunID                 string
+	ItemID                *string
+	LaneID                string
+	Backend               string
+	Route                 *string
+	Harness               *string
+	Seat                  *string
+	Workflow              *string
+	Node                  *string
+	State                 string
+	MachineState          string
+	Generation            int
+	LeaseEpoch            int
+	ExitCode              *int
+	EndCause              *string
+	StartedAt             int64
+	FinishedAt            int64
+	ArtifactRefs          string
+	EventSeq              int64
+	UsageTokens           *int64
+	UsageCostUSD          *float64
+	ExtensionSet          *string
+	ChildRuns             *int64
+	ChildTokens           *int64
+	ChildCostUSD          *float64
+	ParentReadCalls       *int64
+	ParentSearchBashCalls *int64
+	ScoutFallback         *int64
+	RunnerPID             *int64
+	RunnerStart           *string
+	Replace               bool
+}
+
+// SeedRuns inserts or replaces rows in `runs`.
+func SeedRuns(exec SQLExecutor, rows ...SeedRun) error {
+	for _, r := range rows {
+		if r.Backend == "" {
+			r.Backend = "pi-build"
+		}
+		if r.State == "" {
+			r.State = StateExited
+		}
+		if r.MachineState == "" {
+			r.MachineState = "staged"
+		}
+		if r.ArtifactRefs == "" {
+			r.ArtifactRefs = "[]"
+		}
+		verb := "INSERT INTO"
+		if r.Replace {
+			verb = "INSERT OR REPLACE INTO"
+		}
+		if _, err := exec.Exec(
+			verb+` runs (
+				run_id, item_id, lane_id, backend, route, harness, seat, workflow, node,
+				state, machine_state, generation, lease_epoch, exit_code, end_cause,
+				started_at, finished_at, artifact_refs, event_seq,
+				usage_tokens, usage_cost_usd, extension_set,
+				child_runs, child_tokens, child_cost_usd,
+				parent_read_calls, parent_search_bash_calls, scout_fallback,
+				runner_pid, runner_start
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			r.RunID, r.ItemID, r.LaneID, r.Backend, r.Route, r.Harness, r.Seat, r.Workflow, r.Node,
+			r.State, r.MachineState, r.Generation, r.LeaseEpoch, r.ExitCode, r.EndCause,
+			r.StartedAt, r.FinishedAt, r.ArtifactRefs, r.EventSeq,
+			r.UsageTokens, r.UsageCostUSD, r.ExtensionSet,
+			r.ChildRuns, r.ChildTokens, r.ChildCostUSD,
+			r.ParentReadCalls, r.ParentSearchBashCalls, r.ScoutFallback,
+			r.RunnerPID, r.RunnerStart,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SeedLane describes one row of the `lanes` table for tests.
+type SeedLane struct {
+	LaneID         string
+	State          string
+	RetentionState string
+	LeaseEpoch     int
+	RunID          *string
+	LeasedUntil    *int64
+	Replace        bool
+}
+
+// SeedLanes inserts or replaces rows in `lanes`.
+func SeedLanes(exec SQLExecutor, rows ...SeedLane) error {
+	for _, r := range rows {
+		if r.State == "" {
+			r.State = LaneStateIdle
+		}
+		if r.RetentionState == "" {
+			r.RetentionState = LaneRetentionFree
+		}
+		verb := "INSERT INTO"
+		if r.Replace {
+			verb = "INSERT OR REPLACE INTO"
+		}
+		if _, err := exec.Exec(
+			verb+` lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.LaneID, r.State, r.RetentionState, r.LeaseEpoch, r.RunID, r.LeasedUntil,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SeedReadOnlyRun describes one row of `read_only_runs` for tests.
+type SeedReadOnlyRun struct {
+	RunID   string
+	GroupID string
+	ItemID  string
+	LaneID  string
+	Settled int
+}
+
+// SeedReadOnlyRuns inserts rows in `read_only_runs`.
+func SeedReadOnlyRuns(exec SQLExecutor, rows ...SeedReadOnlyRun) error {
+	for _, r := range rows {
+		if _, err := exec.Exec(
+			`INSERT INTO read_only_runs (run_id, group_id, item_id, lane_id, settled) VALUES (?, ?, ?, ?, ?)`,
+			r.RunID, r.GroupID, r.ItemID, r.LaneID, r.Settled,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SeedQuotaPause describes one row of `quota_pauses` for tests.
+type SeedQuotaPause struct {
+	RunID    string
+	ItemID   string
+	LaneID   string
+	Backend  string
+	State    string
+	PausedAt int64
+}
+
+// SeedQuotaPauses inserts rows in `quota_pauses`.
+func SeedQuotaPauses(exec SQLExecutor, rows ...SeedQuotaPause) error {
+	for _, r := range rows {
+		if r.State == "" {
+			r.State = "waiting"
+		}
+		if _, err := exec.Exec(
+			`INSERT INTO quota_pauses (run_id, item_id, lane_id, backend, state, paused_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.RunID, r.ItemID, r.LaneID, r.Backend, r.State, r.PausedAt,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}

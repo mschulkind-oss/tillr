@@ -11,14 +11,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func init() {
-	if err := definition.RegisterOccupiedStatesChecker("test-fixture", func(*store.Reader, definition.Definition) ([]string, error) {
-		return nil, nil
-	}); err != nil {
-		panic(err)
-	}
-}
-
 func TestWaitingDefinitionHeader(t *testing.T) {
 	h := newServeHarness(t)
 	bin := builtViewBinary(t)

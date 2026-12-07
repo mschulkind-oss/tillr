@@ -56,7 +56,6 @@ func TestTwoKindFinishedProjectionsAndKindSurfacing(t *testing.T) {
 	h.seedLoopDir()
 
 	// Clear seeded items and insert two-kind test items + untyped legacy item.
-	h.exec(`ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT ''`)
 	h.exec(`DELETE FROM item_edges`)
 	h.exec(`DELETE FROM runs`)
 	h.exec(`DELETE FROM items`)

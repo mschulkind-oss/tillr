@@ -128,8 +128,6 @@ func TestPlaceHTTPRunsTheItemCommand(t *testing.T) {
 
 	// Roadmap-governed item is refused with 409 roadmap-governed naming the roadmap file.
 	h, srv2 := placeServer(t, true, bin)
-	h.exec(`ALTER TABLE items ADD COLUMN roadmap_file TEXT NOT NULL DEFAULT ''`)
-	h.exec(`ALTER TABLE items ADD COLUMN rank_before TEXT NOT NULL DEFAULT ''`)
 	h.exec(`UPDATE items SET roadmap_file='docs/tillr/roadmap.md' WHERE item_id='item-seed-06'`)
 	status, data = postPlace(t, srv2, "/api/v1/items/item-seed-06/place", `{"to":"first"}`, "application/json", "")
 	errObj, _ := data["error"].(map[string]any)

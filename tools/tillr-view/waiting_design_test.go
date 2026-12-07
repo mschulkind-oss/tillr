@@ -21,7 +21,7 @@ func TestWaitingDesignWithoutItem(t *testing.T) {
 			}
 			defer db.Close()
 			if mode != "absent" {
-				if _, err := db.Exec(`CREATE TABLE design_without_item (document TEXT PRIMARY KEY, roadmap TEXT NOT NULL, roadmap_line INTEGER NOT NULL, first_seen INTEGER NOT NULL)`); err != nil {
+				if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS design_without_item (document TEXT PRIMARY KEY, roadmap TEXT NOT NULL, roadmap_line INTEGER NOT NULL, first_seen INTEGER NOT NULL)`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -91,7 +91,7 @@ func TestPlannerDesignWithoutItem(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if _, err := db.Exec(`CREATE TABLE design_without_item (document TEXT PRIMARY KEY, roadmap TEXT NOT NULL, roadmap_line INTEGER NOT NULL, first_seen INTEGER NOT NULL); INSERT INTO design_without_item VALUES ('docs/design/a.md','docs/roadmap.md',3,1000)`); err != nil {
+			if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS design_without_item (document TEXT PRIMARY KEY, roadmap TEXT NOT NULL, roadmap_line INTEGER NOT NULL, first_seen INTEGER NOT NULL); INSERT INTO design_without_item VALUES ('docs/design/a.md','docs/roadmap.md',3,1000)`); err != nil {
 				t.Fatal(err)
 			}
 			itemRows := `[]`

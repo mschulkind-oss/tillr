@@ -44,6 +44,7 @@ package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt
 package statedending readers/statedending.txt
 package stop readers/stop.txt
+package testseed readers/testseed.txt
 # Faces and entries the repository roller (tools/tillr-roll) and the keeper read; pinned by
 # roll_contract_test.go, keep/contract_test.go and loop_check_adapter_test.go.
 face build-facts build-facts/facts.json
@@ -56,8 +57,8 @@ face loop-check loop-check/no-schema-roll.json
 face stop keep/stop-exits.txt
 name-set roll-places names/roll-places.txt
 name-set loop-process keep/loop-process.txt
-# Tables and event kinds tillr-item reads; each is checked against the drain's own source by
-# TestContractProvidedTablesAndEvents.
+# Tables and event kinds tillr-item and tillr-view read; each is checked against the drain's
+# own source by TestContractProvidedTablesAndEvents.
 table retries
 table workflow_selections
 table dispatches
@@ -66,6 +67,43 @@ table node_artifacts
 table trunk_history
 table trunk_rewrites
 table drain_sessions
+table drain_passes
+table drain_pass_spend
+table drain_runtime_config
+table node_runs
+table node_reused
+table graph_revisions
+table ready_step_holds
+table gate_spans
+table backend_windows
+table last_designers
+table comment_runs
+table comment_arrivals
+table comment_confirmation
+table comment_deliveries
+table comment_reply_states
+table comment_needs_help
+table backend_quota
+table backend_quota_readings
+table backend_outcomes
+table trunk_proofs
+table competition_rounds
+table competition_entries
+table competition_ratings
+table drain_generations
+table rolling_state
+table rolling_runs
+table rolling_coverage
+table seat_share_epochs
+table failure_observations
+table diagnosis_tickets
+table seat_dispatches
+table seat_waiting_choices
+table node_endings
+table node_exceptions
+table scale_pauses
+table scale_pause_intents
+table scale_acks
 event drain.revert
 event drain.graph-completed
 event drain.refusal

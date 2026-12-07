@@ -96,7 +96,7 @@ func TestSplitViewAPIsAndSurfaces(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO request_words (item_id, words) VALUES (?, ?)`, []any{parentID, []byte("Owner's original words.")}},
+		{`INSERT INTO request_words (item_id, words, words_hash, input_hash) VALUES (?, ?, '', '')`, []any{parentID, []byte("Owner's original words.")}},
 		{`INSERT INTO item_splits (parent_id, statement) VALUES (?, ?)`, []any{parentID, parentJSON}},
 		{`INSERT INTO item_splits (parent_id, statement) VALUES (?, ?)`, []any{partBID, nestedJSON}},
 		{`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha, trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths, gate_skipped_reason, event_seq) VALUES ('land-a', ?, 'run-a', 'ver-a', 'landed', '', 'base', 'head', 'tb', 'sha-landed-a', 'gt', 'lt', '[]', '', 99)`, []any{partAID}},

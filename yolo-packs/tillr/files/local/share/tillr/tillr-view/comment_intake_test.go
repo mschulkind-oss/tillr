@@ -8,8 +8,8 @@ import (
 
 func TestWaitingCommentIntake(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE comment_intake(id INTEGER PRIMARY KEY,first_intake TEXT,last_answer TEXT,unavailable INTEGER);
- CREATE TABLE comment_intake_documents(document TEXT PRIMARY KEY,older INTEGER);
+	h.exec(`CREATE TABLE IF NOT EXISTS comment_intake(id INTEGER PRIMARY KEY,first_intake TEXT,last_answer TEXT,unavailable INTEGER);
+ CREATE TABLE IF NOT EXISTS comment_intake_documents(document TEXT PRIMARY KEY,older INTEGER);
  INSERT INTO comment_intake VALUES(1,'2026-11-17T00:00:00Z','2026-11-17T00:01:00Z',1);
  INSERT INTO comment_intake_documents VALUES('docs/design/example.md',2);`)
 	for i := 0; i < 3; i++ {

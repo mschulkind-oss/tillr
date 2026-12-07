@@ -69,7 +69,16 @@ ResolveBriefTemplate
 ResolvePolicyAdapter
 ResumeKind
 RunProcessEnvironment
+SQLExecutor
 ScratchDir
+SeedLane
+SeedLanes
+SeedQuotaPause
+SeedQuotaPauses
+SeedReadOnlyRun
+SeedReadOnlyRuns
+SeedRun
+SeedRuns
 SessionIDFile
 SettleReadOnlyRun
 SettleReadOnlyRunsForItem

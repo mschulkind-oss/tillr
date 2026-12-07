@@ -177,6 +177,7 @@ item-symbol rollup Question
 item-symbol rollup Task
 item-symbol rollup Up
 item-symbol workflowmeta ReadSelection
+package tillr-item schema
 # Slice 9a: the view decodes the gate's own examples (gate_contract_test.go).
 package tillr-gate gate
 example tillr-gate gate.verdict.pass
@@ -197,3 +198,24 @@ face tillr-trace run
 record tillr-trace run.canary
 record tillr-trace run.no-log
 record tillr-trace run.unknown
+# Slice 13b: tillr-drain plain tables read by tillr-view.
+table tillr-drain backend_windows
+table tillr-drain comment_arrivals
+table tillr-drain comment_confirmation
+table tillr-drain comment_deliveries
+table tillr-drain comment_reply_states
+table tillr-drain comment_runs
+table tillr-drain dispatches
+table tillr-drain drain_pass_spend
+table tillr-drain drain_passes
+table tillr-drain drain_runtime_config
+table tillr-drain drain_sessions
+table tillr-drain gate_spans
+table tillr-drain graph_revisions
+table tillr-drain last_designers
+table tillr-drain node_artifacts
+table tillr-drain node_reused
+table tillr-drain node_runs
+table tillr-drain ready_step_holds
+table tillr-drain retries
+table tillr-drain trunk_rewrites

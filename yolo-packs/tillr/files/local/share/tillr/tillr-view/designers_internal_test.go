@@ -19,7 +19,7 @@ func TestDesignAndCommentObservatoryRecords(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`CREATE TABLE last_designers(document TEXT PRIMARY KEY,record TEXT NOT NULL);
  CREATE TABLE comment_runs(run_id TEXT PRIMARY KEY,item_id TEXT,session_id TEXT,reason TEXT);
- CREATE TABLE comment_batches(item_id TEXT PRIMARY KEY,document TEXT,batch TEXT);
+ CREATE TABLE IF NOT EXISTS comment_batches(item_id TEXT PRIMARY KEY,document TEXT,batch TEXT);
  CREATE TABLE comment_arrivals(item_id TEXT,comment_id TEXT,session_id TEXT,reason TEXT,cache_lifetime_seconds INTEGER,seconds_since_request REAL);
  CREATE TABLE comment_deliveries(run_id TEXT PRIMARY KEY,item_id TEXT,document TEXT,blob_id TEXT,body TEXT,written INTEGER);
  CREATE TABLE comment_reply_states(run_id TEXT,comment_id TEXT,state TEXT);
@@ -100,7 +100,7 @@ func TestDesignObservatoryBeforeTablesExist(t *testing.T) {
 // time, source and per-comment summaries, and a pending row reads as not delivered.
 func TestCommentItemRendersTheCanonicalReplyReceipt(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE comment_batches(item_id TEXT PRIMARY KEY,document TEXT,batch TEXT);
+	h.exec(`CREATE TABLE IF NOT EXISTS comment_batches(item_id TEXT PRIMARY KEY,document TEXT,batch TEXT);
  CREATE TABLE comment_deliveries(run_id TEXT PRIMARY KEY,item_id TEXT,document TEXT,blob_id TEXT,body TEXT,written INTEGER,source TEXT NOT NULL DEFAULT '',landed_commit TEXT NOT NULL DEFAULT '',delivered_at TEXT NOT NULL DEFAULT '',touched TEXT NOT NULL DEFAULT '',summaries TEXT NOT NULL DEFAULT '');
  INSERT INTO comment_batches VALUES('item-seed-02','docs/design.md','{"document":"docs/design.md","comments":[{"id":"cli-1","comment":"Why this?","created_at":1,"reactions":[]}]}');
  INSERT INTO comment_deliveries VALUES('run-seed-02','item-seed-02','docs/design.md','blob','{"id":"cli-1","round":0,"summary":"Saved Shape; not built yet."}',1,'cli','deadbeef','2026-12-03T10:00:00Z','["docs/design.md","docs/design-plan.md"]','[{"id":"cli-1","round":0,"summary":"Saved Shape; not built yet."}]');`)

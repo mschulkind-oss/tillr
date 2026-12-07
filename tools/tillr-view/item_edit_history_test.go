@@ -27,7 +27,6 @@ func TestItemRouteOmitsEditHistoryOnUneditedItem(t *testing.T) {
 func TestItemRouteExposesEditHistoryNewestFirst(t *testing.T) {
 	h := newServeHarness(t)
 	h.seed(item.SeedItem{ItemID: "item-edited-1", Title: "Updated title", State: "in-queue"})
-	h.exec(`ALTER TABLE items ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0`)
 	h.exec(`UPDATE items SET edit_revision = 1 WHERE item_id = 'item-edited-1'`)
 	h.exec(`CREATE TABLE IF NOT EXISTS item_edit_history (
 		edit_id TEXT PRIMARY KEY,
