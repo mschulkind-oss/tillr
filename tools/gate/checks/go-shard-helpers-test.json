@@ -18,7 +18,8 @@
     "tools/tillr-roll/",
     "tools/tillr/",
     "tools/tillr-item/",
-    "tools/tillr-run/"
+    "tools/tillr-run/",
+    "tools/tillr-gate/"
   ],
   "tools": [
     "python3",

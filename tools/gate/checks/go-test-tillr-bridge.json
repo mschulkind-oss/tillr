@@ -17,6 +17,9 @@
     "tools/go-test-durations.json",
     "tools/tillr-bridge/",
     "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-run/",
     "tools/tillr/"
   ],
   "lane_gate_selects": [

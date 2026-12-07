@@ -19,8 +19,9 @@
     "tools/tillr-drain/drain/",
     "tools/tillr-gate/",
     "tools/tillr-item/",
-    "tools/tillr-land/contract/",
+    "tools/tillr-land/",
     "tools/tillr-loop/",
+    "tools/tillr-run/",
     "tools/tillr/",
     "yolo-packs/tillr/programs/tillr-item/run"
   ],

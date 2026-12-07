@@ -21,6 +21,7 @@
     "tools/tillr-item/",
     "tools/tillr-run/",
     "tools/tillr-land/",
+    "tools/tillr-gate/",
     "tools/gate/workflows.go",
     "tools/gate/change_common.go",
     "tools/gate/main.go",

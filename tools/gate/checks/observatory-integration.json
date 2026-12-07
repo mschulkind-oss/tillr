@@ -18,7 +18,8 @@
     "tools/tillr-land/",
     "tools/tillr-run/",
     "tools/tillr-loop/",
-    "tools/tillr-roll/"
+    "tools/tillr-roll/",
+    "tools/tillr-gate/"
   ],
   "lane_gate_selects": [
     "tools/tillr-view/"
