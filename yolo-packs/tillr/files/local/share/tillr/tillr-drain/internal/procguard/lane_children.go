@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -25,6 +26,8 @@ type LaneChildrenHooks struct {
 	HasLaneCondition      func(lane string) bool
 	RestoreLane           func(ctx context.Context, lane string) error
 }
+
+const runFaceExitGrace = 5 * time.Second
 
 // RecheckLaneChildren reads the process table once for all ended runs. Store release
 // is independent of rotation: an idle lane must not be reused while an old run's
@@ -263,17 +266,43 @@ func RecheckLaneChildrenWithProcRoot(ctx context.Context, storePath, laneRoot, p
 		}
 	}
 
-	matches, err := ScanRunSurvivors(SurvivorMatchInput{
-		ProcRoot:      procRoot,
-		SelfPID:       os.Getpid(),
-		UID:           uint32(os.Geteuid()),
-		StorePath:     resolvedStore,
-		LiveRunIDs:    liveRuns,
-		Runs:          specs,
-		UnleasedLanes: unleasedLanes,
-	})
-	if err != nil {
-		return err
+	var matches []MatchedSurvivor
+	waited := map[processKey]bool{}
+	for {
+		var err error
+		matches, err = ScanRunSurvivors(SurvivorMatchInput{
+			ProcRoot:      procRoot,
+			SelfPID:       os.Getpid(),
+			UID:           uint32(os.Geteuid()),
+			StorePath:     resolvedStore,
+			LiveRunIDs:    liveRuns,
+			Runs:          specs,
+			UnleasedLanes: unleasedLanes,
+		})
+		if err != nil {
+			return err
+		}
+		if procRoot != "" {
+			break
+		}
+		var faces []SurvivingProcess
+		for _, m := range matches {
+			if m.Process.IsRunFace && !waited[processKey{PID: m.Process.PID, Start: m.Process.Start}] {
+				faces = append(faces, m.Process)
+			}
+		}
+		if len(faces) == 0 {
+			break
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, runFaceExitGrace)
+		for _, face := range faces {
+			if waitErr := WaitProcessExit(waitCtx, face.PID, face.Start); waitErr != nil && ctx.Err() != nil {
+				cancel()
+				return ctx.Err()
+			}
+			waited[processKey{PID: face.PID, Start: face.Start}] = true
+		}
+		cancel()
 	}
 
 	procsByLane := map[string][]SurvivingProcess{}

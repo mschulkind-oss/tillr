@@ -477,3 +477,100 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 		t.Fatal("expected drain.lane-restored after survivors exited")
 	}
 }
+
+func TestRecheckLaneChildrenWaitsForExitingRunFaceWithoutRefusing(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	d, _ := examinedSettle(t, f, l)
+	if err := l.releaseExamination(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	faceCmd, releaseFace := startExitingRunFace(t, l.cfg.Store, l.cfg.LaneRoot, d.RunRequest.RunID)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- l.recheckLanes(context.Background())
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("recheckLanes returned while run face (pid %d) was still exiting: err=%v, condition=%+v", faceCmd.Process.Pid, err, l.laneConditions[d.LaneID])
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := releaseFace.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("recheckLanes after run face exited: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for recheckLanes after run face exited")
+	}
+
+	if l.hasLaneCondition(d.LaneID, ReasonLaneChildren) {
+		t.Fatalf("lane %s unexpectedly held after run face exited: %+v", d.LaneID, l.laneConditions[d.LaneID])
+	}
+	if n := laneEvents(t, f, laneRefusedKind, d.LaneID); n != 0 {
+		t.Fatalf("lane %s recorded %d drain.lane-refused events for exiting run face, want 0", d.LaneID, n)
+	}
+}
+
+func TestRecheckLaneChildrenExitingRunFaceWithSurvivingChildStillHoldsOnChild(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	d, _ := examinedSettle(t, f, l)
+	if err := l.releaseExamination(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	faceCmd, releaseFace := startExitingRunFace(t, l.cfg.Store, l.cfg.LaneRoot, d.RunRequest.RunID)
+
+	child := exec.Command("sleep", "60")
+	child.Dir = "/tmp"
+	child.Env = append(os.Environ(), "TILLR_RUN_ID="+d.RunRequest.RunID, "TILLR_LOOP_STORE="+l.cfg.Store)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if child.Process != nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- l.recheckLanes(context.Background())
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("recheckLanes returned while run face (pid %d) was still exiting: err=%v", faceCmd.Process.Pid, err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := releaseFace.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("recheckLanes with surviving child: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for recheckLanes with surviving child")
+	}
+
+	c := l.laneConditions[d.LaneID]
+	if c == nil || !c.out || c.reason != ReasonLaneChildren {
+		t.Fatalf("expected %s to hold %s, got %+v", ReasonLaneChildren, d.LaneID, c)
+	}
+	childPID := strconv.Itoa(child.Process.Pid)
+	facePID := strconv.Itoa(faceCmd.Process.Pid)
+	if !strings.Contains(c.detail, childPID) {
+		t.Fatalf("lane refusal detail %q missing surviving child PID %s", c.detail, childPID)
+	}
+	if strings.Contains(c.detail, facePID) {
+		t.Fatalf("lane refusal detail %q unexpectedly included exited run face PID %s", c.detail, facePID)
+	}
+}
