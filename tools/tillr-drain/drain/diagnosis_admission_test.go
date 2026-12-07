@@ -117,7 +117,7 @@ func TestDiagnosisPlanItemsT3FleetTripSuspendsFreshLane(t *testing.T) {
 	var ans WhyAnswer
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		var err error
-		ans, err = Why(r, Pass{Root: f.root, Now: l.cfg.Now().Format(time.RFC3339Nano), Build: &l.build}, l.cfg.Policy, nil)
+		ans, err = Why(r, Pass{Root: f.root, Now: l.cfg.Now().Format(time.RFC3339Nano), Build: l.plannerBuild()}, l.cfg.Policy, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

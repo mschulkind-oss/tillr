@@ -293,7 +293,7 @@ func TestCommentDeskBorrowsIdleExpressSlotInItemWorktreeMode(t *testing.T) {
 			AvailableLanes: &lanes,
 			ItemWorktrees:  true,
 			ExpressLimit:   limit,
-			Build:          &l.build,
+			Build:          l.plannerBuild(),
 		}, l.cfg.Policy)
 	}
 	got := tick(1)
@@ -320,7 +320,7 @@ func TestCommentDeskBorrowsIdleExpressLaneInNamedLaneMode(t *testing.T) {
 	got := planDecisionByItem(t, f, Pass{
 		Now:            at.Format(time.RFC3339Nano),
 		AvailableLanes: &lanes,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	if d := got["item-comments-example-1"]; d.Action != ActionDispatch || d.LaneID != "desk-example" {
 		t.Fatalf("comment desk = %+v, want dispatch on desk-example", d)
@@ -360,7 +360,7 @@ func TestCommentDesksOverflowExpressInItemWorktreeMode(t *testing.T) {
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
 		ExpressLimit:   2,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	desks := 0
 	for i := 0; i < 4; i++ {
@@ -401,7 +401,7 @@ func TestRunningCommentDeskHoldsBorrowedExpressSlot(t *testing.T) {
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
 		ExpressLimit:   1,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	if d := got["item-exp"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
 		t.Fatalf("express item = %+v, want hold/%s behind the running comment desk", d, ReasonAgentLimit)

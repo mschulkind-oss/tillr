@@ -380,7 +380,7 @@ func TestJudgeRouteBeforeGate(t *testing.T) {
 					}
 				}
 				if mode == "not-done" {
-					answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: &l.build, BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+					answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: l.plannerBuild(), BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 					if err != nil {
 						return err
 					}

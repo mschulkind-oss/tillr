@@ -57,7 +57,7 @@ func TestWorkflowExitWaitingLegacyStore(t *testing.T) {
 		return err
 	})
 	fixtureRead(t, f, func(r *store.Reader) error {
-		answer, err := Why(r, Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		answer, err := Why(r, Pass{Build: l.plannerBuild(), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err == nil && len(answer.Rows) == 0 {
 			t.Error("legacy waiting empty")
 		}

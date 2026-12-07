@@ -46,7 +46,7 @@ func TestExclusiveItemHeldWhenOtherAgentRunning(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1", "lane-2", "lane-3"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
 
 	if got["item-2-excl"].Action != ActionHold || got["item-2-excl"].Reason != ReasonExclusiveBusy || got["item-2-excl"].DeferredBy != "run-item-1-run-a1" {
@@ -138,7 +138,7 @@ func TestExclusiveItemHoldsOtherStartsUntilItEnds(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1", "lane-2", "express-1"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}
 
 	// 1. Exclusive node 1 running on lane-1: neither item-ord nor item-exp may start on free lanes.
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
@@ -207,7 +207,7 @@ func TestExclusiveItemHeldByCandidateGateBaseReplayAndTrunkProof(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1", "lane-2"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}
 
 	// 1. Active candidate gate recorded via gate.started event holds item-excl.
 	gateRunID := "run-item-other-a1"
@@ -288,7 +288,7 @@ func TestExclusiveActiveDefersCandidateGateAndTrunkProofAndPreventsSameTickCoDis
 	setItemExclusive(t, f, "item-2-excl", true)
 
 	lanes := []string{"lane-1", "lane-2", "lane-3"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}
 
 	// On an idle 3-lane machine, item-1-ahead dispatches on lane-1, item-2-excl holds on
 	// ReasonExclusiveBusy (naming run-item-1-ahead-a1) instead of co-dispatching, and

@@ -21,7 +21,7 @@ func TestWorkflowExitHeldSecondNodeShowsProgress(t *testing.T) {
 	s := openFixture(t, f.storePath)
 	defer s.Close()
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		answer, err := Why(r, Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		answer, err := Why(r, Pass{Build: l.plannerBuild(), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err != nil {
 			return err
 		}

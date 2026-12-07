@@ -71,7 +71,7 @@ func TestJudgeDefectiveRefusals(t *testing.T) {
 					(!tc.landingClaim && !strings.Contains(detail, "not-done")) {
 					t.Errorf("refusal detail %q must explain %q and name %s", detail, tc.detail, judge)
 				}
-				answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: &l.build, BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+				answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: l.plannerBuild(), BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 				if err != nil {
 					return err
 				}
@@ -251,7 +251,7 @@ func TestJudgeFailingDispositions(t *testing.T) {
 						if n != 0 {
 							t.Errorf("blocked intake recorded %d verdicts", n)
 						}
-						answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: &l.build, BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+						answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), Build: l.plannerBuild(), BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 						if err != nil {
 							return err
 						}

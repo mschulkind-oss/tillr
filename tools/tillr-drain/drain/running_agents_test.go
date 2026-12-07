@@ -82,7 +82,7 @@ func TestOrdinaryStartBlockedWhenParallelAgentsFillLimitEvenWithFreeLane(t *test
 	})
 
 	lanes := []string{"lane-1", "lane-2"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-b"].Action != ActionHold || got["item-b"].Reason != ReasonAgentLimit || got["item-b"].DeferredBy != "run-item-a-a1-n1, run-item-a-a1-n2" {
 		t.Fatalf("item-b = %+v, want hold/%s deferred by both running scouts", got["item-b"], ReasonAgentLimit)
 	}
@@ -92,7 +92,7 @@ func TestOrdinaryStartBlockedWhenParallelAgentsFillLimitEvenWithFreeLane(t *test
 
 	// Why must report agent-limit and name both running agent runs as mover.
 	fixtureRead(t, f, func(r *store.Reader) error {
-		answer, err := Why(r, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		answer, err := Why(r, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func TestOrdinaryStartBlockedWhenParallelAgentsFillLimitEvenWithFreeLane(t *test
 		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-exp'`)
 		return err
 	})
-	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-b"].Action != ActionDispatch || got["item-b"].LaneID != "lane-2" {
 		t.Fatalf("item-b after 1 scout settled = %+v, want dispatch on lane-2", got["item-b"])
 	}
@@ -243,7 +243,7 @@ func TestScaledDownDrainingAgentBlocksOrdinaryStartOnFreeLaneButAllowsExpress(t 
 	})
 
 	lanes := []string{"lane-1"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-ord"].Action != ActionHold || got["item-ord"].Reason != ReasonAgentLimit || got["item-ord"].DeferredBy != "run-item-draining-a1" {
 		t.Fatalf("item-ord = %+v, want hold/%s deferred by run-item-draining-a1 while draining lane-2 fills limit 1", got["item-ord"], ReasonAgentLimit)
 	}
@@ -259,7 +259,7 @@ func TestScaledDownDrainingAgentBlocksOrdinaryStartOnFreeLaneButAllowsExpress(t 
 		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-exp'`)
 		return err
 	})
-	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-ord"].Action != ActionDispatch || got["item-ord"].LaneID != "lane-1" {
 		t.Fatalf("item-ord after draining release = %+v, want dispatch on lane-1", got["item-ord"])
 	}
@@ -296,7 +296,7 @@ func TestCommandNodeDoesNotCountAgainstRunningAgentLimitAndNeverInventsLane(t *t
 	// With limit 2 (lane-1, lane-2): lane-1 is a command node (0 agents), lane-3 is 1 ordinary agent.
 	// 1 < 2 and lane-2 is free -> item-ord starts on lane-2.
 	twoLanes := []string{"lane-1", "lane-2"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &twoLanes, Build: &l.build}, l.cfg.Policy)
+	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &twoLanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-ord"].Action != ActionDispatch || got["item-ord"].LaneID != "lane-2" {
 		t.Fatalf("item-ord with command on lane-1 and agent on lane-3 = %+v, want dispatch on lane-2", got["item-ord"])
 	}
@@ -308,7 +308,7 @@ func TestCommandNodeDoesNotCountAgainstRunningAgentLimitAndNeverInventsLane(t *t
 		return err
 	})
 	oneLane := []string{"lane-1"}
-	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &oneLane, Build: &l.build}, l.cfg.Policy)
+	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &oneLane, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-ord"].Action != ActionHold || got["item-ord"].Reason != ReasonNoLane || got["item-ord"].LaneID != "" {
 		t.Fatalf("item-ord with no free staged worktree = %+v, want hold/%s with no invented lane", got["item-ord"], ReasonNoLane)
 	}
@@ -362,7 +362,7 @@ func TestContinuingWorkflowKeepsSlotAcrossSettleAndReadyPasses(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1", "lane-2"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-a"].Action != ActionHold || got["item-a"].Reason != ReasonAgentLimit || got["item-a"].DeferredBy != "run-item-draining-a1, run-item-w-a1-n1" {
 		t.Fatalf("settle pass: item-a = %+v, want hold/%s so continuing item-w keeps its slot", got["item-a"], ReasonAgentLimit)
 	}
@@ -377,7 +377,7 @@ func TestContinuingWorkflowKeepsSlotAcrossSettleAndReadyPasses(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, nodeAdvancedKind, buildReq.RunID, &pendingWork{Decision: buildDec, Ready: true, ParentRunID: planReq.RunID}, at)
 	})
-	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got = planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-a"].Action != ActionHold || got["item-a"].Reason != ReasonAgentLimit || got["item-a"].DeferredBy != "run-item-draining-a1, run-item-w-a1-n2" {
 		t.Fatalf("ready pass: item-a = %+v, want hold/%s while item-w advances to build", got["item-a"], ReasonAgentLimit)
 	}
@@ -413,13 +413,13 @@ func TestAgentJudgeHeldByRunningAgentLimitNamesRunningRuns(t *testing.T) {
 
 	// Limit 1 (lane-1 offered); lane-2's active ordinary agent fills limit 1.
 	lanes := []string{"lane-1"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy)
+	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
 	if got["item-cand"].Action != ActionHold || got["item-cand"].Reason != ReasonAgentLimit || got["item-cand"].DeferredBy != "run-item-active-a1" {
 		t.Fatalf("item-cand = %+v, want hold/%s deferred by run-item-active-a1", got["item-cand"], ReasonAgentLimit)
 	}
 
 	fixtureRead(t, f, func(r *store.Reader) error {
-		answer, err := Why(r, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		answer, err := Why(r, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err != nil {
 			return err
 		}
@@ -513,7 +513,7 @@ func TestFinishedCandidatesInGateDoNotConsumeRunningAgentLimit(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1", "lane-2"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
 	if got["item-c"].Action != ActionDispatch || got["item-c"].LaneID != "item-c" {
 		t.Fatalf("item-c = %+v, want dispatch on item-c (finished candidates in gates must not consume running-agent slots)", got["item-c"])
@@ -565,7 +565,7 @@ func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T
 	})
 
 	lanes := []string{"lane-1"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
 	if got["item-b"].Action != ActionDispatch || got["item-b"].LaneID != "item-b" {
 		t.Fatalf("item-b while item-a awaits gate = %+v, want dispatch on item-b", got["item-b"])
@@ -603,7 +603,7 @@ func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T
 		return nil
 	})
 
-	pass2 := Pass{Now: resumeAt.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	pass2 := Pass{Now: resumeAt.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got2 := planDecisionByItem(t, f, pass2, l.cfg.Policy)
 	if got2["item-b"].Action != ActionHold || got2["item-b"].Reason != ReasonAgentLimit || got2["item-b"].DeferredBy != reqA.RunID {
 		t.Fatalf("item-b after builder resume = %+v, want hold/%s deferred by %s", got2["item-b"], ReasonAgentLimit, reqA.RunID)
@@ -810,7 +810,7 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 	})
 
 	lanes := []string{"lane-1"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
 	if got["item-queued"].Action != ActionDispatch || got["item-queued"].LaneID != "item-queued" {
 		t.Fatalf("item-queued = %+v, want dispatch on item-queued (blocked/closed unclosed runs must not consume agent-limit)", got["item-queued"])
@@ -1077,7 +1077,7 @@ func TestUnsettledSingleWorkerWorkflowItemDirectoryKeepsRunningAgentSlot(t *test
 	})
 
 	lanes := []string{"lane-1"}
-	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
 	if got["item-queued"].Action != ActionHold || got["item-queued"].Reason != ReasonAgentLimit || got["item-queued"].DeferredBy != req.RunID {
 		t.Fatalf("item-queued = %+v, want hold/%s deferred by %s until single-worker@v1 item-settling finishes settling", got["item-queued"], ReasonAgentLimit, req.RunID)

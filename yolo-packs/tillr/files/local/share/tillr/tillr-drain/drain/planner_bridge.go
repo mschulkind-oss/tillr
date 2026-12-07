@@ -26,7 +26,9 @@ func init() {
 		return f.Detail, err
 	})
 	internalplanner.RegisterPausedPendingWork(pausedPendingWork)
-	internalplanner.RegisterReadBuildStamp(ReadBuildStamp)
+	internalplanner.RegisterReadBuildStamp(func() internalplanner.BuildStamp {
+		return internalplanner.BuildStamp(ReadBuildStamp())
+	})
 	internalplanner.RegisterCommandRequest(commandRequest)
 	internalplanner.RegisterDesignContinuationWork(designContinuationWork)
 	internalplanner.RegisterObjectorHeadStale(objectorHeadStale)
@@ -79,7 +81,6 @@ const (
 )
 
 type (
-	BuildStamp            = internalplanner.BuildStamp
 	Pass                  = internalplanner.Pass
 	Decision              = internalplanner.Decision
 	LaneLease             = internalplanner.LaneLease
@@ -174,11 +175,14 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 func recordDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	return internalplanner.RecordDecision(tx, decision, at)
 }
+func (l *Loop) plannerBuild() *internalplanner.BuildStamp {
+	return (*internalplanner.BuildStamp)(&l.build)
+}
 func currentRunInputs(ctx context.Context, r *store.Reader, row itemRow, policy *Policy, root string, build BuildStamp) (*RunInputs, error) {
-	return internalplanner.CurrentRunInputs(ctx, r, row, policy, root, build)
+	return internalplanner.CurrentRunInputs(ctx, r, row, policy, root, internalplanner.BuildStamp(build))
 }
 func currentRunInputsFromStored(ctx context.Context, row itemRow, fields storedBlockFields, policy *Policy, root string, build BuildStamp) (*RunInputs, error) {
-	return internalplanner.CurrentRunInputsFromStored(ctx, row, fields, policy, root, build)
+	return internalplanner.CurrentRunInputsFromStored(ctx, row, fields, policy, root, internalplanner.BuildStamp(build))
 }
 func readInputDecisions(r *store.Reader) (map[string]Decision, error) {
 	return internalplanner.ReadInputDecisions(r)

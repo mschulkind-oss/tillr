@@ -194,7 +194,7 @@ func TestWorkflowExitRepairAndUnhandledFailure(t *testing.T) {
 				}
 				defer st.Close()
 				err = st.ReadTx(context.Background(), func(r *store.Reader) error {
-					why, err := Why(r, Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+					why, err := Why(r, Pass{Build: l.plannerBuild(), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 					if err != nil {
 						return err
 					}

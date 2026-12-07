@@ -230,7 +230,7 @@ func TestPausedRunMidNodeWaitsForFreeLaneAndResumesWithoutJudgeUnreadable(t *tes
 				if err := rows.Err(); err != nil {
 					return err
 				}
-				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 				if err != nil {
 					return err
 				}
@@ -375,7 +375,7 @@ func TestPausedRunWaitsForLiveDrainingWorkerAboveLaneCount(t *testing.T) {
 	lanes := []string{"lane-1"}
 	at := l.cfg.Now()
 	fixtureRead(t, f, func(r *store.Reader) error {
-		answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err != nil {
 			return err
 		}

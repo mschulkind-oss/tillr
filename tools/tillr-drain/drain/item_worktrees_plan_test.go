@@ -23,7 +23,7 @@ func TestItemWorktreesPlanOrdinaryLimitAndDeferral(t *testing.T) {
 	off := planDecisionByItem(t, f, Pass{
 		Now:            at.Format(time.RFC3339Nano),
 		AvailableLanes: &lanes,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	if off["item-a"].Action != ActionDispatch || off["item-a"].LaneID != "lane-1" {
 		t.Fatalf("off item-a = %+v, want dispatch on lane-1", off["item-a"])
@@ -38,7 +38,7 @@ func TestItemWorktreesPlanOrdinaryLimitAndDeferral(t *testing.T) {
 		Now:            at.Format(time.RFC3339Nano),
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	for _, id := range []string{"item-a", "item-b"} {
 		d := on[id]
@@ -73,7 +73,7 @@ func TestItemWorktreesPlanExpressAndDesk(t *testing.T) {
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
 		Comments:       comments,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 
 	// Express item runs in its own item directory without consuming an ordinary slot.
@@ -118,7 +118,7 @@ func TestItemWorktreesPlanExpressAndDesk(t *testing.T) {
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
 		Comments:       comments,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	if full["item-a"].Action != ActionHold || full["item-a"].Reason != ReasonRunLive || full["item-a"].LaneID != "item-a" {
 		t.Fatalf("live item-a = %+v, want hold/run-live keeping item-a", full["item-a"])
@@ -157,7 +157,7 @@ func TestItemWorktreesPlanKeepsExistingDirectory(t *testing.T) {
 		Now:            at.Format(time.RFC3339Nano),
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 	if got["item-a"].Action != ActionHold || got["item-a"].Reason != ReasonRunLive || got["item-a"].LaneID != "lane-1" {
 		t.Fatalf("item-a = %+v, want hold/run-live keeping lane-1", got["item-a"])

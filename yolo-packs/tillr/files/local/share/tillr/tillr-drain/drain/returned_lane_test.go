@@ -60,7 +60,7 @@ func TestReturnedJudgeFindingOwnLaneAfterTrunkAdvances(t *testing.T) {
 				runGit(t, target, "reset", "--hard", tip)
 			}
 			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
-			tick := Pass{Now: l.cfg.Now().Format(time.RFC3339), AvailableLanes: &l.cfg.Lanes, OutLanes: out, Build: &l.build, BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}
+			tick := Pass{Now: l.cfg.Now().Format(time.RFC3339), AvailableLanes: &l.cfg.Lanes, OutLanes: out, Build: l.plannerBuild(), BriefTemplate: &l.cfg.Stage.(*LaneStager).Template}
 			fixtureRead(t, f, func(r *store.Reader) error {
 				answer, err := Why(r, tick, l.cfg.Policy, &VantageQuestions{Root: f.root})
 				if err != nil {

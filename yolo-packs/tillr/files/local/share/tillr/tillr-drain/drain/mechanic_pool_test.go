@@ -40,7 +40,7 @@ func TestMechanicPoolRunsOutsideOrdinaryMaxAgents(t *testing.T) {
 		AvailableLanes: &lanes,
 		ItemWorktrees:  true,
 		Mechanic:       mechSettings,
-		Build:          &l.build,
+		Build:          l.plannerBuild(),
 	}, l.cfg.Policy)
 
 	if got["item-ord-1"].Action != ActionDispatch {

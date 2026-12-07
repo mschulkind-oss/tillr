@@ -274,7 +274,7 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 				AvailableLanes: &lanes,
 				ItemWorktrees:  true,
 				GatesInFlight:  gatesInFlight,
-				Build:          &l.build,
+				Build:          l.plannerBuild(),
 			}, l.cfg.Policy)
 			if got["item-a"].Action != ActionHold {
 				t.Fatalf("item-a decision = %+v, want ActionHold while held", got["item-a"])
@@ -362,7 +362,7 @@ func TestItemWorktreesReleasedCandidateStartsBeforeFastStartCandidate(t *testing
 			AvailableLanes: &available,
 			ItemWorktrees:  true,
 			GatesInFlight:  1,
-			Build:          &l.build,
+			Build:          l.plannerBuild(),
 		}, l.cfg.Policy, &VantageQuestions{Root: f.root, Context: t.Context()})
 		if err != nil {
 			return err

@@ -131,7 +131,7 @@ func TestAHoldOnALaneAboveTheCountIsDrainingAndNamesTheDrain(t *testing.T) {
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		lanes := []string{"lane-1"}
 		var err error
-		answer, err = Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), AvailableLanes: &lanes, Build: &l.build}, l.cfg.Policy, nil)
+		answer, err = Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -156,7 +156,7 @@ func TestJudgeUnreadableHoldOverPausedRunReleasesAndResumesWithoutOperatorComman
 			}
 			lanes := []string{"lane-1"}
 			fixtureRead(t, f, func(r *store.Reader) error {
-				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 				if err != nil {
 					return err
 				}
@@ -182,7 +182,7 @@ func TestJudgeUnreadableHoldOverPausedRunReleasesAndResumesWithoutOperatorComman
 				t.Fatalf("next plan after lane freed: got %+v, want action %s", readyDec, wantAction)
 			}
 			fixtureRead(t, f, func(r *store.Reader) error {
-				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: &l.build}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+				answer, err := Why(r, Pass{AvailableLanes: &lanes, Now: at.Format(time.RFC3339Nano), Build: l.plannerBuild()}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 				if err != nil {
 					return err
 				}
