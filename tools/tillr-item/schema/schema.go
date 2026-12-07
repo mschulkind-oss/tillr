@@ -200,6 +200,55 @@ const HoldsDDL = `CREATE TABLE IF NOT EXISTS holds (
 );
 CREATE INDEX IF NOT EXISTS holds_item_state ON holds (item_id, state);`
 
+// ExternalTicketsDDL creates the generic external ticket bridge tables (D-ETB6).
+const ExternalTicketsDDL = `CREATE TABLE IF NOT EXISTS external_ticket_links (
+  link_id           TEXT PRIMARY KEY,
+  item_id           TEXT NOT NULL REFERENCES items(item_id),
+  bridge_name       TEXT NOT NULL,
+  direction         TEXT NOT NULL, -- 'inbound' | 'outbound'
+  external_id       TEXT NOT NULL,
+  external_url      TEXT NOT NULL DEFAULT '',
+  external_project  TEXT NOT NULL DEFAULT '',
+  external_status   TEXT NOT NULL DEFAULT '',
+  thread_id         TEXT NOT NULL DEFAULT '',
+  reply_to_id       TEXT NOT NULL DEFAULT '',
+  active            INTEGER NOT NULL DEFAULT 1,
+  last_seen_cursor  TEXT NOT NULL DEFAULT '',
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS external_ticket_links_item ON external_ticket_links (item_id);
+CREATE UNIQUE INDEX IF NOT EXISTS external_ticket_links_inbound_active
+  ON external_ticket_links (bridge_name, external_id)
+  WHERE direction = 'inbound' AND active = 1;
+
+CREATE TABLE IF NOT EXISTS external_ticket_cursors (
+  bridge_name           TEXT PRIMARY KEY,
+  cursor                TEXT NOT NULL DEFAULT '',
+  updated_at            INTEGER NOT NULL,
+  last_error            TEXT NOT NULL DEFAULT '',
+  consecutive_failures  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS external_ticket_outbox (
+  outbox_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  link_id          TEXT NOT NULL DEFAULT '',
+  item_id          TEXT NOT NULL DEFAULT '',
+  bridge_name      TEXT NOT NULL,
+  external_id      TEXT NOT NULL DEFAULT '',
+  operation        TEXT NOT NULL, -- 'update' | 'file'
+  payload_json     TEXT NOT NULL,
+  idempotency_key  TEXT NOT NULL UNIQUE,
+  state            TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'sent' | 'dead'
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at  INTEGER NOT NULL DEFAULT 0,
+  last_error       TEXT NOT NULL DEFAULT '',
+  created_at       INTEGER NOT NULL,
+  sent_at          INTEGER
+);
+CREATE INDEX IF NOT EXISTS external_ticket_outbox_ready
+  ON external_ticket_outbox (state, next_attempt_at, outbox_id);`
+
 // init registers item's DDL and columns at package load because the store composes its
 // migration list from what was registered.
 func init() {
@@ -530,6 +579,10 @@ CREATE INDEX IF NOT EXISTS item_edit_history_item ON item_edit_history(item_id, 
 	}
 	// from hold.go
 	if err := store.RegisterDDL("item-holds", HoldsDDL); err != nil {
+		panic(err)
+	}
+	// external ticket bridge (D-ETB6)
+	if err := store.RegisterDDL("item-external-tickets", ExternalTicketsDDL); err != nil {
 		panic(err)
 	}
 }

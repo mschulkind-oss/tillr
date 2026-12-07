@@ -221,6 +221,46 @@ type Settings struct {
 	OutsideWork      OutsideWorkSettings
 	WorkingMethods   WorkingMethods
 	CI               CI
+	Tickets          Tickets
+}
+
+// Default external ticket bridge settings (D-ETB1).
+const (
+	DefaultTicketBridgeMode                             = "bidirectional"
+	DefaultTicketBridgePollIntervalSeconds        int64 = 60
+	DefaultTicketBridgeTimeoutSeconds             int64 = 30
+	DefaultTicketBridgeWatchHeartbeatSeconds      int64 = 60
+	DefaultTicketBridgeWatchSilenceTimeoutSeconds int64 = 180
+	DefaultTicketBridgeMaxOutboxAttempts          int64 = 10
+	DefaultTicketBridgeDefaultDoor                      = "idea"
+)
+
+// Tickets configures optional external ticket bridge entries ([[tickets.bridge]], D-ETB1).
+type Tickets struct {
+	Bridges []TicketBridge
+}
+
+// Enabled reports whether at least one [[tickets.bridge]] is configured.
+func (t Tickets) Enabled() bool {
+	return len(t.Bridges) > 0
+}
+
+// TicketBridge configures one external ticket bridge entry in .tillr.toml (D-ETB1).
+type TicketBridge struct {
+	Name                       string
+	Adapter                    []string
+	Mode                       string
+	Actor                      string
+	EnvRefs                    []string
+	PollIntervalSeconds        int64
+	TimeoutSeconds             int64
+	WatchHeartbeatSeconds      int64
+	WatchSilenceTimeoutSeconds int64
+	MaxOutboxAttempts          int64
+	DefaultDoor                string
+	SyncInProgress             bool
+	AllowOutboundProjects      []string
+	Config                     map[string]any
 }
 
 // DefaultOutsideWorkMaxBlockChainDepth is the default max_block_chain_depth when
@@ -519,8 +559,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods or ci)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci or tickets)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -532,6 +572,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.CI = ciCfg
+			continue
+		}
+		if table == "tickets" {
+			ticketsCfg, err := parseTickets(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Tickets = ticketsCfg
 			continue
 		}
 		if table == "comments" {
@@ -1396,6 +1444,14 @@ func (s Settings) StartupLine() string {
 		encodedNames, _ := json.Marshal(names)
 		line += " ci.targets=" + string(encodedNames)
 	}
+	if len(s.Tickets.Bridges) > 0 {
+		names := make([]string, len(s.Tickets.Bridges))
+		for i, bridge := range s.Tickets.Bridges {
+			names[i] = bridge.Name
+		}
+		encodedNames, _ := json.Marshal(names)
+		line += " tickets.bridges=" + string(encodedNames)
+	}
 	return line
 }
 
@@ -1677,4 +1733,193 @@ func parseCIArgv(path, full string, val any, allowEmpty bool) ([]string, error) 
 		argv[i] = str
 	}
 	return argv, nil
+}
+
+func parseTickets(path string, values map[string]any) (Tickets, error) {
+	var cfg Tickets
+	for _, key := range keys(values) {
+		if key != "bridge" {
+			return Tickets{}, fmt.Errorf("%s: tickets.%s: expected a known tickets key (bridge)", path, key)
+		}
+		rawBridges, ok := values["bridge"].([]any)
+		if !ok {
+			return Tickets{}, fmt.Errorf("%s: tickets.bridge: expected an array of tables ([[tickets.bridge]])", path)
+		}
+		seen := make(map[string]bool, len(rawBridges))
+		cfg.Bridges = make([]TicketBridge, 0, len(rawBridges))
+		for i, raw := range rawBridges {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d]: expected a table", path, i)
+			}
+			bridge, err := parseTicketBridge(path, i, entry)
+			if err != nil {
+				return Tickets{}, err
+			}
+			if seen[bridge.Name] {
+				return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d].name: duplicate bridge name %q", path, i, bridge.Name)
+			}
+			seen[bridge.Name] = true
+			cfg.Bridges = append(cfg.Bridges, bridge)
+		}
+	}
+	return cfg, nil
+}
+
+func parseTicketBridge(path string, idx int, values map[string]any) (TicketBridge, error) {
+	prefix := fmt.Sprintf("tickets.bridge[%d]", idx)
+	refuse := func(key, expected string) error {
+		return fmt.Errorf("%s: %s.%s: expected %s", path, prefix, key, expected)
+	}
+	bridge := TicketBridge{
+		Mode:                       DefaultTicketBridgeMode,
+		PollIntervalSeconds:        DefaultTicketBridgePollIntervalSeconds,
+		TimeoutSeconds:             DefaultTicketBridgeTimeoutSeconds,
+		WatchHeartbeatSeconds:      DefaultTicketBridgeWatchHeartbeatSeconds,
+		WatchSilenceTimeoutSeconds: DefaultTicketBridgeWatchSilenceTimeoutSeconds,
+		MaxOutboxAttempts:          DefaultTicketBridgeMaxOutboxAttempts,
+		DefaultDoor:                DefaultTicketBridgeDefaultDoor,
+	}
+	for _, key := range keys(values) {
+		val := values[key]
+		switch key {
+		case "name":
+			str, ok := val.(string)
+			if !ok || !validTicketBridgeName(str) {
+				return TicketBridge{}, refuse(key, "a nonempty lowercase ASCII [a-z0-9-]+ bridge name")
+			}
+			bridge.Name = str
+		case "adapter":
+			argv, err := parseCIArgv(path, prefix+"."+key, val, false)
+			if err != nil {
+				return TicketBridge{}, err
+			}
+			if !validTicketBridgeAdapterProg(argv[0]) {
+				return TicketBridge{}, refuse(key, "a command name on PATH or a non-escaping repository-relative adapter path at index 0")
+			}
+			bridge.Adapter = argv
+		case "mode":
+			str, ok := val.(string)
+			if !ok || (str != "inbound" && str != "outbound" && str != "bidirectional") {
+				return TicketBridge{}, refuse(key, `"inbound", "outbound" or "bidirectional"`)
+			}
+			bridge.Mode = str
+		case "actor":
+			str, ok := val.(string)
+			if !ok || strings.ContainsRune(str, '\x00') {
+				return TicketBridge{}, refuse(key, "a string actor identity")
+			}
+			bridge.Actor = str
+		case "env_refs":
+			refs, err := parseTicketBridgeStringSlice(path, prefix+"."+key, val)
+			if err != nil {
+				return TicketBridge{}, err
+			}
+			bridge.EnvRefs = refs
+		case "poll_interval_seconds":
+			n, ok := val.(int64)
+			if !ok || n < 10 {
+				return TicketBridge{}, refuse(key, "an integer >= 10 (seconds)")
+			}
+			bridge.PollIntervalSeconds = n
+		case "timeout_seconds":
+			n, ok := val.(int64)
+			if !ok || n < 5 {
+				return TicketBridge{}, refuse(key, "an integer >= 5 (seconds)")
+			}
+			bridge.TimeoutSeconds = n
+		case "watch_heartbeat_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return TicketBridge{}, refuse(key, "a positive integer (seconds)")
+			}
+			bridge.WatchHeartbeatSeconds = n
+		case "watch_silence_timeout_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return TicketBridge{}, refuse(key, "a positive integer (seconds)")
+			}
+			bridge.WatchSilenceTimeoutSeconds = n
+		case "max_outbox_attempts":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return TicketBridge{}, refuse(key, "a positive integer")
+			}
+			bridge.MaxOutboxAttempts = n
+		case "default_door":
+			str, ok := val.(string)
+			if !ok || (str != "idea" && str != "request" && str != "triage") {
+				return TicketBridge{}, refuse(key, `"idea", "request" or "triage"`)
+			}
+			bridge.DefaultDoor = str
+		case "sync_in_progress":
+			b, ok := val.(bool)
+			if !ok {
+				return TicketBridge{}, refuse(key, "a boolean")
+			}
+			bridge.SyncInProgress = b
+		case "allow_outbound_projects":
+			projects, err := parseTicketBridgeStringSlice(path, prefix+"."+key, val)
+			if err != nil {
+				return TicketBridge{}, err
+			}
+			bridge.AllowOutboundProjects = projects
+		case "config":
+			m, ok := val.(map[string]any)
+			if !ok {
+				return TicketBridge{}, refuse(key, "a table")
+			}
+			bridge.Config = m
+		default:
+			return TicketBridge{}, refuse(key, "a known tickets.bridge key (name, adapter, mode, actor, env_refs, poll_interval_seconds, timeout_seconds, watch_heartbeat_seconds, watch_silence_timeout_seconds, max_outbox_attempts, default_door, sync_in_progress, allow_outbound_projects or config)")
+		}
+	}
+	if bridge.Name == "" {
+		return TicketBridge{}, refuse("name", "a nonempty lowercase ASCII [a-z0-9-]+ bridge name")
+	}
+	if len(bridge.Adapter) == 0 {
+		return TicketBridge{}, refuse("adapter", "a nonempty argv array")
+	}
+	return bridge, nil
+}
+
+func validTicketBridgeName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLower && !isDigit && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validTicketBridgeAdapterProg(prog string) bool {
+	if prog == "" || strings.TrimSpace(prog) != prog || prog == "." || prog == ".." || strings.HasSuffix(prog, "/") || strings.ContainsAny(prog, "\\\x00") {
+		return false
+	}
+	if !filepath.IsLocal(prog) {
+		return false
+	}
+	return prog != ".git" && !strings.HasPrefix(prog, ".git/")
+}
+
+func parseTicketBridgeStringSlice(path, full string, val any) ([]string, error) {
+	items, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s: expected an array of strings", path, full)
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		str, ok := item.(string)
+		if !ok || strings.TrimSpace(str) == "" || strings.ContainsRune(str, '\x00') {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a nonempty string", path, full, i)
+		}
+		out[i] = str
+	}
+	return out, nil
 }
