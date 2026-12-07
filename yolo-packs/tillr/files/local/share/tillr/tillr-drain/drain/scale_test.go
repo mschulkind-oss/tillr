@@ -120,7 +120,7 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 	var report bytes.Buffer
 	l, err := NewLoop(LoopConfig{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
 		Lanes: lanes, Steps: steps, Stage: &itemContentStager{root: f.root, laneRoot: f.laneRoot}, Report: &report,
-		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
+		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}},
 		Now:    func() time.Time { return time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {

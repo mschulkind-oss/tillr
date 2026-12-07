@@ -682,7 +682,7 @@ func TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision(t *te
 		Lanes:  []string{"lane-1", "lane-2"},
 		Steps:  &countingJudgeSteps{storePath: f.storePath},
 		Stage:  &captureStager{},
-		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
+		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}},
 		Now:    func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {

@@ -486,8 +486,9 @@ func TestAgentJudgeAndWorkflowEvaluatorInterruptedRestartSameBackendAndLand(t *t
 	t.Run("implicit-agent-judge", func(t *testing.T) {
 		f, l, ws := workflowLoopFixture(t, "")
 		ws.firstHead = runGit(t, f.root, "rev-parse", "HEAD")
-		l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
-		l.cfg.Policy.Backends["reviewer-backup"] = Backend{Adapter: "fixture", Model: "review-backup"}
+		adapter := fixtureAdapterPath(t)
+		l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: adapter, Model: "review-model"}
+		l.cfg.Policy.Backends["reviewer-backup"] = Backend{Adapter: adapter, Model: "review-backup"}
 		l.cfg.Policy.Seats["review"] = "reviewer"
 		l.cfg.Policy.SeatLists = map[string][]string{"review": {"reviewer", "reviewer-backup"}}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -530,8 +531,9 @@ func TestAgentJudgeAndWorkflowEvaluatorInterruptedRestartSameBackendAndLand(t *t
 
 	t.Run("workflow-evaluator", func(t *testing.T) {
 		f, l, ws := workflowLoopFixture(t, "")
-		l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
-		l.cfg.Policy.Backends["reviewer-backup"] = Backend{Adapter: "fixture", Model: "review-backup"}
+		adapter := fixtureAdapterPath(t)
+		l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: adapter, Model: "review-model"}
+		l.cfg.Policy.Backends["reviewer-backup"] = Backend{Adapter: adapter, Model: "review-backup"}
 		l.cfg.Policy.Seats["review"] = "reviewer"
 		l.cfg.Policy.SeatLists = map[string][]string{"review": {"reviewer", "reviewer-backup"}}
 		raw := `{"name":"eval-signal","version":1,"stages":[{"id":"build","kind":"agent","seat":"build","access":"write","prompt":"build"},{"id":"verify","kind":"agent","seat":"review","access":"read_only","judge_classes":["verification-only"],"prompt":"verify"}],"edges":[{"from_node":"build","to_node":"verify","when_outcome":"pass"}],"exit":{"evaluator_slot":"verify","requires_nodes":["build","verify"]}}`

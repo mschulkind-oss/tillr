@@ -33,10 +33,11 @@ func newSwitchFixture(t *testing.T) *switchFixture {
 	l.cfg.Report = sf.report
 	l.cfg.Root = f.root
 	dir := t.TempDir()
+	adapter := fixtureAdapterPath(t)
 	pref := &Policy{Root: f.root, DefaultBackend: "pref", Seats: map[string]string{"build": "pref"}, Backends: map[string]Backend{
-		"pref": {Adapter: "fixture", Model: "m-pref", Quota: sf.quota, Reserve: 0.2}}}
+		"pref": {Adapter: adapter, Model: "m-pref", Quota: sf.quota, Reserve: 0.2}}}
 	fall := &Policy{Root: f.root, About: "fallback about", DefaultBackend: "fall", Seats: map[string]string{"build": "fall"}, Backends: map[string]Backend{
-		"fall": {Adapter: "fixture", Model: "m-fall"}}}
+		"fall": {Adapter: adapter, Model: "m-fall"}}}
 	refs := []string{filepath.Join(dir, "backend-policy.pref.json"), filepath.Join(dir, "backend-policy.fall.json")}
 	for i, p := range []*Policy{pref, fall} {
 		raw, err := json.Marshal(p)

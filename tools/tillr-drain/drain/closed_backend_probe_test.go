@@ -48,6 +48,9 @@ func (e *closedProbeEnv) setAdapter(comment string) {
 	if err := os.WriteFile(e.adapter, []byte(body), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(e.adapter), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *closedProbeEnv) setMode(text string) {

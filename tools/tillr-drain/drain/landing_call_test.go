@@ -312,7 +312,7 @@ with path.open('a') as out:
 					"assertion: a check asserts elapsed time", "reproduce only this case: " + triageFixtureOneCase, "not the whole suite"}
 			case "judge":
 				l.cfg.Policy.Seats = map[string]string{"review": "reviewer"}
-				l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
+				l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: fixtureAdapterPath(t), Model: "review-model"}
 				// This fixture selects review after staging the worker. Model the
 				// selection migration rather than relying on a late mode toggle.
 				fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -1392,7 +1392,7 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		})
 		var report bytes.Buffer
 		l.cfg.Report = &report
-		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 		holdWALKeeper(t, f.storePath)
 
 		res, err := l.Run(runCtx)

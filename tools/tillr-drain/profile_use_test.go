@@ -24,6 +24,12 @@ func useProfileDoc(t *testing.T, root, extra string) string {
 			t.Fatal(err)
 		}
 	}
+	capPath := filepath.Join(root, "ending-capability")
+	if _, err := os.Stat(capPath); os.IsNotExist(err) {
+		if err := os.WriteFile(capPath, []byte("footer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return `{` + extra + `"default_backend":"b","seats":{"build":"b"},` +
 		`"backends":{"b":{"adapter":"` + adapter + `","model":"m1","effort":"low"}}}`
 }

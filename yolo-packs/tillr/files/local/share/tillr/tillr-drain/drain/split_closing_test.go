@@ -186,8 +186,9 @@ func splitClosingFixture(t *testing.T) (refusalLoopFixture, *Loop, *splitClosing
 	l.cfg.Policy.Seats["build"] = "fixture"
 	l.cfg.Policy.Seats["review"] = "reviewer"
 	l.cfg.Policy.Seats["design"] = "designer"
-	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
-	l.cfg.Policy.Backends["designer"] = Backend{Adapter: "fixture", Model: "design-model"}
+	adapter := fixtureAdapterPath(t)
+	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: adapter, Model: "review-model"}
+	l.cfg.Policy.Backends["designer"] = Backend{Adapter: adapter, Model: "design-model"}
 	steps := newSplitClosingSteps(t, f, l)
 	l.cfg.Steps = steps
 

@@ -3,6 +3,7 @@ package drain_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,7 +150,15 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 	}
 	policyJSON := func(t *testing.T, backendName string) string {
 		t.Helper()
-		return `{"default_backend":"` + backendName + `","preference":["` + backendName + `"],"backends":{"` + backendName + `":{"adapter":"/bin/true","model":"fixture"}}}`
+		dir := scratch(t, "adapter")
+		adapter := filepath.Join(dir, "true")
+		if err := os.WriteFile(adapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"default_backend":%q,"preference":[%q],"backends":{%q:{"adapter":%q,"model":"fixture"}}}`, backendName, backendName, backendName, adapter)
 	}
 
 	t.Run("flag selects profile from config dir", func(t *testing.T) {

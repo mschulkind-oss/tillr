@@ -62,9 +62,10 @@ func setupTriageLoop(t *testing.T, f refusalLoopFixture, steps Steps, rules []wa
 	l := f.loop(t, steps, &itemContentStager{})
 	l.cfg.WatchRules = rules
 	l.cfg.TriageTemplate = filepath.Join("..", "..", "tillr-run", "backends", "brief-template-triage.md")
+	adapter := fixtureAdapterPath(t)
 	l.cfg.Policy = &Policy{
 		Root:          f.root,
-		Backends:      map[string]Backend{"fixture": {Adapter: "fixture"}, "pi-scout": {Adapter: "fixture"}},
+		Backends:      map[string]Backend{"fixture": {Adapter: adapter}, "pi-scout": {Adapter: adapter}},
 		Seats:         map[string]string{item.SeatBuild: "fixture", item.SeatTriage: "pi-scout"},
 		ReadOnlySeats: []string{item.SeatTriage},
 		SeatPurposes:  map[string]string{item.SeatTriage: "triage alerts"},

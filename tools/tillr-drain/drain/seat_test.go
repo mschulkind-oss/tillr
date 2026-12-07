@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,17 +21,31 @@ import (
 //
 // `models` may be nil; it exists so a case can change one backend's model and prove the
 // change reached the request, which is the one-line model swap a seat is for.
+func seatAdapter(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	adapter := filepath.Join(dir, "true")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return adapter
+}
+
 func seatPolicy(t *testing.T, seats map[string]string, models map[string]string) string {
 	t.Helper()
+	adapter := seatAdapter(t)
 	backends := map[string]any{
-		"fixture": map[string]any{"adapter": "/bin/true", "model": "model-fixture", "timeout_seconds": 60},
+		"fixture": map[string]any{"adapter": adapter, "model": "model-fixture", "timeout_seconds": 60},
 	}
 	for _, backend := range seats {
 		model, ok := models[backend]
 		if !ok {
 			model = "model-" + backend
 		}
-		backends[backend] = map[string]any{"adapter": "/bin/true", "model": model, "timeout_seconds": 60}
+		backends[backend] = map[string]any{"adapter": adapter, "model": model, "timeout_seconds": 60}
 	}
 	return policyDoc(t, map[string]any{
 		"default_backend": "fixture",
@@ -246,10 +261,10 @@ func TestTheDispatchRecordCarriesTheSeatAndTheBackendThatAnswered(t *testing.T) 
 	}
 }
 
-// The shipped policy is the one this machine actually dispatches on, so it must pass the
-// same Check the face runs and map every seat the item model defines: a seat the policy
-// leaves out is an item refused for the policy's gap rather than for a bad request, which
-// is the failure the seat layer exists to make loud.
+// The tracked example policy must pass the same Check the face runs and map every seat
+// the item model defines: a seat the policy leaves out is an item refused for the policy's
+// gap rather than for a bad request, which is the failure the seat layer exists to make
+// loud.
 func TestTheShippedPolicyMapsEverySeat(t *testing.T) {
 	t.Parallel()
 	// The shipped policy takes read_only_seats and seat_purposes from the repository's
@@ -351,6 +366,7 @@ func TestLoopHoldsASingleBackendSeatWithoutFailover(t *testing.T) {
 // uses the first design backend's harness arguments.
 func listedSeatPolicy(t *testing.T) string {
 	t.Helper()
+	adapter := seatAdapter(t)
 	return policyDoc(t, map[string]any{
 		"default_backend": "builder-a",
 		"seats": map[string]any{
@@ -358,11 +374,11 @@ func listedSeatPolicy(t *testing.T) string {
 			"build":  []map[string]any{{"backend": "builder-a", "share": 1}, {"backend": "builder-b", "share": 1}},
 		},
 		"backends": map[string]any{
-			"builder-a": map[string]any{"adapter": "/bin/true", "model": "model-x"},
-			"builder-b": map[string]any{"adapter": "/bin/true", "model": "model-y"},
-			"designer-a": map[string]any{"adapter": "/bin/true", "model": "model-z",
+			"builder-a": map[string]any{"adapter": adapter, "model": "model-x"},
+			"builder-b": map[string]any{"adapter": adapter, "model": "model-y"},
+			"designer-a": map[string]any{"adapter": adapter, "model": "model-z",
 				"harness_args": []string{"--tools", "Read,Edit,Bash", "--append-system-prompt", "two words"}},
-			"designer-b": map[string]any{"adapter": "/bin/true", "model": "model-w"},
+			"designer-b": map[string]any{"adapter": adapter, "model": "model-w"},
 		},
 	})
 }
@@ -416,14 +432,15 @@ func TestPlanHoldsAListedSeatOnItsFailedBackend(t *testing.T) {
 
 	// If the policy reassigns the seat away from the closed backend, the step
 	// resolves to the seat's current backend and holds there when it is also closed.
+	adapter := seatAdapter(t)
 	policyPath := policyDoc(t, map[string]any{
 		"default_backend": "builder-a",
 		"seats":           map[string]string{"design": "designer-a"},
 		"backends": map[string]any{
-			"builder-a":  map[string]any{"adapter": "/bin/true", "model": "model-x"},
-			"builder-b":  map[string]any{"adapter": "/bin/true", "model": "model-y"},
-			"designer-a": map[string]any{"adapter": "/bin/true", "model": "model-z"},
-			"designer-b": map[string]any{"adapter": "/bin/true", "model": "model-w"},
+			"builder-a":  map[string]any{"adapter": adapter, "model": "model-x"},
+			"builder-b":  map[string]any{"adapter": adapter, "model": "model-y"},
+			"designer-a": map[string]any{"adapter": adapter, "model": "model-z"},
+			"designer-b": map[string]any{"adapter": adapter, "model": "model-w"},
 		},
 	})
 	got = decisionFor(t, plan(t, spent, tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policyPath)), "item_042")

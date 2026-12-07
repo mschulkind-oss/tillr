@@ -230,7 +230,7 @@ func TestIdleLoopRunDoesNotReplanUntilChange(t *testing.T) {
 	}
 	f := newRefusalLoopFixture(t, ids...)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	l.cfg.ExitWhenDrained = false
 	l.cfg.NoNotify = true
 	l.cfg.StorePollInterval = 10 * time.Millisecond
@@ -334,7 +334,7 @@ func (s *changeOnIdleReport) Write(p []byte) (int, error) {
 func TestIdleLoopRunReplansAfterChangeBetweenPlanAndIdleRecord(t *testing.T) {
 	f := newRefusalLoopFixture(t, "held-a", "held-b")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	l.cfg.ExitWhenDrained = false
 	l.cfg.NoNotify = true
 	l.cfg.StorePollInterval = 10 * time.Millisecond
@@ -724,7 +724,7 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 		startInProcessRelay(t, f.storePath)
 
 		l := f.loop(t, &recordingSteps{}, &itemContentStager{})
-		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 		l.cfg.ExitWhenDrained = false
 		l.cfg.NoNotify = false
 		l.cfg.StorePollInterval = DefaultFallbackPollInterval

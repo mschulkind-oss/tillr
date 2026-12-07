@@ -204,13 +204,6 @@
       "repair": "move the go build into TestMain or a shared sync.Once helper"
     },
     {
-      "file": "tools/tillr-drain/drain/detached_gate_restart_test.go",
-      "snippet": "time.Sleep(15 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing sleeps in the detached gate restart tests touched only to add t.Parallel() and inject restart state",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
       "snippet": "time.Sleep(5 * time.Millisecond)",
       "kind": "backlog",
@@ -349,6 +342,41 @@
       "kind": "backlog",
       "reason": "explicitly required by criterion 4 of wo-b5 to verify the < 500ms latency target on a populated store",
       "repair": "replace wall-clock latency check with query-count or span-count invariant once a deterministic read budget test exists"
+    },
+    {
+      "file": "tools/tillr-drain/drain/closed_backend_probe_test.go",
+      "snippet": "deadline := time.Now().Add(10 * time.Second)",
+      "kind": "backlog",
+      "reason": "pre-existing shutdown probe deadline in TestClosedBackendProbeShutdownRecordsNoFailedProbe touched only to declare ending-capability",
+      "repair": "wait with hangGuard (5m) or a deterministic channel signal instead of a 10s deadline"
+    },
+    {
+      "file": "tools/tillr-drain/drain/idle_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing idle-wait sleep in TestIdleLoopRunDoesNotReplanUntilChange touched only to declare ending-capability",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/idle_test.go",
+      "snippet": "time.Sleep(150 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing idle-wait sleep in TestIdleLoopRunDoesNotReplanUntilChange touched only to declare ending-capability",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/idle_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleeps in TestIdleLoopRunDoesNotReplanUntilChange and TestIdleLoopRunReplansAfterChangeBetweenPlanAndIdleRecord touched only to declare ending-capability",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/idle_test.go",
+      "snippet": "time.Sleep(100 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleeps in TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange touched only to declare ending-capability",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

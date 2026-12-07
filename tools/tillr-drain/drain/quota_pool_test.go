@@ -27,15 +27,16 @@ func TestSharedQuotaPoolFourBackendsProbeOnceCloseAndPauseTogether(t *testing.T)
 		t.Fatal(err)
 	}
 
+	adapter := fixtureAdapterPath(t)
 	l.cfg.Policy = &Policy{
 		Root:           f.root,
 		DefaultBackend: "tier-1",
 		Backends: map[string]Backend{
-			"tier-1":      {Adapter: "/bin/true", Model: "m1", Quota: []string{probeCmd}, Reserve: 0.2},
-			"tier-2":      {Adapter: "/bin/true", Model: "m2", Quota: []string{probeCmd}, Reserve: 0.2},
-			"tier-3":      {Adapter: "/bin/true", Model: "m3", Quota: []string{probeCmd}, Reserve: 0.15},
-			"tier-4":      {Adapter: "/bin/true", Model: "m4", Quota: []string{probeCmd}, Reserve: 0.1},
-			"independent": {Adapter: "/bin/true", Model: "m5"},
+			"tier-1":      {Adapter: adapter, Model: "m1", Quota: []string{probeCmd}, Reserve: 0.2},
+			"tier-2":      {Adapter: adapter, Model: "m2", Quota: []string{probeCmd}, Reserve: 0.2},
+			"tier-3":      {Adapter: adapter, Model: "m3", Quota: []string{probeCmd}, Reserve: 0.15},
+			"tier-4":      {Adapter: adapter, Model: "m4", Quota: []string{probeCmd}, Reserve: 0.1},
+			"independent": {Adapter: adapter, Model: "m5"},
 		},
 	}
 
@@ -167,17 +168,18 @@ func TestInactiveProfileQuotaRowsKeptAndStillProbed(t *testing.T) {
 		return path
 	}
 
+	adapter := fixtureAdapterPath(t)
 	p0Ref := writePolicyFile("primary", Policy{
 		DefaultBackend: "primary-a",
 		Backends: map[string]Backend{
-			"primary-a": {Adapter: "/bin/true", Model: "m1", QuotaGroup: "pool-primary", Quota: []string{p0Cmd}, Reserve: 0.2},
-			"primary-b": {Adapter: "/bin/true", Model: "m2", QuotaGroup: "pool-primary", Quota: []string{p0Cmd}, Reserve: 0.1},
+			"primary-a": {Adapter: adapter, Model: "m1", QuotaGroup: "pool-primary", Quota: []string{p0Cmd}, Reserve: 0.2},
+			"primary-b": {Adapter: adapter, Model: "m2", QuotaGroup: "pool-primary", Quota: []string{p0Cmd}, Reserve: 0.1},
 		},
 	})
 	p1Ref := writePolicyFile("secondary", Policy{
 		DefaultBackend: "secondary-a",
 		Backends: map[string]Backend{
-			"secondary-a": {Adapter: "/bin/true", Model: "m3", Quota: []string{p1Cmd}, Reserve: 0.05},
+			"secondary-a": {Adapter: adapter, Model: "m3", Quota: []string{p1Cmd}, Reserve: 0.05},
 		},
 	})
 
@@ -272,16 +274,17 @@ func TestNewLoopRejectsConflictingQuotaGroupsAcrossProfiles(t *testing.T) {
 		}
 		return path
 	}
+	adapter := fixtureAdapterPath(t)
 	p0Ref := writePolicyFile("p0", Policy{
 		DefaultBackend: "a",
 		Backends: map[string]Backend{
-			"a": {Adapter: "/bin/true", Model: "m1", QuotaGroup: "shared-sub", Quota: []string{"/bin/probe-a"}},
+			"a": {Adapter: adapter, Model: "m1", QuotaGroup: "shared-sub", Quota: []string{"/bin/probe-a"}},
 		},
 	})
 	p1Ref := writePolicyFile("p1", Policy{
 		DefaultBackend: "b",
 		Backends: map[string]Backend{
-			"b": {Adapter: "/bin/true", Model: "m2", QuotaGroup: "shared-sub", Quota: []string{"/bin/probe-b"}},
+			"b": {Adapter: adapter, Model: "m2", QuotaGroup: "shared-sub", Quota: []string{"/bin/probe-b"}},
 		},
 	})
 	_, err := NewLoop(LoopConfig{

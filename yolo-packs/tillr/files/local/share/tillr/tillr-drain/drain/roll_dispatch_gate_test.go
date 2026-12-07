@@ -136,7 +136,7 @@ func TestLandingAddsFaceAndAdapterCallDispatchesDuringRollWithNoFailureOrAlarm(t
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, &recordingSteps{}, stage)
 	l.cfg.Lanes = []string{"lane-1"}
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	holdWALKeeper(t, f.storePath)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -163,7 +163,11 @@ exit 0
 	if err := os.WriteFile(adapterAbs, []byte(oldAdapter), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := actionCommand(ctx, f.root, "git", "add", adapterRel); err != nil {
+	capRel := filepath.Join("tools", "tillr-run", "backends", "fake", "ending-capability")
+	if err := os.WriteFile(filepath.Join(f.root, capRel), []byte("footer\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actionCommand(ctx, f.root, "git", "add", adapterRel, capRel); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := actionCommand(ctx, f.root, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "initial adapter"); err != nil {

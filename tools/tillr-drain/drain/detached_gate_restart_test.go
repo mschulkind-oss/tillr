@@ -64,7 +64,7 @@ PY
 func configureDetachedGateLoop(t *testing.T, f refusalLoopFixture, steps Steps) *Loop {
 	t.Helper()
 	l := f.loop(t, steps, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
 	l.cfg.Report = io.Discard
 	return l

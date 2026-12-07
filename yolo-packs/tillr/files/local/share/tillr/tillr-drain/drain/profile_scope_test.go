@@ -29,8 +29,9 @@ func TestPolicyProfileIsStampedAtStartupAndKeptAcrossReload(t *testing.T) {
 		writeForkFile(t, path, string(raw))
 		return path
 	}
-	pref := Policy{DefaultBackend: "pref", Backends: map[string]Backend{"pref": {Adapter: "/bin/true", Model: "m-pref"}}}
-	fall := Policy{DefaultBackend: "fall", Backends: map[string]Backend{"fall": {Adapter: "/bin/true", Model: "m-fall"}}}
+	adapter := fixtureAdapterPath(t)
+	pref := Policy{DefaultBackend: "pref", Backends: map[string]Backend{"pref": {Adapter: adapter, Model: "m-pref"}}}
+	fall := Policy{DefaultBackend: "fall", Backends: map[string]Backend{"fall": {Adapter: adapter, Model: "m-fall"}}}
 	prefRef, fallRef := write("pref", pref), write("fall", fall)
 	cfg := base.cfg
 	cfg.Root = f.root
@@ -43,7 +44,7 @@ func TestPolicyProfileIsStampedAtStartupAndKeptAcrossReload(t *testing.T) {
 	if l.cfg.Policy.Profile != "pref" || l.profilePolicies[0].Profile != "pref" || l.profilePolicies[1].Profile != "fall" {
 		t.Fatalf("profiles = %q / %q, %q; want pref / pref, fall", l.cfg.Policy.Profile, l.profilePolicies[0].Profile, l.profilePolicies[1].Profile)
 	}
-	pref.Backends["pref"] = Backend{Adapter: "/bin/true", Model: "m-pref-2"}
+	pref.Backends["pref"] = Backend{Adapter: adapter, Model: "m-pref-2"}
 	write("pref", pref)
 	if err := l.refreshPolicy(); err != nil {
 		t.Fatal(err)
@@ -59,9 +60,10 @@ func TestPolicyProfileIsStampedAtStartupAndKeptAcrossReload(t *testing.T) {
 func TestSeatEscalationIsStampedWithTheProfileInForce(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
+	adapter := fixtureAdapterPath(t)
 	l.cfg.Policy = &Policy{Profile: "pref", DefaultBackend: "fast", Seats: map[string]string{"build": "fast"},
 		Escalate: map[string][]string{"build": {"strong"}},
-		Backends: map[string]Backend{"fast": {Adapter: "fixture"}, "strong": {Adapter: "fixture"}}}
+		Backends: map[string]Backend{"fast": {Adapter: adapter}, "strong": {Adapter: adapter}}}
 	next, err := l.escalateSeat(ctx, "item-a", "run-x", "build", "fast")
 	if err != nil || next != "strong" {
 		t.Fatalf("escalateSeat = %q, %v", next, err)

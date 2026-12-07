@@ -103,7 +103,7 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			return err
 		})
-		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}
+		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: fixtureAdapterPath(t)}
 		l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture", "alternate"}}
 		steps := &dirtyWorkflowContinuationSteps{
 			restartWorkflowSteps: restart,
@@ -166,7 +166,7 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			return err
 		})
-		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}
+		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: fixtureAdapterPath(t)}
 		l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture", "alternate"}}
 		steps := &dirtyWorkflowContinuationSteps{
 			restartWorkflowSteps: restart,
@@ -222,7 +222,7 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 			_, err := tx.Exec(`UPDATE items SET workflow='',body_ref='' WHERE item_id='item-a'`)
 			return err
 		})
-		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}
+		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: fixtureAdapterPath(t)}
 		l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture", "alternate"}}
 
 		var briefs []string
@@ -415,7 +415,7 @@ func TestRestartInterruptedNodeAndRetryWorkflowNodePreserveWorkBeforeRestart(t *
 
 	t.Run("retryWorkflowNode", func(t *testing.T) {
 		f, l, _ := restartGraphFixture(t)
-		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}
+		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: fixtureAdapterPath(t)}
 		l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture", "alternate"}}
 
 		ctx := context.Background()

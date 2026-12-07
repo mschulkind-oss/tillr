@@ -211,7 +211,7 @@ func TestZeroOQStageMismatchAllowsNonDesignAndCompanionPlan(t *testing.T) {
 		l.cfg.Lanes = []string{"lane-1"}
 		l.cfg.QuestionsCmd = indexCmd
 		l.cfg.Policy.Seats = map[string]string{"design": "fixture", "build": "fixture"}
-		l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+		l.cfg.Policy.Backends["fixture"] = Backend{Adapter: fixtureAdapterPath(t), Model: "fixture-model"}
 		holdWALKeeper(t, f.storePath)
 
 		fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -251,7 +251,7 @@ func TestZeroOQStageMismatchAllowsNonDesignAndCompanionPlan(t *testing.T) {
 		l := f.loop(t, steps, stage)
 		l.cfg.QuestionsCmd = indexCmd
 		l.cfg.Policy.Seats = map[string]string{"design": "fixture", "build": "fixture"}
-		l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+		l.cfg.Policy.Backends["fixture"] = Backend{Adapter: fixtureAdapterPath(t), Model: "fixture-model"}
 		holdWALKeeper(t, f.storePath)
 
 		fixtureWrite(t, f, func(tx *store.Tx) error {

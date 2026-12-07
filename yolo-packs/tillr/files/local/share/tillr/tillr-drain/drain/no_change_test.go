@@ -820,7 +820,7 @@ func TestForkSingleWorkerNoChangeClosesWithFindingAndRefusesNotDone(t *testing.T
 			}
 			l.cfg.Policy.Seats["review"] = "verify-backend"
 			l.cfg.Policy.Seats["verify"] = "verify-backend"
-			l.cfg.Policy.Backends["verify-backend"] = Backend{Adapter: "verify-backend", Model: "verify-model"}
+			l.cfg.Policy.Backends["verify-backend"] = Backend{Adapter: fixtureAdapterPath(t), Model: "verify-model"}
 			var reportBuf strings.Builder
 			l.cfg.Report = &reportBuf
 

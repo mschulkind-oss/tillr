@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,8 +29,17 @@ func setupConsumerRepo(t *testing.T) (root, storePath, policyPath string) {
 		t.Fatal(err)
 	}
 	s.Close()
+	adapterDir := scratch(t, "adapter")
+	adapterPath := filepath.Join(adapterDir, "true")
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adapterDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	policyPath = filepath.Join(root, "config", "tillr", "backend-policy.json")
-	if err := os.WriteFile(policyPath, []byte(`{"default_backend":"pi","backends":{"pi":{"adapter":"true","model":"fixture","timeout_seconds":60}}}`), 0o644); err != nil {
+	policyJSON := fmt.Sprintf(`{"default_backend":"pi","backends":{"pi":{"adapter":%q,"model":"fixture","timeout_seconds":60}}}`, adapterPath)
+	if err := os.WriteFile(policyPath, []byte(policyJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root, storePath, policyPath

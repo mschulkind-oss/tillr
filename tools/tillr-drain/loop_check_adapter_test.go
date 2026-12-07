@@ -81,6 +81,9 @@ func TestLoopCheckAdapter(t *testing.T) {
 		if err := os.WriteFile(execAdapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(execAdapter), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		root, storePath, policyPath, installRoot := setup(t, execAdapter)
 
 		code, out := invokeInDir(t, root, installRoot,
@@ -94,6 +97,9 @@ func TestLoopCheckAdapter(t *testing.T) {
 	t.Run("json-record-matches-contract-example", func(t *testing.T) {
 		execAdapter := filepath.Join(scratch(t, "adapters"), "exec-adapter")
 		if err := os.WriteFile(execAdapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(execAdapter), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		root, storePath, policyPath, installRoot := setup(t, execAdapter)
@@ -121,6 +127,9 @@ func TestLoopCheckAdapter(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(installedAdapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(installedAdapter), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
