@@ -143,6 +143,7 @@ export function executeObstacle(
 ) {
 	const prep = prepareObstacle(callId, args, cwd, durable, base, answered, attempted);
 	if ("result" in prep) return prep.result;
+	if (!transcript) throw new Error("Pi has no session file; cannot offer obstacle.");
 	let wakes: string[];
 	try {
 		wakes = owedWakes();
@@ -186,17 +187,18 @@ export default function obstacle(pi: any) {
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			const answered = (id: string) => ctx.sessionManager.getBranch().some((entry) =>
 				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
-			const transcript = ctx.sessionManager.getSessionFile() ?? "";
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			if (!sessionFile) throw new Error("Pi has no session file; cannot offer obstacle.");
 			const prep = prepareObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
 			if ("result" in prep) return prep.result;
 			let wakes: string[];
 			try {
 				wakes = await queryOwedWakesAsync(since, "reporting an obstacle", sessionId);
 			} catch (error: any) {
-				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), sessionFile);
 				throw error;
 			}
-			return finishObstacle(prep, callId, wakes, transcript);
+			return finishObstacle(prep, callId, wakes, sessionFile);
 		},
 	});
 }

@@ -1429,3 +1429,38 @@ func TestOfferCheckEnvDropsTheLaneShimLayer(t *testing.T) {
 		t.Fatalf("offer-check PATH = %q, want PATH=/usr/bin", gotPath)
 	}
 }
+
+func TestR13TranscriptErrorsAndServeMCP(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	if _, err := readTranscriptRows(missing, 0); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("readTranscriptRows(missing) = %v, want error naming %s", err, missing)
+	}
+	if _, err := answered(missing, "toolu_1"); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("answered(missing) = %v, want error naming %s", err, missing)
+	}
+
+	bad := filepath.Join(t.TempDir(), "bad.jsonl")
+	if err := os.WriteFile(bad, []byte(`{"type":"user"}`+"\nnot-json\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTranscriptRows(bad, 0); err == nil || !strings.Contains(err.Error(), bad) {
+		t.Fatalf("readTranscriptRows(bad) = %v, want error naming %s", err, bad)
+	}
+	if _, err := answered(bad, "toolu_1"); err == nil || !strings.Contains(err.Error(), bad) {
+		t.Fatalf("answered(bad) = %v, want error naming %s", err, bad)
+	}
+
+	var out strings.Builder
+	notifAndPing := strings.NewReader("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+	if err := serveMCP(t.TempDir(), false, notifAndPing, &out); err != nil {
+		t.Fatalf("serveMCP with notification: %v", err)
+	}
+	if !strings.Contains(out.String(), `"id":1`) {
+		t.Fatalf("serveMCP output = %q, want ping reply", out.String())
+	}
+
+	out.Reset()
+	if err := serveMCP(t.TempDir(), false, strings.NewReader("not-json\n"), &out); err == nil {
+		t.Fatal("serveMCP succeeded on non-JSON line")
+	}
+}

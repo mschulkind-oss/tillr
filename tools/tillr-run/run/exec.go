@@ -1136,7 +1136,7 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 	// determine whether the stream itself has ended.
 	if len(final) != 0 && final[0] {
 		offer := filepath.Join(laneDir, "landing-offer.json")
-		if _, err := os.Stat(offer); err == nil {
+		if _, err := os.Stat(offer); err == nil || !os.IsNotExist(err) {
 			args = append(args, "--landing-offer", offer)
 		}
 	}

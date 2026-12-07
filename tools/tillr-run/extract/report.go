@@ -669,11 +669,13 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *landingOffer != "" {
 		offerBytes, err := os.ReadFile(*landingOffer)
 		if err != nil {
-			fmt.Fprintf(stderr, "%s: reading the landing offer: %v\n", prog, err)
+			fmt.Fprintf(stderr, "%s: reading the landing offer %s: %v\n", prog, *landingOffer, err)
+			text = ""
 		} else {
 			var offer map[string]any
 			if err := json.Unmarshal(offerBytes, &offer); err != nil || offer == nil {
-				fmt.Fprintf(stderr, "%s: reading the landing offer: %v\n", prog, err)
+				fmt.Fprintf(stderr, "%s: reading the landing offer %s: %v\n", prog, *landingOffer, err)
+				text = ""
 			} else {
 				tool, hasTool := offer["tool"]
 				toolOK := !hasTool || tool == nil || tool == "land"

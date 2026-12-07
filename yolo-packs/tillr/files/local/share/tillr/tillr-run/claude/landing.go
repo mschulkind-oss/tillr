@@ -136,41 +136,53 @@ func blocks(row map[string]any) []map[string]any {
 func readTranscriptRows(path string, tail int64) ([]map[string]any, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading transcript %s: %w", path, err)
 	}
 	defer f.Close()
 
 	if tail > 0 {
 		size, err := f.Seek(0, io.SeekEnd)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading transcript %s: %w", path, err)
 		}
 		start := size - tail
 		if start < 0 {
 			start = 0
 		}
 		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading transcript %s: %w", path, err)
 		}
 		r := bufio.NewReader(f)
 		if size > tail {
 			// Discard partial first line.
 			_, _ = r.ReadBytes('\n')
 		}
-		return scanJSONRows(r)
+		rows, err := scanJSONRows(r)
+		if err != nil {
+			return rows, fmt.Errorf("reading transcript %s: %w", path, err)
+		}
+		return rows, nil
 	}
-	return scanJSONRows(bufio.NewReader(f))
+	rows, err := scanJSONRows(bufio.NewReader(f))
+	if err != nil {
+		return rows, fmt.Errorf("reading transcript %s: %w", path, err)
+	}
+	return rows, nil
 }
 
 func scanJSONRows(r *bufio.Reader) ([]map[string]any, error) {
 	var out []map[string]any
 	for {
 		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
+		if trimmed := strings.TrimSpace(string(line)); trimmed != "" {
 			var row map[string]any
-			if json.Unmarshal(line, &row) == nil && row != nil {
-				out = append(out, row)
+			if uErr := json.Unmarshal([]byte(trimmed), &row); uErr != nil {
+				return out, fmt.Errorf("malformed JSON line: %w", uErr)
 			}
+			if row == nil {
+				return out, errors.New("malformed JSON line: expected object")
+			}
+			out = append(out, row)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -182,22 +194,25 @@ func scanJSONRows(r *bufio.Reader) ([]map[string]any, error) {
 	return out, nil
 }
 
-func answered(transcript, callID string) bool {
-	if transcript == "" || callID == "" {
-		return false
+func answered(transcript, callID string) (bool, error) {
+	if callID == "" {
+		return false, nil
+	}
+	if transcript == "" {
+		return false, errors.New("missing transcript path")
 	}
 	rows, err := readTranscriptRows(transcript, 0)
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, row := range rows {
 		for _, b := range blocks(row) {
 			if strField(b, "type") == "tool_result" && strField(b, "tool_use_id") == callID {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func strField(m map[string]any, key string) string {
@@ -1639,7 +1654,11 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		if ending && offered == callID {
 			return "defer", "", nil // replay of a call already parked
 		}
-		if answered(transcript, offered) {
+		isAnswered, err := answered(transcript, offered)
+		if err != nil {
+			return "", "", err
+		}
+		if isAnswered {
 			_ = os.Remove(offerPath) // a call that has its result never parked
 		} else {
 			return "deny", fmt.Sprintf("Another ending call is open: %s. Make no other tool call; this session is ending.", offered), nil
@@ -1695,7 +1714,8 @@ func buildEndingOffer(
 		AllowNoChange:   allowNoChange,
 		Input:           toolInput,
 		Answered: func(id string) bool {
-			return answered(transcript, id)
+			ok, _ := answered(transcript, id)
+			return ok
 		},
 		Answer: answer,
 	})
@@ -1799,18 +1819,20 @@ func stopHook(event map[string]any, durable, base string, allowNoChange bool) (s
 	}
 	text := ""
 	if transcript := strField(event, "transcript_path"); transcript != "" {
-		if rows, err := readTranscriptRows(transcript, 0); err == nil {
-			for _, row := range rows {
-				if strField(row, "type") == "assistant" {
-					var sb strings.Builder
-					for _, b := range blocks(row) {
-						if strField(b, "type") == "text" {
-							sb.WriteString(strField(b, "text"))
-						}
+		rows, err := readTranscriptRows(transcript, 0)
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			if strField(row, "type") == "assistant" {
+				var sb strings.Builder
+				for _, b := range blocks(row) {
+					if strField(b, "type") == "text" {
+						sb.WriteString(strField(b, "text"))
 					}
-					if sb.Len() > 0 {
-						text = sb.String()
-					}
+				}
+				if sb.Len() > 0 {
+					text = sb.String()
 				}
 			}
 		}
@@ -2464,71 +2486,78 @@ func callTool(params map[string]any, durable string) map[string]any {
 	}
 }
 
-func serveMCP(durable string, allowNoChange bool, stdin io.Reader, stdout io.Writer) {
+func serveMCP(durable string, allowNoChange bool, stdin io.Reader, stdout io.Writer) error {
 	r := bufio.NewReader(stdin)
 	for {
 		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
+		if trimmed := strings.TrimSpace(string(line)); trimmed != "" {
 			var message map[string]any
-			if json.Unmarshal(line, &message) == nil && message != nil {
-				ident, hasID := message["id"]
-				if hasID && ident != nil {
-					method := strField(message, "method")
-					var reply map[string]any
-					switch method {
-					case "initialize":
-						params, _ := message["params"].(map[string]any)
-						proto := strField(params, "protocolVersion")
-						if proto == "" {
-							proto = "2024-11-05"
-						}
-						reply = map[string]any{
-							"jsonrpc": "2.0",
-							"id":      ident,
-							"result": map[string]any{
-								"protocolVersion": proto,
-								"capabilities":    map[string]any{"tools": map[string]any{}},
-								"serverInfo":      map[string]any{"name": serverName, "version": "1"},
-								"instructions":    instructions,
-							},
-						}
-					case "tools/list":
-						reply = map[string]any{
-							"jsonrpc": "2.0",
-							"id":      ident,
-							"result":  map[string]any{"tools": mcpTools(allowNoChange)},
-						}
-					case "tools/call":
-						params, _ := message["params"].(map[string]any)
-						if params == nil {
-							params = map[string]any{}
-						}
-						reply = map[string]any{
-							"jsonrpc": "2.0",
-							"id":      ident,
-							"result":  callTool(params, durable),
-						}
-					case "ping":
-						reply = map[string]any{
-							"jsonrpc": "2.0",
-							"id":      ident,
-							"result":  map[string]any{},
-						}
-					default:
-						reply = map[string]any{
-							"jsonrpc": "2.0",
-							"id":      ident,
-							"error":   map[string]any{"code": -32601, "message": "method not found"},
-						}
+			if uErr := json.Unmarshal([]byte(trimmed), &message); uErr != nil {
+				return fmt.Errorf("malformed JSON-RPC line: %w", uErr)
+			}
+			if message == nil {
+				return errors.New("malformed JSON-RPC line: expected object")
+			}
+			ident, hasID := message["id"]
+			if hasID && ident != nil {
+				method := strField(message, "method")
+				var reply map[string]any
+				switch method {
+				case "initialize":
+					params, _ := message["params"].(map[string]any)
+					proto := strField(params, "protocolVersion")
+					if proto == "" {
+						proto = "2024-11-05"
 					}
-					if encoded, err := json.Marshal(reply); err == nil {
-						_, _ = stdout.Write(append(encoded, '\n'))
+					reply = map[string]any{
+						"jsonrpc": "2.0",
+						"id":      ident,
+						"result": map[string]any{
+							"protocolVersion": proto,
+							"capabilities":    map[string]any{"tools": map[string]any{}},
+							"serverInfo":      map[string]any{"name": serverName, "version": "1"},
+							"instructions":    instructions,
+						},
 					}
+				case "tools/list":
+					reply = map[string]any{
+						"jsonrpc": "2.0",
+						"id":      ident,
+						"result":  map[string]any{"tools": mcpTools(allowNoChange)},
+					}
+				case "tools/call":
+					params, _ := message["params"].(map[string]any)
+					if params == nil {
+						params = map[string]any{}
+					}
+					reply = map[string]any{
+						"jsonrpc": "2.0",
+						"id":      ident,
+						"result":  callTool(params, durable),
+					}
+				case "ping":
+					reply = map[string]any{
+						"jsonrpc": "2.0",
+						"id":      ident,
+						"result":  map[string]any{},
+					}
+				default:
+					reply = map[string]any{
+						"jsonrpc": "2.0",
+						"id":      ident,
+						"error":   map[string]any{"code": -32601, "message": "method not found"},
+					}
+				}
+				if encoded, err := json.Marshal(reply); err == nil {
+					_, _ = stdout.Write(append(encoded, '\n'))
 				}
 			}
 		}
 		if err != nil {
-			break
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
 		}
 	}
 }
@@ -2656,7 +2685,10 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch opts.command {
 	case "mcp":
-		serveMCP(opts.durable, opts.allowNoChange, stdin, stdout)
+		if err := serveMCP(opts.durable, opts.allowNoChange, stdin, stdout); err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
 		return 0
 	case "prepare":
 		paths, err := prepare(opts.durable, opts.base, opts.settingsJSON, opts.extraSettingsFile)

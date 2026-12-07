@@ -56,7 +56,7 @@ func stageClaudeLane(t *testing.T) (adapter, dir, worktree, durable, bin string)
 	return
 }
 
-func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) {
+func runClaudeAdapterRaw(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) ([]byte, error) {
 	t.Helper()
 	binPath := ensureTillrRunBin(t)
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
@@ -64,7 +64,12 @@ func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode st
 	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, stubBin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE="+mode, "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	cmd.Env = append(cmd.Env, extra...)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	return cmd.CombinedOutput()
+}
+
+func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) {
+	t.Helper()
+	if out, err := runClaudeAdapterRaw(t, adapter, worktree, durable, stubBin, mode, extra...); err != nil {
 		t.Fatalf("adapter: %v %s", err, out)
 	}
 }
@@ -136,7 +141,7 @@ func TestClaudeAnswerIsDeliveredAsTheDeferredCallsResultWhenHeld(t *testing.T) {
 	}
 }
 
-func TestClaudeAnswerTravelsAsAMessageWhenNoDeferredCallIsHeld(t *testing.T) {
+func TestClaudeAnswerRefusesCallNotHeldWhenNoDeferredCallIsHeld(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > \"$STUB_INPUT\"\n")
 	transcript := filepath.Join(dir, "session.jsonl")
@@ -149,16 +154,22 @@ func TestClaudeAnswerTravelsAsAMessageWhenNoDeferredCallIsHeld(t *testing.T) {
 		}
 	}
 	input := filepath.Join(dir, "input")
-	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input)
-	if got := readFile(t, input); got != "ANSWER: refused" {
-		t.Fatalf("prompt = %q", got)
+	out, err := runClaudeAdapterRaw(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input)
+	if err == nil {
+		t.Fatalf("expected refusal, got success")
 	}
-	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "message" {
-		t.Fatalf("delivery = %q", got)
+	if !strings.Contains(string(out), "call-not-held") {
+		t.Fatalf("output = %q, want call-not-held", out)
+	}
+	if _, statErr := os.Stat(input); !os.IsNotExist(statErr) {
+		t.Fatalf("claude was launched when call was not held")
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "call-not-held" {
+		t.Fatalf("delivery = %q, want call-not-held", got)
 	}
 }
 
-func TestClaudeRefusedReplayFallsBackToTheAnswerAsAMessage(t *testing.T) {
+func TestClaudeRefusedReplayRecordsCallNotHeldWithoutMessageFallback(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > \"$STUB_CALL\"\nif [ ! -e \"$STUB_REFUSED\" ]; then : > \"$STUB_REFUSED\"; echo 'No deferred tool marker found in the resumed session' >&2; exit 1; fi\ncp \"$STUB_CALL\" \"$STUB_INPUT\"\n")
 	transcript := filepath.Join(dir, "session.jsonl")
@@ -171,12 +182,18 @@ func TestClaudeRefusedReplayFallsBackToTheAnswerAsAMessage(t *testing.T) {
 		}
 	}
 	input := filepath.Join(dir, "input")
-	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"), "STUB_REFUSED="+filepath.Join(dir, "refused"))
-	if got := readFile(t, input); got != "ANSWER: refused" {
-		t.Fatalf("retry prompt = %q", got)
+	_, err := runClaudeAdapterRaw(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"), "STUB_REFUSED="+filepath.Join(dir, "refused"))
+	if err == nil {
+		t.Fatalf("expected failure when promptless replay was refused")
 	}
-	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "message" {
-		t.Fatalf("delivery = %q", got)
+	if _, statErr := os.Stat(input); !os.IsNotExist(statErr) {
+		t.Fatalf("claude was retried with a plain message")
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "call-not-held" {
+		t.Fatalf("delivery = %q, want call-not-held", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "stream.err")); !strings.Contains(got, "No deferred tool marker found in the resumed session") {
+		t.Fatalf("stream.err = %q, want harness words", got)
 	}
 }
 
@@ -271,8 +288,12 @@ func TestClaudeResumeDropsAnUnavailableDeferredToolAndContinues(t *testing.T) {
 		"if [ -z \"$CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL\" ]; then echo \"mcp__tillr__obstacle isn't available, so its deferred call didn't run.\" >&2; exit 1; fi\n" +
 		"cp \"$STUB_CALL\" \"$STUB_INPUT\"\n"
 	writeExecutable(t, filepath.Join(bin, "claude"), stub)
+	resumePrompt := filepath.Join(dir, "resume-prompt.md")
+	if err := os.WriteFile(resumePrompt, []byte("continue\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	input := filepath.Join(dir, "input")
-	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"))
+	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "TILLR_RESUME_PROMPT_FILE="+resumePrompt, "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"))
 	if strings.TrimSpace(readFile(t, input)) == "" {
 		t.Fatalf("the retry ran with an empty prompt")
 	}
@@ -281,11 +302,15 @@ func TestClaudeResumeDropsAnUnavailableDeferredToolAndContinues(t *testing.T) {
 func TestClaudeResumeKeepsOtherFailuresAsTheyAre(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n")
+	resumePrompt := filepath.Join(dir, "resume-prompt.md")
+	if err := os.WriteFile(resumePrompt, []byte("continue\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	binPath := ensureTillrRunBin(t)
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
 	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, bin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
-		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
+		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE="+resumePrompt, "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 3 {

@@ -211,6 +211,15 @@ func TestMissingUsageIsAbsent(t *testing.T) {
 	}
 }
 
+func TestClaudeDialectRequiresFinalResultEvent(t *testing.T) {
+	stream := `{"type":"system","subtype":"init","session_id":"s1","model":"claude-x"}` + "\n" +
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Work.\nRESULT: done\n"}]}}` + "\n"
+	res := ClaudeDialect(stream)
+	if FooterResult(res.Text) != "" {
+		t.Fatalf("ClaudeDialect without final result event produced footer %q from text %q", FooterResult(res.Text), res.Text)
+	}
+}
+
 func int64Ptr(v int64) *int64 { return &v }
 
 func TestEstimateModelCostUSDBedrockFamilies(t *testing.T) {

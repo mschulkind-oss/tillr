@@ -214,6 +214,7 @@ export function executeLand(
 ) {
 	const prep = prepareLand(callId, cwd, durable, base, answered);
 	if ("result" in prep) return prep.result;
+	if (!transcript) throw new Error("Pi has no session file; cannot offer land.");
 	let wakes: string[];
 	try {
 		wakes = owedWakes();
@@ -283,17 +284,18 @@ export default function land(pi: any) {
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			const answered = (id: string) => ctx.sessionManager.getBranch().some((entry) =>
 				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
-			const transcript = ctx.sessionManager.getSessionFile() ?? "";
+			const sessionFile = ctx.sessionManager.getSessionFile();
+			if (!sessionFile) throw new Error("Pi has no session file; cannot offer land.");
 			const prep = prepareLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
 			if ("result" in prep) return prep.result;
 			let wakes: string[];
 			try {
 				wakes = await queryOwedWakesAsync(since, "offering", sessionId);
 			} catch (error: any) {
-				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), sessionFile);
 				throw error;
 			}
-			return finishLand(prep, callId, ctx.cwd, YOLO_DURABLE_DIR, wakes, transcript, args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
+			return finishLand(prep, callId, ctx.cwd, YOLO_DURABLE_DIR, wakes, sessionFile, args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
 		},
 	});
 }

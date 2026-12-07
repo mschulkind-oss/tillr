@@ -158,6 +158,11 @@ fi
 
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
+if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
+    if [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+        refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
+    fi
+fi
 prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 session=$session_override
 if [ -z "$session" ] && [ -r "$(lane_path "$brief" session-id)" ]; then
@@ -320,8 +325,8 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
                 prompt=$landing_dir/landing-continue
                 ;;
             *)
-                printf '%s\n' message > "$landing_dir/landing-delivery"
-                prompt=$landing_dir/landing-prompt
+                printf '%s\n' call-not-held > "$landing_dir/landing-delivery"
+                refuse "call-not-held: landing call $(cat "$landing_dir/landing-call-id") is not held in transcript"
                 ;;
         esac
     fi
@@ -417,12 +422,11 @@ if [ -z "$landing_answer_retry" ]; then
     exit "$status"
 fi
 
-# A promptless replay the harness refuses ("No deferred tool marker found") has run nothing:
-# the answer then travels as the session's next message, and the marker says so.
+# A promptless replay the harness refuses ("No deferred tool marker found") records
+# call-not-held so the loop holds with the harness's words instead of sending a plain message.
 status=0
 "$@" <"$prompt" 2>"$err" || status=$?
 if [ "$status" -ne 0 ] && grep -q 'No deferred tool marker found in the resumed session' "$err"; then
-    printf '%s\n' message > "$landing_dir/landing-delivery"
-    exec "$@" <"$landing_dir/landing-prompt" 2>"$err"
+    printf '%s\n' call-not-held > "$landing_dir/landing-delivery"
 fi
 exit "$status"

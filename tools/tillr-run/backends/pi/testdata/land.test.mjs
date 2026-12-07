@@ -52,7 +52,7 @@ function landFixture(t) {
   put('repo/in', 'base'); git('add', 'in'); commit();
   const base = git('rev-parse', 'HEAD');
   const forbidden = () => { throw new Error('unexpected wake query'); };
-  const land = (id = 'call', wakes = () => [], answered, transcript) => executeLand(id, cwd, dir, base, wakes, answered, transcript);
+  const land = (id = 'call', wakes = () => [], answered, transcript = '/actual/session.jsonl') => executeLand(id, cwd, dir, base, wakes, answered, transcript);
   const offer = join(dir, 'landing-offer.json');
   const refuses = (attempt, reason) => {
     assert.throws(attempt, reason);
@@ -88,7 +88,7 @@ test('land ignores old report-only refusals but honors content refusals', (t) =>
   refuses(() => land('next'), /new commit is required[\s\S]*c1 \(content\)/);
   state({ refused: [report] });
   assert.equal(land('next').park, true);
-  assert.deepEqual(JSON.parse(readFileSync(offer)), { call_id: 'next', commit, base, transcript: '' });
+  assert.deepEqual(JSON.parse(readFileSync(offer)), { call_id: 'next', commit, base, transcript: '/actual/session.jsonl' });
 });
 
 test('killed before the offer exists: replay writes the offer and parks', (t) => {
@@ -98,7 +98,7 @@ test('killed before the offer exists: replay writes the offer and parks', (t) =>
   assert.throws(() => land(), /uncommitted paths[\s\S]*outside/);
   rmSync(join(offer, '..', 'repo', 'outside'));
   assert.equal(land().park, true);
-  assert.deepEqual(JSON.parse(readFileSync(offer)), { call_id: 'call', commit: head, base, transcript: '' });
+  assert.deepEqual(JSON.parse(readFileSync(offer)), { call_id: 'call', commit: head, base, transcript: '/actual/session.jsonl' });
 });
 
 test('session opened with no answer yet: land parks again', (t) => {
@@ -139,7 +139,7 @@ test('registered land and obstacle settle through pi as promises, parking and re
   t.after(() => { process.env = old; });
   writeFileSync(join(dir, 'tillr-run'), '#!/bin/sh\nprintf "[]\\n"\n', { mode: 0o700 });
   Object.assign(process.env, { YOLO_DURABLE_DIR: dir, TILLR_GOAL_BASE: base, BOARD_DRAIN_BRIEF: join(dir, 'brief.md'), TILLR_RUN_BIN: join(dir, 'tillr-run') });
-  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   landTool({ on() {}, registerTool: value => { tools.land = value; } });
   obstacleTool({ on() {}, registerTool: value => { tools.obstacle = value; } });
@@ -166,7 +166,7 @@ test('a second land call after an accepted one is answered as already accepted',
   t.after(() => { process.env = old; });
   writeFileSync(join(dir, 'tillr-run'), '#!/bin/sh\nprintf "[]\\n"\n', { mode: 0o700 });
   Object.assign(process.env, { YOLO_DURABLE_DIR: dir, TILLR_GOAL_BASE: base, BOARD_DRAIN_BRIEF: join(dir, 'brief.md'), TILLR_RUN_BIN: join(dir, 'tillr-run') });
-  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   landTool({ on() {}, registerTool: value => { tools.land = value; } });
   const commit = change();
@@ -186,7 +186,7 @@ test('a second land call after an accepted one is answered as already accepted',
 test('a retired fence obstacle is not offered', (t) => {
   const { cwd, base, refuses, forbidden } = landFixture(t);
   const paths = 'tests/new.go, refs/heads/patch/pi, .forks/lanes/<fork-lane>/pi/';
-  refuses(() => executeObstacle('call', { kind: 'fence', paths, evidence: 'needed' }, cwd, join(cwd, '..'), base, forbidden),
+  refuses(() => executeObstacle('call', { kind: 'fence', paths, evidence: 'needed' }, cwd, join(cwd, '..'), base, forbidden, undefined, '/actual/session.jsonl'),
     /Invalid obstacle kind/);
 });
 
@@ -204,7 +204,7 @@ test('an offer whose call already has a result is stale and does not strand the 
   assert.equal(land('next', () => [], id => id === 'failed').park, true);
   assert.equal(JSON.parse(readFileSync(offer)).call_id, 'next');
   put('landing-offer.json', JSON.stringify(stale));
-  const report = (answered) => executeObstacle('obstacle', { kind: 'owner', question: 'which?' }, join(dir, 'repo'), dir, 'base', () => [], answered);
+  const report = (answered) => executeObstacle('obstacle', { kind: 'owner', question: 'which?' }, join(dir, 'repo'), dir, 'base', () => [], answered, '/actual/session.jsonl');
   assert.throws(() => report(() => false), /ending call is open: failed/);
   assert.equal(report(id => id === 'failed').park, true);
   assert.equal(JSON.parse(readFileSync(offer)).call_id, 'obstacle');
@@ -305,10 +305,10 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   put('brace-literals', '0\n');
   put('ending-capability', 'footer\n');
   put('pi', '#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "STDIN:"\ncat\n', { mode: 0o700 });
-  const run = () => {
+  const run = (resumePrompt = join(dir, 'brief.md')) => {
     const r = spawnSync(join(adapter, 'run-pi'), ['--backend', 'pi', '--effort', 'low', '--model', 'model', '--brief', 'brief.md', '--session-id', 'id'], {
       cwd: dir, encoding: 'utf8', env: { ...process.env, TILLR_PI_FEATURES: 'parked-tool-calls', PATH: `${dir}:${process.env.PATH}`, PI_CODING_AGENT_DIR: dir,
-        YOLO_DURABLE_DIR: dir, TILLR_SESSION_MODE: 'resume', TILLR_PAUSE_REQUEST: '', TILLR_READ_ONLY_GROUP: '', TILLR_RESUME_PROMPT_FILE: '' },
+        YOLO_DURABLE_DIR: dir, TILLR_SESSION_MODE: 'resume', TILLR_PAUSE_REQUEST: '', TILLR_READ_ONLY_GROUP: '', TILLR_RESUME_PROMPT_FILE: resumePrompt },
     });
     assert.equal(r.status, 0, r.stderr || String(r.error ?? ''));
     return r.stdout;
@@ -322,7 +322,7 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   put('landing-answer.json', JSON.stringify({ call_id: 'call', text: 'answer' }));
   put('session.jsonl', [JSON.stringify({ type: 'session', id: 's' }), JSON.stringify({ type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call' }] } })].join('\n') + '\n');
   put('landing-transcript', join(dir, 'session.jsonl'));
-  assert.equal(run(), chosen.replace(/STDIN:.*/s, 'STDIN:'));
+  assert.equal(run(''), chosen.replace(/STDIN:.*/s, 'STDIN:'));
   assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'tool-result');
 });
 
@@ -352,11 +352,13 @@ function answerLaunchFixture(t) {
   return { dir, put, call, result, other, compact, run };
 }
 
-test('transcript no longer holds the unanswered call: deliver as a message', (t) => {
+test('transcript no longer holds the unanswered call: refuse with call-not-held', (t) => {
   const { dir, call, result, other, compact, run } = answerLaunchFixture(t);
   for (const entries of [[call, result, other], [call, compact]]) {
-    const r = run(entries); assert.equal(r.status, 0, r.stderr);
-    assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'message\nanswer text\nnext line\n');
+    const r = run(entries); assert.equal(r.status, 2);
+    assert.match(r.stderr, /call-not-held/);
+    assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'call-not-held');
+    assert.equal(existsSync(join(dir, 'launches')), false);
   }
 });
 
@@ -366,11 +368,13 @@ test('process dies after saving the result: continue from the trailing result', 
   assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'tool-result\n\n');
 });
 
-test('missing transcript path: run-pi opens the existing session with a message', (t) => {
+test('missing transcript path: refuse with call-not-held instead of message', (t) => {
   const { dir, call, run } = answerLaunchFixture(t);
   rmSync(join(dir, 'landing-transcript'));
-  const r = run([call]); assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'message\nanswer text\nnext line\n');
+  const r = run([call]); assert.equal(r.status, 2);
+  assert.match(r.stderr, /call-not-held/);
+  assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'call-not-held');
+  assert.equal(existsSync(join(dir, 'launches')), false);
 });
 
 test('recorded transcript is gone: refuse the resume before launching Pi', (t) => {
@@ -395,16 +399,36 @@ test('stored transcript with old session-root prefix resolves under current sess
   assert.equal(readFileSync(join(dir, 'landing-transcript'), 'utf8').trim(), join(dir, 'sessions', rel));
 });
 
-test('harness refuses promptless continuation: run-pi retries with a message', (t) => {
+test('harness refuses promptless continuation: record call-not-held without retrying as message', (t) => {
   const { dir, put, call, run } = answerLaunchFixture(t);
-  let r = run([call], 'refusal'); assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'tool-result\n\nmessage\nanswer text\nnext line\n');
-  assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'message');
+  let r = run([call], 'refusal'); assert.equal(r.status, 1);
+  assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'tool-result\n\n');
+  assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'call-not-held');
+  assert.match(readFileSync(join(dir, 'stream.err'), 'utf8'), /No unanswered tool call or trailing tool result to continue/);
   r = run([call], 'other'); assert.equal(r.status, 7, r.stderr);
   assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'tool-result\n\n');
   assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'tool-result');
   put('landing-answer.json', '{}');
   r = run([call]); assert.equal(r.status, 2); assert.equal(existsSync(join(dir, 'launches')), false);
+});
+
+test('land and obstacle refuse in-session when pi has no session file (P26)', async (t) => {
+  const { cwd, base, change } = landFixture(t);
+  change();
+  const dir = join(cwd, '..');
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  Object.assign(process.env, { YOLO_DURABLE_DIR: dir, TILLR_GOAL_BASE: base });
+  const ctx = { cwd, sessionManager: { getSessionFile: () => undefined, getBranch: () => [] } };
+  const tools = {};
+  landTool({ on() {}, registerTool: value => { tools.land = value; } });
+  obstacleTool({ on() {}, registerTool: value => { tools.obstacle = value; } });
+  let settled = await settle(tools.land.execute('call', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.match(settled.error.message, /no session file/);
+  settled = await settle(tools.obstacle.execute('call', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.match(settled.error.message, /no session file/);
 });
 
 test('stop-at-gap streams park without treating it as a settle or a pause gap', (t) => {
@@ -468,7 +492,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     TILLR_GOAL_BASE: base,
     PI_BACKGROUND_TASK_JOURNAL: journal,
   });
-  const ctx = { cwd, sessionManager: { getSessionId: () => 'sess-this', getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionId: () => 'sess-this', getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   landTool({ on() {}, registerTool: value => { tools.land = value; } });
   obstacleTool({ on() {}, registerTool: value => { tools.obstacle = value; } });
@@ -529,7 +553,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     TILLR_GOAL_BASE: base,
     PI_BACKGROUND_TASK_JOURNAL: journal,
   });
-  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   landTool({ on() {}, registerTool: value => { tools.land = value; } });
   obstacleTool({ on() {}, registerTool: value => { tools.obstacle = value; } });
@@ -578,7 +602,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
   const base = git('rev-parse', 'HEAD');
   const put = (name, data) => writeFileSync(join(dir, name), data);
   const offer = join(dir, 'landing-offer.json');
-  const run = (args, { id = 'call', wakes = () => [], answered, transcript = '', attempted } = {}) =>
+  const run = (args, { id = 'call', wakes = () => [], answered, transcript = '/actual/session.jsonl', attempted } = {}) =>
     executeObstacle(id, args, cwd, dir, base, wakes, answered, transcript, attempted);
 
   for (const args of [
@@ -727,7 +751,7 @@ test('unreadable journal fails land and obstacle with journal path and reason, w
     BOARD_DRAIN_BRIEF: join(dir, 'brief.md'),
     PI_BACKGROUND_TASK_JOURNAL: journal,
   });
-  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   const handlers = {};
   landTool({ on() {}, registerTool: (v) => { tools.land = v; } });
@@ -790,15 +814,15 @@ test('land accepts optional left_undone entries and rejects malformed ones befor
   const offer = join(dir, 'landing-offer.json');
 
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ reason: 'other-seat', evidence: 'ev' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ reason: 'other-seat', evidence: 'ev' }]),
     /quote or criterion_id/,
   );
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ criterion_id: 'c5', reason: 'bad', evidence: 'ev' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ criterion_id: 'c5', reason: 'bad', evidence: 'ev' }]),
     /reason must be one of/,
   );
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ quote: 'x', reason: 'other-seat', evidence: '   ' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ quote: 'x', reason: 'other-seat', evidence: '   ' }]),
     /evidence must be non-empty/,
   );
   assert.equal(existsSync(offer), false);
@@ -899,11 +923,11 @@ test('surface_work and outside_work on land and no_change enforce bounds, persis
   run('add', 'a.txt');
   run('commit', '-q', '-m', 'change');
   assert.throws(
-    () => executeLand('l-bad', cwd, dir, base, () => [], () => false, '', undefined, Array.from({ length: 17 }, (_, i) => ({ title: `T${i}`, words: 'w' })), briefPath),
+    () => executeLand('l-bad', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', undefined, Array.from({ length: 17 }, (_, i) => ({ title: `T${i}`, words: 'w' })), briefPath),
     /at most 16 entries/,
   );
   const landPark = executeLand(
-    'l-ok', cwd, dir, base, () => [], () => false, '', undefined,
+    'l-ok', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', undefined,
     [{ title: 'Separate defect', words: 'repro command' }], briefPath,
   );
   assert.equal(landPark.park, true);
@@ -949,7 +973,7 @@ test('land and no_change resolve effective_base_sha from rebased-base.json', () 
 
   // HEAD == effective_base_sha must be rejected by land even though HEAD != stagedBase.
   assert.throws(
-    () => executeLand('c-empty', cwd, dir, stagedBase, () => []),
+    () => executeLand('c-empty', cwd, dir, stagedBase, () => [], undefined, '/actual/session.jsonl'),
     /HEAD is still the current base/,
   );
 
@@ -965,7 +989,7 @@ test('land and no_change resolve effective_base_sha from rebased-base.json', () 
   git('add', 'f');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'worker');
   const head = git('rev-parse', 'HEAD');
-  const landPark = executeLand('c-land', cwd, dir, stagedBase, () => []);
+  const landPark = executeLand('c-land', cwd, dir, stagedBase, () => [], undefined, '/actual/session.jsonl');
   assert.equal(landPark.park, true);
   const landOffer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
   assert.equal(landOffer.base, effectiveBase);
@@ -1078,13 +1102,13 @@ test('pi turn-gap trunk-green notices, rebase_trunk tool, and obstacle trunk gua
 
   // obstacle(kind: "trunk") for cleared check returns immediately in-process without parking.
   assert.throws(
-    () => executeObstacle('obs-1', { kind: 'trunk', checks: 'go-test-a', base: baseSha }, cwd, durable, baseSha, () => []),
+    () => executeObstacle('obs-1', { kind: 'trunk', checks: 'go-test-a', base: baseSha }, cwd, durable, baseSha, () => [], undefined, '/actual/session.jsonl'),
     /already cleared/,
   );
   assert.equal(existsSync(join(durable, 'landing-offer.json')), false);
 
   // Unrelated check still parks.
-  const unrelatedPark = executeObstacle('obs-2', { kind: 'trunk', checks: 'go-test-other', base: baseSha }, cwd, durable, baseSha, () => []);
+  const unrelatedPark = executeObstacle('obs-2', { kind: 'trunk', checks: 'go-test-other', base: baseSha }, cwd, durable, baseSha, () => [], undefined, '/actual/session.jsonl');
   assert.equal(unrelatedPark.park, true);
   unlinkSync(join(durable, 'landing-offer.json'));
 
@@ -1109,7 +1133,7 @@ test('offer-check refusal returns in-session, short-circuits same SHA, and passe
   git('add', 'tools/gate/checks/lint.json');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'add lint');
   const base = git('rev-parse', 'HEAD');
-  const callLand = (id) => executeLand(id, cwd, dir, base, () => []);
+  const callLand = (id) => executeLand(id, cwd, dir, base, () => [], undefined, '/actual/session.jsonl');
 
   // Commit C1 with bad.txt: land throws with check id + output, no landing-offer.json.
   put('repo/bad.txt', 'bad\n');
@@ -1228,14 +1252,14 @@ test('working_methods on land and no_change enforce D-WM3 bounds, persist offers
 
   // land rejects duplicate method_key pre-park.
   assert.throws(
-    () => executeLand('l-wm-dup', cwd, dir, base, () => [], () => false, '', undefined, undefined, undefined, undefined, [validMethod, validMethod]),
+    () => executeLand('l-wm-dup', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', undefined, undefined, undefined, undefined, [validMethod, validMethod]),
     /repeated in one ending call/,
   );
   assert.equal(existsSync(join(dir, 'landing-offer.json')), false);
 
   // land accepts valid working_methods and persists it.
   const landPark = executeLand(
-    'l-wm-ok', cwd, dir, base, () => [], () => false, '',
+    'l-wm-ok', cwd, dir, base, () => [], () => false, '/actual/session.jsonl',
     undefined, undefined, undefined, undefined, [validMethod],
   );
   assert.equal(landPark.park, true);
@@ -1277,13 +1301,13 @@ test('land falls back to item_base_sha when staged base was pinned at HEAD', (t)
 
   // Without item_base_sha behind HEAD, HEAD == staged base is still rejected.
   assert.throws(
-    () => executeLand('call-no-item-base', cwd, durable, head, () => []),
+    () => executeLand('call-no-item-base', cwd, durable, head, () => [], undefined, '/actual/session.jsonl'),
     /HEAD is still the staged base/,
   );
 
   // With item_base_sha behind HEAD (e.g. after a between-node rebase), land falls back to item_base_sha and offers HEAD.
   writeFileSync(join(laneDir, 'item_base_sha'), `${base}\n`);
-  const res = executeLand('call-item-base-fallback', cwd, durable, head, () => []);
+  const res = executeLand('call-item-base-fallback', cwd, durable, head, () => [], undefined, '/actual/session.jsonl');
   assert.equal(res.park, true);
   const recorded = JSON.parse(readFileSync(join(durable, 'landing-offer.json'), 'utf8'));
   assert.equal(recorded.commit, head);
@@ -1295,7 +1319,7 @@ test('land falls back to item_base_sha when staged base was pinned at HEAD', (t)
     refused: [{ commit: head, answer: 'Criterion c1: failed' }],
   }));
   assert.throws(
-    () => executeLand('call-refused-blocked', cwd, durable, head, () => []),
+    () => executeLand('call-refused-blocked', cwd, durable, head, () => [], undefined, '/actual/session.jsonl'),
     /This commit was already refused/,
   );
 });
@@ -1334,7 +1358,7 @@ exit 0
   });
   change();
 
-  const ctx = { cwd, sessionManager: { getSessionId: () => 's1', getSessionFile: () => '', getBranch: () => [] } };
+  const ctx = { cwd, sessionManager: { getSessionId: () => 's1', getSessionFile: () => '/actual/session.jsonl', getBranch: () => [] } };
   const tools = {};
   landTool({ on() {}, registerTool: (value) => { tools.land = value; } });
 

@@ -133,6 +133,11 @@ fi
 
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
+if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
+    if [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+        refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
+    fi
+fi
 prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 session=$session_override
 if [ -z "$session" ] && [ -r "$(lane_path "$brief" session-id)" ]; then
@@ -330,12 +335,15 @@ if [ -n "$goal_base" ]; then
     export TILLR_GOAL_BASE
     set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/keep-going.ts"
     capability=$(lane_path "$brief" ending-capability)
-    if [ -r "$capability" ] && [ "$(cat "$capability")" = call-suspends ]; then
-        require_harness node
-        TILLR_CALL_SUSPENDS=1
-        export TILLR_CALL_SUSPENDS
-        set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/land.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/obstacle.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/surface_work.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/rebase_trunk.ts"
-        if node -e '
+    [ -r "$capability" ] || refuse "the staged ending-capability file '$capability' is missing or unreadable"
+    cap_val=$(cat "$capability")
+    case $cap_val in
+        call-suspends)
+            require_harness node
+            TILLR_CALL_SUSPENDS=1
+            export TILLR_CALL_SUSPENDS
+            set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/land.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/obstacle.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/surface_work.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/rebase_trunk.ts"
+            if node -e '
 const fs = require("node:fs");
 let text = fs.readFileSync(process.argv[1], "utf8");
 text = text.split(/^## Saved (?:idea|request) words \(verbatim; \d+ bytes\)$/m)[0];
@@ -345,15 +353,15 @@ const ok = (nodeMatch && /^\nRun only node .+ on the .+ seat; access: (?:read_on
   (endingMatch && /^A reproduced no-change finding may finish with no_change\.$/m.test(endingMatch[1]));
 process.exit(ok ? 0 : 1);
 ' "$BOARD_DRAIN_BRIEF"
-        then
-            set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/no_change.ts"
-        fi
-        if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
-            [ -n "$session" ] && [ "${TILLR_SESSION_MODE:-new}" = resume ] || refuse "landing answer requires an existing Pi session"
-            landing_dir=$YOLO_DURABLE_DIR
-            landing_prompt=$landing_dir/landing-prompt
-            landing_id=$landing_dir/landing-call-id
-            if ! node -e '
+            then
+                set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/no_change.ts"
+            fi
+            if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+                [ -n "$session" ] && [ "${TILLR_SESSION_MODE:-new}" = resume ] || refuse "landing answer requires an existing Pi session"
+                landing_dir=$YOLO_DURABLE_DIR
+                landing_prompt=$landing_dir/landing-prompt
+                landing_id=$landing_dir/landing-call-id
+                if ! node -e '
 const fs = require("node:fs");
 try {
   const answer = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -365,40 +373,46 @@ try {
   process.exit(1);
 }
 ' "$landing_dir/landing-answer.json" "$landing_id" "$landing_prompt"
-            then
-                refuse "landing answer requires a call id and text"
-            fi
-            transcript=
-            if [ -r "$landing_dir/landing-transcript" ]; then
-                transcript=$(cat "$landing_dir/landing-transcript")
-            fi
-            if [ -n "$transcript" ] && [ ! -e "$transcript" ] && [ -n "${PI_CODING_AGENT_DIR:-}" ]; then
-                resolved_transcript=
-                case $transcript in
-                    */sessions/*) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/${transcript##*/sessions/} ;;
-                    /*) ;;
-                    *) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/$transcript ;;
-                esac
-                if [ -n "$resolved_transcript" ] && [ -e "$resolved_transcript" ]; then
-                    transcript=$resolved_transcript
-                    printf '%s\n' "$transcript" > "$landing_dir/landing-transcript"
+                then
+                    refuse "landing answer requires a call id and text"
                 fi
-                unset resolved_transcript
+                transcript=
+                if [ -r "$landing_dir/landing-transcript" ]; then
+                    transcript=$(cat "$landing_dir/landing-transcript")
+                fi
+                if [ -n "$transcript" ] && [ ! -e "$transcript" ] && [ -n "${PI_CODING_AGENT_DIR:-}" ]; then
+                    resolved_transcript=
+                    case $transcript in
+                        */sessions/*) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/${transcript##*/sessions/} ;;
+                        /*) ;;
+                        *) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/$transcript ;;
+                    esac
+                    if [ -n "$resolved_transcript" ] && [ -e "$resolved_transcript" ]; then
+                        transcript=$resolved_transcript
+                        printf '%s\n' "$transcript" > "$landing_dir/landing-transcript"
+                    fi
+                    unset resolved_transcript
+                fi
+                if [ -n "$transcript" ] && [ ! -e "$transcript" ]; then
+                    printf 'Pi landing transcript not found: %s\n' "$transcript" >&2
+                    exit 1
+                fi
+                if [ -n "$transcript" ] && "${TILLR_RUN_BIN:-tillr-run}" pi-landing-call-held "$transcript" "$(cat "$landing_id")" 2>>"$err"; then
+                    printf '%s\n' tool-result > "$landing_dir/landing-delivery"
+                    prompt=/dev/null
+                    landing_promptless=1
+                else
+                    printf '%s\n' call-not-held > "$landing_dir/landing-delivery"
+                    refuse "call-not-held: landing call $(cat "$landing_id") is not held in transcript"
+                fi
             fi
-            if [ -n "$transcript" ] && [ ! -e "$transcript" ]; then
-                printf 'Pi landing transcript not found: %s\n' "$transcript" >&2
-                exit 1
-            fi
-            if [ -n "$transcript" ] && "${TILLR_RUN_BIN:-tillr-run}" pi-landing-call-held "$transcript" "$(cat "$landing_id")" 2>>"$err"; then
-                printf '%s\n' tool-result > "$landing_dir/landing-delivery"
-                prompt=/dev/null
-                landing_promptless=1
-            else
-                printf '%s\n' message > "$landing_dir/landing-delivery"
-                prompt=$landing_prompt
-            fi
-        fi
-    fi
+            ;;
+        footer)
+            ;;
+        *)
+            refuse "the staged ending-capability '$capability' holds '$cap_val' (expected footer or call-suspends)"
+            ;;
+    esac
     # The writer's session carries what its work uses and nothing an interactive session
     # adds. Discovery is off, so no installed package loads by itself: no memory
     # injection, no web, session-search, todo or code-mode tools and no session recap;
@@ -625,11 +639,10 @@ for (const line of lines) {
 process.exit(1);
 ' "$copy"
     then
-        printf '%s\n' message > "$landing_dir/landing-delivery"
-        prompt=$landing_prompt
-    else
-        exit "$code"
+        printf '%s\n' call-not-held > "$landing_dir/landing-delivery"
+        printf 'call-not-held: No unanswered tool call or trailing tool result to continue\n' >>"$err"
     fi
+    exit "$code"
 fi
 if [ -n "$run_tmp_dir" ]; then
     rc=0

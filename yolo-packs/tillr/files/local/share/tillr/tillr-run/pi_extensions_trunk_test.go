@@ -420,6 +420,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 		"TILLR_PI_BUILDS_DIR="+filepath.Join(filepath.Dir(agentDirs), "pi-builds"),
 		"TILLR_EXTENSION_SET_RECORD_FILE="+recFile,
 		"TILLR_SESSION_MODE=resume",
+		"TILLR_RESUME_PROMPT_FILE="+briefPath,
 	)
 	// A failed build of the new set refuses; it never falls back to the previously built set.
 	_ = os.Remove(recFile)

@@ -113,6 +113,9 @@ fi
 
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
+if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
+    refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
+fi
 prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 session=
 if [ -r "$(lane_path "$brief" session-id)" ]; then
