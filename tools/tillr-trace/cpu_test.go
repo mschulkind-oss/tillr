@@ -18,18 +18,8 @@ func createCPUStore(t *testing.T, path string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	execProviderSeeds(t, db)
 	_, err = db.Exec(`
-		CREATE TABLE runs (
-			run_id TEXT PRIMARY KEY,
-			item_id TEXT,
-			lane_id TEXT,
-			backend TEXT,
-			state TEXT,
-			exit_code INTEGER,
-			started_at INTEGER,
-			finished_at INTEGER,
-			artifact_refs TEXT
-		);
 		CREATE TABLE events (
 			seq INTEGER PRIMARY KEY AUTOINCREMENT,
 			kind TEXT NOT NULL,
@@ -55,7 +45,10 @@ func TestCPUStoreAggregationJSONAndTable(t *testing.T) {
 	t1 := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC).UnixMilli()
 	t2 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC).UnixMilli()
 
-	_, err := db.Exec(`INSERT INTO runs(run_id, started_at) VALUES ('run-old', ?), ('run-new', ?)`, t0, t1)
+	_, err := db.Exec(
+		`INSERT INTO runs(run_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-old', 'lane-1', 'pi', 'exited', ?, ?), ('run-new', 'lane-1', 'pi', 'exited', ?, ?)`,
+		t0, t0+1000, t1, t1+1000,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

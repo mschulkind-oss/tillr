@@ -23,19 +23,7 @@ func createTestStoreDB(t *testing.T, dbPath string, runs []struct {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE runs (
-		run_id TEXT PRIMARY KEY,
-		item_id TEXT,
-		lane_id TEXT,
-		backend TEXT,
-		state TEXT,
-		exit_code INTEGER,
-		started_at INTEGER,
-		finished_at INTEGER,
-		artifact_refs TEXT
-	)`); err != nil {
-		t.Fatalf("create runs table: %v", err)
-	}
+	execProviderSeeds(t, db)
 	for _, r := range runs {
 		if _, err := db.Exec(
 			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs)
