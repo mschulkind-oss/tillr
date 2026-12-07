@@ -2744,5 +2744,16 @@
     "reads": [
       "tools/tillr-watch/rules/"
     ]
+  },
+  "github.com/mschulkind-oss/tillr/workflow": {
+    "builds": [],
+    "read_tests": {
+      "config/tillr/workflows/": [
+        "TestCompileExistingJSONWorkflows"
+      ]
+    },
+    "reads": [
+      "config/tillr/workflows/"
+    ]
   }
 }
