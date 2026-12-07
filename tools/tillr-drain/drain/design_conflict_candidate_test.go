@@ -33,8 +33,8 @@ func (s *landingDesignSteps) Gate(_ context.Context, _ Candidate) (GateOutcome, 
 
 func (s *landingDesignSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 	s.lands.Add(1)
-	if out, err := exec.CommandContext(ctx, "git", "-C", s.root, "update-ref", TrunkRef, c.HeadSHA).CombinedOutput(); err != nil {
-		return LandOutcome{}, fmt.Errorf("update-ref %s: %v: %s", TrunkRef, err, out)
+	if out, err := exec.CommandContext(ctx, "git", "-C", s.root, "update-ref", "refs/heads/"+TrunkRef, c.HeadSHA).CombinedOutput(); err != nil {
+		return LandOutcome{}, fmt.Errorf("update-ref refs/heads/%s: %v: %s", TrunkRef, err, out)
 	}
 	return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
 }
