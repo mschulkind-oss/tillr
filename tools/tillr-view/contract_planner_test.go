@@ -144,9 +144,13 @@ func viewBuildDir() (string, error) {
 }
 
 // unstampedView is a view with no build stamp: it compares nothing with its planner,
-// so a stub planner is accepted.
+// so a stub planner is accepted. When GOFLAGS already forces -buildvcs=false (for example
+// under tillr-gate --landlock), the shared testbin binary is already unstamped.
 func unstampedView(t *testing.T) string {
 	t.Helper()
+	if strings.Contains(os.Getenv("GOFLAGS"), "-buildvcs=false") {
+		return builtViewBinary(t)
+	}
 	unstampedViewOnce.Do(func() {
 		dir, err := viewBuildDir()
 		if err != nil {

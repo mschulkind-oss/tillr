@@ -5,11 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,114 +100,147 @@ func stubIndexCommand(t *testing.T, index string) []string {
 	return []string{script}
 }
 
+var (
+	seedStoreOnce  sync.Once
+	seedStoreBytes []byte
+	seedStoreErr   error
+)
+
+func loadSeedStoreTemplate() ([]byte, error) {
+	seedStoreOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "view-seed-template-")
+		if err != nil {
+			seedStoreErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		dbPath := filepath.Join(dir, "state.db")
+		s, err := store.Open(context.Background(), dbPath, true)
+		if err != nil {
+			seedStoreErr = fmt.Errorf("creating the store: %w", err)
+			return
+		}
+		if err := s.Close(); err != nil {
+			seedStoreErr = fmt.Errorf("closing the store: %w", err)
+			return
+		}
+		schema, err := os.ReadFile(filepath.Join("testdata", "serve-fixture.sql"))
+		if err != nil {
+			seedStoreErr = fmt.Errorf("reading the fixture schema: %w", err)
+			return
+		}
+		db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			seedStoreErr = fmt.Errorf("opening the store to seed it: %w", err)
+			return
+		}
+		defer db.Close()
+		tx, err := db.Begin()
+		if err != nil {
+			seedStoreErr = fmt.Errorf("beginning the fixture transaction: %w", err)
+			return
+		}
+		defer tx.Rollback() //nolint:errcheck // a committed transaction's rollback is a no-op
+		if _, err := tx.Exec(string(schema)); err != nil {
+			seedStoreErr = fmt.Errorf("creating the fixture tables: %w", err)
+			return
+		}
+		if err := item.SeedItems(tx,
+			item.SeedItem{
+				ItemID:       "item-seed-02",
+				Title:        "second seed",
+				BodyRef:      "items/02.md",
+				State:        "in-queue",
+				AllowedPaths: []string{"tools/a/", "tools/b/", "tools/c/"},
+				UpdatedAt:    1000,
+				Criteria: []item.SeedCriterion{
+					{CriterionID: "ac-1", Text: "it works", State: "pending"},
+					{CriterionID: "ac-2", Text: "it is tested", State: "pending"},
+				},
+			},
+			item.SeedItem{
+				ItemID:       "item-seed-04",
+				Title:        "fourth seed",
+				BodyRef:      "items/04.md",
+				State:        "landed",
+				AllowedPaths: []string{"tools/c/"},
+				UpdatedAt:    2000,
+			},
+			item.SeedItem{
+				ItemID:    "item-seed-06",
+				Title:     "sixth seed",
+				BodyRef:   "items/06.md",
+				State:     "blocked",
+				UpdatedAt: 3000,
+				BlockedBy: []string{"item-seed-02"},
+			},
+		); err != nil {
+			seedStoreErr = fmt.Errorf("seeding items: %w", err)
+			return
+		}
+		statements := []string{
+			`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-a', 'leased', 'run-2', 900000)`,
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at,
+			   artifact_refs, event_seq, usage_tokens, usage_cost_usd)
+			 VALUES ('run-1', 'item-seed-02', 'lane-a', 'pi', 'finished', 0, 1000, 2000, '[]', 1, 1234, 0.25)`,
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at,
+			   artifact_refs, event_seq, usage_tokens, usage_cost_usd)
+			 VALUES ('run-2', 'item-seed-04', 'lane-a', 'pi', 'running', NULL, 3000, 0, '[]', 2, NULL, NULL)`,
+			`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at, event_seq)
+			 VALUES ('cand-1', 'item-seed-02', 'main', 'base1', 'head1', 'tree1', 'enqueued', 2500, 3)`,
+			`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at, event_seq)
+			 VALUES ('cand-2', 'item-seed-04', 'main', 'base0', 'head0', 'tree0', 'landed', 1500, 4)`,
+			`INSERT INTO landing_attempts (attempt_id, candidate_id, verdict_id, result, reason, trunk_before,
+			   trunk_after, event_seq) VALUES ('attempt-1', 'cand-2', 'verdict-1', 'landed', '', 'trunk-a',
+			   'trunk-b', 5)`,
+			`INSERT INTO drain_passes (tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
+			   gate_budget_ms, gate_over_budget) VALUES ('tick-1', 1000, 12, 40000, 71600, 90, 330000, 0)`,
+			`INSERT INTO drain_passes (tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
+			   gate_budget_ms, gate_over_budget) VALUES ('tick-2', 2000, 15, 41000, 400000, 120, 330000, 1)`,
+			`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
+			   VALUES ('decision-item-seed-02-tick-1', 'item-seed-02', 'lane-a', 'run-1', 'dispatch', 'ready', 1500)`,
+			`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
+			   VALUES ('decision-item-seed-04-tick-1', 'item-seed-04', NULL, NULL, 'hold', 'blocked', 1500)`,
+			`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
+			   VALUES ('decision-item-seed-02-tick-2', 'item-seed-02', NULL, NULL, 'hold', 'not-ready', 2500)`,
+			`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
+			   VALUES ('decision-item-seed-04-tick-2', 'item-seed-04', NULL, NULL, 'dispatch', 'ready', 2500)`,
+		}
+		for _, stmt := range statements {
+			if _, err := tx.Exec(stmt); err != nil {
+				seedStoreErr = fmt.Errorf("seeding the store with %q: %w", stmt[:40], err)
+				return
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			seedStoreErr = fmt.Errorf("committing the fixture: %w", err)
+			return
+		}
+		if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			seedStoreErr = fmt.Errorf("checkpointing fixture: %w", err)
+			return
+		}
+		if err := db.Close(); err != nil {
+			seedStoreErr = fmt.Errorf("closing fixture: %w", err)
+			return
+		}
+		seedStoreBytes, seedStoreErr = os.ReadFile(dbPath)
+	})
+	return seedStoreBytes, seedStoreErr
+}
+
 // seedStore writes the board: two items a drain is working, one blocked, and the
 // candidates and landing attempt that judge them. The table shapes are the fixture's own
 // copy of what the write faces declare (testdata/serve-fixture.sql): this module reads a
 // store, so it must not link a writer to have one to read.
 func (h *serveHarness) seedStore() {
 	h.t.Helper()
-	s, err := store.Open(context.Background(), h.store, true)
+	raw, err := loadSeedStoreTemplate()
 	if err != nil {
-		h.t.Fatalf("creating the store: %v", err)
+		h.t.Fatal(err)
 	}
-	if err := s.Close(); err != nil {
-		h.t.Fatalf("closing the store: %v", err)
-	}
-	schema, err := os.ReadFile(filepath.Join("testdata", "serve-fixture.sql"))
-	if err != nil {
-		h.t.Fatalf("reading the fixture schema: %v", err)
-	}
-	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		h.t.Fatalf("opening the store to seed it: %v", err)
-	}
-	defer db.Close()
-	// One transaction for the whole fixture. Each autocommit statement is its own
-	// fsync, and the harness builds a fresh store per case: measured 2026-11-15,
-	// 112 fsyncs per harness without this and 1 with it (strace -f -c -e trace=fsync
-	// on one subtest). The schema rides in the same transaction because the driver
-	// runs a multi-statement Exec as one script.
-	tx, err := db.Begin()
-	if err != nil {
-		h.t.Fatalf("beginning the fixture transaction: %v", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // a committed transaction's rollback is a no-op
-	if _, err := tx.Exec(string(schema)); err != nil {
-		h.t.Fatalf("creating the fixture tables: %v", err)
-	}
-	seedItems(h.t, tx,
-		item.SeedItem{
-			ItemID:       "item-seed-02",
-			Title:        "second seed",
-			BodyRef:      "items/02.md",
-			State:        "in-queue",
-			AllowedPaths: []string{"tools/a/", "tools/b/", "tools/c/"},
-			UpdatedAt:    1000,
-			Criteria: []item.SeedCriterion{
-				{CriterionID: "ac-1", Text: "it works", State: "pending"},
-				{CriterionID: "ac-2", Text: "it is tested", State: "pending"},
-			},
-		},
-		item.SeedItem{
-			ItemID:       "item-seed-04",
-			Title:        "fourth seed",
-			BodyRef:      "items/04.md",
-			State:        "landed",
-			AllowedPaths: []string{"tools/c/"},
-			UpdatedAt:    2000,
-		},
-		item.SeedItem{
-			ItemID:    "item-seed-06",
-			Title:     "sixth seed",
-			BodyRef:   "items/06.md",
-			State:     "blocked",
-			UpdatedAt: 3000,
-			BlockedBy: []string{"item-seed-02"},
-		},
-	)
-	statements := []string{
-		`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-a', 'leased', 'run-2', 900000)`,
-		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at,
-		   artifact_refs, event_seq, usage_tokens, usage_cost_usd)
-		 VALUES ('run-1', 'item-seed-02', 'lane-a', 'pi', 'finished', 0, 1000, 2000, '[]', 1, 1234, 0.25)`,
-		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at,
-		   artifact_refs, event_seq, usage_tokens, usage_cost_usd)
-		 VALUES ('run-2', 'item-seed-04', 'lane-a', 'pi', 'running', NULL, 3000, 0, '[]', 2, NULL, NULL)`,
-		`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at, event_seq)
-		 VALUES ('cand-1', 'item-seed-02', 'main', 'base1', 'head1', 'tree1', 'enqueued', 2500, 3)`,
-		`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at, event_seq)
-		 VALUES ('cand-2', 'item-seed-04', 'main', 'base0', 'head0', 'tree0', 'landed', 1500, 4)`,
-		`INSERT INTO landing_attempts (attempt_id, candidate_id, verdict_id, result, reason, trunk_before,
-		   trunk_after, event_seq) VALUES ('attempt-1', 'cand-2', 'verdict-1', 'landed', '', 'trunk-a',
-		   'trunk-b', 5)`,
-		// Two ticks' gate measurements, the second over its budget: the board's trend is the
-		// recorded numbers, and the overrun is the one a reader must be able to see.
-		`INSERT INTO drain_passes (tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
-		   gate_budget_ms, gate_over_budget) VALUES ('tick-1', 1000, 12, 40000, 71600, 90, 330000, 0)`,
-		`INSERT INTO drain_passes (tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
-		   gate_budget_ms, gate_over_budget) VALUES ('tick-2', 2000, 15, 41000, 400000, 120, 330000, 1)`,
-		// Two ticks' decisions: four rows, two per tick, because a tick decides once per
-		// item it considered. The header bar's tick count is the two ticks, never the four
-		// rows -- measured on the live store 2026-11-14, which held 1548 rows across 27 ticks.
-		`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
-		   VALUES ('decision-item-seed-02-tick-1', 'item-seed-02', 'lane-a', 'run-1', 'dispatch', 'ready', 1500)`,
-		`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
-		   VALUES ('decision-item-seed-04-tick-1', 'item-seed-04', NULL, NULL, 'hold', 'blocked', 1500)`,
-		`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
-		   VALUES ('decision-item-seed-02-tick-2', 'item-seed-02', NULL, NULL, 'hold', 'not-ready', 2500)`,
-		// item-seed-04's own decision carries no lane: its run history is its own run-2, and
-		// naming lane-a here would add run-1 to it through the "runs on a lane the subject was
-		// dispatched on" rule (status_store.go assembleStoreSubject).
-		`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at)
-		   VALUES ('decision-item-seed-04-tick-2', 'item-seed-04', NULL, NULL, 'dispatch', 'ready', 2500)`,
-	}
-	for _, stmt := range statements {
-		if _, err := tx.Exec(stmt); err != nil {
-			h.t.Fatalf("seeding the store with %q: %v", stmt[:40], err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		h.t.Fatalf("committing the fixture: %v", err)
+	if err := os.WriteFile(h.store, raw, 0o644); err != nil {
+		h.t.Fatalf("writing seeded store: %v", err)
 	}
 }
 

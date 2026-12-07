@@ -17,25 +17,6 @@ import (
 )
 
 func TestHeavyMissesReadsBoundLandingAndCheckEvidence(t *testing.T) {
-	const historical = " reverted, so that landing does not explain the red; the fixer starts from the tip"
-	for _, tc := range []struct {
-		name, beforeSHA, afterSHA string
-		stillRed, singleton       bool
-	}{
-		{"current", "the fast gate did not pass with the revert: fail; disproved still fails on the tip with ", " reverted, so the attribution did not explain the red", true, false},
-		{"historical", "disproved still fails on the tip with ", historical, true, false},
-		{"unknown check", "unrelated still fails on the tip with ", historical, false, false},
-		{"unrelated check suffix", "the fast gate did not pass with the revert: fail; unrelated/disproved still fails on the tip with ", historical, false, false},
-		{"singleton without a reason", "", "", true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			checkBoundLandingAndCheckEvidence(t, tc.beforeSHA, tc.afterSHA, tc.stillRed, tc.singleton)
-		})
-	}
-}
-
-func checkBoundLandingAndCheckEvidence(t *testing.T, beforeSHA, afterSHA string, wantStillRed, singleton bool) {
-	t.Helper()
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -71,6 +52,29 @@ func checkBoundLandingAndCheckEvidence(t *testing.T, beforeSHA, afterSHA string,
 	git("add", ".")
 	git("commit", "-qm", "landing")
 	commit, tree := git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+
+	const historical = " reverted, so that landing does not explain the red; the fixer starts from the tip"
+	for _, tc := range []struct {
+		name, beforeSHA, afterSHA string
+		stillRed, singleton       bool
+	}{
+		{"current", "the fast gate did not pass with the revert: fail; disproved still fails on the tip with ", " reverted, so the attribution did not explain the red", true, false},
+		{"historical", "disproved still fails on the tip with ", historical, true, false},
+		{"unknown check", "unrelated still fails on the tip with ", historical, false, false},
+		{"unrelated check suffix", "the fast gate did not pass with the revert: fail; unrelated/disproved still fails on the tip with ", historical, false, false},
+		{"singleton without a reason", "", "", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkBoundLandingAndCheckEvidence(t, root, base, commit, tree, tc.beforeSHA, tc.afterSHA, tc.stillRed, tc.singleton)
+		})
+	}
+}
+
+func checkBoundLandingAndCheckEvidence(t *testing.T, root, base, commit, tree, beforeSHA, afterSHA string, wantStillRed, singleton bool) {
+	t.Helper()
+	const module = "tools/tillr-drain"
+	const mirror = "yolo-packs/tillr/files/local/share/tillr/tillr-drain"
 
 	path := fixture(t)
 	ctx := context.Background()

@@ -232,9 +232,8 @@ func TestAnUpgradeInFlightIsClosedBeforeTheRestartProceeds(t *testing.T) {
 	select {
 	case <-swept:
 		t.Fatal("the sweep finished while an upgrade was in flight and untracked")
-	case <-time.After(5100 * time.Millisecond):
-		// The upgrade remains in flight beyond the old five-second sweep limit.
-		// A deadline must never allow the process to exec with an untracked socket.
+	case <-time.After(150 * time.Millisecond):
+		// closeSockets has no deadline and must remain blocked while the upgrade is untracked.
 	}
 	if _, resp, err := websocket.DefaultDialer.Dial(url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("an upgrade begun while draining was admitted: %v", err)

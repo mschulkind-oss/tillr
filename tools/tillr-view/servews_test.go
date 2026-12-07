@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -20,7 +19,10 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
+
+var sharedCliBinary = testbin.New("tillr", "../tillr-cli", ".")
 
 // The live channel's suite. Every case asserts a frame count as well as a frame's
 // contents: a socket that pushes one invalidation per change is the whole design, and a
@@ -728,11 +730,7 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 // ECONNREFUSED (stale socket file), it acquires `<sock>.lock`, spawns a detached
 // `tillr notify serve`, subscribes, and delivers wake hints immediately.
 func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
-	tillrBin := filepath.Join(t.TempDir(), "tillr")
-	buildCmd := exec.Command("go", "-C", "../tillr-cli", "build", "-o", tillrBin, ".")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("building tillr-cli for auto-spawn test: %v\n%s", err, out)
-	}
+	tillrBin := sharedCliBinary.Path(t)
 
 	runCase := func(t *testing.T, plantStaleSocket bool) {
 		h := newServeHarness(t)

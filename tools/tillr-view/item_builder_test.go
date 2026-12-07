@@ -2,10 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"sync"
 	"testing"
 
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -15,10 +11,7 @@ import (
 
 var (
 	sharedViewBinary = testbin.New("tillr-view", ".", ".")
-
-	sharedItemOnce sync.Once
-	sharedItemBin  string
-	sharedItemErr  error
+	sharedItemBinary = testbin.New("tillr-item", "../tillr-item", ".")
 )
 
 func builtViewBinary(t *testing.T) string {
@@ -28,26 +21,7 @@ func builtViewBinary(t *testing.T) string {
 
 func builtItemBinary(t *testing.T) string {
 	t.Helper()
-	sharedItemOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-item-bin-")
-		if err != nil {
-			sharedItemErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-item")
-		cmd := exec.Command("go", "build", "-o", bin, ".")
-		cmd.Dir = "../tillr-item"
-		if out, err := cmd.CombinedOutput(); err != nil {
-			sharedItemErr = err
-			_ = out
-			return
-		}
-		sharedItemBin = bin
-	})
-	if sharedItemErr != nil {
-		t.Fatalf("building tillr-item: %v", sharedItemErr)
-	}
-	return sharedItemBin
+	return sharedItemBinary.Path(t)
 }
 
 func seedItems(t *testing.T, exec item.SQLExecutor, items ...item.SeedItem) {

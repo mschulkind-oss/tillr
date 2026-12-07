@@ -209,7 +209,7 @@ EOF
 		h := newServeHarness(t)
 		h.srv.detailHookTimeout = 50 * time.Millisecond
 		h.exec(`UPDATE items SET body_ref = 'finding:42' WHERE item_id = 'item-seed-02'`)
-		hook := writeHookScript(t, "sleep 5\n")
+		hook := writeHookScript(t, "exec sleep 1\n")
 		setDefinitionWithDetailHook(t, h.store, "hook", hook, true)
 
 		status, body, raw := h.get("/api/v1/items/item-seed-02/detail")

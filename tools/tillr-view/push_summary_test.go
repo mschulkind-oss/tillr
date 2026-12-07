@@ -41,28 +41,28 @@ func TestPushSummaryText(t *testing.T) {
 }
 
 func TestReadPushSummaryCountsFromRefs(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "published")
+	published := git("rev-parse", "HEAD")
+	git("update-ref", "refs/tillr/published/origin/main", published)
+	for i := 0; i < 9; i++ {
+		git("commit", "-q", "--allow-empty", "-m", "unpublished")
+		if i == 2 {
+			git("update-ref", "refs/tillr/green", "HEAD")
+		}
+	}
 	for _, what := range []string{"after-post-gate", "after-land", "tip"} {
 		t.Run(what, func(t *testing.T) {
 			h := newServeHarness(t)
-			repo := t.TempDir()
-			git := func(args ...string) string {
-				t.Helper()
-				out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
-				if err != nil {
-					t.Fatalf("git %v: %v\n%s", args, err, out)
-				}
-				return strings.TrimSpace(string(out))
-			}
-			git("init", "-q", "-b", "main")
-			git("commit", "-q", "--allow-empty", "-m", "published")
-			published := git("rev-parse", "HEAD")
-			git("update-ref", "refs/tillr/published/origin/main", published)
-			for i := 0; i < 9; i++ {
-				git("commit", "-q", "--allow-empty", "-m", "unpublished")
-				if i == 2 {
-					git("update-ref", "refs/tillr/green", "HEAD")
-				}
-			}
 			h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
  (1700000000000,'drain.post-landing-action','landing','x','{"action":"push","what":"` + what + `","kind":"push-failed","detail":"no broker","remote":"origin","ref":"main","unpublished_green_count":99,"unpublished_main_count":99}')`)
 			ctx := context.Background()
