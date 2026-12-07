@@ -444,6 +444,7 @@ func (w *backendWorkspace) newLane(brief string) string {
 		brief = w.filledBrief(lane)
 	}
 	_ = os.WriteFile(filepath.Join(lane, "brief.md"), []byte(brief), 0o644)
+	_ = os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "fence.txt"), []byte("tools/tillr-run/backends\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644)

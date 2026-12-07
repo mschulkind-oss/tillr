@@ -884,7 +884,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 	if file != "" {
 		showRef := l.trunkRef()
 		repoDir := l.cfg.Root
-		if candidate.LandingKind != "early" && candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) && candidate.HeadSHA != "" {
+		if candidate.LandingKind != "early" && candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && candidate.HeadSHA != "" {
 			showRef = candidate.HeadSHA
 			if candidate.Worktree != "" {
 				repoDir = candidate.Worktree
@@ -939,7 +939,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				c = updated
 			}
 		} else {
-			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(&c) && candidate.HeadSHA != "" {
+			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && candidate.HeadSHA != "" {
 				c.DesignRunID = candidate.RunID
 				c.DesignBranchHeadSHA = candidate.HeadSHA
 			}
@@ -1465,7 +1465,7 @@ func objectorHeadStale(c *item.Conflict) bool {
 // because ObjectorHeadSHA carries no build commits (ObjectorHeadSHA == LastTakeInSHA)
 // or because the prior design candidate was refused at landing with a merge conflict.
 func conflictAnswerSkipsObjectorHead(d Decision) bool {
-	if d.BlockConflict == nil {
+	if d.BlockConflict == nil || d.Workflow == nil || d.Workflow.Name != "conflict-answer" {
 		return false
 	}
 	if objectorHeadStale(d.BlockConflict) {

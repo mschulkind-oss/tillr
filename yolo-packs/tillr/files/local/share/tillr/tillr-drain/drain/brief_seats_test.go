@@ -114,6 +114,9 @@ func TestBriefPolicySeatsAndPiIsolation(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(brief), 0644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0644); err != nil {
 			t.Fatal(err)
 		}

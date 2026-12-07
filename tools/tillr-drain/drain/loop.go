@@ -2561,7 +2561,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 							_, _ = l.git(ctx, target, "reset", "--hard", "-q", mainSHA)
 						}
 					}
-				} else {
+				} else if conflict.DesignBranchHeadSHA != "" || !objectorHeadStale(&conflict) {
 					resumeHead := conflict.DesignBranchHeadSHA
 					if resumeHead == "" {
 						resumeHead = conflict.ObjectorHeadSHA
@@ -4846,7 +4846,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if candidate.BlockConflict != nil && candidate.LandingKind != "early" {
 			answerCand := candidate
-			if candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) {
+			if candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk {
 				answerCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
 			}
 			triage := candidate.BlockConflict.TriageVersion != ""
@@ -4914,7 +4914,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				c.Text += "\nDesign run " + candidate.RunID + " did not amend the blocked item block " + ref
 			})
 		}
-		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) {
+		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk {
 			if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
 				return "", false, err
 			}

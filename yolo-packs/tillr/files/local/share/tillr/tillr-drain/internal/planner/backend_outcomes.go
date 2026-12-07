@@ -82,6 +82,9 @@ func ClassifyUnsavedBackendOutcomes(r *store.Reader, out []policy.BackendOutcome
 		rec := out[i].Rec
 		log := policy.LogTail(rec.ArtifactRefs)
 		out[i].Class = policy.ClassifyAttempt(rec, log)
+		if out[i].Class == policy.AttemptAnswered && desk.HasPiTransportError(rec) {
+			out[i].Class = policy.AttemptInfrastructure
+		}
 		closes := out[i].Class == policy.AttemptInfrastructure && !AnsweredByAnotherRule(rec, interrupted, byRun)
 		if closes && policy.IsUnknownFaceFailure(rec, log) {
 			pending, err := policy.RollPendingAt(r, out[i].Seq)

@@ -674,10 +674,10 @@ func (s *requestSingleJudgeSteps) offer(ctx context.Context, scratch, target str
 			return err
 		}
 		cmd = exec.CommandContext(ctx, "node", "--input-type=module", "-e", `
-const [tool, id, target, scratch, base] = process.argv.slice(1);
+const [tool, id, target, scratch, base, transcript] = process.argv.slice(1);
 const { executeLand } = await import(tool);
-if (!executeLand(id, target, scratch, base, () => []).park) process.exit(1);
-`, tool, offer.CallID, target, scratch, offer.Base)
+if (!executeLand(id, target, scratch, base, () => [], () => false, transcript).park) process.exit(1);
+`, tool, offer.CallID, target, scratch, offer.Base, filepath.Join(scratch, "session.jsonl"))
 	case "claude":
 		if s.runBin == "" {
 			s.runBin = continuationRunBin(s.t)

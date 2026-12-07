@@ -140,7 +140,8 @@ preflight_brief() {
     contract="all ten of the template's sections"
     capability=$(lane_path "$1" ending-capability)
     [ -r "$capability" ] || refuse "the brief '$1' has no readable ending-capability file at '$capability'"
-    cap_val=$(cat "$capability")
+    cap_val=
+    IFS= read -r cap_val < "$capability" || true
     case $cap_val in
         call-suspends)
             contract="the common sections and Finishing"

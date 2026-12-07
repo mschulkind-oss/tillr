@@ -71,6 +71,7 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 	}
 	const brief = "# test\n\n## Header\n## Task\n## Scope and boundaries\n## Seats\n## Settled decisions\n## Facts carried\n## Method\n## Verification commands\n## Report shape\n## Stop conditions\n"
 	writeForkFile(t, filepath.Join(laneDir, "brief.md"), brief)
+	writeForkFile(t, filepath.Join(laneDir, "ending-capability"), "footer\n")
 	writeForkFile(t, filepath.Join(laneDir, "brace-literals"), "0\n")
 
 	agentDir := filepath.Join(t.TempDir(), "agent")

@@ -669,6 +669,11 @@ func ClaudeDialect(streamText string) DialectResult {
 		if s, ok := asString(lastFinal["session_id"]); ok && s != "" {
 			session = s
 		}
+	} else {
+		partial := strings.Join(pieces, "")
+		if FooterResult(partial) == "" {
+			text = partial
+		}
 	}
 
 	return DialectResult{

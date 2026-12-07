@@ -252,9 +252,15 @@ func TestFixerAttachesThreeTipsAndEscalatesFenceReport(t *testing.T) {
 	if err := l.reportedBlock(context.Background(), d, report); err != nil {
 		t.Fatal(err)
 	}
-	attached, err := l.fileTrunkFixer(context.Background(), "red4", []string{"unit"}, GateOutcome{SuspectPaths: []string{"red4.go"}})
-	if err != nil || attached != first {
-		t.Fatalf("attachment after owner hold: %s %v", attached, err)
+	// After owner hold, an exact repeat of the blocked fixer's tip/checks attaches without duplicating,
+	// while a newer red tip files its own fixer rather than being starved behind the blocked one.
+	repeat, err := l.fileTrunkFixer(context.Background(), "red1", []string{"unit"}, GateOutcome{SuspectPaths: []string{"red1.go"}})
+	if err != nil || repeat != first {
+		t.Fatalf("exact repeat after owner hold: %s %v, want %s", repeat, err, first)
+	}
+	newer, err := l.fileTrunkFixer(context.Background(), "red4", []string{"unit"}, GateOutcome{SuspectPaths: []string{"red4.go"}})
+	if err != nil || newer != TrunkFixerID("red4") || newer == first {
+		t.Fatalf("newer tip after owner hold: %s %v, want %s", newer, err, TrunkFixerID("red4"))
 	}
 	// Under OQ-GP7, an item is held behind a fixer only when blocked as a trunk waiter
 	// (path-intersecting candidate), not merely because a fixer is open.

@@ -344,7 +344,6 @@ with path.open('a') as out:
 			}
 			if scenario == "open-refusal" {
 				steps.process.ChildEnv = append(append([]string(nil), childEnv...), "LANDING_OPEN_REFUSAL=1")
-				writeForkFile(t, transcript, parked+`{"type":"compaction","id":"compacted","parentId":"offered"}`+"\n")
 			}
 			rec, log, err := steps.Run(ctx, *d.RunRequest)
 			if stage != scenario {
