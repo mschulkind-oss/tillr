@@ -413,7 +413,7 @@ func bytesReader(b []byte) io.Reader {
 	return strings.NewReader(string(b))
 }
 
-func listModulePackages(root, module string, env []string) (bool, []goListPkg) {
+func listModulePackages(root, module string, env []string, includeDeps bool) (bool, []goListPkg) {
 	run := func(args ...string) (bool, []goListPkg) {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = filepath.Join(root, module)
@@ -428,17 +428,26 @@ func listModulePackages(root, module string, env []string) (bool, []goListPkg) {
 		}
 		return true, pkgs
 	}
-	if ok, pkgs := run("list", "-deps", "-test", "-json", "./..."); ok {
+	const jsonFields = "-json=Standard,Dir,ImportPath,Name,ForTest,Deps,TestGoFiles,XTestGoFiles"
+	if includeDeps {
+		if ok, pkgs := run("list", "-deps", "-test", jsonFields, "./..."); ok {
+			return true, pkgs
+		}
+		return run("list", "-deps", jsonFields, "./...")
+	}
+	if ok, pkgs := run("list", "-test", jsonFields, "./..."); ok {
 		return true, pkgs
 	}
-	return run("list", "-deps", "-json", "./...")
+	return run("list", jsonFields, "./...")
 }
 
 // LoadTillrGraph builds the package dependency graph across tillr modules.
 func LoadTillrGraph(root string, modules []string) (*TillrGraph, error) {
 	root = resolvePath(root)
+	includeDeps := true
 	if modules == nil {
 		modules = DiscoverTillrModules(root)
+		includeDeps = false
 	}
 	env := EnvMapToSlice(BuildEnv())
 
@@ -453,7 +462,7 @@ func LoadTillrGraph(root string, modules []string) (*TillrGraph, error) {
 		wg.Add(1)
 		go func(idx int, mod string) {
 			defer wg.Done()
-			ok, pkgs := listModulePackages(root, mod, env)
+			ok, pkgs := listModulePackages(root, mod, env, includeDeps)
 			results[idx] = modResult{mod: mod, ok: ok, pkgs: pkgs}
 		}(i, m)
 	}

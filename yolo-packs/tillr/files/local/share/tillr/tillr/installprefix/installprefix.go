@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/mschulkind-oss/tillr/packmirror"
 )
@@ -118,10 +119,8 @@ func Install(opts Options) error {
 	if err := os.MkdirAll(binStage, 0o755); err != nil {
 		return err
 	}
-	for _, program := range programs {
-		if err := build(root, program, revision, filepath.Join(binStage, program.Name), out); err != nil {
-			return err
-		}
+	if err := buildAll(root, programs, revision, binStage, out); err != nil {
+		return err
 	}
 
 	shareStage := filepath.Join(stage, "share", "tillr")
@@ -156,6 +155,49 @@ func Install(opts Options) error {
 		fmt.Fprintf(out, "install-prefix: %s\n", filepath.Join(binDir, program.Name))
 	}
 	fmt.Fprintf(out, "install-prefix: %s\n", shareDir)
+	return nil
+}
+
+func buildAll(root string, programs []Program, revision, binStage string, out io.Writer) error {
+	if len(programs) == 0 {
+		return nil
+	}
+	workers := 4
+	if len(programs) < workers {
+		workers = len(programs)
+	}
+	type buildResult struct {
+		log string
+		err error
+	}
+	results := make([]buildResult, len(programs))
+	jobs := make(chan int, len(programs))
+	for i := range programs {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				var buf bytes.Buffer
+				p := programs[idx]
+				err := build(root, p, revision, filepath.Join(binStage, p.Name), &buf)
+				results[idx] = buildResult{log: buf.String(), err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, res := range results {
+		if res.log != "" {
+			_, _ = io.WriteString(out, res.log)
+		}
+		if res.err != nil {
+			return res.err
+		}
+	}
 	return nil
 }
 

@@ -664,10 +664,19 @@ func ModuleReplaceDependents(root string, modules []string) map[string]map[strin
 
 // ListModulePackages runs `go list -deps -test -json ./...` in root/module and stream-decodes the JSON objects.
 func ListModulePackages(root, module string, env []string) (bool, []GoListPackage) {
+	return listModulePackages(root, module, env, true)
+}
+
+func listModulePackages(root, module string, env []string, includeDeps bool) (bool, []GoListPackage) {
 	if env == nil {
 		env = BuildEnv()
 	}
-	cmd := exec.Command("go", "list", "-deps", "-test", "-json", "./...")
+	args := []string{"list"}
+	if includeDeps {
+		args = append(args, "-deps")
+	}
+	args = append(args, "-test", "-json=Standard,Dir,ImportPath,Name,ForTest,Deps,TestGoFiles,XTestGoFiles", "./...")
+	cmd := exec.Command("go", args...)
 	cmd.Dir = filepath.Join(root, filepath.FromSlash(module))
 	cmd.Env = env
 	var stdout bytes.Buffer
@@ -693,12 +702,14 @@ func ListModulePackages(root, module string, env []string) (bool, []GoListPackag
 // LoadTillrGraph loads the package and test-dependency graph across all modules.
 func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 	resolvedRoot := resolvePath(root)
+	includeDeps := true
 	if modules == nil {
 		var err error
 		modules, err = DiscoverTillrModules(resolvedRoot)
 		if err != nil {
 			return nil, err
 		}
+		includeDeps = false
 	} else {
 		cp := make([]string, len(modules))
 		copy(cp, modules)
@@ -717,7 +728,7 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 		wg.Add(1)
 		go func(idx int, m string) {
 			defer wg.Done()
-			ok, objs := ListModulePackages(resolvedRoot, m, env)
+			ok, objs := listModulePackages(resolvedRoot, m, env, includeDeps)
 			results[idx] = listResult{mod: m, ok: ok, objs: objs}
 		}(i, mod)
 	}

@@ -49,6 +49,7 @@ type Selection struct {
 	FloorModules       []string          `json:"floor_modules"`
 	DeferredPostMerge  []string          `json:"deferred_post_merge,omitempty"`
 	DeferredOverBudget []string          `json:"deferred_over_budget,omitempty"`
+	Graph              *Graph            `json:"-"`
 }
 
 // DeferredProofPackages lists packages whose subprocess-heavy integration suites are
@@ -550,6 +551,7 @@ func SelectAffectedPackagesWithDrop(
 		FloorModules:       floorModules,
 		DeferredPostMerge:  deferredPostMerge,
 		DeferredOverBudget: deferredOverBudget,
+		Graph:              graph,
 	}, nil
 }
 

@@ -291,7 +291,7 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 	env := withEnvOverrides(goaffected.BuildEnv(), overrides)
 	rc, stdout, runErr := goaffected.RunGuardedCommand(
 		[]string{
-			"go", "test", "-count=1", "-json", "-timeout", "0", "-parallel", "1",
+			"go", "test", "-count=1", "-json", "-ldflags=-s -w", "-vet=off", "-timeout", "0", "-parallel", "1",
 			"-run", "^TestRestartReplacesTheLoopInPlaceWithoutSignalingARun$",
 			"github.com/mschulkind-oss/tillr-drain/drain",
 		},

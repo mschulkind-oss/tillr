@@ -242,24 +242,6 @@ func Run(args []string) int {
 			return 2
 		}
 
-		verdictsIn := verdictsInFlag
-		if verdictsIn == "" {
-			verdictsIn = os.Getenv(GoVerdictsInEnv)
-		}
-		verdictsOut := verdictsOutFlag
-		if verdictsOut == "" {
-			verdictsOut = os.Getenv(GoVerdictsOutEnv)
-		}
-
-		if (verdictsIn != "" || verdictsOut != "") && !selectOnly {
-			var err error
-			graph, err = LoadTillrGraph(root, nil)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "go-affected: failed to load graph: %v\n", err)
-				return 1
-			}
-		}
-
 		var err error
 		selection, err = SelectAffectedPackages(root, changedPaths, dropModules, graph, nil)
 		if err != nil {
@@ -314,10 +296,14 @@ func Run(args []string) int {
 	if profPath == "" {
 		profPath = os.Getenv("TILLR_GATE_CHECK_PROFILE_OUT")
 	}
+	selGraph := selection.Graph
+	if selGraph == nil {
+		selGraph = graph
+	}
 	rc, output, _, err := RunSelectedTests(root, selection, RunOptions{
 		EvidencePath:     evPath,
 		ProfilePath:      profPath,
-		Graph:            graph,
+		Graph:            selGraph,
 		VerdictsIn:       verdictsIn,
 		VerdictsOut:      verdictsOut,
 		Disabled:         disabled,
