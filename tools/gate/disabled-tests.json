@@ -110,11 +110,6 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
-      "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchWaitBoundsCPUOnStalePlanUnderActiveStoreWrites",
-      "source": "trunk-proof",
-      "failed_on": "58eedd9c36c705325848cc75f46f3a55c28d5c05"
-    },
-    {
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
       "source": "trunk-proof",
       "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",

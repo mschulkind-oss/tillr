@@ -1400,7 +1400,10 @@ func candidateItemTerminalIDs(derived []map[string]*condition, rules []Rule, act
 		if i < len(rules) {
 			rPtr = &rules[i]
 		}
-		for key := range subjects {
+		for key, c := range subjects {
+			if rPtr != nil && (!rPtr.Enabled || c == nil || !c.fires(rPtr.When)) {
+				continue
+			}
 			addSubject(rPtr, key)
 		}
 	}
@@ -1454,19 +1457,23 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 		eventSeq int64
 	}
 	cache := map[string]cachedItem{}
-	if len(preloadIDs) >= 2 && len(preloadIDs) <= 128 {
-		for _, id := range preloadIDs {
-			cache[id] = cachedItem{}
-		}
-		loaded, err := ir.GetItems(rd, preloadIDs)
-		if err != nil {
-			return itemTerminalChecker{}, err
-		}
-		for id, row := range loaded {
-			cache[id] = cachedItem{
-				state:    row.State,
-				kind:     row.Kind,
-				eventSeq: row.EventSeq,
+	const preloadBatchSize = 128
+	if len(preloadIDs) >= 2 {
+		for start := 0; start < len(preloadIDs); start += preloadBatchSize {
+			batch := preloadIDs[start:min(start+preloadBatchSize, len(preloadIDs))]
+			for _, id := range batch {
+				cache[id] = cachedItem{}
+			}
+			loaded, err := ir.GetItems(rd, batch)
+			if err != nil {
+				return itemTerminalChecker{}, err
+			}
+			for id, row := range loaded {
+				cache[id] = cachedItem{
+					state:    row.State,
+					kind:     row.Kind,
+					eventSeq: row.EventSeq,
+				}
 			}
 		}
 	}
@@ -1598,6 +1605,10 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			c = &condition{}
 		}
 		ep, exists := episodes[key]
+		firing := r.Enabled && c.fires(r.When)
+		if !exists && !firing {
+			continue
+		}
 		var silenceItemLandedState string
 		var landedSeq int64
 		if exists && ep.state == "silenced" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
@@ -1635,7 +1646,6 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			}
 			continue
 		}
-		firing := r.Enabled && c.fires(r.When)
 		firstClear := sort.Search(len(c.clears), func(i int) bool { return c.clears[i] > ep.last })
 		if exists && (!firing || firstClear < len(c.clears)) {
 			seq := startHead

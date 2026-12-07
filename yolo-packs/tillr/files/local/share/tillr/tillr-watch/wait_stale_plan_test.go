@@ -31,7 +31,7 @@ events = ["drain.refusal"]
 [rule.when]
 group_by = "item_id"
 pattern = "count_in_window"
-threshold = 999999
+threshold = 5
 window = "1h"
 [rule.guidance]
 summary = "bench rule %02d {{subject}}"
