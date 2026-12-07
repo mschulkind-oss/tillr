@@ -592,6 +592,7 @@
       "tools/tillr-item/": [
         "TestCheckDeclarationsCoverSelectionInputs",
         "TestEdgesFileHonestAndEnvRead",
+        "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-land/": [
@@ -601,7 +602,8 @@
       ],
       "tools/tillr-loop/": [
         "TestCheckDeclarationsCoverSelectionInputs",
-        "TestEdgesFileHonestAndEnvRead"
+        "TestEdgesFileHonestAndEnvRead",
+        "TestSelectAffectedPackagesContractConsumers"
       ],
       "tools/tillr-loop/drain-argv.json": [
         "TestNoLeftoverProcessesAfterCheckFinishes",

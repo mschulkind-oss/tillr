@@ -897,16 +897,19 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	type invocation struct {
-		module     string
-		items      []SelectedPackage
-		digest     *string
-		runPattern string
-		hasPattern bool
-		skip       string
-		scratchKey string
-		shard      *int
-		shardTests []string
-		unitKey    string
+		module         string
+		items          []SelectedPackage
+		digest         *string
+		runPattern     string
+		hasPattern     bool
+		skip           string
+		scratchKey     string
+		shard          *int
+		shardTests     []string
+		unitKey        string
+		compiledBinary string
+		binaryDigest   string
+		compileErr     error
 	}
 
 	var invocations []invocation
@@ -968,8 +971,8 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				if shardCount < 2 {
 					shardCount = 2
 				}
-				if shardCount > maxShards {
-					shardCount = maxShards
+				if shardCount > len(topLevel) {
+					shardCount = len(topLevel)
 				}
 				buckets := Assign(topLevel, subsetDurations, shardCount)
 				for shardIdx, bucket := range buckets {
@@ -1080,8 +1083,8 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 					if shardCount < 1 {
 						shardCount = 1
 					}
-					if shardCount > maxShards {
-						shardCount = maxShards
+					if shardCount > len(nonEdge) {
+						shardCount = len(nonEdge)
 					}
 				} else {
 					shardCount = len(nonEdge) / 125
@@ -1110,8 +1113,8 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 					if shardCount < 2 {
 						shardCount = 2
 					}
-					if shardCount > maxShards {
-						shardCount = maxShards
+					if shardCount > len(nonEdge) {
+						shardCount = len(nonEdge)
 					}
 				}
 			}
@@ -1298,7 +1301,98 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		digestMu.Lock()
 		dig := ComputePackageVerdictDigest(resolvedRoot, item.ImportPath, fallbackGraph, edges, testsForDigest, digestCache)
 		digestMu.Unlock()
-		return testverdicts.UnitKey(dig, "")
+		return testverdicts.UnitKeyWithBinary(dig, inv.binaryDigest, "")
+	}
+
+	if tvStore != nil && runCmd == nil {
+		type shardedTarget struct {
+			ip     string
+			module string
+		}
+		targetSeen := make(map[string]bool)
+		var shardedTargets []shardedTarget
+		for _, inv := range invocations {
+			if len(inv.items) != 1 {
+				continue
+			}
+			ip := inv.items[0].ImportPath
+			if ip == "./..." || pkgInvCount[ip] < 2 || targetSeen[ip] {
+				continue
+			}
+			targetSeen[ip] = true
+			shardedTargets = append(shardedTargets, shardedTarget{ip: ip, module: inv.module})
+		}
+		if len(shardedTargets) > 0 {
+			type compiledPkg struct {
+				binary string
+				digest string
+				err    error
+			}
+			compiledMap := make(map[string]compiledPkg, len(shardedTargets))
+			_ = os.MkdirAll(durable, 0o755)
+			binDir, bdErr := os.MkdirTemp(durable, "go-affected-sharded-bin-*")
+			if bdErr == nil {
+				defer os.RemoveAll(binDir)
+			}
+			compileWorkers := len(shardedTargets)
+			if compileWorkers > 16 {
+				compileWorkers = 16
+			}
+			compileCh := make(chan int, len(shardedTargets))
+			for idx := range shardedTargets {
+				compileCh <- idx
+			}
+			close(compileCh)
+			var compileMu sync.Mutex
+			var compileWG sync.WaitGroup
+			for w := 0; w < compileWorkers; w++ {
+				compileWG.Add(1)
+				go func() {
+					defer compileWG.Done()
+					for idx := range compileCh {
+						tgt := shardedTargets[idx]
+						if bdErr != nil {
+							compileMu.Lock()
+							compiledMap[tgt.ip] = compiledPkg{err: bdErr}
+							compileMu.Unlock()
+							continue
+						}
+						binPath := filepath.Join(binDir, fmt.Sprintf("pkg-%d.test", idx))
+						modDir := filepath.Join(resolvedRoot, filepath.FromSlash(tgt.module))
+						dig, cerr := compileGoAffectedTestBinary(modDir, tgt.ip, binPath, baseEnvMap)
+						compileMu.Lock()
+						compiledMap[tgt.ip] = compiledPkg{binary: binPath, digest: dig, err: cerr}
+						compileMu.Unlock()
+					}
+				}()
+			}
+			compileWG.Wait()
+
+			for i := range invocations {
+				if len(invocations[i].items) != 1 {
+					continue
+				}
+				ip := invocations[i].items[0].ImportPath
+				cp, ok := compiledMap[ip]
+				if !ok {
+					continue
+				}
+				if cp.err != nil {
+					invocations[i].compileErr = cp.err
+					continue
+				}
+				invocations[i].compiledBinary = cp.binary
+				invocations[i].binaryDigest = cp.digest
+				if fallbackGraph != nil {
+					testsForDigest := invocations[i].items[0].SelectedTests
+					if len(invocations[i].shardTests) > 0 {
+						testsForDigest = invocations[i].shardTests
+					}
+					dig := ComputePackageVerdictDigest(resolvedRoot, ip, fallbackGraph, edges, testsForDigest, digestCache)
+					invocations[i].unitKey = testverdicts.UnitKeyWithBinary(dig, cp.digest, "")
+				}
+			}
+		}
 	}
 
 	type contradictionFailure struct {
@@ -1311,6 +1405,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	var contraDisabled []contradictionFailure
 
 	runOne := func(inv invocation) invResult {
+		if inv.compileErr != nil {
+			return invResult{rc: 1, readable: inv.compileErr.Error() + "\n", err: inv.compileErr}
+		}
 		if tvStore != nil && inv.unitKey != "" && len(inv.items) == 1 {
 			if ok, _, _ := tvStore.HasReusablePass(inv.unitKey); ok {
 				passed := true
@@ -1325,12 +1422,16 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				}
 			}
 		}
-		cmd := []string{"go", "test", "-json", "-ldflags=-s -w", "-vet=off", "-timeout", "0", "-p", "1", "-parallel", "1"}
-		if inv.hasPattern {
-			cmd = append(cmd, "-run", inv.runPattern)
-		}
-		if inv.skip != "" {
-			cmd = append(cmd, "-skip", inv.skip)
+		var cmd []string
+		useCompiled := inv.compiledBinary != "" && runCmd == nil
+		if !useCompiled {
+			cmd = []string{"go", "test", "-json", "-ldflags=-s -w", "-vet=off", "-timeout", "0", "-p", "1", "-parallel", "1"}
+			if inv.hasPattern {
+				cmd = append(cmd, "-run", inv.runPattern)
+			}
+			if inv.skip != "" {
+				cmd = append(cmd, "-skip", inv.skip)
+			}
 		}
 
 		var waitMS int64
@@ -1358,7 +1459,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		} else {
 			delete(envMap, testbin.CacheDirEnv)
 		}
-		if len(inv.items) == 1 && linkCacheExe != "" {
+		if !useCompiled && len(inv.items) == 1 && linkCacheExe != "" {
 			if linkDir := pkgLinkCacheDirs[inv.items[0].ImportPath]; linkDir != "" {
 				envMap[linkcache.DirEnv] = linkDir
 				envMap[linkcache.CopyOnHitEnv] = "1"
@@ -1382,10 +1483,20 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			if envMap["GOCACHE"] == "" && invGoCache != "" {
 				envMap["GOCACHE"] = invGoCache
 			}
+			policyItems := inv.items
+			if len(inv.shardTests) > 0 && len(inv.items) == 1 {
+				itemCopy := inv.items[0]
+				itemCopy.SelectedTests = inv.shardTests
+				policyItems = []SelectedPackage{itemCopy}
+			}
 			pol := buildInvocationLandlockPolicy(
-				resolvedRoot, inv.module, inv.items, edges, fallbackGraph,
+				resolvedRoot, inv.module, policyItems, edges, fallbackGraph,
 				scratchDir, binCacheDir, invGoCache, goRootDir, goModCacheDir, landlock.ResolveUVCacheDir(envMap), envMap["PATH"], exePath,
 			)
+			if useCompiled {
+				pol.ReadOnly = append(pol.ReadOnly, inv.compiledBinary)
+				pol.ReadDirOnly = append(pol.ReadDirOnly, filepath.Dir(inv.compiledBinary))
+			}
 			polPath := filepath.Join(scratchDir, "landlock-policy.json")
 			if perr := landlock.WritePolicy(polPath, pol); perr != nil {
 				return invResult{rc: 1, readable: perr.Error() + "\n", err: perr}
@@ -1395,10 +1506,27 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			if !strings.Contains(envMap["GOFLAGS"], "-buildvcs=") {
 				envMap["GOFLAGS"] = strings.TrimSpace(envMap["GOFLAGS"] + " -buildvcs=false")
 			}
-			cmd = append(cmd, "-exec", landlock.QuotedExecCommand(exePath))
+			if !useCompiled {
+				cmd = append(cmd, "-exec", landlock.QuotedExecCommand(exePath))
+			}
 		}
-		for _, item := range inv.items {
-			cmd = append(cmd, item.ImportPath)
+		if useCompiled {
+			pkgPath := inv.items[0].ImportPath
+			cmd = []string{"go", "tool", "test2json", "-t", "-p", pkgPath}
+			if landlockActive && exePath != "" {
+				cmd = append(cmd, exePath, landlock.ExecFace)
+			}
+			cmd = append(cmd, inv.compiledBinary, "-test.v=test2json", "-test.count=1", "-test.timeout=0", "-test.parallel=1")
+			if inv.hasPattern {
+				cmd = append(cmd, "-test.run="+inv.runPattern)
+			}
+			if inv.skip != "" {
+				cmd = append(cmd, "-test.skip="+inv.skip)
+			}
+		} else {
+			for _, item := range inv.items {
+				cmd = append(cmd, item.ImportPath)
+			}
 		}
 		envSlice := envMapToSlice(envMap)
 
@@ -1406,6 +1534,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		var stdout string
 		var rerr error
 		invCwd := filepath.Join(resolvedRoot, filepath.FromSlash(inv.module))
+		if useCompiled && len(inv.items) == 1 && inv.items[0].DirRel != "" {
+			invCwd = filepath.Join(resolvedRoot, filepath.FromSlash(inv.items[0].DirRel))
+		}
 		if runCmd != nil {
 			rc, stdout, rerr = runCmd(cmd, invCwd, envSlice, emitProgress)
 		} else {
@@ -1455,23 +1586,25 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				rec, ok := parsed[item.ImportPath]
 				if invOutcome == checkresult.Pass && ok && rec.Passed != nil && *rec.Passed && len(rec.FailedTests) == 0 {
 					_ = tvStore.RecordPass(ukey, testverdicts.Verdict{
-						Context:  "go-affected",
-						Module:   item.Module,
-						Package:  item.ImportPath,
-						Tests:    inv.shardTests,
-						Disabled: opts.Disabled.For(item.Module, item.ImportPath),
-						Landlock: true,
+						Context:      "go-affected",
+						Module:       item.Module,
+						Package:      item.ImportPath,
+						BinaryDigest: inv.binaryDigest,
+						Tests:        inv.shardTests,
+						Disabled:     opts.Disabled.For(item.Module, item.ImportPath),
+						Landlock:     true,
 					})
 					continue
 				}
 				if invOutcome != checkresult.Pass || !ok || (rec.Passed != nil && !*rec.Passed) || len(rec.FailedTests) > 0 {
 					contradicted, _ := tvStore.RecordFail(ukey, testverdicts.Verdict{
-						Context:  "go-affected",
-						Module:   item.Module,
-						Package:  item.ImportPath,
-						Tests:    inv.shardTests,
-						Disabled: opts.Disabled.For(item.Module, item.ImportPath),
-						Landlock: true,
+						Context:      "go-affected",
+						Module:       item.Module,
+						Package:      item.ImportPath,
+						BinaryDigest: inv.binaryDigest,
+						Tests:        inv.shardTests,
+						Disabled:     opts.Disabled.For(item.Module, item.ImportPath),
+						Landlock:     true,
 					})
 					if !contradicted || len(rec.FailedTests) == 0 {
 						allPinnedContradicted = false
@@ -2081,4 +2214,28 @@ func anySelected(tests []string, active map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func compileGoAffectedTestBinary(modDir, pkg, outPath string, baseEnvMap map[string]string) (string, error) {
+	env := make(map[string]string, len(baseEnvMap)+2)
+	for k, v := range baseEnvMap {
+		env[k] = v
+	}
+	env["CGO_ENABLED"] = "0"
+	cmd := exec.Command("go", "test", "-c", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg)
+	cmd.Dir = modDir
+	cmd.Env = envMapToSlice(env)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go test -c %s: %w: %s", pkg, err, strings.TrimSpace(string(out)))
+	}
+	f, err := os.Open(outPath)
+	if err != nil {
+		return "", fmt.Errorf("open compiled binary %s: %w", outPath, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("hash compiled binary %s: %w", outPath, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

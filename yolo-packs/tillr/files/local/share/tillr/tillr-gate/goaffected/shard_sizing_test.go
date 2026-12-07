@@ -222,4 +222,16 @@ func TestShardSizingRecordedLargeFastPackages(t *testing.T) {
 			t.Fatalf("got %d shards, want %d", len(patterns), want)
 		}
 	})
+
+	t.Run("heavy recorded package scales past MaxShards to 25s buckets", func(t *testing.T) {
+		pkg := "example.com/very-heavy"
+		durs := make(map[string]float64, 50)
+		for i := 0; i < 50; i++ {
+			durs[fmt.Sprintf("TestCase%03d", i)] = 10.0 // 500.0s -> ceil(500/25) = 20 shards
+		}
+		patterns := runShardSizingCase(t, pkg, 50, nil, map[string]map[string]float64{pkg: durs})
+		if len(patterns) != 20 {
+			t.Fatalf("got %d shards, want 20", len(patterns))
+		}
+	})
 }
