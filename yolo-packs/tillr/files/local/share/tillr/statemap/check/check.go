@@ -2,12 +2,15 @@ package check
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
 )
+
+var sqlIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Rule IDs for static transition-graph verification.
 const (
@@ -98,10 +101,27 @@ func Check(m *spec.Machine) Result {
 		structSeen[sd.Name] = true
 	}
 
+	isStorage := m.Storage != nil
+	if isStorage {
+		for _, field := range []struct {
+			name string
+			val  string
+		}{
+			{"table", m.Storage.Table},
+			{"id_column", m.Storage.IDColumn},
+			{"state_column", m.Storage.StateColumn},
+			{"generation_column", m.Storage.GenerationColumn},
+		} {
+			if !sqlIdentifier.MatchString(field.val) {
+				add(m.Storage.Line, RuleIntegrity, "storage %s %q is not a valid SQL identifier", field.name, field.val)
+			}
+		}
+	}
+
 	if len(initials) == 0 {
 		add(m.Line, RuleIntegrity, "machine %q declares no initial state", m.Name)
 	}
-	if terminalCount == 0 {
+	if !isStorage && terminalCount == 0 {
 		add(m.Line, RuleTerminalDefect, "machine %q declares no terminal state", m.Name)
 	}
 
@@ -171,7 +191,7 @@ func Check(m *spec.Machine) Result {
 
 		if fromOK {
 			outDegree[tr.From]++
-			if fromSt.Terminal {
+			if !isStorage && fromSt.Terminal {
 				add(tr.Line, RuleTerminalDefect, "terminal state %q cannot have outgoing transition on %q -> %q", tr.From, tr.Event, tr.To)
 			}
 			if toOK {

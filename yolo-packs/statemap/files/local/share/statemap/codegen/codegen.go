@@ -45,6 +45,10 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("package name is required (pass --pkg or set package in spec)")
 	}
 
+	if m.Storage != nil {
+		return generateStorageGo(m, pkg)
+	}
+
 	var guards []methodDecl
 	seenGuard := make(map[string]bool)
 	var effects []methodDecl

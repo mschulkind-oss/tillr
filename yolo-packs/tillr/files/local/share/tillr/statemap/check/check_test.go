@@ -360,3 +360,78 @@ from settled on teardown_error -> escalated
 		})
 	}
 }
+
+func TestCheckStorageSemantics(t *testing.T) {
+	t.Run("zero terminal states allowed in storage mode", func(t *testing.T) {
+		src := `
+machine backend_closure
+  storage
+    table backend_windows
+    id_column backend
+    state_column closure_state
+    generation_column window_gen
+
+state open initial
+state closed initial
+
+event close_window
+event reopen_window
+
+from open on close_window -> closed
+  witness "window_gen + 1"
+from closed on reopen_window -> open
+  witness "window_gen + 1"
+`
+		res := Check(mustParse(t, src))
+		if !res.OK {
+			t.Fatalf("expected storage spec with zero terminal states to pass, got %+v", res.Diagnostics)
+		}
+	})
+
+	t.Run("reopen from terminal state allowed in storage mode", func(t *testing.T) {
+		src := `
+machine run_store
+  storage
+    table runs
+    id_column run_id
+    state_column machine_state
+    generation_column generation
+
+state running initial
+state failed terminal
+
+event fail
+event resume
+
+from running on fail -> failed
+  witness "generation + 1"
+from failed on resume -> running
+  witness "generation + 1"
+`
+		res := Check(mustParse(t, src))
+		if !res.OK {
+			t.Fatalf("expected storage spec with reopen edge from terminal state to pass, got %+v", res.Diagnostics)
+		}
+	})
+
+	t.Run("invalid storage identifier rejected with SM005", func(t *testing.T) {
+		src := `
+machine bad_storage
+  storage
+    table 123bad
+    id_column id
+    state_column state
+    generation_column gen
+
+state open initial
+state done terminal
+
+event finish
+from open on finish -> done
+`
+		res := Check(mustParse(t, src))
+		if !hasRule(res, RuleIntegrity, "not a valid SQL identifier") {
+			t.Fatalf("expected SM005 for invalid SQL identifier, got %+v", res.Diagnostics)
+		}
+	})
+}

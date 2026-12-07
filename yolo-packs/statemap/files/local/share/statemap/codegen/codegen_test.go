@@ -204,3 +204,59 @@ func TestGenerateGoDriftCheck(t *testing.T) {
 		t.Fatal("expected drift error for modified file")
 	}
 }
+
+func TestGenerateStorageGoAndSQL(t *testing.T) {
+	src := `
+machine candidate
+  package schema
+  storage
+    table candidate_records
+    id_column candidate_id
+    state_column state
+    generation_column generation
+
+state captured initial
+state rejected terminal reclaimable
+
+event reject
+from captured on reject -> rejected
+`
+	m, err := spec.ParseString("candidate.sm", src)
+	if err != nil {
+		t.Fatalf("ParseString: %v", err)
+	}
+	goBytes, err := GenerateGo(m, Options{})
+	if err != nil {
+		t.Fatalf("GenerateGo: %v", err)
+	}
+	goSrc := string(goBytes)
+	for _, want := range []string{
+		"package schema",
+		"func DeclaredCandidateMachine() statemachine.Declaration",
+		`Table:            "candidate_records"`,
+		`Reclaimable: []string{`,
+		`{From: "captured", To: "rejected"}`,
+	} {
+		if !strings.Contains(goSrc, want) {
+			t.Fatalf("generated Go missing %q:\n%s", want, goSrc)
+		}
+	}
+
+	sqlBytes, err := GenerateSQL(m)
+	if err != nil {
+		t.Fatalf("GenerateSQL: %v", err)
+	}
+	sqlSrc := string(sqlBytes)
+	for _, want := range []string{
+		"-- state TEXT NOT NULL CHECK (state IN ('captured', 'rejected'))",
+		"-- generation INTEGER NOT NULL DEFAULT 0",
+		"CREATE TRIGGER IF NOT EXISTS candidate_records_sm_insert BEFORE INSERT ON candidate_records",
+		"CREATE TRIGGER IF NOT EXISTS candidate_records_sm_update BEFORE UPDATE OF state ON candidate_records",
+		"CREATE TRIGGER IF NOT EXISTS candidate_records_sm_delete BEFORE DELETE ON candidate_records",
+		"OLD.state NOT IN ('rejected')",
+	} {
+		if !strings.Contains(sqlSrc, want) {
+			t.Fatalf("generated SQL missing %q:\n%s", want, sqlSrc)
+		}
+	}
+}

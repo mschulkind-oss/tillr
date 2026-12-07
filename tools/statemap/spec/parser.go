@@ -182,6 +182,14 @@ func (p *parser) parseMachineBody() error {
 			}
 			p.m.Package = rest
 			p.idx++
+		case "storage", "storage:":
+			if rest != "" {
+				return p.errf(ln.num, "storage block takes no inline arguments")
+			}
+			p.idx++
+			if err := p.parseStorageBlock(ln.indent); err != nil {
+				return err
+			}
 		case "rationale:":
 			p.idx++
 			text := p.parseRationaleBlock(ln.indent, rest)
@@ -190,6 +198,42 @@ func (p *parser) parseMachineBody() error {
 			return p.errf(ln.num, "unknown machine attribute %q", kw)
 		}
 	}
+	return nil
+}
+
+func (p *parser) parseStorageBlock(parentIndent int) error {
+	if p.m.Storage != nil {
+		return p.errf(p.lines[p.idx-1].num, "duplicate storage block")
+	}
+	sc := &StorageConfig{Line: p.lines[p.idx-1].num}
+	for p.idx < len(p.lines) {
+		ln := p.lines[p.idx]
+		if ln.trimmed == "" || strings.HasPrefix(ln.trimmed, "#") {
+			p.idx++
+			continue
+		}
+		if ln.indent <= parentIndent {
+			break
+		}
+		kw, rest := splitFirstWord(ln.trimmed)
+		if rest == "" || strings.ContainsAny(rest, " \t") {
+			return p.errf(ln.num, "%s requires a single SQL identifier", kw)
+		}
+		switch kw {
+		case "table":
+			sc.Table = rest
+		case "id_column":
+			sc.IDColumn = rest
+		case "state_column":
+			sc.StateColumn = rest
+		case "generation_column":
+			sc.GenerationColumn = rest
+		default:
+			return p.errf(ln.num, "unknown storage attribute %q", kw)
+		}
+		p.idx++
+	}
+	p.m.Storage = sc
 	return nil
 }
 
@@ -265,6 +309,9 @@ func applyStateAttr(st *State, tok string) error {
 		return nil
 	case "terminal":
 		st.Terminal = true
+		return nil
+	case "reclaimable":
+		st.Reclaimable = true
 		return nil
 	case "wait":
 		st.Kind = StateWait

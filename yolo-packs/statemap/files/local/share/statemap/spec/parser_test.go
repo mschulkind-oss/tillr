@@ -152,3 +152,37 @@ func TestParseErrorsHaveLineNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStorageMetadataAndReclaimable(t *testing.T) {
+	src := `
+machine lane
+  package run
+  storage
+    table lanes
+    id_column lane_id
+    state_column retention_state
+    generation_column lease_epoch
+
+state free initial reclaimable
+state leased initial
+
+event lease
+from free on lease -> leased
+  witness "lease_epoch + 1"
+`
+	m, err := ParseString("lane.sm", src)
+	if err != nil {
+		t.Fatalf("ParseString: %v", err)
+	}
+	if m.Storage == nil {
+		t.Fatal("expected Storage != nil")
+	}
+	if m.Storage.Table != "lanes" || m.Storage.IDColumn != "lane_id" ||
+		m.Storage.StateColumn != "retention_state" || m.Storage.GenerationColumn != "lease_epoch" {
+		t.Fatalf("unexpected Storage: %+v", m.Storage)
+	}
+	st, ok := m.StateByName("free")
+	if !ok || !st.Reclaimable || !st.Initial {
+		t.Fatalf("unexpected free state: %+v", st)
+	}
+}

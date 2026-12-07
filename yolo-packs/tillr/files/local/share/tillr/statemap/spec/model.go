@@ -1,11 +1,21 @@
 package spec
 
+// StorageConfig declares SQLite persistence metadata for a storage-mode state machine.
+type StorageConfig struct {
+	Line             int
+	Table            string
+	IDColumn         string
+	StateColumn      string
+	GenerationColumn string
+}
+
 // Machine is the top-level AST for a parsed .sm transition-graph specification.
 type Machine struct {
 	File        string
 	Line        int
 	Name        string
 	Package     string
+	Storage     *StorageConfig
 	Rationale   string
 	Structs     []StructDef
 	States      []State
@@ -32,15 +42,16 @@ const (
 
 // State declares a node in the transition graph.
 type State struct {
-	Line      int
-	Name      string
-	Initial   bool
-	Terminal  bool
-	Kind      StateKind
-	Owner     string
-	Timeout   string
-	Escalate  string
-	Rationale string
+	Line        int
+	Name        string
+	Initial     bool
+	Terminal    bool
+	Reclaimable bool
+	Kind        StateKind
+	Owner       string
+	Timeout     string
+	Escalate    string
+	Rationale   string
 }
 
 // Field is a typed Go struct field declared on an event payload or struct.
