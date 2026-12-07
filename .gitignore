@@ -19,6 +19,9 @@
 /tools/tillr-watch/tillr-watch
 /tools/tillr-trace/tillr-trace
 
+# Compiled Go test binaries (e.g. `go test -c`); never content.
+*.test
+
 # Python bytecode.
 __pycache__/
 *.pyc

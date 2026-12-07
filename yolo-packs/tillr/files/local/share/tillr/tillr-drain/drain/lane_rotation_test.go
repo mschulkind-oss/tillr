@@ -525,3 +525,44 @@ func TestUncommittedWorkLaneCleanedOutsideTheLoopReturnsAcrossRestart(t *testing
 		t.Fatal(err)
 	}
 }
+
+func TestRecheckLanesRestoresUntrackedSaveBoundExceededWhenCleared(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &laneSteps{}, &laneRefusingStager{t: t, f: f})
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.PostLanding.Preservation.MaxUntrackedFileBytes = 15
+
+	worktree := laneWorktree(f, "lane-1")
+	writeForkFile(t, worktree+"/drain.test", "0123456789abcdefghij")
+
+	if err := l.takeLaneOutOfRotation(ctx, asLaneRefusal(laneRefusalf("lane-1", ReasonUntrackedSaveBoundExceeded, "remove or ignore untracked files", "untracked files exceed bound"))); err != nil {
+		t.Fatal(err)
+	}
+	if !l.hasLaneCondition("lane-1", ReasonUntrackedSaveBoundExceeded) {
+		t.Fatalf("lane-1 not held with %s", ReasonUntrackedSaveBoundExceeded)
+	}
+
+	// Still over bound: recheckLanes must keep the lane out of rotation.
+	if err := l.recheckLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !l.hasLaneCondition("lane-1", ReasonUntrackedSaveBoundExceeded) {
+		t.Fatalf("lane-1 restored while still over untracked bound")
+	}
+	if n := laneEvents(t, f, laneRestoredKind, "lane-1"); n != 0 {
+		t.Fatalf("over-bound lane wrote %d drain.lane-restored events, want 0", n)
+	}
+
+	// Ignoring *.test in root .gitignore clears the bound and restores the lane.
+	writeForkFile(t, f.root+"/.gitignore", "*.test\n")
+	if err := l.recheckLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.hasLaneCondition("lane-1", "") {
+		t.Fatalf("lane-1 still has condition after untracked bound cleared")
+	}
+	if n := laneEvents(t, f, laneRestoredKind, "lane-1"); n != 1 {
+		t.Fatalf("cleared lane wrote %d drain.lane-restored events, want 1", n)
+	}
+}

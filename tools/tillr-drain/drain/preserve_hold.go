@@ -249,3 +249,97 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 	}
 	return err
 }
+
+func isPreserveUntrackedStageFault(f ItemFault) bool {
+	return f.Reason == ReasonStageFailed && strings.Contains(f.Detail, "untracked files left unsaved and on disk")
+}
+
+// releasePreserveStageFaults clears stage-failed holds recorded when preserving a
+// workflow lane hit an untracked-file bound once the lane's worktree is missing or its
+// untracked files are back within bounds (for example after .gitignore updates or
+// cleanup on disk).
+func (l *Loop) releasePreserveStageFaults(ctx context.Context) error {
+	if l.nonLanding || l.cfg.Store == "" {
+		return nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var faults map[string]ItemFault
+	var works map[string]*pendingWork
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		faults, err = ReadItemFaults(tx)
+		if err != nil {
+			return err
+		}
+		works, err = readPending(tx)
+		return err
+	})
+	r.Close()
+	if err != nil || len(faults) == 0 {
+		return err
+	}
+	host := l.lanepoolHost()
+	var toClear []ItemFault
+	reasons := map[string]string{}
+	for _, f := range faults {
+		if !isPreserveUntrackedStageFault(f) {
+			continue
+		}
+		lane := f.LaneID
+		if lane == "" {
+			if w := works[f.ItemID]; w != nil {
+				lane = w.Decision.LaneID
+			}
+		}
+		if lane == "" {
+			continue
+		}
+		if l.laneWorktreeMissing(lane) {
+			toClear = append(toClear, f)
+			reasons[f.ItemID] = "lane worktree " + l.laneTarget(lane) + " no longer exists"
+			continue
+		}
+		over, err := host.UntrackedOverBound(ctx, lane)
+		if err != nil || over != "" {
+			continue
+		}
+		toClear = append(toClear, f)
+		reasons[f.ItemID] = "lane " + lane + " untracked files are now within preservation bounds"
+	}
+	if len(toClear) == 0 {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range toClear {
+			cur, ok := current[f.ItemID]
+			if !ok || cur.Seq != f.Seq {
+				continue
+			}
+			if err := clearItemFault(tx, cur, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, cur)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: %s\n", f.Reason, f.ItemID, reasons[f.ItemID])
+		}
+	}
+	return err
+}

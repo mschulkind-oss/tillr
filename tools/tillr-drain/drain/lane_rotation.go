@@ -143,6 +143,12 @@ func (l *Loop) recheckLanes(ctx context.Context) error {
 			}
 			continue
 		}
+		if c.reason == ReasonUntrackedSaveBoundExceeded {
+			if over, err := l.lanepoolHost().UntrackedOverBound(ctx, lane); err == nil && over == "" {
+				cleanLanes = append(cleanLanes, lane)
+			}
+			continue
+		}
 		if !c.out {
 			continue
 		}

@@ -348,3 +348,100 @@ func TestEndedRunHeldOnFaultDoesNotCountTowardRunningAgentLimit(t *testing.T) {
 	})
 	checkNotCounted("lane-idle-pending")
 }
+
+func TestReleasePreserveStageFaultsClearsWhenBoundsClearedOrWorktreeRemoved(t *testing.T) {
+	ctx := context.Background()
+
+	assertFaultActive := func(t *testing.T, f refusalLoopFixture, itemID string, want bool) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			_, held := faults[itemID]
+			if held != want {
+				t.Fatalf("fault held for %s = %v, want %v (%+v)", itemID, held, want, faults[itemID])
+			}
+			return nil
+		})
+	}
+
+	t.Run("root-gitignore-clears-stage-failed", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		l.cfg.PostLanding.Preservation.MaxUntrackedFileBytes = 15
+		wt := l.laneTarget(d.LaneID)
+		big := filepath.Join(wt, "tools", "drain.test")
+		if err := os.MkdirAll(filepath.Dir(big), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(big, []byte("0123456789abcdefghij"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		const detail = "preserve workflow lane: untracked files left unsaved and on disk (a 20-byte file exceeds 15 bytes): 1 files, 20 bytes, top directories tools"
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+
+		// Still over bound: must stay held.
+		if err := l.releasePreserveStageFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertFaultActive(t, f, d.ItemID, true)
+
+		// Updating root .gitignore ignores *.test even on older lane worktrees.
+		if err := os.WriteFile(filepath.Join(f.root, ".gitignore"), []byte("*.test\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if over, overErr := l.lanepoolHost().UntrackedOverBound(ctx, d.LaneID); overErr != nil || over != "" {
+			t.Fatalf("UntrackedOverBound after .gitignore = (%q, %v)", over, overErr)
+		}
+		if err := l.releasePreserveStageFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertFaultActive(t, f, d.ItemID, false)
+	})
+
+	t.Run("removed-file-clears-and-unrelated-stage-failed-stays", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		l.cfg.PostLanding.Preservation.MaxUntrackedFileBytes = 15
+		wt := l.laneTarget(d.LaneID)
+		big := filepath.Join(wt, "tools", "artifact.bin")
+		if err := os.MkdirAll(filepath.Dir(big), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(big, []byte("0123456789abcdefghij"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		const detail = "preserve workflow lane: untracked files left unsaved and on disk (a 20-byte file exceeds 15 bytes): 1 files, 20 bytes, top directories tools"
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-b", LaneID: d.LaneID}, ReasonStageFailed, "stage: unrelated error"); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Remove(big); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.releasePreserveStageFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertFaultActive(t, f, d.ItemID, false)
+		assertFaultActive(t, f, "item-b", true)
+	})
+
+	t.Run("missing-worktree-clears-stage-failed", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		wt := l.laneTarget(d.LaneID)
+		runGit(t, f.root, "worktree", "remove", "--force", wt)
+		const detail = "preserve workflow lane: untracked files left unsaved and on disk (a 16-byte file exceeds 8 bytes): 1 files, 16 bytes, top directories tools"
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.releasePreserveStageFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertFaultActive(t, f, d.ItemID, false)
+	})
+}

@@ -123,3 +123,38 @@ func TestPreserveWorkOverBoundKeepsTrackedEditsAndReturnsHold(t *testing.T) {
 		t.Error("preserved ref should hold the tracked edit and no untracked file")
 	}
 }
+
+func TestSnapshotWorkAndUntrackedOverBoundRespectRootGitignore(t *testing.T) {
+	t.Parallel()
+	h, wt := boundsHost(t, preserved.UntrackedBounds{MaxFileBytes: 8})
+	writeTestFile(t, filepath.Join(wt, "tools/drain.test"), "0123456789abcdef")
+
+	over, err := h.UntrackedOverBound(context.Background(), "lane-1")
+	if err != nil {
+		t.Fatalf("UntrackedOverBound before .gitignore: %v", err)
+	}
+	if over == "" {
+		t.Fatal("UntrackedOverBound before .gitignore = empty, want over-bound")
+	}
+
+	// Updating root .gitignore ignores *.test in older lane worktrees too.
+	writeTestFile(t, filepath.Join(h.Root, ".gitignore"), "*.test\n")
+
+	over, err = h.UntrackedOverBound(context.Background(), "lane-1")
+	if err != nil {
+		t.Fatalf("UntrackedOverBound after .gitignore: %v", err)
+	}
+	if over != "" {
+		t.Fatalf("UntrackedOverBound after .gitignore = %q, want empty", over)
+	}
+	snap, err := h.SnapshotWork(context.Background(), "lane-1", "run-1")
+	if err != nil {
+		t.Fatalf("SnapshotWork after .gitignore: %v", err)
+	}
+	if snap.OverBound != "" || snap.BoundError("lane-1", "run-1") != nil {
+		t.Fatalf("SnapshotWork OverBound = %q, want empty", snap.OverBound)
+	}
+	if treeHas(t, wt, snap.Tree, "tools/drain.test") {
+		t.Error("ignored tools/drain.test should not be staged into snapshot tree")
+	}
+}

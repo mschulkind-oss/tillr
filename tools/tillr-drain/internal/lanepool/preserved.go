@@ -598,6 +598,43 @@ func (h RepoHost) PreservationDisposition(ctx context.Context, runID string) (*p
 	return old, terminal, err
 }
 
+func (h RepoHost) listUntrackedPaths(ctx context.Context, target string) ([]string, error) {
+	args := []string{"ls-files", "--others", "--exclude-standard"}
+	if h.Root != "" && filepath.Clean(target) != filepath.Clean(h.Root) {
+		rootIgnore := filepath.Join(h.Root, ".gitignore")
+		if _, err := os.Stat(rootIgnore); err == nil {
+			if same, ok := h.sharesRepository(ctx, target); ok && same {
+				args = append(args, "--exclude-from="+rootIgnore)
+			}
+		}
+	}
+	args = append(args, "-z")
+	listed, err := h.git(ctx, target, args...)
+	if err != nil {
+		return nil, err
+	}
+	var untrackedPaths []string
+	for _, path := range strings.Split(listed, "\x00") {
+		if path != "" {
+			untrackedPaths = append(untrackedPaths, path)
+		}
+	}
+	return untrackedPaths, nil
+}
+
+// UntrackedOverBound reports the untracked bound exceeded in lane's target worktree, or "".
+func (h RepoHost) UntrackedOverBound(ctx context.Context, lane string) (string, error) {
+	target := h.laneTarget(lane)
+	if target == "" {
+		return "", nil
+	}
+	paths, err := h.listUntrackedPaths(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	return preserved.InventoryUntracked(target, paths).Exceeded(h.Bounds), nil
+}
+
 func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSnapshot, error) {
 	target := h.laneTarget(lane)
 	var snapshot WorkSnapshot
@@ -640,15 +677,9 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	if _, err := git("read-tree", snapshot.Head); err != nil {
 		return snapshot, err
 	}
-	listed, err := h.git(ctx, target, "ls-files", "--others", "--exclude-standard", "-z")
+	untrackedPaths, err := h.listUntrackedPaths(ctx, target)
 	if err != nil {
 		return snapshot, err
-	}
-	var untrackedPaths []string
-	for _, path := range strings.Split(listed, "\x00") {
-		if path != "" {
-			untrackedPaths = append(untrackedPaths, path)
-		}
 	}
 	snapshot.Untracked = preserved.InventoryUntracked(target, untrackedPaths)
 	if _, err := git("add", "-u", "--", "."); err != nil {
