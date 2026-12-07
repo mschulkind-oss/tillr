@@ -8,6 +8,7 @@ import (
 )
 
 func TestSettledResumeCannotUsePriorSegmentReport(t *testing.T) {
+	ensureInternalRunBin(t)
 	dir := settledScratch(t)
 	log := filepath.Join(dir, "stream")
 	old := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done\n"}]}}` + "\n" + `{"type":"agent_settled"}` + "\n"

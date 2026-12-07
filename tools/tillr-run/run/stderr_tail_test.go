@@ -28,6 +28,7 @@ const minimalPiBrief = `# test
 `
 
 func TestNonZeroPiWorkerRecordsStderrTail(t *testing.T) {
+	ensureTestRunBin(t)
 	s, root := leaseFixture(t)
 	laneRoot := filepath.Join(root, "lanes")
 	laneDir := filepath.Join(laneRoot, "lane-1")
@@ -117,6 +118,7 @@ exit 1
 }
 
 func TestZeroExitAndStaleStreamErrDoNotLeakStderrTail(t *testing.T) {
+	ensureTestRunBin(t)
 	s, root := leaseFixture(t)
 	laneRoot := filepath.Join(root, "lanes")
 	laneDir := filepath.Join(laneRoot, "lane-1")
@@ -213,6 +215,7 @@ exit 0
 }
 
 func TestStderrTailTruncatesToLastLinesWithinLimit(t *testing.T) {
+	ensureTestRunBin(t)
 	s, root := leaseFixture(t)
 	laneRoot := filepath.Join(root, "lanes")
 	laneDir := filepath.Join(laneRoot, "lane-1")

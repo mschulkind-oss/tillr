@@ -519,12 +519,12 @@ func TestGitShimLiveRepository(t *testing.T) {
 		}, false},
 	}
 	r := newLaneRig(t)
+	mainBefore := gitIn(t, r.root, "rev-parse", "refs/heads/main")
 	// The shim is one POSIX script whatever starts it; the table runs under /bin/sh and the
 	// protected-path, kill and store tables cover bash -c.
 	for _, shell := range []string{"/bin/sh"} {
 		for _, tc := range cases {
 			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
-				mainBefore := gitIn(t, r.root, "rev-parse", "refs/heads/main")
 				script := tc.script(r)
 				_, errOut, code := r.run(t, nil, shell, "-c", "cd "+r.lane1+" && "+script)
 				if !tc.refuse {
@@ -536,14 +536,14 @@ func TestGitShimLiveRepository(t *testing.T) {
 				if code != 1 || !strings.Contains(errOut, "tillr-shim (git/") || !strings.Contains(errOut, "Remedy:") {
 					t.Fatalf("exit %d stderr %q", code, errOut)
 				}
-				if got := gitIn(t, r.root, "rev-parse", "refs/heads/main"); got != mainBefore {
-					t.Errorf("main moved from %s to %s", mainBefore, got)
-				}
-				if exists(filepath.Join(r.common, "refs", "tillr", "green")) || exists(filepath.Join(r.common, "refs", "tillr", "x")) {
-					t.Error("a refs/tillr ref was written")
-				}
 			})
 		}
+	}
+	if got := gitIn(t, r.root, "rev-parse", "refs/heads/main"); got != mainBefore {
+		t.Errorf("main moved from %s to %s", mainBefore, got)
+	}
+	if exists(filepath.Join(r.common, "refs", "tillr", "green")) || exists(filepath.Join(r.common, "refs", "tillr", "x")) {
+		t.Error("a refs/tillr ref was written")
 	}
 }
 
@@ -1123,25 +1123,41 @@ func TestGitShimRebase(t *testing.T) {
 		{"fixture rebase onto main", `rm -rf "$TMPDIR/fx" && git init -q -b main "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty -m a && ` +
 			`git -C "$TMPDIR/fx" checkout -q -b f && git -C "$TMPDIR/fx" commit -q --allow-empty -m b && git -C "$TMPDIR/fx" rebase main && git -C "$TMPDIR/fx" rebase --root`, nil, false},
 	}
-	for _, shell := range []string{"/bin/sh", "bash"} {
-		for _, tc := range cases {
-			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
-				headBefore := gitIn(t, r.lane1, "rev-parse", "HEAD")
-				_, errOut, code := r.run(t, tc.extra, shell, "-c", "cd "+r.lane1+" && "+tc.script)
-				if !tc.refuse {
-					if code != 0 {
-						t.Fatalf("exit %d: %s", code, errOut)
-					}
-					return
+	// The shim is one POSIX script; run the full table under /bin/sh and smoke-check bash.
+	headBefore := gitIn(t, r.lane1, "rev-parse", "HEAD")
+	for _, tc := range cases {
+		t.Run("sh/"+tc.name, func(t *testing.T) {
+			_, errOut, code := r.run(t, tc.extra, "/bin/sh", "-c", "cd "+r.lane1+" && "+tc.script)
+			if !tc.refuse {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, errOut)
 				}
-				if code != 1 || !strings.Contains(errOut, "tillr-shim (git/rebase)") || !strings.Contains(errOut, "Remedy:") {
-					t.Fatalf("exit %d stderr %q", code, errOut)
+				return
+			}
+			if code != 1 || !strings.Contains(errOut, "tillr-shim (git/rebase)") || !strings.Contains(errOut, "Remedy:") {
+				t.Fatalf("exit %d stderr %q", code, errOut)
+			}
+		})
+	}
+	if got := gitIn(t, r.lane1, "rev-parse", "HEAD"); got != headBefore {
+		t.Errorf("lane HEAD moved across refused/no-op rebases from %s to %s", headBefore, got)
+	}
+	for _, tc := range []rc{
+		{"rebase main", "git rebase main", []string{goal}, true},
+		{"intra-branch rebase on the goal base", "git rebase " + base, []string{goal}, false},
+	} {
+		t.Run("bash/"+tc.name, func(t *testing.T) {
+			_, errOut, code := r.run(t, tc.extra, "bash", "-c", "cd "+r.lane1+" && "+tc.script)
+			if !tc.refuse {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, errOut)
 				}
-				if got := gitIn(t, r.lane1, "rev-parse", "HEAD"); got != headBefore {
-					t.Errorf("lane HEAD moved from %s to %s", headBefore, got)
-				}
-			})
-		}
+				return
+			}
+			if code != 1 || !strings.Contains(errOut, "tillr-shim (git/rebase)") || !strings.Contains(errOut, "Remedy:") {
+				t.Fatalf("exit %d stderr %q", code, errOut)
+			}
+		})
 	}
 
 	t.Run("effective_base_sha in rebased-base.json is the floor", func(t *testing.T) {

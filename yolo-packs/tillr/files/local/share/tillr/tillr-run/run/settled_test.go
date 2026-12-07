@@ -26,6 +26,7 @@ const hangGuard = 5 * time.Minute
 
 // The deadline is a deadlock guard, never an elapsed-time assertion.
 func TestSettledLingeringHarnessEndsAsAnswered(t *testing.T) {
+	ensureTestRunBin(t)
 	if run.SettledIdleSamples != 5 || run.SettledSampleInterval != time.Second {
 		t.Fatal("sample policy changed")
 	}

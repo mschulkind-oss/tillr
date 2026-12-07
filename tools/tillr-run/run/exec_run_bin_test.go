@@ -70,10 +70,7 @@ func TestResolveTillrRunBinPackCache(t *testing.T) {
 
 func builtPackTestRunBin(t *testing.T) string {
 	t.Helper()
-	if testRunBin == "" {
-		t.Fatal("TestMain recorded no tillr-run binary")
-	}
-	return testRunBin
+	return ensureTestRunBin(t)
 }
 
 func TestExecSetsTillrRunBinFromContentHashedBinary(t *testing.T) {

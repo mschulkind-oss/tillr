@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,30 +42,102 @@ func (p *scriptedProvider) StreamTurn(_ context.Context, req native.TurnRequest,
 	return p.turns[idx], nil
 }
 
+var (
+	gitTemplateOnce sync.Once
+	gitTemplateDir  string
+	gitTemplateSHA  string
+	gitTemplateErr  error
+)
+
+func cleanupGitTemplate() {
+	if gitTemplateDir != "" {
+		_ = os.RemoveAll(gitTemplateDir)
+	}
+}
+
 func initGitWorktree(t *testing.T, dir string) string {
 	t.Helper()
-	runCmd := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test User",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test User",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
+	gitTemplateOnce.Do(func() {
+		tmpl, err := os.MkdirTemp("", "native-git-template-*")
 		if err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+			gitTemplateErr = err
+			return
 		}
-		return strings.TrimSpace(string(out))
+		runCmd := func(args ...string) (string, error) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = tmpl
+			cmd.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=Test User",
+				"GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=Test User",
+				"GIT_COMMITTER_EMAIL=test@example.com",
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		if _, err := runCmd("init", "-q"); err != nil {
+			gitTemplateErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(tmpl, "file.txt"), []byte("base\n"), 0o644); err != nil {
+			gitTemplateErr = err
+			return
+		}
+		if _, err := runCmd("add", "file.txt"); err != nil {
+			gitTemplateErr = err
+			return
+		}
+		if _, err := runCmd("commit", "-qm", "base"); err != nil {
+			gitTemplateErr = err
+			return
+		}
+		sha, err := runCmd("rev-parse", "HEAD")
+		if err != nil {
+			gitTemplateErr = err
+			return
+		}
+		gitTemplateDir = tmpl
+		gitTemplateSHA = sha
+	})
+	if gitTemplateErr != nil {
+		t.Fatalf("init git template: %v", gitTemplateErr)
 	}
-	runCmd("init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
+	err := filepath.WalkDir(gitTemplateDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(gitTemplateDir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		target := filepath.Join(dir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("copy git template: %v", err)
 	}
-	runCmd("add", "file.txt")
-	runCmd("commit", "-qm", "base")
-	return runCmd("rev-parse", "HEAD")
+	return gitTemplateSHA
 }
 
 func commitChange(t *testing.T, dir, name, content, msg string) string {

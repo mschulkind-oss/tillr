@@ -21,13 +21,10 @@ import (
 	"github.com/mschulkind-oss/tillr/fakes"
 	"github.com/mschulkind-oss/tillr/fakes/contracts"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var (
-	builtRunBinOnce sync.Once
-	builtRunBinPath string
-	builtRunBinErr  error
-)
+var tillrRunBin = testbin.New("tillr-run", "..", ".")
 
 // TestMain removes the shared tillr-run test binary directory. os.Exit skips
 // deferred calls, so the removal happens inside runTests before TestMain exits.
@@ -36,35 +33,14 @@ func TestMain(m *testing.M) {
 }
 
 func runTests(m *testing.M) int {
-	defer func() {
-		if builtRunBinPath != "" {
-			_ = os.RemoveAll(filepath.Dir(builtRunBinPath))
-		}
-	}()
+	defer tillrRunBin.Cleanup()
+	defer cleanupGitTemplate()
 	return m.Run()
 }
 
 func tillrRunBinary(t *testing.T) string {
 	t.Helper()
-	builtRunBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-run-native-test-*")
-		if err != nil {
-			builtRunBinErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-run")
-		cmd := exec.Command("go", "build", "-o", bin, "..")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			builtRunBinErr = fmt.Errorf("building tillr-run: %v\n%s", err, out)
-			return
-		}
-		builtRunBinPath = bin
-	})
-	if builtRunBinErr != nil {
-		t.Fatal(builtRunBinErr)
-	}
-	return builtRunBinPath
+	return tillrRunBin.Path(t)
 }
 
 func stageNativeLane(t *testing.T, laneRoot, laneID, sessionID string) (laneDir, workDir, briefPath string) {

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,42 @@ import (
 	runner "github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func copyRepoDir(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func unsetEnvForTest(t *testing.T, key string) {
 	t.Helper()
@@ -80,6 +118,8 @@ cat "$STUB_STREAM"
 }
 
 func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
+	ensureTillrRunBin(t)
+	templateRepo, templateKey := initPatchPiRepo(t, scratch(t, "pi-resolve-template"), "series current")
 	adapter, err := filepath.Abs(filepath.Join("backends", "pi", "run-pi"))
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +135,9 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 
 	t.Run("prefers current series build over current.json and installed PATH, wiring yolo session env", func(t *testing.T) {
 		dir := scratch(t, "pi-resolve-series")
-		repoRoot, currentKey := initPatchPiRepo(t, dir, "series current")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
+		currentKey := templateKey
 		prevKey := "aaaaaaaaaaaa"
 		durable := filepath.Join(dir, "durable")
 		buildsDir := filepath.Join(durable, "pi-builds")
@@ -236,7 +278,9 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 
 	t.Run("falls back to previous verified current.json build when new series has no verified build", func(t *testing.T) {
 		dir := scratch(t, "pi-resolve-fallback-current")
-		repoRoot, unbuiltKey := initPatchPiRepo(t, dir, "new series whose build failed")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
+		unbuiltKey := templateKey
 		prevKey := "bbbbbbbbbbbb"
 		durable := filepath.Join(dir, "durable")
 		buildsDir := filepath.Join(durable, "pi-builds")
@@ -328,7 +372,8 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 
 	t.Run("falls back to installed pi on PATH and records installed path and version", func(t *testing.T) {
 		dir := scratch(t, "pi-resolve-installed")
-		repoRoot, _ := initPatchPiRepo(t, dir, "series without any builds")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
 		durable := filepath.Join(dir, "durable")
 		buildsDir := filepath.Join(durable, "pi-builds")
 		if err := os.MkdirAll(buildsDir, 0o755); err != nil {
@@ -415,7 +460,8 @@ cat "$STUB_STREAM"
 
 	t.Run("records exact symlink target and package version for PATH pi", func(t *testing.T) {
 		dir := scratch(t, "pi-resolve-symlink")
-		repoRoot, _ := initPatchPiRepo(t, dir, "series without builds")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
 		durable := filepath.Join(dir, "durable")
 		buildsDir := filepath.Join(durable, "pi-builds")
 		if err := os.MkdirAll(buildsDir, 0o755); err != nil {
@@ -498,7 +544,8 @@ cat "$STUB_STREAM"
 
 	t.Run("records content digest instead of bare installed when PATH pi has no version metadata", func(t *testing.T) {
 		dir := scratch(t, "pi-resolve-digest")
-		repoRoot, _ := initPatchPiRepo(t, dir, "series without builds")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
 		durable := filepath.Join(dir, "durable")
 		buildsDir := filepath.Join(durable, "pi-builds")
 		if err := os.MkdirAll(buildsDir, 0o755); err != nil {
@@ -571,7 +618,9 @@ cat "$STUB_STREAM"
 
 	t.Run("compact resolves rebuilt pi privately without needing pi on PATH", func(t *testing.T) {
 		dir := scratch(t, "pi-compact-rebuilt")
-		repoRoot, currentKey := initPatchPiRepo(t, dir, "compact series")
+		repoRoot := filepath.Join(dir, "repo")
+		copyRepoDir(t, templateRepo, repoRoot)
+		currentKey := templateKey
 		buildsDir := filepath.Join(dir, "durable", "pi-builds")
 		target := filepath.Join(buildsDir, currentKey)
 		rebuiltPi := filepath.Join(target, "home", ".local", "bin", "pi")

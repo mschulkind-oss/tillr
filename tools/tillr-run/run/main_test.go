@@ -2,15 +2,25 @@ package run_test
 
 import (
 	"os"
-	"os/exec"
-	"path/filepath"
-	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-// testRunBin is the tillr-run binary TestMain built (or was handed), shared by every
-// case that needs the real program so the package links it once.
-var testRunBin string
+var tillrRunBin = testbin.New("tillr-run", "..", ".")
+
+// ensureTestRunBin builds tillr-run lazily once per test process (or reuses
+// TILLR_RUN_BIN / TILLR_TEST_BIN_CACHE_DIR) and returns its executable path.
+func ensureTestRunBin(t testing.TB) string {
+	t.Helper()
+	if p := os.Getenv("TILLR_RUN_BIN"); p != "" {
+		return p
+	}
+	p := tillrRunBin.Path(t)
+	t.Setenv("TILLR_RUN_BIN", p)
+	return p
+}
 
 func TestMain(m *testing.M) {
 	// The literal returns before os.Exit so the deferred cleanup runs.
@@ -23,32 +33,8 @@ func TestMain(m *testing.M) {
 		// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
 		// features they stand for are stated to the adapter instead of probed.
 		os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
-		if os.Getenv("TILLR_RUN_BIN") == "" {
-			root := os.Getenv("YOLO_DURABLE_DIR")
-			if root == "" {
-				root = filepath.Join("..", "..", "..", ".yolo", "durable")
-			}
-			if err := os.MkdirAll(root, 0o755); err != nil {
-				return 1
-			}
-			dir, err := os.MkdirTemp(root, "tillr-run-bin-")
-			if err != nil {
-				return 1
-			}
-			defer os.RemoveAll(dir)
-			bin := filepath.Join(dir, "tillr-run")
-			var buildOnce sync.Once // the one link of tillr-run for this package
-			var out []byte
-			buildOnce.Do(func() {
-				out, err = exec.Command("go", "build", "-o", bin, "..").CombinedOutput()
-			})
-			if err != nil {
-				os.Stderr.Write(out)
-				return 1
-			}
-			os.Setenv("TILLR_RUN_BIN", bin)
-		}
-		testRunBin = os.Getenv("TILLR_RUN_BIN")
+		defer tillrRunBin.Cleanup()
+		defer run.CleanupInternalTestRunBin()
 		return m.Run()
 	}())
 }

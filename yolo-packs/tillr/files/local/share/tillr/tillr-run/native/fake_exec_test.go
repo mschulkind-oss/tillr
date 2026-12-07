@@ -377,7 +377,7 @@ func TestLoopbackAndBedrockMockStallHitsTheRunWall(t *testing.T) {
 	for _, d := range dialects() {
 		for _, phase := range []string{"headers", "body"} {
 			t.Run(d+"/"+phase, func(t *testing.T) {
-				f := newFakeRun(t, d, scriptJSON(`{"id":"s","when":{},"text":"hi","stall":{"phase":"`+phase+`"}}`), fakeOpts{noGit: true, timeoutMS: 3000})
+				f := newFakeRun(t, d, scriptJSON(`{"id":"s","when":{},"text":"hi","stall":{"phase":"`+phase+`"}}`), fakeOpts{noGit: true, timeoutMS: 250})
 				rec := f.exec()
 				if rec.EndCause != run.EndTimeLimit {
 					t.Fatalf("cause=%q state=%q, want %q\n%s", rec.EndCause, rec.State, run.EndTimeLimit, f.diagnostics())

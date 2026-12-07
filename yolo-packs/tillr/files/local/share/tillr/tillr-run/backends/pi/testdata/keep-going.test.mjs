@@ -10,8 +10,27 @@ import keepGoing, { allowsNoChange, decide, isReadOnlyBrief } from "../keep-goin
 const tillrRunDir = fileURLToPath(new URL("../../../", import.meta.url));
 let builtRunDir;
 let builtRunBin;
+let testJournalDir;
+let testJournalPath;
 
 test.before(() => {
+	testJournalDir = mkdtempSync(join(tmpdir(), "tillr-kg-journal-"));
+	testJournalPath = join(testJournalDir, "journal.sqlite");
+	execFileSync("python3", ["-c", `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript('''
+        CREATE TABLE instances(instance_id, process_id, started_at, disabled_at, pi_session_id);
+        CREATE TABLE tasks(task_key, started_by_instance, completion_policy, ended_at);
+        CREATE TABLE deliveries(delivery_key, task_key, wake_requested);
+        CREATE TABLE delivery_events(delivery_key, event);
+    ''')
+    db.execute("INSERT INTO instances VALUES ('inst-1', ?, ?, NULL, '')", (int(sys.argv[2]), int(sys.argv[3])))
+`, testJournalPath, String(process.pid), String(Date.now())]);
+	process.env.PI_BACKGROUND_TASK_JOURNAL = testJournalPath;
+	if (process.env.TILLR_RUN_BIN) {
+		builtRunBin = process.env.TILLR_RUN_BIN;
+		return;
+	}
 	const scratchBase = process.env.YOLO_DURABLE_DIR || tmpdir();
 	mkdirSync(scratchBase, { recursive: true });
 	builtRunDir = mkdtempSync(join(scratchBase, "tillr-run-kg-bin-"));
@@ -24,11 +43,17 @@ test.after(() => {
 	if (builtRunDir) {
 		rmSync(builtRunDir, { recursive: true, force: true });
 	}
+	if (testJournalDir) {
+		rmSync(testJournalDir, { recursive: true, force: true });
+	}
 });
 
-test("call-suspends settles complete obstacles and nudges plain or incomplete stops", async () => {
+test("call-suspends settles complete obstacles and nudges plain or incomplete stops", async (t) => {
+	const prev = { ...process.env };
+	t.after(() => { process.env = prev; });
 	process.env.TILLR_GOAL_BASE = "base";
 	process.env.TILLR_CALL_SUSPENDS = "1";
+	process.env.TILLR_OWED_WAKES_WAIT_MS = "0";
 	const handlers = {};
 	keepGoing({
 		on(name, fn) { handlers[name] = fn; },
@@ -61,6 +86,7 @@ test("a planned write piece can report verified completion at a clean, unchanged
 		process.env.TILLR_GOAL_BASE = "piece-base";
 		delete process.env.TILLR_READ_ONLY_GROUP;
 		process.env.TILLR_CALL_SUSPENDS = calls ? "1" : "";
+		process.env.TILLR_OWED_WAKES_WAIT_MS = "0";
 		const handlers = {};
 		keepGoing({
 			on(name, fn) { handlers[name] = fn; },

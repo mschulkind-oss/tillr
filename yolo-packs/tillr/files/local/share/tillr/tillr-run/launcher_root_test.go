@@ -26,6 +26,7 @@ func TestPackLaunchersPassInstallRootOnColdAndWarmPaths(t *testing.T) {
 	}
 	for _, name := range []string{"tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-run", "tillr-store", "tillr-view"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			home := t.TempDir()
 			root := filepath.Join(home, ".local", "share", "tillr")
 			mod := name

@@ -6,9 +6,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
+var internalTillrRunBin = testbin.New("tillr-run", "..", ".")
+
+func CleanupInternalTestRunBin() {
+	internalTillrRunBin.Cleanup()
+}
+
+func ensureInternalRunBin(t testing.TB) string {
+	t.Helper()
+	if p := os.Getenv("TILLR_RUN_BIN"); p != "" {
+		return p
+	}
+	p := internalTillrRunBin.Path(t)
+	t.Setenv("TILLR_RUN_BIN", p)
+	return p
+}
+
 func TestFinalReportFromCommitOffer(t *testing.T) {
+	ensureInternalRunBin(t)
 	for _, tc := range []struct{ name, offer, want string }{
 		{"commit", `{"call_id":"call","base":"base","commit":"head"}`, "complete: yes\nresult: done\n\n---\nRESULT: done\n"},
 		{"legacy commit", `{"call_id":"call","base":"base","commit":"head","summary":"Changed behavior.\n\nVerification: targeted test passed."}`, "complete: yes\nresult: done\n\n---\nRESULT: done\n"},
@@ -43,6 +62,7 @@ func TestFinalReportFromCommitOffer(t *testing.T) {
 }
 
 func TestMalformedOrUnreadableOfferMarksReportIncomplete(t *testing.T) {
+	ensureInternalRunBin(t)
 	dir := t.TempDir()
 	stream := filepath.Join(dir, "stream.jsonl")
 	if err := os.WriteFile(stream, []byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done\n"}]}}`+"\n"), 0600); err != nil {
