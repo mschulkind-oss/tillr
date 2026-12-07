@@ -666,3 +666,50 @@ func TestAdvanceNodeDropsDesignerSessionAcrossHarnesses(t *testing.T) {
 		})
 	}
 }
+
+func TestAFenceRefusedDesignRunIncludesRefusalDetailInReraisedConflict(t *testing.T) {
+	f, l := designConflictFixture(t)
+	p := decisionFor(t, l, "item-a")
+	if p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
+		t.Fatalf("fixture: the design seat is not dispatched: %+v", p.decision)
+	}
+	ok, work, err := l.applyPlan(context.Background(), p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("design claim: %v %v", err, ok)
+	}
+	d := work.Decision
+	rec := run.Record{
+		RunID:        d.RunRequest.RunID,
+		ItemID:       d.ItemID,
+		LaneID:       d.LaneID,
+		Backend:      d.RunRequest.Backend,
+		State:        run.StateExited,
+		ExitCode:     countPtr(0),
+		StartedAt:    l.cfg.Now().Format(time.RFC3339),
+		FinishedAt:   l.cfg.Now().Format(time.RFC3339),
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{},
+	}
+	detail := "plan-task-missing-path: tools/missing.go does not exist"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		return appendEffect(tx, RefusalKind, rec.RunID, refusalPayload{
+			Step:     RefusalFence,
+			ItemID:   d.ItemID,
+			LaneID:   d.LaneID,
+			Evidence: "fence:plan-task-missing-path",
+			Detail:   detail,
+		}, l.cfg.Now())
+	})
+	if err := l.markExamined(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	settleDesign(t, l)
+	raisedForDesign(t, f, l, rec.RunID, "was refused at fence")
+	c, _ := conflictOf(t, f, "item-a")
+	if !strings.Contains(c.Text, detail) {
+		t.Fatalf("re-raised conflict text omitted refusal detail %q:\n%s", detail, c.Text)
+	}
+}

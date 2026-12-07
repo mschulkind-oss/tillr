@@ -128,7 +128,11 @@ func DesignReraiseText(f DesignFinding) string {
 	case f.Outcome == "refused at "+runhistory.RefusalNoOp:
 		return "Design run " + f.RunID + " committed nothing and named no next actor. A design run either commits its answer, or objects: its report then carries a line `" + triage.DesignNextActorField + ": owner` (a ruling only the owner can make) or `" + triage.DesignNextActorField + ": build` (the block stands as written and the worker builds it)."
 	case strings.HasPrefix(f.Outcome, "refused at "):
-		return "Design run " + f.RunID + " was " + f.Outcome + "." + pinned + " A refusal is no attempt: answer the conflict again within the refusal."
+		feedback := f.Feedback
+		if feedback != "" && !strings.HasPrefix(feedback, "\n") {
+			feedback = "\n\n" + feedback
+		}
+		return "Design run " + f.RunID + " was " + f.Outcome + "." + pinned + " A refusal is no attempt: answer the conflict again within the refusal." + feedback
 	}
 	return "Design run " + f.RunID + " ended without answering this conflict (" + f.Outcome + ")." + pinned + " A killed or failed run is no attempt, so the design seat is dispatched again."
 }
