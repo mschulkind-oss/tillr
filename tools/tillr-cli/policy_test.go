@@ -21,6 +21,7 @@ func writePolicyFile(t *testing.T, path, content string) {
 }
 
 func TestPolicyCheckJSONZeroConfigDefault(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "policy", "check", "--json", "--dir", repo)
 	if code != 0 {
@@ -55,6 +56,7 @@ func TestPolicyCheckJSONZeroConfigDefault(t *testing.T) {
 }
 
 func TestPolicyCheckJSONCustomPack(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	writePolicyFile(t, filepath.Join(repo, "pack.toml"), `
 [pack]
@@ -128,6 +130,7 @@ sm_state = "held"
 }
 
 func TestPolicyCheckExit2OnInvalidPolicies(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		setup   func(t *testing.T, dir string)
@@ -202,6 +205,7 @@ func TestPolicyCheckExit2OnInvalidPolicies(t *testing.T) {
 }
 
 func TestPolicyUsageAndHelp(t *testing.T) {
+	t.Parallel()
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "policy", "--help")
 	if code != 0 || !strings.Contains(stdout, "check") || stderr != "" {
 		t.Fatalf("policy --help: code=%d stdout=%q stderr=%q", code, stdout, stderr)

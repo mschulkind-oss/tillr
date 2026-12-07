@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,42 +23,160 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+type briefTemplateFile struct {
+	rel  string
+	mode fs.FileMode
+	data []byte
+}
+
+var (
+	briefRepoOnce  sync.Once
+	briefRepoFiles []briefTemplateFile
+	briefRepoHead  string
+	briefRepoErr   error
+
+	briefStoreOnce  sync.Once
+	briefStoreBytes []byte
+	briefStoreErr   error
+)
+
 func initBriefGitRepo(t *testing.T) (string, string) {
 	t.Helper()
-	dir := t.TempDir()
-	runGit := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		out, err := cmd.CombinedOutput()
+	briefRepoOnce.Do(func() {
+		tmplDir, err := os.MkdirTemp("", "tillr-brief-repo-*")
 		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+			briefRepoErr = err
+			return
 		}
-		return strings.TrimSpace(string(out))
+		defer os.RemoveAll(tmplDir)
+
+		runGit := func(args ...string) (string, error) {
+			cmd := exec.Command("git", append([]string{"-C", tmplDir}, args...)...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		for _, args := range [][]string{
+			{"init", "-b", "main"},
+			{"config", "user.name", "Test User"},
+			{"config", "user.email", "test@example.com"},
+		} {
+			if _, err := runGit(args...); err != nil {
+				briefRepoErr = err
+				return
+			}
+		}
+		if err := os.WriteFile(filepath.Join(tmplDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+			briefRepoErr = err
+			return
+		}
+		if _, err := runGit("add", "README.md"); err != nil {
+			briefRepoErr = err
+			return
+		}
+		if _, err := runGit("commit", "-m", "initial commit"); err != nil {
+			briefRepoErr = err
+			return
+		}
+		head, err := runGit("rev-parse", "HEAD")
+		if err != nil {
+			briefRepoErr = err
+			return
+		}
+		briefRepoHead = head
+
+		briefRepoErr = filepath.WalkDir(tmplDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(tmplDir, path)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			briefRepoFiles = append(briefRepoFiles, briefTemplateFile{
+				rel:  rel,
+				mode: info.Mode().Perm(),
+				data: data,
+			})
+			return nil
+		})
+	})
+	if briefRepoErr != nil {
+		t.Fatalf("init brief git repo template: %v", briefRepoErr)
 	}
-	runGit("init", "-b", "main")
-	runGit("config", "user.name", "Test User")
-	runGit("config", "user.email", "test@example.com")
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+
+	dir := t.TempDir()
+	for _, f := range briefRepoFiles {
+		dst := filepath.Join(dir, f.rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, f.data, f.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, briefRepoHead
+}
+
+func seedEmptyBriefStore(t *testing.T, storePath string) {
+	t.Helper()
+	briefStoreOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-brief-store-*")
+		if err != nil {
+			briefStoreErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "state.db")
+		s, err := store.Open(context.Background(), p, true)
+		if err != nil {
+			briefStoreErr = err
+			return
+		}
+		if err := s.Close(); err != nil {
+			briefStoreErr = err
+			return
+		}
+		tmplDB, err := sql.Open("sqlite", "file:"+p)
+		if err != nil {
+			briefStoreErr = err
+			return
+		}
+		_, ckptErr := tmplDB.Exec(`PRAGMA journal_mode=DELETE`)
+		_ = tmplDB.Close()
+		if ckptErr != nil {
+			briefStoreErr = ckptErr
+			return
+		}
+		briefStoreBytes, briefStoreErr = os.ReadFile(p)
+	})
+	if briefStoreErr != nil {
+		t.Fatalf("seed brief store template: %v", briefStoreErr)
+	}
+	if err := os.WriteFile(storePath, briefStoreBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit("add", "README.md")
-	runGit("commit", "-m", "initial commit")
-	head := runGit("rev-parse", "HEAD")
-	return dir, head
 }
 
 func TestOperatorBriefEmptyStoreAndGitHealth(t *testing.T) {
+	t.Parallel()
 	repo, head := initBriefGitRepo(t)
 	tillrDir := filepath.Join(repo, ".tillr")
 	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	s.Close()
+	seedEmptyBriefStore(t, storePath)
 
 	// 1. Without refs/tillr/green: trunk.health == "unproved", exit 0, no null arrays.
 	var stdout, stderr bytes.Buffer
@@ -129,6 +249,7 @@ func TestOperatorBriefEmptyStoreAndGitHealth(t *testing.T) {
 }
 
 func TestOperatorBriefDegradedModeLockedAndUnreadable(t *testing.T) {
+	t.Parallel()
 	repo, head := initBriefGitRepo(t)
 	if out, err := exec.Command("git", "-C", repo, "update-ref", "refs/tillr/green", head).CombinedOutput(); err != nil {
 		t.Fatalf("update-ref: %v\n%s", err, out)
@@ -185,17 +306,14 @@ func TestOperatorBriefDegradedModeLockedAndUnreadable(t *testing.T) {
 }
 
 func TestOperatorBriefReadOnlyEnforcement(t *testing.T) {
+	t.Parallel()
 	repo, _ := initBriefGitRepo(t)
 	tillrDir := filepath.Join(repo, ".tillr")
 	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
+	seedEmptyBriefStore(t, storePath)
 
 	// Record tables before running brief.
 	db, err := sql.Open("sqlite", "file:"+storePath+"?mode=ro")
@@ -313,7 +431,8 @@ remediation = "auto-item"
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
+	seedEmptyBriefStore(t, storePath)
+	s, err := store.Open(context.Background(), storePath, false)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -475,6 +594,7 @@ remediation = "auto-item"
 }
 
 func TestOperatorBriefAlertProjectionSummaryLinksAndQuiet(t *testing.T) {
+	t.Parallel()
 	repo, _ := initBriefGitRepo(t)
 	tillrDir := filepath.Join(repo, ".tillr")
 	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
@@ -485,7 +605,8 @@ func TestOperatorBriefAlertProjectionSummaryLinksAndQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
+	seedEmptyBriefStore(t, storePath)
+	s, err := store.Open(context.Background(), storePath, false)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -573,13 +694,15 @@ func TestOperatorBriefAlertProjectionSummaryLinksAndQuiet(t *testing.T) {
 }
 
 func TestOperatorBriefWaitingOnJSONParsing(t *testing.T) {
+	t.Parallel()
 	repo, _ := initBriefGitRepo(t)
 	tillrDir := filepath.Join(repo, ".tillr")
 	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
+	seedEmptyBriefStore(t, storePath)
+	s, err := store.Open(context.Background(), storePath, false)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -661,11 +784,7 @@ func TestOperatorBriefLargeStoreLatency(t *testing.T) {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(tillrDir, "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	s.Close()
+	seedEmptyBriefStore(t, storePath)
 
 	// Seed 500k+ historical events and historical runs directly via database/sql for fast setup.
 	db, err := sql.Open("sqlite", "file:"+storePath)
@@ -673,6 +792,9 @@ func TestOperatorBriefLargeStoreLatency(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if _, err := db.Exec(`PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY`); err != nil {
+		t.Fatal(err)
+	}
 
 	now := time.Now().UTC()
 	nowMS := now.UnixMilli()
@@ -694,39 +816,48 @@ func TestOperatorBriefLargeStoreLatency(t *testing.T) {
 		}
 	}
 
-	// Insert 500,000 historical events (mix of item.update, gate.verdict, land.landing, drain.heavy-progress).
-	stmt, err := sqlTx.Prepare(`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES (?, ?, 'item', 'item-hist', ?)`)
-	if err != nil {
+	// Insert 500,000 historical events (mix of item.update, gate.verdict, land.landing, drain.heavy-progress)
+	// in a single SQLite recursive CTE so setup does not spend seconds in per-row Go/SQLite round-trips.
+	const histCount = 500000
+	if _, err := sqlTx.Exec(`
+		WITH RECURSIVE cnt(i) AS (
+			SELECT 0
+			UNION ALL
+			SELECT i + 1 FROM cnt WHERE i < ?
+		)
+		INSERT INTO events(kind, ts, object_type, object_id, payload)
+		SELECT
+			CASE i % 4
+				WHEN 0 THEN 'item.update'
+				WHEN 1 THEN 'gate.verdict'
+				WHEN 2 THEN 'land.landing'
+				ELSE 'drain.heavy-progress'
+			END,
+			?,
+			'item',
+			'item-hist',
+			CASE i % 4
+				WHEN 0 THEN '{"state":"landed"}'
+				WHEN 1 THEN '{"result":"fail","duration_ms":60000}'
+				WHEN 2 THEN '{"result":"squash-conflict"}'
+				ELSE '{"phase":"ended","outcome":"red"}'
+			END
+		FROM cnt`, histCount-1, oldMS); err != nil {
 		t.Fatal(err)
 	}
-	kinds := []struct {
-		kind, payload string
-	}{
-		{"item.update", `{"state":"landed"}`},
-		{"gate.verdict", `{"result":"fail","duration_ms":60000}`},
-		{"land.landing", `{"result":"squash-conflict"}`},
-		{"drain.heavy-progress", `{"phase":"ended","outcome":"red"}`},
-	}
-	const histCount = 500000
-	for i := 0; i < histCount; i++ {
-		k := kinds[i%len(kinds)]
-		if _, err := stmt.Exec(k.kind, oldMS, k.payload); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stmt.Close()
 
 	// Insert 5,000 historical runs.
-	runStmt, err := sqlTx.Prepare(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, 'item-hist', 'lane-1', 'test', 'finished', ?, ?)`)
-	if err != nil {
+	if _, err := sqlTx.Exec(`
+		WITH RECURSIVE cnt(i) AS (
+			SELECT 0
+			UNION ALL
+			SELECT i + 1 FROM cnt WHERE i < 4999
+		)
+		INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at)
+		SELECT 'run-' || i, 'item-hist', 'lane-1', 'test', 'finished', ?, ?
+		FROM cnt`, oldMS, oldMS); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5000; i++ {
-		if _, err := runStmt.Exec(fmt.Sprintf("run-%d", i), oldMS, oldMS); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runStmt.Close()
 
 	// Insert active blocked item with obstacle hold, active alert, and recent 1h events.
 	if _, err := sqlTx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES ('item-blocked-owner', 'blocked', 'in-queue', ?, 'build', '{"waiter":"owner","reason":"needs token"}')`, nowMS-30000); err != nil {

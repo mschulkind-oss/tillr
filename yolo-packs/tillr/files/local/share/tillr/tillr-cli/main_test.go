@@ -111,6 +111,7 @@ func expectArgv(args ...string) string {
 // code -- including the non-zero ones, which are the child's outcome and not a wrapper
 // verdict about it.
 func TestDispatchPassesArgvStdioAndExitCode(t *testing.T) {
+	t.Parallel()
 	specs := []stub{
 		{"store", 0},
 		{"item", 1},
@@ -123,7 +124,9 @@ func TestDispatchPassesArgvStdioAndExitCode(t *testing.T) {
 		{"trace", 5},
 	}
 	for _, spec := range specs {
+		spec := spec
 		t.Run(spec.noun, func(t *testing.T) {
+			t.Parallel()
 			// A directory per subtest, so "no other noun ran" is a claim about this
 			// invocation rather than about the ones before it.
 			dir := stubDir(t, specs...)
@@ -161,6 +164,7 @@ func TestDispatchPassesArgvStdioAndExitCode(t *testing.T) {
 // flag, a bare word, an empty string, a flag-shaped value -- arrives at the child
 // unchanged, and the wrapper prints none of its own output.
 func TestWrapperReadsNothingAfterTheNoun(t *testing.T) {
+	t.Parallel()
 	dir := stubDir(t, stub{"store", 1})
 	handed := []string{"--db=/nonexistent", "--help", "-h", "--version", "help", "", "two words", "--", "-x", "-", "json"}
 	code, stdout, stderr := runWrapper(t, dir, "stdin payload", append([]string{"store"}, handed...)...)
@@ -186,6 +190,7 @@ func TestWrapperReadsNothingAfterTheNoun(t *testing.T) {
 // 2, names the nouns, writes nothing to stdout, and starts no process at all -- even
 // though a binary for that very name is on PATH.
 func TestUnknownNounIsRefusedNamingTheNouns(t *testing.T) {
+	t.Parallel()
 	dir := stubDir(t, stub{"bogus", 0})
 	code, stdout, stderr := runWrapper(t, dir, "", "bogus", "--anything")
 	if code != 2 {
@@ -210,6 +215,7 @@ func TestUnknownNounIsRefusedNamingTheNouns(t *testing.T) {
 // TestNoNounIsRefusedNamingTheNouns pins the empty invocation: with nothing to dispatch,
 // the wrapper explains the set instead of guessing or exiting silently.
 func TestNoNounIsRefusedNamingTheNouns(t *testing.T) {
+	t.Parallel()
 	dir := stubDir(t, stub{"store", 0})
 	code, stdout, stderr := runWrapper(t, dir, "")
 	if code != 2 {
@@ -233,6 +239,7 @@ func TestNoNounIsRefusedNamingTheNouns(t *testing.T) {
 // says which binary is missing, rather than reporting a usage error or a negative answer
 // the noun never gave.
 func TestMissingBinaryIsAnExternalFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir() // empty: nothing on this PATH answers any noun
 	cmd := exec.Command(wrapperBin.Path(t), "watch", "status")
 	cmd.Env = append(os.Environ(), "PATH="+dir, "TILLR_STUB_DIR="+dir)
@@ -259,6 +266,7 @@ func TestMissingBinaryIsAnExternalFailure(t *testing.T) {
 // dispatchable nouns and exits 0, and starts none of them. The wrapper still answers nothing that
 // comes after a noun -- TestWrapperReadsNothingAfterTheNoun is the other half of that rule.
 func TestHelpNamesTheNouns(t *testing.T) {
+	t.Parallel()
 	dir := stubDir(t, stub{"store", 4}, stub{"gate", 4})
 	code, stdout, stderr := runWrapper(t, dir, "", "--help")
 	if code != 0 {
@@ -277,6 +285,7 @@ func TestHelpNamesTheNouns(t *testing.T) {
 }
 
 func TestWrapperAnswersVersionItself(t *testing.T) {
+	t.Parallel()
 	t.Run("default", func(t *testing.T) {
 		dir := stubDir(t, stub{"store", 4})
 		code, stdout, stderr := runWrapper(t, dir, "", "--version")

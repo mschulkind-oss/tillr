@@ -2,14 +2,63 @@ package main_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
+	_ "modernc.org/sqlite"
 )
+
+var (
+	doctorStoreOnce  sync.Once
+	doctorStoreBytes []byte
+	doctorStoreErr   error
+)
+
+func seedDoctorStore(t *testing.T, storePath string) {
+	t.Helper()
+	doctorStoreOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-doctor-store-*")
+		if err != nil {
+			doctorStoreErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "state.db")
+		s, err := store.Open(context.Background(), p, true)
+		if err != nil {
+			doctorStoreErr = err
+			return
+		}
+		if err := s.Close(); err != nil {
+			doctorStoreErr = err
+			return
+		}
+		tmplDB, err := sql.Open("sqlite", "file:"+p)
+		if err != nil {
+			doctorStoreErr = err
+			return
+		}
+		_, ckptErr := tmplDB.Exec(`PRAGMA journal_mode=DELETE`)
+		_ = tmplDB.Close()
+		if ckptErr != nil {
+			doctorStoreErr = ckptErr
+			return
+		}
+		doctorStoreBytes, doctorStoreErr = os.ReadFile(p)
+	})
+	if doctorStoreErr != nil {
+		t.Fatalf("seed doctor store template: %v", doctorStoreErr)
+	}
+	if err := os.WriteFile(storePath, doctorStoreBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func buildDoctorFixture(t *testing.T) string {
 	t.Helper()
@@ -19,13 +68,7 @@ func buildDoctorFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(root, ".tillr", "state.db")
-	s, err := store.Open(context.Background(), storePath, true)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("store.Close: %v", err)
-	}
+	seedDoctorStore(t, storePath)
 
 	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[lanes]\nexpress = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -123,6 +166,7 @@ func doctorLines(t *testing.T, stdout string) []string {
 }
 
 func TestDoctorPassesCompleteFixture(t *testing.T) {
+	t.Parallel()
 	root := buildDoctorFixture(t)
 	briefPath := filepath.Join(root, "brief-template.md")
 
@@ -146,6 +190,7 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 }
 
 func TestDoctorHelpAndUsage(t *testing.T) {
+	t.Parallel()
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--help")
 	if code != 0 {
 		t.Fatalf("--help exit code = %d, want 0 (stderr=%q)", code, stderr)
@@ -172,6 +217,7 @@ func TestDoctorHelpAndUsage(t *testing.T) {
 }
 
 func TestDoctorReadOnlyOnEmptyDir(t *testing.T) {
+	t.Parallel()
 	emptyDir := t.TempDir()
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", emptyDir)
 	if code != 1 {
@@ -191,6 +237,7 @@ func TestDoctorReadOnlyOnEmptyDir(t *testing.T) {
 }
 
 func TestDoctorFailingChecks(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		mutate   func(t *testing.T, root string) []string
@@ -345,7 +392,9 @@ func TestDoctorFailingChecks(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := buildDoctorFixture(t)
 			extraArgs := tc.mutate(t, root)
 			args := []string{"doctor", "--root", root}
@@ -386,6 +435,7 @@ func TestDoctorFailingChecks(t *testing.T) {
 }
 
 func TestDoctorAcceptsProducerWatchRules(t *testing.T) {
+	t.Parallel()
 	root := buildDoctorFixture(t)
 	ruleTOML := `[[rule]]
 id = "drain-backend-closed"
@@ -443,6 +493,7 @@ receiver = "foreground"
 }
 
 func TestDoctorReviewValidatesRulebooksAndScope(t *testing.T) {
+	t.Parallel()
 	root := buildDoctorFixture(t)
 	briefPath := filepath.Join(root, "brief-template.md")
 	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[review]\nin_scope = [\"tools/\"]\ncompliance_dir = \"policy\"\n"), 0o644); err != nil {
@@ -474,6 +525,7 @@ func TestDoctorReviewValidatesRulebooksAndScope(t *testing.T) {
 }
 
 func TestDoctorReviewRefusesInvalidScope(t *testing.T) {
+	t.Parallel()
 	root := buildDoctorFixture(t)
 	briefPath := filepath.Join(root, "brief-template.md")
 	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[review]\nin_scope = [\"../outside\"]\n"), 0o644); err != nil {
@@ -486,6 +538,7 @@ func TestDoctorReviewRefusesInvalidScope(t *testing.T) {
 }
 
 func TestDoctorMissingWatchRulesUsesShippedDefaults(t *testing.T) {
+	t.Parallel()
 	root := buildDoctorFixture(t)
 	briefPath := filepath.Join(root, "brief-template.md")
 	if err := os.RemoveAll(filepath.Join(root, "config", "tillr", "watch")); err != nil {
