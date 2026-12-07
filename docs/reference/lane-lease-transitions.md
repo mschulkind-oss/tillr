@@ -12,27 +12,29 @@ share one verified vocabulary.
 ```mermaid
 stateDiagram-v2
     [*] --> free
+    state "retaining-candidate" as retaining_candidate
+    state "read-only-group" as read_only_group
     free --> leased: lease [CanAcquireLease] / witness: lease_epoch_incremented
-    retaining-candidate --> leased: lease [CanAcquireLease] / witness: lease_epoch_incremented
+    retaining_candidate --> leased: lease [CanAcquireLease] / witness: lease_epoch_incremented
     examining --> leased: lease [CanAcquireLease] / witness: lease_epoch_incremented
     preserved --> leased: lease [CanAcquireLease] / witness: lease_epoch_incremented
-    leased --> retaining-candidate: retain_candidate [HasPendingCandidate] / witness: lease_epoch_incremented
-    examining --> retaining-candidate: retain_candidate [HasPendingCandidate] / witness: lease_epoch_incremented
+    leased --> retaining_candidate: retain_candidate [HasPendingCandidate] / witness: lease_epoch_incremented
+    examining --> retaining_candidate: retain_candidate [HasPendingCandidate] / witness: lease_epoch_incremented
     leased --> preserved: preserve [ShouldPreserveLane] / witness: lease_epoch_incremented
-    retaining-candidate --> preserved: preserve [ShouldPreserveLane] / witness: lease_epoch_incremented
+    retaining_candidate --> preserved: preserve [ShouldPreserveLane] / witness: lease_epoch_incremented
     examining --> preserved: preserve [ShouldPreserveLane] / witness: lease_epoch_incremented
     leased --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
-    retaining-candidate --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
+    retaining_candidate --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
     examining --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
-    read-only-group --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
+    read_only_group --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
     preserved --> free: release [LeaseMatchesHolder] / witness: lease_epoch_incremented
     free --> examining: claim_examination [CanClaimExamination] / witness: lease_epoch_incremented
     leased --> examining: claim_examination [CanClaimExamination] / witness: lease_epoch_incremented
-    retaining-candidate --> examining: claim_examination [CanClaimExamination] / witness: lease_epoch_incremented
+    retaining_candidate --> examining: claim_examination [CanClaimExamination] / witness: lease_epoch_incremented
     preserved --> examining: claim_examination [CanClaimExamination] / witness: lease_epoch_incremented
-    leased --> read-only-group: handoff_read_only_group [LeaseHeldByCandidateRun] / witness: lease_epoch_incremented
-    examining --> read-only-group: handoff_read_only_group [LeaseHeldByCandidateRun] / witness: lease_epoch_incremented
-    read-only-group --> examining: restore_examination [LeaseHeldByReadOnlyGroup] / witness: lease_epoch_incremented
+    leased --> read_only_group: handoff_read_only_group [LeaseHeldByCandidateRun] / witness: lease_epoch_incremented
+    examining --> read_only_group: handoff_read_only_group [LeaseHeldByCandidateRun] / witness: lease_epoch_incremented
+    read_only_group --> examining: restore_examination [LeaseHeldByReadOnlyGroup] / witness: lease_epoch_incremented
     free --> examining: restore_examination [LaneFreedAfterReadOnlyGroup] / witness: lease_epoch_incremented
     free --> reclaiming: begin_reclaim [LaneEligibleForReclaim] / witness: lease_epoch_incremented
     reclaiming --> reclaimed: complete_reclaim [ReclaimDeletionReady]

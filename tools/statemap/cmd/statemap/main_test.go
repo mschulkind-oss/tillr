@@ -158,6 +158,40 @@ func TestCLICheckExportAndGen(t *testing.T) {
 	if code := run([]string{"gen", "--go", validPath, "--pkg", "alertrouting", "--out", goPath, "--check"}, &out, &errOut); code != 1 {
 		t.Fatalf("gen --check on drifted file exited %d, want 1", code)
 	}
+
+	storageSpec := filepath.Join(t.TempDir(), "hold.sm")
+	if err := os.WriteFile(storageSpec, []byte(`machine hold
+  package item
+  storage
+    table holds
+    id_column hold_id
+    state_column state
+    generation_column generation
+
+state active initial
+state cleared terminal
+
+event clear
+from active on clear -> cleared
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sqlPath := filepath.Join(t.TempDir(), "hold.sql")
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"gen", "--sql", storageSpec, "--out", sqlPath}, &out, &errOut); code != 0 {
+		t.Fatalf("gen --sql exited %d: %s", code, errOut.String())
+	}
+	if code := run([]string{"gen", "--sql", storageSpec, "--out", sqlPath, "--check"}, &out, &errOut); code != 0 {
+		t.Fatalf("gen --sql --check exited %d: %s", code, errOut.String())
+	}
+	if err := os.WriteFile(sqlPath, []byte("-- drifted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if code := run([]string{"gen", "--sql", storageSpec, "--out", sqlPath, "--check"}, &out, &errOut); code != 1 {
+		t.Fatalf("gen --sql --check on drifted file exited %d, want 1", code)
+	}
 }
 
 func TestEndToEndExternalProjectOutsideWorkspace(t *testing.T) {

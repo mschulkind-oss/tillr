@@ -147,3 +147,88 @@ func TestRunWithManifestAndExclude(t *testing.T) {
 		t.Fatalf("expected drift finding for custom_gen.go, got %+v", res)
 	}
 }
+
+func TestRunDetectsStorageSQLDrift(t *testing.T) {
+	root := t.TempDir()
+	specSrc := `machine hold
+  package item
+  storage
+    table holds
+    id_column hold_id
+    state_column state
+    generation_column generation
+
+state active initial
+state cleared terminal
+
+event clear
+from active on clear -> cleared
+`
+	writeTestFile(t, root, "pkg/hold-store.sm", specSrc)
+	m, err := spec.ParseString("pkg/hold-store.sm", specSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goBytes, err := codegen.GenerateGo(m, codegen.Options{Package: "item"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlBytes, err := codegen.GenerateSQL(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pkg/zz_generated_hold_machine.go", string(goBytes))
+	writeTestFile(t, root, "pkg/hold-store.sql", string(sqlBytes))
+
+	res, err := Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true, got %+v", res)
+	}
+
+	writeTestFile(t, root, "pkg/hold-store.sql", "-- drifted\n")
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run after SQL drift: %v", err)
+	}
+	if res.OK || len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Target, "hold-store.sql") {
+		t.Fatalf("expected SQL drift finding, got %+v", res)
+	}
+}
+
+func TestRunStorageWithoutPackageSkipsGoGeneration(t *testing.T) {
+	root := t.TempDir()
+	specSrc := `machine hold
+  storage
+    table holds
+    id_column hold_id
+    state_column state
+    generation_column generation
+
+state active initial
+state cleared terminal
+
+event clear
+from active on clear -> cleared
+`
+	writeTestFile(t, root, "pkg/hold-store.sm", specSrc)
+	m, err := spec.ParseString("pkg/hold-store.sm", specSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlBytes, err := codegen.GenerateSQL(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pkg/hold-store.sql", string(sqlBytes))
+
+	res, err := Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true when storage spec omits package, got %+v", res)
+	}
+}

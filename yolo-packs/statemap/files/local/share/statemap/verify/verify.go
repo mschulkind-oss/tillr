@@ -36,8 +36,10 @@ type SpecConfig struct {
 	Template string `json:"template,omitempty"`
 	Go       string `json:"go,omitempty"`
 	Pkg      string `json:"pkg,omitempty"`
+	SQL      string `json:"sql,omitempty"`
 	SkipMD   bool   `json:"skip_md,omitempty"`
 	SkipGo   bool   `json:"skip_go,omitempty"`
+	SkipSQL  bool   `json:"skip_sql,omitempty"`
 }
 
 // Options configures a repository-wide verification run.
@@ -170,7 +172,11 @@ func Run(opts Options) (Result, error) {
 		if !sc.SkipGo {
 			goRel := sc.Go
 			if goRel == "" {
-				goRel = filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), goFile))
+				targetGoFile := goFile
+				if m.Storage != nil {
+					targetGoFile = "zz_generated_" + strings.ReplaceAll(m.Name, "-", "_") + "_machine.go"
+				}
+				goRel = filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), targetGoFile))
 			} else {
 				goRel = filepath.ToSlash(filepath.Clean(goRel))
 			}
@@ -194,6 +200,30 @@ func Run(opts Options) (Result, error) {
 						Message: err.Error(),
 					})
 				}
+			}
+		}
+
+		if m.Storage != nil && !sc.SkipSQL {
+			sqlRel := sc.SQL
+			if sqlRel == "" {
+				stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(rel)), ".sm")
+				sqlRel = filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), stem+".sql"))
+			} else {
+				sqlRel = filepath.ToSlash(filepath.Clean(sqlRel))
+			}
+			sqlAbs := filepath.Join(root, filepath.FromSlash(sqlRel))
+			generatedSQL, err := codegen.GenerateSQL(m)
+			if err != nil {
+				findings = append(findings, Finding{
+					Spec:    rel,
+					Message: fmt.Sprintf("gen --sql: %v", err),
+				})
+			} else if err := codegen.CheckDrift(sqlAbs, generatedSQL); err != nil {
+				findings = append(findings, Finding{
+					Spec:    rel,
+					Target:  sqlRel,
+					Message: err.Error(),
+				})
 			}
 		}
 

@@ -102,6 +102,7 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 			}
 			return "`" + escapeCell(tr.Effect) + "`"
 		},
+		"mermaidID": mermaidID,
 		"mermaidLabel": func(tr spec.Transition) string {
 			label := tr.Event
 			if tr.Guard != "" {
@@ -181,6 +182,10 @@ func buildSections(m *spec.Machine) []Section {
 	return sections
 }
 
+func mermaidID(s string) string {
+	return strings.ReplaceAll(s, "-", "_")
+}
+
 func escapeCell(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
@@ -230,26 +235,28 @@ const defaultMarkdownTemplate = `# {{ .Name }}
 stateDiagram-v2
 {{- range .States }}
 {{- if .Initial }}
-    [*] --> {{ .Name }}
+    [*] --> {{ mermaidID .Name }}
 {{- end }}
 {{- if eq .Kind "wait" }}
-    state "{{ .Name }} (wait: owner={{ .Owner }}, timeout={{ .Timeout }})" as {{ .Name }}
+    state "{{ .Name }} (wait: owner={{ .Owner }}, timeout={{ .Timeout }})" as {{ mermaidID .Name }}
 {{- else if eq .Kind "human_wait" }}
-    state "{{ .Name }} (human_wait: owner={{ .Owner }})" as {{ .Name }}
+    state "{{ .Name }} (human_wait: owner={{ .Owner }})" as {{ mermaidID .Name }}
+{{- else if ne (mermaidID .Name) .Name }}
+    state "{{ .Name }}" as {{ mermaidID .Name }}
 {{- end }}
 {{- end }}
 {{- range .Transitions }}
-    {{ .From }} --> {{ .To }}: {{ mermaidLabel . }}
+    {{ mermaidID .From }} --> {{ mermaidID .To }}: {{ mermaidLabel . }}
 {{- if .Bounded }}
-    {{ .From }} --> {{ .Bounded.Escalate }}: exhausted ({{ .Bounded.Counter }} >= {{ .Bounded.Max }})
+    {{ mermaidID .From }} --> {{ mermaidID .Bounded.Escalate }}: exhausted ({{ .Bounded.Counter }} >= {{ .Bounded.Max }})
 {{- end }}
 {{- end }}
 {{- range .States }}
 {{- if and (eq .Kind "wait") .Escalate }}
-    {{ .Name }} --> {{ .Escalate }}: timeout ({{ .Timeout }})
+    {{ mermaidID .Name }} --> {{ mermaidID .Escalate }}: timeout ({{ .Timeout }})
 {{- end }}
 {{- if .Terminal }}
-    {{ .Name }} --> [*]
+    {{ mermaidID .Name }} --> [*]
 {{- end }}
 {{- end }}
 ` + "```" + `

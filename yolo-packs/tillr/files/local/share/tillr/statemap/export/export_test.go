@@ -155,3 +155,54 @@ func TestCheckDrift(t *testing.T) {
 		t.Fatalf("expected line 1 drift hint, got %v", err)
 	}
 }
+
+func TestRenderMarkdownEscapesHyphenatedMermaidIDs(t *testing.T) {
+	hyphenSpec := `
+machine hyphen_flow
+
+state pre-queued initial
+state wait-step wait owner=drain timeout=5m escalate=retry-exhausted
+state human-check human_wait owner=owner
+state retry-exhausted terminal
+state done-ok terminal
+
+event start
+event approve
+event retry
+
+from pre-queued on start -> wait-step
+from wait-step on retry -> human-check
+  bounded retries max=2 escalate=retry-exhausted
+from human-check on approve -> done-ok
+`
+	m, err := spec.ParseString("hyphen-flow.sm", hyphenSpec)
+	if err != nil {
+		t.Fatalf("ParseString failed: %v", err)
+	}
+	out, err := RenderMarkdown(m, Options{})
+	if err != nil {
+		t.Fatalf("RenderMarkdown failed: %v", err)
+	}
+	text := string(out)
+
+	wants := []string{
+		"[*] --> pre_queued",
+		`state "pre-queued" as pre_queued`,
+		`state "wait-step (wait: owner=drain, timeout=5m)" as wait_step`,
+		`state "human-check (human_wait: owner=owner)" as human_check`,
+		`state "retry-exhausted" as retry_exhausted`,
+		`state "done-ok" as done_ok`,
+		"pre_queued --> wait_step: start",
+		"wait_step --> human_check: retry",
+		"wait_step --> retry_exhausted: exhausted (retries >= 2)",
+		"human_check --> done_ok: approve",
+		"wait_step --> retry_exhausted: timeout (5m)",
+		"retry_exhausted --> [*]",
+		"done_ok --> [*]",
+	}
+	for _, w := range wants {
+		if !strings.Contains(text, w) {
+			t.Errorf("rendered markdown missing %q\n--- OUTPUT ---\n%s", w, text)
+		}
+	}
+}

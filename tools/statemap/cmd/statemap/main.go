@@ -51,6 +51,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  statemap check <spec> [--json]")
 	fmt.Fprintln(w, "  statemap export --md <spec> [--template <file>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]")
+	fmt.Fprintln(w, "  statemap gen --sql <spec> [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
 }
 
@@ -152,15 +153,16 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 func runGen(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	goFlag := fs.Bool("go", false, "generate Go Handlers interface and Step() router")
+	goFlag := fs.Bool("go", false, "generate Go Handlers interface, Step() router, or storage Declaration")
+	sqlFlag := fs.Bool("sql", false, "generate SQLite CHECK and RAISE(ABORT) trigger DDL")
 	pkg := fs.String("pkg", "", "target Go package name")
 	outPath := fs.String("out", "", "output file path (default stdout)")
 	checkOnly := fs.Bool("check", false, "verify --out matches generated output")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"go": true, "check": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"go": true, "sql": true, "check": true})); err != nil {
 		return 2
 	}
-	if !*goFlag || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]")
+	if (*goFlag == *sqlFlag) || fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: statemap gen <--go|--sql> <spec> [--pkg <pkg>] [--out <file>] [--check]")
 		return 2
 	}
 	if *checkOnly && *outPath == "" {
@@ -173,7 +175,12 @@ func runGen(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	generated, err := codegen.GenerateGo(m, codegen.Options{Package: *pkg})
+	var generated []byte
+	if *sqlFlag {
+		generated, err = codegen.GenerateSQL(m)
+	} else {
+		generated, err = codegen.GenerateGo(m, codegen.Options{Package: *pkg})
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
