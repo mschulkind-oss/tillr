@@ -1,0 +1,74 @@
+machine trunk_proof
+  package schema
+  storage
+    table trunk_proofs
+    id_column trunk_sha
+    state_column state
+    generation_column proof_epoch
+  rationale:
+    Persistent trunk proof lifecycle in trunk_proofs keyed by
+    (trunk_sha, proof_epoch), including re-verification edges from terminal
+    states.
+
+state unproved initial
+state proving
+state proved terminal
+state failed terminal
+
+event start_proof
+  input { TrunkSHA string, ProofEpoch int64 }
+
+event pass_proof
+  input { TrunkSHA string, ProofEpoch int64 }
+
+event fail_proof
+  input { TrunkSHA string, ProofEpoch int64 }
+
+subsystem trunk_proof_store_lifecycle
+  rationale:
+    Every state change increments proof_epoch via compare-and-swap. Proved
+    and failed tips can be re-evaluated by starting a new proof epoch.
+
+  from unproved on start_proof -> proving
+    actor drain
+    code  "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from unproved on pass_proof -> proved
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from unproved on fail_proof -> failed
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from proving on pass_proof -> proved
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from proving on fail_proof -> failed
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from failed on start_proof -> proving
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from failed on pass_proof -> proved
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from proved on start_proof -> proving
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"
+
+  from proved on fail_proof -> failed
+    witness "proof_epoch + 1"
+    actor   drain
+    code    "RecordState in tools/tillr-drain/internal/trunkproof/trunkproof.go"

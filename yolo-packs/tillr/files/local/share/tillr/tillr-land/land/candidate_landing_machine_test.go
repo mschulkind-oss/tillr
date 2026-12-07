@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/schema"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -343,5 +345,47 @@ func TestCrashAfterGitUpdateRecovery(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCandidateAndLandingStoreSQLiteDDLParityAndGuards(t *testing.T) {
+	// Verify land.DeclaredCandidateMachine preserves guardCandidateEligible while
+	// sharing schema.DeclaredCandidateMachine's structure.
+	candSchema := schema.DeclaredCandidateMachine()
+	candLand := DeclaredCandidateMachine()
+	if len(candSchema.Edges) != len(candLand.Edges) {
+		t.Fatalf("candidate edge count mismatch: schema=%d land=%d", len(candSchema.Edges), len(candLand.Edges))
+	}
+	for _, from := range []string{CandidateStateChecking, CandidateStateAwaitingEvidence} {
+		e, ok := candLand.Edge(from, CandidateStateEligible)
+		if !ok || e.Guard == nil {
+			t.Fatalf("expected guardCandidateEligible on %s -> eligible", from)
+		}
+	}
+
+	for _, tc := range []struct {
+		sqlFile string
+		decl    statemachine.Declaration
+	}{
+		{filepath.Join("..", "schema", "candidate-store.sql"), candSchema},
+		{filepath.Join("..", "schema", "landing-store.sql"), DeclaredLandingMachine()},
+	} {
+		ddl, err := statemachine.CompileSQLiteDDL(tc.decl)
+		if err != nil {
+			t.Fatalf("%s CompileSQLiteDDL: %v", tc.sqlFile, err)
+		}
+		sqlBytes, err := os.ReadFile(tc.sqlFile)
+		if err != nil {
+			t.Fatalf("reading %s: %v", tc.sqlFile, err)
+		}
+		sqlText := string(sqlBytes)
+		if !strings.Contains(sqlText, ddl.StateColumn) {
+			t.Errorf("%s missing state column %q", tc.sqlFile, ddl.StateColumn)
+		}
+		for _, trig := range ddl.Triggers {
+			if !strings.Contains(sqlText, trig) {
+				t.Errorf("%s missing trigger:\n%s", tc.sqlFile, trig)
+			}
+		}
 	}
 }

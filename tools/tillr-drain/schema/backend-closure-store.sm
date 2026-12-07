@@ -1,0 +1,35 @@
+machine backend_closure
+  package schema
+  storage
+    table backend_windows
+    id_column backend
+    state_column closure_state
+    generation_column window_gen
+  rationale:
+    Persistent backend quota closure lifecycle in backend_windows keyed by
+    (backend, window_gen). Zero terminal states.
+
+state open initial
+state closed initial
+
+event close_window
+  input { Backend string, WindowGen int64, ResetAt int64 }
+
+event reopen_window
+  input { Backend string, WindowGen int64 }
+
+subsystem backend_closure_store_lifecycle
+  rationale:
+    Closing or reopening a backend window checks window_gen via
+    compare-and-swap so an expired timer or stale probe cannot reopen a newer
+    closure window.
+
+  from open on close_window -> closed
+    witness "window_gen + 1"
+    actor   drain
+    code    "closeBackendWindowTx in tools/tillr-drain/internal/policy/quota_window.go"
+
+  from closed on reopen_window -> open
+    witness "window_gen + 1"
+    actor   drain
+    code    "ReopenBackendWindowWithGen in tools/tillr-drain/internal/policy/quota_window.go"

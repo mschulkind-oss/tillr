@@ -1,0 +1,45 @@
+machine landing
+  package schema
+  storage
+    table landing_claims
+    id_column run_id
+    state_column state
+    generation_column generation
+  rationale:
+    Persistent landing claim lifecycle in landing_claims, coordinating the
+    two-phase SQLite claim around Git trunk publication.
+
+state prepared initial
+state publishing initial
+state recorded terminal reclaimable
+state abandoned terminal reclaimable
+
+event publish
+  input { RunID string }
+
+event record
+  input { RunID string }
+
+event abandon
+  input { RunID string }
+
+subsystem landing_store_lifecycle
+  rationale:
+    A claim enters publishing before Git moves and settles to recorded or
+    abandoned, after which the reclaimable row may be deleted.
+
+  from prepared on publish -> publishing
+    actor land
+    code  "claimPrepareAndPublishTx in tools/tillr-land/land/landing_machine.go"
+
+  from prepared on abandon -> abandoned
+    actor land
+    code  "settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go"
+
+  from publishing on record -> recorded
+    actor land
+    code  "settleClaimRecordedTx in tools/tillr-land/land/landing_machine.go"
+
+  from publishing on abandon -> abandoned
+    actor land
+    code  "settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go"

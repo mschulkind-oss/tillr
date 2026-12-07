@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statemachine"
@@ -27,18 +28,7 @@ const (
 
 // DeclaredBackendClosureMachine returns the state machine governing backend_windows.
 func DeclaredBackendClosureMachine() statemachine.Declaration {
-	return statemachine.Declaration{
-		Table:            "backend_windows",
-		IDColumn:         "backend",
-		StateColumn:      "closure_state",
-		GenerationColumn: "window_gen",
-		States:           []string{BackendClosureOpen, BackendClosureClosed},
-		Initial:          []string{BackendClosureOpen, BackendClosureClosed},
-		Edges: []statemachine.Edge{
-			{From: BackendClosureOpen, To: BackendClosureClosed},
-			{From: BackendClosureClosed, To: BackendClosureOpen},
-		},
-	}
+	return schema.DeclaredBackendClosureMachine()
 }
 
 // Only the pinned report's header supplies window facts. In particular the footer

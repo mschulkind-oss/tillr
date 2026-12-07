@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/schema"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/statepartition"
@@ -23,27 +24,7 @@ const (
 
 // DeclaredLandingMachine returns the state machine governing landing_claims.
 func DeclaredLandingMachine() statemachine.Declaration {
-	return statemachine.Declaration{
-		Table:            "landing_claims",
-		IDColumn:         "run_id",
-		StateColumn:      "state",
-		GenerationColumn: "generation",
-		States: []string{
-			LandingStatePrepared,
-			LandingStatePublishing,
-			LandingStateRecorded,
-			LandingStateAbandoned,
-		},
-		Initial:     []string{LandingStatePrepared, LandingStatePublishing},
-		Terminal:    []string{LandingStateRecorded, LandingStateAbandoned},
-		Reclaimable: []string{LandingStateRecorded, LandingStateAbandoned},
-		Edges: []statemachine.Edge{
-			{From: LandingStatePrepared, To: LandingStatePublishing},
-			{From: LandingStatePrepared, To: LandingStateAbandoned},
-			{From: LandingStatePublishing, To: LandingStateRecorded},
-			{From: LandingStatePublishing, To: LandingStateAbandoned},
-		},
-	}
+	return schema.DeclaredLandingMachine()
 }
 
 // RecoveryReport summarizes startup recovery of publishing landing claims.

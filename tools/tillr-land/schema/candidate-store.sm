@@ -1,0 +1,123 @@
+machine candidate
+  package schema
+  storage
+    table candidate_records
+    id_column candidate_id
+    state_column state
+    generation_column generation
+  rationale:
+    Revision-bound candidate lifecycle in candidate_records keyed by
+    (item_id, base_sha, tree_sha, kind).
+
+state captured initial
+state checking
+state awaiting-evidence
+state eligible
+state rejected terminal reclaimable
+state publishing
+state published terminal reclaimable
+state superseded terminal reclaimable
+
+event check
+  input { CandidateID string }
+
+event await_evidence
+  input { CandidateID string }
+
+event qualify
+  input { CandidateID string, GateVerdictID string, VerifyVerdictID string }
+
+event reject
+  input { CandidateID string, Reason string }
+
+event publish
+  input { CandidateID string }
+
+event record_published
+  input { CandidateID string }
+
+event rollback_eligible
+  input { CandidateID string, Reason string }
+
+event supersede
+  input { CandidateID string }
+
+subsystem candidate_store_lifecycle
+  rationale:
+    Candidates progress from captured through checking and optional
+    awaiting-evidence to eligible (guarded in land by guardCandidateEligible),
+    then through publishing to published.
+
+  from captured on check -> checking
+    actor drain
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from captured on supersede -> superseded
+    actor drain
+    code  "CaptureCandidateTx in tools/tillr-land/land/candidate_machine.go"
+
+  from checking on await_evidence -> awaiting-evidence
+    witness "generation + 1"
+    actor   drain
+    code    "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from checking on qualify -> eligible
+    guard guardCandidateEligible
+    actor drain
+    code  "guardCandidateEligible in tools/tillr-land/land/candidate_machine.go"
+
+  from checking on reject -> rejected
+    actor drain
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from checking on supersede -> superseded
+    actor drain
+    code  "CaptureCandidateTx in tools/tillr-land/land/candidate_machine.go"
+
+  from awaiting-evidence on check -> checking
+    witness "generation + 1"
+    actor   drain
+    code    "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from awaiting-evidence on qualify -> eligible
+    guard guardCandidateEligible
+    actor drain
+    code  "guardCandidateEligible in tools/tillr-land/land/candidate_machine.go"
+
+  from awaiting-evidence on reject -> rejected
+    actor drain
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from awaiting-evidence on supersede -> superseded
+    actor drain
+    code  "CaptureCandidateTx in tools/tillr-land/land/candidate_machine.go"
+
+  from eligible on publish -> publishing
+    witness "generation + 1"
+    actor   land
+    code    "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from eligible on reject -> rejected
+    actor land
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from eligible on supersede -> superseded
+    actor drain
+    code  "CaptureCandidateTx in tools/tillr-land/land/candidate_machine.go"
+
+  from publishing on record_published -> published
+    actor land
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from publishing on rollback_eligible -> eligible
+    witness "generation + 1"
+    actor   land
+    code    "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from publishing on reject -> rejected
+    actor land
+    code  "DeclaredCandidateMachine in tools/tillr-land/land/candidate_machine.go"
+
+  from publishing on supersede -> superseded
+    actor drain
+    code  "CaptureCandidateTx in tools/tillr-land/land/candidate_machine.go"

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"time"
 
@@ -32,26 +33,7 @@ func init() {
 
 // DeclaredTrunkProofMachine returns the state machine governing trunk_proofs.
 func DeclaredTrunkProofMachine() statemachine.Declaration {
-	return statemachine.Declaration{
-		Table:            "trunk_proofs",
-		IDColumn:         "trunk_sha",
-		StateColumn:      "state",
-		GenerationColumn: "proof_epoch",
-		States:           []string{StateUnproved, StateProving, StateProved, StateFailed},
-		Initial:          []string{StateUnproved},
-		Terminal:         []string{StateProved, StateFailed},
-		Edges: []statemachine.Edge{
-			{From: StateUnproved, To: StateProving},
-			{From: StateUnproved, To: StateProved},
-			{From: StateUnproved, To: StateFailed},
-			{From: StateProving, To: StateProved},
-			{From: StateProving, To: StateFailed},
-			{From: StateFailed, To: StateProving},
-			{From: StateFailed, To: StateProved},
-			{From: StateProved, To: StateProving},
-			{From: StateProved, To: StateFailed},
-		},
-	}
+	return schema.DeclaredTrunkProofMachine()
 }
 
 // EnsureTip ensures trunkSHA has a row in trunk_proofs (starting in unproved at epoch 1)

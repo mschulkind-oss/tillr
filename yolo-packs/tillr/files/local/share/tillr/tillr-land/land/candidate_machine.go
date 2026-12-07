@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/schema"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -44,46 +45,19 @@ type CandidateRecord struct {
 	UpdatedAt       int64
 }
 
-// DeclaredCandidateMachine returns the state machine governing candidate_records.
+// DeclaredCandidateMachine returns the state machine governing candidate_records,
+// attaching the Go-side guardCandidateEligible predicate to transitions into eligible.
 func DeclaredCandidateMachine() statemachine.Declaration {
-	return statemachine.Declaration{
-		Table:            "candidate_records",
-		IDColumn:         "candidate_id",
-		StateColumn:      "state",
-		GenerationColumn: "generation",
-		States: []string{
-			CandidateStateCaptured,
-			CandidateStateChecking,
-			CandidateStateAwaitingEvidence,
-			CandidateStateEligible,
-			CandidateStateRejected,
-			CandidateStatePublishing,
-			CandidateStatePublished,
-			CandidateStateSuperseded,
-		},
-		Initial:     []string{CandidateStateCaptured},
-		Terminal:    []string{CandidateStateRejected, CandidateStatePublished, CandidateStateSuperseded},
-		Reclaimable: []string{CandidateStateRejected, CandidateStatePublished, CandidateStateSuperseded},
-		Edges: []statemachine.Edge{
-			{From: CandidateStateCaptured, To: CandidateStateChecking},
-			{From: CandidateStateCaptured, To: CandidateStateSuperseded},
-			{From: CandidateStateChecking, To: CandidateStateAwaitingEvidence},
-			{From: CandidateStateChecking, To: CandidateStateEligible, Guard: guardCandidateEligible},
-			{From: CandidateStateChecking, To: CandidateStateRejected},
-			{From: CandidateStateChecking, To: CandidateStateSuperseded},
-			{From: CandidateStateAwaitingEvidence, To: CandidateStateChecking},
-			{From: CandidateStateAwaitingEvidence, To: CandidateStateEligible, Guard: guardCandidateEligible},
-			{From: CandidateStateAwaitingEvidence, To: CandidateStateRejected},
-			{From: CandidateStateAwaitingEvidence, To: CandidateStateSuperseded},
-			{From: CandidateStateEligible, To: CandidateStatePublishing},
-			{From: CandidateStateEligible, To: CandidateStateRejected},
-			{From: CandidateStateEligible, To: CandidateStateSuperseded},
-			{From: CandidateStatePublishing, To: CandidateStatePublished},
-			{From: CandidateStatePublishing, To: CandidateStateEligible},
-			{From: CandidateStatePublishing, To: CandidateStateRejected},
-			{From: CandidateStatePublishing, To: CandidateStateSuperseded},
-		},
+	d := schema.DeclaredCandidateMachine()
+	edges := make([]statemachine.Edge, len(d.Edges))
+	copy(edges, d.Edges)
+	for i := range edges {
+		if edges[i].To == CandidateStateEligible && (edges[i].From == CandidateStateChecking || edges[i].From == CandidateStateAwaitingEvidence) {
+			edges[i].Guard = guardCandidateEligible
+		}
 	}
+	d.Edges = edges
+	return d
 }
 
 func guardCandidateEligible(tx *store.Tx, id, _, _ string) error {
