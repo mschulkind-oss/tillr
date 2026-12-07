@@ -857,12 +857,21 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			receipt.Raw, err = os.ReadFile(outputPath)
 			if err != nil {
 				_, entryErr := os.Lstat(outputPath)
-				if c.Evaluator != nil && os.IsNotExist(err) && os.IsNotExist(entryErr) && judgeRec.State == run.StateExited && judgeRec.ExitCode != nil {
-					detail := fmt.Sprintf("verify run %s exited with code %d and wrote no verdict", receipt.Request.RunID, *judgeRec.ExitCode)
-					preflight := ClassifyAttempt(judgeRec, judgeLog) == AttemptRefused
-					if preflight {
-						words, _ := RecordAdapterRefusal(judgeRec, judgeLog)
-						detail += ": " + words
+				if c.Evaluator != nil && os.IsNotExist(err) && os.IsNotExist(entryErr) && ((judgeRec.State == run.StateExited && judgeRec.ExitCode != nil) || judgeRec.State == run.StateTimedOut) {
+					var detail string
+					var preflight bool
+					if judgeRec.State == run.StateTimedOut {
+						detail = fmt.Sprintf("verify run %s timed out and wrote no verdict", receipt.Request.RunID)
+						if judgeRec.EndCause != "" {
+							detail = fmt.Sprintf("verify run %s timed out (%s) and wrote no verdict", receipt.Request.RunID, judgeRec.EndCause)
+						}
+					} else {
+						detail = fmt.Sprintf("verify run %s exited with code %d and wrote no verdict", receipt.Request.RunID, *judgeRec.ExitCode)
+						preflight = ClassifyAttempt(judgeRec, judgeLog) == AttemptRefused
+						if preflight {
+							words, _ := RecordAdapterRefusal(judgeRec, judgeLog)
+							detail += ": " + words
+						}
 					}
 					c.RefusalDetail = detail
 					return c, false, l.recordMissingVerify(ctx, c, receipt.Request.RunID, preflight)

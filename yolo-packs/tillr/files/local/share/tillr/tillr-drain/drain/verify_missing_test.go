@@ -15,7 +15,9 @@ import (
 type missingVerifySteps struct {
 	*verifyReturnSteps
 	preflight, emptyOutput, brokenOutput bool
+	state, endCause                      string
 	exitCode                             *int
+	nilExitCode                          bool
 	missingRun, missingHead, nextHead    string
 }
 
@@ -48,10 +50,14 @@ func (s *missingVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		}
 	}
 	exitCode := s.exitCode
-	if exitCode == nil {
+	if exitCode == nil && !s.nilExitCode {
 		exitCode = countPtr(2)
 	}
-	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: exitCode, StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}}}
+	state := s.state
+	if state == "" {
+		state = run.StateExited
+	}
+	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: state, EndCause: s.endCause, ExitCode: exitCode, StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}}}
 	st, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {
 		return rec, log, err
@@ -417,4 +423,70 @@ type funcSteps struct {
 
 func (f *funcSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	return f.run(ctx, req)
+}
+
+func TestTimedOutVerifyDoesNotHoldJudgeUnreadable(t *testing.T) {
+	for _, endCause := range []string{run.EndStreamSilence, run.EndTimeLimit} {
+		t.Run(endCause, func(t *testing.T) {
+			t.Parallel()
+			l, base, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
+				return &verifyReturnSteps{workflowSteps: w}
+			})
+			s := &missingVerifySteps{
+				verifyReturnSteps: base,
+				state:             run.StateTimedOut,
+				endCause:          endCause,
+				nilExitCode:       true,
+			}
+			l.cfg.Steps = s
+			result := &LoopResult{}
+			for i := 0; i < 30 && s.missingRun == ""; i++ {
+				graphPass(t, l, result)
+			}
+			if s.missingRun == "" {
+				t.Fatal("verify did not run")
+			}
+			var detail, step string
+			var unreadableCount, findings int
+			fixtureRead(t, f, func(r *store.Reader) error {
+				if err := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),''), json_extract(payload,'$.step') FROM events WHERE kind=? AND object_id=?`, RefusalKind, s.missingRun).Scan(&detail, &step); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.step')=?`, RefusalKind, ReasonJudgeUnreadable).Scan(&unreadableCount); err != nil {
+					return err
+				}
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='item.verdict'`).Scan(&findings)
+			})
+			if unreadableCount != 0 {
+				t.Errorf("judge-unreadable refusals = %d, want 0 (step=%q detail=%q)", unreadableCount, step, detail)
+			}
+			if step != RefusalVerifyNoVerdict {
+				t.Errorf("refusal step = %q, want %q", step, RefusalVerifyNoVerdict)
+			}
+			if !strings.Contains(detail, "timed out") || !strings.Contains(detail, endCause) {
+				t.Errorf("refusal detail = %q, want timed out and %q", detail, endCause)
+			}
+			if findings != 0 {
+				t.Errorf("absent output produced %d criterion findings", findings)
+			}
+			for i := 0; i < 30 && s.lands < 1; i++ {
+				graphPass(t, l, result)
+			}
+			if s.verifies != 2 {
+				t.Fatalf("verifies=%d plans=%d runs=%+v", s.verifies, s.plans, s.runs)
+			}
+			if s.plans != 1 || len(s.repairs) != 0 {
+				t.Fatalf("plans=%d repairs=%d", s.plans, len(s.repairs))
+			}
+			if s.nextHead != s.missingHead {
+				t.Fatalf("candidate changed: %s -> %s", s.missingHead, s.nextHead)
+			}
+			if s.lands != 1 {
+				t.Fatalf("lands=%d verifies=%d", s.lands, s.verifies)
+			}
+			if result.InfraFailures != 0 {
+				t.Errorf("infra failures=%d", result.InfraFailures)
+			}
+		})
+	}
 }
