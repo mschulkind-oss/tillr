@@ -17,6 +17,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	"github.com/mschulkind-oss/tillr-bridge/intake"
+	"github.com/mschulkind-oss/tillr-bridge/outbox"
 	"github.com/mschulkind-oss/tillr-bridge/supervisor"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -24,9 +25,10 @@ import (
 )
 
 type syncReport struct {
-	RepoRoot  string              `json:"repo_root"`
-	StorePath string              `json:"store_path"`
-	Results   []intake.SyncResult `json:"results"`
+	RepoRoot      string               `json:"repo_root"`
+	StorePath     string               `json:"store_path"`
+	Results       []intake.SyncResult  `json:"results"`
+	OutboxResults []outbox.DrainResult `json:"outbox_results,omitempty"`
 }
 
 func runSync(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
@@ -44,7 +46,7 @@ func runSync(args []string, stdout, stderr io.Writer, lookupEnv func(string) (st
 		return contract.ExitUsage
 	}
 
-	absRoot, storePath, targets, code := resolveIntakeTargets("sync", *repoFlag, *storeFlag, *bridgeFlag, stderr)
+	absRoot, storePath, targets, code := resolveBridgeTargets("sync", *repoFlag, *storeFlag, *bridgeFlag, stderr)
 	if code != contract.ExitOK {
 		return code
 	}
@@ -52,7 +54,7 @@ func runSync(args []string, stdout, stderr io.Writer, lookupEnv func(string) (st
 		if *jsonFlag {
 			_ = json.NewEncoder(stdout).Encode(syncReport{RepoRoot: absRoot, StorePath: storePath, Results: []intake.SyncResult{}})
 		} else {
-			fmt.Fprintln(stdout, "sync: no inbound [[tickets.bridge]] entries configured")
+			fmt.Fprintln(stdout, "sync: no [[tickets.bridge]] entries configured")
 		}
 		return contract.ExitOK
 	}
@@ -71,17 +73,46 @@ func runSync(args []string, stdout, stderr io.Writer, lookupEnv func(string) (st
 		Results:   make([]intake.SyncResult, 0, len(targets)),
 	}
 	for _, b := range targets {
-		eng, exitCode, err := newIntakeEngine(absRoot, st, b, lookupEnv)
+		sup, exitCode, err := newBridgeSupervisor(absRoot, b, lookupEnv)
 		if err != nil {
 			fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s: %v\n", b.Name, err)
 			return exitCode
 		}
-		res, err := eng.Sync(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s: %v\n", b.Name, err)
-			return exitCodeFromErr(err)
+		if b.Mode != "outbound" {
+			eng, err := intake.New(intake.Options{
+				RepoRoot: absRoot,
+				Store:    st,
+				Bridge:   b,
+				Client:   &intake.SupervisorClient{Sup: sup},
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s: %v\n", b.Name, err)
+				return contract.ExitUsage
+			}
+			res, err := eng.Sync(ctx)
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s: %v\n", b.Name, err)
+				return exitCodeFromErr(err)
+			}
+			rep.Results = append(rep.Results, res)
 		}
-		rep.Results = append(rep.Results, res)
+		if b.Mode != "inbound" {
+			drainer, err := outbox.New(outbox.Options{
+				Store:  st,
+				Bridge: b,
+				Client: &outbox.SupervisorClient{Sup: sup},
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s outbox: %v\n", b.Name, err)
+				return contract.ExitUsage
+			}
+			dres, err := drainer.DrainOnce(ctx)
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge sync: bridge %s outbox: %v\n", b.Name, err)
+				return exitCodeFromErr(err)
+			}
+			rep.OutboxResults = append(rep.OutboxResults, dres)
+		}
 	}
 
 	if *jsonFlag {
@@ -111,12 +142,12 @@ func runWatch(args []string, stdout, stderr io.Writer, lookupEnv func(string) (s
 		return contract.ExitUsage
 	}
 
-	absRoot, storePath, targets, code := resolveIntakeTargets("watch", *repoFlag, *storeFlag, *bridgeFlag, stderr)
+	absRoot, storePath, targets, code := resolveBridgeTargets("watch", *repoFlag, *storeFlag, *bridgeFlag, stderr)
 	if code != contract.ExitOK {
 		return code
 	}
 	if len(targets) == 0 {
-		fmt.Fprintln(stdout, "watch: no inbound [[tickets.bridge]] entries configured")
+		fmt.Fprintln(stdout, "watch: no [[tickets.bridge]] entries configured")
 		return contract.ExitOK
 	}
 
@@ -130,18 +161,43 @@ func runWatch(args []string, stdout, stderr io.Writer, lookupEnv func(string) (s
 	}
 	defer st.Close()
 
-	engines := make([]*intake.Engine, 0, len(targets))
+	var engines []*intake.Engine
+	var drainers []*outbox.Drainer
 	for _, b := range targets {
-		eng, exitCode, err := newIntakeEngine(absRoot, st, b, lookupEnv)
+		sup, exitCode, err := newBridgeSupervisor(absRoot, b, lookupEnv)
 		if err != nil {
 			fmt.Fprintf(stderr, "tillr-bridge watch: bridge %s: %v\n", b.Name, err)
 			return exitCode
 		}
-		engines = append(engines, eng)
+		if b.Mode != "outbound" {
+			eng, err := intake.New(intake.Options{
+				RepoRoot: absRoot,
+				Store:    st,
+				Bridge:   b,
+				Client:   &intake.SupervisorClient{Sup: sup},
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge watch: bridge %s: %v\n", b.Name, err)
+				return contract.ExitUsage
+			}
+			engines = append(engines, eng)
+		}
+		if b.Mode != "inbound" {
+			drainer, err := outbox.New(outbox.Options{
+				Store:  st,
+				Bridge: b,
+				Client: &outbox.SupervisorClient{Sup: sup},
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-bridge watch: bridge %s outbox: %v\n", b.Name, err)
+				return contract.ExitUsage
+			}
+			drainers = append(drainers, drainer)
+		}
 	}
 
 	var wg sync.WaitGroup
-	errCh := make(chan error, len(engines))
+	errCh := make(chan error, len(engines)+len(drainers))
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -151,6 +207,17 @@ func runWatch(args []string, stdout, stderr io.Writer, lookupEnv func(string) (s
 		go func() {
 			defer wg.Done()
 			if err := eng.Watch(runCtx); err != nil && !errors.Is(err, context.Canceled) {
+				errCh <- err
+				cancel()
+			}
+		}()
+	}
+	for _, drainer := range drainers {
+		drainer := drainer
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := drainer.Run(runCtx); err != nil && !errors.Is(err, context.Canceled) {
 				errCh <- err
 				cancel()
 			}
@@ -168,7 +235,7 @@ func runWatch(args []string, stdout, stderr io.Writer, lookupEnv func(string) (s
 	return contract.ExitOK
 }
 
-func resolveIntakeTargets(cmd, repoFlag, storeFlag, bridgeFlag string, stderr io.Writer) (string, string, []settings.TicketBridge, int) {
+func resolveBridgeTargets(cmd, repoFlag, storeFlag, bridgeFlag string, stderr io.Writer) (string, string, []settings.TicketBridge, int) {
 	repoRoot := repoFlag
 	if repoRoot == "" {
 		wd, err := os.Getwd()
@@ -207,9 +274,6 @@ func resolveIntakeTargets(cmd, repoFlag, storeFlag, bridgeFlag string, stderr io
 			continue
 		}
 		foundNamed = true
-		if b.Mode == "outbound" {
-			continue
-		}
 		targets = append(targets, b)
 	}
 	if bridgeFlag != "" && !foundNamed {
@@ -219,7 +283,7 @@ func resolveIntakeTargets(cmd, repoFlag, storeFlag, bridgeFlag string, stderr io
 	return absRoot, absStore, targets, contract.ExitOK
 }
 
-func newIntakeEngine(repoRoot string, st *store.Store, b settings.TicketBridge, lookupEnv func(string) (string, bool)) (*intake.Engine, int, error) {
+func newBridgeSupervisor(repoRoot string, b settings.TicketBridge, lookupEnv func(string) (string, bool)) (*supervisor.Supervisor, int, error) {
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
 	}
@@ -238,16 +302,7 @@ func newIntakeEngine(repoRoot string, st *store.Store, b settings.TicketBridge, 
 	if err != nil {
 		return nil, contract.ExitUsage, err
 	}
-	eng, err := intake.New(intake.Options{
-		RepoRoot: repoRoot,
-		Store:    st,
-		Bridge:   b,
-		Client:   &intake.SupervisorClient{Sup: sup},
-	})
-	if err != nil {
-		return nil, contract.ExitUsage, err
-	}
-	return eng, contract.ExitOK, nil
+	return sup, contract.ExitOK, nil
 }
 
 func exitCodeFromErr(err error) int {

@@ -1,0 +1,24 @@
+# Dead-lettered external ticket outbox entries (either via max_outbox_attempts
+# or permanent 4xx rejection) emit bridge.outbox-stalled so operators or triage
+# can inspect and repair the bridge or upstream ticket.
+[[rule]]
+id = "bridge-outbox-stalled"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["bridge.outbox-stalled"]
+
+[rule.when]
+group_by = "outbox_id"
+pattern = "predicate_match"
+window = "1h"
+
+[rule.guidance]
+summary = "External ticket outbox entry {{event.outbox_id}} for {{event.item_id}} ({{event.bridge_name}}:{{event.external_id}}) dead-lettered: {{event.last_error}}."
+check = ["Run tillr-bridge doctor and inspect external_ticket_outbox row {{event.outbox_id}}."]
+do = ["Fix the bridge configuration or upstream ticket state, then requeue or close the dead-lettered outbox entry."]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "triage"

@@ -327,6 +327,14 @@
         "mail.send"
       ]
     },
+    "tillr-bridge": {
+      "owners": [
+        "bridge"
+      ],
+      "kinds": [
+        "bridge.outbox-stalled"
+      ]
+    },
     "tillr-land": {
       "owners": [
         "land"
