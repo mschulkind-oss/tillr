@@ -43,11 +43,11 @@ func TestReturnedEndingReturnsRefusalForEveryDefinition(t *testing.T) {
 			d.Completes = "hook"
 		}
 		p := planner{
-			definition: &d,
-			latest:     map[string]string{"finding": "run-finding"},
-			history:    runHistory{refusals: map[string]string{"run-finding": RefusalNoOp}},
+			Definition: &d,
+			Latest:     map[string]string{"finding": "run-finding"},
+			History:    runHistory{Refusals: map[string]string{"run-finding": RefusalNoOp}},
 		}
-		ending := p.returnedEnding("finding")
+		ending := p.ReturnedEnding("finding")
 		// A refused run goes back to its worker uncounted whatever the definition
 		// completes by (the owner's ruling of 2026-11-17): a held refusal with no
 		// mover would leave the item queued with nothing to move it.
@@ -182,14 +182,14 @@ func TestReopenedItemClearsReopenedAfterRunAndReturnsRefusalBrief(t *testing.T) 
 		if err != nil {
 			return err
 		}
-		if !full.reopenedAfterRun[itemID] {
+		if !full.ReopenedAfterRun[itemID] {
 			t.Fatalf("readRunHistory: reopenedAfterRun[%q] = false, want true", itemID)
 		}
 		scoped, err := readRunHistoryForItems(r, []string{itemID}, []string{"run-landed-1"})
 		if err != nil {
 			return err
 		}
-		if !scoped.reopenedAfterRun[itemID] {
+		if !scoped.ReopenedAfterRun[itemID] {
 			t.Fatalf("readRunHistoryForItems: reopenedAfterRun[%q] = false, want true", itemID)
 		}
 		return nil
@@ -239,14 +239,14 @@ func TestReopenedItemClearsReopenedAfterRunAndReturnsRefusalBrief(t *testing.T) 
 		if err != nil {
 			return err
 		}
-		if full.reopenedAfterRun[itemID] {
+		if full.ReopenedAfterRun[itemID] {
 			t.Fatalf("readRunHistory: reopenedAfterRun[%q] = true after run, want false", itemID)
 		}
 		scoped, err := readRunHistoryForItems(r, []string{itemID}, []string{"run-landed-1", first.RunRequest.RunID})
 		if err != nil {
 			return err
 		}
-		if scoped.reopenedAfterRun[itemID] {
+		if scoped.ReopenedAfterRun[itemID] {
 			t.Fatalf("readRunHistoryForItems: reopenedAfterRun[%q] = true after run, want false", itemID)
 		}
 		return nil

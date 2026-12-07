@@ -11,13 +11,6 @@ import (
 
 // Direct planner unit fixtures predate definitions. Public Plan always supplies
 // the declaration read from its pinned transaction; only those fixtures use this default.
-func (p *planner) rules() definition.Definition {
-	if p.definition != nil {
-		return *p.definition
-	}
-	return defaultDefinition()
-}
-
 func defaultDefinition() definition.Definition { return docintake.DefaultDefinition() }
 
 func lifecycleFor(d definition.Definition, kind string) definition.Lifecycle {
@@ -94,12 +87,6 @@ func isDesignItemStaged(it stagedItem) bool {
 		return false
 	}
 	return strings.HasPrefix(it.ItemID, "item-design-")
-}
-
-func (p *planner) lands() bool                { return p.rules().Completes == "landing" }
-func (p *planner) finished(state string) bool { return finishedState(p.rules(), state) }
-func (p *planner) finishedFor(kind, state string) bool {
-	return lifecycleFor(p.rules(), kind).IsFinished(state)
 }
 
 func hasItemsColumn(r *store.Reader, name string) (bool, error) {

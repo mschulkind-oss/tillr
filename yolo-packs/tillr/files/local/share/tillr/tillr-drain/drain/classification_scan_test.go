@@ -50,8 +50,8 @@ var slice1cDrainSites = []drainSiteRef{
 	{"fixer/fixer_gate.go", "PendingFixerVerdict"},
 	// D9
 	{"drain/events.go", "gateRefusalDetail"},
-	{"drain/plan.go", "readRunHistory"},
-	{"drain/plan.go", "retryHoldReason"},
+	{"internal/planner/plan.go", "readRunHistory"},
+	{"internal/planner/plan.go", "retryHoldReason"},
 	{"drain/remote_sync_landing.go", "landRemoteSync"},
 	// D10
 	{"drain/trunk.go", "trunkAlreadyRed"},

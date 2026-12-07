@@ -66,7 +66,7 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	if err != nil {
 		return nil, err
 	}
-	latest, ok := history.endings[current]
+	latest, ok := history.Endings[current]
 	if !ok || (!returnedCauses[latest.Step] && latest.Step != ReasonEvalFailed) || latest.Evidence == "" {
 		return nil, nil
 	}
@@ -191,7 +191,7 @@ func readItemChain(r *store.Reader, history runHistory, itemID string) ([]chainE
 	}
 	chain := []chainEnding{}
 	for _, prior := range priors[itemID] {
-		e, ok := history.endings[prior.RunID]
+		e, ok := history.Endings[prior.RunID]
 		if !ok {
 			continue
 		}

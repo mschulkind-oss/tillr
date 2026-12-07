@@ -1,26 +1,27 @@
-package drain
+package planner
 
 import (
 	"os/exec"
 	"strings"
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 )
 
 // returnedJudgeLane binds a returned judge finding to the offered checkout still
 // holding that exact candidate. A harness handle is not needed to own the work.
 func (p *planner) returnedJudgeLane(itemID string, e *ReturnedEnding) string {
-	if e == nil || e.Cause != ReasonEvalFailed || e.Restart {
+	if e == nil || e.Cause != runhistory.ReasonEvalFailed || e.Restart {
 		return ""
 	}
-	ending := p.history.endings[e.RunID]
+	ending := p.History.Endings[e.RunID]
 	if ending.LaneID == "" || ending.HeadSHA == "" || !p.offersLane(ending.LaneID) {
 		return ""
 	}
-	if p.tick.ItemWorktrees && ending.LaneID != itemID {
+	if p.Tick.ItemWorktrees && ending.LaneID != itemID {
 		return ""
 	}
-	work := p.works[itemID]
+	work := p.Works[itemID]
 	if work == nil || work.Candidate == nil {
 		return ""
 	}

@@ -152,9 +152,9 @@ func TestZeroOQWaitsOnPieces(t *testing.T) {
 
 	def, _ := definition.GitLanding()
 	p := &planner{
-		documentRoot: root,
-		definition:   &def,
-		questions: &stubDesignQuestionSource{
+		DocumentRoot: root,
+		Definition:   &def,
+		Questions: &stubDesignQuestionSource{
 			present:    true,
 			unanswered: nil,
 		},
@@ -162,8 +162,8 @@ func TestZeroOQWaitsOnPieces(t *testing.T) {
 	designItem := itemRow{ItemID: "item-design-design-d", DesignDoc: "docs/design/d.md", State: StateInQueue, Seat: "plan"}
 
 	t.Run("no companion plan clears hold for plan dispatch", func(t *testing.T) {
-		p.items = []itemRow{designItem}
-		if got := p.questionState(designItem); got.reason != "" {
+		p.Items = []itemRow{designItem}
+		if got := p.QuestionState(designItem); got.Reason != "" {
 			t.Fatalf("questionState without plan = %+v, want empty", got)
 		}
 	})
@@ -171,22 +171,22 @@ func TestZeroOQWaitsOnPieces(t *testing.T) {
 	t.Run("current plan with unfinished piece holds on waits-on-pieces", func(t *testing.T) {
 		planText := "---\nstage: DECIDED\nplanning-actions: none\n---\n# Plan\n**Design stamped at:** `" + testBlobSHA(designText) + "`\n## Tasks\n"
 		writeZeroOQFile(t, filepath.Join(root, "docs/design/d-plan.md"), planText)
-		p.items = []itemRow{
+		p.Items = []itemRow{
 			designItem,
 			{ItemID: "item-d-t1", DesignDoc: "docs/design/d.md", State: StateInQueue, Seat: "build"},
 		}
-		if got := p.questionState(designItem); got.reason != ReasonWaitsOnPieces {
+		if got := p.QuestionState(designItem); got.Reason != ReasonWaitsOnPieces {
 			t.Fatalf("questionState with unfinished piece = %+v, want %q", got, ReasonWaitsOnPieces)
 		}
 	})
 
 	t.Run("all companion pieces finished clears waits-on-pieces", func(t *testing.T) {
-		p.items = []itemRow{
+		p.Items = []itemRow{
 			designItem,
 			{ItemID: "item-d-t1", DesignDoc: "docs/design/d.md", State: StateLanded, Seat: "build"},
 			{ItemID: "item-d-t2", DesignDoc: "docs/design/d.md", State: "resolved-elsewhere", Seat: "build"},
 		}
-		if got := p.questionState(designItem); got.reason != "" {
+		if got := p.QuestionState(designItem); got.Reason != "" {
 			t.Fatalf("questionState with all pieces finished = %+v, want empty", got)
 		}
 	})

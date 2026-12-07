@@ -391,7 +391,7 @@ func TestConflictDecisionHistoricalFallbackWithoutMover(t *testing.T) {
 		DesignRunID: "run-design-1",
 		Mover:       "",
 	}
-	d := p.conflictDecision(itemRow{ItemID: "item-1"}, c)
+	d := p.ConflictDecision(itemRow{ItemID: "item-1"}, c)
 	if d.Reason != ReasonConflictOwner || d.Seat != "owner" || d.DeferredBy != "run-design-1" {
 		t.Fatalf("historical fallback = %+v", d)
 	}
@@ -401,12 +401,12 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 	t.Parallel()
 	p := &planner{}
 	c := item.Conflict{ConflictID: "conflict-1", ItemID: "item-1", RunID: "run-1", Status: "whale", WaitingOn: "whale", Mover: "whale", DesignRunID: "run-design-1"}
-	d := p.conflictDecision(itemRow{ItemID: "item-1"}, c)
+	d := p.ConflictDecision(itemRow{ItemID: "item-1"}, c)
 	if d.Reason != ReasonConflictWhale || d.Seat != "whale" || d.DeferredBy != "run-design-1" || d.Reason == ReasonConflictOwner {
 		t.Fatalf("whale conflict decision = %+v", d)
 	}
 	ownerConflict := item.Conflict{ConflictID: "conflict-2", ItemID: "item-1", RunID: "run-1", Status: "owner", WaitingOn: "owner", Mover: "owner", DesignRunID: "run-design-1"}
-	od := p.conflictDecision(itemRow{ItemID: "item-1"}, ownerConflict)
+	od := p.ConflictDecision(itemRow{ItemID: "item-1"}, ownerConflict)
 	if od.Reason != ReasonConflictOwner || od.Seat != "owner" || od.DeferredBy != "run-design-1" {
 		t.Fatalf("owner conflict decision with mover = %+v", od)
 	}
@@ -418,19 +418,19 @@ func TestConflictHoldsBehindUnlandedBlockedByDependency(t *testing.T) {
 	t.Parallel()
 	lanes := []string{"lane-1"}
 	p := &planner{
-		tick:       Pass{AvailableLanes: &lanes},
-		policy:     &Policy{Seats: map[string]string{"build": "fixture", "design": "designer"}, Backends: map[string]Backend{"fixture": {Adapter: "fixture"}, "designer": {Adapter: "fixture"}}},
-		itemStates: map[string]string{"dep": StateBlocked},
-		conflicts: map[string]item.Conflict{"item-a": {ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1",
+		Tick:       Pass{AvailableLanes: &lanes},
+		Policy:     &Policy{Seats: map[string]string{"build": "fixture", "design": "designer"}, Backends: map[string]Backend{"fixture": {Adapter: "fixture"}, "designer": {Adapter: "fixture"}}},
+		ItemStates: map[string]string{"dep": StateBlocked},
+		Conflicts: map[string]item.Conflict{"item-a": {ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1",
 			BodyRef: "docs/x.md#a", Text: "# run report", WaitingOn: "design", Status: "raised"}},
-		held: map[string]bool{}, assigned: map[string]bool{},
+		Held: map[string]bool{}, Assigned: map[string]bool{},
 	}
 	row := itemRow{ItemID: "item-a", State: StateBlocked}
-	d := p.decide(row, []itemEdge{{Target: "dep", Kind: "blocked_by"}})
+	d := p.Decide(row, []itemEdge{{Target: "dep", Kind: "blocked_by"}})
 	if d.Action != ActionHold || d.Reason != ReasonBlocked || d.RunRequest != nil {
 		t.Fatalf("decision = %+v, want hold on %s with no dispatch", d, ReasonBlocked)
 	}
-	d = p.decide(row, nil)
+	d = p.Decide(row, nil)
 	if d.Action != ActionDispatch {
 		t.Fatalf("without the dependency decision = %+v, want the design dispatch", d)
 	}

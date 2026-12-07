@@ -53,21 +53,21 @@ func TestOverBudgetThrottleHoldsOrdinaryItemsOnSlowPackage(t *testing.T) {
 	}
 
 	p := &planner{
-		root:       root,
-		definition: &def,
-		items:      []itemRow{slowItem, ordinarySlowPkg, ordinaryOtherPkg, expressSlowPkg},
+		Root:       root,
+		Definition: &def,
+		Items:      []itemRow{slowItem, ordinarySlowPkg, ordinaryOtherPkg, expressSlowPkg},
 	}
 
-	if got := p.overBudgetThrottle(ordinarySlowPkg); got != slowItem.ItemID {
+	if got := p.OverBudgetThrottle(ordinarySlowPkg); got != slowItem.ItemID {
 		t.Fatalf("overBudgetThrottle(ordinarySlowPkg) = %q, want %q", got, slowItem.ItemID)
 	}
-	if got := p.overBudgetThrottle(slowItem); got != "" {
+	if got := p.OverBudgetThrottle(slowItem); got != "" {
 		t.Fatalf("overBudgetThrottle(slowItem) = %q, want empty", got)
 	}
-	if got := p.overBudgetThrottle(ordinaryOtherPkg); got != "" {
+	if got := p.OverBudgetThrottle(ordinaryOtherPkg); got != "" {
 		t.Fatalf("overBudgetThrottle(ordinaryOtherPkg) = %q, want empty", got)
 	}
-	if got := p.overBudgetThrottle(expressSlowPkg); got != "" {
+	if got := p.OverBudgetThrottle(expressSlowPkg); got != "" {
 		t.Fatalf("overBudgetThrottle(expressSlowPkg) = %q, want empty", got)
 	}
 }

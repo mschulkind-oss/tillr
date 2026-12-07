@@ -16,11 +16,11 @@ import (
 // judge and obstacle holds, a boundary refusal of a later writing piece of a multi-piece
 // workflow keeps the pieces before it: the retried piece starts from the item's kept head,
 // replayed onto the trunk when the trunk moved (keptPieceCandidate).
-func (p *planner) operatorRetryCandidate(itemID, runID string) *RetryCandidate {
-	if c := p.retryCandidate(itemID, runID); c != nil {
+func operatorRetryCandidate(p *planner, itemID, runID string) *RetryCandidate {
+	if c := retryCandidate(p, itemID, runID); c != nil {
 		return c
 	}
-	return p.keptPieceCandidate(itemID, runID)
+	return keptPieceCandidate(p, itemID, runID)
 }
 
 // keptPieceCandidate answers the kept work of a writing piece, after the first, that the
@@ -28,24 +28,24 @@ func (p *planner) operatorRetryCandidate(itemID, runID string) *RetryCandidate {
 // and the piece's own start, so the boundary measures only the retried piece again. Nil
 // keeps the earlier answer — a fresh attempt — when the run was not such a piece or its
 // commits are gone.
-func (p *planner) keptPieceCandidate(itemID, runID string) *RetryCandidate {
-	e, ok := p.history.endings[runID]
-	if !ok || e.Step != RefusalFence || e.Restart || (e.ItemID != "" && e.ItemID != itemID) || p.documentRoot == "" {
+func keptPieceCandidate(p *planner, itemID, runID string) *RetryCandidate {
+	e, ok := p.History.Endings[runID]
+	if !ok || e.Step != RefusalFence || e.Restart || (e.ItemID != "" && e.ItemID != itemID) || p.DocumentRoot == "" {
 		return nil
 	}
-	d := p.inputDecision(runID)
+	d := p.InputDecision(runID)
 	if d.Workflow == nil || d.NodeIndex <= 0 || d.NodeIndex >= len(d.Workflow.Stages) || d.Workflow.Stages[d.NodeIndex].Access != "write" {
 		return nil
 	}
 	git := func(args ...string) string {
-		raw, err := exec.Command("git", append([]string{"-C", p.documentRoot}, args...)...).Output()
+		raw, err := exec.Command("git", append([]string{"-C", p.DocumentRoot}, args...)...).Output()
 		if err != nil {
 			return ""
 		}
 		return strings.TrimSpace(string(raw))
 	}
 	runFile := func(name string) string {
-		raw, _ := os.ReadFile(filepath.Join(RunDir(p.documentRoot, runID), name))
+		raw, _ := os.ReadFile(filepath.Join(RunDir(p.DocumentRoot, runID), name))
 		return strings.TrimSpace(string(raw))
 	}
 	head := git("rev-parse", "--verify", "--quiet", pinRef(runID)+"^{commit}")
@@ -65,29 +65,29 @@ func (p *planner) keptPieceCandidate(itemID, runID string) *RetryCandidate {
 	}
 	// The kept pieces must be a line from the item base through the piece's start.
 	for _, pair := range [][2]string{{base, nodeBase}, {nodeBase, head}} {
-		if exec.Command("git", "-C", p.documentRoot, "merge-base", "--is-ancestor", pair[0], pair[1]).Run() != nil {
+		if exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", pair[0], pair[1]).Run() != nil {
 			return nil
 		}
 	}
 	c := &RetryCandidate{RunID: runID, Cause: e.Step, Detail: e.Detail, BaseSHA: base, HeadSHA: head, Available: true}
 	c.WorkerSession = &WorkerSession{RunID: runID, Workflow: d.Workflow, NodeIndex: d.NodeIndex, NodeBaseSHA: nodeBase, Attempt: d.Attempt, BaseSHA: base, HeadSHA: head}
 	tip := ""
-	if p.tick.StartRefs != nil {
-		tip = p.tick.StartRefs.Tip
+	if p.Tick.StartRefs != nil {
+		tip = p.Tick.StartRefs.Tip
 	}
 	if tip == "" {
-		tip = git("rev-parse", "--verify", "--quiet", trunkBranchFor(p.documentRoot)+"^{commit}")
+		tip = git("rev-parse", "--verify", "--quiet", trunkBranchFor(p.DocumentRoot)+"^{commit}")
 	}
-	if tip == "" || tip == base || exec.Command("git", "-C", p.documentRoot, "merge-base", "--is-ancestor", tip, base).Run() == nil {
+	if tip == "" || tip == base || exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", tip, base).Run() == nil {
 		return c
 	}
 	// The trunk moved past the kept work's base: replay the earlier pieces, then the
 	// refused piece, so the piece's start is still the earlier pieces' replayed head.
 	ctx := context.Background()
-	replayedBase, conflict, err := joinmerge.ReplayRange(ctx, p.documentRoot, base, nodeBase, tip)
+	replayedBase, conflict, err := joinmerge.ReplayRange(ctx, p.DocumentRoot, base, nodeBase, tip)
 	replayedHead := ""
 	if err == nil && len(conflict) == 0 {
-		replayedHead, conflict, err = joinmerge.ReplayRange(ctx, p.documentRoot, nodeBase, head, replayedBase)
+		replayedHead, conflict, err = joinmerge.ReplayRange(ctx, p.DocumentRoot, nodeBase, head, replayedBase)
 	}
 	if err != nil {
 		return nil
@@ -103,11 +103,11 @@ func (p *planner) keptPieceCandidate(itemID, runID string) *RetryCandidate {
 	return c
 }
 
-func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
-	e := p.history.endings[runID]
+func retryCandidate(p *planner, itemID, runID string) *RetryCandidate {
+	e := p.History.Endings[runID]
 	// Only a recorded judge refusal or obstacle hold restores candidate work.
 	// A no-op can carry an unchanged refused head without being an obstacle.
-	hold, held := p.history.obstacleEndings[runID]
+	hold, held := p.History.ObstacleEndings[runID]
 	held = held && hold.ItemID == itemID
 	if e.Restart || e.Step == RefusalReverted || e.Step == RefusalLiveRun || (!held && e.Step != ReasonEvalFailed) {
 		return nil
@@ -123,10 +123,10 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 	}
 	if c.WorkerSession == nil {
 		writer := runID
-		if id := p.history.judgeWriters[runID]; id != "" {
+		if id := p.History.JudgeWriters[runID]; id != "" {
 			writer = id
 		}
-		if d := p.inputDecision(writer); d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "write" {
+		if d := p.InputDecision(writer); d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "write" {
 			c.WorkerSession = &WorkerSession{RunID: writer, Workflow: d.Workflow, NodeIndex: d.NodeIndex, NodeBaseSHA: d.NodeBaseSHA, Attempt: d.Attempt, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA}
 		}
 	}
@@ -135,10 +135,10 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 	}
 	if c.BaseSHA != "" && c.HeadSHA != "" && c.BaseSHA != c.HeadSHA {
 		catFileCommit := func(sha string) error {
-			if _, ferr, handled := boundaryPkg.RevParseFast(p.documentRoot, "cat-file", "-e", sha+"^{commit}"); handled {
+			if _, ferr, handled := boundaryPkg.RevParseFast(p.DocumentRoot, "cat-file", "-e", sha+"^{commit}"); handled {
 				return ferr
 			}
-			return exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", sha+"^{commit}").Run()
+			return exec.Command("git", "-C", p.DocumentRoot, "cat-file", "-e", sha+"^{commit}").Run()
 		}
 		baseErr := catFileCommit(c.BaseSHA)
 		headErr := catFileCommit(c.HeadSHA)

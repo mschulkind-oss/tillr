@@ -35,16 +35,6 @@ type repeatedUnfixedBriefContext struct {
 // verdictComparison records advisory S2/S3/S4 readings comparing a not-done
 // verdict against the immediately preceding verify-not-done refusal on the same item.
 // Per P7 / D-SP15 these readings are displayed and stored only; nothing routes on them.
-type verdictComparison struct {
-	PreviousRunID        string `json:"previous_run_id,omitempty"`
-	AllEarlierFixed      bool   `json:"all_earlier_fixed"`
-	NewFindingAtNewPlace bool   `json:"new_finding_at_new_place"`
-	NewFindingAfterFix   bool   `json:"new_finding_after_fix"`
-	FilesDelta           *int64 `json:"files_delta,omitempty"`
-	AddedLinesDelta      *int64 `json:"added_lines_delta,omitempty"`
-	RepairGrowing        bool   `json:"repair_growing"`
-	HasUnexaminedPaths   bool   `json:"has_unexamined_paths"`
-}
 
 // A file-scoped finding compares the cited paths, not commit metadata or unrelated
 // files. Without explicit file evidence, only equality of the whole judged tree

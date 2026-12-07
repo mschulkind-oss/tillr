@@ -227,22 +227,22 @@ func TestExpressDefinitionAndCommentsStaySeparate(t *testing.T) {
 func TestExpressFallbackAndOrdinaryIsolation(t *testing.T) {
 	t.Parallel()
 	for _, held := range [][]string{nil, {"express-1"}, {"lane-1"}, {"express-1", "lane-1"}} {
-		p := planner{tick: Pass{AvailableLanes: &[]string{"lane-1", "express-1", "desk-doc"}}, held: map[string]bool{}, assigned: map[string]bool{}}
+		p := planner{Tick: Pass{AvailableLanes: &[]string{"lane-1", "express-1", "desk-doc"}}, Held: map[string]bool{}, Assigned: map[string]bool{}}
 		for _, lane := range held {
-			p.held[lane] = true
+			p.Held[lane] = true
 		}
-		lane, ok := p.freeLane(true)
+		lane, ok := p.FreeLane(true)
 		want := "express-1"
-		if p.held[want] {
+		if p.Held[want] {
 			want = "lane-1"
 		}
-		if p.held[want] {
+		if p.Held[want] {
 			want = ""
 		}
 		if ok != (want != "") || lane != want {
 			t.Fatalf("held=%v: %s %t want %s", held, lane, ok, want)
 		}
-		lane, _ = p.freeLane()
+		lane, _ = p.FreeLane()
 		if strings.HasPrefix(lane, "express-") || strings.HasPrefix(lane, "desk-") {
 			t.Fatalf("ordinary got %s", lane)
 		}

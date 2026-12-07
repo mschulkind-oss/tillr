@@ -7,9 +7,13 @@ import (
 
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -22,6 +26,49 @@ func init() {
 		return f.Detail, err
 	})
 	internalplanner.RegisterPausedPendingWork(pausedPendingWork)
+	internalplanner.RegisterReadBuildStamp(ReadBuildStamp)
+	internalplanner.RegisterCommandRequest(commandRequest)
+	internalplanner.RegisterDesignContinuationWork(designContinuationWork)
+	internalplanner.RegisterObjectorHeadStale(objectorHeadStale)
+	internalplanner.RegisterConflictAnswerSkipsObjectorHead(conflictAnswerSkipsObjectorHead)
+	internalplanner.RegisterReturnedBrief(returnedBrief)
+	internalplanner.RegisterIsTransientRetryFault(isTransientRetryFault)
+	internalplanner.RegisterWorkHasUnfinishedRun(workHasUnfinishedRun)
+	internalplanner.RegisterOperatorFinishedLanding(operatorFinishedLanding)
+	internalplanner.RegisterTerminalSettlementExcept(terminalSettlementExcept)
+	internalplanner.RegisterTestFixHeldWait(testFixHeldWait)
+	internalplanner.RegisterCandidateHeldWait(candidateHeldWait)
+	internalplanner.RegisterPieceScopeReturn(pieceScopeReturn)
+	internalplanner.RegisterReadOnlyBoundaryReturn(readOnlyBoundaryReturn)
+	internalplanner.RegisterReadPendingVerifyRepeatedUnfixedForItems(readPendingVerifyRepeatedUnfixedForItems)
+	internalplanner.RegisterVerifyBuildReturn(verifyBuildReturn)
+	internalplanner.RegisterVerifyNoVerdictReturn(verifyNoVerdictReturn)
+	internalplanner.RegisterGateBuildReturn(gateBuildReturn)
+	internalplanner.RegisterConflictBuildReturn(conflictBuildReturn)
+	internalplanner.RegisterWorkerSessionReason(workerSessionReason)
+	internalplanner.RegisterBuildStageForGateReturn(buildStageForGateReturn)
+	internalplanner.RegisterBuildStageForConflictReturn(buildStageForConflictReturn)
+	internalplanner.RegisterSelectWorkflow(selectWorkflow)
+	internalplanner.RegisterConflictDesignWorkflow(conflictDesignWorkflow)
+	internalplanner.RegisterEvaluatorNode(evaluatorNode)
+	internalplanner.RegisterCommandNodeHold(commandNodeHold)
+	internalplanner.RegisterLiveFirstSegmentWorker(liveFirstSegmentWorker)
+	internalplanner.RegisterLiveDrainingWorker(liveDrainingWorker)
+	internalplanner.RegisterPendingDecisionExcept(pendingDecisionExcept)
+	internalplanner.RegisterLiveForksForItems(liveForksForItems)
+	internalplanner.RegisterReconstructSplitCallWorkflow(reconstructSplitCallWorkflow)
+	internalplanner.RegisterReconstructSplitCallWorkerSession(reconstructSplitCallWorkerSession)
+	internalplanner.RegisterWorkflowHasPlanStage(workflowHasPlanStage)
+	internalplanner.RegisterConflictDecision(conflictDecision)
+	internalplanner.RegisterTriageDecision(triageDecision)
+	internalplanner.RegisterOperatorRetryCandidate(operatorRetryCandidate)
+	internalplanner.RegisterRetryCandidate(retryCandidate)
+	internalplanner.RegisterSplitCallDecision(splitCallDecision)
+	internalplanner.RegisterRepeatedUnfixedDecision(repeatedUnfixedDecision)
+	internalplanner.RegisterRewriteCallDecision(rewriteCallDecision)
+	internalplanner.RegisterLeftUndoneDecision(leftUndoneDecision)
+	internalplanner.RegisterNeedsFilingRead(needsFilingRead)
+	internalplanner.RegisterFilingReadDecision(filingReadDecision)
 }
 
 const (
@@ -53,11 +100,22 @@ type (
 	pendingHistoryState   = internalplanner.PendingHistoryState
 	pendingFoldMeta       = internalplanner.PendingFoldMeta
 	rawLaneRow            = internalplanner.RawLaneRow
+	Planner               = internalplanner.Planner
+	planner               = internalplanner.Planner
+	plannedFork           = internalplanner.PlannedFork
+	planDetails           = internalplanner.PlanDetails
+	runHistory            = internalplanner.RunHistory
+	retry                 = internalplanner.Retry
+	itemEdge              = internalplanner.ItemEdge
+	refusalPayload        = internalplanner.RefusalPayload
+	verdictComparison     = internalplanner.VerdictComparison
 )
 
 var (
 	pendingHistoryKinds = internalplanner.PendingHistoryKinds
 	pendingFolds        = &internalplanner.PendingFolds
+	planDefinitionCalls = internalplanner.PlanDefinitionCalls
+	planItemsHook       = internalplanner.PlanItemsHook
 )
 
 func newPendingHistoryState() *pendingHistoryState { return internalplanner.NewPendingHistoryState() }
@@ -256,4 +314,118 @@ func candidateHasFailedVerdict(r *store.Reader, runID string) (bool, error) {
 }
 func appendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*pendingWork, exclusiveByID, gateRunsSeen map[string]bool, activeExclusive, busyBlockers *[]exclusiveBlocker) error {
 	return internalplanner.AppendStoreGateBlockers(r, cutoffMS, byRun, exclusiveByID, gateRunsSeen, activeExclusive, busyBlockers)
+}
+func Plan(r *store.Reader, tick Pass, pol *Policy, questions QuestionSource) ([]record.Envelope, error) {
+	return internalplanner.Plan(r, tick, pol, questions)
+}
+func policyHasBackend(pol *Policy, backend string) bool {
+	return internalplanner.PolicyHasBackend(pol, backend)
+}
+func activeLeases(r *store.Reader, now time.Time, lanes []string) ([]LaneLease, error) {
+	return internalplanner.ActiveLeases(r, now, lanes)
+}
+func activeLeasesExcept(r *store.Reader, now time.Time, lanes []string, exceptLane, exceptRunID string) ([]LaneLease, error) {
+	return internalplanner.ActiveLeasesExcept(r, now, lanes, exceptLane, exceptRunID)
+}
+func backendMissingReason(seat, backend string) string {
+	return internalplanner.BackendMissingReason(seat, backend)
+}
+func companionSlug(design string) string { return internalplanner.CompanionSlug(design) }
+func designSlug(design string) string    { return internalplanner.DesignSlug(design) }
+func edgesNameAny(edges []itemEdge, set map[string]bool) bool {
+	return internalplanner.EdgesNameAny(edges, set)
+}
+func identifyDecision(d *Decision) { internalplanner.IdentifyDecision(d) }
+func indexPriorRuns(priors map[string][]priorRun) (map[string]AttemptClass, map[string]string) {
+	return internalplanner.IndexPriorRuns(priors)
+}
+func isMechanicDecision(d Decision, row itemRow) bool {
+	return internalplanner.IsMechanicDecision(d, row)
+}
+func isPreVerifyS1Refusal(e refusalPayload) bool { return internalplanner.IsPreVerifyS1Refusal(e) }
+func itemFence(allowed []string) []string        { return internalplanner.ItemFence(allowed) }
+func mayMaskPendingWorker(d Decision) bool       { return internalplanner.MayMaskPendingWorker(d) }
+func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wait item.WaitingOn, attempt int) Decision {
+	return internalplanner.NamedWaitHold(def, hold, id, wait, attempt)
+}
+func overrideIDs(pol *Policy) []string { return internalplanner.OverrideIDs(pol) }
+func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	return internalplanner.PlanDefinitionWith(readTx, singleReader, tick, pol, questions, def)
+}
+func planWithDetails(r *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+	return internalplanner.PlanWithDetails(r, tick, pol, questions, def, details)
+}
+func plannerDocumentKey(root, doc string) string {
+	return internalplanner.PlannerDocumentKey(root, doc)
+}
+func promoteBlockersWithWorks(r *store.Reader, items []itemRow, edges map[string][]itemEdge, works map[string]*pendingWork, def definition.Definition) ([]itemRow, error) {
+	return internalplanner.PromoteBlockersWithWorks(r, items, edges, works, def)
+}
+func readAttemptInputs(r *store.Reader, hasNodes bool, id string, priors []priorRun, byRun map[string]*pendingWork) (int, int, error) {
+	return internalplanner.ReadAttemptInputs(r, hasNodes, id, priors, byRun)
+}
+func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge, error) {
+	return internalplanner.ReadEdgesForItems(r, itemIDs)
+}
+func readItemEdges(r *store.Reader, itemID string) ([]itemEdge, error) {
+	return internalplanner.ReadItemEdges(r, itemID)
+}
+func readItems(r *store.Reader) ([]itemRow, error) { return internalplanner.ReadItems(r) }
+func readLanes(r *store.Reader, now time.Time) (map[string]bool, error) {
+	return internalplanner.ReadLanes(r, now)
+}
+func readMissingItemStates(r *store.Reader, states map[string]string, candidateIDs []string) error {
+	return internalplanner.ReadMissingItemStates(r, states, candidateIDs)
+}
+func readMissingItemStatesAndFindings(r *store.Reader, states map[string]string, findings map[string]bool, candidateIDs []string) error {
+	return internalplanner.ReadMissingItemStatesAndFindings(r, states, findings, candidateIDs)
+}
+func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...string) ([]itemRow, error) {
+	return internalplanner.ReadOpenItems(r, def, extraIDs...)
+}
+func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
+	return internalplanner.ReadOpenRunIDs(r, itemIDs)
+}
+func readReplacesMap(r *store.Reader) (map[string]string, error) {
+	return internalplanner.ReadReplacesMap(r)
+}
+func readRunHistory(r *store.Reader) (runHistory, error) {
+	return internalplanner.ReadRunHistory(r)
+}
+func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHistory, error) {
+	return internalplanner.ReadRunHistoryForItems(r, itemIDs, runIDs)
+}
+func readRunIDs(r *store.Reader, itemID string) ([]string, error) {
+	return internalplanner.ReadRunIDs(r, itemID)
+}
+func resolveReplacedEdges(def definition.Definition, states map[string]string, findings map[string]bool, replaces map[string]string, edges map[string][]itemEdge) map[string][]itemEdge {
+	return internalplanner.ResolveReplacedEdges(def, states, findings, replaces, edges)
+}
+func resolveReplacedTarget(def definition.Definition, states map[string]string, findings map[string]bool, replaces map[string]string, target string) string {
+	return internalplanner.ResolveReplacedTarget(def, states, findings, replaces, target)
+}
+func stamp(at time.Time) string { return internalplanner.Stamp(at) }
+func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) (string, error) {
+	return internalplanner.CheckHoldRepeatDigest(r, itemID, headSHA)
+}
+func computeAttemptInputs(id string, count int, priors []priorRun, ids []string, byRun map[string]*pendingWork) (int, int) {
+	return internalplanner.ComputeAttemptInputs(id, count, priors, ids, byRun)
+}
+func pickDesigner(latest *lastDesigner, saved []*lastDesigner, req *run.Request) *lastDesigner {
+	return internalplanner.PickDesigner(latest, saved, req)
+}
+func planDefinition(r *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	return internalplanner.PlanDefinition(r, tick, pol, questions, def)
+}
+func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEdge, def definition.Definition) ([]itemRow, error) {
+	return internalplanner.PromoteBlockers(r, items, edges, def)
+}
+func readAllRunIDs(r *store.Reader) (map[string][]string, error) {
+	return internalplanner.ReadAllRunIDs(r)
+}
+func readEdges(r *store.Reader) (map[string][]itemEdge, error) {
+	return internalplanner.ReadEdges(r)
+}
+func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
+	return internalplanner.ReadLandedAttemptsForItems(r, itemIDs)
 }

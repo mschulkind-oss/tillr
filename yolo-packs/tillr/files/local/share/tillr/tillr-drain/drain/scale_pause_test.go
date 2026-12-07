@@ -14,17 +14,17 @@ import (
 
 func TestExpressLimitZeroIsBindingOnlyWhenSet(t *testing.T) {
 	t.Parallel()
-	p := &planner{tick: Pass{ItemWorktrees: true, ExpressLimitSet: true}, runningAgentLimit: 3}
-	if p.ordinaryAgentSlotOpen(true, false, "") {
+	p := &planner{Tick: Pass{ItemWorktrees: true, ExpressLimitSet: true}, RunningAgentLimit: 3}
+	if p.OrdinaryAgentSlotOpen(true, false, "") {
 		t.Fatal("an express start was allowed under a saved express target of 0")
 	}
-	if !p.laneShort {
+	if !p.LaneShort {
 		t.Fatal("a refused express start did not record the capacity shortfall")
 	}
-	if !p.ordinaryAgentSlotOpen(true, true, "") {
+	if !p.OrdinaryAgentSlotOpen(true, true, "") {
 		t.Fatal("an express command run was held by the express target")
 	}
-	if !p.ordinaryAgentSlotOpen(false, false, "") {
+	if !p.OrdinaryAgentSlotOpen(false, false, "") {
 		t.Fatal("an ordinary start was held by the express target")
 	}
 }

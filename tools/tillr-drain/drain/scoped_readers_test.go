@@ -313,7 +313,7 @@ func TestReadPendingHistoryAndLiveForksForItems(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(forks) != 1 || forks[0].itemID != "item-held-on-lane" || forks[0].fork != "pi" {
+		if len(forks) != 1 || forks[0].ItemID != "item-held-on-lane" || forks[0].Fork != "pi" {
 			t.Fatalf("liveForksForItems = %+v, want [{item-held-on-lane pi}]", forks)
 		}
 		return nil

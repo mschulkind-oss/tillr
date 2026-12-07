@@ -117,25 +117,25 @@ func TestJudgeRetryUsesOnlyItsRecordedLatestWriter(t *testing.T) {
 	t.Parallel()
 	for _, latest := range []string{"writer", "newer"} {
 		p := planner{
-			latest:  map[string]string{"item": "writer"},
-			retries: map[string]retryRow{"item": {RetryID: "retry", SupersedesRunID: "judge"}},
-			history: runHistory{endings: map[string]refusalPayload{"judge": {ItemID: "item", Step: ReasonEvalFailed}}, judgeWriters: map[string]string{"judge": "writer"}, judged: map[string]bool{"judge": true}, gateResults: map[string]string{"judge": "fail"}},
+			Latest:  map[string]string{"item": "writer"},
+			Retries: map[string]retryRow{"item": {RetryID: "retry", SupersedesRunID: "judge"}},
+			History: runHistory{Endings: map[string]refusalPayload{"judge": {ItemID: "item", Step: ReasonEvalFailed}}, JudgeWriters: map[string]string{"judge": "writer"}, Judged: map[string]bool{"judge": true}, GateResults: map[string]string{"judge": "fail"}},
 		}
-		p.latest["item"] = latest
-		got := p.retryFor("item")
+		p.Latest["item"] = latest
+		got := p.RetryFor("item")
 		if latest == "newer" {
 			if got != nil {
 				t.Fatal("judge authorization outlived its writer")
 			}
 			continue
 		}
-		if got == nil || got.supersedesRunID != "judge" || got.refusal != ReasonRetryJudged {
+		if got == nil || got.SupersedesRunID != "judge" || got.Refusal != ReasonRetryJudged {
 			t.Fatalf("authorization lost attribution or ack rule: %+v", got)
 		}
-		r := p.retries["item"]
+		r := p.Retries["item"]
 		r.Acknowledge = RetryAckGateFailed
-		p.retries["item"] = r
-		if got := p.retryFor("item"); got == nil || got.refusal != "" {
+		p.Retries["item"] = r
+		if got := p.RetryFor("item"); got == nil || got.Refusal != "" {
 			t.Fatalf("acknowledged judge authorization refused: %+v", got)
 		}
 	}
@@ -172,13 +172,13 @@ func TestRetryStagingPreservesDirtyCandidateAndTrunkLanes(t *testing.T) {
 
 func TestRetryCandidateDoesNotRestoreUnrelatedRefusals(t *testing.T) {
 	for _, cause := range []string{RefusalNoOp, RefusalGate, RefusalFence, RefusalLand, RefusalConflict, RefusalReverted} {
-		p := planner{history: runHistory{endings: map[string]refusalPayload{"old": {Step: cause, BaseSHA: "base", HeadSHA: "head"}}}}
-		if got := p.retryCandidate("item", "old"); got != nil {
+		p := planner{History: runHistory{Endings: map[string]refusalPayload{"old": {Step: cause, BaseSHA: "base", HeadSHA: "head"}}}}
+		if got := p.RetryCandidate("item", "old"); got != nil {
 			t.Fatalf("restored unrelated %s: %+v", cause, got)
 		}
 	}
-	p := planner{history: runHistory{endings: map[string]refusalPayload{"old": {Step: ReasonEvalFailed, Restart: true, BaseSHA: "base", HeadSHA: "head"}}}}
-	if got := p.retryCandidate("item", "old"); got != nil {
+	p := planner{History: runHistory{Endings: map[string]refusalPayload{"old": {Step: ReasonEvalFailed, Restart: true, BaseSHA: "base", HeadSHA: "head"}}}}
+	if got := p.RetryCandidate("item", "old"); got != nil {
 		t.Fatalf("restored deliberate restart: %+v", got)
 	}
 }

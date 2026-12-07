@@ -316,17 +316,17 @@ func TestReadLandedAttemptsAndPostLandingAttemptFor(t *testing.T) {
 		t.Fatalf("landed = %+v, want item-a=2 item-b=4 item-c=0", landed)
 	}
 
-	p := &planner{landedAttempts: landed}
-	if got := p.postLandingAttemptFor("item-a", 3); got != 1 {
+	p := &planner{LandedAttempts: landed}
+	if got := p.PostLandingAttemptFor("item-a", 3); got != 1 {
 		t.Fatalf("item-a attempt 3 post-landing = %d, want 1", got)
 	}
-	if got := p.postLandingAttemptFor("item-a", 7); got != 5 {
+	if got := p.PostLandingAttemptFor("item-a", 7); got != 5 {
 		t.Fatalf("item-a attempt 7 post-landing = %d, want 5", got)
 	}
-	if got := p.postLandingAttemptFor("item-b", 5); got != 1 {
+	if got := p.PostLandingAttemptFor("item-b", 5); got != 1 {
 		t.Fatalf("item-b attempt 5 post-landing = %d, want 1", got)
 	}
-	if got := p.postLandingAttemptFor("item-c", 5); got != 5 {
+	if got := p.PostLandingAttemptFor("item-c", 5); got != 5 {
 		t.Fatalf("item-c attempt 5 post-landing = %d, want 5", got)
 	}
 }

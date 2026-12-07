@@ -516,18 +516,18 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	answer.Lanes = offered
 	answer.Draining = drainingLanes(works, configured)
 	details := planDetails{
-		maskedWorkers:       make(map[string]Decision),
-		works:               works,
-		designHistory:       designHistory,
-		conflicts:           conflicts,
-		items:               items,
-		itemIDs:             openItemIDs,
-		runIDs:              openRunIDs,
-		edges:               edges,
-		splits:              splits,
-		pendingSplitCalls:   pendingSplitCalls,
-		noSplitCalls:        noSplitCalls,
-		pendingRewriteCalls: pendingRewriteCalls,
+		MaskedWorkers:       make(map[string]Decision),
+		Works:               works,
+		DesignHistory:       designHistory,
+		Conflicts:           conflicts,
+		Items:               items,
+		ItemIDs:             openItemIDs,
+		RunIDs:              openRunIDs,
+		Edges:               edges,
+		Splits:              splits,
+		PendingSplitCalls:   pendingSplitCalls,
+		NoSplitCalls:        noSplitCalls,
+		PendingRewriteCalls: pendingRewriteCalls,
 	}
 	envs, err := planWithDetails(r, tick, policy, questions, def, &details)
 	if err != nil {
@@ -606,8 +606,8 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			places[it.ItemID] = len(places) + 1
 		}
 	}
-	itemFaults := details.faults
-	obstacleHolds := details.obstacleHolds
+	itemFaults := details.Faults
+	obstacleHolds := details.ObstacleHolds
 	landedItems, err := obstacles.LandedItemsFor(r, openItemIDs)
 	if err != nil {
 		return answer, readFailure(err)
@@ -637,9 +637,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		// attempt that actually ran instead, including when an independent wait
 		// masks a running replacement's decision. A continuation's persisted
 		// decision and any planned dispatch keep their own attempt and run ID.
-		next := details.nextOrdinals[it.ItemID]
+		next := details.NextOrdinals[it.ItemID]
 		work := works[it.ItemID]
-		if d.Action == ActionHold && !details.retryLaneWait[it.ItemID] && d.RunRequest == nil && next > 1 && d.Attempt == next &&
+		if d.Action == ActionHold && !details.RetryLaneWait[it.ItemID] && d.RunRequest == nil && next > 1 && d.Attempt == next &&
 			(work == nil || work.Done || work.Decision.Attempt != d.Attempt) {
 			d.Attempt = next - 1
 			identifyDecision(&d)
@@ -648,7 +648,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		var liveWorkers []reportedWorker
 		// A wait on the next dispatch, or the evaluator's retained handoff,
 		// can hide a worker that the local process scan cannot inspect.
-		pending, masked := details.maskedWorkers[it.ItemID]
+		pending, masked := details.MaskedWorkers[it.ItemID]
 		if !masked {
 			pending = d
 		}
@@ -757,13 +757,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		if d.Action == ActionHold && it.State == lc.Blocked && waiting != nil && waiting.Reason == ReasonIcebox {
 			d.Reason = ReasonIcebox
-			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
+			if entry, ok := details.IceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
 				d.Reason = fmt.Sprintf("icebox: %q in %s", entry.Title, entry.Roadmap)
 			}
 			d.DeferredBy = ""
 			d.From = "held"
 		} else if d.Action == ActionHold && isDesignItemRow(it) && isLoopWideHold(d.Reason) {
-			if docHold, ok := details.designDocHolds[it.ItemID]; ok {
+			if docHold, ok := details.DesignDocHolds[it.ItemID]; ok {
 				d.Reason = docHold.Reason
 				d.QuestionID = docHold.QuestionID
 				d.QuestionRefs = docHold.QuestionRefs
@@ -772,7 +772,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		}
 		class, where, mover := whyPresentation(d)
-		if c, w, m, ok, err := routeBoundaryNoSplit(r, d, details.noSplitCalls); err != nil {
+		if c, w, m, ok, err := routeBoundaryNoSplit(r, d, details.NoSplitCalls); err != nil {
 			return answer, err
 		} else if ok {
 			class, where, mover = c, w, m
@@ -796,7 +796,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.tableReason = row.Why
 		}
 		if d.Reason == ReasonIcebox || strings.HasPrefix(d.Reason, "icebox: ") {
-			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
+			if entry, ok := details.IceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
 				row.Mover = fmt.Sprintf("owner; move %q out of the Icebox in %s", entry.Title, entry.Roadmap)
 			} else if title, roadmap, ok := parseIceboxReason(d.Reason); ok {
 				row.Mover = fmt.Sprintf("owner; move %q out of the Icebox in %s", title, roadmap)
@@ -946,7 +946,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.WaitingOn = append(row.WaitingOn, "design run "+d.DeferredBy)
 			}
 		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done || (work.Candidate == nil && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID)):
-			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, details.retryLaneWait[it.ItemID])
+			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, details.RetryLaneWait[it.ItemID])
 			row.Why = exp.Why
 			row.tableReason = exp.TableReason
 			row.Mover = exp.Mover
@@ -959,7 +959,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				break
 			}
 			row.WaitingOn = append(row.WaitingOn, runs...)
-			if details.retryLaneWait[it.ItemID] {
+			if details.RetryLaneWait[it.ItemID] {
 				exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
 				row.Why = exp.Why
 				row.tableReason = exp.TableReason
@@ -982,7 +982,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			if len(runs) > 0 {
 				row.Mover = strings.Join(runs, ", ")
 			}
-		case d.Reason == ReasonNoLane && details.retryLaneWait[it.ItemID]:
+		case d.Reason == ReasonNoLane && details.RetryLaneWait[it.ItemID]:
 			lanes, laneLeases := offered, leases
 			if d.LaneID != "" {
 				lanes = []string{d.LaneID} // a retained candidate needs its own lane
@@ -996,7 +996,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
 			row.Why = exp.Why
 			row.tableReason = exp.TableReason
-			row.WaitingOn = laneWaitHolders(lanes, it.Express, busy, works, laneLeases, assigned, details.workerLanes)
+			row.WaitingOn = laneWaitHolders(lanes, it.Express, busy, works, laneLeases, assigned, details.WorkerLanes)
 			if len(row.WaitingOn) == 0 {
 				row.Why += ": no eligible lanes offered"
 				row.WaitingOn = append(row.WaitingOn, "offer an eligible lane with --lanes")
@@ -1099,7 +1099,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		case d.Reason == ReasonNoLane:
 			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
 				row.tableReason = "waiting for lane capacity (lanes out of rotation)"
-				row.WaitingOn = append(laneWaitHolders(offered, it.Express, busy, works, leases, assigned, details.workerLanes), excluded...)
+				row.WaitingOn = append(laneWaitHolders(offered, it.Express, busy, works, leases, assigned, details.WorkerLanes), excluded...)
 				row.Why = row.tableReason + ": " + strings.Join(row.WaitingOn, "; ")
 				break
 			}
@@ -1599,7 +1599,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					row.Mover = "design"
 				} else if d.Reason == ReasonQuestionRemoved {
 					row.Mover = actor + "; " + row.Mover
-				} else if !details.retryLaneWait[it.ItemID] || d.Reason != ReasonNoLane {
+				} else if !details.RetryLaneWait[it.ItemID] || d.Reason != ReasonNoLane {
 					row.Mover = actor + "; " + nextActorAction(row.Mover)
 				}
 				switch actor {
@@ -3186,7 +3186,7 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 func LoopHandlerRegistry() map[string]escalation.LoopHandler {
 	h := func(doc string, fn any) escalation.LoopHandler { return escalation.LoopHandler{Doc: doc, Fn: fn} }
 	return map[string]escalation.LoopHandler{
-		"drain:scheduleCapacity":          h("re-evaluate lane, desk, worktree and exclusivity availability on the next pass", (*planner).freeLaneForItem),
+		"drain:scheduleCapacity":          h("re-evaluate lane, desk, worktree and exclusivity availability on the next pass", (*planner).FreeLaneForItem),
 		"drain:dispatchReady":             h("stage and launch the next dispatch for a ready item", (*Loop).stageDispatches),
 		"drain:dispatchConflictFix":       h("dispatch the conflict repair on the retained candidate", (*Loop).conflictFix),
 		"drain:dispatchFilingRead":        h("settle the pre-worker filing flaw reader", (*Loop).settleFilingReadRun),
@@ -3199,7 +3199,7 @@ func LoopHandlerRegistry() map[string]escalation.LoopHandler {
 		"drain:settleGateReplay":          h("run the post-verdict trunk replay and settle it", (*Loop).runReplay),
 		"drain:settleTerminalRun":         h("settle a run whose item is already terminal", (*Loop).settleTerminalItem),
 		"drain:reapLaneChildren":          h("re-check recorded lane child processes", (*Loop).recheckLaneChildren),
-		"drain:waitUntilDue":              h("hold until the item's due time", (*planner).notDue),
+		"drain:waitUntilDue":              h("hold until the item's due time", (*planner).NotDue),
 		"drain:waitTrunkGreen":            h("refresh lane trunk-green proof", (*Loop).refreshLanesTrunkGreen),
 		"drain:proveTrunkOrFileFixer":     h("file the express trunk fixer", (*Loop).fileTrunkFixer),
 		"drain:awaitPriorRun":             h("reconcile the earlier loop's run before admission", (*Loop).reconcileBeforeAdmission),

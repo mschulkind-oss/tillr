@@ -39,7 +39,7 @@ func pathHeldRepo(t *testing.T, files map[string]string) (root, base, head strin
 }
 
 func pathHeldPlanner(works map[string]*pendingWork, states map[string]string) *planner {
-	return &planner{itemStates: states, works: works, latest: map[string]string{}, obstacleHolds: nil, tick: Pass{LoopHolds: map[string]string{}}}
+	return &planner{ItemStates: states, Works: works, Latest: map[string]string{}, ObstacleHolds: nil, Tick: Pass{LoopHolds: map[string]string{}}}
 }
 
 func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {
@@ -57,20 +57,20 @@ func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {
 		"item-c": {Done: true, Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
 	}
 	p := pathHeldPlanner(works, map[string]string{"item-a": ready, "item-b": ready, "item-c": ready})
-	p.seedLivePaths(items, works, map[string]ItemFault{"item-c": {}}, root)
+	p.SeedLivePaths(items, works, map[string]ItemFault{"item-c": {}}, root)
 
 	want := []string{"tools/tillr/foo.go", "yolo-packs/tillr/files/local/share/tillr/tillr/foo.go"}
-	if got := p.ownPaths["item-a"]; !slices.Equal(got, want) {
+	if got := p.OwnPaths["item-a"]; !slices.Equal(got, want) {
 		t.Fatalf("claim = %v, want %v (support-revision and web/dist are shared outputs)", got, want)
 	}
-	if _, ok := p.ownPaths["item-c"]; ok {
-		t.Fatalf("a parked item with no live run holds nothing: %v", p.ownPaths["item-c"])
+	if _, ok := p.OwnPaths["item-c"]; ok {
+		t.Fatalf("a parked item with no live run holds nothing: %v", p.OwnPaths["item-c"])
 	}
-	holder, contended := p.livePaths.Contended("item-b", 1, []string{"tools/tillr/foo.go", "tools/tillr/other.go"})
+	holder, contended := p.LivePaths.Contended("item-b", 1, []string{"tools/tillr/foo.go", "tools/tillr/other.go"})
 	if holder != "item-a" || !slices.Equal(contended, []string{"tools/tillr/foo.go"}) {
 		t.Fatalf("holder, contended = %q, %v", holder, contended)
 	}
-	if holder, _ := p.livePaths.Contended("item-b", 1, []string{"tools/tillr/other.go"}); holder != "" {
+	if holder, _ := p.LivePaths.Contended("item-b", 1, []string{"tools/tillr/other.go"}); holder != "" {
 		t.Fatalf("a disjoint item must not be held: %q", holder)
 	}
 }
@@ -172,15 +172,15 @@ func TestDesignDeskWithoutCommentsStaticClaims(t *testing.T) {
 	t.Parallel()
 	p := &planner{}
 	design := itemRow{ItemID: "item-design-x", DesignDoc: "docs/x.md", Seat: "plan"}
-	if got := p.staticClaims(design, Decision{}); !slices.Equal(got, []string{"docs/x.md", "docs/x-plan.md"}) {
+	if got := p.StaticClaims(design, Decision{}); !slices.Equal(got, []string{"docs/x.md", "docs/x-plan.md"}) {
 		t.Fatalf("mirrored design claims %v", got)
 	}
 	build := itemRow{ItemID: "item-t", DesignDoc: "docs/x.md", BodyRef: "docs/x-plan.md#t", Seat: "build"}
-	if got := p.staticClaims(build, Decision{}); len(got) != 0 {
+	if got := p.StaticClaims(build, Decision{}); len(got) != 0 {
 		t.Fatalf("a build task claims %v", got)
 	}
 	docs := itemRow{ItemID: "item-d", BodyRef: "docs/x-plan.md#t", Seat: "docs"}
-	if got := p.staticClaims(docs, Decision{}); !slices.Equal(got, []string{"docs/x-plan.md"}) {
+	if got := p.StaticClaims(docs, Decision{}); !slices.Equal(got, []string{"docs/x-plan.md"}) {
 		t.Fatalf("a docs item claims %v", got)
 	}
 }
@@ -194,20 +194,20 @@ func TestPieceWriteScopeClaimHoldsSecondItem(t *testing.T) {
 		{ItemID: "item-b", State: ready, Delivery: deliveryDecision{Kind: "repo", WritePaths: []string{"x.go"}}},
 	}
 	p := pathHeldPlanner(map[string]*pendingWork{}, map[string]string{})
-	p.items = items
-	p.seedLivePaths(items, map[string]*pendingWork{}, nil, root)
+	p.Items = items
+	p.SeedLivePaths(items, map[string]*pendingWork{}, nil, root)
 	d := Decision{}
-	claim := p.declaredClaims(items[1], d)
-	p.livePaths.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, p.declaredClaims(items[0], d))
-	if holder, contended := p.livePaths.Contended("item-b", 1, claim); holder != "item-a" || !slices.Equal(contended, []string{"x.go"}) {
+	claim := p.DeclaredClaims(items[1], d)
+	p.LivePaths.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, p.DeclaredClaims(items[0], d))
+	if holder, contended := p.LivePaths.Contended("item-b", 1, claim); holder != "item-a" || !slices.Equal(contended, []string{"x.go"}) {
 		t.Fatalf("holder, contended = %q, %v", holder, contended)
 	}
 	piece := Decision{Workflow: &Workflow{Stages: []WorkflowStage{{ID: "p", Access: "write", WriteScope: WorkflowScope{Paths: []string{"y.go"}}}}}}
-	if got := p.declaredClaims(items[1], piece); !slices.Equal(got, []string{"y.go"}) {
+	if got := p.DeclaredClaims(items[1], piece); !slices.Equal(got, []string{"y.go"}) {
 		t.Fatalf("a piece claims its exact write_scope: %v", got)
 	}
-	p.tick.ClassifyUnanchored = true
-	if !p.unanchored(items[0]) {
+	p.Tick.ClassifyUnanchored = true
+	if !p.Unanchored(items[0]) {
 		t.Fatal("an item with no static or committed path is unanchored")
 	}
 }
@@ -372,13 +372,13 @@ func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
 
 	exactPart := itemRow{ItemID: partID, Seat: "build"}
 	p := &planner{
-		root: root,
-		tick: Pass{ClassifyUnanchored: true},
-		items: []itemRow{
+		Root: root,
+		Tick: Pass{ClassifyUnanchored: true},
+		Items: []itemRow{
 			{ItemID: parentID, Delivery: deliveryDecision{Kind: "repo"}},
 			exactPart,
 		},
-		splitParts: map[string]item.SplitPartMembership{
+		SplitParts: map[string]item.SplitPartMembership{
 			partID: {
 				ParentID: parentID,
 				Label:    "p1",
@@ -390,7 +390,7 @@ func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
 		},
 	}
 
-	got := p.staticClaims(exactPart, Decision{})
+	got := p.StaticClaims(exactPart, Decision{})
 	want := []string{
 		"tools/tillr-item/item/split.go",
 		"yolo-packs/tillr/files/local/share/tillr/tillr-item/item/split.go",
@@ -399,22 +399,22 @@ func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("staticClaims = %v, want %v", got, want)
 	}
-	if p.unanchored(exactPart) {
+	if p.Unanchored(exactPart) {
 		t.Fatal("exact-file split part must not be unanchored")
 	}
-	if !p.splitPartSkipClassify(exactPart, nil) {
+	if !p.SplitPartSkipClassify(exactPart, nil) {
 		t.Fatal("expected classify skip when known == nil")
 	}
-	if !p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+	if !p.SplitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
 		t.Fatal("expected classify skip when parent recorded delivery.Kind == repo")
 	}
 
 	// Non-repo parent delivery must not skip classify when fork catalog is present.
-	p.items[0].Delivery = deliveryDecision{Kind: "both", Fork: "pi"}
-	if p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+	p.Items[0].Delivery = deliveryDecision{Kind: "both", Fork: "pi"}
+	if p.SplitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
 		t.Fatal("expected no classify skip when parent delivery is not repo")
 	}
-	p.items[0].Delivery = deliveryDecision{Kind: "repo"}
+	p.Items[0].Delivery = deliveryDecision{Kind: "repo"}
 
 	// Directory, glob, .., or empty paths fall back to unanchored classify.
 	for name, paths := range map[string][]string{
@@ -424,18 +424,18 @@ func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
 		"glob":      {"tools/tillr-item/*.go"},
 		"traversal": {"../outside.go"},
 	} {
-		p.splitParts[partID] = item.SplitPartMembership{
+		p.SplitParts[partID] = item.SplitPartMembership{
 			ParentID: parentID,
 			Label:    "p1",
 			Part:     item.SplitPart{Paths: paths},
 		}
-		if claims := p.staticClaims(exactPart, Decision{}); len(claims) != 0 {
+		if claims := p.StaticClaims(exactPart, Decision{}); len(claims) != 0 {
 			t.Errorf("%s: staticClaims = %v, want empty", name, claims)
 		}
-		if !p.unanchored(exactPart) {
+		if !p.Unanchored(exactPart) {
 			t.Errorf("%s: expected unanchored == true", name)
 		}
-		if p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+		if p.SplitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
 			t.Errorf("%s: expected no classify skip", name)
 		}
 	}

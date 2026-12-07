@@ -2220,8 +2220,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if hasTargetRow {
 				fork := targetRow.Delivery.ActiveFork()
 				for _, held := range heldForks {
-					if fork != "" && held.fork == fork && !(work != nil && (work.Ready || d.WorkflowRestart) && held.itemID == d.ItemID) && !(d.CycleResolution != "" && !held.live) {
-						return decline("fork "+fork+" is held by "+held.itemID, held.itemID+" to release fork "+fork)
+					if fork != "" && held.Fork == fork && !(work != nil && (work.Ready || d.WorkflowRestart) && held.ItemID == d.ItemID) && !(d.CycleResolution != "" && !held.Live) {
+						return decline("fork "+fork+" is held by "+held.ItemID, held.ItemID+" to release fork "+fork)
 					}
 				}
 			}
@@ -4424,34 +4424,34 @@ func liveForksForItems(r *store.Reader, at time.Time, works map[string]*pendingW
 			}
 		}
 		seen[id] = true
-		out = append(out, plannedFork{itemID: id, fork: forks[id], live: liveItems[id]})
+		out = append(out, plannedFork{ItemID: id, Fork: forks[id], Live: liveItems[id]})
 	}
 	for _, owner := range owners {
 		if forks[owner.item] != "" && !seen[owner.item] {
 			seen[owner.item] = true
-			out = append(out, plannedFork{itemID: owner.item, fork: forks[owner.item], live: true})
+			out = append(out, plannedFork{ItemID: owner.item, Fork: forks[owner.item], Live: true})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].live != out[j].live {
-			return out[i].live
+		if out[i].Live != out[j].Live {
+			return out[i].Live
 		}
 		var si, sj int64
-		if w := works[out[i].itemID]; w != nil {
+		if w := works[out[i].ItemID]; w != nil {
 			si = w.ClaimSeq
 		}
-		if w := works[out[j].itemID]; w != nil {
+		if w := works[out[j].ItemID]; w != nil {
 			sj = w.ClaimSeq
 		}
 		if si != sj && si > 0 && sj > 0 {
 			return si < sj
 		}
-		oi, okI := itemOrder[out[i].itemID]
-		oj, okJ := itemOrder[out[j].itemID]
+		oi, okI := itemOrder[out[i].ItemID]
+		oj, okJ := itemOrder[out[j].ItemID]
 		if okI && okJ && oi != oj {
 			return oi < oj
 		}
-		return out[i].itemID < out[j].itemID
+		return out[i].ItemID < out[j].ItemID
 	})
 	return out, nil
 }

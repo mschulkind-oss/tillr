@@ -32,8 +32,8 @@ import (
 // The attempt is the planner's one count (nextAttempt), the same one the run id is made
 // from. A count of prior runs alone skips a judged run, so it once named run a13 under
 // attempt 12 and reused the a12 dispatch's decision id.
-func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
-	d := Decision{ItemID: row.ItemID, Seat: c.WaitingOn, ConflictID: c.ConflictID, Attempt: p.nextAttempt(row.ItemID), From: "held", Action: ActionHold, Reason: ReasonConflictDesign}
+func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
+	d := Decision{ItemID: row.ItemID, Seat: c.WaitingOn, ConflictID: c.ConflictID, Attempt: p.NextAttempt(row.ItemID), From: "held", Action: ActionHold, Reason: ReasonConflictDesign}
 	switch {
 	case c.Status == "question":
 		_, d.QuestionID, _ = strings.Cut(c.QuestionRef, "#")
@@ -42,15 +42,15 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			d.Reason = ReasonQuestionRemoved
 			d.Seat = "operator"
 		}
-	case c.WaitingOn == "owner" && p.tick.OwnerMigration && (c.Mover == "" || c.Mover == "owner"):
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+	case c.WaitingOn == "owner" && p.Tick.OwnerMigration && (c.Mover == "" || c.Mover == "owner"):
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
 		// This is a real command run, not a fabricated terminal record or an
 		// ungated store repair. Its report travels through the same settlement.
-		if lane, ok := p.freeLaneForItem(row.ItemID, row.Express); ok {
-			p.assignLane(lane)
+		if lane, ok := p.FreeLaneForItem(row.ItemID, row.Express); ok {
+			p.AssignLane(lane)
 			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 
 			d.Seat, d.BlockConflict = "design", &c
@@ -60,7 +60,7 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			}
 			report := "Original report from run `" + origin + "`:\n\n" + ownerReport(c) + "\nNEXT-ACTOR: owner\nRESULT: blocked\n"
 			d.RunRequest = commandRequest(WorkflowStage{Command: []string{"sh", "-c", "printf '%s' \"$1\"", "owner-question", report}}, row.ItemID, lane, attemptRunID(row.ItemID, d.Attempt))
-			p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
 			d.Reason = ReasonNoLane
 		}
@@ -75,23 +75,23 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 		// The design run that handed the conflict over is named beside it, so a view
 		// says which run ended without an answer (design_unanswered.go).
 		d.DeferredBy = c.DesignRunID
-	case c.Status != "raised" && !p.awaitingFinishedDesignRun(row.ItemID, c):
-	case p.policy == nil:
+	case c.Status != "raised" && !awaitingFinishedDesignRun(p, row.ItemID, c):
+	case p.Policy == nil:
 		d.Reason = ReasonNoPolicy
-	case len(p.policy.SeatList("design")) == 0:
+	case len(p.Policy.SeatList("design")) == 0:
 		d.Reason = ReasonNoPolicy
 	default:
 		// Reopening a failed design run is not a fresh seat choice, unless the
 		// active profile removed that backend or moved design to an open one.
-		failedBackend := p.failedBackendFor(row.ItemID, c.DesignRunID)
+		failedBackend := failedBackendFor(p, row.ItemID, c.DesignRunID)
 		backend := failedBackend
 		var move *BackendMove
-		open := !p.shut[backend]
+		open := !p.Shut[backend]
 		if backend == "" {
-			backend = p.policy.SeatList("design")[0]
-			open = p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut)
+			backend = p.Policy.SeatList("design")[0]
+			open = p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut)
 		} else {
-			target, m, ok := resolveStepBackend(p.policy, row.ItemID, "design", backend, p.shut)
+			target, m, ok := resolveStepBackend(p.Policy, row.ItemID, "design", backend, p.Shut)
 			if !ok {
 				d.Seat = "design"
 				d.Reason, d.DeferredBy = backendMissingReason(d.Seat, backend), backend
@@ -99,10 +99,10 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			}
 			if m != nil {
 				backend, move = target, m
-				open = p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut)
+				open = p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut)
 			}
 		}
-		if !policyHasBackend(p.policy, backend) {
+		if !policyHasBackend(p.Policy, backend) {
 			d.Seat = "design"
 			d.Reason, d.DeferredBy = backendMissingReason(d.Seat, backend), backend
 			break
@@ -112,63 +112,63 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			d.Seat, d.DeferredBy = "design", backend
 			break
 		}
-		origin := designContinuationWork(c, p.designHistory[c.DesignRunID])
+		origin := designContinuationWork(c, p.DesignHistory[c.DesignRunID])
 		interrupted := false
 		if origin != nil {
-			for _, prior := range p.priors[row.ItemID] {
+			for _, prior := range p.Priors[row.ItemID] {
 				if prior.RunID == c.DesignRunID {
 					interrupted = designInterrupted(origin, prior.Class, prior.EndCause)
 					break
 				}
 			}
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
 		slotOpen := true
-		if p.tick.ItemWorktrees {
-			slotOpen = p.ordinaryAgentSlotOpen(row.Express, false, "")
+		if p.Tick.ItemWorktrees {
+			slotOpen = p.OrdinaryAgentSlotOpen(row.Express, false, "")
 		}
 		hold := func() {
 			d.Reason = ReasonNoLane
-			if p.tick.ItemWorktrees && !slotOpen && p.runningAgentLimit > 0 {
+			if p.Tick.ItemWorktrees && !slotOpen && p.RunningAgentLimit > 0 {
 				d.Reason = ReasonAgentLimit
-				d.DeferredBy = activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+				d.DeferredBy = activeOrdinaryAgentSummary(p.ActiveOrdinaryAgents)
 			}
 			if interrupted {
 				d.Reason, d.DeferredBy = ReasonConflictDesign, c.DesignRunID
 			}
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			hold()
 			break
 		}
 		lane, ok := "", false
 		if origin != nil {
 			lane = origin.Decision.LaneID
-			ok = slotOpen && !p.tick.OutLanes[lane] && (row.Express || !isExpressLane(lane)) && p.retainedLaneFreeFor(lane, row.ItemID)
+			ok = slotOpen && !p.Tick.OutLanes[lane] && (row.Express || !isExpressLane(lane)) && p.RetainedLaneFreeFor(lane, row.ItemID)
 			// A killed run can resume only on its old lane. If that lane is
 			// unavailable, another eligible lane can start a fresh design session.
-			if !ok && slotOpen && (isExpressLane(lane) || interrupted || (p.tick.ItemWorktrees && isPoolLaneName(lane))) {
-				lane, ok = p.freeLaneForItem(row.ItemID, row.Express)
+			if !ok && slotOpen && (isExpressLane(lane) || interrupted || (p.Tick.ItemWorktrees && isPoolLaneName(lane))) {
+				lane, ok = p.FreeLaneForItem(row.ItemID, row.Express)
 			}
 		} else if slotOpen {
-			lane, ok = p.freeLaneForItem(row.ItemID, row.Express)
+			lane, ok = p.FreeLaneForItem(row.ItemID, row.Express)
 		}
 		if ok {
-			p.assignLane(lane)
+			p.AssignLane(lane)
 			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 			d.Seat = "design"
 			d.SelectSeat = failedBackend == "" || move != nil
 			d.BackendMove = move
 			d.BlockConflict = &c
-			d.RunRequest = p.request(row.ItemID, lane, backend)
+			d.RunRequest = p.Request(row.ItemID, lane, backend)
 			stampDecisionRequest(d, d.RunRequest)
-			if p.tick.ItemWorktrees {
-				p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+			if p.Tick.ItemWorktrees {
+				p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 			}
-			p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
 			hold()
 		}
@@ -177,23 +177,23 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 	return d
 }
 
-func (p *planner) awaitingFinishedDesignRun(itemID string, c item.Conflict) bool {
+func awaitingFinishedDesignRun(p *planner, itemID string, c item.Conflict) bool {
 	if c.Status != "awaiting" || c.WaitingOn != "design" || c.DesignRunID == "" || c.DesignBranchHeadSHA != "" {
 		return false
 	}
-	if work := p.designHistory[c.DesignRunID]; work != nil && !work.Done {
+	if work := p.DesignHistory[c.DesignRunID]; work != nil && !work.Done {
 		return false
 	}
-	for _, prior := range p.priors[itemID] {
+	for _, prior := range p.Priors[itemID] {
 		if prior.RunID == c.DesignRunID {
 			return prior.Finished && prior.State != string(run.StateRunning)
 		}
 	}
-	if p.latestFinished[itemID] == c.DesignRunID {
+	if p.LatestFinished[itemID] == c.DesignRunID {
 		return true
 	}
 	var finished bool
-	_ = p.withReader(func(r *store.Reader) error {
+	_ = p.WithReader(func(r *store.Reader) error {
 		rec, err := terminalRecord(r, c.DesignRunID)
 		if err != nil || rec == nil {
 			return err
@@ -204,12 +204,12 @@ func (p *planner) awaitingFinishedDesignRun(itemID string, c item.Conflict) bool
 	return finished
 }
 
-func (p *planner) failedBackendFor(itemID, runID string) string {
+func failedBackendFor(p *planner, itemID, runID string) string {
 	if runID != "" {
-		if work := p.designHistory[runID]; work != nil && work.DesignQuotaBackend != "" {
+		if work := p.DesignHistory[runID]; work != nil && work.DesignQuotaBackend != "" {
 			return work.DesignQuotaBackend
 		}
-		for _, prior := range p.priors[itemID] {
+		for _, prior := range p.Priors[itemID] {
 			if prior.RunID == runID && prior.BackendFailure {
 				return prior.Backend
 			}

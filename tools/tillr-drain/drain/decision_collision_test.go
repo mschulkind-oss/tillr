@@ -27,13 +27,13 @@ func TestAConflictsDesignDispatchNamesTheAttemptOfItsRun(t *testing.T) {
 		priors[i] = priorRun{RunID: attemptRunID("item-a", i+1)}
 	}
 	p := planner{
-		tick:     Pass{AvailableLanes: &lanes},
-		policy:   &Policy{Seats: map[string]string{"build": "fixture", "design": "designer"}, Backends: map[string]Backend{"fixture": {Adapter: "fixture"}, "designer": {Adapter: "fixture"}}},
-		priors:   map[string][]priorRun{"item-a": priors},
-		attempts: map[string]int{"item-a": 13},
-		held:     map[string]bool{}, assigned: map[string]bool{},
+		Tick:     Pass{AvailableLanes: &lanes},
+		Policy:   &Policy{Seats: map[string]string{"build": "fixture", "design": "designer"}, Backends: map[string]Backend{"fixture": {Adapter: "fixture"}, "designer": {Adapter: "fixture"}}},
+		Priors:   map[string][]priorRun{"item-a": priors},
+		Attempts: map[string]int{"item-a": 13},
+		Held:     map[string]bool{}, Assigned: map[string]bool{},
 	}
-	d := p.conflictDecision(itemRow{ItemID: "item-a"}, item.Conflict{ConflictID: "conflict-run-item-a-a12", ItemID: "item-a", RunID: "run-item-a-a12", BodyRef: "docs/x.md#a", Text: "# run report", WaitingOn: "design", Status: "raised"})
+	d := p.ConflictDecision(itemRow{ItemID: "item-a"}, item.Conflict{ConflictID: "conflict-run-item-a-a12", ItemID: "item-a", RunID: "run-item-a-a12", BodyRef: "docs/x.md#a", Text: "# run report", WaitingOn: "design", Status: "raised"})
 	if d.Action != ActionDispatch || d.RunRequest == nil {
 		t.Fatalf("no design dispatch: %+v", d)
 	}

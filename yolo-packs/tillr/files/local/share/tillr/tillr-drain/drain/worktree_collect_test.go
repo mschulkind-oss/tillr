@@ -625,8 +625,8 @@ func TestWorktreeOvershootNamesLargestWorktreeAndHoldState(t *testing.T) {
 	}
 
 	// Statement matches planner.worktreeBoundReached for the same snapshot.
-	pIdle := planner{tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snap}}
-	if bound, _ := pIdle.worktreeBoundReached("item-other"); bound != payload.HoldingNewWorktrees {
+	pIdle := planner{Tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snap}}
+	if bound, _ := pIdle.WorktreeBoundReached("item-other"); bound != payload.HoldingNewWorktrees {
 		t.Fatalf("worktreeBoundReached = %v, payload.HoldingNewWorktrees = %v", bound, payload.HoldingNewWorktrees)
 	}
 
@@ -672,8 +672,8 @@ func TestWorktreeOvershootNamesLargestWorktreeAndHoldState(t *testing.T) {
 	if len(payloadInUse.LargestWorktrees) == 0 || !payloadInUse.LargestWorktrees[0].InUse {
 		t.Fatalf("expected LargestWorktrees[0].InUse = true, got %+v", payloadInUse.LargestWorktrees)
 	}
-	pInUse := planner{tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snapInUse}, activeOrdinaryAgents: map[string]string{"run-big-idle-1": "item-big-idle"}}
-	if bound, _ := pInUse.worktreeBoundReached("item-other"); bound != payloadInUse.HoldingNewWorktrees {
+	pInUse := planner{Tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snapInUse}, ActiveOrdinaryAgents: map[string]string{"run-big-idle-1": "item-big-idle"}}
+	if bound, _ := pInUse.WorktreeBoundReached("item-other"); bound != payloadInUse.HoldingNewWorktrees {
 		t.Fatalf("worktreeBoundReached = %v, payloadInUse.HoldingNewWorktrees = %v", bound, payloadInUse.HoldingNewWorktrees)
 	}
 }

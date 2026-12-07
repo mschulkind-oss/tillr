@@ -476,12 +476,12 @@ func TestSiteD9RetryHoldAndRemoteSyncUseClassifier(t *testing.T) {
 		t.Fatalf("gateRefusalDetail = %q, want lint and %s", detail, logPath)
 	}
 	pl := &planner{
-		latest:        map[string]string{"item-d9": "run-d9"},
-		history:       hist,
-		classes:       map[string]AttemptClass{},
-		classifyCheck: classify,
+		Latest:        map[string]string{"item-d9": "run-d9"},
+		History:       hist,
+		Classes:       map[string]AttemptClass{},
+		ClassifyCheck: classify,
 	}
-	if got := pl.retryHoldReason("item-d9"); got != ReasonGateFailed {
+	if got := pl.RetryHoldReason("item-d9"); got != ReasonGateFailed {
 		t.Fatalf("retryHoldReason = %q, want %q from classifier", got, ReasonGateFailed)
 	}
 

@@ -382,106 +382,106 @@ func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *Wo
 	}
 }
 
-func (p *planner) splitCallDecision(row itemRow, sc item.SplitCall) Decision {
+func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 	d := Decision{
 		ItemID:    row.ItemID,
 		Seat:      "design",
-		Attempt:   p.nextAttempt(row.ItemID),
+		Attempt:   p.NextAttempt(row.ItemID),
 		From:      "held",
 		Action:    ActionHold,
 		Reason:    ReasonSplitCallDesign,
 		SplitCall: &sc,
 	}
 	switch {
-	case p.policy == nil:
-	case len(p.policy.SeatList("design")) == 0:
+	case p.Policy == nil:
+	case len(p.Policy.SeatList("design")) == 0:
 	default:
-		backend := p.policy.SeatList("design")[0]
-		if !policyHasBackend(p.policy, backend) {
+		backend := p.Policy.SeatList("design")[0]
+		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut) {
 			d.DeferredBy = backend
 			break
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			break
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
 		// Under item-owned worktrees the split design run takes the item's own
 		// directory and an ordinary agent slot, like every other dispatch; a bare
 		// freeLane here placed it on a pool lane.
-		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
 			break
 		}
-		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
 		if !ok {
 			break
 		}
-		p.assignLane(lane)
+		p.AssignLane(lane)
 		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 		d.SelectSeat = true
-		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.tick.ItemWorktrees {
-			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		if p.Tick.ItemWorktrees {
+			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
-		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d
 }
 
-func (p *planner) repeatedUnfixedDecision(row itemRow, ru verifyRepeatedUnfixed) Decision {
+func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) Decision {
 	d := Decision{
 		ItemID:          row.ItemID,
 		Seat:            "design",
-		Attempt:         p.nextAttempt(row.ItemID),
+		Attempt:         p.NextAttempt(row.ItemID),
 		From:            "held",
 		Action:          ActionHold,
 		Reason:          ReasonVerifyRepeatedUnfixed,
 		RepeatedUnfixed: &ru,
 	}
 	switch {
-	case p.policy == nil:
-	case len(p.policy.SeatList("design")) == 0:
+	case p.Policy == nil:
+	case len(p.Policy.SeatList("design")) == 0:
 	default:
-		backend := p.policy.SeatList("design")[0]
-		if !policyHasBackend(p.policy, backend) {
+		backend := p.Policy.SeatList("design")[0]
+		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut) {
 			d.DeferredBy = backend
 			break
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			break
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
 			break
 		}
-		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
 		if !ok {
 			break
 		}
-		p.assignLane(lane)
+		p.AssignLane(lane)
 		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 		d.SelectSeat = true
-		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.tick.ItemWorktrees {
-			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		if p.Tick.ItemWorktrees {
+			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
-		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d
@@ -887,11 +887,11 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 	return adv.Worked, err
 }
 
-func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
+func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
 	d := Decision{
 		ItemID:      row.ItemID,
 		Seat:        "design",
-		Attempt:     p.nextAttempt(row.ItemID),
+		Attempt:     p.NextAttempt(row.ItemID),
 		From:        "held",
 		Action:      ActionHold,
 		Reason:      ReasonRewriteCallDesign,
@@ -907,41 +907,41 @@ func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall, work *pe
 		d.RewriteCandidate = work.Candidate
 	}
 	switch {
-	case p.policy == nil:
-	case len(p.policy.SeatList("design")) == 0:
+	case p.Policy == nil:
+	case len(p.Policy.SeatList("design")) == 0:
 	default:
-		backend := p.policy.SeatList("design")[0]
-		if !policyHasBackend(p.policy, backend) {
+		backend := p.Policy.SeatList("design")[0]
+		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut) {
 			d.DeferredBy = backend
 			break
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			break
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
 			break
 		}
-		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
 		if !ok {
 			break
 		}
-		p.assignLane(lane)
+		p.AssignLane(lane)
 		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 		d.SelectSeat = true
-		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.tick.ItemWorktrees {
-			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		if p.Tick.ItemWorktrees {
+			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
-		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d
@@ -1177,7 +1177,7 @@ func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, re
 	return laneOutcome{}
 }
 
-func (p *planner) leftUndoneDecision(row itemRow, work *pendingWork, entries []item.LeftUndoneEntry) Decision {
+func leftUndoneDecision(p *planner, row itemRow, work *pendingWork, entries []item.LeftUndoneEntry) Decision {
 	d := Decision{
 		ItemID:              row.ItemID,
 		Seat:                "design",
@@ -1194,47 +1194,47 @@ func (p *planner) leftUndoneDecision(row itemRow, work *pendingWork, entries []i
 		d.LeftUndoneNodeBase = work.Decision.NodeBaseSHA
 	}
 	switch {
-	case p.policy == nil:
-	case len(p.policy.SeatList("design")) == 0:
+	case p.Policy == nil:
+	case len(p.Policy.SeatList("design")) == 0:
 	default:
-		backend := p.policy.SeatList("design")[0]
-		if !policyHasBackend(p.policy, backend) {
+		backend := p.Policy.SeatList("design")[0]
+		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut) {
 			d.DeferredBy = backend
 			break
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			break
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
 			break
 		}
 		lane := work.Decision.LaneID
-		if lane == "" || p.assigned[lane] {
+		if lane == "" || p.Assigned[lane] {
 			var ok bool
-			lane, ok = p.freeLaneForItem(row.ItemID, row.Express)
+			lane, ok = p.FreeLaneForItem(row.ItemID, row.Express)
 			if !ok {
 				break
 			}
 		}
-		p.assignLane(lane)
+		p.AssignLane(lane)
 		d.Action, d.To, d.LaneID = ActionDispatch, "running", lane
 		d.SelectSeat = true
-		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		d.RunRequest.ReadOnlyGroup = d.RunRequest.RunID
 		d.RunRequest.NodeID = ReasonLeftUndoneDesign
 		stampDecisionRequest(d, d.RunRequest)
-		if p.tick.ItemWorktrees {
-			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		if p.Tick.ItemWorktrees {
+			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
-		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d
@@ -1461,75 +1461,75 @@ func workflowHasPlanStage(w *Workflow) bool {
 	return false
 }
 
-func (p *planner) needsFilingRead(row itemRow, readyState string, depBlocked bool) bool {
-	if p.tick.DisableFilingRead || !p.lands() || row.State != readyState || depBlocked {
+func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool) bool {
+	if p.Tick.DisableFilingRead || !p.Lands() || row.State != readyState || depBlocked {
 		return false
 	}
 	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {
 		return false
 	}
-	if !p.filedRequests[row.ItemID] {
+	if !p.FiledRequests[row.ItemID] {
 		return false
 	}
-	if _, alreadyRead := p.filingReads[row.ItemID]; alreadyRead {
+	if _, alreadyRead := p.FilingReads[row.ItemID]; alreadyRead {
 		return false
 	}
-	if p.workflowHasPlan[row.ItemID] || p.latest[row.ItemID] != "" {
+	if p.WorkflowHasPlan[row.ItemID] || p.Latest[row.ItemID] != "" {
 		return false
 	}
-	return p.policy != nil && len(p.policy.SeatList(item.SeatScout)) > 0
+	return p.Policy != nil && len(p.Policy.SeatList(item.SeatScout)) > 0
 }
 
-func (p *planner) filingReadDecision(row itemRow) Decision {
+func filingReadDecision(p *planner, row itemRow) Decision {
 	d := Decision{
 		ItemID:     row.ItemID,
 		Seat:       item.SeatScout,
-		Attempt:    p.nextAttempt(row.ItemID),
+		Attempt:    p.NextAttempt(row.ItemID),
 		From:       "held",
 		Action:     ActionHold,
 		Reason:     ReasonFilingRead,
 		FilingRead: true,
 	}
 	switch {
-	case p.policy == nil:
-	case len(p.policy.SeatList(item.SeatScout)) == 0:
+	case p.Policy == nil:
+	case len(p.Policy.SeatList(item.SeatScout)) == 0:
 	default:
-		backend := p.policy.SeatList(item.SeatScout)[0]
-		if !policyHasBackend(p.policy, backend) {
+		backend := p.Policy.SeatList(item.SeatScout)[0]
+		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.policy.SeatMayStart(row.ItemID, item.SeatScout, backend, p.shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, item.SeatScout, backend, p.Shut) {
 			d.Reason, d.DeferredBy = ReasonBackendWindow, backend
 			break
 		}
-		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+		if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
 			d.Reason = ReasonNoLane
 			break
 		}
-		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
 			d.Reason = ReasonAgentLimit
 			break
 		}
-		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
 		if !ok {
 			d.Reason = ReasonNoLane
 			break
 		}
-		p.assignLane(lane)
+		p.AssignLane(lane)
 		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
 		d.SelectSeat = true
-		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		d.RunRequest.NodeID = ReasonFilingRead
 		stampDecisionRequest(d, d.RunRequest)
-		if p.tick.ItemWorktrees {
-			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		if p.Tick.ItemWorktrees {
+			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
-		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d

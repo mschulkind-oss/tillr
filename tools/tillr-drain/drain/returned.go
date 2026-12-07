@@ -139,7 +139,7 @@ func (l *Loop) readRepeatedLiveEnding(r *store.Reader, d Decision) (*secondFailu
 	if err != nil {
 		return nil, err
 	}
-	latest, ok := history.endings[d.Returned.RunID]
+	latest, ok := history.Endings[d.Returned.RunID]
 	if !ok || latest.Step != RefusalLiveRun || latest.Evidence == "" {
 		return nil, nil
 	}

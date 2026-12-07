@@ -59,10 +59,10 @@ func isTransientRetryFault(reason string) bool {
 // supersedes fault. A fault naming a specific run is only superseded when the retry
 // supersedes that same run.
 func retrySupersedesTransientFault(fault ItemFault, r *retry) bool {
-	if r == nil || r.refusal != "" || !isTransientRetryFault(fault.Reason) {
+	if r == nil || r.Refusal != "" || !isTransientRetryFault(fault.Reason) {
 		return false
 	}
-	return fault.RunID == "" || fault.RunID == r.supersedesRunID
+	return fault.RunID == "" || fault.RunID == r.SupersedesRunID
 }
 
 type candidateSuperseded struct {

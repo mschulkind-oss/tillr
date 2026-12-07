@@ -93,11 +93,11 @@ func TestRetainedLaneGoesToMatchingReturnedWorker(t *testing.T) {
 func TestRetainedLaneReservationCannotBeStolen(t *testing.T) {
 	t.Parallel()
 	lanes := []string{"lane-1", "lane-2"}
-	p := &planner{tick: Pass{AvailableLanes: &lanes}, held: map[string]bool{}, assigned: map[string]bool{}, workerLanes: map[string]string{"lane-1": "item-b"}}
-	if p.retainedLaneFreeFor("lane-1", "item-a") || !p.retainedLaneFreeFor("lane-1", "item-b") {
+	p := &planner{Tick: Pass{AvailableLanes: &lanes}, Held: map[string]bool{}, Assigned: map[string]bool{}, WorkerLanes: map[string]string{"lane-1": "item-b"}}
+	if p.RetainedLaneFreeFor("lane-1", "item-a") || !p.RetainedLaneFreeFor("lane-1", "item-b") {
 		t.Fatal("another returned item took the owner session's lane")
 	}
-	if lane, ok := p.freeLane(); !ok || lane != "lane-2" {
+	if lane, ok := p.FreeLane(); !ok || lane != "lane-2" {
 		t.Fatalf("fresh fallback: %s %v", lane, ok)
 	}
 }

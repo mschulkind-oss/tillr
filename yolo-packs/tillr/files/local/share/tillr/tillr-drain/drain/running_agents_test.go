@@ -703,37 +703,37 @@ func TestCountedRunWithNoProcessStopsCountingAgainstRunningAgentLimitInNextPass(
 
 func TestItemWorktreeOrdinaryAndExpressCapsAreIndependent(t *testing.T) {
 	t.Parallel()
-	p := &planner{tick: Pass{ItemWorktrees: true, ExpressLimit: 2}, runningAgentLimit: 5}
+	p := &planner{Tick: Pass{ItemWorktrees: true, ExpressLimit: 2}, RunningAgentLimit: 5}
 	for i := 0; i < 5; i++ {
-		if !p.ordinaryAgentSlotOpen(false, false, "") {
+		if !p.OrdinaryAgentSlotOpen(false, false, "") {
 			t.Fatalf("ordinary start %d held under a cap of 5", i)
 		}
-		p.claimOrdinaryAgentSlot(false, false, "ord", "ord-run-"+string(rune('a'+i)))
+		p.ClaimOrdinaryAgentSlot(false, false, "ord", "ord-run-"+string(rune('a'+i)))
 	}
-	if p.ordinaryAgentSlotOpen(false, false, "") {
+	if p.OrdinaryAgentSlotOpen(false, false, "") {
 		t.Fatal("sixth ordinary start was allowed; the ordinary cap is 5")
 	}
 	// Full ordinary slots do not hold express work, and express work took no ordinary slot.
 	for i := 0; i < 2; i++ {
-		if !p.ordinaryAgentSlotOpen(true, false, "") {
+		if !p.OrdinaryAgentSlotOpen(true, false, "") {
 			t.Fatalf("express start %d held under a cap of 2", i)
 		}
-		p.claimOrdinaryAgentSlot(true, false, "exp", "exp-run-"+string(rune('a'+i)))
+		p.ClaimOrdinaryAgentSlot(true, false, "exp", "exp-run-"+string(rune('a'+i)))
 	}
-	if len(p.activeOrdinaryAgents) != 5 || len(p.activeExpressAgents) != 2 {
-		t.Fatalf("pools = %d ordinary, %d express; want 5 and 2", len(p.activeOrdinaryAgents), len(p.activeExpressAgents))
+	if len(p.ActiveOrdinaryAgents) != 5 || len(p.ActiveExpressAgents) != 2 {
+		t.Fatalf("pools = %d ordinary, %d express; want 5 and 2", len(p.ActiveOrdinaryAgents), len(p.ActiveExpressAgents))
 	}
-	p.laneShort = false
-	if p.ordinaryAgentSlotOpen(true, false, "") {
+	p.LaneShort = false
+	if p.OrdinaryAgentSlotOpen(true, false, "") {
 		t.Fatal("third express start was allowed; lanes.express is 2")
 	}
-	if !p.laneShort {
+	if !p.LaneShort {
 		t.Fatal("a capped express start did not record the capacity shortfall")
 	}
-	if !p.ordinaryAgentSlotOpen(true, false, "exp-run-a") {
+	if !p.OrdinaryAgentSlotOpen(true, false, "exp-run-a") {
 		t.Fatal("a running express agent lost its own slot")
 	}
-	if !p.ordinaryAgentSlotOpen(true, true, "") {
+	if !p.OrdinaryAgentSlotOpen(true, true, "") {
 		t.Fatal("an express command run was counted against the cap")
 	}
 }
@@ -741,12 +741,12 @@ func TestItemWorktreeOrdinaryAndExpressCapsAreIndependent(t *testing.T) {
 func TestExpressUncappedWhenLimitZeroOrNotItemWorktrees(t *testing.T) {
 	t.Parallel()
 	for _, tick := range []Pass{{ItemWorktrees: true}, {ExpressLimit: 2}} {
-		p := &planner{tick: tick, runningAgentLimit: 1}
+		p := &planner{Tick: tick, RunningAgentLimit: 1}
 		for i := 0; i < 6; i++ {
-			if !p.ordinaryAgentSlotOpen(true, false, "") {
+			if !p.OrdinaryAgentSlotOpen(true, false, "") {
 				t.Fatalf("%+v: express start %d held", tick, i)
 			}
-			p.claimOrdinaryAgentSlot(true, false, "exp", "r"+string(rune('a'+i)))
+			p.ClaimOrdinaryAgentSlot(true, false, "exp", "r"+string(rune('a'+i)))
 		}
 	}
 }

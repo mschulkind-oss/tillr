@@ -61,7 +61,7 @@ func readConflictCycle(r *store.Reader, history runHistory, itemID string) (conf
 	}
 	cycle := conflictCycle{decisions: decisions}
 	for _, prior := range runs[start:] {
-		e, ok := history.endings[prior.RunID]
+		e, ok := history.Endings[prior.RunID]
 		if !ok {
 			continue
 		}

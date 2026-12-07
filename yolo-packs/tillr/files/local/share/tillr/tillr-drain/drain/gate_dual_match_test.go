@@ -117,15 +117,15 @@ func TestDrainDualMatchReaders(t *testing.T) {
 				if err != nil {
 					t.Fatalf("readRunHistory: %v", err)
 				}
-				if !hist.judged["run-hist"] || hist.gateResults["run-hist"] != "fail" {
-					t.Errorf("readRunHistory: judged=%v result=%q, want (true, fail)", hist.judged["run-hist"], hist.gateResults["run-hist"])
+				if !hist.Judged["run-hist"] || hist.GateResults["run-hist"] != "fail" {
+					t.Errorf("readRunHistory: judged=%v result=%q, want (true, fail)", hist.Judged["run-hist"], hist.GateResults["run-hist"])
 				}
 				histFor, err := readRunHistoryForItems(r, []string{"item-hist"}, []string{"run-hist"})
 				if err != nil {
 					t.Fatalf("readRunHistoryForItems: %v", err)
 				}
-				if !histFor.judged["run-hist"] || histFor.gateResults["run-hist"] != "fail" {
-					t.Errorf("readRunHistoryForItems: judged=%v result=%q, want (true, fail)", histFor.judged["run-hist"], histFor.gateResults["run-hist"])
+				if !histFor.Judged["run-hist"] || histFor.GateResults["run-hist"] != "fail" {
+					t.Errorf("readRunHistoryForItems: judged=%v result=%q, want (true, fail)", histFor.Judged["run-hist"], histFor.GateResults["run-hist"])
 				}
 				// 5. candidateHasFailedVerdict (drain/running_agents.go)
 				failed, err := candidateHasFailedVerdict(r, "run-cand")

@@ -149,10 +149,10 @@ func TestReadRunHistoryUsesIndexedItemLookupAndBatchObstacleCalls(t *testing.T) 
 		if err != nil {
 			return err
 		}
-		if !hist.known[itemID] || !hist.ranBefore[itemID] {
-			t.Fatalf("expected item-a known=true ranBefore=true, got known=%v ranBefore=%v", hist.known[itemID], hist.ranBefore[itemID])
+		if !hist.Known[itemID] || !hist.RanBefore[itemID] {
+			t.Fatalf("expected item-a known=true ranBefore=true, got known=%v ranBefore=%v", hist.Known[itemID], hist.RanBefore[itemID])
 		}
-		ws := hist.obstacleCalls[runID]
+		ws := hist.ObstacleCalls[runID]
 		if ws == nil {
 			t.Fatalf("missing obstacle call for %s", runID)
 		}
@@ -226,16 +226,16 @@ func TestBatchAttemptInputsMatchesPerItemAndLazyInputDecisions(t *testing.T) {
 		}
 
 		// Verify planner.inputDecision lazily loads the latest drain.inputs event.
-		p := &planner{inputDecisionReader: r}
-		d := p.inputDecision("run-item-a-a2")
+		p := &planner{InputDecisionReader: r}
+		d := p.InputDecision("run-item-a-a2")
 		if d.Action != ActionRetry || d.RetryID != "retry-2" || d.Workflow == nil || len(d.Workflow.Stages) != 1 {
 			t.Fatalf("lazy inputDecision = %+v, want retry-2 with workflow", d)
 		}
 		// Missing run returns zero Decision and is marked loaded.
-		if missing := p.inputDecision("run-missing"); missing.Action != "" {
+		if missing := p.InputDecision("run-missing"); missing.Action != "" {
 			t.Fatalf("expected empty Decision for missing run, got %+v", missing)
 		}
-		if !p.inputDecisionsLoaded["run-missing"] {
+		if !p.InputDecisionsLoaded["run-missing"] {
 			t.Fatalf("expected run-missing to be marked loaded")
 		}
 

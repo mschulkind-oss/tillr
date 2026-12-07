@@ -270,9 +270,9 @@ func TestDocumentOnlyPrerequisiteFailsClosed(t *testing.T) {
 	t.Parallel()
 	d := defaultDefinition()
 	d.Prerequisites = []string{definition.PrerequisiteDesignDocument}
-	p := planner{definition: &d}
+	p := planner{Definition: &d}
 	row := itemRow{ItemID: "item-a", DesignDoc: "docs/a.md"}
-	if got := p.questionState(row); got.reason != ReasonDesignDocMissing {
+	if got := p.QuestionState(row); got.Reason != ReasonDesignDocMissing {
 		t.Fatalf("absence of a reader admitted unchecked document: %+v", got)
 	}
 }

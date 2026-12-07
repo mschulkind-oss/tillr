@@ -12,10 +12,10 @@ import (
 
 func causePlanner(runID string, e refusalPayload, inputs *RunInputs) *planner {
 	return &planner{
-		latest:         map[string]string{"item-a": runID},
-		history:        runHistory{endings: map[string]refusalPayload{runID: e}},
-		priors:         map[string][]priorRun{"item-a": {{RunID: runID, State: run.StateExited, EndCause: run.EndNormalExit}}},
-		inputDecisions: map[string]Decision{runID: {Inputs: inputs}},
+		Latest:         map[string]string{"item-a": runID},
+		History:        runHistory{Endings: map[string]refusalPayload{runID: e}},
+		Priors:         map[string][]priorRun{"item-a": {{RunID: runID, State: run.StateExited, EndCause: run.EndNormalExit}}},
+		InputDecisions: map[string]Decision{runID: {Inputs: inputs}},
 	}
 }
 
@@ -35,7 +35,7 @@ func TestCauseStatementOnEverySixPostRunHolds(t *testing.T) {
 		{ReasonRunLinkMissing + ": latest run run-x has no run row", "run-link", refusalPayload{}, "latest run <run> has no run row"},
 	} {
 		t.Run(tc.stage, func(t *testing.T) {
-			c := causePlanner("run-item-a-a1-n1", tc.e, inputs).holdCause("item-a", tc.reason)
+			c := causePlanner("run-item-a-a1-n1", tc.e, inputs).HoldCause("item-a", tc.reason)
 			if c == nil || c.Stage != tc.stage || !strings.Contains(c.Error, tc.want) {
 				t.Fatalf("cause = %+v, want stage %q with %q", c, tc.stage, tc.want)
 			}
@@ -44,7 +44,7 @@ func TestCauseStatementOnEverySixPostRunHolds(t *testing.T) {
 			}
 		})
 	}
-	if c := causePlanner("run-a", refusalPayload{}, nil).holdCause("item-a", ReasonBackendWindow); c != nil {
+	if c := causePlanner("run-a", refusalPayload{}, nil).HoldCause("item-a", ReasonBackendWindow); c != nil {
 		t.Fatalf("a hold that is not post-run carries a cause: %+v", c)
 	}
 }

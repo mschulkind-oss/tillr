@@ -11,7 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func (p *planner) triageDecision(r *store.Reader, row itemRow) (Decision, error) {
+func triageDecision(p *planner, r *store.Reader, row itemRow) (Decision, error) {
 	version, ref, err := requestVersion(r, row.ItemID)
 	if err != nil {
 		return Decision{}, err
@@ -29,7 +29,7 @@ func (p *planner) triageDecision(r *store.Reader, row itemRow) (Decision, error)
 		if err = json.Unmarshal(raw, &c); err != nil {
 			return Decision{}, err
 		}
-		if c.DesignRunID != "" && p.classes[c.DesignRunID] == AttemptInterrupted {
+		if c.DesignRunID != "" && p.Classes[c.DesignRunID] == AttemptInterrupted {
 			// The claim stamps its run on the conflict before the run starts, so a stamped
 			// run is not proof that triage ran. A run a loop stop interrupted is no attempt
 			// (failover.go): the version keeps its one triage run, including after an owner
@@ -38,7 +38,7 @@ func (p *planner) triageDecision(r *store.Reader, row itemRow) (Decision, error)
 			interrupted := c.DesignRunID
 			c.Status, c.WaitingOn, c.DesignRunID, c.RunID, c.Mover = "raised", "design", "", "", ""
 			c.Text = "Request has no document block; triage must declare it before it is built.\nTriage run " + interrupted + " was interrupted before it answered; an interrupted run is no attempt, so triage is dispatched again."
-		} else if c.Status != "owner" && c.Status != "whale" && p.failedBackendFor(row.ItemID, c.DesignRunID) != "" {
+		} else if c.Status != "owner" && c.Status != "whale" && failedBackendFor(p, row.ItemID, c.DesignRunID) != "" {
 			// A machinery ending did not perform triage. Keep the failed run's
 			// identity so conflictDecision waits for, then reuses, that backend.
 			c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
@@ -57,7 +57,7 @@ func (p *planner) triageDecision(r *store.Reader, row itemRow) (Decision, error)
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 		c.Text = "Request has no repository-relative Markdown document under docs/ in its body reference; sync reads only that document scope. The owner must supply one or close the item."
 	}
-	d := p.conflictDecision(row, c)
+	d := conflictDecision(p, row, c)
 	d.BlockConflict = &c
 	if c.WaitingOn == "design" {
 		if d.Action == ActionDispatch || d.Reason == ReasonConflictDesign {

@@ -97,17 +97,17 @@ func TestNotDuePlannerDecideDirect(t *testing.T) {
 	future := now.Add(time.Hour).UnixMilli()
 	def := definition.Definition{Ready: StateInQueue, Blocked: StateBlocked}
 	p := &planner{
-		definition: &def,
-		at:         now,
-		attempts:   map[string]int{},
+		Definition: &def,
+		At:         now,
+		Attempts:   map[string]int{},
 	}
 	// Ahead of dependency, retry, and no-policy checks for in-queue.
-	d := p.decide(itemRow{ItemID: "a", State: StateInQueue, DueAt: &future}, []itemEdge{{Kind: "blocked_by", Target: "b"}})
+	d := p.Decide(itemRow{ItemID: "a", State: StateInQueue, DueAt: &future}, []itemEdge{{Kind: "blocked_by", Target: "b"}})
 	if d.Action != ActionHold || d.Reason != ReasonNotDue || d.DueAt == nil || *d.DueAt != future {
 		t.Fatalf("decide(in-queue, future) = %+v, want hold not-due with DueAt=%d", d, future)
 	}
 	// blocked keeps ReasonBlocked.
-	dBlocked := p.decide(itemRow{ItemID: "b", State: StateBlocked, DueAt: &future}, nil)
+	dBlocked := p.Decide(itemRow{ItemID: "b", State: StateBlocked, DueAt: &future}, nil)
 	if dBlocked.Action != ActionHold || dBlocked.Reason != ReasonBlocked {
 		t.Fatalf("decide(blocked, future) = %+v, want hold blocked", dBlocked)
 	}

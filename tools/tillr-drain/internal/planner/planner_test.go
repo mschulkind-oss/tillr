@@ -8,14 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/judgesettle"
+	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -259,5 +263,105 @@ func TestReadPendingAndFoldPendingHistory(t *testing.T) {
 	}
 	if len(state2.Works["item-1"].GateStall.SecondObservations) != 1 {
 		t.Fatalf("custom classifier did not record second observation")
+	}
+}
+
+func TestPlanDispatchesReadyItemAndRespectsLaneCapacity(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var empty []record.Envelope
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		empty, rerr = Plan(r, Pass{Now: "2026-12-07T00:00:00Z"}, nil, nil)
+		return rerr
+	}); err != nil {
+		t.Fatalf("Plan on empty store: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("Plan on empty store = %d envelopes, want 0", len(empty))
+	}
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+		for _, id := range []string{"item-a", "item-b"} {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, updated_at) VALUES (?, ?, 'in-queue', 'build', 1)`, id, id); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES ('lane-1', 'free')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root: dir,
+		Backends: map[string]policyPkg.Backend{
+			"pi": {Adapter: "bin/pi"},
+		},
+		Seats: map[string]string{"build": "pi"},
+	}
+	var envs []record.Envelope
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		envs, rerr = Plan(r, Pass{Now: "2026-12-07T00:00:00Z"}, pol, nil)
+		return rerr
+	}); err != nil {
+		t.Fatalf("Plan with 2 items and 1 lane: %v", err)
+	}
+	if len(envs) != 2 {
+		t.Fatalf("len(envs) = %d, want 2", len(envs))
+	}
+	var decisions []Decision
+	for _, env := range envs {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			t.Fatal(err)
+		}
+		decisions = append(decisions, d)
+	}
+	if decisions[0].ItemID != "item-a" || decisions[0].Action != drainmodel.ActionDispatch || decisions[0].LaneID != "lane-1" {
+		t.Fatalf("decisions[0] = %+v, want dispatch item-a on lane-1", decisions[0])
+	}
+	if decisions[1].ItemID != "item-b" || decisions[1].Action != drainmodel.ActionHold || decisions[1].Reason != drainmodel.ReasonAgentLimit {
+		t.Fatalf("decisions[1] = %+v, want hold item-b with %s", decisions[1], drainmodel.ReasonAgentLimit)
+	}
+
+	zero := 0
+	var capped []record.Envelope
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		capped, rerr = Plan(r, Pass{Now: "2026-12-07T00:00:00Z", MaxDispatches: &zero}, pol, nil)
+		return rerr
+	}); err != nil {
+		t.Fatalf("Plan with MaxDispatches=0: %v", err)
+	}
+	for i, env := range capped {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonNoLane {
+			t.Fatalf("capped[%d] = %+v, want hold with %s", i, d, drainmodel.ReasonNoLane)
+		}
 	}
 }
