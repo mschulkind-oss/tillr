@@ -531,3 +531,273 @@ func TestAcquittedCandidateWithGoneCommitIsRedone(t *testing.T) {
 		t.Fatalf("redone item state = %s, want %s", got, StateLanded)
 	}
 }
+
+func TestStaleBlockedDefectAutoResolvesOnTrunkCheckProofAndUnblocksDownstream(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	l.cfg.Steps = &obstacleRequestSteps{t: t, f: f}
+
+	waiting := fileFixtureRequestWith(t, f, "Item held behind stale defect\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	defect, err := l.fileDefectItem(ctx, waiting, Obstacle{
+		Kind: ObstacleTooling,
+		Fields: map[string]string{
+			"COMMAND":  "go-test-tillr-drain",
+			"EVIDENCE": "/tmp/tc-123-1: no such file or directory",
+			"PATHS":    "tools/tillr-drain/drain/trunk_release.go",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdBehindDefect(ctx, Candidate{ItemID: waiting, LaneID: "lane-1", RunID: "run-1"}, defect, "go-test-tillr-drain"); err != nil {
+		t.Fatal(err)
+	}
+	// Park the defect item in StateBlocked with blocked_by: [] (stale blocked defect).
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, defect, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "owner", Reason: "hold"})
+		return err
+	})
+
+	// Proof recorded before the defect was observed must not resolve it.
+	earlier := l.cfg.Now().UTC().Add(-time.Minute)
+	writeGreenProof(t, l, base, earlier, []string{"go-test-tillr-drain"})
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixerState(t, f, defect); got != StateBlocked {
+		t.Fatalf("defect resolved early from pre-observation proof: state=%s", got)
+	}
+
+	// Proof recorded after the defect was observed resolves the defect and releases the waiter + after edge.
+	later := l.cfg.Now().UTC().Add(time.Minute)
+	repaired := ownerCommit(t, f.root, "repaired.txt")
+	writeGreenProof(t, l, repaired, later, []string{"go-test-tillr-drain"})
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixerState(t, f, defect); got != StateResolvedElsewhere {
+		t.Fatalf("defect state = %s, want %s", got, StateResolvedElsewhere)
+	}
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, waiting).Scan(&state); err != nil {
+			return err
+		}
+		w, _, err := item.ReadWaitingOn(r, waiting)
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || w != nil {
+			t.Fatalf("waiting state=%s waiting_on=%+v, want %s and nil", state, w, StateInQueue)
+		}
+		var edgeCount int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, waiting, defect).Scan(&edgeCount); err != nil {
+			return err
+		}
+		if edgeCount != 0 {
+			t.Fatalf("after edge count = %d, want 0", edgeCount)
+		}
+		return nil
+	})
+	if d := planFor(t, l, waiting); d.Action != ActionDispatch {
+		t.Fatalf("released item plan = %+v, want dispatch", d)
+	}
+}
+
+type defectProbeTestSteps struct {
+	obstacleRequestSteps
+	mu     sync.Mutex
+	calls  []string
+	passed bool
+}
+
+func (s *defectProbeTestSteps) ProbeDefectCommand(_ context.Context, _, tipSHA, command string) (bool, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, tipSHA+":"+command)
+	return s.passed, "", nil
+}
+
+func TestStaleBlockedDefectAutoResolvesOnTargetedTrunkReprobeAndUnblocksDownstream(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	steps := &defectProbeTestSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		passed: false,
+	}
+	l.cfg.Steps = steps
+
+	waiting := fileFixtureRequestWith(t, f, "Item held behind transient check-ci defect\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	defect, err := l.fileDefectItem(ctx, waiting, Obstacle{
+		Kind: ObstacleTooling,
+		Fields: map[string]string{
+			"COMMAND":  "just check-ci",
+			"EVIDENCE": "/tmp/tc-999-1: no such file or directory",
+			"PATHS":    "tools/tillr-drain/drain/trunk_release.go",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdBehindDefect(ctx, Candidate{ItemID: waiting, LaneID: "lane-1", RunID: "run-1"}, defect, "just check-ci"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, defect, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "owner", Reason: "hold"})
+		return err
+	})
+
+	// Failing probe keeps defect blocked; repeated call on same tip is throttled.
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	steps.mu.Lock()
+	callCount := len(steps.calls)
+	steps.mu.Unlock()
+	if callCount != 1 {
+		t.Fatalf("probe calls on unchanged tip = %d, want 1", callCount)
+	}
+	if got := fixerState(t, f, defect); got != StateBlocked {
+		t.Fatalf("defect state after failing probe = %s, want %s", got, StateBlocked)
+	}
+
+	// New trunk commit triggers re-probe; passing probe resolves defect and releases waiter + after edge.
+	ownerCommit(t, f.root, "trunk-moved.txt")
+	steps.mu.Lock()
+	steps.passed = true
+	steps.mu.Unlock()
+
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixerState(t, f, defect); got != StateResolvedElsewhere {
+		t.Fatalf("defect state after passing probe = %s, want %s", got, StateResolvedElsewhere)
+	}
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, waiting).Scan(&state); err != nil {
+			return err
+		}
+		w, _, err := item.ReadWaitingOn(r, waiting)
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || w != nil {
+			t.Fatalf("waiting state=%s waiting_on=%+v, want %s and nil", state, w, StateInQueue)
+		}
+		var edgeCount int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, waiting, defect).Scan(&edgeCount); err != nil {
+			return err
+		}
+		if edgeCount != 0 {
+			t.Fatalf("after edge count = %d, want 0", edgeCount)
+		}
+		return nil
+	})
+}
+
+func TestManualDefectCloseStillUnblocksDownstreamAndRemovesAfterEdges(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	l.cfg.Steps = &obstacleRequestSteps{t: t, f: f}
+
+	waiting := fileFixtureRequestWith(t, f, "Item held behind manually closed defect\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	defect, err := l.fileDefectItem(ctx, waiting, Obstacle{
+		Kind: ObstacleTooling,
+		Fields: map[string]string{
+			"COMMAND":  "just check-ci",
+			"EVIDENCE": "/tmp/tc-555-1: no such file or directory",
+			"PATHS":    "tools/tillr-drain/drain/trunk_release.go",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdBehindDefect(ctx, Candidate{ItemID: waiting, LaneID: "lane-1", RunID: "run-1"}, defect, "just check-ci"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, defect, "cleared manually", "operator", l.cfg.Now())
+		return err
+	})
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, waiting).Scan(&state); err != nil {
+			return err
+		}
+		w, _, err := item.ReadWaitingOn(r, waiting)
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || w != nil {
+			t.Fatalf("waiting state=%s waiting_on=%+v, want %s and nil", state, w, StateInQueue)
+		}
+		var edgeCount int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, waiting, defect).Scan(&edgeCount); err != nil {
+			return err
+		}
+		if edgeCount != 0 {
+			t.Fatalf("after edge count = %d, want 0", edgeCount)
+		}
+		return nil
+	})
+}
+
+func TestProcessStepsProbeDefectCommand(t *testing.T) {
+	ctx := context.Background()
+	f, _, _ := workflowLoopFixture(t, "")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	ps := &ProcessSteps{Root: f.root, LaneRoot: f.laneRoot}
+
+	passed, _, err := ps.ProbeDefectCommand(ctx, f.root, tip, "true")
+	if err != nil {
+		t.Fatalf("ProbeDefectCommand(true) error: %v", err)
+	}
+	if !passed {
+		t.Fatal("ProbeDefectCommand(true) = false, want true")
+	}
+
+	passed, _, err = ps.ProbeDefectCommand(ctx, f.root, tip, "false")
+	if err != nil {
+		t.Fatalf("ProbeDefectCommand(false) error: %v", err)
+	}
+	if passed {
+		t.Fatal("ProbeDefectCommand(false) = true, want false")
+	}
+}

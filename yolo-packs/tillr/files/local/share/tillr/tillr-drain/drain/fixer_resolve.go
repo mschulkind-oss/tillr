@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/faultclear"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -215,6 +216,11 @@ func readProgressCheckProof(dir, rev string) (checkProof, error) {
 	return fixer.ReadProgressCheckProof(dir, rev)
 }
 
+// DefectProbeStep re-probes a tooling defect's command on a clean trunk checkout.
+type DefectProbeStep interface {
+	ProbeDefectCommand(ctx context.Context, root, tipSHA, command string) (passed bool, detail string, err error)
+}
+
 // resolveProvedFixers settles every open trunk fixer a recorded pass has made moot: the
 // proved commit contains the fixer's red commit, and every check the fixer names passed on
 // it after the fixer's last red observation. The proof is either a whole green run or the
@@ -230,6 +236,9 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 	registerRewriteStore(l.cfg.Root, l.cfg.Store)
 	proofs, err := readCheckProofs(ctx, l.cfg.Root)
 	if err != nil {
+		return err
+	}
+	if err := l.resolveProvedDefects(ctx, proofs); err != nil {
 		return err
 	}
 	greenSHA, err := resolveCommit(ctx, l.cfg.Root, GreenRef)
@@ -462,6 +471,181 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// resolveProvedDefects transitions open or blocked tooling defect-* items to
+// StateResolvedElsewhere once their command/check is proved green on trunk after the
+// defect was observed — either by a recorded trunk check proof or by a targeted trunk
+// re-probe on the current trunk tip.
+func (l *Loop) resolveProvedDefects(ctx context.Context, proofs []checkProof) error {
+	if l.cfg.Root == "" || l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+
+	type openDefect struct {
+		id, state, cmd string
+		seen           int64
+	}
+	var candidates []openDefect
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		lifecycle, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		declared := lifecycle.Parsed
+		rows, err := r.Query(
+			`SELECT i.item_id, i.state, COALESCE(c.text, '')
+			 FROM items i
+			 LEFT JOIN item_criteria c ON c.item_id = i.item_id AND c.criterion_id = ?
+			 WHERE i.item_id LIKE ?
+			 ORDER BY i.item_id`,
+			DefectCriterion, DefectItemPrefix+"%",
+		)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, state, text string
+			if err := rows.Scan(&id, &state, &text); err != nil {
+				rows.Close()
+				return err
+			}
+			if finishedState(declared, state) {
+				continue
+			}
+			cmd, _, ok := triage.ExtractDefectCommandAndEvidence(text)
+			if !ok {
+				continue
+			}
+			cmd = strings.Join(strings.Fields(cmd), " ")
+			if cmd == "" {
+				continue
+			}
+			candidates = append(candidates, openDefect{id: id, state: state, cmd: cmd})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		kept := candidates[:0]
+		for _, d := range candidates {
+			if d.state != StateBlocked {
+				keep, err := fixerKeepsLive(r, d.id)
+				if err != nil {
+					return err
+				}
+				if keep {
+					continue
+				}
+			}
+			var seen sql.NullInt64
+			if err := r.QueryRow(`SELECT MAX(ts) FROM events WHERE object_id=? AND kind IN (?, ?)`, d.id, item.AddKind, FixerAttachedKind).Scan(&seen); err != nil {
+				return err
+			}
+			d.seen = seen.Int64
+			kept = append(kept, d)
+		}
+		candidates = kept
+		return nil
+	}); err != nil || len(candidates) == 0 {
+		return err
+	}
+
+	type resolvedDefect struct {
+		id, commit, reason string
+	}
+	var resolved []resolvedDefect
+	prober, hasProber := l.cfg.Steps.(DefectProbeStep)
+	var tipSHA string
+	var tipResolved bool
+
+	for _, d := range candidates {
+		matched := false
+		for _, proof := range proofs {
+			if !proof.Passed([]string{d.cmd}, d.seen) {
+				continue
+			}
+			resolved = append(resolved, resolvedDefect{
+				id:     d.id,
+				commit: proof.Commit,
+				reason: fmt.Sprintf("tooling defect command %q proved green on %s (%s)", d.cmd, shortSHA(proof.Commit), proof.ProvedAt.UTC().Format("2006-01-02T15:04:05Z")),
+			})
+			matched = true
+			break
+		}
+		if matched || !hasProber {
+			continue
+		}
+		if !tipResolved {
+			tipResolved = true
+			sha, rErr := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", "--verify", l.trunkRef()+"^{commit}")
+			if rErr == nil {
+				tipSHA = sha
+			}
+		}
+		if tipSHA == "" {
+			continue
+		}
+		now := l.cfg.Now().UTC()
+		if !l.heavyState.DefectProbes.ShouldProbe(d.id, tipSHA, now) {
+			continue
+		}
+		passed, _, pErr := prober.ProbeDefectCommand(ctx, l.cfg.Root, tipSHA, d.cmd)
+		l.heavyState.DefectProbes.Record(d.id, tipSHA, now)
+		if pErr == nil && passed {
+			resolved = append(resolved, resolvedDefect{
+				id:     d.id,
+				commit: tipSHA,
+				reason: fmt.Sprintf("tooling defect command %q passed on trunk tip %s", d.cmd, shortSHA(tipSHA)),
+			})
+		}
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		lifecycle, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		declared := lifecycle.Parsed
+		for _, d := range resolved {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, d.id).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if finishedState(declared, state) {
+				continue
+			}
+			if state != StateBlocked {
+				keep, err := fixerKeepsLive(tx.Reader(), d.id)
+				if err != nil {
+					return err
+				}
+				if keep {
+					continue
+				}
+			}
+			if _, err := item.SetStateWithReceipt(ctx, tx, d.id, StateResolvedElsewhere, at, item.MoveReceipt{
+				Reason:      d.reason,
+				By:          Utility,
+				ResolvesVia: "commit:" + d.commit,
+			}); err != nil {
+				return err
+			}
+			l.reportf("loop: %s resolved: %s\n", d.id, d.reason)
+		}
+		return nil
+	})
 }
 
 // clearProvedItemFaults ends every active check-and-commit item fault whose named checks

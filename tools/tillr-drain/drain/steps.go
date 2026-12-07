@@ -2607,3 +2607,50 @@ func resolveRunBinForEnv(bin string) string {
 	}
 	return ""
 }
+
+// ProbeDefectCommand re-probes a tooling defect's command in an isolated detached
+// worktree at tipSHA, returning passed=true when the command exits 0.
+func (s *ProcessSteps) ProbeDefectCommand(ctx context.Context, root, tipSHA, command string) (bool, string, error) {
+	if strings.TrimSpace(command) == "" || tipSHA == "" {
+		return false, "", nil
+	}
+	var (
+		work    string
+		cleanup func()
+		err     error
+	)
+	if s.LaneRoot != "" {
+		work, cleanup, err = s.replayWorktree(ctx, tipSHA)
+	} else {
+		work, cleanup, err = s.detachedWorktreeAt(ctx, tipSHA, func() (string, error) {
+			return os.MkdirTemp("", "tillr-defect-probe-")
+		})
+	}
+	if err != nil {
+		return false, "", err
+	}
+	defer cleanup()
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, "sh", "-c", command)
+	cmd.Dir = work
+	cmd.Env = s.checkProcessEnv(s.gitCeilingEnv())
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		if err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		} else if err != nil {
+			return cmd.Process.Signal(syscall.SIGTERM)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 10 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false, strings.TrimSpace(string(out)), nil
+	}
+	return true, strings.TrimSpace(string(out)), nil
+}

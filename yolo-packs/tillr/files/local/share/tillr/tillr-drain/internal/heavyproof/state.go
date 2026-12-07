@@ -3,6 +3,8 @@ package heavyproof
 import (
 	"sync"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 )
 
 // State is the per-process heavy-proof bookkeeping one loop keeps: the coalescing mutex,
@@ -29,4 +31,6 @@ type State struct {
 	LastStatus string
 	// RevertTipPoll optionally shortens the revert gate's trunk poll interval (tests).
 	RevertTipPoll time.Duration
+	// DefectProbes tracks the last trunk tip and timestamp probed per defect item.
+	DefectProbes fixerloop.DefectProbeState
 }
