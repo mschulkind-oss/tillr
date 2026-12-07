@@ -312,6 +312,9 @@
         "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
         "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds"
       ],
+      "tools/tillr-drain/contract/keep/": [
+        "TestKeepContractProcessAndStop"
+      ],
       "tools/tillr-watch/rules/drain-unrequested-start.toml": [
         "TestRestartDrainRecordsRequestAndQuietsAlert"
       ],
@@ -322,6 +325,7 @@
     "reads": [
       ".justfile",
       "mise.toml",
+      "tools/tillr-drain/contract/keep/",
       "tools/tillr-watch/rules/drain-unrequested-start.toml",
       "yolo-packs/tillr/programs/tillr-drain/run"
     ]
