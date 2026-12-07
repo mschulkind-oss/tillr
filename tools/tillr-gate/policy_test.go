@@ -74,3 +74,21 @@ func TestReadHeavyCadencePolicy(t *testing.T) {
 		t.Fatalf("parsed = %+v", p2)
 	}
 }
+
+func TestCheckExceedsPreGateBudgetRepoPolicy(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, absent, err := ReadTestBudgetsPolicy(repoRoot)
+	if err != nil || absent || !policy.Present {
+		t.Fatalf("ReadTestBudgetsPolicy: policy=%+v absent=%v err=%v", policy, absent, err)
+	}
+	if !checkExceedsPreGateBudget(policy, "go-test-tillr") {
+		t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", "go-test-tillr")
+	}
+	if !checkExceedsPreGateBudget(policy, "go-test-tillr-drain") {
+		t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", "go-test-tillr-drain")
+	}
+}

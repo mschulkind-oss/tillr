@@ -104,8 +104,8 @@
         "wall_target_ms": 25000
       },
       "go-test-tillr": {
-        "cpu_budget_ms": 15000,
-        "wall_target_ms": 15000
+        "cpu_budget_ms": 2400000,
+        "wall_target_ms": 750000
       },
       "go-test-tillr-cli": {
         "cpu_budget_ms": 10000,

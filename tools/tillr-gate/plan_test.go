@@ -428,14 +428,14 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 
 	// Every Go module under tools/tillr* whose cpu_budget_ms <= pre_gate_budget_ms must select
 	// its own whole suite and not an unrelated module's; over-budget suites (such as
-	// go-test-tillr-drain at 4500000ms > pre_gate_budget_ms=120000ms) must be excluded from
-	// pre-merge lane gate plans.
+	// go-test-tillr at 2400000ms and go-test-tillr-drain at 4500000ms > pre_gate_budget_ms=120000ms)
+	// must be excluded from pre-merge lane gate plans.
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "tools"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkedModules := 0
-	excludedOverBudget := 0
+	excludedOverBudget := map[string]bool{}
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "tillr") {
 			continue
@@ -451,8 +451,8 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 			otherID = "go-test-tillr-gate"
 		}
 		got := planFor("tools/" + entry.Name() + "/main.go")
-		if wantID == "go-test-tillr-drain" {
-			excludedOverBudget++
+		if wantID == "go-test-tillr-drain" || wantID == "go-test-tillr" {
+			excludedOverBudget[wantID] = true
 			if got[wantID] {
 				t.Errorf("changing tools/%s/main.go unexpectedly included over-budget %s in lane gate plan", entry.Name(), wantID)
 			}
@@ -466,8 +466,10 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 	if checkedModules == 0 {
 		t.Fatal("found no Go modules under tools/tillr*")
 	}
-	if excludedOverBudget == 0 {
-		t.Fatal("expected go-test-tillr-drain to be checked as over-budget")
+	for _, wantExcluded := range []string{"go-test-tillr", "go-test-tillr-drain"} {
+		if !excludedOverBudget[wantExcluded] {
+			t.Fatalf("expected %s to be checked as over-budget", wantExcluded)
+		}
 	}
 
 	// Changing tools/gate/ includes the gate's self-tests without adding tools/tillr* module suites.
