@@ -2,10 +2,10 @@
 title: "Declarative review and iteration loops: composable workflows and orchestrator-driven check subtrees"
 author: "Agent"
 date: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
 status: accepted
 stage: DECIDED
-next: "Author the companion implementation plan (declarative-review-loops-plan.md) once statemap core migrations complete."
+next: "Build drl-1 through drl-6 per declarative-review-loops-plan.md."
 depends-on:
   - declarative-domain-policy.md
   - statemap.md
