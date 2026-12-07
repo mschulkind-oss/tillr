@@ -2,7 +2,7 @@
 title: "Implementation plan: scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers"
 status: accepted
 stage: DECIDED
-updated: 2026-12-03
+updated: 2026-12-07
 planning-actions: none
 tags:
   - tillr
@@ -11,7 +11,7 @@ tags:
   - fixer
   - repair
   - plan
-summary: "Four ordered build tasks (tfs-s1 through tfs-s4) for trunk-fixer-scoping-pre-dispatch-and-briefing.md verified against HEAD f53b6cce39ae: Task tfs-s1 (single-cause per-package scoping with empty-log guards and fixer-package-busy serialization, D-TFS1) is built on main (91cef49a, with follow-ups eb22d116, 5c2111f9, and 39d308ad); remaining Tasks tfs-s2 through tfs-s4 (focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned cases, and bounded cross-fixer brief handoff with narrow per-test reproduction commands) carry no open-question holds."
+summary: "Five ordered build tasks (tfs-s1 through tfs-s5) for trunk-fixer-scoping-pre-dispatch-and-briefing.md verified against HEAD 7532e76e467f: Task tfs-s1 (single-cause per-package scoping with empty-log guards and fixer-package-busy serialization, D-TFS1) is built on main (91cef49a, with follow-ups eb22d116, 5c2111f9, and 39d308ad); remaining Tasks tfs-s2 through tfs-s5 (focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned cases, bounded cross-fixer brief handoff, and non-starving moving-trunk filing / held-fixer handling) carry no open-question holds."
 depends-on:
   - trunk-fixer-scoping-pre-dispatch-and-briefing.md
 vantage:
@@ -24,7 +24,7 @@ vantage:
 **Design stamped at:** `c652d2679d28f02a96678bcdee0b87118dfe9d0d`
 **Tree stamped at:** `f53b6cce39aec1cd3ab524ae22196d7f7725a57d`
 
-Companion build plan for [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](./trunk-fixer-scoping-pre-dispatch-and-briefing.md). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here — like decisions [`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through [`D-TFS4`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) in the design — is **a designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. **Task `tfs-s1` ([`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1)) is built on `main`** (`91cef49a`, with follow-ups `eb22d116`, `5c2111f9`, and `39d308ad`). No open question blocks remaining Tasks `tfs-s2` through `tfs-s4`; non-converging disjoint-set candidate splits (`S11`) remain governed by existing open question [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) in [`tillr-item-split.md`](./tillr-item-split.md).
+Companion build plan for [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](./trunk-fixer-scoping-pre-dispatch-and-briefing.md). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here — like decisions [`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through [`D-TFS5`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS5) in the design — is **a designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. **Task `tfs-s1` ([`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1)) is built on `main`** (`91cef49a`, with follow-ups `eb22d116`, `5c2111f9`, and `39d308ad`). No open question blocks remaining Tasks `tfs-s2` through `tfs-s5`; non-converging disjoint-set candidate splits (`S11`) remain governed by existing open question [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) in [`tillr-item-split.md`](./tillr-item-split.md).
 
 ## Map and traps
 
@@ -122,3 +122,21 @@ Implement [`D-TFS4`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) 
   - **c2:** Per-entry (`500` bytes) and total (`2,500` bytes) caps are enforced by truncating oldest entries first while preserving ID, state, and SHA, and zero matching earlier fixers omit the cross-fixer section completely.
   - **c3:** The fixer brief prints the exact `go -C <module> test <pkg> -count=1 -run '^<TestName>$'` command for each named Go test selector, explicitly forbids whole-module shard runs and broad `-run` patterns in fixer lanes, and renders any recorded pre-dispatch tip-check summary.
   - **c4:** Unit and integration tests cover zero matches, landed + closed/held/refused overlapping fixers, `500`/`2,500`-byte truncation, `git diff-tree` failure fallback, narrow reproduction commands, and pre-dispatch summary rendering; `TestArchitecture`, `just format`, and `just pack-sync` pass.
+
+### Task tfs-s5: Moving-trunk fixer filing and non-starving held/blocked fixers
+
+Implement [`D-TFS5`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS5) ([Section 2.3](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#23-moving-trunk-fixer-filing-widening-vs-parallel-fixers-and-heldblocked-fixers-d-tfs5)) across [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go), [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go), and [`tools/tillr-drain/drain/trunk_test.go`](../../tools/tillr-drain/drain/trunk_test.go) without adding new domain `.go` files in `tools/tillr-drain/drain/` or weakening `TestArchitecture`.
+
+- Remove dead `trunkFixerOpen` and `trunkFixerOpenInRepo` from `tools/tillr-drain/drain/trunk.go` (and their dead-code unit tests in `tools/tillr-drain/drain/trunk_test.go`), retaining `fixerSupersededByGreenCommit`.
+- Update `fileSingleScopedFixer` in `tools/tillr-drain/drain/trunk.go` so superseded open fixers (via `fixerSupersededByGreenCommit` or a green watermark in `check-watermarks.json` at or after the fixer's `red_sha`) are skipped, disjoint failure scopes file parallel fixers without waiting on narrow open fixers, and `StateBlocked` open fixers never absorb newer-tip or expanded failure sets (attaching only exact-same-tip, exact-same-failure-set repeats).
+- Update `seedActiveFixers` in `tools/tillr-drain/drain/plan.go` so `StateBlocked` and `faulted` fixers do not enter `p.activeFixers` and never hold newer dispatchable fixers under `fixer-package-busy`.
+
+- **Seat:** build
+- **After:** tfs-s1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'Test(TrunkFixer|RouteTrunkFixer|FixerPackageBusy|SeedActiveFixers)' && go -C tools/tillr run ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `trunkFixerOpen` and `trunkFixerOpenInRepo` are removed from `tools/tillr-drain/drain/trunk.go` (retaining `fixerSupersededByGreenCommit`), with no remaining callers or dead-code tests.
+  - **c2:** `fileSingleScopedFixer` skips superseded open fixers (via `fixerSupersededByGreenCommit` or green `check-watermarks.json` watermark), files parallel scoped fixers for disjoint failure scopes, and refuses to attach newer-tip or expanded failure sets to a `StateBlocked` fixer while still deduplicating exact-same-tip, exact-same-failure-set repeats.
+  - **c3:** `seedActiveFixers` in `tools/tillr-drain/drain/plan.go` excludes `StateBlocked` and `faulted` fixers from `p.activeFixers`, so only actively moving fixers hold `fixer-package-busy` and a blocked/faulted fixer never starves a newer dispatchable fixer.
+  - **c4:** Unit and integration tests cover superseded-fixer skip, parallel filing on expanded failures, blocked-fixer non-absorption vs. exact-repeat deduplication, and non-starving `fixer-package-busy`; `TestArchitecture`, `just format`, and `just pack-sync` pass.
