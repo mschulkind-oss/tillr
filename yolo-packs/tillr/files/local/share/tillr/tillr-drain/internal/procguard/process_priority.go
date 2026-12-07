@@ -475,8 +475,7 @@ func (p *ProcessPriority) ApplyToCmd(cmd *exec.Cmd, class ProcessClass, selfExe 
 		if cmd.SysProcAttr != nil {
 			attr = *cmd.SysProcAttr
 		}
-		attr.UseCgroupFD = true
-		attr.CgroupFD = fd
+		setCgroupFD(&attr, fd)
 		cmd.SysProcAttr = &attr
 		return nil
 	case "nice":
@@ -527,8 +526,7 @@ func (p *ProcessPriority) ApplyHeavyToCmd(ctx context.Context, cmd *exec.Cmd) er
 		if cmd.SysProcAttr != nil {
 			attr = *cmd.SysProcAttr
 		}
-		attr.UseCgroupFD = true
-		attr.CgroupFD = fd
+		setCgroupFD(&attr, fd)
 		cmd.SysProcAttr = &attr
 		return nil
 	case "nice":

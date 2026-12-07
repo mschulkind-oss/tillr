@@ -494,16 +494,15 @@ func (e *env) trial6(ctx context.Context) error {
 	e.res.Trial6 = t
 	dir := e.dir("t6")
 	defer killWriter(dir)
+	attempts := pidNamespaceAttempts()
+	if len(attempts) == 0 {
+		t.Unshare = "skipped"
+		t.Reason = "PID namespaces are only supported on Linux"
+		return nil
+	}
 	var pid int
 	var err error
-	for _, attempt := range []struct {
-		how   string
-		flags uintptr
-		user  bool
-	}{
-		{"CLONE_NEWPID", syscall.CLONE_NEWPID, false},
-		{"CLONE_NEWUSER|CLONE_NEWPID", syscall.CLONE_NEWPID, true},
-	} {
+	for _, attempt := range attempts {
 		pid, err = SpawnWriterPID(e.opt.Exe, WriterSpawn{Dir: dir, Kind: StructL, Idle: e.opt.Idle, Cloneflags: attempt.flags, UserNS: attempt.user})
 		if err == nil {
 			t.How = attempt.how

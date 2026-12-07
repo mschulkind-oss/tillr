@@ -296,12 +296,10 @@ func SpawnWriterPID(exe string, w WriterSpawn) (int, error) {
 		return 0, err
 	}
 	cmd.Stdout, cmd.Stderr = log, log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Cloneflags: w.Cloneflags}
-	if w.UserNS {
-		uid, gid := os.Getuid(), os.Getgid()
-		cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
-		cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: uid, HostID: uid, Size: 1}}
-		cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: gid, HostID: gid, Size: 1}}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := applyWriterCloneAttr(cmd.SysProcAttr, w.Cloneflags, w.UserNS); err != nil {
+		_ = log.Close()
+		return 0, err
 	}
 	if err := cmd.Start(); err != nil {
 		_ = log.Close()

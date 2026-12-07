@@ -306,7 +306,7 @@ func reclaimOwnLock(path string) bool {
 		return false
 	}
 	aside := path + ".stale-" + randomHex(6)
-	if err := unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, aside, unix.RENAME_NOREPLACE); err != nil {
+	if err := renameNoReplace(unix.AT_FDCWD, path, aside); err != nil {
 		return false
 	}
 	moved, err := os.ReadFile(aside)
@@ -314,7 +314,7 @@ func reclaimOwnLock(path string) bool {
 		os.Remove(aside)
 		return true
 	}
-	unix.Renameat2(unix.AT_FDCWD, aside, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE)
+	renameNoReplace(unix.AT_FDCWD, aside, path)
 	return false
 }
 
@@ -809,7 +809,7 @@ func (in *OwnerInstall) undoOne(rec *installed, rep *undoReport) {
 	}
 	if rec.isDir {
 		// The same exchange made again: the directory returns whole, saved bytes included.
-		if err := unix.Renameat2(rec.dirfd, rec.tmp, rec.dirfd, rec.base, unix.RENAME_EXCHANGE); err != nil {
+		if err := renameExchange(rec.dirfd, rec.tmp, rec.base); err != nil {
 			fail("%s still holds the landing's content (%v)", rec.path, err)
 			return
 		}
@@ -822,7 +822,7 @@ func (in *OwnerInstall) undoOne(rec *installed, rep *undoReport) {
 		return
 	}
 	if rec.want.Kind == "" {
-		if err := unix.Renameat2(rec.dirfd, rec.tmp, rec.dirfd, rec.base, unix.RENAME_NOREPLACE); err != nil {
+		if err := renameNoReplace(rec.dirfd, rec.tmp, rec.base); err != nil {
 			fail("%s was removed by the install and could not be put back (%v)", rec.path, err)
 			return
 		}
@@ -831,7 +831,7 @@ func (in *OwnerInstall) undoOne(rec *installed, rep *undoReport) {
 	}
 	placed, expected := restore, rec.want
 	for {
-		if err := unix.Renameat2(rec.dirfd, rec.tmp, rec.dirfd, rec.base, unix.RENAME_EXCHANGE); err != nil {
+		if err := renameExchange(rec.dirfd, rec.tmp, rec.base); err != nil {
 			fail("%s still holds the landing's content (%v)", rec.path, err)
 			return
 		}
@@ -863,7 +863,7 @@ func (in *OwnerInstall) undoOne(rec *installed, rep *undoReport) {
 // removeAdded removes a file the install added, reading it first.
 func (in *OwnerInstall) removeAdded(rec *installed, rep *undoReport) {
 	aside := ".tillr-" + randomHex(8) + ".tmp"
-	if err := unix.Renameat2(rec.dirfd, rec.base, rec.dirfd, aside, unix.RENAME_NOREPLACE); err != nil {
+	if err := renameNoReplace(rec.dirfd, rec.base, aside); err != nil {
 		rep.failures = append(rep.failures, fmt.Sprintf("%s was added by the install and could not be removed (%v)", rec.path, err))
 		return
 	}
@@ -876,7 +876,7 @@ func (in *OwnerInstall) removeAdded(rec *installed, rep *undoReport) {
 		return
 	}
 	// The owner saved over it in the gap: put it back, or keep it.
-	if rerr := unix.Renameat2(rec.dirfd, aside, rec.dirfd, rec.base, unix.RENAME_NOREPLACE); rerr != nil {
+	if rerr := renameNoReplace(rec.dirfd, aside, rec.base); rerr != nil {
 		rep.keep(rec.path, n, node{}, true)
 		rep.failures = append(rep.failures, fmt.Sprintf("%s holds the owner's newer content that could not be put back (%v); it is left at %s", rec.path, rerr, aside))
 	}

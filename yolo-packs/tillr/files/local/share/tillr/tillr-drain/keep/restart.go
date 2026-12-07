@@ -205,7 +205,7 @@ func StopKeeper(path string, out io.Writer) error {
 	}
 	// Open a kernel process handle BEFORE checking birth time: even if the PID
 	// is reused between verification and signaling, only this process is signaled.
-	pidfd, err := unix.PidfdOpen(rec.PID, 0)
+	pidfd, err := pidfdOpen(rec.PID)
 	if err != nil {
 		if errors.Is(err, unix.ESRCH) {
 			fmt.Fprintln(out, "keeper: already exited")
@@ -219,7 +219,7 @@ func StopKeeper(path string, out io.Writer) error {
 	if !ok || info.Start != rec.Start {
 		return errors.New("keeper identity changed; refusing to signal a reused PID")
 	}
-	if err := unix.PidfdSendSignal(pidfd, unix.SIGTERM, nil, 0); err != nil {
+	if err := pidfdSendSignal(pidfd, unix.SIGTERM); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "keeper: stop requested; loop left running")
@@ -314,7 +314,7 @@ func checkPathMatchesBuilt(root, pathEnv string, built []builtProgram) error {
 }
 
 func signalProcessSIGTERM(pid int, start string) error {
-	pidfd, err := unix.PidfdOpen(pid, 0)
+	pidfd, err := pidfdOpen(pid)
 	if err != nil {
 		if errors.Is(err, unix.ESRCH) {
 			return nil
@@ -330,7 +330,7 @@ func signalProcessSIGTERM(pid int, start string) error {
 	if start != "" && info.Start != start {
 		return nil
 	}
-	if err := unix.PidfdSendSignal(pidfd, unix.SIGTERM, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
+	if err := pidfdSendSignal(pidfd, unix.SIGTERM); err != nil && !errors.Is(err, unix.ESRCH) {
 		return err
 	}
 	return nil

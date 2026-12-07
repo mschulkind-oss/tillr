@@ -19,7 +19,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
@@ -57,8 +56,7 @@ func runDrainStubHelper() {
 	if name == "" {
 		name = "tillr-drain"
 	}
-	nameBytes := append([]byte(name), 0)
-	_, _, _ = unix.Syscall(unix.SYS_PRCTL, unix.PR_SET_NAME, uintptr(unsafe.Pointer(&nameBytes[0])), 0)
+	setTestProcessName(name)
 
 	if pidFile := os.Getenv("TILLR_KEEP_TEST_PID_FILE"); pidFile != "" {
 		_ = os.MkdirAll(filepath.Dir(pidFile), 0o755)
@@ -89,7 +87,7 @@ func runDrainStubHelper() {
 func runKeeperThenTermHelper() int {
 	code := Run(os.Args[1:], os.Stdout, os.Stderr)
 	runtime.LockOSThread()
-	if err := unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGTERM); err != nil {
+	if err := sendThreadSIGTERM(); err != nil {
 		fmt.Fprintf(os.Stderr, "tgkill: %v\n", err)
 		return 3
 	}
@@ -1435,12 +1433,12 @@ func stopAndWaitPID(pid int) {
 	if pid = proctest.Resolve(pid); pid <= 0 {
 		return
 	}
-	pidfd, err := unix.PidfdOpen(pid, 0)
+	pidfd, err := pidfdOpen(pid)
 	if err != nil {
 		return
 	}
 	defer unix.Close(pidfd)
-	_ = unix.PidfdSendSignal(pidfd, unix.SIGTERM, nil, 0)
+	_ = pidfdSendSignal(pidfd, unix.SIGTERM)
 	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
 	for {
 		_, err := unix.Poll(fds, -1)

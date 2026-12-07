@@ -27,3 +27,23 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           YOLO_DURABLE_DIR: ${{ runner.temp }}
+
+  check-macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: tools/*/go.sum
+      - uses: extractions/setup-just@v2
+      - name: Identify git for tests that create commits
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.invalid"
+      - run: just check-ci-macos
+        env:
+          TMPDIR: ${{ runner.temp }}
+          YOLO_DURABLE_DIR: ${{ runner.temp }}

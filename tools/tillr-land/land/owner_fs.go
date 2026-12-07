@@ -182,7 +182,7 @@ func (e *MutationError) Error() string { return e.Msg }
 func swap(dirfd int, rel, base string, want node, existed bool) (swapResult, error) {
 	if want.Kind == "" {
 		tmp := ".tillr-" + randomHex(8) + ".tmp"
-		if err := unix.Renameat2(dirfd, base, dirfd, tmp, unix.RENAME_NOREPLACE); err != nil {
+		if err := renameNoReplace(dirfd, base, tmp); err != nil {
 			if err == unix.ENOENT {
 				return swapResult{}, ErrOwnerChanged
 			}
@@ -194,11 +194,12 @@ func swap(dirfd int, rel, base string, want node, existed bool) (swapResult, err
 	if err != nil {
 		return swapResult{}, Externalf("creating a temporary beside %s: %v", rel, err)
 	}
-	flags := uint(unix.RENAME_NOREPLACE)
 	if existed {
-		flags = unix.RENAME_EXCHANGE
+		err = renameExchange(dirfd, tmp, base)
+	} else {
+		err = renameNoReplace(dirfd, tmp, base)
 	}
-	if err := unix.Renameat2(dirfd, tmp, dirfd, base, flags); err != nil {
+	if err != nil {
 		unix.Unlinkat(dirfd, tmp, 0)
 		if err == unix.ENOENT || err == unix.EEXIST {
 			return swapResult{}, ErrOwnerChanged
@@ -242,16 +243,16 @@ func takeDisplaced(dirfd int, rel, base, tmp string, exchanged bool, want node) 
 }
 
 func restoreDisplacement(dirfd int, rel, base, tmp string, exchanged bool, want node, cause error) error {
-	flags := uint(unix.RENAME_NOREPLACE)
-	if exchanged {
-		flags = unix.RENAME_EXCHANGE
-	}
 	var rerr error
 	if OwnerHooks.FailRestoreExchange != nil {
 		rerr = OwnerHooks.FailRestoreExchange(base)
 	}
 	if rerr == nil {
-		rerr = unix.Renameat2(dirfd, tmp, dirfd, base, flags)
+		if exchanged {
+			rerr = renameExchange(dirfd, tmp, base)
+		} else {
+			rerr = renameNoReplace(dirfd, tmp, base)
+		}
 	}
 	if rerr != nil {
 		return &MutationError{Msg: fmt.Sprintf("%s was replaced and could not be restored after its displaced file could not be read (%v; restoring: %v): the owner's file is kept at %s beside it, and the landing's content is at the path", rel, cause, rerr, tmp)}
@@ -272,7 +273,7 @@ func restoreDisplacement(dirfd int, rel, base, tmp string, exchanged bool, want 
 		return &MutationError{Msg: fmt.Sprintf("%s was restored, but what stood at the path meanwhile could not be read (%v) and is left at %s", rel, ierr, tmp)}
 	}
 	// An owner's newer save stood at the path: it goes back, and the original returns to tmp.
-	if err := unix.Renameat2(dirfd, tmp, dirfd, base, unix.RENAME_EXCHANGE); err != nil {
+	if err := renameExchange(dirfd, tmp, base); err != nil {
 		return &MutationError{Msg: fmt.Sprintf("%s: an owner's newer save is left at %s and the original is at the path (%v)", rel, tmp, err)}
 	}
 	me := &MutationError{Msg: fmt.Sprintf("%s: a save made while its displaced file was read stays at the path; the owner's original is kept at %s and in a saved ref", rel, tmp)}
@@ -317,7 +318,7 @@ func exchangeDir(dirfd int, rel, base string, want node, expected map[string]nod
 	if err != nil {
 		return "", nil, nil, Externalf("creating a temporary beside %s: %v", rel, err)
 	}
-	if err := unix.Renameat2(dirfd, tmp, dirfd, base, unix.RENAME_EXCHANGE); err != nil {
+	if err := renameExchange(dirfd, tmp, base); err != nil {
 		unix.Unlinkat(dirfd, tmp, 0)
 		if err == unix.ENOENT {
 			return "", nil, nil, ErrOwnerChanged

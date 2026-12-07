@@ -312,7 +312,7 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 }
 
 func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) error {
-	fd, err := unix.PidfdOpen(p.pid, 0)
+	fd, err := pidfdOpen(p.pid)
 	if err == unix.ESRCH {
 		return nil
 	}
@@ -338,7 +338,7 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 		}
 	}
 	if fd >= 0 {
-		if serr := unix.PidfdSendSignal(fd, sig, nil, 0); serr != nil && serr != unix.ESRCH {
+		if serr := pidfdSendSignal(fd, sig); serr != nil && serr != unix.ESRCH {
 			return serr
 		}
 		return nil

@@ -13,6 +13,28 @@ check: format lint test
 
 check-ci: lint-ci test
 
+# Cursory macOS CI check: format + vet every module, build every module, and run
+# fast portable unit tests across modules that do not depend on Linux-only kernel
+# features (Landlock, CLONE_NEWPID, F_SETLEASE, pidfd, cgroup v2, /proc).
+check-ci-macos: lint-ci
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build_dir="$(mktemp -d)"
+    trap 'rm -rf "$build_dir"' EXIT
+    for mod in tools/*/go.mod; do
+        (cd "$(dirname "$mod")" && go build -o "$build_dir/" ./...)
+    done
+    (cd tools/statemap && go test ./...)
+    (cd tools/tillr-bridge && go test ./...)
+    (cd tools/tillr-cli && go test ./...)
+    (cd tools/tillr-item && go test ./...)
+    (cd tools/tillr-land && go test ./land)
+    (cd tools/tillr-loop && go test ./...)
+    (cd tools/tillr-store && go test .)
+    (cd tools/tillr-trace && go test ./...)
+    (cd tools/tillr-view && go test ./internal/...)
+    (cd tools/tillr-watch && go test ./...)
+
 # Fetch every Go module's dependencies and the observatory front end's packages.
 setup:
     #!/usr/bin/env bash

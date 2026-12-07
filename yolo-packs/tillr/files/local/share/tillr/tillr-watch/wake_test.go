@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -849,6 +850,9 @@ func TestHelperSplitWALCommit(t *testing.T) {
 
 func readProcCPUTicks(t *testing.T, pid int) int64 {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skipf("/proc/%d/stat is Linux-only", pid)
+	}
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
 		t.Fatalf("read /proc/%d/stat: %v", pid, err)
