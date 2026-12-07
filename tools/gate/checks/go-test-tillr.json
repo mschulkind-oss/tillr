@@ -36,6 +36,7 @@
     "tools/tillr-watch/",
     "tools/tillr-watch/rules/",
     "tools/tillr/",
+    "yolo-packs/statemap/",
     "yolo-packs/tillr/README.md",
     "yolo-packs/tillr/skills/",
     "yolo-packs/tillr/tasks/"

@@ -1,0 +1,269 @@
+#!/bin/sh
+# statemap -- the launcher the statemap pack puts on PATH at ~/.local/bin/statemap.
+#
+# Source selection:
+#   1. STATEMAP_SOURCE_ROOT (must be an absolute path)
+#   2. the main worktree's tools/statemap (via git rev-parse --path-format=absolute --git-common-dir)
+#   3. the installed pack copy under ~/.local/share/statemap
+#
+# Each build is keyed by the whole-tree input hash, built into a per-PID temporary
+# file, and published atomically. A compiler failure deletes the temporary output and
+# exits non-zero without falling back to a prior build. A launcher slot linked to a
+# different checkout is refused before anything is written.
+#
+# It must not change directory. Callers pass spec and output paths relative to their
+# working directory, so `exec` is the whole contract: same cwd, same arguments, no
+# wrapper behavior.
+set -eu
+
+bin=statemap
+
+if command -v sha256sum >/dev/null 2>&1; then
+	sha256() { sha256sum | cut -d' ' -f1; }
+	sha256_files() { xargs sha256sum; }
+else
+	sha256() { shasum -a 256 | cut -d' ' -f1; }
+	sha256_files() { xargs shasum -a 256; }
+fi
+
+resolve_path() {
+	_rp_p=$1
+	while [ -L "$_rp_p" ]; do
+		if command -v readlink >/dev/null 2>&1; then
+			_rp_t=$(readlink "$_rp_p")
+		else
+			_rp_t=$(ls -ld "$_rp_p")
+			_rp_t=${_rp_t#* -> }
+		fi
+		case $_rp_t in
+		/*) _rp_p=$_rp_t ;;
+		*)
+			case $_rp_p in
+			*/*) _rp_p=${_rp_p%/*}/$_rp_t ;;
+			*) _rp_p=$_rp_t ;;
+			esac
+			;;
+		esac
+	done
+	case $_rp_p in
+	*/*)
+		_rp_d=${_rp_p%/*}
+		_rp_b=${_rp_p##*/}
+		;;
+	*)
+		_rp_d=.
+		_rp_b=$_rp_p
+		;;
+	esac
+	if [ -n "$_rp_d" ] && [ -d "$_rp_d" ]; then
+		_rp_d=$(cd "$_rp_d" && pwd -P)
+	fi
+	printf '%s/%s\n' "$_rp_d" "$_rp_b"
+}
+
+installed_root=${HOME:?$bin: HOME is unset}/.local/share/statemap
+root=
+if [ -n "${STATEMAP_SOURCE_ROOT:-}" ]; then
+	case $STATEMAP_SOURCE_ROOT in
+	/*) ;;
+	*)
+		echo "$bin: STATEMAP_SOURCE_ROOT must be an absolute path: $STATEMAP_SOURCE_ROOT" >&2
+		exit 1
+		;;
+	esac
+	if [ -f "$STATEMAP_SOURCE_ROOT/go.mod" ] && [ -d "$STATEMAP_SOURCE_ROOT/cmd/statemap" ]; then
+		root=$(cd "$STATEMAP_SOURCE_ROOT" && pwd -P)
+	elif [ -f "$STATEMAP_SOURCE_ROOT/tools/statemap/go.mod" ] && [ -d "$STATEMAP_SOURCE_ROOT/tools/statemap/cmd/statemap" ]; then
+		root=$(cd "$STATEMAP_SOURCE_ROOT/tools/statemap" && pwd -P)
+	else
+		echo "$bin: STATEMAP_SOURCE_ROOT does not contain tools/statemap or statemap module: $STATEMAP_SOURCE_ROOT" >&2
+		exit 1
+	fi
+else
+	common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+	if [ -n "$common_dir" ]; then
+		case ${common_dir##*/} in
+		.git)
+			main_checkout=${common_dir%/.git}
+			if [ -f "$main_checkout/tools/statemap/go.mod" ] && [ -d "$main_checkout/tools/statemap/cmd/statemap" ]; then
+				root=$(cd "$main_checkout/tools/statemap" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+fi
+if [ -z "$root" ]; then
+	root=$installed_root
+	if [ -d "$root" ]; then
+		root=$(cd "$root" && pwd -P)
+	fi
+fi
+
+if [ ! -f "$root/go.mod" ] || [ ! -d "$root/cmd/statemap" ]; then
+	echo "$bin: source root is missing statemap module ($root); reinstall the statemap pack or set STATEMAP_SOURCE_ROOT" >&2
+	exit 1
+fi
+
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/statemap/bin
+
+# Classify the invoked launcher slot before anything is written: refuse a symlink
+# into a different checkout so a worker's worktree never silently runs another tree.
+if [ -L "$0" ]; then
+	slot_real=$(resolve_path "$0")
+	slot_dir=${slot_real%/*}
+	slot_tools=
+	slot_common=$(git -C "$slot_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+	if [ -n "$slot_common" ]; then
+		case ${slot_common##*/} in
+		.git)
+			slot_checkout=${slot_common%/.git}
+			if [ -f "$slot_checkout/tools/statemap/go.mod" ] && [ -d "$slot_checkout/tools/statemap/cmd/statemap" ]; then
+				slot_tools=$(cd "$slot_checkout/tools/statemap" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+	if [ -z "$slot_tools" ]; then
+		case $slot_real in
+		*/yolo-packs/statemap/programs/*/run)
+			slot_checkout=${slot_real%/yolo-packs/statemap/programs/*}
+			if [ -f "$slot_checkout/tools/statemap/go.mod" ] && [ -d "$slot_checkout/tools/statemap/cmd/statemap" ]; then
+				slot_tools=$(cd "$slot_checkout/tools/statemap" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+	if [ -n "$slot_tools" ] && [ "$slot_tools" != "$root" ]; then
+		echo "$bin: refusing launcher slot $0 linked to a different checkout ($slot_tools != $root)" >&2
+		exit 1
+	fi
+fi
+
+# Keyed by the tree's own path, so a checkout's build and the delivered pack's build
+# never exec each other's binary.
+current=$cache/current-$bin-$(printf %s "$root" | sha256 | cut -c1-16)
+
+# Classify the cache slot before anything is written.
+cache_real=$cache
+if [ -d "$cache" ]; then
+	cache_real=$(cd "$cache" && pwd -P)
+fi
+if [ -L "$current" ]; then
+	cur_target=$(resolve_path "$current")
+	case $cur_target in
+	"$cache_real"/*) ;;
+	*)
+		echo "$bin: refusing launcher slot $current linked outside cache ($cur_target)" >&2
+		exit 1
+		;;
+	esac
+	if [ -f "$current.source" ] && [ "$(cat "$current.source" 2>/dev/null)" != "$root" ]; then
+		echo "$bin: refusing launcher slot $current linked to a different checkout ($(cat "$current.source" 2>/dev/null) != $root)" >&2
+		exit 1
+	fi
+elif [ -e "$current" ]; then
+	echo "$bin: refusing foreign launcher slot $current" >&2
+	exit 1
+fi
+
+# THE FAST PATH. `current` names the binary the last build produced, and any source newer
+# than it means the tree moved on. A warm cache therefore costs one `stat` per source file
+# and no Go command at all; the digest below is only computed when that check says the
+# tree changed, or when there is no binary to run.
+newer() {
+	for entry in "$1"/*; do
+		[ -e "$entry" ] || continue
+		if [ -d "$entry" ]; then
+			newer "$entry" && return 0
+		else
+			case ${entry##*/} in
+			*_test.go) ;;
+			*.go | go.mod | go.sum) [ "$entry" -nt "$current" ] && return 0 ;;
+			esac
+		fi
+	done
+	return 1
+}
+
+# Glob recursion rather than `find`: a jail shims `find` to a refusal, and this launcher
+# is what every caller in that jail runs. Test files are excluded because they never
+# contribute to the built binary.
+sources() {
+	for dir in "$@"; do
+		for entry in "$dir"/*; do
+			[ -e "$entry" ] || continue
+			if [ -d "$entry" ]; then
+				sources "$entry"
+			else
+				case ${entry##*/} in
+				*_test.go) ;;
+				*.go | go.mod | go.sum) echo "$entry" ;;
+				esac
+			fi
+		done
+	done
+}
+
+# A cheap fingerprint of THIS tree: the inode, size and modification minute of every source
+# file, hashed. The `current` link is keyed by the install root's path, so two containers
+# that mount different trees at one path and share a cache directory share one link; the
+# link's mtime alone cannot tell whose binary it names. The fingerprint recorded beside the
+# link (`current.tree`) can: a different tree has different inodes, sizes or times. It costs
+# one `ls` over the source list, not a read of every file.
+tree_fingerprint() {
+	(
+		cd "$root" &&
+			sources . |
+			LC_ALL=C sort |
+			xargs ls -din |
+			sha256
+	)
+}
+
+if [ -x "$current" ] && [ "$(cat "$current.source" 2>/dev/null)" = "$root" ] && ! newer "$root" && [ "$(cat "$current.tree" 2>/dev/null)" = "$(tree_fingerprint)" ]; then
+	cur_hash=$(cat "$current.hash" 2>/dev/null || printf '%s' "${current##*/}")
+	printf '%s: tree=%s hash=%s reused\n' "$bin" "$root" "$cur_hash" >&2
+	exec "$current" "$@"
+fi
+
+digest=$(
+	cd "$root" &&
+		sources . |
+		LC_ALL=C sort |
+		sha256_files |
+		sha256
+)
+
+built=$cache/$bin-$digest
+build_state=reused
+if [ ! -x "$built" ]; then
+	command -v go >/dev/null 2>&1 || {
+		echo "$bin: no cached binary for $digest and no go toolchain to build it" >&2
+		exit 1
+	}
+	mkdir -p "$cache"
+	tmp=$built.$$
+	trap 'rm -f "$tmp"' EXIT HUP INT TERM
+	(
+		cd "$root"
+		CGO_ENABLED=0 go build -o "$tmp" ./cmd/statemap
+	) || exit 1
+	# Two callers racing a cold cache build the same source: whoever moves second finds
+	# the winner's binary already in place and keeps it.
+	if [ -x "$built" ]; then
+		rm -f "$tmp"
+	else
+		mv -f "$tmp" "$built"
+		build_state=built
+	fi
+	trap - EXIT HUP INT TERM
+fi
+
+# The symlink is what the next invocation's fast path reads. It is written after the
+# binary exists, so a reader never follows it to a half-built file.
+ln -sfn "$built" "$current"
+tree_fingerprint >"$current.tree.$$" && mv -f "$current.tree.$$" "$current.tree"
+printf '%s\n' "$root" >"$current.source.$$" && mv -f "$current.source.$$" "$current.source"
+printf '%s\n' "$digest" >"$current.hash.$$" && mv -f "$current.hash.$$" "$current.hash"
+printf '%s: tree=%s hash=%s %s\n' "$bin" "$root" "$digest" "$build_state" >&2
+exec "$built" "$@"

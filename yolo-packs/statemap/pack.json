@@ -1,0 +1,21 @@
+{
+  "name": "statemap",
+  "description": "Standalone state-machine specification verifier, Markdown/Mermaid exporter, and Go router generator: the `statemap` binary on PATH built lazily from the Go source this pack ships, plus the `statemap` authoring and CI-wiring skill.",
+  "contributes": [
+    {
+      "kind": "files",
+      "from": "files/local/share/statemap",
+      "into": ".local/share/statemap"
+    },
+    {
+      "kind": "program",
+      "bin": "statemap",
+      "via": "pack",
+      "from": "programs/statemap",
+      "run": "run"
+    },
+    {
+      "kind": "skills"
+    }
+  ]
+}

@@ -465,3 +465,77 @@ func TestCommittableCacheIsOnlyForARun(t *testing.T) {
 		t.Fatalf("a run should list once: warm=%v again=%v", warm, again)
 	}
 }
+
+func TestCaseStatemap(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+
+	srcDir := filepath.Join(repo, "tools", "statemap")
+	if err := os.MkdirAll(filepath.Join(srcDir, "cmd", "statemap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module example.com/statemap\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "cmd", "statemap", "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "yolo-packs", "statemap", "programs", "statemap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "yolo-packs", "statemap", "pack.json"), []byte(`{"name":"statemap"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "yolo-packs", "statemap", "programs", "statemap", "run"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+
+	var syncOut, syncErr bytes.Buffer
+	if code := packmirror.Main([]string{"--sync", repo, packmirror.StatemapModule}, &syncOut, &syncErr); code != 0 {
+		t.Fatalf("packmirror.Main exit = %d: %s", code, syncErr.String())
+	}
+
+	var out bytes.Buffer
+	if err := CaseStatemap(repo, false, &out); err != nil {
+		t.Fatalf("CaseStatemap failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "ok   the statemap pack delivers 2 file(s)") {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := CaseStatemap(repo, true, &out); err != nil {
+		t.Fatalf("CaseStatemap candidate failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "n/a  the statemap pack's tree") {
+		t.Fatalf("unexpected candidate output: %s", out.String())
+	}
+
+	// Drift in mirrored file must fail.
+	mirrorMain := filepath.Join(repo, filepath.FromSlash(packmirror.StatemapMirrorRoot), "cmd", "statemap", "main.go")
+	if err := os.WriteFile(mirrorMain, []byte("package main\n// drifted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CaseStatemap(repo, false, &out); err == nil {
+		t.Fatalf("expected CaseStatemap to fail on drifted file")
+	}
+
+	// Re-sync restores clean state.
+	syncOut.Reset()
+	syncErr.Reset()
+	if code := packmirror.Main([]string{"--sync", repo, packmirror.StatemapModule}, &syncOut, &syncErr); code != 0 {
+		t.Fatalf("re-sync failed: %d: %s", code, syncErr.String())
+	}
+	if err := CaseStatemap(repo, false, &out); err != nil {
+		t.Fatalf("CaseStatemap after re-sync failed: %v", err)
+	}
+}

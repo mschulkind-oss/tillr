@@ -22,6 +22,8 @@ import (
 const (
 	Repository                       = "https://github.com/mschulkind-oss/tillr/blob/main/"
 	MirrorRoot                       = "yolo-packs/tillr/files/local/share/tillr"
+	StatemapModule                   = "statemap"
+	StatemapMirrorRoot               = "yolo-packs/statemap/files/local/share/statemap"
 	LoopModule                       = "tillr-loop"
 	WorkflowsDir                     = "config/tillr/workflows"
 	WorkflowsMount                   = "workflows"
@@ -594,7 +596,7 @@ func MirrorWorkflows(root string, stdout io.Writer) error {
 }
 
 func isShipped(module string) bool {
-	if module == LoopModule || module == WorkflowsMount {
+	if module == LoopModule || module == WorkflowsMount || module == StatemapModule {
 		return true
 	}
 	for _, m := range Shipped {
@@ -735,6 +737,76 @@ func WriteSupportRevision(root string) (string, error) {
 	return rev, nil
 }
 
+// MirrorStatemap mirrors tools/statemap into yolo-packs/statemap/files/local/share/statemap.
+func MirrorStatemap(root string, stdout io.Writer) error {
+	sourceRel := "tools/" + StatemapModule
+	dest := filepath.Join(root, filepath.FromSlash(StatemapMirrorRoot))
+	if err := CheckDestination(root, dest); err != nil {
+		return err
+	}
+
+	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+
+	type liveEntry struct {
+		rel string
+		src string
+	}
+	var live []liveEntry
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		p := string(raw)
+		src := filepath.Join(root, filepath.FromSlash(p))
+		if _, err := os.Stat(src); err == nil {
+			live = append(live, liveEntry{rel: p, src: src})
+		}
+	}
+
+	if fi, err := os.Lstat(dest); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			if err := os.Remove(dest); err != nil {
+				return err
+			}
+		} else {
+			if err := os.RemoveAll(dest); err != nil {
+				return err
+			}
+		}
+	}
+
+	if len(live) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	prefix := sourceRel + "/"
+	for _, entry := range live {
+		relFromSource := strings.TrimPrefix(entry.rel, prefix)
+		dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := copyFile(entry.src, dst); err != nil {
+			return err
+		}
+	}
+	if err := RewriteReadmes(dest, stdout); err != nil {
+		return err
+	}
+	if stdout != nil {
+		relDst, _ := filepath.Rel(root, dest)
+		fmt.Fprintf(stdout, "pack-sync: mirrored %s -> %s\n", sourceRel, filepath.ToSlash(relDst))
+	}
+	return nil
+}
+
 // Sync mirrors the requested modules (or all shipped modules if none specified) under root.
 func Sync(root string, modules []string, stdout, stderr io.Writer) int {
 	absRoot, err := filepath.Abs(root)
@@ -747,7 +819,7 @@ func Sync(root string, modules []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(modules) == 0 {
-		modules = append(append([]string(nil), Shipped...), LoopModule, WorkflowsMount)
+		modules = append(append([]string(nil), Shipped...), LoopModule, WorkflowsMount, StatemapModule)
 	}
 	for _, m := range modules {
 		if !isShipped(m) {
@@ -762,6 +834,8 @@ func Sync(root string, modules []string, stdout, stderr io.Writer) int {
 			err = MirrorLoopAdapter(absRoot, stdout)
 		case WorkflowsMount:
 			err = MirrorWorkflows(absRoot, stdout)
+		case StatemapModule:
+			err = MirrorStatemap(absRoot, stdout)
 		default:
 			if m == "tillr" {
 				if _, revErr := WriteSupportRevision(absRoot); revErr != nil {

@@ -510,6 +510,95 @@ func CaseWorkflows(root string, candidate bool, stdout io.Writer) error {
 	return nil
 }
 
+// CaseStatemap checks that yolo-packs/statemap/files/local/share/statemap/ matches tools/statemap/
+// and that the statemap pack manifest and executable launcher are present.
+func CaseStatemap(root string, candidate bool, stdout io.Writer) error {
+	if candidate {
+		if stdout != nil {
+			fmt.Fprintln(stdout, "n/a  the statemap pack's tree: a candidate does not carry the generated tree")
+		}
+		return nil
+	}
+	source := filepath.Join(root, "tools", packmirror.StatemapModule)
+	if fi, err := os.Stat(source); err != nil || !fi.IsDir() {
+		return fmt.Errorf("missing the canonical source tree: %s", source)
+	}
+	copyDir := filepath.Join(root, filepath.FromSlash(packmirror.StatemapMirrorRoot))
+	if fi, err := os.Stat(copyDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("missing the statemap pack's copy: %s\nrun `just pack-sync` to generate it", copyDir)
+	}
+	sourceFiles, err := committable(root, packmirror.StatemapModule)
+	if err != nil {
+		return err
+	}
+	copyFiles, err := files(copyDir)
+	if err != nil {
+		return err
+	}
+	var missing, extra []string
+	for k := range sourceFiles {
+		if _, ok := copyFiles[k]; !ok {
+			missing = append(missing, k)
+		}
+	}
+	for k := range copyFiles {
+		if _, ok := sourceFiles[k]; !ok {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 || len(extra) > 0 {
+		return fmt.Errorf("the statemap pack's copy diverges from tools/statemap/: missing=%v, extra=%v\nrun `just pack-sync`", missing, extra)
+	}
+	for _, relative := range sortedKeys(sourceFiles) {
+		copyPath := copyFiles[relative]
+		sym, err := isSymlink(copyPath)
+		if err != nil {
+			return err
+		}
+		if sym {
+			return fmt.Errorf("the statemap pack's copy of %s is a symlink; the committed tree must be self-contained", relative)
+		}
+		srcExec, err := executable(sourceFiles[relative])
+		if err != nil {
+			return err
+		}
+		dstExec, err := executable(copyPath)
+		if err != nil {
+			return err
+		}
+		if srcExec != dstExec {
+			return fmt.Errorf("the statemap pack's copy of %s has a different exec bit from the source: run `just pack-sync`", relative)
+		}
+		sourceBytes, err := os.ReadFile(sourceFiles[relative])
+		if err != nil {
+			return err
+		}
+		expected := mirroredBytes(relative, sourceBytes)
+		actual, err := os.ReadFile(copyPath)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(expected, actual) {
+			return fmt.Errorf("the statemap pack's copy of %s diverges from its source: run `just pack-sync`", relative)
+		}
+	}
+	manifestPath := filepath.Join(root, "yolo-packs", "statemap", "pack.json")
+	if fi, err := os.Stat(manifestPath); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("missing statemap pack manifest: %s", manifestPath)
+	}
+	launcherPath := filepath.Join(root, "yolo-packs", "statemap", "programs", "statemap", "run")
+	if fi, err := os.Stat(launcherPath); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("missing statemap launcher: %s", launcherPath)
+	}
+	if execBit, err := executable(launcherPath); err != nil || !execBit {
+		return fmt.Errorf("%s is not executable; yolo delivers the exec bit", launcherPath)
+	}
+	ok(stdout, fmt.Sprintf("the statemap pack delivers %d file(s) matching tools/statemap/", len(sourceFiles)))
+	return nil
+}
+
 // CaseSupportRevision verifies that tools/tillr/buildstamp/support-revision matches
 // the live SupportRevision of the checkout and matches the pack mirror byte-for-byte.
 func CaseSupportRevision(root string, candidate bool, stdout io.Writer) error {
@@ -1281,6 +1370,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		func() error { return CaseWebDist(root, candidate, stdout) },
 		func() error { return CaseLoopAdapter(root, candidate, stdout) },
 		func() error { return CaseWorkflows(root, candidate, stdout) },
+		func() error { return CaseStatemap(root, candidate, stdout) },
 		func() error { return CaseSupportRevision(root, candidate, stdout) },
 		func() error { return CaseBuildOutputs(stdout) },
 		func() error { return CaseCopyBuildOutputs(stdout) },

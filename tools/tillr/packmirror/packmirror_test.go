@@ -431,3 +431,53 @@ func TestSupportRevisionIncludesRunShims(t *testing.T) {
 		t.Fatalf("a shim edit did not change SupportRevision")
 	}
 }
+
+func TestMirrorStatemap(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+
+	srcDir := filepath.Join(repo, "tools", "statemap")
+	if err := os.MkdirAll(filepath.Join(srcDir, "cmd", "statemap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module example.com/statemap\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "cmd", "statemap", "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+
+	var out, errBuf bytes.Buffer
+	if code := Main([]string{"--sync", repo, StatemapModule}, &out, &errBuf); code != 0 {
+		t.Fatalf("Main failed (%d): %s", code, errBuf.String())
+	}
+
+	dst := filepath.Join(repo, filepath.FromSlash(StatemapMirrorRoot), "cmd", "statemap", "main.go")
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read mirrored file: %v", err)
+	}
+	if string(got) != "package main\nfunc main() {}\n" {
+		t.Fatalf("mirrored content = %q", string(got))
+	}
+
+	// Removing a source file and re-syncing removes the stale mirrored file.
+	if err := os.Remove(filepath.Join(srcDir, "cmd", "statemap", "main.go")); err != nil {
+		t.Fatal(err)
+	}
+	if code := Main([]string{"--sync", repo, StatemapModule}, &out, &errBuf); code != 0 {
+		t.Fatalf("re-sync failed (%d): %s", code, errBuf.String())
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("expected stale mirrored file %s to be removed", dst)
+	}
+}
