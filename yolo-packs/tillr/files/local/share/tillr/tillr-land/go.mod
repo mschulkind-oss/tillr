@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/mschulkind-oss/tillr v0.0.0
+	github.com/mschulkind-oss/tillr-gate v0.0.0
 	golang.org/x/sys v0.49.0
 )
 
@@ -21,6 +22,8 @@ require (
 )
 
 replace github.com/mschulkind-oss/tillr => ../tillr
+
+replace github.com/mschulkind-oss/tillr-gate => ../tillr-gate
 
 replace github.com/mschulkind-oss/tillr-item => ../tillr-item
 

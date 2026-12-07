@@ -9,6 +9,7 @@ package tillr event
 package tillr store
 package tillr settings
 package tillr buildstamp
+package tillr-gate gate
 # Slice 9a: land decodes the gate's own examples (gate_contract_test.go).
 example tillr-gate gate.verdict.pass
 example tillr-gate gate.verdict.pass-inherited

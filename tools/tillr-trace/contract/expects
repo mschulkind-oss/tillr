@@ -1,5 +1,6 @@
 # tillr-trace contract: expects (docs/design/tillr-utility-contracts.md, P1)
 # Slice 9a: the trace parses the gate's own examples (gate_contract_test.go).
+package tillr-gate gate
 example tillr-gate gate.plan
 example tillr-gate gate.verdict.pass
 example tillr-gate gate.verdict.fail

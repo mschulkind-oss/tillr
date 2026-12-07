@@ -1,6 +1,9 @@
 package main
 
-import "github.com/mschulkind-oss/tillr-item/rollup"
+import (
+	"github.com/mschulkind-oss/tillr-gate/gate"
+	"github.com/mschulkind-oss/tillr-item/rollup"
+)
 
 // The payload shapes in this file are copies of shapes other utilities own. Design §5.9
 // makes the record stream the only coupling between utilities — "no utility calls
@@ -147,36 +150,8 @@ type attempt struct {
 	TrunkAfter  string `json:"trunk_after"`
 }
 
-// verdict is the gate.verdict payload, owned by tools/tillr-gate (contract/verdict/):
-// the contract's top-level fields, with the inherited failures. It binds a tree, not a
-// candidate id.
-type verdict struct {
-	VerdictID      string         `json:"verdict_id"`
-	PlanID         string         `json:"plan_id"`
-	RegistryDigest string         `json:"registry_digest"`
-	BaseSHA        string         `json:"base_sha"`
-	TreeSHA        string         `json:"tree_sha"`
-	Result         string         `json:"result"`
-	Checks         []verdictCheck `json:"checks"`
-	// InheritedFailures are the checks that failed on the candidate and on the trunk tip.
-	InheritedFailures []inheritedFailure `json:"inherited_failures,omitempty"`
-}
-
-// inheritedFailure is one check that failed on both the candidate and the trunk tip.
-type inheritedFailure struct {
-	CheckID string `json:"check_id"`
-	TipSHA  string `json:"tip_sha,omitempty"`
-	LogRef  string `json:"log_ref,omitempty"`
-	Output  string `json:"output,omitempty"`
-}
-
-// verdictCheck is one check's outcome as the verdict carries it.
-type verdictCheck struct {
-	CheckID    string `json:"check_id"`
-	Result     string `json:"result"`
-	DurationMS int64  `json:"duration_ms"`
-	LogRef     string `json:"log_ref"`
-}
+// verdict is the gate.verdict payload, owned by tools/tillr-gate/gate.
+type verdict = gate.VerdictPayload
 
 // runRecord is the run.record payload, owned by tools/tillr-run/run (Record): design
 // §5.6's field list, field for field. ExitCode is a pointer because "the process ran

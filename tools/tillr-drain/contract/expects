@@ -45,6 +45,7 @@ package tillr-land land
 table tillr-land landings
 table tillr-land landing_claims
 # Slice 9a: the drain decodes the gate's own verdict examples and exit codes (gate_contract_test.go).
+package tillr-gate gate
 example tillr-gate gate.verdict.pass
 example tillr-gate gate.verdict.fail
 example tillr-gate gate.verdict.error

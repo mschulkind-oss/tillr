@@ -3,6 +3,7 @@ package steps
 import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-land/land"
 )
 
@@ -12,20 +13,15 @@ import (
 // candidate's only failing checks also fail on the trunk tip, each recorded as
 // inherited with its output.
 const (
-	GatePassed          = "pass"
-	GatePassedInherited = "pass-inherited"
-	GateFailed          = "fail"
-	GateErrored         = "error"
+	GatePassed          = gate.ResultPass
+	GatePassedInherited = gate.ResultPassInherited
+	GateFailed          = gate.ResultFail
+	GateErrored         = gate.ResultError
 )
 
 // InheritedFailure records one check that failed on both the candidate and the trunk tip,
 // with the tip commit and output that acquitted the candidate.
-type InheritedFailure struct {
-	CheckID string `json:"check_id"`
-	TipSHA  string `json:"tip_sha,omitempty"`
-	LogRef  string `json:"log_ref,omitempty"`
-	Output  string `json:"output,omitempty"`
-}
+type InheritedFailure = gate.InheritedFailure
 
 // The land outcomes the loop distinguishes. `landed` is the positive decision; `refused`
 // is the land step declining to move the trunk, which the loop records as the item's

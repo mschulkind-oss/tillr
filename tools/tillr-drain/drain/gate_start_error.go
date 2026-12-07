@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -24,16 +25,12 @@ func (s *ProcessSteps) gateErrorTriage(candidate Candidate) string {
 		return ""
 	}
 	runDir := RunDir(s.Root, candidate.RunID)
-	payload, ok := readRecordPayload(filepath.Join(runDir, GateVerdictRecord))
-	if !ok {
+	raw, err := os.ReadFile(filepath.Join(runDir, GateVerdictRecord))
+	if err != nil {
 		return ""
 	}
-	var v struct {
-		Checks []struct {
-			LogRef string `json:"log_ref"`
-		} `json:"checks"`
-	}
-	if err := json.Unmarshal(payload, &v); err != nil {
+	_, v, err := gate.DecodeVerdict(raw)
+	if err != nil {
 		return ""
 	}
 	var parts []string

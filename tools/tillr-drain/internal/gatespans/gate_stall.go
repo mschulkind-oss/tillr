@@ -8,6 +8,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 )
@@ -67,17 +68,20 @@ func GateStallContextWithClassifier(root, runID, headSHA, worktree string, class
 	if err != nil {
 		return nil, drainmodel.Externalf("reading stalled gate verdict: %v", err)
 	}
-	var rec struct {
-		Payload struct {
-			Result string             `json:"result"`
-			Checks []StallObservation `json:"checks"`
-		} `json:"payload"`
-	}
-	if err := json.Unmarshal(body, &rec); err != nil {
-		return nil, drainmodel.Externalf("reading stalled gate verdict: %v", err)
+	var verdict gate.VerdictPayload
+	if _, v, err := gate.DecodeVerdict(body); err == nil {
+		verdict = v
+	} else {
+		var rec struct {
+			Payload gate.VerdictPayload `json:"payload"`
+		}
+		if err := json.Unmarshal(body, &rec); err != nil {
+			return nil, drainmodel.Externalf("reading stalled gate verdict: %v", err)
+		}
+		verdict = rec.Payload
 	}
 	observations := []StallObservation{}
-	for _, check := range rec.Payload.Checks {
+	for _, check := range verdict.Checks {
 		res := classify(checkresult.Observation{
 			Check:    check.CheckID,
 			Commit:   headSHA,
@@ -86,14 +90,22 @@ func GateStallContextWithClassifier(root, runID, headSHA, worktree string, class
 			Word:     check.Result,
 		})
 		if res.Outcome == checkresult.Unknown && res.Detail == checkresult.DetailStalled {
-			observations = append(observations, check)
+			observations = append(observations, StallObservation{
+				CheckID:             check.CheckID,
+				Result:              check.Result,
+				LastOutputLine:      check.LastOutputLine,
+				CPUTimeMS:           check.CPUTimeMS,
+				SilentSamples:       check.SilentSamples,
+				WatchdogUnavailable: check.WatchdogUnavailable,
+				DurationMS:          check.DurationMS,
+			})
 		}
 	}
 	runRes := classify(checkresult.Observation{
 		Commit:   headSHA,
 		Worktree: worktree,
 		Source:   checkresult.ResultWord,
-		Word:     rec.Payload.Result,
+		Word:     verdict.Result,
 	})
 	if runRes.Outcome != checkresult.Unknown || runRes.Detail != checkresult.DetailStalled || len(observations) == 0 {
 		return nil, drainmodel.Externalf("gate exited 6 without a stalled check observation")

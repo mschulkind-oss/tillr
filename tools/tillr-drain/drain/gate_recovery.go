@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -572,12 +573,8 @@ func (s *ProcessSteps) GateWithBinary(ctx context.Context, candidate Candidate, 
 	if classified.Outcome == checkresult.Pass {
 		outcome.Outcome = GatePassed
 		if s.Root != "" {
-			if payload, ok := readRecordPayload(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); ok {
-				var v struct {
-					Result            string             `json:"result"`
-					InheritedFailures []InheritedFailure `json:"inherited_failures"`
-				}
-				if json.Unmarshal(payload, &v) == nil && v.Result == GatePassedInherited {
+			if raw, err := os.ReadFile(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); err == nil {
+				if _, v, err := gate.DecodeVerdict(raw); err == nil && v.Result == GatePassedInherited {
 					outcome.Outcome = GatePassedInherited
 					outcome.InheritedFailures = v.InheritedFailures
 				}

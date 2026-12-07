@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/extract"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1098,14 +1099,8 @@ func (l *Loop) readRefusalEvidence(runID string, refusal refusalPayload) refusal
 		return ev
 	}
 	planPath := filepath.Join(RunDir(l.cfg.Root, runID), GatePlanRecord)
-	if raw, ok := readRecordPayload(planPath); ok {
-		var plan struct {
-			Checks []struct {
-				CheckID string   `json:"check_id"`
-				Command []string `json:"command"`
-			} `json:"checks"`
-		}
-		if json.Unmarshal(raw, &plan) == nil {
+	if raw, err := os.ReadFile(planPath); err == nil {
+		if _, plan, err := gate.DecodePlan(raw); err == nil {
 			for _, check := range plan.Checks {
 				ev.commands[check.CheckID] = check.Command
 			}

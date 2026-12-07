@@ -5,6 +5,7 @@
 package land
 
 import (
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	_ "github.com/mschulkind-oss/tillr-land/schema"
 	"github.com/mschulkind-oss/tillr/event"
 )
@@ -24,7 +25,7 @@ const (
 	// it from a file and never appends it, so it is deliberately not registered here —
 	// registering it would claim a transition land does not make, and would collide with
 	// gate's own registration in any process linking both.
-	VerdictKind = "gate.verdict"
+	VerdictKind = gate.VerdictKind
 )
 
 // Utility is the producer name every record this utility emits carries.

@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
 )
@@ -730,20 +731,41 @@ func DecodeHeavyVerdictWithClassifier(raw []byte, classify func(checkresult.Obse
 	if classify == nil {
 		classify = drainmodel.ClassifyCheck
 	}
-	var env struct {
-		Kind    string `json:"kind"`
-		Payload struct {
-			Checks []HeavyCheck `json:"checks"`
-		} `json:"payload"`
+	var v gate.VerdictPayload
+	if _, decoded, err := gate.DecodeVerdict(raw); err == nil {
+		v = decoded
+	} else {
+		var env struct {
+			Kind    string              `json:"kind"`
+			Payload gate.VerdictPayload `json:"payload"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, err
+		}
+		if env.Kind != gate.VerdictKind {
+			return nil, fmt.Errorf("expected %s with checks", gate.VerdictKind)
+		}
+		v = env.Payload
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, err
+	if v.Checks == nil {
+		return nil, fmt.Errorf("expected %s with checks", gate.VerdictKind)
 	}
-	if env.Kind != "gate.verdict" || env.Payload.Checks == nil {
-		return nil, fmt.Errorf("expected gate.verdict with checks")
-	}
-	for i := range env.Payload.Checks {
-		c := &env.Payload.Checks[i]
+	checks := make([]HeavyCheck, len(v.Checks))
+	for i, vc := range v.Checks {
+		c := &checks[i]
+		*c = HeavyCheck{
+			CheckID:         vc.CheckID,
+			Result:          vc.Result,
+			DurationMS:      vc.DurationMS,
+			CPUTimeMS:       vc.CPUTimeMS,
+			CPUSource:       vc.CPUSource,
+			BudgetMS:        int64(vc.BudgetMS),
+			OverBudgetMS:    vc.OverBudgetMS,
+			Memory:          vc.Memory,
+			UnboundPath:     vc.UnboundPath,
+			OutputReadError: vc.OutputReadError,
+			LogRef:          vc.LogRef,
+		}
 		classified := classify(checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result})
 		if classified.Outcome == checkresult.Fail && c.UnboundPath != "" {
 			// The gate ran the command in a worktree that no longer matched the tip, so
@@ -765,7 +787,7 @@ func DecodeHeavyVerdictWithClassifier(raw []byte, classify func(checkresult.Obse
 			}
 		}
 	}
-	return env.Payload.Checks, nil
+	return checks, nil
 }
 
 // DisableFailedOutEnv names the file tillr-gate's shards runner writes each failed test to

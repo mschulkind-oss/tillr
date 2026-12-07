@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-gate/gate"
 )
 
 const (
@@ -1381,9 +1383,9 @@ func procRow(rows *Rows, trace *TraceContext, event map[string]any) {
 
 func parseGateRecord(path string, trace *TraceContext) Parsed {
 	base := filepath.Base(path)
-	kind := "gate.plan"
+	kind := gate.PlanKind
 	if strings.HasPrefix(base, "gate.verdict") {
-		kind = "gate.verdict"
+		kind = gate.VerdictKind
 	}
 	rows := newRows("gate", path)
 	raw, err := os.ReadFile(path)
@@ -1395,89 +1397,144 @@ func parseGateRecord(path string, trace *TraceContext) Parsed {
 		rows.addUnreadable(trace, base, path, reason)
 		return Parsed{Rows: rows, State: "corrupt", Detail: reason}
 	}
-	var envelope map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&envelope); err != nil || envelope == nil {
-		reason := fmt.Sprintf("unparseable: %v", err)
-		rows.addUnreadable(trace, base, path, reason)
-		return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+
+	var spanID, idSuffix, createdAtStr string
+	var payloadMap map[string]any
+
+	decodeLegacyEnvelope := func() (string, json.RawMessage, error) {
+		var env struct {
+			Kind      string          `json:"kind"`
+			ID        string          `json:"id"`
+			CreatedAt string          `json:"created_at"`
+			Payload   json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return "", nil, err
+		}
+		if env.Kind != kind {
+			return "", nil, fmt.Errorf("not a %s record", kind)
+		}
+		createdAtStr = env.CreatedAt
+		return env.ID, env.Payload, nil
 	}
-	envKind, _ := asString(envelope["kind"])
-	if envKind != kind {
-		reason := fmt.Sprintf("not a %s record", kind)
-		rows.addUnreadable(trace, base, path, reason)
-		return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+
+	if kind == gate.PlanKind {
+		env, plan, decErr := gate.DecodePlan(raw)
+		if decErr != nil {
+			if strings.Contains(decErr.Error(), `record from another system: ""`) {
+				id, rawPayload, legErr := decodeLegacyEnvelope()
+				if legErr != nil {
+					reason := fmt.Sprintf("unparseable: %v", legErr)
+					rows.addUnreadable(trace, base, path, reason)
+					return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+				}
+				if err := json.Unmarshal(rawPayload, &plan); err != nil {
+					reason := fmt.Sprintf("%s payload is not an object", kind)
+					rows.addUnreadable(trace, base, path, reason)
+					return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+				}
+				spanID = id
+			} else {
+				reason := fmt.Sprintf("unparseable: %v", decErr)
+				rows.addUnreadable(trace, base, path, reason)
+				return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+			}
+		} else {
+			spanID = env.ID
+			if !env.CreatedAt.IsZero() {
+				createdAtStr = env.CreatedAt.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		idSuffix = plan.PlanID
+		payloadMap = gatePlanPayload(plan)
+	} else {
+		env, verdict, decErr := gate.DecodeVerdict(raw)
+		if decErr != nil {
+			if strings.Contains(decErr.Error(), `record from another system: ""`) {
+				id, rawPayload, legErr := decodeLegacyEnvelope()
+				if legErr != nil {
+					reason := fmt.Sprintf("unparseable: %v", legErr)
+					rows.addUnreadable(trace, base, path, reason)
+					return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+				}
+				if err := json.Unmarshal(rawPayload, &verdict); err != nil {
+					reason := fmt.Sprintf("%s payload is not an object", kind)
+					rows.addUnreadable(trace, base, path, reason)
+					return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+				}
+				spanID = id
+			} else {
+				reason := fmt.Sprintf("unparseable: %v", decErr)
+				rows.addUnreadable(trace, base, path, reason)
+				return Parsed{Rows: rows, State: "corrupt", Detail: reason}
+			}
+		} else {
+			spanID = env.ID
+			if !env.CreatedAt.IsZero() {
+				createdAtStr = env.CreatedAt.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		idSuffix = verdict.PlanID
+		if idSuffix == "" {
+			idSuffix = verdict.VerdictID
+		}
+		payloadMap = gateVerdictPayload(verdict)
 	}
-	payload, ok := envelope["payload"].(map[string]any)
-	if !ok || payload == nil {
-		reason := fmt.Sprintf("%s payload is not an object", kind)
-		rows.addUnreadable(trace, base, path, reason)
-		return Parsed{Rows: rows, State: "corrupt", Detail: reason}
-	}
-	createdAt, _ := asString(envelope["created_at"])
+
 	tsStart := nowISO()
-	if iso := isoFromText(createdAt); iso != nil {
+	if iso := isoFromText(createdAtStr); iso != nil {
 		tsStart = *iso
 	}
 	seam := "tillr-gate"
-	spanID, _ := asString(envelope["id"])
 	if spanID == "" {
 		spanID = kind
 	}
-	idSuffix, _ := asString(payload["plan_id"])
-	if idSuffix == "" {
-		idSuffix, _ = asString(payload["verdict_id"])
-	}
 	sum := strings.TrimSpace(kind + " " + idSuffix)
-	rows.add(kind, trace, tsStart, nil, nil, &seam, &spanID, &sum, gatePayload(kind, payload))
+	rows.add(kind, trace, tsStart, nil, nil, &seam, &spanID, &sum, payloadMap)
 	return Parsed{Rows: rows, State: "ok", Detail: fmt.Sprintf("%s read", kind)}
 }
 
-func gatePayload(kind string, payload map[string]any) map[string]any {
-	checks, _ := payload["checks"].([]any)
-	checkIDs := []string{}
-	for _, c := range checks {
-		cm, ok := c.(map[string]any)
-		if !ok {
-			continue
-		}
-		if id, ok := asString(cm["check_id"]); ok && id != "" {
-			checkIDs = append(checkIDs, id)
+func gatePlanPayload(plan gate.PlanPayload) map[string]any {
+	checkIDs := make([]string, 0, len(plan.Checks))
+	for _, c := range plan.Checks {
+		if c.CheckID != "" {
+			checkIDs = append(checkIDs, c.CheckID)
 		}
 	}
-	common := map[string]any{
-		"plan_id":         payload["plan_id"],
-		"base_sha":        payload["base_sha"],
-		"tree_sha":        payload["tree_sha"],
-		"registry_digest": payload["registry_digest"],
+	return map[string]any{
+		"plan_id":         plan.PlanID,
+		"base_sha":        plan.BaseSHA,
+		"tree_sha":        plan.TreeSHA,
+		"registry_digest": plan.RegistryDigest,
 		"check_ids":       checkIDs,
+		"checks_count":    len(plan.Checks),
 	}
-	if kind == "gate.plan" {
-		common["checks_count"] = len(checks)
-		return common
-	}
-	common["verdict"] = payload["result"]
-	common["verdict_id"] = payload["verdict_id"]
+}
+
+func gateVerdictPayload(verdict gate.VerdictPayload) map[string]any {
+	checkIDs := make([]string, 0, len(verdict.Checks))
 	failed := []string{}
 	timings := map[string]any{}
-	for _, c := range checks {
-		cm, ok := c.(map[string]any)
-		if !ok {
-			continue
+	for _, c := range verdict.Checks {
+		if c.CheckID != "" {
+			checkIDs = append(checkIDs, c.CheckID)
+			timings[c.CheckID] = c.DurationMS
 		}
-		id, _ := asString(cm["check_id"])
-		res, _ := asString(cm["result"])
-		if res != "pass" {
-			failed = append(failed, id)
-		}
-		if id != "" {
-			timings[id] = cm["duration_ms"]
+		if c.Result != gate.ResultPass {
+			failed = append(failed, c.CheckID)
 		}
 	}
-	common["failed_check_ids"] = failed
-	common["check_timings_ms"] = timings
-	return common
+	return map[string]any{
+		"plan_id":          verdict.PlanID,
+		"base_sha":         verdict.BaseSHA,
+		"tree_sha":         verdict.TreeSHA,
+		"registry_digest":  verdict.RegistryDigest,
+		"check_ids":        checkIDs,
+		"verdict":          verdict.Result,
+		"verdict_id":       verdict.VerdictID,
+		"failed_check_ids": failed,
+		"check_timings_ms": timings,
+	}
 }
 
 func fileExists(path string) bool {

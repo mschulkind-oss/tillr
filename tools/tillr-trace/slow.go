@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-gate/gate"
 )
 
 // SlowUnreadable records a missing, unreadable, or corrupt sidecar encountered
@@ -313,17 +315,7 @@ func readSlowGateTiming(path string) (map[string]rawGateTimingCheck, *SlowUnread
 	return merged, nil
 }
 
-type rawVerdictCheck struct {
-	CheckID    string `json:"check_id"`
-	Result     string `json:"result"`
-	DurationMS int64  `json:"duration_ms"`
-	WallMS     *int64 `json:"wall_ms"`
-	CPUTimeMS  *int64 `json:"cpu_time_ms"`
-	CPUSource  string `json:"cpu_source"`
-	Execution  string `json:"execution"`
-}
-
-func readSlowGateVerdict(path string) ([]rawVerdictCheck, *SlowUnreadable) {
+func readSlowGateVerdict(path string) ([]gate.VerdictCheck, *SlowUnreadable) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		state := "unreadable"
@@ -332,16 +324,17 @@ func readSlowGateVerdict(path string) ([]rawVerdictCheck, *SlowUnreadable) {
 		}
 		return nil, &SlowUnreadable{Artifact: "gate.verdict.json", Path: path, State: state, Detail: err.Error()}
 	}
+	if _, v, err := gate.DecodeVerdict(raw); err == nil && v.Checks != nil {
+		return v.Checks, nil
+	}
 	var env struct {
-		Payload *struct {
-			Checks []rawVerdictCheck `json:"checks"`
-		} `json:"payload"`
-		Checks []rawVerdictCheck `json:"checks"`
+		Payload *gate.VerdictPayload `json:"payload"`
+		Checks  []gate.VerdictCheck  `json:"checks"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, &SlowUnreadable{Artifact: "gate.verdict.json", Path: path, State: "corrupt", Detail: err.Error()}
 	}
-	if env.Payload != nil {
+	if env.Payload != nil && env.Payload.Checks != nil {
 		return env.Payload.Checks, nil
 	}
 	if env.Checks != nil {
@@ -530,7 +523,7 @@ func normalizeSlowGateCheck(c SlowGateCheck) SlowGateCheck {
 	return c
 }
 
-func joinSlowGateChecks(profileChecks []SlowGateCheck, verdictChecks []rawVerdictCheck, timingChecks map[string]rawGateTimingCheck, checkFilter string) []SlowGateCheck {
+func joinSlowGateChecks(profileChecks []SlowGateCheck, verdictChecks []gate.VerdictCheck, timingChecks map[string]rawGateTimingCheck, checkFilter string) []SlowGateCheck {
 	byID := make(map[string]SlowGateCheck)
 	var order []string
 	ensure := func(id string) SlowGateCheck {
@@ -569,8 +562,8 @@ func joinSlowGateChecks(profileChecks []SlowGateCheck, verdictChecks []rawVerdic
 				c.WallMS = vc.DurationMS
 			}
 		}
-		if c.CPUTimeMS == 0 && vc.CPUTimeMS != nil {
-			c.CPUTimeMS = *vc.CPUTimeMS
+		if c.CPUTimeMS == 0 && vc.CPUTimeMS != 0 {
+			c.CPUTimeMS = vc.CPUTimeMS
 		}
 		if c.CPUSource == "" {
 			c.CPUSource = vc.CPUSource

@@ -4,10 +4,11 @@ package main
 // its verdict model, so a field the gate renames breaks here.
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-gate/gate"
 )
 
 func TestGateContractVerdictExamplesDecode(t *testing.T) {
@@ -16,19 +17,16 @@ func TestGateContractVerdictExamplesDecode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var env struct {
-			Kind    string  `json:"kind"`
-			Payload verdict `json:"payload"`
-		}
-		if err := json.Unmarshal(raw, &env); err != nil {
+		env, p, err := gate.DecodeVerdict(raw)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if env.Kind != "gate.verdict" || env.Payload.Result != result || env.Payload.TreeSHA == "" ||
-			env.Payload.PlanID == "" || len(env.Payload.Checks) == 0 || env.Payload.Checks[0].LogRef == "" {
-			t.Fatalf("%s: decoded %+v", result, env)
+		if env.Kind != gate.VerdictKind || p.Result != result || p.TreeSHA == "" ||
+			p.PlanID == "" || len(p.Checks) == 0 || p.Checks[0].LogRef == "" {
+			t.Fatalf("%s: decoded %+v %+v", result, env, p)
 		}
-		if result == "pass-inherited" && len(env.Payload.InheritedFailures) != 1 {
-			t.Fatalf("pass-inherited: the view lost inherited_failures: %+v", env.Payload)
+		if result == "pass-inherited" && len(p.InheritedFailures) != 1 {
+			t.Fatalf("pass-inherited: the view lost inherited_failures: %+v", p)
 		}
 	}
 }

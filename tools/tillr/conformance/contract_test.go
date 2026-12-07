@@ -42,7 +42,6 @@ var baselineReachInIDs = map[string]bool{
 	"RI-02": true, "RI-03": true, "RI-04": true,
 	"RI-16": true, "RI-17": true, "RI-18": true, "RI-19": true, "RI-20": true, "RI-21": true,
 	"RI-27": true, "RI-28": true, "RI-29": true, "RI-30": true, "RI-31": true, "RI-32": true, "RI-33": true,
-	"RI-34": true,
 	"RI-40": true, "RI-41": true, "RI-42": true, "RI-43": true, "RI-44": true, "RI-45": true, "RI-46": true,
 	"RI-47": true, "RI-48": true,
 	"RI-55": true, "RI-56": true, "RI-57": true, "RI-58": true,
@@ -62,10 +61,6 @@ var currentReachInAllowlist = []reachInRule{
 	// Slice 8 (tillr-land <-> tillr-drain, tillr-item)
 	{ID: "RI-32", Consumer: "tillr-item", Provider: "tillr-land", Kind: riSQL},
 	{ID: "RI-32", Consumer: "tillr-item", Provider: "tillr-land", Kind: riExpect},
-
-	// Slice 9 (tillr-gate -> readers)
-	{ID: "RI-34", Consumer: "tillr-drain", Provider: "tillr-gate", Kind: riImport},
-	{ID: "RI-34", Consumer: "tillr-land", Provider: "tillr-gate", Kind: riImport},
 
 	// Slice 10 (tillr library <-> utilities)
 	{ID: "RI-40", Consumer: "*", Provider: "tillr", Kind: riImport},

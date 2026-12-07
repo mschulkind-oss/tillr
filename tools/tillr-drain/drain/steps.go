@@ -20,6 +20,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1045,12 +1046,8 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 	case classified.Outcome == checkresult.Pass:
 		outcome.Outcome = GatePassed
 		if s.Root != "" {
-			if payload, ok := readRecordPayload(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); ok {
-				var v struct {
-					Result            string             `json:"result"`
-					InheritedFailures []InheritedFailure `json:"inherited_failures"`
-				}
-				if json.Unmarshal(payload, &v) == nil && v.Result == GatePassedInherited {
+			if raw, err := os.ReadFile(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); err == nil {
+				if _, v, err := gate.DecodeVerdict(raw); err == nil && v.Result == GatePassedInherited {
 					outcome.Outcome = GatePassedInherited
 					outcome.InheritedFailures = v.InheritedFailures
 				}
@@ -1875,15 +1872,10 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 		runDir := RunDir(s.Root, candidate.RunID)
 		verdictPath := filepath.Join(runDir, GateVerdictRecord)
 		verdictExists := false
-		if payload, err := readRecordPayloadErr(verdictPath); err == nil {
+		if raw, err := os.ReadFile(verdictPath); err == nil {
 			verdictExists = true
-			var verdict struct {
-				Checks []struct {
-					CheckID string `json:"check_id"`
-					Result  string `json:"result"`
-				} `json:"checks"`
-			}
-			if err := json.Unmarshal(payload, &verdict); err != nil {
+			_, verdict, err := gate.DecodeVerdict(raw)
+			if err != nil {
 				return nil, nil, nil, Externalf("malformed gate verdict %s: %v", verdictPath, err)
 			}
 			for _, check := range verdict.Checks {
@@ -1906,15 +1898,9 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 			return nil, nil, nil, Externalf("missing gate verdict %s: %v", verdictPath, err)
 		}
 		planPath := filepath.Join(runDir, GatePlanRecord)
-		if payload, err := readRecordPayloadErr(planPath); err == nil {
-			var plan struct {
-				Checks []struct {
-					CheckID string   `json:"check_id"`
-					Reads   []string `json:"reads"`
-					Writes  []string `json:"writes"`
-				} `json:"checks"`
-			}
-			if err := json.Unmarshal(payload, &plan); err != nil {
+		if raw, err := os.ReadFile(planPath); err == nil {
+			_, plan, err := gate.DecodePlan(raw)
+			if err != nil {
 				return nil, nil, nil, Externalf("malformed gate plan %s: %v", planPath, err)
 			}
 			for _, check := range plan.Checks {
@@ -2004,14 +1990,8 @@ func (s *ProcessSteps) gateCheckReads(candidate Candidate, watches map[string][]
 		}
 	}
 	if s.Root != "" {
-		if payload, ok := readRecordPayload(filepath.Join(RunDir(s.Root, candidate.RunID), GatePlanRecord)); ok {
-			var plan struct {
-				Checks []struct {
-					CheckID string   `json:"check_id"`
-					Reads   []string `json:"reads"`
-				} `json:"checks"`
-			}
-			if err := json.Unmarshal(payload, &plan); err == nil {
+		if raw, err := os.ReadFile(filepath.Join(RunDir(s.Root, candidate.RunID), GatePlanRecord)); err == nil {
+			if _, plan, err := gate.DecodePlan(raw); err == nil {
 				for _, check := range plan.Checks {
 					if len(check.Reads) > 0 {
 						reads[check.CheckID] = append([]string(nil), check.Reads...)
