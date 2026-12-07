@@ -277,8 +277,11 @@ func TestSplitCallLifecycleAndNoSplitS1Tracking(t *testing.T) {
 		}{
 			{"equal", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 500}, true},
 			{"smaller", SplitSignal{Signal: SplitSignalS1, Files: 28, AddedLines: 400}, true},
-			{"more-files", SplitSignal{Signal: SplitSignalS1, Files: 31, AddedLines: 500}, false},
-			{"more-lines", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 501}, false},
+			{"minor-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 31, AddedLines: 500}, true},
+			{"minor-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 509}, true},
+			{"at-hysteresis-boundary", SplitSignal{Signal: SplitSignalS1, Files: 33, AddedLines: 600}, true},
+			{"substantial-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 34, AddedLines: 500}, false},
+			{"substantial-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 601}, false},
 		} {
 			got, err := S1AnsweredNoSplit(r, itemID, tc.sig)
 			if err != nil {
@@ -294,6 +297,61 @@ func TestSplitCallLifecycleAndNoSplitS1Tracking(t *testing.T) {
 		}
 		if len(donors) != 0 {
 			t.Fatalf("no-split call should not protect donor ref, got %+v", donors)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestS1AnsweredNoSplitHysteresis(t *testing.T) {
+	ctx := context.Background()
+	s, itemID := openSplitTestStore(t)
+	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller:    SplitCallerVerifier,
+			Timestamp: t0,
+			ItemID:    itemID,
+			RunID:     "run-1",
+			DonorRef:  "refs/tillr/runs/run-1",
+			DonorSHA:  "aaaa1111",
+			BaseSHA:   "00001111",
+			Signals: []SplitSignal{{
+				Signal:         SplitSignalS1,
+				Files:          8,
+				AddedLines:     1474,
+				FileLimit:      27,
+				AddedLineLimit: 1200,
+			}},
+		}); err != nil {
+			return err
+		}
+		_, err := AnswerSplitNoSplit(ctx, tx, itemID, "design-1", "shared invariant", t0.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		for _, tc := range []struct {
+			name string
+			sig  SplitSignal
+			want bool
+		}{
+			{"small-line-bugfix", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1483}, true},
+			{"minor-file-and-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 10, AddedLines: 1621}, true},
+			{"substantial-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 11, AddedLines: 1474}, false},
+			{"substantial-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1622}, false},
+		} {
+			got, err := S1AnsweredNoSplit(r, itemID, tc.sig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("%s: S1AnsweredNoSplit = %v, want %v", tc.name, got, tc.want)
+			}
 		}
 		return nil
 	}); err != nil {

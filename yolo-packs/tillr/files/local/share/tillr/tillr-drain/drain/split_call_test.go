@@ -229,7 +229,25 @@ func TestVerifierSplitCallAlreadyAnsweredNoSplitDoesNotReRaise(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Larger candidate than what no-split saw DOES raise a new call.
+	// Minor growth after no-split does not re-raise.
+	_, minorHead := commitTestFiles(t, f.root, 1, 9, "minor-growth")
+	if err := l.recordRefusal(ctx, Candidate{
+		ItemID: parent, LaneID: "lane-1", RunID: "run-2b",
+		Worktree: f.root, BaseSHA: base, HeadSHA: minorHead,
+	}, RefusalVerifyNotDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		p, err := item.PendingSplitCall(r, parent)
+		if err != nil || p != nil {
+			t.Fatalf("expected no pending split call on minor growth, got %+v, %v", p, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Substantial growth after what no-split saw DOES raise a new call.
 	_, biggerHead := commitTestFiles(t, f.root, 4, 1, "bigger-oversized")
 	if err := l.recordRefusal(ctx, Candidate{
 		ItemID: parent, LaneID: "lane-1", RunID: "run-3",

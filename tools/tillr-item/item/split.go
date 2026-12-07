@@ -1653,6 +1653,18 @@ func RecordSplitRejection(ctx context.Context, tx *store.Tx, itemID, designRunID
 	return err
 }
 
+const (
+	s1NoSplitMinFileMargin = 2
+	s1NoSplitMinLineMargin = 100
+	s1NoSplitGrowthDivisor = 10 // 10%
+)
+
+func s1WithinNoSplitHysteresis(prev, sig SplitSignal) bool {
+	fileMargin := max(s1NoSplitMinFileMargin, prev.Files/s1NoSplitGrowthDivisor)
+	lineMargin := max(s1NoSplitMinLineMargin, prev.AddedLines/s1NoSplitGrowthDivisor)
+	return sig.Files <= prev.Files+fileMargin && sig.AddedLines <= prev.AddedLines+lineMargin
+}
+
 func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, error) {
 	rows, err := r.Query(
 		`SELECT signals FROM split_calls WHERE item_id=? AND status=?`,
@@ -1672,7 +1684,7 @@ func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, e
 			return false, err
 		}
 		for _, prev := range signals {
-			if prev.Signal == SplitSignalS1 && prev.Files >= sig.Files && prev.AddedLines >= sig.AddedLines {
+			if prev.Signal == SplitSignalS1 && s1WithinNoSplitHysteresis(prev, sig) {
 				return true, nil
 			}
 		}
