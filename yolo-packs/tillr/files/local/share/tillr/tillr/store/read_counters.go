@@ -84,6 +84,8 @@ type countingConn struct {
 	readOnly bool   // opened with mode=ro: every top-level statement is a read
 	inTx     bool   // a transaction is open: its statements ride its lease (or its write)
 	lease    func() // the open read transaction's fence lease, nil when none
+	stmts    map[string]driver.Stmt
+	closed   bool
 }
 
 func (c *countingConn) endTx() {
@@ -119,12 +121,95 @@ func isBegin(query string) bool {
 	return len(q) >= 5 && strings.EqualFold(q[:5], "BEGIN")
 }
 
+// isSingleCacheableStmt reports whether query is a single DML/DQL statement safe to
+// cache on this connection.
+func isSingleCacheableStmt(query string) bool {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return false
+	}
+	// Multi-statement strings (e.g. migrations) cannot use a single prepared statement.
+	if strings.Contains(strings.TrimRight(q, "; \t\n\r"), ";") {
+		return false
+	}
+	// Only cache SELECT/WITH/INSERT/UPDATE/DELETE/REPLACE.
+	switch q[0] {
+	case 'S', 's':
+		return len(q) >= 6 && strings.EqualFold(q[:6], "SELECT")
+	case 'W', 'w':
+		return len(q) >= 4 && strings.EqualFold(q[:4], "WITH")
+	case 'I', 'i':
+		return len(q) >= 6 && strings.EqualFold(q[:6], "INSERT")
+	case 'U', 'u':
+		return len(q) >= 6 && strings.EqualFold(q[:6], "UPDATE")
+	case 'D', 'd':
+		return len(q) >= 6 && strings.EqualFold(q[:6], "DELETE")
+	case 'R', 'r':
+		return len(q) >= 7 && strings.EqualFold(q[:7], "REPLACE")
+	default:
+		return false
+	}
+}
+
+func (c *countingConn) takeStmt(ctx context.Context, query string) (driver.Stmt, error) {
+	if c.stmts != nil {
+		if stmt, ok := c.stmts[query]; ok {
+			delete(c.stmts, query)
+			return stmt, nil
+		}
+	}
+	if !isBegin(query) {
+		release, err := c.admitSetup(ctx, "prepare")
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	if p, ok := c.Conn.(driver.ConnPrepareContext); ok {
+		return p.PrepareContext(ctx, query)
+	}
+	return c.Conn.Prepare(query)
+}
+
+func (c *countingConn) putStmt(query string, stmt driver.Stmt) {
+	if c.closed || stmt == nil {
+		if stmt != nil {
+			_ = stmt.Close()
+		}
+		return
+	}
+	if c.stmts == nil {
+		c.stmts = make(map[string]driver.Stmt, 32)
+	}
+	if len(c.stmts) >= 512 {
+		_ = stmt.Close()
+		return
+	}
+	if _, exists := c.stmts[query]; exists {
+		_ = stmt.Close()
+		return
+	}
+	c.stmts[query] = stmt
+}
+
 func (c *countingConn) Close() error {
+	c.closed = true
+	for _, stmt := range c.stmts {
+		_ = stmt.Close()
+	}
+	c.stmts = nil
 	c.endTx()
 	return c.Conn.Close()
 }
 
 func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
+	if isSingleCacheableStmt(query) {
+		stmt, err := c.takeStmt(context.Background(), query)
+		if err != nil {
+			return nil, err
+		}
+		return countingStmt{Stmt: stmt, conn: c, query: query}, nil
+	}
 	if !isBegin(query) {
 		release, err := c.admitSetup(context.Background(), "prepare")
 		if err != nil {
@@ -140,6 +225,13 @@ func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if isSingleCacheableStmt(query) {
+		stmt, err := c.takeStmt(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		return countingStmt{Stmt: stmt, conn: c, query: query}, nil
+	}
 	if p, ok := c.Conn.(driver.ConnPrepareContext); ok {
 		if !isBegin(query) {
 			release, err := c.admitSetup(ctx, "prepare")
@@ -158,6 +250,33 @@ func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver
 }
 
 func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if isSingleCacheableStmt(query) {
+		stmt, err := c.takeStmt(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if se, ok := stmt.(driver.StmtExecContext); ok {
+			var release func()
+			if c.readOnly {
+				release, err = c.admit(ctx, "query")
+				if err != nil {
+					c.putStmt(query, stmt)
+					return nil, err
+				}
+			}
+			res, err := se.ExecContext(ctx, args)
+			if release != nil {
+				release()
+			}
+			if err != nil {
+				_ = stmt.Close()
+				return nil, err
+			}
+			c.putStmt(query, stmt)
+			return res, nil
+		}
+		c.putStmt(query, stmt)
+	}
 	if e, ok := c.Conn.(driver.ExecerContext); ok {
 		if c.readOnly && !isBegin(query) {
 			release, err := c.admit(ctx, "query")
@@ -190,6 +309,28 @@ func (c *countingConn) trackRawTx(query string) {
 }
 
 func (c *countingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if isSingleCacheableStmt(query) {
+		stmt, err := c.takeStmt(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if sq, ok := stmt.(driver.StmtQueryContext); ok {
+			release, err := c.admit(ctx, "query")
+			if err != nil {
+				c.putStmt(query, stmt)
+				return nil, err
+			}
+			rows, err := sq.QueryContext(ctx, args)
+			if err != nil {
+				release()
+				_ = stmt.Close()
+				return nil, err
+			}
+			sqlQueriesIssued.Add(1)
+			return countingRows{Rows: rows, release: release, onClose: func() { c.putStmt(query, stmt) }}, nil
+		}
+		c.putStmt(query, stmt)
+	}
 	if q, ok := c.Conn.(driver.QueryerContext); ok {
 		release, err := c.admit(ctx, "query")
 		if err != nil {
@@ -288,7 +429,16 @@ func (c *countingConn) IsValid() bool {
 
 type countingStmt struct {
 	driver.Stmt
-	conn *countingConn
+	conn  *countingConn
+	query string
+}
+
+func (s countingStmt) Close() error {
+	if s.query != "" {
+		s.conn.putStmt(s.query, s.Stmt)
+		return nil
+	}
+	return s.Stmt.Close()
 }
 
 func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -346,12 +496,16 @@ func (s countingStmt) CheckNamedValue(nv *driver.NamedValue) error {
 type countingRows struct {
 	driver.Rows
 	release func() // ends the query's fence lease; nil for none
+	onClose func() // returns cached statement to conn; nil for none
 }
 
 // Close ends the lease strictly after the driver's rows close, which frees the statement's
 // hold on its snapshot.
 func (r countingRows) Close() error {
 	err := r.Rows.Close()
+	if r.onClose != nil {
+		r.onClose()
+	}
 	if r.release != nil {
 		r.release()
 	}

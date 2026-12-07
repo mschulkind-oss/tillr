@@ -31,10 +31,11 @@ type leaseToken struct{ done atomic.Bool }
 
 // sharedEntry is one live set of connections and the count of handles leasing it.
 type sharedEntry struct {
-	key    shareKey
-	mu     sync.Mutex
-	refs   int
-	closed bool
+	key     shareKey
+	mu      sync.Mutex
+	refs    int
+	maxIdle int
+	closed  bool
 	// file is the store file's identity when the entry opened, so a store replaced at the
 	// same path is never served the old connections.
 	file os.FileInfo
@@ -278,9 +279,10 @@ func (e *sharedEntry) sizePool() {
 	if e.proto.sidecar != nil {
 		e.proto.sidecar.SetMaxOpenConns(e.refs)
 	}
-	if e.key.read {
-		e.proto.db.SetMaxIdleConns(n)
+	if n > e.maxIdle {
+		e.maxIdle = n
 	}
+	e.proto.db.SetMaxIdleConns(e.maxIdle)
 }
 
 // releaseLease gives one lease back; the last one closes the connections. A writable

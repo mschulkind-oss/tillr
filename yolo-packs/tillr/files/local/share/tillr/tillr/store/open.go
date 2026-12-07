@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -300,7 +301,42 @@ func appliedSchemaKey(digest string) string { return "schema.applied." + digest 
 // schemaDigest names the schema this program migrates a store to: the version, every
 // DDL in application order and every registered column. Any registration change, in any
 // owner, names a different schema, so the next open migrates.
+var (
+	digestMu     sync.Mutex
+	cachedDigest string
+	cachedDDL    []ownerDDL
+	cachedCols   []ownerColumn
+)
+
 func schemaDigest() string {
+	registryMu.RLock()
+	ddlSnap := append([]ownerDDL(nil), registeredDDL...)
+	colSnap := append([]ownerColumn(nil), registeredColumns...)
+	registryMu.RUnlock()
+
+	digestMu.Lock()
+	defer digestMu.Unlock()
+	if cachedDigest != "" && len(ddlSnap) == len(cachedDDL) && len(colSnap) == len(cachedCols) {
+		same := true
+		for i := range ddlSnap {
+			if ddlSnap[i] != cachedDDL[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			for i := range colSnap {
+				if colSnap[i] != cachedCols[i] {
+					same = false
+					break
+				}
+			}
+		}
+		if same {
+			return cachedDigest
+		}
+	}
+
 	h := sha256.New()
 	fmt.Fprintf(h, "version %d\n", SchemaVersion)
 	for _, ddl := range migrations() {
@@ -309,7 +345,10 @@ func schemaDigest() string {
 	for _, c := range columns() {
 		fmt.Fprintf(h, "column %q %q %q %q\n", c.owner, c.table, c.column, c.decl)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	cachedDDL = ddlSnap
+	cachedCols = colSnap
+	cachedDigest = hex.EncodeToString(h.Sum(nil))
+	return cachedDigest
 }
 
 // failSidecar is a test seam: an error it answers is the sidecar's read's, as if attaching

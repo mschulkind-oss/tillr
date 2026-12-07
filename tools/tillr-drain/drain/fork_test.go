@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 )
 
 func TestForkFenceNarrowsOnlyTheRecordedTarget(t *testing.T) {
@@ -256,6 +258,11 @@ var fixedGitDates = []string{"GIT_AUTHOR_DATE=2026-11-15T00:00:00Z", "GIT_COMMIT
 func runGitEnv(t *testing.T, dir string, env []string, args ...string) string {
 	t.Helper()
 	requireFixtureCommitRepo(t, dir, args)
+	if len(env) == 0 {
+		if out, err, handled := boundaryPkg.RevParseFast(dir, args...); handled && err == nil {
+			return strings.TrimSpace(out)
+		}
+	}
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(append(clearGitRepoEnv(os.Environ()),
 		"GIT_AUTHOR_NAME=tillr", "GIT_AUTHOR_EMAIL=tillr@example.invalid",

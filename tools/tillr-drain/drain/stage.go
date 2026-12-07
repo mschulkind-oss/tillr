@@ -1615,14 +1615,13 @@ func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, bas
 			_, _ = s.git(ctx, worktree, sub...)
 		}
 	}
-	if _, err := s.git(ctx, worktree, "clean", "-fd"); err != nil {
-		return false
-	}
 	if _, err := s.git(ctx, worktree, "checkout", "--force", "-B", branch, baseSHA); err != nil {
-		return false
-	}
-	if _, err := s.git(ctx, worktree, "reset", "--hard", baseSHA); err != nil {
-		return false
+		if _, cleanErr := s.git(ctx, worktree, "clean", "-fd"); cleanErr != nil {
+			return false
+		}
+		if _, err := s.git(ctx, worktree, "checkout", "--force", "-B", branch, baseSHA); err != nil {
+			return false
+		}
 	}
 	if _, err := s.git(ctx, worktree, "clean", "-fd"); err != nil {
 		return false
