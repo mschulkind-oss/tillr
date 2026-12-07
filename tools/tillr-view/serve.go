@@ -301,14 +301,15 @@ func serveFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, record.ExitInternal
 	}
 	// Printed once the port is this process's: before, a refused bind printed it too.
-	fmt.Fprintf(os.Stderr, "tillr-view serve: %s on http://%s/api/v1/snapshot\n", srv.storePath, *addr)
+	boundAddr := listener.Addr().String()
+	fmt.Fprintf(os.Stderr, "tillr-view serve: %s on http://%s/api/v1/snapshot\n", srv.storePath, boundAddr)
 	if srv.perf != nil {
-		srv.perf.emit("start", srv.startRecord(*addr, webNote, *perfStartup))
+		srv.perf.emit("start", srv.startRecord(boundAddr, webNote, *perfStartup))
 		fmt.Fprintf(os.Stderr, "tillr-view serve: perf log: %s (read it with `tillr-view perf-log %s`)\n", srv.perf.path(), srv.perf.dir)
 	} else {
 		fmt.Fprintf(os.Stderr, "tillr-view serve: perf log: off\n")
 	}
-	sv := &serving{srv: srv, addr: *addr}
+	sv := &serving{srv: srv, addr: boundAddr}
 	return record.Envelope{}, sv.run(ctx, listener)
 }
 

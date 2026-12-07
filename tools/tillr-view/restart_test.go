@@ -8,7 +8,6 @@ package main_test
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -46,14 +45,8 @@ func startServedView(t *testing.T) *servedView { return startServedViewEnv(t, ni
 
 func startServedViewEnv(t *testing.T, env []string) *servedView {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
 	dir := viewScratch(t)
-	v := &servedView{exe: filepath.Join(dir, "tillr-view"), store: fixture(t), base: "http://" + addr, out: filepath.Join(dir, "serve.out")}
+	v := &servedView{exe: filepath.Join(dir, "tillr-view"), store: fixture(t), out: filepath.Join(dir, "serve.out")}
 	raw, err := os.ReadFile(viewBinPath(t))
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +60,7 @@ func startServedViewEnv(t *testing.T, env []string) *servedView {
 	}
 	t.Cleanup(func() { out.Close() })
 	planner := stubPlanner(t, dir)
-	v.cmd = exec.Command(v.exe, "serve", "--store", v.store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	v.cmd = exec.Command(v.exe, "serve", "--store", v.store, "--addr", "127.0.0.1:0", "--perf-log", "off", "--tillr-drain", planner)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TILLR_LAUNCHER=") {
 			continue
@@ -82,6 +75,41 @@ func startServedViewEnv(t *testing.T, env []string) *servedView {
 	t.Cleanup(func() { v.cmd.Process.Kill(); v.cmd.Wait() })
 	v.waitServing(t)
 	return v
+}
+
+func extractServedBaseURL(line string) (string, bool) {
+	const marker = " on http://"
+	idx := strings.Index(line, marker)
+	if idx < 0 {
+		return "", false
+	}
+	rest := line[idx+len(" on "):]
+	if end := strings.Index(rest, "/api/v1/snapshot"); end >= 0 {
+		return rest[:end], true
+	}
+	if ws := strings.IndexAny(rest, " \t\r\n"); ws >= 0 {
+		rest = rest[:ws]
+	}
+	return rest, strings.HasPrefix(rest, "http://")
+}
+
+func waitForServedBaseURL(tb testing.TB, outPath string) string {
+	tb.Helper()
+	deadline := time.Now().Add(hangGuard)
+	for {
+		if raw, err := os.ReadFile(outPath); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				if base, ok := extractServedBaseURL(line); ok {
+					return base
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			raw, _ := os.ReadFile(outPath)
+			tb.Fatalf("the server never logged its listening address:\n%s", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // digest reads the build digest the server stamps on every API answer, refusals included:
@@ -106,6 +134,9 @@ func (v *servedView) digest() (string, bool) {
 
 func (v *servedView) waitServing(t *testing.T) {
 	t.Helper()
+	if v.base == "" {
+		v.base = waitForServedBaseURL(t, v.out)
+	}
 	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
 		if _, ok := v.digest(); ok {
@@ -304,19 +335,13 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 	seedNoObsLauncherCache(t, home)
 	share := filepath.Join(home, ".local", "share")
 	env := noNodeEnv(t, dir, home)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
-	v := &servedView{store: fixture(t), base: "http://" + addr, out: filepath.Join(dir, "serve.out")}
+	v := &servedView{store: fixture(t), out: filepath.Join(dir, "serve.out")}
 	out, err := os.Create(v.out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	v.cmd = exec.Command(launcher, "serve", "--store", v.store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	v.cmd = exec.Command(launcher, "serve", "--store", v.store, "--addr", "127.0.0.1:0", "--perf-log", "off", "--tillr-drain", planner)
 	v.cmd.Dir = home
 	v.cmd.Env = env
 	v.cmd.Stdout, v.cmd.Stderr = out, out
@@ -324,6 +349,7 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { v.cmd.Process.Kill(); v.cmd.Wait() })
+	v.base = waitForServedBaseURL(t, v.out)
 	deadline := time.Now().Add(hangGuard)
 	var before string
 	startTick := time.NewTicker(100 * time.Millisecond)

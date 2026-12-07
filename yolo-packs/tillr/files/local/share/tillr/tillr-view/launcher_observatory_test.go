@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -258,13 +257,6 @@ func TestShippedLauncherServesObservatoryWithoutNodeOnReadOnlyInstall(t *testing
 	makeReadOnlyTree(t, installRoot)
 	env := noNodeEnv(t, dir, home)
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
-
 	store := fixture(t)
 	outPath := filepath.Join(dir, "serve.out")
 	out, err := os.Create(outPath)
@@ -273,7 +265,7 @@ func TestShippedLauncherServesObservatoryWithoutNodeOnReadOnlyInstall(t *testing
 	}
 	defer out.Close()
 
-	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", "127.0.0.1:0", "--perf-log", "off", "--tillr-drain", planner)
 	cmd.Dir = home
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
@@ -282,7 +274,7 @@ func TestShippedLauncherServesObservatoryWithoutNodeOnReadOnlyInstall(t *testing
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 
-	base := "http://" + addr
+	base := waitForServedBaseURL(t, outPath)
 	frontEnd := waitForFrontEnd(t, base, outPath)
 	if frontEnd != "embedded" {
 		raw, _ := os.ReadFile(outPath)

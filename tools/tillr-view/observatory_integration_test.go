@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -302,12 +301,6 @@ type runningObservatory struct {
 
 func startRealObservatoryServer(tb testing.TB, f observatoryFixture) *runningObservatory {
 	tb.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatalf("reserving port: %v", err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
 
 	cmd := exec.Command(viewBinPath(tb),
 		"serve",
@@ -315,7 +308,7 @@ func startRealObservatoryServer(tb testing.TB, f observatoryFixture) *runningObs
 		"--loop-dir", f.loopDir,
 		"--lane-root", f.laneRoot,
 		"--root", f.rootDir,
-		"--addr", addr,
+		"--addr", "127.0.0.1:0",
 		"--perf-log", f.perfDir,
 		"--tillr-drain", f.planner,
 		"--questions-cmd", f.vantageCmd,
@@ -342,6 +335,7 @@ func startRealObservatoryServer(tb testing.TB, f observatoryFixture) *runningObs
 
 	ready := make(chan struct{})
 	var stderrBuf bytes.Buffer
+	var baseURL string
 	done := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(stderrPipe)
@@ -350,9 +344,12 @@ func startRealObservatoryServer(tb testing.TB, f observatoryFixture) *runningObs
 			line := scanner.Text()
 			stderrBuf.WriteString(line)
 			stderrBuf.WriteByte('\n')
-			if !signaled && strings.Contains(line, " on http://") {
-				signaled = true
-				close(ready)
+			if !signaled {
+				if u, ok := extractServedBaseURL(line); ok {
+					baseURL = u
+					signaled = true
+					close(ready)
+				}
 			}
 		}
 		if !signaled {
@@ -378,9 +375,13 @@ func startRealObservatoryServer(tb testing.TB, f observatoryFixture) *runningObs
 		tb.Fatalf("tillr-view serve exited before serving (%v)\nstderr:\n%s", err, stderrBuf.String())
 	default:
 	}
+	if baseURL == "" {
+		_ = cmd.Process.Kill()
+		tb.Fatalf("tillr-view serve became ready without logging its listening address\nstderr:\n%s", stderrBuf.String())
+	}
 
 	return &runningObservatory{
-		baseURL: "http://" + addr,
+		baseURL: baseURL,
 		cmd:     cmd,
 		perfDir: f.perfDir,
 		stderr:  &stderrBuf,

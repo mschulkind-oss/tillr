@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,77 @@ func TestAnUpgradeInFlightIsClosedBeforeTheRestartProceeds(t *testing.T) {
 	srv.openUpgrades()
 	if !srv.beginUpgrade() {
 		t.Fatal("upgrades stay refused after a restart that did not replace the process")
+	}
+}
+
+func TestReplaceArgsRewritesEphemeralAddr(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "split flag ephemeral",
+			args: []string{"tillr-view", "serve", "--store", "s.db", "--addr", "127.0.0.1:0"},
+			want: []string{"tillr-view", "serve", "--store", "s.db", "--addr", "127.0.0.1:43123"},
+		},
+		{
+			name: "equals flag ephemeral",
+			args: []string{"tillr-view", "serve", "--addr=127.0.0.1:0", "--store", "s.db"},
+			want: []string{"tillr-view", "serve", "--addr=127.0.0.1:43123", "--store", "s.db"},
+		},
+		{
+			name: "single dash colon zero",
+			args: []string{"tillr-view", "serve", "-addr", ":0"},
+			want: []string{"tillr-view", "serve", "-addr", "127.0.0.1:43123"},
+		},
+		{
+			name: "ipv6 ephemeral",
+			args: []string{"tillr-view", "serve", "-addr=[::1]:0"},
+			want: []string{"tillr-view", "serve", "-addr=127.0.0.1:43123"},
+		},
+		{
+			name: "explicit port unchanged",
+			args: []string{"tillr-view", "serve", "--addr", "127.0.0.1:4318"},
+			want: []string{"tillr-view", "serve", "--addr", "127.0.0.1:4318"},
+		},
+		{
+			name: "no addr flag unchanged",
+			args: []string{"tillr-view", "serve", "--store", "s.db"},
+			want: []string{"tillr-view", "serve", "--store", "s.db"},
+		},
+		{
+			name: "stops at double dash",
+			args: []string{"tillr-view", "serve", "--", "--addr", "127.0.0.1:0"},
+			want: []string{"tillr-view", "serve", "--", "--addr", "127.0.0.1:0"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := slices.Clone(tc.args)
+			got := replaceArgs(tc.args, "127.0.0.1:43123")
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("replaceArgs(%v) = %v, want %v", tc.args, got, tc.want)
+			}
+			if !slices.Equal(tc.args, orig) {
+				t.Fatalf("replaceArgs mutated input: %v", tc.args)
+			}
+		})
+	}
+}
+
+func TestReplacePassesBoundAddrForEphemeralArgs(t *testing.T) {
+	sv, addr := servingOn(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	sv.args = []string{"tillr-view", "serve", "--store", "s.db", "--addr", "127.0.0.1:0"}
+	rs, request := fixtureRestarter(t)
+	var execArgs []string
+	sv.exec = func(_ string, argv []string, _ []string) error {
+		execArgs = slices.Clone(argv)
+		return errors.New("stop here")
+	}
+	_ = sv.replace(context.Background(), rs, request)
+	want := []string{"tillr-view", "serve", "--store", "s.db", "--addr", addr}
+	if !slices.Equal(execArgs, want) {
+		t.Fatalf("exec argv = %v, want %v", execArgs, want)
 	}
 }

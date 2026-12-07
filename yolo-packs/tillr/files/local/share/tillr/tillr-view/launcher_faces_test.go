@@ -2,7 +2,6 @@ package main_test
 
 import (
 	"bytes"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,18 +32,12 @@ func failingNpmEnv(t *testing.T, dir, home, npmLog string) []string {
 
 func startLauncherServe(t *testing.T, launcher string, env []string, store, planner, outPath string) (string, func()) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	listener.Close()
 
 	out, err := os.Create(outPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", "127.0.0.1:0", "--perf-log", "off", "--tillr-drain", planner)
 	cmd.Dir = filepath.Dir(outPath)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
@@ -58,7 +51,7 @@ func startLauncherServe(t *testing.T, launcher string, env []string, store, plan
 		_ = out.Close()
 	}
 	t.Cleanup(stop)
-	return "http://" + addr, stop
+	return waitForServedBaseURL(t, outPath), stop
 }
 
 func TestShippedLauncherTableFaceSkipsFrontEndBuildWithoutNodeModules(t *testing.T) {

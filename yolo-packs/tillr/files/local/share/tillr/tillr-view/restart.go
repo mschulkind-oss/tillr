@@ -99,9 +99,10 @@ type serving struct {
 	mu    sync.Mutex
 	http  *http.Server
 	fatal chan error
-	// handler and exec are seams: the routes and syscall.Exec in production.
+	// handler, exec, and args are seams: the routes, syscall.Exec, and os.Args in production.
 	handler func() http.Handler
 	exec    func(string, []string, []string) error
+	args    []string
 	// reqMu guards reqs, the finite requests being served by any generation of the HTTP
 	// server: a refused restart reopens a new server, and the old one's requests still count.
 	reqMu sync.Mutex
@@ -282,7 +283,11 @@ func (sv *serving) replace(ctx context.Context, rs *restart.Restarter, request r
 		sv.recover()
 		return fmt.Errorf("requests were still in flight after %s: %v", restartShutdownBound, err)
 	}
-	err = rs.Replace(ctx, request, os.Args, sv.exec)
+	args := sv.args
+	if args == nil {
+		args = os.Args
+	}
+	err = rs.Replace(ctx, request, replaceArgs(args, sv.addr), sv.exec)
 	sv.recover()
 	if err != nil {
 		if errors.Is(err, restart.ErrSuperseded) {
@@ -291,6 +296,42 @@ func (sv *serving) replace(ctx context.Context, rs *restart.Restarter, request r
 		return fmt.Errorf("exec: %w", err)
 	}
 	return nil
+}
+
+// replaceArgs rewrites an ephemeral --addr (port 0) in args to the listener's bound
+// address so an in-place exec rebinds the same port.
+func replaceArgs(args []string, addr string) []string {
+	out := append([]string(nil), args...)
+	if addr == "" {
+		return out
+	}
+	for i := 0; i < len(out); i++ {
+		arg := out[i]
+		if arg == "--" {
+			break
+		}
+		if (arg == "--addr" || arg == "-addr") && i+1 < len(out) {
+			if isEphemeralAddr(out[i+1]) {
+				out[i+1] = addr
+			}
+			i++
+			continue
+		}
+		for _, prefix := range []string{"--addr=", "-addr="} {
+			if strings.HasPrefix(arg, prefix) {
+				if isEphemeralAddr(strings.TrimPrefix(arg, prefix)) {
+					out[i] = prefix + addr
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+func isEphemeralAddr(addr string) bool {
+	_, port, err := net.SplitHostPort(addr)
+	return err == nil && port == "0"
 }
 
 // recover brings the server back after a restart that did not replace the process.
