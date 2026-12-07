@@ -2,6 +2,7 @@ package roll
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,8 +15,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -513,253 +512,12 @@ func RollCommit(root, live, tip string, noRequest bool, store string, deps *Deps
 
 // InstallCommit performs the checkout, test, build, smoke, loop check, install, and restart sequence.
 func InstallCommit(root, live, tip string, noRequest bool, store string, retirement *WatchRetirement, deps *Deps) (int, error) {
-	var old map[string]BuildFact
-	if err := deps.stepped("store check", func() error {
-		var err error
-		old, err = deps.builds(store)
-		return err
-	}); err != nil {
-		return 1, err
-	}
-
-	afterMerge := noRequest && deps.getenv("TILLR_ROLL_VERIFICATION") == "after-merge"
-	baseEnv := filteredEnv(os.Environ(), "TILLR_SQLITE_TRACE", "TILLR_ROLL_VERIFICATION")
-	buildEnv := append(append([]string(nil), baseEnv...), "CGO_ENABLED=0")
-
-	if err := os.MkdirAll(filepath.Dir(live), 0o755); err != nil {
-		return 1, err
-	}
-	marker := filepath.Join(filepath.Dir(live), WatchRetire)
-	retireAfter := ""
-
-	work, err := os.MkdirTemp(filepath.Dir(live), "tillr-roll-")
+	session, err := newRollSession(root, live, tip, noRequest, store, retirement, deps)
 	if err != nil {
 		return 1, err
 	}
-	defer os.RemoveAll(work)
-
-	source := filepath.Join(work, "source")
-	if err := deps.stepped("checkout", func() error {
-		return deps.cleanCheckout(root, tip, source, root)
-	}); err != nil {
-		return 1, err
-	}
-
-	if !afterMerge {
-		if err := deps.testCommit(root, source, work, tip, store, old, buildEnv); err != nil {
-			return 1, err
-		}
-	}
-
-	stage := filepath.Join(work, "stage")
-	if err := os.MkdirAll(stage, 0o755); err != nil {
-		return 1, err
-	}
-
-	var programs []string
-	webBuilt := false
-	if isDir(filepath.Join(source, "tools/tillr-view")) {
-		var err error
-		webBuilt, err = ensureWebDist(root, source, tip, old, buildEnv, deps)
-		if err != nil {
-			return 1, err
-		}
-	}
-	hasWatch := isDir(filepath.Join(source, "tools/tillr-watch"))
-	for _, module := range Modules {
-		if module == "watch" && !hasWatch {
-			continue
-		}
-		name := "tillr-" + module
-		if module == "cli" {
-			name = "tillr"
-		}
-		target := filepath.Join(stage, name)
-		moduleDir := filepath.Join(source, "tools", "tillr-"+module)
-		buildArgs := []string{"go", "build", "-buildvcs=true"}
-		if module == "view" {
-			if !webBuilt && !isFile(filepath.Join(moduleDir, "web/dist/index.html")) {
-				return 1, &RollFailedError{Step: "build " + name, Detail: "web/dist/index.html is absent from the checkout"}
-			}
-			buildArgs = append(buildArgs, "-tags", "observatory")
-		}
-		buildArgs = append(buildArgs, "-o", target, ".")
-		if err := deps.stepped("build "+name, func() error {
-			_, err := deps.run(buildArgs, RunOpts{Dir: moduleDir, Env: buildEnv})
-			return err
-		}); err != nil {
-			return 1, err
-		}
-		programs = append(programs, target)
-	}
-	for _, cmd := range CmdPrograms {
-		pkgDir := filepath.Join(source, "tools", cmd.Module, filepath.FromSlash(cmd.Pkg))
-		if !isDir(pkgDir) {
-			continue
-		}
-		target := filepath.Join(stage, cmd.Name)
-		moduleDir := filepath.Join(source, "tools", cmd.Module)
-		buildArgs := []string{"go", "build", "-buildvcs=true", "-o", target, cmd.Pkg}
-		if err := deps.stepped("build "+cmd.Name, func() error {
-			_, err := deps.run(buildArgs, RunOpts{Dir: moduleDir, Env: buildEnv})
-			return err
-		}); err != nil {
-			return 1, err
-		}
-		programs = append(programs, target)
-	}
-
-	for _, program := range programs {
-		prog := program
-		if err := deps.stepped("smoke "+filepath.Base(prog), func() error {
-			_, err := deps.run([]string{prog, "--help"}, RunOpts{DiscardStdout: true})
-			return err
-		}); err != nil {
-			return 1, err
-		}
-	}
-
-	checkArgs := []string{filepath.Join(stage, DrainProgram), "loop", "--check", "--json", "--root", source, "--store", store}
-	for _, face := range []string{"gate", "land", "verdict"} {
-		checkArgs = append(checkArgs, "--"+face, "tillr-loop "+face)
-	}
-	checkArgs = append(checkArgs, loopArgsFromEnv(os.Getenv(LoopArgsEnv))...)
-	checkEnv := withEnvVar(baseEnv, "PATH", stage+string(os.PathListSeparator)+os.Getenv("PATH"))
-	var checkedRes CmdResult
-	if err := deps.stepped("loop check", func() error {
-		var err error
-		checkedRes, err = deps.run(checkArgs, RunOpts{Dir: source, Env: checkEnv})
-		return err
-	}); err != nil {
-		return 1, err
-	}
-	schemaRoll := schemaRollRequired(checkedRes.Stdout)
-
-	if err := deps.stepped("store check", func() error {
-		var err error
-		old, err = deps.builds(store)
-		return err
-	}); err != nil {
-		return 1, err
-	}
-
-	if err := os.MkdirAll(live, 0o755); err != nil {
-		return 1, err
-	}
-	if schemaRoll {
-		var pending string
-		if err := deps.stepped("stage schema roll", func() error {
-			var err error
-			pending, err = StageSchemaRoll(stage, live, tip, store)
-			return err
-		}); err != nil {
-			return 1, err
-		}
-		if err := removeIgnoringNotExist(deps, marker); err != nil {
-			return 1, err
-		}
-		if !hasWatch {
-			retireAfter = pending
-		}
-	} else {
-		for _, program := range programs {
-			prog := program
-			if err := deps.stepped("install", func() error {
-				return os.Rename(prog, filepath.Join(live, filepath.Base(prog)))
-			}); err != nil {
-				return 1, err
-			}
-		}
-		if !hasWatch {
-			if err := deps.stepped("install", retirement.MoveAside); err != nil {
-				return 1, err
-			}
-		}
-		if err := removeIgnoringNotExist(deps, marker); err != nil {
-			return 1, err
-		}
-		if err := os.WriteFile(filepath.Join(filepath.Dir(live), Rolled), []byte(tip+"\n"), 0o644); err != nil {
-			return 1, err
-		}
-	}
-
-	roles := []string{"drain", "view"}
-	if noRequest {
-		answers := map[string]string{
-			"drain": "not-requested",
-			"view":  "not-requested",
-		}
-		status, err := Report(old, old, answers, roles, live, deps.stdout())
-		if err != nil {
-			return 1, err
-		}
-		if status == 0 && retireAfter != "" {
-			if err := PublishWatchRetirement(marker, tip, retireAfter); err != nil {
-				return 1, err
-			}
-		}
-		return status, nil
-	}
-
-	answers := make(map[string]string, 2)
-	if schemaRoll {
-		drainAnswer := deps.restart(live, root, "drain")
-		viewAnswer := "not-requested"
-		if drainAnswer == "restarted" {
-			viewAnswer = deps.restart(live, root, "view")
-		}
-		answers["drain"] = drainAnswer
-		answers["view"] = viewAnswer
-	} else {
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		for _, role := range roles {
-			r := role
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ans := deps.restart(live, root, r)
-				mu.Lock()
-				answers[r] = ans
-				mu.Unlock()
-			}()
-		}
-		wg.Wait()
-	}
-
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		newFacts, err := deps.builds(store)
-		if err != nil {
-			return 1, err
-		}
-		ready := true
-		for _, role := range roles {
-			if answers[role] == "restarted" && newFacts[role].Seq <= old[role].Seq {
-				ready = false
-				break
-			}
-		}
-		if ready || !time.Now().Before(deadline) {
-			status, err := Report(old, newFacts, answers, roles, live, deps.stdout())
-			if err != nil {
-				return 1, err
-			}
-			if status == 0 && retireAfter != "" {
-				if pathExists(retireAfter) {
-					if err := PublishWatchRetirement(marker, tip, retireAfter); err != nil {
-						return 1, err
-					}
-				} else if StampedCommit(live) == tip {
-					if err := deps.stepped("install", retirement.MoveAside); err != nil {
-						return 1, err
-					}
-				}
-			}
-			return status, nil
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	defer session.close()
+	return session.run(context.Background())
 }
 
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.

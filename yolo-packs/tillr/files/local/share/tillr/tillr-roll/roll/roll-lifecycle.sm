@@ -1,0 +1,253 @@
+machine roll_lifecycle
+  package roll
+  rationale:
+    Binary roller lifecycle in tools/tillr-roll/roll. Governs the phased
+    progression from pre-install store build-fact lookup through clean git
+    checkout, module verification, binary compilation, smoke checks, loop
+    compatibility check, schema-roll staging or live installation, watch
+    retirement, restart confirmation, and failure reporting.
+
+state initialized initial
+  rationale: Commit roll initialized with target root, live bin directory, tip commit, and store path.
+
+state store_checked
+  rationale: Initial drain.build-started facts have been read from the store for the running drain and view roles.
+
+state checked_out
+  rationale: Clean shared git clone has been checked out at the target commit with any prebuilt web/dist copied.
+
+state verified
+  rationale: Unproved changed modules have passed tests, or verification was skipped because `TILLR_ROLL_VERIFICATION=after-merge` indicated tests already passed after merge.
+
+state built
+  rationale: All managed tillr binaries (and web assets when present) have been compiled into the staging directory.
+
+state smoked
+  rationale: Every staged binary has passed its --help smoke check.
+
+state loop_checked
+  rationale: Staged tillr-drain loop --check --json has run, fresh store build facts have been read, and schema-roll necessity is known.
+
+state schema_staged
+  rationale: Schema-roll sibling binaries are staged in live/.tillr-schema-roll-<digest> and live/tillr-drain has been replaced atomically.
+
+state installed
+  rationale: All staged binaries are installed in live/, tillr-watch has been moved aside when absent from the commit, and tillr-roll.commit is stamped.
+
+state awaiting_restart wait owner=roller timeout=5s escalate=failed
+  rationale: Role restarts have been requested (sequentially for schema-roll or in parallel for standard install) and the roller is polling build-facts for confirmation up to the 5s deadline.
+
+state rolled terminal
+  rationale: Commit roll completed with status 0, report printed, and any pending watch retirement published or committed.
+
+state failed terminal
+  rationale: Commit roll failed at a named step or restart report check; live binaries and watch retirement backup are preserved and RollFailedError is returned.
+
+event check_store
+  input  { Store string }
+  output { RolesLoaded int }
+
+event checkout
+  input  { Root string, Tip string, WorkDir string }
+  output { SourceDir string }
+
+event verify
+  input  { Root string, SourceDir string, WorkDir string, Tip string, Store string, AfterMerge bool }
+  output { Verified bool }
+
+event build
+  input  { Root string, SourceDir string, StageDir string, Tip string }
+  output { ProgramCount int, HasWatch bool }
+
+event smoke
+  input  { ProgramCount int }
+  output { Smoked bool }
+
+event check_loop
+  input  { SourceDir string, StageDir string, Store string }
+  output { SchemaRoll bool }
+
+event apply_install
+  input  { StageDir string, LiveDir string, Tip string, Store string, SchemaRoll bool, HasWatch bool }
+  output { RetireAfter string }
+
+event finalize_roll
+  input  { NoRequest bool, LiveDir string, Tip string, RetireAfter string }
+  output { Status int }
+
+event request_restart
+  input  { NoRequest bool, LiveDir string, Root string, SchemaRoll bool }
+  output { DrainAnswer string, ViewAnswer string }
+
+event confirm_restart
+  input  { Store string, LiveDir string, Root string, Tip string, RetireAfter string }
+  output { Status int }
+
+event fail
+  input  { Step string, Detail string }
+  output { Step string, Detail string }
+
+subsystem pre_install_verification
+  rationale:
+    Loads baseline build facts from the store, creates a clean detached
+    checkout at tip, and runs module tests unless after-merge verification
+    already proved the commit.
+
+  from initialized on check_store -> store_checked
+    effect CheckStoreFacts
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from store_checked on checkout -> checked_out
+    effect CheckoutCleanSource
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from checked_out on verify -> verified
+    guard  SkipVerification
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from checked_out on verify -> verified
+    guard  ShouldVerify
+    effect VerifyCommitModules
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+subsystem build_and_compatibility
+  rationale:
+    Builds all managed binaries into a temporary staging directory, smoke-tests
+    each binary with --help, and checks store schema compatibility via the
+    staged `tillr-drain loop --check --json` command.
+
+  from verified on build -> built
+    effect BuildStagedPrograms
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from built on smoke -> smoked
+    effect SmokeStagedPrograms
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from smoked on check_loop -> loop_checked
+    effect CheckLoopCompatibility
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+subsystem install_and_staging
+  rationale:
+    Branches between staging a schema-roll (atomically replacing tillr-drain
+    and deferring sibling install and watch retirement) and installing all
+    binaries directly into the live bin directory.
+
+  from loop_checked on apply_install -> schema_staged
+    guard  NeedsSchemaRoll
+    effect StageSchemaRollInstall
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from loop_checked on apply_install -> installed
+    guard  NeedsStandardInstall
+    effect ApplyStandardInstall
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+subsystem restart_and_completion
+  rationale:
+    Either completes immediately when --no-request is set, or requests role
+    restarts (drain then view on schema-roll; parallel on standard install)
+    and polls build-facts up to the 5s deadline before reporting and settling
+    watch retirement.
+
+  from schema_staged on finalize_roll -> rolled
+    guard  NoRestartRequested
+    effect FinalizeNoRestart
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from schema_staged on request_restart -> awaiting_restart
+    guard  RestartRequested
+    effect RequestSchemaRollRestarts
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from installed on finalize_roll -> rolled
+    guard  NoRestartRequested
+    effect FinalizeNoRestart
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from installed on request_restart -> awaiting_restart
+    guard  RestartRequested
+    effect RequestStandardRestarts
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from awaiting_restart on confirm_restart -> rolled
+    guard  RestartReportPassed
+    effect FinalizeRestartSuccess
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from awaiting_restart on confirm_restart -> failed
+    guard  RestartReportFailed
+    effect FailRestartReport
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+subsystem failure_handling
+  rationale:
+    Any failure in a non-terminal phase routes to the terminal failed state,
+    preserving live binaries and watch retirement backups while capturing the
+    failing step and detail for RollFailedError reporting.
+
+  from initialized on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from store_checked on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from checked_out on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from verified on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from built on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from smoked on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from loop_checked on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from schema_staged on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from installed on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
+
+  from awaiting_restart on fail -> failed
+    effect CaptureRollFailure
+    actor  roller
+    code   "InstallCommit in tools/tillr-roll/roll/roll.go"
