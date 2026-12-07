@@ -31,3 +31,9 @@ func needsHelpItemID(docPath, questionID, kind string) string {
 func designItemIDForDoc(docPath string) string {
 	return designsettle.DesignItemID(docPath)
 }
+
+func (l *Loop) stampOrClearDesignAuditCandidate(ctx context.Context, c Candidate) (string, bool, error) {
+	return designsettle.SettleDesignAuditCandidate(ctx, designsettle.DesignAuditCandidateInput{
+		ItemID: c.ItemID, Seat: c.Seat, Worktree: c.Worktree, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Git: l.git,
+	})
+}

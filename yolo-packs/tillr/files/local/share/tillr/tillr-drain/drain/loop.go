@@ -4778,6 +4778,15 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, nil
 		}
+		if newHead, amended, err := l.stampOrClearDesignAuditCandidate(ctx, worker); err != nil {
+			return "", false, err
+		} else if amended {
+			worker.HeadSHA = newHead
+			candidate.HeadSHA = newHead
+			if candidate.WorkerHeadSHA != "" {
+				candidate.WorkerHeadSHA = newHead
+			}
+		}
 		ref, err := l.blockReference(ctx, candidate.ItemID)
 		if err != nil {
 			return "", false, err
