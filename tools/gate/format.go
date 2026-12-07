@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 var miseConfigGoRe = regexp.MustCompile(`(?m)^\s*"?(?:go|golang)"?\s*[=\s]`)
@@ -121,21 +122,38 @@ func resolveFormatCacheFile(toolKey string) string {
 }
 
 func loadCleanDigests(cacheFile string) map[[32]byte]bool {
-	out := make(map[[32]byte]bool)
 	if cacheFile == "" {
-		return out
+		return make(map[[32]byte]bool)
 	}
 	raw, err := os.ReadFile(cacheFile)
 	if err != nil {
-		return out
+		return make(map[[32]byte]bool)
 	}
 	usable := len(raw) - (len(raw) % 32)
+	out := make(map[[32]byte]bool, usable/32)
 	for i := 0; i < usable; i += 32 {
 		var d [32]byte
 		copy(d[:], raw[i:i+32])
 		out[d] = true
 	}
 	return out
+}
+
+func hasExcludedComponent(path string) bool {
+	for len(path) > 0 {
+		var comp string
+		if i := strings.IndexByte(path, '/'); i >= 0 {
+			comp = path[:i]
+			path = path[i+1:]
+		} else {
+			comp = path
+			path = ""
+		}
+		if comp == "vendor" || comp == ".forks" {
+			return true
+		}
+	}
+	return false
 }
 
 func saveCleanDigests(cacheFile string, clean, liveClean map[[32]byte]bool) {
@@ -254,7 +272,23 @@ func cmdFormat(args []string) int {
 		return 2
 	}
 
-	listing, err := exec.Command("git", "ls-files", "-z", "--", "tools/", "yolo-packs/tillr/files/local/share/tillr/").Output()
+	type cacheState struct {
+		gofmtBin  string
+		cacheFile string
+		clean     map[[32]byte]bool
+	}
+	cacheCh := make(chan cacheState, 1)
+	go func() {
+		bin, toolKey := resolveGofmt()
+		cf := resolveFormatCacheFile(toolKey)
+		cacheCh <- cacheState{
+			gofmtBin:  bin,
+			cacheFile: cf,
+			clean:     loadCleanDigests(cf),
+		}
+	}()
+
+	listing, err := exec.Command("git", "ls-files", "-z", "--", "tools/*.go", "yolo-packs/tillr/files/local/share/tillr/*.go").Output()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "format: git ls-files: %v\n", err)
 		return 1
@@ -275,10 +309,16 @@ func cmdFormat(args []string) int {
 		return ok
 	}
 
-	var files []string
-	groups := make(map[[32]byte][]string)
-	fileDigest := make(map[string][32]byte)
-	for _, rawEntry := range bytes.Split(listing, []byte{0}) {
+	var candidates []string
+	for len(listing) > 0 {
+		var rawEntry []byte
+		if idx := bytes.IndexByte(listing, 0); idx >= 0 {
+			rawEntry = listing[:idx]
+			listing = listing[idx+1:]
+		} else {
+			rawEntry = listing
+			listing = nil
+		}
 		if len(rawEntry) == 0 {
 			continue
 		}
@@ -286,48 +326,107 @@ func cmdFormat(args []string) int {
 		if !strings.HasSuffix(path, ".go") {
 			continue
 		}
-		if filepath.Base(path) == ".go" {
+		if path == ".go" || strings.HasSuffix(path, "/.go") {
 			continue
 		}
-		parts := strings.Split(path, "/")
-		excluded := false
-		for _, p := range parts {
-			if p == "vendor" || p == ".forks" {
-				excluded = true
-				break
-			}
-		}
-		if excluded {
+		if hasExcludedComponent(path) {
 			continue
 		}
-		dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(path)))
-		if dir == "." {
-			dir = ""
+		dir := ""
+		if slash := strings.LastIndexByte(path, '/'); slash >= 0 {
+			dir = path[:slash]
 		}
 		if !cleanAncestors(dir) {
 			continue
 		}
-		st, err := os.Lstat(filepath.FromSlash(path))
-		if err != nil || !st.Mode().IsRegular() {
+		candidates = append(candidates, path)
+	}
+
+	if len(candidates) == 0 {
+		return 0
+	}
+
+	digests := make([][32]byte, len(candidates))
+	valid := make([]bool, len(candidates))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 2 {
+		workers = 2
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(candidates) {
+		workers = len(candidates)
+	}
+
+	var nextIdx int
+	var idxMu sync.Mutex
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			h := sha256.New()
+			buf := make([]byte, 32*1024)
+			var sumBuf [32]byte
+			for {
+				idxMu.Lock()
+				start := nextIdx
+				end := start + 32
+				if end > len(candidates) {
+					end = len(candidates)
+				}
+				nextIdx = end
+				idxMu.Unlock()
+				if start >= end {
+					return
+				}
+				for i := start; i < end; i++ {
+					fsPath := filepath.FromSlash(candidates[i])
+					st, err := os.Lstat(fsPath)
+					if err != nil || !st.Mode().IsRegular() {
+						continue
+					}
+					f, err := os.Open(fsPath)
+					if err != nil {
+						continue
+					}
+					h.Reset()
+					_, err = io.CopyBuffer(h, f, buf)
+					_ = f.Close()
+					if err != nil {
+						continue
+					}
+					sum := h.Sum(sumBuf[:0])
+					copy(digests[i][:], sum)
+					valid[i] = true
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	files := make([]string, 0, len(candidates))
+	groups := make(map[[32]byte][]string, len(candidates)/2+1)
+	fileDigest := make(map[string][32]byte, len(candidates))
+	for i, path := range candidates {
+		if !valid[i] {
 			continue
 		}
-		data, err := os.ReadFile(filepath.FromSlash(path))
-		if err != nil {
-			continue
-		}
-		digest := sha256.Sum256(data)
-		groups[digest] = append(groups[digest], path)
+		d := digests[i]
+		groups[d] = append(groups[d], path)
 		files = append(files, path)
-		fileDigest[path] = digest
+		fileDigest[path] = d
 	}
 
 	if len(files) == 0 {
 		return 0
 	}
 
-	gofmtBin, toolKey := resolveGofmt()
-	cacheFile := resolveFormatCacheFile(toolKey)
-	clean := loadCleanDigests(cacheFile)
+	cs := <-cacheCh
+	gofmtBin := cs.gofmtBin
+	cacheFile := cs.cacheFile
+	clean := cs.clean
 	env := gofmtEnv()
 
 	var pending []string
