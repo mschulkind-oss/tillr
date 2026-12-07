@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -204,11 +206,20 @@ func TestPulseCrossSurfaceInvariants(t *testing.T) {
 // TestCacheAndSlowVantageNonBlocking verifies that:
 //   - HTTP handlers do not block on a slow vantage-check subprocess (stale-while-revalidate).
 //   - Repeated /api/v1/control-room and /api/v1/snapshot requests hit the event_head_seq cache
-//     (builds == 1) and complete in <200ms.
+//     (builds unchanged).
 func TestCacheAndSlowVantageNonBlocking(t *testing.T) {
-	// Mock vantage-check that sleeps 2 seconds before answering.
-	script := filepath.Join(t.TempDir(), "slow-vantage.sh")
-	body := "#!/bin/sh\nsleep 2\nprintf '%s' '{\"documents\":[]}'\n"
+	// Mock vantage-check that blocks on a test-controlled gate file until released.
+	gateDir := t.TempDir()
+	startedFile := filepath.Join(gateDir, "vantage-started")
+	releaseFile := filepath.Join(gateDir, "vantage-release")
+	finishedFile := filepath.Join(gateDir, "vantage-finished")
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("release\n"), 0o644)
+	})
+
+	script := filepath.Join(gateDir, "slow-vantage.sh")
+	body := fmt.Sprintf("#!/bin/sh\n: > %q\nwhile [ ! -f %q ]; do\n  sleep 0.02\ndone\n: > %q\nprintf '%%s' '{\"documents\":[]}'\n",
+		startedFile, releaseFile, finishedFile)
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -222,22 +233,19 @@ func TestCacheAndSlowVantageNonBlocking(t *testing.T) {
 	ts := httptest.NewServer(h.srv.routes())
 	defer ts.Close()
 
-	// Cold /api/v1/control-room must NOT block for the 2s slow vantage-check subprocess.
+	// Cold /api/v1/control-room must return 200 without waiting for the blocked vantage-check subprocess.
 	t0 := time.Now()
 	resp, err := http.Get(ts.URL + "/api/v1/control-room")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	coldCR := time.Since(t0)
+	t.Logf("cold /api/v1/control-room took %s", time.Since(t0))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("cold control-room status=%d, want 200", resp.StatusCode)
 	}
-	if coldCR >= 1500*time.Millisecond {
-		t.Errorf("cold /api/v1/control-room blocked on slow vantage-check: took %s (want <1.5s)", coldCR)
-	}
 
-	// Warm /api/v1/control-room must hit the event_head_seq cache and complete in <200ms.
+	// Warm /api/v1/control-room must hit the event_head_seq cache without rebuilding.
 	buildsBeforeCR := h.srv.controlRoomShare.builds.Load()
 	t1 := time.Now()
 	resp2, err := http.Get(ts.URL + "/api/v1/control-room")
@@ -245,30 +253,24 @@ func TestCacheAndSlowVantageNonBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp2.Body.Close()
-	warmCR := time.Since(t1)
+	t.Logf("warm /api/v1/control-room took %s", time.Since(t1))
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("warm control-room status=%d, want 200", resp2.StatusCode)
-	}
-	if warmCR >= 200*time.Millisecond {
-		t.Errorf("warm /api/v1/control-room took %s, want <200ms", warmCR)
 	}
 	if got := h.srv.controlRoomShare.builds.Load(); got != buildsBeforeCR {
 		t.Errorf("warm /api/v1/control-room missed cache: builds went %d -> %d", buildsBeforeCR, got)
 	}
 
-	// Cold + warm /api/v1/snapshot must also not block on slow vantage-check and hit cache on repeat.
+	// Cold + warm /api/v1/snapshot must also return 200 while vantage-check is blocked and hit cache on repeat.
 	t2 := time.Now()
 	sresp1, err := http.Get(ts.URL + "/api/v1/snapshot")
 	if err != nil {
 		t.Fatal(err)
 	}
 	sresp1.Body.Close()
-	coldSnap := time.Since(t2)
+	t.Logf("cold /api/v1/snapshot took %s", time.Since(t2))
 	if sresp1.StatusCode != http.StatusOK {
 		t.Fatalf("cold snapshot status=%d, want 200", sresp1.StatusCode)
-	}
-	if coldSnap >= 1500*time.Millisecond {
-		t.Errorf("cold /api/v1/snapshot blocked on slow vantage-check: took %s (want <1.5s)", coldSnap)
 	}
 
 	buildsBeforeSnap := h.srv.snapshotShare.builds.Load()
@@ -278,14 +280,51 @@ func TestCacheAndSlowVantageNonBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	sresp2.Body.Close()
-	warmSnap := time.Since(t3)
+	t.Logf("warm /api/v1/snapshot took %s", time.Since(t3))
 	if sresp2.StatusCode != http.StatusOK {
 		t.Fatalf("warm snapshot status=%d, want 200", sresp2.StatusCode)
 	}
-	if warmSnap >= 200*time.Millisecond {
-		t.Errorf("warm /api/v1/snapshot took %s, want <200ms", warmSnap)
-	}
 	if got := h.srv.snapshotShare.builds.Load(); got != buildsBeforeSnap {
 		t.Errorf("warm /api/v1/snapshot missed cache: builds went %d -> %d", buildsBeforeSnap, got)
+	}
+
+	// Verify deterministically that the mock slow vantage-check subprocess is still blocked
+	// after the cold and warm requests returned HTTP 200.
+	if _, err := os.Stat(finishedFile); !os.IsNotExist(err) {
+		t.Fatalf("mock vantage-check finished before gate was released (stat err=%v)", err)
+	}
+	h.srv.vantage.mu.Lock()
+	flight := h.srv.vantage.inflight
+	rawNil := h.srv.vantage.raw == nil
+	h.srv.vantage.mu.Unlock()
+	if flight == nil || !rawNil {
+		t.Fatalf("expected vantageCache to still have inflight build while gate closed (inflight=%v, rawNil=%v)", flight != nil, rawNil)
+	}
+
+	// Wait for the subprocess to reach the gate, verify it has not finished, then release it.
+	deadline := time.Now().Add(hangGuard)
+	for {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("mock vantage-check subprocess did not start within %s", hangGuard)
+		}
+		runtime.Gosched()
+	}
+	if _, err := os.Stat(finishedFile); !os.IsNotExist(err) {
+		t.Fatalf("mock vantage-check finished while gate was still closed (stat err=%v)", err)
+	}
+
+	if err := os.WriteFile(releaseFile, []byte("release\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-flight.done:
+	case <-time.After(hangGuard):
+		t.Fatalf("mock vantage-check subprocess did not finish after gate release within %s", hangGuard)
+	}
+	if _, err := os.Stat(finishedFile); err != nil {
+		t.Fatalf("mock vantage-check did not record finished sentinel after release: %v", err)
 	}
 }
