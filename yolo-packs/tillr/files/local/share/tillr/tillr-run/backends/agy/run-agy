@@ -85,7 +85,8 @@ target=$(resolve_target "$target")
 if [ "$probe" -eq 1 ]; then
     YOLO_NO_LAUNCH_FLAGS=1
     export YOLO_NO_LAUNCH_FLAGS
-    set -- agy --print --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions
+    # Keep --print last so agy's optional-arg --print reads the prompt from stdin rather than consuming the next flag.
+    set -- agy --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions --print
     if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
         set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
     fi
@@ -114,11 +115,12 @@ export YOLO_NO_LAUNCH_FLAGS
 # nothing in this adapter turns an unbounded brief into a bounded run.
 bounded=
 if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then bounded=1; fi
-set -- agy --print --output-format json --model "$model"
+# Keep --print last so agy's optional-arg --print reads the prompt from stdin rather than consuming the next flag.
+set -- agy --output-format json --model "$model"
 if [ -n "$bounded" ]; then
     set -- "$@" --print-timeout "${wall}s"
 fi
-set -- "$@" --dangerously-skip-permissions
+set -- "$@" --dangerously-skip-permissions --print
 if [ -n "$bounded" ] && [ -z "${TILLR_RUN_EXEC_ID:-}" ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi

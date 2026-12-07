@@ -899,3 +899,105 @@ printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"
 		t.Fatalf("unknown --cache-retention exit = %v, want exit 2: %s", err, out)
 	}
 }
+
+func TestRunAgyPlacesPrintLast(t *testing.T) {
+	adapter, err := filepath.Abs(filepath.Join("backends", "agy", "run-agy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := scratch(t, "agy-print-last")
+	binDir := filepath.Join(base, "bin")
+	argvFile := filepath.Join(base, "argv.txt")
+	writeExecutable(t, filepath.Join(binDir, "agy"), `#!/bin/sh
+printf '%s\n' "$@" > "$STUB_ARGV"
+printf '{"status":"SUCCESS","response":"ok","usage":{"input_tokens":3,"output_tokens":1}}\n'
+`)
+
+	lane := filepath.Join(base, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	baseEnv := func() []string {
+		var env []string
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, "TILLR_RESUME_PROMPT_FILE=") && !strings.HasPrefix(entry, "TILLR_SESSION_MODE=") {
+				env = append(env, entry)
+			}
+		}
+		return append(env,
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_RUN_BIN="+ensureTillrRunBin(t),
+			"STUB_ARGV="+argvFile,
+		)
+	}
+
+	cases := []struct {
+		name        string
+		args        []string
+		wantTimeout string
+	}{
+		{
+			name:        "probe",
+			args:        []string{"--probe", "--backend", "agy", "--model", "gemini-flash-low", "--timeout", "15"},
+			wantTimeout: "15s",
+		},
+		{
+			name: "normal-unbounded",
+			args: []string{"--backend", "agy", "--model", "gemini-flash-low"},
+		},
+		{
+			name:        "normal-bounded",
+			args:        []string{"--backend", "agy", "--model", "gemini-flash-low", "--timeout", "15"},
+			wantTimeout: "15s",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(argvFile)
+			cmd := exec.Command(adapter, tc.args...)
+			cmd.Dir = worktree
+			cmd.Env = baseEnv()
+			if out, err := cmd.CombinedOutput(); err != nil {
+				stderr, _ := os.ReadFile(filepath.Join(lane, "stream.err"))
+				t.Fatalf("run-agy %v failed: %v\nout: %s\nstderr: %s", tc.args, err, out, stderr)
+			}
+			raw, err := os.ReadFile(argvFile)
+			if err != nil {
+				t.Fatalf("reading captured argv: %v", err)
+			}
+			got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(got) == 0 || got[len(got)-1] != "--print" {
+				t.Fatalf("expected --print to be the final argument to agy, got %q", got)
+			}
+			for i, arg := range got[:len(got)-1] {
+				if arg == "--print" {
+					t.Fatalf("--print appeared before the end at index %d in %q", i, got)
+				}
+			}
+			joined := strings.Join(got, " ")
+			for _, want := range []string{"--output-format json", "--model gemini-flash-low", "--dangerously-skip-permissions"} {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("argv %q missing %q", got, want)
+				}
+			}
+			if tc.wantTimeout != "" && !strings.Contains(joined, "--print-timeout "+tc.wantTimeout) {
+				t.Fatalf("argv %q missing --print-timeout %s", got, tc.wantTimeout)
+			}
+		})
+	}
+}
