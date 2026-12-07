@@ -2,6 +2,7 @@ package item_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -85,4 +86,72 @@ func TestPrincipleZeroFeatureRequestRoadmapAttachmentAndDBClearResync(t *testing
 	s2 := syncStore(t)
 	syncWithIndex(t, s2, idx, syncAt, docs...)
 	assertMilestone(s2, "after DB clear + resync")
+}
+
+func TestFiledByClassificationAtFilingAndReadStored(t *testing.T) {
+	ctx := context.Background()
+	s := syncStore(t)
+
+	for _, filer := range []string{"tillr-alert-route", "tillr-triage", "mechanic"} {
+		var reqID string
+		var mechRunID string
+		if filer == "mechanic" {
+			mechRunID = "run-mech-test"
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:         []byte("Operational follow-up with untagged title for " + filer + ".\n"),
+				Title:         "Operational follow-up for " + filer,
+				FiledBy:       filer,
+				MechanicRunID: mechRunID,
+				Destination:   item.Destination{To: "last"},
+				At:            time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC),
+				By:            filer,
+				Via:           "cli",
+			})
+			reqID = env.ID
+			return err
+		}); err != nil {
+			t.Fatalf("FileRequest(%s): %v", filer, err)
+		}
+
+		var storedCategory string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT category FROM items WHERE item_id = ?`, reqID).Scan(&storedCategory)
+		}); err != nil {
+			t.Fatalf("query category(%s): %v", filer, err)
+		}
+		if storedCategory != itemmeta.CategoryFix {
+			t.Fatalf("stored category for filer %q = %q, want %q", filer, storedCategory, itemmeta.CategoryFix)
+		}
+
+		// Clear stored category to exercise ReadStored fallback via RequestFiler.
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET category = '' WHERE item_id = ?`, reqID)
+			return err
+		}); err != nil {
+			t.Fatalf("clear category(%s): %v", filer, err)
+		}
+
+		var shownCategory string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			env, err := item.ReadStored(r, reqID, t.TempDir())
+			if err != nil {
+				return err
+			}
+			var got struct {
+				Category string `json:"category"`
+			}
+			if err := json.Unmarshal(env.Payload, &got); err != nil {
+				return err
+			}
+			shownCategory = got.Category
+			return nil
+		}); err != nil {
+			t.Fatalf("ReadStored(%s): %v", filer, err)
+		}
+		if shownCategory != itemmeta.CategoryFix {
+			t.Fatalf("ReadStored category for filer %q = %q, want %q", filer, shownCategory, itemmeta.CategoryFix)
+		}
+	}
 }

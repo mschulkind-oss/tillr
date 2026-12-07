@@ -486,7 +486,16 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	if payload.Category == "" {
-		payload.Category = ClassifyCategory(payload)
+		classifyPayload := payload
+		classifyPayload.FiledBy = filedBy
+		if classifyPayload.FiledBy == "" && existing {
+			filer, err := RequestFiler(tx.Reader(), payload.ItemID)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			classifyPayload.FiledBy = filer
+		}
+		payload.Category = ClassifyCategory(classifyPayload)
 	}
 	if !existing {
 		insertState := payload.State

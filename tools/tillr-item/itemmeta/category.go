@@ -41,6 +41,7 @@ type CategoryInput struct {
 	Seat         string
 	Workflow     string
 	IntakeSource string
+	FiledBy      string
 	TrunkRepair  bool
 	AllowedPaths []string
 }
@@ -81,8 +82,9 @@ func ClassifyCategory(in CategoryInput) string {
 	seat := strings.ToLower(strings.TrimSpace(in.Seat))
 	wf := strings.ToLower(strings.TrimSpace(in.Workflow))
 	src := strings.ToLower(strings.TrimSpace(in.IntakeSource))
+	fb := strings.ToLower(strings.TrimSpace(in.FiledBy))
 
-	if in.TrunkRepair || hasAnyPrefix(id, fixItemPrefixes) || seat == "mechanic" || seat == "triage" {
+	if in.TrunkRepair || hasAnyPrefix(id, fixItemPrefixes) || seat == "mechanic" || seat == "triage" || fb == "tillr-triage" || fb == "mechanic" || fb == "tillr-alert-route" {
 		return CategoryFix
 	}
 	if hasAnyPrefix(id, maintenanceItemPrefixes) {
@@ -97,7 +99,7 @@ func ClassifyCategory(in CategoryInput) string {
 	if allDocPaths(in.AllowedPaths) {
 		return CategoryDoc
 	}
-	if hasTitleSignal(title, []string{"fix:", "fix ", "bugfix", "hotfix", "defect", "repair ", "flake", "flaky", "revert "}) {
+	if hasTitleSignal(title, []string{"fix:", "fix ", "bugfix", "hotfix", "defect", "repair ", "flake", "flaky", "revert ", "investigate resolved watch alert", "investigate watch alert"}) {
 		return CategoryFix
 	}
 	if hasTitleSignal(title, []string{"docs:", "doc:", "design:", "document "}) {

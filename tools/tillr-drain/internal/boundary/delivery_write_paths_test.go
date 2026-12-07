@@ -171,4 +171,17 @@ func TestPrincipleZeroClassifyGator(t *testing.T) {
 	if gotMech == nil || gotMech.Stages[len(gotMech.Stages)-1].Seat != "build" {
 		t.Fatalf("mechanic request: got %+v, want seat=build", gotMech)
 	}
+	// Alert-route filing stays on build even if stored category=feature or multi-package WritePaths.
+	gotAlert := ApplyPrincipleZeroClassifyGate(recorded(), "item-request-alert1", "build", "single-worker@v1",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-drain/internal/alertroute/route.go", "tools/tillr-watch/rules/drain.toml"}},
+		nil, true, false,
+		PrincipleZeroMeta{
+			Title:        "Investigate resolved watch alert from rule drain-run-failed",
+			Category:     "feature",
+			IntakeSource: "request",
+			FiledBy:      "tillr-alert-route",
+		})
+	if gotAlert == nil || gotAlert.Stages[len(gotAlert.Stages)-1].Seat != "build" {
+		t.Fatalf("alert-route request: got %+v, want seat=build", gotAlert)
+	}
 }

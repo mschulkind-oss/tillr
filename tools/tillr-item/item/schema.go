@@ -137,6 +137,7 @@ func ClassifyCategory(p itemPayload) string {
 		Seat:         p.Seat,
 		Workflow:     p.Workflow,
 		IntakeSource: p.IntakeSource,
+		FiledBy:      p.FiledBy,
 		TrunkRepair:  p.TrunkRepair,
 		AllowedPaths: p.AllowedPaths,
 	})

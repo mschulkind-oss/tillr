@@ -153,6 +153,30 @@ func TestShouldPromoteFeatureRequest(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "tillr-alert-route filing stays fast even with feature category",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-alert1",
+				Title:        "Investigate resolved watch alert from rule drain-run-failed",
+				Category:     CategoryFeature,
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				FiledBy:      "tillr-alert-route",
+				IntakeSource: "request",
+			},
+			want: false,
+		},
+		{
+			name: "alert-investigation title stays fast without filed_by",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-alert2",
+				Title:        "Investigate resolved watch alert from rule drain-run-failed",
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				IntakeSource: "request",
+			},
+			want: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

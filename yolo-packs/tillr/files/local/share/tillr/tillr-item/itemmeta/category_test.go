@@ -77,6 +77,16 @@ func TestClassifyCategory(t *testing.T) {
 			want: CategoryMaintenance,
 		},
 		{
+			name: "alert-route filed-by",
+			in:   CategoryInput{ItemID: "item-request-alert1", Title: "Operational follow-up", FiledBy: "tillr-alert-route"},
+			want: CategoryFix,
+		},
+		{
+			name: "investigate resolved watch alert title",
+			in:   CategoryInput{ItemID: "item-request-alert2", Title: "Investigate resolved watch alert from rule drain-run-failed"},
+			want: CategoryFix,
+		},
+		{
 			name: "feature default",
 			in:   CategoryInput{ItemID: "item-ocr1", Title: "Add closed category column on items"},
 			want: CategoryFeature,

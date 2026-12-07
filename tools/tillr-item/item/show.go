@@ -49,7 +49,15 @@ func readStored(r *store.Reader, id, root string, allowMissingDesignDoc bool) (r
 		payload.IntakeSource = resolved
 	}
 	if payload.Category == "" {
-		payload.Category = ClassifyCategory(payload)
+		classifyPayload := payload
+		if classifyPayload.FiledBy == "" {
+			filer, err := RequestFiler(r, id)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			classifyPayload.FiledBy = filer
+		}
+		payload.Category = ClassifyCategory(classifyPayload)
 	}
 	if payload.State == "blocked" && (payload.WaitingOn == nil || payload.WaitingOn.Waiter == "") {
 		payload.WaitingOn = &WaitingOn{Waiter: "waiter not recorded"}

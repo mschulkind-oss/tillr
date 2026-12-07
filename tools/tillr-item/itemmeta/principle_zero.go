@@ -40,7 +40,7 @@ func ShouldPromoteFeatureRequest(in PrincipleZeroInput) (bool, string) {
 		return false, ""
 	}
 	fb := strings.ToLower(strings.TrimSpace(in.FiledBy))
-	if fb == "tillr-triage" || fb == "mechanic" {
+	if fb == "tillr-triage" || fb == "mechanic" || fb == "tillr-alert-route" {
 		return false, ""
 	}
 	id := strings.ToLower(strings.TrimSpace(in.ItemID))
@@ -62,6 +62,7 @@ func ShouldPromoteFeatureRequest(in PrincipleZeroInput) (bool, string) {
 			Seat:         in.Seat,
 			Workflow:     in.Workflow,
 			IntakeSource: in.IntakeSource,
+			FiledBy:      in.FiledBy,
 			TrunkRepair:  in.TrunkRepair,
 			AllowedPaths: in.WritePaths,
 		})
