@@ -110,6 +110,86 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestKeepGoingAnswersAnEndingThatMissesTheGoal",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiAdapterRefusesMissingPackagesSettingsAndNode/read-only_missing_node_binary",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiAdapterRefusesMissingPackagesSettingsAndNode/read-only_missing_package_in_settings.json",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiAdapterRefusesMissingPackagesSettingsAndNode/read-only_missing_settings.json",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiAdapterRefusesMissingPackagesSettingsAndNode/trimmed_missing_package_directory",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStatusReportsInterruptedAfterStandaloneSIGKILL",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestThePiAdapterRunsAPiThatListsParkedToolCalls",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/bad_seconds",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/help",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/in_time,_failure",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/in_time,_success",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/missing_program",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/negative_is_unbounded",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/no_separator",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/short_help",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/zero_is_unbounded",
+      "source": "trunk-proof",
+      "failed_on": "f78fc780160a1e26fbf1d46852cd06c091cabe52"
+    },
+    {
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
       "source": "trunk-proof",
       "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
