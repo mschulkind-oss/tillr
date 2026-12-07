@@ -530,3 +530,85 @@ func TestALandedAnswerOnACompanionPlanTaskSyncsAndAnswersConflict(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+// A landed conflict answer on a mirrored design item (intake_source = sync-design,
+// declared by its design document rather than a <!-- tillr: item --> block) syncs
+// without answerDefinitionError and clears any pre-fix settle-failed hold.
+func TestALandedAnswerOnAMirroredDesignItemSyncsAndClearsSettleFailed(t *testing.T) {
+	const itemID = "item-design-design-heavy-gate-decoupling-and-release-mode"
+	const docPath = "docs/design/heavy-gate-decoupling-and-release-mode.md"
+	f, l := passFixture(t, itemID)
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, docPath), "---\ntitle: Heavy-gate decoupling and release mode\nstage: DECIDED\nstatus: accepted\n---\n\n# Heavy-gate decoupling\n")
+	runGit(t, f.root, "add", docPath)
+	runGit(t, f.root, "commit", "-qm", "land mirrored design answer")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	designRunID := "run-item-design-a3-n2"
+	conflictID := "conflict-" + designRunID
+	c := item.Conflict{
+		ConflictID:      conflictID,
+		ItemID:          itemID,
+		RunID:           "run-item-design-a2-n2",
+		Text:            "a conflict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     designRunID,
+		BodyRef:         docPath,
+		BlockedCriteria: []string{},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ?, intake_source = ? WHERE item_id = ?`, docPath, docPath, item.IntakeSourceSyncDesign, itemID); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, c, l.cfg.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES('land-design-1', ?, ?, 'v-1', 'landed', ?, ?, ?, ?, 1)`, itemID, designRunID, head, head, head, head); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationDoneKind, designRunID, struct{}{}, l.cfg.Now())
+	})
+
+	detail := fmt.Sprintf("judge: landed conflict answer %s does not declare item %s in %s", conflictID, itemID, docPath)
+	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: designRunID, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseAnswerDefinitionSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseAnswerDefinitionSettleFaults: %v", err)
+	}
+	if fault, held := faultOf(t, f, itemID); held {
+		t.Fatalf("mirrored design item still held after recovery: %+v", fault)
+	}
+	if got, _ := conflictOf(t, f, itemID); got.Status != "answered" || got.WaitingOn != "build" || got.AnswerHead != head {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+}
+
+// holdExaminationFailure maps answerDefinitionError during examination (e.g. judge) to
+// definition-sync-failed rather than generic settle-failed.
+func TestHoldExaminationFailureMapsAnswerDefinitionErrorToDefinitionSyncFailed(t *testing.T) {
+	f, l, _, _ := designAnswerFixture(t)
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRefusalItem(t, s, "item-gone")
+	s.Close()
+	d := Decision{
+		ItemID:     "item-gone",
+		LaneID:     "lane-1",
+		RunRequest: &run.Request{RunID: "run-x"},
+	}
+	cause := &answerDefinitionError{detail: "landed conflict answer c-1 does not declare item item-gone in doc.md"}
+	if err := l.holdExaminationFailure(context.Background(), d, &pendingWork{Decision: d}, ActionJudge, cause); err != nil {
+		t.Fatalf("holdExaminationFailure: %v", err)
+	}
+	if fault, held := faultOf(t, f, "item-gone"); !held || fault.Reason != ReasonDefinitionSyncFailed {
+		t.Fatalf("held = (%v, %+v), want ReasonDefinitionSyncFailed", held, fault)
+	}
+}

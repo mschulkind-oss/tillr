@@ -1203,9 +1203,52 @@ func (l *Loop) syncAnswerBlockReport(ctx context.Context, tx *store.Tx, c item.C
 		}
 	}
 	if !found {
-		return item.SyncReport{}, &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s does not declare item %s in %s", c.ConflictID, blockID, file)}
+		mirrored, err := isMirroredDesignItem(tx.Reader(), blockID, file)
+		if err != nil {
+			return item.SyncReport{}, err
+		}
+		if !mirrored {
+			return item.SyncReport{}, &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s does not declare item %s in %s", c.ConflictID, blockID, file)}
+		}
 	}
 	return report, nil
+}
+
+func isMirroredDesignItem(r *store.Reader, itemID, file string) (bool, error) {
+	var hasIntakeSource, hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err != nil {
+		return false, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return false, err
+	}
+	intakeCol := "''"
+	if hasIntakeSource {
+		intakeCol = "COALESCE(intake_source, '')"
+	}
+	kindCol := "''"
+	if hasKind {
+		kindCol = "COALESCE(kind, '')"
+	}
+	var intakeSource, kind, designDoc string
+	err := r.QueryRow(
+		fmt.Sprintf(`SELECT %s, %s, COALESCE(design_doc, '') FROM items WHERE item_id = ?`, intakeCol, kindCol),
+		itemID,
+	).Scan(&intakeSource, &kind, &designDoc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if intakeSource == item.IntakeSourceSyncDesign {
+		return true, nil
+	}
+	cleanFile := filepath.ToSlash(filepath.Clean(file))
+	if kind == "design" && designDoc != "" && filepath.ToSlash(filepath.Clean(designDoc)) == cleanFile {
+		return true, nil
+	}
+	return false, nil
 }
 
 func isObstacleCallRun(r *store.Reader, runID string) (bool, error) {

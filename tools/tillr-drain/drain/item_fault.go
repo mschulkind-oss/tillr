@@ -632,9 +632,13 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	reason, detail := ReasonSettleFailed, fmt.Sprintf("%s: %v", step, failure)
 	var collision *decisionCollisionError
 	var seatConflict *seatDispatchConflictError
-	if errors.As(failure, &collision) || errors.As(failure, &seatConflict) {
+	var undeclared *answerDefinitionError
+	switch {
+	case errors.As(failure, &undeclared):
+		reason = ReasonDefinitionSyncFailed
+	case errors.As(failure, &collision) || errors.As(failure, &seatConflict):
 		reason = ReasonDecisionCollision
-	} else if isStoreReadFailure(failure) {
+	case isStoreReadFailure(failure):
 		reason = ReasonStoreReadFailed
 	}
 	err := l.holdItemFault(ctx, c, reason, detail)
