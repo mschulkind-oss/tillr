@@ -15,10 +15,14 @@ import (
 	"github.com/mschulkind-oss/tillr-bridge/conformance"
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.LookupEnv))
+	defer store.FlushSQLiteTraceAtExit()
+	code := run(os.Args[1:], os.Stdout, os.Stderr, os.LookupEnv)
+	store.FlushSQLiteTraceAtExit()
+	os.Exit(code)
 }
 
 func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {

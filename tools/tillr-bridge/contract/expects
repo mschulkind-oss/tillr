@@ -1,2 +1,8 @@
 # tillr-bridge contract: expects (docs/design/tillr-utility-contracts.md, P1)
 # Baseline manifest.
+package tillr-item item
+package tillr-item schema
+table tillr-item items
+table tillr-item external_ticket_cursors
+table tillr-item external_ticket_links
+table tillr-item external_ticket_outbox
