@@ -19,11 +19,7 @@ const amendWords = "Do the thing for every gate run.\nUpdate the slice table to 
 
 func openAmendStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := openTemplateStore(t, filepath.Join(t.TempDir(), "state.db"))
 	root := requestRoot(t)
 	if _, err := fileRequest(t, s, root, item.RequestFiling{
 		Words: []byte(amendWords), Title: "Amend me", Workflow: item.SingleWorkerWorkflow,

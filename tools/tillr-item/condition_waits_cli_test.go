@@ -1,10 +1,8 @@
 package main_test
 
 import (
-	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,16 +12,8 @@ import (
 
 func faceRun(t *testing.T, stdin string, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(itemBin(t), args...)
-	cmd.Stdin = bytes.NewReader([]byte(stdin))
-	out, err := cmd.CombinedOutput()
-	if e, ok := err.(*exec.ExitError); ok {
-		return e.ExitCode(), string(out)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return 0, string(out)
+	code, out := runWithIO(t, stdin, nil, true, args...)
+	return code, string(out)
 }
 
 func conditionWaitCount(t *testing.T, s *store.Store, where string) int {

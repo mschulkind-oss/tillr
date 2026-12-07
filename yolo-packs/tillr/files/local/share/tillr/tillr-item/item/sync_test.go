@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,15 +23,59 @@ func doc(path, content string) item.SyncDocument {
 	return item.SyncDocument{Path: path, Content: []byte(content)}
 }
 
-// syncStore is an empty store under scratch.
-func syncStore(t *testing.T) *store.Store {
+var (
+	syncTemplateOnce  sync.Once
+	syncTemplateBytes []byte
+)
+
+func copySyncTemplate(dst string) bool {
+	syncTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp(os.TempDir(), "item-sync-template-")
+		if err != nil {
+			return
+		}
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "template.db")
+		s, err := store.Open(context.Background(), path, true)
+		if err != nil {
+			return
+		}
+		if err := s.Close(); err != nil {
+			return
+		}
+		for _, side := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(path + side); err == nil {
+				return
+			}
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		syncTemplateBytes = raw
+	})
+	if len(syncTemplateBytes) == 0 {
+		return false
+	}
+	return os.WriteFile(dst, syncTemplateBytes, 0o644) == nil
+}
+
+// openTemplateStore opens a fresh store at path using the pre-migrated template DB.
+func openTemplateStore(t *testing.T, path string) *store.Store {
 	t.Helper()
-	s, err := store.Open(context.Background(), filepath.Join(scratch(t), "state.db"), true)
+	copySyncTemplate(path)
+	s, err := store.Open(context.Background(), path, true)
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+// syncStore is an empty store under scratch.
+func syncStore(t *testing.T) *store.Store {
+	t.Helper()
+	return openTemplateStore(t, filepath.Join(scratch(t), "state.db"))
 }
 
 // runSync writes one sync of docs into s and answers the report. The root is empty, so no

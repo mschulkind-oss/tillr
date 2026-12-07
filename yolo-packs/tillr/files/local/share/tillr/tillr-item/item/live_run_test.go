@@ -23,11 +23,7 @@ func init() {
 func openLiveRunStore(t *testing.T) *store.Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.db")
-	s, err := store.Open(context.Background(), path, true)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := openTemplateStore(t, path)
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings (
 			landing_id TEXT PRIMARY KEY,

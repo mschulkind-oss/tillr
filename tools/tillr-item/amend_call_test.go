@@ -2,7 +2,6 @@ package main_test
 
 import (
 	"context"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -11,14 +10,8 @@ import (
 
 func amendCallRun(t *testing.T, args ...string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(itemBin(t), append([]string{"amend-call"}, args...)...).CombinedOutput()
-	if e, ok := err.(*exec.ExitError); ok {
-		return e.ExitCode(), string(out)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return 0, string(out)
+	code, out := runCombined(t, append([]string{"amend-call"}, args...)...)
+	return code, string(out)
 }
 
 // The operator's face records a call with caller "operator", refuses an unknown flaw and an

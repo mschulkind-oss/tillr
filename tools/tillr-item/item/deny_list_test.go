@@ -27,13 +27,7 @@ func writeDenyList(t *testing.T, root, body string) {
 
 func openDenyListStore(t *testing.T) *store.Store {
 	t.Helper()
-	path := filepath.Join(scratch(t), "state.db")
-	s, err := store.Open(context.Background(), path, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return openTemplateStore(t, filepath.Join(scratch(t), "state.db"))
 }
 
 func makeItemEnvelope(t *testing.T, id, title string, allowedPaths []string) record.Envelope {

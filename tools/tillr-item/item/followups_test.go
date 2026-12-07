@@ -17,15 +17,9 @@ import (
 
 func openFollowupTestStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	ctx := context.Background()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.db")
-	s, err := store.Open(ctx, dbPath, true)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, root
+	return openTemplateStore(t, dbPath), root
 }
 
 func seedTestItem(t *testing.T, s *store.Store, id, title, state string) {

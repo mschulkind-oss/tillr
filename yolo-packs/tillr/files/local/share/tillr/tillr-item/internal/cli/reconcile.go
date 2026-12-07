@@ -1,5 +1,5 @@
 // Architecture and invariants: docs/reference/tillr-queue-persistence.md
-package main
+package cli
 
 import (
 	"context"

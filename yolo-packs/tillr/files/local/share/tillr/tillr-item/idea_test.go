@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,16 +15,7 @@ import (
 
 func ideaRun(t *testing.T, words []byte, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(itemBin(t), append([]string{"idea"}, args...)...)
-	cmd.Stdin = bytes.NewReader(words)
-	out, err := cmd.CombinedOutput()
-	if e, ok := err.(*exec.ExitError); ok {
-		return e.ExitCode(), out
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return 0, out
+	return runWithIO(t, string(words), nil, true, append([]string{"idea"}, args...)...)
 }
 func ideaFixture(t *testing.T) (string, string, *store.Store) {
 	t.Helper()

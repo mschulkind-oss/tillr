@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-item/internal/cli"
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -62,16 +63,27 @@ func runTests(m *testing.M) int {
 // path instead of taking --store cannot reach the owner's board.
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(itemBin(t), args...)
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
-	out, err := cmd.Output()
-	if exit, ok := err.(*exec.ExitError); ok {
-		return exit.ExitCode(), out
+	return cli.RunInProcess(args, "", scratch(t, "state"))
+}
+
+func runCombined(t *testing.T, args ...string) (int, []byte) {
+	t.Helper()
+	return cli.RunInProcessWithIO(args, "", map[string]string{
+		"BOARD_DB":       "",
+		"XDG_STATE_HOME": scratch(t, "state"),
+	}, true)
+}
+
+func runWithIO(t *testing.T, stdin string, env map[string]string, combineStderr bool, args ...string) (int, []byte) {
+	t.Helper()
+	merged := map[string]string{
+		"BOARD_DB":       "",
+		"XDG_STATE_HOME": scratch(t, "state"),
 	}
-	if err != nil {
-		t.Fatalf("running %v failed: %v", args, err)
+	for k, v := range env {
+		merged[k] = v
 	}
-	return 0, out
+	return cli.RunInProcessWithIO(args, stdin, merged, combineStderr)
 }
 
 // itemInput is design §5.3's payload list. A case varies one field and leaves the

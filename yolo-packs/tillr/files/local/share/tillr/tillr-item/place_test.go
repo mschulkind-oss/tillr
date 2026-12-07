@@ -8,7 +8,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -150,6 +152,7 @@ func TestPlaceCrowdedAndRepeatedFirst(t *testing.T) {
 			if !reflect.DeepEqual(order, []string{"0", "2", "1"}) {
 				t.Fatal(order)
 			}
+			at := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 			for i := 0; i < 200; i++ {
 				id := fmt.Sprint(i % 3)
 				expected := []string{id}
@@ -158,9 +161,19 @@ func TestPlaceCrowdedAndRepeatedFirst(t *testing.T) {
 						expected = append(expected, other)
 					}
 				}
-				code, out = run(t, "place", "--store", path, "--item", id, "--to", "first")
-				if code != 0 {
-					t.Fatalf("move %d: %d %s", i, code, out)
+				if i < 3 {
+					code, out = run(t, "place", "--store", path, "--item", id, "--to", "first")
+					if code != 0 {
+						t.Fatalf("move %d: %d %s", i, code, out)
+					}
+				} else {
+					err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+						_, err := item.Place(context.Background(), tx, id, item.Destination{To: "first"}, at.Add(time.Duration(i)*time.Second), "", "")
+						return err
+					})
+					if err != nil {
+						t.Fatalf("move %d: %v", i, err)
+					}
 				}
 				_, order = placeRows(t, s)
 				if !reflect.DeepEqual(order, expected) {

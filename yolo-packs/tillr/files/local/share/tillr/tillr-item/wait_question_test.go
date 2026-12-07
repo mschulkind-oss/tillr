@@ -3,7 +3,6 @@ package main_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,14 +13,8 @@ import (
 
 func waitRun(t *testing.T, args ...string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(itemBin(t), append([]string{"wait-question"}, args...)...).CombinedOutput()
-	if e, ok := err.(*exec.ExitError); ok {
-		return e.ExitCode(), string(out)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return 0, string(out)
+	code, out := runCombined(t, append([]string{"wait-question"}, args...)...)
+	return code, string(out)
 }
 
 func readWaits(t *testing.T, s *store.Store) map[string]item.QuestionWaits {

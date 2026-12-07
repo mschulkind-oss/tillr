@@ -21,13 +21,7 @@ import (
 
 func openIntakeTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	ctx := context.Background()
-	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
+	return openTemplateStore(t, filepath.Join(t.TempDir(), "store.db"))
 }
 
 func readStoredIntakeSource(t *testing.T, s *store.Store, itemID string) string {

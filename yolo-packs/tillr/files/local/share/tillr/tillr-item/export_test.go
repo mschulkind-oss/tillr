@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/internal/cli"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -31,7 +32,7 @@ func TestExportImportCLI(t *testing.T) {
 	_ = s.Close()
 
 	outFile := filepath.Join(t.TempDir(), "queue-export.json")
-	if code := run([]string{"export", "--store", srcDB, "--out", outFile}); code != record.ExitOK {
+	if code := cli.Run([]string{"export", "--store", srcDB, "--out", outFile}); code != record.ExitOK {
 		t.Fatalf("export failed with code %d", code)
 	}
 	raw, err := os.ReadFile(outFile)
@@ -54,7 +55,7 @@ func TestExportImportCLI(t *testing.T) {
 	}
 	_ = dst.Close()
 
-	if code := run([]string{"import", "--store", dstDB, "--input", outFile, "--now", "2026-12-02T12:00:00Z"}); code != record.ExitOK {
+	if code := cli.Run([]string{"import", "--store", dstDB, "--input", outFile, "--now", "2026-12-02T12:00:00Z"}); code != record.ExitOK {
 		t.Fatalf("import failed with code %d", code)
 	}
 

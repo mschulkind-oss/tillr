@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/internal/cli"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -82,7 +83,7 @@ func TestContractItemStates(t *testing.T) {
 func TestContractRejectionRules(t *testing.T) {
 	rules := map[string]bool{}
 	fset := token.NewFileSet()
-	for _, dir := range []string{".", "item"} {
+	for _, dir := range []string{".", "internal/cli", "item"} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -304,19 +305,19 @@ func TestContractPlaceFace(t *testing.T) {
 	}
 	s.Close()
 
-	envOK, codeOK := placeFace([]string{"--store", storePath, "--item", "item-b", "--to", "first", "--by", "owner", "--via", "view", "--now", contractClock})
+	envOK, codeOK := cli.PlaceFace([]string{"--store", storePath, "--item", "item-b", "--to", "first", "--by", "owner", "--via", "view", "--now", contractClock})
 	if codeOK != record.ExitOK {
 		t.Fatalf("place ok exit = %d, want 0 (%+v)", codeOK, envOK)
 	}
-	envUnknown, codeUnknown := placeFace([]string{"--store", storePath, "--item", "item-missing", "--to", "first", "--now", contractClock})
+	envUnknown, codeUnknown := cli.PlaceFace([]string{"--store", storePath, "--item", "item-missing", "--to", "first", "--now", contractClock})
 	if codeUnknown != record.ExitNegative {
 		t.Fatalf("place unknown exit = %d, want 1", codeUnknown)
 	}
-	envParked, codeParked := placeFace([]string{"--store", storePath, "--item", "item-parked", "--to", "first", "--now", contractClock})
+	envParked, codeParked := cli.PlaceFace([]string{"--store", storePath, "--item", "item-parked", "--to", "first", "--now", contractClock})
 	if codeParked != record.ExitNegative {
 		t.Fatalf("place parked exit = %d, want 1", codeParked)
 	}
-	_, codeUsage := placeFace([]string{"--store", storePath, "--item", "item-b"})
+	_, codeUsage := cli.PlaceFace([]string{"--store", storePath, "--item", "item-b"})
 	if codeUsage != record.ExitUsage {
 		t.Fatalf("place usage exit = %d, want 2", codeUsage)
 	}
@@ -386,7 +387,7 @@ func TestContractIdeaFaceAndWordsPlace(t *testing.T) {
 	var envOK record.Envelope
 	var codeOK int
 	withStdin(t, "First contract idea\n\nMore details here.\n", func() {
-		envOK, codeOK = ideaFace([]string{"--store", storePath, "--root", root, "--to", "last", "--by", "owner", "--via", "view", "--now", contractClock})
+		envOK, codeOK = cli.IdeaFace([]string{"--store", storePath, "--root", root, "--to", "last", "--by", "owner", "--via", "view", "--now", contractClock})
 	})
 	if codeOK != record.ExitOK {
 		t.Fatalf("idea ok exit = %d, want 0 (%s)", codeOK, string(envOK.Payload))
@@ -394,12 +395,12 @@ func TestContractIdeaFaceAndWordsPlace(t *testing.T) {
 	var envEmpty record.Envelope
 	var codeEmpty int
 	withStdin(t, "   \n", func() {
-		envEmpty, codeEmpty = ideaFace([]string{"--store", storePath, "--root", root, "--to", "last", "--now", contractClock})
+		envEmpty, codeEmpty = cli.IdeaFace([]string{"--store", storePath, "--root", root, "--to", "last", "--now", contractClock})
 	})
 	if codeEmpty != record.ExitNegative {
 		t.Fatalf("idea empty exit = %d, want 1", codeEmpty)
 	}
-	_, codeUsage := ideaFace([]string{"--store", storePath})
+	_, codeUsage := cli.IdeaFace([]string{"--store", storePath})
 	if codeUsage != record.ExitUsage {
 		t.Fatalf("idea usage exit = %d, want 2", codeUsage)
 	}
@@ -511,7 +512,7 @@ func helpArgsOf(t *testing.T, args ...string) string {
 	}
 	saved := os.Stdout
 	os.Stdout = writer
-	code := run(args)
+	code := cli.Run(args)
 	os.Stdout = saved
 	writer.Close()
 	var out bytes.Buffer
@@ -605,7 +606,7 @@ func TestContractItemVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	outEnv, code := verdictRecordFace([]string{"--store", storePath, "--input", inputPath, "--now", contractClock})
+	outEnv, code := cli.VerdictRecordFace([]string{"--store", storePath, "--input", inputPath, "--now", contractClock})
 	if code != record.ExitOK || outEnv.Kind != item.VerdictRecordKind {
 		t.Fatalf("verdict record exited %d (%+v)", code, outEnv)
 	}
