@@ -112,9 +112,20 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 			})
 		}
 	}
-	if found != 9 {
-		t.Errorf("checked %d TestMain builders, want 9; update the inventory for new modules", found)
+	if found != 10 {
+		t.Errorf("checked %d TestMain builders, want 10; update the inventory for new modules", found)
 	}
+}
+
+func importLocalName(imp *ast.ImportSpec) string {
+	if imp.Name != nil {
+		return imp.Name.Name
+	}
+	p := strings.Trim(imp.Path.Value, `"`)
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:]
+	}
+	return p
 }
 
 // testbinVars returns package-level var names initialized with testbin.New(...).
@@ -165,18 +176,14 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 		extracted = append(extracted, fn)
 	}
 
-	var usesExec, usesFilepath, usesCharterTemplateDir, usesCleanupBuiltUtilities bool
+	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities bool
+	usedSelectors := map[string]bool{}
 	for _, fn := range extracted {
 		ast.Inspect(fn, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.SelectorExpr:
 				if id, ok := node.X.(*ast.Ident); ok {
-					switch id.Name {
-					case "exec":
-						usesExec = true
-					case "filepath":
-						usesFilepath = true
-					}
+					usedSelectors[id.Name] = true
 				}
 			case *ast.Ident:
 				switch node.Name {
@@ -198,11 +205,23 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 
 	var source bytes.Buffer
 	source.WriteString("package main\nimport (\n\t\"os\"\n")
-	if usesExec {
-		source.WriteString("\t\"os/exec\"\n")
-	}
-	if usesFilepath {
-		source.WriteString("\t\"path/filepath\"\n")
+	for _, imp := range file.Imports {
+		importPath := strings.Trim(imp.Path.Value, `"`)
+		if importPath == "os" || importPath == "testing" {
+			continue
+		}
+		local := importLocalName(imp)
+		if local == "_" || local == "." || !usedSelectors[local] || lazySet[local] {
+			continue
+		}
+		if importPath == "os/exec" {
+			usesExec = true
+		}
+		if imp.Name != nil {
+			source.WriteString("\t" + imp.Name.Name + " " + imp.Path.Value + "\n")
+		} else {
+			source.WriteString("\t" + imp.Path.Value + "\n")
+		}
 	}
 	source.WriteString(")\n")
 
@@ -295,6 +314,7 @@ func main() { TestMain(&suite{}) }
 	write("probe.go", source.String(), 0o600)
 	probe := filepath.Join(dir, "probe")
 	cmd := exec.Command("go", "build", "-o", probe, filepath.Join(dir, "probe.go"))
+	cmd.Dir = filepath.Dir(path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building probe: %v\n%s", err, out)
 	}
