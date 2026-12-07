@@ -1,0 +1,189 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tools/tillr-view/web/package-lock.json
+      - name: Verify Node >= 22.19
+        run: |
+          node -e '
+            const [maj, min] = process.versions.node.split(".").map(Number);
+            if (maj < 22 || (maj === 22 && min < 19)) {
+              console.error("Node >= 22.19 required, got " + process.versions.node);
+              process.exit(1);
+            }
+          '
+      - name: Build observatory web assets
+        working-directory: tools/tillr-view/web
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: observatory-web-dist
+          path: tools/tillr-view/web/dist
+          if-no-files-found: error
+
+  build:
+    needs: build-web
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+          - os: linux
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: tools/*/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: observatory-web-dist
+          path: tools/tillr-view/web/dist
+      - name: Build and package prefix archive
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          archive="tillr_${ver}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz"
+          mkdir -p dist
+          go -C tools/tillr run ./cmd/install-prefix \
+            --goos "${{ matrix.os }}" \
+            --goarch "${{ matrix.arch }}" \
+            --strip \
+            --require-observatory \
+            --tarball "${GITHUB_WORKSPACE}/dist/${archive}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-archive-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/tillr_*.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-archive-*
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: sha256sum tillr_*.tar.gz > checksums.txt
+      - name: Upload release assets with checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/tillr_*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+      - name: Clean-container smoke test (no Go, Node, or Python)
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          archive="tillr_${ver}_linux_amd64.tar.gz"
+          docker run --rm \
+            -e ARCHIVE="$archive" \
+            -v "${PWD}/dist:/dist:ro" \
+            debian:bookworm-slim \
+            sh -euxc '
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates curl
+              for cmd in go node python python3; do
+                if command -v "$cmd" >/dev/null 2>&1; then
+                  echo "unexpected runtime found in clean container: $cmd" >&2
+                  exit 1
+                fi
+              done
+
+              mkdir -p /tmp/verify
+              cp /dist/"$ARCHIVE" /dist/checksums.txt /tmp/verify/
+              (cd /tmp/verify && grep "  $ARCHIVE\$" checksums.txt | sha256sum -c -)
+
+              mkdir -p /tmp/prefix
+              tar -xzf /tmp/verify/"$ARCHIVE" -C /tmp/prefix
+
+              mkdir -p /tmp/repo
+              cd /tmp/repo
+              git init -q -b main .
+              git config user.name "Smoke Test"
+              git config user.email "smoke@example.invalid"
+              printf "hi\n" > a.txt
+              printf ".tillr/\nchecks/\npolicy.json\n" > .gitignore
+              git add .
+              git commit -qm "init"
+
+              /tmp/prefix/bin/tillr store init --store /tmp/repo/.tillr/state.db
+              printf "Smoke test item.\n" | /tmp/prefix/bin/tillr item request \
+                --store /tmp/repo/.tillr/state.db \
+                --root /tmp/repo \
+                --title "smoke test"
+              mkdir -p /tmp/repo/checks
+              printf "%s\n" "{\"id\":\"smoke\",\"label\":\"smoke\",\"command\":[\"true\"],\"scope\":\"changed\",\"tier\":\"fast\"}" > /tmp/repo/checks/smoke.json
+              printf "%s\n" "{\"default_backend\":\"native\",\"backends\":{\"native\":{\"adapter\":\"run-native\",\"model\":\"smoke/test\"}},\"seats\":{\"build\":\"native\"}}" > /tmp/repo/policy.json
+              /tmp/prefix/bin/tillr doctor \
+                --root /tmp/repo \
+                --store /tmp/repo/.tillr/state.db \
+                --policy /tmp/repo/policy.json \
+                --checks /tmp/repo/checks
+
+              /tmp/prefix/bin/tillr-view serve \
+                --store /tmp/repo/.tillr/state.db \
+                --root /tmp/repo \
+                --addr 127.0.0.1:14318 \
+                --no-notify >/tmp/view.log 2>&1 &
+              view_pid=$!
+              trap "kill $view_pid 2>/dev/null || true" EXIT
+
+              i=0
+              until curl -fsS -o /tmp/index.html -w "%{http_code}" http://127.0.0.1:14318/ | grep -qx "200"; do
+                i=$((i + 1))
+                if [ "$i" -ge 30 ]; then
+                  cat /tmp/view.log >&2 || true
+                  exit 1
+                fi
+                sleep 0.2
+              done
+              grep -qi "<html" /tmp/index.html
+            '
+
+  release:
+    needs: smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            dist/tillr_*.tar.gz \
+            dist/checksums.txt \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

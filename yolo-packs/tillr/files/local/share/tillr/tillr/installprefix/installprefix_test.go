@@ -1,6 +1,11 @@
 package installprefix_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +59,94 @@ func TestFailedBuildInstallsNothing(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Fatalf("a failed install left %s behind", strings.Join(left, ", "))
+	}
+}
+
+func TestArchiveBuildAndCrossCompile(t *testing.T) {
+	root := checkoutRoot(t)
+	tarball := filepath.Join(t.TempDir(), "dist", "tillr_0.1.0_linux_arm64.tar.gz")
+	err := installprefix.Install(installprefix.Options{
+		Root:     root,
+		Tarball:  tarball,
+		GOOS:     "linux",
+		GOARCH:   "arm64",
+		Strip:    true,
+		Programs: []installprefix.Program{{Name: "tillr-trace", Module: "tillr-trace"}},
+	})
+	if err != nil {
+		t.Fatalf("Install(Tarball): %v", err)
+	}
+
+	f, err := os.Open(tarball)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	got := map[string]int64{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[hdr.Name] = hdr.Mode
+	}
+
+	for _, want := range []string{
+		"bin/tillr-trace",
+		"share/tillr/INSTALL_MANIFEST",
+		"share/tillr/tillr/buildstamp/support-revision",
+		"share/tillr/workflows/planned-build@v1.json",
+		"share/tillr/tillr-run/backends/native/run-native",
+		"share/tillr/tillr-trace/bash-shim.sh",
+		"share/tillr/examples/backend-policy.json",
+	} {
+		mode, ok := got[want]
+		if !ok {
+			t.Errorf("archive missing %s", want)
+			continue
+		}
+		if want == "bin/tillr-trace" || want == "share/tillr/tillr-run/backends/native/run-native" {
+			if mode&0o111 == 0 {
+				t.Errorf("%s mode = %#o, want executable", want, mode)
+			}
+		}
+	}
+}
+
+func TestChecksumFile(t *testing.T) {
+	dir := t.TempDir()
+	aPath := filepath.Join(dir, "tillr_0.1.0_linux_amd64.tar.gz")
+	bPath := filepath.Join(dir, "tillr_0.1.0_linux_arm64.tar.gz")
+	if err := os.WriteFile(aPath, []byte("amd64-archive\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bPath, []byte("arm64-archive\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "checksums.txt")
+	if err := installprefix.WriteChecksums(outPath, []string{bPath, aPath}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumA := sha256.Sum256([]byte("amd64-archive\n"))
+	sumB := sha256.Sum256([]byte("arm64-archive\n"))
+	want := hex.EncodeToString(sumA[:]) + "  tillr_0.1.0_linux_amd64.tar.gz\n" +
+		hex.EncodeToString(sumB[:]) + "  tillr_0.1.0_linux_arm64.tar.gz\n"
+	if string(raw) != want {
+		t.Fatalf("checksums.txt =\n%s\nwant\n%s", string(raw), want)
 	}
 }
 
