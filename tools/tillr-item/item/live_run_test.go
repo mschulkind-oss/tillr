@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -25,19 +26,7 @@ func openLiveRunStore(t *testing.T) *store.Store {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := openTemplateStore(t, path)
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings (
-			landing_id TEXT PRIMARY KEY,
-			item_id TEXT NOT NULL,
-			run_id TEXT NOT NULL,
-			result TEXT NOT NULL,
-			trunk_after TEXT NOT NULL,
-			event_seq INTEGER NOT NULL DEFAULT 0,
-			kind TEXT NOT NULL DEFAULT 'final'
-		)`)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS runs (
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS runs (
 			run_id TEXT PRIMARY KEY,
 			item_id TEXT
 		)`)
@@ -206,11 +195,15 @@ func TestCheckLandedCriteriaWithLiveRun(t *testing.T) {
 	seedLanding := func(t *testing.T, s *store.Store, itemID, sha string, seq int64) {
 		t.Helper()
 		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-			_, err := tx.Exec(
-				`INSERT INTO landings(landing_id, item_id, run_id, result, trunk_after, event_seq, kind) VALUES(?,?,?,?,?,?,?)`,
-				"land-"+itemID+"-"+sha, itemID, "run-worker-1", "landed", sha, seq, "final",
-			)
-			return err
+			return land.SeedLandings(tx, land.SeedLanding{
+				LandingID:  "land-" + itemID + "-" + sha,
+				ItemID:     itemID,
+				RunID:      "run-worker-1",
+				Result:     land.ResultLanded,
+				TrunkAfter: sha,
+				EventSeq:   seq,
+				Kind:       land.KindFinal,
+			})
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -315,10 +308,15 @@ func TestLandingWatermarkProjectionAcrossRelandings(t *testing.T) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(
-			`INSERT INTO landings(landing_id, item_id, run_id, result, trunk_after, event_seq, kind) VALUES(?,?,?,?,?,?,?)`,
-			"land-1", "item-wm", "run-1", "landed", l1, seq+1, "final",
-		); err != nil {
+		if err := land.SeedLandings(tx, land.SeedLanding{
+			LandingID:  "land-1",
+			ItemID:     "item-wm",
+			RunID:      "run-1",
+			Result:     land.ResultLanded,
+			TrunkAfter: l1,
+			EventSeq:   seq + 1,
+			Kind:       land.KindFinal,
+		}); err != nil {
 			return err
 		}
 		_, err := item.SetStateWithReceipt(context.Background(), tx, "item-wm", "landed", now, item.MoveReceipt{
@@ -391,10 +389,15 @@ func TestLandingWatermarkProjectionAcrossRelandings(t *testing.T) {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(
-			`INSERT INTO landings(landing_id, item_id, run_id, result, trunk_after, event_seq, kind) VALUES(?,?,?,?,?,?,?)`,
-			"land-2", "item-wm", "run-2", "landed", l2, seq+1, "final",
-		); err != nil {
+		if err := land.SeedLandings(tx, land.SeedLanding{
+			LandingID:  "land-2",
+			ItemID:     "item-wm",
+			RunID:      "run-2",
+			Result:     land.ResultLanded,
+			TrunkAfter: l2,
+			EventSeq:   seq + 1,
+			Kind:       land.KindFinal,
+		}); err != nil {
 			return err
 		}
 		_, err := item.SetStateWithReceipt(context.Background(), tx, "item-wm", "landed", now, item.MoveReceipt{
@@ -491,10 +494,15 @@ func TestRecordVerdictLiveRunProvenance(t *testing.T) {
 			{"criterion_id": "c1", "text": "Live smoke", "claim_class": item.ClaimLiveRun, "live_check": "product-live-smoke"},
 		})
 		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-			if _, err := tx.Exec(
-				`INSERT INTO landings(landing_id, item_id, run_id, result, trunk_after, event_seq, kind) VALUES(?,?,?,?,?,?,?)`,
-				"land-1", "item-prov", "run-worker-1", "landed", lSHA, 5, "final",
-			); err != nil {
+			if err := land.SeedLandings(tx, land.SeedLanding{
+				LandingID:  "land-1",
+				ItemID:     "item-prov",
+				RunID:      "run-worker-1",
+				Result:     land.ResultLanded,
+				TrunkAfter: lSHA,
+				EventSeq:   5,
+				Kind:       land.KindFinal,
+			}); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id) VALUES('run-worker-2', 'item-prov')`); err != nil {

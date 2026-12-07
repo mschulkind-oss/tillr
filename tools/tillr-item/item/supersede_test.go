@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -115,8 +116,14 @@ func TestSupersedeCriterionRefusals(t *testing.T) {
 	t.Run("landing-in-progress refused", func(t *testing.T) {
 		s := syncStore(t)
 		seedSupersedableItem(t, s, "in-queue")
-		exec(t, s, `CREATE TABLE IF NOT EXISTS landing_claims (item_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)`)
-		exec(t, s, `INSERT INTO landing_claims (item_id, run_id) VALUES ('item-sup', 'run-landing-1')`)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return land.SeedLandingClaims(tx, land.SeedLandingClaim{
+				RunID:  "run-landing-1",
+				ItemID: "item-sup",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
 		err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := item.SupersedeCriterion(ctx, tx, "item-sup", "c1", "new text", "reason", "design", now)
 			assertRejectionRule(t, err, "landing-in-progress")

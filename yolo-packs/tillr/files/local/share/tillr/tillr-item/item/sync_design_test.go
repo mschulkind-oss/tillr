@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -775,21 +776,6 @@ func TestSyncSkipsRoadmapLinkedReferenceAndCurrentDocsForGraduation(t *testing.T
 func TestReopeningLandedDesignItemDemotesFinalLandingReceipt(t *testing.T) {
 	setupLandingsTable := func(t *testing.T, s *store.Store) {
 		t.Helper()
-		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings (
-				landing_id TEXT PRIMARY KEY,
-				item_id TEXT NOT NULL,
-				run_id TEXT NOT NULL,
-				verdict_id TEXT NOT NULL,
-				result TEXT NOT NULL,
-				trunk_after TEXT NOT NULL,
-				event_seq INTEGER NOT NULL DEFAULT 0,
-				kind TEXT NOT NULL DEFAULT 'final'
-			)`)
-			return err
-		}); err != nil {
-			t.Fatalf("create landings table: %v", err)
-		}
 	}
 
 	markLandedWithFinalReceipt := func(t *testing.T, s *store.Store, id, docPath string, at time.Time) {
@@ -811,8 +797,16 @@ func TestReopeningLandedDesignItemDemotesFinalLandingReceipt(t *testing.T) {
 			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, trunk_after, event_seq, kind) VALUES('land-1', ?, 'run-1', 'v-1', 'landed', 'sha-1', 1, 'final')`, id)
-			return err
+			return land.SeedLandings(tx, land.SeedLanding{
+				LandingID:  "land-1",
+				ItemID:     id,
+				RunID:      "run-1",
+				VerdictID:  "v-1",
+				Result:     land.ResultLanded,
+				TrunkAfter: "sha-1",
+				EventSeq:   1,
+				Kind:       land.KindFinal,
+			})
 		}); err != nil {
 			t.Fatalf("mark landed with final receipt: %v", err)
 		}

@@ -3,11 +3,13 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -35,10 +37,12 @@ func addTerminalEvidence(t *testing.T, db, id, kind string) {
 			return err
 		}
 		if kind == "landing.recorded" {
-			if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS landings (item_id TEXT, result TEXT, event_seq INTEGER)`); err != nil {
-				return err
-			}
-			_, err = tx.Exec(`INSERT INTO landings VALUES (?, 'landed', ?)`, id, seq)
+			return land.SeedLandings(tx, land.SeedLanding{
+				LandingID: fmt.Sprintf("land-%s-%d", id, seq),
+				ItemID:    id,
+				Result:    land.ResultLanded,
+				EventSeq:  seq,
+			})
 		}
 		return err
 	})
@@ -167,11 +171,12 @@ func TestTerminalLegacyZeroSequenceReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE landings (item_id TEXT, result TEXT, event_seq INTEGER)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO landings VALUES ('item_042','landed',0)`)
-		return err
+		return land.SeedLandings(tx, land.SeedLanding{
+			LandingID: "land-zero",
+			ItemID:    "item_042",
+			Result:    land.ResultLanded,
+			EventSeq:  0,
+		})
 	})
 	s.Close()
 	if err != nil {
@@ -273,8 +278,10 @@ func TestTerminalResolutionEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TABLE landing_claims (run_id TEXT, item_id TEXT); INSERT INTO landing_claims VALUES ('run-new','item_042')`)
-		return err
+		return land.SeedLandingClaims(tx, land.SeedLandingClaim{
+			RunID:  "run-new",
+			ItemID: "item_042",
+		})
 	})
 	s.Close()
 	if err != nil {

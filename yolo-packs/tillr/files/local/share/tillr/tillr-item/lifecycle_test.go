@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -146,11 +147,13 @@ func TestCloseAfterDesignLanding(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE landings (item_id TEXT, result TEXT, run_id TEXT, trunk_after TEXT)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO landings VALUES ('item_042', 'landed', 'run-design', 'design-commit')`)
-		return err
+		return land.SeedLandings(tx, land.SeedLanding{
+			LandingID:  "landing-design",
+			ItemID:     "item_042",
+			RunID:      "run-design",
+			Result:     land.ResultLanded,
+			TrunkAfter: "design-commit",
+		})
 	})
 	s.Close()
 	if err != nil {

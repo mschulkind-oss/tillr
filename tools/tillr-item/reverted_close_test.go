@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -42,14 +43,23 @@ func TestFinishExistingLandingChecksReverts(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = s.WriteTx(ctx, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`CREATE TABLE landings (landing_id TEXT, item_id TEXT, run_id TEXT, result TEXT, trunk_after TEXT)`); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`INSERT INTO landings VALUES ('landing-1','item_042','run-1','landed','commit')`); err != nil {
+				if err := land.SeedLandings(tx, land.SeedLanding{
+					LandingID:  "landing-1",
+					ItemID:     "item_042",
+					RunID:      "run-1",
+					Result:     land.ResultLanded,
+					TrunkAfter: "commit",
+				}); err != nil {
 					return err
 				}
 				if tc.second {
-					if _, err := tx.Exec(`INSERT INTO landings VALUES ('landing-2','item_042','run-2','landed','commit-2')`); err != nil {
+					if err := land.SeedLandings(tx, land.SeedLanding{
+						LandingID:  "landing-2",
+						ItemID:     "item_042",
+						RunID:      "run-2",
+						Result:     land.ResultLanded,
+						TrunkAfter: "commit-2",
+					}); err != nil {
 						return err
 					}
 				}

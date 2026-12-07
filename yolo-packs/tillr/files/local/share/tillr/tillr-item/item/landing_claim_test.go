@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -19,9 +20,10 @@ func TestALandingClaimRefusesCloseAndResolvedElsewhere(t *testing.T) {
 	}
 	ctx := context.Background()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TABLE landing_claims (run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL);
-			INSERT INTO landing_claims VALUES ('run-publishing', 'item-build-thing')`)
-		return err
+		return land.SeedLandingClaims(tx, land.SeedLandingClaim{
+			RunID:  "run-publishing",
+			ItemID: "item-build-thing",
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestALandingClaimRefusesCloseAndResolvedElsewhere(t *testing.T) {
 		t.Fatalf("resolved-elsewhere under a landing claim: %v", resolveErr)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM landing_claims`); err != nil {
+		if err := land.ClearLandingClaims(tx); err != nil {
 			return err
 		}
 		_, err := item.Close(ctx, tx, "item-build-thing", "not wanted", "owner", syncAt)

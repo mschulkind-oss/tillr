@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -17,9 +18,26 @@ func TestCurrentLandingIgnoresEarlyLandings(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TABLE landings (landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, result TEXT NOT NULL, trunk_after TEXT NOT NULL, event_seq INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'final');
-			INSERT INTO landings VALUES ('l-early', 'a', 'r1', 'landed', 'c1', 1, 'early'), ('l-final', 'b', 'r2', 'landed', 'c2', 2, 'final')`)
-		return err
+		return land.SeedLandings(tx,
+			land.SeedLanding{
+				LandingID:  "l-early",
+				ItemID:     "a",
+				RunID:      "r1",
+				Result:     land.ResultLanded,
+				TrunkAfter: "c1",
+				EventSeq:   1,
+				Kind:       land.KindEarly,
+			},
+			land.SeedLanding{
+				LandingID:  "l-final",
+				ItemID:     "b",
+				RunID:      "r2",
+				Result:     land.ResultLanded,
+				TrunkAfter: "c2",
+				EventSeq:   2,
+				Kind:       land.KindFinal,
+			},
+		)
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ CandidateStateRejected
 CandidateStateSuperseded
 CaptureCandidate
 CaptureCandidateTx
+ClearLandingClaims
 Clock
 DeclaredCandidateMachine
 DeclaredLandingMachine
@@ -78,6 +79,11 @@ ResetOwnerHooks
 ResultLanded
 ResultRefused
 ResultSquashConflict
+SQLExecutor
+SeedLanding
+SeedLandingClaim
+SeedLandingClaims
+SeedLandings
 Squash
 TransitionCandidateTx
 Trunk

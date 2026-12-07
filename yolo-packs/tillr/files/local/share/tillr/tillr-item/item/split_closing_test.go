@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -134,23 +135,31 @@ func TestReadSplitAndSplitPartLandings(t *testing.T) {
 	commitA := strings.Repeat("1", 40)
 	commitReverted := strings.Repeat("2", 40)
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE landings (
-			landing_id TEXT PRIMARY KEY,
-			item_id TEXT NOT NULL,
-			run_id TEXT NOT NULL,
-			result TEXT NOT NULL,
-			trunk_after TEXT NOT NULL,
-			event_seq INTEGER NOT NULL
-		)`); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO landings VALUES ('land-1', ?, 'run-1', 'landed', ?, 1)`, ids["first"], commitA); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO landings VALUES ('land-2', ?, 'run-2', 'failed', '', 2)`, ids["second"]); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO landings VALUES ('land-3', ?, 'run-3', 'landed', ?, 3)`, ids["extra"], commitReverted); err != nil {
+		if err := land.SeedLandings(tx,
+			land.SeedLanding{
+				LandingID:  "land-1",
+				ItemID:     ids["first"],
+				RunID:      "run-1",
+				Result:     land.ResultLanded,
+				TrunkAfter: commitA,
+				EventSeq:   1,
+			},
+			land.SeedLanding{
+				LandingID: "land-2",
+				ItemID:    ids["second"],
+				RunID:     "run-2",
+				Result:    "failed",
+				EventSeq:  2,
+			},
+			land.SeedLanding{
+				LandingID:  "land-3",
+				ItemID:     ids["extra"],
+				RunID:      "run-3",
+				Result:     land.ResultLanded,
+				TrunkAfter: commitReverted,
+				EventSeq:   3,
+			},
+		); err != nil {
 			return err
 		}
 		_ = event.Register("drain.revert", "tillr-drain")

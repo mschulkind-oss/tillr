@@ -77,18 +77,16 @@ func TestSyncRoadmapScopeCustomNamesParkingAndDryRun(t *testing.T) {
 func TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks(t *testing.T) {
 	repo := syncRepo(t, map[string]string{"docs/seed.md": scopeBlock("source") + scopeBlock("next"), "docs/roadmap.md": "# Roadmap\n"})
 	db := filepath.Join(scratch(t, "scope-crowded"), "state.db")
-	code, out := run(t, "sync", "--store", db, "--root", repo)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, out)
+	cmdInit := exec.Command(itemBin(t), "sync", "--store", db, "--root", repo)
+	cmdInit.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+	if out, err := cmdInit.CombinedOutput(); err != nil {
+		t.Fatalf("initial sync %v: %s", err, out)
 	}
-	s, err := store.Open(context.Background(), db, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET rank=CASE item_id WHEN 'item-source' THEN 'a' ELSE 'a0' END`)
-		return err
+	if err := store.EditExisting(context.Background(), db, func(s *store.Store) error {
+		return s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET rank=CASE item_id WHEN 'item-source' THEN 'a' ELSE 'a0' END`)
+			return err
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +102,7 @@ func TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks(t *testing.T) {
 		args := append([]string{"sync", "--store", db, "--root", repo, "--roadmap", "docs/roadmap.md"}, extra...)
 		cmd := exec.Command(itemBin(t), args...)
 		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
-		out, err = cmd.CombinedOutput()
+		out, err := cmd.CombinedOutput()
 		exit, ok := err.(*exec.ExitError)
 		if !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "unread item") || !strings.Contains(string(out), "sync of every document") {
 			t.Fatalf("%v error %v: %s", extra, err, out)

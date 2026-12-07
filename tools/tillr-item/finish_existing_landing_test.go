@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -140,16 +141,20 @@ func seedExistingLanding(t *testing.T, db string, reverted bool) {
 	}
 	defer s.Close()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE landings (landing_id TEXT, item_id TEXT, run_id TEXT, result TEXT, trunk_after TEXT, event_seq INTEGER)`); err != nil {
-			return err
-		}
 		commit, at := "abcd1234", time.Now()
 		seq, err := tx.Append(event.Event{Kind: "landing.recorded", ObjectType: "landing", ObjectID: &commit, At: at,
 			Payload: []byte(`{"item_id":"item_042","run_id":"run-1","result":"landed","trunk_after":"abcd1234"}`)})
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO landings VALUES ('landing-1','item_042','run-1','landed',?,?)`, commit, seq); err != nil {
+		if err := land.SeedLandings(tx, land.SeedLanding{
+			LandingID:  "landing-1",
+			ItemID:     "item_042",
+			RunID:      "run-1",
+			Result:     land.ResultLanded,
+			TrunkAfter: commit,
+			EventSeq:   seq,
+		}); err != nil {
 			return err
 		}
 		if reverted {
