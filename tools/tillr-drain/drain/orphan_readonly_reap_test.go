@@ -17,10 +17,10 @@ func TestReapOrphanedPostGateReadOnlyRuns(t *testing.T) {
 	t.Run("dead_paired_review_and_compliance_runs_are_settled_and_ended", func(t *testing.T) {
 		f, l := passFixture(t, "item-a", "item-other")
 		const (
-			laneID        = "desk-fast-gate-runtime"
-			groupID       = "run-item-a-a1-n1-pgr-6998a35ffff8-judge"
-			reviewRunID   = "run-item-a-a1-n1-pgr-landing-d6709cd4-judge-fresh"
-			compRunID     = "run-item-a-a1-n1-pgr-compliance-29a3e147-judge-fresh"
+			laneID      = "desk-fast-gate-runtime"
+			groupID     = "run-item-a-a1-n1-pgr-6998a35ffff8-judge"
+			reviewRunID = "run-item-a-a1-n1-pgr-landing-d6709cd4-judge-fresh"
+			compRunID   = "run-item-a-a1-n1-pgr-compliance-29a3e147-judge-fresh"
 		)
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			stmts := []string{
