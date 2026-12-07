@@ -39,9 +39,10 @@ func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
  exit 0
 fi
 `+"echo invoked >> '"+count+"'\nexit 99")
+			adapter := stub(t, "adapter", "exit 0")
 			env = append(env, "PATH="+filepath.Dir(forbidden)+":"+os.Getenv("PATH"))
 			code, out := invokeEnv(t, env, "loop", "--root", root, "--store", path,
-				"--policy", policy(t, "true"), "--item-bin", itemBin,
+				"--policy", policy(t, adapter), "--item-bin", itemBin,
 				"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
 				"--rolling", forbidden, "--exit-when-drained")
 			if code != 0 {

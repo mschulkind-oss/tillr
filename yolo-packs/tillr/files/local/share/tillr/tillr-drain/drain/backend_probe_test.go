@@ -108,6 +108,9 @@ func TestProbeBackendDerivedWithoutTrailingCommand(t *testing.T) {
 	if err := os.WriteFile(probeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > '"+marker+"'\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	polPath := policyDoc(t, map[string]any{
 		"default_backend": "first",
 		"preference":      []string{"first"},

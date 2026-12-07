@@ -106,8 +106,12 @@ func TestDiagnosisPlanPreAdmissionProbeFailureWritesTicketWithZeroRun(t *testing
 func TestDiagnosisPlanT3TripReprobesCachedInputsHash(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d")
 	l.sessionID = "sess-t3-reprobe"
-	toolPath := filepath.Join(t.TempDir(), "lane-tool")
+	toolDir := t.TempDir()
+	toolPath := filepath.Join(toolDir, "lane-tool")
 	if err := os.WriteFile(toolPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(toolDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	l.cfg.Policy.Backends = map[string]Backend{
