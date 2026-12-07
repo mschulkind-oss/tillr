@@ -2,7 +2,7 @@
 title: "Declared cheap checks answer a worker inside its offer call before candidate intake — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-05
+updated: 2026-12-07
 planning-actions: none
 depends-on:
   - tillr-offer-checks.md
@@ -29,7 +29,7 @@ vantage:
 - **Workflow:** planned-build@v1
 - **After:** none
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-gate test . -run 'TestChecksOffer|TestCheckFile|Offer' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-gate test . -run 'TestChecksOffer|TestCheckFile|Offer' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
   - **c1:** [`tools/tillr-gate/checkfiles.go`](../../tools/tillr-gate/checkfiles.go), [`tools/tillr-gate/registry.go`](../../tools/tillr-gate/registry.go), and [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go) add optional `Offer *bool` (`"offer": true | false`) to `checkFile` and `Declaration`, define `OfferCheckItemCapMS = 10000`, and update `isOfferCheck` to implement [`OQ-OCH1`](./tillr-offer-checks.md#OQ-OCH1) Option C: return `*check.Offer` when explicitly set, else `check.Tier == "fast"`.
   - **c2:** `checkFile.validate()` in [`tools/tillr-gate/checkfiles.go`](../../tools/tillr-gate/checkfiles.go) enforces that whenever `"offer": true` is set (whether `tier: "fast"` or `tier: "heavy"`), `budget_ms` is present, positive, and at most `OfferCheckItemCapMS` (`10000`), leaving `FastTierCapMS = 9000` in [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go) and [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go) undisturbed.
@@ -41,7 +41,7 @@ vantage:
 - **Workflow:** planned-build@v1
 - **After:** och1
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-run test ./claude ./native ./run -run 'OfferCheck|Offer|Landing|Ending|Progress' && node --test tools/tillr-run/backends/pi/testdata/land.test.mjs && go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-run test ./claude ./native ./run -run 'OfferCheck|Offer|Landing|Ending|Progress' && node --test tools/tillr-run/backends/pi/testdata/land.test.mjs && go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
   - **c1:** [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) and [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) implement `claude.RunOfferChecks` and CLI subcommand `tillr-run offer-check --cwd <worktree> --durable <scratch> --base <base> --head <head> [--call-id <id>]` ([`D-OCH1`](./tillr-offer-checks.md#D-OCH1), [`D-OCH2`](./tillr-offer-checks.md#D-OCH2)): after replay/open-call guards and clean-worktree/ancestor/wake preconditions, short-circuit repeated `HEAD` SHAs recorded in `landing-state.json`'s `offer_refused`, skip cleanly when neither `.tillr.toml` `[gate] checks_dir` nor default `tools/gate/checks/` exists, invoke `tillr-gate checks --offer --scope-to-change --base <base> --head <head> --worktree <cwd> --logs <dir>`, append `<run-scratch>/offer-checks.jsonl` and per-check logs under `<run-scratch>/offer-checks/<seq>/<id>.log` on `fail` or `unknown`, return bounded refusal text (`30,000` chars inline + log path + the fix-or-`obstacle(trunk)` moves) on `fail` (or on `unknown` when `base..head` edited `.tillr.toml` or `<checks_dir>/`), and pass other `unknown` outcomes through to `landing-offer.json` without convicting the commit ([Section 4.4](./tillr-offer-checks.md#44-could-not-judge-never-convicts-the-workers-commit)).
   - **c2:** [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) (`PreToolUse` `deny` and `Stop` hook), [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go) (`isErr = true, parked = false`), [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go), [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), and [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts) invoke `RunOfferChecks` / `tillr-run offer-check` before writing `landing-offer.json` or settling `RESULT: done`, never run offer checks on `obstacle` or `no_change`, and delete hardcoded `unformattedPaths` / `UnformattedPaths` from [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts), [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), and [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go) ([Section 7.1](./tillr-offer-checks.md#71-what-this-deletes)).
@@ -54,7 +54,7 @@ vantage:
 - **After:** och2
 - **Creates:** `tools/tillr-drain/drain/offer_check_test.go`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test ./drain -run '^TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate$' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-drain test ./drain -run '^TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate$' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
   - **c1:** Create `tools/tillr-drain/drain/offer_check_test.go` (`package drain`) implementing `TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate` ([`D-OCH4`](./tillr-offer-checks.md#D-OCH4), [Section 6.1](./tillr-offer-checks.md#61-named-integration-test-d-och4)) using `drainScriptedProvider` (modeled on [`tools/tillr-drain/drain/native_landing_call_test.go`](../../tools/tillr-drain/drain/native_landing_call_test.go)) against a temporary fixture repository declaring an `invariant-lint.json` offer check under its `[gate] checks_dir` that fails when `bad.txt` exists.
   - **c2:** Assert that Turn 1 (`C1` with `bad.txt`) fails `invariant-lint` inside `land` (`call-1`) with `landing-offer.json` absent and returns an `is_error: true` `tool_result` naming `invariant-lint` and `"forbidden import in internal/bad"` into Turn 2 of the **same process and `session_id`** (`RunsStarted == 1`), and that Turn 2 (`C2` replacing `bad.txt` with `good.txt`) passes `land` (`call-2`), caches the tree fingerprint, parks, and lands on `main`.
@@ -67,7 +67,7 @@ vantage:
 - **After:** och1, och2, och3
 - **Creates:** `tools/gate/checks/drain-architecture.json`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$|^TestRepoBrief' && go -C tools/tillr-view test . -run 'ItemProgress|OfferCheck' && go -C tools/gate test . -run 'GateBudget|TreeChecks' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$|^TestRepoBrief' && go -C tools/tillr-view test . -run 'ItemProgress|OfferCheck' && go -C tools/gate test . -run 'GateBudget|TreeChecks' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
   - **c1:** Create `tools/gate/checks/drain-architecture.json` declaring `TestArchitecture` (`go -C tools/tillr-drain test . -run '^TestArchitecture$'`) with `"tier": "heavy"`, `"offer": true`, `"budget_ms": 3000`, `"timeout_ms": 30000`, and `"reads": ["tools/tillr-drain/"]` ([Section 3](./tillr-offer-checks.md#3-where-offer-checks-are-declared), [Section 7.3](./tillr-offer-checks.md#73-sequencing)) without disturbing `LimitMS = 9000` in [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go).
   - **c2:** Retire the `build`-seat prose reminder to run `TestArchitecture` manually in [`config/tillr/brief-template.md`](../../config/tillr/brief-template.md) and update [`tools/tillr-drain/brief_architecture_test.go`](../../tools/tillr-drain/brief_architecture_test.go) to pin the `tools/gate/checks/drain-architecture.json` check declaration while preserving the remaining brief guards (`plan`/`verify` rules and repository-wide guard test assertions, [Section 7.1](./tillr-offer-checks.md#71-what-this-deletes)).
