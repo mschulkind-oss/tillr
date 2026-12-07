@@ -673,6 +673,17 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   designer's decisions the owner may overturn). All four slices (`DA-B1` through `DA-B4`) wait on
   no open question.
 
+- **External ticket bridge: tracker-agnostic CLI/JSON adapter contract with Flapboard as first reference adapter**
+  ([design](../design/external-ticket-bridge.md),
+  [build plan](../design/external-ticket-bridge-plan.md)). Defines `[[tickets.bridge]]` in
+  `.tillr.toml`, a 6-operation CLI/JSON stdin/stdout adapter contract (`ticket.adapter.*`),
+  closed-loop inbound intake into `request` vs. `idea` doors, durable outbox lifecycle sync
+  (`triaged`, `in_progress`, `needs_info`, `resolved` with commit SHA, `declined`), generic
+  `external_ticket_links` lineage in `tillr item show` and Observatory, outbound upstream filing,
+  and the `flapboard` reference adapter (`D-ETB1`–`D-ETB9`, designer's decisions from an operator
+  request that the owner may overturn). All six slices (`etb1` through `etb6`) wait on zero open
+  questions.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
