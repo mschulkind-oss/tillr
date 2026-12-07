@@ -43,7 +43,6 @@ func TestFinalReportFromCommitOffer(t *testing.T) {
 }
 
 func TestMalformedOrUnreadableOfferMarksReportIncomplete(t *testing.T) {
-	t.Setenv("TILLR_RUN_BIN", "")
 	dir := t.TempDir()
 	stream := filepath.Join(dir, "stream.jsonl")
 	if err := os.WriteFile(stream, []byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done\n"}]}}`+"\n"), 0600); err != nil {

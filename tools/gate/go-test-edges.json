@@ -1342,6 +1342,7 @@
         "TestAStreamWithoutLoopDetectedIsAnOrdinaryExit",
         "TestFinalReportFromCommitOffer",
         "TestLaneConfinementShippedAdaptersWriteLaneFiles",
+        "TestMalformedOrUnreadableOfferMarksReportIncomplete",
         "TestNonZeroPiWorkerRecordsStderrTail",
         "TestResolveBackendsDirAndBriefTemplate",
         "TestResolveExecAdapterUsesBackendsDir",
