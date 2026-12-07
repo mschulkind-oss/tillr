@@ -900,7 +900,7 @@ printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"
 	}
 }
 
-func TestRunAgyPlacesPrintLast(t *testing.T) {
+func TestRunAgyUsesStdinInputFormat(t *testing.T) {
 	adapter, err := filepath.Abs(filepath.Join("backends", "agy", "run-agy"))
 	if err != nil {
 		t.Fatal(err)
@@ -981,16 +981,13 @@ printf '{"status":"SUCCESS","response":"ok","usage":{"input_tokens":3,"output_to
 				t.Fatalf("reading captured argv: %v", err)
 			}
 			got := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			if len(got) == 0 || got[len(got)-1] != "--print" {
-				t.Fatalf("expected --print to be the final argument to agy, got %q", got)
-			}
-			for i, arg := range got[:len(got)-1] {
+			for i, arg := range got {
 				if arg == "--print" {
-					t.Fatalf("--print appeared before the end at index %d in %q", i, got)
+					t.Fatalf("unexpected bare --print at index %d in %q", i, got)
 				}
 			}
 			joined := strings.Join(got, " ")
-			for _, want := range []string{"--output-format json", "--model gemini-flash-low", "--dangerously-skip-permissions"} {
+			for _, want := range []string{"--input-format text", "--output-format json", "--model gemini-flash-low", "--dangerously-skip-permissions"} {
 				if !strings.Contains(joined, want) {
 					t.Fatalf("argv %q missing %q", got, want)
 				}

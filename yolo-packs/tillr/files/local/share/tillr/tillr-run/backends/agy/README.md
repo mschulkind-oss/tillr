@@ -21,8 +21,8 @@ run-agy --backend agy --model ID [--brief PATH] [--target PATH] [--timeout SECON
 It runs, from the target as its working directory, with the brief on stdin:
 
 ```
-tillr-run wall <wall> -- agy --print --output-format json --model <policy model> \
-    --print-timeout <wall>s --dangerously-skip-permissions  < ../brief.md
+tillr-run wall <wall> -- agy --input-format text --output-format json --model <policy model> \
+    --print-timeout <wall>s --dangerously-skip-permissions < ../brief.md
 ```
 
 The `tillr-run wall <wall> --` prefix is present only when `--timeout` is positive and the adapter

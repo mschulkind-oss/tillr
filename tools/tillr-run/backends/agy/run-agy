@@ -85,8 +85,10 @@ target=$(resolve_target "$target")
 if [ "$probe" -eq 1 ]; then
     YOLO_NO_LAUNCH_FLAGS=1
     export YOLO_NO_LAUNCH_FLAGS
-    # Keep --print last so agy's optional-arg --print reads the prompt from stdin rather than consuming the next flag.
-    set -- agy --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions --print
+    # Pass --input-format text --output-format json without bare --print: on agy 1.5.25,
+    # --print requires a string prompt argument (consuming a following flag or exiting 2 at
+    # the end), whereas --input-format text --output-format json reads the prompt from stdin.
+    set -- agy --input-format text --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions
     if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
         set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
     fi
@@ -115,12 +117,13 @@ export YOLO_NO_LAUNCH_FLAGS
 # nothing in this adapter turns an unbounded brief into a bounded run.
 bounded=
 if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then bounded=1; fi
-# Keep --print last so agy's optional-arg --print reads the prompt from stdin rather than consuming the next flag.
-set -- agy --output-format json --model "$model"
+# Pass --input-format text --output-format json without bare --print so agy reads the
+# brief from stdin without treating a flag or missing arg as a --print value.
+set -- agy --input-format text --output-format json --model "$model"
 if [ -n "$bounded" ]; then
     set -- "$@" --print-timeout "${wall}s"
 fi
-set -- "$@" --dangerously-skip-permissions --print
+set -- "$@" --dangerously-skip-permissions
 if [ -n "$bounded" ] && [ -z "${TILLR_RUN_EXEC_ID:-}" ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi

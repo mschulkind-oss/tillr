@@ -29,7 +29,7 @@ func parseAgyArgs(args []string) agyArgs {
 				i++
 				a.model = args[i]
 			}
-		case "--output-format", "--print-timeout":
+		case "--input-format", "--output-format", "--print-timeout":
 			if i+1 < len(args) {
 				i++
 			}
