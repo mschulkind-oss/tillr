@@ -2,11 +2,11 @@
 title: "Installing tillr without a yolo jail"
 status: in-review
 stage: DESIGN
-updated: 2026-11-29
+updated: 2026-12-07
 owners: [owner]
 tags: [tillr, install, packaging, distribution, homebrew, macos]
-summary: "Install tillr on a plain Linux or macOS host via prebuilt GitHub Release archives consumed by a Homebrew formula and a POSIX install script, backed by a single <prefix>/bin and <prefix>/share/tillr layout with executable-relative discovery, shipped workflows and support-revision stamp, embedded watch rules, Go run-wall enforcement, and zero Python or Node build requirements at install time."
-next: "Execute unheld Slice 1 tasks (hi1–hi3 in installing-tillr-outside-yolo-plan.md) while awaiting owner rulings on OQ-HI1, OQ-HI2, and OQ-HI3 for public releases, macOS bottle timing, and optional tillr-pi packaging."
+summary: "Install tillr on a plain Linux or macOS host via prebuilt GitHub Release archives cut from explicit v* tags (OQ-HI1) and consumed by a Homebrew formula in mschulkind-oss/homebrew-tap and a POSIX install script, shipping Linux archives first and macOS archives once Slice 4 completes Darwin supervision (OQ-HI3), backed by a single <prefix>/bin and <prefix>/share/tillr layout with executable-relative discovery, shipped workflows and support-revision stamp, embedded watch rules, Go run-wall enforcement, and zero Python or Node build requirements at install time."
+next: "Execute unblocked Slice 1–4 tasks (hi1–hi6 in installing-tillr-outside-yolo-plan.md; OQ-HI1 and OQ-HI3 ruled 2026-12-07) while awaiting the owner's ruling on OQ-HI2 for optional tillr-pi packaging (hi7)."
 depends-on:
   - tillr-utility-contracts.md
   - tillr-selfhosted-build.md
@@ -19,7 +19,7 @@ vantage:
 # Installing tillr without a yolo jail
 
 **Status:** In review (`DESIGN`) — reconciled against `aab7689f9734` on 2026-11-29; companion build plan in [`installing-tillr-outside-yolo-plan.md`](./installing-tillr-outside-yolo-plan.md).
-**Needs your ruling:** [OQ-HI1](#OQ-HI1), [OQ-HI2](#OQ-HI2), and [OQ-HI3](#OQ-HI3) below, plus the designer's decisions `D-HI1` through `D-HI9` in the [Decision Ledger](#decision-ledger) that you may overturn. Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), Slice 1 (`hi1`–`hi3` in [`installing-tillr-outside-yolo-plan.md`](./installing-tillr-outside-yolo-plan.md)) waits on none of those questions; public archives, formulas, Darwin release timing, and optional `tillr-pi` bundles (`hi4`–`hi7`) hold on the exact questions they name.
+**Needs your ruling:** [OQ-HI2](#OQ-HI2) below ([OQ-HI1](#OQ-HI1) and [OQ-HI3](#OQ-HI3) were settled by the owner on 2026-12-07), plus the designer's decisions `D-HI1` through `D-HI9` in the [Decision Ledger](#decision-ledger) that you may overturn. Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), Tasks `hi1`–`hi6` in [`installing-tillr-outside-yolo-plan.md`](./installing-tillr-outside-yolo-plan.md) are unblocked; only optional `tillr-pi` packaging (`hi7`) remains held on [OQ-HI2](#OQ-HI2).
 
 > **In short.** Give `tillr` one relocatable `<prefix>/bin` and `<prefix>/share/tillr` installation layout populated locally by `just install` and publicly by prebuilt `CGO_ENABLED=0` GitHub Release archives (`tillr_<ver>_<os>_<arch>.tar.gz` + `checksums.txt`) consumed by Homebrew and a POSIX `install.sh` script.
 >
@@ -326,19 +326,6 @@ Per `R-HI1`, all slices below sit **behind open defects** on [`roadmap.md`](../t
 
 ## Open Questions
 
-<!-- vantage: question id=OQ-HI1 leaning="Option A — Cut GitHub Releases from explicit v* tags and publish formulas in mschulkind-oss/homebrew-tap" -->
-💬 **OQ-HI1: How should public `tillr` releases and the Homebrew formula be published?**
-
-Slice 1 (`just install` and executable-relative `<prefix>/share/tillr` discovery) works locally with no public release, while Slices 2 and 3 publish binaries and formulas under `mschulkind-oss` ([`authority-not-approval.md`](../reference/authority-not-approval.md#what-owner-only-is-for): external publication). Imagine you have merged a batch of fixes on `main` and want a laptop user outside a jail to get them via `brew install` or `install.sh`: should releases happen only when you push an explicit `v*` version tag, or automatically on every proved commit, and should Homebrew use a standard `mschulkind-oss/homebrew-tap` repository?
-
-- **Option A — Cut GitHub Releases from explicit `v*` tags on `mschulkind-oss/tillr`, and publish the formula in a dedicated `mschulkind-oss/homebrew-tap` repository (`brew install mschulkind-oss/tap/tillr`).** Nothing publishes externally until you push a version tag, and Homebrew users get the standard two-part tap syntax; requires creating `mschulkind-oss/homebrew-tap` and one workflow token to update the formula on release.
-- **Option B — Cut rolling date/commit-stamped releases automatically whenever `refs/tillr/green` advances on `main`, updating `mschulkind-oss/homebrew-tap` automatically.** Every proved commit on `main` becomes installable immediately with zero manual tagging, at the cost that every green push publishes a public release asset and advances `brew upgrade` immediately.
-- **Option C — Cut GitHub Releases from explicit `v*` tags on `mschulkind-oss/tillr`, and keep `Formula/tillr.rb` inside `mschulkind-oss/tillr` with no separate tap repository.** Avoids creating a second repository or cross-repo token, at the cost of a clumsier two-step Homebrew command (`brew tap mschulkind-oss/tillr https://github.com/mschulkind-oss/tillr && brew install tillr`).
-
-_Leaning:_ **Option A** — explicit `v*` tags keep public releases deliberate while `tillr` is changing rapidly, and `mschulkind-oss/homebrew-tap` gives the standard one-line `brew install mschulkind-oss/tap/tillr` experience.
-
-**Answer:**
-
 <!-- vantage: question id=OQ-HI2 leaning="Option A — Publish release tarballs on mschulkind-oss/tillr-pi and a companion tillr-pi formula alongside upstream pi compatibility mode" -->
 💬 **OQ-HI2: Should `mschulkind-oss/tillr-pi` also publish prebuilt release bundles and a Homebrew formula for outside-jail users who choose the `pi` backend?**
 
@@ -351,23 +338,11 @@ _Leaning:_ **Option A** — `parked-tool-calls` is how workers receive gate and 
 
 **Answer:**
 
-<!-- vantage: question id=OQ-HI3 leaning="Option A — Ship Linux archives first and publish macOS archives once Slice 4 completes Darwin supervision" -->
-💬 **OQ-HI3: Should native macOS (`darwin/arm64` and `darwin/amd64`) release archives wait until `tillr drain keep` and supervised rolling trunk proofs work on macOS, or ship as soon as the eleven binaries compile on Darwin?**
-
-At `aab7689f9734`, all eleven binaries compile cleanly on `linux/{amd64,arm64}`, whereas seven fail to compile on `darwin/{arm64,amd64}` due to six Linux syscall files (`land/owner_fs.go`, `land/owner_install.go`, `presence/presence.go`, `run/children.go`, `keep/restart.go`, `internal/procguard/surviving_processes.go`), and two supervision paths (`keep` and `heavyrun` rolling trunk proofs) explicitly refuse `!linux` kernels ([§6.2](#62-rollout-order-and-the-bounded-macos-port-d-hi7-oq-hi3)). Imagine a developer on a MacBook runs `brew install` on day one: should we hold `darwin` release bottles until the full macOS supervision slice (`Slice 4`, `hi6`) is done, or publish `darwin` binaries earlier once the compile blockers are split and let `keep` / supervised rolling proofs refuse on macOS until `Slice 4` lands?
-
-- **Option A — Ship `linux/{amd64,arm64}` archives first, and publish `darwin/{arm64,amd64}` archives and Homebrew macOS support only once `Slice 4` completes both compilation and Darwin supervision (`keep` + `heavyrun`).** Every advertised OS runs the full user-guide workflow (`tillr drain keep` and default after-merge trunk proofs included) from its first release, at the cost that native macOS installs wait for `Slice 4` (macOS users can still use a Linux VM or container in the meantime).
-- **Option B — Split the six Darwin compile-time syscall sites inside `Slice 2` and ship `darwin/{arm64,amd64}` archives immediately, documenting and refusing `tillr drain keep` and supervised rolling trunk proofs (`--rolling ''` works) on macOS until `Slice 4` finishes.** Mac laptop users get `tillr` CLI commands, the web observatory, and unrolled drain loops right away, at the cost of a split feature set on Homebrew's most common OS until `Slice 4` lands.
-
-_Leaning:_ **Option A** — most `brew install` users are on macOS, and meeting a Linux-only refusal on `tillr drain keep` or the default after-merge rolling proof right after installing makes the first impression feel broken when `Slice 4` is bounded and concrete.
-
-**Answer:**
-
 ---
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`), only `R-HI1` and the owner quotation carried in `D-HI9` record the owner's words; `D-HI1` through `D-HI9` are the designer's decisions (with `D-HI9` from a filed operator request) and remain subject to owner override.
+Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`), `R-HI1`, [`OQ-HI1`](#OQ-HI1), [`OQ-HI3`](#OQ-HI3), and the owner quotation carried in `D-HI9` record the owner's words; `D-HI1` through `D-HI9` are the designer's decisions (with `D-HI9` from a filed operator request) and remain subject to owner override.
 
 | ID | Provenance & Status | Decision |
 | :--- | :--- | :--- |
@@ -381,3 +356,5 @@ Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md
 | <a id="D-HI7"></a>`D-HI7` | **Designer's decision; the owner may overturn this.** | Cover Linux (`linux/amd64` and `linux/arm64`, including WSL2 and Linux VMs/containers) first, followed by native macOS (`darwin/arm64` then `darwin/amd64`) after splitting the six Linux syscall compile blockers and `/proc`+pidfd supervision paths ([OQ-HI3](#OQ-HI3)); leave native Windows outside WSL2 out of scope. |
 | <a id="D-HI8"></a>`D-HI8` | **Designer's decision; the owner may overturn this.** | Update installed copies through the installing channel (`brew upgrade` or re-running `install.sh` with atomic staging and `INSTALL_MANIFEST` cleanup, never touching `~/.config/tillr`), and record `restart.InvokedExecutable` at startup when `TILLR_LAUNCHER` is unset so `tillr drain restart` and `tillr view restart` follow symlinked prefixes (`brew upgrade`) cleanly. |
 | <a id="D-HI9"></a>`D-HI9` | **Designer's decision (from a filed operator request, 2026-11-26); the owner may overturn this.** | Carry out the filed operator request quoting the owner on 2026-11-26 (*"let's just put stuff on main in tillr-pi"*) by naming the `main` branch of `mschulkind-oss/tillr-pi` rather than the retired feature branch wherever this document references `mschulkind-oss/tillr-pi` ([§1.2](#12-why-using-tillr-outside-a-jail-hurts-today), [§3.3](#33-the-patched-pi-fork-and-coding-agent-harnesses), and [OQ-HI2](#OQ-HI2)), and update [§4.1](#41-what-has-already-moved-to-go-vs-what-still-calls-python3) for the Python-to-Go ports (`8231d777`, `ff91d16e`, `1eeef862`) and `internal/gatespans` extraction (`2527c9ca`) that landed since `bc431c2541fd`. |
+| <a id="OQ-HI1"></a>[`OQ-HI1`](#OQ-HI1) | **Owner ruling** (2026-12-07) | Cut GitHub Releases from explicit `v*` tags on `mschulkind-oss/tillr` and publish Homebrew formulas in `mschulkind-oss/homebrew-tap`: *"Option A — Cut GitHub Releases from explicit v* tags and publish formulas in mschulkind-oss/homebrew-tap."* Unblocks Tasks `hi4` and `hi5` (not yet built). |
+| <a id="OQ-HI3"></a>[`OQ-HI3`](#OQ-HI3) | **Owner ruling** (2026-12-07) | Ship `linux/{amd64,arm64}` release archives first, and publish `darwin/{arm64,amd64}` archives and Homebrew macOS support once Slice 4 completes Darwin supervision (`keep` + `heavyrun`): *"Option A — Ship Linux archives first and publish macOS archives once Slice 4 completes Darwin supervision."* Unblocks Task `hi6` (not yet built). |

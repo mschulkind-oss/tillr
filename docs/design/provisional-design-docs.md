@@ -2,15 +2,15 @@
 title: "Turn an idea into a provisional design doc in minutes, then work the design later"
 status: in-review
 stage: DESIGN
-updated: 2026-12-03
+updated: 2026-12-07
 tags:
   - tillr
   - design
   - intake
   - latency
   - vantage
-summary: "Grounded against HEAD (4e08b1eb81f5) with stamped companion plan provisional-design-docs-plan.md: splits design authoring into Step 1 provisional capture (verbatim owner prompt, bounded verified context, initial open questions, and a roadmap link landed within two to three minutes with zero upfront tree research) and Step 2 worked design promotion, integrates with roadmap mirroring and per-step question holds via ReasonDesignProvisional, and asks the owner who writes provisional documents, how they are marked, when Step 2 runs, and whether the design-doc skill adopts them."
-next: "The owner rules on OQ-PD1 through OQ-PD4 and may overturn D-PD1 through D-PD5; tasks pd1 through pd4 in provisional-design-docs-plan.md wait on those rulings."
+summary: "Grounded against HEAD (4e08b1eb81f5) with stamped companion plan provisional-design-docs-plan.md: splits design authoring into Step 1 provisional capture (written by a dedicated mid-tier provisional seat per OQ-PD1, tillr-only per OQ-PD4, with verbatim owner prompt, bounded verified context, initial open questions, and a roadmap link landed within two to three minutes with zero upfront tree research) and Step 2 worked design promotion, integrates with roadmap mirroring and per-step question holds via ReasonDesignProvisional, and asks the owner how provisional docs are marked (OQ-PD2) and when Step 2 runs (OQ-PD3)."
+next: "The owner rules on OQ-PD2 and OQ-PD3 and may overturn D-PD1 through D-PD5; tasks pd1 through pd4 in provisional-design-docs-plan.md wait on those rulings."
 depends-on:
   - tillr-idea-pipeline.md
   - tillr-intake-paths.md
@@ -33,16 +33,16 @@ vantage:
 
 **The shape.** Five parts:
 - **Step 1 contract and mechanical check ([`D-PD1`](#D-PD1)):** a single-pass capture writes `docs/design/<topic>.md` with `## Owner prompt`, verified context links, initial `OQ-*` questions, and an unparked unordered link on a mirrored roadmap, checked mechanically (`documents`, `design-citations`, `citations`, `scratch`, plus a Step 1 contract check) with no LLM `review` turn;
-- **Explicit provisional marker ([`OQ-PD2`](#OQ-PD2)):** either `stage: PROVISIONAL` (`PROVISIONAL = "open"` in [`.vantage.toml`](../../.vantage.toml) and `docquestions.DefaultStages`) or a `PROVISIONAL` status-line marker under `stage: DESIGN`, read consistently by [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased by [`vantage.go`](../../tools/tillr/vantage/vantage.go)), [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go), [`sync_design.go`](../../tools/tillr-item/item/sync_design.go), and [`plan.go`](../../tools/tillr-drain/drain/plan.go);
-- **Writer path ([`OQ-PD1`](#OQ-PD1)):** an express one-node `design` workflow (`provisional-design@v1`), a dedicated mid-tier `provisional` seat, or a foreground CLI capture helper serialized through [`tillr-land`](../../tools/tillr-land/);
+- **Explicit provisional marker ([`OQ-PD2`](#OQ-PD2)):** either `stage: PROVISIONAL` (`PROVISIONAL = "open"` in [`.vantage.toml`](../../.vantage.toml) and `docquestions.DefaultStages`) or a `PROVISIONAL` status-line marker under `stage: DESIGN`, read consistently by [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased by [`vantage.go`](../../tools/tillr/vantage/vantage.go)), [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go), [`sync_design.go`](../../tools/tillr-item/item/sync_design.go), and [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go);
+- **Writer path ([`OQ-PD1`](#OQ-PD1), settled):** a dedicated mid-tier `provisional` seat writes Step 1 (language transformation preserving the full audit trail for the designer, without writing `last_designers` per [`D-PD5`](#D-PD5));
 - **Step 2 promotion and `design-provisional` hold ([`OQ-PD3`](#OQ-PD3), [`D-PD2`](#D-PD2)–[`D-PD4`](#D-PD4)):** `tillr item sync` mirrors `<topic>.md` onto `item-design-<slug>` (`seat = "design"`, `Express: false`), blocks companion-plan task import and dependent builds on `ReasonDesignProvisional` (`design-provisional`) while `<topic>.md` is provisional, and promotes `<topic>.md` in place during Step 2 while keeping `## Owner prompt` verbatim until graduation;
-- **Desk-session and skill alignment ([`D-PD5`](#D-PD5), [`OQ-PD4`](#OQ-PD4)):** owner review comments arriving before Step 2 serialize cleanly via `design-under-comment` without binding `last_designers` to a mid-tier model, and [`OQ-PD4`](#OQ-PD4) settles whether the external `design-doc` skill adopts provisional capture across repositories.
+- **Desk-session and skill scope ([`D-PD5`](#D-PD5), [`OQ-PD4`](#OQ-PD4), settled):** owner review comments arriving before Step 2 serialize cleanly via `design-under-comment` without binding `last_designers` to a mid-tier model, and provisional design docs remain a tillr-only convention rather than modifying the shared `design-doc` skill.
 
 **Cost.** Every provisional-first design lands twice on `main` (Step 1 capture, then Step 2 worked design and `<topic>-plan.md`), adds one hold reason (`design-provisional`) to [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), and waives the `design-doc` completeness floor until Step 2 promotes the file.
 
 **Start at [Section 1](#1-the-provisional-state-and-its-contract).**
 
-**Needs your ruling:** [`OQ-PD1`](#OQ-PD1), [`OQ-PD2`](#OQ-PD2), [`OQ-PD3`](#OQ-PD3), [`OQ-PD4`](#OQ-PD4). Five designer decisions ([`D-PD1`](#D-PD1) through [`D-PD5`](#D-PD5) in [the Decision Ledger](#decision-ledger)) may be overturned by the owner.
+**Needs your ruling:** [`OQ-PD2`](#OQ-PD2), [`OQ-PD3`](#OQ-PD3). [`OQ-PD1`](#OQ-PD1) and [`OQ-PD4`](#OQ-PD4) were settled by the owner on 2026-12-07. Five designer decisions ([`D-PD1`](#D-PD1) through [`D-PD5`](#D-PD5) in [the Decision Ledger](#decision-ledger)) may be overturned by the owner.
 
 **Reads with:** [the idea pipeline](./tillr-idea-pipeline.md) and [intake paths](./tillr-intake-paths.md) (saved ideas and `tillr item request`), [the queue mirrors the roadmap's designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>` and `<topic>-plan.md`), [per-step question holds](../reference/tillr-per-step-question-holds.md) (`openDesignState` and `Waits on questions`), [the design-to-planning transition](../reference/tillr-design-to-planning-transition.md) (`design-zero-oq-stage-mismatch` and review-comment settlement), [early design landing](./tillr-early-design-landing.md) (mid-build `early` document cuts), and [designer scouts](./tillr-designer-scouts.md) (measured `design`-seat search spend and cold workflow starts).
 
@@ -89,7 +89,7 @@ Since fast-tier gating landed in `aaea453e` ([the gate reference](../reference/g
 Three remaining mechanisms in `tools/` still turn a 35-second capture into a 10-to-28-minute wait before any file appears in `docs/design/`:
 
 1. **Two-node cold start on `design` requests:** `RequestDefaultWorkflow` in [`request.go`](../../tools/tillr-item/item/request.go) maps `seat = "design"` to [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json). On two measured express items, `scouted-design@v1`'s read-only `open` stage alone ran **229 s** and **285 s** before a Drain pass handoff even started `write`.
-2. **Unbounded upfront research and item-block requirements on saved ideas:** `Idea` in [`idea.go`](../../tools/tillr-item/item/idea.go) (called by `tillr item idea` and `ideaHandler` in [`serveidea.go`](../../tools/tillr-view/serveidea.go), which accepts only `words` and `place`) creates `item-idea-<hash>` on `Seat: "design"` with `Workflow: ""`, and `readItems` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) marks `item-idea-*` express (`row.Express = true`, staged in `<lane-root>/<item-id>/worktree` outside `activeOrdinaryAgents`). However, `ideaTask` and `validateIdea` in [`internal/docintake/idea.go`](../../tools/tillr-drain/internal/docintake/idea.go) instruct that turn to survey the codebase, draft a full design, and write `from=` item comments — producing the **4,548 shell calls (76% search) and 3,787 file reads** measured across 178 `design` runs in [designer scouts](./tillr-designer-scouts.md).
+2. **Unbounded upfront research and item-block requirements on saved ideas:** `Idea` in [`idea.go`](../../tools/tillr-item/item/idea.go) (called by `tillr item idea` and `ideaHandler` in [`serveidea.go`](../../tools/tillr-view/serveidea.go), which accepts only `words` and `place`) creates `item-idea-<hash>` on `Seat: "design"` with `Workflow: ""`, and `readItems` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) marks `item-idea-*` express (`row.Express = true`, staged in `<lane-root>/<item-id>/worktree` outside `activeOrdinaryAgents`). However, `ideaTask` and `validateIdea` in [`internal/docintake/idea.go`](../../tools/tillr-drain/internal/docintake/idea.go) instruct that turn to survey the codebase, draft a full design, and write `from=` item comments — producing the **4,548 shell calls (76% search) and 3,787 file reads** measured across 178 `design` runs in [designer scouts](./tillr-designer-scouts.md).
 3. **Post-worker LLM verifier turn:** When `judge_mode` defaults to `"agent"`, `ActionJudge` in [`settle_judge.go`](../../tools/tillr-drain/drain/settle_judge.go) dispatches a second model run on the `review` seat before gating a 120-line capture file.
 
 ### 2.2 The capture directive, mechanical judge, and target latency
@@ -100,17 +100,15 @@ Every Step 1 capture run receives bounded context (the owner's verbatim words pl
 
 Under **`D-PD1`** (*designer's decision; the owner may overturn this*), Step 1 uses `JudgeMode: "mechanical"` rather than an LLM `review` run: a deterministic pre-gate check in `tools/tillr-drain` verifies the Step 1 contract (verbatim prompt match, provisional marker present, no `D-*` ledger rows, no `DECIDED`/`BUILT` stage, no `*-plan.md` touched, and roadmap link present), and the fast `documents` and `design-citations` checks verify Vantage validity and link targets in seconds.
 
-**Target wall time**, from filing to landed file on `main`: **two to three minutes** through an express item worktree (`item.Express == true`, bypassing `activeOrdinaryAgents` in [`running_agents.go`](../../tools/tillr-drain/drain/running_agents.go)), or **60 to 90 seconds** if written in the foreground ([`OQ-PD1`](#OQ-PD1)).
+**Target wall time**, from filing to landed file on `main`: **two to three minutes** through an express item worktree (`item.Express == true`, bypassing `activeOrdinaryAgents` in [`running_agents.go`](../../tools/tillr-drain/internal/planner/running_agents.go)), or **60 to 90 seconds** if written in the foreground ([`OQ-PD1`](#OQ-PD1)).
 
-### 2.3 Writer paths ([`OQ-PD1`](#OQ-PD1))
+### 2.3 Writer path ([`OQ-PD1`](#OQ-PD1), settled)
 
-`DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) (`TestBriefDesignDocumentRuleBySeat` in [`brief_seats_test.go`](../../tools/tillr-drain/drain/brief_seats_test.go)) enforces the standing boundary: *"Only an item's designer changes a design document"*. Three writer paths trade latency and quota against that boundary ([`OQ-PD1`](#OQ-PD1)):
+`DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) (`TestBriefDesignDocumentRuleBySeat` in [`brief_seats_test.go`](../../tools/tillr-drain/drain/brief_seats_test.go)) enforces the standing boundary: *"Only an item's designer changes a design document"*. On 2026-12-07 ([`OQ-PD1`](#OQ-PD1)), the owner selected **Option B — a dedicated mid-tier `provisional` seat** for Step 1 capture:
 
-| Path | Who writes Step 1 | Effect on `DesignDocumentRule` and `last_designers` | Expected wall time |
-| :--- | :--- | :--- | :--- |
-| **A: one-node `provisional-design@v1` workflow on `design`** | One `design`-seat node (`Express: true`, `JudgeMode: "mechanical"`, search/subagent tools off) in `<lane-root>/<item-id>/worktree` | Unchanged: `design` stays the sole writer of `docs/design/*.md`, and `last_designers` records a `design`-seat session from the start. | 2 to 3 min; zero ordinary-slot wait |
-| **B: a dedicated mid-tier `provisional` seat** | A fast mid-tier seat permitted only to create *new* provisional files under `docs/design/` + one roadmap link | Narrow exception in `carriesDesignDocumentRule` and fence checks: `provisional` may create new provisional docs; editing any existing design stays `design`-only, and `provisional` never writes `last_designers` ([`D-PD5`](#D-PD5)). | 1.5 to 2.5 min; spends zero frontier `design` quota |
-| **C: foreground capture helper + `tillr-land`** | Interactive session agent writes `<topic>.md` + roadmap link in a temporary worktree and gates/lands via `tillr-land` | Explicit exception for foreground creation of new provisional docs, serialized through `tillr-land` so `main` is never committed directly. | 60 to 90 s; zero Drain dispatch overhead |
+- Step 1 is bounded language transformation rather than architectural design, and keeping `## Owner prompt` verbatim preserves the full audit trail for the designer in Step 2.
+- `carriesDesignDocumentRule` and fence checks grant a narrow exception allowing the `provisional` seat to create *new* provisional files under `docs/design/` plus one unranked roadmap link (`Express: true`, `JudgeMode: "mechanical"`, expected wall time 1.5 to 2.5 minutes, zero frontier `design` quota).
+- Editing any existing design document remains `design`-only, and `provisional` never records `last_designers` ([`D-PD5`](#D-PD5)) so Step 2 and owner review comments always open on the frontier `design` seat.
 
 ---
 
@@ -131,7 +129,7 @@ Two intake cases produce provisional design documents, and their landing semanti
 
 *Designer's decision; the owner may overturn this.*
 
-On `HEAD` (`c3aa9b2a`), `openDesignState` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) dispatches `item-design-<slug>` whenever `<topic>-plan.md` is absent, undecided, or stale (`!p.companionPlanCurrent(item.DesignDoc)`), so that an open-question design can cut per-step holds ([per-step question holds](../reference/tillr-per-step-question-holds.md)). Without an explicit provisional guard, a provisional capture would collide with three newer rules:
+On `HEAD` (`c3aa9b2a`), `openDesignState` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) dispatches `item-design-<slug>` whenever `<topic>-plan.md` is absent, undecided, or stale (`!p.companionPlanCurrent(item.DesignDoc)`), so that an open-question design can cut per-step holds ([per-step question holds](../reference/tillr-per-step-question-holds.md)). Without an explicit provisional guard, a provisional capture would collide with three newer rules:
 - a zero-question provisional capture would fail `design-zero-oq-stage-mismatch` ([`tillr-design-to-planning-transition.md`](../reference/tillr-design-to-planning-transition.md) `D-DT2`) or be assigned `seat = "plan"` in `sync_design.go`, skipping Step 2's tree research;
 - a companion `<topic>-plan.md` written prematurely against unresearched provisional prose would import build pieces in [`companion_sync.go`](../../tools/tillr-item/item/companion_sync.go) under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8);
 - under [`OQ-PD3`](#OQ-PD3) Option B (or `--provisional-only`), `openDesignState` would dispatch Step 2 immediately instead of waiting for the owner.
@@ -174,7 +172,7 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 | **Owner leaves a Vantage review comment while `<topic>.md` is still provisional (`D-PD5`)** | `ReasonDesignUnderComment` (`design-under-comment` in [`definition.go`](../../tools/tillr-drain/drain/definition.go)) holds `item-design-<slug>` so Step 2 and the desk turn (`desk-<doc>`) never edit `<topic>.md` concurrently. If [`OQ-PD1`](#OQ-PD1) chooses Option B (`provisional` seat), Step 1 never writes `last_designers` ([`comments.go`](../../tools/tillr-drain/drain/comments.go)), so the comment opens a frontier `design`-seat desk session rather than resuming a mid-tier capture model. |
 | **Two express Step 1 runs append to `docs/tillr/roadmap.md` at the same time** | The first lands; the second hits a one-line 3-way merge conflict in `Trunk.Squash` ([`trunk.go`](../../tools/tillr-land/land/trunk.go)) and uses the existing single warm conflict-fix pass (`1b85946c`) on the moved trunk without re-running generation from scratch. |
 | **Step 2 is interrupted mid-run or removes `PROVISIONAL` while leaving `status: draft`** | Step 2 runs in `<lane-root>/item-design-<slug>/worktree`, leaving the provisional file on `main` intact on interruption; pre-gate settlement refuses a non-provisional `design` commit left at `status: draft` or violating `design-zero-oq-stage-mismatch` and returns it to the warm `design` session. |
-| **Vantage index command fails or times out (`questions-unknown`)** | `planner.questionState` ([`plan.go`](../../tools/tillr-drain/drain/plan.go)) evaluates index readability ahead of `design-provisional`, holding `questions-unknown` (`needs a cause`) and failing closed in `tillr item sync`. |
+| **Vantage index command fails or times out (`questions-unknown`)** | `planner.questionState` ([`plan.go`](../../tools/tillr-drain/internal/planner/plan.go)) evaluates index readability ahead of `design-provisional`, holding `questions-unknown` (`needs a cause`) and failing closed in `tillr item sync`. |
 | **Ordinary non-design code requests (`tillr item request --seat build`)** | Untouched: requests that need no design document keep `planned-build@v1` or `single-worker@v1` ([intake paths](./tillr-intake-paths.md)). |
 
 ---
@@ -191,28 +189,14 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 | <a id="D-PD3"></a>`D-PD3` | **Designer's decision; the owner may overturn this.** Dedicated Step 1 intake items land their provisional document + roadmap link as their `final` deliverable commit so `tillr item sync` materializes `item-design-<slug>` (`seat = "design"`, `Express: false`) for Step 2, whereas mid-build `conflict-design` runs that create a new provisional design cut it onto `main` via `early` landing ([early design landing](./tillr-early-design-landing.md)). **Rejected:** keeping a single intake item open across both express Step 1 and ordinary-priority Step 2. | 2026-11-29, designer | [Section 3.1](#31-how-intake-enters-step-1-and-hands-off-to-step-2-d-pd3) | No (Task `pd3`) |
 | <a id="D-PD4"></a>`D-PD4` | **Designer's decision; the owner may overturn this.** While `<topic>.md` is provisional, `planDesignMirror` keeps `seat = "design"` (never `"plan"`), `planCompanionPlans` imports zero tasks from `<topic>-plan.md` (`--check-plan` refuses a `DECIDED` plan for a provisional parent), `design-zero-oq-stage-mismatch` exempts Step 1 provisional captures, and `planner.questionState` holds any dependent item naming `design_doc = <topic>.md` on `ReasonDesignProvisional = "design-provisional"` (`holdrules.go`). **Rejected:** letting `openDesignState` or `companion_sync.go` cut and run build tasks against unresearched Step 1 prose. | 2026-11-29, designer | [Section 3.2](#32-preventing-premature-planning-and-builds-before-step-2-d-pd4) | No (Tasks `pd1`, `pd2`) |
 | <a id="D-PD5"></a>`D-PD5` | **Designer's decision; the owner may overturn this.** Owner review comments on a provisional document serialize ahead of Step 2 via `ReasonDesignUnderComment` (`design-under-comment`), and if a non-`design` seat writes Step 1 ([`OQ-PD1`](#OQ-PD1) Option B), it never records `last_designers` so review comments always open a frontier `design`-seat desk session. **Rejected:** letting a mid-tier capture session become the sticky desk session for owner review comments. | 2026-11-29, designer | [Section 4](#4-edge-and-failure-modes) | No (Tasks `pd2`, `pd3`) |
+| <a id="OQ-PD1"></a>[`OQ-PD1`](#OQ-PD1) | **Owner ruling (Option B).** A dedicated mid-tier `provisional` capture seat writes Step 1 provisional design docs (bounded language transformation with the full verbatim `## Owner prompt` audit trail preserved for the designer in Step 2; never writes `last_designers` per [`D-PD5`](#D-PD5)): *"B for sure. this is lanugage transformation, and we will maintain the audit trail anywya for the designer."* | 2026-12-07, owner | [Section 2.3](#23-writer-path-oq-pd1-settled) | No (Tasks `pd1`, `pd3`) |
+| <a id="OQ-PD4"></a>[`OQ-PD4`](#OQ-PD4) | **Owner ruling (Option B).** Provisional design docs stay a tillr-only convention rather than modifying the shared `design-doc` skill across other repositories: *"It does have applicability everywhere, but I think this is a Tiller-only concept, because anywhere else we would just go right to the full design doc. So let's see if we can keep this in Tiller. Okay."* | 2026-12-07, owner | [Section 1](#1-the-provisional-state-and-its-contract) | No (no external skill change) |
 
 ---
 
 ## Open Questions
 
-1. 💬 **OQ-PD1: Who should write the quick first draft of a provisional design doc?**
-
-   Right now, only the frontier design seat is allowed to create or edit design docs, and it runs a multi-step research-and-write pass. For a quick provisional capture, we have three choices:
-
-   - **A — The design seat, in a single fast no-research pass.** Keeps the rule that only the design seat writes design docs; lands in roughly two to three minutes.
-   - **B — A cheaper, faster capture seat.** Lets a lighter model create the initial provisional file so capturing an idea never waits on frontier design quota, while leaving the real design pass and review comments on the design seat.
-   - **C — A foreground command run directly from your interactive session.** Fastest (about a minute, no drain wait), at the cost of adding a direct-write path outside the normal design lane.
-
-   <!-- vantage: question id=OQ-PD1 leaning="A first (or C when dictated live in an interactive session) — a single fast pass on the design seat keeps one writer rule for design docs, and a foreground command can be added later if two minutes still feels slow." -->
-
-   _Leaning:_ A first (or C when dictated live in an interactive session) — a single fast pass on the design seat keeps one writer rule for design docs, and a foreground command can be added later if two minutes still feels slow.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-PD2: Is `PROVISIONAL` a status-line marker under `stage: DESIGN`, or a new stage in `.vantage.toml`?**
+1. 💬 **OQ-PD2: Is `PROVISIONAL` a status-line marker under `stage: DESIGN`, or a new stage in `.vantage.toml`?**
 
    [`.vantage.toml`](../../.vantage.toml) declares seven stages; `ParseFrontmatter` in [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go) reads only YAML frontmatter scalars, and [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased by [`vantage.go`](../../tools/tillr/vantage/vantage.go)) reads `stage` from frontmatter or `vantage-check index --format json` without body prose.
 
@@ -228,9 +212,9 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-PD3: Once Step 1 has landed, when does Step 2 run?**
+2. 💬 **OQ-PD3: Once Step 1 has landed, when does Step 2 run?**
 
-   When Step 1 lands `<topic>.md` with a link in [`docs/tillr/roadmap.md`](../tillr/roadmap.md), `tillr item sync` creates `item-design-<slug>` (`seat = "design"`, `Express: false`), and `openDesignState` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) can either dispatch Step 2 at ordinary priority or hold it for the owner.
+   When Step 1 lands `<topic>.md` with a link in [`docs/tillr/roadmap.md`](../tillr/roadmap.md), `tillr item sync` creates `item-design-<slug>` (`seat = "design"`, `Express: false`), and `openDesignState` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) can either dispatch Step 2 at ordinary priority or hold it for the owner.
 
    - **A: queue Step 2 automatically at ordinary priority unless the intake filing sets `--provisional-only` (or the owner parks the entry in `## Icebox`).** Step 1 gives instant trunk visibility; Step 2 later researches the tree on idle ordinary capacity, promotes `<topic>.md`, and cuts `<topic>-plan.md` before resting on `question-open`.
    - **B: hold `item-design-<slug>` after Step 1 until the owner answers/comments on the initial questions or explicitly releases Step 2.** Saves frontier `design` spend on rough thoughts the owner wants to steer or drop before any tree research runs.
@@ -238,21 +222,6 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
    <!-- vantage: question id=OQ-PD3 leaning="A by default, with an intake flag (--provisional-only) for B — most dictated ideas want both instant trunk capture now and a worked design + companion plan when idle ordinary capacity frees up." -->
 
    _Leaning:_ A by default, with an intake flag (--provisional-only) for B — most dictated ideas want both instant trunk capture now and a worked design + companion plan when idle ordinary capacity frees up.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-PD4: Should "provisional design doc" be added to your shared `design-doc` skill across all repos, or stay a tillr-only convention?**
-
-   Right now, your shared `design-doc` skill expects every design doc to be fully researched and complete, and it summarizes away your original prompt over revisions. Provisional design docs deliberately skip upfront research and keep your original prompt verbatim until the doc is built.
-
-   - **A — Add provisional capture to the shared `design-doc` skill.** Every repo you use gets the same lightweight capture format and keeps your original prompt intact.
-   - **B — Keep it tillr-only.** Leave the shared `design-doc` skill unchanged and apply the provisional rules only inside tillr.
-
-   <!-- vantage: question id=OQ-PD4 leaning="A — capturing a rough idea quickly without losing the original prompt is useful in any repo, not just tillr." -->
-
-   _Leaning:_ A — capturing a rough idea quickly without losing the original prompt is useful in any repo, not just tillr.
 
    **Answer:**
 
