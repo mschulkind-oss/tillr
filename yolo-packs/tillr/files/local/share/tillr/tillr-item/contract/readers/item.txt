@@ -54,6 +54,7 @@ DefinitionBlockExists
 DefinitionBlockIDs
 DefinitionBody
 DefinitionBodyContent
+DesignAuditWaitSource
 Destination
 DocumentChangeNotice
 DocumentDependency
