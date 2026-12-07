@@ -203,6 +203,7 @@ func (a *sharedAnswers) get(ctx context.Context, r *store.Reader, key string, ex
 	stamp, err := readStoreStamp(r)
 	if err != nil {
 		// No stamp, no key: answer from a build that is not kept.
+		phase(ctx, "shared_cache", "bypass")
 		a.builds.Add(1)
 		if a.onBuild != nil {
 			a.onBuild()
@@ -224,6 +225,7 @@ func (a *sharedAnswers) get(ctx context.Context, r *store.Reader, key string, ex
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if slot.built && arrivalOf(ctx) <= slot.startedAfter {
+		phase(ctx, "shared_cache", "hit")
 		return slot.value, nil
 	}
 	fingerprint := ""
@@ -231,8 +233,10 @@ func (a *sharedAnswers) get(ctx context.Context, r *store.Reader, key string, ex
 		fingerprint = extra()
 	}
 	if slot.built && slot.stamp == stamp && slot.extra == fingerprint && depsUnchanged(slot.deps) {
+		phase(ctx, "shared_cache", "hit")
 		return slot.value, nil
 	}
+	phase(ctx, "shared_cache", "miss")
 	slot.built = false
 	started := arrivals.Load()
 	a.builds.Add(1)

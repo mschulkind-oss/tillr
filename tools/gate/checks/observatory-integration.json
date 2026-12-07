@@ -1,0 +1,30 @@
+{
+  "id": "observatory-integration",
+  "label": "tillr-view serve passes real-server Observatory integration and cross-surface invariants",
+  "command": [
+    "sh",
+    "-c",
+    "CGO_ENABLED=0 go -C tools/tillr-view test -count=1 -timeout 120s . -run '^TestObservatoryRealServerIntegration$'"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 300000,
+  "reads": [
+    "tools/gate/checks/observatory-integration.json",
+    "tools/tillr-view/",
+    "tools/tillr/",
+    "tools/tillr-item/",
+    "tools/tillr-drain/",
+    "tools/tillr-land/",
+    "tools/tillr-run/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/"
+  ],
+  "lane_gate_selects": [
+    "tools/tillr-view/"
+  ],
+  "tools": [
+    "sh",
+    "go"
+  ]
+}
