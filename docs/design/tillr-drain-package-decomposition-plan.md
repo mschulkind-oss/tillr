@@ -109,7 +109,7 @@ Implement `E10` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Seat:** `build`
 - **After:** `e09`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/triage && go -C tools/tillr-drain test ./drain -run '^Test(Classification|EveryHoldReason|HoldReasons)' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/triage && go -C tools/tillr-drain test ./drain -run '^Test(Classification|EveryReasonConstantHasAHoldRule|HoldRuleCheckFailsForAnUnlistedReason)' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/triage` compiles and passes `next_actor_test.go` at `// tillr-arch: layer=4` with zero `drain` imports and zero shared-file overlap with Task `e12`, and `drain/triage_bridge.go` passes `TestArchitecture`.
   - **c2:** All three `classification_scan_test.go` suites (`tools/gate`, `tools/tillr-gate`, and `tools/tillr-drain/drain`) and `hold_rules_test.go` pass against `internal/triage/obstacle_hold.go` and `internal/triage/obstacle_route.go`, with zero dropped `Test*` functions and clean `just format` + `just pack-sync`.
@@ -125,7 +125,7 @@ Implement `E12` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Seat:** `build`
 - **After:** `e09`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/lanepool && go -C tools/tillr-drain test ./drain -run '^Test(EveryHoldReason|HoldReasons)'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/lanepool && go -C tools/tillr-drain test ./drain -run '^Test(EveryReasonConstantHasAHoldRule|HoldRuleCheckFailsForAnUnlistedReason)$'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/lanepool` compiles and passes `preserved_lane_test.go` at `// tillr-arch: layer=4` with zero `drain` imports and zero shared files with `e10`, and `drain/lanepool_bridge.go` passes `TestArchitecture`.
   - **c2:** `hold_rules_test.go` passes with `Reason*` constants in `internal/lanepool`, zero `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
@@ -206,7 +206,7 @@ Implement `E15` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Seat:** `build`
 - **After:** `e14`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/judgesettle && go -C tools/tillr-drain test ./drain -run '^Test(EveryHoldReason|HoldReasons)'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/judgesettle && go -C tools/tillr-drain test ./drain -run '^Test(EveryReasonConstantHasAHoldRule|HoldRuleCheckFailsForAnUnlistedReason)$'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/judgesettle` owns `Candidate` and compiles and passes its unit tests at `// tillr-arch: layer=8` with zero `drain` or `fixerloop` imports and zero shared files with `e16`, and `drain/judgesettle_bridge.go` passes `TestArchitecture`.
   - **c2:** `hold_rules_test.go` passes with `Reason*` constants in `internal/judgesettle`, zero existing `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
@@ -268,7 +268,7 @@ Implement `E20` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Seat:** `build`
 - **After:** `e18`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/planner && go -C tools/tillr-drain test ./drain -run '^Test(EveryHoldReason|HoldReasons|WholeLog|Classification)' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/planner && go -C tools/tillr-drain test ./drain -run '^Test(Classification|EveryReasonConstantHasAHoldRule|HoldRuleCheckFailsForAnUnlistedReason|APlanApplicationReadsNoWholeLogUnderTheWriteLock|EveryFoldReadsTheKindsItSelects|EveryFoldReadsTheKindsItSelectsFollowsFoldHelpers|APlanReadsTheLogABoundedNumberOfTimes|AnApplicationFoldsPendingHistoryWithoutBlockingAnotherWriter|AnApplicationThreadsPendingHistoryToParallelAvailability|PendingHistoryHeadTracksOnlyFoldedKinds|AnApplicationSkipsStalePendingHistory|NoPassQueryCorrelatesTheEventsWithEachRun|SelectedEventCacheDoesNotRetainUnselectedWorkerRecords)' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/planner` owns `Plan`, `Decision`, `Pass`, and `pendingWork`/`readPending`/`foldPendingHistory`, compiles and passes its loop-free unit tests (`planner_test.go`) at `// tillr-arch: layer=11` with zero `drain` or `remotepush` imports, and `drain/planner_bridge.go` passes `TestArchitecture`.
   - **c2:** All `6` coupled test files (`18` `Test*` functions) remain unchanged in `drain/`, all three `classification_scan_test.go` suites, `hold_rules_test.go`, and `whole_log_test.go` pass, zero `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
@@ -299,7 +299,7 @@ Implement `E22` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Seat:** `build`
 - **After:** `e19`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/whyview && go -C tools/tillr-drain test ./drain -run '^Test(WholeLog|EveryHoldReason|HoldReasons)'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/whyview && go -C tools/tillr-drain test ./drain -run '^Test(EveryReasonConstantHasAHoldRule|HoldRuleCheckFailsForAnUnlistedReason|APlanApplicationReadsNoWholeLogUnderTheWriteLock|EveryFoldReadsTheKindsItSelects|EveryFoldReadsTheKindsItSelectsFollowsFoldHelpers|APlanReadsTheLogABoundedNumberOfTimes|AnApplicationFoldsPendingHistoryWithoutBlockingAnotherWriter|AnApplicationThreadsPendingHistoryToParallelAvailability|PendingHistoryHeadTracksOnlyFoldedKinds|AnApplicationSkipsStalePendingHistory|NoPassQueryCorrelatesTheEventsWithEachRun|SelectedEventCacheDoesNotRetainUnselectedWorkerRecords)$'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/whyview` compiles and passes all `3` moved test files (`6` `Test*` functions) at `// tillr-arch: layer=13` with zero `drain` imports, and `whole_log_test.go` covers `tools/tillr-drain/internal/whyview/why.go`.
   - **c2:** `tools/tillr-drain/architecture_test.go` enforces `len(drainAllowlist) <= 45` (matching only live non-bridge coordinator `.go` files in `drain/`), `maxLoopFields <= 45`, and `maxLoopMutexes <= 8`, with `TestArchitecture` passing in `< 0.2 s`, zero dropped `Test*` functions across `tools/tillr-drain/...`, and clean `just format` + `just pack-sync`.
