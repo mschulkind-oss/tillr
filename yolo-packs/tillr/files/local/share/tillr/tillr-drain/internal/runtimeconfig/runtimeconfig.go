@@ -34,15 +34,13 @@ const (
 )
 
 // InterruptIntakeSources is the canonical intake_source filter for interrupt-driven mode,
-// permitting ad-hoc requests, ideas, comments, document triage, splits, and generated repairs
-// while leaving roadmap-synced designs and companion-plan tasks paused.
+// permitting ad-hoc requests, ideas, comments, and document triage while leaving unreferenced
+// roadmap-synced designs, companion-plan tasks, unattached splits, and non-safety generated work paused.
 var InterruptIntakeSources = []string{
 	definition.IntakeSourceRequest,
 	definition.IntakeSourceIdea,
 	definition.IntakeSourceComment,
 	definition.IntakeSourceDocTriage,
-	definition.IntakeSourceSplit,
-	definition.IntakeSourceGenerated,
 }
 
 // Keys lists every operator-settable key in display order.

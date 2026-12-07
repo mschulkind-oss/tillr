@@ -28,7 +28,7 @@ func dispatchScopeFace(args []string) int {
 	fs := newFlagSet("dispatch-scope")
 	root := fs.String("root", ".", "the repository whose dispatch intake-source filter should be read or changed")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
-	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause roadmap sync-design/sync-plan/sync-block items; run request, idea, comment, doc-triage, split, and generated repairs)")
+	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause unreferenced roadmap sync-design/sync-plan/sync-block items and slow-check-* drift items; run request, idea, comment, doc-triage, safety repairs, and their transitive dependency/descendant closure)")
 	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors")
 	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter so all doors dispatch")
 	status := fs.Bool("status", false, "print the active dispatch intake-source filter")
@@ -131,7 +131,7 @@ func dispatchScopeFace(args []string) int {
 	if out.Mode == "all" {
 		fmt.Println("dispatch-scope: all intake sources enabled (no filter active)")
 	} else {
-		fmt.Printf("dispatch-scope: scoped to %s (generated repairs always enabled)\n", strings.Join(out.Sources, ", "))
+		fmt.Printf("dispatch-scope: scoped to %s (safety repairs and dependency/descendant closure enabled)\n", strings.Join(out.Sources, ", "))
 	}
 	return record.ExitOK
 }

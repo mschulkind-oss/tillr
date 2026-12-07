@@ -775,6 +775,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
 	var dispatchSources []string
+	var followups map[string][]string
 	exclByID := ExclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -796,6 +797,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		dispatchSources, err = runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
+		}
+		if len(dispatchSources) > 0 {
+			followups, err = readFollowupTargets(r)
+			if err != nil {
+				return err
+			}
 		}
 		_ = r.QueryRow(`SELECT value FROM meta WHERE key = ?`, item.CharterSyncErrorMetaKey).Scan(&charterSyncError)
 		return nil
@@ -850,19 +857,21 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	for i, row := range items {
 		itemOrder[row.ItemID] = i
 	}
+	var dispatchScopeSet map[string]bool
+	var admittedByDispatchScope map[string]bool
+	if len(dispatchSources) > 0 {
+		dispatchScopeSet = make(map[string]bool, len(dispatchSources))
+		for _, src := range dispatchSources {
+			dispatchScopeSet[src] = true
+		}
+		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, edges, splitParts, followups)
+	}
 	cycleBreaks := 0
 	for {
 		clear(maskedWorkers)
 		owners := make(map[string]string, len(deskOwners))
 		for lane, owner := range deskOwners {
 			owners[lane] = owner
-		}
-		var dispatchScopeSet map[string]bool
-		if len(dispatchSources) > 0 {
-			dispatchScopeSet = make(map[string]bool, len(dispatchSources))
-			for _, src := range dispatchSources {
-				dispatchScopeSet[src] = true
-			}
 		}
 		p := &planner{
 			Definition:          &def,
@@ -893,12 +902,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
-			unproved:              unproved,
-			liveFailed:            liveFailed,
-			releaseMode:           releaseState.Enabled,
-			releaseCutoff:         releaseState.Cutoff,
-			dispatchIntakeSources: dispatchScopeSet,
-			DesignHistory:         designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
+			unproved:                unproved,
+			liveFailed:              liveFailed,
+			releaseMode:             releaseState.Enabled,
+			releaseCutoff:           releaseState.Cutoff,
+			dispatchIntakeSources:   dispatchScopeSet,
+			admittedByDispatchScope: admittedByDispatchScope,
+			DesignHistory:           designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
 		if details != nil {
@@ -2278,15 +2288,16 @@ type Planner struct {
 	Items         []ItemRow
 	ClassifyCheck func(checkresult.Observation) checkresult.Result
 	// Shadow evaluation shares routing without consuming lanes, desks or forks.
-	captureStart          func(ItemRow, Decision) error
-	WorkerLanes           map[string]string
-	RetryLaneWait         map[string]bool // only populated for why, in the final planning round
-	MaskedWorkers         map[string]Decision
-	Definition            *definition.Definition
-	charterSyncError      string
-	releaseMode           bool
-	releaseCutoff         *heavy.ReleaseCutoff
-	dispatchIntakeSources map[string]bool
+	captureStart            func(ItemRow, Decision) error
+	WorkerLanes             map[string]string
+	RetryLaneWait           map[string]bool // only populated for why, in the final planning round
+	MaskedWorkers           map[string]Decision
+	Definition              *definition.Definition
+	charterSyncError        string
+	releaseMode             bool
+	releaseCutoff           *heavy.ReleaseCutoff
+	dispatchIntakeSources   map[string]bool
+	admittedByDispatchScope map[string]bool
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
 	commentHolds   map[string]string
@@ -2557,21 +2568,116 @@ func effectiveItemIntakeSource(item ItemRow) string {
 	}
 }
 
+func isSafetyRepairItem(itemID string) bool {
+	if drainmodel.IsSlowCheckItem(itemID) {
+		return false
+	}
+	return drainmodel.IsTrunkFixer(itemID) ||
+		drainmodel.IsDefectItem(itemID) ||
+		drainmodel.IsFlakyRepairItem(itemID) ||
+		drainmodel.IsHeavyRepairItem(itemID) ||
+		drainmodel.IsRemoteSyncItem(itemID) ||
+		drainmodel.IsReleaseStabilizationItem(itemID)
+}
+
+func readFollowupTargets(r *store.Reader) (map[string][]string, error) {
+	hasFollowups, err := runhistory.TableExists(r, "item_followups")
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	if !hasFollowups {
+		return nil, nil
+	}
+	rows, err := r.Query(`SELECT source_item_id, target_item_id FROM item_followups WHERE target_item_id IS NOT NULL AND target_item_id != '' ORDER BY source_item_id, target_item_id`)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	defer rows.Close()
+	out := make(map[string][]string)
+	for rows.Next() {
+		var srcID, targetID string
+		if err := rows.Scan(&srcID, &targetID); err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		out[srcID] = append(out[srcID], targetID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	return out, nil
+}
+
+func computeDispatchScopeAdmitted(
+	def definition.Definition,
+	items []ItemRow,
+	states map[string]string,
+	dispatchScopeSet map[string]bool,
+	edges map[string][]itemEdge,
+	splitParts map[string]item.SplitPartMembership,
+	followups map[string][]string,
+) map[string]bool {
+	if len(dispatchScopeSet) == 0 {
+		return nil
+	}
+	admitted := make(map[string]bool)
+	var queue []string
+	admit := func(id string) {
+		if id == "" || admitted[id] {
+			return
+		}
+		state, ok := states[id]
+		if !ok || docintake.FinishedState(def, state) {
+			return
+		}
+		admitted[id] = true
+		queue = append(queue, id)
+	}
+
+	splitChildren := make(map[string][]string)
+	for childID, membership := range splitParts {
+		splitChildren[membership.ParentID] = append(splitChildren[membership.ParentID], childID)
+	}
+
+	for _, it := range items {
+		if docintake.FinishedState(def, it.State) {
+			continue
+		}
+		if isSafetyRepairItem(it.ItemID) {
+			admit(it.ItemID)
+			continue
+		}
+		if src := effectiveItemIntakeSource(it); src != "" && dispatchScopeSet[src] {
+			admit(it.ItemID)
+		}
+	}
+
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+
+		for _, edge := range edges[cur] {
+			if edge.Kind == "" || edge.Kind == item.EdgeKindBlockedBy || edge.Kind == item.EdgeKindAfter {
+				admit(edge.Target)
+			}
+		}
+		for _, childID := range splitChildren[cur] {
+			admit(childID)
+		}
+		for _, targetID := range followups[cur] {
+			admit(targetID)
+		}
+	}
+	return admitted
+}
+
 func (p *planner) heldByDispatchScope(item ItemRow) string {
 	if len(p.dispatchIntakeSources) == 0 {
 		return ""
 	}
-	if item.IntakeSource == definition.IntakeSourceGenerated ||
-		strings.HasPrefix(item.ItemID, "fixer-") ||
-		strings.HasPrefix(item.ItemID, drainmodel.DefectItemPrefix) ||
-		triage.IsGeneratedRepair(item.ItemID) ||
-		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
+	if p.admittedByDispatchScope[item.ItemID] {
 		return ""
 	}
 	src := effectiveItemIntakeSource(item)
-	if src != "" && p.dispatchIntakeSources[src] {
-		return ""
-	}
 	if src == "" {
 		return drainmodel.ReasonIntakeSourcePaused
 	}

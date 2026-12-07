@@ -104,10 +104,16 @@ automatically).
 
 ### 1.7 Interrupt-driven dispatch scope
 *Settled 2026-12-07.* When operating in interrupt-driven ticket mode, the whale configures
-`dispatch_intake_sources` via `tillr-drain dispatch-scope --interrupt` so roadmap-derived items
-(`sync-design`, `sync-plan`, `sync-block`) remain `parked` under `intake-source-paused` while
-external-ticket work (`request`, `idea`, `comment`, `doc-triage`, `split`) and generated trunk
-repairs (`generated`) run normally on both ordinary and express lanes.
+`dispatch_intake_sources` via `tillr-drain dispatch-scope --interrupt` (`request`, `idea`,
+`comment`, `doc-triage`). On each `Plan` pass, the planner computes a fixed-point admitted set:
+non-terminal items matching those sources plus safety repairs (`fixer-*`, `defect-*`,
+`flaky-repair-*`, `heavy-repair-*`, `remote-sync-*`, and release-stabilization items, excluding
+`slow-check-*`) form the seeds, and the closure transitively pulls in upstream `item_edges`
+(`blocked_by` and `after`) prerequisites (including roadmap `sync-design`, `sync-plan`, and
+`sync-block` items needed to deliver an admitted item) as well as downstream `item_splits`
+children and `item_followups` targets of admitted items. Unreferenced roadmap items, splits of
+paused roadmap parents, and `slow-check-*` drift items remain `parked` under `intake-source-paused`
+unless `generated` is explicitly added.
 
 - **Idle berths with paused roadmap work are healthy:** While `dispatch_intake_sources` excludes
   roadmap doors, zero active workers with zero in-scope ready items is the intended steady state —

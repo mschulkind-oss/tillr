@@ -68,6 +68,11 @@ func TestSetReadAndResetDispatchIntakeSources(t *testing.T) {
 		t.Fatalf("initial ReadDispatchIntakeSources = %v, want empty", got)
 	}
 
+	wantInterrupt := []string{"request", "idea", "comment", "doc-triage"}
+	if !slices.Equal(InterruptIntakeSources, wantInterrupt) {
+		t.Fatalf("InterruptIntakeSources = %v, want %v", InterruptIntakeSources, wantInterrupt)
+	}
+
 	at := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	changed, err := Set(ctx, storePath, DispatchIntakeSources, InterruptIntakeSources, "whale", at, false)
 	if err != nil || !changed {

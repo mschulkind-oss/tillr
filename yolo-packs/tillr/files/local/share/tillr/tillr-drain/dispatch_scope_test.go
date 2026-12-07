@@ -49,8 +49,9 @@ func TestDispatchScopeFaceRoundTripAndConfigReset(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode != "scoped" || !st.Changed || !slices.Equal(st.Sources, runtimeconfig.InterruptIntakeSources) {
-		t.Fatalf("interrupt output = %+v, want scoped %v", st, runtimeconfig.InterruptIntakeSources)
+	wantInterrupt := []string{"request", "idea", "comment", "doc-triage"}
+	if st.Mode != "scoped" || !st.Changed || !slices.Equal(st.Sources, wantInterrupt) {
+		t.Fatalf("interrupt output = %+v, want scoped %v", st, wantInterrupt)
 	}
 
 	cfg := configJSON(t, root, storePath)[runtimeconfig.DispatchIntakeSources]
@@ -58,7 +59,7 @@ func TestDispatchScopeFaceRoundTripAndConfigReset(t *testing.T) {
 		t.Fatalf("config dispatch_intake_sources = %+v, want operator", cfg)
 	}
 	code, text := runConfigFace(t, "--root", root, "--store", storePath)
-	if code != 0 || !strings.Contains(text, "dispatch_intake_sources request, idea, comment, doc-triage, split, generated") {
+	if code != 0 || !strings.Contains(text, "dispatch_intake_sources request, idea, comment, doc-triage") {
 		t.Fatalf("config text exit %d:\n%s", code, text)
 	}
 

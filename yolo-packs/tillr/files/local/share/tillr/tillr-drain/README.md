@@ -655,7 +655,7 @@ interrupted, or a claim staging cancelled, does not count as that run.
 seat. Queue planning places trunk fixers first, then rewrites, then ordinary items, keeping
 rank order within each group. When every offered lane is occupied, a trunk fixer or a
 remote-sync item is dispatched to `desk-trunk-fixer`, a lane only those items use, one at a
-time (`lane == "desk-trunk-fixer"` in [`drain/plan.go`](./drain/plan.go)). The original waits with `awaits-rewrite` until the rewrite
+time (`lane == "desk-trunk-fixer"` in [`internal/planner/plan.go`](./internal/planner/plan.go)). The original waits with `awaits-rewrite` until the rewrite
 lands or its block passes the prose check. When the original has more than eight criteria,
 its rewrite waits on the owner with `prose-criteria-count`.
 
@@ -1209,12 +1209,12 @@ running.
 
 `tillr drain dispatch-scope --root .` scopes which `items.intake_source` doors may dispatch:
 
-- `--interrupt`: sets `dispatch_intake_sources` to `request, idea, comment, doc-triage, split, generated`, parking roadmap-synced items (`sync-design`, `sync-plan`, `sync-block`) under `intake-source-paused` (`parked`) while ticket-derived requests, ideas, and generated trunk repairs run normally across both ordinary and express lanes.
-- `--sources <csv>`: sets an explicit comma-separated list of allowed `intake_source` doors.
+- `--interrupt`: sets `dispatch_intake_sources` to `request, idea, comment, doc-triage`. Each `Plan` pass computes a fixed-point admitted set seeded by non-terminal items matching those sources plus safety repairs (`fixer-*`, `defect-*`, `flaky-repair-*`, `heavy-repair-*`, `remote-sync-*`, and release-stabilization items, excluding `slow-check-*`), then transitively pulls in upstream `item_edges` (`blocked_by` and `after`) prerequisites (including `sync-design`, `sync-plan`, and `sync-block` roadmap items needed to deliver an admitted item) and downstream `item_splits` children and `item_followups` targets of admitted items. Unreferenced roadmap items and splits of paused roadmap parents stay `parked` under `intake-source-paused`, and `slow-check-*` drift items stay paused unless `generated` is explicitly added.
+- `--sources <csv>`: sets an explicit comma-separated list of allowed `intake_source` doors (with the same safety-repair seeds and transitive dependency/descendant closure).
 - `--all` (or `tillr drain config --root . --reset dispatch`): clears the override so all doors dispatch again.
 - `--status` (with optional `--json`): prints the active filter without changing it.
 
-Loop-generated trunk repairs (`generated`, `fixer-*`, `defect-*`, and stabilization items) remain exempt so trunk health repairs can always run.
+Safety and trunk repairs (`fixer-*`, `defect-*`, `flaky-repair-*`, `heavy-repair-*`, `remote-sync-*`, and stabilization items) remain unconditionally seeded so trunk health repairs can always run, while `slow-check-*` drift maintenance respects `dispatch_intake_sources`.
 
 ### Changing the ordinary lane count with work in flight
 
