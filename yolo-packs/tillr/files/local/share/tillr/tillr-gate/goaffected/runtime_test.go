@@ -2685,7 +2685,7 @@ func TestGoAffectedSharesTestBinCacheAndPreservesPureGoCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	var src strings.Builder
-	src.WriteString(`package example_test
+	fmt.Fprintf(&src, `package example_test
 import (
 	"os"
 	"os/exec"
@@ -2696,13 +2696,14 @@ import (
 )
 
 var cliBin = testbin.New("samplecli", ".", "./cmd/samplecli")
+var testNonce = %q
 
 func TestMain(m *testing.M) {
 	code := m.Run()
 	cliBin.Cleanup()
 	os.Exit(code)
 }
-`)
+`, freshNonce(t))
 	for i := 0; i < 24; i++ {
 		fmt.Fprintf(&src, "func TestPure%02d(t *testing.T) {}\n", i)
 	}
@@ -2723,7 +2724,7 @@ func TestMain(m *testing.M) {
 		t.Fatal(err)
 	}
 
-	goCache := filepath.Join(tmp, "gocache")
+	goCache := sharedGocache(t)
 	t.Setenv("GOCACHE", goCache)
 
 	// Run 1 with durable1: pure-Go subset runs without building CLI.

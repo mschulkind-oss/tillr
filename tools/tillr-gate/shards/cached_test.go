@@ -54,6 +54,7 @@ func runGit(t *testing.T, dir string, args ...string) {
 }
 
 func TestCachedSubThresholdRunsSingleGroupAndHitsAcrossWorktrees(t *testing.T) {
+	t.Parallel()
 	root := requireTempDir(t)
 	repo := filepath.Join(root, "wt-repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -316,6 +317,7 @@ func TestCachedLargePackageShardsWithFormulaAndHitsOnRepeat(t *testing.T) {
 }
 
 func TestCachedEdgeDigestInvalidationAndCLIEdgeDigest(t *testing.T) {
+	t.Parallel()
 	root := requireTempDir(t)
 	repo := filepath.Join(root, "edge-repo")
 	for _, rel := range []string{
@@ -438,6 +440,7 @@ func TestApp(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 }
 
 func TestCachedFailureFormattingAndRunIDRefusal(t *testing.T) {
+	t.Parallel()
 	root := requireTempDir(t)
 	mod := filepath.Join(root, "failmod")
 	if err := os.MkdirAll(mod, 0o755); err != nil {

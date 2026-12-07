@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -9,8 +10,12 @@ import (
 
 func TestVersion(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tillr-gate")
-	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	data, err := os.ReadFile(gateBin)
+	if err != nil {
+		t.Fatalf("read gateBin: %v", err)
+	}
+	if err := os.WriteFile(exe, data, 0o755); err != nil {
+		t.Fatalf("copy gateBin: %v", err)
 	}
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {

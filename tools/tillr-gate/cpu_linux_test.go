@@ -141,6 +141,7 @@ func TestProcessAccountingReapBetweenReads(t *testing.T) {
 func TestProcessAccountingFallbackProgress(t *testing.T) {
 	for _, mode := range []string{"silent", "cpu", "output", "children", "tiny-children", "discarded-children", "threads"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			log, err := os.CreateTemp(scratch(t, "fallback-progress"), "output")
 			if err != nil {
 				t.Fatal(err)
@@ -149,29 +150,29 @@ func TestProcessAccountingFallbackProgress(t *testing.T) {
 			code := `import os,signal,sys,time,threading
 mode = sys.argv[1]
 def burn():
-    end = time.monotonic() + .04
+    end = time.monotonic() + .02
     while time.monotonic() < end: pass
 if mode == 'silent': signal.pause()
 if mode == 'discarded-children': signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-for n in range(45):
+for n in range(20):
     if mode in ('children', 'tiny-children', 'discarded-children'):
         pid = os.fork()
         if pid == 0:
             if mode == 'tiny-children':
-                end = time.monotonic() + .001
+                end = time.monotonic() + .002
                 while time.monotonic() < end: pass
             else: burn()
             os._exit(0)
         if mode != 'discarded-children': os.waitpid(pid, 0)
-        if mode == 'tiny-children': time.sleep(.04)
-        elif mode == 'discarded-children': time.sleep(.05)
+        if mode == 'tiny-children': time.sleep(.02)
+        elif mode == 'discarded-children': time.sleep(.02)
     elif mode == 'threads':
         thread = threading.Thread(target=burn)
         thread.start()
         thread.join()
     elif mode == 'output':
         print(n, flush=True)
-        time.sleep(.04)
+        time.sleep(.02)
     else: burn()
 `
 			cmd := exec.Command("python3", "-c", code, mode)
@@ -187,7 +188,7 @@ for n in range(45):
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			sources := &watchSources{Context: ctx, Sample: sampler, Ticks: func() (<-chan time.Time, func()) {
-				ticker := time.NewTicker(10 * time.Millisecond)
+				ticker := time.NewTicker(2 * time.Millisecond)
 				return ticker.C, ticker.Stop
 			}}
 			err, state := watchCommand(cmd, log, sources)
@@ -288,7 +289,7 @@ func TestNeitherCPUSourceDisablesDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	cmd := exec.Command("python3", "-c", "import time; time.sleep(.8)")
+	cmd := exec.Command("python3", "-c", "import time; time.sleep(.2)")
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	sampler, closer, err := startWithProcessAccounting(cmd, "/proc")

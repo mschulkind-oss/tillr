@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -45,13 +47,41 @@ func initTestRepo(t *testing.T, dir string) (string, string) {
 	return base, head
 }
 
+var (
+	cachedGateMainOnce sync.Once
+	cachedGateMainBin  string
+	cachedGateMainErr  error
+)
+
 func buildTillrGateBinary(t *testing.T) string {
 	t.Helper()
+	cachedGateMainOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-gate-main-bin-*")
+		if err != nil {
+			cachedGateMainErr = err
+			return
+		}
+		bin := filepath.Join(dir, "tillr-gate")
+		cmd := exec.Command("go", "build", "-o", bin, ".")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			cachedGateMainErr = fmt.Errorf("build tillr-gate: %v: %s", err, out)
+			return
+		}
+		cachedGateMainBin = bin
+	})
+	if cachedGateMainErr != nil {
+		t.Fatal(cachedGateMainErr)
+	}
 	bin := filepath.Join(t.TempDir(), "tillr-gate")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	out, err := cmd.CombinedOutput()
+	if err := os.Link(cachedGateMainBin, bin); err == nil {
+		return bin
+	}
+	data, err := os.ReadFile(cachedGateMainBin)
 	if err != nil {
-		t.Fatalf("build tillr-gate: %v: %s", err, out)
+		t.Fatalf("read cached tillr-gate: %v", err)
+	}
+	if err := os.WriteFile(bin, data, 0o755); err != nil {
+		t.Fatalf("copy cached tillr-gate: %v", err)
 	}
 	return bin
 }

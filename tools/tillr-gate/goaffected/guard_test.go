@@ -426,8 +426,8 @@ func TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled(t *testin
 	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Keep the 60-sample threshold and accelerate the sample interval so 60 samples take ~1.5s.
-	watchdogSrc := "package main\nimport \"time\"\nconst WatchdogSampleInterval = 25 * time.Millisecond\nconst WatchdogSilentSamples = 60\n"
+	// Keep a 30-sample threshold and accelerate the sample interval so 30 samples take ~300ms.
+	watchdogSrc := "package main\nimport \"time\"\nconst WatchdogSampleInterval = 10 * time.Millisecond\nconst WatchdogSilentSamples = 30\n"
 	if err := os.WriteFile(filepath.Join(repo, "tools", "tillr-gate", "watchdog.go"), []byte(watchdogSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func TestStalledBinaryBlocksForever(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Busy binary: burns CPU past the 60-sample window (~2.5s > ~1.5s) and exits 0.
+	// 2. Busy binary: burns CPU past the 30-sample window (~600ms > ~300ms) and exits 0.
 	busyDir := filepath.Join(repo, "tools", "tillr-busy-cpu")
 	if err := os.WriteFile(filepath.Join(busyDir, "go.mod"), []byte(fmt.Sprintf("module %s\n\ngo 1.22\n", busyPkg)), 0o644); err != nil {
 		t.Fatal(err)
@@ -468,7 +468,7 @@ import (
 )
 func TestBusyBinaryKeepsRunning(t *testing.T) {
 	end := time.Now()
-	end = end.Add(2500 * time.Millisecond)
+	end = end.Add(600 * time.Millisecond)
 	var sink uint64
 	for time.Now().Before(end) {
 		for i := 0; i < 10000; i++ {
@@ -494,7 +494,7 @@ import (
 	"testing"
 )
 func TestBusyChildKeepsParentAlive(t *testing.T) {
-	cmd := exec.Command("python3", "-c", "import time; end = time.monotonic() + 2.5\nwhile time.monotonic() < end: pass")
+	cmd := exec.Command("python3", "-c", "import time; end = time.monotonic() + 0.6\nwhile time.monotonic() < end: pass")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child failed: %v: %s", err, out)
 	}
@@ -508,53 +508,64 @@ func TestBusyChildKeepsParentAlive(t *testing.T) {
 	precompileGoTest(t, busyDir, gocache)
 	precompileGoTest(t, childDir, gocache)
 
-	durable := filepath.Join(tmpPath, "durable")
-	if err := os.MkdirAll(durable, 0o755); err != nil {
-		t.Fatal(err)
+	mkEnv := func(name string) []string {
+		durable := filepath.Join(tmpPath, "durable-"+name)
+		if err := os.MkdirAll(durable, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return withEnvOverrides(os.Environ(), map[string]string{
+			"YOLO_DURABLE_DIR": durable,
+			"GOCACHE":          gocache,
+		})
 	}
-	env := withEnvOverrides(os.Environ(), map[string]string{
-		"YOLO_DURABLE_DIR": durable,
-		"GOCACHE":          gocache,
+
+	t.Run("stall", func(t *testing.T) {
+		t.Parallel()
+		stallCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-stall-sigquit/stall_test.go")
+		stallCmd.Env = mkEnv("stall")
+		stallOutBytes, stallErr := stallCmd.CombinedOutput()
+		stallOut := string(stallOutBytes)
+		if stallErr == nil {
+			t.Fatalf("expected stalled binary to fail, got exit 0:\n%s", stallOut)
+		}
+		for _, want := range []string{"SIGQUIT: quit", "goroutine ", "TestStalledBinaryBlocksForever"} {
+			if !strings.Contains(stallOut, want) {
+				t.Fatalf("expected %q in stalled output:\n%s", want, stallOut)
+			}
+		}
 	})
 
-	stallCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-stall-sigquit/stall_test.go")
-	stallCmd.Env = env
-	stallOutBytes, stallErr := stallCmd.CombinedOutput()
-	stallOut := string(stallOutBytes)
-	if stallErr == nil {
-		t.Fatalf("expected stalled binary to fail, got exit 0:\n%s", stallOut)
-	}
-	for _, want := range []string{"SIGQUIT: quit", "goroutine ", "TestStalledBinaryBlocksForever"} {
-		if !strings.Contains(stallOut, want) {
-			t.Fatalf("expected %q in stalled output:\n%s", want, stallOut)
+	t.Run("busy", func(t *testing.T) {
+		t.Parallel()
+		busyCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-busy-cpu/busy_test.go")
+		busyCmd.Env = mkEnv("busy")
+		busyOutBytes, busyErr := busyCmd.CombinedOutput()
+		busyOut := string(busyOutBytes)
+		if busyErr != nil {
+			t.Fatalf("expected busy binary to pass: %v\n%s", busyErr, busyOut)
 		}
-	}
+		if strings.Contains(busyOut, "SIGQUIT") {
+			t.Fatalf("unexpected SIGQUIT in busy output:\n%s", busyOut)
+		}
+		if !strings.Contains(busyOut, fmt.Sprintf("go-affected: pass %s TestBusyBinaryKeepsRunning ", busyPkg)) {
+			t.Fatalf("missing pass line in busy output:\n%s", busyOut)
+		}
+	})
 
-	busyCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-busy-cpu/busy_test.go")
-	busyCmd.Env = env
-	busyOutBytes, busyErr := busyCmd.CombinedOutput()
-	busyOut := string(busyOutBytes)
-	if busyErr != nil {
-		t.Fatalf("expected busy binary to pass: %v\n%s", busyErr, busyOut)
-	}
-	if strings.Contains(busyOut, "SIGQUIT") {
-		t.Fatalf("unexpected SIGQUIT in busy output:\n%s", busyOut)
-	}
-	if !strings.Contains(busyOut, fmt.Sprintf("go-affected: pass %s TestBusyBinaryKeepsRunning ", busyPkg)) {
-		t.Fatalf("missing pass line in busy output:\n%s", busyOut)
-	}
-
-	childCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-busy-child/child_test.go")
-	childCmd.Env = env
-	childOutBytes, childErr := childCmd.CombinedOutput()
-	childOut := string(childOutBytes)
-	if childErr != nil {
-		t.Fatalf("expected busy-child binary to pass: %v\n%s", childErr, childOut)
-	}
-	if strings.Contains(childOut, "SIGQUIT") {
-		t.Fatalf("unexpected SIGQUIT in busy-child output:\n%s", childOut)
-	}
-	if !strings.Contains(childOut, fmt.Sprintf("go-affected: pass %s TestBusyChildKeepsParentAlive ", childPkg)) {
-		t.Fatalf("missing pass line in busy-child output:\n%s", childOut)
-	}
+	t.Run("busy-child", func(t *testing.T) {
+		t.Parallel()
+		childCmd := exec.Command(tillrGateBin, "go-affected", "--root", repo, "--changed", "tools/tillr-busy-child/child_test.go")
+		childCmd.Env = mkEnv("child")
+		childOutBytes, childErr := childCmd.CombinedOutput()
+		childOut := string(childOutBytes)
+		if childErr != nil {
+			t.Fatalf("expected busy-child binary to pass: %v\n%s", childErr, childOut)
+		}
+		if strings.Contains(childOut, "SIGQUIT") {
+			t.Fatalf("unexpected SIGQUIT in busy-child output:\n%s", childOut)
+		}
+		if !strings.Contains(childOut, fmt.Sprintf("go-affected: pass %s TestBusyChildKeepsParentAlive ", childPkg)) {
+			t.Fatalf("missing pass line in busy-child output:\n%s", childOut)
+		}
+	})
 }

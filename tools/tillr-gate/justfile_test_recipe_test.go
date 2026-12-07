@@ -28,10 +28,7 @@ func recipeBlock(t *testing.T) string {
 // its combined output.
 func runRecipe(t *testing.T, root string) (string, error) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "tillr-gate")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	bin := buildTillrGateBinary(t)
 	block := strings.ReplaceAll(recipeBlock(t), "go run -C tools/tillr-gate .", bin)
 	script := "set -euo pipefail\nset -- -v\nfor dir in tools/m; do\nif true; then\n" + block + "fi\ndone\n"
 	cmd := exec.Command("bash", "-c", script)
