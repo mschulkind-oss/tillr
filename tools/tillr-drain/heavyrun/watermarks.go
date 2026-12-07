@@ -280,17 +280,38 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 	if err != nil {
 		return "", err
 	}
-	if old == oldestSHA {
-		return "", nil
-	}
-	if old != "" {
+	isAnc := true
+	if old != "" && old != oldestSHA {
 		anc, ancErr := fixer.TrunkAncestor(ctx, root, old, oldestSHA)
 		if ancErr != nil || !anc {
-			return "", nil
+			isAnc = false
 		}
 	}
+	tipSHA := ""
+	if len(commits) > 0 {
+		tipSHA = commits[0]
+	}
+	tr, stepErr := heavy.Step(
+		ctx,
+		heavy.GreenRefStateForCommit(old, tipSHA, isAnc),
+		heavy.EventAdvanceGreenRef,
+		heavy.AdvanceGreenRefInput{
+			OldGreen:        old,
+			CandidateGreen:  oldestSHA,
+			TipCommit:       tipSHA,
+			IsAncestorOfOld: isAnc,
+		},
+		heavy.DefaultHandlers{},
+	)
+	if stepErr != nil {
+		return "", stepErr
+	}
+	advOut, _ := tr.Output.(heavy.AdvanceGreenRefOutput)
+	if !advOut.ShouldAdvance {
+		return "", nil
+	}
 
-	treeSHA, err := heavy.GitOutput(ctx, root, "rev-parse", oldestSHA+"^{tree}")
+	treeSHA, err := heavy.GitOutput(ctx, root, "rev-parse", advOut.TargetCommit+"^{tree}")
 	if err != nil {
 		return "", err
 	}
@@ -298,25 +319,21 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 		now = time.Now()
 	}
 	proof := heavy.GreenProof{
-		Commit:   oldestSHA,
+		Commit:   advOut.TargetCommit,
 		ProvedAt: now.UTC(),
 		Passed:   requiredIDs,
 		TreeSHA:  strings.TrimSpace(treeSHA),
 	}
-	if err := PublishHeavyJSON(dir, "green-"+oldestSHA+".json", proof); err != nil {
+	if err := PublishHeavyJSON(dir, "green-"+advOut.TargetCommit+".json", proof); err != nil {
 		return "", err
 	}
-	casOld := old
-	if casOld == "" {
-		casOld = strings.Repeat("0", len(oldestSHA))
-	}
-	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, oldestSHA, casOld); err != nil {
+	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, advOut.TargetCommit, advOut.CASOld); err != nil {
 		return "", err
 	}
 	if err := PublishHeavyJSON(dir, "green.json", proof); err != nil {
 		return "", err
 	}
-	return oldestSHA, nil
+	return advOut.TargetCommit, nil
 }
 
 // RecordFixerItems records the active fixer item ID on matching red checks in

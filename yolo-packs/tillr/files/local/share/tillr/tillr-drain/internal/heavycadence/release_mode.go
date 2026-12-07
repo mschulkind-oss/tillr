@@ -69,11 +69,16 @@ func SetReleaseMode(
 			}
 			previous = &b
 		}
-		if previous != nil && *previous == enabled {
+		currentEnabled := previous != nil && *previous
+		trOut, _, trErr := heavy.TransitionReleaseMode(ctx, currentEnabled, enabled, source, updatedBy, "")
+		if trErr != nil {
+			return trErr
+		}
+		if previous != nil && !trOut.Changed {
 			return nil
 		}
 		val := "false"
-		if enabled {
+		if trOut.Enabled {
 			val = "true"
 		}
 		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
@@ -84,7 +89,7 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 		}
 		changed = true
 		if onChanged != nil {
-			return onChanged(tx, previous, enabled)
+			return onChanged(tx, previous, trOut.Enabled)
 		}
 		return nil
 	})

@@ -149,78 +149,31 @@ func WatermarkScopesOverlap(candidatePaths []string, wm CheckWatermark) (bool, [
 	return ScopesOverlap(candidatePaths, effective)
 }
 
-// AdvanceWatermark is the pure state transition for one check's watermark.
+// AdvanceWatermark is the pure state transition for one check's watermark,
+// routed through the statemap-generated Step router.
 func AdvanceWatermark(prior CheckWatermark, tip, tipTree string, changedSincePrior []string, verdict WatermarkVerdict, now time.Time) CheckWatermark {
-	next := prior
-	if verdict.CheckID != "" {
-		next.CheckID = verdict.CheckID
+	tr, err := Step(
+		context.Background(),
+		WatermarkStateForStatus(prior.Status),
+		EventAdvanceWatermark,
+		AdvanceWatermarkInput{
+			Prior:             prior,
+			Tip:               tip,
+			TipTree:           tipTree,
+			ChangedSincePrior: changedSincePrior,
+			Verdict:           verdict,
+			NowUnixNano:       now.UTC().UnixNano(),
+		},
+		DefaultHandlers{},
+	)
+	if err != nil {
+		return prior
 	}
-	if verdict.Reads != nil {
-		next.Reads = slices.Clone(verdict.Reads)
+	out, ok := tr.Output.(AdvanceWatermarkOutput)
+	if !ok {
+		return prior
 	}
-	if verdict.Remember != nil {
-		next.Remember = verdict.Remember
-	}
-
-	if verdict.Outcome == "" {
-		if prior.Status != "green" || prior.GreenCommit == "" || tip == "" || tip == prior.GreenCommit {
-			return prior
-		}
-		if next.Remember != nil && !*next.Remember {
-			return prior
-		}
-		eff := prior.EffectiveReads
-		if len(eff) == 0 {
-			eff = EffectiveCheckReads("green", next.Reads, nil)
-		}
-		if isWholeTreeReads(eff) {
-			return prior
-		}
-		if overlap, _ := ScopesOverlap(changedSincePrior, eff); overlap {
-			return prior
-		}
-		next.GreenCommit = tip
-		next.GreenTreeSHA = tipTree
-		next.CarriedFrom = prior.GreenCommit
-		next.LastJudgedCommit = tip
-		next.EffectiveReads = slices.Clone(eff)
-		return next
-	}
-
-	switch verdict.Outcome {
-	case checkresult.Pass:
-		next.Status = "green"
-		next.GreenCommit = tip
-		next.GreenTreeSHA = tipTree
-		next.ProvedAt = now.UTC()
-		next.LastJudgedCommit = tip
-		next.CarriedFrom = ""
-		next.RedSinceCommit = ""
-		next.RedSinceAt = time.Time{}
-		next.FailingUnits = nil
-		next.FixerItem = ""
-		next.ObservedReads = nil
-		next.EffectiveReads = EffectiveCheckReads("green", next.Reads, nil)
-	case checkresult.Fail:
-		next.Status = "red"
-		next.LastJudgedCommit = tip
-		if prior.Status != "red" || prior.RedSinceCommit == "" {
-			next.RedSinceCommit = tip
-			next.RedSinceAt = now.UTC()
-		}
-		next.ObservedReads = slices.Clone(verdict.ObservedReads)
-		next.EffectiveReads = EffectiveCheckReads("red", next.Reads, next.ObservedReads)
-		next.FailingUnits = slices.Clone(verdict.FailingUnits)
-		if verdict.FixerItem != "" {
-			next.FixerItem = verdict.FixerItem
-		}
-	default:
-		next.Status = "unknown"
-		next.LastJudgedCommit = tip
-		next.ObservedReads = nil
-		next.EffectiveReads = EffectiveCheckReads("unknown", next.Reads, nil)
-	}
-	return next
+	return out.Next
 }
 
 // ReadActiveHeavyDeclarations reads active scope="tree", tier="heavy" check declarations.

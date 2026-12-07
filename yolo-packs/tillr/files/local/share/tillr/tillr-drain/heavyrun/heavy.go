@@ -278,15 +278,53 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
-		if unconfirmed != "" {
-			run.Detail = "prior cleanup is unconfirmed; checkout retained; " + unconfirmed
-			if pe := PublishHeavy(dir, run); pe != nil {
-				return out, pe
+		var reusedPrior HeavyRun
+		reusedRed := false
+		if unconfirmed == "" && tip != base && r.ReuseRed {
+			if prior, ok := CompletedHeavyRed(dir, base, tip); ok {
+				reusedPrior = prior
+				reusedRed = true
 			}
-			out.Runs = append(out.Runs, run)
-			return out, &heavyCleanupUnconfirmed{detail: run.Detail}
 		}
-		if tip == base {
+		beginTr, beginErr := heavy.Step(
+			ctx,
+			heavy.StateUnjudged,
+			heavy.EventBeginProof,
+			heavy.BeginProofInput{
+				TipSHA:             tip,
+				BaseSHA:            base,
+				CadenceDue:         true,
+				CleanupUnconfirmed: unconfirmed != "",
+				TipEqualsBase:      tip == base,
+				ReusedRed:          reusedRed,
+			},
+			heavy.DefaultHandlers{},
+		)
+		if beginErr != nil {
+			return out, beginErr
+		}
+		beginOut, _ := beginTr.Output.(heavy.BeginProofOutput)
+		if !beginOut.Proceed {
+			if beginTr.To == heavy.StateFaulted {
+				run.Detail = "prior cleanup is unconfirmed; checkout retained; " + unconfirmed
+				if pe := PublishHeavy(dir, run); pe != nil {
+					return out, pe
+				}
+				out.Runs = append(out.Runs, run)
+				return out, &heavyCleanupUnconfirmed{detail: run.Detail}
+			}
+			if beginTr.To == heavy.StateRed {
+				// The previous image already published the verdict and filed its remedy.
+				r.progressf("loop: heavy reused the completed red proof at %s\n", ShortSHA(tip))
+				out.Runs = append(out.Runs, reusedPrior)
+				out.PendingTip = ""
+				switch err := r.requireCurrentTip(ctx, tip); {
+				case errors.Is(err, ErrHeavyTipMoved):
+					continue
+				default:
+					return out, err
+				}
+			}
 			return out, nil
 		}
 		if base != "" {
@@ -296,20 +334,6 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 					return out, pe
 				}
 				return out, Externalf("%s", run.Detail)
-			}
-		}
-		if r.ReuseRed {
-			if prior, ok := CompletedHeavyRed(dir, base, tip); ok {
-				// The previous image already published the verdict and filed its remedy.
-				r.progressf("loop: heavy reused the completed red proof at %s\n", ShortSHA(tip))
-				out.Runs = append(out.Runs, prior)
-				out.PendingTip = ""
-				switch err := r.requireCurrentTip(ctx, tip); {
-				case errors.Is(err, ErrHeavyTipMoved):
-					continue
-				default:
-					return out, err
-				}
 			}
 		}
 		progress, e := LoadHeavyProgress(ctx, r.Root, dir, tip)
@@ -383,7 +407,19 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			if !IsHeavyCancelled(cancelErr) && reason != "" {
 				cancelErr = &HeavyCancelError{Reason: reason, Err: cancelErr}
 			}
-			if ctx.Err() == nil && IsHeavySuperseded(cancelErr) {
+			finishTr, _ := heavy.Step(
+				ctx,
+				heavy.StateRunning,
+				heavy.EventFinishProof,
+				heavy.FinishProofInput{
+					TipSHA:     tip,
+					Cancelled:  true,
+					Superseded: ctx.Err() == nil && IsHeavySuperseded(cancelErr),
+					Detail:     reason,
+				},
+				heavy.DefaultHandlers{},
+			)
+			if finishTr.To == heavy.StateSuperseded {
 				r.progressf("loop: heavy proof at %s cancelled: %s\n", ShortSHA(tip), reason)
 				if !r.DeferSettlement {
 					if nextTip := supersede.supersededBy(); nextTip != "" {
@@ -394,7 +430,18 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			}
 			return out, cancelErr
 		}
-		if e == nil && run.Result == "green" {
+		finishTr, finishErr := heavy.Step(
+			ctx,
+			heavy.StateRunning,
+			heavy.EventFinishProof,
+			heavy.FinishProofInput{
+				TipSHA:      tip,
+				RunResult:   run.Result,
+				RunnerFault: e != nil,
+			},
+			heavy.DefaultHandlers{},
+		)
+		if finishErr == nil && finishTr.To == heavy.StateGreen {
 			unrecorded, unrecErr := r.unrecordedCommits(ctx, base, tip)
 			if unrecErr != nil {
 				r.progressf("loop: could not check landing records for %s..%s: %v\n", ShortSHA(base), ShortSHA(tip), unrecErr)
@@ -404,7 +451,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 				}
 			}
 		}
-		if e == nil && run.Result == "green" {
+		if finishErr == nil && finishTr.To == heavy.StateGreen {
 			current, curErr := heavy.GitOutput(ctx, r.Root, "rev-parse", r.Trunk+"^{commit}")
 			if curErr != nil {
 				e = Externalf("reading %s before advancing %s: %v", r.Trunk, GreenRef, curErr)

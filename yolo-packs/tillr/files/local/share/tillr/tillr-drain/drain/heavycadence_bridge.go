@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -77,12 +78,13 @@ func (l *Loop) isReleaseMode(ctx context.Context) bool {
 }
 
 func (l *Loop) clearReleaseModeOnGreen(ctx context.Context, tip string) {
-	if l == nil || l.cfg.Store == "" || !l.isReleaseMode(ctx) {
-		return
-	}
-	if changed, err := setReleaseModeWithActor(ctx, l.cfg.Store, false, "tillr-drain", l.nowTimeUTC(), "heavy-gate-green"); err == nil && changed {
-		l.reportf("loop: release mode cleared: heavy gate passed at %s\n", shortSHA(tip))
-		l.signalPassWake()
+	if l != nil && l.cfg.Store != "" {
+		if ok, _, err := heavy.ShouldClearReleaseModeOnGreen(ctx, l.isReleaseMode(ctx), "green", tip); err == nil && ok {
+			if changed, err := setReleaseModeWithActor(ctx, l.cfg.Store, false, "tillr-drain", l.nowTimeUTC(), "heavy-gate-green"); err == nil && changed {
+				l.reportf("loop: release mode cleared: heavy gate passed at %s\n", shortSHA(tip))
+				l.signalPassWake()
+			}
+		}
 	}
 }
 
@@ -95,7 +97,11 @@ func (l *Loop) recordHeavyCadenceRun(ctx context.Context, run HeavyRun) {
 }
 
 func (l *Loop) decoupleHeavyFailures(ctx context.Context) bool {
-	return l != nil && l.gatePolicy.HeavyCadence.DecoupleTrunk && !l.isReleaseMode(ctx)
+	if l == nil {
+		return false
+	}
+	out, err := heavy.EvaluateReleaseGate(ctx, l.isReleaseMode(ctx), false, l.gatePolicy.HeavyCadence.DecoupleTrunk)
+	return err == nil && out.DecoupleHeavyFailures
 }
 
 func (l *Loop) holdReleaseMode(ctx context.Context, candidate Candidate) error {

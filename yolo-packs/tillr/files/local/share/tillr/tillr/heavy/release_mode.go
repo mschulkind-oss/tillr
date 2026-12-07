@@ -116,3 +116,65 @@ func ParseReleaseModeBool(raw string) (bool, error) {
 	}
 	return strconv.ParseBool(trimmed)
 }
+
+// TransitionReleaseMode routes a release-mode enable/disable transition through
+// the statemap-generated Step router.
+func TransitionReleaseMode(ctx context.Context, currentEnabled bool, targetEnabled bool, source, actor, reason string) (SetReleaseModeOutput, State, error) {
+	tr, err := Step(
+		ctx,
+		ReleaseModeStateForEnabled(currentEnabled),
+		EventSetReleaseMode,
+		SetReleaseModeInput{
+			Enabled: targetEnabled,
+			Source:  source,
+			Actor:   actor,
+			Reason:  reason,
+		},
+		DefaultHandlers{},
+	)
+	if err != nil {
+		return SetReleaseModeOutput{}, "", err
+	}
+	out, _ := tr.Output.(SetReleaseModeOutput)
+	return out, tr.To, nil
+}
+
+// ShouldClearReleaseModeOnGreen routes the heavy-gate-green release-mode clear
+// decision through the statemap-generated Step router.
+func ShouldClearReleaseModeOnGreen(ctx context.Context, currentEnabled bool, runResult, tipSHA string) (bool, State, error) {
+	tr, err := Step(
+		ctx,
+		ReleaseModeStateForEnabled(currentEnabled),
+		EventClearReleaseModeOnGreen,
+		ClearReleaseModeOnGreenInput{
+			RunResult: runResult,
+			TipSHA:    tipSHA,
+		},
+		DefaultHandlers{},
+	)
+	if err != nil {
+		return false, "", err
+	}
+	out, _ := tr.Output.(ClearReleaseModeOnGreenOutput)
+	return out.ShouldClear, tr.To, nil
+}
+
+// EvaluateReleaseGate routes landing admission and heavy-failure decoupling
+// through the statemap-generated Step router.
+func EvaluateReleaseGate(ctx context.Context, currentEnabled, isStabilizationItem, decoupleTrunkPolicy bool) (EvaluateReleaseGateOutput, error) {
+	tr, err := Step(
+		ctx,
+		ReleaseModeStateForEnabled(currentEnabled),
+		EventEvaluateReleaseGate,
+		EvaluateReleaseGateInput{
+			IsStabilizationItem: isStabilizationItem,
+			DecoupleTrunkPolicy: decoupleTrunkPolicy,
+		},
+		DefaultHandlers{},
+	)
+	if err != nil {
+		return EvaluateReleaseGateOutput{}, err
+	}
+	out, _ := tr.Output.(EvaluateReleaseGateOutput)
+	return out, nil
+}

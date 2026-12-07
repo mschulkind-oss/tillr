@@ -469,9 +469,19 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		return status, err
 	}
 	status.AtGreen = head == status.GreenCommit
+	greenIsAncestor := true
 	if status.GreenCommit != "" {
 		if _, err = GitOutput(ctx, root, "merge-base", "--is-ancestor", status.GreenCommit, status.TipCommit); err != nil {
-			status.Detail = "green pointer is not an ancestor of trunk; trunk rewritten"
+			greenIsAncestor = false
+		}
+	}
+	if tr, stepErr := Step(ctx, StateGreenRefAbsent, EventEvaluateGreenRef, EvaluateGreenRefInput{
+		GreenCommit: status.GreenCommit,
+		TipCommit:   status.TipCommit,
+		IsAncestor:  greenIsAncestor,
+	}, DefaultHandlers{}); stepErr == nil {
+		if out, ok := tr.Output.(EvaluateGreenRefOutput); ok && out.Detail != "" {
+			status.Detail = out.Detail
 		}
 	}
 	if status.Detail == "" {
@@ -496,15 +506,14 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		return status, err
 	}
 	tiers, _ := ReadCheckTiers(root)
+	var runResult, runDetail string
 	if err == nil {
 		var run HeavyRun
 		if err = json.Unmarshal(raw, &run); err != nil {
 			return status, err
 		}
-		status.Result = run.Result
-		if run.Detail != "" {
-			status.Detail = run.Detail
-		}
+		runResult = run.Result
+		runDetail = run.Detail
 		for _, check := range run.Checks {
 			classified := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 			if classified.Outcome == checkresult.Fail {
@@ -521,9 +530,17 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 			}
 		}
 	}
-	if active {
-		status.Result = "running"
-		status.Detail = runningDetail(running, rewriteDetail)
+	if tr, stepErr := Step(ctx, StateUnjudged, EventProjectStatus, ProjectStatusInput{
+		ActiveRunning: active,
+		RunResult:     runResult,
+		RunDetail:     runDetail,
+		RewriteDetail: rewriteDetail,
+		RunningTip:    running.TipSHA,
+	}, DefaultHandlers{}); stepErr == nil {
+		if out, ok := tr.Output.(ProjectStatusOutput); ok {
+			status.Result = out.Result
+			status.Detail = out.Detail
+		}
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, CheckWatermarksFile)); statErr == nil {
 		activeChecks, _ := ReadActiveHeavyDeclarations(root)
@@ -622,20 +639,6 @@ func readRunning(dir string) (HeavyRunning, bool, error) {
 		return HeavyRunning{}, false, err
 	}
 	return running, true, nil
-}
-
-func runningDetail(running HeavyRunning, rewriteDetail string) string {
-	if rewriteDetail != "" {
-		return rewriteDetail
-	}
-	tip := running.TipSHA
-	if len(tip) > 12 {
-		tip = tip[:12]
-	}
-	if tip == "" {
-		return ""
-	}
-	return "proving " + tip
 }
 
 // rewriteLine is the one-line note of the latest absorbed rewrite, or "" when none.
