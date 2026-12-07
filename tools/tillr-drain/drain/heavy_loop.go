@@ -1007,12 +1007,33 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 	}
 	sctx := ctx
 
-	hold, busy, holdErr := acquireLoopLock(sctx, l.cfg.Root)
-	if holdErr != nil {
-		return holdErr
-	}
-	if busy {
-		return nil
+	var hold *heavyrun.LoopLock
+	for {
+		var busy bool
+		var holdErr error
+		hold, busy, holdErr = acquireLoopLock(sctx, l.cfg.Root)
+		if holdErr != nil {
+			return holdErr
+		}
+		if !busy {
+			break
+		}
+		if l.isRestartReplaced() {
+			return errRestartPending
+		}
+		if err := sctx.Err(); err != nil {
+			return err
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-sctx.Done():
+			timer.Stop()
+			if l.isRestartReplaced() {
+				return errRestartPending
+			}
+			return sctx.Err()
+		case <-timer.C:
+		}
 	}
 	defer hold.Close()
 

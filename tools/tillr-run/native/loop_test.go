@@ -864,6 +864,75 @@ func TestRunNativeGoalBaseHandling(t *testing.T) {
 	}
 }
 
+func TestRunNativeExportsBoardDrainMarkers(t *testing.T) {
+	adapter, err := filepath.Abs(filepath.Join("..", "backends", "native", "run-native"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	nodeDir := filepath.Join(dir, "nodes", "run-judge-1")
+	workDir := filepath.Join(dir, "worktree")
+	if err := os.MkdirAll(nodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(nodeDir, "brief.md")
+	brief := strings.Join([]string{
+		"# Brief",
+		"",
+		"## Header",
+		"- **Target:** " + workDir + " (lane worktree)",
+		"## Task",
+		"## Scope and boundaries",
+		"## Seats",
+		"## Settled decisions",
+		"## Facts carried",
+		"## Method",
+		"## Verification commands",
+		"## Report shape",
+		"## Stop conditions",
+		"",
+	}, "\n")
+	if err := os.WriteFile(briefPath, []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, "session-id"), []byte("sess-node-1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(dir, "stub-tillr-run")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf 'brief=%s\\nrun=%s\\nsession=%s\\n' \"${BOARD_DRAIN_BRIEF-}\" \"${BOARD_DRAIN_RUN-}\" \"${BOARD_DRAIN_SESSION-}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(adapter, "--backend", "native", "--model", "mock/m", "--brief", briefPath, "--target", workDir)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(),
+		"TILLR_RUN_BIN="+stub,
+		"TILLR_RUN_ID=run-judge-1",
+		"TILLR_TRACE_DIR="+t.TempDir(),
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run-native failed: %v\n%s", err, out)
+	}
+	resolvedBrief, err := filepath.EvalSymlinks(briefPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "brief=" + resolvedBrief + "\nrun=run-judge-1\nsession=sess-node-1"
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Fatalf("run-native markers = %q, want %q", got, want)
+	}
+}
+
 func TestRunCLIProbeAgainstLoopbackFakeProvider(t *testing.T) {
 	tmp := t.TempDir()
 	parsed, err := fakes.ParseScript([]byte(`{"record_version":1,"seat":"build","rules":[{"id":"probe","when":{"turn":1},"text":"ok"}]}`))

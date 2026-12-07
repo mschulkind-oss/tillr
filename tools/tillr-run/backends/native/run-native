@@ -97,6 +97,11 @@ if [ -z "$session" ] && [ -r "$(lane_path "$brief" session-id)" ]; then
     session=$(cat "$(lane_path "$brief" session-id)")
 fi
 
+BOARD_DRAIN_BRIEF=$(cd "$(dirname -- "$brief")" && pwd -P)/$(basename -- "$brief")
+BOARD_DRAIN_RUN=${TILLR_RUN_ID:-tillr-lane}
+BOARD_DRAIN_SESSION=${session:-${TILLR_RUN_ID:-tillr-lane}}
+export BOARD_DRAIN_BRIEF BOARD_DRAIN_RUN BOARD_DRAIN_SESSION
+
 goal_base=
 target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n 1)
 if [ "${TILLR_NON_LANDING:-}" != "1" ] && [ "${TILLR_ACCESS:-}" != "read_only" ] && [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &&

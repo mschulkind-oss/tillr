@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -309,5 +310,86 @@ func TestFinishedRedVerdictProducesFixerOrRevertWhenLaterLandingArrives(t *testi
 	}
 	if body := heavyGit(t, h.root, "ls-tree", "--name-only", TrunkRef); strings.Contains(body, "a\n") || !strings.Contains(body, "b") {
 		t.Fatalf("wanted culprit reverted while keeping later landing, got %q", body)
+	}
+}
+
+func TestSettleDetachedHeavyProofWaitsForBusyLoopLock(t *testing.T) {
+	ctx := context.Background()
+	h := newRevertHarness(t, func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Reads: []string{"a"}}}, nil
+	})
+	tip := h.land("item-good", "a", "good\n")
+	dir, err := heavyDirectory(ctx, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done := heavyrun.HeavyProofDone{
+		Attempt: HeavyAttempt{
+			HeavyOutcome: HeavyOutcome{
+				Runs: []HeavyRun{{
+					BaseSHA: h.base,
+					TipSHA:  tip,
+					Result:  "green",
+					Checks:  []HeavyCheck{{CheckID: "unit", Result: "pass"}},
+				}},
+			},
+			PendingTip: tip,
+		},
+	}
+
+	hold, busy, err := acquireLoopLock(ctx, h.root)
+	if err != nil || busy || hold == nil {
+		t.Fatalf("acquireLoopLock = (%v, %v, %v), want lock acquired", hold, busy, err)
+	}
+	origAcquire := acquireLoopLock
+	busyObserved := make(chan struct{})
+	var signalled bool
+	acquireLoopLock = func(c context.Context, root string) (*heavyrun.LoopLock, bool, error) {
+		l, b, e := origAcquire(c, root)
+		if b && !signalled {
+			signalled = true
+			close(busyObserved)
+		}
+		return l, b, e
+	}
+	t.Cleanup(func() { acquireLoopLock = origAcquire })
+
+	settleErrCh := make(chan error, 1)
+	go func() {
+		settleErrCh <- h.loop.settleDetachedHeavyProof(ctx, dir, done)
+	}()
+
+	<-busyObserved
+	hold.Close()
+
+	if err := <-settleErrCh; err != nil {
+		t.Fatalf("settleDetachedHeavyProof after lock release: %v", err)
+	}
+	green, err := heavyGreen(ctx, h.root)
+	if err != nil {
+		t.Fatalf("heavyGreen: %v", err)
+	}
+	if green != tip {
+		t.Fatalf("refs/tillr/green = %q, want %q", green, tip)
+	}
+
+	// If context is cancelled while the loop lock is held, settlement returns the cancellation error
+	// instead of silently succeeding without advancing refs/tillr/green.
+	tip2 := h.land("item-good-2", "b", "good2\n")
+	done.Attempt.Runs[0].TipSHA = tip2
+	done.Attempt.PendingTip = tip2
+	hold2, busy2, err := acquireLoopLock(ctx, h.root)
+	if err != nil || busy2 || hold2 == nil {
+		t.Fatalf("second acquireLoopLock = (%v, %v, %v), want lock acquired", hold2, busy2, err)
+	}
+	defer hold2.Close()
+
+	cancelCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := h.loop.settleDetachedHeavyProof(cancelCtx, dir, done); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("settleDetachedHeavyProof on cancelled ctx while lock busy = %v, want context.DeadlineExceeded", err)
 	}
 }
