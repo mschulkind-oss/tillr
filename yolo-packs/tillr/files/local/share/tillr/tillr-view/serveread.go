@@ -618,12 +618,8 @@ func readItemsBase(r *store.Reader) ([]storeItem, error) {
 		return nil, err
 	}
 	rows.Close()
-	for i := range out {
-		resolved, err := intakemeta.Resolve(r, out[i].ItemID)
-		if err != nil {
-			return nil, fmt.Errorf("item %s intake_source: %w", out[i].ItemID, err)
-		}
-		out[i].IntakeSource = resolved
+	if err := fillItemIntakeSources(r, out); err != nil {
+		return nil, err
 	}
 	if err := fillItemFindings(r, out); err != nil {
 		return nil, err
@@ -660,14 +656,245 @@ func readItemsUnranked(r *store.Reader) ([]storeItem, error) {
 		return nil, err
 	}
 	rows.Close()
-	for i := range out {
-		resolved, err := intakemeta.Resolve(r, out[i].ItemID)
-		if err != nil {
-			return nil, fmt.Errorf("item %s intake_source: %w", out[i].ItemID, err)
-		}
-		out[i].IntakeSource = resolved
+	if err := fillItemIntakeSources(r, out); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// fillItemIntakeSources resolves intake_source for every item in batch using the exact
+// precedence order of intakemeta.Resolve, avoiding per-item SQL and item_splits scans.
+func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	cols := map[string]bool{}
+	colRows, err := r.Query(`SELECT name FROM pragma_table_info('items')`)
+	if err != nil {
+		return fmt.Errorf("checking items columns: %w", err)
+	}
+	for colRows.Next() {
+		var name string
+		if err := colRows.Scan(&name); err != nil {
+			colRows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	if err := colRows.Err(); err != nil {
+		colRows.Close()
+		return err
+	}
+	colRows.Close()
+
+	intakeExpr := "''"
+	if cols["intake_source"] {
+		intakeExpr = "COALESCE(intake_source, '')"
+	}
+	wfExpr := "''"
+	if cols["workflow"] {
+		wfExpr = "COALESCE(workflow, '')"
+	}
+	storedByID := make(map[string]string, len(items))
+	workflowByID := make(map[string]string, len(items))
+	metaRows, err := r.Query(`SELECT item_id, ` + intakeExpr + `, ` + wfExpr + ` FROM items`)
+	if err != nil {
+		return err
+	}
+	for metaRows.Next() {
+		var id, stored, wf string
+		if err := metaRows.Scan(&id, &stored, &wf); err != nil {
+			metaRows.Close()
+			return err
+		}
+		if stored != "" {
+			storedByID[id] = stored
+		}
+		if wf != "" {
+			workflowByID[id] = wf
+		}
+	}
+	if err := metaRows.Err(); err != nil {
+		metaRows.Close()
+		return err
+	}
+	metaRows.Close()
+
+	var missingIdx []int
+	for i := range items {
+		if s := storedByID[items[i].ItemID]; s != "" {
+			items[i].IntakeSource = s
+		} else {
+			missingIdx = append(missingIdx, i)
+		}
+	}
+	if len(missingIdx) == 0 {
+		return nil
+	}
+
+	readIDSet := func(query string) (map[string]bool, error) {
+		set := map[string]bool{}
+		qrows, qerr := r.Query(query)
+		if isMissingTable(qerr) {
+			return set, nil
+		}
+		if qerr != nil {
+			return nil, qerr
+		}
+		defer qrows.Close()
+		for qrows.Next() {
+			var id string
+			if err := qrows.Scan(&id); err != nil {
+				return nil, err
+			}
+			set[id] = true
+		}
+		return set, qrows.Err()
+	}
+
+	ideaSet, err := readIDSet(`SELECT item_id FROM idea_intake`)
+	if err != nil {
+		return err
+	}
+	splitPartSet := map[string]bool{}
+	needSplits := false
+	for _, idx := range missingIdx {
+		if strings.HasPrefix(items[idx].ItemID, "item-part-") {
+			needSplits = true
+			break
+		}
+	}
+	if needSplits {
+		srows, serr := r.Query(`SELECT parent_id, statement FROM item_splits`)
+		if serr != nil && !isMissingTable(serr) {
+			return serr
+		}
+		if serr == nil {
+			for srows.Next() {
+				var parentID, raw string
+				if err := srows.Scan(&parentID, &raw); err != nil {
+					srows.Close()
+					return err
+				}
+				var st struct {
+					Parts []struct {
+						Label string `json:"label"`
+					} `json:"parts"`
+				}
+				if err := json.Unmarshal([]byte(raw), &st); err != nil {
+					srows.Close()
+					return fmt.Errorf("decoding item_splits for %q: %w", parentID, err)
+				}
+				for _, p := range st.Parts {
+					sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
+					splitPartSet[fmt.Sprintf("item-part-%x", sum)] = true
+				}
+			}
+			if err := srows.Err(); err != nil {
+				srows.Close()
+				return err
+			}
+			srows.Close()
+		}
+	}
+	requestSet, err := readIDSet(`SELECT item_id FROM request_words`)
+	if err != nil {
+		return err
+	}
+	planWaitSet, err := readIDSet(`SELECT DISTINCT item_id FROM item_question_waits WHERE source = 'plan'`)
+	if err != nil {
+		return err
+	}
+	var syncAddSet map[string]bool
+	loadSyncAddSet := func() (map[string]bool, error) {
+		if syncAddSet != nil {
+			return syncAddSet, nil
+		}
+		set, err := readIDSet(`SELECT DISTINCT object_id FROM events WHERE kind = 'item.add' AND object_id IS NOT NULL AND json_valid(payload) AND json_extract(payload, '$.filed_by') = 'sync'`)
+		if err != nil {
+			return nil, err
+		}
+		syncAddSet = set
+		return syncAddSet, nil
+	}
+
+	for _, idx := range missingIdx {
+		it := &items[idx]
+		id := it.ItemID
+		switch {
+		case strings.HasPrefix(id, "item-comment-"):
+			it.IntakeSource = "comment"
+		case ideaSet[id]:
+			it.IntakeSource = "idea"
+		case splitPartSet[id]:
+			it.IntakeSource = "split"
+		case requestSet[id]:
+			it.IntakeSource = "request"
+		case workflowByID[id] == "doc-triage@v1":
+			it.IntakeSource = "doc-triage"
+		case strings.HasPrefix(id, "item-design-"):
+			it.IntakeSource = "sync-design"
+		case isGeneratedIntakeItemID(id):
+			it.IntakeSource = "generated"
+		case isCompanionPlanRef(it.BodyRef) || planWaitSet[id]:
+			it.IntakeSource = "sync-plan"
+		default:
+			set, err := loadSyncAddSet()
+			if err != nil {
+				return err
+			}
+			if set[id] {
+				it.IntakeSource = "sync-block"
+			} else {
+				it.IntakeSource = "apply"
+			}
+		}
+	}
+	return nil
+}
+
+func isGeneratedIntakeItemID(itemID string) bool {
+	for _, prefix := range []string{
+		"fixer-main-",
+		"flaky-",
+		"revert-main-",
+		"disable-main-",
+		"defect-",
+		"gate-budget-",
+		"sync-remote-",
+		"rebase-fork-",
+		"item-help-",
+		"disabled-repair-",
+	} {
+		if strings.HasPrefix(itemID, prefix) {
+			return true
+		}
+	}
+	if orig, ok := strings.CutPrefix(itemID, "rewrite-"); ok {
+		return isItemIDShape(orig)
+	}
+	return false
+}
+
+func isItemIDShape(s string) bool {
+	if !strings.HasPrefix(s, "item-") || len(s) <= len("item-") {
+		return false
+	}
+	for i := len("item-"); i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isCompanionPlanRef(bodyRef string) bool {
+	if bodyRef == "" {
+		return false
+	}
+	doc := strings.SplitN(bodyRef, "#", 2)[0]
+	return strings.HasSuffix(doc, "-plan.md")
 }
 
 // decodeAllowedPaths reads the fence's stored form: the list as JSON text, which is the

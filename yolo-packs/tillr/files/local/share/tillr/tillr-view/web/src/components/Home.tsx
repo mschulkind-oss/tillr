@@ -64,7 +64,9 @@ export function LoopSummary({ drain, passes, error, readError, snapshot, now = D
   const session = drain?.session;
   const ended = session != null && session.ended_at_ms !== null;
   const alive = loopAlive(drain, now);
-  const stop = alive ? null : drain?.stop;
+  const stopOlderThanSession = session != null && session.ended_at_ms === null && drain?.stop != null &&
+    drain.stop.at_ms < Math.max(session.started_at_ms, session.refreshed_at_ms);
+  const stop = alive || stopOlderThanSession ? null : drain?.stop;
   const repeated = drain?.repeated_stop;
   const state = stop || ended ? "stopped" : alive ? "moving" : "not known";
   const latest = newestPasses(passes ?? [])[0];

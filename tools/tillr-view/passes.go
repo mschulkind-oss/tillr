@@ -457,6 +457,8 @@ func readPassSessions(r *store.Reader, loopDir string) ([]passSession, error) {
 		return nil, fmt.Errorf("reading loop directory: %w", err)
 	}
 	stops := []passStop{}
+	skippedMalformed := 0
+	var firstMalformed string
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() {
@@ -468,14 +470,26 @@ func readPassSessions(r *store.Reader, loopDir string) ([]passSession, error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(loopDir, name))
 		if err != nil {
-			return nil, err
+			skippedMalformed++
+			if firstMalformed == "" {
+				firstMalformed = fmt.Sprintf("%s: %v", name, err)
+			}
+			continue
 		}
 		env, err := record.Decode(raw)
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", name, err)
+			skippedMalformed++
+			if firstMalformed == "" {
+				firstMalformed = fmt.Sprintf("%s: %v", name, err)
+			}
+			continue
 		}
 		if env.Kind != loopResultKind {
-			return nil, fmt.Errorf("%s is not a %s record", name, loopResultKind)
+			skippedMalformed++
+			if firstMalformed == "" {
+				firstMalformed = fmt.Sprintf("%s is not a %s record", name, loopResultKind)
+			}
+			continue
 		}
 		var payload struct {
 			Stop   string `json:"stop"`
@@ -483,10 +497,18 @@ func readPassSessions(r *store.Reader, loopDir string) ([]passSession, error) {
 			Ticks  *int   `json:"ticks"`
 		}
 		if err := json.Unmarshal(env.Payload, &payload); err != nil {
-			return nil, fmt.Errorf("reading %s payload: %w", name, err)
+			skippedMalformed++
+			if firstMalformed == "" {
+				firstMalformed = fmt.Sprintf("%s payload: %v", name, err)
+			}
+			continue
 		}
 		if payload.Stop == "" {
-			return nil, fmt.Errorf("%s names no stop reason", name)
+			skippedMalformed++
+			if firstMalformed == "" {
+				firstMalformed = fmt.Sprintf("%s names no stop reason", name)
+			}
+			continue
 		}
 		// Startup faults write a result without creating a session or a pass.
 		// They must not fill an earlier session's missing result. Older records
@@ -495,6 +517,9 @@ func readPassSessions(r *store.Reader, loopDir string) ([]passSession, error) {
 			continue
 		}
 		stops = append(stops, passStop{env.CreatedAt.UnixMilli(), payload.Stop, payload.Detail})
+	}
+	if skippedMalformed > 0 {
+		fmt.Fprintf(os.Stderr, "tillr-view: passes skipped %d legacy/malformed drain result file(s) (first: %s)\n", skippedMalformed, firstMalformed)
 	}
 	sort.Slice(stops, func(i, j int) bool { return stops[i].at < stops[j].at })
 	if legacy || len(sessions) == 0 {

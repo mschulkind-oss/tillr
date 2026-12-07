@@ -1,32 +1,39 @@
 package main
 
 import (
-	"encoding/json"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func earliestEventTimestampMS(events []event.Event) (int64, bool) {
-	var minTS int64
-	found := false
-	for _, ev := range events {
-		ts := eventTSMS(ev)
-		if ts <= 0 {
-			continue
-		}
-		if !found || ts < minTS {
-			minTS = ts
-			found = true
+type cachedItemTimelines struct {
+	mu        sync.Mutex
+	lastSeq   int64
+	timelines map[string]*itemTimeline
+}
+
+var itemTimelineCache sync.Map // map[string]*cachedItemTimelines
+
+func readerDBFile(r *store.Reader) string {
+	rows, err := r.Query(`PRAGMA database_list`)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if rows.Scan(&seq, &name, &file) == nil && name == "main" {
+			return file
 		}
 	}
-	return minTS, found
+	return ""
 }
 
 type itemTimeline struct {
@@ -42,56 +49,140 @@ type itemStatePoint struct {
 	blocked bool
 }
 
-func buildItemTimelines(items []storeItem, events []event.Event) map[string]*itemTimeline {
-	timelines := make(map[string]*itemTimeline, len(items))
-	for _, ev := range events {
-		if ev.Kind != "item.record" {
-			continue
+// readItemTimelinesSQL projects item additions and state transitions directly from
+// indexed item lifecycle events (item.add, item.update, and legacy item.record)
+// using SQLite json_extract so large criteria arrays are never decoded in Go.
+// Because the events table is append-only, results are cached incrementally per DB file.
+func readItemTimelinesSQL(r *store.Reader, items []storeItem) (map[string]*itemTimeline, error) {
+	dbFile := readerDBFile(r)
+	var entry *cachedItemTimelines
+	if dbFile != "" {
+		raw, _ := itemTimelineCache.LoadOrStore(dbFile, &cachedItemTimelines{
+			timelines: map[string]*itemTimeline{},
+		})
+		entry = raw.(*cachedItemTimelines)
+		entry.mu.Lock()
+		defer entry.mu.Unlock()
+	}
+
+	var sinceSeq int64
+	var base map[string]*itemTimeline
+	if entry != nil {
+		var headSeq int64
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&headSeq); err != nil {
+			if isMissingTable(err) {
+				return ensureItemTimelineFallback(map[string]*itemTimeline{}, items), nil
+			}
+			return nil, err
 		}
-		var p struct {
-			ItemID    string   `json:"item_id"`
-			State     string   `json:"state"`
-			BlockedBy []string `json:"blocked_by"`
+		if headSeq < entry.lastSeq {
+			entry.lastSeq = 0
+			entry.timelines = map[string]*itemTimeline{}
 		}
-		if json.Unmarshal([]byte(ev.Payload), &p) != nil {
-			continue
+		sinceSeq = entry.lastSeq
+		base = entry.timelines
+	} else {
+		base = make(map[string]*itemTimeline, len(items))
+	}
+
+	rows, err := r.Query(`SELECT seq, ts, kind,
+		COALESCE(object_id, ''),
+		COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.item_id') END, ''),
+		COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.state') END, ''),
+		CASE WHEN json_valid(payload) AND json_type(payload, '$.blocked_by') = 'array' AND json_array_length(payload, '$.blocked_by') > 0 THEN 1 ELSE 0 END
+		FROM events
+		WHERE kind IN ('item.add', 'item.update', 'item.record') AND seq > ?
+		ORDER BY seq ASC`, sinceSeq)
+	if err != nil {
+		if isMissingTable(err) {
+			return ensureItemTimelineFallback(base, items), nil
 		}
-		id := p.ItemID
-		if id == "" && ev.ObjectID != nil {
-			id = *ev.ObjectID
+		return nil, err
+	}
+	defer rows.Close()
+	maxSeq := sinceSeq
+	dirty := map[string]bool{}
+	for rows.Next() {
+		var seq, tsMS int64
+		var kind, objID, payloadItemID, state string
+		var hasBlockedBy int
+		if err := rows.Scan(&seq, &tsMS, &kind, &objID, &payloadItemID, &state, &hasBlockedBy); err != nil {
+			return nil, err
+		}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+		id := payloadItemID
+		if id == "" {
+			id = objID
 		}
 		if id == "" {
 			continue
 		}
-		evTS := eventTSMS(ev)
-		tl := timelines[id]
+		tl := base[id]
 		if tl == nil {
-			tl = &itemTimeline{firstSeenMS: evTS, hasEvents: true}
-			timelines[id] = tl
-		} else if evTS > 0 && (tl.firstSeenMS == 0 || evTS < tl.firstSeenMS) {
-			tl.firstSeenMS = evTS
+			tl = &itemTimeline{}
+			base[id] = tl
 		}
-		blocked := p.State == "blocked" || len(p.BlockedBy) > 0
+		if kind == "item.add" || kind == "item.record" {
+			tl.hasEvents = true
+			if tsMS > 0 && (tl.firstSeenMS == 0 || tsMS < tl.firstSeenMS) {
+				tl.firstSeenMS = tsMS
+			}
+		}
+		if state == "" {
+			continue
+		}
+		blocked := state == "blocked" || hasBlockedBy > 0
 		tl.changes = append(tl.changes, itemStatePoint{
-			tsMS:    evTS,
-			seq:     ev.Seq,
-			state:   p.State,
+			tsMS:    tsMS,
+			seq:     seq,
+			state:   state,
 			blocked: blocked,
 		})
+		dirty[id] = true
 	}
-	for _, tl := range timelines {
-		sort.Slice(tl.changes, func(i, j int) bool {
-			if tl.changes[i].tsMS != tl.changes[j].tsMS {
-				return tl.changes[i].tsMS < tl.changes[j].tsMS
-			}
-			return tl.changes[i].seq < tl.changes[j].seq
-		})
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	// Ensure items in the table without item.record events are still accounted for at current state.
+	for id := range dirty {
+		tl := base[id]
+		if len(tl.changes) > 1 {
+			sort.Slice(tl.changes, func(i, j int) bool {
+				if tl.changes[i].tsMS != tl.changes[j].tsMS {
+					return tl.changes[i].tsMS < tl.changes[j].tsMS
+				}
+				return tl.changes[i].seq < tl.changes[j].seq
+			})
+		}
+	}
+	if entry != nil {
+		entry.lastSeq = maxSeq
+	}
+	out := make(map[string]*itemTimeline, len(base)+len(items))
+	for id, tl := range base {
+		out[id] = &itemTimeline{
+			firstSeenMS: tl.firstSeenMS,
+			hasEvents:   tl.hasEvents,
+			changes:     tl.changes,
+		}
+	}
+	return ensureItemTimelineFallback(out, items), nil
+}
+
+func ensureItemTimelineFallback(timelines map[string]*itemTimeline, items []storeItem) map[string]*itemTimeline {
+	// Ensure items in the table without item lifecycle events are still accounted for at current state.
 	for _, it := range items {
-		if _, ok := timelines[it.ItemID]; !ok {
+		tl := timelines[it.ItemID]
+		if tl == nil || len(tl.changes) == 0 {
 			timelines[it.ItemID] = &itemTimeline{
-				hasEvents: false,
+				hasEvents: tl != nil && tl.hasEvents,
+				firstSeenMS: func() int64 {
+					if tl != nil {
+						return tl.firstSeenMS
+					}
+					return 0
+				}(),
 				changes: []itemStatePoint{{
 					tsMS:    0,
 					state:   it.State,
@@ -105,17 +196,18 @@ func buildItemTimelines(items []storeItem, events []event.Event) map[string]*ite
 
 func queueCountsAt(timelines map[string]*itemTimeline, atMS int64) (inQueue, blocked int) {
 	for _, tl := range timelines {
-		var latest *itemStatePoint
-		for i := range tl.changes {
-			if tl.changes[i].tsMS <= atMS {
-				latest = &tl.changes[i]
-			} else {
-				break
-			}
-		}
-		if latest == nil {
+		n := len(tl.changes)
+		if n == 0 || tl.changes[0].tsMS > atMS {
 			continue
 		}
+		// Binary search for the last change with tsMS <= atMS.
+		idx := sort.Search(n, func(i int) bool {
+			return tl.changes[i].tsMS > atMS
+		}) - 1
+		if idx < 0 {
+			continue
+		}
+		latest := &tl.changes[idx]
 		if !itemmeta.IsFinished(latest.state) {
 			inQueue++
 			if latest.blocked {
@@ -129,11 +221,9 @@ func queueCountsAt(timelines map[string]*itemTimeline, atMS int64) (inQueue, blo
 func projectControlRoomThroughput(
 	nowMS, earliestEventMS int64,
 	hasEvents, inferredCategory bool,
-	items []storeItem,
 	landings []landingRow,
-	events []event.Event,
+	timelines map[string]*itemTimeline,
 ) []controlRoomThroughputRow {
-	timelines := buildItemTimelines(items, events)
 	windows := []struct {
 		label string
 		dur   time.Duration
@@ -143,6 +233,7 @@ func projectControlRoomThroughput(
 		{"48h", 48 * time.Hour},
 		{"7d", 7 * 24 * time.Hour},
 	}
+	qNow, _ := queueCountsAt(timelines, nowMS)
 	out := make([]controlRoomThroughputRow, 0, len(windows))
 	for _, w := range windows {
 		startMS := nowMS - w.dur.Milliseconds()
@@ -176,7 +267,6 @@ func projectControlRoomThroughput(
 			}
 		}
 		qStart, _ := queueCountsAt(timelines, startMS)
-		qNow, _ := queueCountsAt(timelines, nowMS)
 		row.QueueStart = qStart
 		row.QueueNow = qNow
 		row.NetQueueChange = qNow - qStart
@@ -194,11 +284,9 @@ func projectControlRoomThroughput(
 func projectControlRoomQueueTrends(
 	nowMS, earliestEventMS int64,
 	hasEvents bool,
-	items []storeItem,
 	landings []landingRow,
-	events []event.Event,
+	timelines map[string]*itemTimeline,
 ) map[string]queueTrendSeries {
-	timelines := buildItemTimelines(items, events)
 	windows := []struct {
 		label string
 		hours int
@@ -207,31 +295,44 @@ func projectControlRoomQueueTrends(
 		{"48h", 48},
 		{"7d", 7 * 24},
 	}
-	out := make(map[string]queueTrendSeries, len(windows))
 	hourMS := time.Hour.Milliseconds()
+	// Precompute the 168 hourly landing counts and queue snapshots once for the 7d window,
+	// then slice the trailing 24h / 48h / 7d buckets so we compute 168 snapshots instead of 240.
+	maxHours := 7 * 24
+	baseStartMS := nowMS - int64(maxHours)*hourMS
+	landedByHour := make([]int, maxHours)
+	for _, l := range landings {
+		if l.Kind != "landing" || l.Result != "landed" || l.AtMS == nil {
+			continue
+		}
+		at := *l.AtMS
+		if at < baseStartMS || at >= nowMS {
+			continue
+		}
+		idx := int((at - baseStartMS) / hourMS)
+		if idx >= 0 && idx < maxHours {
+			landedByHour[idx]++
+		}
+	}
+	allBuckets := make([]queueTrendBucket, maxHours)
+	for i := 0; i < maxHours; i++ {
+		bStart := baseStartMS + int64(i)*hourMS
+		bEnd := bStart + hourMS
+		inQ, blocked := queueCountsAt(timelines, bEnd)
+		allBuckets[i] = queueTrendBucket{
+			StartMS: bStart,
+			EndMS:   bEnd,
+			InQueue: inQ,
+			Blocked: blocked,
+			Landed:  landedByHour[i],
+		}
+	}
+	out := make(map[string]queueTrendSeries, len(windows))
 	for _, w := range windows {
 		startMS := nowMS - int64(w.hours)*hourMS
-		buckets := make([]queueTrendBucket, 0, w.hours)
-		for i := 0; i < w.hours; i++ {
-			bStart := startMS + int64(i)*hourMS
-			bEnd := bStart + hourMS
-			inQ, blocked := queueCountsAt(timelines, bEnd)
-			landedCount := 0
-			for _, l := range landings {
-				if l.Kind == "landing" && l.Result == "landed" && l.AtMS != nil {
-					if *l.AtMS >= bStart && *l.AtMS < bEnd {
-						landedCount++
-					}
-				}
-			}
-			buckets = append(buckets, queueTrendBucket{
-				StartMS: bStart,
-				EndMS:   bEnd,
-				InQueue: inQ,
-				Blocked: blocked,
-				Landed:  landedCount,
-			})
-		}
+		offset := maxHours - w.hours
+		buckets := make([]queueTrendBucket, w.hours)
+		copy(buckets, allBuckets[offset:])
 		out[w.label] = queueTrendSeries{
 			Window:     w.label,
 			Partial:    hasEvents && earliestEventMS > startMS,
@@ -256,11 +357,16 @@ func normalizeMilestoneBucket(raw string) string {
 	}
 }
 
-func buildMilestoneItemTimelines(items []storeItem, landings []landingRow, events []event.Event) map[string]*itemTimeline {
-	timelines := buildItemTimelines(items, events)
-	itemByID := make(map[string]storeItem, len(items))
-	for _, it := range items {
-		itemByID[it.ItemID] = it
+func buildMilestoneItemTimelines(landings []landingRow, baseTimelines map[string]*itemTimeline) map[string]*itemTimeline {
+	timelines := make(map[string]*itemTimeline, len(baseTimelines))
+	for id, tl := range baseTimelines {
+		changes := make([]itemStatePoint, len(tl.changes))
+		copy(changes, tl.changes)
+		timelines[id] = &itemTimeline{
+			firstSeenMS: tl.firstSeenMS,
+			hasEvents:   tl.hasEvents,
+			changes:     changes,
+		}
 	}
 
 	// Incorporate landing timestamps so items whose landing wasn't echoed as a
@@ -343,7 +449,7 @@ func projectControlRoomMilestoneBurndown(
 	hasEvents bool,
 	items []storeItem,
 	landings []landingRow,
-	events []event.Event,
+	baseTimelines map[string]*itemTimeline,
 ) map[string]milestoneBurndownSeries {
 	sortedItems := make([]storeItem, len(items))
 	copy(sortedItems, items)
@@ -374,7 +480,7 @@ func projectControlRoomMilestoneBurndown(
 		}
 	}
 
-	timelines := buildMilestoneItemTimelines(items, landings, events)
+	timelines := buildMilestoneItemTimelines(landings, baseTimelines)
 	windows := []struct {
 		label string
 		hours int
@@ -418,7 +524,12 @@ func projectControlRoomMilestoneBurndown(
 	return out
 }
 
-func projectControlRoomEfficiency(
+type efficiencyEventSample struct {
+	tsMS  int64
+	value float64
+}
+
+func projectControlRoomEfficiencySQL(
 	r *store.Reader,
 	nowMS, earliestEventMS int64,
 	hasEvents bool,
@@ -427,8 +538,7 @@ func projectControlRoomEfficiency(
 	usageRuns []storeRun,
 	landings []landingRow,
 	ticks []storeTick,
-	events []event.Event,
-) []controlRoomEfficiencyRow {
+) ([]controlRoomEfficiencyRow, error) {
 	landedItems := make(map[string]bool)
 	for _, it := range items {
 		if it.State == "landed" {
@@ -438,6 +548,50 @@ func projectControlRoomEfficiency(
 	for _, l := range landings {
 		if l.Kind == "landing" && l.Result == "landed" && l.ItemID != "" {
 			landedItems[l.ItemID] = true
+		}
+	}
+
+	minWindowMS := nowMS - (7 * 24 * time.Hour).Milliseconds()
+	var fastGateCPU []efficiencyEventSample
+	var laneGateCPU []efficiencyEventSample
+	var contentionTS []int64
+
+	rows, err := r.Query(`SELECT kind, ts,
+		CASE WHEN kind = 'drain.fast-gate-timing' AND json_valid(payload) THEN json_extract(payload, '$.total_cpu_ms') END,
+		CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN COALESCE(json_extract(payload, '$.category'), '') END,
+		CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN json_extract(payload, '$.cpu_time_ms') END
+		FROM events
+		WHERE kind IN ('drain.fast-gate-timing', 'drain.lane-cpu', 'drain.candidate-regate', 'drain.candidate-rewrite-conflict', 'drain.join-conflict')
+		  AND ts >= ? AND ts <= ?`, minWindowMS, nowMS)
+	if err != nil && !isMissingTable(err) {
+		return nil, err
+	}
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var kind string
+			var tsMS int64
+			var fastCPU *int64
+			var laneCat *string
+			var laneCPU *int64
+			if err := rows.Scan(&kind, &tsMS, &fastCPU, &laneCat, &laneCPU); err != nil {
+				return nil, err
+			}
+			switch kind {
+			case "drain.fast-gate-timing":
+				if fastCPU != nil && *fastCPU >= 0 {
+					fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*fastCPU)})
+				}
+			case "drain.lane-cpu":
+				if laneCat != nil && (*laneCat == "pre-gate" || *laneCat == "post-gate") && laneCPU != nil && *laneCPU >= 0 {
+					laneGateCPU = append(laneGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*laneCPU)})
+				}
+			case "drain.candidate-regate", "drain.candidate-rewrite-conflict", "drain.join-conflict":
+				contentionTS = append(contentionTS, tsMS)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -456,34 +610,15 @@ func projectControlRoomEfficiency(
 
 		// 1. Load-invariant gate CPU median (ms) from drain.fast-gate-timing or drain.lane-cpu
 		var cpuSamples []float64
-		for _, ev := range events {
-			evTS := eventTSMS(ev)
-			if evTS < startMS || evTS > nowMS {
-				continue
-			}
-			if ev.Kind == "drain.fast-gate-timing" {
-				var p struct {
-					TotalCPUMS *int64 `json:"total_cpu_ms"`
-				}
-				if json.Unmarshal([]byte(ev.Payload), &p) == nil && p.TotalCPUMS != nil && *p.TotalCPUMS >= 0 {
-					cpuSamples = append(cpuSamples, float64(*p.TotalCPUMS))
-				}
+		for _, s := range fastGateCPU {
+			if s.tsMS >= startMS && s.tsMS <= nowMS {
+				cpuSamples = append(cpuSamples, s.value)
 			}
 		}
 		if len(cpuSamples) == 0 {
-			for _, ev := range events {
-				evTS := eventTSMS(ev)
-				if evTS < startMS || evTS > nowMS {
-					continue
-				}
-				if ev.Kind == "drain.lane-cpu" {
-					var p struct {
-						Category  string `json:"category"`
-						CPUTimeMS int64  `json:"cpu_time_ms"`
-					}
-					if json.Unmarshal([]byte(ev.Payload), &p) == nil && (p.Category == "pre-gate" || p.Category == "post-gate") && p.CPUTimeMS >= 0 {
-						cpuSamples = append(cpuSamples, float64(p.CPUTimeMS))
-					}
+			for _, s := range laneGateCPU {
+				if s.tsMS >= startMS && s.tsMS <= nowMS {
+					cpuSamples = append(cpuSamples, s.value)
 				}
 			}
 		}
@@ -532,11 +667,18 @@ func projectControlRoomEfficiency(
 			var totalTok, landedTok int64
 			var totalDurMS, landedDurMS int64
 			for _, ur := range winRuns {
-				u, err := readUsage(r, ur)
-				if err == nil && u.Tokens != nil && *u.Tokens > 0 {
-					totalTok += *u.Tokens
+				var tok int64
+				if ur.UsageTokens != nil && *ur.UsageTokens > 0 {
+					tok = *ur.UsageTokens
+				} else if ur.EventSeq > 0 {
+					if u, err := readUsage(r, ur); err == nil && u.Tokens != nil && *u.Tokens > 0 {
+						tok = *u.Tokens
+					}
+				}
+				if tok > 0 {
+					totalTok += tok
 					if landedItems[ur.ItemID] {
-						landedTok += *u.Tokens
+						landedTok += tok
 					}
 				}
 				if ur.StartedAtMS > 0 && ur.FinishedAtMS >= ur.StartedAtMS {
@@ -597,13 +739,8 @@ func projectControlRoomEfficiency(
 				contentionCount++
 			}
 		}
-		for _, ev := range events {
-			evTS := eventTSMS(ev)
-			if evTS < startMS || evTS > nowMS {
-				continue
-			}
-			switch ev.Kind {
-			case "drain.candidate-regate", "drain.candidate-rewrite-conflict", "drain.join-conflict":
+		for _, tsMS := range contentionTS {
+			if tsMS >= startMS && tsMS <= nowMS {
 				contentionCount++
 				contentionSample++
 			}
@@ -643,7 +780,7 @@ func projectControlRoomEfficiency(
 			Partial:    rowPartial,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func heatmapMilestoneBucket(raw string) string {

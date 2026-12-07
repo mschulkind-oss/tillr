@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/docshare"
@@ -166,14 +167,32 @@ func readStartedNodeKinds(r *store.Reader) map[string]string {
 	return out
 }
 
+type runningWorkInputs struct {
+	items           []storeItem
+	laneRows        []storeLane
+	runs            []storeRun
+	allocations     map[string]allocation
+	dispatchedSeats map[string]string
+	dead            map[string]bool
+}
+
 func buildRunningWork(r *store.Reader, root, laneRoot, loopDir string, session *loopSession, now time.Time) (runningWorkPayload, error) {
+	return buildRunningWorkWith(r, root, laneRoot, loopDir, session, now, nil)
+}
+
+func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, session *loopSession, now time.Time, pre *runningWorkInputs) (runningWorkPayload, error) {
 	agentLimit, err := readRunningAgentLimit(r, session)
 	if err != nil {
 		return runningWorkPayload{}, err
 	}
-	items, err := readItems(r)
-	if err != nil {
-		return runningWorkPayload{}, err
+	var items []storeItem
+	if pre != nil && pre.items != nil {
+		items = pre.items
+	} else {
+		items, err = readItems(r)
+		if err != nil {
+			return runningWorkPayload{}, err
+		}
 	}
 	places := itemPlaces(items)
 	itemsByID := make(map[string]storeItem, len(items))
@@ -184,17 +203,41 @@ func buildRunningWork(r *store.Reader, root, laneRoot, loopDir string, session *
 	if err != nil {
 		return runningWorkPayload{}, err
 	}
-	laneRows, err := readLanesIn(r, loopDir)
-	if err != nil && !isMissingTable(err) {
-		return runningWorkPayload{}, err
+	var dead map[string]bool
+	if pre != nil && pre.dead != nil {
+		dead = pre.dead
+	} else {
+		dead, err = deadRunsReader(r, loopDir)()
+		if err != nil && !isMissingTable(err) {
+			return runningWorkPayload{}, err
+		}
 	}
-	runs, err := readRuns(r)
-	if err != nil && !isMissingTable(err) {
-		return runningWorkPayload{}, err
+	var laneRows []storeLane
+	if pre != nil && pre.laneRows != nil {
+		laneRows = pre.laneRows
+	} else {
+		laneRows, err = readLanesWith(r, func() (map[string]bool, error) { return dead, nil })
+		if err != nil && !isMissingTable(err) {
+			return runningWorkPayload{}, err
+		}
 	}
-	allocations, err := readAllocations(r)
-	if err != nil {
-		return runningWorkPayload{}, err
+	var runs []storeRun
+	if pre != nil && pre.runs != nil {
+		runs = pre.runs
+	} else {
+		runs, err = readRuns(r)
+		if err != nil && !isMissingTable(err) {
+			return runningWorkPayload{}, err
+		}
+	}
+	var allocations map[string]allocation
+	if pre != nil && pre.allocations != nil {
+		allocations = pre.allocations
+	} else {
+		allocations, err = readAllocations(r)
+		if err != nil {
+			return runningWorkPayload{}, err
+		}
 	}
 	allRuns := append([]storeRun(nil), runs...)
 	allRuns = append(allRuns, liveRuns(laneRows, runs, allocations)...)
@@ -203,16 +246,16 @@ func buildRunningWork(r *store.Reader, root, laneRoot, loopDir string, session *
 	for _, run := range allRuns {
 		runsByID[run.RunID] = run
 	}
-	dispatchedSeats, err := dispatchSeats(r)
-	if err != nil {
-		return runningWorkPayload{}, err
+	var dispatchedSeats map[string]string
+	if pre != nil && pre.dispatchedSeats != nil {
+		dispatchedSeats = pre.dispatchedSeats
+	} else {
+		dispatchedSeats, err = dispatchSeats(r)
+		if err != nil {
+			return runningWorkPayload{}, err
+		}
 	}
 	nodeKinds := readStartedNodeKinds(r)
-
-	dead, err := deadRunsReader(r, loopDir)()
-	if err != nil && !isMissingTable(err) {
-		return runningWorkPayload{}, err
-	}
 
 	type activeEntry struct {
 		runID string
@@ -458,6 +501,93 @@ type worktreeMeasure struct {
 	TotalBytes    int64
 }
 
+type laneDiskBytes struct {
+	worktreeBytes int64
+	scratchBytes  int64
+}
+
+type asyncDiskCache[T any] struct {
+	mu      sync.Mutex
+	entries map[string]*asyncDiskEntry[T]
+}
+
+type asyncDiskEntry[T any] struct {
+	val      T
+	hasVal   bool
+	at       time.Time
+	inflight chan struct{}
+}
+
+const (
+	diskMeasureTTL        = 60 * time.Second
+	diskMeasureColdBudget = 80 * time.Millisecond
+)
+
+var (
+	laneDiskCache = asyncDiskCache[laneDiskBytes]{entries: map[string]*asyncDiskEntry[laneDiskBytes]{}}
+	runLogsCache  = asyncDiskCache[int64]{entries: map[string]*asyncDiskEntry[int64]{}}
+)
+
+func (c *asyncDiskCache[T]) get(key string, compute func() T) T {
+	now := time.Now()
+	c.mu.Lock()
+	e := c.entries[key]
+	if e == nil {
+		e = &asyncDiskEntry[T]{}
+		c.entries[key] = e
+	}
+	if e.hasVal && now.Sub(e.at) < diskMeasureTTL {
+		val := e.val
+		c.mu.Unlock()
+		return val
+	}
+	if e.hasVal {
+		val := e.val
+		if e.inflight == nil {
+			done := make(chan struct{})
+			e.inflight = done
+			go c.run(key, e, done, compute)
+		}
+		c.mu.Unlock()
+		return val
+	}
+	if e.inflight != nil {
+		c.mu.Unlock()
+		var zero T
+		return zero
+	}
+	done := make(chan struct{})
+	e.inflight = done
+	go c.run(key, e, done, compute)
+	c.mu.Unlock()
+
+	timer := time.NewTimer(diskMeasureColdBudget)
+	defer timer.Stop()
+	select {
+	case <-done:
+		c.mu.Lock()
+		val := e.val
+		c.mu.Unlock()
+		return val
+	case <-timer.C:
+		var zero T
+		return zero
+	}
+}
+
+func (c *asyncDiskCache[T]) run(key string, e *asyncDiskEntry[T], done chan struct{}, compute func() T) {
+	val := compute()
+	c.mu.Lock()
+	e.val = val
+	e.hasVal = true
+	e.at = time.Now()
+	if e.inflight == done {
+		e.inflight = nil
+	}
+	c.mu.Unlock()
+	close(done)
+}
+
 func measureLaneRoot(laneRoot string, inUse map[string]bool) (worktreeMeasure, error) {
 	var snap worktreeMeasure
 	if laneRoot == "" {
@@ -475,13 +605,39 @@ func measureLaneRoot(laneRoot string, inUse map[string]bool) (worktreeMeasure, e
 			continue
 		}
 		laneID := entry.Name()
-		laneDir := filepath.Join(laneRoot, laneID)
-		var wtBytes, scratchBytes int64
-		hasWT := false
+		wtPath := filepath.Join(laneRoot, laneID, "worktree")
+		if st, err := os.Stat(wtPath); err == nil && st.IsDir() {
+			snap.OnDisk++
+			if inUse[laneID] {
+				snap.InUse++
+			} else {
+				snap.Idle++
+			}
+		}
+	}
+	bytesSnap := laneDiskCache.get(laneRoot, func() laneDiskBytes {
+		return computeLaneDiskBytes(laneRoot)
+	})
+	snap.WorktreeBytes = bytesSnap.worktreeBytes
+	snap.ScratchBytes = bytesSnap.scratchBytes
+	snap.TotalBytes = bytesSnap.worktreeBytes + bytesSnap.scratchBytes
+	return snap, nil
+}
+
+func computeLaneDiskBytes(laneRoot string) laneDiskBytes {
+	var out laneDiskBytes
+	entries, err := os.ReadDir(laneRoot)
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		laneDir := filepath.Join(laneRoot, entry.Name())
 		wtPath := filepath.Join(laneDir, "worktree")
 		if st, err := os.Stat(wtPath); err == nil && st.IsDir() {
-			hasWT = true
-			wtBytes = dirBytesCount(wtPath)
+			out.worktreeBytes += dirBytesCount(wtPath)
 		}
 		for _, sub := range []string{"scratch", "durable"} {
 			subPath := filepath.Join(laneDir, sub)
@@ -492,32 +648,24 @@ func measureLaneRoot(laneRoot string, inUse map[string]bool) (worktreeMeasure, e
 			for _, se := range subEntries {
 				p := filepath.Join(subPath, se.Name())
 				if se.IsDir() {
-					scratchBytes += dirBytesCount(p)
+					out.scratchBytes += dirBytesCount(p)
 				} else if fi, err := se.Info(); err == nil {
-					scratchBytes += fi.Size()
+					out.scratchBytes += fi.Size()
 				}
 			}
 		}
-		if hasWT {
-			snap.OnDisk++
-			if inUse[laneID] {
-				snap.InUse++
-			} else {
-				snap.Idle++
-			}
-		}
-		snap.WorktreeBytes += wtBytes
-		snap.ScratchBytes += scratchBytes
-		snap.TotalBytes += wtBytes + scratchBytes
 	}
-	return snap, nil
+	return out
 }
 
 func measureRunLogs(root string) int64 {
 	if root == "" {
 		return 0
 	}
-	return dirBytesCount(filepath.Join(root, ".tillr", "loop"))
+	loopDir := filepath.Join(root, ".tillr", "loop")
+	return runLogsCache.get(loopDir, func() int64 {
+		return dirBytesCount(loopDir)
+	})
 }
 
 func dirBytesCount(root string) int64 {

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -13,10 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/hostedci"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
-	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // controlRoomData is the shared Go projection for the Human Control Room
@@ -218,8 +218,9 @@ type controlRoomEfficiencyRow struct {
 
 func (s *server) controlRoomPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
+	rawNow := ""
 	if req != nil {
-		if rawNow := req.URL.Query().Get("now"); rawNow != "" {
+		if rawNow = req.URL.Query().Get("now"); rawNow != "" {
 			parsed, err := time.Parse(time.RFC3339, rawNow)
 			if err != nil {
 				return nil, failure(codeBadQuery, "now %q is not an RFC 3339 timestamp: %v", rawNow, err)
@@ -227,15 +228,33 @@ func (s *server) controlRoomPayload(r *store.Reader, req *http.Request) (any, *a
 			now = parsed.UTC()
 		}
 	}
-	var vantageSource vantage.QuestionSource
-	if s.vantage != nil {
-		vantageSource = s.vantage.source(req.Context())
+	key := "live"
+	if rawNow != "" {
+		key = "now=" + rawNow
 	}
-	data, err := buildControlRoom(context.WithoutCancel(req.Context()), r, s.root, s.vantageBase, vantageSource, now)
-	if err != nil {
-		return nil, unreadable(err)
+	return s.controlRoomShare.get(req.Context(), r, key, func() string {
+		return controlRoomExtraStamp(r, s.vantage)
+	}, func() shareBuild {
+		var vantageSource vantage.QuestionSource
+		if s.vantage != nil {
+			vantageSource = s.vantage.source(req.Context())
+		}
+		data, err := buildControlRoom(context.WithoutCancel(req.Context()), r, s.root, s.vantageBase, vantageSource, now)
+		if err != nil {
+			return shareBuild{failure: unreadable(err)}
+		}
+		return shareBuild{value: data}
+	})
+}
+
+func controlRoomExtraStamp(r *store.Reader, vc *vantageCache) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "v=%d", vc.versionNum())
+	var liveCount, maxSeq int64
+	if err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(last_observed_seq), 0) FROM alert_episodes WHERE state != 'resolved' AND COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') != 'settled'`).Scan(&liveCount, &maxSeq); err == nil {
+		fmt.Fprintf(&b, "|a=%d:%d", liveCount, maxSeq)
 	}
-	return data, nil
+	return b.String()
 }
 
 func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase string, vantageSource vantage.QuestionSource, now time.Time) (controlRoomData, error) {
@@ -254,21 +273,12 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		}
 	}
 	inferredCategory := !hasCategoryCol
-	if hasCategoryCol && len(items) > 0 {
-		rows, err := r.Query(`SELECT COUNT(*) FROM items WHERE COALESCE(category, '') = ''`)
-		if err != nil {
-			return controlRoomData{}, err
-		}
-		var emptyCats int
-		if rows.Next() {
-			if err := rows.Scan(&emptyCats); err != nil {
-				rows.Close()
-				return controlRoomData{}, err
+	if hasCategoryCol {
+		for _, it := range items {
+			if it.Category == "" {
+				inferredCategory = true
+				break
 			}
-		}
-		rows.Close()
-		if emptyCats > 0 {
-			inferredCategory = true
 		}
 	}
 	edges, err := readAllEdges(r)
@@ -303,7 +313,7 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	alertsData, err := readAlertsData(r, watch.AlertFilter{}, now)
+	alertsData, err := readControlRoomAlertsData(r, items, runs, now)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
@@ -315,26 +325,37 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		hostedCI = []hostedci.Target{}
 	}
 
-	events, err := r.Events(0)
-	if err != nil {
+	earliestEventMS, hasEvents, hasAnyEvents, err := readEarliestEventTS(r)
+	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
 
-	earliestEventMS, hasEvents := earliestEventTimestampMS(events)
-
-	trunk := projectControlRoomTrunk(now, events, landings, items, runs)
-	capView := projectControlRoomCapacity(events, runs)
+	trunk, err := projectControlRoomTrunkSQL(r, now, landings, items, runs)
+	if err != nil {
+		return controlRoomData{}, err
+	}
+	capView, err := projectControlRoomCapacitySQL(r, hasAnyEvents, runs)
+	if err != nil {
+		return controlRoomData{}, err
+	}
 	alerts := projectControlRoomAlerts(alertsData, nowMS)
 	activeWork := projectControlRoomActiveWork(items, runs)
 	oqRunway := projectControlRoomOQRunway(root, vantageBase, vantageSource, items, edges, dispatches)
-	throughput := projectControlRoomThroughput(nowMS, earliestEventMS, hasEvents, inferredCategory, items, landings, events)
-	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, items, landings, events)
-	milestoneBurndown := projectControlRoomMilestoneBurndown(nowMS, earliestEventMS, hasEvents, items, landings, events)
+	timelines, err := readItemTimelinesSQL(r, items)
+	if err != nil && !isMissingTable(err) {
+		return controlRoomData{}, err
+	}
+	throughput := projectControlRoomThroughput(nowMS, earliestEventMS, hasEvents, inferredCategory, landings, timelines)
+	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, landings, timelines)
+	milestoneBurndown := projectControlRoomMilestoneBurndown(nowMS, earliestEventMS, hasEvents, items, landings, timelines)
 	parallelHeatmap := projectControlRoomParallelHeatmap(nowMS, earliestEventMS, hasEvents, items, runs)
-	efficiency := projectControlRoomEfficiency(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks, events)
+	efficiency, err := projectControlRoomEfficiencySQL(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks)
+	if err != nil {
+		return controlRoomData{}, err
+	}
 	detectedAnomalies := projectControlRoomAnomalies(now, items, runs, dispatches, candidates, attempts)
 
-	emptyStore := len(items) == 0 && len(runs) == 0 && len(events) == 0 && len(landings) == 0
+	emptyStore := len(items) == 0 && len(runs) == 0 && !hasAnyEvents && len(landings) == 0
 
 	return controlRoomData{
 		GeneratedAt:       now.Format(time.RFC3339),
@@ -354,14 +375,174 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	}, nil
 }
 
-func eventTSMS(ev event.Event) int64 {
-	if ev.At.IsZero() {
-		return 0
+// readControlRoomAlertsData loads only live unsettled alert episodes for the control room
+// directly from SQL, avoiding scanning and enriching thousands of historical/settled episodes.
+func readControlRoomAlertsData(r *store.Reader, items []storeItem, runs []storeRun, now time.Time) (alertsData, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&hasTable); err != nil {
+		return alertsData{}, err
 	}
-	return ev.At.UnixMilli()
+	if !hasTable {
+		return alertsData{
+			Absent:         true,
+			Episodes:       []alertEpisodeView{},
+			ActiveSilences: []alertSilenceView{},
+		}, nil
+	}
+	cols := map[string]bool{}
+	colRows, err := r.Query(`SELECT name FROM pragma_table_info('alert_episodes')`)
+	if err != nil {
+		return alertsData{}, err
+	}
+	for colRows.Next() {
+		var name string
+		if err := colRows.Scan(&name); err != nil {
+			colRows.Close()
+			return alertsData{}, err
+		}
+		cols[name] = true
+	}
+	if err := colRows.Err(); err != nil {
+		colRows.Close()
+		return alertsData{}, err
+	}
+	colRows.Close()
+
+	colOrEmpty := func(name string) string {
+		if cols[name] {
+			return "COALESCE(" + name + ", '')"
+		}
+		return "''"
+	}
+	settlementExpr := "'uninvestigated'"
+	whereSettlement := ""
+	if cols["settlement_state"] {
+		settlementExpr = "COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')"
+		whereSettlement = " AND COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') != 'settled'"
+	}
+
+	query := `SELECT alert_id, rule_id, subject_key, state, ` + settlementExpr + `, severity, opened_at, ` +
+		colOrEmpty("investigation_cause") + `, ` +
+		colOrEmpty("triage_state") + `, ` +
+		colOrEmpty("active_triage_run_id") + `, ` +
+		colOrEmpty("tracking_item_id") + `, ` +
+		colOrEmpty("triage_finding") + `
+		FROM alert_episodes
+		WHERE state != 'resolved'` + whereSettlement + `
+		ORDER BY opened_at DESC, alert_id ASC`
+
+	rows, err := r.Query(query)
+	if err != nil {
+		return alertsData{}, err
+	}
+	defer rows.Close()
+
+	var episodes []alertEpisodeView
+	alertIDs := []string{}
+	for rows.Next() {
+		var ep alertEpisodeView
+		var triageState, activeTriageRunID, trackingItemID, triageFinding string
+		if err := rows.Scan(
+			&ep.AlertID, &ep.RuleID, &ep.SubjectKey, &ep.State, &ep.SettlementState,
+			&ep.Severity, &ep.OpenedAt, &ep.InvestigationCause,
+			&triageState, &activeTriageRunID, &trackingItemID, &triageFinding,
+		); err != nil {
+			return alertsData{}, err
+		}
+		ep.TrackingItemID = trackingItemID
+		if triageState != "" || activeTriageRunID != "" || triageFinding != "" {
+			if triageState == "" {
+				triageState = "untriaged"
+			}
+			ep.Triage = &alertTriageView{
+				State:       triageState,
+				ActiveRunID: activeTriageRunID,
+				ItemID:      trackingItemID,
+				Finding:     triageFinding,
+			}
+		}
+		episodes = append(episodes, ep)
+		alertIDs = append(alertIDs, ep.AlertID)
+	}
+	if err := rows.Err(); err != nil {
+		return alertsData{}, err
+	}
+	if len(episodes) == 0 {
+		return alertsData{Absent: false, Episodes: []alertEpisodeView{}}, nil
+	}
+
+	// Enrich linked items from the items/runs slices already loaded by buildControlRoom.
+	itemByID := make(map[string]storeItem, len(items))
+	for _, it := range items {
+		itemByID[it.ItemID] = it
+	}
+	runningItem := make(map[string]bool)
+	for _, run := range runs {
+		if run.State == "running" && run.ItemID != "" {
+			runningItem[run.ItemID] = true
+		}
+	}
+
+	linksByAlert := map[string][]alertItemLinkView{}
+	var hasLinks bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_item_links')`).Scan(&hasLinks); err == nil && hasLinks {
+		args := make([]any, len(alertIDs))
+		for i, id := range alertIDs {
+			args[i] = id
+		}
+		lrows, lerr := r.Query(`SELECT alert_id, item_id, COALESCE(relation, '') FROM alert_item_links WHERE alert_id IN (`+sqlPlaceholders(len(alertIDs))+`) ORDER BY linked_at ASC, rowid ASC`, args...)
+		if lerr == nil {
+			for lrows.Next() {
+				var aid, iid, rel string
+				if lrows.Scan(&aid, &iid, &rel) == nil {
+					it := itemByID[iid]
+					st := it.State
+					if runningItem[iid] && !itemmeta.IsFinished(st) {
+						st = "running"
+					}
+					linksByAlert[aid] = append(linksByAlert[aid], alertItemLinkView{
+						AlertID:   aid,
+						ItemID:    iid,
+						ItemTitle: it.Title,
+						ItemState: st,
+						Relation:  rel,
+					})
+				}
+			}
+			lrows.Close()
+		}
+	}
+	for i := range episodes {
+		episodes[i].LinkedItems = linksByAlert[episodes[i].AlertID]
+	}
+	return alertsData{
+		Absent:   false,
+		Episodes: episodes,
+	}, nil
 }
 
-func projectControlRoomTrunk(now time.Time, events []event.Event, landings []landingRow, items []storeItem, runs []storeRun) controlRoomTrunk {
+func readEarliestEventTS(r *store.Reader) (earliestMS int64, hasTS bool, hasAny bool, err error) {
+	var exists int
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events)`).Scan(&exists); err != nil {
+		return 0, false, false, err
+	}
+	if exists == 0 {
+		return 0, false, false, nil
+	}
+	var ts sql.NullInt64
+	if err := r.QueryRow(`SELECT ts FROM events WHERE ts > 0 ORDER BY seq ASC LIMIT 1`).Scan(&ts); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, true, nil
+		}
+		return 0, false, true, err
+	}
+	if ts.Valid && ts.Int64 > 0 {
+		return ts.Int64, true, true, nil
+	}
+	return 0, false, true, nil
+}
+
+func projectControlRoomTrunkSQL(r *store.Reader, now time.Time, landings []landingRow, items []storeItem, runs []storeRun) (controlRoomTrunk, error) {
 	out := controlRoomTrunk{
 		State:         "unknown",
 		FailingChecks: []string{},
@@ -378,73 +559,85 @@ func projectControlRoomTrunk(now time.Time, events []event.Event, landings []lan
 	var currentSHA string
 	var currentStartMS int64
 	var lastEndedSHA string
-	for _, ev := range events {
-		switch ev.Kind {
-		case "drain.heavy-fault":
-			if ev.Seq > lastFaultSeq {
-				lastFaultSeq = ev.Seq
-				var p struct {
-					RedSHA        string   `json:"red_sha"`
-					FailingChecks []string `json:"failing_checks"`
-					FixerItem     string   `json:"fixer_item"`
-					FixerID       string   `json:"fixer_id"`
-				}
-				if json.Unmarshal([]byte(ev.Payload), &p) == nil {
-					lastRedSHA = p.RedSHA
-					lastChecks = p.FailingChecks
-					if p.FixerItem != "" {
-						lastFixerID = p.FixerItem
-					} else if p.FixerID != "" {
-						lastFixerID = p.FixerID
-					}
-				}
+
+	var faultPayload string
+	if err := r.QueryRow(`SELECT seq, payload FROM events WHERE kind = 'drain.heavy-fault' ORDER BY seq DESC LIMIT 1`).Scan(&lastFaultSeq, &faultPayload); err == nil {
+		var p struct {
+			RedSHA        string   `json:"red_sha"`
+			FailingChecks []string `json:"failing_checks"`
+			FixerItem     string   `json:"fixer_item"`
+			FixerID       string   `json:"fixer_id"`
+		}
+		if json.Unmarshal([]byte(faultPayload), &p) == nil {
+			lastRedSHA = p.RedSHA
+			lastChecks = p.FailingChecks
+			if p.FixerItem != "" {
+				lastFixerID = p.FixerItem
+			} else if p.FixerID != "" {
+				lastFixerID = p.FixerID
 			}
-		case "drain.heavy-fault-cleared":
-			if ev.Seq > lastClearedSeq {
-				lastClearedSeq = ev.Seq
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+		return out, err
+	}
+
+	if err := r.QueryRow(`SELECT seq FROM events WHERE kind = 'drain.heavy-fault-cleared' ORDER BY seq DESC LIMIT 1`).Scan(&lastClearedSeq); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+		return out, err
+	}
+
+	rows, err := r.Query(`SELECT ts,
+		COALESCE(json_extract(payload, '$.tip_sha'), ''),
+		COALESCE(json_extract(payload, '$.phase'), ''),
+		COALESCE(json_extract(payload, '$.fixer_id'), '')
+		FROM events WHERE kind = 'drain.heavy-progress' AND json_valid(payload) ORDER BY seq ASC`)
+	if err != nil && !isMissingTable(err) {
+		return out, err
+	}
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var tsMS int64
+			var tipSHA, phase, fixerID string
+			if err := rows.Scan(&tsMS, &tipSHA, &phase, &fixerID); err != nil {
+				return out, err
 			}
-		case "drain.heavy-progress":
 			hasHeavyProof = true
-			var p struct {
-				TipSHA  string `json:"tip_sha"`
-				Phase   string `json:"phase"`
-				FixerID string `json:"fixer_id"`
+			if fixerID != "" {
+				lastFixerID = fixerID
 			}
-			if json.Unmarshal([]byte(ev.Payload), &p) == nil {
-				if p.FixerID != "" {
-					lastFixerID = p.FixerID
+			switch phase {
+			case "started":
+				if tipSHA != "" && tsMS > 0 {
+					starts[tipSHA] = tsMS
+					currentSHA = tipSHA
+					currentStartMS = tsMS
+					inFlight = true
 				}
-				tsMS := eventTSMS(ev)
-				switch p.Phase {
-				case "started":
-					if p.TipSHA != "" && tsMS > 0 {
-						starts[p.TipSHA] = tsMS
-						currentSHA = p.TipSHA
-						currentStartMS = tsMS
-						inFlight = true
+			case "progress":
+				if tipSHA != "" {
+					if _, ok := starts[tipSHA]; !ok && tsMS > 0 {
+						starts[tipSHA] = tsMS
 					}
-				case "progress":
-					if p.TipSHA != "" {
-						if _, ok := starts[p.TipSHA]; !ok && tsMS > 0 {
-							starts[p.TipSHA] = tsMS
-						}
-						currentSHA = p.TipSHA
-						currentStartMS = starts[p.TipSHA]
-						inFlight = true
-					}
-				case "ended":
-					inFlight = false
-					if p.TipSHA != "" {
-						lastEndedSHA = p.TipSHA
-						if startMS, ok := starts[p.TipSHA]; ok && tsMS >= startMS {
-							durationsMS = append(durationsMS, tsMS-startMS)
-							delete(starts, p.TipSHA)
-						}
+					currentSHA = tipSHA
+					currentStartMS = starts[tipSHA]
+					inFlight = true
+				}
+			case "ended":
+				inFlight = false
+				if tipSHA != "" {
+					lastEndedSHA = tipSHA
+					if startMS, ok := starts[tipSHA]; ok && tsMS >= startMS {
+						durationsMS = append(durationsMS, tsMS-startMS)
+						delete(starts, tipSHA)
 					}
 				}
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
 	}
+
 	if len(durationsMS) > 0 {
 		sort.Slice(durationsMS, func(i, j int) bool { return durationsMS[i] < durationsMS[j] })
 		mid := len(durationsMS) / 2
@@ -512,25 +705,22 @@ func projectControlRoomTrunk(now time.Time, events []event.Event, landings []lan
 		if len(lastChecks) > 0 {
 			out.FailingChecks = lastChecks
 		}
-		return out
+		return out, nil
 	}
 	if lastClearedSeq > 0 || hasHeavyProof || len(landings) > 0 {
 		out.State = "green"
 	}
-	return out
+	return out, nil
 }
 
-func projectControlRoomCapacity(events []event.Event, runs []storeRun) controlRoomCapacity {
+func projectControlRoomCapacitySQL(r *store.Reader, hasAnyEvents bool, runs []storeRun) (controlRoomCapacity, error) {
 	out := controlRoomCapacity{
 		IdleReasons: map[string]int{},
 	}
-	var latest *event.Event
-	for i := range events {
-		if events[i].Kind == "drain.capacity" {
-			latest = &events[i]
-		}
-	}
-	if latest == nil {
+	var tsMS int64
+	var rawPayload string
+	err := r.QueryRow(`SELECT ts, payload FROM events WHERE kind = 'drain.capacity' ORDER BY seq DESC LIMIT 1`).Scan(&tsMS, &rawPayload)
+	if errors.Is(err, sql.ErrNoRows) || isMissingTable(err) {
 		active := 0
 		for _, run := range runs {
 			if run.State == "running" {
@@ -538,8 +728,11 @@ func projectControlRoomCapacity(events []event.Event, runs []storeRun) controlRo
 			}
 		}
 		out.ActiveOrdinary = active
-		out.Partial = active > 0 || len(runs) > 0 || len(events) > 0
-		return out
+		out.Partial = active > 0 || len(runs) > 0 || hasAnyEvents
+		return out, nil
+	}
+	if err != nil {
+		return out, err
 	}
 	var p struct {
 		LaneCap        int            `json:"lane_cap"`
@@ -547,9 +740,9 @@ func projectControlRoomCapacity(events []event.Event, runs []storeRun) controlRo
 		ActiveExpress  int            `json:"active_express"`
 		IdleReasons    map[string]int `json:"idle_reasons"`
 	}
-	if err := json.Unmarshal([]byte(latest.Payload), &p); err != nil {
+	if err := json.Unmarshal([]byte(rawPayload), &p); err != nil {
 		out.Partial = true
-		return out
+		return out, nil
 	}
 	out.Available = true
 	out.LaneCap = p.LaneCap
@@ -558,10 +751,10 @@ func projectControlRoomCapacity(events []event.Event, runs []storeRun) controlRo
 	if p.IdleReasons != nil {
 		out.IdleReasons = p.IdleReasons
 	}
-	if ts := eventTSMS(*latest); ts > 0 {
-		out.RecordedAtMS = &ts
+	if tsMS > 0 {
+		out.RecordedAtMS = &tsMS
 	}
-	return out
+	return out, nil
 }
 
 func projectControlRoomAlerts(data alertsData, nowMS int64) controlRoomAlerts {
@@ -570,7 +763,7 @@ func projectControlRoomAlerts(data alertsData, nowMS int64) controlRoomAlerts {
 		Rows:   []controlRoomAlertRow{},
 	}
 	for _, ep := range data.Episodes {
-		if ep.State == "resolved" || ep.Historical {
+		if ep.State == "resolved" || ep.Historical || ep.SettlementState == "settled" {
 			continue
 		}
 		out.Active++
@@ -761,7 +954,7 @@ func projectControlRoomOQRunway(
 				}
 			}
 			heldByOther := hasDispatch && isHoldAction(d.Action)
-			if it.State == "ready" && !hasOpenDep && !heldByOther {
+			if (it.State == "in-queue" || it.State == "ready") && !hasOpenDep && !heldByOther {
 				ev.isReady = true
 			}
 		}

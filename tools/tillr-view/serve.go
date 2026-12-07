@@ -142,7 +142,7 @@ type server struct {
 	why     whyCache
 	// The shared answers (shared.go): one build per store change for the routes whose answer
 	// costs a second or more, and the push summary's git reads beside the snapshot's.
-	snapshotShare, lanesShare, lanesStoreShare, passesShare, pushShare sharedAnswers
+	snapshotShare, controlRoomShare, waitingShare, roadmapShare, lanesShare, lanesStoreShare, passesShare, pushShare sharedAnswers
 	// Notification wake-hint subscription and fallback reconciliation (servews.go; D-SN5, D-SN6).
 	fallbackPoll     time.Duration
 	disconnectedPoll time.Duration
@@ -377,6 +377,9 @@ func newServer(ctx context.Context, storePath, loopDir, laneRoot, traceBin, root
 		laneRoot = defaultLaneRoot(filepath.Dir(storePath))
 	}
 	srv.obs = &observations{loopDir: loopDir, laneRoot: laneRoot, trace: newTraceReader(traceBin, storePath, loopDir)}
+	if len(questionsCmd) == 0 && root != "" {
+		srv.vantage.warmAsync()
+	}
 	return srv
 }
 
@@ -431,14 +434,14 @@ func (s *server) close() {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/snapshot", arrival(s.get(s.snapshotPayload)))
-	mux.HandleFunc("GET /api/v1/control-room", s.vantage.prefetch(s.get(s.controlRoomPayload)))
+	mux.HandleFunc("GET /api/v1/control-room", arrival(s.vantage.prefetchAsync(s.get(s.controlRoomPayload))))
 	mux.HandleFunc("POST /api/v1/items/{id}/place", s.placeHandler)
 	mux.HandleFunc("POST /api/v1/ideas", s.ideaHandler)
 	mux.HandleFunc("POST /api/v1/items/{id}/question-wait", s.questionWaitHandler)
-	mux.HandleFunc("GET /api/v1/roadmap", s.vantage.prefetch(s.get(s.roadmapPayload)))
+	mux.HandleFunc("GET /api/v1/roadmap", arrival(s.vantage.prefetchAsync(s.get(s.roadmapPayload))))
 	// No index prefetch: a recorded pass needs none, and the planner fallback asks for it itself.
 	mux.HandleFunc("GET /api/v1/why", s.getOutsideTx(s.whyPayload))
-	mux.HandleFunc("GET /api/v1/waiting", s.vantage.prefetch(s.get(s.waitingPayload)))
+	mux.HandleFunc("GET /api/v1/waiting", arrival(s.vantage.prefetchAsync(s.get(s.waitingPayload))))
 	mux.HandleFunc("GET /api/v1/passes", arrival(s.get(s.passesPayload)))
 	mux.HandleFunc("GET /api/v1/landings", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/disabled-tests", s.get(s.disabledTestsPayload))
@@ -1189,7 +1192,11 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	laneRows, err := readLanesIn(r, s.loopDir())
+	dead, err := deadRunsReader(r, s.loopDir())()
+	if err != nil {
+		dead = map[string]bool{}
+	}
+	laneRows, err := readLanesWith(r, func() (map[string]bool, error) { return dead, nil })
 	if err != nil {
 		laneRows = nil
 	}
@@ -1208,10 +1215,12 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// appended. Projecting one from the other is what makes the surface agree with the
 	// lease. Measured 2026-11-14 during the first real drain: lane-1 `leased` on
 	// run-item-obs-filter-20261114T063154Z, `runs_live: 0`, `running_runs: 0`.
-	if allocations, err := readAllocations(r); err == nil {
+	allocations, allocErr := readAllocations(r)
+	if allocErr == nil {
 		runs = append(runs, liveRuns(laneRows, runs, allocations)...)
 	}
-	if dispatchedSeats, err := dispatchSeats(r); err == nil {
+	dispatchedSeats, seatsErr := dispatchSeats(r)
+	if seatsErr == nil {
 		for i := range runs {
 			if runs[i].Seat == "" {
 				runs[i].Seat = dispatchedSeats[runs[i].RunID]
@@ -1348,8 +1357,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	}
 	places := itemPlaces(items)
 	states := itemStates(items)
+	findings := itemFindings(items)
 	unblocksCounts := unblocksCountsForItems(declared.Parsed, items, edgesByItem)
 	splitProgress, splitParts, err := splitSnapshotDecorations(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	deferralSummaries, deferralOrigins, err := readAllItemDeferrals(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1386,7 +1400,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		}
 		waitingOn := waitingOnTargets(edgesByItem[it.ItemID], states)
 		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
-		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states, itemFindings(items)))
+		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states, findings))
 		view := itemView{
 			BlockedBy:        blockers,
 			ItemID:           it.ItemID,
@@ -1419,8 +1433,10 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		if sp, ok := splitParts[it.ItemID]; ok {
 			view.SplitPart = sp
 		}
-		if sum, orig, derr := readItemDeferrals(r, it.ItemID); derr == nil {
+		if sum, ok := deferralSummaries[it.ItemID]; ok {
 			view.DeferralSummary = sum
+		}
+		if orig, ok := deferralOrigins[it.ItemID]; ok {
 			view.DeferredFrom = orig
 		}
 		if owed := liveProofs.OwedByItem[it.ItemID]; len(owed) > 0 {
@@ -1450,9 +1466,27 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	stop := loopResult.Explanation
 	tickCount, _ := countTicks(r)
 	// A live loop's running build is what it published when it started or adopted a
-	// restart; the terminal result names only the last loop that stopped.
-	if active {
+	// restart; the terminal result names only the last loop that stopped. Also suppress
+	// an older stop record when a newer un-ended loop session exists (its start or latest
+	// heartbeat is newer than the stop record), so a previous session's stop never renders
+	// as STOPPED above a newer session's heartbeat.
+	stopOlderThanSession := false
+	if session != nil && session.EndedAtMS == nil {
+		sessionNewestMS := max(session.StartedAtMS, session.RefreshedAtMS)
+		var stopMS int64
+		if stop != nil && stop.AtMS > 0 {
+			stopMS = stop.AtMS
+		} else if !loopResult.Env.CreatedAt.IsZero() {
+			stopMS = loopResult.Env.CreatedAt.UnixMilli()
+		}
+		if stopMS > 0 && sessionNewestMS > stopMS {
+			stopOlderThanSession = true
+		}
+	}
+	if active || stopOlderThanSession {
 		stopReason, stopNote, stop = "", "", nil
+	}
+	if active {
 		if fact, err := restart.ReadBuild(r, restart.RoleDrain); err != nil {
 			return nil, unreadable(err)
 		} else if fact != nil {
@@ -1543,7 +1577,14 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	rwPayload, err := buildRunningWork(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, s.clock().UTC())
+	rwPayload, err := buildRunningWorkWith(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, s.clock().UTC(), &runningWorkInputs{
+		items:           items,
+		laneRows:        laneRows,
+		runs:            runs,
+		allocations:     allocations,
+		dispatchedSeats: dispatchedSeats,
+		dead:            dead,
+	})
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -3223,6 +3264,155 @@ func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView
 		amendments = append(amendments, a)
 	}
 	return amendments, calls, rows.Err()
+}
+
+func readAllItemDeferrals(r *store.Reader) (map[string]*deferralSummaryView, map[string]*deferralOriginView, error) {
+	summaries := map[string]*deferralSummaryView{}
+	origins := map[string]*deferralOriginView{}
+	var hasDeferrals, hasAmendments, hasReleases bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendment_deferrals')`).Scan(&hasDeferrals); err != nil {
+		return summaries, origins, err
+	}
+	if !hasDeferrals {
+		return summaries, origins, nil
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendments')`).Scan(&hasAmendments); err != nil {
+		return summaries, origins, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_deferred_releases')`).Scan(&hasReleases); err != nil {
+		return summaries, origins, err
+	}
+
+	type releaseInfo struct {
+		ownerWords, releasedBy, releasedAt string
+	}
+	releases := map[string]releaseInfo{}
+	if hasReleases {
+		relRows, err := r.Query(`SELECT followup_id, owner_words, released_by, released_at FROM request_deferred_releases`)
+		if err != nil {
+			return summaries, origins, err
+		}
+		for relRows.Next() {
+			var fid string
+			var ri releaseInfo
+			if err := relRows.Scan(&fid, &ri.ownerWords, &ri.releasedBy, &ri.releasedAt); err != nil {
+				relRows.Close()
+				return summaries, origins, err
+			}
+			releases[fid] = ri
+		}
+		if err := relRows.Err(); err != nil {
+			relRows.Close()
+			return summaries, origins, err
+		}
+		relRows.Close()
+	}
+
+	if hasAmendments {
+		rows, err := r.Query(`
+			WITH latest AS (
+				SELECT item_id, amendment_id, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY seq DESC) AS rn
+				FROM request_amendments
+			)
+			SELECT l.item_id, COALESCE(p.state, ''), d.amendment_id, d.label, d.is_remaining, d.case_text, d.followup_id, d.existing, COALESCE(i.state, '')
+			FROM latest l
+			JOIN request_amendment_deferrals d ON d.amendment_id = l.amendment_id
+			LEFT JOIN items p ON p.item_id = l.item_id
+			LEFT JOIN items i ON i.item_id = d.followup_id
+			WHERE l.rn = 1
+			ORDER BY l.item_id, d.is_remaining, d.label`)
+		if err != nil {
+			return summaries, origins, err
+		}
+		parentStates := map[string]string{}
+		for rows.Next() {
+			var itemID, itemState string
+			var cs deferredCaseStatusView
+			var isRem, ex int
+			if err := rows.Scan(&itemID, &itemState, &cs.AmendmentID, &cs.Label, &isRem, &cs.CaseText, &cs.FollowupID, &ex, &cs.State); err != nil {
+				rows.Close()
+				return summaries, origins, err
+			}
+			cs.IsRemaining = isRem != 0
+			cs.Existing = ex != 0
+			cs.Landed = cs.State == "landed"
+			cs.Closed = cs.State == "closed"
+			if ri, ok := releases[cs.FollowupID]; ok {
+				cs.Released = true
+				cs.OwnerWords = ri.ownerWords
+				cs.ReleasedBy = ri.releasedBy
+				cs.ReleasedAt = ri.releasedAt
+			}
+			sum := summaries[itemID]
+			if sum == nil {
+				sum = &deferralSummaryView{}
+				summaries[itemID] = sum
+				parentStates[itemID] = itemState
+			}
+			sum.Total++
+			if cs.Landed {
+				sum.Landed++
+			} else if cs.Closed {
+				if cs.Released {
+					sum.Released++
+				} else {
+					cs.NeedsOwner = true
+					sum.NeedsOwner = true
+				}
+			}
+			sum.Cases = append(sum.Cases, cs)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return summaries, origins, err
+		}
+		rows.Close()
+		for itemID, sum := range summaries {
+			if parentStates[itemID] == "landed" && sum.Total > 0 && sum.Landed+sum.Released < sum.Total {
+				sum.Summary = fmt.Sprintf("landed; %d of %d deferred cases landed", sum.Landed, sum.Total)
+			}
+		}
+	}
+
+	origRows, err := r.Query(`
+		SELECT d.followup_id, d.item_id, COALESCE(orig.title, ''), d.amendment_id, d.label, d.is_remaining, d.case_text, COALESCE(f.state, '')
+		FROM request_amendment_deferrals d
+		LEFT JOIN items orig ON orig.item_id = d.item_id
+		LEFT JOIN items f ON f.item_id = d.followup_id
+		ORDER BY d.followup_id, d.amendment_id DESC`)
+	if err != nil {
+		return summaries, origins, err
+	}
+	for origRows.Next() {
+		var fid string
+		var o deferralOriginView
+		var isRem int
+		if err := origRows.Scan(&fid, &o.OriginItemID, &o.OriginTitle, &o.AmendmentID, &o.Label, &isRem, &o.CaseText, &o.State); err != nil {
+			origRows.Close()
+			return summaries, origins, err
+		}
+		if _, seen := origins[fid]; seen {
+			continue
+		}
+		o.IsRemaining = isRem != 0
+		if ri, ok := releases[fid]; ok {
+			o.Released = true
+			o.OwnerWords = ri.ownerWords
+			o.ReleasedBy = ri.releasedBy
+			o.ReleasedAt = ri.releasedAt
+		}
+		if o.State == "closed" && !o.Released {
+			o.NeedsOwner = true
+		}
+		oCopy := o
+		origins[fid] = &oCopy
+	}
+	if err := origRows.Err(); err != nil {
+		origRows.Close()
+		return summaries, origins, err
+	}
+	origRows.Close()
+	return summaries, origins, nil
 }
 
 func readItemDeferrals(r *store.Reader, itemID string) (*deferralSummaryView, *deferralOriginView, error) {

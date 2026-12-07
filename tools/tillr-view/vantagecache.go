@@ -57,6 +57,7 @@ type vantageCache struct {
 	// fingerprintCustom, when set, is trusted for a caller-named command too (tests only).
 	fingerprintCustom func(root string) (string, error)
 	runs              atomic.Uint64
+	version           atomic.Uint64
 
 	mu       sync.Mutex
 	fp       string
@@ -214,6 +215,135 @@ func (c *vantageCache) lookup(ctx context.Context) ([]byte, vantageLookup, error
 	return flight.raw, look, nil
 }
 
+// vantageAsyncWaitBudget is the maximum time an async-prefetched HTTP handler waits on a
+// cold Vantage index before serving without blocking while the refresh completes in the
+// background. Fast stub commands finish well within this budget; slow `uvx vantage-check`
+// runs do not stall page loads.
+const vantageAsyncWaitBudget = 150 * time.Millisecond
+
+var errVantageRefreshing = fmt.Errorf("vantage index refresh in progress")
+
+func (c *vantageCache) versionNum() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.version.Load()
+}
+
+// warmAsync starts one background index build if none is cached or inflight.
+func (c *vantageCache) warmAsync() {
+	if c == nil {
+		return
+	}
+	go func() {
+		_, _, _ = c.lookupAsync(context.Background(), 0)
+	}()
+}
+
+// prefetchAsync performs a non-blocking (or bounded-wait on cold start) Vantage index
+// lookup before next opens its read transaction so HTTP handlers never block on a slow
+// `uvx vantage-check` subprocess.
+func (c *vantageCache) prefetchAsync(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if c == nil {
+			next(w, req)
+			return
+		}
+		raw, look, err := c.lookupAsync(req.Context(), vantageAsyncWaitBudget)
+		ctx := context.WithValue(req.Context(), vantagePrefetchKey{c}, &vantagePrefetched{raw, look, err})
+		next(w, req.WithContext(ctx))
+	}
+}
+
+// lookupAsync serves any cached index immediately (refreshing in the background when
+// stale) and bounds cold-start waiting to waitBudget so slow subprocesses never block
+// HTTP requests.
+func (c *vantageCache) lookupAsync(ctx context.Context, waitBudget time.Duration) ([]byte, vantageLookup, error) {
+	start := c.now()
+	var look vantageLookup
+	fingerprint := c.fingerprint
+	if c.fingerprintCustom != nil {
+		fingerprint = c.fingerprintCustom
+	}
+	fp, err := fingerprint(c.root)
+	look.FingerprintMS = msSince(c.now, start)
+	if err != nil {
+		fp = "unfingerprinted:" + c.now().String()
+	}
+	isCustomCmd := len(c.command) > 0 && c.fingerprintCustom == nil
+	if isCustomCmd {
+		fp = "custom:" + fp
+	}
+	c.mu.Lock()
+	age := func() float64 { return round1(float64(c.now().Sub(c.builtAt).Microseconds()) / 1000) }
+	if c.raw != nil && c.fp == fp && c.now().Sub(c.at) < c.maxAge {
+		raw := c.raw
+		look.Cache, look.AgeMS = "hit", age()
+		c.mu.Unlock()
+		look.MS = msSince(c.now, start)
+		return raw, look, nil
+	}
+	if c.raw != nil {
+		raw := c.raw
+		if c.inflight == nil && c.failedFP != fp {
+			c.inflight = &vantageFlight{fp: fp, started: c.now(), done: make(chan struct{})}
+			go c.fly(c.inflight)
+		}
+		look.Cache, look.AgeMS = "stale", age()
+		look.Stale, look.Refreshing, look.RefreshError = true, c.inflight != nil, c.refreshErr
+		c.mu.Unlock()
+		look.MS = msSince(c.now, start)
+		return raw, look, nil
+	}
+	if c.inflight != nil {
+		look.Cache = "stale"
+		look.Stale, look.Refreshing, look.RefreshError = true, true, c.refreshErr
+		c.mu.Unlock()
+		look.MS = msSince(c.now, start)
+		return nil, look, errVantageRefreshing
+	}
+	if c.failedFP == fp && c.refreshErr != "" {
+		msg := c.refreshErr
+		look.Cache = "error"
+		look.RefreshError = msg
+		c.mu.Unlock()
+		look.MS = msSince(c.now, start)
+		return nil, look, fmt.Errorf("%s", msg)
+	}
+	flight := &vantageFlight{fp: fp, started: c.now(), done: make(chan struct{})}
+	c.inflight = flight
+	go c.fly(flight)
+	c.mu.Unlock()
+
+	if waitBudget <= 0 {
+		look.Cache = "stale"
+		look.Stale, look.Refreshing = true, true
+		look.MS = msSince(c.now, start)
+		return nil, look, errVantageRefreshing
+	}
+	timer := time.NewTimer(waitBudget)
+	defer timer.Stop()
+	select {
+	case <-flight.done:
+		look.MS = msSince(c.now, start)
+		if flight.err != nil {
+			look.Cache = "error"
+			return nil, look, flight.err
+		}
+		look.Cache = "miss"
+		return flight.raw, look, nil
+	case <-timer.C:
+		look.Cache = "stale"
+		look.Stale, look.Refreshing = true, true
+		look.MS = msSince(c.now, start)
+		return nil, look, errVantageRefreshing
+	case <-ctx.Done():
+		look.Cache = "error"
+		look.MS = msSince(c.now, start)
+		return nil, look, ctx.Err()
+	}
+}
+
 func (c *vantageCache) fly(f *vantageFlight) {
 	raw, err := c.run(context.Background(), c.root, c.command)
 	if err == nil {
@@ -228,6 +358,7 @@ func (c *vantageCache) fly(f *vantageFlight) {
 	c.mu.Lock()
 	if err == nil {
 		c.fp, c.raw, c.at, c.builtAt, c.refreshErr, c.failedFP = f.fp, raw, c.now(), f.started, "", ""
+		c.version.Add(1)
 	} else {
 		c.refreshErr, c.failedFP = err.Error(), f.fp
 	}

@@ -333,39 +333,57 @@ func readWaitingAt(ctx context.Context, path string, questions vantage.QuestionS
 
 func (s *server) waitingPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
-	if rawNow := req.URL.Query().Get("now"); rawNow != "" {
+	rawNow := ""
+	if rawNow = req.URL.Query().Get("now"); rawNow != "" {
 		parsed, err := time.Parse(time.RFC3339, rawNow)
 		if err != nil {
 			return nil, failure(codeBadQuery, "now %q is not an RFC 3339 timestamp: %v", rawNow, err)
 		}
 		now = parsed.UTC()
 	}
-	rows, err := assembleWaitingAt(r, s.vantage.source(req.Context()), s.storePath, now)
-	if err == nil {
-		rows, err = policyWaitingRows(s.root, rows)
+	loopDir := ""
+	if s.obs != nil {
+		loopDir = s.obs.loopDir
 	}
-	if err == nil {
-		rows, err = heavyWaitingRows(req.Context(), s.root, s.storePath, rows)
+	if loopDir == "" {
+		loopDir = waitingLoopDir(s.storePath, s.root)
 	}
-	if err == nil {
-		loopDir := ""
-		if s.obs != nil {
-			loopDir = s.obs.loopDir
+	key := "live"
+	if rawNow != "" {
+		key = "now=" + rawNow
+	}
+	return s.waitingShare.get(req.Context(), r, key, func() string {
+		var maxDispatch, schemaVer, runCount, endCauseCount, intakeUnavail, intakeDocs, pendingDeliveries int64
+		_ = r.QueryRow(`SELECT COALESCE(MAX(rowid), 0) FROM dispatches`).Scan(&maxDispatch)
+		_ = r.QueryRow(`PRAGMA schema_version`).Scan(&schemaVer)
+		_ = r.QueryRow(`SELECT COUNT(*), COUNT(end_cause) FROM runs`).Scan(&runCount, &endCauseCount)
+		_ = r.QueryRow(`SELECT COALESCE(unavailable, 0) FROM comment_intake WHERE id=1`).Scan(&intakeUnavail)
+		_ = r.QueryRow(`SELECT COALESCE(SUM(older), 0) FROM comment_intake_documents WHERE older>0`).Scan(&intakeDocs)
+		_ = r.QueryRow(`SELECT COUNT(*) FROM comment_deliveries WHERE written=0`).Scan(&pendingDeliveries)
+		return fmt.Sprintf("v=%d|s=%d|d=%d|r=%d:%d|c=%d:%d:%d|l=%s",
+			s.vantage.versionNum(), schemaVer, maxDispatch, runCount, endCauseCount,
+			intakeUnavail, intakeDocs, pendingDeliveries, loopResultsStamp(loopDir))
+	}, func() shareBuild {
+		rows, err := assembleWaitingAt(r, s.vantage.source(req.Context()), s.storePath, now)
+		if err == nil {
+			rows, err = policyWaitingRows(s.root, rows)
 		}
-		if loopDir == "" {
-			loopDir = waitingLoopDir(s.storePath, s.root)
+		if err == nil {
+			rows, err = heavyWaitingRows(req.Context(), s.root, s.storePath, rows)
 		}
-		rows = appendRepeatedStopWaiting(loopDir, rows)
-	}
-	if err != nil {
-		return nil, failure(codeStoreUnreadable, "waiting could not read the store: %v", err)
-	}
-	sortWaitingDocuments(rows)
-	active, err := readAlarms(r, s.root, s.policyRef, now)
-	if err != nil {
-		return nil, unreadable(err)
-	}
-	return alarmWaitingRows(active, rows), nil
+		if err == nil {
+			rows = appendRepeatedStopWaiting(loopDir, rows)
+		}
+		if err != nil {
+			return shareBuild{failure: failure(codeStoreUnreadable, "waiting could not read the store: %v", err)}
+		}
+		sortWaitingDocuments(rows)
+		active, err := readAlarms(r, s.root, s.policyRef, now)
+		if err != nil {
+			return shareBuild{failure: unreadable(err)}
+		}
+		return shareBuild{value: alarmWaitingRows(active, rows)}
+	})
 }
 
 func waitingLoopDir(storePath, root string) string {

@@ -101,10 +101,6 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 			}
 		}
 	}
-	events, err := r.Events(0)
-	if err != nil {
-		return nil, err
-	}
 	clocks := map[int64]int64{}
 	passes := map[string]string{}
 	dispatches, err := r.Query(`SELECT run_id, dispatched_at FROM dispatches WHERE run_id IS NOT NULL ORDER BY dispatched_at, decision_id`)
@@ -128,55 +124,71 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 		}
 	}
 	repairs := map[string]landingRow{}
-	for _, e := range events {
-		if e.Kind == "land.landing" {
-			clocks[e.Seq] = e.At.UnixMilli()
-		}
-		if e.Kind == "drain.revert" && e.ObjectID != nil {
-			// The automatic revert of a landing the full suite proved broke the trunk:
-			// reverted (Result "reverted", TrunkAfter the revert) or not possible, with the
-			// reason, the fixer then taking the red.
+	evRows, err := r.Query(`SELECT seq, ts, kind, COALESCE(object_type, ''), COALESCE(object_id, ''), CASE WHEN kind = 'land.landing' THEN '' ELSE payload END FROM events WHERE kind IN ('land.landing', 'drain.revert', 'drain.refusal') ORDER BY seq ASC`)
+	if err != nil && !isMissingTable(err) {
+		return nil, err
+	}
+	if err == nil {
+		defer evRows.Close()
+		for evRows.Next() {
+			var seq, tsMS int64
+			var kind, objType, objID, payload string
+			if err := evRows.Scan(&seq, &tsMS, &kind, &objType, &objID, &payload); err != nil {
+				return nil, err
+			}
+			if kind == "land.landing" {
+				clocks[seq] = tsMS
+				continue
+			}
+			if kind == "drain.revert" && objID != "" {
+				// The automatic revert of a landing the full suite proved broke the trunk:
+				// reverted (Result "reverted", TrunkAfter the revert) or not possible, with the
+				// reason, the fixer then taking the red.
+				var p struct {
+					Landing string   `json:"landing"`
+					ItemID  string   `json:"item_id"`
+					RunID   string   `json:"run_id"`
+					Tip     string   `json:"tip"`
+					Checks  []string `json:"checks"`
+					Result  string   `json:"result"`
+					Revert  string   `json:"revert"`
+					Reason  string   `json:"reason"`
+				}
+				if err := json.Unmarshal([]byte(payload), &p); err != nil {
+					return nil, fmt.Errorf("event %d: %w", seq, err)
+				}
+				ms := tsMS
+				out = append(out, landingRow{Kind: "revert", ItemID: p.ItemID, RunID: p.RunID, Result: p.Result, Reason: p.Reason,
+					RedSHA: p.Landing, TrunkBefore: p.Tip, TrunkAfter: p.Revert, FailingChecks: p.Checks, EventSeq: seq, AtMS: &ms, EpistemicState: stateObserved})
+				continue
+			}
+			if kind != "drain.refusal" || objType != "run" || objID == "" {
+				continue
+			}
 			var p struct {
-				Landing string   `json:"landing"`
-				ItemID  string   `json:"item_id"`
-				RunID   string   `json:"run_id"`
-				Tip     string   `json:"tip"`
-				Checks  []string `json:"checks"`
-				Result  string   `json:"result"`
-				Revert  string   `json:"revert"`
-				Reason  string   `json:"reason"`
+				Step          string   `json:"step"`
+				ItemID        string   `json:"item_id"`
+				FixRunID      string   `json:"fix_run_id"`
+				FixerItem     string   `json:"fixer_item"`
+				RedSHA        string   `json:"red_sha"`
+				FailingChecks []string `json:"failing_checks"`
 			}
-			if err := json.Unmarshal(e.Payload, &p); err != nil {
-				return nil, fmt.Errorf("event %d: %w", e.Seq, err)
+			if err := json.Unmarshal([]byte(payload), &p); err != nil {
+				return nil, fmt.Errorf("event %d: %w", seq, err)
 			}
-			ms := e.At.UnixMilli()
-			out = append(out, landingRow{Kind: "revert", ItemID: p.ItemID, RunID: p.RunID, Result: p.Result, Reason: p.Reason,
-				RedSHA: p.Landing, TrunkBefore: p.Tip, TrunkAfter: p.Revert, FailingChecks: p.Checks, EventSeq: e.Seq, AtMS: &ms, EpistemicState: stateObserved})
-			continue
-		}
-		if e.Kind != "drain.refusal" || e.ObjectType != "run" || e.ObjectID == nil {
-			continue
-		}
-		var p struct {
-			Step          string   `json:"step"`
-			ItemID        string   `json:"item_id"`
-			FixRunID      string   `json:"fix_run_id"`
-			FixerItem     string   `json:"fixer_item"`
-			RedSHA        string   `json:"red_sha"`
-			FailingChecks []string `json:"failing_checks"`
-		}
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
-			return nil, fmt.Errorf("event %d: %w", e.Seq, err)
-		}
 
-		if p.Step == "conflict" {
-			repairs[*e.ObjectID] = landingRow{FixRunID: p.FixRunID}
+			if p.Step == "conflict" {
+				repairs[objID] = landingRow{FixRunID: p.FixRunID}
+			}
+			if p.Step == "trunk-already-red" {
+				ms := tsMS
+				out = append(out, landingRow{Kind: "acquittal", ItemID: p.ItemID, RunID: objID,
+					PassID: passes[objID], Result: p.Step, EventSeq: seq, AtMS: &ms, EpistemicState: stateObserved,
+					FixerItem: p.FixerItem, RedSHA: p.RedSHA, FailingChecks: p.FailingChecks})
+			}
 		}
-		if p.Step == "trunk-already-red" {
-			ms := e.At.UnixMilli()
-			out = append(out, landingRow{Kind: "acquittal", ItemID: p.ItemID, RunID: *e.ObjectID,
-				PassID: passes[*e.ObjectID], Result: p.Step, EventSeq: e.Seq, AtMS: &ms, EpistemicState: stateObserved,
-				FixerItem: p.FixerItem, RedSHA: p.RedSHA, FailingChecks: p.FailingChecks})
+		if err := evRows.Err(); err != nil {
+			return nil, err
 		}
 	}
 	// A conflict repair is launched inside the original pass, without another

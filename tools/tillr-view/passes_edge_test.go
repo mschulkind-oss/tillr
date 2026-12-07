@@ -59,9 +59,12 @@ func TestPassesAbsentMeasurementsAndUnreadableResult(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not a record"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	status, body, _ := h.get("/api/v1/passes")
-	if status != 503 || body["error"].(map[string]any)["code"] != codeStoreUnreadable {
-		t.Fatalf("unreadable result: %d %v", status, body)
+	rows = passData(t, h, "")
+	if len(rows) != 3 {
+		t.Fatalf("malformed result should degrade gracefully: got %d rows", len(rows))
+	}
+	if rows[1].(map[string]any)["stop"] != "stop not recorded" {
+		t.Fatalf("malformed result should leave session stop unrecorded: %v", rows[1])
 	}
 }
 

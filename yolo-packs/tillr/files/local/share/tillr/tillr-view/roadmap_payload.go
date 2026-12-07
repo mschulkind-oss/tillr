@@ -79,11 +79,15 @@ func readRoadmapEntries(root string, r *store.Reader, source vantage.QuestionSou
 }
 
 func (s *server) roadmapPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
-	entries, err := readRoadmapEntries(s.root, r, s.vantage.source(req.Context()))
-	if err != nil {
-		return nil, failure(codeStoreUnreadable, "roadmap could not be read: %v", err)
-	}
-	return roadmapData{Entries: entries}, nil
+	return s.roadmapShare.get(req.Context(), r, "roadmap", func() string {
+		return fmt.Sprintf("v=%d", s.vantage.versionNum())
+	}, func() shareBuild {
+		entries, err := readRoadmapEntries(s.root, r, s.vantage.source(req.Context()))
+		if err != nil {
+			return shareBuild{failure: failure(codeStoreUnreadable, "roadmap could not be read: %v", err)}
+		}
+		return shareBuild{value: roadmapData{Entries: entries}}
+	})
 }
 
 // printRoadmap is the `tillr view waiting --by-roadmap` text: one line per design in the

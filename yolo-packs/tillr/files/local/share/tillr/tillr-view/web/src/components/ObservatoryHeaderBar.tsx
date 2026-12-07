@@ -105,7 +105,9 @@ export function LoopBand({ drain, now: suppliedNow }: { drain: SnapshotData["dra
   const now = suppliedNow ?? clock;
   const session = drain.session;
   const alive = loopAlive(drain, now);
-  const stop = alive ? null : drain.stop;
+  const stopOlderThanSession = session != null && session.ended_at_ms === null && drain.stop != null &&
+    drain.stop.at_ms < Math.max(session.started_at_ms, session.refreshed_at_ms);
+  const stop = alive || stopOlderThanSession ? null : drain.stop;
   const repeated = drain.repeated_stop;
   const label = alive ? "Loop alive" : "no loop is running";
   return <span className="loop-band" title={drain.session_note}>
