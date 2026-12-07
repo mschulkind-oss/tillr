@@ -381,30 +381,134 @@ func allImports(p archListPackage) []string {
 
 func readInternalArchDecls(t *testing.T) map[string]archLayerDecl {
 	t.Helper()
-	entries, err := os.ReadDir("internal")
+	decls, errs, err := readInternalArchDeclsFrom("internal")
 	if err != nil {
 		t.Fatalf("reading internal/: %v", err)
 	}
+	for _, msg := range errs {
+		t.Error(msg)
+	}
+	return decls
+}
+
+func readInternalArchDeclsFrom(internalDir string) (map[string]archLayerDecl, []string, error) {
+	entries, err := os.ReadDir(internalDir)
+	if err != nil {
+		return nil, nil, err
+	}
 	decls := make(map[string]archLayerDecl)
+	var errs []string
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "testinputs" {
 			continue
 		}
 		name := entry.Name()
-		docPath := filepath.Join("internal", name, "doc.go")
+		pkgDir := filepath.Join(internalDir, name)
+		hasGo, err := dirHasGoFiles(pkgDir)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("reading %s: %v", pkgDir, err))
+			continue
+		}
+		if !hasGo {
+			continue
+		}
+		docPath := filepath.Join(pkgDir, "doc.go")
 		raw, err := os.ReadFile(docPath)
 		if err != nil {
-			t.Errorf("missing %s: %v", docPath, err)
+			errs = append(errs, fmt.Sprintf("missing %s: %v", docPath, err))
 			continue
 		}
 		decl, err := parseArchHeader(name, string(raw))
 		if err != nil {
-			t.Errorf("%s: %v", docPath, err)
+			errs = append(errs, fmt.Sprintf("%s: %v", docPath, err))
 			continue
 		}
 		decls[name] = decl
 	}
-	return decls
+	return decls, errs, nil
+}
+
+func dirHasGoFiles(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func TestReadInternalArchDeclsSkipsEmptyNonGoDirs(t *testing.T) {
+	root := t.TempDir()
+
+	// Empty directory (e.g. left behind after git moves a package) must be skipped.
+	if err := os.MkdirAll(filepath.Join(root, "statepartition"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Directory with only non-Go files must also be skipped.
+	nonGoDir := filepath.Join(root, "nongo")
+	if err := os.MkdirAll(nonGoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonGoDir, "README.md"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// testinputs must be skipped even when it contains .go files without doc.go.
+	testInputsDir := filepath.Join(root, "testinputs")
+	if err := os.MkdirAll(testInputsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(testInputsDir, "fixture.go"), []byte("package testinputs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Valid Go package with doc.go must be parsed.
+	validDir := filepath.Join(root, "validpkg")
+	if err := os.MkdirAll(validDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(validDir, "doc.go"), []byte("// tillr-arch: layer=1 imports=\npackage validpkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(validDir, "valid.go"), []byte("package validpkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	decls, errs, err := readInternalArchDeclsFrom(root)
+	if err != nil {
+		t.Fatalf("readInternalArchDeclsFrom: %v", err)
+	}
+	if len(errs) != 0 {
+		t.Fatalf("expected no errors for empty/non-Go/valid dirs, got: %v", errs)
+	}
+	if _, ok := decls["validpkg"]; !ok {
+		t.Fatalf("expected validpkg in decls, got %v", decls)
+	}
+	if _, ok := decls["statepartition"]; ok {
+		t.Fatalf("expected statepartition to be skipped, got %v", decls)
+	}
+	if _, ok := decls["nongo"]; ok {
+		t.Fatalf("expected nongo to be skipped, got %v", decls)
+	}
+
+	// Subdirectory with .go files and no doc.go must still fail.
+	missingDocDir := filepath.Join(root, "missingdoc")
+	if err := os.MkdirAll(missingDocDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(missingDocDir, "code.go"), []byte("package missingdoc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errs, err = readInternalArchDeclsFrom(root)
+	if err != nil {
+		t.Fatalf("readInternalArchDeclsFrom: %v", err)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0], filepath.Join("missingdoc", "doc.go")) {
+		t.Fatalf("expected 1 missing doc.go error for missingdoc, got: %v", errs)
+	}
 }
 
 func parseArchHeader(pkg, src string) (archLayerDecl, error) {
