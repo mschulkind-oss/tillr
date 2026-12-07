@@ -365,6 +365,38 @@ func premiseOf(id graphstore.NodeID) []graphstore.Premise {
 	return []graphstore.Premise{{Node: id}}
 }
 
+// revertedCheckBrief returns the row-22 revert or mechanic-remedy detail when n is (or
+// continues) a row-22 resume or mechanic-remedy work node without an intervening landed
+// land-attempt, so the next gate run includes K.
+func revertedCheckBrief(g graphstore.Graph, n graphstore.Node) string {
+	seen := map[graphstore.NodeID]bool{n.ID: true}
+	queue := []graphstore.NodeID{n.ID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		cur, ok := g.Nodes[id]
+		if !ok {
+			continue
+		}
+		if cur.Kind == graphstore.KindResume && cur.Rule == "row-22" && cur.Brief != "" {
+			return cur.Brief
+		}
+		if cur.Kind == graphstore.KindWork && cur.Rule == "mechanic-remedy" && cur.Brief != "" {
+			return cur.Brief
+		}
+		if cur.Kind == graphstore.KindLandAttempt && cur.Ending != nil && cur.Ending.Cause == "landed" && cur.Brief != EarlyLanding {
+			continue
+		}
+		for _, e := range g.Edges {
+			if e.To == cur.ID && (e.Type == graphstore.EdgeAfter || e.Type == graphstore.EdgeResumes) && !seen[e.From] {
+				seen[e.From] = true
+				queue = append(queue, e.From)
+			}
+		}
+	}
+	return ""
+}
+
 func resume(g graphstore.Graph, n graphstore.Node, rule, brief string) ([]graphstore.Node, []graphstore.Edge) {
 	p := producer(g, n)
 	id := graphstore.NodeID("resume-of-" + string(n.ID))
@@ -407,6 +439,9 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		return add, edges, nil, "row-24", ""
 	case cause == "submitted" && isWriterKind(n.Kind): // row 4
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
+		if brief := revertedCheckBrief(g, n); brief != "" {
+			add[0].Brief = brief
+		}
 		return add, edges, nil, "row-4", ""
 	case n.Kind == graphstore.KindJudge && cause == "fail": // row 7
 		add, edges = resume(g, n, "row-7", n.Ending.Evidence)

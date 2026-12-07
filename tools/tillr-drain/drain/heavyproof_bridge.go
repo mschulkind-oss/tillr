@@ -12,19 +12,21 @@ import (
 
 // Types, constants and values re-exported from tools/tillr-drain/internal/heavyproof.
 type (
-	revertPayload      = heavyproof.RevertPayload
-	landingOf          = heavyproof.LandingOf
-	ItemReturnStep     = heavyproof.ItemReturnStep
-	RequiredCheckStep  = heavyproof.RequiredCheckStep
-	openFixerText      = heavyproof.OpenFixerText
-	trunkFailureLinked = heavyproof.TrunkFailureLinked
-	skippedCheckLink   = heavyproof.SkippedCheckLink
-	ProofCheckResult   = heavyproof.CheckResult
-	ProofCheckExec     = heavyproof.CheckExec
-	FullProofOutcome   = heavyproof.FullProofOutcome
-	BisectCommit       = heavyproof.BisectCommit
-	BisectOutcome      = heavyproof.BisectOutcome
-	ScheduledUnit      = heavyproof.ScheduledUnit
+	revertPayload       = heavyproof.RevertPayload
+	landingOf           = heavyproof.LandingOf
+	ItemReturnStep      = heavyproof.ItemReturnStep
+	RequiredCheckStep   = heavyproof.RequiredCheckStep
+	openFixerText       = heavyproof.OpenFixerText
+	trunkFailureLinked  = heavyproof.TrunkFailureLinked
+	skippedCheckLink    = heavyproof.SkippedCheckLink
+	ProofCheckResult    = heavyproof.CheckResult
+	ProofCheckExec      = heavyproof.CheckExec
+	FullProofOutcome    = heavyproof.FullProofOutcome
+	BisectCommit        = heavyproof.BisectCommit
+	BisectOutcome       = heavyproof.BisectOutcome
+	ScheduledUnit       = heavyproof.ScheduledUnit
+	QueueRevertExecutor = heavyproof.RevertExecutor
+	QueueRevertResult   = heavyproof.RevertResult
 )
 
 const (
@@ -56,4 +58,8 @@ func hasActiveQueueFullProof(ctx context.Context, storePath, trunkRef, tipSHA st
 
 func scheduleQueueWork(q graphstore.Queue, trunkRef, tipSHA string, items []ScheduledUnit) []ScheduledUnit {
 	return heavyproof.ScheduleQueueWork(q, trunkRef, tipSHA, items)
+}
+
+func revertQueueNodeID(checkID, landingID string) graphstore.NodeID {
+	return heavyproof.RevertNodeID(checkID, landingID)
 }

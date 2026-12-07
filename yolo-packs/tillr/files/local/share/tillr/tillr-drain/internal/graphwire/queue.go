@@ -3,7 +3,10 @@ package graphwire
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
 	"github.com/mschulkind-oss/tillr/graphstore"
 )
 
@@ -156,4 +159,189 @@ func (w Writer) CreateDefectItem(ctx context.Context, itemID string, def graphst
 		return false, res.Refusal
 	}
 	return true, nil
+}
+
+// RecordRevertedLanding applies policy rule row 22 to itemID's latest landed
+// KindLandAttempt node that has not yet been resumed, adding a KindResume node
+// carrying detail (check K's output) for the producing session.
+func (w Writer) RecordRevertedLanding(ctx context.Context, itemID, detail string) (bool, error) {
+	if strings.TrimSpace(itemID) == "" {
+		return false, nil
+	}
+	g, err := w.ReadGraph(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, graphstore.ErrNoSuchItem) {
+			return false, nil
+		}
+		return false, err
+	}
+	var target graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.Kind != graphstore.KindLandAttempt || n.CurrentState() != graphstore.StateDone || n.Ending == nil || n.Ending.Cause != "landed" {
+			continue
+		}
+		if _, already := g.Nodes[graphstore.NodeID("resume-of-"+string(id))]; already {
+			continue
+		}
+		target = id
+	}
+	if target == "" {
+		return false, nil
+	}
+	if _, err := w.Apply(ctx, itemID, graphpolicy.Facts{RevertedLandings: map[graphstore.NodeID]string{target: detail}}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// MechanicItemIDPrefix returns the deterministic item ID prefix for a (check_id, attribution) key.
+func MechanicItemIDPrefix(checkID, attribution string) string {
+	return fmt.Sprintf("mechanic-%s-%s", sanitizeQueueKey(checkID), sanitizeQueueKey(attribution))
+}
+
+func sanitizeQueueKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "unknown"
+	}
+	return out
+}
+
+func isQueueItemOpen(g graphstore.Graph) bool {
+	if len(g.Nodes) == 0 {
+		return true
+	}
+	hasLanded := false
+	for _, n := range g.Nodes {
+		if st := n.CurrentState(); st == graphstore.StateFog || st == graphstore.StateFixed {
+			return true
+		}
+		if n.Kind == graphstore.KindLandAttempt && n.Ending != nil && n.Ending.Cause == "landed" {
+			hasLanded = true
+		}
+	}
+	return !hasLanded
+}
+
+// FileMechanicItem files a deduplicated, remedy-ranked mechanic item for (checkID, attribution)
+// starting from tipSHA (its gate run including checkID). At most one open mechanic item exists
+// per (checkID, attribution) key.
+func (w Writer) FileMechanicItem(ctx context.Context, checkID, attribution, tipSHA, title, body string) (string, bool, error) {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer gs.Close()
+
+	q, err := gs.ReadQueue(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	reds, err := graphstore.TrunkRedFacts(q.Facts)
+	if err != nil {
+		return "", false, err
+	}
+	for _, f := range reds {
+		if f.CheckID == checkID && f.Attribution == attribution && f.RemedyKind == graphstore.RemedyMechanic && f.RemedyItemID != "" {
+			if v, rerr := gs.ReadItem(ctx, f.RemedyItemID, 0); rerr == nil && isQueueItemOpen(v.Graph) {
+				return f.RemedyItemID, false, nil
+			}
+		}
+	}
+
+	prefix := MechanicItemIDPrefix(checkID, attribution)
+	for _, it := range q.Items {
+		if it.ItemID == prefix || strings.HasPrefix(it.ItemID, prefix+"-") {
+			if v, rerr := gs.ReadItem(ctx, it.ItemID, 0); rerr == nil && isQueueItemOpen(v.Graph) {
+				return it.ItemID, false, nil
+			}
+		}
+	}
+
+	itemID := prefix
+	if _, err := gs.ReadItem(ctx, itemID, 0); err == nil {
+		shortTip := tipSHA
+		if len(shortTip) > 8 {
+			shortTip = shortTip[:8]
+		}
+		if shortTip != "" {
+			itemID = fmt.Sprintf("%s-%s-%d", prefix, shortTip, q.Revision)
+		} else {
+			itemID = fmt.Sprintf("%s-%d", prefix, q.Revision)
+		}
+	} else if !errors.Is(err, graphstore.ErrNoSuchItem) {
+		return "", false, err
+	}
+
+	def := graphstore.Definition{
+		Title: title,
+		Body:  body,
+	}
+	res, err := gs.CreateItem(ctx, graphstore.CreateItemRequest{
+		RequestID:  "create:" + itemID,
+		ItemID:     itemID,
+		Definition: def,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if res.Refusal != nil {
+		if res.Refusal.Reason == graphstore.ReasonItemExists {
+			return itemID, false, nil
+		}
+		return "", false, res.Refusal
+	}
+
+	seedNode := graphstore.Node{
+		ID:    "work",
+		Kind:  graphstore.KindWork,
+		Seat:  "mechanic",
+		Write: true,
+		Brief: fmt.Sprintf("check:%s\ntip:%s\n%s", checkID, tipSHA, body),
+		Rule:  "mechanic-remedy",
+	}
+	if tres, err := gs.Transform(ctx, graphstore.TransformRequest{
+		RequestID: "seed:" + itemID,
+		ItemID:    itemID,
+		Base:      res.Revision,
+		Rule:      "mechanic-remedy",
+		Add:       []graphstore.Node{seedNode},
+	}); err != nil {
+		return "", false, err
+	} else if tres.Refusal != nil {
+		return "", false, tres.Refusal
+	}
+
+	qAfter, err := gs.ReadQueue(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	remedyRank := int64(-1)
+	for _, it := range qAfter.Items {
+		if it.Rank <= remedyRank {
+			remedyRank = it.Rank - 1
+		}
+	}
+	if rres, err := gs.ChangeQueue(ctx, graphstore.ChangeQueueRequest{
+		RequestID: "rank:" + itemID,
+		Base:      qAfter.Revision,
+		Change: graphstore.QueueChange{
+			SetRank: &graphstore.RankChange{ItemID: itemID, Rank: remedyRank},
+		},
+	}); err != nil {
+		return "", false, err
+	} else if rres.Refusal != nil {
+		return "", false, rres.Refusal
+	}
+	return itemID, true, nil
 }

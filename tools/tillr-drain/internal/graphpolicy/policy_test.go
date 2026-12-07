@@ -387,3 +387,51 @@ func TestDesignObjectionForksLastDesigner(t *testing.T) {
 		t.Fatalf("edges = %+v, want %+v", tr.AddEdges, fork)
 	}
 }
+
+func TestRuleRow22(t *testing.T) {
+	g := gs.Graph{
+		Nodes: map[gs.NodeID]gs.Node{
+			"w":    {ID: "w", Kind: gs.KindWork, Seat: "build", Write: true, State: gs.StateDone, Ending: &gs.Ending{Cause: "submitted"}},
+			"gate": {ID: "gate", Kind: gs.KindGateRun, Command: "gate", State: gs.StateDone, Ending: &gs.Ending{Cause: "pass"}},
+			"land": {ID: "land", Kind: gs.KindLandAttempt, Command: "land", State: gs.StateDone, Ending: &gs.Ending{Cause: "landed"}},
+		},
+		Edges: []gs.Edge{
+			{Type: gs.EdgeAfter, From: "w", To: "gate"},
+			{Type: gs.EdgeAfter, From: "gate", To: "land"},
+		},
+	}
+	detail := "check:go-test-tillr\nFAIL TestFoo"
+	tr, waits := Evaluate(g, Facts{RevertedLandings: map[gs.NodeID]string{"land": detail}})
+	if len(waits) != 0 || tr.Rule != "row-22" || len(tr.Add) != 1 {
+		t.Fatalf("row-22 tr = %+v waits = %+v", tr, waits)
+	}
+	r := tr.Add[0]
+	if r.Kind != gs.KindResume || r.Seat != "build" || !r.Write || r.Rule != "row-22" || r.Brief != detail {
+		t.Fatalf("resume node = %+v", r)
+	}
+	if !hasEdge(apply(g, tr), gs.EdgeResumes, "w", r.ID) || !hasEdge(apply(g, tr), gs.EdgeAfter, "land", r.ID) {
+		t.Fatalf("missing expected edges in %+v", tr.AddEdges)
+	}
+	g = apply(g, tr)
+	if second, _ := Evaluate(g, Facts{RevertedLandings: map[gs.NodeID]string{"land": detail}}); !second.Empty() {
+		t.Fatalf("second Evaluate not idempotent: %+v", second)
+	}
+	rn := g.Nodes[r.ID]
+	rn.State, rn.Ending = gs.StateDone, &gs.Ending{Cause: "submitted"}
+	g.Nodes[r.ID] = rn
+	tr, _ = Evaluate(g, Facts{})
+	if tr.Rule != "row-4" || len(tr.Add) != 1 || tr.Add[0].Kind != gs.KindGateRun || tr.Add[0].Brief != detail {
+		t.Fatalf("next gate run = %+v, want KindGateRun with Brief %q", tr, detail)
+	}
+
+	// Mechanic-remedy KindWork nodes also propagate check K to their row-4 KindGateRun.
+	mg := gs.Graph{
+		Nodes: map[gs.NodeID]gs.Node{
+			"work": {ID: "work", Kind: gs.KindWork, Seat: "mechanic", Write: true, Rule: "mechanic-remedy", Brief: detail, State: gs.StateDone, Ending: &gs.Ending{Cause: "submitted"}},
+		},
+	}
+	mtr, _ := Evaluate(mg, Facts{})
+	if mtr.Rule != "row-4" || len(mtr.Add) != 1 || mtr.Add[0].Kind != gs.KindGateRun || mtr.Add[0].Brief != detail {
+		t.Fatalf("mechanic gate run = %+v, want KindGateRun with Brief %q", mtr, detail)
+	}
+}

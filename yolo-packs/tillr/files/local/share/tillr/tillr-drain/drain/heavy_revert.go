@@ -17,12 +17,15 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -653,6 +656,7 @@ func (s *ProcessSteps) ReturnLanded(ctx context.Context, itemID, runID, reason s
 func (l *Loop) requiredChecks(ctx context.Context, itemID string) ([]string, map[string]string, error) {
 	var ids []string
 	selectors := map[string]string{}
+	seen := map[string]bool{}
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		var hasKind int
 		_ = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind)
@@ -670,10 +674,12 @@ func (l *Loop) requiredChecks(ctx context.Context, itemID string) ([]string, map
 		}
 		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'run' AND seq > ? AND json_extract(payload, '$.step') = ? AND json_extract(payload, '$.item_id') = ? ORDER BY seq`, RefusalKind, after, RefusalReverted, itemID)
 		if err != nil {
+			if strings.Contains(err.Error(), "no such table") {
+				return nil
+			}
 			return err
 		}
 		defer rows.Close()
-		seen := map[string]bool{}
 		for rows.Next() {
 			var raw []byte
 			if err := rows.Scan(&raw); err != nil {
@@ -695,7 +701,51 @@ func (l *Loop) requiredChecks(ctx context.Context, itemID string) ([]string, map
 		}
 		return rows.Err()
 	})
+	if err == nil && l.cfg.Store != "" {
+		if g, gerr := (graphwire.Writer{Path: l.cfg.Store}).ReadGraph(ctx, itemID); gerr == nil {
+			for _, nid := range g.NodeIDs() {
+				n := g.Nodes[nid]
+				activeRevert := (n.Kind == graphstore.KindResume && n.Rule == "row-22") || (n.Kind == graphstore.KindWork && n.Rule == "mechanic-remedy")
+				activeGate := n.Kind == graphstore.KindGateRun && n.CurrentState() != graphstore.StateDone
+				if activeRevert && hasSubsequentLandedAttempt(g, nid) {
+					activeRevert = false
+				}
+				if activeRevert || activeGate {
+					for _, line := range strings.Split(n.Brief, "\n") {
+						if cid, ok := strings.CutPrefix(strings.TrimSpace(line), "check:"); ok && cid != "" && !seen[cid] {
+							seen[cid] = true
+							ids = append(ids, cid)
+						}
+					}
+				}
+			}
+		}
+	}
 	return ids, selectors, err
+}
+
+func hasSubsequentLandedAttempt(g graphstore.Graph, start graphstore.NodeID) bool {
+	seen := map[graphstore.NodeID]bool{start: true}
+	queue := []graphstore.NodeID{start}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range g.Edges {
+			if e.From != cur || (e.Type != graphstore.EdgeAfter && e.Type != graphstore.EdgeResumes) || seen[e.To] {
+				continue
+			}
+			seen[e.To] = true
+			next, ok := g.Nodes[e.To]
+			if !ok {
+				continue
+			}
+			if next.Kind == graphstore.KindLandAttempt && next.Ending != nil && next.Ending.Cause == "landed" && next.Brief != graphpolicy.EarlyLanding {
+				return true
+			}
+			queue = append(queue, e.To)
+		}
+	}
+	return false
 }
 
 // judgeRequired runs a returned item's required checks after its fast gate passed, and

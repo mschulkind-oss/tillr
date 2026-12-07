@@ -16,7 +16,7 @@ import (
 
 // baseSeats are the seats the drain's backend policy declares for item graphs.
 var baseSeats = []string{
-	"build", "classify", "design", "docs", "edit", "plan", "review", "scout",
+	"build", "classify", "design", "docs", "edit", "mechanic", "plan", "review", "scout",
 	"test-run", "test-write", "tricky", "verify", "rewrite", "triage", "work",
 }
 
