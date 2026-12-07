@@ -172,13 +172,12 @@ func parseProcEnvMarkers(env []byte) procEnvMarkers {
 }
 
 func (m procEnvMarkers) hasRunMarker(storePath string) bool {
-	if m.execID != "" || m.rootExecID != "" {
-		return true
-	}
 	if storePath == "" {
-		return m.runID != "" || m.rootRunID != "" || m.rootLaneID != ""
+		return m.execID != "" || m.rootExecID != "" || m.runID != "" || m.rootRunID != "" || m.rootLaneID != ""
 	}
-	return (m.runID != "" && m.store == storePath) ||
+	return (m.execID != "" && m.store == storePath) ||
+		(m.rootExecID != "" && m.rootStore == storePath) ||
+		(m.runID != "" && m.store == storePath) ||
 		(m.rootRunID != "" && m.rootStore == storePath) ||
 		(m.rootLaneID != "" && m.rootStore == storePath)
 }

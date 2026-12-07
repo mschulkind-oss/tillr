@@ -308,13 +308,17 @@ func TestScanRunSurvivorsExcludesSelfChildSubprocessesWithoutRunMarkers(t *testi
 		PID: 5002, PPID: 5001, Cwd: "/tmp",
 		Cmdline: []string{"git", "-C", worktreeDir, "show", "-s", "--format=%ct", "HEAD"},
 	})
-	// 3. Direct child of selfPID carrying outer-store markers (!= storePath).
+	// 3. Direct child of selfPID carrying outer-store markers (!= storePath), including exec IDs.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 5003, PPID: selfPID, Cwd: "/tmp",
 		Cmdline: []string{"git", "-C", worktreeDir, "rev-parse", "--verify", "HEAD"},
 		Env: map[string]string{
-			"TILLR_ROOT_RUN_ID":     "outer-run",
-			"TILLR_ROOT_LOOP_STORE": filepath.Join(dir, "outer.db"),
+			"TILLR_RUN_ID":           "outer-run",
+			"TILLR_RUN_EXEC_ID":      "outer-exec",
+			"TILLR_LOOP_STORE":       filepath.Join(dir, "outer"),
+			"TILLR_ROOT_RUN_ID":      "outer-run",
+			"TILLR_ROOT_RUN_EXEC_ID": "outer-exec",
+			"TILLR_ROOT_LOOP_STORE":  filepath.Join(dir, "outer.db"),
 		},
 	})
 	// 4. Grandchild of selfPID whose parent IS a marked run process for storePath,
@@ -401,5 +405,93 @@ func TestSurvivingRunProcessesRealSelfChildGitSubprocessExcluded(t *testing.T) {
 	}
 	if len(procs) != 0 {
 		t.Fatalf("got %+v, want 0 (own child subprocess without run markers must be excluded)", procs)
+	}
+}
+
+func TestProcEnvMarkersHasRunMarkerScopesExecIDsToStorePath(t *testing.T) {
+	t.Parallel()
+	const storePath = "/tmp/test-store/state.db"
+	const otherStore = "/tmp/outer-store/state.db"
+
+	cases := []struct {
+		name      string
+		markers   procEnvMarkers
+		storePath string
+		want      bool
+	}{
+		{
+			name:      "empty markers",
+			markers:   procEnvMarkers{},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "execID without store when storePath set",
+			markers:   procEnvMarkers{execID: "exec-1"},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "execID with outer store",
+			markers:   procEnvMarkers{execID: "exec-1", store: otherStore},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "execID with matching rootStore only",
+			markers:   procEnvMarkers{execID: "exec-1", rootStore: storePath},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "execID with matching store",
+			markers:   procEnvMarkers{execID: "exec-1", store: storePath},
+			storePath: storePath,
+			want:      true,
+		},
+		{
+			name:      "rootExecID without rootStore when storePath set",
+			markers:   procEnvMarkers{rootExecID: "exec-1"},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "rootExecID with outer rootStore",
+			markers:   procEnvMarkers{rootExecID: "exec-1", rootStore: otherStore},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "rootExecID with matching store only",
+			markers:   procEnvMarkers{rootExecID: "exec-1", store: storePath},
+			storePath: storePath,
+			want:      false,
+		},
+		{
+			name:      "rootExecID with matching rootStore",
+			markers:   procEnvMarkers{rootExecID: "exec-1", rootStore: storePath},
+			storePath: storePath,
+			want:      true,
+		},
+		{
+			name:      "execID when storePath empty",
+			markers:   procEnvMarkers{execID: "exec-1", store: otherStore},
+			storePath: "",
+			want:      true,
+		},
+		{
+			name:      "rootExecID when storePath empty",
+			markers:   procEnvMarkers{rootExecID: "exec-1", rootStore: otherStore},
+			storePath: "",
+			want:      true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.markers.hasRunMarker(tc.storePath); got != tc.want {
+				t.Fatalf("hasRunMarker(%q) = %v, want %v (markers=%+v)", tc.storePath, got, tc.want, tc.markers)
+			}
+		})
 	}
 }
