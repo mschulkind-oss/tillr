@@ -12,6 +12,12 @@
   },
   "github.com/mschulkind-oss/tillr-drain": {
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-cli": [
+        "TestRecordedVerdictExampleREADME"
+      ],
+      "github.com/mschulkind-oss/tillr-gate": [
+        "TestRecordedVerdictExampleREADME"
+      ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
         "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
@@ -25,7 +31,11 @@
         "TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes",
         "TestLoopStartOptionsPrecedenceAndReporting",
         "TestProfileListPrecedenceRefusalsAndValidation",
+        "TestRecordedVerdictExampleREADME",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
+      "github.com/mschulkind-oss/tillr-land": [
+        "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-run": [
         "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
@@ -41,15 +51,27 @@
         "TestLoopStartOptionsPrecedenceAndReporting",
         "TestLoopSupportFileAndRevisionVerification",
         "TestProfileListPrecedenceRefusalsAndValidation",
+        "TestRecordedVerdictExampleREADME",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
+      "github.com/mschulkind-oss/tillr-store": [
+        "TestRecordedVerdictExampleREADME"
+      ],
+      "github.com/mschulkind-oss/tillr-view": [
+        "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-watch": [
         "TestUnsettledWatchAlertsCommandRunsWithoutRoot"
       ]
     },
     "builds": [
+      "github.com/mschulkind-oss/tillr-cli",
+      "github.com/mschulkind-oss/tillr-gate",
       "github.com/mschulkind-oss/tillr-item",
+      "github.com/mschulkind-oss/tillr-land",
       "github.com/mschulkind-oss/tillr-run",
+      "github.com/mschulkind-oss/tillr-store",
+      "github.com/mschulkind-oss/tillr-view",
       "github.com/mschulkind-oss/tillr-watch"
     ],
     "read_tests": {
@@ -68,7 +90,9 @@
         "TestArchitecture"
       ],
       "tools/tillr-drain/": [
-        "TestArchitecture"
+        "TestAllDefinedHoldReasonsAreClassified",
+        "TestArchitecture",
+        "TestEveryReasonConstantHasAHoldRule"
       ],
       "tools/tillr-drain/contract/": [
         "TestContractEveryHoldReasonHasARule",
@@ -91,6 +115,9 @@
       "tools/tillr-loop/": [
         "TestArchitecture"
       ],
+      "tools/tillr-run/backends/": [
+        "TestRecordedVerdictExampleREADME"
+      ],
       "tools/tillr-watch/rules/": [
         "TestDrainRepeatedItemConflictsRuleCountsDistinctConflictIDsAcrossRetryReraise",
         "TestShippedBackendClosedRuleWithRealProducers",
@@ -99,6 +126,9 @@
       ],
       "tools/tillr/": [
         "TestArchitecture"
+      ],
+      "tools/tillr/examples/": [
+        "TestRecordedVerdictExampleREADME"
       ]
     },
     "reads": [
@@ -114,8 +144,10 @@
       "tools/tillr-item/contract/",
       "tools/tillr-land/",
       "tools/tillr-loop/",
+      "tools/tillr-run/backends/",
       "tools/tillr-watch/rules/",
-      "tools/tillr/"
+      "tools/tillr/",
+      "tools/tillr/examples/"
     ]
   },
   "github.com/mschulkind-oss/tillr-drain/drain": {

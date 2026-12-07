@@ -819,8 +819,8 @@ func TestSelectionRules(t *testing.T) {
 		t.Fatalf("SelectAffectedPackages(selBuilds): %v", err)
 	}
 	byPkg = byImportPath(selBuilds)
-	if _, ok := byPkg["github.com/mschulkind-oss/tillr-drain"]; ok {
-		t.Fatalf("selBuilds should not include tillr-drain: %+v", byPkg)
+	if !slices.Equal(byPkg["github.com/mschulkind-oss/tillr-drain"].SelectedTests, []string{"TestRecordedVerdictExampleREADME"}) {
+		t.Fatalf("selBuilds tillr-drain should be narrowed to [TestRecordedVerdictExampleREADME]: %+v", byPkg["github.com/mschulkind-oss/tillr-drain"])
 	}
 	if byPkg[drainPkg].SelectedTests != nil {
 		t.Fatalf("selBuilds drain should not be narrowed: %+v", byPkg[drainPkg])
@@ -2129,14 +2129,19 @@ func TestDrainSubpackageIsolation(t *testing.T) {
 	}
 
 	// 2. Changing a *_test.go file in any extracted subpackage selects ONLY that subpackage
-	//    (plus root github.com/mschulkind-oss/tillr-drain narrowed to TestArchitecture via
-	//    read_tests on tools/tillr-drain/) within tillr-drain.
+	//    (plus root github.com/mschulkind-oss/tillr-drain narrowed to its read_tests on
+	//    tools/tillr-drain/) within tillr-drain.
 	subpkgTests := map[string]string{
 		"workflow":            "tools/tillr-drain/workflow/workflow_test.go",
 		"remotesync":          "tools/tillr-drain/remotesync/remote_sync_test.go",
 		"fixer":               "tools/tillr-drain/fixer/fixer_test.go",
 		"heavyrun":            "tools/tillr-drain/heavyrun/heavy_ack_test.go",
 		"internal/drainmodel": "tools/tillr-drain/internal/drainmodel/errors_test.go",
+	}
+	wantRootDrainTests := []string{
+		"TestAllDefinedHoldReasonsAreClassified",
+		"TestArchitecture",
+		"TestEveryReasonConstantHasAHoldRule",
 	}
 	for sub, testPath := range subpkgTests {
 		sel, err := goaffected.SelectAffectedPackages(root, []string{testPath}, nil, rootGraph, nil)
@@ -2148,8 +2153,8 @@ func TestDrainSubpackageIsolation(t *testing.T) {
 		for _, item := range sel.Selected {
 			if strings.HasPrefix(item.ImportPath, "github.com/mschulkind-oss/tillr-drain") {
 				if item.ImportPath == "github.com/mschulkind-oss/tillr-drain" {
-					if !slices.Equal(item.SelectedTests, []string{"TestArchitecture"}) {
-						t.Fatalf("%s: root tillr-drain tests = %v, want [TestArchitecture]", sub, item.SelectedTests)
+					if !sameStringSet(item.SelectedTests, wantRootDrainTests) {
+						t.Fatalf("%s: root tillr-drain tests = %v, want %v", sub, item.SelectedTests, wantRootDrainTests)
 					}
 					continue
 				}

@@ -1,4 +1,4 @@
-package drain
+package main_test
 
 import (
 	"fmt"
@@ -22,10 +22,10 @@ var leafReasonDirs = []struct {
 	pkg string
 	dir string
 }{
-	{pkg: "workflow", dir: "../workflow"},
-	{pkg: "remotesync", dir: "../remotesync"},
-	{pkg: "fixer", dir: "../fixer"},
-	{pkg: "heavyrun", dir: "../heavyrun"},
+	{pkg: "workflow", dir: "./workflow"},
+	{pkg: "remotesync", dir: "./remotesync"},
+	{pkg: "fixer", dir: "./fixer"},
+	{pkg: "heavyrun", dir: "./heavyrun"},
 }
 
 // nonHoldReasons are exported Reason* constants that name something other than a hold:
@@ -44,13 +44,13 @@ var nonHoldReasons = map[string]bool{
 	"capacity.ReasonOther":                  true,
 }
 
-// internalReasonDirs lists every ../internal/* package except testinputs, ordered by the
+// internalReasonDirs lists every ./internal/* package except testinputs, ordered by the
 // layer its doc.go declares (// tillr-arch: layer=<N>) and then by name. A package may
 // re-export only constants of a lower layer, so this order resolves each pkg.ReasonX
 // before a higher layer refers to it.
 func internalReasonDirs(t *testing.T) []struct{ pkg, dir string } {
 	t.Helper()
-	entries, err := os.ReadDir("../internal")
+	entries, err := os.ReadDir("./internal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func internalReasonDirs(t *testing.T) []struct{ pkg, dir string } {
 		if !entry.IsDir() || entry.Name() == "testinputs" {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join("../internal", entry.Name(), "doc.go"))
+		raw, err := os.ReadFile(filepath.Join("./internal", entry.Name(), "doc.go"))
 		if err != nil {
 			t.Fatalf("internal/%s has no doc.go declaring its layer: %v", entry.Name(), err)
 		}
@@ -94,7 +94,7 @@ func internalReasonDirs(t *testing.T) []struct{ pkg, dir string } {
 	})
 	dirs := make([]struct{ pkg, dir string }, 0, len(found))
 	for _, f := range found {
-		dirs = append(dirs, struct{ pkg, dir string }{f.pkg, filepath.Join("../internal", f.pkg)})
+		dirs = append(dirs, struct{ pkg, dir string }{f.pkg, filepath.Join("./internal", f.pkg)})
 	}
 	return dirs
 }
@@ -122,7 +122,7 @@ func allExportedReasons(t *testing.T) map[string]string {
 			}
 		}
 	}
-	for name, val := range exportedReasonsFromDir(t, ".", subpkgs) {
+	for name, val := range exportedReasonsFromDir(t, "./drain", subpkgs) {
 		merged[name] = val
 	}
 	return merged

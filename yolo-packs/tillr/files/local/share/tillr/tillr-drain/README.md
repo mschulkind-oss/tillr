@@ -1563,7 +1563,7 @@ shown is one table, `Rules` in [`holdrules/holdrules.go`](holdrules/holdrules.go
 package the read-only `tillr view` face imports. To add one, declare the constant with a
 string literal value, add its row (class, where, mover) to `holdrules.Rules`, handle its
 prefix in `holdrules.For` when it carries detail after a colon, and run
-`go test -run TestEveryReasonConstantHasAHoldRule ./drain` here.
+`go test -run TestEveryReasonConstantHasAHoldRule .` here.
 
 ## What it refuses
 

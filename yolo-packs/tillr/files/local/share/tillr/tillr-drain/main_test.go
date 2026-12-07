@@ -77,6 +77,9 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(dir)
 		defer drainBinary.Cleanup()
+		for _, b := range siblingBinaries {
+			defer b.Cleanup()
+		}
 		// All default fixture commits use this deployed identity. Keep the config
 		// private so identity observation never depends on the host's Git identity.
 		config := filepath.Join(dir, "gitconfig")

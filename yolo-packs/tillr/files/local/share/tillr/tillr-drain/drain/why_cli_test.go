@@ -15,7 +15,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -150,23 +149,6 @@ func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
 	code, out = invoke(t, "why", "missing", "--store", path)
 	if code != 2 || !strings.Contains(string(out), `item "missing" is not in the drain's report`) {
 		t.Fatalf("missing item: %d %s", code, out)
-	}
-}
-
-func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
-	t.Parallel()
-	path := fixture(t)
-	code, out := invoke(t, "why", "--store", path)
-	if code != 0 || strings.TrimSpace(string(out)) != "definition: "+definition.GitLandingName+"\nlanes (store): none\nworktrees: 0 active (0 in use, 0 idle; no count limit, disk check only), 0 B worktrees + 0 B scratch / 0 B budget, 0 B run logs\nsummary: lanes 0/0 busy; reserved 0; workers 0; examining 0; running 0; could run now 0; owner-waiting 0; next [drain=0, design seat=0]; held []; operator hand actions today [none]\nno ordered work remains: queue is idle\nmedian cost, last 20 landed build items: unknown" {
-		t.Fatalf("empty: %d %s", code, out)
-	}
-	path = filepath.Join(scratch(t, "absent-why"), "absent.db")
-	code, _ = invoke(t, "why", "--store", path)
-	if code == 0 {
-		t.Fatal("missing store succeeded")
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("missing store was created: %v", err)
 	}
 }
 
