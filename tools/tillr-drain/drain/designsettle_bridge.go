@@ -2,8 +2,12 @@ package drain
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/designsettle"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 type (
@@ -33,6 +37,11 @@ func designItemIDForDoc(docPath string) string {
 }
 
 func (l *Loop) stampOrClearDesignAuditCandidate(ctx context.Context, c Candidate) (string, bool, error) {
+	if item.IsCommentItem(c.ItemID) && c.LaneID != "" && c.RunID != "" {
+		if _, err := os.Stat(filepath.Join(run.DurableDir(l.laneDirPath(c.LaneID), c.RunID), "needs_help.json")); err == nil {
+			return c.HeadSHA, false, nil
+		}
+	}
 	return designsettle.SettleDesignAuditCandidate(ctx, designsettle.DesignAuditCandidateInput{
 		ItemID: c.ItemID, Seat: c.Seat, Worktree: c.Worktree, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Git: l.git,
 	})

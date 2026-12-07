@@ -147,14 +147,15 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	for _, p := range mustPlan(t, l) {
 		if p.decision.ItemID == id {
 			found = true
-			if p.decision.Reason != ReasonResumeFailed {
-				t.Fatalf("failed designer resume not held as resume-failed: %+v", p.decision)
+			if p.decision.Reason != ReasonBackendWindow {
+				t.Fatalf("replacement not durably held as backend-window: %+v", p.decision)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("held comment missing")
 	}
+	writeForkFile(t, quotaPayload, `{"windows":[{"kind":"five_hour","fraction":0,"reset_at":null}]}`)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE backend_quota SET windows='[{"kind":"five_hour","fraction":0,"reset_at":null}]'`)
 		return err
@@ -163,7 +164,7 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	if _, err := l.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(steps.sessions) != 2 {
-		t.Fatalf("failed designer resume should remain held without replacement: %v", steps.sessions)
+	if len(steps.sessions) != 3 || steps.sessions[2] == steps.sessions[0] {
+		t.Fatalf("reopening lost fresh replacement: %v", steps.sessions)
 	}
 }

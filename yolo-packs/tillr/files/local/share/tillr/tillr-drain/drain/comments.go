@@ -1039,6 +1039,21 @@ func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec
 		if _, err := tx.Exec(`UPDATE comment_needs_help SET status='done', finding=? WHERE help_item_id=?`, finding, helpItemID); err != nil {
 			return err
 		}
+		var designState string
+		if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, designID).Scan(&designState); err == nil && designState == StateBlocked {
+			wait, _, wErr := item.ReadWaitingOn(tx.Reader(), designID)
+			if wErr != nil {
+				return wErr
+			}
+			if wait != nil && wait.Source == item.DesignAuditWaitSource {
+				if _, err := item.SetStateWithReceipt(ctx, tx, designID, StateInQueue, l.cfg.Now().UTC(), item.MoveReceipt{
+					By:     Utility,
+					Reason: "needs_help prerequisite completed",
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {

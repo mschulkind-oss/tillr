@@ -472,7 +472,7 @@ func (l *Loop) releaseResumeFailedFaults(ctx context.Context) error {
 			}
 			if hasDesigners {
 				if rest, ok := strings.CutPrefix(f.Detail, "session "); ok {
-					if sessionID, _, ok := strings.Cut(rest, ": "); ok && desk.MissingDesignSessionDiagnostic(f.Detail, sessionID) {
+					if sessionID, _, ok := strings.Cut(rest, ": "); ok && sessionID != "" {
 						if _, err := tx.Exec(`DELETE FROM last_designers WHERE json_extract(record,'$.session_id')=?`, sessionID); err != nil {
 							return err
 						}
