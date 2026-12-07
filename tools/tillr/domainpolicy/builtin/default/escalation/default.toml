@@ -1,0 +1,42 @@
+schema = 1
+domain = "git-landing"
+
+[ladder.default]
+rungs = ["worker", "designer", "whale", "owner"]
+optional_rungs = ["whale"]
+direct_to_owner = ["access", "owner"]
+
+[retry.transient_default]
+max_attempts = 3
+backoff = ["10s", "30s", "90s"]
+on_exhausted = "escalate:whale"
+
+[[holds]]
+id = "trunk-broken"
+class = "waits on work"
+where = "trunk"
+mover = "the trunk fixer to land, or a heavy proof green past its red commit"
+handler_kind = "drain"
+handler_id = "drain:proveTrunkOrFileFixer"
+sm_state = "held"
+
+[[holds]]
+id = "trunk-rewritten"
+match_prefix = true
+class = "needs you"
+where = "trunk"
+mover = "restore the trunk's history"
+handler_kind = "owner"
+handler_id = "rung:owner:decision"
+sm_state = "owner_wait"
+
+[[holds]]
+id = "conflict-whale"
+class = "waits on work"
+where = "queue"
+mover = "whale"
+handler_kind = "whale"
+handler_id = "rung:whale"
+sm_state = "held"
+timeout = "30m"
+on_timeout = "escalate:owner"

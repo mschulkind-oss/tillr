@@ -1,0 +1,37 @@
+workflow = "post-gate-review"
+version = 1
+
+[vars.enable_compliance]
+default = "true"
+
+[watch]
+oscillation_pairs = [
+  { a = "write", b = "gate-and-review", threshold = 4, hint = "review-fix oscillation" },
+]
+
+[[steps]]
+id = "diff-review"
+kind = "agent"
+seat = "review"
+access = "read_only"
+description_file = "../assets/prompts/diff-review.md"
+
+[[steps]]
+id = "compliance"
+kind = "agent"
+seat = "compliance"
+access = "read_only"
+condition = "{{enable_compliance}}"
+description_file = "../assets/prompts/compliance.md"
+
+[[steps]]
+id = "gate-and-review"
+kind = "check_group"
+children = ["diff-review", "compliance"]
+repair_actor_order = ["designer", "worker"]
+sandbox_probe = "git-landing:worktree-clean"
+on_findings = "return_to_writer"
+on_stall = "escalate:gate-stall"
+infra_retry_max = 3
+malformed_retry_max = 1
+check_timeout = "5m"

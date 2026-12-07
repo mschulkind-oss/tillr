@@ -1,0 +1,4 @@
+[pack]
+name = "git-landing"
+schema = 1
+description = "Embedded default domain pack for Git-landing repositories."
