@@ -50,8 +50,8 @@ The faces, each of which prints its own flags with `--help`:
   `invalid` beside its summary (malformed file names are listed as ignored). `profile show
   [<name>]` prints the active profile, or the named one even when held, with its seat
   routing, escalation ladders and quota settings; both take `--json`.
-- `retry`, `clear-fault`, `acquit`, `examine` and `set-aside` are the operator's acts on a
-  held item. `split` files a design seat's division of a request into parts.
+- `retry`, `clear-fault`, `acquit`, `answer-condition`, `examine` and `set-aside` are the operator's acts on a
+  held item. `answer-condition` records one clearing fact for a named outside condition and releases every item waiting on it in one transaction. `split` files a design seat's division of a request into parts.
 - `method` manages recorded working methods (`method list`, `method record`,
   `method promote`, and `method retire`), projecting between the tracked
   `[working_methods] file` (`config/tillr/working-methods.md` by default) and
@@ -61,7 +61,7 @@ The faces, each of which prints its own flags with `--help`:
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
   publication, its hosted CI status, owed post-landing live checks, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
-- `why` also prints one `hosted ci <target>:` line per target when a `[[ci.target]]` is configured or a CI event exists: the latest
+- `why` also prints a grouped `conditions:` section when open items wait on outside conditions, and prints one `hosted ci <target>:` line per target when a `[[ci.target]]` is configured or a CI event exists: the latest
   completed run's conclusion, commit, workflow, URL and failure signature, the commits published since that run, and an active probe
   error. The Observatory shows the same in its snapshot's `hosted_ci`. Both read through `hostedci` and write nothing. When a worker is
   staged for an item linked to a failed `drain.ci-run` (an `alert_item_links` row to a `ci-run-failed` episode, or a `ci:<target>:<workflow>:<signature>`

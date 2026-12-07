@@ -133,6 +133,7 @@ type WhyRow struct {
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
 	QuestionHolds     []rollup.Question           `json:"question_holds,omitempty"`
 	BlockedOn         []rollup.BlockerDetail      `json:"blocked_on,omitempty"`
+	ConditionWaits    []ConditionWaitRef          `json:"condition_waits,omitempty"`
 	CyclePath         []string                    `json:"cycle_path,omitempty"`
 	MissingTarget     string                      `json:"missing_target,omitempty"`
 	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
@@ -204,9 +205,10 @@ type WhyAnswer struct {
 	DispatchStopLine string `json:"dispatch_stop_line,omitempty"`
 	// Draining lists the lanes above the offered count that still hold work, each with the
 	// item it holds. The loop serves them until that work lands or is released.
-	Draining []DrainingLane `json:"draining,omitempty"`
-	Rows     []WhyRow       `json:"rows"`
-	Summary  WhySummary     `json:"summary"`
+	Draining   []DrainingLane       `json:"draining,omitempty"`
+	Rows       []WhyRow             `json:"rows"`
+	Conditions []ConditionHoldGroup `json:"conditions,omitempty"`
+	Summary    WhySummary           `json:"summary"`
 	// Trunk and TrunkLine are set only when the trunk is unproved: TrunkLine is the one line
 	// that says so, for how long, and which check is failing.
 	Trunk     *heavy.HeavyStatus `json:"trunk,omitempty"`
@@ -531,6 +533,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, err
 	}
+	conditionWaits, err := readConditionWaits(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	var condInputs []conditionRowInput
 	leaseLanes := append([]string(nil), offered...)
 	for lane, isBusy := range busy {
 		if isBusy && !documentDesk(lane) {
@@ -1703,8 +1710,19 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				}
 			}
 		}
+		if waits := conditionWaits[it.ItemID]; len(waits) > 0 {
+			row.ConditionWaits = conditionWaitRefs(waits)
+			condInputs = append(condInputs, conditionRowInput{
+				ItemID:   it.ItemID,
+				Place:    places[it.ItemID],
+				Document: it.DesignDoc,
+				Waits:    waits,
+			})
+		}
 		answer.Rows = append(answer.Rows, row)
 	}
+	condRule := holdrules.For(ReasonConditionWait)
+	answer.Conditions = buildConditionGroups(condInputs, tick.StorePath, ReasonConditionWait, condRule.Class, condRule.Mover)
 	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
 	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)

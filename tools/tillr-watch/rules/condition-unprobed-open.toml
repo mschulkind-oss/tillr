@@ -1,0 +1,26 @@
+# When one or more items wait on an unprobed outside condition, open one
+# deduplicated episode keyed by condition_key regardless of how many items
+# wait on it, and auto-resolve when condition.cleared lands or when the last
+# waiter drops (remaining_waiters == 0).
+[[rule]]
+id = "condition-unprobed-open"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["item.condition-wait.added", "item.condition-wait.dropped", "condition.cleared"]
+
+[rule.when]
+group_by = "condition_key"
+pattern = "predicate_match"
+match = 'event.kind == "item.condition-wait.added"'
+clear_when = 'event.kind == "condition.cleared" or (event.kind == "item.condition-wait.dropped" and event.remaining_waiters == 0)'
+
+[rule.guidance]
+summary = "Items are waiting on outside condition {{subject}} ({{event.reason}})."
+check = ["Run tillr drain why --store <path> to list all items waiting on {{subject}}."]
+do = ["Satisfy the condition, then clear all waiters with tillr drain answer-condition --store <path> --condition {{subject}} --by <who> --why <fact>."]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

@@ -237,6 +237,29 @@ func whyFace(args []string) int {
 						}
 						fmt.Printf("notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA)
 					}
+					for _, cw := range row.ConditionWaits {
+						var group *drain.ConditionHoldGroup
+						for i := range answer.Conditions {
+							if answer.Conditions[i].ConditionKey == cw.ConditionKey {
+								group = &answer.Conditions[i]
+								break
+							}
+						}
+						if group != nil {
+							var siblings []string
+							for _, w := range group.Items {
+								if w.ItemID != row.ItemID {
+									siblings = append(siblings, w.ItemID)
+								}
+							}
+							if len(siblings) > 0 {
+								fmt.Printf("also waiting on %q: %s\n", cw.ConditionKey, strings.Join(siblings, ", "))
+							}
+							if group.ClearCommand != "" {
+								fmt.Printf("clear: %s\n", group.ClearCommand)
+							}
+						}
+					}
 				}
 				return record.ExitOK
 			}
@@ -261,6 +284,9 @@ func whyFace(args []string) int {
 					break
 				}
 			}
+		}
+		if err == nil && len(answer.Conditions) > 0 {
+			err = printWhyConditions(os.Stdout, answer.Conditions)
 		}
 		if err == nil {
 			for _, n := range answer.DependencyNotices {
@@ -376,6 +402,40 @@ func formatWhyDraining(draining []drain.DrainingLane) string {
 		parts[i] = d.LaneID + " (" + d.ItemID + ")"
 	}
 	return "draining: " + strings.Join(parts, ", ") + " (above the lane count: each finishes what it holds and takes nothing new)"
+}
+
+func printWhyConditions(w io.Writer, groups []drain.ConditionHoldGroup) error {
+	if _, err := fmt.Fprintln(w, "conditions:"); err != nil {
+		return err
+	}
+	for _, g := range groups {
+		var header string
+		if g.ProbeConfigured {
+			status := g.LastProbeStatus
+			if status == "" {
+				status = "pending"
+			}
+			header = fmt.Sprintf("  %s (%d waiting; mover: %s; probe: %s)", g.ConditionKey, len(g.Items), g.Mover, status)
+		} else {
+			header = fmt.Sprintf("  %s (%d waiting; mover: %s; clear: %s)", g.ConditionKey, len(g.Items), g.Mover, g.ClearCommand)
+		}
+		if _, err := fmt.Fprintln(w, header); err != nil {
+			return err
+		}
+		for _, item := range g.Items {
+			reason := strings.Join(strings.Fields(item.Reason), " ")
+			if reason != "" {
+				if _, err := fmt.Fprintf(w, "    %s\t%s\t%s\t%s\n", whyPlace(item.Place), item.ItemID, item.Source, reason); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(w, "    %s\t%s\t%s\n", whyPlace(item.Place), item.ItemID, item.Source); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func formatWhyLanes(lanes []string, source string) string {

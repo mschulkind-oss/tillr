@@ -407,8 +407,12 @@ func removeConditionWait(tx *store.Tx, id, key, held, via, by, reason string, ep
 	if _, err := tx.Exec(`DELETE FROM item_condition_waits WHERE item_id = ? AND condition_key = ?`, id, key); err != nil {
 		return false, Internalf("deleting the condition wait: %v", err)
 	}
+	var remainingForCondition int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM item_condition_waits WHERE condition_key = ?`, key).Scan(&remainingForCondition); err != nil {
+		return false, Internalf("counting the remaining waiters for %s: %v", key, err)
+	}
 	if err := appendConditionEvent(tx, ConditionWaitDroppedKind, "item", id,
-		map[string]any{"condition_key": key, "via": via, "cleared_epoch": epoch, "by": by, "reason": reason}, at); err != nil {
+		map[string]any{"condition_key": key, "via": via, "cleared_epoch": epoch, "by": by, "reason": reason, "remaining_waiters": remainingForCondition}, at); err != nil {
 		return false, err
 	}
 	var remaining int
@@ -569,8 +573,12 @@ func clearConditionWaitsOnTerminal(r *store.Reader, tx *store.Tx, id string, at 
 		if _, err := tx.Exec(`DELETE FROM item_condition_waits WHERE item_id = ? AND condition_key = ?`, id, k); err != nil {
 			return Internalf("deleting the condition wait: %v", err)
 		}
+		var remainingForCondition int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM item_condition_waits WHERE condition_key = ?`, k).Scan(&remainingForCondition); err != nil {
+			return Internalf("counting the remaining waiters for %s: %v", k, err)
+		}
 		if err := appendConditionEvent(tx, ConditionWaitDroppedKind, "item", id,
-			map[string]any{"condition_key": k, "via": ConditionViaClose, "cleared_epoch": 0, "by": "", "reason": "item reached a terminal state"}, at); err != nil {
+			map[string]any{"condition_key": k, "via": ConditionViaClose, "cleared_epoch": 0, "by": "", "reason": "item reached a terminal state", "remaining_waiters": remainingForCondition}, at); err != nil {
 			return err
 		}
 	}

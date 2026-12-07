@@ -2,6 +2,9 @@ package conditionhold
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,4 +59,130 @@ func Answer(ctx context.Context, s *store.Store, req item.AnswerConditionRequest
 		return nil
 	})
 	return env, err
+}
+
+// ConditionWaitRef is one active outside condition wait attached to a WhyRow.
+type ConditionWaitRef struct {
+	ConditionKey string `json:"condition_key"`
+	Label        string `json:"label"`
+	Source       string `json:"source"`
+	HeldRunID    string `json:"held_run_id,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// ConditionWaiter is one waiting item inside a ConditionHoldGroup, in queue order.
+type ConditionWaiter struct {
+	Place     int    `json:"place,omitempty"`
+	ItemID    string `json:"item_id"`
+	Document  string `json:"document,omitempty"`
+	Source    string `json:"source"`
+	HeldRunID string `json:"held_run_id,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// ConditionHoldGroup groups all open items waiting on one outside condition.
+type ConditionHoldGroup struct {
+	ConditionKey    string            `json:"condition_key"`
+	Label           string            `json:"label"`
+	HoldReason      string            `json:"hold_reason"`
+	Class           string            `json:"class"`
+	Mover           string            `json:"mover"`
+	ProbeConfigured bool              `json:"probe_configured"`
+	LastProbeStatus string            `json:"last_probe_status,omitempty"`
+	LastProbeAt     string            `json:"last_probe_at,omitempty"`
+	ClearCommand    string            `json:"clear_command"`
+	Items           []ConditionWaiter `json:"items"`
+}
+
+// RowInput carries one WhyRow's queue identity and active condition waits.
+type RowInput struct {
+	ItemID   string
+	Place    int
+	Document string
+	Waits    []item.ConditionWait
+}
+
+// Refs converts store condition waits into JSON-friendly WhyRow references.
+func Refs(waits []item.ConditionWait) []ConditionWaitRef {
+	if len(waits) == 0 {
+		return nil
+	}
+	out := make([]ConditionWaitRef, 0, len(waits))
+	for _, w := range waits {
+		label := w.Label
+		if label == "" {
+			label = w.ConditionKey
+		}
+		out = append(out, ConditionWaitRef{
+			ConditionKey: w.ConditionKey,
+			Label:        label,
+			Source:       w.Source,
+			HeldRunID:    w.HeldRunID,
+			Reason:       w.Reason,
+		})
+	}
+	return out
+}
+
+// BuildGroups aggregates active condition waits across queue-ordered rows into groups
+// sorted by condition_key, preserving queue order within each group.
+func BuildGroups(rows []RowInput, storePath, holdReasonPrefix, class, mover string) []ConditionHoldGroup {
+	byKey := map[string]*ConditionHoldGroup{}
+	for _, row := range rows {
+		for _, w := range row.Waits {
+			g, ok := byKey[w.ConditionKey]
+			if !ok {
+				label := w.Label
+				if label == "" {
+					label = w.ConditionKey
+				}
+				g = &ConditionHoldGroup{
+					ConditionKey: w.ConditionKey,
+					Label:        label,
+					HoldReason:   holdReasonPrefix + ": " + w.ConditionKey,
+					Class:        class,
+					Mover:        mover,
+					ClearCommand: ClearCommand(storePath, w.ConditionKey),
+				}
+				byKey[w.ConditionKey] = g
+			}
+			g.Items = append(g.Items, ConditionWaiter{
+				Place:     row.Place,
+				ItemID:    row.ItemID,
+				Document:  row.Document,
+				Source:    w.Source,
+				HeldRunID: w.HeldRunID,
+				Reason:    w.Reason,
+			})
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]ConditionHoldGroup, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *byKey[k])
+	}
+	return out
+}
+
+// ClearCommand formats the one-line operator command to clear one condition.
+func ClearCommand(storePath, conditionKey string) string {
+	if storePath == "" {
+		storePath = ".tillr/state.db"
+	}
+	return fmt.Sprintf("tillr drain answer-condition --store %s --condition %s --by <who> --why <fact>",
+		shellPathArg(storePath), strconv.Quote(conditionKey))
+}
+
+func shellPathArg(p string) string {
+	if !strings.ContainsAny(p, " \t\n'\"\\$`!&|;()<>*?[]{}") {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", "'\"'\"'") + "'"
 }

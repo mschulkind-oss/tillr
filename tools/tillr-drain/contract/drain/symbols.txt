@@ -15,6 +15,7 @@ ClearReleaseCutoff
 CommandOnlyWorkflows
 Compare
 ComparePlain
+ConditionHoldGroup
 DefaultBackoffBase
 DefaultFallbackPollInterval
 DefaultFixerGateProgram

@@ -43,6 +43,7 @@ var Excluded = map[string]string{
 	"adapter-refused":  "run-adapter-fault",
 	"backend-closed":   "drain-backend-closed",
 	"backend-window":   "drain-backend-closed (a recorded quota reset, not an operator hold)",
+	"condition-wait":   "condition-unprobed-open",
 }
 
 // Hold is one operator-moved hold: the reason and the mover holdrules names for it.

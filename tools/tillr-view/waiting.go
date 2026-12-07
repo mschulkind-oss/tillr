@@ -78,6 +78,7 @@ type waitingRow struct {
 	// Section 4.1). Rollup is the landed / draining / waiting count on a design's own item.
 	QuestionRefs         []rollup.Question         `json:"question_refs,omitempty"`
 	BlockedOn            []rollup.BlockerDetail    `json:"blocked_on,omitempty"`
+	ConditionWaits       []conditionWaitRef        `json:"condition_waits,omitempty"`
 	CyclePath            []string                  `json:"cycle_path,omitempty"`
 	MissingTarget        string                    `json:"missing_target,omitempty"`
 	DependencyNotices    []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
@@ -86,6 +87,36 @@ type waitingRow struct {
 	ReadyStepTransitions []readyStepTransitionView `json:"ready_step_transitions,omitempty"`
 	OwedProofs           []owedProof               `json:"owed_proofs,omitempty"`
 	LiveProofFlags       []liveProofFlag           `json:"live_proof_flags,omitempty"`
+}
+
+type conditionWaitRef struct {
+	ConditionKey string `json:"condition_key"`
+	Label        string `json:"label"`
+	Source       string `json:"source"`
+	HeldRunID    string `json:"held_run_id,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+type conditionWaiter struct {
+	Place     int    `json:"place,omitempty"`
+	ItemID    string `json:"item_id"`
+	Document  string `json:"document,omitempty"`
+	Source    string `json:"source"`
+	HeldRunID string `json:"held_run_id,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type conditionHoldGroup struct {
+	ConditionKey    string            `json:"condition_key"`
+	Label           string            `json:"label"`
+	HoldReason      string            `json:"hold_reason"`
+	Class           string            `json:"class"`
+	Mover           string            `json:"mover"`
+	ProbeConfigured bool              `json:"probe_configured"`
+	LastProbeStatus string            `json:"last_probe_status,omitempty"`
+	LastProbeAt     string            `json:"last_probe_at,omitempty"`
+	ClearCommand    string            `json:"clear_command"`
+	Items           []conditionWaiter `json:"items"`
 }
 
 // waitingRule is the view's copy of a holdrules.Rule. The rules themselves live in
@@ -140,6 +171,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	}
 	var rows []waitingRow
 	var active []alarms.Alarm
+	var conditions []conditionHoldGroup
 	var err error
 	if *history {
 		rows, err = readWaitingAt(ctx, *path, questions, now)
@@ -148,10 +180,12 @@ func waitingFace(args []string) (record.Envelope, int) {
 		raw, rows, err = askPlannerAt(ctx, *plannerFlag, buildInfo("none"), *path, *root, *policyRef, *lanesArg, *nowFlag, commandFields(*questionsCmd), nil)
 		if err == nil {
 			var answer struct {
-				Alarms []alarms.Alarm `json:"alarms"`
+				Alarms     []alarms.Alarm       `json:"alarms"`
+				Conditions []conditionHoldGroup `json:"conditions"`
 			}
 			err = json.Unmarshal(raw, &answer)
 			active = answer.Alarms
+			conditions = answer.Conditions
 		}
 	}
 	if err == nil && !*history {
@@ -261,6 +295,9 @@ func waitingFace(args []string) (record.Envelope, int) {
 		}
 		if err == nil {
 			err = printWaitingWithQuiet(os.Stdout, rows, quietState)
+		}
+		if err == nil && len(conditions) > 0 {
+			err = printWaitingConditions(os.Stdout, conditions)
 		}
 	}
 	if err != nil {
@@ -1507,7 +1544,7 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			} else {
 				drain++
 			}
-		case (strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-")) || ((strings.HasPrefix(row.Why, "obstacle-owner:") || strings.HasPrefix(row.Why, "obstacle-access:")) && strings.HasPrefix(row.Mover, "owner;")):
+		case (strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-")) || ((strings.HasPrefix(row.Why, "obstacle-owner:") || strings.HasPrefix(row.Why, "obstacle-access:")) && strings.HasPrefix(row.Mover, "owner;")) || (strings.HasPrefix(row.Why, "condition-wait:") && row.Mover == "owner"):
 			owner++
 		case strings.HasPrefix(row.Mover, "design seat;") || strings.Contains(row.Mover, "design seat"):
 			design++
@@ -1659,6 +1696,40 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 		}
 	}
 	return owedTable.Flush()
+}
+
+func printWaitingConditions(w io.Writer, groups []conditionHoldGroup) error {
+	if _, err := fmt.Fprintln(w, "conditions:"); err != nil {
+		return err
+	}
+	for _, g := range groups {
+		var header string
+		if g.ProbeConfigured {
+			status := g.LastProbeStatus
+			if status == "" {
+				status = "pending"
+			}
+			header = fmt.Sprintf("  %s (%d waiting; mover: %s; probe: %s)", g.ConditionKey, len(g.Items), g.Mover, status)
+		} else {
+			header = fmt.Sprintf("  %s (%d waiting; mover: %s; clear: %s)", g.ConditionKey, len(g.Items), g.Mover, g.ClearCommand)
+		}
+		if _, err := fmt.Fprintln(w, header); err != nil {
+			return err
+		}
+		for _, item := range g.Items {
+			reason := strings.Join(strings.Fields(item.Reason), " ")
+			if reason != "" {
+				if _, err := fmt.Fprintf(w, "    %s\t%s\t%s\t%s\n", placeText(item.Place), item.ItemID, item.Source, reason); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(w, "    %s\t%s\t%s\n", placeText(item.Place), item.ItemID, item.Source); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func enrichWaitingLiveProofs(r *store.Reader, rows []waitingRow, root string, now time.Time) ([]waitingRow, error) {

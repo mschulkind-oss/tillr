@@ -85,6 +85,18 @@ tillr-item wait-question --store /path/to/state.db --item item-example --none --
 
 Exactly one of `--add`, `--drop` and `--none` is given, with `--reason`. `--add <doc>#<OQ-id>` names a marked question; `--add <doc>#<heading-slug> --quote <text>` names an unmarked prose question and stores a hash of that heading's section. `--none` records that the item waits on nothing, which takes a legacy item off the whole-document hold. An item with no recorded wait information keeps that whole-document hold.
 
+## Recording outside condition waits
+
+`wait-condition` attaches or drops a named outside condition wait on an open item, keeping the item in its ready state so one item can wait on multiple conditions at once and one `answer-condition` call releases every item waiting on that condition together. New requests can also declare condition waits at filing time with `request --wait-condition`.
+
+```sh
+tillr-item wait-condition --store /path/to/state.db --item item-example --condition "models present" --reason "needs /opt/models/qwen-7b.gguf"
+tillr-item wait-condition --store /path/to/state.db --item item-example --condition "models present" --drop --reason "no longer needed"
+tillr-item answer-condition --store /path/to/state.db --condition "models present" --by owner --why "placed /opt/models/qwen-7b.gguf"
+```
+
+Run `tillr-item wait-condition --help` and `tillr-item answer-condition --help` for all flags.
+
 ## Adding and removing dependencies
 
 `dep` adds or removes `blocked_by` scheduling edges on an existing item without rewriting
