@@ -1012,11 +1012,16 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 		readers = append(readers, postgatereview.ComplianceReader(in))
 	}
 	if cls.Landing.Triggered {
-		brief, err := l.postGateLandingBrief(ctx, c)
+		brief, reqSuffix, err := l.postGateLandingBrief(ctx, c)
 		if err != nil {
 			return nil, err
 		}
-		readers = append(readers, postgatereview.LandingReader(reviewcheck.LandingInput{BriefInput: brief, ProgramChanged: cls.Landing.ProgramChanged, ChangedPaths: changed}))
+		readers = append(readers, postgatereview.LandingReader(reviewcheck.LandingInput{
+			BriefInput:         brief,
+			ProgramChanged:     cls.Landing.ProgramChanged,
+			ChangedPaths:       changed,
+			RequestWordsSuffix: reqSuffix,
+		}))
 	}
 	if cls.PlanReadiness.Triggered {
 		for _, p := range cls.PlanReadiness.Files {
@@ -1058,8 +1063,9 @@ func openQuestionIDs(doc string) []string {
 }
 
 // postGateLandingBrief fills the landing review's brief from the item and the range.
-func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffreview.BriefInput, error) {
+func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffreview.BriefInput, string, error) {
 	var in diffreview.BriefInput
+	var reqSuffix string
 	if l.cfg.Store != "" {
 		if err := l.readStore(ctx, func(r *store.Reader) error {
 			if err := r.QueryRow(`SELECT COALESCE(title,'') FROM items WHERE item_id=?`, c.ItemID).Scan(&in.ItemTitle); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -1079,28 +1085,36 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 			}
 			return rows.Err()
 		}); err != nil {
-			return in, err
+			return in, "", err
 		}
+		itemText, suffix, err := l.requestLandingContext(ctx, c.ItemID, c.Seat)
+		if err != nil {
+			return in, "", err
+		}
+		if itemText != "" {
+			in.ItemText = itemText
+		}
+		reqSuffix = suffix
 	}
 	msg, err := l.git(ctx, c.Worktree, "log", "--format=%B", c.BaseSHA+".."+c.HeadSHA)
 	if err != nil {
-		return in, err
+		return in, "", err
 	}
 	in.CommitMessage = strings.TrimSpace(msg)
 	diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA)
 	if err != nil {
-		return in, err
+		return in, "", err
 	}
 	dir := run.DurableDir(l.laneDirPath(c.LaneID), judgeRunID(c.RunID+"-pgr-"+shortSHA(c.HeadSHA)))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return in, err
+		return in, "", err
 	}
 	in.DiffPath = filepath.Join(dir, "candidate.diff")
 	if err := os.WriteFile(in.DiffPath, []byte(diff), 0o644); err != nil {
-		return in, err
+		return in, "", err
 	}
 	in.VerdictPath = postGateVerdictToken
-	return in, nil
+	return in, reqSuffix, nil
 }
 
 // handoffPostGateLaneLease transfers c.LaneID's lease from c.RunID to the post-gate

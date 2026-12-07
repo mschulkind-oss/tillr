@@ -23,6 +23,9 @@ type LandingInput struct {
 	// ProgramChanged records that a program or test path changed (D-RJ3).
 	ProgramChanged bool
 	ChangedPaths   []string
+	// RequestWordsSuffix, when non-empty, appends the byte-counted saved request words
+	// section at the very end of the brief.
+	RequestWordsSuffix string
 }
 
 const exemptRule = `
@@ -35,9 +38,13 @@ raise missing-test on them unless program behavior changed in this candidate or 
 criterion above asks for a test. The loop discards a missing-test finding on such a path.`
 
 // LandingBrief builds the in-scope landing-review brief: the diff-review brief plus the
-// explicit D-RJ3 exemption.
+// explicit D-RJ3 exemption, and any saved request words suffix at the very end.
 func LandingBrief(in LandingInput) string {
-	return diffreview.Brief(in.BriefInput) + exemptRule + "\n"
+	b := diffreview.Brief(in.BriefInput) + exemptRule + "\n"
+	if in.RequestWordsSuffix != "" {
+		b += in.RequestWordsSuffix
+	}
+	return b
 }
 
 var exemptExt = map[string]bool{".md": true, ".toml": true, ".json": true, ".yaml": true, ".yml": true, ".txt": true}

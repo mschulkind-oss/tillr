@@ -192,6 +192,10 @@ func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error)
 	return docintake.ValidateRequestForCandidate(ctx, l.cfg.Root, l.cfg.Store, c.ItemID, c.Seat, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
+func (l *Loop) requestLandingContext(ctx context.Context, itemID, seat string) (string, string, error) {
+	return docintake.RequestLandingContext(ctx, l.cfg.Root, l.cfg.Store, itemID, seat)
+}
+
 func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {
 	return docintake.BlobAt(ctx, l.git, c.Worktree, sha, name)
 }

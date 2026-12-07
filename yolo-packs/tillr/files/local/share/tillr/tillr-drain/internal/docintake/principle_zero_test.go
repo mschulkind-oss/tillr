@@ -165,4 +165,75 @@ func TestRequestTaskForStagedAndValidateRoadmapAttachment(t *testing.T) {
 	if refusal != "" {
 		t.Fatalf("expected no refusal for doc-only write_paths, got %q", refusal)
 	}
+
+	// RequestLandingContext for a promoted request returns Principle-Zero promotion context
+	// and saved request words, while a non-promoted request returns only the words suffix.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		payload, _ := json.Marshal(boundary.DeliveryDecision{
+			Kind:       "repo",
+			WritePaths: []string{"tools/gate/checks/go-shard-helpers-test.json"},
+		})
+		_, err := tx.Append(event.Event{
+			At:         time.Now(),
+			Kind:       boundary.DeliveryDecisionKind,
+			ObjectType: "item",
+			ObjectID:   &featID,
+			Payload:    payload,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	itemText, suffix, err := RequestLandingContext(ctx, dir, storePath, featID, "design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(itemText, "Principle Zero") || !strings.Contains(itemText, "docs/tillr/roadmap.md") {
+		t.Fatalf("expected Principle-Zero landing context, got %q", itemText)
+	}
+	if !strings.Contains(suffix, "## Saved request words (verbatim;") {
+		t.Fatalf("expected saved request words suffix, got %q", suffix)
+	}
+
+	mechItemText, mechSuffix, err := RequestLandingContext(ctx, dir, storePath, mechID, "design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mechItemText != "" {
+		t.Fatalf("expected empty itemText for non-promoted request, got %q", mechItemText)
+	}
+	if !strings.Contains(mechSuffix, "## Saved request words (verbatim;") {
+		t.Fatalf("expected saved request words suffix for mechanic request, got %q", mechSuffix)
+	}
+
+	nonReqText, nonReqSuffix, err := RequestLandingContext(ctx, dir, storePath, "item-nonexistent", "design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nonReqText != "" || nonReqSuffix != "" {
+		t.Fatalf("expected empty context for non-request item, got (%q, %q)", nonReqText, nonReqSuffix)
+	}
+
+	// Empty seat falls back to items.seat consistently for both ValidateRequestForCandidate
+	// and RequestLandingContext.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET seat = 'design' WHERE item_id = ?`, featID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refusal, err = ValidateRequestForCandidate(ctx, dir, storePath, featID, "", dir, baseSHA, codeOnlySHA, gitFn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(refusal, RequestRoadmapRefusal) {
+		t.Fatalf("expected %s refusal with empty seat fallback, got %q", RequestRoadmapRefusal, refusal)
+	}
+	emptySeatText, emptySeatSuffix, err := RequestLandingContext(ctx, dir, storePath, featID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emptySeatText, "Principle Zero") || !strings.Contains(emptySeatSuffix, "## Saved request words (verbatim;") {
+		t.Fatalf("expected Principle-Zero landing context with empty seat fallback, got (%q, %q)", emptySeatText, emptySeatSuffix)
+	}
 }

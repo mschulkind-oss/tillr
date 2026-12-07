@@ -136,6 +136,11 @@ func TestReviewCheckLandingExemption(t *testing.T) {
 	if b := LandingBrief(landingIn(false, crit)); !strings.Contains(b, "D-RJ3") || !strings.Contains(b, "missing-test") {
 		t.Error("brief lacks the D-RJ3 rule")
 	}
+	withWords := landingIn(false, crit)
+	withWords.RequestWordsSuffix = "\n## Saved request words (verbatim; 11 bytes)\nadd feature"
+	if b := LandingBrief(withWords); !strings.HasSuffix(b, withWords.RequestWordsSuffix) {
+		t.Fatalf("expected saved request words suffix at end of landing brief, got:\n%s", b)
+	}
 	v, dropped, err := ValidateLanding([]byte(landingRaw), landingIn(false, crit))
 	if err != nil || len(dropped) != 1 || len(v.Findings) != 0 || v.Outcome != OutcomePass {
 		t.Fatalf("exempt finding not dropped: %+v %v %v", v, dropped, err)

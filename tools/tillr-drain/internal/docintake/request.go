@@ -106,6 +106,101 @@ func RequestTaskForStaged(root, itemID, title, category, seat, workflow, intakeS
 	return RequestTask(title)
 }
 
+// PromotedRequestLandingContext explains the Principle-Zero promotion contract to the
+// post-gate landing reviewer so the candidate is judged against the promoted design-turn
+// deliverable (roadmap placement, design doc, and companion plan) rather than direct
+// feature/config implementation.
+func PromotedRequestLandingContext(roadmaps []string) string {
+	roadmapList := "docs/tillr/roadmap.md"
+	if len(roadmaps) > 0 {
+		roadmapList = strings.Join(roadmaps, ", ")
+	}
+	return `This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the roadmap-backed design path (` + "`design`" + ` seat). The worker was instructed NOT to implement the feature code directly in this run, and ` + "`ValidateRequestForCandidate`" + ` requires modifying a roadmap file (` + roadmapList + `).
+
+Expected deliverable for this design turn:
+1. Place this work onto the repository roadmap (` + roadmapList + `) under an appropriate milestone heading.
+2. Create or link a design document (` + "`docs/design/<slug>.md`" + ` with YAML frontmatter) and a companion build plan (` + "`docs/design/<slug>-plan.md`" + `) routed from that roadmap milestone.
+3. Do not add, edit or remove any ` + "`<!-- tillr: item … -->`" + ` comment in any document.
+
+Judge ` + "`c1`" + ` and the diff against this promoted design-turn deliverable (roadmap placement, design doc, and companion plan for the requested work) rather than expecting direct implementation of the requested code or config change in this run.`
+}
+
+func requestPromotionState(ctx context.Context, root, storePath, itemID, seat string, fallbackItemSeat bool) (bool, []string, error) {
+	s, openErr := store.OpenRead(ctx, storePath)
+	if openErr != nil {
+		return false, nil, openErr
+	}
+	defer s.Close()
+	var meta struct {
+		Title            string
+		Category         string
+		IntakeSource     string
+		RoadmapMilestone string
+		TrunkRepair      bool
+		Workflow         string
+		Seat             string
+	}
+	var filedBy string
+	var delivery boundary.DeliveryDecision
+	readErr := s.ReadTx(ctx, func(r *store.Reader) error {
+		_ = r.QueryRow(
+			`SELECT COALESCE(title,''), COALESCE(category,''), COALESCE(intake_source,''), COALESCE(roadmap_milestone,''), COALESCE(trunk_repair,0), COALESCE(workflow,''), COALESCE(seat,'') FROM items WHERE item_id = ?`,
+			itemID,
+		).Scan(&meta.Title, &meta.Category, &meta.IntakeSource, &meta.RoadmapMilestone, &meta.TrunkRepair, &meta.Workflow, &meta.Seat)
+		filedBy, _ = requestmeta.Filer(r, itemID)
+		delivery, _ = boundary.ReadDelivery(r, itemID)
+		return nil
+	})
+	if readErr != nil {
+		return false, nil, readErr
+	}
+	if seat == "" && fallbackItemSeat {
+		seat = meta.Seat
+	}
+	if seat != "design" {
+		return false, nil, nil
+	}
+	promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+		ItemID:           itemID,
+		Title:            meta.Title,
+		Category:         meta.Category,
+		Seat:             seat,
+		Workflow:         meta.Workflow,
+		IntakeSource:     meta.IntakeSource,
+		RoadmapMilestone: meta.RoadmapMilestone,
+		TrunkRepair:      meta.TrunkRepair,
+		FiledBy:          filedBy,
+		WritePaths:       delivery.WritePaths,
+	})
+	if !promote {
+		return false, nil, nil
+	}
+	var roadmaps []string
+	if cfg, cfgErr := settings.Read(root); cfgErr == nil {
+		roadmaps = cfg.Sync.Roadmaps
+	}
+	return true, roadmaps, nil
+}
+
+// RequestLandingContext returns the Principle-Zero promotion context (when the request
+// was promoted onto the design seat) and the byte-counted saved request words suffix for
+// a filed request's post-gate landing review brief.
+func RequestLandingContext(ctx context.Context, root, storePath, itemID, seat string) (string, string, error) {
+	words, err := RequestWordsFor(ctx, storePath, itemID)
+	if err != nil || words == nil {
+		return "", "", err
+	}
+	promoted, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
+	if err != nil {
+		return "", "", err
+	}
+	var itemText string
+	if promoted {
+		itemText = PromotedRequestLandingContext(roadmaps)
+	}
+	return itemText, RequestWordsSuffix(words), nil
+}
+
 // ValidateRequestForCandidate checks request candidates against item-block rules and,
 // for Principle-Zero-promoted requests on the design seat, requires touching a roadmap file.
 func ValidateRequestForCandidate(ctx context.Context, root, storePath, itemID, seat, worktree, baseSHA, headSHA string, git Git) (string, error) {
@@ -113,53 +208,9 @@ func ValidateRequestForCandidate(ctx context.Context, root, storePath, itemID, s
 	if err != nil || words == nil {
 		return "", err
 	}
-	var requireRoadmap bool
-	var roadmaps []string
-	if seat == "design" {
-		s, openErr := store.OpenRead(ctx, storePath)
-		if openErr != nil {
-			return "", openErr
-		}
-		var meta struct {
-			Title            string
-			Category         string
-			IntakeSource     string
-			RoadmapMilestone string
-			TrunkRepair      bool
-			Workflow         string
-		}
-		var filedBy string
-		var delivery boundary.DeliveryDecision
-		readErr := s.ReadTx(ctx, func(r *store.Reader) error {
-			_ = r.QueryRow(
-				`SELECT COALESCE(title,''), COALESCE(category,''), COALESCE(intake_source,''), COALESCE(roadmap_milestone,''), COALESCE(trunk_repair,0), COALESCE(workflow,'') FROM items WHERE item_id = ?`,
-				itemID,
-			).Scan(&meta.Title, &meta.Category, &meta.IntakeSource, &meta.RoadmapMilestone, &meta.TrunkRepair, &meta.Workflow)
-			filedBy, _ = requestmeta.Filer(r, itemID)
-			delivery, _ = boundary.ReadDelivery(r, itemID)
-			return nil
-		})
-		s.Close()
-		if readErr != nil {
-			return "", readErr
-		}
-		if promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
-			ItemID:           itemID,
-			Title:            meta.Title,
-			Category:         meta.Category,
-			Seat:             seat,
-			Workflow:         meta.Workflow,
-			IntakeSource:     meta.IntakeSource,
-			RoadmapMilestone: meta.RoadmapMilestone,
-			TrunkRepair:      meta.TrunkRepair,
-			FiledBy:          filedBy,
-			WritePaths:       delivery.WritePaths,
-		}); promote {
-			requireRoadmap = true
-			if cfg, cfgErr := settings.Read(root); cfgErr == nil {
-				roadmaps = cfg.Sync.Roadmaps
-			}
-		}
+	requireRoadmap, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
+	if err != nil {
+		return "", err
 	}
 	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, requireRoadmap, roadmaps, git)
 }

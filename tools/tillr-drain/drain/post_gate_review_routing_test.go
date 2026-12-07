@@ -582,4 +582,86 @@ func TestPostGateReviewRouting(t *testing.T) {
 			t.Fatalf("routes = %+v, want none", routes)
 		}
 	})
+
+	t.Run("Principle-Zero-promoted request includes promotion context and saved words in landing brief", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		var reqID string
+		title := "Add tools/tillr-gate/ to tools/gate/checks/go-shard-helpers-test.json reads"
+		words := "Add tools/tillr-gate/ to tools/gate/checks/go-shard-helpers-test.json reads"
+		s, err := store.Open(ctx, p.l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			env, fErr := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:       []byte(words),
+				Title:       title,
+				Seat:        "design",
+				Category:    "feature",
+				Workflow:    "single-worker@v1",
+				Destination: item.Destination{To: "last"},
+				At:          time.Now(),
+				By:          "owner",
+			})
+			if fErr != nil {
+				return fErr
+			}
+			reqID = env.ID
+			return nil
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+
+		head := p.commit(t, "docs(design): add go-shard-helpers-test reads design, plan, and roadmap entry", map[string]string{
+			"docs/design/go-shard-helpers-reads.md":      "---\nstage: DESIGN\n---\n# Go shard helpers reads\n",
+			"docs/design/go-shard-helpers-reads-plan.md": "---\nstage: DESIGN\n---\n# Plan\n",
+			"docs/tillr/roadmap.md":                      "# Roadmap\n\n## M1\n- [go-shard-helpers-reads](../design/go-shard-helpers-reads.md)\n",
+		})
+
+		cand := p.candidate(reqID, "run-"+reqID+"-a2-n2", p.base, head)
+		cand.Seat = "design"
+
+		refusal, err := p.l.validateRequest(ctx, cand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refusal != "" {
+			t.Fatalf("validateRequest = %q, want empty", refusal)
+		}
+
+		var landingBrief string
+		landingPassAll := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"},{"id":"c2","status":"met"},{"id":"c3","status":"met"},{"id":"c4","status":"met"}],"findings":[],"paths":[{"path":"docs/design/go-shard-helpers-reads.md","read":true},{"path":"docs/design/go-shard-helpers-reads-plan.md","read":true},{"path":"docs/tillr/roadmap.md","read":true}]}`
+		ln := &launcher{
+			t: t,
+			verdicts: map[string]string{
+				"compliance": pgCompliancePass,
+				"audit:docs/design/go-shard-helpers-reads.md": pgAuditPass,
+				"landing": landingPassAll,
+			},
+			before: func(s postgatereview.Session) {
+				if s.Reader == "landing" {
+					landingBrief = s.Brief
+				}
+			},
+		}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, cand, &LoopResult{})
+		if err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v (routes=%+v); want advance", advance, err, p.routes(t, reqID))
+		}
+		for _, want := range []string{
+			"Principle Zero",
+			"NOT to implement the feature code directly in this run",
+			"docs/tillr/roadmap.md",
+			"c1",
+			"## Saved request words (verbatim;",
+			words,
+		} {
+			if !strings.Contains(landingBrief, want) {
+				t.Fatalf("landing brief missing %q:\n%s", want, landingBrief)
+			}
+		}
+	})
 }
