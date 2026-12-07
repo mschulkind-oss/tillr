@@ -14,7 +14,7 @@
         },
         {
           "tool": "bash",
-          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../brief.md}\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); chash=$(sed -n 's/^- c1:.*criterion_hash=\\([^)]*\\)).*/\\1/p' \"$brief\" | head -n1); cclass=$(sed -n 's/^- c1:.*claim_class=\\([^,]*\\),.*/\\1/p' \"$brief\" | head -n1); printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"pass\",\"verdicts\":[{\"criterion_id\":\"c1\",\"criterion_hash\":\"%s\",\"verdict\":\"done\",\"claim_class\":\"%s\",\"reason\":\"Verified node:work with go test . -run TestGreet\",\"evidence\":[\"node:work\",\"cmd:go-test-TestGreet\"]}]}\\n' \"$ehead\" \"$etree\" \"$chash\" \"$cclass\" > \"$eval_out\""
+          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../nodes/$(basename \"$YOLO_DURABLE_DIR\")/brief.md}\"; [ -f \"$brief\" ] || brief=\"../brief.md\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); chash=$(sed -n 's/^- c1:.*criterion_hash=\\([^)]*\\)).*/\\1/p' \"$brief\" | head -n1); cclass=$(sed -n 's/^- c1:.*claim_class=\\([^,]*\\),.*/\\1/p' \"$brief\" | head -n1); printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"pass\",\"verdicts\":[{\"criterion_id\":\"c1\",\"criterion_hash\":\"%s\",\"verdict\":\"done\",\"claim_class\":\"%s\",\"reason\":\"Verified node:work with go test . -run TestGreet\",\"evidence\":[\"node:work\",\"cmd:go-test-TestGreet\"]}]}\\n' \"$ehead\" \"$etree\" \"$chash\" \"$cclass\" > \"$eval_out\""
         }
       ],
       "end": {

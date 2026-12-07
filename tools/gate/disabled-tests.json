@@ -108,60 +108,6 @@
       "source": "trunk-proof",
       "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
-      "source": "trunk-proof",
-      "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
-      "first_line": "scenario_test.go:64: RunScenario(agy) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1567577829): item \"greet_item\" (item-scen-01): state = \"blocked\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/claude",
-      "source": "trunk-proof",
-      "failed_on": "f8fe1c19975b78e5cb4e90d2f35dca72caa2e30e",
-      "first_line": "scenario_test.go:64: RunScenario(claude) failed: intake apply \"greet_item\": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3387298677/repo/.tillr/state.db --root /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3387298677/repo --input /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3387298677/fake-state/apply-01.json --now 2026-11-30T12:00:00Z: exit status 1"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/mixed",
-      "source": "trunk-proof",
-      "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
-      "first_line": "scenario_test.go:64: RunScenario(mixed) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-209165902): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/muse",
-      "source": "trunk-proof",
-      "failed_on": "f8fe1c19975b78e5cb4e90d2f35dca72caa2e30e",
-      "first_line": "scenario_test.go:64: RunScenario(muse) failed: intake apply \"greet_item\": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1575844486/repo/.tillr/state.db --root /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1575844486/repo --input /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1575844486/fake-state/apply-01.json --now 2026-11-30T12:00:00Z: exit status 1"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/native",
-      "source": "trunk-proof",
-      "failed_on": "f8fe1c19975b78e5cb4e90d2f35dca72caa2e30e",
-      "first_line": "scenario_test.go:64: RunScenario(native) failed: intake apply \"greet_item\": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3712845074/repo/.tillr/state.db --root /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3712845074/repo --input /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3712845074/fake-state/apply-01.json --now 2026-11-30T12:00:00Z: exit status 1"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/native-bedrock",
-      "source": "trunk-proof",
-      "failed_on": "fc777405416fdb8fd5939839383abf251f2e7d83",
-      "first_line": "scenario_test.go:64: RunScenario(native-bedrock) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-362006828): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done; missing expected event \"land.landing\" (matched 4/6 of [item.add run.allocate run.finish gate.verdict land.landing item.verdict] in [store.definition.set item.add drain.build-started drain.ending-capabilities item.update drain.heavy-progress drain.cgroup-pids statemachine.transition run.allocate drain.started drain.inputs drain.loop-pass drain.started drain.staged statemachine.transition statemachine.transition run.finish boundary.check drain.examination-claimed statemachine.transition drain.backend-outcome drain.node-output-accepted drain.delivery-decision drain.node-advanced statemachine.transition drain.examination-released statemachine.transition run.allocate drain.started drain.inputs drain.started drain.staged drain.heavy-progress drain.heavy-progress drain.heavy-progress drain.heavy-progress drain.heavy-progress item.add drain.fixer-logs drain.run-committed statemachine.transition run.allocate drain.started drain.inputs run.progress statemachine.transition statemachine.transition run.finish drain.staged drain.run-committed-cleared boundary.check drain.examination-claimed statemachine.transition call.offered drain.backend-outcome drain.node-advanced statemachine.transition drain.examination-released statemachine.transition run.allocate drain.started drain.inputs drain.staged drain.judge.request drain.run-committed run.progress drain.run-committed statemachine.transition statemachine.transition run.finish drain.run-committed-cleared boundary.check drain.examination.owner statemachine.transition drain.examined statemachine.transition drain.lane-released statemachine.transition statemachine.transition run.finish drain.backend-outcome drain.backend-outcome drain.run-committed-cleared boundary.check drain.examination-claimed statemachine.transition drain.candidate statemachine.transition drain.examination-released drain.examination-claimed statemachine.transition gate.started drain.read-face-timing drain.fast-gate-timing gate.plan gate.verdict drain.item-fault drain.installed-gate-fault statemachine.transition drain.examination-released]); trunk commits_added = 0, want 1; refs/tillr/green check: headErr=\u003cnil\u003e greenErr=git rev-parse refs/tillr/green: exit status 128"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/pi",
-      "source": "trunk-proof",
-      "failed_on": "f8fe1c19975b78e5cb4e90d2f35dca72caa2e30e",
-      "first_line": "scenario_test.go:64: RunScenario(pi) failed: intake apply \"greet_item\": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1196244606/repo/.tillr/state.db --root /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1196244606/repo --input /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1196244606/fake-state/apply-01.json --now 2026-11-30T12:00:00Z: exit status 1"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/plan-do-it-now",
-      "source": "trunk-proof",
-      "failed_on": "f8fe1c19975b78e5cb4e90d2f35dca72caa2e30e",
-      "first_line": "scenario_test.go:84: RunScenario(plan-do-it-now) failed: intake apply \"greet_item\": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-2957110365/repo/.tillr/state.db --root /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-2957110365/repo --input /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-2957110365/fake-state/apply-01.json --now 2026-11-30T12:00:00Z: exit status 1"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestReadFacesOnThrowawayWorld",
-      "source": "trunk-proof",
-      "failed_on": "fc777405416fdb8fd5939839383abf251f2e7d83",
-      "first_line": "scenario_test.go:231: RunScenario failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/gotmp/TestReadFacesOnThrowawayWorld3659626493/001/world): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done; missing expected event \"land.landing\" (matched 4/6 of [item.add run.allocate run.finish gate.verdict land.landing item.verdict] in [store.definition.set item.add drain.build-started drain.ending-capabilities item.update drain.heavy-progress drain.cgroup-pids statemachine.transition run.allocate drain.started drain.inputs drain.loop-pass drain.heavy-progress drain.started drain.staged statemachine.transition statemachine.transition run.finish boundary.check drain.examination-claimed statemachine.transition drain.backend-outcome drain.node-output-accepted drain.delivery-decision drain.node-advanced statemachine.transition drain.examination-released statemachine.transition run.allocate drain.started drain.inputs drain.started drain.staged drain.heavy-progress run.progress drain.heavy-progress item.add drain.fixer-logs drain.run-committed statemachine.transition run.allocate drain.started drain.inputs drain.staged statemachine.transition statemachine.transition run.finish drain.run-committed-cleared boundary.check drain.examination-claimed statemachine.transition call.offered drain.backend-outcome drain.node-advanced statemachine.transition drain.examination-released statemachine.transition run.allocate drain.started drain.inputs drain.staged drain.judge.request drain.run-committed run.progress statemachine.transition statemachine.transition run.finish statemachine.transition statemachine.transition run.finish drain.backend-outcome drain.backend-outcome drain.run-committed-cleared boundary.check drain.examination.owner statemachine.transition boundary.check drain.examination-claimed statemachine.transition drain.candidate drain.examined statemachine.transition drain.lane-released statemachine.transition drain.examination-released drain.examination-claimed statemachine.transition drain.read-face-timing gate.started drain.fast-gate-timing gate.plan gate.verdict drain.item-fault drain.installed-gate-fault statemachine.transition drain.examination-released]); trunk commits_added = 0, want 1; refs/tillr/green check: headErr=\u003cnil\u003e greenErr=git rev-parse refs/tillr/green: exit status 128"
     }
   ]
 }

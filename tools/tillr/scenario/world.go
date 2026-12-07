@@ -67,6 +67,7 @@ type ItemSpec struct {
 	IDAlias   string          `json:"id_alias"`
 	Intake    string          `json:"intake"` // "apply", "request", or "roadmap"
 	Seat      string          `json:"seat,omitempty"`
+	Category  string          `json:"category,omitempty"`
 	Workflow  string          `json:"workflow,omitempty"`
 	Title     string          `json:"title,omitempty"`
 	Paths     []string        `json:"paths,omitempty"`
@@ -737,6 +738,10 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 			if seat == "" {
 				seat = "build"
 			}
+			category := it.Category
+			if category == "" && seat != "design" {
+				category = "fix"
+			}
 			paths := it.Paths
 			if paths == nil {
 				paths = []string{}
@@ -749,7 +754,7 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 					blockedBy = append(blockedBy, b)
 				}
 			}
-			payloadRaw, err := json.Marshal(map[string]any{
+			payload := map[string]any{
 				"item_id":       itemID,
 				"title":         it.Title,
 				"task":          it.Words,
@@ -760,7 +765,11 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 				"criteria":      criteria,
 				"seat":          seat,
 				"workflow":      it.Workflow,
-			})
+			}
+			if category != "" {
+				payload["category"] = category
+			}
+			payloadRaw, err := json.Marshal(payload)
 			if err != nil {
 				return err
 			}
