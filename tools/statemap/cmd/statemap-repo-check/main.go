@@ -1,131 +1,108 @@
 package main
 
 import (
-	"bytes"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"sort"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr/tools/statemap/check"
-	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
-	"github.com/mschulkind-oss/tillr/tools/statemap/export"
-	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
+	"github.com/mschulkind-oss/tillr/tools/statemap/verify"
 )
 
-const packMirrorPrefix = "yolo-packs/tillr/files/local/share/tillr/"
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	var root string
-	switch len(args) {
-	case 0:
-		out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-		if err != nil {
-			fmt.Fprintf(stderr, "statemap: could not locate repository root: %v\n", err)
-			return 4
-		}
-		root = strings.TrimSpace(string(out))
-	case 1:
-		root = args[0]
-	default:
-		fmt.Fprintln(stderr, "usage: statemap-repo-check [repo-root]")
+	fs := flag.NewFlagSet("statemap-repo-check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	rootFlag := fs.String("root", "", "repository or project root directory")
+	configFlag := fs.String("config", "", "path to .statemap.json manifest file")
+	mdDir := fs.String("md-dir", "", "default directory for exported Markdown files")
+	goFile := fs.String("go-file", "", "default filename for generated Go files (default zz_generated_transitions.go)")
+	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
+	var excludes stringList
+	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
+
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+		return 2
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
 		return 2
 	}
 
-	findings, err := repoFindings(root)
+	root := *rootFlag
+	if root == "" && fs.NArg() == 1 {
+		root = fs.Arg(0)
+	}
+	if root == "" {
+		root = verify.ResolveRoot("")
+	}
+
+	res, err := verify.Run(verify.Options{
+		Root:       root,
+		ConfigPath: *configFlag,
+		Exclude:    excludes,
+		MDDir:      *mdDir,
+		GoFile:     *goFile,
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "statemap: could not judge: %v\n", err)
 		return 4
 	}
-	for _, f := range findings {
-		fmt.Fprintf(stdout, "statemap: %s\n", f)
+
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	} else {
+		for _, f := range res.Findings {
+			fmt.Fprintf(stdout, "statemap: %s\n", f.String())
+		}
 	}
-	if len(findings) > 0 {
+	if !res.OK {
 		return 1
 	}
 	return 0
 }
 
-func docPathForSpec(specRel string) string {
-	stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(specRel)), ".sm")
-	if strings.HasSuffix(stem, "-transitions") {
-		return filepath.ToSlash(filepath.Join("docs", "reference", stem+".md"))
-	}
-	return filepath.ToSlash(filepath.Join("docs", "reference", stem+"-transitions.md"))
-}
-
-func isSkippedSpec(rel string) bool {
-	if strings.HasPrefix(rel, packMirrorPrefix) {
-		return true
-	}
-	if strings.HasPrefix(rel, "testdata/") || strings.Contains(rel, "/testdata/") {
-		return true
-	}
-	return false
-}
-
-func repoFindings(root string) ([]string, error) {
-	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.sm").Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
-	}
-	var specs []string
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
+func reorderFlags(args []string, boolFlags map[string]bool) []string {
+	var flags []string
+	var positionals []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
 		}
-		rel := filepath.ToSlash(string(raw))
-		if isSkippedSpec(rel) {
-			continue
-		}
-		specs = append(specs, rel)
-	}
-	sort.Strings(specs)
-
-	var findings []string
-	for _, rel := range specs {
-		abs := filepath.Join(root, filepath.FromSlash(rel))
-		m, err := spec.ParseFile(abs)
-		if err != nil {
-			findings = append(findings, fmt.Sprintf("%s: parse error: %v", rel, err))
-			continue
-		}
-		res := check.Check(m)
-		if !res.OK {
-			for _, d := range res.Diagnostics {
-				findings = append(findings, fmt.Sprintf("%s: %s", rel, d.String()))
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			name := strings.TrimLeft(arg, "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				flags = append(flags, arg)
+				continue
 			}
-			continue
-		}
-
-		goRel := filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), "zz_generated_transitions.go"))
-		goAbs := filepath.Join(root, filepath.FromSlash(goRel))
-		_, goStatErr := os.Stat(goAbs)
-		if m.Package != "" || goStatErr == nil {
-			generated, err := codegen.GenerateGo(m, codegen.Options{Package: m.Package})
-			if err != nil {
-				findings = append(findings, fmt.Sprintf("%s: gen --go: %v", rel, err))
-			} else if err := codegen.CheckDrift(goAbs, generated); err != nil {
-				findings = append(findings, fmt.Sprintf("%s -> %s: %v", rel, goRel, err))
+			flags = append(flags, arg)
+			if !boolFlags[name] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
 			}
-		}
-
-		mdRel := docPathForSpec(rel)
-		mdAbs := filepath.Join(root, filepath.FromSlash(mdRel))
-		rendered, err := export.RenderMarkdown(m, export.Options{})
-		if err != nil {
-			findings = append(findings, fmt.Sprintf("%s: export --md: %v", rel, err))
-		} else if err := export.CheckDrift(mdAbs, rendered); err != nil {
-			findings = append(findings, fmt.Sprintf("%s -> %s: %v", rel, mdRel, err))
+		} else {
+			positionals = append(positionals, arg)
 		}
 	}
-	sort.Strings(findings)
-	return findings, nil
+	return append(flags, positionals...)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
 	"github.com/mschulkind-oss/tillr/tools/statemap/export"
 	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
+	"github.com/mschulkind-oss/tillr/tools/statemap/verify"
 )
 
 func main() {
@@ -33,6 +34,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runExport(rest, stdout, stderr)
 	case "gen":
 		return runGen(rest, stdout, stderr)
+	case "verify":
+		return runVerify(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return 0
@@ -44,10 +47,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: statemap <check|export|gen> [flags] <spec>")
+	fmt.Fprintln(w, "usage: statemap <check|export|gen|verify> [flags] [<spec>]")
 	fmt.Fprintln(w, "  statemap check <spec> [--json]")
 	fmt.Fprintln(w, "  statemap export --md <spec> [--template <file>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]")
+	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
@@ -202,6 +206,71 @@ func writeFileAtomically(path string, data []byte) error {
 		}
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	rootFlag := fs.String("root", "", "repository or project root directory")
+	configFlag := fs.String("config", "", "path to .statemap.json manifest file")
+	mdDir := fs.String("md-dir", "", "default directory for exported Markdown files")
+	goFile := fs.String("go-file", "", "default filename for generated Go files (default zz_generated_transitions.go)")
+	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
+	var excludes stringList
+	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
+
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+		return 2
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "usage: statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
+		return 2
+	}
+
+	root := *rootFlag
+	if root == "" && fs.NArg() == 1 {
+		root = fs.Arg(0)
+	}
+	if root == "" {
+		root = verify.ResolveRoot("")
+	}
+
+	res, err := verify.Run(verify.Options{
+		Root:       root,
+		ConfigPath: *configFlag,
+		Exclude:    excludes,
+		MDDir:      *mdDir,
+		GoFile:     *goFile,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "statemap verify: %v\n", err)
+		return 2
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	} else {
+		for _, f := range res.Findings {
+			fmt.Fprintf(stderr, "statemap: %s\n", f.String())
+		}
+	}
+	if !res.OK {
+		return 1
+	}
+	return 0
 }
 
 // reorderFlags moves flags before positional arguments so callers can pass

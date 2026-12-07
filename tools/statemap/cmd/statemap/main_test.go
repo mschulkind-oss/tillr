@@ -4,12 +4,48 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/check"
+	"github.com/mschulkind-oss/tillr/tools/statemap/verify"
 )
+
+var (
+	statemapBinOnce sync.Once
+	statemapBinPath string
+	statemapBinErr  error
+)
+
+func buildStatemapBinary(t *testing.T) string {
+	t.Helper()
+	statemapBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "statemap-e2e-bin-*")
+		if err != nil {
+			statemapBinErr = err
+			return
+		}
+		binPath := filepath.Join(dir, "statemap")
+		cmd := exec.Command("go", "build", "-o", binPath, ".")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			statemapBinErr = &exec.ExitError{}
+			_ = os.RemoveAll(dir)
+			statemapBinErr = os.ErrInvalid
+			if out != nil {
+				statemapBinErr = err
+			}
+			return
+		}
+		statemapBinPath = binPath
+	})
+	if statemapBinErr != nil {
+		t.Fatalf("go build statemap: %v", statemapBinErr)
+	}
+	return statemapBinPath
+}
 
 const cliValidSpec = `
 machine alert_triage
@@ -121,5 +157,154 @@ func TestCLICheckExportAndGen(t *testing.T) {
 	errOut.Reset()
 	if code := run([]string{"gen", "--go", validPath, "--pkg", "alertrouting", "--out", goPath, "--check"}, &out, &errOut); code != 1 {
 		t.Fatalf("gen --check on drifted file exited %d, want 1", code)
+	}
+}
+
+func TestEndToEndExternalProjectOutsideWorkspace(t *testing.T) {
+	t.Parallel()
+
+	binPath := buildStatemapBinary(t)
+
+	projectDir := t.TempDir()
+	if strings.HasPrefix(projectDir, "/workspace") {
+		t.Fatalf("expected temporary project directory outside /workspace, got %s", projectDir)
+	}
+
+	runInProject := func(args ...string) (string, string, int) {
+		t.Helper()
+		cmd := exec.Command(binPath, args...)
+		cmd.Dir = projectDir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
+			return stdout.String(), stderr.String(), 0
+		}
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return stdout.String(), stderr.String(), exitErr.ExitCode()
+		}
+		t.Fatalf("exec %v: %v", args, err)
+		return "", "", -1
+	}
+
+	// Initialize standalone git repo outside /workspace.
+	if out, err := exec.Command("git", "init", "-q", projectDir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(projectDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeFile("go.mod", "module example.com/externalproj\n\ngo 1.24\n")
+	writeFile("internal/order/order.sm", `machine order_lifecycle
+  package order
+  rationale: Standalone external project order state machine.
+
+state created initial
+state paid wait owner=payments timeout=10m escalate=cancelled
+state shipped terminal
+state cancelled terminal
+
+event pay
+  input  { OrderID string }
+  output { Receipt string }
+
+event ship
+  input  { OrderID string }
+  output { Tracking string }
+
+subsystem checkout
+  from created on pay -> paid
+    guard  HasValidPayment
+    effect CapturePayment
+    actor  payments
+
+  from paid on ship -> shipped
+    effect DispatchOrder
+    actor  warehouse
+`)
+	writeFile(".statemap.json", `{
+  "specs": [
+    {
+      "spec": "internal/order/order.sm",
+      "md": "docs/order-states.md",
+      "go": "internal/order/order_transitions.go",
+      "pkg": "order"
+    }
+  ]
+}
+`)
+
+	// 1. statemap check
+	if _, stderr, code := runInProject("check", "internal/order/order.sm"); code != 0 {
+		t.Fatalf("statemap check failed (code %d): %s", code, stderr)
+	}
+
+	// 2. statemap export --md + --check
+	if _, stderr, code := runInProject("export", "--md", "internal/order/order.sm", "--out", "docs/order-states.md"); code != 0 {
+		t.Fatalf("statemap export failed (code %d): %s", code, stderr)
+	}
+	if _, stderr, code := runInProject("export", "--md", "internal/order/order.sm", "--out", "docs/order-states.md", "--check"); code != 0 {
+		t.Fatalf("statemap export --check failed (code %d): %s", code, stderr)
+	}
+
+	// 3. statemap gen --go + --check
+	if _, stderr, code := runInProject("gen", "--go", "internal/order/order.sm", "--pkg", "order", "--out", "internal/order/order_transitions.go"); code != 0 {
+		t.Fatalf("statemap gen failed (code %d): %s", code, stderr)
+	}
+	if _, stderr, code := runInProject("gen", "--go", "internal/order/order.sm", "--pkg", "order", "--out", "internal/order/order_transitions.go", "--check"); code != 0 {
+		t.Fatalf("statemap gen --check failed (code %d): %s", code, stderr)
+	}
+
+	// Track all files in git and run repo-level verify.
+	if out, err := exec.Command("git", "-C", projectDir, "add", ".").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	if _, stderr, code := runInProject("verify", "--root", "."); code != 0 {
+		t.Fatalf("statemap verify failed (code %d): %s", code, stderr)
+	}
+
+	stdout, stderr, code := runInProject("verify", "--root", ".", "--json")
+	if code != 0 {
+		t.Fatalf("statemap verify --json failed (code %d): %s", code, stderr)
+	}
+	var vres verify.Result
+	if err := json.Unmarshal([]byte(stdout), &vres); err != nil {
+		t.Fatalf("invalid verify JSON: %v\n%s", err, stdout)
+	}
+	if !vres.OK || len(vres.Specs) != 1 || vres.Specs[0] != "internal/order/order.sm" {
+		t.Fatalf("unexpected verify result: %+v", vres)
+	}
+
+	// 4. Verify Markdown drift detection at both file and repo level.
+	origMD, err := os.ReadFile(filepath.Join(projectDir, "docs/order-states.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile("docs/order-states.md", "# drifted\n")
+	if _, _, code := runInProject("export", "--md", "internal/order/order.sm", "--out", "docs/order-states.md", "--check"); code != 1 {
+		t.Fatalf("expected export --check exit 1 on drifted doc, got %d", code)
+	}
+	if _, stderr, code := runInProject("verify", "--root", "."); code != 1 || !strings.Contains(stderr, "docs/order-states.md") {
+		t.Fatalf("expected verify exit 1 naming docs/order-states.md, got code=%d stderr=%q", code, stderr)
+	}
+	writeFile("docs/order-states.md", string(origMD))
+
+	// 5. Verify Go drift detection at both file and repo level.
+	writeFile("internal/order/order_transitions.go", "// drifted\npackage order\n")
+	if _, _, code := runInProject("gen", "--go", "internal/order/order.sm", "--pkg", "order", "--out", "internal/order/order_transitions.go", "--check"); code != 1 {
+		t.Fatalf("expected gen --check exit 1 on drifted Go file, got %d", code)
+	}
+	if _, stderr, code := runInProject("verify", "--root", "."); code != 1 || !strings.Contains(stderr, "internal/order/order_transitions.go") {
+		t.Fatalf("expected verify exit 1 naming internal/order/order_transitions.go, got code=%d stderr=%q", code, stderr)
 	}
 }

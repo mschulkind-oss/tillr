@@ -85,18 +85,70 @@ func writeValidFixture(t *testing.T, root string) (specRel, goRel, mdRel string)
 	return specRel, goRel, mdRel
 }
 
-func TestRepoCheckPassesWhenCleanAndSkipsPackMirror(t *testing.T) {
+func TestRepoCheckPassesWhenCleanAndSkipsExcluded(t *testing.T) {
 	t.Parallel()
 	root := initTempRepo(t)
 	writeValidFixture(t, root)
 
-	// A mirrored copy inside yolo-packs/ should be ignored by statemap discovery.
-	trackFile(t, root, "yolo-packs/tillr/files/local/share/tillr/sample/broken.sm", "machine broken\nstate dead initial\n")
+	// A mirrored copy inside an excluded prefix should be ignored by statemap discovery.
+	trackFile(t, root, "mirrors/sample/broken.sm", "machine broken\nstate dead initial\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{root}, &stdout, &stderr)
+	code := run([]string{"--exclude", "mirrors/", root}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d: stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRepoCheckWithManifestConfig(t *testing.T) {
+	t.Parallel()
+	root := initTempRepo(t)
+
+	specRel := "specs/order.sm"
+	goRel := "pkg/order/order_transitions.go"
+	mdRel := "docs/order-states.md"
+
+	trackFile(t, root, specRel, validSampleSpec)
+	m, err := spec.ParseFile(filepath.Join(root, filepath.FromSlash(specRel)))
+	if err != nil {
+		t.Fatalf("parse fixture spec: %v", err)
+	}
+	goBytes, err := codegen.GenerateGo(m, codegen.Options{Package: "order"})
+	if err != nil {
+		t.Fatalf("generate Go fixture: %v", err)
+	}
+	mdBytes, err := export.RenderMarkdown(m, export.Options{})
+	if err != nil {
+		t.Fatalf("render Markdown fixture: %v", err)
+	}
+	trackFile(t, root, goRel, string(goBytes))
+	trackFile(t, root, mdRel, string(mdBytes))
+
+	manifest := `{
+  "specs": [
+    {
+      "spec": "specs/order.sm",
+      "md": "docs/order-states.md",
+      "go": "pkg/order/order_transitions.go",
+      "pkg": "order"
+    }
+  ]
+}`
+	trackFile(t, root, ".statemap.json", manifest)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--root", root}, &stdout, &stderr); code != 0 {
+		t.Fatalf("expected exit 0 with .statemap.json, got %d: stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// Drift the custom Go file and verify it is caught.
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(goRel)), []byte("// drifted\npackage order\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--root", root}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), goRel) {
+		t.Fatalf("expected exit 1 naming %s, got code=%d stdout=%q stderr=%q", goRel, code, stdout.String(), stderr.String())
 	}
 }
 
