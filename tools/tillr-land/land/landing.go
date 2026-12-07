@@ -628,6 +628,7 @@ func itemNotLandable(r rowQueryer, id string) (bool, error) {
 // prepareLanding holds land.lock but no SQLite transaction across Git or disk work.
 func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landing, req LandingRequest) (preparedLanding, error) {
 	p := preparedLanding{landing: landing}
+	isPatchRef := strings.HasPrefix(normalizeRef(req.BaseRef), "refs/heads/patch/")
 	// A verdict that passes is the only request whose run may already have landed.
 	verdictPasses, _ := decide(req, landing.GatedTree)
 	marker, hasMarker := "", false
@@ -657,7 +658,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 				return err
 			}
 		}
-		if req.ObservedTrunk != "" {
+		if req.ObservedTrunk != "" && !isPatchRef {
 			p.historyBefore, err = readHistory(r)
 			if err != nil {
 				return err
@@ -721,16 +722,31 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 	}
 	if p.landing.Landed() && req.ObservedTrunk != "" {
-		p.observationRef, p.observationTip = req.BaseRef, trunkBefore
-		var rewritten bool
-		p.history, rewritten, err = t.prepareHistory(p.historyBefore, req.ObservedTrunk, p.observationTip)
-		if err != nil {
-			return p, err
-		}
-		if rewritten {
-			p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkRewritten
-			p.recovered = false
-			p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+		if isPatchRef {
+			if err := t.HasCommit(req.ObservedTrunk); err != nil {
+				return p, err
+			}
+			ancestor, herr := t.historyAncestor(req.ObservedTrunk, trunkBefore)
+			if herr != nil {
+				return p, herr
+			}
+			if !ancestor {
+				p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkRewritten
+				p.recovered = false
+				p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+			}
+		} else {
+			p.observationRef, p.observationTip = req.BaseRef, trunkBefore
+			var rewritten bool
+			p.history, rewritten, err = t.prepareHistory(p.historyBefore, req.ObservedTrunk, p.observationTip)
+			if err != nil {
+				return p, err
+			}
+			if rewritten {
+				p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkRewritten
+				p.recovered = false
+				p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+			}
 		}
 	}
 	if p.recovered {

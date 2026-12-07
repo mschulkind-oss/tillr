@@ -2,13 +2,18 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestForkFenceNarrowsOnlyTheRecordedTarget(t *testing.T) {
@@ -278,5 +283,177 @@ func writeForkFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := writeForkSafe(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("writing %s failed: %v", path, err)
+	}
+}
+
+var (
+	forkTestLandBinOnce sync.Once
+	forkTestLandBinPath string
+	forkTestLandBinErr  error
+)
+
+func forkTestLandBin(t *testing.T) string {
+	t.Helper()
+	declareSiblingInputs(t)
+	forkTestLandBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-land-bin-")
+		if err != nil {
+			forkTestLandBinErr = err
+			return
+		}
+		bin := filepath.Join(dir, "tillr-land")
+		build := exec.Command("go", "build", "-o", bin, ".")
+		build.Dir = filepath.Join("..", "..", "tillr-land")
+		if out, err := build.CombinedOutput(); err != nil {
+			forkTestLandBinErr = os.ErrInvalid
+			t.Logf("build tillr-land: %v: %s", err, out)
+			return
+		}
+		forkTestLandBinPath = bin
+	})
+	if forkTestLandBinErr != nil {
+		t.Fatalf("build tillr-land failed: %v", forkTestLandBinErr)
+	}
+	return forkTestLandBinPath
+}
+
+func TestForkLandCandidateObservesPatchRefWhenMainMoved(t *testing.T) {
+	t.Parallel()
+	_, _ = repositoryFile(t, "tools/tillr-loop/go.mod")
+	scratch := scratchUnderDurable(t)
+	bin := forkTestLandBin(t)
+
+	root := filepath.Join(scratch, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "init", "-q", "-b", "main")
+	writeForkFile(t, filepath.Join(root, "base.txt"), "base\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "base")
+	writeForkFile(t, filepath.Join(root, "main-moved.txt"), "moved\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "main moved independently")
+	mainMoved := runGit(t, root, "rev-parse", "main")
+
+	fork := filepath.Join(root, ".forks", "lanes", "lane-1", "pi")
+	if err := os.MkdirAll(fork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, fork, "init", "-q", "-b", "main")
+	writeForkFile(t, filepath.Join(fork, "fork.txt"), "fork base\n")
+	runGit(t, fork, "add", ".")
+	runGit(t, fork, "commit", "-qm", "fork base")
+	patchBase := runGit(t, fork, "rev-parse", "HEAD")
+	runGit(t, root, "fetch", "--no-tags", "-q", fork, "HEAD:refs/heads/patch/pi")
+
+	writeForkFile(t, filepath.Join(fork, "fork.txt"), "fork change\n")
+	runGit(t, fork, "add", ".")
+	runGit(t, fork, "commit", "-qm", "feat: fork change")
+	patchHead := runGit(t, fork, "rev-parse", "HEAD")
+	patchTree := runGit(t, fork, "rev-parse", "HEAD^{tree}")
+	runGit(t, root, "fetch", "--no-tags", "-q", fork, patchHead)
+
+	laneDir := filepath.Join(root, ".tillr", "lanes", "lane-1")
+	if err := os.MkdirAll(laneDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(laneDir, TargetFile), fork+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemFenceFile), ".forks/lanes/lane-1/pi/\n")
+
+	db := filepath.Join(scratch, "state.db")
+	st, err := store.Open(context.Background(), db, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	run := "run-item-fork-a1"
+	payload, err := json.Marshal(map[string]any{
+		"verdict_id":      "verdict-fork",
+		"plan_id":         "plan-fork",
+		"registry_digest": "sha256:fixture",
+		"base_sha":        patchBase,
+		"tree_sha":        patchTree,
+		"result":          "pass",
+		"checks":          []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict, err := record.Encode(record.Envelope{
+		RecordVersion: record.SupportedVersion,
+		Kind:          "gate.verdict",
+		ID:            "verdict-fork",
+		Producer:      record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"},
+		CreatedAt:     time.Date(2026, 11, 17, 2, 8, 36, 0, time.UTC),
+		Payload:       payload,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRunRecord(t, RunDir(root, run), string(verdict))
+
+	steps := &ProcessSteps{
+		Root:           root,
+		Store:          db,
+		Now:            time.Now,
+		ItemBin:        executable(t, ""),
+		LandProgram:    "tillr-loop land --store " + db + " --tillr-land " + bin,
+		VerdictProgram: executable(t, ""),
+	}
+	l, err := NewLoop(LoopConfig{
+		Root:     root,
+		Store:    db,
+		LaneRoot: filepath.Join(root, ".tillr", "lanes"),
+		Lanes:    []string{"lane-1"},
+		Policy:   minimalDrainPolicy(),
+		Steps:    steps,
+		Stage:    noopStager{},
+		Now:      time.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewLoop: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := l.observeTrunk(ctx, ""); err != nil {
+		t.Fatalf("observeTrunk: %v", err)
+	}
+
+	var res LoopResult
+	_, landed, err := l.landCandidate(ctx, Candidate{
+		ItemID:   "item-fork",
+		LaneID:   "lane-1",
+		RunID:    run,
+		Worktree: fork,
+		BaseRef:  "refs/heads/patch/pi",
+		BaseSHA:  patchBase,
+		HeadSHA:  patchHead,
+	}, &res, nil)
+	if err != nil || !landed {
+		t.Fatalf("landCandidate failed for fork candidate when main moved independently: landed=%v err=%v", landed, err)
+	}
+	if gotMain := runGit(t, root, "rev-parse", "main"); gotMain != mainMoved {
+		t.Fatalf("main moved from %s to %s", mainMoved, gotMain)
+	}
+	if gotPatchTree := runGit(t, root, "rev-parse", "refs/heads/patch/pi^{tree}"); gotPatchTree != patchTree {
+		t.Fatalf("patch/pi tree = %s, want %s", gotPatchTree, patchTree)
+	}
+	st, err = store.Open(context.Background(), db, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var observed, lost string
+		if err := r.QueryRow(`SELECT observed_tip, lost_tip FROM trunk_history WHERE id=1`).Scan(&observed, &lost); err != nil {
+			return err
+		}
+		if observed != mainMoved || lost != "" {
+			t.Fatalf("trunk_history modified by fork landing: observed=%s lost=%s, want observed=%s lost=''", observed, lost, mainMoved)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

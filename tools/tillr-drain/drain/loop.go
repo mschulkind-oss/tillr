@@ -5704,23 +5704,37 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		}
 		candidate.Judge = checked
 	}
-	h, err := l.observeTrunk(ctx, "")
-	if err != nil {
-		return "", false, err
+	var observedTip string
+	if candidate.BaseRef == "" {
+		h, err := l.observeTrunk(ctx, "")
+		if err != nil {
+			return "", false, err
+		}
+		if h.Lost != "" {
+			return "", false, l.holdRewrite(ctx, candidate, h)
+		}
+		candidate.ObservedTrunk = h.Observed
+		observedTip = h.Observed
+	} else {
+		candidate.ObservedTrunk = ""
+		if !l.nonLanding && l.cfg.Root != "" {
+			tip, err := l.revParse(ctx, l.cfg.Root, candidate.BaseRef)
+			if err != nil {
+				return "", false, err
+			}
+			candidate.ObservedTrunk = tip
+			observedTip = tip
+		}
 	}
-	if h.Lost != "" {
-		return "", false, l.holdRewrite(ctx, candidate, h)
-	}
-	candidate.ObservedTrunk = h.Observed
-	if detail, err := l.validateCompanionPlans(ctx, candidate, h.Observed); err != nil {
+	if detail, err := l.validateCompanionPlans(ctx, candidate, observedTip); err != nil {
 		return "", false, err
 	} else if detail != "" {
 		candidate.RefusalDetail = detail
 		l.reportf("loop: refusing %s in landCandidate: %s\n", candidate.ItemID, detail)
 		return "", false, l.refuse(ctx, candidate, result, RefusalFence)
 	}
-	if candidate.BaseRef == "" && h.Observed != "" {
-		if prior, ok, err := l.priorSquashConflict(ctx, candidate, h.Observed); err != nil {
+	if candidate.BaseRef == "" && observedTip != "" {
+		if prior, ok, err := l.priorSquashConflict(ctx, candidate, observedTip); err != nil {
 			return "", false, err
 		} else if ok {
 			finishPreLand()
@@ -5741,7 +5755,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 				if branchHead == "" {
 					branchHead = l.headOf(ctx, candidate.LaneID)
 				}
-				tip := h.Observed
+				tip := observedTip
 				if l.cfg.Root != "" {
 					if cur, rErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); rErr == nil && cur != "" {
 						tip = cur

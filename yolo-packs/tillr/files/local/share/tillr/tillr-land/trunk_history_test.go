@@ -219,3 +219,106 @@ func TestStaleLandingObservationCannotBypassDurableRewrite(t *testing.T) {
 		})
 	}
 }
+
+func TestForkPatchLandingIgnoresMainTrunkHistoryWhenMainMoved(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		baseRef string
+	}{
+		{name: "full-ref", baseRef: "refs/heads/patch/pi"},
+		{name: "short-branch", baseRef: "patch/pi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			mainMoved := f.advance(t)
+
+			origBranch := git(t, f.dir, "symbolic-ref", "--short", "HEAD")
+
+			// Create an independent fork patch branch diverged from mainMoved.
+			patchRef := "refs/heads/patch/pi"
+			git(t, f.dir, "checkout", "--orphan", "patch-work")
+			git(t, f.dir, "rm", "-rf", ".")
+			write(t, filepath.Join(f.dir, "fork.txt"), "fork base\n")
+			git(t, f.dir, "add", "fork.txt")
+			git(t, f.dir, "commit", "-m", "fork base")
+			patchBase := git(t, f.dir, "rev-parse", "HEAD")
+			git(t, f.dir, "update-ref", patchRef, patchBase)
+
+			write(t, filepath.Join(f.dir, "fork.txt"), "fork change\n")
+			git(t, f.dir, "add", "fork.txt")
+			git(t, f.dir, "commit", "-m", "fork change")
+			patchHead := git(t, f.dir, "rev-parse", "HEAD")
+			patchTree := git(t, f.dir, "rev-parse", "HEAD^{tree}")
+			git(t, f.dir, "checkout", origBranch)
+
+			// Populate trunk_history with mainMoved, as tillr-drain does for main.
+			db := filepath.Join(scratch(t, "fork-patch-history-"+tc.name), "state.db")
+			st, err := store.Open(context.Background(), db, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+				if _, err := tx.Exec(`CREATE TABLE trunk_history(id INTEGER PRIMARY KEY,observed_tip TEXT NOT NULL,lost_tip TEXT NOT NULL)`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT INTO trunk_history VALUES(1,?,'')`, mainMoved)
+				return err
+			}); err != nil {
+				st.Close()
+				t.Fatal(err)
+			}
+			st.Close()
+
+			verdictPath := input(t, envelope(t, "gate.verdict", "verdict-fork", map[string]any{
+				"verdict_id":      "verdict-fork",
+				"plan_id":         "plan_001",
+				"registry_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+				"base_sha":        patchBase,
+				"tree_sha":        patchTree,
+				"result":          "pass",
+				"checks":          []map[string]any{},
+			}))
+
+			// Landing onto patch/pi with patchBase as --observed-trunk must succeed even
+			// though trunk_history records mainMoved, and must not overwrite trunk_history.
+			code, out := run(t, "pass", "--store", db, "--repo", f.dir,
+				"--item", "item_042", "--run", "run-fork-ok",
+				"--base", patchBase, "--head", patchHead,
+				"--base-ref", tc.baseRef, "--observed-trunk", patchBase,
+				"--verdict", verdictPath)
+			if code != 0 {
+				t.Fatalf("fork landing refused (exit %d): %s", code, out)
+			}
+			got := decodeLanding(t, out)
+			if got.Payload.Result != "landed" || got.Payload.LandedTree != patchTree {
+				t.Fatalf("unexpected fork landing payload: %+v", got.Payload)
+			}
+			if f.trunk(t) != mainMoved {
+				t.Fatalf("main moved from %s to %s", mainMoved, f.trunk(t))
+			}
+			if gotPatchTree := git(t, f.dir, "rev-parse", patchRef+"^{tree}"); gotPatchTree != patchTree {
+				t.Fatalf("patch ref tree = %s, want %s", gotPatchTree, patchTree)
+			}
+
+			st, err = store.Open(context.Background(), db, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+				var observed, lost string
+				if err := r.QueryRow(`SELECT observed_tip, lost_tip FROM trunk_history WHERE id=1`).Scan(&observed, &lost); err != nil {
+					return err
+				}
+				if observed != mainMoved || lost != "" {
+					t.Fatalf("trunk_history was modified by fork landing: observed=%s lost=%s, want observed=%s lost=''", observed, lost, mainMoved)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
