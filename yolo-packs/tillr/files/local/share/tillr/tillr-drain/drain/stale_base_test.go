@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -799,4 +800,392 @@ func TestStageDispatchesWorkflowRestartAdvancesStaleBaseOntoLandedBlocker(t *tes
 	if got := runGit(t, l.laneTarget("item-restart"), "rev-parse", "HEAD"); got != blockerSHA {
 		t.Fatalf("worktree HEAD = %s, want %s", got, blockerSHA)
 	}
+}
+
+func TestRecheckLanesAdmitsStaleBaseItemLanesForLandedBlockers(t *testing.T) {
+	t.Run("workflow_continuation", func(t *testing.T) {
+		ctx := context.Background()
+		f, l := passFixture(t, "item-blocker", "item-cont")
+		l.cfg.ItemWorktrees = true
+		l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+		var report bytes.Buffer
+		l.cfg.Report = &report
+
+		wf := &Workflow{
+			Name: "two-piece", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece1.txt"}}},
+				{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+			},
+			Edges: []WorkflowEdge{{From: "piece1", To: "piece2"}},
+		}
+		writeBlock(t, f.root, "item-cont", "continuation work")
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "seed item-cont")
+		oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		stager := &LaneStager{
+			Root:     f.root,
+			Store:    f.storePath,
+			LaneRoot: f.laneRoot,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      l.cfg.Now,
+		}
+		l.cfg.Stage = stager
+		if err := stager.Stage(ctx, StageSpec{
+			LaneID:     "item-cont",
+			ItemID:     "item-cont",
+			RunID:      "run-cont-1",
+			Backend:    "fixture",
+			BaseSHA:    oldBase,
+			WorkingDir: WorktreeDir,
+			TimeoutMS:  60000,
+			Node:       &wf.Stages[0],
+		}); err != nil {
+			t.Fatalf("Stage piece1: %v", err)
+		}
+		wt := l.laneTarget("item-cont")
+		writeForkFile(t, filepath.Join(wt, "piece1.txt"), "piece 1 work\n")
+		runGit(t, wt, "add", "piece1.txt")
+		runGit(t, wt, "commit", "-qm", "piece1 work")
+		p1Head := runGit(t, wt, "rev-parse", "HEAD")
+
+		// item-blocker lands on trunk AFTER oldBase.
+		writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+		runGit(t, f.root, "add", "blocker.txt")
+		runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+		blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET body_ref='briefs/item-cont.md' WHERE item_id='item-cont'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-cont','item-blocker','blocked_by')`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+				oldBase, blockerSHA, oldBase, blockerSHA); err != nil {
+				return err
+			}
+			wfBytes, mErr := json.Marshal(wf)
+			if mErr != nil {
+				return mErr
+			}
+			if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-cont','two-piece@v1','test',?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow,source=excluded.source,graph=excluded.graph`, string(wfBytes)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-cont',1,'piece1','run-cont-1','passed')`); err != nil {
+				return err
+			}
+			if err := applyTerminal(tx, run.Record{
+				RunID:        "run-cont-1",
+				ItemID:       "item-cont",
+				LaneID:       "item-cont",
+				Backend:      "fixture",
+				State:        run.StateExited,
+				ExitCode:     code(0),
+				StartedAt:    l.cfg.Now().Format(time.RFC3339),
+				FinishedAt:   l.cfg.Now().Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{},
+				EndCause:     run.EndNormalExit,
+			}); err != nil {
+				return err
+			}
+			return appendEffect(tx, candidateReadyKind, "run-cont-1", Candidate{
+				ItemID:   "item-cont",
+				RunID:    "run-cont-1",
+				LaneID:   "item-cont",
+				Worktree: wt,
+				BaseSHA:  oldBase,
+				HeadSHA:  p1Head,
+				Workflow: "two-piece@v1",
+				WorkerSession: &WorkerSession{
+					RunID:       "run-cont-1",
+					BaseSHA:     oldBase,
+					HeadSHA:     p1Head,
+					NodeBaseSHA: oldBase,
+					Workflow:    wf,
+					NodeIndex:   0,
+				},
+			}, l.cfg.Now())
+		})
+		dPrev := Decision{
+			Action:      ActionDispatch,
+			ItemID:      "item-cont",
+			LaneID:      "item-cont",
+			Workflow:    wf,
+			NodeIndex:   0,
+			NodeBaseSHA: oldBase,
+			Attempt:     1,
+			RunRequest: &run.Request{
+				RunID:      "run-cont-1",
+				ItemID:     "item-cont",
+				LaneID:     "item-cont",
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				Command:    []string{"true"},
+			},
+		}
+		candPrev := Candidate{
+			ItemID:   "item-cont",
+			RunID:    "run-cont-1",
+			LaneID:   "item-cont",
+			Worktree: wt,
+			BaseSHA:  oldBase,
+			HeadSHA:  p1Head,
+			Workflow: "two-piece@v1",
+			WorkerSession: &WorkerSession{
+				RunID:       "run-cont-1",
+				BaseSHA:     oldBase,
+				HeadSHA:     p1Head,
+				NodeBaseSHA: oldBase,
+				Workflow:    wf,
+				NodeIndex:   0,
+			},
+		}
+		if err := l.pinLane(ctx, "item-cont", "item-cont", "run-cont-1", p1Head); err != nil {
+			t.Fatalf("pinLane: %v", err)
+		}
+		if err := l.recordRefusal(ctx, candPrev, "gate"); err != nil {
+			t.Fatalf("recordRefusal: %v", err)
+		}
+		if err := l.markExamined(ctx, dPrev); err != nil {
+			t.Fatalf("markExamined: %v", err)
+		}
+
+		// Simulate the lane having been taken out of rotation for stale-base.
+		if err := l.takeLaneOutOfRotation(ctx, asLaneRefusal(laneRefusalf("item-cont", ReasonStaleBase, "re-stage onto "+shortSHA(blockerSHA), "lane item-cont base %s predates landed dependency item-blocker (%s)", shortSHA(oldBase), shortSHA(blockerSHA)))); err != nil {
+			t.Fatalf("takeLaneOutOfRotation: %v", err)
+		}
+		if !l.outLanes()["item-cont"] {
+			t.Fatalf("item-cont should be out of rotation before recheckLanes")
+		}
+
+		// recheckLanes must admit item-cont immediately (before laneRecheckInterval, unchanged fingerprint).
+		if err := l.recheckLanes(ctx); err != nil {
+			t.Fatalf("recheckLanes: %v", err)
+		}
+		if l.outLanes()["item-cont"] {
+			t.Fatalf("item-cont not admitted back into rotation after recheckLanes")
+		}
+
+		plans := mustPlan(t, l)
+		var contDecision *Decision
+		for i := range plans {
+			if plans[i].decision.ItemID == "item-cont" {
+				d := plans[i].decision
+				contDecision = &d
+				break
+			}
+		}
+		if contDecision == nil || !isDispatch(*contDecision) || contDecision.Reason == ReasonNoLane {
+			t.Fatalf("item-cont plan = %+v, want dispatch/retry (not no-lane)", contDecision)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, dispatchStartedKind, contDecision.RunRequest.RunID, pendingWork{
+				Decision: *contDecision,
+				BaseSHA:  oldBase,
+			}, l.cfg.Now())
+		})
+
+		staged, err := l.stageDispatches(ctx, []Decision{*contDecision}, blockerSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v", err)
+		}
+		if len(staged) != 1 {
+			t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+		}
+		if l.laneRefusedNow {
+			t.Fatalf("laneRefusedNow = true, want false")
+		}
+		newHead := runGit(t, wt, "rev-parse", "HEAD")
+		if newHead == p1Head {
+			t.Fatalf("HEAD stayed at %s, want rebased commit\nws=%+v\nitemBaseFile=%q\nbaseFile=%q\nreport:\n%s",
+				p1Head, contDecision.Returned.WorkerSession, l.laneFile("item-cont", ItemBaseSHAFile), l.laneFile("item-cont", BaseSHAFile), report.String())
+		}
+		if ok, err := containsCommit(ctx, f.root, blockerSHA, newHead); err != nil || !ok {
+			t.Fatalf("rebased HEAD %s does not descend from landed blocker %s (ok=%v err=%v)", newHead, blockerSHA, ok, err)
+		}
+		if l.hasLaneCondition("item-cont", ReasonStaleBase) {
+			t.Fatalf("lane condition stale-base was not cleared after staging")
+		}
+	})
+
+	t.Run("blocked_conflict_design", func(t *testing.T) {
+		ctx := context.Background()
+		f, l := passFixture(t, "item-blocker", "item-conflict")
+		l.cfg.ItemWorktrees = true
+		l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+		var report bytes.Buffer
+		l.cfg.Report = &report
+
+		writeBlock(t, f.root, "item-conflict", "conflict item body")
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "seed item-conflict")
+		oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		stager := &LaneStager{
+			Root:     f.root,
+			Store:    f.storePath,
+			LaneRoot: f.laneRoot,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      l.cfg.Now,
+		}
+		l.cfg.Stage = stager
+		if err := stager.Stage(ctx, StageSpec{
+			LaneID:     "item-conflict",
+			ItemID:     "item-conflict",
+			RunID:      "run-conflict-0",
+			Backend:    "fixture",
+			BaseSHA:    oldBase,
+			WorkingDir: WorktreeDir,
+			TimeoutMS:  60000,
+		}); err != nil {
+			t.Fatalf("Stage initial: %v", err)
+		}
+
+		// item-blocker lands on trunk AFTER oldBase.
+		writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+		runGit(t, f.root, "add", "blocker.txt")
+		runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+		blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state='blocked', body_ref='briefs/item-conflict.md' WHERE item_id='item-conflict'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-conflict','item-blocker','blocked_by')`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+				oldBase, blockerSHA, oldBase, blockerSHA); err != nil {
+				return err
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID:      "conflict-och3",
+				ItemID:          "item-conflict",
+				RunID:           "run-conflict-0",
+				BodyRef:         "briefs/item-conflict.md",
+				Text:            "needs design amendment",
+				Status:          "raised",
+				WaitingOn:       "design",
+				ObjectorHeadSHA: oldBase,
+				LastTakeInSHA:   oldBase,
+			}, l.cfg.Now())
+		})
+
+		// Simulate the lane having been taken out of rotation for stale-base.
+		if err := l.takeLaneOutOfRotation(ctx, asLaneRefusal(laneRefusalf("item-conflict", ReasonStaleBase, "re-stage onto "+shortSHA(blockerSHA), "lane item-conflict base %s predates landed dependency item-blocker (%s)", shortSHA(oldBase), shortSHA(blockerSHA)))); err != nil {
+			t.Fatalf("takeLaneOutOfRotation: %v", err)
+		}
+		if !l.outLanes()["item-conflict"] {
+			t.Fatalf("item-conflict should be out of rotation before recheckLanes")
+		}
+
+		// recheckLanes must admit item-conflict immediately.
+		if err := l.recheckLanes(ctx); err != nil {
+			t.Fatalf("recheckLanes: %v", err)
+		}
+		if l.outLanes()["item-conflict"] {
+			t.Fatalf("item-conflict not admitted back into rotation after recheckLanes")
+		}
+
+		plans := mustPlan(t, l)
+		var conflictDecision *Decision
+		for i := range plans {
+			if plans[i].decision.ItemID == "item-conflict" {
+				d := plans[i].decision
+				conflictDecision = &d
+				break
+			}
+		}
+		if conflictDecision == nil || conflictDecision.Action != ActionDispatch || conflictDecision.Reason == ReasonNoLane || conflictDecision.BlockConflict == nil {
+			t.Fatalf("item-conflict plan = %+v, want ActionDispatch with BlockConflict (not no-lane)", conflictDecision)
+		}
+
+		staged, err := l.stageDispatches(ctx, []Decision{*conflictDecision}, blockerSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v", err)
+		}
+		if len(staged) != 1 {
+			t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+		}
+		if l.laneRefusedNow {
+			t.Fatalf("laneRefusedNow = true, want false")
+		}
+		if got := runGit(t, l.laneTarget("item-conflict"), "rev-parse", "HEAD"); got != blockerSHA {
+			t.Fatalf("worktree HEAD = %s, want %s", got, blockerSHA)
+		}
+		if l.hasLaneCondition("item-conflict", ReasonStaleBase) {
+			t.Fatalf("lane condition stale-base was not cleared after staging")
+		}
+	})
+
+	t.Run("no_spin_after_failed_advance", func(t *testing.T) {
+		ctx := context.Background()
+		f, l := passFixture(t, "item-blocker", "item-blocker2", "item-spin")
+		l.cfg.ItemWorktrees = true
+		oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+		runGit(t, f.root, "add", "blocker.txt")
+		runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+		blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-spin','item-blocker','blocked_by')`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+				oldBase, blockerSHA, oldBase, blockerSHA)
+			return err
+		})
+
+		refusal := asLaneRefusal(laneRefusalf("item-spin", ReasonStaleBase, "re-stage", "lane item-spin stale"))
+		if err := l.takeLaneOutOfRotation(ctx, refusal); err != nil {
+			t.Fatalf("takeLaneOutOfRotation: %v", err)
+		}
+		l.markStaleBaseAfterAdvance(ctx, refusal)
+
+		// While the same blocker key holds, recheckLanes must keep the lane out of rotation.
+		if err := l.recheckLanes(ctx); err != nil {
+			t.Fatalf("recheckLanes: %v", err)
+		}
+		if !l.outLanes()["item-spin"] {
+			t.Fatalf("item-spin should stay out of rotation when blocker key is unchanged")
+		}
+
+		// When a newer blocker lands, the blocker key changes and recheckLanes admits it again.
+		writeForkFile(t, filepath.Join(f.root, "blocker2.txt"), "blocker 2 landed\n")
+		runGit(t, f.root, "add", "blocker2.txt")
+		runGit(t, f.root, "commit", "-qm", "item-blocker2 landed")
+		blocker2SHA := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker2'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-spin','item-blocker2','blocked_by')`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker2','item-blocker2','run-blocker2','v-blocker2','landed',?,?,?,?,2)`,
+				blockerSHA, blocker2SHA, blockerSHA, blocker2SHA)
+			return err
+		})
+
+		if err := l.recheckLanes(ctx); err != nil {
+			t.Fatalf("recheckLanes after second blocker: %v", err)
+		}
+		if l.outLanes()["item-spin"] {
+			t.Fatalf("item-spin was not admitted after a new blocker landed")
+		}
+	})
 }

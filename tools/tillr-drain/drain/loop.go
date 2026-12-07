@@ -3105,6 +3105,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			if err := l.takeLaneOutOfRotation(ctx, refusal); err != nil {
 				return nil, err
 			}
+			l.markStaleBaseAfterAdvance(ctx, refusal)
 			l.mu.Lock()
 			l.laneRefusedNow = true
 			l.mu.Unlock()

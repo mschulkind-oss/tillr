@@ -18,6 +18,11 @@ type laneCondition struct {
 	fingerprint                    string
 	at                             time.Time
 	out                            bool
+	// staleBaseAfterAdvance records that stageDispatches itself refused this lane for
+	// stale-base after advanceStaleWorkflowSpecForLandedBlockers ran, with the blocker
+	// key observed then, so recheckLanes does not spin every pass until a new blocker lands.
+	staleBaseAfterAdvance bool
+	staleBaseBlockerKey   string
 	// recorded is whether this exact condition is already a drain.lane-refused event, and
 	// printed whether this session has printed its line.
 	recorded, printed bool
@@ -80,6 +85,8 @@ func (l *Loop) recordLaneRefusal(ctx context.Context, refusal *LaneRefusalError)
 	if c.reason != ReasonLaneChildren {
 		c.fingerprint = l.laneFingerprint(ctx, lane)
 	}
+	c.staleBaseAfterAdvance = false
+	c.staleBaseBlockerKey = ""
 	if !c.recorded {
 		if err := appendLaneEvent(ctx, l.cfg.Store, laneRefusedKind, lane, laneRefusal{LaneID: lane, Reason: c.reason, Detail: c.detail, Remedy: c.remedy, LeftBy: c.leftBy}, c.at); err != nil {
 			return c.at, err
@@ -131,6 +138,24 @@ func (l *Loop) recheckLanes(ctx context.Context) error {
 	}
 	now := l.cfg.Now().UTC()
 	l.laneMu.Lock()
+	var staleBaseCandidates []string
+	for lane, c := range l.laneConditions {
+		if c.out && c.reason == ReasonStaleBase {
+			staleBaseCandidates = append(staleBaseCandidates, lane)
+		}
+	}
+	l.laneMu.Unlock()
+
+	admitStaleBase := map[string]bool{}
+	staleBlockerKeys := map[string]string{}
+	for _, lane := range staleBaseCandidates {
+		if key, ok := l.staleBaseBlockerKey(ctx, lane); ok {
+			staleBlockerKeys[lane] = key
+			admitStaleBase[lane] = true
+		}
+	}
+
+	l.laneMu.Lock()
 	restored := false
 	var cleanLanes []string
 	for lane, c := range l.laneConditions {
@@ -152,6 +177,15 @@ func (l *Loop) recheckLanes(ctx context.Context) error {
 		if !c.out {
 			continue
 		}
+		if c.reason == ReasonStaleBase && admitStaleBase[lane] {
+			if !c.staleBaseAfterAdvance || staleBlockerKeys[lane] != c.staleBaseBlockerKey {
+				c.out = false
+				c.staleBaseAfterAdvance = false
+				c.staleBaseBlockerKey = ""
+				restored = true
+				continue
+			}
+		}
 		retained := l.laneHeadRetained(ctx, lane, c)
 		if retained || now.Sub(c.at) >= laneRecheckInterval || l.laneFingerprint(ctx, lane) != c.fingerprint {
 			if !retained && l.laneStillRefuses(ctx, lane, c) {
@@ -161,6 +195,8 @@ func (l *Loop) recheckLanes(ctx context.Context) error {
 				continue
 			}
 			c.out = false
+			c.staleBaseAfterAdvance = false
+			c.staleBaseBlockerKey = ""
 			restored = true
 		}
 	}
@@ -270,4 +306,41 @@ func (l *Loop) resolveLaneLeftBy(ctx context.Context, lane, excludedRunID string
 
 func (l *Loop) resolveRunLeftBy(ctx context.Context, lane, runID string) string {
 	return lanepool.ResolveRunLeftBy(ctx, l.cfg.Store, lane, runID)
+}
+
+func (l *Loop) staleBaseBlockerKey(ctx context.Context, lane string) (string, bool) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || l.cfg.Store == "" || !l.cfg.ItemWorktrees || lane == "" || isPoolLaneName(lane) {
+		return "", false
+	}
+	if IsTrunkFixer(lane) || IsRemoteSyncItem(lane) || l.laneForkTarget(lane) != "" {
+		return "", false
+	}
+	landings, err := readLandedBlockedBySHAs(ctx, l.cfg.Store, lane)
+	if err != nil || len(landings) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(landings))
+	for _, landing := range landings {
+		if lanepool.IsFullHexSHA(landing.sha) {
+			parts = append(parts, landing.blocker+":"+landing.sha)
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ","), true
+}
+
+func (l *Loop) markStaleBaseAfterAdvance(ctx context.Context, refusal *LaneRefusalError) {
+	if refusal == nil || refusal.Reason != ReasonStaleBase {
+		return
+	}
+	key, _ := l.staleBaseBlockerKey(ctx, refusal.LaneID)
+	l.laneMu.Lock()
+	if c := l.laneConditions[refusal.LaneID]; c != nil && c.reason == ReasonStaleBase {
+		c.staleBaseAfterAdvance = true
+		c.staleBaseBlockerKey = key
+	}
+	l.laneMu.Unlock()
 }
