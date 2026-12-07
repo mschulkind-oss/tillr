@@ -504,6 +504,14 @@
     "handler_id": "drain:recoverOrFileDefect"
   },
   {
+    "reason": "intake-source-paused",
+    "class": "parked",
+    "where": "queue",
+    "mover": "the owner; change or clear dispatch_intake_sources with tillr-drain dispatch-scope --all",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:parked"
+  },
+  {
     "reason": "item-already-terminal",
     "class": "moving",
     "where": "lane",

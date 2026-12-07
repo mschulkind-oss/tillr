@@ -61,6 +61,7 @@ idea-no-outcome
 infrastructure-repeat
 inputs-changed
 installed-gate-fault
+intake-source-paused
 item-already-terminal
 item-definition-fault
 item-unstagleable

@@ -106,6 +106,7 @@ const (
 	ReasonCandidateLost             = "candidate-lost"
 	ReasonReleaseMode               = "release-mode"
 	ReasonHeldBehindReleaseCutoff   = "held behind release cutoff"
+	ReasonIntakeSourcePaused        = "intake-source-paused"
 	ReasonLiveProofOwed             = "live-proof-owed"
 	ReasonUpstreamLiveFailed        = "upstream-live-failed"
 )

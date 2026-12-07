@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -22,25 +23,39 @@ const ChangedKind = "drain.config-changed"
 // The runtime-config keys an operator may set. seat_profile is the stored policy
 // selection that predates this set.
 const (
-	OrdinaryLanes = "ordinary_lanes"
-	ExpressLanes  = "express_lanes"
-	PolicyPath    = "policy_path"
-	BackendCaps   = "backend_caps"
-	SeatCaps      = "seat_caps"
-	WorkCaps      = "work_caps"
-	SeatProfile   = "seat_profile"
+	OrdinaryLanes         = "ordinary_lanes"
+	ExpressLanes          = "express_lanes"
+	PolicyPath            = "policy_path"
+	BackendCaps           = "backend_caps"
+	SeatCaps              = "seat_caps"
+	WorkCaps              = "work_caps"
+	SeatProfile           = "seat_profile"
+	DispatchIntakeSources = "dispatch_intake_sources"
 )
 
+// InterruptIntakeSources is the canonical intake_source filter for interrupt-driven mode,
+// permitting ad-hoc requests, ideas, comments, document triage, splits, and generated repairs
+// while leaving roadmap-synced designs and companion-plan tasks paused.
+var InterruptIntakeSources = []string{
+	definition.IntakeSourceRequest,
+	definition.IntakeSourceIdea,
+	definition.IntakeSourceComment,
+	definition.IntakeSourceDocTriage,
+	definition.IntakeSourceSplit,
+	definition.IntakeSourceGenerated,
+}
+
 // Keys lists every operator-settable key in display order.
-var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile}
+var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources}
 
 // Groups maps a `config --reset` group name to the keys it clears.
 var Groups = map[string][]string{
-	"lanes":   {OrdinaryLanes},
-	"express": {ExpressLanes},
-	"policy":  {PolicyPath, SeatProfile},
-	"alloc":   {BackendCaps, SeatCaps, WorkCaps},
-	"all":     Keys,
+	"lanes":    {OrdinaryLanes},
+	"express":  {ExpressLanes},
+	"policy":   {PolicyPath, SeatProfile},
+	"alloc":    {BackendCaps, SeatCaps, WorkCaps},
+	"dispatch": {DispatchIntakeSources},
+	"all":      Keys,
 }
 
 // Row is one stored override.
@@ -79,6 +94,21 @@ func Validate(key string, valueJSON []byte) error {
 		var m map[string]any
 		if err := json.Unmarshal(valueJSON, &m); err != nil || m == nil {
 			return fmt.Errorf("%s must be an object, got %s", key, valueJSON)
+		}
+	case DispatchIntakeSources:
+		var sources []string
+		if err := json.Unmarshal(valueJSON, &sources); err != nil || len(sources) == 0 {
+			return fmt.Errorf("%s must be a non-empty array of intake_source names, got %s", key, valueJSON)
+		}
+		seen := make(map[string]bool, len(sources))
+		for i, src := range sources {
+			if !definition.ValidIntakeSource(src) {
+				return fmt.Errorf("%s[%d]: unknown intake_source %q", key, i, src)
+			}
+			if seen[src] {
+				return fmt.Errorf("%s[%d]: duplicate intake_source %q", key, i, src)
+			}
+			seen[src] = true
 		}
 	default:
 		return fmt.Errorf("unknown runtime config key %q", key)
@@ -224,6 +254,46 @@ func Read(ctx context.Context, storePath string) (map[string]Row, error) {
 		return q.Err()
 	})
 	return rows, err
+}
+
+// ReadDispatchIntakeSourcesFromReader reads the stored dispatch_intake_sources override inside
+// an existing read transaction. Missing tables or absent rows return nil, nil.
+func ReadDispatchIntakeSourcesFromReader(r *store.Reader) ([]string, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchIntakeSources).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var sources []string
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", DispatchIntakeSources, err)
+	}
+	return sources, nil
+}
+
+// ReadDispatchIntakeSources reads the stored dispatch_intake_sources override from storePath.
+// Missing stores, tables, or rows return nil, nil.
+func ReadDispatchIntakeSources(ctx context.Context, storePath string) ([]string, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer s.Close()
+	var sources []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		sources, readErr = ReadDispatchIntakeSourcesFromReader(r)
+		return readErr
+	})
+	return sources, err
 }
 
 func contains(key string) bool {

@@ -214,6 +214,7 @@ var Rules = map[string]Rule{
 	"prose-criteria-count":         {"needs you", "queue", "the owner; reconcile the original criteria", HandlerOwner, "rung:owner:decision", "Acceptance criteria count changed unexpectedly; needs your review"},
 	"awaits-rewrite":               {"waits on work", "queue", "the prose rewrite to land", HandlerDrain, "drain:awaitDependency", "Waiting for the item's rewrite to land"},
 	"icebox":                       {"parked", "queue", "owner; move the design out of the roadmap Icebox, or close the item", HandlerOwner, "rung:owner:parked", "Parked in the roadmap Icebox"},
+	"intake-source-paused":         {"parked", "queue", "the owner; change or clear dispatch_intake_sources with tillr-drain dispatch-scope --all", HandlerOwner, "rung:owner:parked", "Paused by active intake-source filter"},
 	"needs-companion-plan-slice":   {"needs you", "queue", "write the companion plan (<topic>-plan.md) with ### Task <local_id>: <Title> headings, then tillr drain clear-fault or tillr drain retry", HandlerDesigner, "seat:designer", "Design needs a companion build plan before work can start"},
 	"waits-on-pieces":              {"waits on work", "queue", "the design's companion-plan tasks to land or be answered", HandlerDrain, "drain:awaitDependency", "Waiting on earlier tasks in this design's build plan"},
 	// History only: OQ-QM2 and OQ-QM3 were ruled by the owner on 2026-11-27.
@@ -311,7 +312,7 @@ func For(reason string) Rule {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return Rules[named]
 		}

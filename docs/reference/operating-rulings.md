@@ -102,6 +102,24 @@ on a doomed red run.
 *Enforced by:* operator convention (until `tillr-drain` cancels superseded red heavy proofs
 automatically).
 
+### 1.7 Interrupt-driven dispatch scope
+*Settled 2026-12-07.* When operating in interrupt-driven ticket mode, the whale configures
+`dispatch_intake_sources` via `tillr-drain dispatch-scope --interrupt` so roadmap-derived items
+(`sync-design`, `sync-plan`, `sync-block`) remain `parked` under `intake-source-paused` while
+external-ticket work (`request`, `idea`, `comment`, `doc-triage`, `split`) and generated trunk
+repairs (`generated`) run normally on both ordinary and express lanes.
+
+- **Idle berths with paused roadmap work are healthy:** While `dispatch_intake_sources` excludes
+  roadmap doors, zero active workers with zero in-scope ready items is the intended steady state —
+  not an idle-berth defect — and the whale waits on `flapboard watch` and `tillr-watch wait`
+  for external tickets or harbor faults rather than unpausing or draining the general roadmap.
+- **Triage stays mediated until enabled:** Inbound external tickets are triaged by the whale into
+  `tillr-item request` / `tillr-item idea` items and updated upstream upon landing (until an
+  automated bridge is enabled).
+
+*Enforced by:* `tillr-drain dispatch-scope`, `dispatch_intake_sources` in `drain_runtime_config`,
+the `intake-source-paused` hold rule (`parked`), and whale operating convention.
+
 ---
 
 ## 2. Queue, roadmap, and documents

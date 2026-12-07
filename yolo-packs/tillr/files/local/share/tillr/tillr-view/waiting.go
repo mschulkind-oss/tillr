@@ -1542,7 +1542,7 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 		mainRows = append(mainRows, row)
 	}
 	rows = mainRows
-	owner, parked, drain, design, active := 0, 0, 0, 0, 0
+	owner, parked, parkedScope, drain, design, active := 0, 0, 0, 0, 0, 0
 	for _, row := range rows {
 		if row.Class == "ready" || row.Class == "moving" {
 			active++
@@ -1553,6 +1553,9 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 		}
 		if row.Class == "parked" {
 			parked++
+			if strings.HasPrefix(row.Why, "intake-source-paused") {
+				parkedScope++
+			}
 			continue
 		}
 		switch {
@@ -1603,6 +1606,19 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 		switch {
 		case quiet.IndexError != "":
 			if _, err := fmt.Fprintf(w, "queue state unknown: the last sync could not read the planning index (%s).\nnext: tillr item sync\n", quiet.IndexError); err != nil {
+				return err
+			}
+		case parked > 0 && parkedScope == parked:
+			noun := "items"
+			if parkedScope == 1 {
+				noun = "item"
+			}
+			if _, err := fmt.Fprintf(w, "nothing draining, nothing needs you; %d %s parked by dispatch scope.\nnext: run tillr-drain dispatch-scope --all to resume roadmap items, or file an in-scope item.\n", parkedScope, noun); err != nil {
+				return err
+			}
+		case parked > 0 && parkedScope > 0:
+			iceboxCount := parked - parkedScope
+			if _, err := fmt.Fprintf(w, "nothing draining, nothing needs you; %d parked by dispatch scope, %d parked in the Icebox of %s.\nnext: run tillr-drain dispatch-scope --all or move an entry out of the Icebox to start it.\n", parkedScope, iceboxCount, roadmapsText); err != nil {
 				return err
 			}
 		case parked > 0:

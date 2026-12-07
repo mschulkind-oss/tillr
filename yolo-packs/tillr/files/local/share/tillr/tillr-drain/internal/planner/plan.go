@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
@@ -773,6 +774,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
+	var dispatchSources []string
 	exclByID := ExclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -789,6 +791,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return storelog.ReadFailure(err)
 		}
 		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
+			return storelog.ReadFailure(err)
+		}
+		dispatchSources, err = runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+		if err != nil {
 			return storelog.ReadFailure(err)
 		}
 		_ = r.QueryRow(`SELECT value FROM meta WHERE key = ?`, item.CharterSyncErrorMetaKey).Scan(&charterSyncError)
@@ -851,6 +857,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		for lane, owner := range deskOwners {
 			owners[lane] = owner
 		}
+		var dispatchScopeSet map[string]bool
+		if len(dispatchSources) > 0 {
+			dispatchScopeSet = make(map[string]bool, len(dispatchSources))
+			for _, src := range dispatchSources {
+				dispatchScopeSet[src] = true
+			}
+		}
 		p := &planner{
 			Definition:          &def,
 			charterSyncError:    charterSyncError,
@@ -880,11 +893,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
-			unproved:      unproved,
-			liveFailed:    liveFailed,
-			releaseMode:   releaseState.Enabled,
-			releaseCutoff: releaseState.Cutoff,
-			DesignHistory: designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
+			unproved:              unproved,
+			liveFailed:            liveFailed,
+			releaseMode:           releaseState.Enabled,
+			releaseCutoff:         releaseState.Cutoff,
+			dispatchIntakeSources: dispatchScopeSet,
+			DesignHistory:         designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
 		if details != nil {
@@ -2264,14 +2278,15 @@ type Planner struct {
 	Items         []ItemRow
 	ClassifyCheck func(checkresult.Observation) checkresult.Result
 	// Shadow evaluation shares routing without consuming lanes, desks or forks.
-	captureStart     func(ItemRow, Decision) error
-	WorkerLanes      map[string]string
-	RetryLaneWait    map[string]bool // only populated for why, in the final planning round
-	MaskedWorkers    map[string]Decision
-	Definition       *definition.Definition
-	charterSyncError string
-	releaseMode      bool
-	releaseCutoff    *heavy.ReleaseCutoff
+	captureStart          func(ItemRow, Decision) error
+	WorkerLanes           map[string]string
+	RetryLaneWait         map[string]bool // only populated for why, in the final planning round
+	MaskedWorkers         map[string]Decision
+	Definition            *definition.Definition
+	charterSyncError      string
+	releaseMode           bool
+	releaseCutoff         *heavy.ReleaseCutoff
+	dispatchIntakeSources map[string]bool
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
 	commentHolds   map[string]string
@@ -2518,6 +2533,51 @@ func (p *planner) heldBehindReleaseCutoff(item ItemRow) string {
 	return drainmodel.ReasonHeldBehindReleaseCutoff + " " + p.releaseCutoff.Target
 }
 
+func effectiveItemIntakeSource(item ItemRow) string {
+	if item.IntakeSource != "" {
+		return item.IntakeSource
+	}
+	switch {
+	case desk.ItemIsComment(item.ItemID):
+		return definition.IntakeSourceComment
+	case strings.HasPrefix(item.ItemID, "item-idea-"):
+		return definition.IntakeSourceIdea
+	case strings.HasPrefix(item.ItemID, "item-request-"):
+		return definition.IntakeSourceRequest
+	case strings.HasPrefix(item.ItemID, "doc-triage-"):
+		return definition.IntakeSourceDocTriage
+	case strings.HasPrefix(item.ItemID, "item-design-"):
+		return definition.IntakeSourceSyncDesign
+	case triage.IsGeneratedRepair(item.ItemID) || strings.HasPrefix(item.ItemID, "fixer-") || strings.HasPrefix(item.ItemID, drainmodel.DefectItemPrefix):
+		return definition.IntakeSourceGenerated
+	case item.DesignDoc != "":
+		return definition.IntakeSourceSyncPlan
+	default:
+		return ""
+	}
+}
+
+func (p *planner) heldByDispatchScope(item ItemRow) string {
+	if len(p.dispatchIntakeSources) == 0 {
+		return ""
+	}
+	if item.IntakeSource == definition.IntakeSourceGenerated ||
+		strings.HasPrefix(item.ItemID, "fixer-") ||
+		strings.HasPrefix(item.ItemID, drainmodel.DefectItemPrefix) ||
+		triage.IsGeneratedRepair(item.ItemID) ||
+		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
+		return ""
+	}
+	src := effectiveItemIntakeSource(item)
+	if src != "" && p.dispatchIntakeSources[src] {
+		return ""
+	}
+	if src == "" {
+		return drainmodel.ReasonIntakeSourcePaused
+	}
+	return drainmodel.ReasonIntakeSourcePaused + ": " + src
+}
+
 func (p *planner) notDue(item ItemRow) bool {
 	return item.DueAt != nil && *item.DueAt > p.At.UnixMilli()
 }
@@ -2680,6 +2740,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// (especially finished items, whose design documents never affect readiness).
 	var questions questionState
 	if !p.isBlocked(item, edges) && !(p.lands() && p.unproved[item.ItemID] != "") && item.State == lc.Ready &&
+		p.heldByDispatchScope(item) == "" &&
 		!(docintake.HasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !desk.ItemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)] != "") {
 		questions = p.questionState(item)
 	}
@@ -2690,6 +2751,8 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.unproved[item.ItemID]
 	case item.State != lc.Ready:
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNotReady
+	case p.heldByDispatchScope(item) != "":
+		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldByDispatchScope(item)
 	case p.heldBehindReleaseCutoff(item) != "":
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldBehindReleaseCutoff(item)
 	case docintake.HasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !desk.ItemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)] != "":

@@ -38,6 +38,16 @@ func TestIceboxDetailResolvesToItsRule(t *testing.T) {
 	}
 }
 
+func TestIntakeSourcePausedDetailResolvesToItsRule(t *testing.T) {
+	got := For("intake-source-paused: sync-design")
+	if got != Rules["intake-source-paused"] {
+		t.Fatalf("the detailed reason resolves to %+v, want the intake-source-paused rule", got)
+	}
+	if got.Class != "parked" || got.HandlerKind != HandlerOwner {
+		t.Fatalf("intake-source-paused rule = %+v, want class parked and HandlerOwner", got)
+	}
+}
+
 func TestRoutineHoldsDoNotNameOperator(t *testing.T) {
 	routine := []string{
 		"run-link-missing",
@@ -194,11 +204,11 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	for _, rule := range Rules {
 		counts[rule.HandlerKind]++
 	}
-	// The design table covers 161 reasons (70/6/15/45/25/0); seven recorded rows that
+	// The design table covers 161 reasons (70/6/15/45/25/0); eight recorded rows that
 	// postdate it are bound to the same ladder: four drain waits (three on a ticket or
-	// defect, one on a pending trunk proof), one whale clear-fault, and two owner
-	// holds (workflow-size-budget, condition-wait).
-	want := map[HandlerKind]int{HandlerDrain: 74, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 27, HandlerHistory: 0}
+	// defect, one on a pending trunk proof), one whale clear-fault, and three owner
+	// holds (workflow-size-budget, condition-wait, intake-source-paused).
+	want := map[HandlerKind]int{HandlerDrain: 74, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 28, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)

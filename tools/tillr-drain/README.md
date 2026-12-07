@@ -1193,16 +1193,28 @@ reason.
 ### Reading and resetting the runtime configuration
 
 `tillr drain config --root .` prints each runtime setting (ordinary lanes, express lanes, the
-policy path, `seat_profile`, and the backend, seat and work caps) plus the active policy snapshot
-(`profile`, `path`, `source`, `hash`, and any `refusal`) with its effective value, its transition
-status and the source that supplied it: `operator` for a row in `drain_runtime_config`,
-`.tillr.toml`, a `TILLR_DRAIN_*` variable, or the built-in default. `--json` prints the same
-settings and policy snapshot as JSON. `tillr drain config --root . --reset` (defaulting to `all`,
-or `--reset <group>` for `lanes`, `express`, `policy`, `alloc` or `all`) deletes the operator rows
-(including `ordinary_lanes` and `seat_profile`) so the lower sources apply again; each deleted row
-appends a `drain.config-changed` event holding the cleared value. Every change to a runtime setting
-appends that event with the key, the previous and new values, the source, the actor and whether a
-loop was running.
+policy path, `seat_profile`, the backend, seat and work caps, and `dispatch_intake_sources`) plus
+the active policy snapshot (`profile`, `path`, `source`, `hash`, and any `refusal`) with its
+effective value, its transition status and the source that supplied it: `operator` for a row in
+`drain_runtime_config`, `.tillr.toml`, a `TILLR_DRAIN_*` variable, or the built-in default.
+`--json` prints the same settings and policy snapshot as JSON. `tillr drain config --root . --reset`
+(defaulting to `all`, or `--reset <group>` for `lanes`, `express`, `policy`, `alloc`, `dispatch`
+or `all`) deletes the operator rows (including `ordinary_lanes`, `seat_profile`, and
+`dispatch_intake_sources`) so the lower sources apply again; each deleted row appends a
+`drain.config-changed` event holding the cleared value. Every change to a runtime setting appends
+that event with the key, the previous and new values, the source, the actor and whether a loop was
+running.
+
+### Filtering dispatch by intake source (`dispatch-scope`)
+
+`tillr drain dispatch-scope --root .` scopes which `items.intake_source` doors may dispatch:
+
+- `--interrupt`: sets `dispatch_intake_sources` to `request, idea, comment, doc-triage, split, generated`, parking roadmap-synced items (`sync-design`, `sync-plan`, `sync-block`) under `intake-source-paused` (`parked`) while ticket-derived requests, ideas, and generated trunk repairs run normally across both ordinary and express lanes.
+- `--sources <csv>`: sets an explicit comma-separated list of allowed `intake_source` doors.
+- `--all` (or `tillr drain config --root . --reset dispatch`): clears the override so all doors dispatch again.
+- `--status` (with optional `--json`): prints the active filter without changing it.
+
+Loop-generated trunk repairs (`generated`, `fixer-*`, `defect-*`, and stabilization items) remain exempt so trunk health repairs can always run.
 
 ### Changing the ordinary lane count with work in flight
 

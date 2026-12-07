@@ -762,28 +762,29 @@ func (s *server) sources() sourceStates {
 type drainSummary struct {
 	// Restarts is the answer to the latest answered restart request of each role, keyed
 	// `drain` and `view`: the header's record of the last roll. A role never asked has no key.
-	Restarts            map[string]restart.Answer `json:"restarts,omitempty"`
-	Active              bool                      `json:"active"`
-	Session             *loopSession              `json:"session"`
-	SessionNote         string                    `json:"session_note"`
-	SessionGraceMS      int64                     `json:"session_grace_ms"`
-	RunningRuns         int                       `json:"running_runs"`
-	Ticks               int                       `json:"ticks"`
-	Dispatched          int                       `json:"dispatched"`
-	Landed              int                       `json:"landed"`
-	Rejected            int                       `json:"rejected"`
-	InfraFailures       *int                      `json:"infra_failures"`
-	TotalCostUSD        *float64                  `json:"total_cost_usd"`
-	UnreportedRuns      int                       `json:"unreported_runs"`
-	CostUnreportedRuns  int                       `json:"cost_unreported_runs"`
-	LastStopReason      *string                   `json:"last_stop_reason"`
-	Stop                *stopExplanation          `json:"stop"`
-	RepeatedStop        *repeatedStop             `json:"repeated_stop,omitempty"`
-	Profile             *profileSummary           `json:"profile,omitempty"`
-	ReleaseMode         *heavy.ReleaseModeState   `json:"release_mode,omitempty"`
-	HeartbeatIntervalMS int64                     `json:"heartbeat_interval_ms"`
-	StopNote            string                    `json:"stop_note"`
-	LastDecision        *dispatchView             `json:"last_decision"`
+	Restarts              map[string]restart.Answer `json:"restarts,omitempty"`
+	Active                bool                      `json:"active"`
+	Session               *loopSession              `json:"session"`
+	SessionNote           string                    `json:"session_note"`
+	SessionGraceMS        int64                     `json:"session_grace_ms"`
+	RunningRuns           int                       `json:"running_runs"`
+	Ticks                 int                       `json:"ticks"`
+	Dispatched            int                       `json:"dispatched"`
+	Landed                int                       `json:"landed"`
+	Rejected              int                       `json:"rejected"`
+	InfraFailures         *int                      `json:"infra_failures"`
+	TotalCostUSD          *float64                  `json:"total_cost_usd"`
+	UnreportedRuns        int                       `json:"unreported_runs"`
+	CostUnreportedRuns    int                       `json:"cost_unreported_runs"`
+	LastStopReason        *string                   `json:"last_stop_reason"`
+	Stop                  *stopExplanation          `json:"stop"`
+	RepeatedStop          *repeatedStop             `json:"repeated_stop,omitempty"`
+	Profile               *profileSummary           `json:"profile,omitempty"`
+	ReleaseMode           *heavy.ReleaseModeState   `json:"release_mode,omitempty"`
+	DispatchIntakeSources []string                  `json:"dispatch_intake_sources,omitempty"`
+	HeartbeatIntervalMS   int64                     `json:"heartbeat_interval_ms"`
+	StopNote              string                    `json:"stop_note"`
+	LastDecision          *dispatchView             `json:"last_decision"`
 	// Build is the drain build that wrote the newest loop result, and BuildNote says why
 	// there is none. A record written before the stamp existed is a build that cannot be
 	// named, which the board draws as such rather than as a current build (build.go in
@@ -1519,6 +1520,9 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	var rm heavy.ReleaseModeState
 	if err := heavy.ReadReleaseModeFromReader(r, &rm); err == nil && (rm.Enabled || rm.Cutoff != nil) {
 		out.Drain.ReleaseMode = &rm
+	}
+	if ds, err := readDispatchIntakeSourcesFromReader(r); err == nil && len(ds) > 0 {
+		out.Drain.DispatchIntakeSources = ds
 	}
 	for _, role := range []string{restart.RoleDrain, restart.RoleView} {
 		state, err := restart.ReadState(r, role)

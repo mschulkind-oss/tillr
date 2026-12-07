@@ -63,7 +63,7 @@ func configFace(args []string) int {
 	root := fs.String("root", ".", "the repository whose runtime configuration to read or reset")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	asJSON := fs.Bool("json", false, "print the settings as JSON")
-	reset := fs.String("reset", "", "delete the operator overrides of one group (lanes, express, policy, alloc or all) so lower sources apply")
+	reset := fs.String("reset", "", "delete the operator overrides of one group (lanes, express, policy, alloc, dispatch or all) so lower sources apply")
 	if err := parseFlags(fs, normalizeConfigArgs(args)); err != nil {
 		return fail(err)
 	}
@@ -74,7 +74,7 @@ func configFace(args []string) int {
 	if *reset != "" {
 		keys, ok := runtimeconfig.Groups[*reset]
 		if !ok {
-			return fail(drain.Usagef("config --reset needs one of lanes, express, policy, alloc or all, got %q", *reset))
+			return fail(drain.Usagef("config --reset needs one of lanes, express, policy, alloc, dispatch or all, got %q", *reset))
 		}
 		operator, err := user.Current()
 		if err != nil {
@@ -189,6 +189,8 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 		add(configSetting{Key: key, Value: map[string]int{}, Source: sourceBuiltinDefault})
 		out[len(out)-1].Status = settledStatus(live)
 	}
+	add(configSetting{Key: runtimeconfig.DispatchIntakeSources, Value: "all", Source: sourceBuiltinDefault})
+	out[len(out)-1].Status = settledStatus(live)
 	return out, nil
 }
 
@@ -243,6 +245,14 @@ func printConfigSettings(rows []configSetting, pol *configPolicyState) {
 			}
 		} else if m, ok := r.Value.(map[string]int); ok {
 			value = formatCaps(m)
+		} else if list, ok := r.Value.([]any); ok {
+			parts := make([]string, 0, len(list))
+			for _, v := range list {
+				parts = append(parts, fmt.Sprint(v))
+			}
+			value = strings.Join(parts, ", ")
+		} else if list, ok := r.Value.([]string); ok {
+			value = strings.Join(list, ", ")
 		} else if m, ok := r.Value.(map[string]any); ok {
 			caps := map[string]int{}
 			for k, v := range m {

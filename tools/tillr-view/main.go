@@ -261,6 +261,9 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 		if rm, err := heavy.ReadReleaseMode(context.Background(), *src.store); err == nil && (rm.Enabled || rm.Cutoff != nil) {
 			payload.ReleaseMode = &rm
 		}
+		if ds, err := readDispatchIntakeSources(context.Background(), *src.store); err == nil && len(ds) > 0 {
+			payload.DispatchIntakeSources = ds
+		}
 	}
 	return envelope("view.status", payload), code
 }
