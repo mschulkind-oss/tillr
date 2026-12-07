@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -663,4 +664,158 @@ func TestControlRoomParallelHeatmap(t *testing.T) {
 		t.Fatalf("7d buckets = %d, want 28", len(s7d.Buckets))
 	}
 	_ = nowMS
+}
+
+func TestControlRoomQueueFrontAndLandedVelocity(t *testing.T) {
+	h := newServeHarness(t)
+	for _, colDef := range []struct{ name, def string }{
+		{"category", "TEXT NOT NULL DEFAULT ''"},
+		{"roadmap_milestone", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		rs, err := store.OpenRead(context.Background(), h.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var has bool
+		_ = rs.ReadTx(context.Background(), func(r *store.Reader) error {
+			has, _ = hasItemsColumn(r, colDef.name)
+			return nil
+		})
+		_ = rs.Close()
+		if !has {
+			h.exec(`ALTER TABLE items ADD COLUMN ` + colDef.name + ` ` + colDef.def)
+		}
+	}
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	h.exec(`DELETE FROM items`)
+
+	// Insert 28 in-order items across milestones, plus finished/parked items that must be excluded.
+	// Top 25 ranks (r01..r25):
+	//   r01..r10: M1 (10 items: 1 working, 2 blocked, 7 queued)
+	//   r11..r20: M2 (10 items: 1 blocked, 9 queued)
+	//   r21..r23: Fixer -> Fixers (3 items: 1 running via run, 2 queued)
+	//   r24..r25: Unmilestoned (2 items: 2 queued)
+	// Ranks r26..r28 (outside Top-25): M3 (3 items) — must NOT appear in Top-25!
+	var seeds []item.SeedItem
+	for i := 1; i <= 10; i++ {
+		state := "in-queue"
+		if i == 1 {
+			state = "working"
+		} else if i == 2 || i == 3 {
+			state = "blocked"
+		}
+		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("item-m1-%02d", i), Title: fmt.Sprintf("M1 item %d", i), State: state, Rank: fmt.Sprintf("r%02d", i)})
+	}
+	for i := 1; i <= 10; i++ {
+		state := "in-queue"
+		if i == 1 {
+			state = "blocked"
+		}
+		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("item-m2-%02d", i), Title: fmt.Sprintf("M2 item %d", i), State: state, Rank: fmt.Sprintf("r%02d", 10+i)})
+	}
+	for i := 1; i <= 3; i++ {
+		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("defect-fix-%02d", i), Title: fmt.Sprintf("Fixer item %d", i), State: "in-queue", Rank: fmt.Sprintf("r%02d", 20+i)})
+	}
+	for i := 1; i <= 2; i++ {
+		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("item-unm-%02d", i), Title: fmt.Sprintf("Unmilestoned %d", i), State: "in-queue", Rank: fmt.Sprintf("r%02d", 23+i)})
+	}
+	for i := 1; i <= 3; i++ {
+		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("item-m3-%02d", i), Title: fmt.Sprintf("M3 item %d", i), State: "in-queue", Rank: fmt.Sprintf("r%02d", 25+i)})
+	}
+	seeds = append(seeds,
+		item.SeedItem{ItemID: "item-parked", Title: "Parked item", State: "not-started", Rank: "r00"},
+		item.SeedItem{ItemID: "item-landed-m1", Title: "Landed M1", State: "landed", Rank: "r00a"},
+		item.SeedItem{ItemID: "item-landed-m2", Title: "Landed M2", State: "landed", Rank: "r00b"},
+		item.SeedItem{ItemID: "defect-landed-fix", Title: "Landed Fix", State: "landed", Rank: "r00c"},
+	)
+	h.seed(seeds...)
+
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M1' WHERE item_id LIKE 'item-m1-%' OR item_id = 'item-landed-m1'`)
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M2' WHERE item_id LIKE 'item-m2-%'`)
+	h.exec(`UPDATE items SET category = 'doc', roadmap_milestone = 'M2' WHERE item_id = 'item-landed-m2'`)
+	h.exec(`UPDATE items SET category = 'fix', roadmap_milestone = 'Fixer' WHERE item_id LIKE 'defect-%'`)
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M3' WHERE item_id LIKE 'item-m3-%'`)
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M0' WHERE item_id = 'item-parked'`)
+
+	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-fix-1', 'defect-fix-01', 'lane-1', 'pi-build', 'running', ?, 0)`, nowMS-10*60*1000)
+
+	h.exec(`CREATE TABLE IF NOT EXISTS landings (
+		landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+		verdict_id TEXT NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		base_sha TEXT NOT NULL, head_sha TEXT NOT NULL, trunk_before TEXT NOT NULL,
+		trunk_after TEXT NOT NULL, gated_tree TEXT NOT NULL DEFAULT '', landed_tree TEXT NOT NULL DEFAULT '',
+		conflict_paths TEXT NOT NULL DEFAULT '[]', gate_skipped_reason TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL DEFAULT 0)`)
+	h.exec(`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES
+		('land-1h', 'item-landed-m1', 'run-1', 'v1', 'landed', '', 'b1', 'h1', 't0', 't1', 10),
+		('land-4h', 'defect-landed-fix', 'run-2', 'v2', 'landed', '', 'b2', 'h2', 't1', 't2', 11),
+		('land-10h', 'item-landed-m2', 'run-3', 'v3', 'landed', '', 'b3', 'h3', 't2', 't3', 12),
+		('land-30h', 'item-landed-m1', 'run-4', 'v4', 'landed', '', 'b4', 'h4', 't3', 't4', 13),
+		('land-fail', 'item-m1-01', 'run-5', 'v5', 'gate-failed', '', 'b5', 'h5', 't4', 't4', 14)`)
+
+	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
+		(1, 'item.add', 'item', 'item-m1-01', '{"item_id":"item-m1-01","state":"in-queue"}', ?),
+		(10, 'land.landing', 'landing', 'land-1h', '{"landing_id":"land-1h"}', ?),
+		(11, 'land.landing', 'landing', 'land-4h', '{"landing_id":"land-4h"}', ?),
+		(12, 'land.landing', 'landing', 'land-10h', '{"landing_id":"land-10h"}', ?),
+		(13, 'land.landing', 'landing', 'land-30h', '{"landing_id":"land-30h"}', ?),
+		(14, 'land.landing', 'landing', 'land-fail', '{"landing_id":"land-fail"}', ?)`,
+		nowMS-72*3600*1000,
+		nowMS-1*3600*1000,
+		nowMS-4*3600*1000,
+		nowMS-10*3600*1000,
+		nowMS-30*3600*1000,
+		nowMS-30*60*1000,
+	)
+
+	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/control-room = %d: %s", code, raw)
+	}
+	var resp struct {
+		Data controlRoomData `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	qf := resp.Data.QueueFront
+	if qf.Limit != 25 || qf.TopN != 25 || qf.TotalInQueue != 28 {
+		t.Fatalf("QueueFront counts = (limit=%d, top_n=%d, total=%d), want (25, 25, 28)", qf.Limit, qf.TopN, qf.TotalInQueue)
+	}
+	if len(qf.ByMilestone) != 4 {
+		t.Fatalf("QueueFront milestones = %+v, want 4 (M1, M2, Fixers, Unmilestoned)", qf.ByMilestone)
+	}
+	if qf.ByMilestone[0] != (queueFrontMilestoneRow{Milestone: "M1", Count: 10, Queued: 7, Running: 1, Blocked: 2}) {
+		t.Fatalf("M1 QueueFront = %+v", qf.ByMilestone[0])
+	}
+	if qf.ByMilestone[1] != (queueFrontMilestoneRow{Milestone: "M2", Count: 10, Queued: 9, Running: 0, Blocked: 1}) {
+		t.Fatalf("M2 QueueFront = %+v", qf.ByMilestone[1])
+	}
+	if qf.ByMilestone[2] != (queueFrontMilestoneRow{Milestone: "Fixers", Count: 3, Queued: 2, Running: 1, Blocked: 0}) {
+		t.Fatalf("Fixers QueueFront = %+v", qf.ByMilestone[2])
+	}
+	if qf.ByMilestone[3] != (queueFrontMilestoneRow{Milestone: "Unmilestoned", Count: 2, Queued: 2, Running: 0, Blocked: 0}) {
+		t.Fatalf("Unmilestoned QueueFront = %+v", qf.ByMilestone[3])
+	}
+
+	lv := resp.Data.LandedVelocity
+	if len(lv) != 3 {
+		t.Fatalf("LandedVelocity windows = %d, want 3 (2h, 6h, 24h)", len(lv))
+	}
+	if w2 := lv["2h"]; w2.TotalLanded != 1 || len(w2.ByMilestone) != 1 || w2.ByMilestone[0] != (landedVelocityMilestoneRow{Milestone: "M1", Count: 1, Features: 1}) {
+		t.Fatalf("2h velocity = %+v", w2)
+	}
+	if w6 := lv["6h"]; w6.TotalLanded != 2 || len(w6.ByMilestone) != 2 ||
+		w6.ByMilestone[0] != (landedVelocityMilestoneRow{Milestone: "M1", Count: 1, Features: 1}) ||
+		w6.ByMilestone[1] != (landedVelocityMilestoneRow{Milestone: "Fixers", Count: 1, Fixes: 1}) {
+		t.Fatalf("6h velocity = %+v", w6)
+	}
+	if w24 := lv["24h"]; w24.TotalLanded != 3 || len(w24.ByMilestone) != 3 ||
+		w24.ByMilestone[0] != (landedVelocityMilestoneRow{Milestone: "M1", Count: 1, Features: 1}) ||
+		w24.ByMilestone[1] != (landedVelocityMilestoneRow{Milestone: "M2", Count: 1, Docs: 1}) ||
+		w24.ByMilestone[2] != (landedVelocityMilestoneRow{Milestone: "Fixers", Count: 1, Fixes: 1}) {
+		t.Fatalf("24h velocity = %+v", w24)
+	}
 }

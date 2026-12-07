@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { foldPasses, ItemsView, PassesView } from "../src/components/ItemsPasses";
-import type { MilestoneBurndownSeries, PassRow, WaitingRow } from "../src/models/types";
+import type { MilestoneBurndownSeries, PassRow, SnapshotData, WaitingRow } from "../src/models/types";
 import { snapshotData } from "./fixtures";
 
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
@@ -394,4 +394,76 @@ test("Parallel Activity Heatmap renders time x milestone intensity on /queue, sw
  expect(section.textContent).toContain("8 runs · 2 concurrent windows · Peak 2 active");
  expect(section.textContent).toContain("Partial history");
  expect(section.textContent).toContain("No execution activity recorded in this window.");
+});
+
+test("Queue & Priorities displays Top-25 Queue Front by milestone and selectable 2h/6h/24h landed velocity", () => {
+ const waiting: WaitingRow[] = [
+  { item_id: "m1-a", place: 1, class: "ready", where: "queue", why: "ready", mover: "drain", since: "now", class_source: "rule" },
+  { item_id: "m2-a", place: 2, class: "ready", where: "queue", why: "ready", mover: "drain", since: "now", class_source: "rule" },
+ ];
+ const snap: SnapshotData = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "m1-a", title: "M1 Item", roadmap_milestone: "M1", place: 1, updated_at_ms: 1_000 },
+   { ...snapshotData.items[0], item_id: "m2-a", title: "M2 Item", roadmap_milestone: "M2", place: 2, updated_at_ms: 1_000 },
+  ],
+ };
+ const queueFront = {
+  limit: 25,
+  top_n: 25,
+  total_in_queue: 30,
+  by_milestone: [
+   { milestone: "M1", count: 15, queued: 10, running: 3, blocked: 2 },
+   { milestone: "M2", count: 10, queued: 8, running: 1, blocked: 1 },
+  ],
+ };
+ const landedVelocity = {
+  "2h": {
+   window: "2h",
+   total_landed: 1,
+   partial: false,
+   sample_size: 1,
+   by_milestone: [{ milestone: "M1", count: 1, features: 1, fixes: 0, docs: 0, maintenance: 0 }],
+  },
+  "6h": {
+   window: "6h",
+   total_landed: 3,
+   partial: false,
+   sample_size: 3,
+   by_milestone: [
+    { milestone: "M1", count: 2, features: 2, fixes: 0, docs: 0, maintenance: 0 },
+    { milestone: "Fixers", count: 1, features: 0, fixes: 1, docs: 0, maintenance: 0 },
+   ],
+  },
+  "24h": {
+   window: "24h",
+   total_landed: 6,
+   partial: true,
+   sample_size: 6,
+   by_milestone: [
+    { milestone: "M1", count: 3, features: 2, fixes: 0, docs: 1, maintenance: 0 },
+    { milestone: "M2", count: 2, features: 2, fixes: 0, docs: 0, maintenance: 0 },
+    { milestone: "Fixers", count: 1, features: 0, fixes: 1, docs: 0, maintenance: 0 },
+   ],
+  },
+ };
+
+ const { container } = render(<ItemsView waiting={waiting} snapshot={snap} queueFront={queueFront} landedVelocity={landedVelocity} />);
+ const section = screen.getByRole("region", { name: "Top-25 Queue Front and Landed Velocity" });
+ expect(section.textContent).toContain("Showing top 25 of 30 in queue");
+ expect(section.textContent).toContain("10 queued · 3 running · 2 blocked");
+ expect(section.textContent).toContain("6 landed in 24h");
+
+ const velGroup = within(section).getByRole("group", { name: "Landed velocity window" });
+ fireEvent.click(within(velGroup).getByRole("button", { name: "6h" }));
+ expect(section.textContent).toContain("3 landed in 6h");
+ expect(section.textContent).toContain("1 fix");
+
+ fireEvent.click(within(velGroup).getByRole("button", { name: "2h" }));
+ expect(section.textContent).toContain("1 landed in 2h");
+
+ // Clicking M1 in Top-25 Queue Front filters the queue table to M1.
+ const frontPanel = within(section).getByLabelText("Top-25 Queue Front by Milestone");
+ fireEvent.click(within(frontPanel).getByRole("button", { name: /M1/ }));
+ expect(Array.from(container.querySelectorAll("tbody tr")).map(r => r.getAttribute("data-row-id"))).toEqual(["m1-a"]);
 });

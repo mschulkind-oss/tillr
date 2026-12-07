@@ -1,6 +1,6 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ItemView, MilestoneBurndownSeries, NoOrderedWorkStatus, ParallelHeatmapCell, ParallelHeatmapSeries, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { ItemView, LandedVelocitySeries, MilestoneBurndownSeries, NoOrderedWorkStatus, ParallelHeatmapCell, ParallelHeatmapSeries, PassRow, QueueFrontSummary, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
 import { EntityLink } from "./EntityLink";
@@ -380,7 +380,117 @@ function ParallelActivityHeatmap({
   </section>;
 }
 
-export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown, parallelHeatmap }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries>; parallelHeatmap?: Record<string, ParallelHeatmapSeries> }) {
+const VELOCITY_WINDOWS = ["2h", "6h", "24h"] as const;
+
+function QueueFrontAndVelocity({
+  queueFront,
+  landedVelocity,
+  milestoneFilter,
+  onSelectMilestone,
+}: {
+  queueFront?: QueueFrontSummary;
+  landedVelocity?: Record<string, LandedVelocitySeries>;
+  milestoneFilter: string;
+  onSelectMilestone: (milestone: string) => void;
+}) {
+  const [windowKey, setWindowKey] = useState<(typeof VELOCITY_WINDOWS)[number]>("24h");
+  if (!queueFront && !landedVelocity) return null;
+  const velocitySeries = landedVelocity ? (landedVelocity[windowKey] ?? landedVelocity["24h"] ?? Object.values(landedVelocity)[0]) : undefined;
+
+  return <section className="queue-front-velocity" aria-label="Top-25 Queue Front and Landed Velocity">
+    {queueFront ? <div className="queue-front-panel" aria-label="Top-25 Queue Front by Milestone">
+      <div className="queue-front-panel__head">
+        <h2>Top-{queueFront.limit || 25} Queue Front</h2>
+        <span className="muted">
+          {queueFront.total_in_queue > queueFront.top_n
+            ? `Showing top ${queueFront.top_n} of ${queueFront.total_in_queue} in queue`
+            : `${queueFront.top_n} in queue`}
+        </span>
+      </div>
+      {queueFront.by_milestone.length === 0 ? (
+        <p className="muted">Queue is empty.</p>
+      ) : (
+        <div className="queue-front-panel__chips">
+          {queueFront.by_milestone.map(row => {
+            const active = milestoneFilter === row.milestone;
+            return (
+              <button
+                key={row.milestone}
+                type="button"
+                className={`queue-front-chip${active ? " queue-front-chip--active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSelectMilestone(active ? "" : row.milestone)}
+              >
+                <strong>{row.milestone}</strong>
+                <span className="queue-front-chip__count">{row.count}</span>
+                <span className="queue-front-chip__split muted">
+                  {row.queued} queued · {row.running} running · {row.blocked} blocked
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div> : null}
+
+    {landedVelocity ? <div className="queue-velocity-panel" aria-label="Landed Velocity by Milestone">
+      <div className="queue-velocity-panel__head">
+        <div>
+          <h2>
+            Landed Velocity
+            {velocitySeries?.partial ? <span className="muted" title="Partial history in window"> ~</span> : null}
+          </h2>
+          <span className="muted">
+            {velocitySeries ? `${velocitySeries.total_landed} landed in ${velocitySeries.window}` : "No data"}
+          </span>
+        </div>
+        <div className="queue-velocity-panel__windows" role="group" aria-label="Landed velocity window">
+          {VELOCITY_WINDOWS.map(w => {
+            const disabled = landedVelocity[w] === undefined;
+            return (
+              <button
+                key={w}
+                type="button"
+                className={`btn${windowKey === w ? " queue-velocity-panel__window--active" : ""}`}
+                aria-pressed={windowKey === w}
+                disabled={disabled}
+                onClick={() => setWindowKey(w)}
+              >
+                {w}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {!velocitySeries || velocitySeries.by_milestone.length === 0 ? (
+        <p className="muted">No landings in the last {velocitySeries?.window ?? windowKey}.</p>
+      ) : (
+        <div className="queue-front-panel__chips">
+          {velocitySeries.by_milestone.map(row => {
+            const active = milestoneFilter === row.milestone;
+            return (
+              <button
+                key={row.milestone}
+                type="button"
+                className={`queue-front-chip${active ? " queue-front-chip--active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSelectMilestone(active ? "" : row.milestone)}
+              >
+                <strong>{row.milestone}</strong>
+                <span className="queue-front-chip__count">{row.count}</span>
+                <span className="queue-front-chip__split muted">
+                  {row.features} feat · {row.fixes} fix · {row.docs} doc
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div> : null}
+  </section>;
+}
+
+export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown, parallelHeatmap, queueFront, landedVelocity }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries>; parallelHeatmap?: Record<string, ParallelHeatmapSeries>; queueFront?: QueueFrontSummary; landedVelocity?: Record<string, LandedVelocitySeries> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -558,6 +668,12 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
         </button>;
       })}
     </section> : null}
+    <QueueFrontAndVelocity
+      queueFront={queueFront}
+      landedVelocity={landedVelocity}
+      milestoneFilter={milestoneFilter}
+      onSelectMilestone={ms => set("milestone", ms)}
+    />
     <MilestoneBurndownChart
       burndown={milestoneBurndown}
       selectedMilestone={milestoneFilter}

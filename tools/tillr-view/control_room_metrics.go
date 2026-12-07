@@ -1080,3 +1080,185 @@ func projectControlRoomParallelHeatmap(
 	}
 	return out
 }
+
+const queueFrontDefaultLimit = 25
+
+func projectControlRoomQueueFront(items []storeItem, runs []storeRun) queueFrontSummary {
+	inOrder := make([]storeItem, 0, len(items))
+	for _, it := range items {
+		if itemmeta.InOrder(it.State) {
+			inOrder = append(inOrder, it)
+		}
+	}
+	sort.SliceStable(inOrder, func(i, j int) bool {
+		return rankBefore(inOrder[i].Rank, inOrder[i].ItemID, inOrder[j].Rank, inOrder[j].ItemID)
+	})
+
+	totalInQueue := len(inOrder)
+	top := inOrder
+	if len(top) > queueFrontDefaultLimit {
+		top = top[:queueFrontDefaultLimit]
+	}
+
+	runningItems := make(map[string]bool)
+	for _, run := range runs {
+		if run.State == "running" && run.ItemID != "" {
+			runningItems[run.ItemID] = true
+		}
+	}
+
+	operational := map[string]bool{
+		"Fixers":       true,
+		"Requests":     true,
+		"Unmilestoned": true,
+	}
+	roadmapOrder := make([]string, 0)
+	seenRoadmap := make(map[string]bool)
+	byMilestone := make(map[string]*queueFrontMilestoneRow)
+
+	for _, it := range top {
+		ms := normalizeMilestoneBucket(it.RoadmapMilestone)
+		row := byMilestone[ms]
+		if row == nil {
+			row = &queueFrontMilestoneRow{Milestone: ms}
+			byMilestone[ms] = row
+			if !operational[ms] && !seenRoadmap[ms] {
+				seenRoadmap[ms] = true
+				roadmapOrder = append(roadmapOrder, ms)
+			}
+		}
+		row.Count++
+		if runningItems[it.ItemID] || it.State == "working" || it.State == "running" {
+			row.Running++
+		} else if it.State == "blocked" || it.Waiter != "" || it.OwnerOwed != nil {
+			row.Blocked++
+		} else {
+			row.Queued++
+		}
+	}
+
+	rows := make([]queueFrontMilestoneRow, 0, len(byMilestone))
+	for _, ms := range roadmapOrder {
+		rows = append(rows, *byMilestone[ms])
+	}
+	for _, op := range []string{"Fixers", "Requests", "Unmilestoned"} {
+		if row := byMilestone[op]; row != nil {
+			rows = append(rows, *row)
+		}
+	}
+
+	return queueFrontSummary{
+		Limit:        queueFrontDefaultLimit,
+		TopN:         len(top),
+		TotalInQueue: totalInQueue,
+		ByMilestone:  rows,
+	}
+}
+
+func projectControlRoomLandedVelocity(
+	nowMS, earliestEventMS int64,
+	hasEvents bool,
+	items []storeItem,
+	landings []landingRow,
+) map[string]landedVelocitySeries {
+	sortedItems := make([]storeItem, len(items))
+	copy(sortedItems, items)
+	sort.SliceStable(sortedItems, func(i, j int) bool {
+		return rankBefore(sortedItems[i].Rank, sortedItems[i].ItemID, sortedItems[j].Rank, sortedItems[j].ItemID)
+	})
+
+	operational := map[string]bool{
+		"Fixers":       true,
+		"Requests":     true,
+		"Unmilestoned": true,
+	}
+	roadmapOrder := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, it := range sortedItems {
+		ms := normalizeMilestoneBucket(it.RoadmapMilestone)
+		if !operational[ms] && !seen[ms] {
+			seen[ms] = true
+			roadmapOrder = append(roadmapOrder, ms)
+		}
+	}
+
+	windows := []struct {
+		label string
+		dur   time.Duration
+	}{
+		{"2h", 2 * time.Hour},
+		{"6h", 6 * time.Hour},
+		{"24h", 24 * time.Hour},
+	}
+
+	out := make(map[string]landedVelocitySeries, len(windows))
+	for _, w := range windows {
+		startMS := nowMS - w.dur.Milliseconds()
+		byMilestone := make(map[string]*landedVelocityMilestoneRow)
+		extraMilestones := make([]string, 0)
+		seenExtra := make(map[string]bool)
+		totalLanded := 0
+
+		for _, l := range landings {
+			if l.Kind != "landing" || l.Result != "landed" || l.AtMS == nil {
+				continue
+			}
+			if *l.AtMS < startMS || *l.AtMS > nowMS {
+				continue
+			}
+			ms := normalizeMilestoneBucket(l.RoadmapMilestone)
+			row := byMilestone[ms]
+			if row == nil {
+				row = &landedVelocityMilestoneRow{Milestone: ms}
+				byMilestone[ms] = row
+				if !operational[ms] && !seen[ms] && !seenExtra[ms] {
+					seenExtra[ms] = true
+					extraMilestones = append(extraMilestones, ms)
+				}
+			}
+			totalLanded++
+			row.Count++
+			switch l.Category {
+			case "feature":
+				row.Features++
+			case "fix":
+				row.Fixes++
+			case "doc":
+				row.Docs++
+			case "maintenance":
+				row.Maintenance++
+			default:
+				row.Maintenance++
+			}
+		}
+
+		sort.Strings(extraMilestones)
+		rows := make([]landedVelocityMilestoneRow, 0, len(byMilestone))
+		for _, ms := range roadmapOrder {
+			if row := byMilestone[ms]; row != nil {
+				rows = append(rows, *row)
+			}
+		}
+		for _, ms := range extraMilestones {
+			if row := byMilestone[ms]; row != nil {
+				rows = append(rows, *row)
+			}
+		}
+		if len(byMilestone) > 0 {
+			for _, op := range []string{"Fixers", "Requests", "Unmilestoned"} {
+				if row := byMilestone[op]; row != nil {
+					rows = append(rows, *row)
+				}
+			}
+		}
+
+		out[w.label] = landedVelocitySeries{
+			Window:      w.label,
+			TotalLanded: totalLanded,
+			Partial:     hasEvents && earliestEventMS > startMS,
+			SampleSize:  totalLanded,
+			ByMilestone: rows,
+		}
+	}
+	return out
+}

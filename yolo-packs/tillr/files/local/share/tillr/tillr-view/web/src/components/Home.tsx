@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { formatFinishedByState, localTime } from "../models/board";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { formatRunningWorkSummaryLine } from "./RunningWork";
@@ -289,6 +290,8 @@ export function Home({
   snapshot,
   vantageBaseUrl = "",
 }: HomeProps) {
+  const [velocityWindow, setVelocityWindow] = useState<"2h" | "6h" | "24h">("24h");
+
   if (controlRoomError) {
     return (
       <main className="pulse" aria-label="Pulse">
@@ -306,8 +309,9 @@ export function Home({
     );
   }
 
-  const { trunk, capacity, alerts, oq_runway, active_work, throughput, efficiency, hosted_ci, anomalies } =
+  const { trunk, capacity, alerts, oq_runway, active_work, throughput, efficiency, hosted_ci, anomalies, queue_front, landed_velocity } =
     controlRoom;
+  const velocitySeries = landed_velocity?.[velocityWindow] ?? landed_velocity?.["24h"];
 
   const trunkTone = trunk.state === "green" ? "healthy" : trunk.state === "red" ? "alarm" : "unknown";
   const trunkGlyph = trunk.state === "green" ? "landed" : trunk.state === "red" ? "alarm" : "not known";
@@ -652,6 +656,95 @@ export function Home({
             </div>
           )}
         </a>
+
+        {(queue_front || landed_velocity) ? (
+          <article className="pulse-card pulse-card--outcomes" aria-label="Queue Front & Velocity">
+            <div className="pulse-card__head">
+              <h2>
+                <a className="pulse-card__title-link" href="/queue">
+                  Queue Front &amp; Velocity
+                </a>
+              </h2>
+              <a className="pulse-card__link-hint muted" href="/queue">
+                Queue &amp; Priorities →
+              </a>
+            </div>
+
+            <div className="pulse-velocity">
+              {queue_front ? (
+                <div className="pulse-velocity__section">
+                  <span className="pulse-velocity__label muted">
+                    Top-{queue_front.limit || 25} front
+                    {queue_front.total_in_queue > queue_front.top_n
+                      ? ` (${queue_front.top_n}/${queue_front.total_in_queue})`
+                      : ` (${queue_front.top_n})`}
+                  </span>
+                  {queue_front.by_milestone.length === 0 ? (
+                    <span className="pulse-card__detail muted">Queue is empty.</span>
+                  ) : (
+                    <div className="pulse-front-chips">
+                      {queue_front.by_milestone.map((row) => (
+                        <a
+                          key={row.milestone}
+                          className="pulse-front-chip"
+                          href={`/queue?milestone=${encodeURIComponent(row.milestone)}`}
+                        >
+                          <strong>{row.count}</strong> {row.milestone}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {landed_velocity ? (
+                <div className="pulse-velocity__section">
+                  <div className="pulse-velocity__bar">
+                    <span className="pulse-velocity__label muted">
+                      {velocitySeries ? (
+                        <>
+                          <strong>{velocitySeries.total_landed}</strong> landed ({velocitySeries.window})
+                          <PartialIndicator partial={velocitySeries.partial} />
+                        </>
+                      ) : (
+                        "Landed velocity"
+                      )}
+                    </span>
+                    <div className="pulse-velocity__windows" role="group" aria-label="Pulse landed velocity window">
+                      {(["2h", "6h", "24h"] as const).map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          className={`pulse-velocity__win-btn${velocityWindow === w ? " pulse-velocity__win-btn--active" : ""}`}
+                          aria-pressed={velocityWindow === w}
+                          disabled={landed_velocity[w] === undefined}
+                          onClick={() => setVelocityWindow(w)}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {!velocitySeries || velocitySeries.by_milestone.length === 0 ? (
+                    <span className="pulse-card__detail muted">No landings in {velocitySeries?.window ?? velocityWindow}.</span>
+                  ) : (
+                    <div className="pulse-front-chips">
+                      {velocitySeries.by_milestone.map((row) => (
+                        <a
+                          key={row.milestone}
+                          className="pulse-front-chip"
+                          href={`/queue?milestone=${encodeURIComponent(row.milestone)}`}
+                        >
+                          <strong>{row.count}</strong> {row.milestone}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </article>
+        ) : null}
       </section>
     </main>
   );

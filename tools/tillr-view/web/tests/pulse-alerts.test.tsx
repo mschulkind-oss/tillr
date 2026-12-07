@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import { AlertsHandlingPage } from "../src/components/AlertsPage";
@@ -363,6 +363,27 @@ describe("Pulse (/)", () => {
     expect(warning.textContent).toContain("Design question counts unavailable — Vantage index could not be read.");
     expect(container.textContent).not.toContain("Nothing waiting on you");
   });
+
+  test("transitions cleanly from loading (undefined) to loaded controlRoom without hook-order errors", () => {
+    const data = makePopulatedControlRoom({
+      queue_front: {
+        limit: 25,
+        top_n: 5,
+        total_in_queue: 5,
+        by_milestone: [{ milestone: "M1", count: 5, queued: 5, running: 0, blocked: 0 }],
+      },
+      landed_velocity: {
+        "2h": { window: "2h", total_landed: 1, partial: false, sample_size: 1, by_milestone: [] },
+        "6h": { window: "6h", total_landed: 2, partial: false, sample_size: 2, by_milestone: [] },
+        "24h": { window: "24h", total_landed: 3, partial: false, sample_size: 3, by_milestone: [] },
+      },
+    });
+    const { rerender, container } = render(<Home controlRoom={undefined} />);
+    expect(screen.getByRole("status").textContent).toContain("Reading control room");
+    rerender(<Home controlRoom={data} />);
+    expect(container.textContent).toContain("Queue Front & Velocity");
+    expect(container.textContent).toContain("Top-25 front");
+  });
 });
 
 describe("Alerts & Handling (/alerts)", () => {
@@ -447,5 +468,69 @@ describe("Alerts & Handling (/alerts)", () => {
     await screen.findByRole("heading", { name: "Alerts & Handling", level: 1 });
     expect(await screen.findByText("Unstick main test suite runner")).toBeTruthy();
     expect(screen.getByText("Unhandled · 2h 15m")).toBeTruthy();
+  });
+
+  test("renders Top-25 milestone mix and selectable 2h/6h/24h landed velocity on Pulse linking to /queue with zero tables", () => {
+    const data = makePopulatedControlRoom({
+      queue_front: {
+        limit: 25,
+        top_n: 25,
+        total_in_queue: 34,
+        by_milestone: [
+          { milestone: "M1", count: 12, queued: 8, running: 2, blocked: 2 },
+          { milestone: "M2", count: 9, queued: 7, running: 1, blocked: 1 },
+          { milestone: "Fixers", count: 4, queued: 3, running: 1, blocked: 0 },
+        ],
+      },
+      landed_velocity: {
+        "2h": {
+          window: "2h",
+          total_landed: 2,
+          partial: false,
+          sample_size: 2,
+          by_milestone: [{ milestone: "M1", count: 2, features: 2, fixes: 0, docs: 0, maintenance: 0 }],
+        },
+        "6h": {
+          window: "6h",
+          total_landed: 5,
+          partial: false,
+          sample_size: 5,
+          by_milestone: [
+            { milestone: "M1", count: 3, features: 3, fixes: 0, docs: 0, maintenance: 0 },
+            { milestone: "Fixers", count: 2, features: 0, fixes: 2, docs: 0, maintenance: 0 },
+          ],
+        },
+        "24h": {
+          window: "24h",
+          total_landed: 11,
+          partial: true,
+          sample_size: 11,
+          by_milestone: [
+            { milestone: "M1", count: 6, features: 5, fixes: 0, docs: 1, maintenance: 0 },
+            { milestone: "M2", count: 3, features: 2, fixes: 0, docs: 1, maintenance: 0 },
+            { milestone: "Fixers", count: 2, features: 0, fixes: 2, docs: 0, maintenance: 0 },
+          ],
+        },
+      },
+    });
+    const { container } = render(<Home controlRoom={data} snapshot={snapshotData} />);
+    expect(container.querySelectorAll("table")).toHaveLength(0);
+
+    const card = screen.getByRole("article", { name: "Queue Front & Velocity" });
+    expect(within(card).getByRole("link", { name: /Queue Front & Velocity/ }).getAttribute("href")).toBe("/queue");
+    expect(card.textContent).toContain("Top-25 front (25/34)");
+    expect(card.textContent).toContain("12 M1");
+    expect(card.textContent).toContain("9 M2");
+    expect(card.textContent).toContain("4 Fixers");
+    expect(card.textContent).toContain("11 landed (24h)");
+
+    fireEvent.click(within(card).getByRole("button", { name: "6h" }));
+    expect(card.textContent).toContain("5 landed (6h)");
+    expect(card.textContent).toContain("2 Fixers");
+
+    fireEvent.click(within(card).getByRole("button", { name: "2h" }));
+    expect(card.textContent).toContain("2 landed (2h)");
+    expect(card.textContent).toContain("2 M1");
+    expect(card.textContent).not.toContain("2 Fixers");
   });
 });

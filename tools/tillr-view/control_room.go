@@ -33,6 +33,8 @@ type controlRoomData struct {
 	QueueTrends       map[string]queueTrendSeries        `json:"queue_trends"`
 	MilestoneBurndown map[string]milestoneBurndownSeries `json:"milestone_burndown"`
 	ParallelHeatmap   map[string]parallelHeatmapSeries   `json:"parallel_heatmap"`
+	QueueFront        queueFrontSummary                  `json:"queue_front"`
+	LandedVelocity    map[string]landedVelocitySeries    `json:"landed_velocity"`
 	Efficiency        []controlRoomEfficiencyRow         `json:"efficiency"`
 	HostedCI          []hostedci.Target                  `json:"hosted_ci"`
 	Anomalies         []anomalies.Anomaly                `json:"anomalies"`
@@ -193,6 +195,38 @@ type parallelHeatmapSeries struct {
 	Rows              []parallelHeatmapRow    `json:"rows"`
 }
 
+type queueFrontMilestoneRow struct {
+	Milestone string `json:"milestone"`
+	Count     int    `json:"count"`
+	Queued    int    `json:"queued"`
+	Running   int    `json:"running"`
+	Blocked   int    `json:"blocked"`
+}
+
+type queueFrontSummary struct {
+	Limit        int                      `json:"limit"`
+	TopN         int                      `json:"top_n"`
+	TotalInQueue int                      `json:"total_in_queue"`
+	ByMilestone  []queueFrontMilestoneRow `json:"by_milestone"`
+}
+
+type landedVelocityMilestoneRow struct {
+	Milestone   string `json:"milestone"`
+	Count       int    `json:"count"`
+	Features    int    `json:"features"`
+	Fixes       int    `json:"fixes"`
+	Docs        int    `json:"docs"`
+	Maintenance int    `json:"maintenance"`
+}
+
+type landedVelocitySeries struct {
+	Window      string                       `json:"window"`
+	TotalLanded int                          `json:"total_landed"`
+	Partial     bool                         `json:"partial"`
+	SampleSize  int                          `json:"sample_size"`
+	ByMilestone []landedVelocityMilestoneRow `json:"by_milestone"`
+}
+
 type controlRoomMetric struct {
 	Value      *float64 `json:"value"`
 	SampleSize int      `json:"sample_size"`
@@ -349,6 +383,8 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, landings, timelines)
 	milestoneBurndown := projectControlRoomMilestoneBurndown(nowMS, earliestEventMS, hasEvents, items, landings, timelines)
 	parallelHeatmap := projectControlRoomParallelHeatmap(nowMS, earliestEventMS, hasEvents, items, runs)
+	queueFront := projectControlRoomQueueFront(items, runs)
+	landedVelocity := projectControlRoomLandedVelocity(nowMS, earliestEventMS, hasEvents, items, landings)
 	efficiency, err := projectControlRoomEfficiencySQL(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks)
 	if err != nil {
 		return controlRoomData{}, err
@@ -369,6 +405,8 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		QueueTrends:       queueTrends,
 		MilestoneBurndown: milestoneBurndown,
 		ParallelHeatmap:   parallelHeatmap,
+		QueueFront:        queueFront,
+		LandedVelocity:    landedVelocity,
 		Efficiency:        efficiency,
 		HostedCI:          hostedCI,
 		Anomalies:         detectedAnomalies,

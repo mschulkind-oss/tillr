@@ -2338,6 +2338,38 @@ export interface ParallelHeatmapSeries {
   rows: ParallelHeatmapRow[];
 }
 
+export interface QueueFrontMilestoneRow {
+  milestone: string;
+  count: number;
+  queued: number;
+  running: number;
+  blocked: number;
+}
+
+export interface QueueFrontSummary {
+  limit: number;
+  top_n: number;
+  total_in_queue: number;
+  by_milestone: QueueFrontMilestoneRow[];
+}
+
+export interface LandedVelocityMilestoneRow {
+  milestone: string;
+  count: number;
+  features: number;
+  fixes: number;
+  docs: number;
+  maintenance: number;
+}
+
+export interface LandedVelocitySeries {
+  window: string;
+  total_landed: number;
+  partial: boolean;
+  sample_size: number;
+  by_milestone: LandedVelocityMilestoneRow[];
+}
+
 export interface ControlRoomMetric {
   value: number | null;
   sample_size: number;
@@ -2387,6 +2419,8 @@ export interface ControlRoomData {
   queue_trends: Record<string, QueueTrendSeries>;
   milestone_burndown?: Record<string, MilestoneBurndownSeries>;
   parallel_heatmap?: Record<string, ParallelHeatmapSeries>;
+  queue_front?: QueueFrontSummary;
+  landed_velocity?: Record<string, LandedVelocitySeries>;
   efficiency: ControlRoomEfficiencyRow[];
   hosted_ci: HostedCiTarget[];
   anomalies: ControlRoomAnomaly[];
