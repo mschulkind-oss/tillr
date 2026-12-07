@@ -495,3 +495,37 @@ func TestStatusReportsWhetherCheckoutIsGreen(t *testing.T) {
 		t.Fatalf("expected at_green=false green_commit=%q, got %v %q", f.green, atGreen, gc)
 	}
 }
+
+func TestBuildInstallsTillrWatchAndDispatchesHelp(t *testing.T) {
+	t.Parallel()
+	f := newGreenBuildFixture(t)
+	_ = os.RemoveAll(filepath.Join(f.root, "tools"))
+	archiveCmd := exec.Command("git", "-C", f.repoRoot, "archive", "HEAD", "tools")
+	archive, err := archiveCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	untar := exec.Command("tar", "-x", "-C", f.root)
+	untar.Stdin = bytes.NewReader(archive)
+	if out, err := untar.CombinedOutput(); err != nil {
+		t.Fatalf("untar: %v\n%s", err, out)
+	}
+	f.git("add", ".")
+	f.git("commit", "-qm", "real tools")
+	f.git("update-ref", "refs/tillr/green", f.git("rev-parse", "HEAD"))
+
+	code, out := f.build()
+	if code != 0 {
+		t.Fatalf("build failed (%d): %s", code, out)
+	}
+	watchBin := filepath.Join(f.out, "bin", "tillr-watch")
+	if _, err := os.Stat(watchBin); err != nil {
+		t.Fatalf("missing tillr-watch in bundle dir: %v", err)
+	}
+	cmd := exec.Command(filepath.Join(f.out, "bin", "tillr"), "watch", "--help")
+	cmd.Env = append(append([]string{}, f.env...), "PATH=")
+	helpOut, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("tillr watch --help failed: %v\n%s", err, helpOut)
+	}
+}
