@@ -4,12 +4,13 @@ package drain
 import (
 	"context"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -390,4 +391,113 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 		settled = true
 	}
 	return out
+}
+
+// releaseResumeFailedFaults clears resume-failed holds so the item restarts in a fresh
+// session on the next pass, up to a bounded number of automatic clears per item.
+func (l *Loop) releaseResumeFailedFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	var anyHeld bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason == ReasonResumeFailed {
+				anyHeld = true
+				break
+			}
+		}
+		return nil
+	}); err != nil || !anyHeld {
+		return err
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var candidates []ItemFault
+		for _, f := range faults {
+			if f.Reason == ReasonResumeFailed {
+				candidates = append(candidates, f)
+			}
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+		sort.Slice(candidates, func(i, j int) bool { return candidates[i].ItemID < candidates[j].ItemID })
+		works, err := readPending(tx.Reader())
+		if err != nil {
+			return err
+		}
+		hasNodes, err := tableExists(tx.Reader(), "node_runs")
+		if err != nil {
+			return err
+		}
+		hasDesigners, err := tableExists(tx.Reader(), "last_designers")
+		if err != nil {
+			return err
+		}
+		for _, f := range candidates {
+			var autoClears int
+			if err := tx.QueryRow(
+				`SELECT count(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.reason')=? AND json_extract(payload,'$.by')='drain'`,
+				itemFaultClearedKind, f.ItemID, ReasonResumeFailed,
+			).Scan(&autoClears); err != nil {
+				return err
+			}
+			if autoClears >= 2 {
+				continue
+			}
+			if w := works[f.ItemID]; w != nil && !w.Done && w.Decision.RunRequest != nil && (f.RunID == "" || w.Decision.RunRequest.RunID == f.RunID) {
+				if err := appendEffect(tx, examinationDoneKind, w.Decision.RunRequest.RunID, struct{}{}, at); err != nil {
+					return err
+				}
+			}
+			if hasNodes && f.RunID != "" {
+				if _, err := tx.Exec(`UPDATE node_runs SET outcome='superseded' WHERE run_id=? AND outcome='running'`, f.RunID); err != nil {
+					return err
+				}
+			}
+			if hasDesigners {
+				if rest, ok := strings.CutPrefix(f.Detail, "session "); ok {
+					if sessionID, _, ok := strings.Cut(rest, ": "); ok && desk.MissingDesignSessionDiagnostic(f.Detail, sessionID) {
+						if _, err := tx.Exec(`DELETE FROM last_designers WHERE json_extract(record,'$.session_id')=?`, sessionID); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			if f.ClearKind == "item" && f.ClearItem != "" {
+				if _, err := tx.Exec(
+					`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND COALESCE(NULLIF(kind, ''), ?) = ?`,
+					f.ItemID, f.ClearItem, item.EdgeKindBlockedBy, item.EdgeKindBlockedBy,
+				); err != nil {
+					return err
+				}
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: starting a fresh session on the next pass\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
 }

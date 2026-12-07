@@ -611,3 +611,151 @@ func TestCaptureLandedWorkerSessionParallelSiblingWriter(t *testing.T) {
 		t.Fatalf("startedDecision(%s) = (%+v, %v, %v), want RunID=%s", siblingRunID, dec, found, err, siblingRunID)
 	}
 }
+
+func TestReleaseResumeFailedFaultsClearsAndRestartsFresh(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Policy.Backends["fixture-2"] = l.cfg.Policy.Backends["fixture"]
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture-2"}
+	now := l.cfg.Now().UTC()
+
+	const sessionID = "606a67ab-3b7b-43c2-90bc-3af9178ac36d"
+	runID := "run-item-a-a4-restart"
+	defectID := "item-defect-resume"
+	detail := "session " + sessionID + ": No session found matching '" + sessionID + "'"
+
+	putDesigner(t, f, lastDesigner{
+		Document:    "docs/design/example.md",
+		SessionID:   sessionID,
+		Backend:     "fixture",
+		Model:       "fixture-model",
+		LastRequest: now.Format(time.RFC3339Nano),
+	})
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, kind, updated_at) VALUES (?, 'Fix drain resume-failed hold', 'in-queue', 'request', ?)`, defectID, now.UnixMilli()); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, run.Record{
+			RunID:      runID,
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "fixture",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+			EndCause:   run.EndNormalExit,
+		}); err != nil {
+			return err
+		}
+		req := l.cfg.Policy.Request("item-a", "lane-1", runID, "fixture")
+		req.Resume = true
+		req.SessionTurn = true
+		dec := Decision{
+			Action:     ActionDispatch,
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Attempt:    4,
+			RunRequest: req,
+		}
+		if err := appendEffect(tx, dispatchStartedKind, runID, &pendingWork{
+			Decision: dec,
+			BaseSHA:  runGit(t, f.root, "rev-parse", TrunkRef),
+			Ready:    true,
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES ('item-a', 4, 'work', ?, 'running')`, runID); err != nil {
+			return err
+		}
+		return l.recordItemFaultTx(tx, ItemFault{
+			ItemID:    "item-a",
+			RunID:     runID,
+			LaneID:    "lane-1",
+			Reason:    ReasonResumeFailed,
+			Detail:    detail,
+			ClearKind: "item",
+			ClearItem: defectID,
+		})
+	})
+
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatalf("runTrunkProofStep: %v", err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("resume-failed fault still active after release: %+v", faults["item-a"])
+		}
+		var edges int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id='item-a' AND blocked_by=?`, defectID).Scan(&edges); err != nil {
+			return err
+		}
+		if edges != 0 {
+			t.Fatalf("blocked_by edge to %s still present: %d", defectID, edges)
+		}
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		if w := works["item-a"]; w != nil && !w.Done {
+			t.Fatalf("pending work for %s not marked done: %+v", runID, w)
+		}
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, runID).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "superseded" {
+			t.Fatalf("node_runs outcome = %q, want superseded", outcome)
+		}
+		d, err := readDesigner(r, "docs/design/example.md")
+		if err != nil {
+			return err
+		}
+		if d != nil {
+			t.Fatalf("missing-session last_designers row was not cleared: %+v", d)
+		}
+		return nil
+	})
+
+	var foundFresh bool
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			foundFresh = true
+			if p.decision.Action != ActionDispatch || p.decision.RunRequest == nil || p.decision.RunRequest.Resume || p.decision.RunRequest.SessionTurn {
+				t.Fatalf("expected fresh dispatch after resume-failed clear, got %+v", p.decision)
+			}
+		}
+	}
+	if !foundFresh {
+		t.Fatal("item-a was not planned for fresh dispatch after resume-failed cleared")
+	}
+
+	// Verify bounded auto-clearing: after 2 drain auto-clears, a 3rd hold remains held.
+	for attempt := 5; attempt <= 6; attempt++ {
+		nextRun := runID + "-" + string(rune('0'+attempt))
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: nextRun, LaneID: "lane-1"}, ReasonResumeFailed, detail); err != nil {
+			t.Fatalf("holdItemFault(%s): %v", nextRun, err)
+		}
+		if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+			t.Fatalf("runTrunkProofStep(%s): %v", nextRun, err)
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults["item-a"]
+		if !ok || fault.Reason != ReasonResumeFailed {
+			t.Fatalf("expected 3rd resume-failed hold to remain active after 2 auto-clears, got (%v, %+v)", ok, fault)
+		}
+		return nil
+	})
+}
