@@ -4,7 +4,7 @@
   "command": [
     "sh",
     "-c",
-    "out=$(git ls-files -- .tillr) || { echo \"tracked-tillr: could not judge: git ls-files -- .tillr failed\" >&2; exit 4; }\nrc=0\nwhile IFS= read -r p; do\n\t[ -n \"$p\" ] || continue\n\t[ \"$p\" = \".tillr/lanes/lane-4/durable/run-item-request-aab6839c65-a1-n2/tmp/go-shards-1n3lyhlr/package-3-shard-1/TestLandingCallDeliversRefusalsA-4118807249/001/lanes/item-a/worktree/.forks/outside.txt\" ] && continue\n\tprintf '%s: tracked path under .tillr/ is forbidden\\n' \"$p\"\n\trc=1\ndone <<EOF2\n$out\nEOF2\nexit $rc"
+    "out=$(git ls-files -- .tillr ':!.tillr/lanes/lane-4/durable/run-item-request-aab6839c65-a1-n2/tmp/go-shards-1n3lyhlr/package-3-shard-1/TestLandingCallDeliversRefusalsA-4118807249/001/lanes/item-a/worktree/.forks/outside.txt') || { echo \"tracked-tillr: could not judge: git ls-files -- .tillr failed\" >&2; exit 4; }\n[ -z \"$out\" ] && exit 0\nwhile IFS= read -r p; do\n\t[ -n \"$p\" ] || continue\n\tprintf '%s: tracked path under .tillr/ is forbidden\\n' \"$p\"\ndone <<EOF2\n$out\nEOF2\nexit 1"
   ],
   "scope": "tree",
   "tier": "fast",
