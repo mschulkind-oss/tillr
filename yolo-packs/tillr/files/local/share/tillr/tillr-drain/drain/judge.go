@@ -474,7 +474,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 	}
 	handedOffGroup := ""
 	restoreJudgeLease := func() {
-		if handedOffGroup != "" {
+		if handedOffGroup != "" && !l.isRestartReplaced() {
 			_ = l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, handedOffGroup)
 			handedOffGroup = ""
 		}
@@ -1680,7 +1680,7 @@ func prepareJudgeRequestAccessAndGroup(req *run.Request) {
 		return
 	}
 	req.Access = run.AccessReadOnly
-	if req.ReadOnlyGroup == "" && req.ItemID != "" && req.NodeID != "" && req.RunID != "" {
+	if req.ItemID != "" && req.NodeID != "" && req.RunID != "" {
 		req.ReadOnlyGroup = req.RunID
 	}
 }

@@ -31,7 +31,7 @@ type plannedVerifySteps struct {
 func (s *plannedVerifySteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	s.runs = append(s.runs, req)
 	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
-	brief, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+	brief, err := os.ReadFile(requestBriefPath(s.f.laneRoot, req))
 	if err != nil {
 		return run.Record{}, "", err
 	}

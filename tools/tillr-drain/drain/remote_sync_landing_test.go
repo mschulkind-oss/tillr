@@ -118,7 +118,7 @@ func TestRemoteSyncLandCompletesLinearlyAndHoldsGreen(t *testing.T) {
 	c4 := ownerCommit(t, root, "four.txt")
 	// reset --keep must leave unrelated local edits alone.
 	writeForkFile(t, filepath.Join(root, "base.txt"), "unrelated edit\n")
-	setReplayIdentity(t, root)
+	p.l.cfg.ChildEnv = setReplayIdentity(t, root)
 	tip := landStagedReplay(t, p, c)
 	assertReplayIdentity(t, root, p.local[2], tip+"~1")
 	assertReplayIdentity(t, root, c4, tip)
@@ -244,7 +244,7 @@ func TestRemoteSyncLandingRestampsLegacyStage(t *testing.T) {
 	second := Candidate{ItemID: legacy.ItemID, RunID: "run-legacy-replay-second", LaneID: worker.LaneID,
 		Worktree: wt, BaseSHA: legacy.BaseSHA, HeadSHA: runGit(t, wt, "rev-parse", "HEAD")}
 	gateRemoteSyncRepair(t, p, second)
-	setReplayIdentity(t, root)
+	p.l.cfg.ChildEnv = setReplayIdentity(t, root)
 	tip := landStagedReplay(t, p, second)
 	if got := runGit(t, root, "merge-base", worker.HeadSHA, tip); got == worker.HeadSHA {
 		t.Fatalf("published trunk %s retains legacy worker commit %s", tip, worker.HeadSHA)

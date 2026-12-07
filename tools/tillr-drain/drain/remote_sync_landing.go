@@ -87,6 +87,7 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 		return "", false, err
 	}
 	trunk.SetContext(ctx)
+	trunk.Env = l.cfg.ChildEnv
 	at := l.cfg.Now()
 	prefix, err := l.stampRemoteSyncPrefix(ctx, trunk, st, at)
 	if err != nil {
