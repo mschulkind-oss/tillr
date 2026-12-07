@@ -1302,8 +1302,12 @@ func (l *Loop) restoreLaneWorktree(ctx context.Context, c Candidate, group, head
 
 // postGateDesignerStaged reports whether the designer's objections need a design session
 // before the worker's turn: the item's writer is a worker and the first batch is the
-// designer's (D-RJ4). A design item's own session repairs both in one turn.
+// designer's (D-RJ4). A design item's own session, or a conflict-answer run already
+// executing on the design seat, repairs both in one turn.
 func postGateDesignerStaged(c Candidate, route postgatereview.Route) bool {
+	if c.BlockConflict != nil || c.Workflow == reviewrules.ConflictAnswerWorkflow {
+		return false
+	}
 	return route.DesignerFirst && !isDesignItemWithSource(c.Kind, c.IntakeSource, c.ItemID)
 }
 

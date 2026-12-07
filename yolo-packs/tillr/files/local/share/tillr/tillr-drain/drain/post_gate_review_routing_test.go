@@ -443,6 +443,78 @@ func TestPostGateReviewRouting(t *testing.T) {
 		}
 	})
 
+	t.Run("a designer objection on a build item's conflict-answer@v1 candidate returns via RefusalVerifyNotDone", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			setup func(c *Candidate, orig *item.Conflict)
+		}{
+			{
+				name: "with BlockConflict",
+				setup: func(c *Candidate, orig *item.Conflict) {
+					c.BlockConflict = orig
+					c.Workflow = reviewrules.ConflictAnswerWorkflow
+				},
+			},
+			{
+				name: "with BlockConflict only",
+				setup: func(c *Candidate, orig *item.Conflict) {
+					c.BlockConflict = orig
+				},
+			},
+			{
+				name: "with ConflictAnswerWorkflow only",
+				setup: func(c *Candidate, _ *item.Conflict) {
+					c.Workflow = reviewrules.ConflictAnswerWorkflow
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newPGFixture(t, "item-a")
+				orig := item.Conflict{
+					ConflictID:      "orig-conflict-1",
+					ItemID:          "item-a",
+					RunID:           "run-item-a-worker",
+					DesignRunID:     "run-item-a-design",
+					Text:            "original worker definition conflict",
+					BlockedCriteria: []string{"c1"},
+					WaitingOn:       "design",
+					Status:          "awaiting",
+				}
+				fixtureWrite(t, p.f, func(tx *store.Tx) error {
+					return item.RecordConflict(tx, orig, p.l.cfg.Now())
+				})
+				head := p.commit(t, "answer conflict", map[string]string{"docs/guide.md": "no title here\n"})
+				ln := &launcher{t: t, verdicts: map[string]string{
+					"compliance": pgDocObjection,
+					"landing":    pgLandingPass("docs/guide.md"),
+				}}
+				p.l.cfg.PostGateReaders = ln.run
+				cand := p.candidate("item-a", "run-item-a-design", p.base, head)
+				tc.setup(&cand, &orig)
+				if advance, err := p.l.postGateReview(ctx, cand, &LoopResult{}); err != nil || advance {
+					t.Fatalf("postGateReview = %v, %v; want a return", advance, err)
+				}
+				routes := p.routes(t, "item-a")
+				if len(routes) != 1 || routes[0].Action != postgatereview.ActionReturn || len(routes[0].Turns) != 1 {
+					t.Fatalf("routes = %+v, want one direct return turn", routes)
+				}
+				detail := p.refusal(t, "item-a", RefusalVerifyNotDone)
+				if !strings.Contains(detail, "title") {
+					t.Fatalf("RefusalVerifyNotDone detail = %q, want designer objection", detail)
+				}
+				var conflict item.Conflict
+				fixtureRead(t, p.f, func(r *store.Reader) error {
+					all, err := item.ReadConflicts(r)
+					conflict = all["item-a"]
+					return err
+				})
+				if conflict.ConflictID != orig.ConflictID || conflict.Status != orig.Status || conflict.Text != orig.Text {
+					t.Fatalf("active conflict = %+v, want original conflict %+v preserved (not overwritten with post-gate-*)", conflict, orig)
+				}
+			})
+		}
+	})
+
 	t.Run("an identical repeat stops for the owner with the objection and the writer's response", func(t *testing.T) {
 		p := newPGFixture(t, "item-a")
 		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
