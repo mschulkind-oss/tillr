@@ -407,11 +407,42 @@ func (o *runningObservatory) stop(tb testing.TB) {
 	}
 }
 
+func (o *runningObservatory) waitForBuildStarted(tb testing.TB, storePath string) {
+	tb.Helper()
+	objID := fmt.Sprintf("view-%d", o.cmd.Process.Pid)
+	db, err := sql.Open("sqlite", "file:"+storePath+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		tb.Fatalf("opening store to wait for drain.build-started: %v", err)
+	}
+	defer db.Close()
+
+	timer := time.NewTimer(hangGuard)
+	defer timer.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		var count int
+		err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.build-started' AND object_id = ?`, objID).Scan(&count)
+		if err == nil && count > 0 {
+			return
+		}
+		select {
+		case exitErr := <-o.done:
+			tb.Fatalf("tillr-view serve exited before recording drain.build-started (%v)\nstderr:\n%s", exitErr, o.stderr.String())
+		case <-timer.C:
+			tb.Fatalf("timed out after %s waiting for drain.build-started (%s) in %s (last err: %v)", hangGuard, objID, storePath, err)
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestObservatoryRealServerIntegration(t *testing.T) {
 	_ = viewBinPath(t)
 	now := time.Now().UTC()
 	f := seedRealisticObservatoryStore(t, now)
 	srv := startRealObservatoryServer(t, f)
+	srv.waitForBuildStarted(t, f.storePath)
 
 	endpoints := []string{
 		"/api/v1/control-room",
