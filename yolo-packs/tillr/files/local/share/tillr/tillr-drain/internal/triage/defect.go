@@ -81,6 +81,10 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 var (
 	laneScratchPathRe  = regexp.MustCompile(`/lanes/[^/\s]+/scratch/[^/\s]+`)
 	laneWorktreePathRe = regexp.MustCompile(`/lanes/[^/\s]+/worktree`)
+	tmpTCPathRe        = regexp.MustCompile(`(?:/var)?/tmp/tc-\d+-\d+`)
+	bareTCNameRe       = regexp.MustCompile(`\btc-\d+-\d+\b`)
+	tmpGoBuildRe       = regexp.MustCompile(`(?:/var)?/tmp/go-build\d+`)
+	pidTokenRe         = regexp.MustCompile(`(?i)\bpid\s*[:= ]\s*\d+\b`)
 )
 
 // ToolingCommandName extracts the leading tool name from a command string, skipping
@@ -100,11 +104,16 @@ func ToolingCommandName(command string) string {
 }
 
 // NormalizeToolingError normalizes a tooling obstacle's error text for deduplication:
-// lane-specific scratch and worktree paths are canonicalized and whitespace runs collapsed.
+// lane-specific scratch/worktree paths and transient per-process temp paths/PIDs are
+// canonicalized and whitespace runs collapsed.
 func NormalizeToolingError(evidence string) string {
 	s := strings.ReplaceAll(evidence, "\r\n", "\n")
 	s = laneScratchPathRe.ReplaceAllString(s, "/lanes/<lane>/scratch/<run>")
 	s = laneWorktreePathRe.ReplaceAllString(s, "/lanes/<lane>/worktree")
+	s = tmpTCPathRe.ReplaceAllString(s, "/tmp/tc-<pid>-<seq>")
+	s = bareTCNameRe.ReplaceAllString(s, "tc-<pid>-<seq>")
+	s = tmpGoBuildRe.ReplaceAllString(s, "/tmp/go-build<id>")
+	s = pidTokenRe.ReplaceAllString(s, "pid <pid>")
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -131,9 +140,15 @@ func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence st
 }
 
 // SameToolingDefect reports whether two tooling obstacles describe the same broken-tool
-// error: they share a non-empty normalized error text and either share at least one
-// normalized tool path or invoke the same leading tool name.
+// defect: they share a non-empty normalized command, or they share a non-empty normalized
+// error text and either share at least one normalized tool path or invoke the same
+// leading tool name.
 func SameToolingDefect(cmd1 string, paths1 []string, err1 string, cmd2 string, paths2 []string, err2 string) bool {
+	nc1 := strings.Join(strings.Fields(cmd1), " ")
+	nc2 := strings.Join(strings.Fields(cmd2), " ")
+	if nc1 != "" && nc1 == nc2 {
+		return true
+	}
 	ne1 := NormalizeToolingError(err1)
 	ne2 := NormalizeToolingError(err2)
 	if ne1 == "" || ne2 == "" || ne1 != ne2 {

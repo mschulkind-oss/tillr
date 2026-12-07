@@ -1,0 +1,95 @@
+package triage
+
+import "testing"
+
+func TestNormalizeToolingErrorCanonicalizesTempPathsAndPIDs(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		a    string
+		b    string
+	}{
+		{
+			name: "tmp tc pid and seq",
+			a:    "open /tmp/tc-12345-1/n/notify: no such file or directory",
+			b:    "open /tmp/tc-98765-2/n/notify: no such file or directory",
+		},
+		{
+			name: "var tmp vs tmp tc",
+			a:    "stat /var/tmp/tc-101-1: no such file or directory",
+			b:    "stat /tmp/tc-202-4: no such file or directory",
+		},
+		{
+			name: "bare tc name",
+			a:    "top writer tc-1277606-1 exceeded quota",
+			b:    "top writer tc-9999999-3 exceeded quota",
+		},
+		{
+			name: "go-build temp dir",
+			a:    "exec /tmp/go-build384910293/b001/exe/main: permission denied",
+			b:    "exec /tmp/go-build918273645/b001/exe/main: permission denied",
+		},
+		{
+			name: "pid token formats",
+			a:    "worker pid=4213 exited unexpectedly",
+			b:    "worker PID: 9991 exited unexpectedly",
+		},
+		{
+			name: "lane scratch and worktree with tc path",
+			a:    "in /lanes/item-a/worktree log /lanes/item-a/scratch/run-1/out: /tmp/tc-11-1 missing",
+			b:    "in /lanes/item-b/worktree log /lanes/item-b/scratch/run-2/out: /tmp/tc-22-9 missing",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			na := NormalizeToolingError(tc.a)
+			nb := NormalizeToolingError(tc.b)
+			if na == "" || na != nb {
+				t.Fatalf("NormalizeToolingError mismatch:\n  a: %q\n  b: %q", na, nb)
+			}
+		})
+	}
+}
+
+func TestSameToolingDefectDeduplicatesByNormalizedCommandAndError(t *testing.T) {
+	t.Parallel()
+
+	// Same normalized command with different PATHS and PID-varying evidence matches.
+	if !SameToolingDefect(
+		"just check-ci", []string{"tools/gate/checks/ci.json"}, "open /tmp/tc-111-1: no such file or directory",
+		"just  check-ci", []string{"tools/tillr-gate/run.go"}, "open /tmp/tc-222-3: no such file or directory",
+	) {
+		t.Fatal("expected same normalized command with different PATHS and PID-varying evidence to match")
+	}
+
+	// Same normalized command with different PATHS and different evidence phrasing matches.
+	if !SameToolingDefect(
+		"just check-ci", []string{"a.go"}, "lane 1 saw /tmp/tc-111-1 fail",
+		"just check-ci", []string{"b.go"}, "check-ci failed in lane 2",
+	) {
+		t.Fatal("expected same normalized command with different PATHS and different evidence phrasing to match")
+	}
+
+	// Different commands with identical normalized PID-varying error and same leading tool match.
+	if !SameToolingDefect(
+		"just check-a", []string{"a.go"}, "open /tmp/tc-111-1: no such file or directory",
+		"just check-b", []string{"b.go"}, "open /tmp/tc-222-1: no such file or directory",
+	) {
+		t.Fatal("expected different commands with identical normalized error and same leading tool to match")
+	}
+
+	// Different commands with different errors do not match.
+	if SameToolingDefect(
+		"just check-a", []string{"a.go"}, "error alpha",
+		"just check-b", []string{"b.go"}, "error beta",
+	) {
+		t.Fatal("expected different commands with different errors not to match")
+	}
+
+	// Empty command and empty error never match.
+	if SameToolingDefect("", []string{"a.go"}, "", "", []string{"a.go"}, "") {
+		t.Fatal("expected empty command and empty error not to match")
+	}
+}
