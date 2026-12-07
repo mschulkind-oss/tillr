@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -198,38 +199,67 @@ func TestWriteTxDerivesTopicsAndSucceedsWithoutRelay(t *testing.T) {
 	}
 	defer sub.Close()
 
-	itemID := "item-42"
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Append(event.Event{
-			Kind:       "item.add",
-			ObjectType: "item",
-			ObjectID:   &itemID,
-			Payload:    json.RawMessage(`{"state":"done"}`),
-		}); err != nil {
-			return err
-		}
-		tx.Notify(notify.TopicCandidateReady, itemID, "run-42")
-		tx.Notify(notify.TopicTrunkMoved, itemID)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	wantTopics := []string{
 		notify.TopicQueueChanged,
 		notify.TopicItemEnded,
 		notify.TopicCandidateReady,
 		notify.TopicTrunkMoved,
 	}
-	readCtx, readCancel := context.WithTimeout(ctx, hangGuard)
-	defer readCancel()
-	for _, want := range wantTopics {
-		got, err := sub.Next(readCtx)
-		if err != nil {
-			t.Fatalf("waiting for %s: %v", want, err)
+	deadline := time.Now().Add(hangGuard)
+	for attempt := 0; ; attempt++ {
+		itemID := fmt.Sprintf("item-42-%d", attempt)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Append(event.Event{
+				Kind:       "item.add",
+				ObjectType: "item",
+				ObjectID:   &itemID,
+				Payload:    json.RawMessage(`{"state":"done"}`),
+			}); err != nil {
+				return err
+			}
+			tx.Notify(notify.TopicCandidateReady, itemID, "run-42")
+			tx.Notify(notify.TopicTrunkMoved, itemID)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-		if got.Topic != want || got.ItemID != "item-42" {
-			t.Fatalf("got frame %+v, want topic %s item-42", got, want)
+
+		// WriteTx publishes wake hints with a best-effort 5 ms PublishTimeout;
+		// under heavy parallel test load a batch may be dropped before reaching
+		// the relay, so bound each read attempt and retry until hangGuard.
+		perAttemptTimeout := 2 * time.Second
+		if rem := time.Until(deadline); rem < perAttemptTimeout {
+			perAttemptTimeout = rem
+		}
+		if perAttemptTimeout <= 0 {
+			t.Fatalf("timed out waiting for derived topics after %d attempts", attempt)
+		}
+		readCtx, readCancel := context.WithTimeout(ctx, perAttemptTimeout)
+		timedOut := false
+		for i := 0; i < len(wantTopics); {
+			got, err := sub.Next(readCtx)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && time.Now().Before(deadline) {
+					timedOut = true
+					break
+				}
+				readCancel()
+				t.Fatalf("waiting for %s: %v", wantTopics[i], err)
+			}
+			if got.ItemID != itemID {
+				// Ignore any frames from an earlier attempt whose publish
+				// reached the relay after its read attempt timed out.
+				continue
+			}
+			if got.Topic != wantTopics[i] {
+				readCancel()
+				t.Fatalf("got frame %+v, want topic %s %s", got, wantTopics[i], itemID)
+			}
+			i++
+		}
+		readCancel()
+		if !timedOut {
+			break
 		}
 	}
 
