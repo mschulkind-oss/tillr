@@ -363,6 +363,9 @@ func TestToolingObstacleAnsweredByRecordedMethodReturnsToWorkerWithoutDefectHold
 			t.Run("already_seen_method_escalates_once", func(t *testing.T) {
 				steps := &wmTestSteps{}
 				f, l, stager := setupWorkingMethodsLoopFixture(t, []string{"lane-1"}, run.EndingFooter, steps, "item-bravo")
+				if err := os.WriteFile(filepath.Join(f.root, "pyproject.toml"), []byte("[project]\nname = \"demo\"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 				s0, _ := store.Open(ctx, f.storePath, true)
 				_ = s0.WriteTx(ctx, func(tx *store.Tx) error {
 					_, err := tx.Exec(`UPDATE items SET allowed_paths = '["pyproject.toml"]' WHERE item_id = 'item-bravo'`)

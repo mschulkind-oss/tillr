@@ -59,6 +59,7 @@ type RouteDeps struct {
 	RepairedAtTipDetail       func(checks []string, oldBase, repairedAt, moved string) string
 	FileDefectItem            func(ctx context.Context, reporter string, o Obstacle) (string, error)
 	HoldBehindDefect          func(ctx context.Context, defectID, command string) error
+	ToolingPathsExist         func(ctx context.Context, o Obstacle) bool
 	AreHeavyPostMergeChecks   func(ctx context.Context, checks []string) (bool, error)
 	FileBestEffortHeavyRepair func(ctx context.Context, baseSHA string, checks []string, evidence string) error
 	Reportf                   func(format string, args ...any)
@@ -231,6 +232,13 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 	case ObstacleTooling:
 		if IsGeneratedRepair(in.ItemID) {
 			return RouteOutcome{}
+		}
+		if deps.RecordObstacleHold != nil && deps.ToolingPathsExist != nil && !deps.ToolingPathsExist(ctx, o) {
+			if err := deps.RecordObstacleHold(ctx, o); err != nil {
+				return RouteOutcome{Err: err, Handled: true}
+			}
+			deps.Reportf("loop: %s named a tooling obstacle with paths outside this repository: held for operator\n", in.ItemID)
+			return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "tooling obstacle outside this repository: held for operator"), Handled: true}
 		}
 		defect, err := deps.FileDefectItem(ctx, in.ItemID, o)
 		if err != nil {

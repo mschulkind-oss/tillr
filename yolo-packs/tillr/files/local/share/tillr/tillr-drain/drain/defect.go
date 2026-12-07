@@ -39,6 +39,13 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 			o = l.augmentObstacleForFailedMethod(o, wmRes.FailureMethodKey, wmRes.ContestedTracked)
 		}
 	}
+	if !l.toolingPathsExistInRepo(o, d.LaneID) {
+		if err := l.recordObstacleHold(ctx, d, o); err != nil {
+			return err
+		}
+		l.reportf("loop: %s named a tooling obstacle with paths outside this repository: held for operator\n", d.ItemID)
+		return nil
+	}
 	defect, err := l.fileDefectItem(ctx, d.ItemID, o)
 	if err != nil {
 		return err
@@ -77,6 +84,30 @@ func (l *Loop) augmentObstacleForFailedMethod(o Obstacle, methodKey string, cont
 	}
 	o.Fields = fields
 	return o
+}
+
+// toolingPathsExistInRepo reports whether every path named in o's PATHS field exists in
+// the operated repository (either in the lane worktree or in l.cfg.Root). When neither
+// directory is configured, it returns true so unit tests without a checkout still exercise
+// defect filing.
+func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
+	paths := o.List("PATHS")
+	if len(paths) == 0 {
+		return true
+	}
+	target := ""
+	if laneID != "" {
+		target = l.laneTarget(laneID)
+	}
+	if target == "" && l.cfg.Root == "" {
+		return true
+	}
+	for _, p := range paths {
+		if !existingInDir(target, p) && !existingInDir(l.cfg.Root, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // fileDefectItem files the defect item a tooling obstacle names, or attaches the report to

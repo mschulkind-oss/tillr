@@ -16,6 +16,9 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 	for _, ending := range []string{"offer", "rebased", "inherited", "hold"} {
 		t.Run(ending, func(t *testing.T) {
 			f, l, _ := workflowLoopFixture(t, "")
+			if err := os.WriteFile(filepath.Join(f.root, "validator"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				_, err := tx.Exec(`UPDATE items SET state='closed'`)
 				return err

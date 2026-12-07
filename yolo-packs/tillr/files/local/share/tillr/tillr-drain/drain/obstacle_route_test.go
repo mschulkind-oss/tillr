@@ -182,6 +182,12 @@ func TestATrunkObstacleIsReplayedOnTheBase(t *testing.T) {
 func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 	steps := &obstacleSteps{}
 	f, l, work := obstacleFixture(t, steps, "item-a")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/tillr-drain/drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "tools/tillr-drain/drain/hang_test.go"), []byte("package drain\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	report := "OBSTACLE: tooling\nCOMMAND: go test ./tools/tillr-drain/...\nEVIDENCE:\npanic: test timed out after 10m0s\nPATHS: tools/tillr-drain/drain/hang_test.go\nRESULT: blocked\n"
 	settleReport(t, f, l, work, report)
 	defect := DefectItemIDFor("go test ./tools/tillr-drain/...", []string{"tools/tillr-drain/drain/hang_test.go"})
@@ -500,6 +506,14 @@ func TestRouteObstaclePlainCommandHoldsForOperator(t *testing.T) {
 func TestToolingObstaclesWithSameToolAndErrorTextShareOneDefectItem(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
+	for _, rel := range []string{"tools/tillr-run/shims/bin/go", "tools/tillr-run/shims/lib/go.sh"} {
+		if err := os.MkdirAll(filepath.Join(f.root, filepath.Dir(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.root, rel), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
@@ -592,6 +606,15 @@ func TestToolingObstaclesWithSameToolAndErrorTextShareOneDefectItem(t *testing.T
 func TestRaisingItemDispatchedAgainInPassAfterDefectLands(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/foo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "tools/foo/bar.go"), []byte("package foo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "add", "tools/foo/bar.go")
+	runGit(t, f.root, "commit", "-qm", "add broken tool")
+	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", "HEAD"))
 	l.gatePolicy.LaneBase = "tip"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
@@ -609,7 +632,7 @@ func TestRaisingItemDispatchedAgainInPassAfterDefectLands(t *testing.T) {
 				if err := os.MkdirAll(filepath.Join(target, "tools/foo"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(target, "tools/foo/bar.go"), []byte("package foo\n"), 0644); err != nil {
+				if err := os.WriteFile(filepath.Join(target, "tools/foo/bar.go"), []byte("package foo\n// fixed\n"), 0644); err != nil {
 					t.Fatal(err)
 				}
 				runGit(t, target, "add", "tools/foo/bar.go")
@@ -739,4 +762,86 @@ func (s *captureReplayChecksSteps) Replay(ctx context.Context, c Candidate, rev 
 		s.onReplay(checks)
 	}
 	return s.Steps.(ReplayStep).Replay(ctx, c, rev, checks)
+}
+
+// TestConsumerRepoToolingObstacleHoldsForOperatorWithoutFilingDefect verifies that a
+// tooling obstacle naming paths absent from the operated repository (such as tools/tillr-gate
+// in a consumer repo) holds the item for operator triage instead of filing an unactionable
+// defect-* item.
+func TestConsumerRepoToolingObstacleHoldsForOperatorWithoutFilingDefect(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	id := fileFixtureRequestWith(t, f, "Consumer request hitting installed gate fault\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	steps := &obstacleRequestSteps{t: t, f: f, report: func(req run.Request) (string, *landingOffer) {
+		return wrapExtractedReport(req.RunID, "OBSTACLE: tooling\nCOMMAND: tillr-gate check\nEVIDENCE:\nopen /tmp/tc-123-1: no such file or directory\nPATHS: tools/tillr-gate\nRESULT: blocked\n"), nil
+	}}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 5 && len(steps.runs) == 0; i++ {
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var defects, edges int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id = ?`, id).Scan(&edges); err != nil {
+			return err
+		}
+		if defects != 0 || edges != 0 {
+			t.Fatalf("defects=%d edges=%d, want 0/0", defects, edges)
+		}
+		waiting, _, err := item.ReadWaitingOn(r, id)
+		if err != nil {
+			return err
+		}
+		if waiting != nil && strings.HasPrefix(waiting.Waiter, "item:defect-") {
+			t.Fatalf("item waiting on defect item %+v, want operator hold", waiting)
+		}
+		active, _, err := obstacles.Read(r)
+		if err != nil {
+			return err
+		}
+		hold, ok := active[id]
+		if !ok || hold.ReasonCode() != ReasonObstacleTooling || hold.Mover != "operator" {
+			t.Fatalf("active hold = %+v (ok=%v), want %s with mover=operator", hold, ok, ReasonObstacleTooling)
+		}
+		return nil
+	})
+}
+
+func TestRouteObstacleToolingMissingPathsHoldsForOperator(t *testing.T) {
+	steps := &obstacleSteps{}
+	f, l, work := obstacleFixture(t, steps, "item-a")
+	report := "OBSTACLE: tooling\nCOMMAND: tillr-gate check\nEVIDENCE:\noffer-check failed\nPATHS: tools/tillr-gate\nRESULT: blocked\n"
+	settleReport(t, f, l, work, report)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var defects int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if defects != 0 {
+			t.Fatalf("defects=%d, want 0", defects)
+		}
+		active, _, err := obstacles.Read(r)
+		if err != nil {
+			return err
+		}
+		hold, ok := active["item-a"]
+		if !ok || hold.ReasonCode() != ReasonObstacleTooling || hold.Mover != "operator" {
+			t.Fatalf("active hold = %+v (ok=%v), want %s with mover=operator", hold, ok, ReasonObstacleTooling)
+		}
+		return nil
+	})
 }

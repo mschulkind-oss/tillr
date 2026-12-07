@@ -110,3 +110,47 @@ func TestRouteObstacleDecoupledHeavyChecks(t *testing.T) {
 		t.Fatalf("release mode = (replayed=%v repaired=%v handled=%v), want (true, false, true)", replayed, repaired, handled)
 	}
 }
+
+func TestRouteObstacleToolingMissingPathsHoldsForOperator(t *testing.T) {
+	t.Parallel()
+	var held, abandoned, filed, heldBehind bool
+	out := RouteObstacle(context.Background(), RouteInput{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    "run-1",
+		Seat:     "build",
+		Backend:  "pi-build",
+		BaseSHA:  "base",
+		HeadSHA:  "base",
+		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "tillr-gate check", "EVIDENCE": "offer-check failed", "PATHS": "tools/tillr-gate"}},
+	}, RouteDeps{
+		HasRequestWords:   func(context.Context, string) bool { return false },
+		ToolingPathsExist: func(context.Context, Obstacle) bool { return false },
+		RecordObstacleHold: func(context.Context, Obstacle) error {
+			held = true
+			return nil
+		},
+		AbandonFromBase: func(context.Context, string, string, string, string, string) string {
+			abandoned = true
+			return ""
+		},
+		FileDefectItem: func(context.Context, string, Obstacle) (string, error) {
+			filed = true
+			return "defect-should-not-file", nil
+		},
+		HoldBehindDefect: func(context.Context, string, string) error {
+			heldBehind = true
+			return nil
+		},
+		Reportf: func(string, ...any) {},
+	})
+	if !out.Handled || out.Err != nil {
+		t.Fatalf("RouteObstacle(tooling missing paths) = %+v, want Handled=true, Err=nil", out)
+	}
+	if !held || !abandoned {
+		t.Fatalf("held=%v abandoned=%v, want both true", held, abandoned)
+	}
+	if filed || heldBehind {
+		t.Fatalf("filed=%v heldBehind=%v, want both false", filed, heldBehind)
+	}
+}

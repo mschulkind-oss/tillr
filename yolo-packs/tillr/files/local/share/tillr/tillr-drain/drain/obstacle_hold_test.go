@@ -308,6 +308,12 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 func TestRequestToolingDefect(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/tillr-drain/drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "tools/tillr-drain/drain/slow_test.go"), []byte("package drain\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err

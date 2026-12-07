@@ -135,6 +135,9 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		HoldBehindDefect: func(ctx context.Context, defectID, command string) error {
 			return l.holdBehindDefect(ctx, candidate, defectID, command)
 		},
+		ToolingPathsExist: func(_ context.Context, obs Obstacle) bool {
+			return l.toolingPathsExistInRepo(obs, lane)
+		},
 		AreHeavyPostMergeChecks: l.allHeavyPostMergeChecks,
 		FileBestEffortHeavyRepair: func(ctx context.Context, baseSHA string, checks []string, evidence string) error {
 			heavyChecks := make([]HeavyCheck, 0, len(checks))
