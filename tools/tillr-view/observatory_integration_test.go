@@ -241,11 +241,12 @@ func seedRealisticObservatoryStore(tb testing.TB, now time.Time) observatoryFixt
 		}
 	}
 
-	// Seed a live active drain session newer than the old stop event.
+	// Seed a live active drain session newer than the old stop event, with at least
+	// hangGuard headroom so startup and request latency cannot expire the 2s heartbeat window.
 	refreshNow := time.Now().UTC()
 	sessionStart := refreshNow.Add(-30 * time.Minute).UnixMilli()
-	sessionRefresh := refreshNow.UnixMilli()
-	sessionNext := refreshNow.Add(60 * time.Second).UnixMilli()
+	sessionRefresh := refreshNow.Add(hangGuard).UnixMilli()
+	sessionNext := refreshNow.Add(hangGuard + 60*time.Second).UnixMilli()
 	if _, err := tx.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at, ended_at)
 		VALUES ('sess-live-integ', ?, ?, ?, NULL)`, sessionStart, sessionRefresh, sessionNext); err != nil {
 		tb.Fatalf("inserting live drain session: %v", err)
