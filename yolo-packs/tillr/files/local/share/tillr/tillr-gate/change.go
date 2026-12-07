@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 )
@@ -17,7 +18,7 @@ import (
 // ChangeKind is the record kind the change face emits and `plan` reads. It is an input to
 // the gate rather than an event: a change is a fact about a commit range, so appending it
 // would claim a state transition that does not exist.
-const ChangeKind = "gate.change"
+const ChangeKind = gate.ChangeKind
 
 func init() {
 	// The change record had exactly one producer, and it was the loop's Python. Declaring

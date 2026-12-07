@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/mschulkind-oss/tillr-gate/gate"
 )
 
 const goBuildEvidenceEnv = "TILLR_GO_BUILD_EVIDENCE_OUT"
@@ -11,19 +13,10 @@ const goBuildEvidenceEnv = "TILLR_GO_BUILD_EVIDENCE_OUT"
 const goAffectedEvidenceEnv = "TILLR_GO_AFFECTED_EVIDENCE_OUT"
 
 // GoBuildModule separates module reuse from the Go command's result cache.
-// No package inventory is claimed when a remembered module bypasses Go.
-type GoBuildModule struct {
-	Module    string               `json:"module"`
-	Execution string               `json:"execution"`
-	Mode      string               `json:"mode,omitempty"`
-	Discovery string               `json:"discovery,omitempty"`
-	Packages  *[]GoPackageEvidence `json:"packages,omitempty"`
-}
+type GoBuildModule = gate.GoBuildModule
 
-type GoPackageEvidence struct {
-	ImportPath string `json:"import_path"`
-	TestCache  string `json:"test_cache"`
-}
+// GoPackageEvidence records one Go package's test cache status.
+type GoPackageEvidence = gate.GoPackageEvidence
 
 func goBuildEvidencePath(dir string) string {
 	file, err := os.CreateTemp(dir, "go-build-evidence-*.json")

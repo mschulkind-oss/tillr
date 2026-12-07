@@ -3,15 +3,12 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-gate/gate"
 )
 
-// A ref need is spelled ref:<full local ref or single-* fetch pattern>. Bare paths retain the
-// legacy registry's checkout/error contract; ref needs describe optional resources.
-// Each missing ref is reported with the fetch that creates it in this clone.
-type MissingNeed struct {
-	Need    string `json:"need"`
-	Command string `json:"command"`
-}
+// MissingNeed describes a declared ref need that is absent from the clone.
+type MissingNeed = gate.MissingNeed
 
 type refInput struct {
 	Ref    string

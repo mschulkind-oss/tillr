@@ -422,6 +422,16 @@
       "tools/tillr/heavy/status.go"
     ]
   },
+  "github.com/mschulkind-oss/tillr-gate/gate": {
+    "read_tests": {
+      "tools/tillr-gate/contract/": [
+        "TestContractGatePackageDecodesExamples"
+      ]
+    },
+    "reads": [
+      "tools/tillr-gate/contract/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-gate/goaffected": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-cli": [

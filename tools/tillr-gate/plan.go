@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 )
@@ -16,7 +17,7 @@ import (
 // PlanKind is the record kind the plan face emits. It is a stdout record kind, never an
 // event: a plan is a function of a change and a registry, so appending it would claim a
 // state transition that does not exist.
-const PlanKind = "gate.plan"
+const PlanKind = gate.PlanKind
 
 // Version is the producer version every record this binary emits carries.
 const Version = "0.1.0"
@@ -30,83 +31,17 @@ func init() {
 	}
 }
 
-// Change is the `gate.change` payload: the change a plan is computed for. `Subject` is
-// the candidate or item the change belongs to, and is carried through to the plan's
-// envelope rather than into its payload.
-type Change struct {
-	HeadSHA         string   `json:"head_sha,omitempty"`
-	BaseSHA         string   `json:"base_sha"`
-	UpstreamBaseSHA string   `json:"upstream_base_sha,omitempty"`
-	TreeSHA         string   `json:"tree_sha"`
-	ChangedPaths    []string `json:"changed_paths"`
-	Subject         string   `json:"subject,omitempty"`
-}
+// Change is the `gate.change` payload: the change a plan is computed for.
+type Change = gate.Change
 
 // PlanCheck is one planned step as the plan record carries it.
-//
-// The design's six fields are the ones a runner needs to execute and serialize the step.
-// The rest are what the registry declares and a command list cannot spell -- the
-// environment a suite needs, the environment it must not inherit, the checkout it needs,
-// its tier, whether it runs alone, and the flag that plans it when no path does. A plan
-// that dropped them would attest less than the gate it replaces while binding a digest.
-type PlanCheck struct {
-	DeclarationDigest string `json:"declaration_digest,omitempty"`
+type PlanCheck = gate.PlanCheck
 
-	Scope               string            `json:"scope,omitempty"`
-	BudgetMS            int               `json:"budget_ms,omitempty"`
-	Tools               []string          `json:"tools,omitempty"`
-	Remember            *bool             `json:"remember,omitempty"`
-	CheckID             string            `json:"check_id"`
-	Command             []string          `json:"command"`
-	TimeoutMS           int               `json:"timeout_ms"`
-	Reads               []string          `json:"reads"`
-	Writes              []string          `json:"writes"`
-	DependsOn           []string          `json:"depends_on"`
-	Kind                string            `json:"kind"`
-	Label               string            `json:"label"`
-	Env                 map[string]string `json:"env"`
-	Drop                []string          `json:"drop"`
-	Needs               []string          `json:"needs"`
-	OutsideInputs       []string          `json:"outside_inputs,omitempty"`
-	Tier                string            `json:"tier"`
-	Environment         string            `json:"environment,omitempty"`
-	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
-	Exclusive           bool              `json:"exclusive"`
-	ExclusiveReason     string            `json:"exclusive_reason"`
-	Forced              string            `json:"forced"`
-
-	// Observation sources are supplied by the runner, never serialized in a plan.
-	watchdog         *watchSources
-	stallDetector    string
-	measureLanding   bool
-	profileCollector *slownessProfileCollector
-}
-
-// PlanInProcess is one in-process check the plan owes: a check the gate runs as its own
-// code, which a plan of commands cannot spell. It is carried so `run` can refuse the plan
-// rather than silently omit the check -- a verdict that dropped a check would assert a
-// transition that did not happen (the next-steps ruling's A-INPROCESS).
-//
-// An in-process check that selects nothing is owed by every change, the way a `forced`
-// declaration is: the gate's own-code checks are not a function of the diff.
-type PlanInProcess struct {
-	CheckID string `json:"check_id"`
-	Kind    string `json:"kind"`
-	Label   string `json:"label"`
-	Tier    string `json:"tier,omitempty"`
-}
+// PlanInProcess is one in-process check the plan owes.
+type PlanInProcess = gate.PlanInProcess
 
 // PlanPayload is the `gate.plan` payload.
-type PlanPayload struct {
-	PlanID          string          `json:"plan_id"`
-	BaseSHA         string          `json:"base_sha"`
-	UpstreamBaseSHA string          `json:"upstream_base_sha,omitempty"`
-	TreeSHA         string          `json:"tree_sha"`
-	RegistryDigest  string          `json:"registry_digest"`
-	ForkPackages    []string        `json:"fork_packages,omitempty"`
-	Checks          []PlanCheck     `json:"checks"`
-	InProcess       []PlanInProcess `json:"in_process"`
-}
+type PlanPayload = gate.PlanPayload
 
 // Plan computes the plan record for one change against one registry.
 //

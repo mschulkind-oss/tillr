@@ -65,11 +65,13 @@ func TestCanceledCheckRemovesPrivateTmp(t *testing.T) {
 	ready := filepath.Join(dir, "ready")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
 		for i := 0; i < 500; i++ {
 			if _, err := os.Stat(ready); err == nil {
 				break
 			}
-			time.Sleep(20 * time.Millisecond)
+			<-ticker.C
 		}
 		// Negative control: the file existed in $TMPDIR while the check ran.
 		if b, _ := os.ReadFile(ready); len(b) > 0 {
@@ -80,8 +82,8 @@ func TestCanceledCheckRemovesPrivateTmp(t *testing.T) {
 		cancel()
 	}()
 	sources := &watchSources{Context: ctx}
-	runCheck(PlanCheck{CheckID: "c", Scope: "change", watchdog: sources,
-		Command: []string{"sh", "-c", `echo w > "$TMPDIR/work"; echo "$TMPDIR" > ` + ready + `; sleep 60 & wait`}}, dir, dir, 0)
+	runCheckWithOptions(PlanCheck{CheckID: "c", Scope: "change",
+		Command: []string{"sh", "-c", `echo w > "$TMPDIR/work"; echo "$TMPDIR" > ` + ready + `; sleep 60 & wait`}}, dir, dir, 0, RunOptions{watchdog: sources}, nil)
 	if _, err := os.Stat(filepath.Join(dir, "control-failed")); err == nil {
 		t.Fatal("file written in $TMPDIR was not present during execution")
 	}

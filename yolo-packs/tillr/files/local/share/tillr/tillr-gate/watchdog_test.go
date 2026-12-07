@@ -56,7 +56,7 @@ func TestCPUSourceReachesLogsAndVerdicts(t *testing.T) {
 			sources := &watchSources{Sample: func(int, *os.File) (watchSample, error) {
 				return watchSample{CPUSource: source, CPUTimeMS: 42}, nil
 			}, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
-			outcome := runCheck(PlanCheck{CheckID: "source", Scope: "change", Command: []string{"true"}, watchdog: sources}, dir, dir, 0)
+			outcome := runCheckWithOptions(PlanCheck{CheckID: "source", Scope: "change", Command: []string{"true"}}, dir, dir, 0, RunOptions{watchdog: sources}, nil)
 			if outcome.Result != ResultPass || outcome.CPUSource != source {
 				t.Fatalf("source absent from verdict: %+v", outcome)
 			}
@@ -203,9 +203,9 @@ func TestProgressingCheckOutlivesEveryTarget(t *testing.T) {
 					return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, nil
 				},
 			}
-			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 2, watchdog: sources,
+			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 2,
 				Command: []string{"python3", "-c", "import os,sys\nfor line in sys.stdin:\n print(line.strip(),flush=True)\n os.write(3,b'x')"}}
-			result := runCheck(check, dir, dir, 0)
+			result := runCheckWithOptions(check, dir, dir, 0, RunOptions{watchdog: sources}, nil)
 			wantResult := ResultPass
 			if tier == "unavailable" {
 				// An unwatched check that exits 0 is an error, never a pass.
@@ -324,7 +324,7 @@ func TestStalledCheckIsKilledAndRecorded(t *testing.T) {
 		},
 	}
 	dir := scratch(t, "watchdog-stall")
-	result := runCheck(PlanCheck{CheckID: "blocked", Scope: "change", Tier: "fast", BudgetMS: 1, watchdog: sources, Command: []string{"python3", "-c", "import signal; signal.pause()"}}, dir, dir, 0)
+	result := runCheckWithOptions(PlanCheck{CheckID: "blocked", Scope: "change", Tier: "fast", BudgetMS: 1, Command: []string{"python3", "-c", "import signal; signal.pause()"}}, dir, dir, 0, RunOptions{watchdog: sources}, nil)
 	if result.Result != ResultStalled || result.SilentSamples != 60 || result.CPUTimeMS != 12 || result.LastOutputLine != "last line" {
 		t.Fatalf("stall facts: %+v", result)
 	}

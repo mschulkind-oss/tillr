@@ -51,11 +51,11 @@ func TestFastTreeCheckCannotInheritGateHandoffs(t *testing.T) {
 	for _, name := range []string{"TILLR_ORDINARY_GATE_TIMING", "TILLR_FAST_TREE_TIMING", "TILLR_GATE_SPANS_OUT", "TILLR_FAST_VERDICT_OUT"} {
 		t.Setenv(name, "parent")
 	}
-	check := PlanCheck{CheckID: "nested-gate", measureLanding: true,
+	check := PlanCheck{CheckID: "nested-gate",
 		Env: map[string]string{"TILLR_FAST_TREE_TIMING": "1"}, Command: []string{"sh", "-c", `
 		test -z "${TILLR_ORDINARY_GATE_TIMING+x}${TILLR_FAST_TREE_TIMING+x}${TILLR_GATE_SPANS_OUT+x}${TILLR_FAST_VERDICT_OUT+x}"
 	`}}
-	if got := runCheck(check, t.TempDir(), t.TempDir(), 0); got.Result != ResultPass || got.Execution != "ran" {
+	if got := runCheckWithOptions(check, t.TempDir(), t.TempDir(), 0, RunOptions{measureLanding: true}, nil); got.Result != ResultPass || got.Execution != "ran" {
 		t.Fatalf("fast tree check inherited a parent handoff: %+v", got)
 	}
 }
@@ -64,8 +64,8 @@ func TestGoBuildEvidenceIsPrivateToTheCheckInvocation(t *testing.T) {
 	root, logs := t.TempDir(), t.TempDir()
 	inherited := filepath.Join(root, "inherited.json")
 	t.Setenv(goBuildEvidenceEnv, inherited)
-	check := PlanCheck{CheckID: "go-build", measureLanding: true, Command: []string{"sh", "-c", `printf '%s\n' '[{"module":"tools/fixture","execution":"ran","mode":"compile-only","packages":[{"import_path":"fixture/tool","test_cache":"hit"}]},{"module":"tools/reused","execution":"reused"}]' > "$TILLR_GO_BUILD_EVIDENCE_OUT"`}}
-	got := runCheck(check, root, logs, 0)
+	check := PlanCheck{CheckID: "go-build", Command: []string{"sh", "-c", `printf '%s\n' '[{"module":"tools/fixture","execution":"ran","mode":"compile-only","packages":[{"import_path":"fixture/tool","test_cache":"hit"}]},{"module":"tools/reused","execution":"reused"}]' > "$TILLR_GO_BUILD_EVIDENCE_OUT"`}}
+	got := runCheckWithOptions(check, root, logs, 0, RunOptions{measureLanding: true}, nil)
 	if got.Result != ResultPass || len(got.GoBuild) != 2 || got.GoBuild[0].Mode != "compile-only" ||
 		got.GoBuild[0].Packages == nil || len(*got.GoBuild[0].Packages) != 1 || (*got.GoBuild[0].Packages)[0].TestCache != "hit" ||
 		got.GoBuild[1].Execution != "reused" || got.GoBuild[1].Packages != nil {
@@ -74,7 +74,7 @@ func TestGoBuildEvidenceIsPrivateToTheCheckInvocation(t *testing.T) {
 	// A nonpass still contributes inventory, without changing classification.
 	for exit, result := range map[string]string{"1": ResultFail, "4": ResultError} {
 		check.Command = []string{"sh", "-c", `printf '%s\n' '[{"module":"tools/fixture","execution":"ran","mode":"compile-only","discovery":"partial","packages":[{"import_path":"fixture/tool","test_cache":"not-started"}]}]' > "$TILLR_GO_BUILD_EVIDENCE_OUT"; exit ` + exit}
-		got = runCheck(check, root, logs, 0)
+		got = runCheckWithOptions(check, root, logs, 0, RunOptions{measureLanding: true}, nil)
 		if got.Result != result || len(got.GoBuild) != 1 || got.GoBuild[0].Discovery != "partial" ||
 			got.GoBuild[0].Packages == nil || len(*got.GoBuild[0].Packages) != 1 || (*got.GoBuild[0].Packages)[0].TestCache != "not-started" {
 			t.Fatalf("exit %s: partial discovery evidence not transferred: %+v", exit, got)
@@ -82,7 +82,7 @@ func TestGoBuildEvidenceIsPrivateToTheCheckInvocation(t *testing.T) {
 	}
 	// A runner paired with an older check gets missing evidence, not a stale hit.
 	check.Command = []string{"true"}
-	got = runCheck(check, root, logs, 0)
+	got = runCheckWithOptions(check, root, logs, 0, RunOptions{measureLanding: true}, nil)
 	if got.Result != ResultPass || got.GoBuild != nil {
 		t.Fatalf("absent package evidence must not be fabricated: %+v", got)
 	}
@@ -96,8 +96,8 @@ func TestGoBuildEvidenceIsPrivateToTheCheckInvocation(t *testing.T) {
 
 func TestCheckTimingRecordsStartWithoutFinishOnSignal(t *testing.T) {
 	root, logs := t.TempDir(), t.TempDir()
-	runCheck(PlanCheck{CheckID: "finished-check", measureLanding: true, Command: []string{"true"}}, root, logs, 0)
-	runCheck(PlanCheck{CheckID: "signaled-check", measureLanding: true, Command: []string{"sh", "-c", "kill -TERM $$"}}, root, logs, 1)
+	runCheckWithOptions(PlanCheck{CheckID: "finished-check", Command: []string{"true"}}, root, logs, 0, RunOptions{measureLanding: true}, nil)
+	runCheckWithOptions(PlanCheck{CheckID: "signaled-check", Command: []string{"sh", "-c", "kill -TERM $$"}}, root, logs, 1, RunOptions{measureLanding: true}, nil)
 
 	raw, err := os.ReadFile(filepath.Join(logs, "gate.checks.jsonl"))
 	if err != nil {
@@ -129,9 +129,9 @@ func TestGoAffectedEvidenceIsPrivateAndKeepsOutputAndFailure(t *testing.T) {
 	inherited := filepath.Join(root, "inherited.json")
 	t.Setenv(goAffectedEvidenceEnv, inherited)
 	body := `{"mode":"go-affected","packages":[{"import_path":"p/a","cached":false,"shards":3,"cached_shards":1}]}`
-	check := PlanCheck{CheckID: "go-affected", measureLanding: true, Command: []string{"sh", "-c",
+	check := PlanCheck{CheckID: "go-affected", Command: []string{"sh", "-c",
 		`echo marker-stdout; printf '%s' '` + body + `' > "$TILLR_GO_AFFECTED_EVIDENCE_OUT"; exit 1`}}
-	got := runCheck(check, root, logs, 0)
+	got := runCheckWithOptions(check, root, logs, 0, RunOptions{measureLanding: true}, nil)
 	if got.Result != ResultFail || string(got.GoAffected) != body {
 		t.Fatalf("go-affected evidence not carried beside a failure: %+v", got)
 	}

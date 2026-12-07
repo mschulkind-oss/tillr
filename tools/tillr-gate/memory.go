@@ -527,7 +527,7 @@ func annotateMemory(outcome *VerdictCheck, pass, fail *storedResult, remembered 
 		outcome.Memory = "failed"
 	}
 }
-func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (VerdictCheck, error) {
+func (memory *treeMemory) run(check PlanCheck, root, logs string, index int, options RunOptions) (VerdictCheck, error) {
 	_, missing, err := resolveRefNeeds(check, root)
 	if err != nil {
 		failed := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.CheckCommand, ProcessError: true})
@@ -544,14 +544,14 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 			return VerdictCheck{CheckID: check.CheckID, Result: verdictWord(failed)}, err
 		}
 		if reason != "" {
-			outcome := runCheck(check, root, logs, index)
+			outcome := runCheckWithOptions(check, root, logs, index, options, nil)
 			outcome.Memory, outcome.UnboundPath = "not remembered", reason
 			_, err := memory.refreshBinding(root)
 			return outcome, err
 		}
 	}
 	if check.Scope != "tree" || check.Remember != nil && !*check.Remember {
-		outcome := runCheck(check, root, logs, index)
+		outcome := runCheckWithOptions(check, root, logs, index, options, nil)
 		if memory != nil {
 			if _, err := memory.refreshBinding(root); err != nil {
 				return outcome, err
@@ -561,7 +561,7 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 	}
 	outcome := VerdictCheck{CheckID: check.CheckID, Result: ResultError}
 	if path := memory.currentBinding().unboundPath(check.Reads); path != "" {
-		outcome = runCheck(check, root, logs, index)
+		outcome = runCheckWithOptions(check, root, logs, index, options, nil)
 		outcome.Memory = "not remembered"
 		outcome.UnboundPath = path
 		// Subsequent checks see changes made by this command too.
@@ -588,7 +588,7 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 		})
 		if cached.Outcome == checkresult.Pass {
 			outcome.Result = verdictWord(cached)
-			if check.measureLanding {
+			if options.measureLanding {
 				outcome.Execution = executionReused
 			}
 			annotateMemory(&outcome, pass, fail, true)
@@ -599,7 +599,7 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 			return outcome, nil
 		}
 	}
-	outcome = runCheckWithPriorFail(check, root, logs, index, fail)
+	outcome = runCheckWithOptions(check, root, logs, index, options, fail)
 	outcome.Fingerprint = key
 	state, err := memory.refreshBinding(root)
 	if err != nil {

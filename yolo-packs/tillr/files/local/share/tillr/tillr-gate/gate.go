@@ -137,7 +137,7 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 	}
 	defer whole.Close()
 
-	sources := sourcesFor(PlanCheck{watchdog: program.watchdog})
+	sources := sourcesFor(program.watchdog)
 	cmd := sources.Command(program.Command)
 	cmd.Dir = root
 	fastPath := os.Getenv("TILLR_FAST_VERDICT_OUT")

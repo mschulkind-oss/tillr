@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
 	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -31,7 +32,7 @@ import (
 // VerdictKind is the record kind the run face emits. Like the plan it is a stdout record
 // kind, never an event: a verdict is a function of a plan and a tree, so appending it
 // would claim a state transition that does not exist.
-const VerdictKind = "gate.verdict"
+const VerdictKind = gate.VerdictKind
 
 func init() {
 	if err := event.Register(VerdictKind, "gate"); err != nil {
@@ -43,71 +44,23 @@ func init() {
 // absent. It is neither a pass nor a failure, and does not block the run.
 // `error` means the judge itself could not run, so the candidate was not judged.
 const (
-	ResultUnavailable   = "unavailable"
-	ResultDisabled      = "disabled"
-	ResultPass          = "pass"
-	ResultPassInherited = "pass-inherited"
-	ResultInherited     = "inherited"
-	ResultFail          = "fail"
-	ResultSkipped       = "skipped: no changed path is read"
-	ResultError         = "error"
-	ResultStalled       = "stalled"
-	// ResultOverBudget means a fast tree check must be judged by the heavy run.
-	// It is neither a pass that can be remembered nor a candidate failure.
-	ResultOverBudget = "over-budget"
+	ResultUnavailable   = gate.ResultUnavailable
+	ResultDisabled      = gate.ResultDisabled
+	ResultPass          = gate.ResultPass
+	ResultPassInherited = gate.ResultPassInherited
+	ResultInherited     = gate.ResultInherited
+	ResultFail          = gate.ResultFail
+	ResultSkipped       = gate.ResultSkipped
+	ResultError         = gate.ResultError
+	ResultStalled       = gate.ResultStalled
+	ResultOverBudget    = gate.ResultOverBudget
 )
 
-// InheritedFailure records one check that failed on both the candidate and the trunk tip,
-// with the tip commit and output that acquitted the candidate.
-type InheritedFailure struct {
-	CheckID string `json:"check_id"`
-	TipSHA  string `json:"tip_sha,omitempty"`
-	LogRef  string `json:"log_ref,omitempty"`
-	Output  string `json:"output,omitempty"`
-}
+// InheritedFailure records one check that failed on both the candidate and the trunk tip.
+type InheritedFailure = gate.InheritedFailure
 
-// VerdictCheck is one check's outcome as the verdict carries it: what ran, how it came
-// out, how long it took, and where its output is. `LogRef` is the path of a file that
-// holds the check's own words -- a planned check's stdout and stderr, or the bounded
-// triage the gate program's output was reduced to -- so a red verdict can be read rather
-// than re-run.
-type VerdictCheck struct {
-	MissingNeeds  []MissingNeed `json:"missing_needs,omitempty"`
-	OutsideInputs []string      `json:"outside_inputs,omitempty"`
-	// Memory describes result reuse without changing the pass/fail/error contract.
-	Memory      string `json:"memory,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	PassTime    string `json:"pass_time,omitempty"`
-	FailTime    string `json:"fail_time,omitempty"`
-	PassLogRef  string `json:"pass_log_ref,omitempty"`
-	FailLogRef  string `json:"fail_log_ref,omitempty"`
-	RepairItem  string `json:"repair_item,omitempty"`
-	UnboundPath string `json:"unbound_path,omitempty"`
-	CheckID     string `json:"check_id"`
-	Result      string `json:"result"`
-	Cause       string `json:"cause,omitempty"`
-	DurationMS  int64  `json:"duration_ms"`
-	Execution   string `json:"execution,omitempty"`
-	// WallMS measures this invocation's check step, including the lookup on a
-	// reuse. DurationMS remains the command/watchdog duration used by budgets.
-	WallMS  *int64          `json:"wall_ms,omitempty"`
-	GoBuild []GoBuildModule `json:"go_build,omitempty"`
-	// GoAffected is go-affected's per-package and per-shard cached versus executed
-	// evidence, carried verbatim; it never changes the check's result.
-	GoAffected json.RawMessage `json:"go_affected,omitempty"`
-	// Targets are measurements, never kill deadlines.
-	BudgetMS            int    `json:"budget_ms,omitempty"`
-	OverBudgetMS        int64  `json:"over_budget_ms,omitempty"`
-	StartUnixNano       int64  `json:"start_unix_nano,omitempty"`
-	EndUnixNano         int64  `json:"end_unix_nano,omitempty"`
-	LastOutputLine      string `json:"last_output_line,omitempty"`
-	OutputReadError     string `json:"output_read_error,omitempty"`
-	CPUTimeMS           int64  `json:"cpu_time_ms"`
-	CPUSource           string `json:"cpu_source,omitempty"`
-	SilentSamples       int    `json:"silent_samples,omitempty"`
-	WatchdogUnavailable string `json:"watchdog_unavailable,omitempty"`
-	LogRef              string `json:"log_ref"`
-}
+// VerdictCheck is one check's outcome as the verdict carries it.
+type VerdictCheck = gate.VerdictCheck
 
 // FastTierCapMS is the fast tier's admission cap: the sum of every fast `budget_ms` may
 // not exceed it. `tools/gate/gate_budget.go` declares the same number as LimitMS,
@@ -160,32 +113,11 @@ func wallMS(started time.Time) *int64 {
 }
 
 // VerdictPayload is the `gate.verdict` payload.
-//
-// It binds the plan it ran (`plan_id`), the registry that produced the plan
-// (`registry_digest`), and the tree it examined (`base_sha`, `tree_sha`). Those four are
-// what `land pass` refuses a mismatch on, so a verdict that dropped one would be
-// unusable by the face that consumes it.
-type VerdictPayload struct {
-	VerdictID           string               `json:"verdict_id"`
-	PlanID              string               `json:"plan_id"`
-	RegistryDigest      string               `json:"registry_digest"`
-	BaseSHA             string               `json:"base_sha"`
-	TreeSHA             string               `json:"tree_sha"`
-	Result              string               `json:"result"`
-	Checks              []VerdictCheck       `json:"checks"`
-	WallMS              *int64               `json:"wall_ms,omitempty"`
-	InheritedFailures   []InheritedFailure   `json:"inherited_failures,omitempty"`
-	OutsideInputReports []OutsideInputReport `json:"outside_input_reports,omitempty"`
-}
+type VerdictPayload = gate.VerdictPayload
 
 // OutsideInputReport records a check whose outside_inputs declaration prevented it from
 // refusing a candidate, so callers can report or file work from its output.
-type OutsideInputReport struct {
-	CheckID       string   `json:"check_id"`
-	OutsideInputs []string `json:"outside_inputs"`
-	LogRef        string   `json:"log_ref,omitempty"`
-	Cause         string   `json:"cause,omitempty"`
-}
+type OutsideInputReport = gate.OutsideInputReport
 
 // Run executes a plan in a worktree and returns the verdict record.
 //
@@ -446,17 +378,14 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 			wg.Add(1)
 			go func(index int, check PlanCheck) {
 				defer wg.Done()
-				check.watchdog = options.watchdog
-				check.stallDetector = options.StallDetector
-				check.measureLanding = options.measureLanding
-				check.profileCollector = options.profileCollector
+				checkOpts := options
 				if options.Context != nil {
 					sources := realWatchSources()
-					if check.watchdog != nil {
-						*sources = *check.watchdog
+					if options.watchdog != nil {
+						*sources = *options.watchdog
 					}
 					sources.Context = options.Context
-					check.watchdog = sources
+					checkOpts.watchdog = sources
 				}
 				var outcome VerdictCheck
 				var memoryErr error
@@ -477,7 +406,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 					outcome = VerdictCheck{CheckID: check.CheckID, Result: verdictWord(cancelled)}
 					memoryErr = options.Context.Err()
 				} else {
-					outcome, memoryErr = memory.run(check, root, logs, index)
+					outcome, memoryErr = memory.run(check, root, logs, index, checkOpts)
 				}
 				if options.measureLanding {
 					if outcome.Execution == "" {
@@ -570,16 +499,16 @@ func newVerdict(plan PlanPayload) VerdictPayload {
 // binary that is not on the path -- is `error`, never `fail`: the candidate was not
 // judged, and reading that as a red would isolate a candidate for a missing tool.
 func runCheck(check PlanCheck, root, logDir string, index int) VerdictCheck {
-	return runCheckWithPriorFail(check, root, logDir, index, nil)
+	return runCheckWithOptions(check, root, logDir, index, RunOptions{}, nil)
 }
 
-func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, priorFail *storedResult) VerdictCheck {
+func runCheckWithOptions(check PlanCheck, root, logDir string, index int, options RunOptions, priorFail *storedResult) VerdictCheck {
 	notStarted := classifyCheck(checkresult.Observation{
 		Check:        check.CheckID,
 		Source:       checkresult.CheckCommand,
 		ProcessError: true,
 	})
-	outcome := notRunCheck(check.CheckID, verdictWord(notStarted), check.measureLanding)
+	outcome := notRunCheck(check.CheckID, verdictWord(notStarted), options.measureLanding)
 	if len(check.Command) == 0 {
 		return outcome
 	}
@@ -602,7 +531,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		fmt.Fprintln(logFile, "fast check requires a positive budget_ms; no verdict")
 		return outcome
 	}
-	sources := sourcesFor(check)
+	sources := sourcesFor(options.watchdog)
 	env, stripped := checkEnvWithStripped(check)
 	if tool := commandStrippedTool(check.Command, stripped); tool != "" {
 		cause := toolNotDeclaredCause(tool)
@@ -627,7 +556,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
 	}
 	var evidencePath string
-	if check.measureLanding && check.CheckID == "go-build" {
+	if options.measureLanding && check.CheckID == "go-build" {
 		// The optional sidecar is private to this execution, never a cache input.
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, goBuildEvidenceEnv+"=")
@@ -638,7 +567,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		}
 	}
 	var affectedPath string
-	if check.measureLanding && check.CheckID == "go-affected" {
+	if options.measureLanding && check.CheckID == "go-affected" {
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, goAffectedEvidenceEnv+"=")
 		})
@@ -648,7 +577,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		}
 	}
 	var checkProfilePath string
-	if check.profileCollector != nil {
+	if options.profileCollector != nil {
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
 			return strings.HasPrefix(entry, checkProfileEnv+"=")
 		})
@@ -668,7 +597,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	outcome.StartUnixNano = started.UnixNano()
 	var cpu io.Closer
 	if sources.Sample == nil {
-		sources.Sample, cpu, err = startAccountedCommand(cmd, check.stallDetector)
+		sources.Sample, cpu, err = startAccountedCommand(cmd, options.StallDetector)
 	} else {
 		err = cmd.Start()
 	}
@@ -685,7 +614,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		fmt.Fprintf(logFile, "check %q could not start: %v\n", check.CheckID, err)
 		return outcome
 	}
-	if check.measureLanding {
+	if options.measureLanding {
 		outcome.Execution = executionRan
 		appendCheckTiming(logDir, check.CheckID, started.UnixMilli(), nil)
 	}
@@ -711,7 +640,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	}
 	if checkProfilePath != "" {
 		if cp, ok := readCheckProfileSidecar(checkProfilePath); ok {
-			check.profileCollector.Set(check.CheckID, cp)
+			options.profileCollector.Set(check.CheckID, cp)
 		}
 	}
 	var exitCodePtr *int
@@ -755,7 +684,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 			check.CheckID, state.Unavailable)
 		outcome.Result = ResultError
 	}
-	if check.measureLanding {
+	if options.measureLanding {
 		var waitSignaled bool
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {

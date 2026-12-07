@@ -120,11 +120,11 @@ func realWatchSources() *watchSources {
 		return ticker.C, ticker.Stop
 	}, Command: func(args []string) *exec.Cmd { return exec.Command(args[0], args[1:]...) }}
 }
-func sourcesFor(check PlanCheck) *watchSources {
-	if check.watchdog == nil {
+func sourcesFor(watchdog *watchSources) *watchSources {
+	if watchdog == nil {
 		return realWatchSources()
 	}
-	copy := *check.watchdog
+	copy := *watchdog
 	defaults := realWatchSources()
 	if copy.Now == nil {
 		copy.Now = defaults.Now

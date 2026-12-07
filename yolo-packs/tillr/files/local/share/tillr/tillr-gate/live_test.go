@@ -384,15 +384,14 @@ func TestLiveCheckUnknownClassificationAndTimeoutTarget(t *testing.T) {
 	if err := os.MkdirAll(stallLogs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stallOut := runCheck(PlanCheck{
+	stallOut := runCheckWithOptions(PlanCheck{
 		CheckID:     "live-stall",
 		Scope:       "tree",
 		Tier:        "live",
 		Environment: "staging",
 		TimeoutMS:   5000,
-		watchdog:    sources,
 		Command:     []string{"python3", "-c", "import signal; signal.pause()"},
-	}, root, stallLogs, 0)
+	}, root, stallLogs, 0, RunOptions{watchdog: sources}, nil)
 	stallRes := classifyCheck(checkresult.Observation{
 		Check:  stallOut.CheckID,
 		Source: checkresult.ResultWord,
