@@ -323,15 +323,42 @@ func leaseRulesForCheckout(c Checkout, isROGroup bool) checkoutLeaseRules {
 	return rules
 }
 
+func isReadOnlyJudgeSeat(seat string) bool {
+	return seat == "review" || seat == "compliance"
+}
+
 func sameLeasedReadOnlyGroup(laneRuns []Run, checkout Checkout, hasCheckout bool) bool {
-	if !hasCheckout || checkout.RunID == "" || len(laneRuns) == 0 {
+	if len(laneRuns) == 0 {
+		return false
+	}
+	itemID := laneRuns[0].ItemID
+	if itemID == "" {
+		return false
+	}
+	if !hasCheckout {
+		// Paired post-gate review/compliance or read-only group runs on the same
+		// lane for the same item are not a cross-item lease collision when no
+		// checkout lease is recorded (e.g. after a crash/relaunch).
+		groupID := laneRuns[0].ReadOnlyGroup
+		sameGroup := groupID != ""
+		allJudgeSeats := true
+		for _, r := range laneRuns {
+			if r.ItemID != itemID {
+				return false
+			}
+			if r.ReadOnlyGroup != groupID {
+				sameGroup = false
+			}
+			if !isReadOnlyJudgeSeat(r.Seat) {
+				allJudgeSeats = false
+			}
+		}
+		return sameGroup || allJudgeSeats
+	}
+	if checkout.RunID == "" || (checkout.ItemID != "" && checkout.ItemID != itemID) {
 		return false
 	}
 	groupID := checkout.RunID
-	itemID := laneRuns[0].ItemID
-	if itemID == "" || (checkout.ItemID != "" && checkout.ItemID != itemID) {
-		return false
-	}
 	for _, r := range laneRuns {
 		if r.ReadOnlyGroup != groupID || r.ItemID != itemID {
 			return false

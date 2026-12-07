@@ -494,6 +494,47 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 		})
 	})
 
+	t.Run("paired-post-gate-readers-without-lane-lease", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-review", "in-queue"),
+			item("item-other", "in-queue"),
+			`INSERT INTO lanes (lane_id,state,run_id,leased_until) VALUES ('desk-fast-gate-runtime','idle',NULL,NULL)`,
+			`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('item-review-pgr-landing-1-judge-fresh','item-review','desk-fast-gate-runtime','b','review','running',1,0)`,
+			`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('item-review-pgr-compliance-1-judge-fresh','item-review','desk-fast-gate-runtime','b','compliance','running',1,0)`,
+			readOnlyRun("item-review-pgr-landing-1-judge-fresh", "item-review-pgr-abc-judge", "item-review", "desk-fast-gate-runtime", "0"),
+			readOnlyRun("item-review-pgr-compliance-1-judge-fresh", "item-review-pgr-abc-judge", "item-review", "desk-fast-gate-runtime", "0"),
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := statepartition.AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.GlobalHalt || blast.HasFaults() || !blast.AllowsItem("item-other") {
+				t.Fatalf("expected no faults for paired post-gate readers without lane lease, got %+v", blast)
+			}
+		})
+	})
+
+	t.Run("paired-review-and-compliance-seats-without-read-only-group-or-lease", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-review", "in-queue"),
+			item("item-other", "in-queue"),
+			`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('pgr-review-1','item-review','l1','b','review','running',1,0)`,
+			`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('pgr-compliance-1','item-review','l1','b','compliance','running',1,0)`,
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := statepartition.AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.GlobalHalt || blast.HasFaults() || !blast.AllowsItem("item-other") {
+				t.Fatalf("expected no faults for paired review+compliance runs on same item without lease, got %+v", blast)
+			}
+		})
+	})
+
 	cases := []struct {
 		name  string
 		stmts []string
@@ -549,6 +590,23 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 				run("reader-2", "item-a", "l1", "running"),
 				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "0"),
 				readOnlyRun("reader-2", "grp-a", "item-a", "l1", "0"),
+			},
+		},
+		{
+			name: "distinct-items-without-lane-lease",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				item("item-b", "in-queue"),
+				`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('pgr-review-a','item-a','l1','b','review','running',1,0)`,
+				`INSERT INTO runs (run_id,item_id,lane_id,backend,seat,state,started_at,finished_at) VALUES ('pgr-compliance-b','item-b','l1','b','compliance','running',1,0)`,
+			},
+		},
+		{
+			name: "two-writers-same-item-without-lane-lease",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				run("writer-1", "item-a", "l1", "running"),
+				run("writer-2", "item-a", "l1", "running"),
 			},
 		},
 	}

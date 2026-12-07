@@ -19,6 +19,7 @@ type Reader interface {
 type Run struct {
 	RunID, ItemID, LaneID string
 	ReadOnlyGroup         string // non-empty when an unsettled read_only_runs row binds this run to a group on its item and lane
+	Seat                  string // optional seat name (e.g. "review", "compliance") when runs.seat is present
 }
 
 type roMembership struct {
@@ -149,14 +150,22 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	}
 	runItem := map[string]string{}
 	if have["runs"] {
-		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state FROM runs`, func(rows *sql.Rows) error {
-			var id, item, laneID, state string
-			if err := rows.Scan(&id, &item, &laneID, &state); err != nil {
+		hasSeat, err := hasColumn(r, "runs", "seat")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		seatExpr := `''`
+		if hasSeat {
+			seatExpr = `coalesce(seat,'')`
+		}
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM runs`, func(rows *sql.Rows) error {
+			var id, item, laneID, state, seat string
+			if err := rows.Scan(&id, &item, &laneID, &state, &seat); err != nil {
 				return err
 			}
 			runItem[id] = item
 			if state == "running" {
-				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID})
+				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID, Seat: seat})
 			}
 			return nil
 		}); err != nil {
@@ -419,13 +428,21 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 	}
 	runItem := map[string]string{}
 	if have["runs"] {
-		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state FROM runs WHERE item_id IN (`+ph+`) AND state = 'running'`, func(rows *sql.Rows) error {
-			var id, item, laneID, state string
-			if err := rows.Scan(&id, &item, &laneID, &state); err != nil {
+		hasSeat, err := hasColumn(r, "runs", "seat")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		seatExpr := `''`
+		if hasSeat {
+			seatExpr = `coalesce(seat,'')`
+		}
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM runs WHERE item_id IN (`+ph+`) AND state = 'running'`, func(rows *sql.Rows) error {
+			var id, item, laneID, state, seat string
+			if err := rows.Scan(&id, &item, &laneID, &state, &seat); err != nil {
 				return err
 			}
 			runItem[id] = item
-			s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID})
+			s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID, Seat: seat})
 			return nil
 		}, itemArgs...); err != nil {
 			return Snapshot{}, err
