@@ -1,6 +1,6 @@
 {
   "name": "tillr",
-  "description": "The tillr toolset: eleven `tillr*` binaries on PATH built lazily from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, and the AutoQA design-review handoff.",
+  "description": "The tillr toolset: eleven `tillr*` binaries and `statemap` on PATH built lazily from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
   "contributes": [
     // The toolset's Go tree, delivered whole to ~/.local/share/tillr/<module>. It is a
     // GENERATED copy of tools/tillr* in this repository, produced by
@@ -100,6 +100,13 @@
       "bin": "tillr-watch",
       "via": "pack",
       "from": "programs/tillr-watch",
+      "run": "run"
+    },
+    {
+      "kind": "program",
+      "bin": "statemap",
+      "via": "pack",
+      "from": "programs/statemap",
       "run": "run"
     },
     // The loop's composition skill: how the eight binaries compose across the seven

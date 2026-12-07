@@ -24,6 +24,8 @@ const (
 	MirrorRoot                       = "yolo-packs/tillr/files/local/share/tillr"
 	StatemapModule                   = "statemap"
 	StatemapMirrorRoot               = "yolo-packs/statemap/files/local/share/statemap"
+	StatemapSkillSrc                 = "yolo-packs/statemap/skills/statemap/SKILL.md"
+	TillrStatemapSkillDst            = "yolo-packs/tillr/skills/statemap/SKILL.md"
 	LoopModule                       = "tillr-loop"
 	WorkflowsDir                     = "config/tillr/workflows"
 	WorkflowsMount                   = "workflows"
@@ -737,14 +739,10 @@ func WriteSupportRevision(root string) (string, error) {
 	return rev, nil
 }
 
-// MirrorStatemap mirrors tools/statemap into yolo-packs/statemap/files/local/share/statemap.
+// MirrorStatemap mirrors tools/statemap into both yolo-packs/statemap/files/local/share/statemap
+// and yolo-packs/tillr/files/local/share/tillr/statemap, and syncs the shared statemap skill.
 func MirrorStatemap(root string, stdout io.Writer) error {
 	sourceRel := "tools/" + StatemapModule
-	dest := filepath.Join(root, filepath.FromSlash(StatemapMirrorRoot))
-	if err := CheckDestination(root, dest); err != nil {
-		return err
-	}
-
 	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
 	cmd.Dir = root
 	out, err := cmd.Output()
@@ -768,41 +766,67 @@ func MirrorStatemap(root string, stdout io.Writer) error {
 		}
 	}
 
-	if fi, err := os.Lstat(dest); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			if err := os.Remove(dest); err != nil {
+	dests := []string{
+		filepath.Join(root, filepath.FromSlash(StatemapMirrorRoot)),
+		filepath.Join(root, filepath.FromSlash(MirrorRoot), StatemapModule),
+	}
+	prefix := sourceRel + "/"
+	for _, dest := range dests {
+		if err := CheckDestination(root, dest); err != nil {
+			return err
+		}
+		if fi, err := os.Lstat(dest); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+				if err := os.Remove(dest); err != nil {
+					return err
+				}
+			} else {
+				if err := os.RemoveAll(dest); err != nil {
+					return err
+				}
+			}
+		}
+
+		if len(live) == 0 {
+			continue
+		}
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return err
+		}
+		for _, entry := range live {
+			relFromSource := strings.TrimPrefix(entry.rel, prefix)
+			dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 				return err
 			}
-		} else {
-			if err := os.RemoveAll(dest); err != nil {
+			if err := copyFile(entry.src, dst); err != nil {
 				return err
 			}
+		}
+		if err := RewriteReadmes(dest, stdout); err != nil {
+			return err
+		}
+		if stdout != nil {
+			relDst, _ := filepath.Rel(root, dest)
+			fmt.Fprintf(stdout, "pack-sync: mirrored %s -> %s\n", sourceRel, filepath.ToSlash(relDst))
 		}
 	}
 
-	if len(live) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return err
-	}
-	prefix := sourceRel + "/"
-	for _, entry := range live {
-		relFromSource := strings.TrimPrefix(entry.rel, prefix)
-		dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	skillSrc := filepath.Join(root, filepath.FromSlash(StatemapSkillSrc))
+	if fi, err := os.Stat(skillSrc); err == nil && fi.Mode().IsRegular() {
+		skillDst := filepath.Join(root, filepath.FromSlash(TillrStatemapSkillDst))
+		if err := CheckDestination(root, skillDst); err != nil {
 			return err
 		}
-		if err := copyFile(entry.src, dst); err != nil {
+		if err := os.MkdirAll(filepath.Dir(skillDst), 0o755); err != nil {
 			return err
 		}
-	}
-	if err := RewriteReadmes(dest, stdout); err != nil {
-		return err
-	}
-	if stdout != nil {
-		relDst, _ := filepath.Rel(root, dest)
-		fmt.Fprintf(stdout, "pack-sync: mirrored %s -> %s\n", sourceRel, filepath.ToSlash(relDst))
+		if err := copyFile(skillSrc, skillDst); err != nil {
+			return err
+		}
+		if stdout != nil {
+			fmt.Fprintf(stdout, "pack-sync: synced %s -> %s\n", StatemapSkillSrc, TillrStatemapSkillDst)
+		}
 	}
 	return nil
 }

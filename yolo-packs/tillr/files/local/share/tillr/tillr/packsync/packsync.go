@@ -510,9 +510,107 @@ func CaseWorkflows(root string, candidate bool, stdout io.Writer) error {
 	return nil
 }
 
-// CaseStatemap checks that yolo-packs/statemap/files/local/share/statemap/ matches tools/statemap/
-// and that the statemap pack manifest and executable launcher are present.
+// CaseStatemap checks that both yolo-packs/statemap/files/local/share/statemap/ and
+// yolo-packs/tillr/files/local/share/tillr/statemap/ match tools/statemap/, that both
+// packs' statemap manifests and executable launchers are present, and that the shared
+// statemap skill matches between both packs.
 func CaseStatemap(root string, candidate bool, stdout io.Writer) error {
+	checkStatemapMirror := func(sourceFiles map[string]string, copyDir, label string) error {
+		if fi, err := os.Stat(copyDir); err != nil || !fi.IsDir() {
+			return fmt.Errorf("missing %s: %s\nrun `just pack-sync` to generate it", label, copyDir)
+		}
+		copyFiles, err := files(copyDir)
+		if err != nil {
+			return err
+		}
+		var missing, extra []string
+		for k := range sourceFiles {
+			if _, ok := copyFiles[k]; !ok {
+				missing = append(missing, k)
+			}
+		}
+		for k := range copyFiles {
+			if _, ok := sourceFiles[k]; !ok {
+				extra = append(extra, k)
+			}
+		}
+		sort.Strings(missing)
+		sort.Strings(extra)
+		if len(missing) > 0 || len(extra) > 0 {
+			return fmt.Errorf("%s diverges from tools/statemap/: missing=%v, extra=%v\nrun `just pack-sync`", label, missing, extra)
+		}
+		for _, relative := range sortedKeys(sourceFiles) {
+			copyPath := copyFiles[relative]
+			sym, err := isSymlink(copyPath)
+			if err != nil {
+				return err
+			}
+			if sym {
+				return fmt.Errorf("%s file %s is a symlink; the committed tree must be self-contained", label, relative)
+			}
+			srcExec, err := executable(sourceFiles[relative])
+			if err != nil {
+				return err
+			}
+			dstExec, err := executable(copyPath)
+			if err != nil {
+				return err
+			}
+			if srcExec != dstExec {
+				return fmt.Errorf("%s file %s has a different exec bit from the source: run `just pack-sync`", label, relative)
+			}
+			sourceBytes, err := os.ReadFile(sourceFiles[relative])
+			if err != nil {
+				return err
+			}
+			expected := mirroredBytes(relative, sourceBytes)
+			actual, err := os.ReadFile(copyPath)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(expected, actual) {
+				return fmt.Errorf("%s file %s diverges from its source: run `just pack-sync`", label, relative)
+			}
+		}
+		return nil
+	}
+
+	manifestPath := filepath.Join(root, "yolo-packs", "statemap", "pack.json")
+	if fi, err := os.Stat(manifestPath); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("missing statemap pack manifest: %s", manifestPath)
+	}
+	for _, launcherPath := range []string{
+		filepath.Join(root, "yolo-packs", "statemap", "programs", "statemap", "run"),
+		filepath.Join(root, "yolo-packs", "tillr", "programs", "statemap", "run"),
+	} {
+		if sym, err := isSymlink(launcherPath); err != nil || sym {
+			return fmt.Errorf("missing or symlinked statemap launcher: %s", launcherPath)
+		}
+		if fi, err := os.Stat(launcherPath); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("missing statemap launcher: %s", launcherPath)
+		}
+		if execBit, err := executable(launcherPath); err != nil || !execBit {
+			return fmt.Errorf("%s is not executable; yolo delivers the exec bit", launcherPath)
+		}
+	}
+
+	skillSrc := filepath.Join(root, filepath.FromSlash(packmirror.StatemapSkillSrc))
+	skillSrcBytes, err := os.ReadFile(skillSrc)
+	if err != nil {
+		return fmt.Errorf("missing canonical statemap skill %s: %w", packmirror.StatemapSkillSrc, err)
+	}
+	skillDst := filepath.Join(root, filepath.FromSlash(packmirror.TillrStatemapSkillDst))
+	if sym, err := isSymlink(skillDst); err != nil || sym {
+		return fmt.Errorf("missing or symlinked tillr statemap skill %s: run `just pack-sync`", packmirror.TillrStatemapSkillDst)
+	}
+	skillDstBytes, err := os.ReadFile(skillDst)
+	if err != nil {
+		return fmt.Errorf("missing tillr statemap skill %s: run `just pack-sync`: %w", packmirror.TillrStatemapSkillDst, err)
+	}
+	if !bytes.Equal(skillSrcBytes, skillDstBytes) {
+		return fmt.Errorf("%s diverges from %s: run `just pack-sync`", packmirror.TillrStatemapSkillDst, packmirror.StatemapSkillSrc)
+	}
+
 	if candidate {
 		if stdout != nil {
 			fmt.Fprintln(stdout, "n/a  the statemap pack's tree: a candidate does not carry the generated tree")
@@ -523,79 +621,17 @@ func CaseStatemap(root string, candidate bool, stdout io.Writer) error {
 	if fi, err := os.Stat(source); err != nil || !fi.IsDir() {
 		return fmt.Errorf("missing the canonical source tree: %s", source)
 	}
-	copyDir := filepath.Join(root, filepath.FromSlash(packmirror.StatemapMirrorRoot))
-	if fi, err := os.Stat(copyDir); err != nil || !fi.IsDir() {
-		return fmt.Errorf("missing the statemap pack's copy: %s\nrun `just pack-sync` to generate it", copyDir)
-	}
 	sourceFiles, err := committable(root, packmirror.StatemapModule)
 	if err != nil {
 		return err
 	}
-	copyFiles, err := files(copyDir)
-	if err != nil {
+	if err := checkStatemapMirror(sourceFiles, filepath.Join(root, filepath.FromSlash(packmirror.StatemapMirrorRoot)), "the statemap pack's copy"); err != nil {
 		return err
 	}
-	var missing, extra []string
-	for k := range sourceFiles {
-		if _, ok := copyFiles[k]; !ok {
-			missing = append(missing, k)
-		}
+	if err := checkStatemapMirror(sourceFiles, filepath.Join(copyDir(root), packmirror.StatemapModule), "the tillr pack's statemap copy"); err != nil {
+		return err
 	}
-	for k := range copyFiles {
-		if _, ok := sourceFiles[k]; !ok {
-			extra = append(extra, k)
-		}
-	}
-	sort.Strings(missing)
-	sort.Strings(extra)
-	if len(missing) > 0 || len(extra) > 0 {
-		return fmt.Errorf("the statemap pack's copy diverges from tools/statemap/: missing=%v, extra=%v\nrun `just pack-sync`", missing, extra)
-	}
-	for _, relative := range sortedKeys(sourceFiles) {
-		copyPath := copyFiles[relative]
-		sym, err := isSymlink(copyPath)
-		if err != nil {
-			return err
-		}
-		if sym {
-			return fmt.Errorf("the statemap pack's copy of %s is a symlink; the committed tree must be self-contained", relative)
-		}
-		srcExec, err := executable(sourceFiles[relative])
-		if err != nil {
-			return err
-		}
-		dstExec, err := executable(copyPath)
-		if err != nil {
-			return err
-		}
-		if srcExec != dstExec {
-			return fmt.Errorf("the statemap pack's copy of %s has a different exec bit from the source: run `just pack-sync`", relative)
-		}
-		sourceBytes, err := os.ReadFile(sourceFiles[relative])
-		if err != nil {
-			return err
-		}
-		expected := mirroredBytes(relative, sourceBytes)
-		actual, err := os.ReadFile(copyPath)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(expected, actual) {
-			return fmt.Errorf("the statemap pack's copy of %s diverges from its source: run `just pack-sync`", relative)
-		}
-	}
-	manifestPath := filepath.Join(root, "yolo-packs", "statemap", "pack.json")
-	if fi, err := os.Stat(manifestPath); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("missing statemap pack manifest: %s", manifestPath)
-	}
-	launcherPath := filepath.Join(root, "yolo-packs", "statemap", "programs", "statemap", "run")
-	if fi, err := os.Stat(launcherPath); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("missing statemap launcher: %s", launcherPath)
-	}
-	if execBit, err := executable(launcherPath); err != nil || !execBit {
-		return fmt.Errorf("%s is not executable; yolo delivers the exec bit", launcherPath)
-	}
-	ok(stdout, fmt.Sprintf("the statemap pack delivers %d file(s) matching tools/statemap/", len(sourceFiles)))
+	ok(stdout, fmt.Sprintf("both the statemap pack and the tillr pack deliver %d file(s) matching tools/statemap/ and the shared statemap skill", len(sourceFiles)))
 	return nil
 }
 
@@ -751,13 +787,26 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 		return err
 	}
 	sort.Strings(declared)
-	if len(declared) != len(binNames) {
-		return fmt.Errorf("the manifest's `program` entries and the launchers do not match: declared %v, launchers %v", declared, binNames)
+	expectedDeclared := append(append([]string(nil), binNames...), packmirror.StatemapModule)
+	sort.Strings(expectedDeclared)
+	if len(declared) != len(expectedDeclared) {
+		return fmt.Errorf("the manifest's `program` entries and the launchers do not match: declared %v, launchers %v", declared, expectedDeclared)
 	}
 	for i := range declared {
-		if declared[i] != binNames[i] {
-			return fmt.Errorf("the manifest's `program` entries and the launchers do not match: declared %v, launchers %v", declared, binNames)
+		if declared[i] != expectedDeclared[i] {
+			return fmt.Errorf("the manifest's `program` entries and the launchers do not match: declared %v, launchers %v", declared, expectedDeclared)
 		}
+	}
+	statemapLauncher := filepath.Join(programsDir(root), packmirror.StatemapModule, "run")
+	smRaw, err := os.ReadFile(statemapLauncher)
+	if err != nil {
+		return fmt.Errorf("missing launcher: %s", statemapLauncher)
+	}
+	if !strings.Contains(string(smRaw), "\nbin=statemap\n") {
+		return fmt.Errorf("%s does not set `bin=statemap`", statemapLauncher)
+	}
+	if execBit, err := executable(statemapLauncher); err != nil || !execBit {
+		return fmt.Errorf("%s is not executable; yolo delivers the exec bit", statemapLauncher)
 	}
 	ok(stdout, fmt.Sprintf("the launchers are one body, each naming its module, one per declared program (%d entries)", len(declared)))
 	return nil

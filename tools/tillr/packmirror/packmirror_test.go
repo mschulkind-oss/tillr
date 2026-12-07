@@ -454,6 +454,13 @@ func TestMirrorStatemap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srcDir, "cmd", "statemap", "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	skillSrc := filepath.Join(repo, filepath.FromSlash(StatemapSkillSrc))
+	if err := os.MkdirAll(filepath.Dir(skillSrc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillSrc, []byte("# statemap skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runGit("add", ".")
 
 	var out, errBuf bytes.Buffer
@@ -470,7 +477,25 @@ func TestMirrorStatemap(t *testing.T) {
 		t.Fatalf("mirrored content = %q", string(got))
 	}
 
-	// Removing a source file and re-syncing removes the stale mirrored file.
+	tillrDst := filepath.Join(repo, filepath.FromSlash(MirrorRoot), StatemapModule, "cmd", "statemap", "main.go")
+	gotTillr, err := os.ReadFile(tillrDst)
+	if err != nil {
+		t.Fatalf("read tillr mirrored file: %v", err)
+	}
+	if string(gotTillr) != "package main\nfunc main() {}\n" {
+		t.Fatalf("tillr mirrored content = %q", string(gotTillr))
+	}
+
+	skillDst := filepath.Join(repo, filepath.FromSlash(TillrStatemapSkillDst))
+	gotSkill, err := os.ReadFile(skillDst)
+	if err != nil {
+		t.Fatalf("read tillr synced skill: %v", err)
+	}
+	if string(gotSkill) != "# statemap skill\n" {
+		t.Fatalf("tillr synced skill content = %q", string(gotSkill))
+	}
+
+	// Removing a source file and re-syncing removes the stale mirrored file from both packs.
 	if err := os.Remove(filepath.Join(srcDir, "cmd", "statemap", "main.go")); err != nil {
 		t.Fatal(err)
 	}
@@ -479,5 +504,8 @@ func TestMirrorStatemap(t *testing.T) {
 	}
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
 		t.Fatalf("expected stale mirrored file %s to be removed", dst)
+	}
+	if _, err := os.Stat(tillrDst); !os.IsNotExist(err) {
+		t.Fatalf("expected stale mirrored file %s to be removed", tillrDst)
 	}
 }

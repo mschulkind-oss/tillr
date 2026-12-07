@@ -1,0 +1,149 @@
+package verify
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
+	"github.com/mschulkind-oss/tillr/tools/statemap/export"
+	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
+)
+
+const nonGoSampleSpec = `machine job_queue
+  rationale: Non-Go state machine without package directive.
+
+state pending initial
+state done terminal
+
+event finish
+
+subsystem jobs
+  from pending on finish -> done
+    actor worker
+`
+
+const goSampleSpec = `machine order_flow
+  package orderflow
+  rationale: Sample Go state machine.
+
+state created initial
+state shipped terminal
+
+event ship
+  input  { OrderID string }
+  output { Tracking string }
+
+subsystem shipping
+  from created on ship -> shipped
+    effect ShipOrder
+    actor  warehouse
+`
+
+func writeTestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunNonGitNonGoDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestFile(t, root, "specs/job_queue.sm", nonGoSampleSpec)
+
+	// Without docs/reference or package directive, verify succeeds on spec check alone.
+	res, err := Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !res.OK || len(res.Specs) != 1 || res.Specs[0] != "specs/job_queue.sm" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// With --md-dir, missing Markdown export is caught as drift.
+	res, err = Run(Options{Root: root, MDDir: "docs/states"})
+	if err != nil {
+		t.Fatalf("Run with MDDir: %v", err)
+	}
+	if res.OK || len(res.Findings) != 1 || res.Findings[0].Target != "docs/states/job_queue.md" {
+		t.Fatalf("expected drift for docs/states/job_queue.md, got %+v", res)
+	}
+
+	// Render and write the Markdown file; verify now passes.
+	m, err := spec.ParseFile(filepath.Join(root, "specs/job_queue.sm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdBytes, err := export.RenderMarkdown(m, export.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "docs/states/job_queue.md", string(mdBytes))
+
+	res, err = Run(Options{Root: root, MDDir: "docs/states"})
+	if err != nil {
+		t.Fatalf("Run after writing md: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true, got %+v", res)
+	}
+}
+
+func TestRunWithManifestAndExclude(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestFile(t, root, "pkg/order/order.sm", goSampleSpec)
+	writeTestFile(t, root, "ignored/broken.sm", "machine broken\nstate stuck initial\n")
+
+	m, err := spec.ParseFile(filepath.Join(root, "pkg/order/order.sm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goBytes, err := codegen.GenerateGo(m, codegen.Options{Package: "orderflow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdBytes, err := export.RenderMarkdown(m, export.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pkg/order/custom_gen.go", string(goBytes))
+	writeTestFile(t, root, "docs/order.md", string(mdBytes))
+
+	manifest := `{
+  "exclude": ["ignored/"],
+  "discover": true,
+  "specs": [
+    {
+      "spec": "pkg/order/order.sm",
+      "md": "docs/order.md",
+      "go": "pkg/order/custom_gen.go"
+    }
+  ]
+}`
+	writeTestFile(t, root, ".statemap.json", manifest)
+
+	res, err := Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true, got %+v", res)
+	}
+
+	// Mutate custom_gen.go and verify drift is detected.
+	writeTestFile(t, root, "pkg/order/custom_gen.go", "// drifted\npackage orderflow\n")
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run after drift: %v", err)
+	}
+	if res.OK || len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Target, "custom_gen.go") {
+		t.Fatalf("expected drift finding for custom_gen.go, got %+v", res)
+	}
+}
