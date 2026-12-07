@@ -189,7 +189,11 @@ func TestSingleJobRequestWorkBriefContainsClassifyReport(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
 		return err
 	})
-	fileFixtureRequestWith(t, f, "Implement tools/item-a/built.go.\n", "build", singleWorkerWorkflow, nil, false)
+	reqID := fileFixtureRequestWith(t, f, "Implement tools/item-a/built.go.\n", "build", singleWorkerWorkflow, nil, false)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE request_words SET seat_explicit = 1 WHERE item_id = ?`, reqID)
+		return err
+	})
 
 	classifyReport := "Classify findings: target is repo; touch only tools/item-a/built.go.\nRESULT: done\n"
 	steps := &classifyReportSteps{workflowSteps: base, classifyReport: classifyReport}

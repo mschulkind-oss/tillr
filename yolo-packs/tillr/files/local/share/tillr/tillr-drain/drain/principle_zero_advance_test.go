@@ -3,11 +3,15 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -120,5 +124,46 @@ func TestAdvanceNodePrincipleZeroPromotionOnAttemptOne(t *testing.T) {
 				t.Fatalf("advanced workflow work stage Seat = %+v, want %q", w.Decision.Workflow, tc.wantSeat)
 			}
 		})
+	}
+}
+
+func TestValidateRequestSkipsRoadmapForBlockConflictDesignStep(t *testing.T) {
+	f, l := generatedFixture(t)
+	reqID := fileFixtureRequestWith(t, f, "Implement feature X.\n", "build", item.SingleWorkerWorkflow, nil, false)
+	ctx := context.Background()
+	if err := l.stageLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	target := l.laneTarget("lane-1")
+	base := runGit(t, target, "rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(target, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, "docs/design/example.md"), "# Example\n\nUpdated design.\n")
+	runGit(t, target, "add", "docs/design/example.md")
+	runGit(t, target, "commit", "-qm", "docs: answer definition obstacle")
+	head := runGit(t, target, "rev-parse", "HEAD")
+
+	// A non-conflict design candidate on a Principle-Zero-eligible feature request requires a roadmap touch.
+	detail, err := l.validateRequest(ctx, Candidate{
+		ItemID: reqID, LaneID: "lane-1", Seat: "design", Worktree: target, BaseSHA: base, HeadSHA: head,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(detail, docintake.RequestRoadmapRefusal) {
+		t.Fatalf("non-conflict design candidate detail = %q, want prefix %q", detail, docintake.RequestRoadmapRefusal)
+	}
+
+	// A BlockConflict design candidate answers the definition obstacle without touching the roadmap.
+	detail, err = l.validateRequest(ctx, Candidate{
+		ItemID: reqID, LaneID: "lane-1", Seat: "design", Worktree: target, BaseSHA: base, HeadSHA: head,
+		BlockConflict: &item.Conflict{ConflictID: "conflict-1", ItemID: reqID, ObstacleKind: "definition", WaitingOn: "design"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail != "" {
+		t.Fatalf("BlockConflict design candidate detail = %q, want empty", detail)
 	}
 }

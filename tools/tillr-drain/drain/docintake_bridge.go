@@ -189,6 +189,9 @@ func checkIceboxHold(r *store.Reader, row itemRow, root string, defReady string,
 }
 
 func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error) {
+	if c.BlockConflict != nil {
+		return docintake.ValidateRequest(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+	}
 	return docintake.ValidateRequestForCandidate(ctx, l.cfg.Root, l.cfg.Store, c.ItemID, c.Seat, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
