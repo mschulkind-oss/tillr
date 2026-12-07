@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 func discoverGoModules(root string) ([]string, error) {
@@ -237,6 +238,7 @@ type goListPkg struct {
 	Imports    []string
 	ForTest    string
 	Standard   bool
+	Match      []string
 }
 
 // vetChange is one changed file, as an absolute path, with the absolute directory of the
@@ -400,38 +402,71 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 
 	args := make(map[string][]string, len(targets))
 	skipped := make(map[string]bool)
+	whole := []string{"./..."}
+
+	var toQuery []string
 	for _, mod := range targets {
-		whole := []string{"./..."}
 		if wide[mod] {
 			args[mod] = whole
 			continue
 		}
-		modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
-		ownRaw, err := goListOutput(modDir, env, "./...")
-		if err != nil {
-			args[mod] = whole
-			continue
+		toQuery = append(toQuery, mod)
+	}
+
+	if len(toQuery) > 0 {
+		workers := 6
+		if workers > len(toQuery) {
+			workers = len(toQuery)
 		}
-		own := strings.Fields(string(ownRaw))
-		graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Dir,Imports,ForTest,Standard", "./...")
-		if err != nil {
-			args[mod] = whole
-			continue
+		jobs := make(chan string, len(toQuery))
+		for _, mod := range toQuery {
+			jobs <- mod
 		}
-		graph, err := decodeGoListStream(graphRaw)
-		if err != nil {
-			args[mod] = whole
-			continue
+		close(jobs)
+
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for mod := range jobs {
+					modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
+					graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Dir,Imports,ForTest,Standard,Match", "./...")
+					if err != nil {
+						mu.Lock()
+						args[mod] = whole
+						mu.Unlock()
+						continue
+					}
+					graph, err := decodeGoListStream(graphRaw)
+					if err != nil {
+						mu.Lock()
+						args[mod] = whole
+						mu.Unlock()
+						continue
+					}
+					var own []string
+					for _, n := range graph {
+						if len(n.Match) > 0 && n.ForTest == "" && !strings.Contains(n.ImportPath, " [") && !strings.HasSuffix(n.ImportPath, ".test") {
+							own = append(own, n.ImportPath)
+						}
+					}
+					pkgs, needWhole := affectedVetPackages(graph, own, modDir, changes)
+					mu.Lock()
+					switch {
+					case needWhole || len(pkgs) == len(own):
+						args[mod] = whole
+					case len(pkgs) == 0:
+						skipped[mod] = true
+					default:
+						args[mod] = pkgs
+					}
+					mu.Unlock()
+				}
+			}()
 		}
-		pkgs, needWhole := affectedVetPackages(graph, own, modDir, changes)
-		switch {
-		case needWhole || len(pkgs) == len(own):
-			args[mod] = whole
-		case len(pkgs) == 0:
-			skipped[mod] = true
-		default:
-			args[mod] = pkgs
-		}
+		wg.Wait()
 	}
 	return args, skipped, nil
 }
