@@ -1,0 +1,133 @@
+machine lane
+  package run
+  storage
+    table lanes
+    id_column lane_id
+    state_column retention_state
+    generation_column lease_epoch
+  rationale:
+    Persistent worktree-lease ownership and retention lifecycle on the lanes
+    table (DeclaredLaneMachine in tools/tillr-run/run/zz_generated_lane_machine.go).
+    Zero terminal states; the lanes_sm_delete trigger in
+    tools/tillr-run/run/lane-store.sql restricts deletion to rows in the
+    reclaimable free state.
+
+state free initial reclaimable
+state leased initial
+state retaining-candidate
+state examining
+state preserved
+state reclaiming
+
+event lease
+  input { LaneID string, RunID string, LeaseEpoch int64 }
+
+event release
+  input { LaneID string, LeaseEpoch int64 }
+
+event retain_candidate
+  input { LaneID string, LeaseEpoch int64 }
+
+event examine
+  input { LaneID string, LeaseEpoch int64 }
+
+event preserve
+  input { LaneID string, LeaseEpoch int64 }
+
+event reclaim
+  input { LaneID string, LeaseEpoch int64 }
+
+subsystem lane_store_lifecycle
+  rationale:
+    Every state change increments lease_epoch via compare-and-swap so stale
+    worker exits or reclamation sweeps cannot clobber a newer lease.
+
+  from free on lease -> leased
+    witness "lease_epoch + 1"
+    actor   run_lease
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from free on reclaim -> reclaiming
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from reclaiming on release -> free
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on release -> free
+    witness "lease_epoch + 1"
+    actor   run_lease
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on retain_candidate -> retaining-candidate
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on examine -> examining
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on preserve -> preserved
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on release -> free
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on examine -> examining
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on preserve -> preserved
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on lease -> leased
+    witness "lease_epoch + 1"
+    actor   run_lease
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from examining on release -> free
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from examining on retain_candidate -> retaining-candidate
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from examining on preserve -> preserved
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from examining on lease -> leased
+    witness "lease_epoch + 1"
+    actor   run_lease
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from preserved on release -> free
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from preserved on examine -> examining
+    witness "lease_epoch + 1"
+    actor   drain
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from preserved on lease -> leased
+    witness "lease_epoch + 1"
+    actor   run_lease
+    code    "LeaseLane in tools/tillr-run/run/machines.go"

@@ -1,0 +1,118 @@
+machine run
+  package run
+  storage
+    table runs
+    id_column run_id
+    state_column machine_state
+    generation_column generation
+  rationale:
+    Persistent run execution lifecycle on the runs table, including retry and
+    resume edges out of interrupted and failed states.
+
+state staged initial
+state running initial
+state stopping
+state succeeded terminal
+state failed terminal
+state interrupted terminal
+state cancelled terminal
+
+event start
+  input { RunID string, Generation int64 }
+
+event stop
+  input { RunID string, Generation int64 }
+
+event succeed
+  input { RunID string, Generation int64 }
+
+event fail
+  input { RunID string, Generation int64 }
+
+event interrupt
+  input { RunID string, Generation int64 }
+
+event cancel
+  input { RunID string, Generation int64 }
+
+event resume
+  input { RunID string, Generation int64 }
+
+subsystem run_store_lifecycle
+  rationale:
+    Runs advance through staged, running, and stopping to terminal outcomes,
+    with explicit resume/retry edges from interrupted and failed back to
+    running guarded by generation compare-and-swap.
+
+  from staged on start -> running
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from staged on succeed -> succeeded
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from staged on fail -> failed
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from staged on interrupt -> interrupted
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from staged on cancel -> cancelled
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from running on stop -> stopping
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from running on succeed -> succeeded
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from running on fail -> failed
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from running on interrupt -> interrupted
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from running on cancel -> cancelled
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from stopping on succeed -> succeeded
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from stopping on fail -> failed
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from stopping on interrupt -> interrupted
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from stopping on cancel -> cancelled
+    actor runner
+    code  "Apply in tools/tillr-run/run/apply.go"
+
+  from interrupted on resume -> running
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"
+
+  from failed on resume -> running
+    witness "generation + 1"
+    actor   runner
+    code    "Apply in tools/tillr-run/run/apply.go"

@@ -1,0 +1,143 @@
+machine item
+  storage
+    table items
+    id_column item_id
+    state_column state
+    generation_column generation
+  rationale:
+    Default item lifecycle store machine (parity-checked against
+    DeclaredItemMachine(definition.GitLanding()) in
+    tools/tillr-item/item/machine.go; runtime Go declarations remain
+    dynamically derived from definition.Definition per
+    [D3](../design/tillr-state-machines.md#D3)).
+
+state not-started initial
+state blocked
+state in-queue initial
+state landed terminal
+state resolved-elsewhere terminal
+state closed terminal
+
+event block
+  input { ItemID string, Generation int64 }
+
+event enqueue
+  input { ItemID string, Generation int64 }
+
+event unstart
+  input { ItemID string, Generation int64 }
+
+event land
+  input { ItemID string, Generation int64 }
+
+event resolve_elsewhere
+  input { ItemID string, Generation int64 }
+
+event close
+  input { ItemID string, Generation int64 }
+
+subsystem item_store_lifecycle
+  rationale:
+    Matches the default lifecycle transitions in
+    tools/tillr/definition/landing.json, including receipt-guarded reopen
+    edges out of finished states.
+
+  from not-started on block -> blocked
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from not-started on enqueue -> in-queue
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from not-started on land -> landed
+    witness "generation + 1"
+    actor   land
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from not-started on resolve_elsewhere -> resolved-elsewhere
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from not-started on close -> closed
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from blocked on unstart -> not-started
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from blocked on enqueue -> in-queue
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from blocked on land -> landed
+    witness "generation + 1"
+    actor   land
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from blocked on resolve_elsewhere -> resolved-elsewhere
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from blocked on close -> closed
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from in-queue on unstart -> not-started
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from in-queue on block -> blocked
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from in-queue on land -> landed
+    witness "generation + 1"
+    actor   land
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from in-queue on resolve_elsewhere -> resolved-elsewhere
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from in-queue on close -> closed
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from landed on enqueue -> in-queue
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from resolved-elsewhere on enqueue -> in-queue
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from closed on unstart -> not-started
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from closed on block -> blocked
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"
+
+  from closed on enqueue -> in-queue
+    witness "generation + 1"
+    actor   item_writer
+    code    "DeclaredItemMachine in tools/tillr-item/item/machine.go"

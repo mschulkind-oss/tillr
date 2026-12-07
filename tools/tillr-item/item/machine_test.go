@@ -2,7 +2,9 @@ package item_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -117,5 +119,100 @@ func TestDeclaredItemMachineInstallsTriggersOnFreshStore(t *testing.T) {
 	})
 	if err != nil || n != 3 {
 		t.Fatalf("fresh store has %d state-machine triggers (%v), want 3", n, err)
+	}
+}
+
+func TestDefaultItemMachineMatchesSpecAndSQLiteDDL(t *testing.T) {
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := item.DeclaredItemMachine(d)
+	ddl, err := statemachine.CompileSQLiteDDL(decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlBytes, err := os.ReadFile("item-store.sql")
+	if err != nil {
+		t.Fatalf("reading item-store.sql: %v", err)
+	}
+	sqlText := string(sqlBytes)
+	if !strings.Contains(sqlText, ddl.StateColumn) {
+		t.Errorf("item-store.sql missing state column DDL %q", ddl.StateColumn)
+	}
+	if !strings.Contains(sqlText, ddl.GenerationColumn) {
+		t.Errorf("item-store.sql missing generation column DDL %q", ddl.GenerationColumn)
+	}
+	for _, trig := range ddl.Triggers {
+		if !strings.Contains(sqlText, trig) {
+			t.Errorf("item-store.sql missing trigger:\n%s", trig)
+		}
+	}
+
+	smBytes, err := os.ReadFile("item-store.sm")
+	if err != nil {
+		t.Fatalf("reading item-store.sm: %v", err)
+	}
+	var specEdges [][2]string
+	for _, line := range strings.Split(string(smBytes), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 5 && fields[0] == "from" && fields[2] == "on" && fields[4] == "->" && len(fields) >= 6 {
+			specEdges = append(specEdges, [2]string{fields[1], fields[5]})
+		}
+	}
+	if len(specEdges) != len(decl.Edges) {
+		t.Fatalf("item-store.sm has %d edges, DeclaredItemMachine(GitLanding) has %d", len(specEdges), len(decl.Edges))
+	}
+	for _, e := range specEdges {
+		if _, ok := decl.Edge(e[0], e[1]); !ok {
+			t.Errorf("item-store.sm edge %s -> %s missing from DeclaredItemMachine", e[0], e[1])
+		}
+	}
+}
+
+func TestHoldStoreSQLiteDDLParityAndTriggers(t *testing.T) {
+	ctx := context.Background()
+	decl := item.DeclaredHoldMachine()
+	ddl, err := statemachine.CompileSQLiteDDL(decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlBytes, err := os.ReadFile("hold-store.sql")
+	if err != nil {
+		t.Fatalf("reading hold-store.sql: %v", err)
+	}
+	sqlText := string(sqlBytes)
+	for _, trig := range ddl.Triggers {
+		if !strings.Contains(sqlText, trig) {
+			t.Errorf("hold-store.sql missing trigger:\n%s", trig)
+		}
+	}
+
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "hold.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	exec := func(q string, args ...any) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err })
+	}
+	// Non-initial insert must abort.
+	if err := exec(`INSERT INTO holds (hold_id, item_id, state, generation, cause, authorized_mover, created_at, updated_at) VALUES ('h1', 'i1', 'cleared', 1, 'dependency', 'drain', 1, 1)`); err == nil {
+		t.Fatal("expected BEFORE INSERT trigger to reject non-initial hold state")
+	}
+	// Initial insert succeeds.
+	if err := exec(`INSERT INTO holds (hold_id, item_id, state, generation, cause, authorized_mover, created_at, updated_at) VALUES ('h1', 'i1', 'active', 1, 'dependency', 'drain', 1, 1)`); err != nil {
+		t.Fatalf("initial hold insert failed: %v", err)
+	}
+	// Non-reclaimable delete must abort.
+	if err := exec(`DELETE FROM holds WHERE hold_id = 'h1'`); err == nil {
+		t.Fatal("expected BEFORE DELETE trigger to reject hold delete")
+	}
+	// Terminal escape must abort.
+	if err := exec(`UPDATE holds SET state = 'cleared' WHERE hold_id = 'h1'`); err != nil {
+		t.Fatalf("active -> cleared failed: %v", err)
+	}
+	if err := exec(`UPDATE holds SET state = 'active' WHERE hold_id = 'h1'`); err == nil {
+		t.Fatal("expected BEFORE UPDATE trigger to reject cleared -> active")
 	}
 }

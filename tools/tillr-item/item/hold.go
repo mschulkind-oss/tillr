@@ -43,23 +43,6 @@ func init() {
 	}
 }
 
-// DeclaredHoldMachine returns the state machine governing holds.
-func DeclaredHoldMachine() statemachine.Declaration {
-	return statemachine.Declaration{
-		Table:            "holds",
-		IDColumn:         "hold_id",
-		StateColumn:      "state",
-		GenerationColumn: "generation",
-		States:           []string{HoldStateActive, HoldStateCleared, HoldStateSuperseded},
-		Initial:          []string{HoldStateActive},
-		Terminal:         []string{HoldStateCleared, HoldStateSuperseded},
-		Edges: []statemachine.Edge{
-			{From: HoldStateActive, To: HoldStateCleared},
-			{From: HoldStateActive, To: HoldStateSuperseded},
-		},
-	}
-}
-
 // HoldRecord describes one row in the holds table.
 type HoldRecord struct {
 	HoldID              string

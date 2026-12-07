@@ -1,0 +1,33 @@
+machine hold
+  package item
+  storage
+    table holds
+    id_column hold_id
+    state_column state
+    generation_column generation
+  rationale:
+    Persistent store lifecycle for item holds in the holds table.
+
+state active initial
+state cleared terminal
+state superseded terminal
+
+event clear
+  input { HoldID string, Mover string, InputDigest string }
+
+event supersede
+  input { HoldID string, NewHoldID string }
+
+subsystem hold_store_lifecycle
+  rationale:
+    A hold starts active and transitions atomically via compare-and-swap on
+    generation to cleared (by its authorized mover) or superseded (by a newer
+    hold on the same item_id and cause).
+
+  from active on clear -> cleared
+    actor hold_mover
+    code  "ClearHold in tools/tillr-item/item/hold.go"
+
+  from active on supersede -> superseded
+    actor hold_writer
+    code  "RecordHold in tools/tillr-item/item/hold.go"

@@ -3,7 +3,9 @@ package run_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -334,5 +336,53 @@ func TestInterruptedLaunchAndReapSettleRunAndLaneAtomically(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("ReadTx: %v", err)
+	}
+}
+
+func TestLaneAndRunStoreSQLiteDDLParityAndTriggers(t *testing.T) {
+	for _, tc := range []struct {
+		sqlFile string
+		decl    statemachine.Declaration
+	}{
+		{"lane-store.sql", run.DeclaredLaneMachine()},
+		{"run-store.sql", run.DeclaredRunMachine()},
+	} {
+		ddl, err := statemachine.CompileSQLiteDDL(tc.decl)
+		if err != nil {
+			t.Fatalf("%s CompileSQLiteDDL: %v", tc.sqlFile, err)
+		}
+		sqlBytes, err := os.ReadFile(tc.sqlFile)
+		if err != nil {
+			t.Fatalf("reading %s: %v", tc.sqlFile, err)
+		}
+		sqlText := string(sqlBytes)
+		if !strings.Contains(sqlText, ddl.StateColumn) {
+			t.Errorf("%s missing state column %q", tc.sqlFile, ddl.StateColumn)
+		}
+		for _, trig := range ddl.Triggers {
+			if !strings.Contains(sqlText, trig) {
+				t.Errorf("%s missing trigger:\n%s", tc.sqlFile, trig)
+			}
+		}
+	}
+
+	ctx := context.Background()
+	s := openRunTestStore(t)
+	exec := func(q string, args ...any) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err })
+	}
+	// Undeclared lane insert state aborts.
+	if err := exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch) VALUES ('l-bad', 'idle', 'examining', 0)`); err == nil {
+		t.Fatal("expected BEFORE INSERT trigger to reject non-initial lane retention_state")
+	}
+	// Undeclared run edge succeeded -> running aborts.
+	if err := exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, machine_state, generation) VALUES ('r-ok', 'i1', 'l1', 'b', 'exited', 1, 2, 'running', 1)`); err != nil {
+		t.Fatalf("run insert failed: %v", err)
+	}
+	if err := exec(`UPDATE runs SET machine_state = 'succeeded' WHERE run_id = 'r-ok'`); err != nil {
+		t.Fatalf("running -> succeeded failed: %v", err)
+	}
+	if err := exec(`UPDATE runs SET machine_state = 'running' WHERE run_id = 'r-ok'`); err == nil {
+		t.Fatal("expected BEFORE UPDATE trigger to reject succeeded -> running")
 	}
 }
