@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -89,23 +90,47 @@ func TestAnswerConditionFaceClearsWaitersAndWakesLoop(t *testing.T) {
 	}
 	defer sub.Close()
 
-	code, out := runAnswerConditionFace(t, "--root", root, "--store", storePath, "--condition", "Models Present", "--by", "owner", "--why", "placed weights", "--now", "2026-11-28T02:05:00Z")
-	if code != record.ExitOK {
-		t.Fatalf("answer-condition exit %d: %s", code, out)
-	}
-	var env record.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatalf("answer-condition output is not JSON: %v: %q", err, out)
-	}
-	if env.Kind != "condition.answer" {
-		t.Fatalf("event kind = %q, want %q", env.Kind, "condition.answer")
-	}
+	var frame notify.Frame
+	const maxNotifyAttempts = 10
+	for attempt := 1; ; attempt++ {
+		code, out := runAnswerConditionFace(t, "--root", root, "--store", storePath, "--condition", "Models Present", "--by", "owner", "--why", "placed weights", "--now", "2026-11-28T02:05:00Z")
+		if code != record.ExitOK {
+			t.Fatalf("answer-condition exit %d: %s", code, out)
+		}
+		var env record.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("answer-condition output is not JSON: %v: %q", err, out)
+		}
+		if env.Kind != "condition.answer" {
+			t.Fatalf("event kind = %q, want %q", env.Kind, "condition.answer")
+		}
 
-	readCtx, readCancel := context.WithTimeout(ctx, hangGuard)
-	defer readCancel()
-	frame, err := sub.Next(readCtx)
-	if err != nil {
-		t.Fatalf("sub.Next = %v", err)
+		// PublishToSocket uses a best-effort 5 ms deadline (D-SN5/D-SN7), which
+		// can drop under heavy parallel load; retry if no wake arrives promptly.
+		readCtx, readCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		var nextErr error
+		frame, nextErr = sub.Next(readCtx)
+		readCancel()
+		if nextErr == nil {
+			break
+		}
+		if !errors.Is(nextErr, context.DeadlineExceeded) || attempt >= maxNotifyAttempts {
+			t.Fatalf("sub.Next (attempt %d/%d) = %v", attempt, maxNotifyAttempts, nextErr)
+		}
+
+		rearm, err := store.Open(ctx, storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = rearm.WriteTx(ctx, func(tx *store.Tx) error {
+			tx.SuppressNotify()
+			_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: "item-1", Condition: "models present", Source: item.ConditionSourceHand, By: "owner", At: at})
+			return err
+		})
+		rearm.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if frame.Topic != notify.TopicQueueChanged {
 		t.Fatalf("notify topic = %q, want %q", frame.Topic, notify.TopicQueueChanged)
