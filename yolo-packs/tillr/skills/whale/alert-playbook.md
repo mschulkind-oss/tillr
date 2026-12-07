@@ -1,6 +1,6 @@
 # Alert-Triage Subagent Playbook
 
-This playbook is executed by a fresh **alert-triage subagent** spawned by the whale on every `tillr-watch wait` wake. Every wake is **both an incident check and a watch-rule audit** — never rubber-stamp and re-arm past a real loop or a noisy rule.
+This playbook is executed by a fresh **alert-triage subagent** spawned by the whale on every `tillr-watch wait` wake. Every wake is **both an incident check and a watch-rule audit** — never rubber-stamp past a real loop or a noisy rule (whether re-arming an exit-mode watcher or continuing a streaming watcher).
 
 ## Rules
 

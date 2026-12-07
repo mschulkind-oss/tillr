@@ -68,20 +68,21 @@ When invoked in a fresh session (or after a jail relaunch), recover any interrup
        When running multiple jails simultaneously, keep `jail = 4318` inside each jail and pick distinct `host` ports (`4318`, `4319`, ...). On the host, run `yolo config apply` and `yolo stop`, then relaunch the jail. Verify reachability with `curl -sf http://127.0.0.1:4318/api/v1/snapshot` inside the jail and `http://localhost:<host-port>` from the host.
      - **Live updates and binary/UI rolls:** `GET /api/v1/ws` receives live store updates via the local notification socket (`tillr notify serve`) with `--fallback-poll` reconciliation (`15s` connected, `1s` disconnected) and automatic browser reconnect (while `lanes` keeps polling). Per `docs/reference/tillr-restart.md` (D-RT2, D-RT5), there is no filesystem watcher: post-landing rolls (`just tillr-roll --no-request`) cause `tillr-drain loop` to file a `drain.restart-request` for role `view`, which `tillr-view serve` polls every `250ms`, validates with `--check`, and applies in place via `syscall.Exec` (serving updated embedded UI assets and API). For manual restarts, run `just tillr-roll` or `tillr-view restart --store <path> --wait`.
 
-3. **Start both wake-driven background monitors** (with `background_task`, `completionPolicy: "wake"`, never polling):
+3. **Start both wake-driven background monitors:**
+   Arm an efficient, wake-driven background watcher for `tillr-watch` alarms/alerts and a recurring 30-minute check-in timer using whatever native watcher/timer primitive (or loaded background-watcher skill) the active harness provides — never polling loops:
    - **30-minute check-in timer (`attended-drain-checkin-30m`):**
-
-     ```sh
-     sleep 1800 && printf 'attended-drain 30m check-in due at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-     ```
-
+     Arm a recurring 30-minute wake-driven check-in timer so the session wakes on schedule without polling (re-arming on each wake is only needed for one-shot/exit-mode timers; recurring timers stay armed).
    - **Event-driven watch bell (`tillr-watch-wait`):**
 
      ```sh
      tillr-watch wait --store .tillr/state.db --root . --owner whale --unsettled-remind-after 4h
      ```
 
-     Never pass `--follow` (it never exits to wake the session). On each wake, re-arm immediately with `--seen-through <seq>` when the wake prints one, and restart whenever watch rules change.
+     Match the invocation mode to the harness's watcher primitive:
+     - **Exit-mode watchers** (one-shot commands that wake on exit): run `tillr-watch wait ...` without `--follow`, and on each wake re-arm immediately with `--seen-through <seq>` when the wake prints one.
+     - **Streaming line-mode watchers** (for example Claude Code's `$.process.spawn` or `Monitor`): keep a streaming watcher alive with `--follow` if supported, and restart it whenever watch rules change.
+
+     Restart any watcher whenever watch rules change.
 
 4. **Run an immediate initial check-in subagent** using [`checkin-playbook.md`](./checkin-playbook.md) so the harbor is verified and any idle berths, false `owner` holds, or priority traps are cleared on turn one instead of waiting 30 minutes for the first tide.
 
@@ -93,7 +94,7 @@ When invoked in a fresh session (or after a jail relaunch), recover any interrup
 
 Long-lived coordinating sessions drift toward lazy stat recaps. **Delegate every scheduled check-in to a fresh subagent** instructed to follow [`checkin-playbook.md`](./checkin-playbook.md) end-to-end:
 
-1. **Re-arm the check-in timer** immediately so no tide is missed.
+1. **Re-arm the check-in timer (if one-shot/exit-mode)** immediately so no tide is missed; recurring timers stay armed automatically.
 2. **Spawn a fresh subagent** (async) with [`checkin-playbook.md`](./checkin-playbook.md) plus the repository's local context (lane target, policy paths, priority queue). The subagent runs the full 6-step diagnostic and repair pass — checking trunk and consumer reports, berth utilization, false `waiting_on = "owner"` and dead-end holds, `>= 4`-attempt wheel-spin loops, `tillr-view audits` for open Owner Brainstorm Briefs, and stratified code-vs-doc gate CPU time — and executes routine repairs without asking.
 3. **Verify and relay:** When the subagent finishes, verify its actions and relay a concise action-first report to the owner, including any open **Owner Brainstorm Briefs** awaiting an owner decision.
 
@@ -126,9 +127,9 @@ Adjust lanes live with `tillr-drain scale --lanes <count>` (no restart required)
 
 ## 🔔 Tuning Watch Rules (Subagent-Driven Alert Triage)
 
-An alert bell only works if every ring demands action. **Never blindly re-arm `tillr-watch wait` past a wake.** On every `tillr-watch wait` completion:
+An alert bell only works if every ring demands action. **Never blindly wave past a `tillr-watch` wake without auditing it.** On every `tillr-watch wait` wake (whether an exit-mode process completion or a streaming line-mode alert):
 
-1. **Re-arm `tillr-watch wait`** immediately with the returned `--seen-through <seq>` so no subsequent event is missed.
+1. **Keep `tillr-watch wait` armed:** For exit-mode watchers, re-arm immediately with the returned `--seen-through <seq>` so no subsequent event is missed; for streaming line-mode watchers, keep the stream running (and restart any watcher whenever watch rules change).
 2. **Spawn a fresh alert-triage subagent** (async) with [`alert-playbook.md`](./alert-playbook.md) and the completed wake's alert log/payload so every wake receives both an incident check **and** a watch-rule audit:
    - **Audit every wake:** Ask *is this a real, actionable fault or spin loop right now?* and *did the rule match, deduplicate, and settle cleanly?* Never wave past repeated-attempt (`drain-item-fifth-attempt`), conflict, refusal, or fault alerts without reading the item's run reports and breaking confirmed loops.
    - **Tighten or retire noisy rules immediately:** When a rule fires on a normal operating state (such as routine concurrency throttling), re-notifies on already-landed or superseded runs, duplicates another rule, or fires faster than it can be acted on, tighten its match/settlement predicate, fix its deduplication key, adjust its reminder cadence, or retire the rule if `tillr` now handles the condition automatically.
