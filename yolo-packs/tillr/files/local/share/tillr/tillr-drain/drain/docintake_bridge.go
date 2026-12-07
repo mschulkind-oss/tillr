@@ -176,7 +176,9 @@ func splitCallBriefCriteria(recorded stagedItem) string {
 	return docintake.SplitCallBriefCriteria(criteria)
 }
 
-func requestTask(recorded stagedItem) string { return docintake.RequestTask(recorded.Title) }
+func requestTask(root string, recorded stagedItem, seat string) string {
+	return docintake.RequestTaskForStaged(root, recorded.ItemID, recorded.Title, recorded.Category, seat, recorded.Workflow, recorded.IntakeSource, recorded.RoadmapMilestone, recorded.TrunkRepair, recorded.FiledBy, recorded.Delivery.WritePaths)
+}
 
 func triageTask(recorded stagedItem) string {
 	return docintake.TriageTask(recorded.ItemID, recorded.Title, recorded.BodyRef, recorded.Seat, recorded.Workflow)
@@ -187,7 +189,7 @@ func checkIceboxHold(r *store.Reader, row itemRow, root string, defReady string,
 }
 
 func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error) {
-	return docintake.ValidateRequest(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+	return docintake.ValidateRequestForCandidate(ctx, l.cfg.Root, l.cfg.Store, c.ItemID, c.Seat, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
 func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {

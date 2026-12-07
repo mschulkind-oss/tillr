@@ -22,6 +22,16 @@ Every face takes the store it acts on, and a face invoked without one says so.
 without Git landing; `tillr store definition` inspects it). Nothing here initializes a
 repository on your behalf, and no binary does it implicitly.
 
+**Two-doors intake standard (Principle Zero):**
+- **Quick/tactical work** (bug fixes, test flakes, small doc/config chores, single-scope
+  operational repairs) uses `tillr item request` (`classify -> build`, no extra design turn).
+- **Features, new capabilities, UX/subsystem additions, and multi-part work** must enter the
+  roadmap/milestone-backed path (`tillr item idea` -> roadmap milestone + design/plan doc so
+  clearing `.tillr/state.db` and re-running `tillr item sync` recovers active implementation
+  work and its `items.roadmap_milestone`). Misfiled feature or multi-package requests are
+  automatically detected and promoted by the Principle-Zero gator onto the roadmap-backed
+  design path.
+
 `tillr drain loop` is a daemon by default: it keeps running when nothing is
 dispatchable, waiting for a new item, a changed hold, or a trunk move. Its waiting
 line names the held count and the first five items with their reasons, then stays

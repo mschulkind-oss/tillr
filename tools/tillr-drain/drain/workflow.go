@@ -344,6 +344,10 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 			return err
 		}
 		next.Workflow = workflowForDelivery(d.Workflow, delivery)
+		next.Workflow, err = l.applyPrincipleZeroOnClassify(ctx, next.Workflow, d.ItemID, delivery)
+		if err != nil {
+			return err
+		}
 	}
 	index, err := l.nextWorkflowNode(ctx, next)
 	if err != nil {

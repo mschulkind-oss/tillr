@@ -1831,11 +1831,20 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 			if loadErr == nil && def.Completes == "landing" {
 				var seatExplicit bool
+				var filedBy string
 				_ = p.withReader(func(r *store.Reader) error {
 					seatExplicit, _ = requestmeta.SeatExplicit(r, item.ItemID)
+					filedBy, _ = requestmeta.Filer(r, item.ItemID)
 					return nil
 				})
-				w = boundary.PlanDelivery(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known))
+				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known), boundary.PrincipleZeroMeta{
+					Title:            item.Title,
+					Category:         item.Category,
+					IntakeSource:     item.IntakeSource,
+					RoadmapMilestone: item.RoadmapMilestone,
+					TrunkRepair:      item.TrunkRepair,
+					FiledBy:          filedBy,
+				})
 			}
 			if loadErr == nil && workflowHasPlanStage(w) {
 				p.WorkflowHasPlan[item.ItemID] = true
@@ -3852,7 +3861,12 @@ func (p *planner) declaredClaims(it ItemRow, d Decision) []string {
 // unanchored answers whether no static source (committed diff, document intake or
 // conflict-design target) names a file the item's work edits, so only its classifier can.
 func (p *planner) unanchored(it ItemRow) bool {
-	return p.Tick.ClassifyUnanchored && len(p.OwnPaths[it.ItemID]) == 0 && len(p.staticClaims(it, Decision{})) == 0
+	if !p.Tick.ClassifyUnanchored || len(p.OwnPaths[it.ItemID]) != 0 {
+		return false
+	}
+	withoutDelivery := it
+	withoutDelivery.Delivery = boundary.DeliveryDecision{}
+	return len(p.staticClaims(withoutDelivery, Decision{})) == 0
 }
 
 // forkHeldBy finds the live or planned holder. A continuing node may reuse its
@@ -5433,6 +5447,9 @@ func itemSelect(r *store.Reader) (string, error) {
 	findingCol := "0"
 	kindCol := "''"
 	intakeSourceCol := "''"
+	categoryCol := "''"
+	milestoneCol := "''"
+	trunkRepairCol := "0"
 	if r != nil {
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
@@ -5462,8 +5479,23 @@ func itemSelect(r *store.Reader) (string, error) {
 		if hasIntakeSource {
 			intakeSourceCol = "COALESCE(intake_source, '')"
 		}
+		if hasCat, err := hasItemsColumn(r, "category"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasCat {
+			categoryCol = "COALESCE(category, '')"
+		}
+		if hasMS, err := hasItemsColumn(r, "roadmap_milestone"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasMS {
+			milestoneCol = "COALESCE(roadmap_milestone, '')"
+		}
+		if hasTR, err := hasItemsColumn(r, "trunk_repair"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasTR {
+			trunkRepairCol = "COALESCE(trunk_repair, 0)"
+		}
 	}
-	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + ` FROM items `, nil
 }
 
@@ -5471,7 +5503,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 	var row ItemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ItemRow{}, err
 		}

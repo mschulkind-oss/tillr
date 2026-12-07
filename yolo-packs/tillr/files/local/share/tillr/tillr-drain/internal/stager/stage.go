@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -245,20 +246,23 @@ func CheckLaneID(laneID string) error {
 // the item record's own JSON, read through the item package's show face so the columns and
 // their meanings stay in one place.
 type StagedItem struct {
-	Delivery     boundary.DeliveryDecision `json:"-"`
-	ItemID       string                    `json:"item_id"`
-	Kind         string                    `json:"kind"`
-	IntakeSource string                    `json:"intake_source"`
-	Title        string                    `json:"title"`
-	BodyRef      string                    `json:"body_ref"`
-	Task         string                    `json:"task"`
-	DesignDoc    string                    `json:"design_doc"`
-	Seat         string                    `json:"seat"`
-	Workflow     string                    `json:"workflow"`
-	TrunkRepair  bool                      `json:"trunk_repair"`
-	AllowedPaths []string                  `json:"allowed_paths"`
-	FiledRequest bool                      `json:"-"`
-	Criteria     []struct {
+	Delivery         boundary.DeliveryDecision `json:"-"`
+	ItemID           string                    `json:"item_id"`
+	Kind             string                    `json:"kind"`
+	IntakeSource     string                    `json:"intake_source"`
+	Category         string                    `json:"category"`
+	RoadmapMilestone string                    `json:"roadmap_milestone"`
+	FiledBy          string                    `json:"-"`
+	Title            string                    `json:"title"`
+	BodyRef          string                    `json:"body_ref"`
+	Task             string                    `json:"task"`
+	DesignDoc        string                    `json:"design_doc"`
+	Seat             string                    `json:"seat"`
+	Workflow         string                    `json:"workflow"`
+	TrunkRepair      bool                      `json:"trunk_repair"`
+	AllowedPaths     []string                  `json:"allowed_paths"`
+	FiledRequest     bool                      `json:"-"`
+	Criteria         []struct {
 		CriterionID string `json:"criterion_id"`
 		Text        string `json:"text"`
 	} `json:"criteria"`
@@ -315,6 +319,7 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 	defer r.Close()
 	var env record.Envelope
 	var delivery boundary.DeliveryDecision
+	var filedBy string
 	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
 		found, err := item.ReadStored(reader, itemID, root)
 		if err != nil {
@@ -322,7 +327,11 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 		}
 		env = found
 		delivery, err = boundary.ReadDelivery(reader, itemID)
-		return err
+		if err != nil {
+			return err
+		}
+		filedBy, _ = requestmeta.Filer(reader, itemID)
+		return nil
 	}); err != nil {
 		return StagedItem{}, drainmodel.Externalf("reading item %s: %v", itemID, err)
 	}
@@ -331,6 +340,7 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 		return StagedItem{}, drainmodel.Internalf("reading item %s's payload: %v", itemID, err)
 	}
 	recorded.Delivery = delivery
+	recorded.FiledBy = filedBy
 	return recorded, nil
 }
 

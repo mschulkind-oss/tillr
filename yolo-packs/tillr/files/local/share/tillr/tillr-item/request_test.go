@@ -318,3 +318,89 @@ func TestRequestFaceChecklistShowsStepsAndRejectsMissingFile(t *testing.T) {
 			beforeItems, beforeCrit, beforeWords, beforeEvents, afterItems, afterCrit, afterWords, afterEvents)
 	}
 }
+
+func TestRequestHelpAndPrincipleZeroFilingPromotion(t *testing.T) {
+	code, helpOut := requestRun(t, "", "--help")
+	if code != 0 {
+		t.Fatalf("request --help exit=%d: %s", code, helpOut)
+	}
+	for _, want := range []string{"Principle Zero", "tillr item request", "tillr item idea", "roadmap milestone"} {
+		if !strings.Contains(helpOut, want) {
+			t.Errorf("request --help missing %q:\n%s", want, helpOut)
+		}
+	}
+
+	path, s := placeFixture(t, "a")
+	root := scratch(t, "pz-intake-root")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[intake]\ndir = \"docs/ideas\"\npaths = [\"docs/design/\", \"docs/tillr/roadmap.md\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Feature request promotes at filing time to seat=design while preserving request flags
+	// and without attaching legacy item-block criteria.
+	featCode, featOut := requestRun(t, "Add a new capability to export metrics.\n",
+		"--store", path, "--root", root,
+		"--title", "Add metrics export capability",
+		"--criterion", "Metrics export produces valid Prometheus text format.",
+		"--dedup-key", "watch:metrics-export",
+		"--ordinary",
+		"--now", "2026-12-07T00:00:00Z")
+	if featCode != 0 {
+		t.Fatalf("feature request exit=%d: %s", featCode, featOut)
+	}
+	if !strings.Contains(featOut, `"kind":"item.request"`) || !strings.Contains(featOut, `"seat":"design"`) {
+		t.Fatalf("expected feature request to promote to seat=design, got: %s", featOut)
+	}
+	var category, criteriaText string
+	var express int
+	var dedupKey string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT i.category, i.express, rw.dedup_key FROM items i JOIN request_words rw USING(item_id) WHERE rw.dedup_key = 'watch:metrics-export'`).Scan(&category, &express, &dedupKey); err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT ic.text FROM item_criteria ic JOIN request_words rw USING(item_id) WHERE rw.dedup_key = 'watch:metrics-export'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var texts []string
+		for rows.Next() {
+			var t string
+			if err := rows.Scan(&t); err != nil {
+				return err
+			}
+			texts = append(texts, t)
+		}
+		criteriaText = strings.Join(texts, "\n")
+		return rows.Err()
+	}); err != nil || category != "feature" || express != 0 || dedupKey != "watch:metrics-export" {
+		t.Fatalf("expected category=feature, express=0, dedup=watch:metrics-export, got category=%q express=%d dedup=%q err=%v", category, express, dedupKey, err)
+	}
+	if !strings.Contains(criteriaText, "Metrics export produces valid Prometheus text format.") {
+		t.Fatalf("expected --criterion to be preserved in item_criteria, got:\n%s", criteriaText)
+	}
+	if strings.Contains(criteriaText, "Every piece of work the words ask for is an item block") {
+		t.Fatalf("unexpected legacy item-block criterion on promoted request:\n%s", criteriaText)
+	}
+
+	// Mechanic (--by mechanic) and tillr-triage (--filed-by tillr-triage) filings stay on build.
+	mechCode, mechOut := requestRun(t, "Repair broken build.\n",
+		"--store", path, "--root", root,
+		"--title", "Repair broken build",
+		"--by", "mechanic",
+		"--mechanic-run-id", "run-mech-1",
+		"--now", "2026-12-07T00:00:30Z")
+	if mechCode != 0 || !strings.Contains(mechOut, `"seat":"build"`) {
+		t.Fatalf("expected --by mechanic to stay on build, got exit=%d out=%s", mechCode, mechOut)
+	}
+
+	// Tactical bug fix stays fast on tillr item request (seat=build).
+	fixCode, fixOut := requestRun(t, "Fix nil dereference in metrics parser.\n",
+		"--store", path, "--root", root, "--title", "fix: nil dereference in metrics parser", "--now", "2026-12-07T00:01:00Z")
+	if fixCode != 0 {
+		t.Fatalf("fix request exit=%d: %s", fixCode, fixOut)
+	}
+	if !strings.Contains(fixOut, `"kind":"item.request"`) || !strings.Contains(fixOut, `"seat":"build"`) {
+		t.Fatalf("expected fix request to stay seat=build, got: %s", fixOut)
+	}
+}

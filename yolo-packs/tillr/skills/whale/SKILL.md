@@ -139,7 +139,9 @@ An alert bell only works if every ring demands action. **Never blindly re-arm `t
 
 ## 📝 Filing Work & Watch Rules
 
-- File ad-hoc work with `tillr-item request --store .tillr/state.db --title "..."` (rank afterward with `tillr-item rank`; `request` has no `--rank` flag).
+- **Two-doors standard (Principle Zero, 2026-12-06):**
+  - **Quick/tactical work** (bug fixes, test flakes, small doc/config chores, single-scope operational repairs): file with `tillr-item request --store .tillr/state.db --title "..."` (`classify -> build`, no extra design turn; rank afterward with `tillr-item rank`; `request` has no `--rank` flag).
+  - **Features, new capabilities, UX/subsystem additions, and multi-part work:** must enter the roadmap/milestone-backed path (`tillr-item idea --store .tillr/state.db --to last` -> `design` turn writes a roadmap milestone entry + design/plan doc so clearing `.tillr/state.db` + `tillr-item sync` recovers them). Misfiled feature or multi-package requests are automatically detected and promoted by the Principle-Zero gator onto the roadmap-backed design path.
 - Defects are express (omit `--ordinary`); planned slices and watch rules are `--ordinary`.
 - **Smallest functional change:** One behavior per item, concrete evidence (command, time, output), explicit out-of-scope list, and at most four testable `--criterion` flags.
 - **Check `HEAD` first:** Confirm the issue isn't already fixed under another commit subject before filing.

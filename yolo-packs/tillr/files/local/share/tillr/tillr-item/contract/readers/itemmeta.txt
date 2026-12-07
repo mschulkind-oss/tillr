@@ -8,6 +8,7 @@ IdeaWordsPath
 InOrder
 IsFinished
 OperationalMilestone
+PrincipleZeroInput
 ReadBlockedWaitingOn
 ReadBlockedWaitingOnForItems
 ReadCommentReceipt
@@ -16,6 +17,7 @@ SQLExecutor
 SeedCriterion
 SeedItem
 SeedItems
+ShouldPromoteFeatureRequest
 StateBlocked
 StateClosed
 StateInQueue

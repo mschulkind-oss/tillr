@@ -15,6 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -204,6 +206,174 @@ func PlanDelivery(
 		return &copy
 	}
 	return WorkflowForDelivery(w, delivery, evaluatorSlot)
+}
+
+// PrincipleZeroMeta holds the item metadata needed by the classify-time Principle-Zero
+// gator to detect misfiled feature or multi-package/new-surface requests.
+type PrincipleZeroMeta struct {
+	Title            string
+	Category         string
+	IntakeSource     string
+	RoadmapMilestone string
+	TrunkRepair      bool
+	FiledBy          string
+}
+
+// ApplyPrincipleZeroClassifyGate promotes the "work" stage of w to seat "design" when
+// an unanchored item without an explicit seat classifies as design-only or triggers the
+// deterministic Principle-Zero gator (2026-12-06).
+func ApplyPrincipleZeroClassifyGate(
+	w *workflow.Workflow,
+	itemID, seat, selected string,
+	delivery DeliveryDecision,
+	isGeneratedRepair func(string) bool,
+	unanchored, seatExplicit bool,
+	pz PrincipleZeroMeta,
+) *workflow.Workflow {
+	if w == nil || !unanchored || seatExplicit || delivery.Kind == "" {
+		return w
+	}
+	if designOnlyDelivery(delivery) {
+		return withWorkSeat(w, "design")
+	}
+	if delivery.Kind != "repo" && delivery.Kind != "both" {
+		return w
+	}
+	if isGeneratedRepair != nil && isGeneratedRepair(itemID) {
+		return w
+	}
+	promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+		ItemID:           itemID,
+		Title:            pz.Title,
+		Category:         pz.Category,
+		Seat:             seat,
+		Workflow:         selected,
+		IntakeSource:     pz.IntakeSource,
+		RoadmapMilestone: pz.RoadmapMilestone,
+		TrunkRepair:      pz.TrunkRepair,
+		FiledBy:          pz.FiledBy,
+		WritePaths:       delivery.WritePaths,
+	})
+	if !promote {
+		return w
+	}
+	return withWorkSeat(w, "design")
+}
+
+// ApplyPrincipleZeroOnClassify reads item metadata from storePath when advancing out of a
+// classification node (e.g., attempt 1 classify -> work in Loop.advanceNode) and applies
+// ApplyPrincipleZeroClassifyGate to w.
+func ApplyPrincipleZeroOnClassify(
+	ctx context.Context,
+	storePath string,
+	w *workflow.Workflow,
+	itemID string,
+	delivery DeliveryDecision,
+	isGeneratedRepair func(string) bool,
+) (*workflow.Workflow, error) {
+	if w == nil || delivery.Kind == "" || strings.TrimSpace(storePath) == "" {
+		return w, nil
+	}
+	r, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var seat, selected, designDoc string
+	var pz PrincipleZeroMeta
+	var seatExplicit bool
+	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
+		cols := map[string]bool{}
+		rows, qErr := reader.Query(`SELECT name FROM pragma_table_info('items')`)
+		if qErr != nil {
+			return qErr
+		}
+		for rows.Next() {
+			var name string
+			if sErr := rows.Scan(&name); sErr != nil {
+				rows.Close()
+				return sErr
+			}
+			cols[name] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		colOr := func(name, fallback string) string {
+			if cols[name] {
+				return "COALESCE(" + name + ", " + fallback + ")"
+			}
+			return fallback
+		}
+		query := "SELECT " +
+			colOr("title", "''") + ", " +
+			colOr("category", "''") + ", " +
+			colOr("intake_source", "''") + ", " +
+			colOr("roadmap_milestone", "''") + ", " +
+			colOr("trunk_repair", "0") + ", " +
+			colOr("design_doc", "''") + ", " +
+			colOr("seat", "''") + ", " +
+			colOr("workflow", "''") +
+			" FROM items WHERE item_id = ?"
+		if scanErr := reader.QueryRow(query, itemID).Scan(
+			&pz.Title, &pz.Category, &pz.IntakeSource, &pz.RoadmapMilestone,
+			&pz.TrunkRepair, &designDoc, &seat, &selected,
+		); scanErr != nil {
+			if errors.Is(scanErr, sql.ErrNoRows) {
+				return nil
+			}
+			return scanErr
+		}
+		seatExplicit, _ = requestmeta.SeatExplicit(reader, itemID)
+		pz.FiledBy, _ = requestmeta.Filer(reader, itemID)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	unanchored := strings.TrimSpace(designDoc) == ""
+	return ApplyPrincipleZeroClassifyGate(w, itemID, seat, selected, delivery, isGeneratedRepair, unanchored, seatExplicit, pz), nil
+}
+
+// PlanDeliveryWithPrincipleZero wraps PlanDelivery with the classify-time Principle-Zero
+// gator (2026-12-06): when an unmilestoned request without an explicit seat completes
+// classification and deterministically matches a feature or multi-package/new-surface
+// scope, it is promoted onto the roadmap-backed design path (seat = "design").
+func PlanDeliveryWithPrincipleZero(
+	w *workflow.Workflow,
+	selected, itemID, seat string,
+	delivery DeliveryDecision,
+	known map[string]bool,
+	isGeneratedRepair func(string) bool,
+	singleWorkerWorkflow string,
+	evaluatorSlot func(*workflow.Workflow) string,
+	unanchored, seatExplicit, skipClassify bool,
+	pz PrincipleZeroMeta,
+) *workflow.Workflow {
+	out := PlanDelivery(w, selected, itemID, seat, delivery, known, isGeneratedRepair, singleWorkerWorkflow, evaluatorSlot, unanchored, seatExplicit, skipClassify)
+	if out == nil && selected == singleWorkerWorkflow && unanchored && !seatExplicit && (delivery.Kind == "repo" || delivery.Kind == "both") && (isGeneratedRepair == nil || !isGeneratedRepair(itemID)) {
+		if promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+			ItemID:           itemID,
+			Title:            pz.Title,
+			Category:         pz.Category,
+			Seat:             seat,
+			Workflow:         selected,
+			IntakeSource:     pz.IntakeSource,
+			RoadmapMilestone: pz.RoadmapMilestone,
+			TrunkRepair:      pz.TrunkRepair,
+			FiledBy:          pz.FiledBy,
+			WritePaths:       delivery.WritePaths,
+		}); promote {
+			return &workflow.Workflow{
+				Name:    "single-worker",
+				Version: 1,
+				Stages: []workflow.WorkflowStage{
+					{ID: "work", Kind: "agent", Access: "write", Seat: "design"},
+				},
+			}
+		}
+	}
+	return ApplyPrincipleZeroClassifyGate(out, itemID, seat, selected, delivery, isGeneratedRepair, unanchored, seatExplicit, pz)
 }
 
 // designOnlyDelivery answers whether a classified delivery is a repository delivery

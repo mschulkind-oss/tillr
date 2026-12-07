@@ -55,6 +55,7 @@ type RequestFiling struct {
 	Words        []byte
 	Title        string
 	Seat         string
+	Category     string
 	IntakeSource string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
@@ -547,7 +548,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 		}
 	}
 	payload := itemPayload{
-		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Workflow: f.Workflow,
+		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Category: f.Category, Workflow: f.Workflow,
 		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
 		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}

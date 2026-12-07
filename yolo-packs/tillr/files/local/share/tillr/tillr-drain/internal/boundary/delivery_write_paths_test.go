@@ -117,3 +117,58 @@ func TestPlanDeliverySplitPartSkipClassify(t *testing.T) {
 		t.Fatalf("expected classify -> work fallback when skipClassify is false, got %+v", got)
 	}
 }
+
+func TestPrincipleZeroClassifyGator(t *testing.T) {
+	t.Parallel()
+	recorded := func() *workflow.Workflow {
+		return &workflow.Workflow{
+			Name:    "single-worker",
+			Version: 1,
+			Stages: []workflow.WorkflowStage{
+				{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify"},
+				{ID: "work", Kind: "agent", Access: "write", Seat: "build"},
+			},
+			Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}},
+		}
+	}
+	// Multi-package maintenance request promotes to design.
+	got := PlanDeliveryWithPrincipleZero(recorded(), "single-worker@v1", "item-request-multi", "build",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-item/item/sync.go", "tools/tillr-drain/internal/planner/plan.go"}},
+		nil, nil, "single-worker@v1", nil, true, false, false,
+		PrincipleZeroMeta{Title: "chore: wire milestone across packages", Category: "maintenance", IntakeSource: "request"})
+	if got == nil || got.Stages[len(got.Stages)-1].Seat != "design" {
+		t.Fatalf("multi-package request: got %+v, want seat=design", got)
+	}
+	// Feature request without recorded workflow constructs design-seat work stage.
+	gotNil := PlanDeliveryWithPrincipleZero(nil, "single-worker@v1", "item-request-feat", "build",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-view/server.go"}},
+		nil, nil, "single-worker@v1", nil, true, false, false,
+		PrincipleZeroMeta{Title: "Add milestone filter", Category: "feature", IntakeSource: "request"})
+	if gotNil == nil || len(gotNil.Stages) != 1 || gotNil.Stages[0].Seat != "design" {
+		t.Fatalf("feature request with nil base workflow: got %+v, want single design stage", gotNil)
+	}
+	// Tactical fix stays on build.
+	gotFix := PlanDeliveryWithPrincipleZero(recorded(), "single-worker@v1", "item-request-fix", "build",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-item/item/sync.go"}},
+		nil, nil, "single-worker@v1", nil, true, false, false,
+		PrincipleZeroMeta{Title: "fix: nil pointer", Category: "fix", IntakeSource: "request"})
+	if gotFix == nil || gotFix.Stages[len(gotFix.Stages)-1].Seat != "build" {
+		t.Fatalf("tactical fix request: got %+v, want seat=build", gotFix)
+	}
+	// Doc-only WritePaths stored as category=feature at filing time stays on build (not promoted as code feature).
+	gotDoc := ApplyPrincipleZeroClassifyGate(recorded(), "item-request-doc", "build", "single-worker@v1",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"docs/reference/sync.md"}},
+		nil, true, false,
+		PrincipleZeroMeta{Title: "Update sync reference", Category: "feature", IntakeSource: "request"})
+	if gotDoc == nil || gotDoc.Stages[len(gotDoc.Stages)-1].Seat != "build" {
+		t.Fatalf("doc-only request: got %+v, want seat=build", gotDoc)
+	}
+	// Mechanic filing stays on build.
+	gotMech := ApplyPrincipleZeroClassifyGate(recorded(), "item-request-mech", "build", "single-worker@v1",
+		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-drain/drain/loop.go", "tools/tillr-item/item/sync.go"}},
+		nil, true, false,
+		PrincipleZeroMeta{Title: "Repair cross-package breakage", Category: "feature", IntakeSource: "request", FiledBy: "mechanic"})
+	if gotMech == nil || gotMech.Stages[len(gotMech.Stages)-1].Seat != "build" {
+		t.Fatalf("mechanic request: got %+v, want seat=build", gotMech)
+	}
+}

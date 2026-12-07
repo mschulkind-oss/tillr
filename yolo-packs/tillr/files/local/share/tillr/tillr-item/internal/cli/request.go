@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -26,6 +28,19 @@ func runIDOrEnv(v string) string {
 
 func requestFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("request")
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintf(out, "Usage: tillr item request --store <db> --title <title> [flags]\n\n")
+		fmt.Fprintf(out, "Two-doors intake standard (Principle Zero):\n")
+		fmt.Fprintf(out, "  - Quick/tactical work (bug fixes, test flakes, small doc/config chores,\n")
+		fmt.Fprintf(out, "    single-scope operational repairs) stays fast on `tillr item request` (classify -> build).\n")
+		fmt.Fprintf(out, "  - Features, new capabilities, UX/subsystem additions, and multi-part work must\n")
+		fmt.Fprintf(out, "    enter the roadmap/milestone-backed path (`tillr item idea` -> roadmap milestone +\n")
+		fmt.Fprintf(out, "    design/plan doc so clearing .tillr/state.db + `tillr-item sync` recovers them).\n")
+		fmt.Fprintf(out, "  - Misfiled feature or multi-package requests are automatically detected and\n")
+		fmt.Fprintf(out, "    promoted onto the roadmap-backed design path.\n\n")
+		fs.PrintDefaults()
+	}
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
@@ -161,6 +176,30 @@ func requestFace(args []string) (record.Envelope, int) {
 	if _, err := os.Stat(abs); err != nil {
 		return record.Envelope{}, fail(openFailure(err))
 	}
+	config, err := settings.Read(*root)
+	if err != nil {
+		return record.Envelope{}, fail(item.Usagef("%v", err))
+	}
+	promoteAtFiling := false
+	if config.Intake.Dir != "" && len(config.Intake.Paths) > 0 && !filing.SeatExplicit && !filing.TrunkRepair {
+		filedByOrBy := strings.TrimSpace(filing.FiledBy)
+		if filedByOrBy == "" {
+			filedByOrBy = strings.TrimSpace(filing.By)
+		}
+		promoteAtFiling, _ = itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+			Title:        filing.Title,
+			Seat:         filing.Seat,
+			Workflow:     filing.Workflow,
+			IntakeSource: item.IntakeSourceRequest,
+			TrunkRepair:  filing.TrunkRepair,
+			FiledBy:      filedByOrBy,
+			WritePaths:   filing.Paths,
+		})
+		if promoteAtFiling {
+			filing.Seat = "design"
+			filing.Category = itemmeta.CategoryFeature
+		}
+	}
 	ctx := context.Background()
 	s, err := store.Open(ctx, abs, true)
 	if err != nil {
@@ -180,6 +219,9 @@ func requestFace(args []string) (record.Envelope, int) {
 			return rejectionOrFailure(item.Rejectionf("store-busy", "", "the store's writer lock did not become available; no request was filed"), at)
 		}
 		return rejectionOrFailure(err, at)
+	}
+	if promoteAtFiling {
+		fmt.Fprintf(os.Stderr, "notice: principle-zero: feature request promoted to roadmap-backed design path (%s)\n", result.ID)
 	}
 	return result, record.ExitOK
 }

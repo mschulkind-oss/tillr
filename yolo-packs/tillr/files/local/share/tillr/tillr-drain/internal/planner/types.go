@@ -323,14 +323,17 @@ type ItemRow struct {
 	Workflow  string
 	// WorkflowArgs binds the item's own workflow's top-level args (item's workflow_args):
 	// nil for an item that supplies none, which is every document-declared item.
-	WorkflowArgs map[string]any
-	Command      *flowgraph.WorkflowStage
-	ItemID       string
-	Kind         string
-	IntakeSource string
-	Title        string
-	State        string
-	Rank         string
+	WorkflowArgs     map[string]any
+	Command          *flowgraph.WorkflowStage
+	ItemID           string
+	Kind             string
+	IntakeSource     string
+	Category         string
+	RoadmapMilestone string
+	TrunkRepair      bool
+	Title            string
+	State            string
+	Rank             string
 	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
 	Allowed       []string
 	FixerPackages []string

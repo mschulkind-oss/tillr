@@ -649,7 +649,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if requestWords != nil && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil {
 		for i := range values {
 			if values[i].Placeholder == "TASK" {
-				values[i].Text = requestTask(recorded)
+				values[i].Text = requestTask(s.Root, recorded, stagedSeat(recorded, spec))
 			}
 		}
 	}

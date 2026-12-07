@@ -6,7 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -21,6 +25,10 @@ type Git func(ctx context.Context, dir string, args ...string) (string, error)
 // RequestBlockRefusal prefixes the refusal detail of a request candidate that touched an
 // item block. The refusal is a fence refusal, so it returns to the same session.
 const RequestBlockRefusal = "request-item-block"
+
+// RequestRoadmapRefusal prefixes the refusal detail of a Principle-Zero-promoted feature
+// request whose candidate did not attach the work to a repository roadmap milestone.
+const RequestRoadmapRefusal = "request-roadmap-missing"
 
 // RequestWordsSuffix is the byte-counted suffix the adapter's preflight excludes from its
 // template checks (backends/preflight.sh), the same form a saved idea's words use.
@@ -54,9 +62,118 @@ This item was filed from the command line as a request: it has no document block
 Do not add, edit or remove a ` + "`<!-- tillr: item … -->`" + ` comment in any document, and do not depend on one: this item finishes without a block, and the loop refuses a candidate that touches one. Where the words leave a decision only the owner can make, do not guess: end blocked, naming the owner, with the question and its options.`
 }
 
-// validateRequest refuses a request candidate whose change adds, removes or edits an item
+// PromotedFeatureRequestTask is the statement of work for a filed request that was
+// promoted by Principle Zero onto the roadmap-backed design path.
+func PromotedFeatureRequestTask(title string, roadmaps []string) string {
+	roadmapList := "docs/tillr/roadmap.md"
+	if len(roadmaps) > 0 {
+		roadmapList = strings.Join(roadmaps, ", ")
+	}
+	return title + `
+
+This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the roadmap-backed design path. Do NOT implement the feature code directly in this run.
+
+Your job on this design turn:
+1. Place this work onto the repository roadmap (` + roadmapList + `) under an appropriate milestone heading (or create one if warranted) rather than leaving it as an unmilestoned orphan.
+2. Create or link a design document (` + "`docs/design/<slug>.md`" + ` with YAML frontmatter) and a companion build plan (` + "`docs/design/<slug>-plan.md`" + `) routed from that roadmap milestone, so that clearing ` + "`.tillr/state.db`" + ` and running ` + "`tillr-item sync`" + ` recovers the active implementation work and its ` + "`items.roadmap_milestone`" + ` cleanly.
+3. Do not add, edit or remove any ` + "`<!-- tillr: item … -->`" + ` comment in any document: this item finishes without a document block, and ` + "`tillr-item sync`" + ` reads frontmatter-bearing design docs and companion plans from the roadmap.
+4. Where the words leave a decision only the owner can make, do not guess: file it as an open question in the design document or end blocked naming the owner with the question and its options.`
+}
+
+// RequestTaskForStaged returns PromotedFeatureRequestTask when the staged request
+// is on the design seat due to Principle-Zero promotion, and RequestTask otherwise.
+func RequestTaskForStaged(root, itemID, title, category, seat, workflow, intakeSource, roadmapMilestone string, trunkRepair bool, filedBy string, writePaths []string) string {
+	if seat == "design" {
+		if promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+			ItemID:           itemID,
+			Title:            title,
+			Category:         category,
+			Seat:             seat,
+			Workflow:         workflow,
+			IntakeSource:     intakeSource,
+			RoadmapMilestone: roadmapMilestone,
+			TrunkRepair:      trunkRepair,
+			FiledBy:          filedBy,
+			WritePaths:       writePaths,
+		}); promote {
+			var roadmaps []string
+			if cfg, err := settings.Read(root); err == nil {
+				roadmaps = cfg.Sync.Roadmaps
+			}
+			return PromotedFeatureRequestTask(title, roadmaps)
+		}
+	}
+	return RequestTask(title)
+}
+
+// ValidateRequestForCandidate checks request candidates against item-block rules and,
+// for Principle-Zero-promoted requests on the design seat, requires touching a roadmap file.
+func ValidateRequestForCandidate(ctx context.Context, root, storePath, itemID, seat, worktree, baseSHA, headSHA string, git Git) (string, error) {
+	words, err := RequestWordsFor(ctx, storePath, itemID)
+	if err != nil || words == nil {
+		return "", err
+	}
+	var requireRoadmap bool
+	var roadmaps []string
+	if seat == "design" {
+		s, openErr := store.OpenRead(ctx, storePath)
+		if openErr != nil {
+			return "", openErr
+		}
+		var meta struct {
+			Title            string
+			Category         string
+			IntakeSource     string
+			RoadmapMilestone string
+			TrunkRepair      bool
+			Workflow         string
+		}
+		var filedBy string
+		var delivery boundary.DeliveryDecision
+		readErr := s.ReadTx(ctx, func(r *store.Reader) error {
+			_ = r.QueryRow(
+				`SELECT COALESCE(title,''), COALESCE(category,''), COALESCE(intake_source,''), COALESCE(roadmap_milestone,''), COALESCE(trunk_repair,0), COALESCE(workflow,'') FROM items WHERE item_id = ?`,
+				itemID,
+			).Scan(&meta.Title, &meta.Category, &meta.IntakeSource, &meta.RoadmapMilestone, &meta.TrunkRepair, &meta.Workflow)
+			filedBy, _ = requestmeta.Filer(r, itemID)
+			delivery, _ = boundary.ReadDelivery(r, itemID)
+			return nil
+		})
+		s.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
+			ItemID:           itemID,
+			Title:            meta.Title,
+			Category:         meta.Category,
+			Seat:             seat,
+			Workflow:         meta.Workflow,
+			IntakeSource:     meta.IntakeSource,
+			RoadmapMilestone: meta.RoadmapMilestone,
+			TrunkRepair:      meta.TrunkRepair,
+			FiledBy:          filedBy,
+			WritePaths:       delivery.WritePaths,
+		}); promote {
+			requireRoadmap = true
+			if cfg, cfgErr := settings.Read(root); cfgErr == nil {
+				roadmaps = cfg.Sync.Roadmaps
+			}
+		}
+	}
+	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, requireRoadmap, roadmaps, git)
+}
+
+// ValidateRequest refuses a request candidate whose change adds, removes or edits an item
 // block in any Markdown file it changes. It reads pinned blobs, never the lane's loose files.
 func ValidateRequest(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
+	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, false, nil, git)
+}
+
+// ValidateRequestWithRoadmaps extends ValidateRequest for Principle-Zero-promoted requests:
+// when requireRoadmap is true and baseSHA != headSHA, at least one configured roadmap file
+// must be modified in the candidate diff so the work is attached to a roadmap milestone.
+func ValidateRequestWithRoadmaps(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, requireRoadmap bool, roadmaps []string, git Git) (string, error) {
 	words, err := RequestWordsFor(ctx, storePath, itemID)
 	if err != nil || words == nil {
 		return "", err
@@ -65,7 +182,11 @@ func ValidateRequest(ctx context.Context, storePath, itemID, worktree, baseSHA, 
 	if err != nil {
 		return "", err
 	}
+	changedFiles := make(map[string]bool)
 	for _, name := range strings.Split(changed, "\x00") {
+		if name != "" {
+			changedFiles[name] = true
+		}
 		if !strings.HasSuffix(name, ".md") {
 			continue
 		}
@@ -86,6 +207,21 @@ func ValidateRequest(ctx context.Context, storePath, itemID, worktree, baseSHA, 
 			if item.DefinitionBodyContent(ref, id, before) != item.DefinitionBodyContent(ref, id, after) {
 				return fmt.Sprintf("%s: %s: the change edits item block %s; a request finishes with no block and changes none", RequestBlockRefusal, name, id), nil
 			}
+		}
+	}
+	if requireRoadmap && baseSHA != headSHA {
+		if len(roadmaps) == 0 {
+			roadmaps = []string{"docs/tillr/roadmap.md"}
+		}
+		touchedRoadmap := false
+		for _, rm := range roadmaps {
+			if changedFiles[rm] {
+				touchedRoadmap = true
+				break
+			}
+		}
+		if !touchedRoadmap {
+			return fmt.Sprintf("%s: Principle-Zero-promoted request must attach to a roadmap milestone in %s rather than leaving the work unmilestoned", RequestRoadmapRefusal, strings.Join(roadmaps, ", ")), nil
 		}
 	}
 	return "", nil

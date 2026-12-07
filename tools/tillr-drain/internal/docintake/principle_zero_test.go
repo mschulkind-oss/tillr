@@ -1,0 +1,168 @@
+package docintake
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestRequestTaskForStagedAndValidateRoadmapAttachment(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-b", "main")
+	runGit(t, dir, "config", "user.name", "Test User")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+
+	if err := os.MkdirAll(filepath.Join(dir, "docs/tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docs/tillr/roadmap.md"), []byte("# Roadmap\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-m", "init")
+	baseSHA := runGit(t, dir, "rev-parse", "HEAD")
+
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Add feature X.\n"),
+			Title:       "Add feature X",
+			Seat:        "build",
+			Destination: item.Destination{To: "last"},
+			At:          time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC),
+			By:          "owner",
+			Via:         "cli",
+		}); err != nil {
+			return err
+		}
+		_, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:         []byte("Repair build.\n"),
+			Title:         "Repair build",
+			Seat:          "design",
+			MechanicRunID: "run-mech-1",
+			Destination:   item.Destination{To: "last"},
+			At:            time.Date(2026, 12, 7, 0, 1, 0, 0, time.UTC),
+			By:            "mechanic",
+			Via:           "cli",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var featID, mechID string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_ = r.QueryRow(`SELECT item_id FROM items WHERE title = 'Add feature X'`).Scan(&featID)
+		_ = r.QueryRow(`SELECT item_id FROM items WHERE title = 'Repair build'`).Scan(&mechID)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Task selection: promoted feature request on design seat gets PromotedFeatureRequestTask.
+	task := RequestTaskForStaged(dir, featID, "Add feature X", "feature", "design", "single-worker@v1", "request", "", false, "owner", nil)
+	if !strings.Contains(task, "promoted by Principle Zero") || !strings.Contains(task, "docs/tillr/roadmap.md") {
+		t.Fatalf("expected PromotedFeatureRequestTask, got:\n%s", task)
+	}
+	// Mechanic filing on design seat is exempted and gets standard RequestTask.
+	mechTask := RequestTaskForStaged(dir, mechID, "Repair build", "feature", "design", "single-worker@v1", "request", "", false, "mechanic", nil)
+	if strings.Contains(mechTask, "promoted by Principle Zero") {
+		t.Fatalf("expected mechanic filing to be exempted from PromotedFeatureRequestTask, got:\n%s", mechTask)
+	}
+	// Doc-only WritePaths stored as category=feature at filing time is exempted.
+	docTask := RequestTaskForStaged(dir, featID, "Update doc", "feature", "design", "single-worker@v1", "request", "", false, "owner", []string{"docs/design/existing.md"})
+	if strings.Contains(docTask, "promoted by Principle Zero") {
+		t.Fatalf("expected doc-only WritePaths to be exempted from PromotedFeatureRequestTask, got:\n%s", docTask)
+	}
+
+	// Candidate that only edits main.go without touching docs/tillr/roadmap.md is refused.
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc x() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "main.go")
+	runGit(t, dir, "commit", "-m", "feat: code only")
+	codeOnlySHA := runGit(t, dir, "rev-parse", "HEAD")
+
+	gitFn := func(ctx context.Context, d string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	refusal, err := ValidateRequestForCandidate(ctx, dir, storePath, featID, "design", dir, baseSHA, codeOnlySHA, gitFn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(refusal, RequestRoadmapRefusal) {
+		t.Fatalf("expected %s refusal, got %q", RequestRoadmapRefusal, refusal)
+	}
+
+	// Candidate that attaches to docs/tillr/roadmap.md passes.
+	if err := os.WriteFile(filepath.Join(dir, "docs/tillr/roadmap.md"), []byte("# Roadmap\n\n## M1: Core\n- Feature X\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "docs/tillr/roadmap.md")
+	runGit(t, dir, "commit", "-m", "docs: attach feature X to roadmap")
+	withRoadmapSHA := runGit(t, dir, "rev-parse", "HEAD")
+
+	refusal, err = ValidateRequestForCandidate(ctx, dir, storePath, featID, "design", dir, baseSHA, withRoadmapSHA, gitFn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal != "" {
+		t.Fatalf("expected no refusal when roadmap touched, got %q", refusal)
+	}
+
+	// If classify recorded doc-only WritePaths, ValidateRequestForCandidate does not require roadmap.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		payload, _ := json.Marshal(boundary.DeliveryDecision{
+			Kind:       "repo",
+			WritePaths: []string{"docs/design/existing.md"},
+		})
+		_, err := tx.Append(event.Event{
+			At:         time.Now(),
+			Kind:       boundary.DeliveryDecisionKind,
+			ObjectType: "item",
+			ObjectID:   &featID,
+			Payload:    payload,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refusal, err = ValidateRequestForCandidate(ctx, dir, storePath, featID, "design", dir, baseSHA, codeOnlySHA, gitFn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal != "" {
+		t.Fatalf("expected no refusal for doc-only write_paths, got %q", refusal)
+	}
+}
