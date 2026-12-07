@@ -256,6 +256,55 @@ An in-place drain restart leaves live workers on their original leases and dispa
 After a manual commit, run `just tillr-roll` (in-place) or `just tillr-restart` (rebuild HEAD, restart keeper and loop).
 Pack launchers use a separate install: run `yolo host apply --assert` before requesting a restart.
 
+## Hosting the Observatory in a yolo jail
+
+To expose the Observatory from inside a yolo jail, start `tillr-view serve` from the
+installed `bin` directory (`just tillr-build`) or the pack launcher (`tillr-view` on `PATH`
+under `~/.local/bin/tillr-view`, which exports `TILLR_LAUNCHER` so in-place restarts
+resolve newly rolled binaries):
+
+```sh
+tillr-view serve --addr 0.0.0.0:4318 --store <path> --root <path> --policy <path> --write
+```
+
+- **Why `0.0.0.0:4318`:** A yolo jail uses bridged container networking, so `127.0.0.1`
+  inside the jail is unreachable from the host. Binding `0.0.0.0:4318` listens on the
+  container interface while `wsOriginAllowed` still accepts loopback browser `Origin`
+  headers (`localhost` or `127.0.0.1` on any forwarded host port). `--write` delegates
+  idea intake and item placement to `tillr-item` while keeping `tillr-view`'s own store
+  handle read-only.
+- **Publish the port in `yolo-jail.toml`:** Add the port mapping to the workspace
+  `yolo-jail.toml` (`$YOLO_HOST_DIR/yolo-jail.toml` on the host, `/workspace/yolo-jail.toml`
+  inside the jail):
+
+  ```toml
+  [machine]
+  ports = [{ host = 4318, jail = 4318 }]
+  ```
+
+  When running multiple jails simultaneously, keep `jail = 4318` inside each jail and
+  assign a distinct `host` port per jail (for example `4318`, `4319`, `4320`). On the host,
+  run `yolo config apply` and `yolo stop`, then relaunch the jail so the port publish takes
+  effect.
+- **Verify reachability:** Inside the jail, confirm the API responds with
+  `curl -sf http://127.0.0.1:4318/api/v1/snapshot`. From the host, open
+  `http://localhost:<host-port>` (for example `http://localhost:4318`) in the browser.
+- **Live updates and binary/UI rolls (no filesystem watcher):**
+  - *Live store updates:* The browser subscribes to `GET /api/v1/ws`, which listens on the
+    local notification socket (`tillr notify serve`) with `--fallback-poll` reconciliation
+    (`15s` connected, `1s` disconnected) and reconnects automatically across restarts
+    (while the `lanes` query keeps polling).
+  - *Binary and UI rolls:* Per
+    [the restart reference](../../../../docs/reference/tillr-restart.md#why-its-this-way)
+    (D-RT2, D-RT5), `tillr-view serve` has no filesystem watcher or hot reload. After a
+    landing touching `roll.paths`, `roll.command` (`just tillr-roll --no-request`) installs
+    updated binaries (with embedded front-end assets) and `tillr-drain loop` files a
+    `drain.restart-request` for role `view` (after `drain` on schema upgrades).
+    `tillr-view serve` polls every `250ms`, validates the candidate with `--check`, closes
+    WebSocket connections, shuts down within `30s`, and replaces itself in place via
+    `syscall.Exec`. For manual rolls or standalone restarts, run `just tillr-roll` or
+    `tillr-view restart --store <path> --wait`.
+
 ## Keep the repository loop running
 
 In this repository, `just tillr-keep` runs the **keeper**: the process that starts

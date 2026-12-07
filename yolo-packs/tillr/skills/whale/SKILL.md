@@ -52,6 +52,21 @@ When invoked in a fresh session (or after a jail relaunch), recover any interrup
    - **Keeper and loop:** If no keeper is running, start one with `tillr-drain keep --root . -- --store .tillr/state.db --policy <policy-file>` (pass `--root` before `--`; do not repeat `--root` after `--`; omit `--lanes` when `.tillr/state.db` already holds the saved `ordinary_lanes` scale target in `drain_runtime_config`).
    - **In-place restarts:** `tillr-drain loop` restarts itself in place onto newly installed binaries (same PID; its log records `restarted in place onto build`). Do not restart the loop by hand for routine builds.
    - **Stopping by hand:** Stop the keeper, then run `tillr-drain stop`, and wait for the loop to exit. **Never signal a `tillr-run` process or kill a live worker.**
+   - **Observatory (`tillr-view serve`):** If no Observatory is running, start it from the installed `bin` directory or the pack launcher (`tillr-view` on `PATH` under `~/.local/bin/tillr-view`, which exports `TILLR_LAUNCHER` so in-place restarts resolve newly rolled binaries):
+
+     ```sh
+     tillr-view serve --addr 0.0.0.0:4318 --store <path> --root <path> --policy <path> --write
+     ```
+
+     - **Host port publishing (`yolo-jail.toml`):** Bridged jail networking isolates `127.0.0.1`, so `tillr-view serve` must bind `0.0.0.0:4318` while `wsOriginAllowed` continues to accept loopback browser `Origin` headers across forwarded host ports. Publish the port in the workspace `yolo-jail.toml` (`/workspace/yolo-jail.toml` in the jail, `$YOLO_HOST_DIR/yolo-jail.toml` on the host):
+
+       ```toml
+       [machine]
+       ports = [{ host = 4318, jail = 4318 }]
+       ```
+
+       When running multiple jails simultaneously, keep `jail = 4318` inside each jail and pick distinct `host` ports (`4318`, `4319`, ...). On the host, run `yolo config apply` and `yolo stop`, then relaunch the jail. Verify reachability with `curl -sf http://127.0.0.1:4318/api/v1/snapshot` inside the jail and `http://localhost:<host-port>` from the host.
+     - **Live updates and binary/UI rolls:** `GET /api/v1/ws` receives live store updates via the local notification socket (`tillr notify serve`) with `--fallback-poll` reconciliation (`15s` connected, `1s` disconnected) and automatic browser reconnect (while `lanes` keeps polling). Per `docs/reference/tillr-restart.md` (D-RT2, D-RT5), there is no filesystem watcher: post-landing rolls (`just tillr-roll --no-request`) cause `tillr-drain loop` to file a `drain.restart-request` for role `view`, which `tillr-view serve` polls every `250ms`, validates with `--check`, and applies in place via `syscall.Exec` (serving updated embedded UI assets and API). For manual restarts, run `just tillr-roll` or `tillr-view restart --store <path> --wait`.
 
 3. **Start both wake-driven background monitors** (with `background_task`, `completionPolicy: "wake"`, never polling):
    - **30-minute check-in timer (`attended-drain-checkin-30m`):**
