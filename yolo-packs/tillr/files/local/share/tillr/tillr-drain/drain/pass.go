@@ -4745,6 +4745,7 @@ var effectfulPassSteps = []effectfulPassStep{
 			"stage_pinned_candidate",
 			"restore_reopened_paused_lane",
 			"stage_parallel",
+			"render_staged_request",
 			"stage_prepare",
 			"stage_lane",
 			"stage_read",

@@ -414,7 +414,9 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 		return nil, true, nil
 	}
 
+	endRender := timeHandoffPhase(ctx, "render_staged_request")
 	requestPath, reqErr := l.renderStagedRequest(ready, at)
+	endRender()
 	if reqErr != nil {
 		if l.isRestartReplaced() {
 			return nil, false, errRestartPending

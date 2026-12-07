@@ -326,6 +326,7 @@ func TestNextNodeStartRecordsSubPhasesAndReusesWorktreeWithoutLandLock(t *testin
 		"stage_lane",
 		"record_staged_node",
 		"stage_parallel",
+		"render_staged_request",
 		"check_stop_requested",
 		"snapshot_idle_siblings",
 	})
