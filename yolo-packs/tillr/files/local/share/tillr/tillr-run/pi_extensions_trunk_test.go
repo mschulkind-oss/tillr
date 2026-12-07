@@ -330,6 +330,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	buildCmd := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir")
 	buildCmd.Dir = worktree
 	buildCmd.Env = cleanPiEnv(
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
 		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
 	)
@@ -576,10 +577,15 @@ func TestBuildAgentDirReadsConfiguredTrunkBranchWithoutMain(t *testing.T) {
 
 	deployed := setupDeployedAgentDir(t, dir)
 	agentDirs := filepath.Join(dir, "pi-agent-dirs")
+	binDir := filepath.Join(dir, "bin")
+	writeFakePi(t, binDir, filepath.Join(dir, "argv"), filepath.Join(dir, "env"))
+	writeFakePiCodingAgentPkg(t, binDir)
+	writeFakeNodeIfMissing(t, binDir)
 
 	cmd := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir")
 	cmd.Dir = repo
 	cmd.Env = cleanPiEnv(
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
 		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
 	)

@@ -420,14 +420,36 @@ func TestPiAdapterRefusesMissingPackagesSettingsAndNode(t *testing.T) {
 
 	t.Run("read-only missing node binary", func(t *testing.T) {
 		bin, worktree, _ := setup(t, true)
-		if err := exec.Command("sh", "-c", "PATH="+bin+":/bin:/usr/bin command -v node").Run(); err == nil {
-			t.Skip("node is in /bin or /usr/bin")
+		noNodeBin := filepath.Join(t.TempDir(), "sysbin")
+		if err := os.MkdirAll(noNodeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, sysDir := range []string{"/bin", "/usr/bin"} {
+			entries, err := os.ReadDir(sysDir)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if entry.Name() == "node" {
+					continue
+				}
+				dst := filepath.Join(noNodeBin, entry.Name())
+				if _, err := os.Lstat(dst); err == nil {
+					continue
+				}
+				if err := os.Symlink(filepath.Join(sysDir, entry.Name()), dst); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 		cmd.Dir = worktree
 		dir := filepath.Dir(bin)
 		cmd.Env = []string{
-			"PATH=" + bin + ":/bin:/usr/bin",
+			"PATH=" + bin + string(os.PathListSeparator) + noNodeBin,
 			"HOME=" + os.Getenv("HOME"),
 			"TILLR_PI_FEATURES=parked-tool-calls",
 			"TILLR_PI_BUILDS_DIR=" + filepath.Join(dir, "pi-builds"),
