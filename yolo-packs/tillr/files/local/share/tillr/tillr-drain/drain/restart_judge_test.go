@@ -84,7 +84,7 @@ func TestRestartDuringOlderJudgeTerminationDoesNotWaitForTheProcess(t *testing.T
 	}
 	c := Candidate{ItemID: worker.ItemID, LaneID: worker.LaneID, RunID: worker.RunID, Worktree: l.lanePath(worker.LaneID), BaseSHA: base, HeadSHA: s.workerHead}
 	req := l.cfg.Policy.Request(worker.ItemID, worker.LaneID, worker.RunID+"-judge", "reviewer")
-	receipt := &JudgeReceipt{Build: "older-build", Request: *req, WorkerBrief: []byte("worker brief\n"), WorkerSession: []byte(session + "\n")}
+	receipt := &JudgeReceipt{Build: "older-build", Request: *req}
 	if err := writeJudgeReceipt(filepath.Join(RunDir(f.root, worker.RunID), judgeReceiptFile), receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestStagedJudgeReceiptWithoutAHandoffCanStartOnTheSameBuild(t *testing.T) {
 	candidate := Candidate{ItemID: worker.ItemID, LaneID: worker.LaneID, RunID: worker.RunID, Worktree: l.lanePath(worker.LaneID), BaseSHA: base, HeadSHA: s.workerHead}
 	req := l.cfg.Policy.Request(worker.ItemID, worker.LaneID, worker.RunID+"-judge", "reviewer")
 	build, _ := l.build.Hash()
-	receipt := &JudgeReceipt{Build: build, Request: *req, WorkerBrief: []byte("worker brief\n"), WorkerSession: []byte(session + "\n")}
+	receipt := &JudgeReceipt{Build: build, Request: *req}
 	receipt.Options.Head = candidate.HeadSHA
 	receipt.Options.Tree = runGit(t, candidate.Worktree, "rev-parse", candidate.HeadSHA+"^{tree}")
 	receipt.Options.ItemID = candidate.ItemID
@@ -247,7 +247,7 @@ func TestJudgeCandidateAdoptsActiveResumedSegmentInsteadOfResumingAgain(t *testi
 	candidate := Candidate{ItemID: worker.ItemID, LaneID: worker.LaneID, RunID: worker.RunID, Worktree: l.lanePath(worker.LaneID), BaseSHA: base, HeadSHA: s.workerHead}
 	req := l.cfg.Policy.Request(worker.ItemID, worker.LaneID, worker.RunID+"-judge", "reviewer")
 	build, _ := l.build.Hash()
-	receipt := &JudgeReceipt{Build: build, Request: *req, WorkerBrief: []byte("worker brief\n"), WorkerSession: []byte(session + "\n")}
+	receipt := &JudgeReceipt{Build: build, Request: *req}
 	receipt.Options.Head = candidate.HeadSHA
 	receipt.Options.Tree = runGit(t, candidate.Worktree, "rev-parse", candidate.HeadSHA+"^{tree}")
 	receipt.Options.ItemID = candidate.ItemID

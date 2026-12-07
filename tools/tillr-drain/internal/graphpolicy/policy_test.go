@@ -47,6 +47,7 @@ func TestEvaluateRuleTable(t *testing.T) {
 		wait     string
 	}{
 		{"row4 submitted -> gate", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"})), Facts{}, "gate-after-w", gs.KindGateRun, "row-4", ""},
+		{"row4 submitted with JudgeRequested -> judge", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"})), Facts{JudgeRequested: true}, "judge-after-w", gs.KindJudge, "row-4", ""},
 		{"row5 refused-by-check -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "refused-by-check", Evidence: "pack-sync"})), Facts{}, "resume-of-w", gs.KindResume, "row-5", ""},
 		{"row6 missing-output -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "missing-output"})), Facts{}, "resume-of-w", gs.KindResume, "row-6", ""},
 		{"row7 judge fail -> resume producer", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("j", gs.KindJudge, gs.Ending{Cause: "fail", Evidence: "f"})), Facts{}, "resume-of-j", gs.KindResume, "row-7", ""},
@@ -433,5 +434,86 @@ func TestRuleRow22(t *testing.T) {
 	mtr, _ := Evaluate(mg, Facts{})
 	if mtr.Rule != "row-4" || len(mtr.Add) != 1 || mtr.Add[0].Kind != gs.KindGateRun || mtr.Add[0].Brief != detail {
 		t.Fatalf("mechanic gate run = %+v, want KindGateRun with Brief %q", mtr, detail)
+	}
+}
+
+func TestSeedRow3TriageAheadOfTemplate(t *testing.T) {
+	empty := gs.NewGraph("item-x")
+	tr := Seed(empty, Facts{NoDocumentDeclares: true, IntakeFinding: "ignored"}, seedTemplate())
+	if tr.Rule != "row-3" || len(tr.Facts) != 1 || tr.Facts[0] != "intake-finding" {
+		t.Fatalf("rule/facts = %q %v", tr.Rule, tr.Facts)
+	}
+	g := apply(empty, tr)
+	trNode, ok := g.Nodes[TriageNodeID]
+	if !ok || trNode.Kind != gs.KindTriage || trNode.Seat != TriageSeat || !trNode.Write {
+		t.Fatalf("triage node = %+v", trNode)
+	}
+	var afterTriage, afterBuild int
+	for _, e := range g.Edges {
+		if e.Type == gs.EdgeAfter && e.From == TriageNodeID && e.To == "build" {
+			afterTriage++
+		}
+		if e.Type == gs.EdgeAfter && e.From == TriageNodeID && e.To == "verify" {
+			t.Fatalf("triage wired to a template node that has a predecessor: %+v", e)
+		}
+		if e.Type == gs.EdgeAfter && e.From == "build" && e.To == "verify" {
+			afterBuild++
+		}
+	}
+	if afterTriage != 1 || afterBuild != 1 {
+		t.Fatalf("edges = %+v", g.Edges)
+	}
+	p := gs.NewPolicy([]string{"build", "verify", TriageSeat}, nil, FactKinds)
+	if ref := gs.CheckTransform(empty, gs.TransformRequest{ItemID: "item-x", Base: empty.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges}, p); ref != nil {
+		t.Fatalf("store refuses row 3: %v", ref)
+	}
+	if again := Seed(g, Facts{NoDocumentDeclares: true}, seedTemplate()); !again.Empty() {
+		t.Fatalf("seed not idempotent: %+v", again)
+	}
+}
+
+func TestRuleRow4And7JudgeLifecycle(t *testing.T) {
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}))
+	f := Facts{JudgeRequested: true}
+	tr, waits := Evaluate(g, f)
+	if len(waits) != 0 || tr.Rule != "row-4" || len(tr.Add) != 1 {
+		t.Fatalf("tr = %+v waits = %+v", tr, waits)
+	}
+	j := tr.Add[0]
+	if j.ID != "judge-after-w" || j.Kind != gs.KindJudge || j.Seat != JudgeSeat || j.Write {
+		t.Fatalf("judge node = %+v", j)
+	}
+	g = apply(g, tr)
+	if again, _ := Evaluate(g, f); !again.Empty() {
+		t.Fatalf("not idempotent: %+v", again)
+	}
+	// Judge ends fail -> row 7 resumes producer w.
+	jn := g.Nodes[j.ID]
+	jn.State, jn.Ending = gs.StateDone, &gs.Ending{Cause: "fail", Evidence: "missing test"}
+	g.Nodes[j.ID] = jn
+	tr, _ = Evaluate(g, f)
+	if tr.Rule != "row-7" || len(tr.Add) != 1 || tr.Add[0].Kind != gs.KindResume || tr.Add[0].Seat != "build" || tr.Add[0].Brief != "missing test" {
+		t.Fatalf("fail -> resume = %+v", tr)
+	}
+	g = apply(g, tr)
+	if !hasEdge(g, gs.EdgeResumes, "w", tr.Add[0].ID) {
+		t.Fatalf("resume missing EdgeResumes to w: %+v", g.Edges)
+	}
+	// Producer submits again -> row 4 schedules another read-only judge.
+	rn := g.Nodes[tr.Add[0].ID]
+	rn.State, rn.Ending = gs.StateDone, &gs.Ending{Cause: "submitted"}
+	g.Nodes[rn.ID] = rn
+	tr, _ = Evaluate(g, f)
+	if tr.Rule != "row-4" || len(tr.Add) != 1 || tr.Add[0].Kind != gs.KindJudge || tr.Add[0].Write {
+		t.Fatalf("resubmit -> judge = %+v", tr)
+	}
+	g = apply(g, tr)
+	// Second judge ends pass -> row 7 schedules gate run.
+	j2 := g.Nodes[tr.Add[0].ID]
+	j2.State, j2.Ending = gs.StateDone, &gs.Ending{Cause: "pass"}
+	g.Nodes[j2.ID] = j2
+	tr, _ = Evaluate(g, f)
+	if tr.Rule != "row-7" || len(tr.Add) != 1 || tr.Add[0].Kind != gs.KindGateRun {
+		t.Fatalf("pass -> gate = %+v", tr)
 	}
 }

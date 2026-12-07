@@ -345,7 +345,7 @@ func TestWorkerAndVerifierBriefsRenderAmendmentAboveSavedWords(t *testing.T) {
 	if err := l.stageJudge(ctx, c, receipt, "sess-judge-1"); err != nil {
 		t.Fatalf("stageJudge: %v", err)
 	}
-	judgeBriefBytes, err := os.ReadFile(filepath.Join(l.laneDirPath("lane-1"), BriefFile))
+	judgeBriefBytes, err := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath("lane-1"), receipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -366,9 +366,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return c, false, err
 				}
 			}
-			if err := l.restoreJudgeInputs(c, receipt); err != nil {
-				return c, false, err
-			}
 			req.SessionTurn, req.ResumePrompt = false, ""
 			if !quotaRefusal && move == nil && receipt.JudgeSession != "" && canResumeInfrastructure(rec, &req) {
 				replacementSession = receipt.JudgeSession
@@ -382,6 +379,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if err != nil {
 				return c, false, err
 			}
+			prepareJudgeRequestAccessAndGroup(&req)
 			if c.Evaluator == nil && !open {
 				return c, false, fmt.Errorf("%w: backend %s", errJudgeBackendHeld, req.Backend)
 			}
@@ -411,9 +409,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
 				}
 			}
+			receipt.Request = req
 			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
 			}
+			req = receipt.Request
 			req.Resume = true
 			req.SessionTurn, req.ResumePrompt, req.FreshSession = false, "", move != nil
 			if move != nil {
@@ -435,9 +435,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return c, false, err
 				}
 			}
-			if err := l.restoreJudgeInputs(c, receipt); err != nil {
-				return c, false, err
-			}
 			replacementRequest = &req
 			receipt = nil
 		} else if l.cfg.Restart != nil {
@@ -455,9 +452,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return struct{}{}, l.awaitBuildReader(child, receipt.Request.RunID)
 				})
 				if err != nil {
-					return c, false, err
-				}
-				if err := l.restoreJudgeInputs(c, receipt); err != nil {
 					return c, false, err
 				}
 				req := receipt.Request
@@ -478,6 +472,14 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 		}
 	}
+	handedOffGroup := ""
+	restoreJudgeLease := func() {
+		if handedOffGroup != "" {
+			_ = l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, handedOffGroup)
+			handedOffGroup = ""
+		}
+	}
+	defer restoreJudgeLease()
 	seenErrors := map[string]bool{}
 	for {
 		var executionError error
@@ -486,8 +488,19 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		if resumedRequest != nil {
 			req := *resumedRequest
 			resumedRequest = nil
+			prepareJudgeRequestAccessAndGroup(&req)
+			if req.ReadOnlyGroup != "" {
+				handedOff, hErr := l.handoffPostGateLaneLease(ctx, c, req.ReadOnlyGroup)
+				if hErr != nil {
+					return c, false, hErr
+				}
+				if handedOff {
+					handedOffGroup = req.ReadOnlyGroup
+				}
+			}
 			rec, log, runErr := l.runRestartable(ctx, req)
 			if errors.Is(runErr, errRestartPending) {
+				handedOffGroup = ""
 				return c, false, runErr
 			}
 			if runErr != nil {
@@ -539,15 +552,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				detail := fmt.Sprintf("review request does not match workflow %q evaluator %q", binding.Workflow, binding.EvaluatorNode)
 				return c, false, l.holdJudge(ctx, c, req.RunID, ReasonJudgeUnreadable, detail, result)
 			}
-			lane := l.laneDirPath(c.LaneID)
-			brief, err := os.ReadFile(filepath.Join(lane, BriefFile))
-			if err != nil {
-				return c, false, err
-			}
-			session, err := os.ReadFile(filepath.Join(lane, SessionIDFile))
-			if err != nil {
-				return c, false, err
-			}
+			session, _ := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), SessionIDFile))
 			judgeSession := replacementSession
 			replacementSession = ""
 			if judgeSession == "" {
@@ -583,6 +588,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				}
 				req = &selected
 			}
+			prepareJudgeRequestAccessAndGroup(req)
 			var amendmentID string
 			var editRevision int
 			if l.cfg.Store != "" {
@@ -613,7 +619,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				At:               l.cfg.Now(),
 			}
 			opts.RecordedShimBypasses = shimbypass.Distinct(l.shimBypassesFor(c))
-			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
+			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, Options: opts}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
 			judged := c.Writers
@@ -630,10 +636,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			} else if c.SplitDonorRunID != "" {
 				receipt.Options.JudgedActor = "run=" + c.SplitDonorRunID
 			}
-			if err := writeJudgeReceipt(receiptPath, receipt); err != nil {
+			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
 			}
-			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
+			*req = receipt.Request
+			if err := writeJudgeReceipt(receiptPath, receipt); err != nil {
 				return c, false, err
 			}
 			if err := waitJudgeStoreBusy(ctx, func() error {
@@ -641,8 +648,18 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}); err != nil {
 				return c, false, err
 			}
+			if req.ReadOnlyGroup != "" {
+				handedOff, hErr := l.handoffPostGateLaneLease(ctx, c, req.ReadOnlyGroup)
+				if hErr != nil {
+					return c, false, hErr
+				}
+				if handedOff {
+					handedOffGroup = req.ReadOnlyGroup
+				}
+			}
 			rec, log, runErr := l.runRestartable(ctx, *req)
 			if errors.Is(runErr, errRestartPending) {
+				handedOffGroup = ""
 				return c, false, runErr
 			}
 			if runErr != nil {
@@ -673,7 +690,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			return c, false, err
 		}
 		if len(receipt.Raw) == 0 {
-			if id, readErr := ReadSessionID(l.laneDirPath(c.LaneID)); readErr == nil && id != "" {
+			sessionDir := run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
+			if receipt.Request.ReadOnlyGroup != "" {
+				sessionDir = run.NodeDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
+			}
+			if id, readErr := ReadSessionID(sessionDir); readErr == nil && id != "" {
 				receipt.JudgeSession = id
 			}
 		}
@@ -681,9 +702,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if err := CheckTrunkWorktree(ctx, l.cfg.Root); err != nil {
 				return c, false, err
 			}
-		}
-		if err := l.restoreJudgeInputs(c, receipt); err != nil {
-			return c, false, err
 		}
 		if l.nonLanding && receipt != nil && receipt.Request.RunID != "" {
 			target := l.plainLaneWorkingTarget(c.LaneID, receipt.Request.WorkingDir)
@@ -955,6 +973,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 		}
 		receipt.Raw = nil
+		prepareJudgeRequestAccessAndGroup(&receipt.Request)
 		if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 			return c, false, err
 		}
@@ -1615,24 +1634,46 @@ Never change the worker's candidate.
 		brief += formatVerifierLeftUndoneBody(lu)
 		brief += requestWordsSuffix(words)
 	}
+	artifactDir := dir
+	if receipt.Request.ReadOnlyGroup != "" {
+		artifactDir = run.NodeDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
+		if err := os.MkdirAll(artifactDir, 0755); err != nil {
+			return err
+		}
+	}
 	braceCount := strconv.Itoa(braceLiteralCount(brief)) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, BriefFile), []byte(brief), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(artifactDir, BriefFile), []byte(brief), 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, braceLiteralsFile), []byte(braceCount), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(artifactDir, braceLiteralsFile), []byte(braceCount), 0644); err != nil {
 		return err
 	}
-	lane := l.laneDirPath(c.LaneID)
-	if err := os.WriteFile(filepath.Join(lane, BriefFile), []byte(brief), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(artifactDir, endingCapabilityFile), []byte(run.EndingFooter+"\n"), 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(lane, braceLiteralsFile), []byte(braceCount), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(artifactDir, SessionIDFile), []byte(session+"\n"), 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(lane, endingCapabilityFile), []byte(run.EndingFooter+"\n"), 0644); err != nil {
-		return err
+	argv := make([]string, 0, len(receipt.Request.Command)+2)
+	for i := 0; i < len(receipt.Request.Command); i++ {
+		if receipt.Request.Command[i] == "--brief" && i+1 < len(receipt.Request.Command) {
+			i++
+			continue
+		}
+		argv = append(argv, receipt.Request.Command[i])
 	}
-	return os.WriteFile(filepath.Join(lane, SessionIDFile), []byte(session+"\n"), 0644)
+	receipt.Request.Command = append(argv, "--brief", filepath.Join(artifactDir, BriefFile))
+	return nil
+}
+
+func prepareJudgeRequestAccessAndGroup(req *run.Request) {
+	if req == nil {
+		return
+	}
+	req.Access = run.AccessReadOnly
+	if req.ReadOnlyGroup == "" && req.ItemID != "" && req.NodeID != "" && req.RunID != "" {
+		req.ReadOnlyGroup = req.RunID
+	}
 }
 
 func splitPartJudgeBrief(info *item.SplitPartInfo) string {
@@ -1720,26 +1761,6 @@ func splitGapsBrief(gaps []item.RecordedSplitGap) string {
 			g.FromPartLabel, g.FromPartID, g.Case, strings.Join(g.Paths, ", "), strings.Join(g.Evidence, ", "))
 	}
 	return b.String()
-}
-
-func (l *Loop) restoreJudgeInputs(c Candidate, r *JudgeReceipt) error {
-	lane := l.laneDirPath(c.LaneID)
-	if err := os.WriteFile(filepath.Join(lane, BriefFile), r.WorkerBrief, 0644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(lane, braceLiteralsFile), []byte(strconv.Itoa(braceLiteralCount(string(r.WorkerBrief)))+"\n"), 0644); err != nil {
-		return err
-	}
-	// An evaluator run's own staging says footer; the writer's capability is the one
-	// a later resume of the writer must keep (a call-suspends writer ends by call).
-	capability, err := stagedEndingCapability(RunDir(l.cfg.Root, judgeWriterRun(c)))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(lane, endingCapabilityFile), []byte(capability+"\n"), 0644); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(lane, SessionIDFile), r.WorkerSession, 0644)
 }
 
 func (l *Loop) judgeEvalOutputPath(laneID, runID string) string {

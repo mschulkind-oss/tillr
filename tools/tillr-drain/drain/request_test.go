@@ -293,7 +293,7 @@ func TestTheJudgeOfARequestReadsItsWords(t *testing.T) {
 	if err := l.stageJudge(context.Background(), candidate, receipt, session); err != nil {
 		t.Fatal(err)
 	}
-	brief := filepath.Join(lane, BriefFile)
+	brief := filepath.Join(run.DurableDir(lane, receipt.Request.RunID), BriefFile)
 	raw, err := os.ReadFile(brief)
 	if err != nil {
 		t.Fatal(err)
@@ -714,7 +714,7 @@ if (!executeLand(id, target, scratch, base, () => [], () => false, transcript).p
 func (s *requestSingleJudgeSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	lane := filepath.Join(s.f.laneRoot, req.LaneID)
 	target := filepath.Join(lane, WorktreeDir)
-	brief, err := os.ReadFile(filepath.Join(lane, BriefFile))
+	brief, err := os.ReadFile(requestBriefPath(s.f.laneRoot, req))
 	if err != nil {
 		return run.Record{}, "", err
 	}

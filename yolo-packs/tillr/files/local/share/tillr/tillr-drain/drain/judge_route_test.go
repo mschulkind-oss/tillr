@@ -30,6 +30,15 @@ type judgeRouteSteps struct {
 	readOnlyRuns map[string]bool
 }
 
+func requestBriefPath(laneRoot string, req run.Request) string {
+	for i := 0; i < len(req.Command); i++ {
+		if req.Command[i] == "--brief" && i+1 < len(req.Command) {
+			return req.Command[i+1]
+		}
+	}
+	return filepath.Join(laneRoot, req.LaneID, BriefFile)
+}
+
 func (s *judgeRouteSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	s.mu.Lock()
 	s.runs = append(s.runs, req)
@@ -66,13 +75,14 @@ func (s *judgeRouteSteps) Run(ctx context.Context, req run.Request) (run.Record,
 		if req.Backend != "reviewer" {
 			s.t.Errorf("judge backend %s", req.Backend)
 		}
-		brief, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+		briefPath := requestBriefPath(s.f.laneRoot, req)
+		brief, err := os.ReadFile(briefPath)
 		if err != nil {
 			return run.Record{}, "", err
 		}
 		if s.mode == "preflight" {
 			preflight, _ := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
-			cmd := exec.Command("sh", "-c", `PROG=fixture; . "$1"; preflight_brief "$2"`, "fixture", preflight, filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+			cmd := exec.Command("sh", "-c", `PROG=fixture; . "$1"; preflight_brief "$2"`, "fixture", preflight, briefPath)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return run.Record{}, "", fmt.Errorf("adapter preflight: %v: %s", err, out)
 			}

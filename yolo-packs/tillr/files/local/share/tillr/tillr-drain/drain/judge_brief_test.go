@@ -44,7 +44,7 @@ func TestJudgeBriefScopeAndRefusalHistory(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	ctx := context.Background()
 	receipt := JudgeReceipt{Request: run.Request{RunID: "next-judge"}, Options: item.JudgeOptions{Head: c.HeadSHA}}
-	path := filepath.Join(l.laneDirPath(c.LaneID), BriefFile)
+	path := filepath.Join(run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID), BriefFile)
 	stage := func() string {
 		t.Helper()
 		if err := l.stageJudge(ctx, c, &receipt, "judge-session"); err != nil {
@@ -192,7 +192,7 @@ func (s *judgeBriefShapeSteps) Run(ctx context.Context, req run.Request) (run.Re
 	if req.Resume {
 		s.judgeResumed = true
 	}
-	briefBytes, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+	briefBytes, err := os.ReadFile(requestBriefPath(s.f.laneRoot, req))
 	if err != nil {
 		return run.Record{}, "", err
 	}
@@ -309,7 +309,7 @@ func TestJudgeBriefSupersessionShowsReplacedText(t *testing.T) {
 	if err := l.stageJudge(ctx, c, &receipt, "judge-session"); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), BriefFile))
+	raw, err := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}

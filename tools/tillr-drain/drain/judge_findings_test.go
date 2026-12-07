@@ -20,7 +20,7 @@ func TestJudgeBriefRequestsClassifiedFindings(t *testing.T) {
 	if err := l.stageJudge(context.Background(), c, &receipt, "judge-session"); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), BriefFile))
+	raw, err := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}

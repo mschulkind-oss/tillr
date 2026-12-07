@@ -192,7 +192,7 @@ func TestSplitPartJudgeBriefIncludesAndNonPartOmits(t *testing.T) {
 	if err := l.stageJudge(context.Background(), c, &receipt, "judge-session"); err != nil {
 		t.Fatal(err)
 	}
-	nonPartRaw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), BriefFile))
+	nonPartRaw, err := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSplitPartJudgeBriefIncludesAndNonPartOmits(t *testing.T) {
 	if err := sl.stageJudge(context.Background(), partCand, &partReceipt, "judge-session"); err != nil {
 		t.Fatal(err)
 	}
-	partRaw, err := os.ReadFile(filepath.Join(sl.laneDirPath(partCand.LaneID), BriefFile))
+	partRaw, err := os.ReadFile(filepath.Join(run.DurableDir(sl.laneDirPath(partCand.LaneID), partReceipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestSplitPartPassWithSiblingGapLandsAndStagesSibling(t *testing.T) {
 	if err := l.stageJudge(context.Background(), betaCand, &betaReceipt, "judge-session"); err != nil {
 		t.Fatal(err)
 	}
-	judgeBriefRaw, err := os.ReadFile(filepath.Join(l.laneDirPath("lane-1"), BriefFile))
+	judgeBriefRaw, err := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath("lane-1"), betaReceipt.Request.RunID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}

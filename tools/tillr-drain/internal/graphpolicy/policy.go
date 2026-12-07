@@ -28,6 +28,10 @@ type Facts struct {
 	QueueEdges []string
 	// IntakeFinding is the block's prose finding, "" when there is none.
 	IntakeFinding string
+	// NoDocumentDeclares reports that no document in the repository declares the item (row 3).
+	NoDocumentDeclares bool
+	// JudgeRequested reports that the item asks for a read-only judge before the gate (row 4).
+	JudgeRequested bool
 	// OwnerRelease names the red check the owner released this item to land despite.
 	OwnerRelease string
 	// TrunkMoved reports that the trunk moved since the item branch last took it in. It
@@ -44,7 +48,7 @@ type Facts struct {
 // FactKinds is the closed list of fact kinds, as recorded on the nodes a rule adds.
 var FactKinds = []string{
 	"backend", "session", "question", "item-landed", "trunk-check",
-	"queue-edge", "intake-finding", "owner-release", "trunk-moved", "document-paths",
+	"queue-edge", "intake-finding", "judge-requested", "owner-release", "trunk-moved", "document-paths",
 }
 
 // ForbiddenFacts are inputs no rule may name (Section 5.2).
@@ -165,41 +169,64 @@ const RewriteNodeID graphstore.NodeID = "rewrite"
 // RewriteSeat is the cheap seat the prose rewrite runs on.
 const RewriteSeat = "rewrite"
 
+// TriageNodeID is the node row 3 adds ahead of an item's template when no document declares it.
+const TriageNodeID graphstore.NodeID = "triage"
+
+// TriageSeat is the design seat the item triage runs on.
+const TriageSeat = "design"
+
+// JudgeSeat is the seat the read-only judge runs on.
+const JudgeSeat = "review"
+
 // Template is the item's own nodes and the edges among them, before any policy rule.
 type Template struct {
 	Nodes []graphstore.Node
 	Edges []graphstore.Edge
 }
 
-// Seed is rule row 2 (Section 5.3): the item has no nodes, so its template is added.
-// When intake reports a prose finding for the block, a rewrite node on a cheap seat
-// comes first and every template node with no predecessor of its own is after it, so
-// the template starts from the rewritten definition. Without a finding the template is
-// added as it stands. A graph that already holds nodes gets nothing, which makes the
-// call idempotent and keeps a finding that arrives later from reordering a started item.
+// Seed implements policy rule rows 1, 2, and 3 (Section 5.3): when the graph has no
+// nodes, it adds a triage node ahead of the template if no document declares the item
+// (row 3), a rewrite node ahead of the template if intake reports a prose finding
+// (row 2), or the template as it stands (row 1). A graph that already holds nodes gets
+// nothing, which makes the call idempotent and keeps a finding that arrives later from
+// reordering a started item.
 func Seed(g graphstore.Graph, f Facts, t Template) Transformation {
 	if len(g.Nodes) > 0 || len(t.Nodes) == 0 {
 		return Transformation{}
 	}
-	out := Transformation{Rule: "row-2", Add: append([]graphstore.Node(nil), t.Nodes...), AddEdges: append([]graphstore.Edge(nil), t.Edges...)}
+	out := Transformation{Rule: "row-1", Add: append([]graphstore.Node(nil), t.Nodes...), AddEdges: append([]graphstore.Edge(nil), t.Edges...)}
+	if f.NoDocumentDeclares {
+		out.Rule = "row-3"
+		out.Facts = []string{"intake-finding"}
+		triage := graphstore.Node{
+			ID: TriageNodeID, Kind: graphstore.KindTriage, Seat: TriageSeat, Write: true,
+			Rule: "row-3",
+		}
+		return prependSeedNode(out, triage, t)
+	}
 	if f.IntakeFinding == "" {
 		return out
 	}
+	out.Rule = "row-2"
 	out.Facts = []string{"intake-finding"}
 	rewrite := graphstore.Node{
 		ID: RewriteNodeID, Kind: graphstore.KindRewrite, Seat: RewriteSeat, Write: true,
 		Brief: f.IntakeFinding, Rule: "row-2",
 	}
+	return prependSeedNode(out, rewrite, t)
+}
+
+func prependSeedNode(out Transformation, head graphstore.Node, t Template) Transformation {
 	hasPred := map[graphstore.NodeID]bool{}
 	for _, e := range t.Edges {
 		if e.Type == graphstore.EdgeAfter {
 			hasPred[e.To] = true
 		}
 	}
-	out.Add = append([]graphstore.Node{rewrite}, out.Add...)
+	out.Add = append([]graphstore.Node{head}, out.Add...)
 	for _, n := range t.Nodes {
 		if !hasPred[n.ID] {
-			out.AddEdges = append(out.AddEdges, graphstore.Edge{Type: graphstore.EdgeAfter, From: RewriteNodeID, To: n.ID})
+			out.AddEdges = append(out.AddEdges, graphstore.Edge{Type: graphstore.EdgeAfter, From: head.ID, To: n.ID})
 		}
 	}
 	return out
@@ -438,6 +465,14 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		add, edges = command(n, "cut-after-", graphstore.KindCut, "cut", "row-24")
 		return add, edges, nil, "row-24", ""
 	case cause == "submitted" && isWriterKind(n.Kind): // row 4
+		if f.JudgeRequested {
+			id := graphstore.NodeID("judge-after-" + string(n.ID))
+			node := graphstore.Node{
+				ID: id, Kind: graphstore.KindJudge, Seat: JudgeSeat, Write: false,
+				Rule: "row-4", Premises: premiseOf(n.ID),
+			}
+			return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}, nil, "row-4", "judge-requested"
+		}
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
 		if brief := revertedCheckBrief(g, n); brief != "" {
 			add[0].Brief = brief
@@ -448,6 +483,9 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		return add, edges, nil, "row-7", ""
 	case n.Kind == graphstore.KindJudge && cause == "pass": // row 7
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-7")
+		if brief := revertedCheckBrief(g, n); brief != "" {
+			add[0].Brief = brief
+		}
 		return add, edges, nil, "row-7", ""
 	case n.Kind == graphstore.KindGateRun && cause == "pass": // row 8
 		if mover, red := redCheck(f); red && f.OwnerRelease == "" {

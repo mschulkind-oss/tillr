@@ -292,7 +292,7 @@ func (s *plannedPlanNoChangeSteps) Run(_ context.Context, req run.Request) (run.
 	s.runs = append(s.runs, req)
 	laneDir := filepath.Join(s.f.laneRoot, req.LaneID)
 	target := filepath.Join(laneDir, WorktreeDir)
-	briefBytes, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+	briefBytes, err := os.ReadFile(requestBriefPath(s.f.laneRoot, req))
 	if err != nil {
 		return run.Record{}, "", err
 	}
@@ -661,7 +661,7 @@ func (s *forkNoChangeSteps) Run(_ context.Context, req run.Request) (run.Record,
 	var out string
 	if strings.HasSuffix(req.RunID, "-judge") || req.Seat == "verify" || req.Seat == "review" {
 		s.judgeRuns++
-		rawBrief, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+		rawBrief, err := os.ReadFile(requestBriefPath(s.laneRoot, req))
 		if err != nil {
 			return run.Record{}, "", err
 		}

@@ -168,8 +168,6 @@ type JudgeReceipt struct {
 	Raw           json.RawMessage         `json:"raw,omitempty"`
 	Request       run.Request             `json:"request"`
 	JudgeSession  string                  `json:"judge_session,omitempty"`
-	WorkerBrief   []byte                  `json:"worker_brief"`
-	WorkerSession []byte                  `json:"worker_session"`
 	Writers       []flowgraph.JudgeWriter `json:"writers,omitempty"`
 	Producers     []flowgraph.JudgeWriter `json:"producers,omitempty"`
 	Inputs        map[string]string       `json:"inputs,omitempty"`
