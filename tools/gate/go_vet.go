@@ -234,6 +234,7 @@ func describeVetArgs(args []string) string {
 // goListPkg is the subset of `go list -json` the affected-package computation reads.
 type goListPkg struct {
 	ImportPath string
+	Name       string
 	Dir        string
 	Imports    []string
 	ForTest    string
@@ -370,6 +371,13 @@ func goListOutput(dir string, env []string, args ...string) ([]byte, error) {
 // packages, or ./... when module-wide files changed or package resolution cannot place a
 // change. A module in skipped has no affected packages.
 func vetPackageArgs(root string, modules []string, dependents map[string]map[string]bool, targets, changed []string, env []string) (map[string][]string, map[string]bool, error) {
+	args, _, skipped, err := vetPackageArgsWithMains(root, modules, dependents, targets, changed, env)
+	return args, skipped, err
+}
+
+// vetPackageArgsWithMains is like vetPackageArgs and also returns, for each target module
+// whose package graph was listed, the map of main package import path -> directory.
+func vetPackageArgsWithMains(root string, modules []string, dependents map[string]map[string]bool, targets, changed []string, env []string) (map[string][]string, map[string]map[string]string, map[string]bool, error) {
 	absRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		absRoot = root
@@ -401,6 +409,7 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 	}
 
 	args := make(map[string][]string, len(targets))
+	mainDirs := make(map[string]map[string]string, len(targets))
 	skipped := make(map[string]bool)
 	whole := []string{"./..."}
 
@@ -432,7 +441,7 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 				defer wg.Done()
 				for mod := range jobs {
 					modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
-					graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Dir,Imports,ForTest,Standard,Match", "./...")
+					graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Name,Dir,Imports,ForTest,Standard,Match", "./...")
 					if err != nil {
 						mu.Lock()
 						args[mod] = whole
@@ -447,9 +456,13 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 						continue
 					}
 					var own []string
+					mains := make(map[string]string)
 					for _, n := range graph {
 						if len(n.Match) > 0 && n.ForTest == "" && !strings.Contains(n.ImportPath, " [") && !strings.HasSuffix(n.ImportPath, ".test") {
 							own = append(own, n.ImportPath)
+							if n.Name == "main" {
+								mains[n.ImportPath] = n.Dir
+							}
 						}
 					}
 					pkgs, needWhole := affectedVetPackages(graph, own, modDir, changes)
@@ -457,10 +470,12 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 					switch {
 					case needWhole || len(pkgs) == len(own):
 						args[mod] = whole
+						mainDirs[mod] = mains
 					case len(pkgs) == 0:
 						skipped[mod] = true
 					default:
 						args[mod] = pkgs
+						mainDirs[mod] = mains
 					}
 					mu.Unlock()
 				}
@@ -468,7 +483,7 @@ func vetPackageArgs(root string, modules []string, dependents map[string]map[str
 		}
 		wg.Wait()
 	}
-	return args, skipped, nil
+	return args, mainDirs, skipped, nil
 }
 
 type vetModuleResult struct {
