@@ -299,12 +299,15 @@ func TestTillrAuditStatemapDriftCLI(t *testing.T) {
 			"evidence_required": [
 				{"kind": "audit_scope", "fields": ["packages", "reference_docs", "sm_specs"]},
 				{"kind": "statemap_results", "fields": ["status", "specs_checked", "results"]},
+				{"kind": "switch_audit_results", "fields": ["status", "packages_scanned", "files_scanned", "switches_flagged", "findings"]},
 				{"kind": "reference_audit", "fields": ["docs_checked", "anchors_checked", "findings"]}
 			],
 			"postconditions": [
 				{"id": "scope-recorded", "predicate": "evidence.audit_scope.present"},
 				{"id": "statemap-verified", "predicate": "deep_dive.statemap_recorded"},
-				{"id": "findings-tracked", "predicate": "deep_dive.findings_tracked"}
+				{"id": "switch-audit-verified", "predicate": "deep_dive.switch_audit_recorded"},
+				{"id": "findings-tracked", "predicate": "deep_dive.findings_tracked"},
+				{"id": "switch-findings-tracked", "predicate": "deep_dive.switch_findings_tracked"}
 			],
 			"on_violation": "refuse-close"
 		},
@@ -318,7 +321,10 @@ func TestTillrAuditStatemapDriftCLI(t *testing.T) {
 					"go_out": "pkg/fsm/zz_generated_transitions.go",
 					"md_out": "docs/reference/fsm-transitions.md"
 				}
-			]
+			],
+			"switch_audit": {
+				"packages": ["pkg/fsm"]
+			}
 		}
 	}`
 	if err := os.WriteFile(filepath.Join(loopsDir, "statemap-drift-audit.json"), []byte(smCfg), 0o644); err != nil {
@@ -378,5 +384,40 @@ func TestTillrAuditStatemapDriftCLI(t *testing.T) {
 	}
 	if !filedRes.Verify.OK || filedRes.Cycle.State != loops.CycleStateClosed || filedRes.ReferenceAudit.Findings[0].ItemID == "" {
 		t.Fatalf("unexpected filed statemap-drift result: %+v", filedRes)
+	}
+
+	// 4. Hand-rolled Go routing switch without --auto-file -> exit 1 with switch-findings-tracked refusal.
+	_ = os.Remove(driftFlag)
+	routerGo := filepath.Join(repoRoot, "pkg", "fsm", "router.go")
+	if err := os.WriteFile(routerGo, []byte("package fsm\nfunc routeOutcome(outcome string) error {\n\tswitch outcome {\n\tcase \"ok\":\n\t\treturn doLand()\n\tcase \"fail\":\n\t\treturn doHold()\n\t}\n\treturn nil\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"statemap-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--statemap-bin", fakeBin, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("switch-audit without --auto-file exit=%d, want 1", code)
+	}
+	var switchRefused loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &switchRefused); err != nil {
+		t.Fatalf("decoding switch-refused JSON: %v", err)
+	}
+	if switchRefused.Verify.OK || len(switchRefused.Verify.Failures) == 0 || switchRefused.Verify.Failures[0].ID != "switch-findings-tracked" {
+		t.Fatalf("expected switch-findings-tracked refusal, got %+v", switchRefused.Verify)
+	}
+
+	// 5. Hand-rolled Go routing switch with --auto-file -> files item and closes cleanly (exit 0).
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"statemap-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--statemap-bin", fakeBin, "--by", "tester", "--auto-file", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("switch-audit with --auto-file exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var switchFiled loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &switchFiled); err != nil {
+		t.Fatalf("decoding switch-filed JSON: %v", err)
+	}
+	if !switchFiled.Verify.OK || switchFiled.Cycle.State != loops.CycleStateClosed || switchFiled.SwitchAudit.SwitchesFlagged != 1 || switchFiled.SwitchAudit.Findings[0].ItemID == "" {
+		t.Fatalf("unexpected switch-filed result: %+v", switchFiled)
 	}
 }

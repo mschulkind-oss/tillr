@@ -10,11 +10,12 @@
   },
   "prose": {
     "summary": "Verify zero drift across all tracked .sm transition specifications, exported Markdown/Mermaid docs, and generated Go routers.",
-    "instructions": "Run statemap check, statemap export --md --check, and statemap gen --go --check against every tracked .sm spec under tools/tillr-drain/internal/; record structured statemap_results evidence for each spec; and link every surfaced statemap check or drift finding to an open item_id or file a deduplicated item in .tillr/state.db before closing the cycle.",
+    "instructions": "Run statemap check, statemap export --md --check, and statemap gen --go --check against every tracked .sm spec under tools/tillr-drain/internal/; scan core drain packages under tools/tillr-drain/ for remaining hand-rolled Go routing switch statements awaiting statemap migration; record structured statemap_results and switch_audit_results evidence; and link every surfaced drift or unmigrated switch finding to an open item_id or file a deduplicated item in .tillr/state.db before closing the cycle.",
     "context_inputs": [
       "packages",
       "reference_docs",
-      "sm_specs"
+      "sm_specs",
+      "switch_audit"
     ]
   },
   "mechanical": {
@@ -50,6 +51,16 @@
         ]
       },
       {
+        "kind": "switch_audit_results",
+        "fields": [
+          "status",
+          "packages_scanned",
+          "files_scanned",
+          "switches_flagged",
+          "findings"
+        ]
+      },
+      {
         "kind": "reference_audit",
         "fields": [
           "docs_checked",
@@ -68,8 +79,16 @@
         "predicate": "deep_dive.statemap_recorded"
       },
       {
+        "id": "switch-audit-verified",
+        "predicate": "deep_dive.switch_audit_recorded"
+      },
+      {
         "id": "findings-tracked",
         "predicate": "deep_dive.findings_tracked"
+      },
+      {
+        "id": "switch-findings-tracked",
+        "predicate": "deep_dive.switch_findings_tracked"
       }
     ],
     "on_violation": "refuse-close"
@@ -112,6 +131,11 @@
         "go_out": "tools/tillr-drain/internal/lanelease/zz_generated_transitions.go",
         "md_out": "docs/reference/lane-lease-transitions.md"
       }
-    ]
+    ],
+    "switch_audit": {
+      "packages": [
+        "tools/tillr-drain/drain"
+      ]
+    }
   }
 }

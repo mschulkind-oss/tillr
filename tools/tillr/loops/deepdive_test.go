@@ -616,3 +616,357 @@ func TestStatemapDriftAuditConfigAndEvidence(t *testing.T) {
 		}
 	})
 }
+
+func TestSwitchAuditConfigValidation(t *testing.T) {
+	t.Parallel()
+	cfg := loadRepoLoopConfig(t, "statemap-drift-audit")
+
+	if cfg.DeepDiveAudit == nil || cfg.DeepDiveAudit.SwitchAudit == nil {
+		t.Fatalf("expected switch_audit config in statemap-drift-audit")
+	}
+	if len(cfg.DeepDiveAudit.SwitchAudit.Packages) == 0 || cfg.DeepDiveAudit.SwitchAudit.Packages[0] != "tools/tillr-drain/drain" {
+		t.Fatalf("unexpected switch_audit.packages: %+v", cfg.DeepDiveAudit.SwitchAudit.Packages)
+	}
+
+	t.Run("rejects statemap-drift-audit missing switch_audit", func(t *testing.T) {
+		t.Parallel()
+		c := cfg
+		dd := *cfg.DeepDiveAudit
+		dd.SwitchAudit = nil
+		c.DeepDiveAudit = &dd
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "switch_audit") {
+			t.Fatalf("expected switch_audit validation error, got %v", err)
+		}
+	})
+
+	t.Run("rejects empty switch_audit.packages", func(t *testing.T) {
+		t.Parallel()
+		c := cfg
+		dd := *cfg.DeepDiveAudit
+		dd.SwitchAudit = &SwitchAuditConfig{Packages: []string{}}
+		c.DeepDiveAudit = &dd
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "packages") {
+			t.Fatalf("expected empty packages error, got %v", err)
+		}
+	})
+
+	t.Run("rejects empty element or duplicate package in switch_audit.packages", func(t *testing.T) {
+		t.Parallel()
+		c := cfg
+		dd := *cfg.DeepDiveAudit
+		dd.SwitchAudit = &SwitchAuditConfig{Packages: []string{"tools/tillr-drain/drain", "  "}}
+		c.DeepDiveAudit = &dd
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "must be non-empty") {
+			t.Fatalf("expected non-empty element error, got %v", err)
+		}
+
+		ddDup := *cfg.DeepDiveAudit
+		ddDup.SwitchAudit = &SwitchAuditConfig{Packages: []string{"tools/tillr-drain/drain", "tools/tillr-drain/drain"}}
+		c.DeepDiveAudit = &ddDup
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate package") {
+			t.Fatalf("expected duplicate package error, got %v", err)
+		}
+	})
+}
+
+func TestSwitchAuditEvidenceAndRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := loadRepoLoopConfig(t, "statemap-drift-audit")
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	validScope := json.RawMessage(`{
+		"packages": ["pkg/a"],
+		"reference_docs": ["docs/a.md"],
+		"sm_specs": ["a.sm"],
+		"switch_packages": ["tools/tillr-drain/drain"]
+	}`)
+	validStatemap := json.RawMessage(`{
+		"status": "ok",
+		"specs_checked": 1,
+		"results": [{"spec": "a.sm", "check_ok": true, "export_md_ok": true, "gen_go_ok": true}]
+	}`)
+	validRef := json.RawMessage(`{
+		"docs_checked": [],
+		"anchors_checked": [],
+		"findings": []
+	}`)
+
+	t.Run("refuses invalid switch_audit_results evidence", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name    string
+			payload string
+		}{
+			{
+				name: "invalid status",
+				payload: `{
+					"status": "bogus",
+					"packages_scanned": ["tools/tillr-drain/drain"],
+					"files_scanned": 1,
+					"switches_flagged": 0,
+					"findings": []
+				}`,
+			},
+			{
+				name: "missing declared switch package",
+				payload: `{
+					"status": "ok",
+					"packages_scanned": ["tools/tillr-drain/other"],
+					"files_scanned": 1,
+					"switches_flagged": 0,
+					"findings": []
+				}`,
+			},
+			{
+				name: "switches_flagged mismatch",
+				payload: `{
+					"status": "ok",
+					"packages_scanned": ["tools/tillr-drain/drain"],
+					"files_scanned": 1,
+					"switches_flagged": 1,
+					"findings": []
+				}`,
+			},
+			{
+				name: "status ok despite findings",
+				payload: `{
+					"status": "ok",
+					"packages_scanned": ["tools/tillr-drain/drain"],
+					"files_scanned": 1,
+					"switches_flagged": 1,
+					"findings": [{"id":"sa-1","file":"a.go","line":10,"function":"f","switch_expr":"state"}]
+				}`,
+			},
+			{
+				name: "finding missing line",
+				payload: `{
+					"status": "findings",
+					"packages_scanned": ["tools/tillr-drain/drain"],
+					"files_scanned": 1,
+					"switches_flagged": 1,
+					"findings": [{"id":"sa-1","file":"a.go","function":"f","switch_expr":"state"}]
+				}`,
+			},
+		}
+
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				s := openTestStore(t)
+				cycle, err := StartCycle(ctx, s, cfg, validScope, now)
+				if err != nil {
+					t.Fatalf("StartCycle: %v", err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "audit_scope", validScope, now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "statemap_results", validStatemap, now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "switch_audit_results", json.RawMessage(tc.payload), now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "reference_audit", validRef, now); err != nil {
+					t.Fatal(err)
+				}
+				res, err := CloseCycle(ctx, s, cycle.CycleID, "auditor", now)
+				assertRefusalContains(t, res, err, "switch-audit-verified")
+			})
+		}
+	})
+
+	t.Run("refuses close on unlinked, unknown, or closed switch finding and passes when linked to open item", func(t *testing.T) {
+		t.Parallel()
+		s := openTestStore(t)
+		seedDeepDiveItemsTable(t, s)
+		insertDeepDiveItem(t, s, "item-open-sw", "Migrate switch", "in-queue", "")
+		insertDeepDiveItem(t, s, "item-closed-sw", "Old switch", "closed", "")
+
+		// 1. Unlinked switch finding -> refused.
+		c1, err := StartCycle(ctx, s, cfg, validScope, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for kind, payload := range map[string]json.RawMessage{
+			"audit_scope":      validScope,
+			"statemap_results": validStatemap,
+			"reference_audit":  validRef,
+			"switch_audit_results": json.RawMessage(`{
+				"status": "findings",
+				"packages_scanned": ["tools/tillr-drain/drain"],
+				"files_scanned": 2,
+				"switches_flagged": 1,
+				"findings": [{"id":"sa-unlinked","file":"tools/tillr-drain/drain/loop.go","line":42,"function":"(*Loop).step","switch_expr":"gate.Outcome"}]
+			}`),
+		} {
+			if _, err := RecordEvidence(ctx, s, c1.CycleID, kind, payload, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res1, err1 := CloseCycle(ctx, s, c1.CycleID, "auditor", now)
+		assertRefusalContains(t, res1, err1, "switch-findings-tracked")
+
+		// 2. Closed item_id via finding_links -> still refused.
+		if _, err := RecordEvidence(ctx, s, c1.CycleID, "finding_links", json.RawMessage(`{"links":{"sa-unlinked":"item-closed-sw"}}`), now); err != nil {
+			t.Fatal(err)
+		}
+		res2, err2 := CloseCycle(ctx, s, c1.CycleID, "auditor", now)
+		assertRefusalContains(t, res2, err2, "switch-findings-tracked")
+
+		// 3. Unknown item_id via finding_links -> refused.
+		if _, err := RecordEvidence(ctx, s, c1.CycleID, "finding_links", json.RawMessage(`{"links":{"sa-unlinked":"item-does-not-exist"}}`), now); err != nil {
+			t.Fatal(err)
+		}
+		res3, err3 := CloseCycle(ctx, s, c1.CycleID, "auditor", now)
+		assertRefusalContains(t, res3, err3, "switch-findings-tracked")
+
+		// 4. Open item_id via finding_links -> closes cleanly.
+		if _, err := RecordEvidence(ctx, s, c1.CycleID, "finding_links", json.RawMessage(`{"links":{"sa-unlinked":"item-open-sw"}}`), now); err != nil {
+			t.Fatal(err)
+		}
+		res4, err4 := CloseCycle(ctx, s, c1.CycleID, "auditor", now)
+		if err4 != nil || !res4.OK {
+			t.Fatalf("expected clean close with open item link, got err=%v failures=%+v", err4, res4.Failures)
+		}
+	})
+}
+
+func TestSwitchAuditScannerAndAutoFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := loadRepoLoopConfig(t, "statemap-drift-audit")
+	now := time.Date(2026, 12, 6, 12, 30, 0, 0, time.UTC)
+
+	s := openTestStore(t)
+	seedDeepDiveItemsTable(t, s)
+
+	repoRoot := t.TempDir()
+	specPath := filepath.Join(repoRoot, "pkg", "fsm", "fsm.sm")
+	docPath := filepath.Join(repoRoot, "docs", "reference", "fsm-transitions.md")
+	goGenPath := filepath.Join(repoRoot, "pkg", "fsm", "zz_generated_transitions.go")
+	drainDir := filepath.Join(repoRoot, "tools", "tillr-drain", "drain")
+	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(drainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, []byte("machine fsm\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docPath, []byte("# fsm\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goGenPath, []byte("// Code generated by statemap; DO NOT EDIT.\npackage fsm\nfunc Step(s string) { switch s { case \"a\": return } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// File with:
+	// 1. Hand-rolled routing switch on gate.Outcome -> MUST be flagged.
+	// 2. Statemap Step().To dispatch -> MUST NOT be flagged.
+	// 3. Pure boolean predicate -> MUST NOT be flagged.
+	drainCode := `package drain
+
+func handleGate(outcome string) error {
+	switch outcome {
+	case "pass":
+		return landCandidate()
+	case "conflict":
+		return holdConflict()
+	default:
+		return refuseCandidate()
+	}
+}
+
+func handleStep(landStep struct{ To string }) error {
+	switch landStep.To {
+	case StateCandidateHeld:
+		return holdConflict()
+	case StateCandidateLanded:
+		return landCandidate()
+	}
+	return nil
+}
+
+func isRetryable(reason string) bool {
+	switch reason {
+	case "r1", "r2":
+		return true
+	default:
+		return false
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(drainDir, "router.go"), []byte(drainCode), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Test file with a switch -> MUST be ignored.
+	if err := os.WriteFile(filepath.Join(drainDir, "router_test.go"), []byte("package drain\nfunc testOnly(state string) error { switch state { case \"a\": return landCandidate() case \"b\": return holdConflict() } return nil }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanRunner := func(ctx context.Context, dir, name string, args ...string) (string, error) {
+		return `{"ok": true}`, nil
+	}
+	opts := DeepDiveOptions{
+		RepoRoot:       repoRoot,
+		Packages:       []string{"pkg/fsm"},
+		ReferenceDocs:  []string{"docs/reference/fsm-transitions.md"},
+		SMSpecs:        []SMSpecTarget{{Spec: "pkg/fsm/fsm.sm", Package: "fsm", GoOut: "pkg/fsm/zz_generated_transitions.go", MdOut: "docs/reference/fsm-transitions.md"}},
+		SwitchPackages: []string{"tools/tillr-drain/drain"},
+		StatemapBin:    "statemap",
+		CommandRunner:  cleanRunner,
+	}
+
+	// 1. Without AutoFileFindings -> refuses close on switch-findings-tracked.
+	res1, err1 := RunDeepDiveAudit(ctx, s, cfg, opts, "auditor", now)
+	assertRefusalContains(t, res1.Verify, err1, "switch-findings-tracked")
+	if res1.SwitchAudit.Status != "findings" || res1.SwitchAudit.SwitchesFlagged != 1 || len(res1.SwitchAudit.Findings) != 1 {
+		t.Fatalf("expected 1 flagged routing switch, got %+v", res1.SwitchAudit)
+	}
+	f := res1.SwitchAudit.Findings[0]
+	if f.Function != "handleGate" || f.SwitchExpr != "outcome" || f.File != "tools/tillr-drain/drain/router.go" {
+		t.Fatalf("unexpected switch finding metadata: %+v", f)
+	}
+
+	// 2. With AutoFileFindings -> files 1 deduplicated item and closes cleanly.
+	opts.AutoFileFindings = true
+	res2, err2 := RunDeepDiveAudit(ctx, s, cfg, opts, "auditor", now.Add(time.Minute))
+	if err2 != nil {
+		t.Fatalf("expected clean close with AutoFileFindings, got err=%v failures=%+v", err2, res2.Verify.Failures)
+	}
+	if res2.Cycle.State != CycleStateClosed || res2.SwitchAudit.Findings[0].Resolution != "filed-new" || res2.SwitchAudit.Findings[0].ItemID == "" {
+		t.Fatalf("unexpected filed switch audit result: %+v", res2.SwitchAudit)
+	}
+
+	// 3. Second run with AutoFileFindings links existing open item (deduplicated).
+	res3, err3 := RunDeepDiveAudit(ctx, s, cfg, opts, "auditor", now.Add(2*time.Minute))
+	if err3 != nil {
+		t.Fatalf("expected clean close on deduplicated re-run, got err=%v", err3)
+	}
+	if res3.SwitchAudit.Findings[0].Resolution != "linked-existing" || res3.SwitchAudit.Findings[0].ItemID != res2.SwitchAudit.Findings[0].ItemID {
+		t.Fatalf("expected linked-existing to same item %s, got %+v", res2.SwitchAudit.Findings[0].ItemID, res3.SwitchAudit.Findings[0])
+	}
+
+	// 4. Migrated package with zz_generated_transitions.go and a statemap Step()
+	// router dispatch switch -> MUST have 0 flagged switches.
+	migratedDir := filepath.Join(repoRoot, "tools", "tillr-drain", "internal", "migrated")
+	if err := os.MkdirAll(migratedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migratedDir, "zz_generated_transitions.go"), []byte("// Code generated by statemap; DO NOT EDIT.\npackage migrated\nfunc Step(s string) { switch s { case \"a\": return } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migratedDir, "handler.go"), []byte("package migrated\nfunc apply(res StepResult) error {\n\tswitch res.To {\n\tcase StateLand:\n\t\treturn landCandidate()\n\tcase StateHold:\n\t\treturn holdConflict()\n\t}\n\treturn nil\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	migratedRes := runSwitchAudit(repoRoot, []string{"tools/tillr-drain/internal/migrated"})
+	if migratedRes.SwitchesFlagged != 0 || migratedRes.Status != "ok" || migratedRes.FilesScanned != 1 {
+		t.Fatalf("expected migrated package to have 0 flagged switches and 1 scanned file, got %+v", migratedRes)
+	}
+}

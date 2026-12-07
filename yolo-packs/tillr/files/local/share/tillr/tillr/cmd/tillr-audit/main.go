@@ -340,9 +340,10 @@ func cmdDeepDive(ctx context.Context, args []string, defaultLoop string, stdout,
 		writeJSON(stdout, res)
 		return 0
 	}
-	fmt.Fprintf(stdout, "cycle=%s statemap=%s docs=%d anchors=%d findings=%d\n",
-		res.Cycle.CycleID, res.Statemap.Status, len(res.ReferenceAudit.DocsChecked),
-		len(res.ReferenceAudit.AnchorsChecked), len(res.ReferenceAudit.Findings))
+	fmt.Fprintf(stdout, "cycle=%s statemap=%s switches=%d docs=%d anchors=%d findings=%d\n",
+		res.Cycle.CycleID, res.Statemap.Status, res.SwitchAudit.SwitchesFlagged,
+		len(res.ReferenceAudit.DocsChecked), len(res.ReferenceAudit.AnchorsChecked),
+		len(res.ReferenceAudit.Findings))
 	return 0
 }
 

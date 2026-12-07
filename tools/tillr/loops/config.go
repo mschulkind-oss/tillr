@@ -122,12 +122,19 @@ type FailureShapeRule struct {
 // DeepDiveAuditConfig configures default audit targets and checks for the
 // deep-dive-audit loop.
 type DeepDiveAuditConfig struct {
-	Packages      []string          `json:"packages,omitempty"`
-	ReferenceDocs []string          `json:"reference_docs,omitempty"`
-	SMSpecs       []SMSpecTarget    `json:"sm_specs,omitempty"`
-	CodeAnchors   []CodeAnchorCheck `json:"code_anchors,omitempty"`
-	MaxDocAgeDays int               `json:"max_doc_age_days,omitempty"`
-	StatemapBin   string            `json:"statemap_bin,omitempty"`
+	Packages      []string           `json:"packages,omitempty"`
+	ReferenceDocs []string           `json:"reference_docs,omitempty"`
+	SMSpecs       []SMSpecTarget     `json:"sm_specs,omitempty"`
+	SwitchAudit   *SwitchAuditConfig `json:"switch_audit,omitempty"`
+	CodeAnchors   []CodeAnchorCheck  `json:"code_anchors,omitempty"`
+	MaxDocAgeDays int                `json:"max_doc_age_days,omitempty"`
+	StatemapBin   string             `json:"statemap_bin,omitempty"`
+}
+
+// SwitchAuditConfig configures scanning core drain packages for remaining
+// hand-rolled Go routing switch statements awaiting statemap migration.
+type SwitchAuditConfig struct {
+	Packages []string `json:"packages,omitempty"`
 }
 
 // SMSpecTarget declares one .sm transition specification and its optional
@@ -336,6 +343,9 @@ func (c Config) Validate() error {
 		if c.DeepDiveAudit == nil || len(c.DeepDiveAudit.SMSpecs) == 0 {
 			return errors.New("statemap-drift-audit requires deep_dive_audit.sm_specs to be non-empty")
 		}
+		if c.DeepDiveAudit.SwitchAudit == nil || len(c.DeepDiveAudit.SwitchAudit.Packages) == 0 {
+			return errors.New("statemap-drift-audit requires deep_dive_audit.switch_audit.packages to be non-empty")
+		}
 	}
 	return nil
 }
@@ -425,6 +435,30 @@ func (d DeepDiveAuditConfig) Validate() error {
 				return fmt.Errorf("code_anchors[%d].symbols[%d] must be non-empty", i, j)
 			}
 		}
+	}
+	if d.SwitchAudit != nil {
+		if err := d.SwitchAudit.Validate(); err != nil {
+			return fmt.Errorf("switch_audit: %w", err)
+		}
+	}
+	return nil
+}
+
+// Validate checks SwitchAuditConfig fields.
+func (s SwitchAuditConfig) Validate() error {
+	if len(s.Packages) == 0 {
+		return errors.New("packages must be non-empty")
+	}
+	seen := map[string]bool{}
+	for i, pkg := range s.Packages {
+		norm := filepath.ToSlash(strings.TrimSpace(pkg))
+		if norm == "" {
+			return fmt.Errorf("packages[%d] must be non-empty", i)
+		}
+		if seen[norm] {
+			return fmt.Errorf("duplicate package %q", norm)
+		}
+		seen[norm] = true
 	}
 	return nil
 }

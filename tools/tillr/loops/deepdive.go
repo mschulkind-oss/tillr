@@ -30,6 +30,7 @@ type DeepDiveOptions struct {
 	Packages         []string
 	ReferenceDocs    []string
 	SMSpecs          []SMSpecTarget
+	SwitchPackages   []string
 	CodeAnchors      []CodeAnchorCheck
 	MaxDocAgeDays    int
 	StatemapBin      string
@@ -40,9 +41,10 @@ type DeepDiveOptions struct {
 
 // DeepDiveScope records the target scope declared for a deep-dive-audit cycle.
 type DeepDiveScope struct {
-	Packages      []string `json:"packages"`
-	ReferenceDocs []string `json:"reference_docs"`
-	SMSpecs       []string `json:"sm_specs"`
+	Packages       []string `json:"packages"`
+	ReferenceDocs  []string `json:"reference_docs"`
+	SMSpecs        []string `json:"sm_specs"`
+	SwitchPackages []string `json:"switch_packages,omitempty"`
 }
 
 // StatemapSpecResult captures the check and drift outputs for one .sm spec.
@@ -114,6 +116,7 @@ type DeepDiveRunResult struct {
 	Cycle          Cycle                `json:"cycle"`
 	Scope          DeepDiveScope        `json:"scope"`
 	Statemap       StatemapResults      `json:"statemap"`
+	SwitchAudit    SwitchAuditResults   `json:"switch_audit"`
 	ReferenceAudit ReferenceAuditReport `json:"reference_audit"`
 	Verify         VerifyResult         `json:"verify"`
 }
@@ -175,6 +178,13 @@ func RunDeepDiveAudit(
 	if opts.SMSpecs != nil {
 		smTargets = append([]SMSpecTarget(nil), opts.SMSpecs...)
 	}
+	var switchPackages []string
+	if cfgDD.SwitchAudit != nil {
+		switchPackages = nonNilStrings(cfgDD.SwitchAudit.Packages)
+	}
+	if opts.SwitchPackages != nil {
+		switchPackages = nonNilStrings(opts.SwitchPackages)
+	}
 	anchors := append([]CodeAnchorCheck(nil), cfgDD.CodeAnchors...)
 	if opts.CodeAnchors != nil {
 		anchors = append([]CodeAnchorCheck(nil), opts.CodeAnchors...)
@@ -193,9 +203,10 @@ func RunDeepDiveAudit(
 		smPaths = append(smPaths, filepath.ToSlash(strings.TrimSpace(t.Spec)))
 	}
 	scope := DeepDiveScope{
-		Packages:      packages,
-		ReferenceDocs: refDocs,
-		SMSpecs:       smPaths,
+		Packages:       packages,
+		ReferenceDocs:  refDocs,
+		SMSpecs:        smPaths,
+		SwitchPackages: switchPackages,
 	}
 
 	triggerBytes, err := json.Marshal(scope)
@@ -223,6 +234,31 @@ func RunDeepDiveAudit(
 	}
 	if _, err := RecordEvidence(ctx, s, cycle.CycleID, "statemap_results", smBytes, now); err != nil {
 		return DeepDiveRunResult{Cycle: cycle, Scope: scope, Statemap: smRes}, err
+	}
+
+	// 1b. Scan core drain packages for hand-rolled Go routing switch statements.
+	var switchRes SwitchAuditResults
+	if len(switchPackages) > 0 || requiresEvidenceKind(cfg, "switch_audit_results") {
+		switchRes = runSwitchAudit(repoRoot, switchPackages)
+		if opts.AutoFileFindings && len(switchRes.Findings) > 0 {
+			trackedSwitches, err := TrackSwitchAuditFindings(ctx, s, switchRes.Findings, now)
+			if err != nil {
+				return DeepDiveRunResult{
+					Cycle:       cycle,
+					Scope:       scope,
+					Statemap:    smRes,
+					SwitchAudit: switchRes,
+				}, err
+			}
+			switchRes.Findings = trackedSwitches
+		}
+		saBytes, err := json.Marshal(switchRes)
+		if err != nil {
+			return DeepDiveRunResult{Cycle: cycle, Scope: scope, Statemap: smRes, SwitchAudit: switchRes}, fmt.Errorf("loops: encoding switch_audit_results: %w", err)
+		}
+		if _, err := RecordEvidence(ctx, s, cycle.CycleID, "switch_audit_results", saBytes, now); err != nil {
+			return DeepDiveRunResult{Cycle: cycle, Scope: scope, Statemap: smRes, SwitchAudit: switchRes}, err
+		}
 	}
 
 	// 2. Check reference doc freshness and code anchors.
@@ -273,6 +309,7 @@ func RunDeepDiveAudit(
 		Cycle:          cycle,
 		Scope:          scope,
 		Statemap:       smRes,
+		SwitchAudit:    switchRes,
 		ReferenceAudit: refReport,
 		Verify:         verifyRes,
 	}
@@ -688,7 +725,20 @@ func populateDeepDiveTriggerDefaults(triggerObj map[string]any, cfg *DeepDiveAud
 		triggerObj["sm_specs"] = toAnySlice(specs)
 		changed = true
 	}
+	if _, ok := triggerObj["switch_packages"]; !ok && cfg.SwitchAudit != nil {
+		triggerObj["switch_packages"] = toAnySlice(cfg.SwitchAudit.Packages)
+		changed = true
+	}
 	return changed
+}
+
+func requiresEvidenceKind(cfg Config, kind string) bool {
+	for _, ev := range cfg.Mechanical.EvidenceRequired {
+		if ev.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func evalDeepDiveScopeDeclared(pre Precondition, triggerObj map[string]any) *CheckpointFailure {

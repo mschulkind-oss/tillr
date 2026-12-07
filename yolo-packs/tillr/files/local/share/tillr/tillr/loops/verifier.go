@@ -720,8 +720,12 @@ func evalPostcondition(
 		return evalBriefsValid(r, cycle.CycleID, allByKind)
 	case "deep_dive.statemap_recorded":
 		return evalDeepDiveStatemapRecorded(triggerObj, latestByKind)
+	case "deep_dive.switch_audit_recorded":
+		return evalDeepDiveSwitchAuditRecorded(triggerObj, latestByKind)
 	case "deep_dive.findings_tracked":
 		return evalDeepDiveFindingsTracked(r, latestByKind, allByKind)
+	case "deep_dive.switch_findings_tracked":
+		return evalDeepDiveSwitchFindingsTracked(r, latestByKind, allByKind)
 	}
 
 	// evidence.<kind>.present
