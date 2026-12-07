@@ -22,18 +22,19 @@ import (
 // controlRoomData is the shared Go projection for the Human Control Room
 // (Pulse, CLI faces, and operator brief), served at GET /api/v1/control-room.
 type controlRoomData struct {
-	GeneratedAt string                      `json:"generated_at"`
-	Empty       bool                        `json:"empty"`
-	Trunk       controlRoomTrunk            `json:"trunk"`
-	Capacity    controlRoomCapacity         `json:"capacity"`
-	Alerts      controlRoomAlerts           `json:"alerts"`
-	OQRunway    controlRoomOQRunway         `json:"oq_runway"`
-	ActiveWork  controlRoomActiveWork       `json:"active_work"`
-	Throughput  []controlRoomThroughputRow  `json:"throughput"`
-	QueueTrends map[string]queueTrendSeries `json:"queue_trends"`
-	Efficiency  []controlRoomEfficiencyRow  `json:"efficiency"`
-	HostedCI    []hostedci.Target           `json:"hosted_ci"`
-	Anomalies   []anomalies.Anomaly         `json:"anomalies"`
+	GeneratedAt       string                             `json:"generated_at"`
+	Empty             bool                               `json:"empty"`
+	Trunk             controlRoomTrunk                   `json:"trunk"`
+	Capacity          controlRoomCapacity                `json:"capacity"`
+	Alerts            controlRoomAlerts                  `json:"alerts"`
+	OQRunway          controlRoomOQRunway                `json:"oq_runway"`
+	ActiveWork        controlRoomActiveWork              `json:"active_work"`
+	Throughput        []controlRoomThroughputRow         `json:"throughput"`
+	QueueTrends       map[string]queueTrendSeries        `json:"queue_trends"`
+	MilestoneBurndown map[string]milestoneBurndownSeries `json:"milestone_burndown"`
+	Efficiency        []controlRoomEfficiencyRow         `json:"efficiency"`
+	HostedCI          []hostedci.Target                  `json:"hosted_ci"`
+	Anomalies         []anomalies.Anomaly                `json:"anomalies"`
 }
 
 type controlRoomTrunk struct {
@@ -136,6 +137,25 @@ type queueTrendSeries struct {
 	Partial    bool               `json:"partial"`
 	SampleSize int                `json:"sample_size"`
 	Buckets    []queueTrendBucket `json:"buckets"`
+}
+
+type milestoneBurndownPoint struct {
+	StartMS   int64 `json:"start_ms"`
+	EndMS     int64 `json:"end_ms"`
+	Remaining int   `json:"remaining"`
+	Completed int   `json:"completed"`
+}
+
+type milestoneBurndownMilestone struct {
+	Milestone string                   `json:"milestone"`
+	Buckets   []milestoneBurndownPoint `json:"buckets"`
+}
+
+type milestoneBurndownSeries struct {
+	Window     string                       `json:"window"`
+	Partial    bool                         `json:"partial"`
+	SampleSize int                          `json:"sample_size"`
+	Milestones []milestoneBurndownMilestone `json:"milestones"`
 }
 
 type controlRoomMetric struct {
@@ -274,24 +294,26 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	oqRunway := projectControlRoomOQRunway(root, vantageBase, vantageSource, items, edges, dispatches)
 	throughput := projectControlRoomThroughput(nowMS, earliestEventMS, hasEvents, inferredCategory, items, landings, events)
 	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, items, landings, events)
+	milestoneBurndown := projectControlRoomMilestoneBurndown(nowMS, earliestEventMS, hasEvents, items, landings, events)
 	efficiency := projectControlRoomEfficiency(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks, events)
 	detectedAnomalies := projectControlRoomAnomalies(now, items, runs, dispatches, candidates, attempts)
 
 	emptyStore := len(items) == 0 && len(runs) == 0 && len(events) == 0 && len(landings) == 0
 
 	return controlRoomData{
-		GeneratedAt: now.Format(time.RFC3339),
-		Empty:       emptyStore,
-		Trunk:       trunk,
-		Capacity:    capView,
-		Alerts:      alerts,
-		OQRunway:    oqRunway,
-		ActiveWork:  activeWork,
-		Throughput:  throughput,
-		QueueTrends: queueTrends,
-		Efficiency:  efficiency,
-		HostedCI:    hostedCI,
-		Anomalies:   detectedAnomalies,
+		GeneratedAt:       now.Format(time.RFC3339),
+		Empty:             emptyStore,
+		Trunk:             trunk,
+		Capacity:          capView,
+		Alerts:            alerts,
+		OQRunway:          oqRunway,
+		ActiveWork:        activeWork,
+		Throughput:        throughput,
+		QueueTrends:       queueTrends,
+		MilestoneBurndown: milestoneBurndown,
+		Efficiency:        efficiency,
+		HostedCI:          hostedCI,
+		Anomalies:         detectedAnomalies,
 	}, nil
 }
 

@@ -2285,6 +2285,25 @@ export interface QueueTrendSeries {
   buckets: QueueTrendBucket[];
 }
 
+export interface MilestoneBurndownPoint {
+  start_ms: number;
+  end_ms: number;
+  remaining: number;
+  completed: number;
+}
+
+export interface MilestoneBurndownMilestone {
+  milestone: string;
+  buckets: MilestoneBurndownPoint[];
+}
+
+export interface MilestoneBurndownSeries {
+  window: string;
+  partial: boolean;
+  sample_size: number;
+  milestones: MilestoneBurndownMilestone[];
+}
+
 export interface ControlRoomMetric {
   value: number | null;
   sample_size: number;
@@ -2332,6 +2351,7 @@ export interface ControlRoomData {
   active_work: ControlRoomActiveWork;
   throughput: ControlRoomThroughputRow[];
   queue_trends: Record<string, QueueTrendSeries>;
+  milestone_burndown?: Record<string, MilestoneBurndownSeries>;
   efficiency: ControlRoomEfficiencyRow[];
   hosted_ci: HostedCiTarget[];
   anomalies: ControlRoomAnomaly[];

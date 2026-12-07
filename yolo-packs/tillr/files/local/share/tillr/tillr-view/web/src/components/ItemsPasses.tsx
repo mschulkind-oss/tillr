@@ -1,6 +1,6 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ItemView, NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { ItemView, MilestoneBurndownSeries, NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
 import { EntityLink } from "./EntityLink";
@@ -135,7 +135,126 @@ function isBlockedOrStuckRow(row: WaitingRow): boolean {
   return ["needs you", "waits on work", "alarm", "needs a cause"].includes(row.class);
 }
 
-export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
+const BURNDOWN_WINDOWS = ["24h", "48h", "7d"] as const;
+
+function polylinePath(values: number[], width: number, height: number, padX: number, padY: number, maxVal: number): string {
+  if (values.length === 0) return "";
+  const plotW = Math.max(1, width - padX * 2);
+  const plotH = Math.max(1, height - padY * 2);
+  const scaleMax = Math.max(1, maxVal);
+  return values.map((val, idx) => {
+    const x = values.length === 1 ? padX + plotW / 2 : padX + (idx / (values.length - 1)) * plotW;
+    const y = padY + plotH - (val / scaleMax) * plotH;
+    return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+}
+
+function MilestoneBurndownChart({
+  burndown,
+  selectedMilestone,
+  onSelectMilestone,
+}: {
+  burndown?: Record<string, MilestoneBurndownSeries>;
+  selectedMilestone: string;
+  onSelectMilestone: (milestone: string) => void;
+}) {
+  const [windowKey, setWindowKey] = useState<(typeof BURNDOWN_WINDOWS)[number]>("24h");
+  if (!burndown) return null;
+  const available = BURNDOWN_WINDOWS.filter(w => burndown[w] !== undefined);
+  if (available.length === 0) return null;
+  const activeWindow = burndown[windowKey] ? windowKey : available[0];
+  const series = burndown[activeWindow];
+  if (!series || series.milestones.length === 0) return null;
+
+  const visibleMilestones = selectedMilestone && series.milestones.some(m => m.milestone === selectedMilestone)
+    ? series.milestones.filter(m => m.milestone === selectedMilestone)
+    : series.milestones;
+
+  const svgW = 280;
+  const svgH = 88;
+  const padX = 8;
+  const padY = 8;
+
+  return <section className="queue-burndown" aria-label="Milestone Burndown Chart">
+    <div className="queue-burndown__head">
+      <div className="queue-burndown__title-row">
+        <h2>Milestone Burndown{series.partial ? <span className="muted" title="Partial history in window"> ~</span> : null}</h2>
+        <div className="queue-burndown__legend" aria-label="Burndown legend">
+          <span className="queue-burndown__legend-item queue-burndown__legend-item--remaining">Remaining</span>
+          <span className="queue-burndown__legend-item queue-burndown__legend-item--completed">Completed</span>
+          <span className="queue-burndown__legend-item queue-burndown__legend-item--idle">Idle gap</span>
+        </div>
+      </div>
+      <div className="queue-burndown__windows" role="group" aria-label="Burndown window">
+        {available.map(w => (
+          <button
+            key={w}
+            type="button"
+            className={`queue-burndown__window${activeWindow === w ? " queue-burndown__window--active" : ""}`}
+            aria-pressed={activeWindow === w}
+            onClick={() => setWindowKey(w)}
+          >
+            {w}
+          </button>
+        ))}
+      </div>
+    </div>
+    <div className="queue-burndown__grid">
+      {visibleMilestones.map(ms => {
+        const buckets = ms.buckets;
+        const latest = buckets[buckets.length - 1];
+        const maxVal = Math.max(1, ...buckets.map(b => Math.max(b.remaining, b.completed)));
+        const remPath = polylinePath(buckets.map(b => b.remaining), svgW, svgH, padX, padY, maxVal);
+        const compPath = polylinePath(buckets.map(b => b.completed), svgW, svgH, padX, padY, maxVal);
+        let idleCount = 0;
+        const idleRects: { x: number; w: number }[] = [];
+        const plotW = svgW - padX * 2;
+        const stepW = buckets.length > 1 ? plotW / (buckets.length - 1) : plotW;
+        for (let i = 1; i < buckets.length; i++) {
+          const prev = buckets[i - 1];
+          const cur = buckets[i];
+          if (cur.remaining === prev.remaining && cur.completed === prev.completed) {
+            idleCount++;
+            const x = padX + ((i - 1) / (buckets.length - 1)) * plotW;
+            idleRects.push({ x, w: Math.max(1, stepW) });
+          }
+        }
+        const activeCount = Math.max(0, buckets.length - 1 - idleCount);
+        const isSelected = selectedMilestone === ms.milestone;
+        return <article key={ms.milestone} className={`queue-burndown__card${isSelected ? " queue-burndown__card--active" : ""}`}>
+          <div className="queue-burndown__card-head">
+            <button type="button" className="queue-burndown__milestone-btn" onClick={() => onSelectMilestone(ms.milestone)}>
+              <strong>{ms.milestone}</strong>
+            </button>
+            <span className="queue-burndown__stats muted">
+              {latest ? `${latest.remaining} remaining · ${latest.completed} completed` : "0 remaining · 0 completed"}
+            </span>
+          </div>
+          <svg
+            className="queue-burndown__svg"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            role="img"
+            aria-label={`${ms.milestone} burndown chart (${activeWindow})`}
+          >
+            <title>{`${ms.milestone} burndown: ${latest?.remaining ?? 0} remaining, ${latest?.completed ?? 0} completed`}</title>
+            {idleRects.map((rect, idx) => (
+              <rect key={idx} className="queue-burndown__idle" x={rect.x.toFixed(1)} y={padY} width={rect.w.toFixed(1)} height={svgH - padY * 2} />
+            ))}
+            <line className="queue-burndown__axis" x1={padX} y1={svgH - padY} x2={svgW - padX} y2={svgH - padY} />
+            {remPath ? <path className="queue-burndown__line queue-burndown__line--remaining" data-series="remaining" d={remPath} fill="none" /> : null}
+            {compPath ? <path className="queue-burndown__line queue-burndown__line--completed" data-series="completed" d={compPath} fill="none" /> : null}
+          </svg>
+          <div className="queue-burndown__card-foot muted">
+            <span>{activeWindow} ago → now</span>
+            <span>{activeCount}h active · {idleCount}h idle</span>
+          </div>
+        </article>;
+      })}
+    </div>
+  </section>;
+}
+
+export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -313,6 +432,11 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
         </button>;
       })}
     </section> : null}
+    <MilestoneBurndownChart
+      burndown={milestoneBurndown}
+      selectedMilestone={milestoneFilter}
+      onSelectMilestone={ms => set("milestone", milestoneFilter === ms ? "" : ms)}
+    />
     {tab !== "landed" && waiting ? <WhySourceLine source={whySource} /> : null}
     {tab !== "landed" && waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}
     {moveError ? <p role="alert">Move refused: {moveError}</p> : null}

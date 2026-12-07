@@ -69,7 +69,7 @@ export function App() {
   useEffect(() => setHistoryPages(1), [range]);
   const passHistory = usePassHistoryQuery(range, historyPages, passesOpen, paused);
   const waiting = useWaitingQuery(queueOpen || graphOpen, paused);
-  const controlRoom = useControlRoomQuery(live, paused, home || tier1AlertsOpen);
+  const controlRoom = useControlRoomQuery(live, paused, home || tier1AlertsOpen || queueOpen);
   const roadmapOpen = path === "/roadmap", roadmap = useRoadmapQuery(roadmapOpen, paused);
   const vantageBaseUrl = snapshot.data?.snapshot.vantage_base_url ?? "";
   const designs = useDesignsQuery(designsOpen, paused);
@@ -89,7 +89,7 @@ export function App() {
   else if (adminOpen) screen = <AdminPage route={route} />;
   else if (runsOpen) screen = <RunsPage lanes={lanes.data?.data} lanesError={lanes.error} configured={snapshot.data?.data.drain_summary.session?.lanes} items={snapshot.data?.data.items} />;
   else if (designsOpen) screen = <DesignsPage data={designs.data?.data} error={designs.error} pending={designs.isPending} onRetry={() => void designs.refetch()} path={designPath} />;
-  else if (queueOpen) screen = <ItemsView vantageBaseUrl={vantageBaseUrl} onQuestionsChanged={() => void waiting.refetch()} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} snapshot={snapshot.data?.data} error={waiting.error ?? snapshot.error} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onMoved={() => Promise.all([waiting.refetch(), snapshot.refetch()])} />;
+  else if (queueOpen) screen = <ItemsView vantageBaseUrl={vantageBaseUrl} onQuestionsChanged={() => void waiting.refetch()} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} snapshot={snapshot.data?.data} error={waiting.error ?? snapshot.error} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onMoved={() => Promise.all([waiting.refetch(), snapshot.refetch()])} milestoneBurndown={controlRoom.data?.data.milestone_burndown} />;
   else if (graphOpen) screen = <Suspense fallback={<main className="entity-page"><h1>Dependency graph</h1><p>Loading graph…</p></main>}><DependencyGraph items={snapshot.data?.data.items} waiting={waiting.data?.data} selected={params.get("item") ?? undefined} error={waiting.error} /></Suspense>;
   else if (passesOpen) screen = <PassesView passes={passHistory.data?.data.rows} error={passHistory.error} more={passHistory.data?.data.more} loadingOlder={passHistory.isFetching} onOlder={() => setHistoryPages(value => value + 1)} />;
   else if (itemOpen && id) screen = <ItemPage key={id} id={id} live={live} paused={paused} row={snapshot.data?.data.items.find(item => item.item_id === id)} baseURL={snapshot.data?.snapshot.vantage_base_url ?? ""} />;

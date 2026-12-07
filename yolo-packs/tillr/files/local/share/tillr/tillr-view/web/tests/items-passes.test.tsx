@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { foldPasses, ItemsView, PassesView } from "../src/components/ItemsPasses";
-import type { PassRow, WaitingRow } from "../src/models/types";
+import type { MilestoneBurndownSeries, PassRow, WaitingRow } from "../src/models/types";
 import { snapshotData } from "./fixtures";
 
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
@@ -237,4 +237,65 @@ test("Milestone Burn-Down Strip groups by roadmap_milestone in roadmap order plu
  for (const jargon of ["unobserved_seam", "settling", "epistemic_state", "lane_copy", "operator_next"]) {
   expect(container.textContent).not.toContain(jargon);
  }
+});
+
+test("Queue & Priorities renders Milestone Burndown Chart with remaining vs completed lines and window toggle", () => {
+ route("/queue");
+ const burndown: Record<string, MilestoneBurndownSeries> = {
+  "24h": {
+   window: "24h",
+   partial: false,
+   sample_size: 4,
+   milestones: [
+    {
+     milestone: "M1",
+     buckets: [
+      { start_ms: 1000, end_ms: 2000, remaining: 3, completed: 0 },
+      { start_ms: 2000, end_ms: 3000, remaining: 2, completed: 1 },
+      { start_ms: 3000, end_ms: 4000, remaining: 2, completed: 1 },
+      { start_ms: 4000, end_ms: 5000, remaining: 1, completed: 2 },
+     ],
+    },
+    {
+     milestone: "M2",
+     buckets: [
+      { start_ms: 1000, end_ms: 2000, remaining: 2, completed: 0 },
+      { start_ms: 2000, end_ms: 3000, remaining: 2, completed: 0 },
+      { start_ms: 3000, end_ms: 4000, remaining: 2, completed: 0 },
+      { start_ms: 4000, end_ms: 5000, remaining: 2, completed: 0 },
+     ],
+    },
+   ],
+  },
+  "7d": {
+   window: "7d",
+   partial: true,
+   sample_size: 2,
+   milestones: [
+    {
+     milestone: "M1",
+     buckets: [
+      { start_ms: 0, end_ms: 1000, remaining: 4, completed: 0 },
+      { start_ms: 1000, end_ms: 2000, remaining: 1, completed: 3 },
+     ],
+    },
+   ],
+  },
+ };
+
+ render(<ItemsView waiting={rows} snapshot={snapshotData} milestoneBurndown={burndown} />);
+ const section = screen.getByRole("region", { name: "Milestone Burndown Chart" });
+ expect(section).toBeTruthy();
+ const m1Chart = within(section).getByRole("img", { name: "M1 burndown chart (24h)" });
+ expect(m1Chart.querySelector('[data-series="remaining"]')).toBeTruthy();
+ expect(m1Chart.querySelector('[data-series="completed"]')).toBeTruthy();
+ expect(within(section).getByRole("img", { name: "M2 burndown chart (24h)" })).toBeTruthy();
+ expect(section.textContent).toContain("1 remaining · 2 completed");
+ expect(section.textContent).toContain("2h active · 1h idle");
+ expect(section.textContent).toContain("0h active · 3h idle");
+
+ fireEvent.click(within(section).getByRole("button", { name: "7d" }));
+ expect(within(section).getByRole("img", { name: "M1 burndown chart (7d)" })).toBeTruthy();
+ expect(within(section).queryByRole("img", { name: "M2 burndown chart (7d)" })).toBeNull();
+ expect(section.textContent).toContain("~");
 });

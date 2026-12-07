@@ -284,9 +284,9 @@ func TestControlRoomEmptyStore(t *testing.T) {
 	if resp.Data.OQRunway.TotalQueueReady != 0 || resp.Data.Alerts.Active != 0 || len(resp.Data.Anomalies) != 0 {
 		t.Fatalf("expected zeroed state on empty store, got %+v", resp.Data)
 	}
-	if len(resp.Data.Throughput) != 4 || len(resp.Data.QueueTrends) != 3 || len(resp.Data.Efficiency) != 2 {
-		t.Fatalf("expected windowed projections on empty store, got throughput=%d trends=%d eff=%d",
-			len(resp.Data.Throughput), len(resp.Data.QueueTrends), len(resp.Data.Efficiency))
+	if len(resp.Data.Throughput) != 4 || len(resp.Data.QueueTrends) != 3 || len(resp.Data.MilestoneBurndown) != 3 || len(resp.Data.Efficiency) != 2 {
+		t.Fatalf("expected windowed projections on empty store, got throughput=%d trends=%d burndown=%d eff=%d",
+			len(resp.Data.Throughput), len(resp.Data.QueueTrends), len(resp.Data.MilestoneBurndown), len(resp.Data.Efficiency))
 	}
 }
 
@@ -413,5 +413,125 @@ func TestControlRoomTrunkHeavyProofAndFixer(t *testing.T) {
 	}
 	if tr.ActiveFixerItemID != "fixer-main-deadbeef" || tr.ActiveFixerTitle != "Fix failing trunk unit test" || tr.ActiveFixerRunID != "run-fixer-1" {
 		t.Fatalf("active fixer = (%q, %q, %q)", tr.ActiveFixerItemID, tr.ActiveFixerTitle, tr.ActiveFixerRunID)
+	}
+}
+
+func TestControlRoomMilestoneBurndown(t *testing.T) {
+	h := newServeHarness(t)
+	for _, colDef := range []struct{ name, def string }{
+		{"category", "TEXT NOT NULL DEFAULT ''"},
+		{"roadmap_milestone", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		rs, err := store.OpenRead(context.Background(), h.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var has bool
+		_ = rs.ReadTx(context.Background(), func(r *store.Reader) error {
+			has, _ = hasItemsColumn(r, colDef.name)
+			return nil
+		})
+		_ = rs.Close()
+		if !has {
+			h.exec(`ALTER TABLE items ADD COLUMN ` + colDef.name + ` ` + colDef.def)
+		}
+	}
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	t20hAgo := now.Add(-20 * time.Hour).UnixMilli()
+	t10hAgo := now.Add(-10 * time.Hour).UnixMilli()
+	t3hAgo := now.Add(-3 * time.Hour).UnixMilli()
+	t30mAgo := now.Add(-30 * time.Minute).UnixMilli()
+
+	// M1: 2 items created 20h ago; one lands 10h ago, one stays ready (idle between 10h ago and now).
+	// M2: 1 item created 3h ago, stays ready.
+	// Fixer: 1 item without item.record history that landed 30m ago.
+	h.seed(
+		item.SeedItem{ItemID: "m1-a", Title: "M1 A", State: "landed", Rank: "a"},
+		item.SeedItem{ItemID: "m1-b", Title: "M1 B", State: "ready", Rank: "b"},
+		item.SeedItem{ItemID: "m2-a", Title: "M2 A", State: "ready", Rank: "c"},
+		item.SeedItem{ItemID: "fix-1", Title: "Fix 1", State: "landed", Rank: "d"},
+	)
+	h.exec(`UPDATE items SET roadmap_milestone = 'M1' WHERE item_id IN ('m1-a', 'm1-b')`)
+	h.exec(`UPDATE items SET roadmap_milestone = 'M2' WHERE item_id = 'm2-a'`)
+	h.exec(`UPDATE items SET roadmap_milestone = 'Fixer' WHERE item_id = 'fix-1'`)
+
+	h.exec(`CREATE TABLE IF NOT EXISTS landings (
+		landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+		verdict_id TEXT NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		base_sha TEXT NOT NULL, head_sha TEXT NOT NULL, trunk_before TEXT NOT NULL,
+		trunk_after TEXT NOT NULL, gated_tree TEXT NOT NULL DEFAULT '', landed_tree TEXT NOT NULL DEFAULT '',
+		conflict_paths TEXT NOT NULL DEFAULT '[]', gate_skipped_reason TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL DEFAULT 0)`)
+	h.exec(`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES
+		('land-m1-a', 'm1-a', 'run-1', 'v1', 'landed', '', 'b1', 'h1', 't0', 't1', 3),
+		('land-fix-1', 'fix-1', 'run-2', 'v2', 'landed', '', 'b2', 'h2', 't1', 't2', 5)`)
+
+	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
+		(1, 'item.record', 'item', 'm1-a', '{"item_id":"m1-a","state":"ready"}', ?),
+		(2, 'item.record', 'item', 'm1-b', '{"item_id":"m1-b","state":"ready"}', ?),
+		(3, 'land.landing', 'landing', 'land-m1-a', '{"landing_id":"land-m1-a"}', ?),
+		(4, 'item.record', 'item', 'm2-a', '{"item_id":"m2-a","state":"ready"}', ?),
+		(5, 'land.landing', 'landing', 'land-fix-1', '{"landing_id":"land-fix-1"}', ?)`,
+		t20hAgo, t20hAgo, t10hAgo, t3hAgo, t30mAgo,
+	)
+
+	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/control-room = %d: %s", code, raw)
+	}
+	var resp struct {
+		Data controlRoomData `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("unmarshal control-room: %v", err)
+	}
+
+	mb24, ok := resp.Data.MilestoneBurndown["24h"]
+	if !ok {
+		t.Fatalf("missing 24h milestone_burndown")
+	}
+	if len(mb24.Milestones) != 4 {
+		t.Fatalf("len(Milestones) = %d, want 4: %+v", len(mb24.Milestones), mb24.Milestones)
+	}
+	if mb24.Milestones[0].Milestone != "M1" || mb24.Milestones[1].Milestone != "M2" || mb24.Milestones[2].Milestone != "Fixers" || mb24.Milestones[3].Milestone != "Unmilestoned" {
+		t.Fatalf("unexpected milestone order: %v, %v, %v, %v",
+			mb24.Milestones[0].Milestone, mb24.Milestones[1].Milestone, mb24.Milestones[2].Milestone, mb24.Milestones[3].Milestone)
+	}
+
+	m1 := mb24.Milestones[0]
+	if len(m1.Buckets) != 24 {
+		t.Fatalf("len(M1.Buckets) = %d, want 24", len(m1.Buckets))
+	}
+	// Bucket 0 (24h..23h ago): neither M1 item existed yet.
+	if m1.Buckets[0].Remaining != 0 || m1.Buckets[0].Completed != 0 {
+		t.Fatalf("M1 bucket[0] = %+v, want remaining=0 completed=0", m1.Buckets[0])
+	}
+	// Bucket 5 (19h..18h ago): both M1 items exist and are remaining.
+	if m1.Buckets[5].Remaining != 2 || m1.Buckets[5].Completed != 0 {
+		t.Fatalf("M1 bucket[5] = %+v, want remaining=2 completed=0", m1.Buckets[5])
+	}
+	// Bucket 14 (10h..9h ago, endMS = now-9h): m1-a landed 10h ago -> remaining=1, completed=1.
+	if m1.Buckets[14].Remaining != 1 || m1.Buckets[14].Completed != 1 {
+		t.Fatalf("M1 bucket[14] = %+v, want remaining=1 completed=1", m1.Buckets[14])
+	}
+	// Bucket 23 (1h..now): still remaining=1, completed=1 (idle gap visible as flat line).
+	if m1.Buckets[23].Remaining != 1 || m1.Buckets[23].Completed != 1 {
+		t.Fatalf("M1 bucket[23] = %+v, want remaining=1 completed=1", m1.Buckets[23])
+	}
+
+	// Fixers: before 30m ago (bucket 22) remaining=1 completed=0; at now (bucket 23) remaining=0 completed=1.
+	fixers := mb24.Milestones[2]
+	if fixers.Buckets[22].Remaining != 1 || fixers.Buckets[22].Completed != 0 {
+		t.Fatalf("Fixers bucket[22] = %+v, want remaining=1 completed=0", fixers.Buckets[22])
+	}
+	if fixers.Buckets[23].Remaining != 0 || fixers.Buckets[23].Completed != 1 {
+		t.Fatalf("Fixers bucket[23] = %+v, want remaining=0 completed=1", fixers.Buckets[23])
+	}
+
+	if len(resp.Data.MilestoneBurndown["48h"].Milestones[0].Buckets) != 48 {
+		t.Fatalf("expected 48 buckets in 48h window")
+	}
+	if len(resp.Data.MilestoneBurndown["7d"].Milestones[0].Buckets) != 168 {
+		t.Fatalf("expected 168 buckets in 7d window")
 	}
 }

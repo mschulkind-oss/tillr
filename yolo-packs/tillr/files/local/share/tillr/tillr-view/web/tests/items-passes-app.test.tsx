@@ -44,7 +44,7 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   let arrived = false;
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
-    const data: unknown = path === "/api/v1/snapshot" ? snapshotData : path === "/api/v1/why" ? [{ place: 1, item_id: "item-held", class: "needs you", where: "queue", why: "question-open", mover: "OQ-1", since: "today", class_source: "rule" }] : path === "/api/v1/passes" ? [{ dispatched_at_ms: 1000, decisions: [{ item_id: "item-held", place: 1, action: "hold", reason: "question-open" }] }] : null;
+    const data: unknown = path === "/api/v1/snapshot" ? snapshotData : path === "/api/v1/why" ? [{ place: 1, item_id: "item-held", class: "needs you", where: "queue", why: "question-open", mover: "OQ-1", since: "today", class_source: "rule" }] : path === "/api/v1/passes" ? [{ dispatched_at_ms: 1000, decisions: [{ item_id: "item-held", place: 1, action: "hold", reason: "question-open" }] }] : path === "/api/v1/control-room" ? { empty: false, milestone_burndown: {} } : null;
     if (data === null) throw new Error(`Unexpected route: ${path}`);
     if (arrived && Array.isArray(data)) {
       if (path === "/api/v1/why") data.unshift({ ...data[0], item_id: "item-new", place: 1 });
@@ -72,5 +72,5 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   fireEvent.keyDown(window, { key: "j" });
   expect((window.location.pathname + window.location.search)).toBe(expectedRoute);
   expect(view.container.querySelector('[data-focused="true"]')).toBeTruthy();
-  expect(fetch.mock.calls.every(([path]) => ["/api/v1/snapshot", "/api/v1/why", "/api/v1/passes"].includes(String(path)))).toBe(true);
+  expect(fetch.mock.calls.every(([path]) => ["/api/v1/snapshot", "/api/v1/why", "/api/v1/passes", "/api/v1/control-room"].includes(String(path)))).toBe(true);
 });

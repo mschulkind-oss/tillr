@@ -3625,3 +3625,137 @@ a.pulse-card:hover {
   color: var(--blocked);
   font-weight: 600;
 }
+.queue-burndown {
+  margin: var(--s3) 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-1);
+}
+.queue-burndown__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+.queue-burndown__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.queue-burndown__title-row h2 {
+  margin: 0;
+  font-size: var(--t-15);
+}
+.queue-burndown__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.queue-burndown__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.queue-burndown__legend-item::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+.queue-burndown__legend-item--remaining::before {
+  background: var(--accent);
+}
+.queue-burndown__legend-item--completed::before {
+  background: var(--green, #22c55e);
+}
+.queue-burndown__legend-item--idle::before {
+  height: 10px;
+  background: color-mix(in srgb, var(--ink-2) 15%, transparent);
+}
+.queue-burndown__windows {
+  display: flex;
+  gap: 4px;
+}
+.queue-burndown__window {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-1, 4px);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.queue-burndown__window--active {
+  border-color: var(--accent);
+  color: var(--ink-1);
+  font-weight: 600;
+}
+.queue-burndown__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s2);
+}
+.queue-burndown__card {
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-2);
+}
+.queue-burndown__card--active {
+  border-color: var(--accent);
+}
+.queue-burndown__card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: 4px;
+}
+.queue-burndown__milestone-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.queue-burndown__stats,
+.queue-burndown__card-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.queue-burndown__svg {
+  display: block;
+  width: 100%;
+  height: 88px;
+  margin: 4px 0;
+}
+.queue-burndown__idle {
+  fill: color-mix(in srgb, var(--ink-2) 10%, transparent);
+}
+.queue-burndown__axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.queue-burndown__line {
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.queue-burndown__line--remaining {
+  stroke: var(--accent);
+}
+.queue-burndown__line--completed {
+  stroke: var(--green, #22c55e);
+  stroke-dasharray: 4 2;
+}

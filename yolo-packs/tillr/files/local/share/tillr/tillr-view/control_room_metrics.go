@@ -242,6 +242,182 @@ func projectControlRoomQueueTrends(
 	return out
 }
 
+func normalizeMilestoneBucket(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "", "Unmilestoned":
+		return "Unmilestoned"
+	case "Fixer", "Fixers":
+		return "Fixers"
+	case "Request", "Requests":
+		return "Requests"
+	default:
+		return trimmed
+	}
+}
+
+func buildMilestoneItemTimelines(items []storeItem, landings []landingRow, events []event.Event) map[string]*itemTimeline {
+	timelines := buildItemTimelines(items, events)
+	itemByID := make(map[string]storeItem, len(items))
+	for _, it := range items {
+		itemByID[it.ItemID] = it
+	}
+
+	// Incorporate landing timestamps so items whose landing wasn't echoed as a
+	// terminal item.record event still transition from remaining to completed at landing time.
+	earliestLandedMS := make(map[string]int64)
+	for _, l := range landings {
+		if l.Kind != "landing" || l.Result != "landed" || l.AtMS == nil || l.ItemID == "" {
+			continue
+		}
+		if prev, ok := earliestLandedMS[l.ItemID]; !ok || *l.AtMS < prev {
+			earliestLandedMS[l.ItemID] = *l.AtMS
+		}
+	}
+
+	for itemID, landedAtMS := range earliestLandedMS {
+		tl := timelines[itemID]
+		if tl == nil {
+			continue
+		}
+		if !tl.hasEvents {
+			// No item.record history: before landing it was active/in-queue, at landing it completed.
+			tl.changes = []itemStatePoint{
+				{tsMS: 0, state: itemmeta.StateInQueue},
+				{tsMS: landedAtMS, state: itemmeta.StateLanded},
+			}
+			continue
+		}
+		alreadyFinished := false
+		for _, pt := range tl.changes {
+			if itemmeta.IsFinished(pt.state) && pt.tsMS <= landedAtMS {
+				alreadyFinished = true
+				break
+			}
+		}
+		if !alreadyFinished {
+			tl.changes = append(tl.changes, itemStatePoint{
+				tsMS:  landedAtMS,
+				state: itemmeta.StateLanded,
+			})
+			sort.Slice(tl.changes, func(i, j int) bool {
+				if tl.changes[i].tsMS != tl.changes[j].tsMS {
+					return tl.changes[i].tsMS < tl.changes[j].tsMS
+				}
+				return tl.changes[i].seq < tl.changes[j].seq
+			})
+		}
+	}
+
+	return timelines
+}
+
+func milestoneCountsAt(timelines map[string]*itemTimeline, itemIDs []string, atMS int64) (remaining, completed int) {
+	for _, id := range itemIDs {
+		tl := timelines[id]
+		if tl == nil {
+			continue
+		}
+		var latest *itemStatePoint
+		for i := range tl.changes {
+			if tl.changes[i].tsMS <= atMS {
+				latest = &tl.changes[i]
+			} else {
+				break
+			}
+		}
+		if latest == nil {
+			continue
+		}
+		if itemmeta.IsFinished(latest.state) {
+			completed++
+		} else {
+			remaining++
+		}
+	}
+	return remaining, completed
+}
+
+func projectControlRoomMilestoneBurndown(
+	nowMS, earliestEventMS int64,
+	hasEvents bool,
+	items []storeItem,
+	landings []landingRow,
+	events []event.Event,
+) map[string]milestoneBurndownSeries {
+	sortedItems := make([]storeItem, len(items))
+	copy(sortedItems, items)
+	sort.SliceStable(sortedItems, func(i, j int) bool {
+		return rankBefore(sortedItems[i].Rank, sortedItems[i].ItemID, sortedItems[j].Rank, sortedItems[j].ItemID)
+	})
+
+	operational := map[string]bool{
+		"Fixers":       true,
+		"Requests":     true,
+		"Unmilestoned": true,
+	}
+	milestoneOrder := make([]string, 0)
+	seen := make(map[string]bool)
+	byMilestone := make(map[string][]string)
+
+	for _, it := range sortedItems {
+		ms := normalizeMilestoneBucket(it.RoadmapMilestone)
+		byMilestone[ms] = append(byMilestone[ms], it.ItemID)
+		if !operational[ms] && !seen[ms] {
+			seen[ms] = true
+			milestoneOrder = append(milestoneOrder, ms)
+		}
+	}
+	for _, op := range []string{"Fixers", "Requests", "Unmilestoned"} {
+		if len(byMilestone[op]) > 0 {
+			milestoneOrder = append(milestoneOrder, op)
+		}
+	}
+
+	timelines := buildMilestoneItemTimelines(items, landings, events)
+	windows := []struct {
+		label string
+		hours int
+	}{
+		{"24h", 24},
+		{"48h", 48},
+		{"7d", 7 * 24},
+	}
+
+	out := make(map[string]milestoneBurndownSeries, len(windows))
+	hourMS := time.Hour.Milliseconds()
+	for _, w := range windows {
+		startMS := nowMS - int64(w.hours)*hourMS
+		milestones := make([]milestoneBurndownMilestone, 0, len(milestoneOrder))
+		for _, ms := range milestoneOrder {
+			itemIDs := byMilestone[ms]
+			buckets := make([]milestoneBurndownPoint, 0, w.hours)
+			for i := 0; i < w.hours; i++ {
+				bStart := startMS + int64(i)*hourMS
+				bEnd := bStart + hourMS
+				rem, comp := milestoneCountsAt(timelines, itemIDs, bEnd)
+				buckets = append(buckets, milestoneBurndownPoint{
+					StartMS:   bStart,
+					EndMS:     bEnd,
+					Remaining: rem,
+					Completed: comp,
+				})
+			}
+			milestones = append(milestones, milestoneBurndownMilestone{
+				Milestone: ms,
+				Buckets:   buckets,
+			})
+		}
+		out[w.label] = milestoneBurndownSeries{
+			Window:     w.label,
+			Partial:    hasEvents && earliestEventMS > startMS,
+			SampleSize: w.hours,
+			Milestones: milestones,
+		}
+	}
+	return out
+}
+
 func projectControlRoomEfficiency(
 	r *store.Reader,
 	nowMS, earliestEventMS int64,
