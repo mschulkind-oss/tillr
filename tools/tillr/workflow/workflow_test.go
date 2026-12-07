@@ -3,6 +3,7 @@ package workflow
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -144,6 +145,283 @@ func TestCompileJSONPreservesContracts(t *testing.T) {
 			}
 			if tc.check != nil {
 				tc.check(t, wf)
+			}
+		})
+	}
+}
+
+func TestCompileTOMLAndJSONPreservesContracts(t *testing.T) {
+	jsonSpec := `{
+  "name": "contract-check",
+  "version": 1,
+  "max_parallel": 6,
+  "inputs": { "brief": "markdown" },
+  "stages": [
+    {
+      "id": "build",
+      "kind": "command",
+      "seat": "",
+      "access": "write",
+      "command_ref": "check-cmd",
+      "write_scope": ["tools/tillr/workflow/"],
+      "precondition": { "command_ref": "pre-cmd" },
+      "outputs": { "artifact": "json" }
+    },
+    {
+      "id": "verify",
+      "kind": "agent",
+      "seat": "verify",
+      "access": "read_only",
+      "inputs": { "artifact": "json" }
+    }
+  ],
+  "edges": [
+    { "from_node": "build", "to_node": "verify", "from_output": "artifact", "to_input": "artifact" }
+  ],
+  "watch": {
+    "cycle_anchor": { "from": "verify", "to": "build", "max_cycles": 3 },
+    "oscillation_pairs": [{ "a": "build", "b": "verify", "threshold": 4, "hint": "loop" }]
+  },
+  "exit": { "requires_nodes": ["build", "verify"], "requires_candidate": "commit_required" }
+}`
+
+	tomlSpec := `
+workflow = "contract-check"
+version = 1
+max_parallel = 6
+
+[inputs]
+brief = "markdown"
+
+[precondition]
+command_ref = "pre-cmd"
+
+[watch]
+cycle_anchor = { from = "verify", to = "build", max_cycles = 3 }
+oscillation_pairs = [{ a = "build", b = "verify", threshold = 4, hint = "loop" }]
+
+[exit]
+requires_nodes = ["build", "verify"]
+requires_candidate = "commit_required"
+
+[[steps]]
+id = "build"
+kind = "command"
+access = "write"
+command_ref = "check-cmd"
+write_scope = ["tools/tillr/workflow/"]
+outputs = { artifact = "json" }
+
+[steps.precondition]
+command_ref = "pre-cmd"
+
+[[steps]]
+id = "verify"
+kind = "agent"
+seat = "verify"
+access = "read_only"
+inputs = { artifact = "json" }
+
+[[edges]]
+from_node = "build"
+to_node = "verify"
+from_output = "artifact"
+to_input = "artifact"
+`
+
+	jWF, err := CompileBytes([]byte(jsonSpec), "contract.json", CompileOptions{Ref: "contract-check@v1"})
+	if err != nil {
+		t.Fatalf("compile JSON: %v", err)
+	}
+	tWF, err := CompileBytes([]byte(tomlSpec), "contract.toml", CompileOptions{})
+	if err != nil {
+		t.Fatalf("compile TOML: %v", err)
+	}
+
+	for _, wf := range []*Workflow{jWF, tWF} {
+		if wf.MaxParallel != 6 {
+			t.Fatalf("%s: max_parallel = %d, want 6", wf.Format, wf.MaxParallel)
+		}
+		if wf.Inputs["brief"] != "markdown" {
+			t.Fatalf("%s: inputs not preserved: %+v", wf.Format, wf.Inputs)
+		}
+		if wf.Watch == nil || wf.Watch.CycleAnchor == nil || len(wf.Watch.OscillationPairs) != 1 {
+			t.Fatalf("%s: watch not preserved: %+v", wf.Format, wf.Watch)
+		}
+		if wf.Exit == nil || len(wf.Exit.RequiresNodes) != 2 || wf.Exit.RequiresCandidate != "commit_required" {
+			t.Fatalf("%s: exit not preserved: %+v", wf.Format, wf.Exit)
+		}
+		if wf.Stages[0].Precondition == nil || wf.Stages[0].Precondition.CommandRef != "pre-cmd" {
+			t.Fatalf("%s: precondition not preserved: %+v", wf.Format, wf.Stages[0].Precondition)
+		}
+		if !slices.Equal(wf.Stages[0].WriteScope.Paths, []string{"tools/tillr/workflow/"}) {
+			t.Fatalf("%s: write_scope not preserved: %+v", wf.Format, wf.Stages[0].WriteScope)
+		}
+		if wf.Stages[0].Outputs["artifact"] != "json" || wf.Stages[1].Inputs["artifact"] != "json" {
+			t.Fatalf("%s: inputs/outputs not preserved", wf.Format)
+		}
+	}
+	if tWF.Precondition == nil || tWF.Precondition.CommandRef != "pre-cmd" {
+		t.Fatalf("TOML top-level precondition not preserved")
+	}
+}
+
+func TestValidateCompiledWorkflow(t *testing.T) {
+	baseStage := func(id string) Stage {
+		return Stage{ID: id, Kind: "agent", Seat: "build", Access: "read_only"}
+	}
+	cases := []struct {
+		name    string
+		wf      *Workflow
+		wantErr string
+		check   func(t *testing.T, wf *Workflow)
+	}{
+		{
+			name:    "rejects empty stages",
+			wf:      &Workflow{Name: "empty"},
+			wantErr: "workflow-empty-stages",
+		},
+		{
+			name:    "rejects empty stage ID",
+			wf:      &Workflow{Name: "bad-id", Stages: []Stage{baseStage("")}},
+			wantErr: "workflow-stage-id",
+		},
+		{
+			name:    "rejects stage ID with slash",
+			wf:      &Workflow{Name: "bad-id", Stages: []Stage{baseStage("a/b")}},
+			wantErr: "workflow-stage-id",
+		},
+		{
+			name:    "rejects duplicate stage IDs",
+			wf:      &Workflow{Name: "dup", Stages: []Stage{baseStage("a"), baseStage("a")}},
+			wantErr: "workflow-duplicate-id",
+		},
+		{
+			name:    "rejects unknown stage kind",
+			wf:      &Workflow{Name: "kind", Stages: []Stage{{ID: "a", Kind: "bogus"}}},
+			wantErr: "workflow-kind",
+		},
+		{
+			name:    "rejects invalid workflow ref on workflow stage",
+			wf:      &Workflow{Name: "wf-ref", Stages: []Stage{{ID: "a", Kind: "workflow", Workflow: "bad"}}},
+			wantErr: "workflow-reference",
+		},
+		{
+			name:    "rejects command stage without command_ref or argv",
+			wf:      &Workflow{Name: "cmd", Stages: []Stage{{ID: "a", Kind: "command"}}},
+			wantErr: "workflow-kind",
+		},
+		{
+			name:    "rejects invalid seat on agent stage",
+			wf:      &Workflow{Name: "seat", Stages: []Stage{{ID: "a", Kind: "agent", Seat: "BadSeat"}}},
+			wantErr: "workflow-unknown-seat",
+		},
+		{
+			name: "rejects unknown watch cycle_anchor stage",
+			wf: &Workflow{
+				Name:   "watch-ca",
+				Stages: []Stage{baseStage("a"), baseStage("b")},
+				Watch:  &Watch{CycleAnchor: &CycleAnchor{From: "b", To: "missing", MaxCycles: 2}},
+			},
+			wantErr: "workflow-watch",
+		},
+		{
+			name: "rejects watch oscillation_pair with threshold < 2",
+			wf: &Workflow{
+				Name:   "watch-osc",
+				Stages: []Stage{baseStage("a"), baseStage("b")},
+				Watch:  &Watch{OscillationPairs: []OscillationPair{{A: "a", B: "b", Threshold: 1}}},
+			},
+			wantErr: "workflow-watch",
+		},
+		{
+			name: "rejects exit with empty requires_nodes",
+			wf: &Workflow{
+				Name:   "exit-empty",
+				Stages: []Stage{baseStage("a")},
+				Exit:   &Exit{RequiresCandidate: "commit_optional"},
+			},
+			wantErr: "workflow-exit",
+		},
+		{
+			name: "rejects exit referencing unknown stage",
+			wf: &Workflow{
+				Name:   "exit-unknown",
+				Stages: []Stage{baseStage("a")},
+				Exit:   &Exit{RequiresNodes: []string{"missing"}},
+			},
+			wantErr: "workflow-exit",
+		},
+		{
+			name: "rejects exit with invalid requires_candidate",
+			wf: &Workflow{
+				Name:   "exit-cand",
+				Stages: []Stage{baseStage("a")},
+				Exit:   &Exit{RequiresNodes: []string{"a"}, RequiresCandidate: "bogus"},
+			},
+			wantErr: "workflow-exit",
+		},
+		{
+			name: "rejects invalid edge outcome",
+			wf: &Workflow{
+				Name:   "edge-out",
+				Stages: []Stage{baseStage("a"), baseStage("b")},
+				Edges:  []Edge{{From: "a", To: "b", WhenOutcome: "maybe"}},
+			},
+			wantErr: "workflow-outcome",
+		},
+		{
+			name: "rejects edge to unknown node",
+			wf: &Workflow{
+				Name:   "edge-node",
+				Stages: []Stage{baseStage("a")},
+				Edges:  []Edge{{From: "a", To: "missing"}},
+			},
+			wantErr: "workflow-unknown-node",
+		},
+		{
+			name: "rejects cyclic DAG",
+			wf: &Workflow{
+				Name:   "cycle",
+				Stages: []Stage{baseStage("a"), baseStage("b")},
+				Edges:  []Edge{{From: "a", To: "b"}, {From: "b", To: "a"}},
+			},
+			wantErr: "workflow-cycle",
+		},
+		{
+			name: "topologically orders stages and defaults oscillation threshold",
+			wf: &Workflow{
+				Name:   "valid",
+				Stages: []Stage{baseStage("b"), baseStage("a")},
+				Edges:  []Edge{{From: "a", To: "b", WhenOutcome: "pass"}},
+				Watch:  &Watch{OscillationPairs: []OscillationPair{{A: "a", B: "b"}}},
+				Exit:   &Exit{RequiresNodes: []string{"b"}, RequiresCandidate: "commit_optional"},
+			},
+			check: func(t *testing.T, wf *Workflow) {
+				t.Helper()
+				if wf.Stages[0].ID != "a" || wf.Stages[1].ID != "b" {
+					t.Fatalf("expected topological order [a, b], got [%s, %s]", wf.Stages[0].ID, wf.Stages[1].ID)
+				}
+				if wf.Watch.OscillationPairs[0].Threshold != 4 {
+					t.Fatalf("expected default threshold 4, got %d", wf.Watch.OscillationPairs[0].Threshold)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateCompiledWorkflow(tc.wf)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("validateCompiledWorkflow: %v", err)
+			}
+			if tc.check != nil {
+				tc.check(t, tc.wf)
 			}
 		})
 	}

@@ -94,11 +94,193 @@ func detectFormat(raw []byte, source string) string {
 	return "toml"
 }
 
-func compileTOML(raw []byte, source string, _ CompileOptions) (*Workflow, error) {
-	if _, err := decodeTOML(raw, source); err != nil {
+func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, error) {
+	doc, err := decodeTOML(raw, source)
+	if err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("workflow-toml: %s: TOML compilation not yet implemented", source)
+	if doc.Workflow == "" {
+		return nil, fmt.Errorf("workflow-identity: %s: workflow name is required", source)
+	}
+	version := doc.Version
+	if version == 0 {
+		version = 1
+	} else if version < 0 {
+		return nil, fmt.Errorf("workflow-identity: %s: version must be >= 1", source)
+	}
+	if len(doc.Steps) == 0 {
+		return nil, fmt.Errorf("workflow-empty-stages: %s: workflow must declare at least one step", source)
+	}
+
+	seenIDs := map[string]bool{}
+	for _, s := range doc.Steps {
+		if s.ID == "" || strings.ContainsAny(s.ID, "/\r\n\t") {
+			return nil, fmt.Errorf("workflow-stage-id: %q: id must be nonempty and contain no slash or control whitespace", s.ID)
+		}
+		if seenIDs[s.ID] {
+			return nil, fmt.Errorf("workflow-duplicate-id: %s: duplicate step id %q", source, s.ID)
+		}
+		seenIDs[s.ID] = true
+	}
+
+	defs := defaultDefaults()
+	if opts.InlineLimitBytes > 0 {
+		defs.DescriptionFileInlineLimitBytes = opts.InlineLimitBytes
+	}
+
+	maxParallel := DefaultMaxParallel
+	if doc.MaxParallel != nil {
+		mp, err := parseTOMLInt(doc.MaxParallel, "max_parallel")
+		if err != nil {
+			return nil, fmt.Errorf("workflow-max-parallel: %s: %w", source, err)
+		}
+		if mp < 1 || mp > 8 {
+			return nil, fmt.Errorf("workflow-max-parallel: %s: expected 1 through 8, got %d", source, mp)
+		}
+		maxParallel = mp
+	}
+
+	stages := make([]Stage, 0, len(doc.Steps))
+	edges := append([]Edge(nil), doc.Edges...)
+	for _, s := range doc.Steps {
+		st, err := buildStageFromTOML(s, source)
+		if err != nil {
+			return nil, err
+		}
+		stages = append(stages, st)
+		for _, dep := range s.Needs {
+			edges = append(edges, Edge{From: dep, To: st.ID})
+		}
+	}
+
+	checkpoint := false
+	if doc.Checkpoint != nil {
+		checkpoint = *doc.Checkpoint
+	}
+
+	wf := &Workflow{
+		Name:         doc.Workflow,
+		Version:      version,
+		Format:       "toml",
+		MaxParallel:  maxParallel,
+		Checkpoint:   checkpoint,
+		Extends:      doc.Extends,
+		Precondition: doc.Precondition,
+		Watch:        doc.Watch,
+		Inputs:       doc.Inputs,
+		Outputs:      doc.Outputs,
+		Exit:         doc.Exit,
+		Defaults:     defs,
+		Stages:       stages,
+		Edges:        edges,
+	}
+	if err := validateCompiledWorkflow(wf); err != nil {
+		return nil, err
+	}
+	return wf, nil
+}
+
+func parseTOMLInt(raw any, field string) (int, error) {
+	switch v := raw.(type) {
+	case int64:
+		return int(v), nil
+	case int:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("%s: expected integer, got %T", field, raw)
+	}
+}
+
+func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
+	kind := s.Kind
+	if kind == "" {
+		kind = "agent"
+	}
+
+	ws, err := parseTOMLWriteScope(s.WriteScope, s.ID)
+	if err != nil {
+		return Stage{}, err
+	}
+
+	prompt := s.Prompt
+	if prompt == "" {
+		prompt = s.Description
+	}
+
+	var timeoutMS int
+	if s.TimeoutMS != nil {
+		timeoutMS, err = parseTOMLInt(s.TimeoutMS, "timeout_ms")
+		if err != nil {
+			return Stage{}, fmt.Errorf("workflow-timeout: %s: step %q: %w", source, s.ID, err)
+		}
+	}
+
+	var inputs map[string]string
+	var optInputs map[string]bool
+	if len(s.Inputs) > 0 {
+		inputs = make(map[string]string, len(s.Inputs))
+		for name, rawVal := range s.Inputs {
+			switch v := rawVal.(type) {
+			case string:
+				inputs[name] = v
+			case map[string]any:
+				typ, _ := v["type"].(string)
+				if typ == "" {
+					return Stage{}, fmt.Errorf("workflow-input: %s: input %q missing type", s.ID, name)
+				}
+				inputs[name] = typ
+				if opt, _ := v["optional"].(bool); opt {
+					if optInputs == nil {
+						optInputs = map[string]bool{}
+					}
+					optInputs[name] = true
+				}
+			default:
+				return Stage{}, fmt.Errorf("workflow-input: %s: input %q must be a type string or table", s.ID, name)
+			}
+		}
+	}
+
+	checkpoint := false
+	if s.Checkpoint != nil {
+		checkpoint = *s.Checkpoint
+	}
+
+	return Stage{
+		ID:               s.ID,
+		Title:            s.Title,
+		Description:      s.Description,
+		Prompt:           prompt,
+		DescriptionFile:  s.DescriptionFile,
+		Kind:             kind,
+		Seat:             s.Seat,
+		Access:           s.Access,
+		Role:             s.Role,
+		Scope:            s.Scope,
+		Checkpoint:       checkpoint,
+		Needs:            s.Needs,
+		Condition:        s.Condition,
+		CommandRef:       s.CommandRef,
+		Flags:            s.Flags,
+		Argv:             s.Argv,
+		TimeoutMS:        timeoutMS,
+		Skippable:        s.Skippable,
+		Precondition:     s.Precondition,
+		WriteScope:       ws,
+		Workflow:         s.Workflow,
+		Args:             s.Args,
+		Repeat:           s.Repeat,
+		Inputs:           inputs,
+		OptionalInputs:   optInputs,
+		Outputs:          s.Outputs,
+		MayReplace:       s.MayReplace,
+		JudgeClasses:     s.JudgeClasses,
+		Children:         s.Children,
+		RepairActorOrder: s.RepairActorOrder,
+		SandboxProbe:     s.SandboxProbe,
+		OnFindings:       s.OnFindings,
+		OnStall:          s.OnStall,
+	}, nil
 }
 
 func validWorkflowRef(ref string) bool {
