@@ -1302,31 +1302,29 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			questions = l.lastGoodSource()
 		}
 	}
-	var decisions []Decision
-	var folds versionFolds
-	var expressByID, finishedByID map[string]bool
-	var versions, heldVersions []string
-	planRead := func(r *store.Reader) error {
-		localReadTx := func(fn func(*store.Reader) error) error { return fn(r) }
-		envs, err := planDefinitionWith(localReadTx, r, tick, l.cfg.Policy, questions, declaredDef)
-		if err != nil {
+	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
+	if err != nil {
+		return err
+	}
+	decisions := make([]Decision, len(envs))
+	needContentVersions := false
+	for i, env := range envs {
+		if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
 			return err
 		}
-		decisions = make([]Decision, len(envs))
-		needContentVersions := false
-		for i, env := range envs {
-			if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
-				return err
-			}
-			if decisions[i].Reason == ReasonNoPolicy {
-				return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
-			}
-			if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
-				needContentVersions = true
-			}
+		if decisions[i].Reason == ReasonNoPolicy {
+			return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
 		}
-		versions = make([]string, len(decisions))
-		heldVersions = make([]string, len(decisions))
+		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
+			needContentVersions = true
+		}
+	}
+	var folds versionFolds
+	var expressByID, finishedByID map[string]bool
+	versions := make([]string, len(decisions))
+	heldVersions := make([]string, len(decisions))
+	postPlanRead := func(r *store.Reader) error {
+		var err error
 		folds, err = readVersionFolds(r)
 		if err != nil {
 			return err
@@ -1376,11 +1374,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		return nil
 	}
 	if singleReader != nil {
-		if err := planRead(singleReader); err != nil {
+		if err := postPlanRead(singleReader); err != nil {
 			return err
 		}
 	} else {
-		if err := readTx(planRead); err != nil {
+		if err := readTx(postPlanRead); err != nil {
 			return err
 		}
 	}
