@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "doc-drift-audit",
+  "kind": "meta-loop",
+  "charters": ["git-landing"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "24h",
+    "every_landings": 50
+  },
+  "prose": {
+    "summary": "Audit Markdown link and heading-anchor integrity, commit-SHA citations, roadmap/design citation links, and scratch-path hygiene via vantage-check and gate doc checks.",
+    "instructions": "Run the recurring doc-drift and link/citation audit: (1) run uvx vantage-check check --format json across configured Markdown targets for broken links, heading anchors, and Markdown conventions; (2) run gate doc checks (scratch, design-citations, and citations against the configured git range) to catch scratch-path leaks, roadmap/design frontmatter drift, and unreachable commit-SHA citations; (3) record structured doc_drift_scan evidence with scanned_at, targets_checked, checks_run, and findings; (4) link every surfaced drift finding to an existing open item_id or file a deduplicated follow-up item in .tillr/state.db before closing the cycle.",
+    "context_inputs": [
+      "doc_targets",
+      "citation_range",
+      "gate_checks",
+      "findings"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "doc_drift_scan",
+        "fields": [
+          "scanned_at",
+          "targets_checked",
+          "checks_run",
+          "findings"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "scan-recorded",
+        "predicate": "evidence.doc_drift_scan.present"
+      },
+      {
+        "id": "doc-drift-evidence-valid",
+        "predicate": "doc_drift.evidence_valid"
+      },
+      {
+        "id": "findings-tracked",
+        "predicate": "doc_drift.findings_tracked"
+      }
+    ],
+    "on_violation": "refuse-close"
+  },
+  "doc_drift_audit": {
+    "targets": [
+      "README.md",
+      "docs"
+    ],
+    "gate_checks": [
+      "scratch",
+      "design-citations",
+      "citations"
+    ],
+    "citation_head": "HEAD",
+    "repo_gate_path": "tools/gate/repo-gate"
+  }
+}

@@ -502,3 +502,96 @@ func TestTillrAuditCLISlowCheck(t *testing.T) {
 		t.Fatalf("expected 1 tracked regression with item_id, got %+v", filed.Report.Regressions)
 	}
 }
+
+func TestCLIDocDrift(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	storePath := filepath.Join(tmp, "state.db")
+	loopsDir := filepath.Join(tmp, "loops")
+	repoRoot := filepath.Join(tmp, "repo")
+	binDir := filepath.Join(tmp, "bin")
+	for _, dir := range []string{loopsDir, filepath.Join(repoRoot, "docs"), binDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repoRoot, "README.md"), []byte("# README\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rawCfg, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "tillr", "loops", "doc-drift-audit.json"))
+	if err != nil {
+		t.Fatalf("reading doc-drift-audit.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(loopsDir, "doc-drift-audit.json"), rawCfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	vantageScript := filepath.Join(binDir, "vantage-check")
+	if err := os.WriteFile(vantageScript, []byte("#!/bin/sh\nprintf '{\"tool\":\"vantage-check\",\"version\":\"0.12.0\",\"findings\":[{\"file\":\"docs/a.md\",\"line\":3,\"severity\":\"error\",\"rule\":\"broken-link\",\"message\":\"missing target\"}],\"failures\":[]}\\n'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoGateScript := filepath.Join(binDir, "repo-gate")
+	if err := os.WriteFile(repoGateScript, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (
+			item_id TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			task TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			finding TEXT NOT NULL DEFAULT '',
+			intake_source TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// 1. Without --auto-file -> refuses close on findings-tracked (exit 1).
+	var out, errBuf bytes.Buffer
+	code := run(ctx, []string{
+		"doc-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot,
+		"--vantage-bin", vantageScript, "--repo-gate", repoGateScript, "--citation-base", "HEAD", "--by", "tester", "--json",
+	}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("doc-drift without --auto-file exit=%d, want 1 (stdout=%s stderr=%s)", code, out.String(), errBuf.String())
+	}
+	var refused loops.DocDriftRunResult
+	if err := json.Unmarshal(out.Bytes(), &refused); err != nil {
+		t.Fatalf("decoding refused doc-drift JSON: %v (stdout=%s)", err, out.String())
+	}
+	if refused.Verify.OK || len(refused.Verify.Failures) == 0 || refused.Verify.Failures[0].ID != "findings-tracked" {
+		t.Fatalf("expected findings-tracked refusal, got %+v", refused.Verify)
+	}
+
+	// 2. With --auto-file -> files item and closes cleanly (exit 0).
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{
+		"doc-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot,
+		"--vantage-bin", vantageScript, "--repo-gate", repoGateScript, "--citation-base", "HEAD", "--by", "tester", "--auto-file", "--json",
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("doc-drift with --auto-file exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var filed loops.DocDriftRunResult
+	if err := json.Unmarshal(out.Bytes(), &filed); err != nil {
+		t.Fatalf("decoding filed doc-drift JSON: %v", err)
+	}
+	if !filed.Verify.OK || filed.Cycle.State != loops.CycleStateClosed {
+		t.Fatalf("expected closed cycle, got %+v", filed.Verify)
+	}
+	if len(filed.Report.Findings) != 1 || filed.Report.Findings[0].ItemID == "" {
+		t.Fatalf("expected 1 tracked finding with item_id, got %+v", filed.Report.Findings)
+	}
+}

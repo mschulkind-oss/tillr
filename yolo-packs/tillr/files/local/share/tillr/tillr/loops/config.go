@@ -52,6 +52,7 @@ type Config struct {
 	BugClassAudit  *BugClassAuditConfig  `json:"bug_class_audit,omitempty"`
 	DeepDiveAudit  *DeepDiveAuditConfig  `json:"deep_dive_audit,omitempty"`
 	SlowCheckAudit *SlowCheckAuditConfig `json:"slow_check_audit,omitempty"`
+	DocDriftAudit  *DocDriftAuditConfig  `json:"doc_drift_audit,omitempty"`
 }
 
 // TriggerConfig declares when a composable loop fires.
@@ -177,6 +178,17 @@ type CheckBudgetConfig struct {
 	Tier        string `json:"tier,omitempty"`
 	BudgetMS    int64  `json:"budget_ms,omitempty"`
 	CPUBudgetMS int64  `json:"cpu_budget_ms,omitempty"`
+}
+
+// DocDriftAuditConfig configures Markdown link/anchor, commit-SHA citation,
+// and scratch-path hygiene checks for doc-drift-audit.
+type DocDriftAuditConfig struct {
+	Targets      []string `json:"targets,omitempty"`
+	GateChecks   []string `json:"gate_checks,omitempty"`
+	CitationBase string   `json:"citation_base,omitempty"`
+	CitationHead string   `json:"citation_head,omitempty"`
+	RepoGatePath string   `json:"repo_gate_path,omitempty"`
+	VantageBin   string   `json:"vantage_bin,omitempty"`
 }
 
 // MatchesCharter reports whether the loop attaches to the given active charter.
@@ -375,6 +387,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("slow_check_audit: %w", err)
 		}
 	}
+	if c.DocDriftAudit != nil {
+		if err := c.DocDriftAudit.Validate(); err != nil {
+			return fmt.Errorf("doc_drift_audit: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -541,6 +558,27 @@ func (s SlowCheckAuditConfig) Validate() error {
 		}
 		if cb.CPUBudgetMS < 0 {
 			return fmt.Errorf("check_budgets[%q].cpu_budget_ms must be >= 0, got %d", checkID, cb.CPUBudgetMS)
+		}
+	}
+	return nil
+}
+
+// Validate checks DocDriftAuditConfig fields.
+func (d DocDriftAuditConfig) Validate() error {
+	for i, target := range d.Targets {
+		if strings.TrimSpace(target) == "" {
+			return fmt.Errorf("targets[%d] must be non-empty", i)
+		}
+	}
+	validGateChecks := map[string]bool{
+		"scratch":          true,
+		"design-citations": true,
+		"citations":        true,
+	}
+	for i, chk := range d.GateChecks {
+		c := strings.TrimSpace(chk)
+		if !validGateChecks[c] {
+			return fmt.Errorf("gate_checks[%d] %q must be scratch, design-citations, or citations", i, chk)
 		}
 	}
 	return nil

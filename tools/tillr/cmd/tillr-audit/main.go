@@ -27,6 +27,7 @@ const usage = `usage:
   tillr-audit deep-dive --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
   tillr-audit statemap-drift --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
   tillr-audit slow-check --store <path> [--loops-dir <dir>] [--checks-dir <dir>] [--by <actor>] [--auto-file] [--json]
+  tillr-audit doc-drift --store <path> [--loops-dir <dir>] [--repo-root <dir>] [--vantage-bin <path>] [--repo-gate <path>] [--citation-base <rev>] [--citation-head <rev>] [--by <actor>] [--auto-file] [--json]
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -55,6 +56,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdDeepDive(ctx, args[1:], "statemap-drift-audit", stdout, stderr)
 	case "slow-check":
 		return cmdSlowCheck(ctx, args[1:], stdout, stderr)
+	case "doc-drift":
+		return cmdDocDrift(ctx, args[1:], stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -399,6 +402,66 @@ func cmdSlowCheck(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "cycle=%s verdicts=%d checks=%d regressions=%d\n",
 		res.Cycle.CycleID, res.Report.VerdictsScanned, len(res.Report.ChecksEvaluated), len(res.Report.Regressions))
+	return 0
+}
+
+func cmdDocDrift(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("doc-drift", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	storePath := fs.String("store", "", "path to .tillr/state.db")
+	loopsDir := fs.String("loops-dir", "config/tillr/loops", "directory containing doc-drift-audit.json")
+	repoRoot := fs.String("repo-root", ".", "repository root containing Markdown docs and repo-gate")
+	vantageBin := fs.String("vantage-bin", "", "optional explicit path to vantage-check binary")
+	repoGate := fs.String("repo-gate", "", "optional path to tools/gate/repo-gate")
+	citationBase := fs.String("citation-base", "", "optional base revision for commit-SHA citation checks")
+	citationHead := fs.String("citation-head", "", "optional head revision for commit-SHA citation checks")
+	by := fs.String("by", "tillr-audit", "closing actor")
+	autoFile := fs.Bool("auto-file", false, "link or file deduplicated items for surfaced doc-drift findings")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil || *storePath == "" || fs.NArg() != 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+
+	cfg, err := loops.LoadConfig(filepath.Join(*loopsDir, "doc-drift-audit.json"))
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit doc-drift: %v\n", err)
+		return 1
+	}
+	s, err := store.Open(ctx, *storePath, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit doc-drift: %v\n", err)
+		return 1
+	}
+	defer s.Close()
+
+	res, err := loops.RunDocDriftAudit(ctx, s, cfg, loops.DocDriftOptions{
+		RepoRoot:         *repoRoot,
+		VantageBin:       *vantageBin,
+		RepoGatePath:     *repoGate,
+		CitationBase:     *citationBase,
+		CitationHead:     *citationHead,
+		AutoFileFindings: *autoFile,
+	}, *by, time.Now().UTC())
+	if err != nil {
+		var refusal *loops.RefusalError
+		if errors.As(err, &refusal) {
+			if *asJSON {
+				writeJSON(stdout, res)
+			} else {
+				printVerifyText(stderr, res.Verify)
+			}
+			return 1
+		}
+		fmt.Fprintf(stderr, "tillr-audit doc-drift: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		writeJSON(stdout, res)
+		return 0
+	}
+	fmt.Fprintf(stdout, "cycle=%s targets=%d checks=%d findings=%d\n",
+		res.Cycle.CycleID, len(res.Report.TargetsChecked), len(res.Report.ChecksRun), len(res.Report.Findings))
 	return 0
 }
 

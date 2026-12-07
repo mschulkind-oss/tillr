@@ -730,6 +730,10 @@ func evalPostcondition(
 		return evalSlowCheckEvidenceValid(latestByKind)
 	case "slow_check.regressions_tracked":
 		return evalSlowCheckRegressionsTracked(r, latestByKind, allByKind)
+	case "doc_drift.evidence_valid":
+		return evalDocDriftEvidenceValid(latestByKind)
+	case "doc_drift.findings_tracked":
+		return evalDocDriftFindingsTracked(r, latestByKind, allByKind)
 	}
 
 	// evidence.<kind>.present
