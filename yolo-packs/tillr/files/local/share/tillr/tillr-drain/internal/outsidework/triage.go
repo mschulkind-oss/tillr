@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	TriageOutputFile  = "outside-work-triage.json"
-	braceLiteralsFile = "brace-literals"
+	TriageOutputFile     = "outside-work-triage.json"
+	braceLiteralsFile    = "brace-literals"
+	endingCapabilityFile = "ending-capability"
 )
 
 func wallWords(timeoutMS int) string {
@@ -332,6 +333,9 @@ If an unreadable store or missing context prevents completing triage, end withou
 	braceCount := strconv.Itoa(strings.Count(brief, "{{")) + "\n"
 	if err := os.WriteFile(filepath.Join(laneDir, braceLiteralsFile), []byte(braceCount), 0o644); err != nil {
 		return fmt.Errorf("write outside-work triage brace-literals: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, endingCapabilityFile), []byte(run.EndingFooter+"\n"), 0o644); err != nil {
+		return fmt.Errorf("write outside-work triage ending-capability: %w", err)
 	}
 	return nil
 }

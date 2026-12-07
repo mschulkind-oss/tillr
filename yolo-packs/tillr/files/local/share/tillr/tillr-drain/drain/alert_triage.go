@@ -671,6 +671,7 @@ func (l *Loop) stageTriageBrief(
 	rendered := strings.NewReplacer(replacements...).Replace(string(rawTmpl))
 
 	braceCount := strconv.Itoa(braceLiteralCount(rendered)) + "\n"
+	endingCap := run.EndingFooter + "\n"
 	briefPath := filepath.Join(laneDir, "brief.md")
 	if err := os.WriteFile(briefPath, []byte(rendered), 0o644); err != nil {
 		return fmt.Errorf("write triage brief %s: %w", briefPath, err)
@@ -678,11 +679,15 @@ func (l *Loop) stageTriageBrief(
 	if err := os.WriteFile(filepath.Join(laneDir, braceLiteralsFile), []byte(braceCount), 0o644); err != nil {
 		return fmt.Errorf("write triage brace-literals %s: %w", filepath.Join(laneDir, braceLiteralsFile), err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, endingCapabilityFile), []byte(endingCap), 0o644); err != nil {
+		return fmt.Errorf("write triage ending-capability %s: %w", filepath.Join(laneDir, endingCapabilityFile), err)
+	}
 	if l.cfg.Root != "" {
 		archiveDir := RunDir(l.cfg.Root, runID)
 		if err := os.MkdirAll(archiveDir, 0o755); err == nil {
 			_ = os.WriteFile(filepath.Join(archiveDir, "brief.md"), []byte(rendered), 0o644)
 			_ = os.WriteFile(filepath.Join(archiveDir, braceLiteralsFile), []byte(braceCount), 0o644)
+			_ = os.WriteFile(filepath.Join(archiveDir, endingCapabilityFile), []byte(endingCap), 0o644)
 		}
 	}
 	return nil

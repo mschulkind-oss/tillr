@@ -515,8 +515,11 @@ func TestOutsideWorkTriageBriefPassesPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-		t.Fatalf("write ending-capability: %v", err)
+	capPath := filepath.Join(laneDir, "ending-capability")
+	if got, err := os.ReadFile(capPath); err != nil {
+		t.Fatalf("read ending-capability: %v", err)
+	} else if string(got) != "footer\n" {
+		t.Fatalf("ending-capability = %q, want %q", string(got), "footer\n")
 	}
 	script := fmt.Sprintf(". %q && PROG=run-pi && preflight_brief %q", preflightPath, briefPath)
 	cmd := exec.Command("sh", "-c", script)
