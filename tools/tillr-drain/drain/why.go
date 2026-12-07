@@ -921,7 +921,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		case d.RunRequest != nil && d.From == "running":
 			row.WaitingOn = append(row.WaitingOn, d.RunRequest.RunID)
-		case d.From == "candidate" && d.Reason != ReasonGateReplay:
+		case d.From == "candidate" && d.Reason != ReasonGateReplay && d.Reason != ReasonReleaseMode:
 			row.WaitingOn = append(row.WaitingOn, candidateWaitingFor(work, d, it.JudgeMode))
 		case (d.Reason == ReasonRetryJudged || d.Reason == ReasonRetryUnjudged) && d.SupersedesRunID != "":
 			exp := explainHoldRetryStatus(holdlifecycle.StateRetryRefused, d, work, false)

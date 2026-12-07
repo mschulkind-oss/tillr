@@ -13,8 +13,10 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -723,5 +725,139 @@ func TestReleaseTrunkObstacleHoldsClearsStaleHeavyOnlyHoldsInNormalMode(t *testi
 	}
 	if d := planFor(t, l, "item-b"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
 		t.Fatalf("normal mode cleared mixed-check hold on item-b: %+v", d)
+	}
+}
+
+func TestReleaseModeHoldsGatedOrdinaryCandidatesInPlannerAndWhyAndClearsOnGreen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-ordinary-gated", "item-ordinary-ungated", "fixer-main-abc123", "heavy-repair-e2e")
+	base := commitBlock(t, f.root, "item-ordinary-gated", "- **c1:** ordinary")
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
+		},
+	}
+	l := f.loop(t, steps, &itemContentStager{})
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+
+	now := l.cfg.Now().UTC()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		type candSpec struct {
+			itemID string
+			runID  string
+			laneID string
+			gated  bool
+		}
+		specs := []candSpec{
+			{itemID: "item-ordinary-gated", runID: "run-ord-gated", laneID: "lane-1", gated: true},
+			{itemID: "item-ordinary-ungated", runID: "run-ord-ungated", laneID: "lane-2", gated: false},
+			{itemID: "fixer-main-abc123", runID: "run-fixer", laneID: "lane-3", gated: true},
+			{itemID: "heavy-repair-e2e", runID: "run-repair", laneID: "lane-4", gated: true},
+		}
+		for _, tc := range specs {
+			c := Candidate{
+				ItemID:  tc.itemID,
+				RunID:   tc.runID,
+				LaneID:  tc.laneID,
+				BaseSHA: base,
+				HeadSHA: base,
+				Request: &run.Request{
+					RunID:   tc.runID,
+					ItemID:  tc.itemID,
+					LaneID:  tc.laneID,
+					Backend: "fixture",
+				},
+			}
+			work := pendingWork{
+				Decision: Decision{
+					Action:     ActionDispatch,
+					ItemID:     tc.itemID,
+					LaneID:     tc.laneID,
+					RunRequest: c.Request,
+				},
+				BaseSHA:   base,
+				Candidate: &c,
+			}
+			if err := appendEffect(tx, dispatchStartedKind, tc.runID, work, now); err != nil {
+				return err
+			}
+			if tc.gated {
+				if err := appendEffect(tx, candidateGatedKind, tc.runID, c, now); err != nil {
+					return err
+				}
+			} else {
+				if err := appendEffect(tx, candidateReadyKind, tc.runID, c, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+
+	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
+		t.Fatalf("SetReleaseMode(true): %v", err)
+	}
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	runWhy := func() WhyAnswer {
+		var ans WhyAnswer
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			ans, err = Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+			return err
+		}); err != nil {
+			t.Fatalf("Why: %v", err)
+		}
+		return ans
+	}
+
+	ans := runWhy()
+	if ans.ReleaseMode == nil || !ans.ReleaseMode.Enabled {
+		t.Fatalf("WhyAnswer.ReleaseMode = %+v, want enabled=true", ans.ReleaseMode)
+	}
+	byID := map[string]WhyRow{}
+	for _, row := range ans.Rows {
+		byID[row.ItemID] = row
+	}
+
+	// Gated ordinary candidate is held with ReasonReleaseMode and holdrules["release-mode"] presentation.
+	ordGated := byID["item-ordinary-gated"]
+	wantRule := holdrules.Rules[ReasonReleaseMode]
+	if ordGated.Decision.Action != ActionHold || ordGated.Reason != ReasonReleaseMode {
+		t.Fatalf("item-ordinary-gated decision = %s (%s), want hold(%s)", ordGated.Decision.Action, ordGated.Reason, ReasonReleaseMode)
+	}
+	if ordGated.Class != wantRule.Class || ordGated.Where != wantRule.Where || ordGated.Mover != "drain; "+wantRule.Mover {
+		t.Fatalf("item-ordinary-gated presentation = (%q, %q, %q), want (%q, %q, %q)",
+			ordGated.Class, ordGated.Where, ordGated.Mover, wantRule.Class, wantRule.Where, "drain; "+wantRule.Mover)
+	}
+
+	// Ungated ordinary candidate and gated stabilization items proceed normally (ActionJudge).
+	for _, id := range []string{"item-ordinary-ungated", "fixer-main-abc123", "heavy-repair-e2e"} {
+		row := byID[id]
+		if row.Decision.Action != ActionJudge {
+			t.Fatalf("%s decision = %s (%s), want judge", id, row.Decision.Action, row.Reason)
+		}
+	}
+
+	// Heavy proof passes -> release_mode auto-clears on green -> gated ordinary candidate proceeds to judge.
+	tip := heavyCommit(t, f.root, "green-tip")
+	if err := l.startHeavy(ctx, tip); err != nil {
+		t.Fatalf("startHeavy: %v", err)
+	}
+	l.heavyState.WG.Wait()
+
+	ansAfter := runWhy()
+	if ansAfter.ReleaseMode != nil && ansAfter.ReleaseMode.Enabled {
+		t.Fatalf("WhyAnswer.ReleaseMode still enabled after green heavy gate: %+v", ansAfter.ReleaseMode)
+	}
+	for _, row := range ansAfter.Rows {
+		if row.ItemID == "item-ordinary-gated" && row.Decision.Action != ActionJudge {
+			t.Fatalf("item-ordinary-gated after green = %s (%s), want judge", row.Decision.Action, row.Reason)
+		}
 	}
 }

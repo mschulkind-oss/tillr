@@ -303,7 +303,7 @@ func WhyPresentation(d planner.Decision) (class, where, mover string) {
 	if strings.HasPrefix(d.Reason, drainmodel.ReasonRedCap+": ") {
 		return "waits on work", "land", "the heavy runner; prove trunk or file its fixer"
 	}
-	if d.Action == drainmodel.ActionHold && (d.Reason == drainmodel.ReasonBackendClosed || d.Reason == drainmodel.ReasonBackendWindow || strings.HasPrefix(d.Reason, drainmodel.ReasonBackendMissing)) {
+	if d.Action == drainmodel.ActionHold && (d.Reason == drainmodel.ReasonBackendClosed || d.Reason == drainmodel.ReasonBackendWindow || d.Reason == drainmodel.ReasonReleaseMode || strings.HasPrefix(d.Reason, drainmodel.ReasonBackendMissing)) {
 		rule := holdrules.For(d.Reason)
 		return rule.Class, rule.Where, rule.Mover
 	}

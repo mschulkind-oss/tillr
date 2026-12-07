@@ -882,6 +882,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:      unproved,
 			liveFailed:    liveFailed,
+			releaseMode:   releaseState.Enabled,
 			releaseCutoff: releaseState.Cutoff,
 			DesignHistory: designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
@@ -1581,6 +1582,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			if err != nil {
 				return nil, nil, storelog.ReadFailure(err)
 			}
+			if p.releaseMode && decision.Action == runhistory.ActionJudge && work.Candidate != nil && work.Gated && !work.JudgeLanded && !drainmodel.IsReleaseStabilizationItem(item.ItemID) {
+				decision.From, decision.To, decision.Action, decision.Reason = "candidate", "", drainmodel.ActionHold, drainmodel.ReasonReleaseMode
+				identifyDecision(&decision)
+			}
 			if p.pausedBlocked[item.ItemID] && (decision.Action == runhistory.ActionSettle || decision.Action == runhistory.ActionJudge) && !decision.WorkflowRelease {
 				from := "running"
 				if decision.Action == runhistory.ActionJudge {
@@ -2265,6 +2270,7 @@ type Planner struct {
 	MaskedWorkers    map[string]Decision
 	Definition       *definition.Definition
 	charterSyncError string
+	releaseMode      bool
 	releaseCutoff    *heavy.ReleaseCutoff
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
