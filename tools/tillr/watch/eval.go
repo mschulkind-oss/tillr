@@ -614,7 +614,15 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 		// The legacy event-only API evaluates the caller's fixed rules.
 		readRules = func(StateQuerier) ([]Rule, map[string]bool, error) { return eligible, nil, nil }
 	}
+	const (
+		initialStalePlanDelay = 50 * time.Millisecond
+		maxStalePlanBackoff   = 500 * time.Millisecond
+		maxStalePlanDelay     = 5 * time.Second
+		stalePlanCooldownMult = 9
+	)
+	stalePlanDelay := initialStalePlanDelay
 	for {
+		attemptStart := time.Now()
 		now := e.now()
 		var startHead int64
 		var rules []Rule
@@ -752,9 +760,27 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				return err
 			}, nil
 		})
-		if errors.Is(err, errNewGitFact) || errors.Is(err, store.ErrStalePlan) {
+		if errors.Is(err, errNewGitFact) {
 			// No mutation was made. Re-derive from current facts, not from the
 			// invalidated snapshot. SQLite lock errors are not retried here.
+			continue
+		}
+		if errors.Is(err, store.ErrStalePlan) {
+			// Another writer committed during planning. Back off proportional
+			// to the attempt duration (up to maxStalePlanDelay) so continuous
+			// store writes cannot pin EvaluateRules in a tight CPU loop.
+			delay := stalePlanDelay
+			if scaled := max(0, time.Since(attemptStart)) * stalePlanCooldownMult; scaled > delay {
+				delay = min(scaled, maxStalePlanDelay)
+			}
+			stalePlanDelay = min(stalePlanDelay*2, maxStalePlanBackoff)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 			continue
 		}
 		if err != nil {

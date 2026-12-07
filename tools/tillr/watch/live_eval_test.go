@@ -1,6 +1,8 @@
 package watch
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -81,6 +83,50 @@ func TestWatchEvaluationDiscardsStaleEpisodePlan(t *testing.T) {
 	}
 	if pending, err := e.Pending(t.Context(), "foreground"); len(pending) != 0 || err != nil {
 		t.Fatalf("stale opening left a notice: %v %v", pending, err)
+	}
+}
+
+func TestWatchEvaluationBacksOffOnStalePlan(t *testing.T) {
+	register(t, "watch-test.fact")
+	now := time.Unix(1700000000, 0)
+	s := watchStore(t)
+	doc := strings.ReplaceAll(validRule, `"test.watch"`, `"watch-test.fact"`)
+	e := Evaluator{Store: s, Rules: watchRules(t, doc), Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"detail":{"item-id":"one"}}`)
+
+	plans := 0
+	e.afterPlan = func() {
+		plans++
+		if plans <= 2 {
+			// Concurrent write during ApplyPlan triggers store.ErrStalePlan.
+			watchFact(t, s, now, `{"detail":{"item-id":"other"}}`)
+		}
+	}
+	if _, err := e.EvaluateRules(t.Context()); err != nil {
+		t.Fatalf("EvaluateRules after stale-plan retries: %v", err)
+	}
+	if plans != 3 {
+		t.Fatalf("plans = %d, want 3", plans)
+	}
+
+	// Context cancellation during ErrStalePlan backoff returns promptly and
+	// bounds the number of retry attempts.
+	watchFact(t, s, now, `{"detail":{"item-id":"two"}}`)
+	plans = 0
+	e.afterPlan = func() {
+		plans++
+		watchFact(t, s, now, `{"detail":{"item-id":"other"}}`)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := e.EvaluateRules(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("EvaluateRules with canceled ctx: err=%v, want DeadlineExceeded", err)
+	}
+	if plans > 2 {
+		t.Fatalf("plans during 80ms bounded backoff = %d, want <= 2", plans)
 	}
 }
 
