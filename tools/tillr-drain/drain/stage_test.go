@@ -190,7 +190,9 @@ func TestStagedLaneSatisfiesTheAdaptersPreflight(t *testing.T) {
 	}
 
 	// The negative control: the same preflight refuses a brief that carries a placeholder.
-	broken := filepath.Join(scratch(t, "stage-broken"), "brief.md")
+	brokenDir := scratch(t, "stage-broken")
+	broken := filepath.Join(brokenDir, "brief.md")
+	writeFile(t, filepath.Join(brokenDir, "ending-capability"), "footer\n")
 	writeFile(t, broken, strings.Replace(text, "briefs/item_041.md", "{{UNFILLED}}", 1))
 	if code, out := adapterPreflight(t, worktree, broken); code != 2 {
 		t.Fatalf("the preflight accepted a brief carrying a placeholder (exit %d): %s", code, out)

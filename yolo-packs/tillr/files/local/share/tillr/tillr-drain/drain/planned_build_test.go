@@ -37,7 +37,7 @@ func plannedFixture(t *testing.T) (refusalLoopFixture, *Loop, *workflowSteps) {
 	}, `UPDATE items SET workflow='planned-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
 	l.cfg.Policy.Seats["plan"] = "fixture"
 	l.cfg.Policy.Seats["verify"] = "reviewer"
-	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
+	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: fixtureAdapterPath(t), Model: "review-model"}
 	l.cfg.Policy.Seats["edit"] = "fixture"
 	l.cfg.Policy.ReadOnlySeats = []string{"scout"}
 	l.cfg.Policy.Ref = "fixture-policy.json"
@@ -1111,6 +1111,9 @@ func TestPlannedBuildVerifyBriefWithPlanPieceBraces(t *testing.T) {
 			// An unfilled template placeholder beyond the staged count must still be refused.
 			tmpDir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(tmpDir, braceLiteralsFile), []byte(verifyLaneCount+"\n"), 0o644); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(tmpDir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
 				return err
 			}
 			tampered := filepath.Join(tmpDir, BriefFile)
