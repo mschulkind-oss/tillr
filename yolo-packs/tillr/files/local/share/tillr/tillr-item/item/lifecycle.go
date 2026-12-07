@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
@@ -103,6 +104,9 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 		return record.Envelope{}, Internalf("closing item: %v", err)
 	}
 	if err := clearConditionWaitsOnTerminal(tx.Reader(), tx, id, at); err != nil {
+		return record.Envelope{}, err
+	}
+	if err := enqueueDeclinedOnClose(tx, id, reason, at); err != nil {
 		return record.Envelope{}, err
 	}
 	p.HandAction = int(handaction.For(by, kind, FinishHandAction(lc.Closed, MoveReceipt{})))
@@ -289,4 +293,139 @@ func recordLifecycle(tx *store.Tx, p itemPayload, at time.Time, action, reason, 
 	}
 	p.EventSeq = seq
 	return envelopeOf(RecordKind, "item-"+p.ItemID, at, p)
+}
+
+type ticketInboundLink struct {
+	linkID     string
+	bridgeName string
+	externalID string
+	replyToID  string
+}
+
+func activeTicketInboundLinks(r *store.Reader, itemID string) ([]ticketInboundLink, error) {
+	okLinks, err := tableExists(r, "external_ticket_links")
+	if err != nil || !okLinks {
+		return nil, err
+	}
+	okOutbox, err := tableExists(r, "external_ticket_outbox")
+	if err != nil || !okOutbox {
+		return nil, err
+	}
+	rows, err := r.Query(`
+		SELECT link_id, bridge_name, external_id, reply_to_id
+		FROM external_ticket_links
+		WHERE item_id = ? AND direction = 'inbound' AND active = 1
+		ORDER BY created_at ASC, link_id ASC`,
+		itemID,
+	)
+	if err != nil {
+		return nil, Internalf("reading external ticket links for %s: %v", itemID, err)
+	}
+	var links []ticketInboundLink
+	for rows.Next() {
+		var l ticketInboundLink
+		if err := rows.Scan(&l.linkID, &l.bridgeName, &l.externalID, &l.replyToID); err != nil {
+			rows.Close()
+			return nil, Internalf("scanning external ticket link for %s: %v", itemID, err)
+		}
+		links = append(links, l)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, Internalf("iterating external ticket links for %s: %v", itemID, err)
+	}
+	rows.Close()
+	return links, nil
+}
+
+func insertTicketOutboxUpdate(tx *store.Tx, l ticketInboundLink, itemID string, payloadMap map[string]any, idemKey string, at time.Time) error {
+	payloadJSON, err := json.Marshal(payloadMap)
+	if err != nil {
+		return Internalf("encoding outbox payload for %s: %v", itemID, err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO external_ticket_outbox (
+			link_id, item_id, bridge_name, external_id, operation,
+			payload_json, idempotency_key, state, attempts, next_attempt_at, last_error, created_at
+		) VALUES (?, ?, ?, ?, 'update', ?, ?, 'pending', 0, 0, '', ?)
+		ON CONFLICT(idempotency_key) DO NOTHING`,
+		l.linkID, itemID, l.bridgeName, l.externalID, string(payloadJSON), idemKey, at.UTC().UnixMilli(),
+	); err != nil {
+		return Internalf("enqueuing outbox for %s: %v", itemID, err)
+	}
+	return nil
+}
+
+func enqueueDeclinedOnClose(tx *store.Tx, itemID, reason string, at time.Time) error {
+	links, err := activeTicketInboundLinks(tx.Reader(), itemID)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	nowUnix := at.UTC().UnixMilli()
+	comment := fmt.Sprintf("Closed in tillr without landing: %s", strings.TrimSpace(reason))
+	for _, l := range links {
+		idemKey := fmt.Sprintf("tillr:declined:%s:%d", itemID, nowUnix)
+		payloadMap := map[string]any{
+			"external_id":     l.externalID,
+			"status":          "declined",
+			"comment":         comment,
+			"tillr_item_id":   itemID,
+			"idempotency_key": idemKey,
+		}
+		if l.replyToID != "" {
+			payloadMap["reply_to_comment_id"] = l.replyToID
+		}
+		if err := insertTicketOutboxUpdate(tx, l, itemID, payloadMap, idemKey, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func enqueueResolvedOnLanded(tx *store.Tx, itemID string, at time.Time) error {
+	r := tx.Reader()
+	links, err := activeTicketInboundLinks(r, itemID)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	var trunkAfter string
+	if okLandings, err := tableExists(r, "landings"); err != nil {
+		return err
+	} else if okLandings {
+		err := r.QueryRow(
+			`SELECT COALESCE(trunk_after, '') FROM landings WHERE item_id = ? AND result = 'landed' ORDER BY event_seq DESC LIMIT 1`,
+			itemID,
+		).Scan(&trunkAfter)
+		if err != nil && err != sql.ErrNoRows {
+			return Internalf("reading landing commit sha for %s: %v", itemID, err)
+		}
+	}
+	idemSuffix := trunkAfter
+	if idemSuffix == "" {
+		idemSuffix = fmt.Sprintf("%d", at.UTC().UnixMilli())
+	}
+	comment := "Landed on trunk."
+	if trunkAfter != "" {
+		comment = fmt.Sprintf("Landed on trunk in commit `%s`.", trunkAfter)
+	}
+	for _, l := range links {
+		idemKey := fmt.Sprintf("tillr:resolved:%s:%s", itemID, idemSuffix)
+		payloadMap := map[string]any{
+			"external_id":     l.externalID,
+			"status":          "resolved",
+			"comment":         comment,
+			"tillr_item_id":   itemID,
+			"idempotency_key": idemKey,
+		}
+		if trunkAfter != "" {
+			payloadMap["commit_sha"] = trunkAfter
+		}
+		if l.replyToID != "" {
+			payloadMap["reply_to_comment_id"] = l.replyToID
+		}
+		if err := insertTicketOutboxUpdate(tx, l, itemID, payloadMap, idemKey, at); err != nil {
+			return err
+		}
+	}
+	return nil
 }

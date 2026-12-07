@@ -191,6 +191,11 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	// reads this event's payload for that field.
 	from := payload.State
 	payload.State = state
+	if from != state && state == "landed" {
+		if err := enqueueResolvedOnLanded(tx, itemID, at); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	if from != state && (lc.IsFinished(from) || lc.IsFinished(state)) {
 		action := "state"
 		if receipt.FinishExistingLanding {

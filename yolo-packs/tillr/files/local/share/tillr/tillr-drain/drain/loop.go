@@ -34,6 +34,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
+	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -373,6 +374,7 @@ type LoopConfig struct {
 	ProcScans              *atomic.Int64
 	TmpUsagePath           string
 	TmpUsageStatfs         func(string) (TmpStatfs, error)
+	BridgeBin              string
 }
 
 func (l *Loop) classifyCtx(ctx context.Context) context.Context {
@@ -1095,6 +1097,22 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	}
 	l.enablePollReader()
 	defer func() { l.disableAndClosePollReader() }()
+	if l.cfg.Root != "" {
+		if repoCfg, cfgErr := settings.Read(l.cfg.Root); cfgErr == nil && len(repoCfg.Tickets.Bridges) > 0 {
+			bridgeSup, supErr := ticketbridge.Start(ctx, ticketbridge.Options{
+				Root:      l.cfg.Root,
+				Store:     l.cfg.Store,
+				BridgeBin: l.cfg.BridgeBin,
+				Bridges:   repoCfg.Tickets.Bridges,
+				Report:    l.reportf,
+			})
+			if supErr != nil {
+				l.reportf("loop: ticketbridge supervisor: %v\n", supErr)
+			} else if bridgeSup != nil {
+				defer bridgeSup.Close()
+			}
+		}
+	}
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	l.mu.Lock()
 	l.loopCtx = ctx

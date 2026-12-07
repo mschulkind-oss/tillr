@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
+	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -272,16 +273,20 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 			return err
 		}
 		id := d.ItemID
-		if _, err := tx.Append(event.Event{
+		seq, err := tx.Append(event.Event{
 			Kind:       obstacles.HeldKind,
 			ObjectType: "item",
 			ObjectID:   &id,
 			Payload:    body,
 			At:         at,
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
 		if obs.Kind == ObstacleOwner || obs.Kind == ObstacleAccess {
+			if err := ticketbridge.EnqueueNeedsInfo(tx, d.ItemID, hold.Reason, fmt.Sprintf("%d", seq), at); err != nil {
+				return err
+			}
 			ownerNotice, err = escalation.PromoteOwnerHoldInTx(ctx, tx, d.ItemID, hold.ReasonCode(), hold.Reason, nil, at)
 			return err
 		}

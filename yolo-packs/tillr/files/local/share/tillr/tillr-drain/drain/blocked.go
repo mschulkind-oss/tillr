@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
+	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -261,6 +262,9 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 			}
 		}
 		if c.WaitingOn == "owner" && c.Status == "owner" {
+			if err := ticketbridge.EnqueueNeedsInfo(tx, c.ItemID, c.Text, "conflict-"+c.RunID, now); err != nil {
+				return err
+			}
 			ownerNotice, err = escalation.PromoteOwnerHoldInTx(ctx, tx, c.ItemID, "obstacle-owner", c.Text, nil, now)
 			if err != nil {
 				return err

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
+	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -560,6 +561,9 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 			Decision:     d,
 		}
 		if err := appendEffect(tx, dispatchStagedKind, d.RunRequest.RunID, payload, at.UTC()); err != nil {
+			return err
+		}
+		if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
 			return err
 		}
 		committed = true

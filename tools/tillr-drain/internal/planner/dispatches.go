@@ -2,6 +2,7 @@
 package planner
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -52,6 +54,19 @@ func RecordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	}
 	if err := holdalert.Observe(tx, decision.ItemID, decision.Action, decision.Reason, at); err != nil {
 		return err
+	}
+	if decision.Action == drainmodel.ActionHold && decision.Reason == drainmodel.ReasonQuestionOpen {
+		qKey := decision.QuestionID
+		if len(decision.QuestionRefs) > 0 {
+			qKey = strings.Join(decision.QuestionRefs, ",")
+		}
+		qText := "Blocking open question"
+		if qKey != "" {
+			qText = fmt.Sprintf("Blocking open question: %s", qKey)
+		}
+		if err := ticketbridge.EnqueueNeedsInfo(tx, decision.ItemID, qText, "question:"+qKey, at); err != nil {
+			return err
+		}
 	}
 	if decision.Action == drainmodel.ActionHold && decision.Cause != nil {
 		if err := holdcause.Record(tx, decision.DecisionID, *decision.Cause, at); err != nil {
