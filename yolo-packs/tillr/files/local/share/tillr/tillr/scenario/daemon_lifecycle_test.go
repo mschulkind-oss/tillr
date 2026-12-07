@@ -269,7 +269,7 @@ func TestScenarioRestartDuringTrunkProof(t *testing.T) {
 			defer cancel()
 
 			localBin := copyBinDirForRestart(t, sharedBinDir)
-			d := startLiveDrainWithOpts(t, ctx, bundleDir, target, localBin, 2, false)
+			d := launchDrainWithWorld(t, ctx, bundleDir, target, localBin, 2, false, false)
 
 			// Wait until Item A has landed and SuperviseHeavyProof has paused at heavy-mid-flight,
 			// and Item B is paused at item-b-ready.
@@ -311,9 +311,33 @@ func TestScenarioRestartDuringTrunkProof(t *testing.T) {
 			// Release Item B so it finishes and gates while heavy proof is in flight or after,
 			// then release heavy-mid-flight.
 			d.release(t, "item-b-ready")
-			d.waitStore(t, "item-proof-b landed", `SELECT COUNT(*) FROM items WHERE item_id = 'item-proof-b' AND state = 'landed'`)
+			d.waitStore(t, "both items landed", `SELECT CASE WHEN COUNT(*) = 2 THEN 1 ELSE 0 END FROM items WHERE item_id IN ('item-proof-a', 'item-proof-b') AND state = 'landed'`)
 			d.release(t, "heavy-mid-flight")
 
+			// Wait for heavy proof to advance refs/tillr/green past Item B before stopping
+			// and asserting that green matches main.
+			mainSHA := d.git(t, "rev-parse", "main")
+			d.waitStore(t, "heavy proof green on main",
+				`SELECT COUNT(*) FROM events WHERE kind = 'drain.heavy-progress' AND json_extract(payload, '$.phase') = 'ended' AND json_extract(payload, '$.outcome') = 'green' AND json_extract(payload, '$.tip_sha') = ?`,
+				mainSHA,
+			)
+			tick := time.NewTicker(50 * time.Millisecond)
+			for d.git(t, "rev-parse", "refs/tillr/green") != mainSHA {
+				select {
+				case <-d.ctx.Done():
+					tick.Stop()
+					<-d.done
+					t.Fatalf("refs/tillr/green never reached main %s (drain: %v)\n%s", mainSHA, d.runErr, d.out)
+				case <-tick.C:
+				}
+			}
+			tick.Stop()
+
+			if out, err := runTillrInWorld(t, ctx, d.world, d.sp,
+				"drain", "stop", "--root", d.world.RepoDir, "--store", d.world.StorePath,
+			); err != nil {
+				t.Fatalf("tillr drain stop: %v\n%s", err, out)
+			}
 			d.finish(t, ctx)
 
 			// Verify neither landing was reverted and refs/tillr/green matches main.
