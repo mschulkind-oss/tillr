@@ -833,6 +833,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 	digestCache := NewVerdictDigestCache()
 	digestCache.Disabled = opts.Disabled
+	if selection.EdgeCache != nil {
+		digestCache.EdgeCache = selection.EdgeCache
+	}
 	reusedIPs := make(map[string]bool)
 	var activeSelected []SelectedPackage
 	for _, item := range selected {
@@ -870,7 +873,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 					}
 				}
 				if fallbackGraph != nil {
-					rb = ResolveEdgeBuilds(resolvedRoot, edge, fallbackGraph.PkgInfo)
+					rb = ResolveEdgeBuildsWithCache(resolvedRoot, edge, fallbackGraph.PkgInfo, digestCache.EdgeCache)
 				} else {
 					rb = &ResolvedBuilds{}
 				}
@@ -878,7 +881,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				rb = &ResolvedBuilds{}
 			}
 		}
-		dig, derr := ComputeEdgeDigest(resolvedRoot, edge, nil, activeTests, rb)
+		dig, derr := ComputeEdgeDigestWithCache(resolvedRoot, edge, nil, activeTests, rb, digestCache.EdgeCache)
 		if derr != nil {
 			return item.EdgeDigest
 		}

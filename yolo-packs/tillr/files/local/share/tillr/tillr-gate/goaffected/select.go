@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/testbudgets"
@@ -51,6 +52,7 @@ type Selection struct {
 	DeferredPostMerge  []string          `json:"deferred_post_merge,omitempty"`
 	DeferredOverBudget []string          `json:"deferred_over_budget,omitempty"`
 	Graph              *Graph            `json:"-"`
+	EdgeCache          *EdgeDigestCache  `json:"-"`
 }
 
 // DeferredProofPackages lists packages whose subprocess-heavy integration suites are
@@ -107,6 +109,15 @@ func SelectAffectedPackages(
 	return SelectAffectedPackagesWithDrop(root, changed, dropModules, nil, graph, edges)
 }
 
+// SelectOptions configures SelectAffectedPackagesWithOptions.
+type SelectOptions struct {
+	DropModules  map[string]bool
+	DropPackages map[string]bool
+	Graph        *Graph
+	Edges        map[string]EdgeSpec
+	EdgeCache    *EdgeDigestCache
+}
+
 // SelectAffectedPackagesWithDrop computes which Go test packages are affected by changed paths.
 // When dropPackages is nil, DeferredProofPackages is used; pass an empty non-nil map to include
 // deferred packages.
@@ -118,6 +129,24 @@ func SelectAffectedPackagesWithDrop(
 	graph *Graph,
 	edges map[string]EdgeSpec,
 ) (*Selection, error) {
+	return SelectAffectedPackagesWithOptions(root, changed, SelectOptions{
+		DropModules:  dropModules,
+		DropPackages: dropPackages,
+		Graph:        graph,
+		Edges:        edges,
+	})
+}
+
+// SelectAffectedPackagesWithOptions computes which Go test packages are affected by changed paths.
+func SelectAffectedPackagesWithOptions(
+	root string,
+	changed []string,
+	opts SelectOptions,
+) (*Selection, error) {
+	dropModules := opts.DropModules
+	dropPackages := opts.DropPackages
+	graph := opts.Graph
+	edges := opts.Edges
 	started := time.Now()
 	resolvedRoot := resolvePath(root)
 
@@ -201,7 +230,8 @@ func SelectAffectedPackagesWithDrop(
 
 	if graph == nil {
 		var err error
-		graph, err = LoadTillrGraph(resolvedRoot, modules)
+		needed := selectNeededModules(resolvedRoot, modules, relevant, normChanged, edges, dropModules, dropPkgSet, overBudgetSet)
+		graph, err = loadTillrGraphForModules(resolvedRoot, modules, needed, false)
 		if err != nil {
 			return nil, err
 		}
@@ -425,6 +455,10 @@ func SelectAffectedPackagesWithDrop(
 	selected := []SelectedPackage{}
 	var deferredPostMerge []string
 	var deferredOverBudget []string
+	edgeCache := opts.EdgeCache
+	if edgeCache == nil {
+		edgeCache = NewEdgeDigestCache()
+	}
 	for _, ip := range reasonKeys {
 		info := pkgInfo[ip]
 		if dropModules[info.Module] {
@@ -508,8 +542,8 @@ func SelectAffectedPackagesWithDrop(
 		var rb *ResolvedBuilds
 		var digestPtr *string
 		if hasEdge {
-			rb = ResolveEdgeBuilds(resolvedRoot, edge, pkgInfo)
-			dig, err := ComputeEdgeDigest(resolvedRoot, edge, pkgInfo, selectedTests, rb)
+			rb = ResolveEdgeBuildsWithCache(resolvedRoot, edge, pkgInfo, edgeCache)
+			dig, err := ComputeEdgeDigestWithCache(resolvedRoot, edge, pkgInfo, selectedTests, rb, edgeCache)
 			if err != nil {
 				return nil, err
 			}
@@ -553,6 +587,7 @@ func SelectAffectedPackagesWithDrop(
 		DeferredPostMerge:  deferredPostMerge,
 		DeferredOverBudget: deferredOverBudget,
 		Graph:              graph,
+		EdgeCache:          edgeCache,
 	}, nil
 }
 
@@ -640,15 +675,89 @@ func ScanPackageTests(root string, dirRel string, testFiles []string) ([]string,
 	return seen, nil
 }
 
+type dirWalkKey struct {
+	root       string
+	rule       string
+	skipMirror bool
+}
+
+type rootRelKey struct {
+	root string
+	rel  string
+}
+
+type cachedDirWalk struct {
+	files   []string
+	missing bool
+}
+
+type cachedFile struct {
+	data       []byte
+	unreadable bool
+}
+
+type cachedTargetBuild struct {
+	files   []string
+	missing bool
+}
+
+// EdgeDigestCache caches directory walks, package file listings, file contents,
+// and computed edge digests across ResolveEdgeBuildsWithCache and ComputeEdgeDigestWithCache calls.
+type EdgeDigestCache struct {
+	mu             sync.RWMutex
+	dirWalks       map[dirWalkKey]cachedDirWalk
+	fileData       map[rootRelKey]cachedFile
+	pkgDirFiles    map[rootRelKey][]string
+	resolvedBuilds map[rootRelKey]cachedTargetBuild
+	edgeDigests    map[string]string
+}
+
+// NewEdgeDigestCache returns an initialized EdgeDigestCache.
+func NewEdgeDigestCache() *EdgeDigestCache {
+	return &EdgeDigestCache{
+		dirWalks:       make(map[dirWalkKey]cachedDirWalk),
+		fileData:       make(map[rootRelKey]cachedFile),
+		pkgDirFiles:    make(map[rootRelKey][]string),
+		resolvedBuilds: make(map[rootRelKey]cachedTargetBuild),
+		edgeDigests:    make(map[string]string),
+	}
+}
+
 // ResolveEdgeBuilds resolves all files in the transitive build dependency closure of each target in edge.Builds.
 func ResolveEdgeBuilds(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo) *ResolvedBuilds {
+	return ResolveEdgeBuildsWithCache(root, edge, pkgInfo, nil)
+}
+
+// ResolveEdgeBuildsWithCache resolves all files in the transitive build dependency closure of each target in edge.Builds,
+// reusing cached directory listings and target resolutions when cache is non-nil.
+func ResolveEdgeBuildsWithCache(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo, cache *EdgeDigestCache) *ResolvedBuilds {
 	perTarget := make(map[string][]string, len(edge.Builds))
 	missing := make(map[string]bool)
 
 	for _, target := range edge.Builds {
+		bkey := rootRelKey{root: root, rel: target}
+		if cache != nil {
+			cache.mu.RLock()
+			cb, cached := cache.resolvedBuilds[bkey]
+			cache.mu.RUnlock()
+			if cached {
+				if cb.missing {
+					missing[target] = true
+				} else {
+					perTarget[target] = cb.files
+				}
+				continue
+			}
+		}
+
 		info, ok := pkgInfo[target]
 		if !ok {
 			missing[target] = true
+			if cache != nil {
+				cache.mu.Lock()
+				cache.resolvedBuilds[bkey] = cachedTargetBuild{missing: true}
+				cache.mu.Unlock()
+			}
 			continue
 		}
 		fileSet := make(map[string]bool)
@@ -664,11 +773,24 @@ func ResolveEdgeBuilds(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo) *
 				continue
 			}
 			mods[dinfo.Module] = true
+			pkey := rootRelKey{root: root, rel: dinfo.DirRel}
+			if cache != nil {
+				cache.mu.RLock()
+				cachedFiles, hasFiles := cache.pkgDirFiles[pkey]
+				cache.mu.RUnlock()
+				if hasFiles {
+					for _, rel := range cachedFiles {
+						fileSet[rel] = true
+					}
+					continue
+				}
+			}
 			dpath := filepath.Join(root, filepath.FromSlash(dinfo.DirRel))
 			entries, err := os.ReadDir(dpath)
 			if err != nil {
 				continue
 			}
+			var dirFiles []string
 			for _, ent := range entries {
 				typ := ent.Type()
 				if typ.IsDir() {
@@ -678,9 +800,16 @@ func ResolveEdgeBuilds(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo) *
 				if typ.IsRegular() || isFile(full) {
 					rel, rerr := filepath.Rel(root, full)
 					if rerr == nil {
-						fileSet[filepath.ToSlash(rel)] = true
+						relSlash := filepath.ToSlash(rel)
+						fileSet[relSlash] = true
+						dirFiles = append(dirFiles, relSlash)
 					}
 				}
+			}
+			if cache != nil {
+				cache.mu.Lock()
+				cache.pkgDirFiles[pkey] = dirFiles
+				cache.mu.Unlock()
 			}
 		}
 		for mod := range mods {
@@ -697,6 +826,11 @@ func ResolveEdgeBuilds(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo) *
 		}
 		sort.Strings(files)
 		perTarget[target] = files
+		if cache != nil {
+			cache.mu.Lock()
+			cache.resolvedBuilds[bkey] = cachedTargetBuild{files: files}
+			cache.mu.Unlock()
+		}
 	}
 
 	return &ResolvedBuilds{
@@ -713,9 +847,22 @@ func ComputeEdgeDigest(
 	activeTests []string,
 	resolvedBuilds *ResolvedBuilds,
 ) (string, error) {
+	return ComputeEdgeDigestWithCache(root, edge, pkgInfo, activeTests, resolvedBuilds, nil)
+}
+
+// ComputeEdgeDigestWithCache computes the SHA-256 edge digest, reusing cached directory walks
+// and file contents when cache is non-nil.
+func ComputeEdgeDigestWithCache(
+	root string,
+	edge EdgeSpec,
+	pkgInfo map[string]PkgInfo,
+	activeTests []string,
+	resolvedBuilds *ResolvedBuilds,
+	cache *EdgeDigestCache,
+) (string, error) {
 	hasher := sha256.New()
 	if resolvedBuilds == nil {
-		resolvedBuilds = ResolveEdgeBuilds(root, edge, pkgInfo)
+		resolvedBuilds = ResolveEdgeBuildsWithCache(root, edge, pkgInfo, cache)
 	}
 
 	var activeSet map[string]bool
@@ -726,7 +873,7 @@ func ComputeEdgeDigest(
 		}
 	}
 
-	fileSet := make(map[string]bool)
+	activeBuilds := make([]string, 0, len(edge.Builds))
 	for _, target := range edge.Builds {
 		if activeSet != nil {
 			if btNames, hasBT := edge.BuildTests[target]; hasBT {
@@ -742,17 +889,10 @@ func ComputeEdgeDigest(
 				}
 			}
 		}
-		if resolvedBuilds.Missing[target] {
-			hasher.Write([]byte("missing-build:" + target + "\n"))
-		} else if targetFiles, ok := resolvedBuilds.PerTarget[target]; ok {
-			for _, bf := range targetFiles {
-				fileSet[bf] = true
-			}
-		} else {
-			hasher.Write([]byte("missing-build:" + target + "\n"))
-		}
+		activeBuilds = append(activeBuilds, target)
 	}
 
+	activeReads := make([]string, 0, len(edge.Reads))
 	for _, rule := range edge.Reads {
 		if activeSet != nil {
 			if rtNames, hasRT := edge.ReadTests[rule]; hasRT {
@@ -768,26 +908,93 @@ func ComputeEdgeDigest(
 				}
 			}
 		}
+		activeReads = append(activeReads, rule)
+	}
+
+	var digestKey string
+	if cache != nil {
+		var kb strings.Builder
+		kb.WriteString(root)
+		kb.WriteByte('\x00')
+		for _, target := range activeBuilds {
+			kb.WriteString("b:")
+			kb.WriteString(target)
+			if resolvedBuilds.Missing[target] {
+				kb.WriteString(":missing")
+			} else if targetFiles, ok := resolvedBuilds.PerTarget[target]; !ok {
+				kb.WriteString(":missing")
+			} else {
+				for _, bf := range targetFiles {
+					kb.WriteByte(':')
+					kb.WriteString(bf)
+				}
+			}
+			kb.WriteByte('\x00')
+		}
+		for _, rule := range activeReads {
+			kb.WriteString("r:")
+			kb.WriteString(rule)
+			kb.WriteByte('\x00')
+		}
+		digestKey = kb.String()
+		cache.mu.RLock()
+		cachedDigest, ok := cache.edgeDigests[digestKey]
+		cache.mu.RUnlock()
+		if ok {
+			return cachedDigest, nil
+		}
+	}
+
+	fileSet := make(map[string]bool)
+	for _, target := range activeBuilds {
+		if resolvedBuilds.Missing[target] {
+			hasher.Write([]byte("missing-build:" + target + "\n"))
+		} else if targetFiles, ok := resolvedBuilds.PerTarget[target]; ok {
+			for _, bf := range targetFiles {
+				fileSet[bf] = true
+			}
+		} else {
+			hasher.Write([]byte("missing-build:" + target + "\n"))
+		}
+	}
+
+	for _, rule := range activeReads {
+		skipMirror := !strings.HasPrefix(rule, ExcludedPackMirrorPrefix)
+		wkey := dirWalkKey{root: root, rule: strings.TrimRight(rule, "/"), skipMirror: skipMirror}
+		if cache != nil {
+			cache.mu.RLock()
+			cw, hasCW := cache.dirWalks[wkey]
+			cache.mu.RUnlock()
+			if hasCW {
+				if cw.missing {
+					hasher.Write([]byte("missing-read:" + rule + "\n"))
+				} else {
+					for _, relSlash := range cw.files {
+						fileSet[relSlash] = true
+					}
+				}
+				continue
+			}
+		}
+
 		rp := filepath.Join(root, filepath.FromSlash(strings.TrimRight(rule, "/")))
 		info, err := os.Stat(rp)
 		if err == nil && !info.IsDir() {
 			rel, rerr := filepath.Rel(root, rp)
 			if rerr == nil {
-				fileSet[filepath.ToSlash(rel)] = true
+				relSlash := filepath.ToSlash(rel)
+				fileSet[relSlash] = true
+				if cache != nil {
+					cache.mu.Lock()
+					cache.dirWalks[wkey] = cachedDirWalk{files: []string{relSlash}}
+					cache.mu.Unlock()
+				}
 			}
 		} else if err == nil && info.IsDir() {
+			excludedMirrorDir := strings.TrimSuffix(ExcludedPackMirrorPrefix, "/")
+			var walked []string
 			walkErr := filepath.WalkDir(rp, func(p string, d fs.DirEntry, werr error) error {
 				if werr != nil {
-					return nil
-				}
-				if d.IsDir() {
-					name := d.Name()
-					if name == ".git" || name == "node_modules" || name == "__pycache__" {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if d.Type()&os.ModeSymlink != 0 && isDir(p) {
 					return nil
 				}
 				rel, rerr := filepath.Rel(root, p)
@@ -795,17 +1002,41 @@ func ComputeEdgeDigest(
 					return nil
 				}
 				relSlash := filepath.ToSlash(rel)
-				if strings.HasPrefix(relSlash, ExcludedPackMirrorPrefix) && !strings.HasPrefix(rule, ExcludedPackMirrorPrefix) {
+				if d.IsDir() {
+					name := d.Name()
+					if name == ".git" || name == "node_modules" || name == "__pycache__" {
+						return filepath.SkipDir
+					}
+					if skipMirror && (relSlash == excludedMirrorDir || strings.HasPrefix(relSlash, ExcludedPackMirrorPrefix)) {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.Type()&os.ModeSymlink != 0 && isDir(p) {
+					return nil
+				}
+				if skipMirror && strings.HasPrefix(relSlash, ExcludedPackMirrorPrefix) {
 					return nil
 				}
 				fileSet[relSlash] = true
+				walked = append(walked, relSlash)
 				return nil
 			})
 			if walkErr != nil {
 				return "", walkErr
 			}
+			if cache != nil {
+				cache.mu.Lock()
+				cache.dirWalks[wkey] = cachedDirWalk{files: walked}
+				cache.mu.Unlock()
+			}
 		} else {
 			hasher.Write([]byte("missing-read:" + rule + "\n"))
+			if cache != nil {
+				cache.mu.Lock()
+				cache.dirWalks[wkey] = cachedDirWalk{missing: true}
+				cache.mu.Unlock()
+			}
 		}
 	}
 
@@ -815,23 +1046,51 @@ func ComputeEdgeDigest(
 	}
 	sort.Strings(sortedFiles)
 
-	buf := make([]byte, 32*1024)
+	var buf []byte
+	if cache == nil {
+		buf = make([]byte, 32*1024)
+	}
 	for _, rel := range sortedFiles {
 		hasher.Write([]byte(rel))
 		hasher.Write([]byte{0})
-		f, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			hasher.Write([]byte("<unreadable>"))
-		} else {
-			_, cerr := io.CopyBuffer(hasher, f, buf)
-			_ = f.Close()
-			if cerr != nil {
+		if cache != nil {
+			fkey := rootRelKey{root: root, rel: rel}
+			cache.mu.RLock()
+			cf, hasCF := cache.fileData[fkey]
+			cache.mu.RUnlock()
+			if !hasCF {
+				raw, rerr := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+				cf = cachedFile{data: raw, unreadable: rerr != nil}
+				cache.mu.Lock()
+				cache.fileData[fkey] = cf
+				cache.mu.Unlock()
+			}
+			if cf.unreadable {
 				hasher.Write([]byte("<unreadable>"))
+			} else {
+				hasher.Write(cf.data)
+			}
+		} else {
+			f, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
+			if err != nil {
+				hasher.Write([]byte("<unreadable>"))
+			} else {
+				_, cerr := io.CopyBuffer(hasher, f, buf)
+				_ = f.Close()
+				if cerr != nil {
+					hasher.Write([]byte("<unreadable>"))
+				}
 			}
 		}
 		hasher.Write([]byte{0})
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	sum := hex.EncodeToString(hasher.Sum(nil))
+	if cache != nil && digestKey != "" {
+		cache.mu.Lock()
+		cache.edgeDigests[digestKey] = sum
+		cache.mu.Unlock()
+	}
+	return sum, nil
 }
 
 func setsIntersect(a, b map[string]bool) bool {
@@ -952,4 +1211,201 @@ func ScanPackageContractTests(root string, dirRel string, testFiles []string) ([
 		}
 	}
 	return seen, nil
+}
+
+func readModuleImportPath(root, mod string) (string, bool) {
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(mod), "go.mod"))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return fields[1], true
+		}
+	}
+	return "", false
+}
+
+func dirHasGoFiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".go") {
+			return true
+		}
+	}
+	return false
+}
+
+func selectNeededModules(
+	root string,
+	modules []string,
+	relevant []string,
+	normChanged []string,
+	edges map[string]EdgeSpec,
+	dropModules map[string]bool,
+	dropPkgSet map[string]bool,
+	overBudgetSet map[string]bool,
+) []string {
+	type modPrefix struct {
+		mod    string
+		prefix string
+	}
+	prefixes := make([]modPrefix, 0, len(modules))
+	for _, mod := range modules {
+		imp, ok := readModuleImportPath(root, mod)
+		if !ok {
+			return modules
+		}
+		prefixes = append(prefixes, modPrefix{mod: mod, prefix: imp})
+	}
+	// Longest module path first in case one module path is a prefix of another.
+	sort.Slice(prefixes, func(i, j int) bool {
+		return len(prefixes[i].prefix) > len(prefixes[j].prefix)
+	})
+	modForImport := func(ip string) (string, bool) {
+		for _, mp := range prefixes {
+			if ip == mp.prefix || strings.HasPrefix(ip, mp.prefix+"/") {
+				return mp.mod, true
+			}
+		}
+		return "", false
+	}
+
+	needed := make(map[string]bool)
+	needDependents := make(map[string]bool)
+	for _, p := range relevant {
+		for _, m := range modules {
+			if p == m || strings.HasPrefix(p, m+"/") {
+				needed[m] = true
+				if !strings.HasSuffix(p, "_test.go") ||
+					!isFile(filepath.Join(root, filepath.FromSlash(p))) ||
+					!dirHasGoFiles(filepath.Join(root, filepath.FromSlash(PosixDirname(p)))) {
+					needDependents[m] = true
+				}
+				break
+			}
+		}
+	}
+	if len(needDependents) > 0 {
+		dependents := ModuleReplaceDependents(root, modules)
+		for m := range needDependents {
+			for dep := range dependents[m] {
+				needed[dep] = true
+			}
+		}
+	}
+
+	for testPkg, edge := range edges {
+		if dropPkgSet[testPkg] && !overBudgetSet[testPkg] {
+			continue
+		}
+		matched := false
+		for _, rule := range edge.Reads {
+			for _, p := range normChanged {
+				if PathMatchesRead(p, rule) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			for _, target := range edge.Builds {
+				tmod, ok := modForImport(target)
+				if !ok {
+					return modules
+				}
+				if needed[tmod] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			testMod, ok := modForImport(testPkg)
+			if !ok {
+				return modules
+			}
+			needed[testMod] = true
+			for _, target := range edge.Builds {
+				tmod, ok := modForImport(target)
+				if !ok {
+					return modules
+				}
+				needed[tmod] = true
+			}
+		}
+	}
+
+	changedContractProviders := changedContractProviderSet(normChanged)
+	if len(changedContractProviders) > 0 {
+		for _, mod := range modules {
+			if dropModules[mod] {
+				continue
+			}
+			consumerName := strings.TrimPrefix(mod, "tools/")
+			expected := readExpectedProviders(root, mod, consumerName)
+			if setsIntersect(expected, changedContractProviders) {
+				needed[mod] = true
+			}
+		}
+	}
+
+	// Close needed under forward replace dependencies and edge.Builds targets of
+	// any selected module so PkgInfo, TestDeps, and ResolveEdgeBuilds contain all
+	// in-repo packages imported or built by any needed module.
+	if len(needed) > 0 {
+		deps := moduleReplaceDependencies(root, modules)
+		changed := true
+		for changed {
+			changed = false
+			for m := range needed {
+				for dep := range deps[m] {
+					if !needed[dep] {
+						needed[dep] = true
+						changed = true
+					}
+				}
+			}
+			for testPkg, edge := range edges {
+				if dropPkgSet[testPkg] && !overBudgetSet[testPkg] {
+					continue
+				}
+				testMod, ok := modForImport(testPkg)
+				if !ok {
+					return modules
+				}
+				if !needed[testMod] {
+					continue
+				}
+				for _, target := range edge.Builds {
+					tmod, ok := modForImport(target)
+					if !ok {
+						return modules
+					}
+					if !needed[tmod] {
+						needed[tmod] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]string, 0, len(needed))
+	for _, m := range modules {
+		if needed[m] {
+			out = append(out, m)
+		}
+	}
+	return out
 }

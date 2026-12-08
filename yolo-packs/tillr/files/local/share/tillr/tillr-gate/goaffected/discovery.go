@@ -662,6 +662,69 @@ func ModuleReplaceDependents(root string, modules []string) map[string]map[strin
 	return closure
 }
 
+// moduleReplaceDependencies maps each module to the set of local modules it replaces (directly or transitively).
+func moduleReplaceDependencies(root string, modules []string) map[string]map[string]bool {
+	direct := make(map[string]map[string]bool, len(modules))
+	modSet := make(map[string]bool, len(modules))
+	for _, m := range modules {
+		direct[m] = make(map[string]bool)
+		modSet[m] = true
+	}
+	for _, mod := range modules {
+		gomod := filepath.Join(root, filepath.FromSlash(mod), "go.mod")
+		raw, err := os.ReadFile(gomod)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if idx := strings.Index(line, "//"); idx >= 0 {
+				line = line[:idx]
+			}
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "replace ") {
+				line = strings.TrimPrefix(line, "replace ")
+			}
+			arrow := strings.Index(line, "=>")
+			if arrow < 0 {
+				continue
+			}
+			targetFields := strings.Fields(line[arrow+2:])
+			if len(targetFields) == 0 {
+				continue
+			}
+			t0 := targetFields[0]
+			if !strings.HasPrefix(t0, "./") && !strings.HasPrefix(t0, "../") {
+				continue
+			}
+			rel := path.Clean(path.Join(mod, t0))
+			if modSet[rel] && rel != mod {
+				direct[mod][rel] = true
+			}
+		}
+	}
+	closure := make(map[string]map[string]bool, len(modules))
+	for _, m := range modules {
+		seen := make(map[string]bool)
+		var stack []string
+		for dep := range direct[m] {
+			stack = append(stack, dep)
+		}
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[cur] {
+				continue
+			}
+			seen[cur] = true
+			for next := range direct[cur] {
+				stack = append(stack, next)
+			}
+		}
+		closure[m] = seen
+	}
+	return closure
+}
+
 // ListModulePackages runs `go list -deps -test -json ./...` in root/module and stream-decodes the JSON objects.
 func ListModulePackages(root, module string, env []string) (bool, []GoListPackage) {
 	return listModulePackages(root, module, env, true)
@@ -715,6 +778,10 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 		copy(cp, modules)
 		modules = cp
 	}
+	return loadTillrGraphForModules(resolvedRoot, modules, modules, includeDeps)
+}
+
+func loadTillrGraphForModules(resolvedRoot string, allModules, listModules []string, includeDeps bool) (*Graph, error) {
 	env := BuildEnv()
 
 	type listResult struct {
@@ -722,9 +789,9 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 		ok   bool
 		objs []GoListPackage
 	}
-	results := make([]listResult, len(modules))
+	results := make([]listResult, len(listModules))
 	var wg sync.WaitGroup
-	for i, mod := range modules {
+	for i, mod := range listModules {
 		wg.Add(1)
 		go func(idx int, m string) {
 			defer wg.Done()
@@ -738,8 +805,8 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 	pkgInfo := make(map[string]PkgInfo)
 	testDeps := make(map[string]map[string]bool)
 	dirToPkg := make(map[string]string)
-	moduleTestPkgs := make(map[string][]string, len(modules))
-	for _, m := range modules {
+	moduleTestPkgs := make(map[string][]string, len(allModules))
+	for _, m := range allModules {
 		moduleTestPkgs[m] = nil
 	}
 
@@ -783,7 +850,7 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 			if isSubpath(dPath, modRoot) {
 				ownerMod = mod
 			} else {
-				for _, cand := range modules {
+				for _, cand := range allModules {
 					if dirRel == cand || strings.HasPrefix(dirRel, cand+"/") {
 						ownerMod = cand
 						break
@@ -833,7 +900,7 @@ func LoadTillrGraph(root string, modules []string) (*Graph, error) {
 	}
 
 	return &Graph{
-		Modules:        modules,
+		Modules:        allModules,
 		FailedModules:  failedModules,
 		PkgInfo:        pkgInfo,
 		TestDeps:       testDeps,

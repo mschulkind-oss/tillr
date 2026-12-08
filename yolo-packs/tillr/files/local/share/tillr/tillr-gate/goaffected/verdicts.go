@@ -74,6 +74,8 @@ type VerdictDigestCache struct {
 	// package's listed selectors into its digest, so a verdict recorded while a test was
 	// disabled is not reused once it is re-enabled. Nil folds in nothing.
 	Disabled *DisabledTests
+	// EdgeCache caches directory walks and file contents for ComputeEdgeDigestWithCache.
+	EdgeCache *EdgeDigestCache
 }
 
 type dirHashKey struct {
@@ -88,6 +90,7 @@ func NewVerdictDigestCache() *VerdictDigestCache {
 		DirFailed: make(map[dirHashKey]bool),
 		ModHashes: make(map[string]string),
 		ModFailed: make(map[string]bool),
+		EdgeCache: NewEdgeDigestCache(),
 	}
 }
 
@@ -742,7 +745,7 @@ func ComputePackageVerdictDigest(
 		if err != nil {
 			return ""
 		}
-		edgeDig, err := ComputeEdgeDigest(resolvedRoot, edge, graph.PkgInfo, activeTests, nil)
+		edgeDig, err := ComputeEdgeDigestWithCache(resolvedRoot, edge, graph.PkgInfo, activeTests, nil, cache.EdgeCache)
 		if err != nil {
 			return ""
 		}

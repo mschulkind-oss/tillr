@@ -2863,3 +2863,212 @@ func TestSelectAffectedPackagesContractConsumers(t *testing.T) {
 		}
 	}
 }
+
+func TestNarrowedModuleLoadingMatchesFullGraph(t *testing.T) {
+	root := repoRoot(t)
+	fullGraph := getRootGraph(t)
+	edges, err := goaffected.LoadEdges(root)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		changed []string
+	}{
+		{
+			name:    "direct_change_with_non_replaced_build_edge_target",
+			changed: []string{"tools/tillr-watch/main.go"},
+		},
+		{
+			name:    "direct_view_change_with_build_edge_target",
+			changed: []string{"tools/tillr-view/main.go"},
+		},
+		{
+			name:    "deleted_test_file_triggers_floor_and_replace_dependents",
+			changed: []string{"tools/tillr/deletedpkg/missing_test.go"},
+		},
+		{
+			name:    "reads_edge_doc_change",
+			changed: []string{"docs/design/drain-quota-burn-and-scope-controls.md"},
+		},
+		{
+			name:    "contract_provider_change",
+			changed: []string{"tools/tillr-item/contract/contract.go"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := goaffected.SelectAffectedPackagesWithOptions(root, tc.changed, goaffected.SelectOptions{
+				Graph: fullGraph,
+				Edges: edges,
+			})
+			if err != nil {
+				t.Fatalf("SelectAffectedPackagesWithOptions(fullGraph): %v", err)
+			}
+			got, err := goaffected.SelectAffectedPackagesWithOptions(root, tc.changed, goaffected.SelectOptions{
+				Graph: nil,
+				Edges: edges,
+			})
+			if err != nil {
+				t.Fatalf("SelectAffectedPackagesWithOptions(nil graph): %v", err)
+			}
+
+			if !reflect.DeepEqual(got.Modules, want.Modules) {
+				t.Fatalf("Modules mismatch: got %v, want %v", got.Modules, want.Modules)
+			}
+			if !reflect.DeepEqual(got.FloorModules, want.FloorModules) {
+				t.Fatalf("FloorModules mismatch: got %v, want %v", got.FloorModules, want.FloorModules)
+			}
+			if !reflect.DeepEqual(got.DeferredPostMerge, want.DeferredPostMerge) {
+				t.Fatalf("DeferredPostMerge mismatch: got %v, want %v", got.DeferredPostMerge, want.DeferredPostMerge)
+			}
+			if !reflect.DeepEqual(got.DeferredOverBudget, want.DeferredOverBudget) {
+				t.Fatalf("DeferredOverBudget mismatch: got %v, want %v", got.DeferredOverBudget, want.DeferredOverBudget)
+			}
+			if len(got.Selected) != len(want.Selected) {
+				t.Fatalf("Selected len mismatch: got %d, want %d\ngot=%+v\nwant=%+v", len(got.Selected), len(want.Selected), got.Selected, want.Selected)
+			}
+			dcache := goaffected.NewVerdictDigestCache()
+			dcache.EdgeCache = got.EdgeCache
+			wantCache := goaffected.NewVerdictDigestCache()
+			for i := range want.Selected {
+				g := got.Selected[i]
+				w := want.Selected[i]
+				if g.ImportPath != w.ImportPath || g.Module != w.Module || g.DirRel != w.DirRel ||
+					g.Reason != w.Reason || g.HasEdge != w.HasEdge ||
+					!reflect.DeepEqual(g.TestFiles, w.TestFiles) ||
+					!reflect.DeepEqual(g.SelectedTests, w.SelectedTests) {
+					t.Fatalf("Selected[%d] mismatch:\ngot= %+v\nwant=%+v", i, g, w)
+				}
+				if (g.EdgeDigest == nil) != (w.EdgeDigest == nil) ||
+					(g.EdgeDigest != nil && *g.EdgeDigest != *w.EdgeDigest) {
+					var gs, ws string
+					if g.EdgeDigest != nil {
+						gs = *g.EdgeDigest
+					}
+					if w.EdgeDigest != nil {
+						ws = *w.EdgeDigest
+					}
+					t.Fatalf("Selected[%d] (%s) EdgeDigest mismatch: got %q, want %q", i, w.ImportPath, gs, ws)
+				}
+				if w.ResolvedBuilds != nil {
+					if g.ResolvedBuilds == nil ||
+						!reflect.DeepEqual(g.ResolvedBuilds.PerTarget, w.ResolvedBuilds.PerTarget) ||
+						!reflect.DeepEqual(g.ResolvedBuilds.Missing, w.ResolvedBuilds.Missing) {
+						t.Fatalf("Selected[%d] (%s) ResolvedBuilds mismatch:\ngot= %+v\nwant=%+v", i, w.ImportPath, g.ResolvedBuilds, w.ResolvedBuilds)
+					}
+				}
+				if g.HasEdge && g.EdgeDigest != nil && got.Graph != nil {
+					digGot := goaffected.ComputePackageVerdictDigest(root, g.ImportPath, got.Graph, edges, g.SelectedTests, dcache)
+					digWant := goaffected.ComputePackageVerdictDigest(root, w.ImportPath, fullGraph, edges, w.SelectedTests, wantCache)
+					if digGot != digWant {
+						t.Fatalf("ComputePackageVerdictDigest(%s) mismatch: got %q, want %q", w.ImportPath, digGot, digWant)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestEdgeDigestCacheMatchesUncached(t *testing.T) {
+	root := repoRoot(t)
+	fullGraph := getRootGraph(t)
+	edges, err := goaffected.LoadEdges(root)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+
+	pkgs := make([]string, 0, len(edges))
+	for pkg, edge := range edges {
+		if len(edge.Builds) == 0 && len(edge.Reads) == 0 {
+			continue
+		}
+		pkgs = append(pkgs, pkg)
+	}
+	sort.Strings(pkgs)
+	var sample []string
+	var haveBuilds, haveReads, haveReadTests, haveBuildTests bool
+	for _, pkg := range pkgs {
+		edge := edges[pkg]
+		wantThis := len(sample) < 3
+		if len(edge.Builds) > 0 && !haveBuilds {
+			haveBuilds = true
+			wantThis = true
+		}
+		if len(edge.Reads) > 0 && !haveReads {
+			haveReads = true
+			wantThis = true
+		}
+		if len(edge.ReadTests) > 0 && !haveReadTests {
+			haveReadTests = true
+			wantThis = true
+		}
+		if len(edge.BuildTests) > 0 && !haveBuildTests {
+			haveBuildTests = true
+			wantThis = true
+		}
+		if wantThis {
+			sample = append(sample, pkg)
+		}
+	}
+
+	cache := goaffected.NewEdgeDigestCache()
+	for _, pkg := range sample {
+		edge := edges[pkg]
+		wantRB := goaffected.ResolveEdgeBuilds(root, edge, fullGraph.PkgInfo)
+		gotRB1 := goaffected.ResolveEdgeBuildsWithCache(root, edge, fullGraph.PkgInfo, cache)
+		gotRB2 := goaffected.ResolveEdgeBuildsWithCache(root, edge, fullGraph.PkgInfo, cache)
+		if !reflect.DeepEqual(gotRB1, wantRB) || !reflect.DeepEqual(gotRB2, wantRB) {
+			t.Fatalf("ResolveEdgeBuildsWithCache(%s) mismatch:\ngot1=%+v\ngot2=%+v\nwant=%+v", pkg, gotRB1, gotRB2, wantRB)
+		}
+
+		var testSlices [][]string
+		testSlices = append(testSlices, nil)
+		for _, names := range edge.ReadTests {
+			if len(names) > 0 {
+				testSlices = append(testSlices, names)
+				break
+			}
+		}
+		for _, names := range edge.BuildTests {
+			if len(names) > 0 {
+				testSlices = append(testSlices, names)
+				break
+			}
+		}
+		for _, tests := range testSlices {
+			wantDig, werr := goaffected.ComputeEdgeDigest(root, edge, fullGraph.PkgInfo, tests, wantRB)
+			if werr != nil {
+				t.Fatalf("ComputeEdgeDigest(%s): %v", pkg, werr)
+			}
+			gotDig1, gerr1 := goaffected.ComputeEdgeDigestWithCache(root, edge, fullGraph.PkgInfo, tests, gotRB1, cache)
+			gotDig2, gerr2 := goaffected.ComputeEdgeDigestWithCache(root, edge, fullGraph.PkgInfo, tests, gotRB2, cache)
+			if gerr1 != nil || gerr2 != nil {
+				t.Fatalf("ComputeEdgeDigestWithCache(%s): %v / %v", pkg, gerr1, gerr2)
+			}
+			if gotDig1 != wantDig || gotDig2 != wantDig {
+				t.Fatalf("ComputeEdgeDigestWithCache(%s, %v) mismatch: got1=%q got2=%q want=%q", pkg, tests, gotDig1, gotDig2, wantDig)
+			}
+		}
+	}
+
+	// Verify EdgeDigestCache isolates entries by root directory.
+	altRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(altRoot, "README.md"), []byte("alt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readmeEdge := goaffected.EdgeSpec{Reads: []string{"README.md"}}
+	digRepo, err := goaffected.ComputeEdgeDigestWithCache(root, readmeEdge, nil, nil, nil, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digAlt, err := goaffected.ComputeEdgeDigestWithCache(altRoot, readmeEdge, nil, nil, nil, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digRepo == digAlt {
+		t.Fatalf("EdgeDigestCache collided across roots: %q", digRepo)
+	}
+}
