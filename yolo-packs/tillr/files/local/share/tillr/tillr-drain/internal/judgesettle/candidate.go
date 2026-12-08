@@ -118,6 +118,8 @@ type Candidate struct {
 	TrunkFixer            *TrunkFixerHold           `json:"-"` // runtime-only: trunk fixer hold recorded for kept-candidate attribution
 	MirrorRepairCount     int                       `json:"-"` // runtime-only: bounds mechanical mirror-only conflict repairs in one pass
 	MechanicalRebaseCount int                       `json:"-"` // runtime-only: bounds mechanical conflict/pre-gate rebases in one pass
+	RedHeavyPassed        []string                  `json:"red_heavy_passed,omitempty"`
+	RedHeavyFixers        map[string][]string       `json:"red_heavy_fixers,omitempty"`
 }
 
 // TrunkFixerHold is the trunk fixer hold a kept candidate is attributed to.

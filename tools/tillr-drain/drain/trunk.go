@@ -1113,6 +1113,10 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 // recorded. If no verdict file exists (e.g. a stubbed test without verdict files), it is
 // a no-op.
 func (l *Loop) promoteVerdictPassInherited(ctx context.Context, candidate Candidate, tipSHA string, redChecks []string) error {
+	return l.promoteVerdictPassInheritedWith(ctx, candidate, tipSHA, redChecks, false)
+}
+
+func (l *Loop) promoteVerdictPassInheritedWith(ctx context.Context, candidate Candidate, tipSHA string, redChecks []string, allowPass bool) error {
 	if l.cfg.Root == "" || candidate.RunID == "" {
 		return nil
 	}
@@ -1133,12 +1137,16 @@ func (l *Loop) promoteVerdictPassInherited(ctx context.Context, candidate Candid
 		return err
 	}
 	res, _ := payload["result"].(string)
-	if res == "" || res == GatePassedInherited || classifyCheckFromContext(ctx, checkresult.Observation{
+	if res == "" || res == GatePassedInherited {
+		return nil
+	}
+	outcome := classifyCheckFromContext(ctx, checkresult.Observation{
 		Commit:   candidate.HeadSHA,
 		Worktree: candidate.Worktree,
 		Source:   checkresult.ResultWord,
 		Word:     res,
-	}).Outcome != checkresult.Fail {
+	}).Outcome
+	if outcome != checkresult.Fail && !(allowPass && outcome == checkresult.Pass) {
 		return nil
 	}
 	redSet := map[string]bool{}
@@ -2613,4 +2621,348 @@ func (l *Loop) retitleIntermittentFixer(ctx context.Context, candidate Candidate
 	}
 	l.reportf("loop: retitled intermittent fixer %s (%s) as %q\n", candidate.ItemID, shortSHA(newHead), title)
 	return candidate, nil
+}
+
+type activeRedHeavyState struct {
+	redSHA     string
+	checkIDs   []string
+	checkReads map[string][]string
+	openFixers map[string][]string
+}
+
+func (l *Loop) activeRedHeavyChecks(ctx context.Context, gate GateOutcome) (activeRedHeavyState, error) {
+	state := activeRedHeavyState{
+		checkReads: map[string][]string{},
+		openFixers: map[string][]string{},
+	}
+	if l.cfg.Root == "" {
+		return state, nil
+	}
+	seenCheck := map[string]bool{}
+	addCheck := func(id string, reads []string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if !seenCheck[id] {
+			seenCheck[id] = true
+			state.checkIDs = append(state.checkIDs, id)
+		}
+		if len(reads) > 0 && len(state.checkReads[id]) == 0 {
+			state.checkReads[id] = append([]string(nil), reads...)
+		}
+	}
+
+	mainSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	greenSHA, _ := resolveCommit(ctx, l.cfg.Root, GreenRef)
+	repairedSHA := ""
+	if mainSHA != "" {
+		repairedSHA, _ = recordedTrunkRepair(ctx, l.cfg.Root, mainSHA)
+	}
+
+	if dir, err := heavy.Directory(ctx, l.cfg.Root); err == nil && dir != "" {
+		if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
+			var run HeavyRun
+			if err := json.Unmarshal(raw, &run); err == nil {
+				stale := false
+				if run.TipSHA != "" && greenSHA != "" {
+					if greenSHA == run.TipSHA {
+						stale = true
+					} else if ok, err := containsCommit(ctx, l.cfg.Root, run.TipSHA, greenSHA); err == nil && ok {
+						stale = true
+					}
+				}
+				if !stale && run.TipSHA != "" && repairedSHA != "" && repairedSHA != run.TipSHA {
+					if ok, err := containsCommit(ctx, l.cfg.Root, run.TipSHA, repairedSHA); err == nil && ok {
+						stale = true
+					}
+				}
+				if !stale {
+					for _, check := range run.Checks {
+						classified := classifyCheckFromContext(ctx, checkresult.Observation{
+							Check:    check.CheckID,
+							Commit:   run.TipSHA,
+							Worktree: l.cfg.Root,
+							Source:   checkresult.HeavyCheckWord,
+							Word:     check.Result,
+						})
+						if classified.Outcome == checkresult.Fail {
+							if state.redSHA == "" && run.TipSHA != "" {
+								state.redSHA = run.TipSHA
+							}
+							addCheck(check.CheckID, check.Reads)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if l.cfg.Store != "" {
+		err := l.readStore(ctx, func(r *store.Reader) error {
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			rows, err := r.Query(`SELECT i.item_id, i.state, COALESCE(c.text, '') FROM items i LEFT JOIN item_criteria c ON i.item_id=c.item_id AND c.criterion_id='trunk-green' WHERE i.item_id LIKE 'fixer-main-%' ORDER BY i.item_id`)
+			if err != nil {
+				if strings.Contains(err.Error(), "no such table") {
+					return nil
+				}
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, itemState, text string
+				if err := rows.Scan(&id, &itemState, &text); err != nil {
+					return err
+				}
+				if finishedState(declared.Parsed, itemState) || closedState(declared.Parsed, itemState) {
+					continue
+				}
+				ids := fixer.FixerChecks(text)
+				if len(ids) == 0 {
+					continue
+				}
+				state.openFixers[id] = ids
+				if state.redSHA == "" {
+					if sha := TrunkFixerSHA(id); sha != "" {
+						if resolved, rerr := resolveCommit(ctx, l.cfg.Root, sha); rerr == nil && resolved != "" {
+							state.redSHA = resolved
+						} else {
+							state.redSHA = sha
+						}
+					}
+				}
+				for _, chk := range ids {
+					addCheck(chk, nil)
+				}
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			return state, err
+		}
+	}
+
+	if len(state.checkIDs) == 0 {
+		return state, nil
+	}
+	if state.redSHA == "" {
+		state.redSHA = mainSHA
+	}
+	decls, _ := heavy.ReadActiveHeavyDeclarations(l.cfg.Root)
+	for _, id := range state.checkIDs {
+		if len(state.checkReads[id]) > 0 {
+			continue
+		}
+		if decl, ok := decls[id]; ok && len(decl.Reads) > 0 {
+			state.checkReads[id] = append([]string(nil), decl.Reads...)
+			continue
+		}
+		if reads := gate.CheckReads[id]; len(reads) > 0 {
+			state.checkReads[id] = append([]string(nil), reads...)
+			continue
+		}
+		if watches := gate.CheckWatches[id]; len(watches) > 0 {
+			state.checkReads[id] = append([]string(nil), watches...)
+		}
+	}
+	return state, nil
+}
+
+func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidate, gate *GateOutcome, result *LoopResult) (bool, bool, error) {
+	if l.nonLanding || l.cfg.Root == "" || candidate.BaseRef != "" ||
+		IsTrunkFixer(candidate.ItemID) || IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) ||
+		candidate.ReenablesTests() || IsRemoteSyncItem(candidate.ItemID) {
+		return false, false, nil
+	}
+	redState, err := l.activeRedHeavyChecks(ctx, *gate)
+	if err != nil || len(redState.checkIDs) == 0 {
+		return false, false, err
+	}
+	changedPaths := gate.CandidateChangedPaths
+	if len(changedPaths) == 0 {
+		changedPaths = gate.SuspectPaths
+	}
+	if len(changedPaths) == 0 && candidate.BaseSHA != "" && candidate.Worktree != "" {
+		if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+			changedPaths, err = ps.changedPaths(*candidate)
+			if err != nil {
+				return false, false, err
+			}
+		} else {
+			changedPaths = candidateChangedPaths(ctx, *candidate)
+		}
+	}
+	var touched []string
+	var untouched []string
+	for _, id := range redState.checkIDs {
+		reads := redState.checkReads[id]
+		overlap, _ := heavy.ScopesOverlap(changedPaths, reads)
+		if overlap {
+			touched = append(touched, id)
+		} else {
+			untouched = append(untouched, id)
+		}
+	}
+	if len(touched) == 0 {
+		if err := l.promoteVerdictPassInheritedWith(ctx, *candidate, redState.redSHA, redState.checkIDs, true); err != nil {
+			return false, false, err
+		}
+		gate.Outcome = GatePassedInherited
+		l.reportf("loop: %s acquitted as pass-inherited: active red checks (%s) on %s do not read %s\n",
+			candidate.ItemID, strings.Join(redState.checkIDs, ", "), shortSHA(redState.redSHA), strings.Join(changedPaths, ", "))
+		return false, false, nil
+	}
+	reqStep, hasReq := l.cfg.Steps.(RequiredCheckStep)
+	replayStep, hasReplay := l.cfg.Steps.(ReplayStep)
+	if !hasReq && !hasReplay {
+		l.reportf("loop: %s touches active red check(s) %s, but configured steps cannot run them before landing\n",
+			candidate.ItemID, strings.Join(touched, ", "))
+		return false, false, nil
+	}
+	var passedTouched []string
+	var failedTouched []string
+	if gate.CheckLogs == nil {
+		gate.CheckLogs = map[string]string{}
+	}
+	if gate.CheckReads == nil {
+		gate.CheckReads = map[string][]string{}
+	}
+	for _, id := range touched {
+		gate.CheckReads[id] = redState.checkReads[id]
+		if hasReq {
+			chk, jerr := reqStep.JudgeRequired(ctx, candidate.Worktree, id, "")
+			if jerr != nil {
+				if ctx.Err() != nil {
+					return false, false, jerr
+				}
+				l.reportf("loop: %s active red check %s gave no verdict: %v\n", candidate.ItemID, id, jerr)
+				continue
+			}
+			classified := classifyCheckFromContext(ctx, checkresult.Observation{
+				Check:    id,
+				Commit:   candidate.HeadSHA,
+				Worktree: candidate.Worktree,
+				Source:   checkresult.HeavyCheckWord,
+				Word:     chk.Result,
+			})
+			switch classified.Outcome {
+			case checkresult.Pass:
+				passedTouched = append(passedTouched, id)
+			case checkresult.Fail:
+				failedTouched = append(failedTouched, id)
+				if chk.LogRef != "" {
+					gate.CheckLogs[id] = chk.LogRef
+				} else if chk.LogPath != "" {
+					gate.CheckLogs[id] = chk.LogPath
+				}
+				if chk.Detail != "" {
+					gate.RepairDetail = joinDetail(gate.RepairDetail, id+": "+heavyBrief(chk.Detail))
+				}
+			default:
+				l.reportf("loop: %s active red check %s answered %s, not a verdict\n", candidate.ItemID, id, chk.Result)
+			}
+			continue
+		}
+		out, rerr := replayStep.Replay(ctx, *candidate, candidate.HeadSHA, []string{id})
+		if rerr != nil {
+			if ctx.Err() != nil {
+				return false, false, rerr
+			}
+			l.reportf("loop: %s active red check %s replay gave no verdict: %v\n", candidate.ItemID, id, rerr)
+			continue
+		}
+		if !out.Known {
+			continue
+		}
+		if len(out.Red) == 0 {
+			passedTouched = append(passedTouched, id)
+		} else {
+			failedTouched = append(failedTouched, id)
+			for k, v := range out.CheckLogs {
+				gate.CheckLogs[k] = v
+			}
+			if out.Detail != "" {
+				gate.RepairDetail = joinDetail(gate.RepairDetail, id+": "+heavyBrief(out.Detail))
+			}
+		}
+	}
+	if len(failedTouched) > 0 {
+		gate.CandidateChangedPaths = changedPaths
+		if len(candidate.CandidateChangedPaths) == 0 {
+			candidate.CandidateChangedPaths = append([]string(nil), changedPaths...)
+		}
+		if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
+			candidate.ReplayCheckLogs = gate.CheckLogs
+		}
+		intersecting := intersectingRedPaths(failedTouched, redState.checkReads, changedPaths)
+		held, err := l.acquitRedWithPaths(ctx, candidate, *gate, redState.redSHA, failedTouched, intersecting, result)
+		if err != nil {
+			return false, false, err
+		}
+		if held {
+			if candidate.TrunkFixer != nil && l.cfg.Store != "" && candidate.RunID != "" {
+				if err := l.recordKeptCandidateFixerAttached(ctx, *candidate, *candidate.TrunkFixer); err != nil {
+					return false, false, err
+				}
+			}
+			return true, false, nil
+		}
+		// Auto-revert repaired trunk and moved candidate onto it: refuse so the item
+		// returns to the queue on the reverted tip rather than landing ungated or
+		// abandoning the lane.
+		return false, true, nil
+	}
+	if len(untouched) > 0 {
+		if err := l.promoteVerdictPassInheritedWith(ctx, *candidate, redState.redSHA, untouched, true); err != nil {
+			return false, false, err
+		}
+		gate.Outcome = GatePassedInherited
+	}
+	if len(passedTouched) > 0 {
+		candidate.RedHeavyPassed = append([]string(nil), passedTouched...)
+		if len(redState.openFixers) > 0 {
+			candidate.RedHeavyFixers = make(map[string][]string, len(redState.openFixers))
+			for k, v := range redState.openFixers {
+				candidate.RedHeavyFixers[k] = append([]string(nil), v...)
+			}
+		}
+	}
+	return false, false, nil
+}
+
+func (l *Loop) resolveFixersFromPassedCandidate(ctx context.Context, candidate Candidate, passedChecks []string, openFixers map[string][]string) error {
+	if l.cfg.Store == "" || l.cfg.Root == "" || len(passedChecks) == 0 || len(openFixers) == 0 {
+		return nil
+	}
+	passedSet := make(map[string]bool, len(passedChecks))
+	for _, c := range passedChecks {
+		passedSet[c] = true
+	}
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tip == "" {
+		tip = candidate.HeadSHA
+	}
+	for fixerID, tracked := range openFixers {
+		if len(tracked) == 0 {
+			continue
+		}
+		allPassed := true
+		for _, chk := range tracked {
+			if !passedSet[chk] {
+				allPassed = false
+				break
+			}
+		}
+		if !allPassed {
+			continue
+		}
+		reason := fmt.Sprintf("candidate %s passed %s and landed at %s", candidate.ItemID, strings.Join(tracked, ", "), shortSHA(tip))
+		if err := l.resolveFixerPassingOnTip(ctx, fixerID, tip, tracked, reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }

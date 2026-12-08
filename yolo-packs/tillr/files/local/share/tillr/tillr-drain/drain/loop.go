@@ -5316,6 +5316,19 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, nil
 		}
+		redHeld, redRefused, err := l.settleGatePassedRedHeavy(ctx, &candidate, &gate, result)
+		if err != nil {
+			return "", false, err
+		}
+		if redHeld {
+			return "", false, nil
+		}
+		if redRefused {
+			if err := l.refuse(ctx, candidate, result, RefusalGate); err != nil {
+				return "", false, err
+			}
+			return "", false, nil
+		}
 	case GateFailed:
 		l.clearGateStartFailed(ctx)
 		l.clearInstalledGateFault(ctx, candidate.ItemID)
@@ -6055,6 +6068,11 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		l.recordEarlyCutGraph(ctx, candidate.ItemID, candidate.RunID, "landed", "")
 	}
 	l.syncPostLanding(ctx, candidate, landed.TrunkAfter, result)
+	if len(candidate.RedHeavyPassed) > 0 && len(candidate.RedHeavyFixers) > 0 {
+		if rerr := l.resolveFixersFromPassedCandidate(ctx, candidate, candidate.RedHeavyPassed, candidate.RedHeavyFixers); rerr != nil {
+			return "", true, rerr
+		}
+	}
 	return "", true, nil
 }
 
