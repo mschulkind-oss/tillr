@@ -170,6 +170,53 @@ switches.
    canonical state contract served in the snapshot payload (`item-request-8c471ffcf7`, blocked by
    `item-request-11c9023c9c`).
 
+## Milestone: Token Efficiency & Spend Reduction
+
+Promoted per the owner's 2026-12-07 direction directly after `statemap` core drain migrations to
+cut per-run token spend, eliminate duplicate work, and keep expensive seats focused on planning
+and judgment:
+
+1. [What a designer reads itself and what goes to scouts](../design/tillr-designer-scouts.md):
+   design and plan sessions use cheap scouts for search. Tasks `rs1`–`rs4` (`D-RD1`–`D-RD5`) are
+   built; [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)–[`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3)
+   settled under the open-question gate, unblocking remaining enforcement Tasks `rs5` and `rs6`.
+
+2. [Who chooses an item's seat, and what the plan step is for](../design/tillr-plan-step-and-seat-selection.md):
+   replaces the upfront plan step and the restart after a failed verify
+   ([`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) open for owner ruling).
+
+3. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
+   items through the planned workflow so cheap models handle bounded mechanical steps and spend
+   can be measured cleanly. Ordered after seat selection and designer/plan scouts.
+
+4. **Declared cheap checks that answer a worker inside its offer call before candidate intake**
+   ([design](../design/tillr-offer-checks.md)): settled under
+   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) (`tier: "fast"` by default with optional
+   `"offer": true | false` overrides).
+
+5. **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
+   ([design](../design/shortening-verify-rounds.md)): settled under designer's decisions
+   [`D-VRS1`](../design/shortening-verify-rounds.md#D-VRS1) through
+   [`D-VRS3`](../design/shortening-verify-rounds.md#D-VRS3); seven follow-on build items (`B1`
+   through `B7`) wait on no new open question.
+
+6. [Heading off landing conflicts early and repairing each at the lowest cost](../design/tillr-conflict-avoidance-and-repair.md):
+   Tasks `s1`–`s4` (`5a25a56e`, `1b85946c`, `d41e0ecc`, `339795ff`) and shared-path serialization
+   (`36b0afd6`..`55da75f7`, graduated in `1846ee0e`) are built on `main`, `s6` is cancelled under
+   [`OQ-CAR2`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A, and remaining
+   task `s5` (opt-in path-filtered `<lane>/trunk-overlap.json` turn-gap notices under
+   [`OQ-CAR3`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A) is unblocked
+   in the [companion plan](../design/tillr-conflict-avoidance-and-repair-plan.md).
+
+7. [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
+   single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
+   focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
+   cases, and bounded cross-fixer brief handoff with narrow reproduction commands. Task `tfs-s1`
+   (`D-TFS1`) is built on `main` (`91cef49a`, with follow-ups `eb22d116`, `5c2111f9`, and
+   `39d308ad`); remaining Tasks `tfs-s2` through `tfs-s4` in the
+   [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) wait on zero
+   open questions.
+
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
 Ordered after the `statemap` core drain migrations: tie the remaining core-and-charter separation
@@ -399,10 +446,7 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 17. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
     gets plus the checks it names. Its fork-release reporting leaves with entry 4.
 
-- **Declared cheap checks that answer a worker inside its offer call before candidate intake**
-  ([design](../design/tillr-offer-checks.md)). Settled under
-  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) (pruned under the open-question gate:
-  `tier: "fast"` by default with optional `"offer": true | false` overrides).
+- *Declared cheap checks inside `offer`* — promoted to [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction) above.
 
 - **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
   ([reference](../reference/tillr-owed-live-proof.md)): built on `main` across `lp1`–`lp7`
@@ -473,16 +517,9 @@ person who did not need to be asked.
     preventative lane `git rebase` shim, `tillr-run lane-rebase` (`rebased-base.json` and
     `NodeBaseSHA` mapping), adapter turn-gap hooks, and pre-gate / between-node rebase.
 
-27. [Heading off landing conflicts early and repairing each at the lowest cost](../design/tillr-conflict-avoidance-and-repair.md):
-    after worker rebase, which its turn-gap notice depends on, and ahead of conflict-answer
-    checking because avoiding squash conflicts and repairing them in warm sessions prevents wasted
-    gate runs before a conflict reaches a designer. Tasks `s1`–`s4` (`5a25a56e`, `1b85946c`,
-    `d41e0ecc`, `339795ff`) and shared-path serialization (`36b0afd6`..`55da75f7`, graduated in
-    `1846ee0e`) are built on `main`, `s6` is cancelled under
-    [`OQ-CAR2`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A, and remaining
-    task `s5` (opt-in path-filtered `<lane>/trunk-overlap.json` turn-gap notices under
-    [`OQ-CAR3`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A) is unblocked
-    in the [companion plan](../design/tillr-conflict-avoidance-and-repair-plan.md).
+27. *Heading off landing conflicts early and repairing each at the lowest cost* — promoted to
+    [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+    above.
 
 28. [A check on a designer's answer to a conflict](../reference/tillr-conflict-answer-check.md): an
     answer that names a symbol or key the tree does not have is caught before it lands.
@@ -534,14 +571,9 @@ person who did not need to be asked.
     store with the proposed structures on one workload. Last here because its trials decide
     whether any change is worth making.
 
-- [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
-  single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
-  focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
-  cases, and bounded cross-fixer brief handoff with narrow reproduction commands (promoted from
-  Icebox by owner direction). Task `tfs-s1` (`D-TFS1`) is built on `main` (`91cef49a`, with
-  follow-ups `eb22d116`, `5c2111f9`, and `39d308ad`); remaining Tasks `tfs-s2` through `tfs-s4`
-  in the [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) wait
-  on zero open questions.
+- *Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers* — promoted to
+  [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+  above.
 
 - **One clean way to run only the rescue work, hold the rest, and put it all back**
   ([design](../design/tillr-queue-rescue.md)). Settled at `DECIDED`: Task `qr7` (`tillr item class`,
@@ -708,13 +740,9 @@ section 5 because a review returns to an item through the graph that section bui
 54. [Review and compliance routing by kind of file](../design/tillr-review-rules.md): which
     changed files trigger entries 52 and 53, and which rulebook each is checked against.
 
-- **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
-  ([design](../design/shortening-verify-rounds.md)). Settled under designer's decisions
-  [`D-VRS1`](../design/shortening-verify-rounds.md#D-VRS1) through
-  [`D-VRS3`](../design/shortening-verify-rounds.md#D-VRS3) from the 2026-12-01 request (which the
-  owner may overturn). Seven follow-on build items (`B1` through `B7`) wait on no new open question;
-  the optional per-check `"offer"` manifest override remains owned by
-  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
+- *Shortening verify rounds* — promoted to
+  [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+  above.
 
 55. [Review comments on a design](../reference/tillr-review-comments.md): built on `main` across
     `rc1`–`rc4` (`2127d3a5`, `63022b94`, `0bef1e71`, `949cf458`) and graduated to `CURRENT`. The
@@ -725,17 +753,17 @@ section 5 because a review returns to an item through the graph that section bui
 
 Seventh because it lowers the cost of every run and stops nothing when it is missing.
 
-56. [Who chooses an item's seat, and what the plan step is for](../design/tillr-plan-step-and-seat-selection.md):
-    replaces the upfront plan step and the restart after a failed verify.
+56. *Who chooses an item's seat, and what the plan step is for* — promoted to
+    [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+    above.
 
-57. [What a designer reads itself and what goes to scouts](../design/tillr-designer-scouts.md):
-    design and plan sessions use cheap scouts for search. Tasks `rs1`–`rs3` (`D-RD1`–`D-RD5`) are
-    built; [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)–[`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3)
-    settled under the open-question gate, unblocking Tasks `rs4`–`rs6`.
+57. *What a designer reads itself and what goes to scouts* — promoted to
+    [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+    above.
 
-58. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
-    items through the planned workflow so its cost can be read. After entries 56 and 57, which
-    change that workflow.
+58. *Planning and model tiering* — promoted to
+    [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)
+    above.
 
 59. [Seat profiles and one-command switching](../design/tillr-seat-profiles.md) and
     [live changes to drain capacity](../design/tillr-live-drain-config.md)
