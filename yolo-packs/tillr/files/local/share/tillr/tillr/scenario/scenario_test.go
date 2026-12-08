@@ -298,7 +298,7 @@ func TestReadFacesOnThrowawayWorld(t *testing.T) {
 	worldDir := filepath.Join(t.TempDir(), "world")
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-happy")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	res, err := scenario.RunScenario(ctx, scenario.RunOptions{
@@ -330,7 +330,19 @@ tillr view status --root . --store .tillr/state.db >/dev/null
 tillr watch status --store .tillr/state.db --root . >/dev/null
 tillr trace cost >/dev/null
 `
-	cmd := exec.Command("sh", "-c", script, "sh", filepath.Join(res.WorldDir, "env.sh"), filepath.Join(res.WorldDir, "repo"))
+	cmd := exec.CommandContext(ctx, "sh", "-c", script, "sh", filepath.Join(res.WorldDir, "env.sh"), filepath.Join(res.WorldDir, "repo"))
+	var cleanEnv []string
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || scenario.IsSecretOrHostEnvKey(k) {
+			continue
+		}
+		if k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE" {
+			continue
+		}
+		cleanEnv = append(cleanEnv, entry)
+	}
+	cmd.Env = cleanEnv
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("read faces via env.sh failed: %v\n%s", err, out)
 	}
