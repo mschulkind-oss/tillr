@@ -312,6 +312,47 @@ func TestRunReadersRestoreFailureIsError(t *testing.T) {
 	}
 }
 
+func TestRunReadersAcquireCapHookBoundsConcurrency(t *testing.T) {
+	t.Parallel()
+	readers := []Reader{
+		fakeReader("compliance", reviewcheck.ReaderCompliance, ""),
+		fakeReader("landing", reviewcheck.ReaderReview, ""),
+	}
+	tree := &fakeTree{state: map[string]WorktreeState{}}
+	sem := make(chan struct{}, 1)
+	var live, peak atomic.Int32
+	h := tree.hooks(func(Session, *fakeTree) []byte {
+		cur := live.Add(1)
+		for {
+			prev := peak.Load()
+			if cur <= prev || peak.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		live.Add(-1)
+		return []byte("pass")
+	})
+	h.Acquire = func(ctx context.Context, _ Session) (func(), error) {
+		select {
+		case sem <- struct{}{}:
+			return func() { <-sem }, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	res, err := RunReaders(context.Background(), head, readers, h)
+	if err != nil {
+		t.Fatalf("RunReaders: %v", err)
+	}
+	if len(res.Verdicts) != 2 || len(res.Unreadable) != 0 {
+		t.Fatalf("res = %+v, want 2 clean verdicts", res)
+	}
+	if got := peak.Load(); got != 1 {
+		t.Fatalf("peak concurrent readers = %d, want 1 under Acquire cap", got)
+	}
+}
+
 func verdicts(vs ...Verdict) RunResult { return RunResult{Verdicts: vs} }
 
 func objection(reader, seat, actorName, key, file string) Verdict {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -46,9 +47,10 @@ func (l *Loop) mechanicSettings() *settings.MechanicSettings {
 	return &m
 }
 
-// expressAgentLimit is the [lanes] express cap on concurrent express agents in item-worktree
-// mode, where express work has no express-* directory. A saved express target (tillr drain
-// scale --express) wins and is binding at zero; otherwise zero from the config means uncapped.
+// expressAgentLimit is the bonus express cap on concurrent express agents in item-worktree
+// mode, where express work has no express-* directory. A saved express target (integer or
+// ExpressBonusSpec) wins; otherwise a positive [lanes] express count wins; otherwise it
+// defaults to runtimeconfig.DefaultExpressRatio (0.5) of ordinary_lanes with floor 1.
 func (l *Loop) expressAgentLimit() (limit int, set bool) {
 	if !l.cfg.ItemWorktrees {
 		return 0, false
@@ -56,10 +58,14 @@ func (l *Loop) expressAgentLimit() (limit int, set bool) {
 	if saved := l.scale.express.Load(); saved != nil {
 		return *saved, true
 	}
+	l.scale.mu.Lock()
+	ov := l.scale.expressOverride
+	hasOv := l.scale.hasExpressOverride
+	l.scale.mu.Unlock()
 	l.settingsMu.RLock()
-	defer l.settingsMu.RUnlock()
-	n := int(max(0, l.cfg.PostLanding.Lanes.Express))
-	return n, n > 0
+	settingsExpress := l.cfg.PostLanding.Lanes.Express
+	l.settingsMu.RUnlock()
+	return runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), settingsExpress, ov, hasOv)
 }
 
 func (l *Loop) vantageSettings() (string, string) {

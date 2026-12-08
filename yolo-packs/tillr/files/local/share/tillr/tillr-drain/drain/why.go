@@ -777,12 +777,24 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
 				row.Why = exp.Why
 				row.SetTableReason(exp.TableReason)
+				if d.CapHold != "" {
+					row.Why += " (" + d.CapHold + ")"
+					row.SetTableReason(exp.TableReason + " (" + d.CapHold + ")")
+				}
 				if len(row.WaitingOn) > 0 {
 					row.Why += ": " + strings.Join(row.WaitingOn, "; ")
 				}
 			} else if works[it.ItemID] != nil && !works[it.ItemID].Done && !works[it.ItemID].LaneReleased && works[it.ItemID].Candidate != nil {
-				row.Why += ": waiting for an ordinary agent slot to judge"
+				if d.CapHold != "" {
+					row.Why += ": " + d.CapHold + " (waiting for agent slot to judge)"
+					row.SetTableReason(d.Reason + ": " + d.CapHold)
+				} else {
+					row.Why += ": waiting for an ordinary agent slot to judge"
+				}
 				ownLaneReason = "candidate awaits judge slot"
+			} else if d.CapHold != "" {
+				row.Why = d.Reason + ": " + d.CapHold
+				row.SetTableReason(d.Reason + ": " + d.CapHold)
 			}
 		case d.Reason == ReasonExclusiveBusy || d.Reason == ReasonExclusiveActive || d.Reason == ReasonExclusiveWaiting:
 			runs := splitDeferredRuns(d.DeferredBy)

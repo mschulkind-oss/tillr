@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -778,9 +779,40 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 	var restartMu sync.Mutex
 	var restart error
+	var readerRunIDs sync.Map
+	readerKey := func(s postgatereview.Session) string {
+		return fmt.Sprintf("%s#%d", s.Reader, s.Attempt)
+	}
 	hooks := postgatereview.Hooks{
+		Acquire: func(ctx context.Context, s postgatereview.Session) (func(), error) {
+			var backend string
+			if pol := l.currentPolicy(); pol != nil {
+				if backends := pol.SeatList(s.Seat); len(backends) > 0 {
+					backend = backends[0]
+				}
+			}
+			slug := postGateSlug(s.Reader)
+			runID := fmt.Sprintf("pgr:%s:%s:%d", c.RunID, slug, s.Attempt)
+			if l.cfg.PostGateReaders == nil && l.cfg.Store != "" {
+				if allocated, err := l.nextUnusedJudgeRunID(ctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh"); err == nil {
+					runID = allocated
+					readerRunIDs.Store(readerKey(s), runID)
+				}
+			}
+			release, err := l.waitAcquireAdHocCapSlot(ctx, runID, c.LaneID, c.ItemID, backend, s.Seat, "post-gate-review")
+			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
+				restartMu.Lock()
+				restart = err
+				restartMu.Unlock()
+			}
+			return release, err
+		},
 		Run: func(ctx context.Context, s postgatereview.Session) ([]byte, error) {
-			raw, err := l.runPostGateReader(ctx, c, group, s)
+			var preRunID string
+			if v, ok := readerRunIDs.LoadAndDelete(readerKey(s)); ok {
+				preRunID, _ = v.(string)
+			}
+			raw, err := l.runPostGateReader(ctx, c, group, s, preRunID)
 			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
 				restartMu.Lock()
 				restart = err
@@ -1210,7 +1242,7 @@ func (l *Loop) restorePostGateLaneLease(ctx context.Context, c Candidate, group 
 // runPostGateReader launches one fresh read-only reader session through the backend
 // policy, in the item's read-only group so concurrent readers share the lane's lease, and
 // answers the verdict it wrote to its declared output directory.
-func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string, s postgatereview.Session) ([]byte, error) {
+func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string, s postgatereview.Session, preRunID string) ([]byte, error) {
 	if l.cfg.PostGateReaders != nil {
 		return l.cfg.PostGateReaders(ctx, c, s)
 	}
@@ -1223,9 +1255,13 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 		return nil, Usagef("post-gate review requires the %s seat", s.Seat)
 	}
 	slug := postGateSlug(s.Reader)
-	runID, err := l.nextUnusedJudgeRunID(ctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh")
-	if err != nil {
-		return nil, err
+	runID := preRunID
+	if runID == "" {
+		var err error
+		runID, err = l.nextUnusedJudgeRunID(ctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh")
+		if err != nil {
+			return nil, err
+		}
 	}
 	req := pol.Request(c.ItemID, c.LaneID, runID, backends[0])
 	if req == nil {

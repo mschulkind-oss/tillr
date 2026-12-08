@@ -382,6 +382,35 @@ func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *Wo
 	}
 }
 
+func auxiliaryAgentSlotOpen(p *planner, express bool, backend, seat string) bool {
+	if p.Tick.ItemWorktrees {
+		return p.AgentSlotOpenFor(express, false, false, "", backend, seat)
+	}
+	return p.CapCheckOpen(backend, seat, "")
+}
+
+func claimAuxiliaryAgentSlot(p *planner, express bool, lane, runID, itemID, backend, seat string) {
+	if p.Tick.ItemWorktrees {
+		p.ClaimAgentSlotFor(express, false, false, lane, runID, itemID, backend, seat)
+		return
+	}
+	pool := "ordinary"
+	if express || isExpressLane(lane) {
+		pool = "express"
+	}
+	p.ClaimCapSlot(backend, seat, lane, itemID, pool, runID)
+}
+
+func holdAuxiliaryAgentCap(p *planner, d *Decision) {
+	d.Reason = ReasonAgentLimit
+	d.CapHold = p.LastCapHold()
+	if deferred := p.LastCapDeferred(); deferred != "" {
+		d.DeferredBy = deferred
+	} else {
+		d.DeferredBy = activeOrdinaryAgentSummary(p.ActiveOrdinaryAgents)
+	}
+}
+
 func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 	d := Decision{
 		ItemID:    row.ItemID,
@@ -415,7 +444,8 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 		// Under item-owned worktrees the split design run takes the item's own
 		// directory and an ordinary agent slot, like every other dispatch; a bare
 		// freeLane here placed it on a pool lane.
-		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
 		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
@@ -427,9 +457,7 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 		d.SelectSeat = true
 		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.Tick.ItemWorktrees {
-			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
-		}
+		claimAuxiliaryAgentSlot(p, row.Express, lane, d.RunRequest.RunID, row.ItemID, backend, "design")
 		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
@@ -466,7 +494,8 @@ func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) 
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
 		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
@@ -478,9 +507,7 @@ func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) 
 		d.SelectSeat = true
 		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.Tick.ItemWorktrees {
-			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
-		}
+		claimAuxiliaryAgentSlot(p, row.Express, lane, d.RunRequest.RunID, row.ItemID, backend, "design")
 		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
@@ -974,7 +1001,8 @@ func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pen
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, backend, seat) {
+			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
 		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
@@ -986,9 +1014,7 @@ func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pen
 		d.SelectSeat = true
 		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		stampDecisionRequest(d, d.RunRequest)
-		if p.Tick.ItemWorktrees {
-			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
-		}
+		claimAuxiliaryAgentSlot(p, row.Express, lane, d.RunRequest.RunID, row.ItemID, backend, seat)
 		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
@@ -1263,7 +1289,8 @@ func leftUndoneDecision(p *planner, row itemRow, work *pendingWork, entries []it
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
 		lane := work.Decision.LaneID
@@ -1281,9 +1308,7 @@ func leftUndoneDecision(p *planner, row itemRow, work *pendingWork, entries []it
 		d.RunRequest.ReadOnlyGroup = d.RunRequest.RunID
 		d.RunRequest.NodeID = ReasonLeftUndoneDesign
 		stampDecisionRequest(d, d.RunRequest)
-		if p.Tick.ItemWorktrees {
-			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
-		}
+		claimAuxiliaryAgentSlot(p, row.Express, lane, d.RunRequest.RunID, row.ItemID, backend, "design")
 		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
@@ -1561,8 +1586,8 @@ func filingReadDecision(p *planner, row itemRow) Decision {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if p.Tick.ItemWorktrees && !p.OrdinaryAgentSlotOpen(row.Express, false, "") {
-			d.Reason = ReasonAgentLimit
+		if !auxiliaryAgentSlotOpen(p, row.Express, backend, item.SeatScout) {
+			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
 		lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
@@ -1576,9 +1601,7 @@ func filingReadDecision(p *planner, row itemRow) Decision {
 		d.RunRequest = p.Request(row.ItemID, lane, backend)
 		d.RunRequest.NodeID = ReasonFilingRead
 		stampDecisionRequest(d, d.RunRequest)
-		if p.Tick.ItemWorktrees {
-			p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
-		}
+		claimAuxiliaryAgentSlot(p, row.Express, lane, d.RunRequest.RunID, row.ItemID, backend, item.SeatScout)
 		p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)

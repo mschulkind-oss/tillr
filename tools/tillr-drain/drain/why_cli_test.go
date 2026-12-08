@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -728,5 +729,64 @@ func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("%v output %q does not contain %q", args, string(out), want)
 		}
+	}
+}
+
+func TestWhySurfacesBindingCapReason(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := fixture(t, itemRecordSeated("first", "in-queue", "build"), itemRecordSeated("second", "in-queue", "build"))
+	ref := policyDoc(t, map[string]any{
+		"default_backend": "fixture",
+		"preference":      []string{"fixture"},
+		"max_failovers":   1,
+		"seats":           map[string]any{"build": "fixture"},
+		"backends": map[string]any{
+			"fixture": map[string]any{
+				"adapter":         "true",
+				"model":           "fixture-model",
+				"effort":          "low",
+				"timeout_seconds": 60,
+			},
+		},
+	})
+
+	// Set backend_caps["fixture"] = 1 while offering 2 lanes so the binding cap is the backend cap, not the pool cap.
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.BackendCaps, map[string]any{"fixture": 1}, "owner", time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), false); err != nil {
+		t.Fatal(err)
+	}
+	code, out := invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1,lane-2")
+	if code != 0 {
+		t.Fatalf("why text (backend cap): %d %s", code, out)
+	}
+	if !strings.Contains(string(out), "backend cap fixture (1/1)") {
+		t.Fatalf("why text output missing binding backend cap:\n%s", out)
+	}
+
+	// Switch to seat_caps["classify"] = 1 (clearing backend cap to 0): single-worker@v1 starts on the classify seat.
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.BackendCaps, map[string]any{"fixture": 0}, "owner", time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.SeatCaps, map[string]any{"classify": 1}, "owner", time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC), false); err != nil {
+		t.Fatal(err)
+	}
+	code, out = invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1,lane-2")
+	if code != 0 {
+		t.Fatalf("why text (seat cap): %d %s", code, out)
+	}
+	if !strings.Contains(string(out), "seat cap classify (1/1)") {
+		t.Fatalf("why text output missing binding seat cap:\n%s", out)
+	}
+
+	// Clear seat cap to 0 and offer 1 lane so the binding cap is the ordinary pool cap.
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.SeatCaps, map[string]any{"classify": 0}, "owner", time.Date(2026, 12, 8, 12, 2, 0, 0, time.UTC), false); err != nil {
+		t.Fatal(err)
+	}
+	code, out = invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("why text (pool cap): %d %s", code, out)
+	}
+	if !strings.Contains(string(out), "ordinary pool cap (1/1)") {
+		t.Fatalf("why text output missing binding ordinary pool cap:\n%s", out)
 	}
 }

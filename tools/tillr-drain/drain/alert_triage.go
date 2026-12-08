@@ -78,6 +78,7 @@ func (l *Loop) registerActiveTriage(runID, slot string) {
 }
 
 func (l *Loop) releaseTriageRun(runID, slot string) {
+	l.releaseAdHocCapSlot(runID)
 	l.triageMu.Lock()
 	delete(l.triageActive, runID)
 	if slot != "" {
@@ -628,7 +629,18 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 
 		seq := l.triageRT.seq.Add(1)
 		runID := fmt.Sprintf("triage-%s-%d-%d", ep.AlertID, now.UnixMilli(), seq)
+		capOK, _, capErr := l.tryAcquireAdHocCapSlot(ctx, runID, slot, ep.AlertID, backendName, item.SeatTriage, "triage")
+		if capErr != nil {
+			l.releaseTriageSlot(slot)
+			l.reportf("loop: alert triage cap check failed for %s: %v\n", ep.AlertID, capErr)
+			return
+		}
+		if !capOK {
+			l.releaseTriageSlot(slot)
+			return
+		}
 		if err := eval.ClaimTriage(ctx, ep.AlertID, runID); err != nil {
+			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			if !errors.Is(err, watch.ErrTriageAlreadyClaimed) && !errors.Is(err, watch.ErrTriageNotEligible) {
 				l.reportf("loop: alert triage claim failed for %s: %v\n", ep.AlertID, err)
@@ -641,6 +653,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		req.WorkingDir = "work"
 
 		if err := l.stageTriageBrief(ctx, wStore, ep, slot, runID, backendName, req.TimeoutMS, policy); err != nil {
+			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			dedupKey := "triage-stage-failed:" + ep.RuleID
 			itemID := l.fileTriageDefect(ctx, wStore, ep.AlertID, dedupKey,

@@ -75,6 +75,9 @@ func whyFace(args []string) int {
 		tick.Now = time.Now().UTC().Format(time.RFC3339)
 	}
 	lanesSource := ""
+	if repositorySettings.Lanes.Express > 0 {
+		tick.ExpressLimit = int(repositorySettings.Lanes.Express)
+	}
 	if *lanesArg != "" {
 		tick.AvailableLanes = whyLanes(*lanesArg, repositorySettings.Lanes.Express)
 		tick.ExpressLimit = int(max(0, repositorySettings.Lanes.Express))
@@ -276,7 +279,7 @@ func whyFace(args []string) int {
 		}{answer, drain.ReadBuildStamp()})
 	} else {
 		for _, row := range answer.Rows {
-			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, row.TableReason(), row.Mover); err != nil {
+			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, whyTableReason(row), row.Mover); err != nil {
 				break
 			}
 			if line := row.CauseLine(); line != "" {
@@ -585,4 +588,15 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 		)
 	}
 	return line
+}
+
+func whyTableReason(row drain.WhyRow) string {
+	reason := row.TableReason()
+	if row.Decision.CapHold != "" && !strings.Contains(reason, row.Decision.CapHold) {
+		if reason == "" {
+			return row.Decision.CapHold
+		}
+		return reason + ": " + row.Decision.CapHold
+	}
+	return reason
 }

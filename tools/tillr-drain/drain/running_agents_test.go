@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -1494,5 +1495,113 @@ func TestExpressIdleOrdinaryCapacityInPlanAndApply(t *testing.T) {
 			t.Fatalf("applyPlanRecorded = (ok=%v, work=%+v, err=%v), want (false, nil, nil)", ok, work, err)
 		}
 		assertOnlyDispatchDecline(t, f.storePath, before, expPlan.decision, ReasonAgentLimit)
+	})
+}
+
+func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
+	t.Parallel()
+
+	t.Run("expressAgentLimit defaults to ratio 0.5 with floor 1 and honors ExpressBonusSpec", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+
+		// Default: ceil(4 * 0.5) = 2.
+		if lim, set := l.expressAgentLimit(); !set || lim != 2 {
+			t.Fatalf("default expressAgentLimit(4 lanes) = (%d, %v), want (2, true)", lim, set)
+		}
+		// Floor 1 when ordinary_lanes = 1.
+		l.cfg.Lanes = []string{"lane-1"}
+		if lim, set := l.expressAgentLimit(); !set || lim != 1 {
+			t.Fatalf("default expressAgentLimit(1 lane) = (%d, %v), want (1, true)", lim, set)
+		}
+
+		// Save an ExpressBonusSpec ratio=0.25, floor=2 and reload via refreshExpressTarget.
+		ratio := 0.25
+		floor := 2
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.ExpressLanes, runtimeconfig.ExpressBonusSpec{
+			Mode: "ratio", Ratio: &ratio, Floor: &floor,
+		}, "owner", at, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.refreshExpressTarget(context.Background()); err != nil {
+			t.Fatalf("refreshExpressTarget(spec): %v", err)
+		}
+		l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+		if lim, set := l.expressAgentLimit(); !set || lim != 2 {
+			t.Fatalf("spec expressAgentLimit(4 lanes, ratio=0.25, floor=2) = (%d, %v), want (2, true)", lim, set)
+		}
+		l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7", "lane-8", "lane-9", "lane-10", "lane-11", "lane-12"}
+		if lim, set := l.expressAgentLimit(); !set || lim != 3 {
+			t.Fatalf("spec expressAgentLimit(12 lanes, ratio=0.25, floor=2) = (%d, %v), want (3, true)", lim, set)
+		}
+	})
+
+	t.Run("applyPlanRecorded enforces BackendCaps and SeatCaps atomically including ad-hoc extra runs", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2"}
+
+		plans := mustPlan(t, l)
+		var target plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" && isDispatch(p.decision) {
+				target, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected planned dispatch for item-a, got %+v", plans)
+		}
+		backend := target.decision.RunRequest.Backend
+		seat := target.decision.Seat
+
+		// Set backend_caps[backend] = 1 and reserve 1 ad-hoc triage run on that backend.
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.BackendCaps, map[string]any{backend: 1}, "owner", at, false); err != nil {
+			t.Fatal(err)
+		}
+		okSlot, hold, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-1", "triage-1", "alrt-1", backend, "triage", "triage")
+		if err != nil || !okSlot || hold != "" {
+			t.Fatalf("tryAcquireAdHocCapSlot(first) = (%v, %q, %v), want (true, '', nil)", okSlot, hold, err)
+		}
+		// Second ad-hoc run on same backend must be refused by the same cap check.
+		okSecond, holdSecond, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-2", "triage-2", "alrt-2", backend, "triage", "triage")
+		if err != nil || okSecond || holdSecond == "" {
+			t.Fatalf("tryAcquireAdHocCapSlot(second) = (%v, %q, %v), want (false, cap hold, nil)", okSecond, holdSecond, err)
+		}
+
+		// Atomic claim for item-a must decline with ReasonAgentLimit while triage-1 holds the backend cap.
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		gen := ""
+		before := eventCount(t, f.storePath)
+		applied, work, err := l.applyPlanRecorded(context.Background(), target, &tip, at, &gen)
+		if err != nil || applied || work != nil {
+			t.Fatalf("applyPlanRecorded under backend cap = (applied=%v, work=%+v, err=%v), want (false, nil, nil)", applied, work, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonAgentLimit)
+
+		// Release triage-1 and test SeatCaps[seat] = 1 with a post-gate review run on the same seat.
+		l.releaseAdHocCapSlot("triage-1")
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.BackendCaps, map[string]any{backend: 0}, "owner", at, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.SeatCaps, map[string]any{seat: 1}, "owner", at, false); err != nil {
+			t.Fatal(err)
+		}
+		okSeat, _, err := l.tryAcquireAdHocCapSlot(context.Background(), "pgr-1", "item-other", "item-other", "other-backend", seat, "post-gate-review")
+		if err != nil || !okSeat {
+			t.Fatalf("tryAcquireAdHocCapSlot(seat) = (%v, %v), want true", okSeat, err)
+		}
+		defer l.releaseAdHocCapSlot("pgr-1")
+
+		before = eventCount(t, f.storePath)
+		applied, work, err = l.applyPlanRecorded(context.Background(), target, &tip, at, &gen)
+		if err != nil || applied || work != nil {
+			t.Fatalf("applyPlanRecorded under seat cap = (applied=%v, work=%+v, err=%v), want (false, nil, nil)", applied, work, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonAgentLimit)
 	})
 }

@@ -10,13 +10,16 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/reopenramp"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
@@ -146,10 +149,229 @@ func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll 
 // scaleState is the loop's live-scale state: the saved express target, the target each
 // pool last acknowledged, and the gate that serializes scale-pause resumes.
 type scaleState struct {
-	express    atomic.Pointer[int]
-	mu         sync.Mutex
-	acked      map[string]int
-	reopenRamp reopenramp.Tracker
+	express            atomic.Pointer[int]
+	mu                 sync.Mutex
+	expressOverride    any
+	hasExpressOverride bool
+	acked              map[string]int
+	reopenRamp         reopenramp.Tracker
+	extraRuns          map[string]internalplanner.ActiveRun
+}
+
+// extraActiveRuns returns live agent runs tracked in-memory outside lane leases
+// (such as alert triage and post-gate review readers) for occupancy snapshots.
+func (l *Loop) extraActiveRuns() []internalplanner.ActiveRun {
+	l.scale.mu.Lock()
+	defer l.scale.mu.Unlock()
+	return l.extraActiveRunsLocked()
+}
+
+func (l *Loop) extraActiveRunsLocked() []internalplanner.ActiveRun {
+	if len(l.scale.extraRuns) == 0 {
+		return nil
+	}
+	out := make([]internalplanner.ActiveRun, 0, len(l.scale.extraRuns))
+	for _, r := range l.scale.extraRuns {
+		out = append(out, r)
+	}
+	return out
+}
+
+// tryAcquireAdHocCapSlot checks backend_caps and seat_caps against the current
+// occupancy snapshot and, when open, reserves runID in l.scale.extraRuns so
+// concurrent dispatches (planner, applyPlanRecorded, alert triage, post-gate
+// review readers) observe the slot immediately.
+func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool string) (bool, string, error) {
+	l.scale.mu.Lock()
+	defer l.scale.mu.Unlock()
+
+	if l.cfg.Store != "" && (backend != "" || seat != "") {
+		rd, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return false, "", err
+		}
+		var capHold string
+		readErr := rd.ReadTx(ctx, func(r *store.Reader) error {
+			backendCaps, seatCaps, err := runtimeconfig.ReadCapsFromReader(r)
+			if err != nil {
+				return err
+			}
+			needBackend := backend != "" && backendCaps[backend] > 0
+			needSeat := seat != "" && seatCaps[seat] > 0
+			if !needBackend && !needSeat {
+				return nil
+			}
+			works, designHistory, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			items, err := readItems(r)
+			if err != nil {
+				return err
+			}
+			snap, err := collectOccupancySnapshot(r, l.cfg.Now(), works, designHistory, expressByIDFromRows(items), l.cfg.ItemWorktrees, l.extraActiveRunsLocked())
+			if err != nil {
+				return err
+			}
+			if _, exists := snap.Runs[runID]; exists {
+				return nil
+			}
+			if needBackend && snap.ByBackend[backend] >= backendCaps[backend] {
+				capHold = fmt.Sprintf("backend cap %s (%d/%d)", backend, snap.ByBackend[backend], backendCaps[backend])
+				return nil
+			}
+			if needSeat && snap.BySeat[seat] >= seatCaps[seat] {
+				capHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, snap.BySeat[seat], seatCaps[seat])
+				return nil
+			}
+			return nil
+		})
+		_ = rd.Close()
+		if readErr != nil {
+			return false, "", readErr
+		}
+		if capHold != "" {
+			return false, capHold, nil
+		}
+	}
+
+	if l.scale.extraRuns == nil {
+		l.scale.extraRuns = map[string]internalplanner.ActiveRun{}
+	}
+	l.scale.extraRuns[runID] = internalplanner.ActiveRun{
+		RunID:   runID,
+		LaneID:  laneID,
+		ItemID:  itemID,
+		Backend: backend,
+		Seat:    seat,
+		Pool:    pool,
+	}
+	return true, "", nil
+}
+
+func (l *Loop) releaseAdHocCapSlot(runID string) {
+	if runID == "" {
+		return
+	}
+	l.scale.mu.Lock()
+	_, existed := l.scale.extraRuns[runID]
+	delete(l.scale.extraRuns, runID)
+	l.scale.mu.Unlock()
+	if existed {
+		l.signalPassWake()
+	}
+}
+
+// waitAcquireAdHocCapSlot waits until a backend/seat cap slot opens for runID or ctx ends.
+func (l *Loop) waitAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool string) (func(), error) {
+	for {
+		ok, _, err := l.tryAcquireAdHocCapSlot(ctx, runID, laneID, itemID, backend, seat, pool)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return func() { l.releaseAdHocCapSlot(runID) }, nil
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// checkAtomicBackendSeatCaps enforces backend_caps and seat_caps inside the
+// atomic claim transaction for all non-command dispatches and retries (ordinary,
+// express, conflict resolution, rewrite calls, comment desks, and mechanic runs).
+func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, designHistory map[string]*pendingWork, expressByID map[string]bool, d Decision) (capHold, waitingOn string, err error) {
+	backendCaps, seatCaps, err := runtimeconfig.ReadCapsFromReader(r)
+	if err != nil {
+		return "", "", err
+	}
+	if len(backendCaps) == 0 && len(seatCaps) == 0 {
+		return "", "", nil
+	}
+	snap, err := collectOccupancySnapshot(r, at, works, designHistory, expressByID, l.cfg.ItemWorktrees, l.extraActiveRuns())
+	if err != nil {
+		return "", "", err
+	}
+	nodes := parallelNodes(d)
+	neededByBackend := map[string]int{}
+	neededBySeat := map[string]int{}
+	for _, node := range nodes {
+		if isCommandDecision(node) {
+			continue
+		}
+		if len(nodes) > 1 && node.RunRequest != nil {
+			rec, err := terminalRecord(r, node.RunRequest.RunID)
+			if err != nil {
+				return "", "", err
+			}
+			if rec != nil {
+				continue
+			}
+		}
+		var runKey, backend, seat string
+		if node.RunRequest != nil {
+			runKey = node.RunRequest.RunID
+			backend = node.RunRequest.Backend
+			seat = node.RunRequest.Seat
+		}
+		if seat == "" {
+			seat = node.Seat
+		}
+		if seat == "" {
+			seat = d.Seat
+		}
+		if runKey != "" {
+			if _, exists := snap.Runs[runKey]; exists {
+				continue
+			}
+		}
+		if backend != "" {
+			neededByBackend[backend]++
+		}
+		if seat != "" {
+			neededBySeat[seat]++
+		}
+	}
+	backends := make([]string, 0, len(neededByBackend))
+	for b := range neededByBackend {
+		backends = append(backends, b)
+	}
+	sort.Strings(backends)
+	for _, b := range backends {
+		if cap := backendCaps[b]; cap > 0 && snap.ByBackend[b]+neededByBackend[b] > cap {
+			var runs []string
+			for _, ar := range snap.Runs {
+				if ar.Backend == b {
+					runs = append(runs, ar.RunID)
+				}
+			}
+			sort.Strings(runs)
+			return fmt.Sprintf("backend cap %s (%d/%d)", b, snap.ByBackend[b], cap), strings.Join(runs, ", "), nil
+		}
+	}
+	seats := make([]string, 0, len(neededBySeat))
+	for s := range neededBySeat {
+		seats = append(seats, s)
+	}
+	sort.Strings(seats)
+	for _, s := range seats {
+		if cap := seatCaps[s]; cap > 0 && snap.BySeat[s]+neededBySeat[s] > cap {
+			var runs []string
+			for _, ar := range snap.Runs {
+				if ar.Seat == s {
+					runs = append(runs, ar.RunID)
+				}
+			}
+			sort.Strings(runs)
+			return fmt.Sprintf("seat cap %s (%d/%d)", s, snap.BySeat[s], cap), strings.Join(runs, ", "), nil
+		}
+	}
+	return "", "", nil
 }
 
 func decisionProbeBackends(d Decision) []string {
@@ -596,24 +818,82 @@ func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) error {
 	return l.acknowledgeScale(ctx)
 }
 
+func readSavedExpressOverride(ctx context.Context, path string) (any, bool, error) {
+	s, err := store.OpenRead(ctx, path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer s.Close()
+	var ov any
+	var found bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		ov, found, rErr = runtimeconfig.ReadExpressOverrideFromReader(r)
+		return rErr
+	})
+	return ov, found, err
+}
+
 func (l *Loop) refreshExpressTarget(ctx context.Context) error {
-	count, found, err := readSavedLaneTarget(ctx, l.cfg.Store, runtimeconfig.ExpressLanes)
+	ov, found, err := readSavedExpressOverride(ctx, l.cfg.Store)
 	if err != nil {
 		return err
 	}
 	if !found {
-		if l.scale.express.Swap(nil) != nil {
+		changed := l.scale.express.Swap(nil) != nil
+		l.scale.mu.Lock()
+		if l.scale.hasExpressOverride {
+			l.scale.expressOverride = nil
+			l.scale.hasExpressOverride = false
+			changed = true
+		}
+		l.scale.mu.Unlock()
+		if changed {
 			l.signalPassWake()
 		}
 		return nil
 	}
-	if count < 0 {
-		return Usagef("invalid saved express lane count %d", count)
-	}
-	if prev := l.scale.express.Load(); prev == nil || *prev != count {
-		l.scale.express.Store(&count)
-		l.signalPassWake()
-		l.reportf("loop: express lane target is now %d\n", count)
+	switch v := ov.(type) {
+	case float64:
+		count := int(v)
+		if count < 0 {
+			return Usagef("invalid saved express lane count %d", count)
+		}
+		l.scale.mu.Lock()
+		l.scale.expressOverride = nil
+		l.scale.hasExpressOverride = false
+		l.scale.mu.Unlock()
+		if prev := l.scale.express.Load(); prev == nil || *prev != count {
+			l.scale.express.Store(&count)
+			l.signalPassWake()
+			l.reportf("loop: express lane target is now %d\n", count)
+		}
+	case int:
+		count := v
+		if count < 0 {
+			return Usagef("invalid saved express lane count %d", count)
+		}
+		l.scale.mu.Lock()
+		l.scale.expressOverride = nil
+		l.scale.hasExpressOverride = false
+		l.scale.mu.Unlock()
+		if prev := l.scale.express.Load(); prev == nil || *prev != count {
+			l.scale.express.Store(&count)
+			l.signalPassWake()
+			l.reportf("loop: express lane target is now %d\n", count)
+		}
+	default:
+		l.scale.express.Swap(nil)
+		l.scale.mu.Lock()
+		changed := !l.scale.hasExpressOverride || !reflect.DeepEqual(l.scale.expressOverride, ov)
+		l.scale.expressOverride = ov
+		l.scale.hasExpressOverride = true
+		l.scale.mu.Unlock()
+		if changed {
+			resolved, _ := l.expressAgentLimit()
+			l.signalPassWake()
+			l.reportf("loop: express lane target is now %d\n", resolved)
+		}
 	}
 	return nil
 }
@@ -630,11 +910,18 @@ func (l *Loop) scaleTarget(pool string) (int, bool) {
 // can tell the next pass saw it. It writes only when a value changed.
 func (l *Loop) acknowledgeScale(ctx context.Context) error {
 	for _, pool := range scalepause.Pools {
-		key := runtimeconfig.OrdinaryLanes
+		var saved int
+		var found bool
+		var err error
 		if pool == scalepause.Express {
-			key = runtimeconfig.ExpressLanes
+			var ov any
+			ov, found, err = readSavedExpressOverride(ctx, l.cfg.Store)
+			if err == nil && found {
+				saved, _ = runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), 0, ov, true)
+			}
+		} else {
+			saved, found, err = readSavedLaneTarget(ctx, l.cfg.Store, runtimeconfig.OrdinaryLanes)
 		}
-		saved, found, err := readSavedLaneTarget(ctx, l.cfg.Store, key)
 		if err != nil || !found {
 			if err != nil {
 				return err

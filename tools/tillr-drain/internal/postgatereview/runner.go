@@ -29,11 +29,14 @@ type WorktreeState struct {
 	Dirty bool
 }
 
-// Hooks are the loop's side of the runner. Run starts one session and returns the raw
-// verdict; Probe reads a reader's worktree; Restore puts it back to the gated head,
-// discarding every change. Readers that share one worktree see each other's changes,
-// so a taint there retries every reader that shared it.
+// Hooks are the loop's side of the runner. Acquire, when non-nil, acquires a concurrency
+// cap slot before starting a reader session and returns a release callback run when the
+// session ends; Run starts one session and returns the raw verdict; Probe reads a
+// reader's worktree; Restore puts it back to the gated head, discarding every change.
+// Readers that share one worktree see each other's changes, so a taint there retries
+// every reader that shared it.
 type Hooks struct {
+	Acquire func(ctx context.Context, s Session) (release func(), err error)
 	Run     func(ctx context.Context, s Session) ([]byte, error)
 	Probe   func(ctx context.Context, reader string) (WorktreeState, error)
 	Restore func(ctx context.Context, reader, headSHA string) error
@@ -85,7 +88,18 @@ func RunReaders(ctx context.Context, headSHA string, readers []Reader, h Hooks) 
 			go func(i int) {
 				defer wg.Done()
 				r := readers[i]
-				raw, err := h.Run(ctx, Session{Reader: r.Name, Seat: r.Seat, HeadSHA: headSHA, Brief: r.Brief, Attempt: attempt, ReadOnly: true})
+				sess := Session{Reader: r.Name, Seat: r.Seat, HeadSHA: headSHA, Brief: r.Brief, Attempt: attempt, ReadOnly: true}
+				if h.Acquire != nil {
+					release, err := h.Acquire(ctx, sess)
+					if err != nil {
+						outs[i] = attemptOut{err: err}
+						return
+					}
+					if release != nil {
+						defer release()
+					}
+				}
+				raw, err := h.Run(ctx, sess)
 				outs[i] = attemptOut{raw: raw, err: err}
 			}(i)
 		}

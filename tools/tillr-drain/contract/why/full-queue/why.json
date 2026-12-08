@@ -139,7 +139,7 @@
       "status_bucket": "ready",
       "position": "queued",
       "reason": "agent-limit",
-      "why": "agent-limit",
+      "why": "agent-limit: ordinary pool cap (1/1)",
       "class": "waits on work",
       "where": "queue",
       "mover": "drain; run-ready-a1-n1",

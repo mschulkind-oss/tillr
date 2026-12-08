@@ -138,15 +138,22 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		}
 		slotOpen := true
 		if p.Tick.ItemWorktrees {
-			slotOpen = p.OrdinaryAgentSlotOpen(row.Express, false, "")
+			slotOpen = p.AgentSlotOpenFor(row.Express, false, false, "", backend, "design")
+		} else {
+			slotOpen = p.CapCheckOpen(backend, "design", "")
 		}
 		hold := func() {
 			d.Reason = ReasonNoLane
-			if p.Tick.ItemWorktrees && !slotOpen && p.RunningAgentLimit > 0 {
+			if !slotOpen && (p.LastCapHold() != "" || (p.Tick.ItemWorktrees && p.RunningAgentLimit > 0)) {
 				d.Reason = ReasonAgentLimit
-				d.DeferredBy = activeOrdinaryAgentSummary(p.ActiveOrdinaryAgents)
+				d.CapHold = p.LastCapHold()
+				if deferred := p.LastCapDeferred(); deferred != "" {
+					d.DeferredBy = deferred
+				} else {
+					d.DeferredBy = activeOrdinaryAgentSummary(p.ActiveOrdinaryAgents)
+				}
 			}
-			if interrupted {
+			if interrupted && p.LastCapHold() == "" {
 				d.Reason, d.DeferredBy = ReasonConflictDesign, c.DesignRunID
 			}
 		}
@@ -176,7 +183,13 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			d.RunRequest = p.Request(row.ItemID, lane, backend)
 			stampDecisionRequest(d, d.RunRequest)
 			if p.Tick.ItemWorktrees {
-				p.ClaimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+				p.ClaimAgentSlotFor(row.Express, false, false, lane, d.RunRequest.RunID, row.ItemID, backend, "design")
+			} else {
+				pool := "ordinary"
+				if row.Express || isExpressLane(lane) {
+					pool = "express"
+				}
+				p.ClaimCapSlot(backend, "design", lane, row.ItemID, pool, d.RunRequest.RunID)
 			}
 			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
