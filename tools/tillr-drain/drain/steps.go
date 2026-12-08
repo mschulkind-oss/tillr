@@ -1503,6 +1503,11 @@ func (s *ProcessSteps) Verdict(ctx context.Context, candidate Candidate, verdict
 		return err
 	}
 	defer release()
+	if s.Store != "" {
+		// Hold the loop's repeating writers off the store's write lock while
+		// the verdict child writes its judgment (claim_gate.go).
+		defer claimGateFor(s.Store).begin()()
+	}
 	// The store is passed explicitly because the verdict program records against the item's
 	// frozen criteria, and it must read the same store the loop planned from: a verdict
 	// recorded into a default path the loop never touched is a verdict nobody will find.

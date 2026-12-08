@@ -546,7 +546,7 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if errors.Is(stageErr, errItemFaultHeld) {
 		return nil
 	}
-	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || store.IsBusy(stageErr) {
+	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || isStoreBusyError(stageErr) {
 		return stageErr
 	}
 	if l.cfg.Store == "" {
@@ -590,7 +590,7 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	}
 	code := ExitCode(failure)
 	if ctx.Err() != nil || stoppedByOperator(ctx, failure) || errors.Is(failure, context.Canceled) ||
-		errors.Is(failure, errRestartPending) || store.IsBusy(failure) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
+		errors.Is(failure, errRestartPending) || isStoreBusyError(failure) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
 		return failure
 	}
 	if terminal := asItemTerminal(failure); terminal != nil {

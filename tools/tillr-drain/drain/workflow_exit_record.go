@@ -669,3 +669,49 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 	}
 	return err
 }
+
+func isExaminationStoreBusyDetail(detail string) bool {
+	if !strings.HasPrefix(detail, ActionJudge+": ") && !strings.HasPrefix(detail, ActionSettle+": ") {
+		return false
+	}
+	return isStoreBusyDetail(detail)
+}
+
+// releaseExaminationBusySettleFaults clears settle-failed holds written before
+// holdExaminationFailure recognized subprocess SQLITE_BUSY / database-is-locked
+// errors (such as `tillr-item` exiting 5 from the verdict program) as transient
+// store contention, so the item re-examines and settles without operator action.
+func (l *Loop) releaseExaminationBusySettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason != ReasonSettleFailed || !isExaminationStoreBusyDetail(f.Detail) {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: transient store contention during examination is retried automatically\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
+}

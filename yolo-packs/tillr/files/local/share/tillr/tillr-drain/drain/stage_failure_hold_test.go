@@ -477,3 +477,84 @@ func TestExaminationSQLiteBusyReturnsBusyWithoutSettleFailedHold(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A SQLITE_BUSY error reported in a child process exit message (such as the verdict
+// program exiting 5 with "database is locked (5) (SQLITE_BUSY)") is also transient store
+// contention: holdExaminationFailure returns the busy error without recording settle-failed.
+func TestExaminationSubprocessSQLiteBusyReturnsBusyWithoutSettleFailedHold(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	d := Decision{
+		ItemID:     "item-a",
+		LaneID:     "lane-1",
+		RunRequest: &run.Request{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1"},
+	}
+	verdictBusyErr := Externalf("the verdict program answered exit 5 for item-a (pass): tillr-item: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)")
+	holdErr := loop.holdExaminationFailure(context.Background(), d, &pendingWork{Decision: d}, ActionJudge, verdictBusyErr)
+	if !isStoreBusyError(holdErr) {
+		t.Fatalf("holdExaminationFailure(verdict SQLITE_BUSY) = %v, want isStoreBusyError without holding", holdErr)
+	}
+	settleBusyErr := Externalf("the verdict program answered exit 5 for item-a (pass): tillr-item: store: WAL locking protocol")
+	holdSettleErr := loop.holdExaminationFailure(context.Background(), d, &pendingWork{Decision: d}, ActionSettle, settleBusyErr)
+	if !isStoreBusyError(holdSettleErr) {
+		t.Fatalf("holdExaminationFailure(settle locking protocol) = %v, want isStoreBusyError without holding", holdSettleErr)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("holdExaminationFailure recorded fault %+v for verdict SQLITE_BUSY", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// releaseExaminationBusySettleFaults automatically clears pre-fix settle-failed holds
+// written when an examination child process (such as the verdict program) exited with
+// SQLITE_BUSY, while leaving run-start SQLITE_BUSY holds and unrelated settle-failed
+// holds intact.
+func TestReleaseExaminationBusySettleFaultsClearsVerdictBusyHoldAndKeepsUnrelated(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a", "item-b", "item-c")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	ctx := context.Background()
+	if err := loop.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, "judge: the verdict program answered exit 5 for item-a (pass): tillr-item: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-b1", LaneID: "lane-2"}, ReasonSettleFailed, "run: tillr-run exec could not run run-b1: exit status 5: tillr-run: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.holdItemFault(ctx, Candidate{ItemID: "item-c", RunID: "run-c1", LaneID: "lane-3"}, ReasonSettleFailed, "judge: unrelated settlement failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.releaseExaminationBusySettleFaults(ctx); err != nil {
+		t.Fatalf("releaseExaminationBusySettleFaults: %v", err)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("item-a settle-failed hold was not cleared: %+v", faults["item-a"])
+		}
+		if _, ok := faults["item-b"]; !ok {
+			t.Fatal("item-b run-start SQLITE_BUSY hold was unexpectedly cleared")
+		}
+		if _, ok := faults["item-c"]; !ok {
+			t.Fatal("item-c unrelated settle-failed hold was unexpectedly cleared")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1489,7 +1489,7 @@ func (l *Loop) applyPlanTrunk(ctx context.Context, p plannedApplication, mainSHA
 		}
 		return false, nil, nil
 	}
-	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !store.IsBusy(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
+	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
 		reason := ReasonSettleFailed
 		if isDispatch(p.decision) {
 			reason = ReasonStageFailed
@@ -3562,7 +3562,7 @@ plans:
 		}
 		if d.Action == ActionHold {
 			if err := l.releasePathHeldCandidate(ctx, p); err != nil {
-				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !store.IsBusy(err) && d.ItemID != "" && l.cfg.Store != "" {
+				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && d.ItemID != "" && l.cfg.Store != "" {
 					if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "clean up: "+err.Error()); holdErr == nil {
 						continue
 					}
@@ -3988,7 +3988,7 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		}
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
 		if stageErr != nil {
-			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || store.IsBusy(stageErr) {
+			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || isStoreBusyError(stageErr) {
 				result.StopItemID, result.StopStep = d.ItemID, "stage"
 				return false, false, stageErr
 			}

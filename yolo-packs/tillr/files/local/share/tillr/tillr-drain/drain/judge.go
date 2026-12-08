@@ -1794,6 +1794,15 @@ func judgeBackendFailure(c Candidate, rec run.Record, log string) bool {
 	return rec.Backend != "command" && (c.Evaluator == nil || rec.State == run.StateFailedToStart) && isBackendFailure(rec, log)
 }
 
+func isStoreBusyDetail(msg string) bool {
+	for _, words := range []string{"locking protocol", "database is locked", "SQLITE_BUSY"} {
+		if strings.Contains(msg, words) {
+			return true
+		}
+	}
+	return false
+}
+
 func isStoreBusyError(err error) bool {
 	if err == nil {
 		return false
@@ -1801,13 +1810,7 @@ func isStoreBusyError(err error) bool {
 	if store.IsBusy(err) {
 		return true
 	}
-	msg := err.Error()
-	for _, words := range []string{"locking protocol", "database is locked", "SQLITE_BUSY"} {
-		if strings.Contains(msg, words) {
-			return true
-		}
-	}
-	return false
+	return isStoreBusyDetail(err.Error())
 }
 
 func waitJudgeStoreBusy(ctx context.Context, op func() error) error {

@@ -1396,7 +1396,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 				result.Detail = "the loop was asked to stop"
 				return nil
 			}
-			if store.IsBusy(err) && ctx.Err() == nil {
+			if isStoreBusyError(err) && ctx.Err() == nil {
 				l.reportf("loop: store busy during pass; will retry on a later pass: %v\n", err)
 				l.recordBusyWrite("pass", time.Since(passStart), l.cfg.Now())
 				delay := l.cfg.BackoffBase
