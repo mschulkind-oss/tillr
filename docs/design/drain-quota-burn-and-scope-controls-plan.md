@@ -4,8 +4,8 @@ status: draft
 stage: DESIGN
 updated: 2026-12-07
 tags: [plan, seed, drain, quota, concurrency, intake]
-summary: "Seed of code locations surfaced during the 2026-12-07 quota-burn diagnosis; not a hand-off artifact until OQ-QB1 through OQ-QB5 are ruled and a planner completes the plan against HEAD."
-next: "Wait for owner rulings on OQ-QB1 through OQ-QB5 in drain-quota-burn-and-scope-controls.md, then hand this seed to a planner to build the full implementation plan."
+summary: "Seed of code locations surfaced during the 2026-12-07 quota-burn diagnosis; ready for a planner to complete against HEAD now that OQ-QB1 through OQ-QB5 are settled."
+next: "Complete this seed into an implementation plan for Controls 1 through 4 against HEAD."
 depends-on:
   - drain-quota-burn-and-scope-controls.md#OQ-QB1
   - drain-quota-burn-and-scope-controls.md#OQ-QB2
@@ -18,7 +18,7 @@ vantage:
 
 # Drain quota-burn and scope controls: companion plan seed
 
-**Status:** 2026-12-07. Seeded during design; not a hand-off, and incomplete until [`drain-quota-burn-and-scope-controls.md`](./drain-quota-burn-and-scope-controls.md) is accepted. On every behavior question, the design document wins.
+**Status:** 2026-12-07. Seeded during design; [`drain-quota-burn-and-scope-controls.md`](./drain-quota-burn-and-scope-controls.md) is now accepted ([`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1) through [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) settled in its [Decision Ledger](./drain-quota-burn-and-scope-controls.md#decision-ledger)), so this seed is ready for a planner to turn into a full implementation plan. On every behavior question, the design document wins.
 
 > **In short.** This seed parks the exact Go packages, symbols, and file paths surfaced while diagnosing the 2026-12-07 quota burn at commit `4b411e36`, so a planner does not have to rediscover them once [`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1) through [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) are settled.
 

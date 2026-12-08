@@ -1,11 +1,11 @@
 ---
 title: "Why a scoped drain burned two five-hour quotas, and the four controls that stop it"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-07
 tags: [design, drain, quota, concurrency, intake, designer, agy]
-summary: "Post-incident diagnosis of a 124.1M-token drain burn across two five-hour quota wipes (three landings) and the four control boundaries that close scope leaks, concurrency accounting gaps, unnecessary design escalations, and retry churn."
-next: "Rule OQ-QB1 through OQ-QB5 so a planner can turn the companion seed into build slices for controls 1 to 4; keep agy quota detection deferred until those four ship."
+summary: "Post-incident diagnosis of a 124.1M-token drain burn across two five-hour quota wipes (three landings) and the four settled control boundaries that close scope leaks, concurrency accounting gaps, unnecessary design escalations, and retry churn."
+next: "Complete the companion plan seed and implement Controls 1 through 4 in order; keep Control 5 (agy quota detection) deferred until Controls 1 through 4 land."
 vantage:
   status-chip: true
 ---
@@ -24,9 +24,9 @@ vantage:
 
 **Start at:** [Section 2](#2-measured-incident-evidence-2026-12-07) for the measured burn, then [Sections 3 through 6](#3-control-1-one-scope-gate-and-separate-system-filings) for the four controls.
 
-**Needs your ruling:** [OQ-QB1](#OQ-QB1), [OQ-QB2](#OQ-QB2), [OQ-QB3](#OQ-QB3), [OQ-QB4](#OQ-QB4), [OQ-QB5](#OQ-QB5).
+**Needs your ruling:** None. All five questions ([`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5)) were settled by the owner on 2026-12-07 in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Companion plan seed](./drain-quota-burn-and-scope-controls-plan.md) (seed only; holds code locations surfaced during diagnosis and waits on [`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5)), [the roadmap](../tillr/roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
+**Reads with:** [Companion plan seed](./drain-quota-burn-and-scope-controls-plan.md) (seed holding code locations surfaced during diagnosis, now unblocked for planning), [the roadmap](../tillr/roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
 
 ---
 
@@ -94,8 +94,9 @@ At 10:33 AM EST, the operator started the drain with all six intake sources enab
 
 - **Pure scope decision before every dispatch.** The planner evaluates the scope filter before any item-level decision: fresh starts, next workflow nodes, conflict resolution, rewrite calls, split calls, filing reads, and repeated-failure retries. When the filter is empty or unset, all intake sources are admitted. When the filter is set and an item's intake source is not in the list, the planner records a scope-paused hold reason and starts no new run on any seat.
 - **In-flight runs finish and park.** Tightening the scope filter never kills an already-running process. When that run finishes, any follow-on step for the same item checks the scope filter and parks until the scope includes its source again.
-- **System-filed items carry their own intake source.** Alert routing, alert triage, outside-work triage, and routine hold defects stamp a dedicated system intake source rather than `request` ([OQ-QB1](#OQ-QB1)). Heavy-repair items carry an explicit source and obey the scope filter rather than bypassing it silently ([OQ-QB2](#OQ-QB2)).
-- **Existing store rows on ship day.** Existing items with `intake_source = "request"` keep their stored source; existing `heavy-repair-*` items with an empty intake source are treated as generated or safety-repair work according to [OQ-QB2](#OQ-QB2).
+- **System-filed items carry their own `alert-triage` intake source ([`OQ-QB1`](#OQ-QB1)).** Alert routing, alert triage, outside-work triage, and routine hold defects stamp `intake_source = "alert-triage"` rather than `"request"`, so `"request"` means human and whale requests only.
+- **Pause `heavy-repair-*` and `alrt-*` triage by default when scoped, with manual per-item unpause ([`OQ-QB2`](#OQ-QB2)).** Whenever `dispatch_intake_sources` is restricted, both `heavy-repair-*` items and `alrt-*` triage pause by default unless their source is explicitly included. An operator or agent may manually unpause an individual paused item (or individual triage run) without widening the drain's global `dispatch_intake_sources` filter.
+- **Existing store rows on ship day.** Existing items with `intake_source = "request"` keep their stored source; existing `heavy-repair-*` items with an empty intake source are treated as `generated` and pause under a restricted scope unless manually unpaused.
 - **Forbidden behavior.** No dispatch path may silently default a system-filed item to `request` or exempt a generated item from an active scope filter.
 - **Observable done state.** When an operator restricts the scope to `request`, `tillr-drain why` reports every excluded item as held by scope, zero generated or alert-triage runs start after the change, and newly filed alert defects display their dedicated intake source.
 
@@ -115,7 +116,7 @@ The operator set the ordinary lane limit to 3. Live agent concurrency still peak
 ### Target behavior
 
 - **Count active agents by live lease, never by item state.** Any live run lease or active node run occupies a concurrency slot even when its item is `blocked`. Counting separates the pure occupancy snapshot (all active leases grouped by pool, backend, and seat) from the claim shell, which re-checks limits atomically inside the claim transaction.
-- **Enforce caps across every dispatch path.** Every path that starts a model process, including ordinary work, express work, conflict resolution, rewrite calls, post-gate review readers, alert triage, comment desks, and mechanic runs, checks the configured per-backend, per-seat, and global caps before claiming a slot ([OQ-QB3](#OQ-QB3)). When a cap is `0` or unset, that specific cap imposes no extra ceiling beyond the global cap.
+- **Normal lanes plus configurable bonus express capacity, bounded by per-backend and per-seat caps ([`OQ-QB3`](#OQ-QB3)).** Do not impose an over-constrained global cap that forces `ordinary_lanes` and `express` to compete for one shared pool. Keep normal work governed by `ordinary_lanes` with extra bonus capacity on top for `express` work, where express capacity is configurable as a ratio of `ordinary_lanes`, a fixed count, or a floor (defaulting to a ratio with a floor of 1 so operators do not have to recalculate express slots manually when scaling `ordinary_lanes`). Across every dispatch path, including ordinary work, express work, conflict resolution, rewrite calls, post-gate review readers, alert triage, comment desks, and mechanic runs, enforce `BackendCaps` and `SeatCaps` at both planning time and atomic claim time. When a backend or seat cap is `0` or unset, that cap imposes no ceiling beyond the pool's own limit.
 - **Staged ramp-up after backend closure.** When a backend reopens after a quota or infrastructure closure, the loop admits at most 1 probe run for that backend until that probe exits cleanly (or for a default 60-second cool-in window if the probe is still running and healthy), before opening the remaining capacity.
 - **Existing leases on ship day.** Active leases already in the store when the loop restarts are counted immediately on the first pass.
 - **Forbidden behavior.** The loop must never launch more simultaneous processes on a backend than its configured cap, and must never drop a live process from concurrency counts because its item is `blocked`.
@@ -143,10 +144,10 @@ Three execution traps compounded the spend:
 
 ### Target behavior
 
-- **Clean filing templates and bounded escalation.** System alert templates never emit commands forbidden by the deny list. Generated items that cannot be amended or split never dispatch to design conflict resolution; instead, they surface a structured hold for the whale or owner. Mechanical wording and criterion-splitting rewrites stay off the design seat according to [OQ-QB4](#OQ-QB4).
+- **Clean filing templates and bounded escalation ([`OQ-QB4`](#OQ-QB4)).** System alert templates never emit commands forbidden by the deny list, and filing-time validation rejects deny-list boilerplate immediately instead of letting it reach an agent. Generated items that cannot be amended or split never dispatch to design conflict resolution; instead, they surface a structured hold for the whale or owner. Mechanical request-wording rewrites (`F6`, `F7`, `F3`) route to `plan` or `build`, reserving `design` for genuine architectural conflicts or `docs/design/` edits.
 - **Conservative feature promotion.** Request category classification requires positive feature signals (or an explicit feature category flag) before promoting a request onto the design seat. Unrecognized imperative bugfix titles default to build-tier work.
 - **Conditional `LEFT-UNDONE:` and truthful filing-read checks.** The worker brief renders `LEFT-UNDONE:` instructions only for items that carry request words and can legally accept partial-completion records. The filing-read gate checks whether a completed filing-read record exists, not merely whether any earlier run attempt exists.
-- **Default per-run ceilings.** Every build and design workflow node carries an explicit default wall timeout and, where the backend adapter supports it, turn or token ceilings ([OQ-QB5](#OQ-QB5)). When a run hits its ceiling, the runner stops the process cleanly, preserves any committed work on the lane branch, records a budget-exhausted outcome, and lets the retry circuit breaker decide the next step.
+- **Default per-run ceilings ([`OQ-QB5`](#OQ-QB5)).** Every build and design workflow node carries a default 15-minute wall timeout (900,000 ms) and, where the backend adapter supports it, turn or token ceilings. When a run hits its ceiling, the runner stops the process cleanly, preserves any committed work on the lane branch, records a budget-exhausted outcome, and lets the retry circuit breaker decide the next step.
 - **Forbidden behavior.** Never promote an unrecognized short bugfix to `design` by default, never tell a generated-item worker to emit `LEFT-UNDONE:`, and never skip filing-read after a failed attempt that recorded no result.
 - **Observable done state.** Small imperative bugfixes classify onto `build`, generated-item briefs omit `LEFT-UNDONE:`, failed filing-read runs retry filing-read rather than leaking into `build`, and any runaway run stops at its configured ceiling with a recorded budget outcome.
 
@@ -162,7 +163,7 @@ Three execution traps compounded the spend:
 
 ### Target behavior
 
-- **Per-item circuit breaker.** Identical-repeat detection stays as the fast path. On top of it, a per-item circuit breaker tracks failed attempts and cumulative tokens per item generation (resetting only when the operator or whale explicitly retries or amends the item) and escalates to the whale once the limit in [OQ-QB5](#OQ-QB5) trips.
+- **Per-item circuit breaker ([`OQ-QB5`](#OQ-QB5)).** Identical-repeat detection stays as the fast path. On top of it, a per-item circuit breaker tracks failed attempts and cumulative tokens per item generation (resetting only when the operator or whale explicitly retries or amends the item) and escalates to `whale` after 4 failed attempts or 15M cumulative tokens.
 - **Accurate trunk-red acquittal and no-op hashing.** When a base replay confirms that every failing check was already red on trunk, an accompanying gate-wrapper timeout does not block trunk-red acquittal. A no-op refusal hashes its refusal detail alongside the worktree state so repeated no-op failures trigger identical-repeat detection without resetting the workflow back to `classify`.
 - **Dialect-aware liveness watchdog.** Streaming backends keep the byte-stream silence watchdog (default 15 minutes of no log output). Buffered-envelope backends disable byte-stream silence and instead check process liveness (new commits, progress events, or active CPU time) bounded by the explicit per-run wall timeout from [Section 5](#5-control-3-strict-design-seat-admission-and-per-run-ceilings).
 - **Forbidden behavior.** Never kill a buffered-envelope run solely because `run.log` has 0 bytes while the process is active and within its wall timeout, and never loop past the circuit-breaker ceiling without escalating.
@@ -186,7 +187,7 @@ Because fast exit-3 failures burned less than 0.4M tokens total, this work waits
 
 - Changing `agy` CLI flags or external subscription quota tiers.
 - Redesigning `tillr-watch` alert rules themselves (only how their filings enter drain scope and templates).
-- Implementing code in this design pass; implementation waits for rulings on [`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5) and planner completion of the [companion seed](./drain-quota-burn-and-scope-controls-plan.md).
+- Implementing code in this design pass; implementation proceeds from the [companion seed](./drain-quota-burn-and-scope-controls-plan.md) now that [`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5) are settled.
 
 ### Risks and mitigations
 
@@ -208,77 +209,16 @@ Because fast exit-3 failures burned less than 0.4M tokens total, this work waits
 
 ## 9. Open questions
 
-1. 💬 **OQ-QB1: Should auto-filed alert and triage items use a distinct `intake_source` instead of `"request"`?**
+None. All five questions ([`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5)) were settled by the owner on 2026-12-07 and are recorded in the [Decision Ledger](#decision-ledger).
 
-   Today alert routing and alert triage file items with `intake_source = "request"`, so narrowing the scope filter to `"request"` still spent 38.2M tokens on alert investigations and triage defects.
+---
 
-   - **Option A: Dedicated `alert-triage` intake source.** Stamp system-filed alert and triage items with `alert-triage` so `"request"` means human and whale requests only.
-   - **Option B: Keep `"request"` and add a second `filed_by` filter.** Keep one intake source and require operators to configure two separate scope axes.
+## Decision Ledger
 
-   <!-- vantage: question id=OQ-QB1 leaning="Option A: add a dedicated alert-triage intake source so dispatch_intake_sources stays one clean axis and human requests never mix with auto-filed alert work." -->
-
-   _Leaning:_ Option A: add a dedicated `alert-triage` intake source so `dispatch_intake_sources` stays one clean axis and human requests never mix with auto-filed alert work.
-
-   **Answer:**
-
-   > _(empty, fill in when decided)_
-
-2. 💬 **OQ-QB2: When `dispatch_intake_sources` is restricted, should `heavy-repair-*` and `alrt-*` triage pause by default?**
-
-   Today both bypass `dispatch_intake_sources` unconditionally (`heavy-repair-*` is exempted as a safety repair, and alert triage never checks scope).
-
-   - **Option A: Pause both when any scope filter is active.** Neither `heavy-repair-*` nor alert triage runs unless explicitly included in `dispatch_intake_sources`.
-   - **Option B: Keep red-trunk `trunk-fixer` exempt, but pause `heavy-repair-*` and `alrt-*` triage.** Allow genuine red-trunk recovery while gating heavy-proof repairs and alert triage behind `dispatch_intake_sources`.
-
-   <!-- vantage: question id=OQ-QB2 leaning="Option B: keep genuine trunk-fixer items exempt only when trunk is red, and gate heavy-repair-* and alrt-* triage behind dispatch_intake_sources." -->
-
-   _Leaning:_ Option B: keep genuine `trunk-fixer` items exempt only when trunk is red, and gate `heavy-repair-*` and `alrt-*` triage behind `dispatch_intake_sources`.
-
-   **Answer:**
-
-   > _(empty, fill in when decided)_
-
-3. 💬 **OQ-QB3: Should `ordinary_lanes` be a hard global ceiling (with `express` sharing it), or should `BackendCaps` and `SeatCaps` plus an explicit global cap govern concurrency?**
-
-   Today `ordinary_lanes = 3` and `[lanes] express = 3` stack to 6, and post-gate review, alert triage, and conflict design stack higher still (peaking at 9).
-
-   - **Option A: Enforce `BackendCaps`, `SeatCaps`, and an explicit global active-agent ceiling across every dispatch path.** Keep separate ordinary and express targets while enforcing hard global, backend, and seat ceilings everywhere (including conflict design, post-gate review, and triage).
-   - **Option B: Make `express` share `ordinary_lanes` instead of adding extra slots.** Express items preempt ordinary slots rather than expanding total concurrency.
-
-   <!-- vantage: question id=OQ-QB3 leaning="Option A: wire BackendCaps and SeatCaps across every dispatch path (including conflict-design, postgatereview, and triage) and add an explicit global active-agent ceiling." -->
-
-   _Leaning:_ Option A: wire `BackendCaps` and `SeatCaps` across every dispatch path (including conflict-design, post-gate review, and triage) and add an explicit global active-agent ceiling.
-
-   **Answer:**
-
-   > _(empty, fill in when decided)_
-
-4. 💬 **OQ-QB4: Which `rewrite-call` findings should escalate to `design` instead of running on a cheaper seat or failing fast at filing time?**
-
-   In the 2026-12-07 incident, 12.1M of 19.8M `rewrite-call-design` tokens went to mechanical criterion-splitting (`F6`) and deny-list boilerplate (`F7`) rewrites with no `docs/design/` edits.
-
-   - **Option A: Route mechanical request-wording rewrites (`F6`, `F7`, `F3`) to `plan` or `build` and validate boilerplate at filing time.** Reserve `design` for architectural conflicts or `docs/design/` edits.
-   - **Option B: Keep `design` only when `filing-read` flags an architectural contradiction, and fail fast on deny-list boilerplate at filing time.**
-
-   <!-- vantage: question id=OQ-QB4 leaning="Option A combined with filing-time boilerplate validation: reserve design for genuine architectural conflicts and let plan or build handle mechanical criterion rewrites." -->
-
-   _Leaning:_ Option A combined with filing-time boilerplate validation: reserve `design` for genuine architectural conflicts and let `plan` or `build` handle mechanical criterion rewrites.
-
-   **Answer:**
-
-   > _(empty, fill in when decided)_
-
-5. 💬 **OQ-QB5: What default per-run wall timeout and per-item circuit breaker should ship?**
-
-   Today workflow nodes have no `timeout_ms` and items have no attempt or token cap, letting single runs hit 15.1M tokens and single items loop 13 times (23.9M tokens).
-
-   - **Option A: 15-minute default node wall timeout plus a per-item circuit breaker of 4 failed attempts or 15M cumulative tokens escalating to `whale`.** Buffered-envelope backends use liveness checks bounded by the wall timeout instead of byte-stream silence.
-   - **Option B: Attempt cap only (no token cap) plus a 20-minute default node wall timeout.**
-
-   <!-- vantage: question id=OQ-QB5 leaning="Option A: a 15-minute default node wall timeout (with buffered-dialect liveness) plus a per-item circuit breaker of 4 failed attempts or 15M cumulative tokens escalating to whale." -->
-
-   _Leaning:_ Option A: a 15-minute default node wall timeout (with buffered-dialect liveness) plus a per-item circuit breaker of 4 failed attempts or 15M cumulative tokens escalating to `whale`.
-
-   **Answer:**
-
-   > _(empty, fill in when decided)_
+| ID | Provenance & Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-QB1"></a>[`OQ-QB1`](#OQ-QB1) | **Owner ruling.** Add a dedicated `alert-triage` intake source for system-filed alert and triage items so `"request"` means human and whale requests only: *"Option A: add a dedicated alert-triage intake source so dispatch_intake_sources stays one clean axis and human requests never mix with auto-filed alert work."* | 2026-12-07 | [Section 3](#3-control-1-one-scope-gate-and-separate-system-filings) | No |
+| <a id="OQ-QB2"></a>[`OQ-QB2`](#OQ-QB2) | **Owner ruling.** Pause both `heavy-repair-*` and `alrt-*` triage by default when `dispatch_intake_sources` is restricted, while allowing an operator or agent to manually unpause individual items or runs: *"A by default, but allow individually unpausign those manually (by agent)"* | 2026-12-07 | [Section 3](#3-control-1-one-scope-gate-and-separate-system-filings) | No |
+| <a id="OQ-QB3"></a>[`OQ-QB3`](#OQ-QB3) | **Owner ruling.** Do not impose an over-constrained global cap merging ordinary and express work; keep normal `ordinary_lanes` work plus extra bonus capacity on top for `express` (configurable as a ratio, fixed count, or floor) while enforcing `BackendCaps` and `SeatCaps` and live-lease accounting everywhere: *"Having an overall limit seems over constrained. I like to think of it as like the normal work and then the extra capacity bonus on top. For Express work, although I guess. it's annoying and we can give either percent or. a fixed number, some sort of function, I guess, leave it to be configurable either way as a default so we don't have to calculate express. And I guess overestimating express isn't terrible because you just really shouldn't be using them. They can almost be uncapped. So I guess it should be a ratio either way. Pick two of the variables that work.Or it should allow a ratio but also a fixed number or a floor number or anything like that."* | 2026-12-07 | [Section 4](#4-control-2-truthful-concurrency-accounting-and-reopen-ramp-up) | No |
+| <a id="OQ-QB4"></a>[`OQ-QB4`](#OQ-QB4) | **Owner ruling.** Route mechanical request-wording rewrites (`F6`, `F7`, `F3`) to `plan` or `build`, validate boilerplate at filing time, and reserve `design` for genuine architectural conflicts: *"Option A combined with filing-time boilerplate validation: reserve design for genuine architectural conflicts and let plan or build handle mechanical criterion rewrites."* | 2026-12-07 | [Section 5](#5-control-3-strict-design-seat-admission-and-per-run-ceilings) | No |
+| <a id="OQ-QB5"></a>[`OQ-QB5`](#OQ-QB5) | **Owner ruling.** Ship a 15-minute default node wall timeout (with buffered-dialect liveness replacing byte-stream silence) plus a per-item circuit breaker of 4 failed attempts or 15M cumulative tokens escalating to `whale`: *"Option A: a 15-minute default node wall timeout (with buffered-dialect liveness) plus a per-item circuit breaker of 4 failed attempts or 15M cumulative tokens escalating to whale."* | 2026-12-07 | [Section 5](#5-control-3-strict-design-seat-admission-and-per-run-ceilings), [Section 6](#6-control-4-per-item-retry-circuit-breaker-and-dialect-aware-liveness) | No |
