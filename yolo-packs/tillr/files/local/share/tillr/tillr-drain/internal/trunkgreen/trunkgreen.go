@@ -63,13 +63,13 @@ func Read(laneDir string) (Status, bool, error) {
 	return st, true, nil
 }
 
-// Reset removes <lane>/trunk-green.json and any staged-unproved marker on fresh
+// Reset removes <lane>/trunk-green.json, <lane>/trunk-overlap.json, and any staged-unproved marker on fresh
 // item staging so stale notices never leak across items.
 func Reset(laneDir string) error {
 	if laneDir == "" {
 		return nil
 	}
-	for _, name := range []string{FileName, UnprovedMarkerFile} {
+	for _, name := range []string{FileName, OverlapFileName, UnprovedMarkerFile} {
 		if err := os.Remove(filepath.Join(laneDir, name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}

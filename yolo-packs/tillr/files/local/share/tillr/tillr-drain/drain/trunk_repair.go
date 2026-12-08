@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,6 +140,257 @@ func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error
 				return ctx.Err()
 			}
 			l.reportf("loop: trunk-green evaluation for %s (%s): %v\n", row.laneID, row.itemID, err)
+		}
+	}
+	return l.refreshLanesTrunkOverlap(ctx, mainSHA)
+}
+
+func isReadOnlyOverlapSeat(seat string) bool {
+	switch strings.TrimSpace(seat) {
+	case "scout", "review", "classify", "compliance", "triage", "test-run":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeTrunkBranchRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "refs/") {
+		return ref
+	}
+	return "refs/heads/" + ref
+}
+
+func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) error {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	type writingLane struct {
+		laneID   string
+		runID    string
+		itemID   string
+		laneDir  string
+		worktree string
+		baseSHA  string
+	}
+	type landedEntry struct {
+		seq          int64
+		itemID       string
+		trunkBefore  string
+		trunkAfter   string
+		changedPaths []string
+	}
+	var lanes []writingLane
+	var landings []landedEntry
+	trunkRefNorm := normalizeTrunkBranchRef(l.trunkRef())
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`
+			SELECT l.lane_id, COALESCE(l.run_id, ''), COALESCE(r.item_id, ''), COALESCE(r.state, ''), COALESCE(r.seat, ''),
+			       EXISTS(SELECT 1 FROM read_only_runs ro WHERE ro.run_id = l.run_id AND ro.settled = 0)
+			FROM lanes l
+			LEFT JOIN runs r ON l.run_id = r.run_id
+			WHERE l.state = ?
+			ORDER BY l.lane_id`, LaneStateLeased)
+		if err != nil {
+			return readFailure(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var laneID, runID, itemID, runState, seat string
+			var isRO int
+			if err := rows.Scan(&laneID, &runID, &itemID, &runState, &seat, &isRO); err != nil {
+				return readFailure(err)
+			}
+			if laneID == "" || itemID == "" || isRO != 0 || isReadOnlyOverlapSeat(seat) {
+				continue
+			}
+			if runState != "" && runState != "running" {
+				continue
+			}
+			if IsTrunkFixer(itemID) || IsRemoteSyncItem(itemID) {
+				continue
+			}
+			if l.laneForkTarget(laneID) != "" {
+				continue
+			}
+			laneDir := l.laneDirPath(laneID)
+			if _, statErr := os.Stat(filepath.Join(laneDir, TargetFile)); statErr == nil {
+				continue
+			}
+			worktree := l.laneTarget(laneID)
+			if info, statErr := os.Stat(worktree); statErr != nil || !info.IsDir() {
+				continue
+			}
+			baseSHA := l.laneFile(laneID, ItemBaseSHAFile)
+			if baseSHA == "" {
+				baseSHA = l.laneFile(laneID, BaseSHAFile)
+			}
+			if runID != "" {
+				if rb, ok, rbErr := trunkgreen.ReadRebasedBase(run.DurableDir(laneDir, runID)); rbErr == nil && ok && strings.TrimSpace(rb.EffectiveBaseSHA) != "" {
+					baseSHA = strings.TrimSpace(rb.EffectiveBaseSHA)
+				}
+			}
+			if baseSHA == "" {
+				continue
+			}
+			lanes = append(lanes, writingLane{
+				laneID:   laneID,
+				runID:    runID,
+				itemID:   itemID,
+				laneDir:  laneDir,
+				worktree: worktree,
+				baseSHA:  baseSHA,
+			})
+		}
+		if err := rows.Err(); err != nil {
+			return readFailure(err)
+		}
+		if len(lanes) == 0 {
+			return nil
+		}
+		evRows, err := r.Query(`
+			SELECT seq, payload
+			FROM events
+			WHERE kind = 'land.landing'
+			  AND json_valid(payload)
+			  AND json_extract(payload, '$.result') = 'landed'
+			ORDER BY seq DESC
+			LIMIT 50`)
+		if err != nil {
+			return readFailure(err)
+		}
+		defer evRows.Close()
+		for evRows.Next() {
+			var seq int64
+			var raw string
+			if err := evRows.Scan(&seq, &raw); err != nil {
+				return readFailure(err)
+			}
+			var payload struct {
+				ItemID       string   `json:"item_id"`
+				Result       string   `json:"result"`
+				BaseRef      string   `json:"base_ref"`
+				TrunkBefore  string   `json:"trunk_before"`
+				TrunkAfter   string   `json:"trunk_after"`
+				ChangedPaths []string `json:"changed_paths"`
+			}
+			if json.Unmarshal([]byte(raw), &payload) != nil {
+				continue
+			}
+			if payload.Result != "landed" || strings.TrimSpace(payload.TrunkAfter) == "" {
+				continue
+			}
+			if payload.BaseRef != "" && normalizeTrunkBranchRef(payload.BaseRef) != trunkRefNorm {
+				continue
+			}
+			landings = append(landings, landedEntry{
+				seq:          seq,
+				itemID:       strings.TrimSpace(payload.ItemID),
+				trunkBefore:  strings.TrimSpace(payload.TrunkBefore),
+				trunkAfter:   strings.TrimSpace(payload.TrunkAfter),
+				changedPaths: trunkgreen.CanonicalizePaths(payload.ChangedPaths),
+			})
+		}
+		if err := evRows.Err(); err != nil {
+			return readFailure(err)
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		return err
+	}
+	if len(lanes) == 0 || len(landings) == 0 {
+		return nil
+	}
+	slices.Reverse(landings)
+	now := time.Now().UTC()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now().UTC()
+	}
+	nowStr := now.UTC().Format(time.RFC3339)
+
+	var onTrunkLandings []landedEntry
+	for _, ld := range landings {
+		onTrunk, err := lanepool.ContainsCommit(ctx, l.cfg.Root, ld.trunkAfter, mainSHA)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		if onTrunk {
+			onTrunkLandings = append(onTrunkLandings, ld)
+		}
+	}
+	if len(onTrunkLandings) == 0 {
+		return nil
+	}
+
+	for _, lane := range lanes {
+		var touched []string
+		touchedLoaded := false
+		for i := range onTrunkLandings {
+			ld := &onTrunkLandings[i]
+			if ld.itemID != "" && ld.itemID == lane.itemID {
+				continue
+			}
+			if lane.baseSHA == ld.trunkAfter {
+				continue
+			}
+			ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, lane.baseSHA, ld.trunkAfter)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				continue
+			}
+			if !ahead {
+				continue
+			}
+			if !touchedLoaded {
+				touchedLoaded = true
+				touched, err = trunkgreen.WorktreeTouchedPaths(ctx, lane.worktree, lane.baseSHA)
+				if err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					l.reportf("loop: trunk-overlap worktree scan for %s (%s): %v\n", lane.laneID, lane.itemID, err)
+					break
+				}
+				if len(touched) == 0 {
+					break
+				}
+			}
+			if len(ld.changedPaths) == 0 {
+				changed, cerr := trunkgreen.CommitChangedPaths(ctx, l.cfg.Root, ld.trunkBefore, ld.trunkAfter)
+				if cerr != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					continue
+				}
+				ld.changedPaths = changed
+			}
+			overlap := trunkgreen.IntersectPaths(touched, ld.changedPaths)
+			if len(overlap) == 0 {
+				continue
+			}
+			if _, _, err := trunkgreen.WriteOverlapMonotonic(ctx, l.cfg.Root, lane.laneDir, trunkgreen.OverlapStatus{
+				TargetSHA:        ld.trunkAfter,
+				OverlappingPaths: overlap,
+				UpdatedAt:        nowStr,
+			}); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				l.reportf("loop: trunk-overlap write for %s (%s): %v\n", lane.laneID, lane.itemID, err)
+			}
 		}
 	}
 	return nil
@@ -646,6 +898,29 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 		if afterBase && onMain {
 			targetSHA = tg.TargetSHA
 			targetReason = tg.State
+		}
+	}
+	to, hasTO, toErr := trunkgreen.ReadOverlap(laneDir)
+	if toErr != nil {
+		return false, toErr
+	}
+	if hasTO && to.TargetSHA != "" && to.TargetSHA != itemBase {
+		afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, to.TargetSHA)
+		if err != nil {
+			return false, err
+		}
+		onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, to.TargetSHA, mainSHA)
+		if err != nil {
+			return false, err
+		}
+		if afterBase && onMain {
+			if targetSHA == "" {
+				targetSHA = to.TargetSHA
+				targetReason = "trunk-overlap.json"
+			} else if ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, targetSHA, to.TargetSHA); err == nil && ahead {
+				targetSHA = to.TargetSHA
+				targetReason = "trunk-overlap.json"
+			}
 		}
 	}
 	blockerSHA, blockerID, bErr := latestLandedBlockerTarget(ctx, l.cfg.Store, l.cfg.Root, decision.ItemID, itemBase, mainSHA)

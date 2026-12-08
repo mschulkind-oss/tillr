@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -50,18 +52,28 @@ func (t *Trunk) Head(ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// ChangedPaths returns the repository-relative paths changed between baseSHA and headSHA.
+// ChangedPaths returns the canonicalized repository-relative paths changed between baseSHA and headSHA.
 func (t *Trunk) ChangedPaths(baseSHA, headSHA string) ([]string, error) {
 	out, err := t.git("diff-tree", "--no-commit-id", "--name-only", "-r", baseSHA, headSHA)
 	if err != nil {
 		return nil, Externalf("diffing %s..%s in %s: %v", baseSHA, headSHA, t.repo, err)
 	}
+	seen := make(map[string]bool)
 	var paths []string
 	for _, line := range strings.Split(out, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			paths = append(paths, line)
+		p := strings.TrimSpace(line)
+		if p == "" {
+			continue
 		}
+		p = path.Clean(filepath.ToSlash(p))
+		p = strings.TrimPrefix(p, "./")
+		if p == "" || p == "." || seen[p] {
+			continue
+		}
+		seen[p] = true
+		paths = append(paths, p)
 	}
+	slices.Sort(paths)
 	return paths, nil
 }
 

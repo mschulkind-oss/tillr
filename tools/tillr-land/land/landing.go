@@ -138,6 +138,7 @@ type Landing struct {
 	TrunkAfter        string   `json:"trunk_after"`
 	GatedTree         string   `json:"gated_tree"`
 	LandedTree        string   `json:"landed_tree"`
+	ChangedPaths      []string `json:"changed_paths,omitempty"`
 	ConflictPaths     []string `json:"conflict_paths"`
 	GateSkippedReason string   `json:"gate_skipped_reason"`
 	// ReplayTip is the new trunk tip after replaying the suffix. TrunkAfter
@@ -860,6 +861,17 @@ func publishLanding(ctx context.Context, s *store.Store, t *Trunk, p preparedLan
 		var err error
 		if landing, claimed, err = claimLanding(ctx, s, p, req, landing); err != nil {
 			return Landing{}, err
+		}
+	}
+	if landing.Landed() && landing.TrunkBefore != "" && len(landing.ChangedPaths) == 0 {
+		after := landing.TrunkAfter
+		if !p.recovered && p.squash.Commit != "" {
+			after = p.squash.Commit
+		}
+		if after != "" {
+			if changed, cerr := t.ChangedPaths(landing.TrunkBefore, after); cerr == nil && len(changed) > 0 {
+				landing.ChangedPaths = changed
+			}
 		}
 	}
 	if OwnerHooks.Publishing != nil {

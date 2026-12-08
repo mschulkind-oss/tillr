@@ -381,3 +381,68 @@ func TestVerifyAndSettleRebasedBaseWithRefusedLaneStagedBase(t *testing.T) {
 		t.Fatal("expected refusal for unrelated staged_base_sha")
 	}
 }
+
+func TestVerifyAndSettleRebasedBaseAllowsTrunkOverlapTarget(t *testing.T) {
+	ctx := context.Background()
+	root, stagedBase := initGitRepo(t)
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "c1")
+	c1 := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "b.txt")
+	runGit("commit", "-m", "c2")
+	c2 := runGit("rev-parse", "HEAD")
+
+	laneDir := t.TempDir()
+	durableDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(stagedBase+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "item_base_sha"), []byte(stagedBase+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// trunk-green.json is at older c1, while trunk-overlap.json is at newer c2.
+	tgRaw, _ := json.Marshal(Status{Seq: 1, State: StateGreenAdvanced, StagedBaseSHA: stagedBase, TargetSHA: c1})
+	if err := os.WriteFile(filepath.Join(laneDir, FileName), tgRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	toRaw, _ := json.Marshal(OverlapStatus{Seq: 1, TargetSHA: c2, OverlappingPaths: []string{"b.txt"}})
+	if err := os.WriteFile(filepath.Join(laneDir, OverlapFileName), toRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, _ := json.Marshal(RebasedBase{
+		StagedBaseSHA:    stagedBase,
+		PreviousBaseSHA:  stagedBase,
+		EffectiveBaseSHA: c2,
+		RebasedFromHead:  stagedBase,
+		RebasedToHead:    c2,
+		TrunkOverlapSeq:  1,
+	})
+	if err := os.WriteFile(filepath.Join(durableDir, RebasedBaseFile), rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := VerifyAndSettleRebasedBase(ctx, root, laneDir, durableDir, "", c2)
+	if err != nil {
+		t.Fatalf("VerifyAndSettleRebasedBase with trunk-overlap.json: %v", err)
+	}
+	if !res.Present || !res.Advanced || res.EffectiveBaseSHA != c2 || res.TrunkOverlapSeq != 1 {
+		t.Fatalf("unexpected settlement: %+v", res)
+	}
+}

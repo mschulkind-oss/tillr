@@ -30,6 +30,7 @@ type RebasedBase struct {
 	RebasedFromHead      string `json:"rebased_from_head"`
 	RebasedToHead        string `json:"rebased_to_head"`
 	TrunkGreenSeq        int    `json:"trunk_green_seq"`
+	TrunkOverlapSeq      int    `json:"trunk_overlap_seq,omitempty"`
 	Reconciled           bool   `json:"reconciled,omitempty"`
 }
 
@@ -42,6 +43,7 @@ type RebasedBaseSettlement struct {
 	EffectiveNodeBaseSHA string
 	RebasedFromHead      string
 	TrunkGreenSeq        int
+	TrunkOverlapSeq      int
 	Reconciled           bool
 }
 
@@ -88,6 +90,13 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	if hasTG && strings.TrimSpace(tg.TargetSHA) == "" {
 		return RebasedBaseSettlement{}, fmt.Errorf("%s has empty target_sha for %s", FileName, RebasedBaseFile)
 	}
+	to, hasTO, err := ReadOverlap(laneDir)
+	if err != nil {
+		return RebasedBaseSettlement{}, fmt.Errorf("reading %s: %w", OverlapFileName, err)
+	}
+	if hasTO && strings.TrimSpace(to.TargetSHA) == "" {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s has empty target_sha for %s", OverlapFileName, RebasedBaseFile)
+	}
 
 	if !gitObjectExists(ctx, worktree, eff+"^{commit}") {
 		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not a valid commit", RebasedBaseFile, eff)
@@ -120,9 +129,21 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 			return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
 		}
 	}
+	authTarget := ""
+	authSource := FileName
 	if hasTG && strings.TrimSpace(tg.TargetSHA) != "" && tg.State != StateBaseProved {
-		if !isAncestor(ctx, worktree, eff, tg.TargetSHA) {
-			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not at or behind %s target_sha %s", RebasedBaseFile, eff, FileName, tg.TargetSHA)
+		authTarget = strings.TrimSpace(tg.TargetSHA)
+	}
+	if hasTO && strings.TrimSpace(to.TargetSHA) != "" {
+		toTarget := strings.TrimSpace(to.TargetSHA)
+		if authTarget == "" || isAncestor(ctx, worktree, authTarget, toTarget) {
+			authTarget = toTarget
+			authSource = OverlapFileName
+		}
+	}
+	if authTarget != "" {
+		if !isAncestor(ctx, worktree, eff, authTarget) {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not at or behind %s target_sha %s", RebasedBaseFile, eff, authSource, authTarget)
 		}
 	}
 	if !isAncestor(ctx, worktree, eff, "HEAD") {
@@ -183,6 +204,7 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		EffectiveNodeBaseSHA: nodeEff,
 		RebasedFromHead:      strings.TrimSpace(rb.RebasedFromHead),
 		TrunkGreenSeq:        rb.TrunkGreenSeq,
+		TrunkOverlapSeq:      rb.TrunkOverlapSeq,
 		Reconciled:           rb.Reconciled,
 	}, nil
 }
