@@ -110,9 +110,74 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestJudgeIntakeRefusalsAreAtomic/evidence",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestMechanicFilingCoalescesAndRecordsDedupKey",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestOrderExportFaceIsRemoved",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestCLITriageProvenanceAndDedupKey",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestFaceFilesTheWords",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestScheduleCLIRequestScheduleShowListAndApplyRoundTrip",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSeedRefusalNamesSync",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestStampAuditCLIFlagsAndRefusals",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncDoesNotHoldWriteLockDuringVantageIndex",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapScopeRefusesInvalidPathsWithoutWrites",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncSettingsRoadmapsLimitsImportsAndReportsSkippedBlocks",
       "source": "trunk-proof",
       "failed_on": "ba876ad0a432732ce6e6ce57b6b7b5b4eec1b350"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestTracedSyncChildReportsItsBusyFailureBeforeExit",
+      "source": "trunk-proof",
+      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestVerdictRecordRejectsNullPayloadWithEvaluatorFlags",
