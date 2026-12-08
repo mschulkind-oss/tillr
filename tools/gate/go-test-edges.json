@@ -13,6 +13,8 @@
   "github.com/mschulkind-oss/tillr-drain": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-cli": [
+        "TestChartFixtureDrainEndToEndNonGit",
+        "TestDefaultGitLandingFallbackDrainCheck",
         "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-gate": [
