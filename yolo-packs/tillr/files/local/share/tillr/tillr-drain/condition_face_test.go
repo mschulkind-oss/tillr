@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -152,5 +154,91 @@ func TestAnswerConditionFaceClearsWaitersAndWakesLoop(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func runProbeConditionsFace(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	done := make(chan string, 1)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	code := probeConditionsFace(args)
+	os.Stdout = old
+	_ = w.Close()
+	return code, <-done
+}
+
+func TestProbeConditionsFaceAndWhyDisplay(t *testing.T) {
+	ctx := context.Background()
+	root, storePath := configFixture(t)
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	flagFile := filepath.Join(root, "models-ready")
+	scriptPath := filepath.Join(root, "check-models.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\ntest -f \""+flagFile+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tomlCfg := "[conditions.\"models present\"]\nprobe = [\"" + scriptPath + "\"]\ninterval = \"15s\"\ntimeout = \"5s\"\n"
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-p1', 'item-p1', 'in-queue', ?)`, at.Unix()); err != nil {
+			return err
+		}
+		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: "item-p1", Condition: "models present", Source: item.ConditionSourceRequest, By: "owner", At: at})
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Unconfigured condition fails with usage exit.
+	if code, _ := runProbeConditionsFace(t, "--root", root, "--store", storePath, "--condition", "unknown"); code != record.ExitUsage {
+		t.Fatalf("unknown condition exit = %d, want %d", code, record.ExitUsage)
+	}
+
+	// Probe returns exit 1 -> absent; why shows condition-wait-probed and probe status.
+	code, out := runProbeConditionsFace(t, "--root", root, "--store", storePath, "--now", "2026-12-08T12:01:00Z")
+	if code != record.ExitOK || !strings.Contains(out, `"status":"absent"`) {
+		t.Fatalf("probe-conditions(absent): code=%d out=%s", code, out)
+	}
+
+	rd, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ans drain.WhyAnswer
+	err = rd.ReadTx(ctx, func(r *store.Reader) error {
+		var wErr error
+		ans, wErr = drain.Why(r, drain.Pass{Root: root, StorePath: storePath, Now: "2026-12-08T12:01:05Z"}, nil, nil)
+		return wErr
+	})
+	rd.Close()
+	if err != nil {
+		t.Fatalf("drain.Why: %v", err)
+	}
+	if len(ans.Conditions) != 1 || !ans.Conditions[0].ProbeConfigured || ans.Conditions[0].LastProbeStatus != "absent" || ans.Conditions[0].Mover != "drain" || ans.Conditions[0].HoldReason != "condition-wait-probed: models present" {
+		t.Fatalf("unexpected WhyAnswer.Conditions: %+v", ans.Conditions)
+	}
+
+	// Create flag file -> probe returns exit 0 and releases item-p1.
+	if err := os.WriteFile(flagFile, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out = runProbeConditionsFace(t, "--root", root, "--store", storePath, "--condition", "models present", "--now", "2026-12-08T12:02:00Z")
+	if code != record.ExitOK || !strings.Contains(out, `"status":"ok"`) {
+		t.Fatalf("probe-conditions(ok): code=%d out=%s", code, out)
 	}
 }

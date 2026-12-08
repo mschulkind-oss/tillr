@@ -3315,6 +3315,9 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 // pass advances each item's one planned transition without waiting for a sibling.
 // A fixed point waits on completion, expiry, polling, or operator cancellation.
 func (l *Loop) pass(ctx context.Context, result *LoopResult) (string, error) {
+	if err := l.probeConditions(ctx); err != nil {
+		l.reportf("loop: probing conditions: %v\n", err)
+	}
 	stop, err := l.passMode(ctx, result)
 	l.mu.Lock()
 	l.invariantTracker.AdvancePass()

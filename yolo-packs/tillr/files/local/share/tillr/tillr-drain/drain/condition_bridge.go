@@ -37,5 +37,9 @@ func buildConditionGroupsWithMeta(rows []conditionRowInput, storePath string, co
 }
 
 func (l *Loop) probeConditions(ctx context.Context) error {
-	return nil
+	return conditionhold.ProbeStore(ctx, l.cfg.Root, l.cfg.Store, l.conditionSettings(), l.cfg.Now)
+}
+
+func resetPausedConditionProbes(ctx context.Context, storePath string, conds map[string]settings.Condition) {
+	conditionhold.ResetPausedProbesAtStore(ctx, storePath, conds)
 }

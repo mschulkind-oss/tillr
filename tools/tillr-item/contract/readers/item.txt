@@ -36,6 +36,7 @@ Close
 CommentBatch
 CommentDocumentName
 CompanionParentPath
+ConditionViaProbe
 ConditionWait
 Conflict
 ConflictKind
@@ -113,6 +114,7 @@ MarkNoticesDelivered
 MarkSplitCallAmended
 MoveReceipt
 NeedsDesignIndex
+NormalizeConditionKey
 NormalizeEntry
 NormalizeOutsideWorkTitle
 OutsideWorkBlockRefusedKind
@@ -261,6 +263,7 @@ UpdateAllowedPaths
 UpdateDocumentDependencyLastSeenBlob
 UpdateKind
 UpdateTitle
+Usagef
 ValidSeatName
 ValidateEntries
 ValidateEntry

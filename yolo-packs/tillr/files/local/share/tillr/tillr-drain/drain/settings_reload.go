@@ -255,6 +255,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.WorkflowDefaults = next.WorkflowDefaults
 	l.cfg.CandidateSizeLimits = &limits
 	l.settingsMu.Unlock()
+	resetPausedConditionProbes(ctx, l.cfg.Store, next.Conditions)
 	l.signalCIWatchWake()
 
 	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
