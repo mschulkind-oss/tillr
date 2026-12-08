@@ -157,6 +157,29 @@ func LoadMethodReportSources(r *store.Reader) (map[string]map[string]bool, error
 	return out, rows.Err()
 }
 
+// LoadContestedMethodKeys returns the set of active tracked method_keys whose current
+// content_hash has at least one recorded failure in working_method_failures (OQ-WM3 Option A).
+func LoadContestedMethodKeys(r *store.Reader) (map[string]bool, error) {
+	out := map[string]bool{}
+	rows, err := r.Query(`SELECT DISTINCT wm.method_key FROM working_methods wm JOIN working_method_failures wmf ON wmf.method_key = wm.method_key AND wmf.content_hash = wm.content_hash WHERE wm.origin = ? AND wm.state = ?`,
+		item.WorkingMethodOriginTracked, item.WorkingMethodStateActive)
+	if err != nil {
+		if isMissingTable(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
+}
+
 // LoadSiblingItemIDs finds items sharing design_doc, companion plan stem, item_splits lineage, or item_followups.source_item_id with itemID.
 func LoadSiblingItemIDs(r *store.Reader, itemID string) (map[string]bool, error) {
 	out := map[string]bool{}

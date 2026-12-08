@@ -286,4 +286,5 @@ WorkingMethodOriginTracked
 WorkingMethodStateActive
 WorkingMethodStateCandidate
 WorkingMethodStateRetired
+WorkingMethodStateSuspect
 WriteWorkerObstacleWait

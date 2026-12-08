@@ -97,3 +97,32 @@ func TestSettleLandedReportsDedupMalformedAndDefectRetirement(t *testing.T) {
 		t.Fatalf("retired events = %d, want 1", n)
 	}
 }
+
+func TestSettleLandedReportsFlaglessDefaultActivatesImmediately(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	dbPath := openSettleStore(t)
+
+	e := item.WorkingMethodEntry{
+		MethodKey: "pip/offline", Summary: "Offline pip", Commands: []string{"pip install"},
+		Paths: []string{"python/"}, Recipe: "pip install --no-index -r requirements.txt", RetireWhen: "fixed",
+	}
+	// Zero-valued settings.WorkingMethods{} represents flagless defaults (OQ-WM1 Option B).
+	if err := SettleLandedReports(ctx, dbPath, "item-a", "run-a", "sha1", []item.WorkingMethodEntry{e}, "", "", settings.WorkingMethods{}, now); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var origin, state string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT origin, state FROM working_methods WHERE method_key = ?`, e.MethodKey).Scan(&origin, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if origin != item.WorkingMethodOriginRunStaged || state != item.WorkingMethodStateActive {
+		t.Fatalf("origin/state = %q/%q, want run-staged/active", origin, state)
+	}
+}

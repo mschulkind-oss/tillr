@@ -436,3 +436,61 @@ func (l *Loop) settleLandedWorkingMethodsInTxOrDirect(ctx context.Context, itemI
 		return workingmethods.SettleLandedReportsInTx(ctx, tx, itemID, runID, landedSHA, entries, "", "", l.postLandingSettings().WorkingMethods, l.cfg.Now())
 	})
 }
+
+func TestWorkingMethodsSettledDefaultsEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-alpha")
+	// No [working_methods] table in .tillr.toml: flagless settled defaults apply.
+	steps := &wmTestSteps{}
+	steps.t = t
+	steps.storePath = f.storePath
+	steps.laneRoot = f.laneRoot
+	stager := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+	l := f.loop(t, steps, stager)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.ItemWorktrees = true
+	l.cfg.Report = os.Stderr
+	declareWorkerResumeFixture(t, l)
+
+	entry := item.WorkingMethodEntry{
+		MethodKey: "pip/offline-flagless", Summary: "Offline pip install",
+		Commands: []string{"pip install"}, Symptom: "Temporary failure",
+		Recipe: "pip install --no-index -r requirements.txt", RetireWhen: "fixed",
+	}
+	// OQ-WM1 Option B: landed worker report activates immediately in store without [working_methods] config.
+	if err := l.settleLandedWorkingMethodsInTxOrDirect(ctx, "item-alpha", "run-alpha", "sha1", []item.WorkingMethodEntry{entry}); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+
+	// OQ-WM2 Option A: cold brief includes active method with default brief_scope = "all".
+	wmSeedItem(t, ctx, f.storePath, "item-bravo", "Build bravo", "docs/bravo.md")
+	base := wmRevParse(t, f.root, "HEAD")
+	if err := stager.Stage(ctx, StageSpec{ItemID: "item-bravo", LaneID: "lane-1", RunID: "run-bravo-1", WorkingDir: WorktreeDir, BaseSHA: base, Backend: "fixture"}); err != nil {
+		t.Fatalf("Stage bravo: %v", err)
+	}
+	briefRaw, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(briefRaw), "pip/offline-flagless") {
+		t.Fatalf("expected active method in flagless cold brief:\n%s", briefRaw)
+	}
+
+	// OQ-WM3 Option A: repeat OBSTACLE: tooling from informed worker demotes unpromoted run-staged note to suspect.
+	req := run.Request{ItemID: "item-bravo", LaneID: "lane-1", RunID: "run-bravo-1", Backend: "fixture"}
+	dec := Decision{ItemID: "item-bravo", LaneID: "lane-1", Action: ActionDispatch, RunRequest: &req}
+	obs := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "pip install -r requirements.txt", "EVIDENCE": "Temporary failure"}}
+	if err := l.holdToolingDefect(ctx, dec, obs); err != nil {
+		t.Fatalf("holdToolingDefect: %v", err)
+	}
+	s, _ := store.Open(ctx, f.storePath, false)
+	var rsState string
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT state FROM working_methods WHERE method_key = ?`, entry.MethodKey).Scan(&rsState)
+	})
+	s.Close()
+	if rsState != item.WorkingMethodStateSuspect {
+		t.Fatalf("run-staged state = %q, want suspect", rsState)
+	}
+}

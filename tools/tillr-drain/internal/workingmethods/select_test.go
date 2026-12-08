@@ -55,3 +55,28 @@ func TestSelectForStageOrderScopeAndBudget(t *testing.T) {
 		t.Fatalf("overflow not summarized:\n%s", r.Rendered)
 	}
 }
+
+func TestSelectForStageFlaglessScopeAllAndContestedWarning(t *testing.T) {
+	tr, rs := item.WorkingMethodOriginTracked, item.WorkingMethodOriginRunStaged
+	methods := []Method{
+		mk("tracked-contested", tr, "tools/x"),
+		mk("run-wide", rs),
+		mk("run-unrelated", rs, "docs/y"),
+	}
+	ctx := StageContext{
+		ItemID:         "item-1",
+		EffectiveFence: []string{"tools/x/main.go"},
+		ContestedKeys:  map[string]bool{"tracked-contested": true},
+	}
+	// Empty scope defaults to "all" (OQ-WM2 Option A): path-overlapping + repo-wide, excluding unrelated.
+	res := SelectForStage(methods, nil, ctx, "")
+	if len(res.FullDelivered) != 2 {
+		t.Fatalf("FullDelivered = %+v, want 2 methods", res.FullDelivered)
+	}
+	if res.FullDelivered[0].MethodKey != "tracked-contested" || res.FullDelivered[1].MethodKey != "run-wide" {
+		t.Fatalf("unexpected selection order: %+v", res.FullDelivered)
+	}
+	if !strings.Contains(res.Rendered, "**contested**") {
+		t.Fatalf("expected contested warning on tracked method in brief:\n%s", res.Rendered)
+	}
+}

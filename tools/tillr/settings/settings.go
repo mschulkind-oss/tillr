@@ -289,8 +289,7 @@ func DefaultOutsideWorkSettings() OutsideWorkSettings {
 }
 
 // Working-method defaults and the values [working_methods] accepts
-// (docs/design/tillr-working-methods.md, D-WM1). The activation and demotion defaults are
-// provisional: wm4 locks the settled defaults from OQ-WM1 through OQ-WM3.
+// (docs/design/tillr-working-methods.md, D-WM1, OQ-WM1..OQ-WM3).
 const (
 	DefaultWorkingMethodsFile = "config/tillr/working-methods.md"
 
@@ -321,8 +320,8 @@ func DefaultWorkingMethods() WorkingMethods {
 	return WorkingMethods{
 		File:             DefaultWorkingMethodsFile,
 		BriefScope:       BriefScopeAll,
-		WorkerActivation: WorkingMethodCandidate,
-		FailureDemotion:  WorkingMethodCandidate,
+		WorkerActivation: WorkingMethodActive,
+		FailureDemotion:  WorkingMethodSuspect,
 	}
 }
 

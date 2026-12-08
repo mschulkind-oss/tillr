@@ -55,7 +55,14 @@ The faces, each of which prints its own flags with `--help`:
 - `method` manages recorded working methods (`method list`, `method record`,
   `method promote`, and `method retire`), projecting between the tracked
   `[working_methods] file` (`config/tillr/working-methods.md` by default) and
-  `.tillr/state.db`.
+  `.tillr/state.db`. By default, landed worker-reported methods activate
+  immediately in `.tillr/state.db` (`worker_activation = "active"`) while
+  promotion to `[working_methods] file` stays an explicit operator action,
+  cold briefs include active path-overlapping and repository-wide methods capped
+  at `2 KiB` (`brief_scope = "all"`), and a repeat `OBSTACLE: tooling` from an
+  informed worker demotes unpromoted store notes to `suspect` immediately while
+  keeping tracked methods `active` with a contested warning until updated or
+  retired (`failure_demotion = "suspect"`).
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
   session. `config` reads the runtime settings (see below).
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's

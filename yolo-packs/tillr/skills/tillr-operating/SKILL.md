@@ -446,7 +446,12 @@ even when zero items are dispatchable; `tillr drain once` records and dispatches
 policy and workflow definitions. `tillr drain method` (`list`, `record`, `promote`, and
 `retire`) inspects, records, promotes to `[working_methods] file`, and retires recorded
 working methods; `tillr view status` and Observatory surface `unshared_working_methods`
-alongside `candidate` and `suspect` counts.
+alongside `candidate` and `suspect` counts. Flagless `[working_methods]` defaults
+activate landed worker notes immediately in the store (`worker_activation = "active"`),
+include active path-overlapping and repository-wide methods in cold briefs up to `2 KiB`
+(`brief_scope = "all"`), and on a repeat `OBSTACLE: tooling` from an informed worker
+demote unpromoted store notes to `suspect` immediately while keeping tracked notes
+`active` with a contested warning until updated or retired (`failure_demotion = "suspect"`).
 
 ## 2. Stage — sync documents or file store-declared work
 `tillr item sync` and `tillr item request`

@@ -27,6 +27,7 @@ type StageContext struct {
 	TaskPaths      []string
 	SiblingItemIDs map[string]bool
 	ReportSources  map[string]map[string]bool
+	ContestedKeys  map[string]bool
 	// Quote formats untrusted recipe text as a blockquote; the drain passes quoteBriefLines.
 	Quote func(string) string
 }
@@ -125,7 +126,8 @@ func SelectForStage(methods []Method, pinnedKeys map[string]bool, ctx StageConte
 	var full []Method
 	var overflow []Method
 	for i, c := range selected {
-		block := renderBriefMethod(c.m, c.pinned, ctx.Quote)
+		contested := c.m.Origin == item.WorkingMethodOriginTracked && ctx.ContestedKeys[c.m.MethodKey]
+		block := renderBriefMethod(c.m, c.pinned, contested, ctx.Quote)
 		if i > 0 && b.Len()+len(block) > MaxBriefMethodsBytes {
 			for _, rem := range selected[i:] {
 				overflow = append(overflow, rem.m)
@@ -149,7 +151,11 @@ func SelectForStage(methods []Method, pinnedKeys map[string]bool, ctx StageConte
 		}
 		for _, m := range overflow {
 			overflowKeys = append(overflowKeys, m.MethodKey)
-			line := fmt.Sprintf("- `%s`: %s\n", m.MethodKey, m.Summary)
+			suffix := ""
+			if m.Origin == item.WorkingMethodOriginTracked && ctx.ContestedKeys[m.MethodKey] {
+				suffix = " [contested]"
+			}
+			line := fmt.Sprintf("- `%s`: %s%s\n", m.MethodKey, m.Summary, suffix)
 			if b.Len()+len(line) <= MaxBriefMethodsBytes {
 				b.WriteString(line)
 			}
@@ -179,14 +185,19 @@ func methodTier(m Method, pinned bool) int {
 	return 4
 }
 
-func renderBriefMethod(m Method, pinned bool, quote func(string) string) string {
+func renderBriefMethod(m Method, pinned, contested bool, quote func(string) string) string {
 	if quote == nil {
 		quote = quoteLines
 	}
 	var b strings.Builder
-	if pinned {
+	switch {
+	case pinned && contested:
+		fmt.Fprintf(&b, "- **`%s`** (pinned from obstacle answer; **contested**: a prior informed run still failed with this tracked method) — %s\n", m.MethodKey, m.Summary)
+	case pinned:
 		fmt.Fprintf(&b, "- **`%s`** (pinned from obstacle answer) — %s\n", m.MethodKey, m.Summary)
-	} else {
+	case contested:
+		fmt.Fprintf(&b, "- **`%s`** (**contested**: a prior informed run still failed with this tracked method) — %s\n", m.MethodKey, m.Summary)
+	default:
 		fmt.Fprintf(&b, "- **`%s`** — %s\n", m.MethodKey, m.Summary)
 	}
 	fmt.Fprintf(&b, "  Commands: %s\n", joinInlineCode(m.Commands))
@@ -293,6 +304,10 @@ func StageMethodText(ctx context.Context, dbPath string, ctxStage StageContext, 
 			return rErr
 		}
 		pinned, rErr = PinnedKeysForItem(r, ctxStage.ItemID)
+		if rErr != nil {
+			return rErr
+		}
+		ctxStage.ContestedKeys, rErr = LoadContestedMethodKeys(r)
 		if rErr != nil {
 			return rErr
 		}

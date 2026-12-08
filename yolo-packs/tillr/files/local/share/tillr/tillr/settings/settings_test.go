@@ -763,3 +763,23 @@ max_open = 0
 		})
 	}
 }
+
+func TestWorkingMethodsSettledDefaults(t *testing.T) {
+	want := settings.WorkingMethods{
+		File:             settings.DefaultWorkingMethodsFile,
+		BriefScope:       settings.BriefScopeAll,
+		WorkerActivation: settings.WorkingMethodActive,
+		FailureDemotion:  settings.WorkingMethodSuspect,
+	}
+	if got := settings.DefaultWorkingMethods(); got != want {
+		t.Fatalf("DefaultWorkingMethods() = %+v, want %+v", got, want)
+	}
+	d := root(t)
+	got, err := settings.Read(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.WorkingMethods != want {
+		t.Fatalf("settings.Read(empty).WorkingMethods = %+v, want %+v", got.WorkingMethods, want)
+	}
+}

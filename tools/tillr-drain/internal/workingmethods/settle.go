@@ -67,7 +67,7 @@ func SettleLandedReportsInTx(_ context.Context, tx *store.Tx, itemID, runID, lan
 	}
 	targetState := cfg.WorkerActivation
 	if targetState != item.WorkingMethodStateActive && targetState != item.WorkingMethodStateCandidate {
-		targetState = item.WorkingMethodStateCandidate
+		targetState = settings.DefaultWorkingMethods().WorkerActivation
 	}
 	nowMS := now.UnixMilli()
 	for _, raw := range entries {

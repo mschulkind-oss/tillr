@@ -40,7 +40,7 @@ func TestWorkingMethodsSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := settings.WorkingMethods{File: "config/tillr/working-methods.md", BriefScope: "all", WorkerActivation: "candidate", FailureDemotion: "candidate"}
+	want := settings.WorkingMethods{File: "config/tillr/working-methods.md", BriefScope: "all", WorkerActivation: "active", FailureDemotion: "suspect"}
 	if s.WorkingMethods != want {
 		t.Fatalf("defaults = %+v, want %+v", s.WorkingMethods, want)
 	}

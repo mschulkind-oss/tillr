@@ -195,4 +195,115 @@ func TestWorkingMethodsTrackedSyncAndRetirement(t *testing.T) {
 			t.Fatalf("activeCount=%d retiredEvents=%d, want 0 and 2", activeCount, retiredEvents)
 		}
 	})
+
+	t.Run("informed_failure_flagless_demotion_and_contested_tracked", func(t *testing.T) {
+		root := t.TempDir()
+		dbPath := openTestStore(t)
+
+		// 1. Unpromoted run-staged method settled with flagless defaults enters active;
+		//    informed repeat OBSTACLE: tooling demotes it immediately to suspect (OQ-WM3 Option A).
+		rsEntry := item.WorkingMethodEntry{
+			MethodKey:  "go/offline-cache",
+			Summary:    "Use local go cache",
+			Commands:   []string{"go test"},
+			Recipe:     "GOPROXY=off go test ./...",
+			RetireWhen: "proxy fixed",
+		}
+		if err := SettleLandedReports(ctx, dbPath, "item-seed", "run-seed", "sha1", []item.WorkingMethodEntry{rsEntry}, "", "", settings.WorkingMethods{}, now); err != nil {
+			t.Fatalf("SettleLandedReports: %v", err)
+		}
+		_, resRS, err := StageMethodText(ctx, dbPath, StageContext{ItemID: "item-rs", RunID: "run-rs"}, "")
+		if err != nil {
+			t.Fatalf("StageMethodText run-staged: %v", err)
+		}
+		if err := RecordBriefDeliveries(ctx, dbPath, "run-rs", "item-rs", resRS, now); err != nil {
+			t.Fatalf("RecordBriefDeliveries run-staged: %v", err)
+		}
+		obsRS, err := CheckToolingObstacle(ctx, dbPath, "item-rs", "run-rs", "go test ./...", nil, "proxy error", settings.WorkingMethods{}, now)
+		if err != nil {
+			t.Fatalf("CheckToolingObstacle run-staged: %v", err)
+		}
+		if !obsRS.Matched || obsRS.AnswerInPlace || obsRS.ContestedTracked {
+			t.Fatalf("unexpected run-staged obstacle result: %+v", obsRS)
+		}
+		s, _ := store.Open(ctx, dbPath, false)
+		var rsState string
+		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT state FROM working_methods WHERE method_key = ?`, rsEntry.MethodKey).Scan(&rsState)
+		})
+		s.Close()
+		if rsState != item.WorkingMethodStateSuspect {
+			t.Fatalf("run-staged state after informed failure = %q, want %q", rsState, item.WorkingMethodStateSuspect)
+		}
+
+		// 2. Tracked method stays active with a contested warning until the tracked file is updated.
+		file := filepath.Join(root, settings.DefaultWorkingMethodsFile)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		trEntry := item.WorkingMethodEntry{
+			MethodKey:  "pip/offline-wheelhouse",
+			Summary:    "Install from local wheelhouse",
+			Commands:   []string{"pip install"},
+			Recipe:     "pip install --no-index --find-links /opt/wheelhouse -r requirements.txt",
+			RetireWhen: "justfile wraps pip",
+		}
+		if err := os.WriteFile(file, []byte(item.RenderWorkingMethods([]item.WorkingMethodEntry{trEntry})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s2, err := store.Open(ctx, dbPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s2.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: root, At: now})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync tracked: %v", err)
+		}
+		s2.Close()
+
+		_, resTr, err := StageMethodText(ctx, dbPath, StageContext{ItemID: "item-tr", RunID: "run-tr"}, "")
+		if err != nil {
+			t.Fatalf("StageMethodText tracked: %v", err)
+		}
+		if err := RecordBriefDeliveries(ctx, dbPath, "run-tr", "item-tr", resTr, now); err != nil {
+			t.Fatalf("RecordBriefDeliveries tracked: %v", err)
+		}
+		obsTr, err := CheckToolingObstacle(ctx, dbPath, "item-tr", "run-tr", "pip install -r requirements.txt", nil, "Temporary failure", settings.WorkingMethods{}, now)
+		if err != nil {
+			t.Fatalf("CheckToolingObstacle tracked: %v", err)
+		}
+		if !obsTr.Matched || obsTr.AnswerInPlace || !obsTr.ContestedTracked {
+			t.Fatalf("unexpected tracked obstacle result: %+v", obsTr)
+		}
+		renderedContested, _, err := StageMethodText(ctx, dbPath, StageContext{ItemID: "item-next", RunID: "run-next"}, "")
+		if err != nil {
+			t.Fatalf("StageMethodText contested: %v", err)
+		}
+		if !strings.Contains(renderedContested, "pip/offline-wheelhouse") || !strings.Contains(renderedContested, "**contested**") {
+			t.Fatalf("expected active tracked method with contested warning:\n%s", renderedContested)
+		}
+
+		// Updating the tracked Markdown file advances content_hash and clears the contested warning.
+		trEntry.Recipe = "pip install --no-index --find-links /opt/wheelhouse-v2 -r requirements.txt"
+		if err := os.WriteFile(file, []byte(item.RenderWorkingMethods([]item.WorkingMethodEntry{trEntry})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s3, _ := store.Open(ctx, dbPath, true)
+		if err := s3.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: root, At: now.Add(time.Minute)})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync updated tracked: %v", err)
+		}
+		s3.Close()
+		renderedCleared, _, err := StageMethodText(ctx, dbPath, StageContext{ItemID: "item-after", RunID: "run-after"}, "")
+		if err != nil {
+			t.Fatalf("StageMethodText after update: %v", err)
+		}
+		if !strings.Contains(renderedCleared, "pip/offline-wheelhouse") || strings.Contains(renderedCleared, "contested") {
+			t.Fatalf("expected contested warning cleared after tracked update:\n%s", renderedCleared)
+		}
+	})
 }

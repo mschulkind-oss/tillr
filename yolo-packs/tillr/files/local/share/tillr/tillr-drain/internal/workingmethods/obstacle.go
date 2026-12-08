@@ -138,8 +138,12 @@ func CheckToolingObstacle(ctx context.Context, dbPath, itemID, runID, command st
 			failureID, first.MethodKey, first.ContentHash, itemID, runID, command, evidence, nowMS); err != nil {
 			return err
 		}
-		if first.Origin == item.WorkingMethodOriginRunStaged && cfg.FailureDemotion != "" && cfg.FailureDemotion != first.State {
-			if _, err := tx.Exec(`UPDATE working_methods SET state = ?, updated_at = ? WHERE method_key = ?`, cfg.FailureDemotion, nowMS, first.MethodKey); err != nil {
+		demotionState := cfg.FailureDemotion
+		if demotionState != item.WorkingMethodStateCandidate && demotionState != item.WorkingMethodStateSuspect {
+			demotionState = settings.DefaultWorkingMethods().FailureDemotion
+		}
+		if first.Origin == item.WorkingMethodOriginRunStaged && demotionState != first.State {
+			if _, err := tx.Exec(`UPDATE working_methods SET state = ?, updated_at = ? WHERE method_key = ?`, demotionState, nowMS, first.MethodKey); err != nil {
 				return err
 			}
 		}
