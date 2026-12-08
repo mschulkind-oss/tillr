@@ -2,6 +2,7 @@ package pack_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -716,6 +717,217 @@ source = "../local_b"
 			t.Fatalf("Check with matching diamond SHA failed: %v", err)
 		}
 	})
+}
+
+func TestSyncLockAndResolveWithLocalBareGitRepos(t *testing.T) {
+	// Build two local bare git repos with zero external network access:
+	// 1. orgBare: contains //pr-review subpath
+	// 2. sharedBare: standalone pack
+	tmp := t.TempDir()
+	cacheRoot := filepath.Join(tmp, "durable-cache")
+
+	orgBare, orgSHA1, orgSHA2 := createBarePackRepo(t, filepath.Join(tmp, "org-src"), filepath.Join(tmp, "org.git"), "pr-review")
+	sharedBare, sharedSHA, _ := createBarePackRepo(t, filepath.Join(tmp, "shared-src"), filepath.Join(tmp, "shared.git"), "")
+
+	orgURL := "file://" + filepath.ToSlash(orgBare) + "//pr-review"
+	sharedURL := "file://" + filepath.ToSlash(sharedBare)
+
+	t.Run("lock, resolve without git, sync missing cache, tamper detection", func(t *testing.T) {
+		consumer := filepath.Join(tmp, "consumer1")
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "consumer-one"
+schema = 1
+
+[imports.org_review]
+source = "`+orgURL+`"
+version = "sha:`+orgSHA1+`"
+
+[imports.shared]
+source = "`+sharedURL+`"
+version = "sha:`+sharedSHA+`"
+`)
+
+		// Explicit Lock invokes system git and materializes into cacheRoot/<tree_sha256>.
+		lf, err := pack.Lock(consumer, pack.WithCacheRoot(cacheRoot))
+		if err != nil {
+			t.Fatalf("Lock: %v", err)
+		}
+		if len(lf.Entries) != 2 {
+			t.Fatalf("expected 2 lock entries, got %d: %+v", len(lf.Entries), lf.Entries)
+		}
+
+		// Verify no leftover .tmp-* directories in cacheRoot.
+		entries, err := os.ReadDir(cacheRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".tmp-") {
+				t.Fatalf("unexpected leftover temp dir in cache: %s", e.Name())
+			}
+		}
+
+		// Resolve & Check must NEVER call git (enforced by bogus git binary path).
+		graph, err := pack.Resolve(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git"))
+		if err != nil {
+			t.Fatalf("Resolve after Lock: %v", err)
+		}
+		if err := pack.Check(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git")); err != nil {
+			t.Fatalf("Check after Lock: %v", err)
+		}
+		if graph.Nodes["org_review"].SHA != orgSHA1 {
+			t.Fatalf("org_review SHA = %q, want %q", graph.Nodes["org_review"].SHA, orgSHA1)
+		}
+
+		// Clear cache and verify Resolve fails (read-only), then Sync repopulates it.
+		if err := os.RemoveAll(cacheRoot); err != nil {
+			t.Fatal(err)
+		}
+		if err := pack.Check(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git")); err == nil {
+			t.Fatal("expected Check to fail on missing cache entry")
+		}
+		if _, err := pack.Sync(consumer, pack.WithCacheRoot(cacheRoot)); err != nil {
+			t.Fatalf("Sync: %v", err)
+		}
+		if err := pack.Check(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git")); err != nil {
+			t.Fatalf("Check after Sync: %v", err)
+		}
+
+		// Tamper with cached file and verify tree_sha256 check fails loudly.
+		cachedFile := filepath.Join(graph.Nodes["shared"].Dir, "pack.toml")
+		writeFile(t, cachedFile, "[pack]\nname = \"tampered\"\nschema = 1\n")
+		err = pack.Check(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git"))
+		if err == nil || !strings.Contains(err.Error(), "tree_sha256 mismatch") {
+			t.Fatalf("expected tree_sha256 mismatch error, got: %v", err)
+		}
+	})
+
+	t.Run("diamond SHA conflict fails loudly on Lock", func(t *testing.T) {
+		diamondCache := filepath.Join(tmp, "diamond-cache")
+		diamondBase := filepath.Join(tmp, "diamond-ws")
+		consumer := filepath.Join(diamondBase, "consumer-diamond")
+		writeFile(t, filepath.Join(diamondBase, "local_a", "pack.toml"), `
+[pack]
+name = "local-a"
+schema = 1
+
+[imports.org]
+source = "`+orgURL+`"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(diamondBase, "local_b", "pack.toml"), `
+[pack]
+name = "local-b"
+schema = 1
+
+[imports.org]
+source = "`+orgURL+`"
+version = "sha:`+orgSHA2+`"
+`)
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "consumer-diamond"
+schema = 1
+
+[imports.a]
+source = "../local_a"
+
+[imports.b]
+source = "../local_b"
+`)
+
+		_, err := pack.Lock(consumer, pack.WithCacheRoot(diamondCache))
+		if err == nil || !strings.Contains(err.Error(), "diamond SHA conflict") {
+			t.Fatalf("expected diamond SHA conflict error from Lock, got: %v", err)
+		}
+	})
+
+	t.Run("diamond same SHA succeeds on Lock", func(t *testing.T) {
+		sameCache := filepath.Join(tmp, "same-cache")
+		sameBase := filepath.Join(tmp, "same-ws")
+		consumer := filepath.Join(sameBase, "consumer-same")
+		writeFile(t, filepath.Join(sameBase, "local_a", "pack.toml"), `
+[pack]
+name = "local-a"
+schema = 1
+
+[imports.org]
+source = "`+orgURL+`"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(sameBase, "local_b", "pack.toml"), `
+[pack]
+name = "local-b"
+schema = 1
+
+[imports.org]
+source = "`+orgURL+`"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "consumer-same"
+schema = 1
+
+[imports.a]
+source = "../local_a"
+
+[imports.b]
+source = "../local_b"
+`)
+
+		lf, err := pack.Lock(consumer, pack.WithCacheRoot(sameCache))
+		if err != nil {
+			t.Fatalf("Lock with matching diamond SHA failed: %v", err)
+		}
+		if len(lf.Entries) != 2 {
+			t.Fatalf("expected 2 lock entries, got %d", len(lf.Entries))
+		}
+		if err := pack.Check(consumer, pack.WithCacheRoot(sameCache), pack.WithGitBinary("/nonexistent/git")); err != nil {
+			t.Fatalf("Check with matching diamond SHA failed: %v", err)
+		}
+	})
+}
+
+func createBarePackRepo(t *testing.T, workDir, bareDir, subpath string) (string, string, string) {
+	t.Helper()
+	packDir := workDir
+	if subpath != "" {
+		packDir = filepath.Join(workDir, subpath)
+	}
+	writeFile(t, filepath.Join(packDir, "pack.toml"), "[pack]\nname = \"remote-pack\"\nschema = 1\n")
+	writeFile(t, filepath.Join(packDir, "checks", "lint.toml"), "enabled = true\n")
+
+	runGitTest(t, "", "init", "--bare", bareDir)
+	runGitTest(t, "", "init", workDir)
+	runGitTest(t, workDir, "config", "user.name", "Test Author")
+	runGitTest(t, workDir, "config", "user.email", "test@example.com")
+	runGitTest(t, workDir, "add", ".")
+	runGitTest(t, workDir, "commit", "-m", "initial pack")
+	sha1 := strings.TrimSpace(runGitTest(t, workDir, "rev-parse", "HEAD"))
+
+	writeFile(t, filepath.Join(packDir, "checks", "lint.toml"), "enabled = false\n")
+	runGitTest(t, workDir, "add", ".")
+	runGitTest(t, workDir, "commit", "-m", "second pack")
+	sha2 := strings.TrimSpace(runGitTest(t, workDir, "rev-parse", "HEAD"))
+
+	runGitTest(t, workDir, "remote", "add", "origin", bareDir)
+	runGitTest(t, workDir, "push", "origin", "HEAD:refs/heads/main")
+	return bareDir, sha1, sha2
+}
+
+func runGitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	}
+	return string(out)
 }
 
 func writeFile(t *testing.T, path, content string) {

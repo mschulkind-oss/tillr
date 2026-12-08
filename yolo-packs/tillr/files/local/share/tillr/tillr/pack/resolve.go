@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // ResolvedNode represents one pack in the resolved transitive closure.
@@ -414,4 +415,289 @@ func (st *resolverState) resolveRemote(bindingPath string, imp Import, src Parse
 		Imports:    childBindings,
 	}
 	return nil
+}
+
+// Lock resolves the full transitive closure of rootDir, invokes system git to
+// materialize any pinned remote commits into the content-addressed cache,
+// verifies no diamond SHA conflicts exist, and writes packs.lock atomically.
+func Lock(rootDir string, opts ...Option) (*Lockfile, error) {
+	cfg, err := buildConfig(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidatePackDir(rootDir); err != nil {
+		return nil, err
+	}
+	manifestPath := filepath.Join(rootDir, "pack.toml")
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.ToSlash(manifestPath), err)
+	}
+	rootManifest, err := DecodeManifest(manifestPath, rawManifest)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateManifest(manifestPath, rootManifest); err != nil {
+		return nil, err
+	}
+
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		absRoot = rootDir
+	}
+
+	st := &lockState{
+		cfg:    cfg,
+		seen:   map[sourceKey]seenCommit{},
+		active: map[string]bool{"dir:" + absRoot: true},
+	}
+	if err := st.walk("", absRoot, nil, rootManifest); err != nil {
+		return nil, err
+	}
+
+	sort.Slice(st.entries, func(i, j int) bool {
+		return st.entries[i].Binding < st.entries[j].Binding
+	})
+
+	lf := Lockfile{
+		Schema:  SchemaVersion,
+		Entries: st.entries,
+	}
+	encoded, err := EncodeLockfile(lf)
+	if err != nil {
+		return nil, err
+	}
+
+	lockPath := filepath.Join(rootDir, "packs.lock")
+	if err := writeFileAtomic(lockPath, encoded, 0o644); err != nil {
+		return nil, fmt.Errorf("write %s: %w", filepath.ToSlash(lockPath), err)
+	}
+	return &lf, nil
+}
+
+// Sync reads pack.toml and packs.lock in rootDir, invokes system git to
+// materialize any missing remote entries into the content-addressed cache,
+// verifies their tree_sha256 against packs.lock, and validates the full closure.
+func Sync(rootDir string, opts ...Option) (*Lockfile, error) {
+	cfg, err := buildConfig(opts)
+	if err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(rootDir, "packs.lock")
+	rawLock, err := os.ReadFile(lockPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// Check if rootDir has any remote imports; if not, empty lockfile is fine.
+			if _, resErr := Resolve(rootDir, opts...); resErr != nil {
+				return nil, resErr
+			}
+			return &Lockfile{Schema: SchemaVersion}, nil
+		}
+		return nil, fmt.Errorf("%s: %w", filepath.ToSlash(lockPath), err)
+	}
+	lf, err := DecodeLockfile(lockPath, rawLock)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateLockfile(lockPath, lf); err != nil {
+		return nil, err
+	}
+
+	seen := map[sourceKey]seenCommit{}
+	for _, entry := range lf.Entries {
+		key := sourceKey{source: entry.Source, subpath: entry.Subpath}
+		if prev, ok := seen[key]; ok {
+			if prev.sha != entry.ResolvedSHA {
+				return nil, fmt.Errorf("diamond SHA conflict in packs.lock for (%s, %q): binding %s pins %s, binding %s pins %s",
+					entry.Source, entry.Subpath, prev.binding, prev.sha, entry.Binding, entry.ResolvedSHA)
+			}
+		} else {
+			seen[key] = seenCommit{sha: entry.ResolvedSHA, binding: entry.Binding}
+		}
+
+		if _, err := LookupCachedPack(cfg.cacheRoot, entry.TreeSHA256); err == nil {
+			continue
+		}
+		_, gotTree, err := materializeRemoteCommit(cfg.gitBin, cfg.cacheRoot, entry.Source, entry.Subpath, entry.ResolvedSHA)
+		if err != nil {
+			return nil, fmt.Errorf("sync %s: %w", entry.Binding, err)
+		}
+		if gotTree != entry.TreeSHA256 {
+			return nil, fmt.Errorf("sync %s: tree_sha256 mismatch: packs.lock has %s, materialized %s",
+				entry.Binding, entry.TreeSHA256, gotTree)
+		}
+	}
+
+	if _, err := Resolve(rootDir, opts...); err != nil {
+		return nil, err
+	}
+	return &lf, nil
+}
+
+type lockState struct {
+	cfg     *config
+	seen    map[sourceKey]seenCommit
+	active  map[string]bool
+	entries []LockEntry
+}
+
+func (st *lockState) walk(parentBinding, parentDir string, parentFS fs.FS, m Manifest) error {
+	for _, b := range SortedBindings(m.Imports) {
+		imp := m.Imports[b]
+		bindingPath := b
+		if parentBinding != "" {
+			bindingPath = parentBinding + "." + b
+		}
+		src, err := ParseSource(imp.Source)
+		if err != nil {
+			return fmt.Errorf("import %s: %w", bindingPath, err)
+		}
+		switch src.Kind {
+		case SourceKindBuiltin:
+			fsys, ok := st.cfg.builtins[src.Name]
+			if !ok {
+				return fmt.Errorf("import %s: unknown builtin pack %q", bindingPath, src.Raw)
+			}
+			cycleKey := "builtin:" + src.Name
+			if st.active[cycleKey] {
+				return fmt.Errorf("import %s: cyclic import of %s", bindingPath, src.Raw)
+			}
+			st.active[cycleKey] = true
+			if err := ValidatePackFS(fsys, ".", src.Raw); err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			raw, err := fs.ReadFile(fsys, "pack.toml")
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			childM, err := DecodeManifest(src.Raw+"/pack.toml", raw)
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			if err := ValidateManifest(src.Raw+"/pack.toml", childM); err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			err = st.walk(bindingPath, "", fsys, childM)
+			delete(st.active, cycleKey)
+			if err != nil {
+				return err
+			}
+
+		case SourceKindLocal:
+			if parentFS != nil && parentDir == "" {
+				return fmt.Errorf("import %s: relative local import %q is not supported inside builtin pack", bindingPath, imp.Source)
+			}
+			targetDir := filepath.Clean(filepath.Join(parentDir, filepath.FromSlash(src.Local)))
+			absDir, err := filepath.Abs(targetDir)
+			if err != nil {
+				absDir = targetDir
+			}
+			cycleKey := "dir:" + absDir
+			if st.active[cycleKey] {
+				return fmt.Errorf("import %s: cyclic local import %s", bindingPath, filepath.ToSlash(targetDir))
+			}
+			st.active[cycleKey] = true
+			if err := ValidatePackDir(absDir); err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			manifestPath := filepath.Join(absDir, "pack.toml")
+			raw, err := os.ReadFile(manifestPath)
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			childM, err := DecodeManifest(manifestPath, raw)
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			if err := ValidateManifest(manifestPath, childM); err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			err = st.walk(bindingPath, absDir, nil, childM)
+			delete(st.active, cycleKey)
+			if err != nil {
+				return err
+			}
+
+		case SourceKindRemote:
+			wantSHA, ok := parsePinnedSHA(imp.Version)
+			if !ok {
+				return fmt.Errorf("import %s: version %q must be sha:<40-hex>", bindingPath, imp.Version)
+			}
+			key := sourceKey{source: src.RepoURL, subpath: src.Subpath}
+			if prev, ok := st.seen[key]; ok {
+				if prev.sha != wantSHA {
+					return fmt.Errorf("diamond SHA conflict for (%s, %q): binding %s pins %s, binding %s pins %s",
+						src.RepoURL, src.Subpath, prev.binding, prev.sha, bindingPath, wantSHA)
+				}
+			} else {
+				st.seen[key] = seenCommit{sha: wantSHA, binding: bindingPath}
+			}
+
+			finalDir, treeSHA256, err := materializeRemoteCommit(st.cfg.gitBin, st.cfg.cacheRoot, src.RepoURL, src.Subpath, wantSHA)
+			if err != nil {
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			st.entries = append(st.entries, LockEntry{
+				Binding:     bindingPath,
+				Source:      src.RepoURL,
+				Subpath:     src.Subpath,
+				ResolvedSHA: wantSHA,
+				TreeSHA256:  treeSHA256,
+			})
+
+			cycleKey := "tree:" + treeSHA256
+			if st.active[cycleKey] {
+				return fmt.Errorf("import %s: cyclic remote import %s", bindingPath, src.Raw)
+			}
+			st.active[cycleKey] = true
+			manifestPath := filepath.Join(finalDir, "pack.toml")
+			raw, err := os.ReadFile(manifestPath)
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			childM, err := DecodeManifest(manifestPath, raw)
+			if err != nil {
+				delete(st.active, cycleKey)
+				return fmt.Errorf("import %s: %w", bindingPath, err)
+			}
+			err = st.walk(bindingPath, finalDir, nil, childM)
+			delete(st.active, cycleKey)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-lock-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
