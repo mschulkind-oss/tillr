@@ -118,6 +118,11 @@ func runCachedGroupWithLandlock(
 	compiledBinary string,
 ) ([]TestEvent, string, error) {
 	opts = opts.normalized()
+	select {
+	case <-opts.cancelCh:
+		return nil, "", errShardCancelled
+	default:
+	}
 	label := fmt.Sprintf("%s shard %d", pkg, index)
 	var command []string
 	if compiledBinary == "" {
@@ -266,11 +271,14 @@ func runCachedGroupWithLandlock(
 	}
 
 	stdoutStr, stderrStr, timedOut, procStatus, monErr := monitorGuardedProcess(
-		label, pkg, assigned, len(assigned) == 0, pid, waitCh,
+		label, pkg, assigned, len(assigned) == 0, pid, waitCh, opts.cancelCh,
 		outFile, errFile, reader, errReader,
 		opts.ShardTimeout, progress, opts.Now, opts.PollInterval,
 	)
 	cleanup()
+	if errors.Is(monErr, errShardCancelled) {
+		return nil, "", errShardCancelled
+	}
 	if monErr != nil {
 		return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot start: %v", label, monErr)}
 	}
@@ -594,7 +602,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		binaryDigest   string
 		llOpts         *landlock.PolicyOptions
 		parallel       bool
+		hasPriority    bool
 	}
+	priorityUnits := opts.PriorityUnits
+	if len(priorityUnits) == 0 {
+		priorityUnits = LoadPriorityUnits(os.Getenv(PriorityUnitsEnv))
+	}
+	failFast := opts.FailFast || os.Getenv(FailFastEnv) == "1"
 	var jobs []cachedJob
 	plannedGroups := make(map[string]int)
 
@@ -636,6 +650,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 
 		pkgDurations := durations[ip]
+		matchedPrio := matchPriorityTests(module, pkg.Dir, ip, nonEdge, priorityUnits)
 		shardCount := 1
 		if count > 1 {
 			if len(pkgDurations) > 0 {
@@ -669,6 +684,9 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 
 		if shardCount <= 1 {
 			plannedGroups[ip] = 1
+			if len(matchedPrio) > 0 {
+				names = AssignWithPriority(names, pkgDurations, 1, matchedPrio)[0]
+			}
 			runPattern := ""
 			if len(names) == 0 {
 				runPattern = "^$"
@@ -676,22 +694,23 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				runPattern = namesPattern(names)
 			}
 			jobs = append(jobs, cachedJob{
-				parallel:   pkgParallel,
-				ip:         ip,
-				dir:        pkg.Dir,
-				names:      names,
-				unitTests:  nil,
-				shardIdx:   0,
-				scratchKey: ip,
-				edgeDigest: digestFor(ip, nil),
-				runPattern: runPattern,
-				unitKey:    unitKeyFor(ip, nil, ""),
-				llOpts:     landlockOptsFor(pkg.Dir, ip, nil),
+				parallel:    pkgParallel,
+				ip:          ip,
+				dir:         pkg.Dir,
+				names:       names,
+				unitTests:   nil,
+				shardIdx:    0,
+				scratchKey:  ip,
+				edgeDigest:  digestFor(ip, nil),
+				runPattern:  runPattern,
+				unitKey:     unitKeyFor(ip, nil, ""),
+				llOpts:      landlockOptsFor(pkg.Dir, ip, nil),
+				hasPriority: len(matchedPrio) > 0,
 			})
 			continue
 		}
 
-		buckets := Assign(nonEdge, pkgDurations, shardCount)
+		buckets := AssignWithPriority(nonEdge, pkgDurations, shardCount, matchedPrio)
 		pkgJobCount := 0
 		for shardIdx, bucket := range buckets {
 			if len(bucket) == 0 {
@@ -703,17 +722,18 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			}
 			pattern := namesPattern(shardNames)
 			jobs = append(jobs, cachedJob{
-				parallel:   pkgParallel,
-				ip:         ip,
-				dir:        pkg.Dir,
-				names:      shardNames,
-				unitTests:  bucket,
-				shardIdx:   shardIdx,
-				scratchKey: fmt.Sprintf("%s#shard-%d", ip, shardIdx),
-				edgeDigest: digestFor(ip, bucket),
-				runPattern: pattern,
-				unitKey:    unitKeyFor(ip, bucket, ""),
-				llOpts:     landlockOptsFor(pkg.Dir, ip, bucket),
+				parallel:    pkgParallel,
+				ip:          ip,
+				dir:         pkg.Dir,
+				names:       shardNames,
+				unitTests:   bucket,
+				shardIdx:    shardIdx,
+				scratchKey:  fmt.Sprintf("%s#shard-%d", ip, shardIdx),
+				edgeDigest:  digestFor(ip, bucket),
+				runPattern:  pattern,
+				unitKey:     unitKeyFor(ip, bucket, ""),
+				llOpts:      landlockOptsFor(pkg.Dir, ip, bucket),
+				hasPriority: shardIdx == 0 && len(matchedPrio) > 0,
 			})
 			pkgJobCount++
 		}
@@ -827,6 +847,21 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		remainingByPkg[job.ip]++
 	}
 
+	if len(priorityUnits) > 0 {
+		sort.SliceStable(jobs, func(i, j int) bool {
+			return jobs[i].hasPriority && !jobs[j].hasPriority
+		})
+	}
+
+	var cancelCh chan struct{}
+	var cancelOnce sync.Once
+	cancel := func() {}
+	if failFast {
+		cancelCh = make(chan struct{})
+		cancel = func() { cancelOnce.Do(func() { close(cancelCh) }) }
+		opts.cancelCh = cancelCh
+	}
+
 	sem := make(chan struct{}, maxWorkers)
 
 	resCh := make(chan jobResult, len(jobs))
@@ -843,7 +878,14 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		jobOpts.Parallel = job.parallel
 		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()
+			select {
+			case <-jo.cancelCh:
+				resCh <- jobResult{jobIndex: idx, ip: j.ip, shardIdx: j.shardIdx, err: errShardCancelled}
+				return
+			default:
+			}
 			if cp, ok := compiledPkgs[j.ip]; ok && cp.err != nil {
+				cancel()
 				resCh <- jobResult{
 					jobIndex: idx,
 					ip:       j.ip,
@@ -864,7 +906,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 					return
 				}
 			}
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-jo.cancelCh:
+				resCh <- jobResult{jobIndex: idx, ip: j.ip, shardIdx: j.shardIdx, err: errShardCancelled}
+				return
+			}
 			defer func() { <-sem }()
 			var evs []TestEvent
 			var gc string
@@ -886,8 +933,11 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress, j.llOpts, j.compiledBinary,
 				)
 			}
+			if rerr != nil && !errors.Is(rerr, errShardCancelled) {
+				cancel()
+			}
 			contradicted := false
-			if canWriteShared && tvStore != nil && j.unitKey != "" {
+			if canWriteShared && tvStore != nil && j.unitKey != "" && !errors.Is(rerr, errShardCancelled) {
 				if rerr == nil {
 					_ = tvStore.RecordPass(j.unitKey, testverdicts.Verdict{
 						Context:      "shards",
@@ -949,6 +999,9 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				_ = os.RemoveAll(dir)
 			}
 			delete(remainingByPkg, res.ip)
+		}
+		if errors.Is(res.err, errShardCancelled) {
+			continue
 		}
 		fold.add(res.ip, res.err)
 		if res.err != nil {

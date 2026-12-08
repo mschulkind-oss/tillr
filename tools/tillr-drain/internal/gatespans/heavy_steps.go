@@ -158,6 +158,30 @@ func HeavyCheckDeclarations(dir string) (map[string]HeavyDeclaration, error) {
 	return declared, nil
 }
 
+type fixerExtraEnvKey struct{}
+
+// WithFixerExtraEnv attaches opaque environment variables (such as TILLR_GATE_FAIL_FAST=1
+// and TILLR_GATE_PRIORITY_UNITS=...) for ProcessSteps.fixerCheck subprocesses.
+func WithFixerExtraEnv(ctx context.Context, env ...string) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+	prev := FixerExtraEnv(ctx)
+	merged := make([]string, 0, len(prev)+len(env))
+	merged = append(merged, prev...)
+	merged = append(merged, env...)
+	return context.WithValue(ctx, fixerExtraEnvKey{}, merged)
+}
+
+// FixerExtraEnv returns any extra environment variables attached by WithFixerExtraEnv.
+func FixerExtraEnv(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	env, _ := ctx.Value(fixerExtraEnvKey{}).([]string)
+	return env
+}
+
 // JudgeHeavy judges declaration-file heavy checks plus the legacy rolling checks
 // that have not yet migrated to declarations. Attribution runs exactly one named check.
 func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]HeavyCheck, error) {
@@ -297,6 +321,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			args = append(args, "--only", only)
 		}
 		var extraEnv []string
+		extraEnv = append(extraEnv, FixerExtraEnv(ctx)...)
 		var checkProgressPath string
 		if only != "" && HasHeavyStoreProgress(ctx) {
 			rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
@@ -469,6 +494,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		return nil, err
 	}
 	extraEnv := []string{"TILLR_GATE_SPANS_OUT=" + spans}
+	extraEnv = append(extraEnv, FixerExtraEnv(ctx)...)
 	var replayProgressPath string
 	if only != "" && HasHeavyStoreProgress(ctx) {
 		replayProgressPath = filepath.Join(cfg.LaneRoot, ".rolling", "heavy-replay-progress.json")

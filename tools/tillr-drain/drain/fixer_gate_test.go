@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1116,5 +1117,188 @@ func TestFixerGateRefusalSplitting(t *testing.T) {
 			}
 			return nil
 		})
+	})
+}
+
+func TestFixerCheckExportsFailFastAndPriorityUnits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("exports fail-fast and watermark failing_units to run scratch dir", func(t *testing.T) {
+		f, _ := passFixture(t)
+		gateDir := filepath.Join(f.root, ".git", "tillr-gate")
+		if err := os.MkdirAll(gateDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wm := heavy.CheckWatermarks{
+			Version: heavy.CheckWatermarksVersion,
+			Checks: map[string]heavy.CheckWatermark{
+				"named-check": {
+					CheckID:      "named-check",
+					Status:       "red",
+					FailingUnits: []string{"tools/example/pkg:TestBroken", "opaque-unit-42"},
+				},
+			},
+		}
+		rawWM, err := json.Marshal(wm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gateDir, heavy.CheckWatermarksFile), rawWM, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		envOut := filepath.Join(t.TempDir(), "captured.env")
+		prog := executable(t, fmt.Sprintf("env > %q\nexit 0\n", envOut))
+		laneRoot := t.TempDir()
+		steps := &ProcessSteps{
+			Root:             f.root,
+			LaneRoot:         laneRoot,
+			FixerGateProgram: prog,
+			GateProgram:      prog,
+		}
+		c := Candidate{
+			ItemID:   "fixer-main-abc",
+			LaneID:   "lane-fixer",
+			RunID:    "run-fixer-1",
+			Worktree: f.root,
+		}
+		res, out := steps.fixerCheck(ctx, c, "named-check")
+		if res != "pass" {
+			t.Fatalf("fixerCheck = (%q, %q), want pass", res, out)
+		}
+		captured, err := os.ReadFile(envOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envMap := map[string]string{}
+		for _, line := range strings.Split(string(captured), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				envMap[k] = v
+			}
+		}
+		if envMap["TILLR_GATE_FAIL_FAST"] != "1" {
+			t.Fatalf("TILLR_GATE_FAIL_FAST = %q, want 1", envMap["TILLR_GATE_FAIL_FAST"])
+		}
+		prioPath := envMap["TILLR_GATE_PRIORITY_UNITS"]
+		if !filepath.IsAbs(prioPath) {
+			t.Fatalf("TILLR_GATE_PRIORITY_UNITS = %q, want absolute path", prioPath)
+		}
+		wantScratch := run.ScratchDir(filepath.Join(laneRoot, c.LaneID), c.RunID)
+		if !strings.HasPrefix(prioPath, wantScratch+string(filepath.Separator)) {
+			t.Fatalf("TILLR_GATE_PRIORITY_UNITS = %q, want under run scratch %q", prioPath, wantScratch)
+		}
+		rawUnits, err := os.ReadFile(prioPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotUnits []string
+		if err := json.Unmarshal(rawUnits, &gotUnits); err != nil {
+			t.Fatalf("unmarshal priority units: %v", err)
+		}
+		if !slices.Equal(gotUnits, []string{"tools/example/pkg:TestBroken", "opaque-unit-42"}) {
+			t.Fatalf("priority units = %v, want [tools/example/pkg:TestBroken opaque-unit-42]", gotUnits)
+		}
+
+		// Outside fixerCheck, neither variable is exported even if present in BaseEnv.
+		steps.BaseEnv = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"TILLR_GATE_FAIL_FAST=1",
+			"TILLR_GATE_PRIORITY_UNITS=" + prioPath,
+		}
+		nonFixerEnv := steps.checkProcessEnv(append(steps.baseEnv(), steps.ChildEnv...))
+		for _, entry := range nonFixerEnv {
+			if strings.HasPrefix(entry, "TILLR_GATE_FAIL_FAST=") || strings.HasPrefix(entry, "TILLR_GATE_PRIORITY_UNITS=") {
+				t.Fatalf("non-fixer checkProcessEnv unexpectedly leaked %q", entry)
+			}
+		}
+	})
+
+	t.Run("falls back to drain.fixer-logs and omits priority units when empty", func(t *testing.T) {
+		f, l := passFixture(t)
+		fixerID := "fixer-main-logs-1"
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{
+				"fixer_item":    fixerID,
+				"failing_units": []string{"opaque/from-logs:TestCase"},
+			}, l.cfg.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Close()
+
+		envOut := filepath.Join(t.TempDir(), "captured.env")
+		prog := executable(t, fmt.Sprintf("env > %q\nexit 0\n", envOut))
+		steps := &ProcessSteps{
+			Root:             f.root,
+			Store:            l.cfg.Store,
+			LaneRoot:         t.TempDir(),
+			FixerGateProgram: prog,
+		}
+		res, out := steps.fixerCheck(ctx, Candidate{
+			ItemID:   fixerID,
+			LaneID:   "lane-1",
+			RunID:    "run-logs-1",
+			Worktree: f.root,
+		}, "named-check")
+		if res != "pass" {
+			t.Fatalf("fixerCheck = (%q, %q), want pass", res, out)
+		}
+		captured, err := os.ReadFile(envOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var prioPath string
+		var sawFailFast bool
+		for _, line := range strings.Split(string(captured), "\n") {
+			if line == "TILLR_GATE_FAIL_FAST=1" {
+				sawFailFast = true
+			}
+			if v, ok := strings.CutPrefix(line, "TILLR_GATE_PRIORITY_UNITS="); ok {
+				prioPath = v
+			}
+		}
+		if !sawFailFast || prioPath == "" {
+			t.Fatalf("expected TILLR_GATE_FAIL_FAST=1 and TILLR_GATE_PRIORITY_UNITS, got:\n%s", string(captured))
+		}
+		rawUnits, err := os.ReadFile(prioPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotUnits []string
+		if err := json.Unmarshal(rawUnits, &gotUnits); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(gotUnits, []string{"opaque/from-logs:TestCase"}) {
+			t.Fatalf("priority units = %v, want [opaque/from-logs:TestCase]", gotUnits)
+		}
+
+		// When failing_units is empty, TILLR_GATE_PRIORITY_UNITS is omitted.
+		envEmptyOut := filepath.Join(t.TempDir(), "captured-empty.env")
+		progEmpty := executable(t, fmt.Sprintf("env > %q\nexit 0\n", envEmptyOut))
+		steps.FixerGateProgram = progEmpty
+		res, out = steps.fixerCheck(ctx, Candidate{
+			ItemID:   "fixer-main-no-units",
+			LaneID:   "lane-1",
+			RunID:    "run-empty-1",
+			Worktree: f.root,
+		}, "named-check")
+		if res != "pass" {
+			t.Fatalf("fixerCheck empty = (%q, %q), want pass", res, out)
+		}
+		capturedEmpty, err := os.ReadFile(envEmptyOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(capturedEmpty), "TILLR_GATE_FAIL_FAST=1") {
+			t.Fatalf("expected TILLR_GATE_FAIL_FAST=1 when units empty, got:\n%s", string(capturedEmpty))
+		}
+		if strings.Contains(string(capturedEmpty), "TILLR_GATE_PRIORITY_UNITS=") {
+			t.Fatalf("expected TILLR_GATE_PRIORITY_UNITS to be omitted when empty, got:\n%s", string(capturedEmpty))
+		}
 	})
 }

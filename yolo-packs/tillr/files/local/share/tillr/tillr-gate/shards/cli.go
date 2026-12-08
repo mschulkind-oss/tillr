@@ -23,6 +23,7 @@ type cliConfig struct {
 	cache            bool
 	landlock         bool
 	sharedVerdicts   bool
+	failFast         bool
 	edgeDigest       string
 	hasEdgeDigest    bool
 	durations        string
@@ -99,6 +100,7 @@ func parseArgs(args []string) (cliConfig, error) {
 		progressInterval: DefaultProgressInterval,
 		landlock:         os.Getenv("TILLR_GATE_LANDLOCK") == "1",
 		sharedVerdicts:   os.Getenv("TILLR_GATE_SHARED_VERDICTS") == "1",
+		failFast:         os.Getenv(FailFastEnv) == "1",
 	}
 	var positionals []string
 	endOfFlags := false
@@ -478,6 +480,8 @@ func RunCLI(args []string) int {
 	opts.Disabled = disabled
 	opts.Landlock = cfg.landlock
 	opts.SharedVerdicts = cfg.sharedVerdicts
+	opts.FailFast = cfg.failFast
+	opts.PriorityUnits = LoadPriorityUnits(os.Getenv(PriorityUnitsEnv))
 
 	events, runErr := Run(modAbs, cfg.shards, durations, temporary, cfg.timeout, opts)
 	if runErr != nil {

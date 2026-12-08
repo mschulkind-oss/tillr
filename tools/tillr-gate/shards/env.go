@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -361,4 +362,91 @@ func PrivateEnvironment(label, scratch string, gitValues [][2]string) (map[strin
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot prepare private git config: %v", label, err)}
 	}
 	return env, nil
+}
+
+const (
+	FailFastEnv      = "TILLR_GATE_FAIL_FAST"
+	PriorityUnitsEnv = "TILLR_GATE_PRIORITY_UNITS"
+)
+
+// LoadPriorityUnits reads a JSON string array of opaque failing unit IDs from path.
+// Missing, unreadable, or malformed files are ignored gracefully without error.
+func LoadPriorityUnits(path string) []string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var units []string
+	if json.Unmarshal(raw, &units) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(units))
+	for _, u := range units {
+		u = strings.TrimSpace(u)
+		if u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func priorityPkgMatches(pkgPart, importPath, relPkg string) bool {
+	if pkgPart == "" {
+		return false
+	}
+	if pkgPart == importPath || (relPkg != "" && pkgPart == relPkg) {
+		return true
+	}
+	return strings.HasSuffix(importPath, "/"+pkgPart)
+}
+
+func matchPriorityTests(module, pkgDir, importPath string, testNames, priorityUnits []string) []string {
+	if len(priorityUnits) == 0 || len(testNames) == 0 {
+		return nil
+	}
+	relPkg := ""
+	if module != "" && pkgDir != "" {
+		if rel, err := filepath.Rel(module, pkgDir); err == nil {
+			relPkg = filepath.ToSlash(rel)
+		}
+	}
+	nameSet := make(map[string]struct{}, len(testNames))
+	for _, n := range testNames {
+		nameSet[n] = struct{}{}
+	}
+	seen := make(map[string]struct{})
+	var matched []string
+	addTest := func(name string) {
+		if _, ok := nameSet[name]; !ok {
+			return
+		}
+		if _, dup := seen[name]; dup {
+			return
+		}
+		seen[name] = struct{}{}
+		matched = append(matched, name)
+	}
+	for _, u := range priorityUnits {
+		if pkgPart, testPart, hasColon := strings.Cut(u, ":"); hasColon {
+			if !priorityPkgMatches(pkgPart, importPath, relPkg) {
+				continue
+			}
+			topTest, _, _ := strings.Cut(testPart, "/")
+			addTest(topTest)
+			continue
+		}
+		if priorityPkgMatches(u, importPath, relPkg) {
+			for _, n := range testNames {
+				addTest(n)
+			}
+			continue
+		}
+		topTest, _, _ := strings.Cut(u, "/")
+		addTest(topTest)
+	}
+	return matched
 }

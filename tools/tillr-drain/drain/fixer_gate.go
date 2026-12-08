@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -41,14 +43,102 @@ type fixerCheckStep interface {
 	fixerCheck(context.Context, Candidate, string) (result, output string)
 }
 
+func (s *ProcessSteps) fixerCheckHintEnv(ctx context.Context, c Candidate, id string) []string {
+	env := []string{"TILLR_GATE_FAIL_FAST=1"}
+	units := s.fixerPriorityUnits(ctx, c, id)
+	if len(units) == 0 {
+		return env
+	}
+	scratchDir := ""
+	switch {
+	case s.LaneRoot != "" && c.LaneID != "" && c.RunID != "":
+		scratchDir = run.ScratchDir(filepath.Join(s.LaneRoot, c.LaneID), c.RunID)
+	case s.Root != "" && c.RunID != "":
+		scratchDir = RunDir(s.Root, c.RunID)
+	default:
+		scratchDir = os.TempDir()
+	}
+	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+		return env
+	}
+	unitsPath := filepath.Join(scratchDir, "fixer-priority-units.json")
+	if err := writeJSONAtomic(unitsPath, units); err != nil {
+		return env
+	}
+	if abs, err := filepath.Abs(unitsPath); err == nil {
+		unitsPath = abs
+	}
+	return append(env, "TILLR_GATE_PRIORITY_UNITS="+unitsPath)
+}
+
+func (s *ProcessSteps) fixerPriorityUnits(ctx context.Context, c Candidate, id string) []string {
+	var units []string
+	seen := map[string]struct{}{}
+	add := func(entries []string) {
+		for _, u := range entries {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				continue
+			}
+			if _, ok := seen[u]; ok {
+				continue
+			}
+			seen[u] = struct{}{}
+			units = append(units, u)
+		}
+	}
+	repoRoot := s.Root
+	if repoRoot == "" {
+		repoRoot = c.Worktree
+	}
+	if repoRoot != "" {
+		if dir, err := heavy.Directory(ctx, repoRoot); err == nil {
+			if _, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile)); statErr == nil {
+				if wm, wmErr := heavy.ReadCheckWatermarks(ctx, repoRoot, dir, s.Store, nil); wmErr == nil {
+					if chk, ok := wm.Checks[id]; ok {
+						add(chk.FailingUnits)
+					}
+				}
+			}
+		}
+	}
+	if s.Store != "" && c.ItemID != "" {
+		if st, err := store.Open(ctx, s.Store, false); err == nil {
+			var raw string
+			qErr := st.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(
+					`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+					FixerLogsKind, c.ItemID,
+				).Scan(&raw)
+			})
+			_ = st.Close()
+			if qErr == nil && raw != "" {
+				var payload struct {
+					FailingUnits        []string            `json:"failing_units"`
+					FailingUnitsByCheck map[string][]string `json:"failing_units_by_check"`
+				}
+				if json.Unmarshal([]byte(raw), &payload) == nil {
+					add(payload.FailingUnits)
+					if len(payload.FailingUnitsByCheck) > 0 {
+						add(payload.FailingUnitsByCheck[id])
+					}
+				}
+			}
+		}
+	}
+	return units
+}
+
 func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (string, string) {
 	if _, err := settings.ReadChecksDir(c.Worktree); err != nil {
 		return "error", err.Error()
 	}
+	hintEnv := s.fixerCheckHintEnv(ctx, c, id)
 	// Modern proof selectors also include focused Go tests and declaration-file
 	// heavy checks. Use their proof judge, not a whole legacy suite or range.
 	if strings.HasPrefix(id, goTestPrefix) || fixerHeavyDeclaration(c.Worktree, id) {
-		check, err := s.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), c.Worktree, id, "")
+		repairCtx := gatespans.WithFixerExtraEnv(context.WithValue(ctx, heavyRepairKey{}, true), hintEnv...)
+		check, err := s.JudgeRequired(repairCtx, c.Worktree, id, "")
 		if err != nil {
 			return "error", err.Error()
 		}
@@ -68,7 +158,7 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 	if s.FixerGateProgram == "" {
 		return "error", "no named-check program configured"
 	}
-	fixerEnv := s.checkProcessEnv(nil)
+	fixerEnv := s.checkProcessEnv(nil, hintEnv...)
 	code, out, span, err := s.programWithEnv(ctx, "fixer-gate", c.Worktree, s.FixerGateProgram, c, fixerEnv, "--only", id)
 	output := strings.TrimSpace(out + "\n" + span.StderrTail)
 	if err != nil {

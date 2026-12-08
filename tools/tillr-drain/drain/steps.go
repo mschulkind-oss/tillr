@@ -1617,7 +1617,9 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		baseEnv := append(s.baseEnv(), s.ChildEnv...)
 		if gateCheck {
-			baseEnv = withoutProcessEnv(baseEnv, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...)
+			strip := append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)
+			strip = append(strip, gateHintEnv...)
+			baseEnv = withoutProcessEnv(baseEnv, strip...)
 		}
 		cmd.Env = withGitCeilingEnv(append(baseEnv, env...), s.LaneRoot)
 	} else {
@@ -1628,7 +1630,9 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 			// see the same environment as the trunk proof and write no
 			// __pycache__ files into the checked-out worktree.
 			cmd = s.stepCommand(ctx, argv, nil)
-			cmd.Env = append(withoutProcessEnv(cmd.Env, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...), env...)
+			strip := append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)
+			strip = append(strip, gateHintEnv...)
+			cmd.Env = append(withoutProcessEnv(cmd.Env, strip...), env...)
 		} else {
 			cmd = s.stepCommand(ctx, argv, baseEnv)
 		}
@@ -1781,12 +1785,16 @@ func requireLaneWorktreeGit(dir, laneRoot string, args []string) error {
 // inherited marker would silently stop the loop's clean-checkout passes from being reused.
 var workerRunEnv = []string{"TILLR_RUN_ID", "TILLR_RUN_EXEC_ID"}
 
+var gateHintEnv = []string{"TILLR_GATE_FAIL_FAST", "TILLR_GATE_PRIORITY_UNITS"}
+
 // checkProcessEnv builds the environment for a replay, rolling or heavy check subprocess:
 // it strips the loop's own SQLite trace toggle and sets PYTHONDONTWRITEBYTECODE=1 so Python
 // imports inside a checked-out proof or scratch worktree never write __pycache__/*.pyc.<id>
 // or .pyc files that flip `git status --porcelain` during concurrent `go build` VCS stamping.
 func (s *ProcessSteps) checkProcessEnv(base []string, extra ...string) []string {
-	out := withoutProcessEnv(base, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE", "GIT_CEILING_DIRECTORIES"}, workerRunEnv...)...)
+	strip := append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE", "GIT_CEILING_DIRECTORIES"}, workerRunEnv...)
+	strip = append(strip, gateHintEnv...)
+	out := withoutProcessEnv(base, strip...)
 	out = append(out, "PYTHONDONTWRITEBYTECODE=1")
 	out = append(out, s.forkRootEnv()...)
 	out = append(out, s.gitCeilingEnv()...)

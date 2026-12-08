@@ -219,10 +219,39 @@ func (p *ProgressTracker) maybePublishLocked() {
 
 // Assign balances test names across count shards using recorded durations.
 func Assign(names []string, durations map[string]float64, count int) [][]string {
+	return AssignWithPriority(names, durations, count, nil)
+}
+
+// AssignWithPriority places priorityNames (in order, when present in names) at the
+// front of shard 0 and balances the remaining test names across count shards.
+func AssignWithPriority(names []string, durations map[string]float64, count int, priorityNames []string) [][]string {
 	groups := make([][]string, count)
+	if count <= 0 {
+		return groups
+	}
+	nameSet := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		nameSet[n] = struct{}{}
+	}
+	prioSet := make(map[string]struct{}, len(priorityNames))
+	var orderedPrio []string
+	for _, pn := range priorityNames {
+		if _, ok := nameSet[pn]; !ok {
+			continue
+		}
+		if _, dup := prioSet[pn]; dup {
+			continue
+		}
+		prioSet[pn] = struct{}{}
+		orderedPrio = append(orderedPrio, pn)
+	}
+
 	var known []string
 	var unknown []string
 	for _, name := range names {
+		if _, isPrio := prioSet[name]; isPrio {
+			continue
+		}
 		if _, ok := durations[name]; ok {
 			known = append(known, name)
 		} else {
@@ -237,6 +266,28 @@ func Assign(names []string, durations map[string]float64, count int) [][]string 
 		return known[i] < known[j]
 	})
 	loads := make([]float64, count)
+	estimate := 1.0
+	knownSum := 0.0
+	knownCount := 0
+	for _, name := range names {
+		if d, ok := durations[name]; ok {
+			knownSum += d
+			knownCount++
+		}
+	}
+	if knownCount > 0 {
+		if mean := knownSum / float64(knownCount); mean != 0 {
+			estimate = mean
+		}
+	}
+	for _, name := range orderedPrio {
+		groups[0] = append(groups[0], name)
+		if d, ok := durations[name]; ok {
+			loads[0] += d
+		} else {
+			loads[0] += estimate
+		}
+	}
 	minSlot := func() int {
 		best := 0
 		for i := 1; i < count; i++ {
@@ -250,17 +301,6 @@ func Assign(names []string, durations map[string]float64, count int) [][]string 
 		slot := minSlot()
 		groups[slot] = append(groups[slot], name)
 		loads[slot] += durations[name]
-	}
-	estimate := 1.0
-	if len(known) > 0 {
-		sum := 0.0
-		for _, name := range known {
-			sum += durations[name]
-		}
-		mean := sum / float64(len(known))
-		if mean != 0 {
-			estimate = mean
-		}
 	}
 	for _, name := range unknown {
 		slot := minSlot()
@@ -340,6 +380,10 @@ type RunOptions struct {
 	// SharedVerdicts enables consulting and populating <git-common-dir>/tillr-gate/test-verdicts/
 	// when Landlock is active (OQ-GC1 Option A).
 	SharedVerdicts bool
+	// FailFast cancels remaining sibling shards as soon as any shard fails.
+	FailFast bool
+	// PriorityUnits lists opaque unit IDs to schedule at the front of shard 0.
+	PriorityUnits []string
 	// TestVerdictsDir overrides the shared test-verdicts directory in tests.
 	TestVerdictsDir  string
 	ExePath          string
@@ -347,6 +391,7 @@ type RunOptions struct {
 	PollInterval     time.Duration
 	linkCacheDir     string
 	binCacheDir      string
+	cancelCh         <-chan struct{}
 	onMaybePublish   func(*ProgressTracker)
 	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
 	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
@@ -490,12 +535,15 @@ func buildFailureMessage(label string, returnCode int, events []TestEvent, stder
 	return headline
 }
 
+var errShardCancelled = errors.New("shard cancelled due to sibling failure")
+
 func monitorGuardedProcess(
 	label, pkg string,
 	assigned map[string]struct{},
 	allowAnyTopLevel bool,
 	pid int,
 	waitCh <-chan error,
+	cancelCh <-chan struct{},
 	outFile, errFile, reader, errReader *os.File,
 	wallTimeout float64,
 	progress *ProgressTracker,
@@ -591,6 +639,11 @@ func monitorGuardedProcess(
 		case waitErr = <-waitCh:
 			timer.Stop()
 			processDone = true
+		case <-cancelCh:
+			timer.Stop()
+			KillGroup(pid)
+			<-waitCh
+			return "", "", false, 0, errShardCancelled
 		case <-timer.C:
 		}
 	}
@@ -625,6 +678,11 @@ func RunShard(
 	progress *ProgressTracker,
 ) ([]TestEvent, error) {
 	opts = opts.normalized()
+	select {
+	case <-opts.cancelCh:
+		return nil, errShardCancelled
+	default:
+	}
 	label := fmt.Sprintf("%s shard %d", pkg, index)
 	envMap, err := PrivateEnvironment(label, scratch, gitValues)
 	if err != nil {
@@ -690,11 +748,14 @@ func RunShard(
 	}
 
 	stdoutStr, stderrStr, timedOut, procStatus, monErr := monitorGuardedProcess(
-		label, pkg, assigned, false, pid, waitCh,
+		label, pkg, assigned, false, pid, waitCh, opts.cancelCh,
 		outFile, errFile, reader, errReader,
 		opts.ShardTimeout, progress, opts.Now, opts.PollInterval,
 	)
 	cleanup()
+	if errors.Is(monErr, errShardCancelled) {
+		return nil, errShardCancelled
+	}
 	if monErr != nil {
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot start: %v", label, monErr)}
 	}
@@ -872,14 +933,20 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	}
 
 	type shardJob struct {
-		pkg      string
-		dir      string
-		binary   string
-		names    []string
-		index    int
-		scratch  string
-		parallel bool
+		pkg         string
+		dir         string
+		binary      string
+		names       []string
+		index       int
+		scratch     string
+		parallel    bool
+		hasPriority bool
 	}
+	priorityUnits := opts.PriorityUnits
+	if len(priorityUnits) == 0 {
+		priorityUnits = LoadPriorityUnits(os.Getenv(PriorityUnitsEnv))
+	}
+	failFast := opts.FailFast || os.Getenv(FailFastEnv) == "1"
 	var testNumbers []int
 	for number, pkg := range packages {
 		if len(pkg.TestGoFiles) == 0 && len(pkg.XTestGoFiles) == 0 {
@@ -947,18 +1014,20 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 					}
 					names = opts.Disabled.Plan(pkg.ImportPath, names)
 					pkgParallel := PackageUsesParallel(pkg.Dir, pkg.TestGoFiles, pkg.XTestGoFiles)
-					groups := Assign(names, durations[pkg.ImportPath], count)
+					matchedPrio := matchPriorityTests(module, pkg.Dir, pkg.ImportPath, names, priorityUnits)
+					groups := AssignWithPriority(names, durations[pkg.ImportPath], count, matchedPrio)
 					var localJobs []shardJob
 					for idx, group := range groups {
 						if len(group) > 0 || (len(names) == 0 && idx == 0) {
 							localJobs = append(localJobs, shardJob{
-								pkg:      pkg.ImportPath,
-								dir:      pkg.Dir,
-								binary:   binary,
-								names:    group,
-								index:    idx,
-								scratch:  filepath.Join(scratch, fmt.Sprintf("package-%d-shard-%d", number, idx)),
-								parallel: pkgParallel,
+								pkg:         pkg.ImportPath,
+								dir:         pkg.Dir,
+								binary:      binary,
+								names:       group,
+								index:       idx,
+								scratch:     filepath.Join(scratch, fmt.Sprintf("package-%d-shard-%d", number, idx)),
+								parallel:    pkgParallel,
+								hasPriority: idx == 0 && len(matchedPrio) > 0,
 							})
 						}
 					}
@@ -988,6 +1057,20 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		}
 		jobs = append(jobs, pkgJobs[number]...)
 	}
+	if len(priorityUnits) > 0 {
+		sort.SliceStable(jobs, func(i, j int) bool {
+			return jobs[i].hasPriority && !jobs[j].hasPriority
+		})
+	}
+
+	var cancelCh chan struct{}
+	var cancelOnce sync.Once
+	cancel := func() {}
+	if failFast {
+		cancelCh = make(chan struct{})
+		cancel = func() { cancelOnce.Do(func() { close(cancelCh) }) }
+		opts.cancelCh = cancelCh
+	}
 
 	type jobResult struct {
 		jobIndex int
@@ -1007,6 +1090,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 			shardOpts := opts
 			shardOpts.Parallel = j.parallel
 			evs, rerr := runShard(j.pkg, j.dir, j.binary, j.names, j.index, j.scratch, timeout, gitValues, shardOpts, progress)
+			if rerr != nil && !errors.Is(rerr, errShardCancelled) {
+				cancel()
+			}
 			resCh <- jobResult{jobIndex: idx, events: evs, err: rerr}
 		}(i, job)
 	}
@@ -1029,6 +1115,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		if remainingByBinary[bin] == 0 {
 			_ = os.Remove(bin)
 			delete(remainingByBinary, bin)
+		}
+		if errors.Is(res.err, errShardCancelled) {
+			continue
 		}
 		fold.add(jobs[res.jobIndex].pkg, res.err)
 		if res.err != nil {
