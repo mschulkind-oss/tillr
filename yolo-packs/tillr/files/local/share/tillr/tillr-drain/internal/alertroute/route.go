@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -58,7 +59,15 @@ func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts O
 		skipRules = ConsumerCoreSkipRules(opts.Rules, skipRules)
 	}
 	var eps []watch.UnroutedEpisode
-	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+	if watch.HasSidecar(s.Path()) {
+		if err := watch.ReadSidecarOrStore(ctx, s.Path(), nil, func(q watch.StateQuerier) error {
+			var err error
+			eps, err = watch.ReadUnroutedResolvedEpisodes(q)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	} else if err := s.ReadTx(ctx, func(rd *store.Reader) error {
 		var err error
 		eps, err = watch.ReadUnroutedResolvedEpisodes(rd)
 		return err
@@ -185,6 +194,46 @@ The alert settles on its own once this item lands.
 // investigation item per rule at a time) or an item explicitly closed by an
 // operator, owner, or whale (do not immediately re-file after explicit closure).
 func ruleHasBlockingItem(ctx context.Context, s *store.Store, rule string) (bool, error) {
+	if watch.HasSidecar(s.Path()) {
+		var itemIDs []string
+		if err := watch.ReadSidecarOrStore(ctx, s.Path(), nil, func(q watch.StateQuerier) error {
+			rows, err := q.Query(`SELECT DISTINCT l.item_id FROM alert_item_links l
+				JOIN alert_episodes e ON e.alert_id = l.alert_id
+				WHERE e.rule_id = ? AND l.relation IN ('filed', 'fix-fault', 'fix-rule')`, rule)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				itemIDs = append(itemIDs, id)
+			}
+			return rows.Err()
+		}); err != nil {
+			return false, err
+		}
+		if len(itemIDs) == 0 {
+			return false, nil
+		}
+		var blocked bool
+		err := s.ReadTx(ctx, func(rd *store.Reader) error {
+			for _, id := range itemIDs {
+				var state, closedBy string
+				if err := rd.QueryRow(`SELECT state, COALESCE(closed_by, '') FROM items WHERE item_id = ?`, id).Scan(&state, &closedBy); err == nil {
+					if (state != "landed" && state != "closed" && state != "resolved-elsewhere") ||
+						(state == "closed" && (strings.EqualFold(closedBy, "operator") || strings.EqualFold(closedBy, "operator-session") || strings.EqualFold(closedBy, "owner") || strings.EqualFold(closedBy, "whale"))) {
+						blocked = true
+						return nil
+					}
+				}
+			}
+			return nil
+		})
+		return blocked, err
+	}
 	var n int
 	err := s.ReadTx(ctx, func(rd *store.Reader) error {
 		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links l

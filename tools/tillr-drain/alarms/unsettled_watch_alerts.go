@@ -1,6 +1,7 @@
 package alarms
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -28,6 +29,16 @@ type unsettledWatchSummary struct {
 }
 
 func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
+	var out unsettledWatchSummary
+	err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		var err error
+		out, err = readUnsettledWatchAlertsFrom(q)
+		return err
+	})
+	return out, err
+}
+
+func readUnsettledWatchAlertsFrom(r watch.StateQuerier) (unsettledWatchSummary, error) {
 	var hasTable bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&hasTable); err != nil {
 		return unsettledWatchSummary{}, err
@@ -111,24 +122,30 @@ func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
 func (u unsettledWatchSummary) alarm(r *store.Reader, now time.Time) (*Alarm, error) {
 	var ids []string
 	var oldestAt int64
-	for _, c := range u.candidates {
-		quiet, err := watch.AlertQuietActive(r, watch.QuietEpisode{
-			AlertID:         c.id,
-			State:           c.state,
-			SettlementState: c.settlement,
-			QuietWakeCause:  c.quietWakeCau,
-			ConditionFiring: c.state == "open",
-		}, c.tracking, now, watch.QuietConfig{})
-		if err != nil {
-			return nil, err
+	err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		for _, c := range u.candidates {
+			quiet, err := watch.AlertQuietActiveAcross(q, r, watch.QuietEpisode{
+				AlertID:         c.id,
+				State:           c.state,
+				SettlementState: c.settlement,
+				QuietWakeCause:  c.quietWakeCau,
+				ConditionFiring: c.state == "open",
+			}, c.tracking, now, watch.QuietConfig{})
+			if err != nil {
+				return err
+			}
+			if quiet {
+				continue
+			}
+			if len(ids) == 0 || c.since < oldestAt {
+				oldestAt = c.since
+			}
+			ids = append(ids, c.id)
 		}
-		if quiet {
-			continue
-		}
-		if len(ids) == 0 || c.since < oldestAt {
-			oldestAt = c.since
-		}
-		ids = append(ids, c.id)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(ids) == 0 {
 		return nil, nil

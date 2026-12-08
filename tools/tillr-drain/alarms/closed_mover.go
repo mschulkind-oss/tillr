@@ -1,6 +1,7 @@
 package alarms
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // Mover phases of a closed backend, each projected from store events.
@@ -102,9 +104,11 @@ func closedMover(r *store.Reader, backend string, closeSeq int64) (phase, mover,
 	}
 	// A failed probe that will not retry on its own: read the closure's alert episode.
 	var state, item, escalatedTo, action, question string
-	err = r.QueryRow(`SELECT COALESCE(NULLIF(triage_state,''),'untriaged'), COALESCE(tracking_item_id,''), COALESCE(escalated_to,''),
+	err = watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		return q.QueryRow(`SELECT COALESCE(NULLIF(triage_state,''),'untriaged'), COALESCE(tracking_item_id,''), COALESCE(escalated_to,''),
   COALESCE(triage_action_needed,''), COALESCE(triage_question,'') FROM alert_episodes
   WHERE rule_id=? AND subject_key=? AND state<>'resolved' ORDER BY episode_num DESC LIMIT 1`, closedWatchRule, backend).Scan(&state, &item, &escalatedTo, &action, &question)
+	})
 	switch {
 	case err != nil && (missingTable(err, "alert_episodes") || strings.Contains(err.Error(), "no such column") || strings.Contains(err.Error(), "no rows")):
 		return PhaseEscalated, operatorSession, fmt.Sprintf(defaultOperator, backend), probe, nil

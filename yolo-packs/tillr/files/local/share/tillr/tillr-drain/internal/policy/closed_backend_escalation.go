@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // SelfRepairSeats lists every seat required to triage and land a repair item (D-BP6).
@@ -274,11 +275,37 @@ func PrepareClosedBackendAlert(
 		}
 
 		if pkt.LinkedItemID == "" && alertID != "" {
-			var linked string
-			if qErr := r.QueryRow(`SELECT l.item_id FROM alert_item_links l JOIN items i ON i.item_id = l.item_id
-				WHERE l.alert_id = ? AND i.state NOT IN ('landed','closed','abandoned','deleted','resolved-elsewhere')
-				ORDER BY l.rowid DESC LIMIT 1`, alertID).Scan(&linked); qErr == nil {
-				pkt.LinkedItemID = linked
+			if watch.HasSidecar(r.StorePath()) {
+				_ = watch.ReadSidecarOrStore(context.Background(), r.StorePath(), nil, func(q watch.StateQuerier) error {
+					rows, qErr := q.Query(`SELECT item_id FROM alert_item_links WHERE alert_id = ? ORDER BY rowid DESC`, alertID)
+					if qErr != nil {
+						return qErr
+					}
+					defer rows.Close()
+					for rows.Next() {
+						var cand string
+						if err := rows.Scan(&cand); err != nil {
+							return err
+						}
+						var state string
+						if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, cand).Scan(&state); err == nil {
+							switch state {
+							case "landed", "closed", "abandoned", "deleted", "resolved-elsewhere":
+							default:
+								pkt.LinkedItemID = cand
+								return nil
+							}
+						}
+					}
+					return rows.Err()
+				})
+			} else {
+				var linked string
+				if qErr := r.QueryRow(`SELECT l.item_id FROM alert_item_links l JOIN items i ON i.item_id = l.item_id
+					WHERE l.alert_id = ? AND i.state NOT IN ('landed','closed','abandoned','deleted','resolved-elsewhere')
+					ORDER BY l.rowid DESC LIMIT 1`, alertID).Scan(&linked); qErr == nil {
+					pkt.LinkedItemID = linked
+				}
 			}
 		}
 	}

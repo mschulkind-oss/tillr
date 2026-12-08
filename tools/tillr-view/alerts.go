@@ -465,8 +465,12 @@ func readLinkedItemMeta(r *store.Reader, itemIDs []string) (map[string]linkedIte
 
 // readAlertsData builds the shared read-only alerts ledger projection for CLI and HTTP.
 func readAlertsData(r *store.Reader, filter watch.AlertFilter, now time.Time) (alertsData, error) {
-	ledger, err := watch.ReadAlertEpisodes(r, filter)
-	if err != nil {
+	var ledger watch.AlertLedger
+	if err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		var err error
+		ledger, err = watch.ReadAlertEpisodesAcross(q, r, filter)
+		return err
+	}); err != nil {
 		return alertsData{}, err
 	}
 	if ledger.Absent {
@@ -505,7 +509,12 @@ func readAlertsData(r *store.Reader, filter watch.AlertFilter, now time.Time) (a
 
 // readAlertDetailData builds the shared read-only single-alert projection for CLI and HTTP.
 func readAlertDetailData(r *store.Reader, alertID string, now time.Time) (alertDetailData, bool, error) {
-	detail, err := watch.ReadAlertEpisode(r, alertID)
+	var detail watch.AlertDetail
+	err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		var err error
+		detail, err = watch.ReadAlertEpisodeAcross(q, r, alertID)
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, watch.ErrAlertNotFound) {
 			return alertDetailData{}, false, nil

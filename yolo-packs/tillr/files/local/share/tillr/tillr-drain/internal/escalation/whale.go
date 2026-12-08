@@ -6,6 +6,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // WhaleEscalationBound is how long a whale-held conflict may make zero progress
@@ -43,11 +44,20 @@ func RouteEscalation(in Input) Route {
 	return Route{Status: Owner, WaitingOn: Owner, Mover: Owner}
 }
 
-// WhaleActive reports whether a whale session is attached: some foreground_delivery
-// row is waiting. A store without that table has no whale.
+// WhaleActive reports whether a whale session is attached: some delivery_cursors
+// (or legacy foreground_delivery) row is waiting. A store without that table has no whale.
 func WhaleActive(ctx context.Context, storePath string) (bool, error) {
 	if storePath == "" {
 		return false, nil
+	}
+	if watch.HasSidecar(storePath) {
+		var attached bool
+		err := watch.ReadSidecarOrStore(ctx, storePath, nil, func(q watch.StateQuerier) error {
+			var err error
+			attached, err = whaleActiveInQuerier(q, "delivery_cursors")
+			return err
+		})
+		return attached, err
 	}
 	r, err := store.OpenRead(ctx, storePath)
 	if err != nil {
@@ -66,15 +76,28 @@ func WhaleActive(ctx context.Context, storePath string) (bool, error) {
 // WhaleActiveInReader reports whether a whale session is attached inside an open
 // read transaction.
 func WhaleActiveInReader(tx *store.Reader) (bool, error) {
+	if watch.HasSidecar(tx.StorePath()) {
+		var attached bool
+		err := watch.ReadSidecarOrStore(context.Background(), tx.StorePath(), nil, func(q watch.StateQuerier) error {
+			var err error
+			attached, err = whaleActiveInQuerier(q, "delivery_cursors")
+			return err
+		})
+		return attached, err
+	}
+	return whaleActiveInQuerier(tx, "foreground_delivery")
+}
+
+func whaleActiveInQuerier(q watch.StateQuerier, table string) (bool, error) {
 	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='foreground_delivery')`).Scan(&exists); err != nil {
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, table).Scan(&exists); err != nil {
 		return false, err
 	}
 	if !exists {
 		return false, nil
 	}
 	var attached bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`).Scan(&attached)
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM ` + table + ` WHERE waiting_since IS NOT NULL)`).Scan(&attached)
 	return attached, err
 }
 

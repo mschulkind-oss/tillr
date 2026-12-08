@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // controlRoomData is the shared Go projection for the Human Control Room
@@ -285,7 +286,9 @@ func controlRoomExtraStamp(r *store.Reader, vc *vantageCache) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "v=%d", vc.versionNum())
 	var liveCount, maxSeq int64
-	if err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(last_observed_seq), 0) FROM alert_episodes WHERE state != 'resolved' AND COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') != 'settled'`).Scan(&liveCount, &maxSeq); err == nil {
+	if err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		return q.QueryRow(`SELECT COUNT(*), COALESCE(MAX(last_observed_seq), 0) FROM alert_episodes WHERE state != 'resolved' AND COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') != 'settled'`).Scan(&liveCount, &maxSeq)
+	}); err == nil {
 		fmt.Fprintf(&b, "|a=%d:%d", liveCount, maxSeq)
 	}
 	return b.String()
@@ -416,6 +419,16 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 // readControlRoomAlertsData loads only live unsettled alert episodes for the control room
 // directly from SQL, avoiding scanning and enriching thousands of historical/settled episodes.
 func readControlRoomAlertsData(r *store.Reader, items []storeItem, runs []storeRun, now time.Time) (alertsData, error) {
+	var out alertsData
+	err := watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
+		var err error
+		out, err = readControlRoomAlertsDataFrom(q, items, runs, now)
+		return err
+	})
+	return out, err
+}
+
+func readControlRoomAlertsDataFrom(r watch.StateQuerier, items []storeItem, runs []storeRun, now time.Time) (alertsData, error) {
 	var hasTable bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&hasTable); err != nil {
 		return alertsData{}, err

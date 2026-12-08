@@ -204,7 +204,14 @@ func (l *Loop) effectiveWatchRules(ctx context.Context) []watch.Rule {
 	}
 	effective := fileRules
 	if l.cfg.Store != "" {
-		if rdStore, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
+		if watch.HasSidecar(l.cfg.Store) {
+			_ = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+				if merged, err := watch.ReadEffectiveRules(q, fileRules); err == nil {
+					effective = merged
+				}
+				return nil
+			})
+		} else if rdStore, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
 			_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
 				if merged, err := watch.ReadEffectiveRules(rd, fileRules); err == nil {
 					effective = merged
@@ -215,6 +222,18 @@ func (l *Loop) effectiveWatchRules(ctx context.Context) []watch.Rule {
 		}
 	}
 	return effective
+}
+
+func (l *Loop) watchEvaluator(ctx context.Context, wStore *store.Store) (watch.Evaluator, func()) {
+	if watch.HasSidecar(wStore.Path()) {
+		if st, s, err := watch.OpenSidecar(ctx, wStore.Path()); err == nil {
+			return watch.Evaluator{State: st, Store: wStore, Clock: l.cfg.Now}, func() {
+				_ = st.Close()
+				_ = s.Close()
+			}
+		}
+	}
+	return watch.Evaluator{Store: wStore, Clock: l.cfg.Now}, func() {}
 }
 
 func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
@@ -246,10 +265,17 @@ func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 	}
 	defer rdStore.Close()
 	var eligible []watch.EligibleTriageEpisode
-	_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-		eligible, err = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
-		return err
-	})
+	if watch.HasSidecar(l.cfg.Store) {
+		_ = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+			eligible, err = watch.ReadEligibleTriageEpisodes(q, ruleIDs)
+			return err
+		})
+	} else {
+		_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+			eligible, err = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
+			return err
+		})
+	}
 	return len(eligible) > 0
 }
 
@@ -333,10 +359,18 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 		return
 	}
 	var claims []watch.ActiveTriageClaim
-	_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-		claims, err = watch.ReadActiveTriageClaims(rd)
-		return err
-	})
+	if watch.HasSidecar(l.cfg.Store) {
+		err = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+			var qErr error
+			claims, qErr = watch.ReadActiveTriageClaims(q)
+			return qErr
+		})
+	} else {
+		_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+			claims, err = watch.ReadActiveTriageClaims(rd)
+			return err
+		})
+	}
 	if err != nil || len(claims) == 0 {
 		_ = rdStore.Close()
 		return
@@ -383,7 +417,8 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	}
 	defer wStore.Close()
 
-	eval := watch.Evaluator{Store: wStore, Clock: l.cfg.Now}
+	eval, closeStaleEval := l.watchEvaluator(ctx, wStore)
+	defer closeStaleEval()
 	for _, sc := range stale {
 		dedupKey := "triage-stale-claim:" + sc.claim.RuleID
 		title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
@@ -436,33 +471,46 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	var shut map[string]bool
 	var closedPlans map[string]pol.ClosedBackendAlertPlan
 	now := l.cfg.Now().UTC()
-	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-		var qErr error
-		eligible, qErr = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
-		if qErr != nil {
+	var sidecarErr error
+	if watch.HasSidecar(l.cfg.Store) {
+		sidecarErr = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+			var qErr error
+			eligible, qErr = watch.ReadEligibleTriageEpisodes(q, ruleIDs)
 			return qErr
-		}
-		if len(eligible) > 0 {
-			shut, qErr = readQuotaShutBackends(rd, now, policy)
-			if qErr != nil {
-				return qErr
+		})
+	}
+	readErr := sidecarErr
+	if readErr == nil {
+		readErr = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+			var qErr error
+			if !watch.HasSidecar(l.cfg.Store) {
+				eligible, qErr = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
+				if qErr != nil {
+					return qErr
+				}
 			}
-			for _, ep := range eligible {
-				if ep.RuleID != "drain-backend-closed" {
-					continue
+			if len(eligible) > 0 {
+				shut, qErr = readQuotaShutBackends(rd, now, policy)
+				if qErr != nil {
+					return qErr
 				}
-				if closedPlans == nil {
-					closedPlans = map[string]pol.ClosedBackendAlertPlan{}
+				for _, ep := range eligible {
+					if ep.RuleID != "drain-backend-closed" {
+						continue
+					}
+					if closedPlans == nil {
+						closedPlans = map[string]pol.ClosedBackendAlertPlan{}
+					}
+					plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, shut, now)
+					if pErr != nil {
+						return pErr
+					}
+					closedPlans[ep.AlertID] = plan
 				}
-				plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, shut, now)
-				if pErr != nil {
-					return pErr
-				}
-				closedPlans[ep.AlertID] = plan
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}
 	_ = rdStore.Close()
 	if readErr != nil {
 		l.reportf("loop: alert triage read failed: %v\n", readErr)
@@ -479,7 +527,8 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	}
 	defer wStore.Close()
 
-	eval := watch.Evaluator{Store: wStore, Clock: l.cfg.Now}
+	eval, closeDispatchEval := l.watchEvaluator(ctx, wStore)
+	defer closeDispatchEval()
 
 	for _, ep := range eligible {
 		if ctx.Err() != nil {
@@ -620,9 +669,19 @@ func (l *Loop) stageTriageBrief(
 	}
 
 	corrCtx := "(none)"
+	if watch.HasSidecar(s.Path()) {
+		_ = watch.ReadSidecarOrStore(ctx, s.Path(), nil, func(q watch.StateQuerier) error {
+			if c, qErr := watch.ReadTriageCorrelationContext(q, ep.AlertID, l.cfg.Now()); qErr == nil && c != "" {
+				corrCtx = c
+			}
+			return nil
+		})
+	}
 	_ = s.ReadTx(ctx, func(rd *store.Reader) error {
-		if c, qErr := watch.ReadTriageCorrelationContext(rd, ep.AlertID, l.cfg.Now()); qErr == nil && c != "" {
-			corrCtx = c
+		if !watch.HasSidecar(s.Path()) {
+			if c, qErr := watch.ReadTriageCorrelationContext(rd, ep.AlertID, l.cfg.Now()); qErr == nil && c != "" {
+				corrCtx = c
+			}
 		}
 		if ep.RuleID == "drain-backend-closed" {
 			if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, nil, l.cfg.Now().UTC()); pErr == nil {
@@ -718,24 +777,46 @@ func (l *Loop) finishAlertTriage(
 	var st watch.TriageEpisodeState
 	var found bool
 	var itemOpen, silenced bool
-	readErr := wStore.ReadTx(ctx, func(rd *store.Reader) error {
-		var qErr error
-		st, found, qErr = watch.ReadTriageEpisodeState(rd, ep.AlertID)
-		if qErr != nil || !found {
+	var readErr error
+	if watch.HasSidecar(l.cfg.Store) {
+		readErr = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+			var qErr error
+			st, found, qErr = watch.ReadTriageEpisodeState(q, ep.AlertID)
+			if qErr != nil || !found {
+				return qErr
+			}
+			if st.TrackingItemID != "" {
+				silenced, qErr = watch.HasActiveSilenceForItem(q, st.RuleID, st.VariablesJSON, st.TrackingItemID, l.cfg.Now())
+			}
 			return qErr
+		})
+		if readErr == nil && found && st.TrackingItemID != "" {
+			readErr = wStore.ReadTx(ctx, func(rd *store.Reader) error {
+				itemOpen = isTrackingItemOpen(rd, st.TrackingItemID)
+				return nil
+			})
 		}
-		if st.TrackingItemID != "" {
-			itemOpen = isTrackingItemOpen(rd, st.TrackingItemID)
-			silenced, qErr = watch.HasActiveSilenceForItem(rd, st.RuleID, st.VariablesJSON, st.TrackingItemID, l.cfg.Now())
-		}
-		return qErr
-	})
+	} else {
+		readErr = wStore.ReadTx(ctx, func(rd *store.Reader) error {
+			var qErr error
+			st, found, qErr = watch.ReadTriageEpisodeState(rd, ep.AlertID)
+			if qErr != nil || !found {
+				return qErr
+			}
+			if st.TrackingItemID != "" {
+				itemOpen = isTrackingItemOpen(rd, st.TrackingItemID)
+				silenced, qErr = watch.HasActiveSilenceForItem(rd, st.RuleID, st.VariablesJSON, st.TrackingItemID, l.cfg.Now())
+			}
+			return qErr
+		})
+	}
 	if readErr != nil {
 		l.reportf("loop: alert triage finish could not read episode %s: %v\n", ep.AlertID, readErr)
 		return
 	}
 
-	eval := watch.Evaluator{Store: wStore, Clock: l.cfg.Now}
+	eval, closeFinishEval := l.watchEvaluator(ctx, wStore)
+	defer closeFinishEval()
 
 	timedOut := rec.EndCause == run.EndTimeLimit || rec.State == run.StateTimedOut
 	nonZeroExit := rec.ExitCode == nil || *rec.ExitCode != 0
