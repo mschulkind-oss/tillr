@@ -471,3 +471,73 @@ func TestSilenceWatchdogPreservesDRW1UnboundedWall(t *testing.T) {
 		}
 	})
 }
+
+func TestSilenceDialectBufferedEnvelopeLiveness(t *testing.T) {
+	for _, tc := range []struct {
+		backend string
+		adapter string
+		want    bool
+	}{
+		{"agy", "run-agy", true},
+		{"agy-build", "/bin/custom", true},
+		{"custom", "/path/to/run-agy", true},
+		{"pi", "run-pi", false},
+		{"claude", "run-claude", false},
+		{"muse", "run-muse", false},
+		{"command", "/bin/sh", false},
+	} {
+		if got := run.IsBufferedEnvelopeBackend(tc.backend, tc.adapter); got != tc.want {
+			t.Errorf("IsBufferedEnvelopeBackend(%q, %q) = %v, want %v", tc.backend, tc.adapter, got, tc.want)
+		}
+	}
+
+	// An active buffered-envelope backend that writes 0 bytes to stdout while
+	// emitting progress events must survive past SilenceTimeout and complete
+	// normally rather than being killed with stream-silence.
+	dir := scratch(t)
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	adapter := filepath.Join(dir, "run-agy")
+	script := "#!/bin/sh\n" +
+		"i=0\n" +
+		"while [ \"$i\" -lt 8 ]; do\n" +
+		"  printf 'step-%d\\n' \"$i\" >> \"$TILLR_PROGRESS_FILE\"\n" +
+		"  i=$((i + 1))\n" +
+		"  sleep 0.05\n" +
+		"done\n"
+	if err := os.WriteFile(adapter, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	req := run.Request{
+		RunID:      "run-buffered-active",
+		LaneID:     "lane-buffered-active",
+		Backend:    "agy",
+		Command:    []string{adapter},
+		WorkingDir: ".",
+		TimeoutMS:  5000,
+	}
+	opts := run.ExecOptions{
+		LaneRoot:       filepath.Join(dir, "lanes"),
+		Now:            time.Now().UTC(),
+		SilenceTimeout: 150 * time.Millisecond,
+		PausePoll:      20 * time.Millisecond,
+	}
+	env, err := run.Exec(ctx, s, req, opts)
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != run.StateExited || rec.EndCause == run.EndStreamSilence {
+		t.Fatalf("buffered-envelope active run killed prematurely: state=%q end_cause=%q", rec.State, rec.EndCause)
+	}
+}

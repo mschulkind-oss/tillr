@@ -250,11 +250,12 @@ var Rules = map[string]Rule{
 	"landing-reverted": {"ready", "queue", "the next pass returns it to its worker with the failing check", HandlerDrain, "drain:dispatchReady", "Merge was reverted after breaking main; returning to worker"},
 	// A landed item whose live-run check failed is reopened on the same item and goes back
 	// to its worker with the scrubbed failure log, to repair forward on the trunk.
-	"live-run-failed":  {"ready", "queue", "the next pass returns it to its worker with the live failure log", HandlerDrain, "drain:dispatchReady", "Post-merge live check failed; returning to worker"},
-	"retry-judged":     {"needs you", "gate", "the owner", HandlerOwner, "rung:owner:decision", "Needs your approval to retry a reviewed attempt"},
-	"retry-unjudged":   {"needs you", "lane", "the owner", HandlerOwner, "rung:owner:decision", "Needs your approval to retry an unreviewed attempt"},
-	"question-removed": {"needs you", "queue", "restore the removed question under the item's block and land it", HandlerWhale, "rung:whale", "Linked design question was removed from the document"},
-	"question-open":    {"needs you", "queue", "question not recorded", HandlerOwner, "rung:owner:question", "Waiting on your answer to an open design question"},
+	"live-run-failed":       {"ready", "queue", "the next pass returns it to its worker with the live failure log", HandlerDrain, "drain:dispatchReady", "Post-merge live check failed; returning to worker"},
+	"retry-circuit-breaker": {"needs you", "queue", "whale; inspect the failed attempts and amend the item or authorize an explicit retry with tillr drain retry", HandlerWhale, "rung:whale", "Retry circuit breaker tripped after repeated failures or token ceiling"},
+	"retry-judged":          {"needs you", "gate", "the owner", HandlerOwner, "rung:owner:decision", "Needs your approval to retry a reviewed attempt"},
+	"retry-unjudged":        {"needs you", "lane", "the owner", HandlerOwner, "rung:owner:decision", "Needs your approval to retry an unreviewed attempt"},
+	"question-removed":      {"needs you", "queue", "restore the removed question under the item's block and land it", HandlerWhale, "rung:whale", "Linked design question was removed from the document"},
+	"question-open":         {"needs you", "queue", "question not recorded", HandlerOwner, "rung:owner:question", "Waiting on your answer to an open design question"},
 	// An outside condition hold (docs/design/tillr-outside-condition-holds.md Section 4.1):
 	// one condition answer, `tillr drain answer-condition`, releases every waiting item.
 	"condition-wait":            {"needs you", "condition", "owner", HandlerOwner, "rung:owner:decision", "Waiting on an outside condition to be satisfied"},
@@ -315,7 +316,7 @@ func For(reason string) Rule {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "retry-circuit-breaker", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return Rules[named]
 		}

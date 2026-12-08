@@ -269,3 +269,84 @@ func TestReopenedItemClearsReopenedAfterRunAndReturnsRefusalBrief(t *testing.T) 
 		t.Fatalf("returnedBrief missing '## Your previous attempt' or refusal detail:\n%s", brief)
 	}
 }
+
+func TestNoOpEndingEvidenceHashesRefusalDetailWithWorktree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := &Loop{}
+
+	_, k1 := l.endingEvidence(ctx, Candidate{RunID: "run-x-a1", RefusalDetail: "worker ran run-x-a1 and made no commit: missing file"}, RefusalNoOp)
+	_, k2 := l.endingEvidence(ctx, Candidate{RunID: "run-x-a2", RefusalDetail: "worker ran run-x-a2 and made no commit: missing file"}, RefusalNoOp)
+	_, k3 := l.endingEvidence(ctx, Candidate{RunID: "run-x-a3", RefusalDetail: "worker ran run-x-a3 and made no commit: permission denied"}, RefusalNoOp)
+	if k1 == "" || k1 != k2 {
+		t.Fatalf("same RefusalNoOp detail differing only by run id produced different keys: %q vs %q", k1, k2)
+	}
+	if k1 == k3 {
+		t.Fatalf("different RefusalNoOp details on same empty worktree produced identical key %q", k1)
+	}
+	if prev, repeated := repeatedEnding([]chainEnding{{RunID: "run-x-a1", Producer: "build", Cause: RefusalNoOp, Key: k1}}, chainEnding{RunID: "run-x-a2", Producer: "build", Cause: RefusalNoOp, Key: k2}); !repeated || prev != "run-x-a1" {
+		t.Fatalf("repeatedEnding for identical RefusalNoOp = (%q, %v), want (run-x-a1, true)", prev, repeated)
+	}
+	if prev, repeated := repeatedEnding([]chainEnding{{RunID: "run-x-a1", Producer: "build", Cause: RefusalNoOp, Key: k1}}, chainEnding{RunID: "run-x-a3", Producer: "build", Cause: RefusalNoOp, Key: k3}); repeated {
+		t.Fatalf("repeatedEnding for distinct RefusalNoOp detail = (%q, true), want false", prev)
+	}
+}
+
+func TestNoOpReturnRetainsWorkflowNodeWithoutResettingToClassify(t *testing.T) {
+	t.Parallel()
+	const itemID = "item-noop-wf"
+	f, l := passFixture(t, itemID)
+	if l.cfg.Policy.Seats == nil {
+		l.cfg.Policy.Seats = map[string]string{}
+	}
+	l.cfg.Policy.Seats["classify"] = "fixture"
+	at := l.cfg.Now()
+	wf := &Workflow{
+		Name:    "single-worker",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "classify", Kind: "agent", Seat: "classify", Access: "read_only"},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+		},
+		Edges: []WorkflowEdge{{From: "classify", To: "work"}},
+	}
+
+	// Record a completed work-node run (NodeIndex=1) that ended with RefusalNoOp on a
+	// non-resumable session (empty SessionID -> cannot-resume).
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		runID := "run-item-noop-wf-a1-n2"
+		if err := applyTerminal(tx, run.Record{
+			RunID:        runID,
+			ItemID:       itemID,
+			LaneID:       "lane-1",
+			Backend:      "fixture",
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			EndCause:     run.EndNormalExit,
+			StartedAt:    at.Format(time.RFC3339),
+			FinishedAt:   at.Add(time.Minute).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		return appendEffect(tx, RefusalKind, runID, refusalPayload{
+			ItemID:   itemID,
+			Step:     RefusalNoOp,
+			Detail:   "no commit produced",
+			Evidence: endingKey(RefusalNoOp, nil, "no commit produced\nno checkout", runID),
+			WorkerSession: &WorkerSession{
+				LaneID:    "lane-1",
+				Workflow:  wf,
+				NodeIndex: 1,
+			},
+		}, at.Add(time.Minute))
+	})
+
+	next := mustPlan(t, l)[0].decision
+	if next.Action != ActionDispatch || next.Returned == nil || next.Returned.Cause != RefusalNoOp {
+		t.Fatalf("next decision = %+v, want dispatch with RefusalNoOp return", next)
+	}
+	if next.Workflow == nil || next.NodeIndex != 1 || next.Workflow.Stages[next.NodeIndex].ID != "work" {
+		t.Fatalf("RefusalNoOp reset workflow to node %d (%v), want node 1 (work) without resetting to classify", next.NodeIndex, next.Workflow)
+	}
+}

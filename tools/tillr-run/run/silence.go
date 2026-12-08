@@ -1,6 +1,10 @@
 package run
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -8,6 +12,86 @@ import (
 // remain silent (zero new bytes written) before the silence watchdog terminates
 // the child process group and marked descendants.
 const DefaultSilenceTimeout = 15 * time.Minute
+
+// IsBufferedEnvelopeBackend reports whether backend or adapter uses a buffered
+// single-envelope dialect (writing one JSON object only when the run finishes,
+// leaving run.log at 0 bytes during execution) rather than a streaming log.
+func IsBufferedEnvelopeBackend(backend, adapter string) bool {
+	b := strings.ToLower(strings.TrimSpace(backend))
+	if b == "agy" || strings.HasPrefix(b, "agy-") {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(adapter)))
+	return base == "run-agy"
+}
+
+// readWorktreeHead returns the resolved commit SHA of HEAD in workDir using
+// direct file reads (supporting both regular repositories and git worktrees).
+// Returns "" if workDir is empty or not a git repository.
+func readWorktreeHead(workDir string) string {
+	if workDir == "" {
+		return ""
+	}
+	dotGit := filepath.Join(workDir, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return ""
+	}
+	gitDir := dotGit
+	if !info.IsDir() {
+		raw, err := os.ReadFile(dotGit)
+		if err != nil {
+			return ""
+		}
+		line := strings.TrimSpace(string(raw))
+		const prefix = "gitdir:"
+		if !strings.HasPrefix(line, prefix) {
+			return ""
+		}
+		target := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(workDir, target)
+		}
+		gitDir = filepath.Clean(target)
+	}
+	headRaw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(headRaw))
+	const refPrefix = "ref:"
+	if !strings.HasPrefix(head, refPrefix) {
+		return head
+	}
+	ref := strings.TrimSpace(strings.TrimPrefix(head, refPrefix))
+	if refRaw, err := os.ReadFile(filepath.Join(gitDir, ref)); err == nil {
+		return strings.TrimSpace(string(refRaw))
+	}
+	if commonRaw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+		common := strings.TrimSpace(string(commonRaw))
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(gitDir, common)
+		}
+		if refRaw, err := os.ReadFile(filepath.Join(filepath.Clean(common), ref)); err == nil {
+			return strings.TrimSpace(string(refRaw))
+		}
+	}
+	return head
+}
+
+// progressFileSignature returns a lightweight size/mtime signature for the
+// run's progress file so buffered-envelope liveness checks detect new progress
+// events without parsing the whole file.
+func progressFileSignature(durableDir string) string {
+	if durableDir == "" {
+		return ""
+	}
+	info, err := os.Stat(filepath.Join(durableDir, "progress"))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+}
 
 type silenceWatchdog struct {
 	threshold    time.Duration

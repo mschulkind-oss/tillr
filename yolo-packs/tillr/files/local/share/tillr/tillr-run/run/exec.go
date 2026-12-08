@@ -803,6 +803,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, Internalf("setting child subreaper: %v", err)
 	}
+	bufferedEnvelope := IsBufferedEnvelopeBackend(req.Backend, req.Command[0])
+	var initialHead string
+	if bufferedEnvelope {
+		initialHead = readWorktreeHead(workDir)
+	}
 	mark.preExisting = snapshotSelfChildren()
 	startErr := cmd.Start()
 	if startErr == nil && nsStatus != nil {
@@ -850,7 +855,20 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	var note string
 	startedAt := time.Now().UTC()
-	monitor := &settledMonitor{log: logPath, stderr: errPath, backendDir: opts.BackendsDir, adapter: req.Command[0], backend: req.Backend, durable: durableDir, after: opts.SettledAfter}
+	monitor := &settledMonitor{
+		log:              logPath,
+		stderr:           errPath,
+		backendDir:       opts.BackendsDir,
+		adapter:          req.Command[0],
+		backend:          req.Backend,
+		durable:          durableDir,
+		workDir:          workDir,
+		pid:              cmd.Process.Pid,
+		bufferedEnvelope: bufferedEnvelope,
+		lastHead:         initialHead,
+		after:            opts.SettledAfter,
+	}
+	monitor.initBufferedLiveness()
 	if monitor.after == nil {
 		monitor.after = time.After
 	}

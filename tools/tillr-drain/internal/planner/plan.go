@@ -518,6 +518,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var filedRequests map[string]bool
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]VerifyRepeatedUnfixed
+	var circuitBreakers map[string]runhistory.CircuitBreakerState
 	var splits map[string]item.SplitStatement
 	leasedLanes := maps.Clone(lanes)
 	if err := readTx(func(r *store.Reader) error {
@@ -601,6 +602,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if err != nil {
 				return storelog.ReadFailure(err)
 			}
+		}
+		circuitBreakers, err = runhistory.ReadCircuitBreakerStatesForItems(r, openItemIDs)
+		if err != nil {
+			return storelog.ReadFailure(err)
 		}
 		if details != nil && details.Splits != nil {
 			splits = details.Splits
@@ -938,6 +943,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			WorkflowHasPlan:     map[string]bool{},
 			pendingLeftUndone:   pendingLeftUndone,
 			repeatedUnfixed:     repeatedUnfixed,
+			circuitBreakers:     circuitBreakers,
 			splitStatements:     splits,
 			SplitParts:          splitParts,
 			Shut:                shut,
@@ -1980,6 +1986,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				w, resumeNode, loadErr = e.WorkerSession.Workflow, e.WorkerSession.NodeIndex, nil
 				retainedGraph = true
 			}
+			if !retainedGraph && e != nil && e.Cause == runhistory.RefusalNoOp && e.WorkerSession != nil && e.WorkerSession.Workflow != nil && e.WorkerSession.NodeIndex >= 0 && e.WorkerSession.NodeIndex < len(e.WorkerSession.Workflow.Stages) {
+				w, resumeNode, loadErr = e.WorkerSession.Workflow, e.WorkerSession.NodeIndex, nil
+				retainedGraph = true
+			}
 			if !retainedGraph && gateBuildReturn(e) {
 				if gw, gnode := buildStageForGateReturn(e.WorkerSession.Workflow, e.WorkerSession.NodeIndex); gw != nil {
 					w, resumeNode, loadErr = gw, gnode, nil
@@ -2424,6 +2434,7 @@ type Planner struct {
 	WorkflowHasPlan      map[string]bool
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	repeatedUnfixed      map[string]VerifyRepeatedUnfixed
+	circuitBreakers      map[string]runhistory.CircuitBreakerState
 	splitStatements      map[string]item.SplitStatement
 	SplitParts           map[string]item.SplitPartMembership
 	inputs               map[string]*runhistory.RunInputs
@@ -2879,6 +2890,11 @@ func (p *planner) notDue(item ItemRow) bool {
 	return item.DueAt != nil && *item.DueAt > p.At.UnixMilli()
 }
 
+func (p *planner) circuitBreakerTripped(itemID string) bool {
+	cb, ok := p.circuitBreakers[itemID]
+	return ok && cb.Tripped
+}
+
 func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	lc := lifecycleFor(p.rules(), item.Kind)
 	decision := Decision{ItemID: item.ItemID, Kind: item.Kind, IntakeSource: item.IntakeSource, Seat: item.Seat}
@@ -3088,6 +3104,13 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		// operator is the mover (holdrules "repeating-call").
 		decision.Action, decision.Reason = drainmodel.ActionHold, runhistory.ReasonRepeatingCall
 		decision.SupersedesRunID = repeated.RunID
+	case retry == nil && decision.ConflictID == "" && p.circuitBreakerTripped(item.ItemID):
+		cb := p.circuitBreakers[item.ItemID]
+		decision.Action, decision.Reason = drainmodel.ActionHold, cb.Reason()
+		decision.SupersedesRunID = p.Latest[item.ItemID]
+		if p.LatestFinished[item.ItemID] != "" {
+			decision.SupersedesRunID = p.LatestFinished[item.ItemID]
+		}
 	case retry == nil && (!interrupted || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.Latest[item.ItemID]) && docintake.HoldEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.retryHoldReason(item.ItemID)
 		decision.SupersedesRunID = p.Latest[item.ItemID]

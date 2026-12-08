@@ -201,3 +201,92 @@ func TestGroupCPUReadsHelperTicks(t *testing.T) {
 		t.Fatalf("group missed harness or helper: %s", cpu)
 	}
 }
+
+func TestSettledMonitorBufferedEnvelopeObserve(t *testing.T) {
+	dir := settledScratch(t)
+	logPath := filepath.Join(dir, "run.log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(workDir, ".git", "refs", "heads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".git", "refs", "heads", "main"), []byte("1111111111111111111111111111111111111111\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cpuTicks := 10
+	m := settledMonitor{
+		log:              logPath,
+		durable:          dir,
+		workDir:          workDir,
+		pid:              42,
+		bufferedEnvelope: true,
+		cpu:              func(int) (string, error) { return fmt.Sprintf("42:1:%d:0:0:0;", cpuTicks), nil },
+	}
+	m.initBufferedLiveness()
+	if err := m.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if m.revision != 0 {
+		t.Fatalf("initial revision with no changes = %d, want 0", m.revision)
+	}
+
+	// 1. New commit advances revision even with 0-byte run.log.
+	if err := os.WriteFile(filepath.Join(workDir, ".git", "refs", "heads", "main"), []byte("2222222222222222222222222222222222222222\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if m.revision != 1 {
+		t.Fatalf("revision after new commit = %d, want 1", m.revision)
+	}
+
+	// 2. Progress event advances revision.
+	if err := os.WriteFile(filepath.Join(dir, "progress"), []byte("c1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if m.revision != 2 {
+		t.Fatalf("revision after progress event = %d, want 2", m.revision)
+	}
+
+	// 3. Active CPU time advances revision.
+	cpuTicks = 25
+	if err := m.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if m.revision != 3 {
+		t.Fatalf("revision after CPU tick = %d, want 3", m.revision)
+	}
+
+	// 4. Streaming backend does NOT treat commits/progress/CPU as byte-stream progress.
+	stream := settledMonitor{
+		log:              logPath,
+		durable:          dir,
+		workDir:          workDir,
+		pid:              42,
+		bufferedEnvelope: false,
+		cpu:              func(int) (string, error) { return fmt.Sprintf("42:1:%d:0:0:0;", cpuTicks), nil },
+	}
+	if err := stream.observe(); err != nil {
+		t.Fatal(err)
+	}
+	cpuTicks = 99
+	if err := os.WriteFile(filepath.Join(dir, "progress"), []byte("c1\nc2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if stream.revision != 0 {
+		t.Fatalf("streaming backend revision with 0-byte log = %d, want 0", stream.revision)
+	}
+}

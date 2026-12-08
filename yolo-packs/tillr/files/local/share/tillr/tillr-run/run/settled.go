@@ -27,6 +27,11 @@ type settledMonitor struct {
 	records                                            func() error
 	disabled                                           bool
 	log, stderr, backendDir, adapter, backend, durable string
+	workDir                                            string
+	pid                                                int
+	bufferedEnvelope                                   bool
+	livenessInitialized                                bool
+	lastHead, lastProgressSig, lastLivenessCPU         string
 	offset, startOffset                                int64
 	partial                                            []byte
 	settledAt                                          string
@@ -94,6 +99,9 @@ func (m *settledMonitor) observe() error {
 	}
 	m.offset += int64(len(b))
 	m.revision += int64(len(b))
+	if m.bufferedEnvelope {
+		m.observeBufferedLiveness()
+	}
 	m.partial = append(m.partial, b...)
 	for {
 		idx := bytes.IndexByte(m.partial, '\n')
@@ -178,6 +186,69 @@ func (m *settledMonitor) observe() error {
 		}
 	}
 	return nil
+}
+
+// initBufferedLiveness captures the baseline liveness signals (HEAD commit,
+// progress file signature, and process-group CPU snapshot) for a
+// buffered-envelope backend so subsequent observe() calls detect forward
+// progress even while run.log stays at 0 bytes.
+func (m *settledMonitor) initBufferedLiveness() {
+	if !m.bufferedEnvelope {
+		return
+	}
+	if m.lastHead == "" {
+		m.lastHead = readWorktreeHead(m.workDir)
+	}
+	m.lastProgressSig = progressFileSignature(m.durable)
+	m.lastLivenessCPU = m.sampleLivenessCPU()
+	m.livenessInitialized = true
+}
+
+func (m *settledMonitor) sampleLivenessCPU() string {
+	if m.pid <= 0 {
+		return ""
+	}
+	readCPU := m.cpu
+	if readCPU == nil {
+		readCPU = groupCPU
+	}
+	cpu, err := readCPU(m.pid)
+	if err != nil {
+		return ""
+	}
+	return cpu
+}
+
+// observeBufferedLiveness advances m.revision when a buffered-envelope run
+// shows real process liveness (a new commit in workDir, a new progress event,
+// or active CPU ticks in its process group) so the watchdog does not falsely
+// kill an active run whose run.log is still 0 bytes.
+func (m *settledMonitor) observeBufferedLiveness() {
+	head := readWorktreeHead(m.workDir)
+	prog := progressFileSignature(m.durable)
+	cpu := m.sampleLivenessCPU()
+	if !m.livenessInitialized {
+		if m.lastHead != "" && head != "" && head != m.lastHead {
+			m.revision++
+		}
+		m.lastHead = head
+		m.lastProgressSig = prog
+		m.lastLivenessCPU = cpu
+		m.livenessInitialized = true
+		return
+	}
+	if head != "" && head != m.lastHead {
+		m.lastHead = head
+		m.revision++
+	}
+	if prog != "" && prog != m.lastProgressSig {
+		m.lastProgressSig = prog
+		m.revision++
+	}
+	if cpu != "" && cpu != m.lastLivenessCPU {
+		m.lastLivenessCPU = cpu
+		m.revision++
+	}
 }
 
 // providerTurn is the part of a Pi message that says how an assistant turn ended.

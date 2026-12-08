@@ -125,6 +125,7 @@ report-missing
 restaged: the earlier run's base lacked what made the item ready
 restarted in a fresh session: the earlier session repeated one identical call
 resume-failed
+retry-circuit-breaker
 retry-judged
 retry-stale
 retry-unjudged

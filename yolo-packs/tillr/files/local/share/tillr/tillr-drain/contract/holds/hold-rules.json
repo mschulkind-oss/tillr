@@ -1016,6 +1016,14 @@
     "handler_id": "drain:restartFreshOrFileDefect"
   },
   {
+    "reason": "retry-circuit-breaker",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "whale; inspect the failed attempts and amend the item or authorize an explicit retry with tillr drain retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
+  },
+  {
     "reason": "retry-judged",
     "class": "needs you",
     "where": "gate",

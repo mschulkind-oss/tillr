@@ -365,11 +365,38 @@ type trunkReading struct {
 //
 // A fixer cannot inherit any check it was filed to repair. A mixed refusal is
 // returned whole, not split into a new verdict and an inherited failure.
+// nonWrapperFailingChecks strips accompanying gate-wrapper entries (such as
+// "gate:tillr-gate" emitted on a gate budget timeout) so base/tip replay
+// confirming every real failing check was already red on trunk is not blocked
+// by the wrapper entry.
+func nonWrapperFailingChecks(checks []string) []string {
+	var out []string
+	for _, c := range checks {
+		if strings.HasPrefix(c, "gate:") {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// heavyRepairTargetsCheck reports whether a heavy-repair-* item was filed to
+// repair checkID (so it must never be acquitted on its own target check).
+func heavyRepairTargetsCheck(itemID, checkID string) bool {
+	if !IsHeavyRepairItem(itemID) || checkID == "" {
+		return false
+	}
+	base := HeavyRepairBaseID(checkID)
+	lower := strings.ToLower(itemID)
+	return lower == base || strings.HasPrefix(lower, base+"-")
+}
+
 func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate GateOutcome) (trunkReading, error) {
 	// A repair's replay base is outside the trunk proof's scope.
 	if IsRemoteSyncItem(candidate.ItemID) {
 		return trunkReading{}, nil
 	}
+	failingChecks := nonWrapperFailingChecks(gate.FailingChecks)
 	if IsTrunkFixer(candidate.ItemID) {
 		// A worker's trunk obstacle is not an ordinary gate verdict.
 		if gate.Outcome != GateFailed {
@@ -379,7 +406,7 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 		if err != nil {
 			return trunkReading{}, err
 		}
-		for _, failed := range gate.FailingChecks {
+		for _, failed := range failingChecks {
 			for _, name := range named {
 				if fixerCheckOverlaps(name, failed, candidate.Worktree) {
 					return trunkReading{Evidence: "the fixer names " + name}, nil
@@ -387,8 +414,18 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 			}
 		}
 	}
+	if IsHeavyRepairItem(candidate.ItemID) {
+		if gate.Outcome != GateFailed {
+			return trunkReading{}, nil
+		}
+		for _, failed := range failingChecks {
+			if heavyRepairTargetsCheck(candidate.ItemID, failed) {
+				return trunkReading{Evidence: "the heavy repair targets " + failed}, nil
+			}
+		}
+	}
 	replay, ok := l.cfg.Steps.(ReplayStep)
-	if !ok || len(gate.FailingChecks) == 0 {
+	if !ok || len(failingChecks) == 0 {
 		return trunkReading{}, nil
 	}
 	base := candidate.BaseSHA
@@ -409,7 +446,7 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 		gateCopy := gate
 		baseCandidate.FastReturnGate = &gateCopy
 	}
-	out, source, err := l.judgeTrunkChecks(ctx, replay, baseCandidate, base, gate.FailingChecks, useBaseProof)
+	out, source, err := l.judgeTrunkChecks(ctx, replay, baseCandidate, base, failingChecks, useBaseProof)
 	reading := trunkReading{Evidence: "base " + source}
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, errRestartPending) || cleanupLost(err) {
@@ -445,9 +482,9 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	}
 	reading.Red, reading.CheckLogs = out.Red, out.CheckLogs
 	if IsTrunkFixer(candidate.ItemID) {
-		reading.Red = gate.FailingChecks
+		reading.Red = failingChecks
 	}
-	if !allIn(gate.FailingChecks, out.Red) {
+	if !allIn(failingChecks, out.Red) {
 		return reading, nil
 	}
 	// A fork-series candidate's base is the fork's own HEAD, which the trunk tip does not
@@ -464,14 +501,14 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 		reading.RedSHA, reading.Confirmed = base, true
 		return reading, nil
 	}
-	tipOut, source, err := l.judgeTrunkChecks(ctx, replay, candidate, tip, gate.FailingChecks, true)
+	tipOut, source, err := l.judgeTrunkChecks(ctx, replay, candidate, tip, failingChecks, true)
 	reading.Evidence += "; tip " + source
 	if err != nil || !tipOut.Known {
 		// A tip nobody could judge confirms nothing: a fixer for the old base is the
 		// defect this reading exists to prevent.
 		return reading, err
 	}
-	if allIn(gate.FailingChecks, tipOut.Red) {
+	if allIn(failingChecks, tipOut.Red) {
 		reading.CheckLogs = joinCheckLogs(out.CheckLogs, tipOut.CheckLogs)
 		reading.RedSHA, reading.Confirmed = tip, true
 		if !IsTrunkFixer(candidate.ItemID) {
@@ -1092,12 +1129,18 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		checkReads = gate.CheckWatches
 	}
 	intersecting := intersectingRedPaths(reading.Red, checkReads, changedPaths)
-	if len(intersecting) == 0 && len(changedPaths) > 0 {
+	isNonBlockingRepair := IsHeavyRepairItem(candidate.ItemID) || (!IsTrunkFixer(candidate.ItemID) && l.isTrunkRepairCandidate(ctx, candidate.ItemID))
+	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair {
 		if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, reading.Red); err != nil {
 			return "", false, err
 		}
-		l.reportf("loop: %s acquitted as pass-inherited: red checks (%s) on %s do not read %s\n",
-			candidate.ItemID, strings.Join(reading.Red, ", "), shortSHA(reading.RedSHA), strings.Join(changedPaths, ", "))
+		if isNonBlockingRepair && (len(intersecting) > 0 || len(changedPaths) == 0) {
+			l.reportf("loop: %s acquitted as pass-inherited (non-blocking trunk repair): unrelated red checks (%s) on %s do not hold repair item\n",
+				candidate.ItemID, strings.Join(reading.Red, ", "), shortSHA(reading.RedSHA))
+		} else {
+			l.reportf("loop: %s acquitted as pass-inherited: red checks (%s) on %s do not read %s\n",
+				candidate.ItemID, strings.Join(reading.Red, ", "), shortSHA(reading.RedSHA), strings.Join(changedPaths, ", "))
+		}
 		return GatePassedInherited, false, nil
 	}
 	if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
@@ -2773,7 +2816,8 @@ func (l *Loop) activeRedHeavyChecks(ctx context.Context, gate GateOutcome) (acti
 
 func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidate, gate *GateOutcome, result *LoopResult) (bool, bool, error) {
 	if l.nonLanding || l.cfg.Root == "" || candidate.BaseRef != "" ||
-		IsTrunkFixer(candidate.ItemID) || IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) ||
+		IsTrunkFixer(candidate.ItemID) || IsHeavyRepairItem(candidate.ItemID) || l.isTrunkRepairCandidate(ctx, candidate.ItemID) ||
+		IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) ||
 		candidate.ReenablesTests() || IsRemoteSyncItem(candidate.ItemID) {
 		return false, false, nil
 	}

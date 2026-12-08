@@ -208,12 +208,13 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	for _, rule := range Rules {
 		counts[rule.HandlerKind]++
 	}
-	// The design table covers 161 reasons (70/6/15/45/25/0); ten recorded rows that
+	// The design table covers 161 reasons (70/6/15/45/25/0); eleven recorded rows that
 	// postdate it are bound to the same ladder: five drain waits (three on a ticket or
 	// defect, one on a pending trunk proof, one on a probed outside condition), one
-	// designer/triage hold (condition-probe-failed), one whale clear-fault, and three
-	// owner holds (workflow-size-budget, condition-wait, intake-source-paused).
-	want := map[HandlerKind]int{HandlerDrain: 75, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 46, HandlerOwner: 28, HandlerHistory: 0}
+	// designer/triage hold (condition-probe-failed), two whale holds (clear-fault and
+	// retry-circuit-breaker), and three owner holds (workflow-size-budget, condition-wait,
+	// intake-source-paused).
+	want := map[HandlerKind]int{HandlerDrain: 75, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 47, HandlerOwner: 28, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)
@@ -224,6 +225,9 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	}
 	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
 		t.Errorf("node-answer-unread = %+v, want whale / rung:whale", r)
+	}
+	if r := For("retry-circuit-breaker: 4 failed attempts, 0 tokens in generation"); r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
+		t.Errorf("retry-circuit-breaker = %+v, want whale / rung:whale", r)
 	}
 }
 

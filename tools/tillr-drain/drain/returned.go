@@ -196,7 +196,11 @@ func (l *Loop) endingEvidence(ctx context.Context, c Candidate, step string) ([]
 		}
 		return checks, endingKey(step, checks, c.RefusalDetail, c.RunID)
 	case RefusalNoOp:
-		return nil, endingKey(step, nil, l.uncommittedEvidence(ctx, c.Worktree), c.RunID)
+		evidence := l.uncommittedEvidence(ctx, c.Worktree)
+		if detail := strings.TrimSpace(c.RefusalDetail); detail != "" {
+			evidence = detail + "\n" + evidence
+		}
+		return nil, endingKey(step, nil, evidence, c.RunID)
 	}
 	return nil, endingKey(step, nil, c.RefusalDetail, c.RunID)
 }

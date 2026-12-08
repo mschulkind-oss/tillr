@@ -109,6 +109,7 @@ const (
 	ReasonReleaseMode               = drainmodel.ReasonReleaseMode
 	ReasonHeldBehindReleaseCutoff   = drainmodel.ReasonHeldBehindReleaseCutoff
 	ReasonIntakeSourcePaused        = drainmodel.ReasonIntakeSourcePaused
+	ReasonRetryCircuitBreaker       = drainmodel.ReasonRetryCircuitBreaker
 	ReasonLiveProofOwed             = drainmodel.ReasonLiveProofOwed
 	ReasonUpstreamLiveFailed        = drainmodel.ReasonUpstreamLiveFailed
 	StateInQueue                    = drainmodel.StateInQueue

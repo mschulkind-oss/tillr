@@ -109,6 +109,7 @@ const (
 	ReasonReleaseMode               = "release-mode"
 	ReasonHeldBehindReleaseCutoff   = "held behind release cutoff"
 	ReasonIntakeSourcePaused        = "intake-source-paused"
+	ReasonRetryCircuitBreaker       = "retry-circuit-breaker"
 	ReasonLiveProofOwed             = "live-proof-owed"
 	ReasonUpstreamLiveFailed        = "upstream-live-failed"
 )
