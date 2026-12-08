@@ -3,7 +3,7 @@ title: "Observatory Control Room — Companion Build Plan"
 status: accepted
 stage: DECIDED
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [design, tillr, observatory, view, drain, ux, plan]
 depends-on:
   - observatory-control-room.md
@@ -87,7 +87,7 @@ Implement [`D-OCR3`](./observatory-control-room.md#decision-ledger) ([§5.4](./o
 
 ### Task ocr4: Build shared Control Room Go projection and `GET /api/v1/control-room` endpoint in `tillr-view`
 
-Implement [`D-OCR5`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts--are-alerts-being-fixed-or-ignored), [§5.3](./observatory-control-room.md#53-native-efficiency-and-queue-trend-projections), [§5.5](./observatory-control-room.md#55-hosted-ci-integration)) in [`tools/tillr-view/`](../../tools/tillr-view/) (`serve.go`, `contract/provides`, and a dedicated Control Room projection). Compute multi-window throughput, queue-depth trends, scaling/efficiency metrics, three-part OQ runway, plain-English alert handling, latest slot-capacity breakdown, hosted CI summary, and anomalies once in Go so the web UI, CLI faces, and `tillr operator brief` share one truthful calculation.
+Implement [`D-OCR5`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts--are-alerts-being-fixed-or-ignored), [§5.3](./observatory-control-room.md#53-native-efficiency-and-queue-trend-projections), [§5.5](./observatory-control-room.md#55-hosted-ci-integration)) in [`tools/tillr-view/`](../../tools/tillr-view/) (`serve.go`, `contract/provides`, and `control_room.go`). Compute multi-window throughput, queue-depth trends, scaling/efficiency metrics, three-part OQ runway, plain-English alert handling, latest slot-capacity breakdown, hosted CI summary, and anomalies once in Go inside `tillr-view` for `GET /api/v1/control-room` (extracting an importable Go package for `tillr-view` CLI subcommands and `tillr operator brief` is deferred to a follow-up).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
