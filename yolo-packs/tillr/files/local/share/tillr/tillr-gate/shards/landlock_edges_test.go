@@ -150,6 +150,14 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, "tools/tillr-roll"),
 			},
 		},
+		{
+			name:        "tillr-gate shard with TestCheckExceedsPreGateBudgetRepoPolicy reads config/tillr/gate-policy.json",
+			importPath:  "github.com/mschulkind-oss/tillr-gate",
+			activeTests: []string{"TestCheckExceedsPreGateBudgetRepoPolicy"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/gate-policy.json"),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, ok := graph.PkgInfo[tc.importPath]
