@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
+	"github.com/mschulkind-oss/tillr/testbin"
 	"io"
 	"math"
 	"os"
@@ -164,6 +165,11 @@ func runCachedGroupWithLandlock(
 	} else {
 		delete(env, LinkCacheDirEnv)
 	}
+	if opts.binCacheDir != "" {
+		env[testbin.CacheDirEnv] = opts.binCacheDir
+	} else {
+		delete(env, testbin.CacheDirEnv)
+	}
 	if llOpts != nil && opts.ExePath != "" {
 		polOpts := *llOpts
 		if compiledBinary != "" {
@@ -173,6 +179,9 @@ func runCachedGroupWithLandlock(
 			polOpts.ReadPaths = rp
 		}
 		polOpts.ScratchDir = scratchDir
+		if opts.binCacheDir != "" {
+			polOpts.BinCacheDir = opts.binCacheDir
+		}
 		if gc := env["GOCACHE"]; gc != "" {
 			polOpts.GoCacheDir = gc
 		} else if polOpts.GoCacheDir != "" {
@@ -786,6 +795,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		contradicted bool
 		err          error
 	}
+	var binCacheDir string
+	if len(jobs) > 0 {
+		if dir, berr := os.MkdirTemp(durable, ".go-bin-cache-*"); berr == nil {
+			binCacheDir = dir
+			defer os.RemoveAll(binCacheDir)
+		}
+	}
 	linkCacheRoot, lcErr := os.MkdirTemp(durable, ".go-link-cache-*")
 	if lcErr == nil {
 		defer os.RemoveAll(linkCacheRoot)
@@ -823,6 +839,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		wg.Add(1)
 		jobOpts := opts
 		jobOpts.linkCacheDir = pkgLinkCacheDirs[job.ip]
+		jobOpts.binCacheDir = binCacheDir
 		jobOpts.Parallel = job.parallel
 		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()

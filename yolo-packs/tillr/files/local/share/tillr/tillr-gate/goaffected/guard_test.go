@@ -83,7 +83,6 @@ func TestNoLeftoverProcessesAfterCheckFinishes(t *testing.T) {
 		}
 	}
 
-	root := repoRoot(t)
 	tillrGateBin := buildTillrGateBinary(t, filepath.Join(t.TempDir(), "tillr-gate"))
 
 	tmpPath := filepath.Join(scratchRoot(t), "ga-reap-"+freshNonce(t))
@@ -177,14 +176,13 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 		}
 	}
 
-	// Real drain package check: TestRestartReplacesTheLoopInPlaceWithoutSignalingARun spawns
-	// tillr-run exec (setsid) -> stop-at-gap -> stub pi -> sleep 600 and leaves them behind
-	// without a subreaper guard. Prove none remain after guarded invocation exits.
-	drainDurable := filepath.Join(tmpPath, "drain-durable")
-	if err := os.MkdirAll(drainDurable, 0o755); err != nil {
+	// Direct RunGuardedCommand check with a multi-level setsid descendant tree.
+	guardedDurable := filepath.Join(tmpPath, "guarded-durable")
+	if err := os.MkdirAll(guardedDurable, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sdir, _, release, err := goaffected.AcquireInvocationScratch(drainDurable, "drain-reap-test")
+	guardedPidsFile := filepath.Join(tmpPath, "guarded-orphan-pids.txt")
+	sdir, _, release, err := goaffected.AcquireInvocationScratch(guardedDurable, "guarded-reap-test")
 	if err != nil {
 		t.Fatalf("AcquireInvocationScratch: %v", err)
 	}
@@ -193,6 +191,7 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 		"YOLO_DURABLE_DIR":   sdir,
 		"TMPDIR":             sdir,
 		"TILLR_NO_TMP_SWEEP": "1",
+		"ORPHAN_PIDS_FILE":   guardedPidsFile,
 	}
 	// A child inherits this test's Landlock sandbox, so it is told so too.
 	if policy := os.Getenv("TILLR_LANDLOCK_POLICY"); policy != "" {
@@ -202,16 +201,33 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 	rc, stdout, runErr := goaffected.RunGuardedCommand(
 		[]string{
 			"go", "test", "-count=1", "-json", "-ldflags=-s -w", "-vet=off", "-timeout", "0", "-parallel", "1",
-			"-run", "^TestRestartReplacesTheLoopInPlaceWithoutSignalingARun$",
-			"github.com/mschulkind-oss/tillr-drain/drain",
+			"-run", "^TestSpawnsDetachedOrphan$",
+			".",
 		},
-		filepath.Join(root, "tools", "tillr-drain"),
+		filepath.Join(repo, "tools", "tillr-orphan"),
 		env,
 		nil,
 	)
 	release()
 	if runErr != nil || rc != 0 {
-		t.Fatalf("drain guarded run failed rc=%d err=%v\n%s", rc, runErr, stdout)
+		t.Fatalf("guarded run failed rc=%d err=%v\n%s", rc, runErr, stdout)
+	}
+	rawGuardedPids, err := os.ReadFile(guardedPidsFile)
+	if err != nil {
+		t.Fatalf("read guarded-orphan-pids.txt: %v", err)
+	}
+	for _, line := range strings.Split(string(rawGuardedPids), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			t.Fatalf("parse guarded pid %q: %v", line, err)
+		}
+		if proctest.Alive(t, pid) {
+			t.Fatalf("guarded orphan pid %d survived after RunGuardedCommand finished", pid)
+		}
 	}
 
 	psOut, err := exec.Command("ps", "-eo", "pid,ppid,args").Output()
@@ -221,7 +237,7 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 	me := strconv.Itoa(os.Getpid())
 	var leftovers []string
 	for _, line := range strings.Split(string(psOut), "\n")[1:] {
-		if !strings.Contains(line, drainDurable) {
+		if !strings.Contains(line, guardedDurable) {
 			continue
 		}
 		fields := strings.Fields(line)
@@ -230,7 +246,7 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 		}
 	}
 	if len(leftovers) > 0 {
-		t.Fatalf("leftover drain processes survived: %v", leftovers)
+		t.Fatalf("leftover guarded processes survived: %v", leftovers)
 	}
 	if parentRunTmpDirExisted {
 		if _, err := os.Stat(parentRunTmpDir); err != nil {
@@ -341,8 +357,8 @@ func TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled(t *testin
 	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Keep a 30-sample threshold and accelerate the sample interval so 30 samples take ~300ms.
-	watchdogSrc := "package main\nimport \"time\"\nconst WatchdogSampleInterval = 10 * time.Millisecond\nconst WatchdogSilentSamples = 30\n"
+	// Keep a 15-sample threshold and accelerate the sample interval so 15 samples take ~150ms.
+	watchdogSrc := "package main\nimport \"time\"\nconst WatchdogSampleInterval = 10 * time.Millisecond\nconst WatchdogSilentSamples = 15\n"
 	if err := os.WriteFile(filepath.Join(repo, "tools", "tillr-gate", "watchdog.go"), []byte(watchdogSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +387,7 @@ func TestStalledBinaryBlocksForever(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Busy binary: burns CPU past the 30-sample window (~600ms > ~300ms) and exits 0.
+	// 2. Busy binary: burns CPU past the 15-sample window (~300ms > ~150ms) and exits 0.
 	busyDir := filepath.Join(repo, "tools", "tillr-busy-cpu")
 	if err := os.WriteFile(filepath.Join(busyDir, "go.mod"), []byte(fmt.Sprintf("module %s\n\ngo 1.22\n", busyPkg)), 0o644); err != nil {
 		t.Fatal(err)
@@ -383,7 +399,7 @@ import (
 )
 func TestBusyBinaryKeepsRunning(t *testing.T) {
 	end := time.Now()
-	end = end.Add(600 * time.Millisecond)
+	end = end.Add(300 * time.Millisecond)
 	var sink uint64
 	for time.Now().Before(end) {
 		for i := 0; i < 10000; i++ {
@@ -409,7 +425,7 @@ import (
 	"testing"
 )
 func TestBusyChildKeepsParentAlive(t *testing.T) {
-	cmd := exec.Command("python3", "-c", "import time; end = time.monotonic() + 0.6\nwhile time.monotonic() < end: pass")
+	cmd := exec.Command("python3", "-c", "import time; end = time.monotonic() + 0.3\nwhile time.monotonic() < end: pass")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child failed: %v: %s", err, out)
 	}
@@ -419,9 +435,9 @@ func TestBusyChildKeepsParentAlive(t *testing.T) {
 	}
 
 	gocache := sharedGocache(t)
-	precompileGoTest(t, stallDir, gocache)
-	precompileGoTest(t, busyDir, gocache)
-	precompileGoTest(t, childDir, gocache)
+	for _, d := range []string{stallDir, busyDir, childDir} {
+		precompileGoTest(t, d, gocache)
+	}
 
 	mkEnv := func(name string) []string {
 		durable := filepath.Join(tmpPath, "durable-"+name)

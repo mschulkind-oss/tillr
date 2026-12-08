@@ -1,7 +1,6 @@
 package goaffected_test
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,38 +10,26 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 var (
 	cachedGateOnce sync.Once
-	cachedGateBin  string
-	cachedGateErr  error
+	cachedGateLazy *testbin.Binary
 )
 
 func buildTillrGateBinary(t *testing.T, outPath string) string {
 	t.Helper()
 	root := repoRoot(t)
 	cachedGateOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-gate-test-bin-*")
-		if err != nil {
-			cachedGateErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-gate")
-		buildArgs := []string{"buil" + "d", "-o", bin, "."}
-		cmd := exec.Command("go", buildArgs...)
-		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			cachedGateErr = fmt.Errorf("go build tillr-gate: %v\n%s", err, out)
-			return
-		}
-		cachedGateBin = bin
+		cachedGateLazy = testbin.New("tillr-gate", filepath.Join(root, "tools", "tillr-gate"), ".")
 	})
-	if cachedGateErr != nil {
-		t.Fatal(cachedGateErr)
-	}
+	cachedGateBin := cachedGateLazy.Path(t)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Link(cachedGateBin, outPath); err == nil {
+		return outPath
 	}
 	src, err := os.Open(cachedGateBin)
 	if err != nil {

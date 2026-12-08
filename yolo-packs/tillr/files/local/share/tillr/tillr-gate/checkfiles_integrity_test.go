@@ -76,7 +76,7 @@ func TestChangeDeclarationRefusesRecordWithoutHeadCommit(t *testing.T) {
 	input := write(t, "old-change.json", envelope(t, "gate.change", "old", change{
 		BaseSHA: "base", TreeSHA: "tree-not-a-commit", ChangedPaths: []string{"src/file"},
 	}))
-	cmd := exec.Command(gateBin, "plan", "--registry", dir, "--input", input)
+	cmd := exec.Command(gateBinary(t), "plan", "--registry", dir, "--input", input)
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 4 || !strings.Contains(string(out), "head_sha") {

@@ -346,6 +346,7 @@ type RunOptions struct {
 	Now              func() time.Time
 	PollInterval     time.Duration
 	linkCacheDir     string
+	binCacheDir      string
 	onMaybePublish   func(*ProgressTracker)
 	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
 	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)

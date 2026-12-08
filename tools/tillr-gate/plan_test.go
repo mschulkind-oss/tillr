@@ -10,9 +10,24 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var gateBin string
+func mustAbsGateDir() string {
+	abs, err := filepath.Abs(".")
+	if err != nil {
+		return "."
+	}
+	return abs
+}
+
+var gateBinLazy = testbin.New("tillr-gate", mustAbsGateDir(), ".")
+
+func gateBinary(t testing.TB) string {
+	t.Helper()
+	return gateBinLazy.Path(t)
+}
 
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
 func scratchRoot() string {
@@ -34,28 +49,14 @@ func scratch(t *testing.T, prefix string) string {
 }
 
 func TestMain(m *testing.M) {
+	// A lane worker runs with TILLR_RUN_ID set, which would stop every publish test.
+	os.Unsetenv("TILLR_RUN_ID")
 	os.Exit(runTests(m))
 }
 
 // runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
 func runTests(m *testing.M) int {
-	// A lane worker runs with TILLR_RUN_ID set, which would stop every publish test.
-	os.Unsetenv("TILLR_RUN_ID")
-	root := scratchRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-gate-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	gateBin = filepath.Join(dir, "tillr-gate")
-	build := exec.Command("go", "build", "-o", gateBin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
+	defer gateBinLazy.Cleanup()
 	return m.Run()
 }
 
@@ -63,7 +64,7 @@ func runTests(m *testing.M) int {
 // path instead of taking --store cannot reach the owner's board.
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(gateBin, args...)
+	cmd := exec.Command(gateBinary(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {

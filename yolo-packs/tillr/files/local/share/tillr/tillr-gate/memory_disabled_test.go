@@ -45,7 +45,7 @@ func TestAPassThatDisabledTestsIsNotRemembered(t *testing.T) {
 
 	run := func(disable bool) string {
 		t.Helper()
-		cmd := exec.Command(gateBin, "checks", "--heavy-tree", "--base", "HEAD", "--head", "HEAD", "--worktree", root,
+		cmd := exec.Command(gateBinary(t), "checks", "--heavy-tree", "--base", "HEAD", "--head", "HEAD", "--worktree", root,
 			"--checks", "checks", "--logs", scratch(t, "disabled-logs"))
 		cmd.Env = os.Environ()
 		if disable {

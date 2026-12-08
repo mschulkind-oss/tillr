@@ -466,21 +466,6 @@
   },
   "github.com/mschulkind-oss/tillr-gate/goaffected": {
     "build_tests": {
-      "github.com/mschulkind-oss/tillr-cli": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-drain": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-drain/drain": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-drain/internal/testinputs": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
       "github.com/mschulkind-oss/tillr-gate": [
         "TestBinaryWatchdogConstantsAndSampleRule",
         "TestCLIHelperFlagsMissingEdgesEdgeDigestAndScanTests",
@@ -495,85 +480,18 @@
         "TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled",
         "TestStalledRunPrintsNothingWithoutTestEvents",
         "TestStreamsProgressLinesBeforeRunEnds"
-      ],
-      "github.com/mschulkind-oss/tillr-item": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-land": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-loop": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-loop/loop": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-roll/roll": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-run": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-run/claude": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-run/native": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr-store": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr/packdocs": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr/packsync": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "github.com/mschulkind-oss/tillr/proctest": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
       ]
     },
     "builds": [
-      "github.com/mschulkind-oss/tillr-cli",
-      "github.com/mschulkind-oss/tillr-drain",
-      "github.com/mschulkind-oss/tillr-drain/drain",
-      "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory",
-      "github.com/mschulkind-oss/tillr-drain/internal/testinputs",
-      "github.com/mschulkind-oss/tillr-gate",
-      "github.com/mschulkind-oss/tillr-item",
-      "github.com/mschulkind-oss/tillr-land",
-      "github.com/mschulkind-oss/tillr-loop",
-      "github.com/mschulkind-oss/tillr-loop/loop",
-      "github.com/mschulkind-oss/tillr-roll/roll",
-      "github.com/mschulkind-oss/tillr-run",
-      "github.com/mschulkind-oss/tillr-run/claude",
-      "github.com/mschulkind-oss/tillr-run/native",
-      "github.com/mschulkind-oss/tillr-store",
-      "github.com/mschulkind-oss/tillr/packdocs",
-      "github.com/mschulkind-oss/tillr/packsync",
-      "github.com/mschulkind-oss/tillr/proctest"
+      "github.com/mschulkind-oss/tillr-gate"
     ],
     "read_tests": {
       "config/tillr/backend-policy.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestSelectionRules"
       ],
-      "config/tillr/commands.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "config/tillr/deny-list.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
       "config/tillr/gate-policy.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
         "TestResolveDeferredPackagesPreGateBudgetAndRepo"
-      ],
-      "config/tillr/plan-guidance.md": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
-      ],
-      "config/tillr/workflows/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
       ],
       "tools/gate/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
@@ -652,7 +570,6 @@
         "TestSelectAffectedPackagesContractConsumers"
       ],
       "tools/tillr-loop/drain-argv.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestSelectionRules"
       ],
       "tools/tillr-roll/": [
@@ -665,7 +582,6 @@
         "TestSelectionRules"
       ],
       "tools/tillr-run/backends/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestSelectionRules"
       ],
       "tools/tillr-store/": [
@@ -702,24 +618,15 @@
         "TestSelectionRules"
       ],
       "tools/tillr/examples/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestSelectionRules"
       ],
       "yolo-packs/tillr/pack.json": [
-        "TestNoLeftoverProcessesAfterCheckFinishes",
         "TestSelectionRules"
-      ],
-      "yolo-packs/tillr/programs/": [
-        "TestNoLeftoverProcessesAfterCheckFinishes"
       ]
     },
     "reads": [
       "config/tillr/backend-policy.json",
-      "config/tillr/commands.json",
-      "config/tillr/deny-list.json",
       "config/tillr/gate-policy.json",
-      "config/tillr/plan-guidance.md",
-      "config/tillr/workflows/",
       "tools/gate/",
       "tools/gate/checks/",
       "tools/gate/go-test-edges.json",
@@ -741,8 +648,7 @@
       "tools/tillr-watch/",
       "tools/tillr/",
       "tools/tillr/examples/",
-      "yolo-packs/tillr/pack.json",
-      "yolo-packs/tillr/programs/"
+      "yolo-packs/tillr/pack.json"
     ]
   },
   "github.com/mschulkind-oss/tillr-gate/shards": {

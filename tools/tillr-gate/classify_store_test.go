@@ -55,7 +55,7 @@ func checkHashHex(id string) string {
 
 func runGateCLI(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
 	t.Helper()
-	cmd := exec.Command(gateBin, args...)
+	cmd := exec.Command(gateBinary(t), args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+dir)
 	if stdin != "" {

@@ -3,6 +3,7 @@ package goaffected
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -669,8 +670,12 @@ func ResolveEdgeBuilds(root string, edge EdgeSpec, pkgInfo map[string]PkgInfo) *
 				continue
 			}
 			for _, ent := range entries {
+				typ := ent.Type()
+				if typ.IsDir() {
+					continue
+				}
 				full := filepath.Join(dpath, ent.Name())
-				if isFile(full) {
+				if typ.IsRegular() || isFile(full) {
 					rel, rerr := filepath.Rel(root, full)
 					if rerr == nil {
 						fileSet[filepath.ToSlash(rel)] = true
@@ -810,14 +815,19 @@ func ComputeEdgeDigest(
 	}
 	sort.Strings(sortedFiles)
 
+	buf := make([]byte, 32*1024)
 	for _, rel := range sortedFiles {
 		hasher.Write([]byte(rel))
 		hasher.Write([]byte{0})
-		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		f, err := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			hasher.Write([]byte("<unreadable>"))
 		} else {
-			hasher.Write(raw)
+			_, cerr := io.CopyBuffer(hasher, f, buf)
+			_ = f.Close()
+			if cerr != nil {
+				hasher.Write([]byte("<unreadable>"))
+			}
 		}
 		hasher.Write([]byte{0})
 	}

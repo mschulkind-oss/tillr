@@ -2,13 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 func initTestRepo(t *testing.T, dir string) (string, string) {
@@ -47,31 +47,19 @@ func initTestRepo(t *testing.T, dir string) (string, string) {
 	return base, head
 }
 
-var (
-	cachedGateMainOnce sync.Once
-	cachedGateMainBin  string
-	cachedGateMainErr  error
-)
+func mustAbsMainGateDir() string {
+	abs, err := filepath.Abs(".")
+	if err != nil {
+		return "."
+	}
+	return abs
+}
+
+var gateMainBinLazy = testbin.New("tillr-gate", mustAbsMainGateDir(), ".")
 
 func buildTillrGateBinary(t *testing.T) string {
 	t.Helper()
-	cachedGateMainOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-gate-main-bin-*")
-		if err != nil {
-			cachedGateMainErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-gate")
-		cmd := exec.Command("go", "build", "-o", bin, ".")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			cachedGateMainErr = fmt.Errorf("build tillr-gate: %v: %s", err, out)
-			return
-		}
-		cachedGateMainBin = bin
-	})
-	if cachedGateMainErr != nil {
-		t.Fatal(cachedGateMainErr)
-	}
+	cachedGateMainBin := gateMainBinLazy.Path(t)
 	bin := filepath.Join(t.TempDir(), "tillr-gate")
 	if err := os.Link(cachedGateMainBin, bin); err == nil {
 		return bin

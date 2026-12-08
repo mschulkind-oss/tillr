@@ -17,7 +17,7 @@ func TestRunPrintsTheOverrunOfASlowChangeCheck(t *testing.T) {
 		Checks: []planCheck{{CheckID: "slow", Scope: "change", Tier: "fast", BudgetMS: 1, Remember: &remember,
 			Command: []string{"python3", "-c", "import time; time.sleep(0.02)"}}},
 	})
-	cmd := exec.Command(gateBin, "run", "--input", plan, "--worktree", scratch(t, "slow-note-root"),
+	cmd := exec.Command(gateBinary(t), "run", "--input", plan, "--worktree", scratch(t, "slow-note-root"),
 		"--output", filepath.Join(scratch(t, "slow-note"), "verdict.json"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {

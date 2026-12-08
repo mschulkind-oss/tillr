@@ -17,7 +17,7 @@ func TestRunPrintsFourCountsAndFetchCommand(t *testing.T) {
 	payload := map[string]any{"plan_id": "count-plan", "base_sha": "base", "tree_sha": tree, "registry_digest": "registry", "checks": []any{warm}}
 	execute := func() (int, string) {
 		input := write(t, "counts-plan.json", envelope(t, "gate.plan", "counts-plan", payload))
-		cmd := exec.Command(gateBin, "run", "--input", input, "--worktree", root, "--output", filepath.Join(scratch(t, "counts"), "verdict.json"))
+		cmd := exec.Command(gateBinary(t), "run", "--input", input, "--worktree", root, "--output", filepath.Join(scratch(t, "counts"), "verdict.json"))
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return 0, string(out)

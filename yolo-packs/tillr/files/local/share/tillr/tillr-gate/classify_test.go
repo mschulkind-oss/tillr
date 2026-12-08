@@ -15,7 +15,11 @@ import (
 )
 
 func classifyInvocation(dir, input string) *exec.Cmd {
-	cmd := exec.Command(gateBin, "classify")
+	bin, err := gateBinLazy.Resolve()
+	if err != nil {
+		panic(err)
+	}
+	cmd := exec.Command(bin, "classify")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+dir)
 	cmd.Stdin = strings.NewReader(input)

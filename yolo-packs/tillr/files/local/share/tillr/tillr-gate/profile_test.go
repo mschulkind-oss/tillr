@@ -72,7 +72,7 @@ func TestRunEmitsSlownessProfileAlongsideVerdictAndFlags(t *testing.T) {
 
 	// 3. TILLR_GATE_PROFILE_OUT env var override
 	envProfilePath := filepath.Join(scratch(t, "env-profile"), "env.profile.json")
-	cmd := exec.Command(gateBin, "run", "--input", plan, "--worktree", worktree, "--output", filepath.Join(scratch(t, "env-v"), "v.json"))
+	cmd := exec.Command(gateBinary(t), "run", "--input", plan, "--worktree", worktree, "--output", filepath.Join(scratch(t, "env-v"), "v.json"))
 	cmd.Env = append(os.Environ(), "TILLR_GATE_PROFILE_OUT="+envProfilePath)
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
@@ -97,7 +97,7 @@ func TestRunProfileWriteFailureIsNonFatal(t *testing.T) {
 	badProfileOut := filepath.Join(blocker, "gate.slowness-profile.json")
 	verdictPath := filepath.Join(scratch(t, "nonfatal-v"), "gate.verdict.json")
 
-	cmd := exec.Command(gateBin, "run", "--input", plan, "--worktree", worktree, "--output", verdictPath, "--profile-out", badProfileOut)
+	cmd := exec.Command(gateBinary(t), "run", "--input", plan, "--worktree", worktree, "--output", verdictPath, "--profile-out", badProfileOut)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

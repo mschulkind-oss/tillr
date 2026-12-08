@@ -66,7 +66,7 @@ func filePlan(t *testing.T, dir string, changed []string, judgedTree ...string) 
 	input := write(t, "change.json", envelope(t, "gate.change", "fixture", map[string]any{
 		"base_sha": "base", "head_sha": "head", "tree_sha": treeSHA, "changed_paths": changed,
 	}))
-	cmd := exec.Command(gateBin, "plan", "--registry", dir, "--input", input)
+	cmd := exec.Command(gateBinary(t), "plan", "--registry", dir, "--input", input)
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), out

@@ -8,7 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
+
+var loopBinLazy = testbin.New("tillr-loop", func() string {
+	abs, err := filepath.Abs(loopModule)
+	if err != nil {
+		return loopModule
+	}
+	return abs
+}(), ".")
 
 // changeRecord is the `gate.change` record as a case reads it: the envelope's identity
 // fields and the payload `plan` consumes.
@@ -189,12 +199,7 @@ func TestTheLoopWritesTheChangeRecordTheFaceWrites(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(loopModule, "go.mod")); err != nil {
 		t.Skipf("the loop's module is not beside this package: %v", err)
 	}
-	loopBin := filepath.Join(scratch(t, "loop-bin"), "tillr-loop")
-	build := exec.Command("go", "build", "-o", loopBin, ".")
-	build.Dir = loopModule
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-loop: %v\n%s", err, out)
-	}
+	loopBin := loopBinLazy.Path(t)
 	root, base := fixtureRepo(t)
 	head := changeRepoGit(t, root, "rev-parse", "HEAD")
 	now := "2026-11-13T00:00:00Z"
@@ -207,11 +212,11 @@ func TestTheLoopWritesTheChangeRecordTheFaceWrites(t *testing.T) {
 		"--root", root, "--store", filepath.Join(scratch(t, "loop-store"), "state.db"),
 		"--work-dir", work, "--now", now,
 		"--registry", registry, "--gate-program", "/bin/true",
-		"--tillr-gate", gateBin)
+		"--tillr-gate", gateBinary(t))
 	cmd.Env = append(os.Environ(),
 		"BOARD_DB=",
 		"XDG_STATE_HOME="+scratch(t, "loop-state"),
-		"PATH="+filepath.Dir(gateBin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PATH="+filepath.Dir(gateBinary(t))+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the loop's gate adapter failed: %v\n%s", err, out)

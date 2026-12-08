@@ -10,12 +10,15 @@ import (
 
 func TestVersion(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tillr-gate")
-	data, err := os.ReadFile(gateBin)
-	if err != nil {
-		t.Fatalf("read gateBin: %v", err)
-	}
-	if err := os.WriteFile(exe, data, 0o755); err != nil {
-		t.Fatalf("copy gateBin: %v", err)
+	srcBin := gateBinary(t)
+	if err := os.Link(srcBin, exe); err != nil {
+		data, rerr := os.ReadFile(srcBin)
+		if rerr != nil {
+			t.Fatalf("read gateBin: %v", rerr)
+		}
+		if werr := os.WriteFile(exe, data, 0o755); werr != nil {
+			t.Fatalf("copy gateBin: %v", werr)
+		}
 	}
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {

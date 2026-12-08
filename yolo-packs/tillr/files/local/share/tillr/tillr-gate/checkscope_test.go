@@ -68,7 +68,7 @@ func TestChecksScopeToChangedReads(t *testing.T) {
 			args = append(args, "--scope-to-change")
 		}
 		var stderr bytes.Buffer
-		cmd := exec.Command(gateBin, args...)
+		cmd := exec.Command(gateBinary(t), args...)
 		cmd.Env = append(os.Environ(), "TILLR_FAST_TREE_TIMING=")
 		if measure {
 			cmd.Env = append(cmd.Env, "TILLR_FAST_TREE_TIMING=1")
@@ -149,7 +149,7 @@ printf '%s\n' '{"payload":{"checks":[{"check_id":"go-build","result":"skipped: n
 exit 6
 `)
 	plan := planRecord(t, planIn{PlanID: "p-skip", BaseSHA: "base", TreeSHA: "tree", RegistryDigest: "d"})
-	cmd := exec.Command(gateBin, "run", "--input", plan, "--worktree", tree(t), "--gate", gate,
+	cmd := exec.Command(gateBinary(t), "run", "--input", plan, "--worktree", tree(t), "--gate", gate,
 		"--output", filepath.Join(scratch(t, "verdict"), "verdict.json"))
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 6 {
@@ -219,7 +219,7 @@ func TestChecksScopeToChangedReadsWithExclusion(t *testing.T) {
 	runFast := func(want map[string]string) {
 		t.Helper()
 		var stderr bytes.Buffer
-		cmd := exec.Command(gateBin, "checks", "--fast-tree", "--scope-to-change",
+		cmd := exec.Command(gateBinary(t), "checks", "--fast-tree", "--scope-to-change",
 			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 			"--checks", "checks", "--logs", scratch(t, "fast-logs"))
 		cmd.Stderr = &stderr
@@ -250,7 +250,7 @@ func TestChecksScopeToChangedReadsWithExclusion(t *testing.T) {
 	runProof := func(wantMemory string, wantRuns int) {
 		t.Helper()
 		var stderr bytes.Buffer
-		cmd := exec.Command(gateBin, "checks", "--heavy-tree",
+		cmd := exec.Command(gateBinary(t), "checks", "--heavy-tree",
 			"--base", "HEAD", "--head", "HEAD", "--worktree", root,
 			"--checks", "checks", "--logs", scratch(t, "proof-logs"))
 		cmd.Stderr = &stderr
@@ -377,7 +377,7 @@ func TestChecksOfferSelectionAndCachedTreeHits(t *testing.T) {
 	} {
 		t.Helper()
 		var stderr bytes.Buffer
-		cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+		cmd := exec.Command(gateBinary(t), "checks", "--offer", "--scope-to-change",
 			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 			"--checks", "checks", "--logs", scratch(t, "offer-logs"))
 		cmd.Stderr = &stderr
@@ -459,7 +459,7 @@ func TestChecksOfferSelectionAndCachedTreeHits(t *testing.T) {
 
 func TestChecksOfferMutualExclusion(t *testing.T) {
 	for _, other := range []string{"--fast-tree", "--heavy-tree", "--live"} {
-		cmd := exec.Command(gateBin, "checks", "--offer", other,
+		cmd := exec.Command(gateBinary(t), "checks", "--offer", other,
 			"--base", "HEAD", "--head", "HEAD", "--logs", scratch(t, "mutex-logs"))
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -500,7 +500,7 @@ func TestChecksOfferEmptySelection(t *testing.T) {
 	git("commit", "-qam", "change other")
 
 	var stderr bytes.Buffer
-	cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+	cmd := exec.Command(gateBinary(t), "checks", "--offer", "--scope-to-change",
 		"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 		"--checks", "checks", "--logs", scratch(t, "empty-logs"))
 	cmd.Stderr = &stderr
@@ -600,7 +600,7 @@ func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
 	} {
 		t.Helper()
 		var stderr bytes.Buffer
-		cmd := exec.Command(gateBin, "checks", mode, "--scope-to-change",
+		cmd := exec.Command(gateBinary(t), "checks", mode, "--scope-to-change",
 			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 			"--checks", checksDir, "--logs", scratch(t, "offer-logs"))
 		cmd.Stderr = &stderr
@@ -691,7 +691,7 @@ func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
 	} {
 		dir := "bad-checks-" + bad.name
 		write(dir+"/bad.json", []byte(bad.body))
-		cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+		cmd := exec.Command(gateBinary(t), "checks", "--offer", "--scope-to-change",
 			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 			"--checks", dir, "--logs", scratch(t, "bad-logs"))
 		out, err := cmd.CombinedOutput()

@@ -27,7 +27,11 @@ type aggregateFaceReply struct {
 }
 
 func classifyArgsInvocation(dir, input string, args ...string) *exec.Cmd {
-	cmd := exec.Command(gateBin, append([]string{"classify"}, args...)...)
+	bin, err := gateBinLazy.Resolve()
+	if err != nil {
+		panic(err)
+	}
+	cmd := exec.Command(bin, append([]string{"classify"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+dir)
 	cmd.Stdin = strings.NewReader(input)

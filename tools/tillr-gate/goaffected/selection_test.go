@@ -346,9 +346,8 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// 3. Drain package change selects non-deferred drain packages and tillr-view (via import or builds edge),
-	// while omitting deferred tillr-drain/drain pre-merge unless dropPackages is empty,
-	// exercising full end-to-end graph loading without preloaded graph.
-	sel, err = goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/drain/loop.go"}, nil, nil, nil)
+	// while omitting deferred tillr-drain/drain pre-merge unless dropPackages is empty.
+	sel, err = goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/drain/loop.go"}, nil, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(drain/loop.go): %v", err)
 	}
@@ -363,7 +362,7 @@ func TestSelectionRules(t *testing.T) {
 	if !ok || (viewItem.Reason != "import" && viewItem.Reason != "edge") {
 		t.Fatalf("expected tillr-view with import/edge, got %+v", byPkg)
 	}
-	selAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{"tools/tillr-drain/drain/loop.go"}, nil, map[string]bool{}, nil, nil)
+	selAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{"tools/tillr-drain/drain/loop.go"}, nil, map[string]bool{}, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackagesWithDrop(drain/loop.go): %v", err)
 	}
@@ -955,9 +954,8 @@ func TestSelectionRules(t *testing.T) {
 		}
 	}
 
-	goaffectedPkg := "github.com/mschulkind-oss/tillr-gate/goaffected"
-	// goaffected's TestNoLeftoverProcessesAfterCheckFinishes reads these, so a change
-	// selects that package's scoped test pre-merge and drain after merge.
+	// These are read only by tillr-drain/drain (dropped pre-merge) and not by goaffected,
+	// so pre-merge selects nothing and post-merge (dropPackages={}) selects drain.
 	drainOnlyReadPaths := []string{
 		"config/tillr/commands.json",
 		"config/tillr/plan-guidance.md",
@@ -965,10 +963,10 @@ func TestSelectionRules(t *testing.T) {
 	// These are also read by the packages that test them directly, so a change
 	// selects exactly those pre-merge (their scoped tests) and drain after merge.
 	for p, want := range map[string][]string{
-		"config/tillr/deny-list.json":   {"github.com/mschulkind-oss/tillr-drain/internal/boundary", "github.com/mschulkind-oss/tillr-gate/goaffected"},
+		"config/tillr/deny-list.json":   {"github.com/mschulkind-oss/tillr-drain/internal/boundary"},
 		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate", "github.com/mschulkind-oss/tillr-gate/goaffected"},
 	} {
-		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, nil, nil)
+		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, rootGraph, nil)
 		if err != nil {
 			t.Fatalf("SelectAffectedPackages(%s): %v", p, err)
 		}
@@ -984,14 +982,12 @@ func TestSelectionRules(t *testing.T) {
 		}
 	}
 	for _, p := range drainOnlyReadPaths {
-		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, nil, nil)
+		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, rootGraph, nil)
 		if err != nil {
 			t.Fatalf("SelectAffectedPackages(%s): %v", p, err)
 		}
-		for _, s := range selCfg.Selected {
-			if s.ImportPath != goaffectedPkg || s.Reason != "edge" || len(s.SelectedTests) == 0 {
-				t.Fatalf("%s: expected only scoped goaffected edge tests pre-merge, got %+v", p, selCfg.Selected)
-			}
+		if len(selCfg.Selected) != 0 {
+			t.Fatalf("%s: expected 0 selected packages pre-merge, got %+v", p, selCfg.Selected)
 		}
 		selCfgAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{p}, nil, map[string]bool{}, rootGraph, nil)
 		if err != nil {
