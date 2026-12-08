@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -154,14 +152,15 @@ func validateRecordTriageOptions(opts RecordTriageOptions) error {
 // NeedsClaimTriageMigration validates a triage claim read-only and reports whether
 // alert_episodes lacks the triage columns so a CLI caller can migrate via store.OpenMigrated.
 func (e Evaluator) NeedsClaimTriageMigration(ctx context.Context, alertID, runID string) (bool, error) {
-	if e.Store == nil {
+	ws := e.watchState()
+	if ws == nil {
 		return false, nil
 	}
 	if strings.TrimSpace(runID) == "" {
 		return false, fmt.Errorf("run_id is required and must not be empty")
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := ws.ReadState(ctx, func(rd StateReader) error {
 		hasAlerts, err := tableExists(rd, "alert_episodes")
 		if err != nil {
 			return err
@@ -217,14 +216,14 @@ func (e Evaluator) NeedsClaimTriageMigration(ctx context.Context, alertID, runID
 // ClaimTriage atomically claims an untriaged open or auto-resolved uninvestigated
 // episode for runID in one IMMEDIATE write transaction.
 func (e Evaluator) ClaimTriage(ctx context.Context, alertID, runID string) error {
-	if e.Store == nil {
-		return fmt.Errorf("watch: Evaluator requires Store")
+	ws := e.watchState()
+	if ws == nil {
+		return fmt.Errorf("watch: Evaluator requires Store or State")
 	}
 	if strings.TrimSpace(runID) == "" {
 		return fmt.Errorf("run_id is required and must not be empty")
 	}
-	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
-		tx := storeWriter(stx)
+	return ws.WriteState(ctx, func(tx StateWriter) error {
 		hasAlerts, err := tableExists(tx, "alert_episodes")
 		if err != nil {
 			return err
@@ -297,11 +296,12 @@ func (e Evaluator) NeedsRecordTriageMigration(ctx context.Context, alertID strin
 	if err := validateRecordTriageOptions(opts); err != nil {
 		return false, err
 	}
-	if e.Store == nil {
+	ws := e.watchState()
+	if ws == nil {
 		return false, nil
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := ws.ReadState(ctx, func(rd StateReader) error {
 		a, err := readEpisodeAction(rd, alertID)
 		if err != nil {
 			return err
@@ -328,7 +328,7 @@ func (e Evaluator) NeedsRecordTriageMigration(ctx context.Context, alertID strin
 			}
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(rd, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
+			if err := e.validateSettleItem(ctx, rd, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
 				return err
 			}
 		}
@@ -344,11 +344,11 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 	if err := validateRecordTriageOptions(opts); err != nil {
 		return err
 	}
-	if e.Store == nil {
-		return fmt.Errorf("watch: Evaluator requires Store")
+	ws := e.watchState()
+	if ws == nil {
+		return fmt.Errorf("watch: Evaluator requires Store or State")
 	}
-	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
-		tx := storeWriter(stx)
+	return ws.WriteState(ctx, func(tx StateWriter) error {
 		a, err := readEpisodeAction(tx, alertID)
 		if err != nil {
 			return err
@@ -378,7 +378,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 			return fmt.Errorf("%w: alert %s is claimed by run %s, not %s", ErrTriageAlreadyClaimed, alertID, activeRun.String, opts.RunID)
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
+			if err := e.validateSettleItem(ctx, tx, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
 				return err
 			}
 		}
@@ -609,11 +609,11 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 	} else if strings.TrimSpace(opts.OutcomeKind) != "" {
 		return fmt.Errorf("outcome_kind must be empty when item_id is empty")
 	}
-	if e.Store == nil {
-		return fmt.Errorf("watch: Evaluator requires Store")
+	ws := e.watchState()
+	if ws == nil {
+		return fmt.Errorf("watch: Evaluator requires Store or State")
 	}
-	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
-		tx := storeWriter(stx)
+	return ws.WriteState(ctx, func(tx StateWriter) error {
 		a, err := readEpisodeAction(tx, alertID)
 		if err != nil {
 			return err

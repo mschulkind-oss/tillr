@@ -428,6 +428,13 @@ func ReadActiveSilences(rd StateQuerier) ([]SilenceRecord, error) {
 }
 
 func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]AlertEpisodeRecord, error) {
+	return scanEpisodeRecordsAcross(rd, rd, whereClause, args...)
+}
+
+func scanEpisodeRecordsAcross(rd, itemRD StateQuerier, whereClause string, args ...any) ([]AlertEpisodeRecord, error) {
+	if itemRD == nil {
+		itemRD = rd
+	}
 	colRows, err := rd.Query(`SELECT name FROM pragma_table_info('alert_episodes')`)
 	if err != nil {
 		return nil, err
@@ -580,7 +587,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	hasItems, err := tableExists(rd, "items")
+	hasItems, err := tableExists(itemRD, "items")
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +605,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		if !hasItems {
 			continue
 		}
-		qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+		qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(itemRD, govItemID, now)
 		if err != nil {
 			return nil, err
 		}
@@ -625,6 +632,12 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 
 // ReadAlertEpisodes returns the read-only alert ledger and active silences.
 func ReadAlertEpisodes(rd StateQuerier, filter AlertFilter) (AlertLedger, error) {
+	return ReadAlertEpisodesAcross(rd, rd, filter)
+}
+
+// ReadAlertEpisodesAcross reads alert episodes from watchRD and linked item
+// quiet state from itemRD (sidecar watch.db + read-only state.db).
+func ReadAlertEpisodesAcross(rd, itemRD StateQuerier, filter AlertFilter) (AlertLedger, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
 		return AlertLedger{}, err
@@ -694,7 +707,7 @@ func ReadAlertEpisodes(rd StateQuerier, filter AlertFilter) (AlertLedger, error)
 		where += " ORDER BY CASE WHEN state != 'resolved' THEN 0 ELSE 1 END, opened_at DESC, alert_id ASC"
 	}
 
-	episodes, err := scanEpisodeRecords(rd, where, args...)
+	episodes, err := scanEpisodeRecordsAcross(rd, itemRD, where, args...)
 	if err != nil {
 		return AlertLedger{}, err
 	}
@@ -730,6 +743,12 @@ func ReadAlertEpisodes(rd StateQuerier, filter AlertFilter) (AlertLedger, error)
 // ReadAlertEpisode returns one episode's metadata, transition history, linked items,
 // and related episodes of the same rule and subject.
 func ReadAlertEpisode(rd StateQuerier, alertID string) (AlertDetail, error) {
+	return ReadAlertEpisodeAcross(rd, rd, alertID)
+}
+
+// ReadAlertEpisodeAcross reads one episode from watchRD and linked item quiet
+// state from itemRD (sidecar watch.db + read-only state.db).
+func ReadAlertEpisodeAcross(rd, itemRD StateQuerier, alertID string) (AlertDetail, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
 		return AlertDetail{}, err
@@ -737,7 +756,7 @@ func ReadAlertEpisode(rd StateQuerier, alertID string) (AlertDetail, error) {
 	if !hasAlerts {
 		return AlertDetail{Absent: true}, nil
 	}
-	eps, err := scanEpisodeRecords(rd, "WHERE alert_id = ?", alertID)
+	eps, err := scanEpisodeRecordsAcross(rd, itemRD, "WHERE alert_id = ?", alertID)
 	if err != nil {
 		return AlertDetail{}, err
 	}
@@ -758,7 +777,7 @@ func ReadAlertEpisode(rd StateQuerier, alertID string) (AlertDetail, error) {
 		latest := transitions[len(transitions)-1]
 		ep.LatestTransition = &latest
 	}
-	related, err := scanEpisodeRecords(rd,
+	related, err := scanEpisodeRecordsAcross(rd, itemRD,
 		"WHERE rule_id = ? AND subject_key = ? AND alert_id != ? ORDER BY episode_num DESC, alert_id ASC",
 		ep.RuleID, ep.SubjectKey, ep.AlertID)
 	if err != nil {

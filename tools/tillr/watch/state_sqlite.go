@@ -113,6 +113,8 @@ type SQLiteState struct {
 	read     *sql.DB
 	write    *sql.DB // nil when opened read-only
 	readOnly bool
+	sidecar  bool
+	tempDir  string
 }
 
 var _ WatchState = (*SQLiteState)(nil)
@@ -175,17 +177,63 @@ func OpenSQLiteStateReadOnly(ctx context.Context, path string) (*SQLiteState, er
 	if info.Size() == 0 {
 		return openEmptySQLiteState(ctx, path)
 	}
-	read, err := sql.Open("sqlite", sqliteStateDSN(path, readOnlyStateMode(path)))
+	openPath := path
+	var tempDir string
+	if _, walErr := os.Stat(path + "-wal"); walErr == nil {
+		if _, shmErr := os.Stat(path + "-shm"); errors.Is(shmErr, os.ErrNotExist) {
+			td, mkErr := os.MkdirTemp("", "watch-ro-*")
+			if mkErr != nil {
+				return nil, fmt.Errorf("watch: creating temp dir for state %s: %w", path, mkErr)
+			}
+			cp := filepath.Join(td, filepath.Base(path))
+			b, rErr := os.ReadFile(path)
+			if rErr != nil {
+				_ = os.RemoveAll(td)
+				return nil, fmt.Errorf("watch: reading state %s: %w", path, rErr)
+			}
+			if wErr := os.WriteFile(cp, b, 0o600); wErr != nil {
+				_ = os.RemoveAll(td)
+				return nil, fmt.Errorf("watch: copying state %s: %w", path, wErr)
+			}
+			wb, wErr := os.ReadFile(path + "-wal")
+			if wErr != nil && !errors.Is(wErr, os.ErrNotExist) {
+				_ = os.RemoveAll(td)
+				return nil, fmt.Errorf("watch: reading WAL for state %s: %w", path, wErr)
+			}
+			if wErr == nil {
+				if err := os.WriteFile(cp+"-wal", wb, 0o600); err != nil {
+					_ = os.RemoveAll(td)
+					return nil, fmt.Errorf("watch: copying WAL for state %s: %w", path, err)
+				}
+			}
+			openPath = cp
+			tempDir = td
+		}
+	}
+	mode := readOnlyStateMode(openPath)
+	if tempDir != "" {
+		mode = ""
+	}
+	read, err := sql.Open("sqlite", sqliteStateDSN(openPath, mode))
 	if err != nil {
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, fmt.Errorf("watch: opening state %s read-only: %w", path, err)
 	}
 	version, found, tables, err := readSQLiteStateVersion(ctx, read)
 	if err != nil {
 		read.Close()
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, fmt.Errorf("watch: reading state %s: %w", path, err)
 	}
 	if !found {
 		read.Close()
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		if tables > 0 {
 			return nil, fmt.Errorf("watch: %s is a SQLite database without watch_meta, not a watch state file", path)
 		}
@@ -193,9 +241,12 @@ func OpenSQLiteStateReadOnly(ctx context.Context, path string) (*SQLiteState, er
 	}
 	if err := checkSQLiteStateVersion(path, version); err != nil {
 		read.Close()
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, err
 	}
-	return &SQLiteState{path: path, read: read, readOnly: true}, nil
+	return &SQLiteState{path: path, read: read, readOnly: true, tempDir: tempDir}, nil
 }
 
 // openEmptySQLiteState answers an empty, read-only state held in memory, for a
@@ -379,7 +430,7 @@ func (s *SQLiteState) ReadState(ctx context.Context, fn func(StateReader) error)
 		return fmt.Errorf("watch: beginning a read of state %s: %w", s.path, err)
 	}
 	defer tx.Rollback()
-	return fn(&sqliteStateTx{ctx: ctx, tx: tx})
+	return fn(&sqliteStateTx{ctx: ctx, tx: tx, sidecar: s.sidecar})
 }
 
 // WriteState runs fn in one IMMEDIATE write transaction and commits it; an
@@ -393,7 +444,7 @@ func (s *SQLiteState) WriteState(ctx context.Context, fn func(StateWriter) error
 		return fmt.Errorf("watch: beginning a write of state %s: %w", s.path, err)
 	}
 	defer tx.Rollback()
-	if err := fn(&sqliteStateTx{ctx: ctx, tx: tx}); err != nil {
+	if err := fn(&sqliteStateTx{ctx: ctx, tx: tx, sidecar: s.sidecar}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -411,13 +462,19 @@ func (s *SQLiteState) Close() error {
 	if s.write != nil {
 		errs = append(errs, s.write.Close())
 	}
+	if s.tempDir != "" {
+		errs = append(errs, os.RemoveAll(s.tempDir))
+	}
 	return errors.Join(errs...)
 }
 
 type sqliteStateTx struct {
-	ctx context.Context
-	tx  *sql.Tx
+	ctx     context.Context
+	tx      *sql.Tx
+	sidecar bool
 }
+
+func (t *sqliteStateTx) isSidecar() bool { return t.sidecar }
 
 func (t *sqliteStateTx) stateTables() StateTables {
 	return StateTables{Events: "watch_events", Delivery: "delivery_cursors"}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const silenceLiftedKind = "watch.silence.lifted"
@@ -136,6 +137,15 @@ func validateSilenceActorAndReason(opts SilenceOptions) error {
 		return fmt.Errorf("silence requires either an alert ID or --rule")
 	}
 	return nil
+}
+
+func (e Evaluator) validateSilenceItem(ctx context.Context, rd StateQuerier, itemID string) error {
+	if e.Store != nil && e.State != nil {
+		return e.Store.ReadTx(ctx, func(srd *store.Reader) error {
+			return validateStoreSilenceItem(srd, itemID)
+		})
+	}
+	return validateStoreSilenceItem(rd, itemID)
 }
 
 func validateStoreSilenceItem(rd StateQuerier, itemID string) error {
@@ -447,7 +457,7 @@ func (e Evaluator) planStoreSilence(rd StateQuerier, opts SilenceOptions, now ti
 		}
 	}
 
-	if err := validateStoreSilenceItem(rd, opts.ItemID); err != nil {
+	if err := e.validateSilenceItem(context.Background(), rd, opts.ItemID); err != nil {
 		return plan, false, err
 	}
 

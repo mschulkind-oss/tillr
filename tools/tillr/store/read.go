@@ -52,6 +52,7 @@ func (s *Store) Describe(ctx context.Context) (Snapshot, error) {
 type Reader struct {
 	ctx        context.Context
 	q          queryer
+	storePath  string
 	readValues map[any]readValue
 	// events is the process's committed-event cache for this store, nil when it is off
 	// (eventcache.go). Only a read-only transaction's reads extend it: readValues is
@@ -116,7 +117,15 @@ func (s *Store) readTx(ctx context.Context, db interface {
 		return fmt.Errorf("store: beginning the read transaction: %w", err)
 	}
 	defer tx.Rollback()
-	return fn(&Reader{ctx: ctx, q: tx, readValues: map[any]readValue{}, events: s.events, dataVersion: stamp})
+	return fn(&Reader{ctx: ctx, q: tx, storePath: s.path, readValues: map[any]readValue{}, events: s.events, dataVersion: stamp})
+}
+
+// StorePath answers the filesystem path of the store this reader was opened on.
+func (r *Reader) StorePath() string {
+	if r == nil {
+		return ""
+	}
+	return r.storePath
 }
 
 // DataVersion is SQLite's PRAGMA data_version: it changes when another connection commits,

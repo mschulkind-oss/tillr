@@ -343,9 +343,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
+		qCfg := e.quietConfig()
 		var hasItems bool
 		if e.Store != nil {
-			hasItems, err = tableExists(rd, "items")
+			hasItems, err = qCfg.hasItemsTable(rd)
 			if err != nil {
 				return err
 			}
@@ -498,7 +499,6 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			return err
 		}
 		rows.Close()
-		qCfg := e.quietConfig()
 		for _, c := range candidates {
 			quietActive := false
 			if e.Store != nil && hasItems {
@@ -507,7 +507,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					return err
 				}
 				if govItemID != "" {
-					qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+					qItem, activeLease, lastActivityAt, err := qCfg.readItemInfo(rd, govItemID, now)
 					if err != nil {
 						return err
 					}

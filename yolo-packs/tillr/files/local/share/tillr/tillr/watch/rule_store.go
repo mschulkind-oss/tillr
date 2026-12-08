@@ -143,6 +143,9 @@ func ReadStoredRules(rd StateQuerier) ([]Rule, error) {
 			return nil, err
 		}
 		_, standalone := rd.(stateTabler)
+		if sc, ok := rd.(interface{ isSidecar() bool }); ok && sc.isSidecar() {
+			standalone = false
+		}
 		key := storedRuleKey{id: id, text: text, standalone: standalone}
 		if cached, ok := storedRuleCache.Load(key); ok {
 			stored = append(stored, cached.(Rule))
@@ -274,7 +277,7 @@ func (s RuleStore) change(ctx context.Context, by string, apply func(StateWriter
 		return fmt.Errorf("--by is required and must not be empty")
 	}
 	var state WatchState = s.State
-	if s.Store != nil {
+	if state == nil && s.Store != nil {
 		state = StoreState{Store: s.Store}
 	}
 	if state == nil {

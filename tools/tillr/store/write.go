@@ -16,10 +16,11 @@ import (
 // counterpart of Reader — a utility writes and reads its own rows through these two
 // and never opens the database itself.
 type Tx struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	events *eventCache
-	notify txNotifyState
+	ctx       context.Context
+	tx        *sql.Tx
+	storePath string
+	events    *eventCache
+	notify    txNotifyState
 }
 
 type writeObserverKey struct{}
@@ -92,7 +93,7 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 	// Rollback after a successful commit answers ErrTxDone, which is the state the
 	// transaction is already in; the commit's own error is the one reported.
 	defer tx.Rollback()
-	if err := fn(&Tx{ctx: ctx, tx: tx, events: s.events}); err != nil {
+	if err := fn(&Tx{ctx: ctx, tx: tx, storePath: s.path, events: s.events}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -138,4 +139,6 @@ func (t *Tx) QueryRow(query string, args ...any) *sql.Row {
 // state it is about to change in the same transaction that changes it. A reader built
 // over the store's own handle instead would not see the transaction's uncommitted
 // rows, and the read and the write would describe two different moments.
-func (t *Tx) Reader() *Reader { return &Reader{ctx: t.ctx, q: t.tx, events: t.events} }
+func (t *Tx) Reader() *Reader {
+	return &Reader{ctx: t.ctx, q: t.tx, storePath: t.storePath, events: t.events}
+}

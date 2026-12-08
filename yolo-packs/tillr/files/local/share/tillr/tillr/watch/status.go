@@ -148,7 +148,7 @@ func (e Evaluator) ReadStatus(ctx context.Context, attached func(string) (bool, 
 // every episode whose settlement_state is not settled (including resolved ones).
 func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(string) (bool, error), opts StatusOptions) (Status, error) {
 	now := e.now()
-	if e.Store == nil && e.State != nil {
+	if e.State != nil {
 		return e.readStateStatus(ctx, attached, opts, now)
 	}
 	if e.watchState() == nil {
@@ -222,13 +222,21 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 // readStateStatus reads a standalone state's status: rule results derived
 // from the source over one snapshot, then the state's rows. It never writes.
 func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (bool, error), opts StatusOptions, now time.Time) (Status, error) {
+	var charterName string
+	if e.Store != nil {
+		_ = e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+			charterName = charterNameForReader(rd)
+			return nil
+		})
+	}
 	if opts.OnlyUnsettled || opts.Recent > 0 {
-		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting()}
+		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting(), quietCfg: e.quietConfig()}
 		if err := e.State.ReadState(ctx, func(rd StateReader) error {
 			rules, _, err := readEffectiveRules(rd, e.Rules)
 			if err != nil {
 				return err
 			}
+			rules = rulesInCharterScope(rules, charterName)
 			return s.readRows(rd, rules, now, opts)
 		}); err != nil {
 			return Status{}, err
@@ -238,16 +246,42 @@ func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (b
 	var rules []Rule
 	if err := e.State.ReadState(ctx, func(rd StateReader) error {
 		var err error
-		rules, _, err = e.effective(rd)
+		rules, _, err = readEffectiveRules(rd, e.Rules)
+		if err == nil {
+			err = requireRoot(e.Root, rulesInCharterScope(rules, charterName))
+		}
 		return err
 	}); err != nil {
 		return Status{}, err
 	}
-	results, err := e.stateRuleResults(ctx, rules)
+	inScope := rulesInCharterScope(rules, charterName)
+	inScopeID := make(map[string]bool, len(inScope))
+	for _, r := range inScope {
+		inScopeID[r.ID] = true
+	}
+	var evalRules []Rule
+	for _, r := range rules {
+		if inScopeID[r.ID] {
+			evalRules = append(evalRules, r)
+		}
+	}
+	inScopeResults, err := e.stateRuleResults(ctx, evalRules)
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting()}
+	byID := make(map[string]RuleResult, len(inScopeResults))
+	for _, res := range inScopeResults {
+		byID[res.ID] = res
+	}
+	results := make([]RuleResult, 0, len(rules))
+	for _, r := range rules {
+		if res, ok := byID[r.ID]; ok {
+			results = append(results, res)
+		} else {
+			results = append(results, RuleResult{ID: r.ID, GroupBy: r.When.GroupBy, Disabled: !r.Enabled, OutOfScope: charterName})
+		}
+	}
+	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting(), quietCfg: e.quietConfig()}
 	if err := e.State.ReadState(ctx, func(rd StateReader) error {
 		return s.readRows(rd, rules, now, opts)
 	}); err != nil {
@@ -610,7 +644,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if err != nil {
 		return err
 	}
-	hasItems, err := tableExists(rd, "items")
+	hasItems, err := s.quietCfg.hasItemsTable(rd)
 	if err != nil {
 		return err
 	}
@@ -849,7 +883,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		if !hasItems {
 			continue
 		}
-		qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+		qItem, activeLease, lastActivityAt, err := s.quietCfg.readItemInfo(rd, govItemID, now)
 		if err != nil {
 			return err
 		}

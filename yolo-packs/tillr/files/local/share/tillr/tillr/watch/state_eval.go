@@ -152,6 +152,9 @@ func (e *Evaluator) sourceGitCache() *gitCache {
 // stateRuleResults derives conditions over a standalone state without
 // writing it.
 func (e Evaluator) stateRuleResults(ctx context.Context, rules []Rule) ([]RuleResult, error) {
+	if e.Source == nil && e.Store != nil {
+		e.Source = e.storeSource()
+	}
 	if e.Source == nil {
 		return nil, fmt.Errorf("watch: a standalone State needs a Source")
 	}
@@ -185,6 +188,9 @@ func (e Evaluator) stateRuleResults(ctx context.Context, rules []Rule) ([]RuleRe
 // source cursor in one short write transaction. A writer that changed the
 // snapshot's rows in between sends the pass round again.
 func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleResult, error) {
+	if e.Source == nil && e.Store != nil {
+		e.Source = e.storeSource()
+	}
 	if e.Source == nil {
 		return nil, fmt.Errorf("watch: a standalone State needs a Source")
 	}
@@ -200,10 +206,14 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 			return nil, err
 		}
 		rules := snap.rules
-		if err := requireRoot(e.Root, rules); err != nil {
+		scopeRules, err := e.scopeRulesForStore(ctx, rules)
+		if err != nil {
 			return nil, err
 		}
-		git, ancestors, err := e.readSourceGit(ctx, rules, e.sourceGitCache())
+		if err := requireRoot(e.Root, scopeRules); err != nil {
+			return nil, err
+		}
+		git, ancestors, err := e.readSourceGit(ctx, scopeRules, e.sourceGitCache())
 		if err != nil {
 			return nil, err
 		}
@@ -222,8 +232,10 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 		if cs, ok := e.Source.(CursorSource); ok {
 			passCursor = cs.PassCursor()
 		}
+		var dispatchNotices func()
 		stale := false
 		err = e.State.WriteState(ctx, func(tx StateWriter) error {
+			dispatchNotices = nil
 			token, err := readStateToken(tx, sourceID)
 			if err != nil {
 				return err
@@ -291,6 +303,11 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 				ruleByID[r.ID] = &r
 			}
 			reconciled := make(map[string]bool, len(rules))
+			var quietCfg *QuietConfig
+			if e.Store != nil {
+				qc := e.quietConfig()
+				quietCfg = &qc
+			}
 			changes.liftSilences(silences.liftedNow, now)
 			for i, subjects := range derived {
 				rule := rules[i]
@@ -304,7 +321,7 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 				}
 				reconciled[rule.ID] = true
 				loadedSeq := effectiveLoadedSeq(rule, baselines, baselineHead)
-				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, defChanged, now, lookup, silences, nil); err != nil {
+				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, defChanged, now, lookup, silences, quietCfg); err != nil {
 					return fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}
@@ -316,13 +333,26 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 				fullRules = e.Rules
 			}
 			changes.planBaselines(rules, results, fullRules, live, baselines, baselineHead, now)
-			return changes.apply(tx)
+			if err := changes.apply(tx); err != nil {
+				return err
+			}
+			if e.Store != nil {
+				var err error
+				dispatchNotices, err = e.applyEscalationsDeferred(ctx, tx, rules, now)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
 		if stale {
 			continue
+		}
+		if dispatchNotices != nil {
+			dispatchNotices()
 		}
 		return results, nil
 	}

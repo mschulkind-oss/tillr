@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watchlinks"
 )
 
@@ -166,6 +167,18 @@ func (a episodeAction) refuse(id string) error {
 		return fmt.Errorf("alert %s is silenced (acknowledged by %s)", id, a.ackedBy.String)
 	}
 	return fmt.Errorf("alert %s is %s", id, a.state)
+}
+
+func (e Evaluator) validateSettleItem(ctx context.Context, rd StateQuerier, a episodeAction, id string, opts SettleOptions) error {
+	if opts.Outcome == OutcomeExternalFix {
+		return nil
+	}
+	if e.Store != nil && e.State != nil {
+		return e.Store.ReadTx(ctx, func(srd *store.Reader) error {
+			return validateStoreSettleItem(srd, a, id, opts)
+		})
+	}
+	return validateStoreSettleItem(rd, a, id, opts)
 }
 
 func validateStoreSettleItem(rd StateQuerier, a episodeAction, id string, opts SettleOptions) error {
@@ -389,7 +402,7 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 		}, episodeHandlers{}); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
-		if err := validateStoreSettleItem(rd, a, id, opts); err != nil {
+		if err := e.validateSettleItem(ctx, rd, a, id, opts); err != nil {
 			return err
 		}
 		need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol || (opts.Outcome == OutcomeExternalFix && !a.hasExternalCols)
@@ -740,7 +753,7 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
 		settleOut := settleRes.Output.(SettleOutput)
-		if err := validateStoreSettleItem(tx, a, id, opts); err != nil {
+		if err := e.validateSettleItem(ctx, tx, a, id, opts); err != nil {
 			return err
 		}
 		external := opts.Outcome == OutcomeExternalFix

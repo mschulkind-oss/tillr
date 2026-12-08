@@ -227,11 +227,11 @@ type Evaluator struct {
 // notices: the standalone State when set, else the tillr store, else nil for
 // the in-memory state of a source-only evaluator.
 func (e Evaluator) watchState() WatchState {
-	if e.Store != nil {
-		return StoreState{Store: e.Store}
-	}
 	if e.State != nil {
 		return e.State
+	}
+	if e.Store != nil {
+		return StoreState{Store: e.Store}
 	}
 	return nil
 }
@@ -316,7 +316,7 @@ func commandRules(rules []Rule) []Rule {
 
 // RuleResults derives conditions without changing episodes.
 func (e Evaluator) RuleResults(ctx context.Context) ([]RuleResult, error) {
-	if e.Store == nil && e.State != nil {
+	if e.State != nil {
 		return e.stateRuleResults(ctx, e.Rules)
 	}
 	if e.Store == nil {
@@ -406,9 +406,19 @@ func (e Evaluator) readEvaluation(ctx context.Context, rules []Rule, charterName
 // CheckRules validates effective rules before wait records any delivery state.
 // The actual evaluation checks again against the rules of that pass.
 func (e Evaluator) CheckRules(ctx context.Context) error {
-	if e.Store == nil && e.State != nil {
+	if e.State != nil {
+		var charterName string
+		if e.Store != nil {
+			_ = e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+				charterName = charterNameForReader(rd)
+				return nil
+			})
+		}
 		return e.State.ReadState(ctx, func(rd StateReader) error {
-			_, _, err := e.effective(rd)
+			rules, _, err := readEffectiveRules(rd, e.Rules)
+			if err == nil {
+				err = requireRoot(e.Root, rulesInCharterScope(rules, charterName))
+			}
 			return err
 		})
 	}
@@ -522,7 +532,7 @@ func (e *Evaluator) EvaluateRules(ctx context.Context) ([]RuleResult, error) {
 }
 
 func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult, error) {
-	if e.Store == nil && e.State != nil {
+	if e.State != nil {
 		return e.evaluateStateRules(ctx, live)
 	}
 	if e.Store == nil {
@@ -1692,7 +1702,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				return err
 			}
 			if govItemID != "" {
-				qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+				qItem, activeLease, lastActivityAt, err := quietCfg.readItemInfo(rd, govItemID, now)
 				if err != nil {
 					return err
 				}

@@ -1,9 +1,12 @@
 package watch
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -24,6 +27,7 @@ const (
 type QuietConfig struct {
 	FixStallAfter time.Duration
 	UnqueuedGrace time.Duration
+	withItemRD    func(fallback StateQuerier, fn func(StateQuerier) error) error
 }
 
 func (c QuietConfig) effective() QuietConfig {
@@ -41,26 +45,74 @@ func (c QuietConfig) effective() QuietConfig {
 // tracking_item_id. A store without an items table, an episode with no
 // governing item, or a missing item is never quiet.
 func AlertQuietActive(rd StateQuerier, ep QuietEpisode, trackingItemID string, now time.Time, cfg QuietConfig) (bool, error) {
-	hasItems, err := tableExists(rd, "items")
+	return AlertQuietActiveAcross(rd, rd, ep, trackingItemID, now, cfg)
+}
+
+// AlertQuietActiveAcross is AlertQuietActive when alert_item_links lives in
+// watchRD and items/runs live in itemRD (sidecar watch.db + read-only state.db).
+func AlertQuietActiveAcross(watchRD, itemRD StateQuerier, ep QuietEpisode, trackingItemID string, now time.Time, cfg QuietConfig) (bool, error) {
+	if itemRD == nil {
+		itemRD = watchRD
+	}
+	hasItems, err := tableExists(itemRD, "items")
 	if err != nil || !hasItems {
 		return false, err
 	}
-	govItemID, err := governingFixItemID(rd, ep.AlertID, trackingItemID)
+	govItemID, err := governingFixItemID(watchRD, ep.AlertID, trackingItemID)
 	if err != nil || govItemID == "" {
 		return false, err
 	}
-	qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+	qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(itemRD, govItemID, now)
 	if err != nil || qItem.ItemID == "" {
 		return false, err
 	}
 	return evaluateItemQuietState(qItem, activeLease, lastActivityAt, ep, now, cfg.effective()).QuietActive, nil
 }
 
+func (c QuietConfig) hasItemsTable(fallback StateQuerier) (bool, error) {
+	if c.withItemRD == nil {
+		return tableExists(fallback, "items")
+	}
+	var has bool
+	err := c.withItemRD(fallback, func(itemRD StateQuerier) error {
+		var tErr error
+		has, tErr = tableExists(itemRD, "items")
+		return tErr
+	})
+	return has, err
+}
+
+func (c QuietConfig) readItemInfo(fallback StateQuerier, itemID string, now time.Time) (QuietItem, bool, time.Time, error) {
+	if c.withItemRD == nil {
+		return loadQuietItemInfo(fallback, itemID, now)
+	}
+	var (
+		qItem          QuietItem
+		activeLease    bool
+		lastActivityAt time.Time
+	)
+	err := c.withItemRD(fallback, func(itemRD StateQuerier) error {
+		var qErr error
+		qItem, activeLease, lastActivityAt, qErr = loadQuietItemInfo(itemRD, itemID, now)
+		return qErr
+	})
+	return qItem, activeLease, lastActivityAt, err
+}
+
 func (e Evaluator) quietConfig() QuietConfig {
-	return QuietConfig{
+	cfg := QuietConfig{
 		FixStallAfter: e.FixStallAfter,
 		UnqueuedGrace: e.UnqueuedGrace,
 	}.effective()
+	if e.Store != nil && e.State != nil {
+		st := e.Store
+		cfg.withItemRD = func(_ StateQuerier, fn func(StateQuerier) error) error {
+			return st.ReadTx(context.Background(), func(rd *store.Reader) error {
+				return fn(rd)
+			})
+		}
+	}
+	return cfg
 }
 
 // QuietItem is the snapshot of a governing linked fix item read from the store.

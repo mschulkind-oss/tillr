@@ -173,21 +173,21 @@ func isOwnerAttachedLock(storePath, owner string) bool {
 	return lock.Type != syscall.F_UNLCK
 }
 
-func isLoopHealthyForEscalation(rd StateQuerier) bool {
+func isLoopHealthyForEscalation(watchRD, storeRD StateQuerier) bool {
 	var badOpen int
-	err := rd.QueryRow(`SELECT COUNT(*) FROM alert_episodes
+	err := watchRD.QueryRow(`SELECT COUNT(*) FROM alert_episodes
 		WHERE state != 'resolved'
 		  AND rule_id IN ('drain-loop-fault', 'drain-loop-no-pass', 'drain-backend-closed', 'drain-store-busy')`).Scan(&badOpen)
 	if err == nil && badOpen > 0 {
 		return false
 	}
-	t := noticeTables(rd)
-	if ok, err := tableExists(rd, t.Events); err != nil || !ok {
+	t := noticeTables(storeRD)
+	if ok, err := tableExists(storeRD, t.Events); err != nil || !ok {
 		return true
 	}
 	var startedSeq, endedSeq int64
-	_ = rd.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM ` + t.Events + ` WHERE kind = 'drain.build-started'`).Scan(&startedSeq)
-	_ = rd.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM ` + t.Events + ` WHERE kind = 'drain.loop-ended'`).Scan(&endedSeq)
+	_ = storeRD.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM ` + t.Events + ` WHERE kind = 'drain.build-started'`).Scan(&startedSeq)
+	_ = storeRD.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM ` + t.Events + ` WHERE kind = 'drain.loop-ended'`).Scan(&endedSeq)
 	if endedSeq > startedSeq {
 		return false
 	}
@@ -270,11 +270,11 @@ func readTrunkStatusAndFixers(rd StateQuerier, now time.Time) (string, []ActiveF
 	return trunkStatus, fixers
 }
 
-func evaluateRung1FixerHealth(rd StateQuerier, c escalationCandidate, fixers []ActiveFixerSummary, now time.Time) (healthy bool, escalateReason string) {
-	if !isLoopHealthyForEscalation(rd) {
+func evaluateRung1FixerHealth(watchRD, storeRD StateQuerier, c escalationCandidate, fixers []ActiveFixerSummary, now time.Time) (healthy bool, escalateReason string) {
+	if !isLoopHealthyForEscalation(watchRD, storeRD) {
 		return false, "loop-unhealthy"
 	}
-	if hasOpenProofAlarm(rd) {
+	if hasOpenProofAlarm(watchRD) {
 		return false, "trunk-proof-alarm"
 	}
 	var match *ActiveFixerSummary
@@ -287,8 +287,8 @@ func evaluateRung1FixerHealth(rd StateQuerier, c escalationCandidate, fixers []A
 	if match == nil {
 		// Check if the item exists in a blocked/faulted state or is missing.
 		if ir := currentItemTableReader(); ir != nil {
-			if ok, _ := ir.HasItemsTable(rd); ok {
-				if row, exists, err := ir.GetItem(rd, c.SubjectKey); err == nil && exists {
+			if ok, _ := ir.HasItemsTable(storeRD); ok {
+				if row, exists, err := ir.GetItem(storeRD, c.SubjectKey); err == nil && exists {
 					if row.State.String == "blocked" {
 						return false, "fixer-blocked"
 					}
@@ -453,104 +453,91 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 		return nil, nil
 	}
 
-	trunkStatus, fixers := readTrunkStatusAndFixers(rd, now)
 	whaleAttached := e.isWhaleAttached(rd)
 
-	var transitions []escalationTransition
-	for _, c := range candidates {
-		var b Bundle
-		_ = json.Unmarshal([]byte(c.BundleJSON), &b)
-		remedyCmd := extractRemedyCommand(c.VarsJSON, b)
+	buildTransitions := func(storeRD StateQuerier) []escalationTransition {
+		trunkStatus, fixers := readTrunkStatusAndFixers(storeRD, now)
+		var transitions []escalationTransition
+		for _, c := range candidates {
+			var b Bundle
+			_ = json.Unmarshal([]byte(c.BundleJSON), &b)
+			remedyCmd := extractRemedyCommand(c.VarsJSON, b)
 
-		currentRung := c.EscalationRung
-		if currentRung == 0 && c.EscalatedTo == "operator-session" {
-			currentRung = 2
-		}
+			currentRung := c.EscalationRung
+			if currentRung == 0 && c.EscalatedTo == "operator-session" {
+				currentRung = 2
+			}
 
-		// Check Rung 3 promotion first if already past the wall-clock bound.
-		bound := ownerBoundForRule(c.RuleID)
-		anchor := c.Rung2At
-		if anchor == 0 {
-			anchor = c.OpenedAt
-		}
-		zeroProgress := c.AckedAt == 0 && c.InvestigatedAt == 0
-		if currentRung == 1 {
-			// At Rung 1, a healthy fixer making progress is NOT zero progress.
-			healthy, _ := evaluateRung1FixerHealth(rd, c, fixers, now)
-			if healthy {
-				zeroProgress = false
+			// Check Rung 3 promotion first if already past the wall-clock bound.
+			bound := ownerBoundForRule(c.RuleID)
+			anchor := c.Rung2At
+			if anchor == 0 {
+				anchor = c.OpenedAt
 			}
-		}
-		if currentRung >= 2 && now.Sub(time.UnixMilli(anchor)) >= bound && (!whaleAttached || zeroProgress) {
-			reason := "whale-escalation-bound-exceeded"
-			if isLoopDownRule(c.RuleID) {
-				reason = "loop-down-owner-bound-exceeded"
-			} else if isTrunkRedRule(c.RuleID) {
-				reason = "trunk-red-owner-bound-exceeded"
-			}
-			if !whaleAttached {
-				reason += ":no-whale-attached"
-			} else {
-				reason += ":zero-progress"
-			}
-			evidence, options := buildRung3Options(c, remedyCmd)
-			transitions = append(transitions, escalationTransition{
-				Candidate:    c,
-				TargetRung:   3,
-				EscalatedTo:  "owner",
-				Reason:       reason,
-				TrunkStatus:  trunkStatus,
-				ActiveFixers: fixers,
-				RemedyCmd:    remedyCmd,
-				Evidence:     evidence,
-				Options:      options,
-			})
-			continue
-		}
-
-		if currentRung == 0 {
-			if c.RuleID == "drain-trunk-fixer-filed" {
-				if healthy, reason := evaluateRung1FixerHealth(rd, c, fixers, now); healthy {
-					transitions = append(transitions, escalationTransition{
-						Candidate:    c,
-						TargetRung:   1,
-						EscalatedTo:  "",
-						Reason:       "rung1-express-fixer",
-						TrunkStatus:  trunkStatus,
-						ActiveFixers: fixers,
-					})
-					continue
-				} else {
-					transitions = append(transitions, escalationTransition{
-						Candidate:    c,
-						TargetRung:   2,
-						EscalatedTo:  "operator-session",
-						Reason:       reason,
-						TrunkStatus:  trunkStatus,
-						ActiveFixers: fixers,
-						RemedyCmd:    remedyCmd,
-					})
-					continue
+			zeroProgress := c.AckedAt == 0 && c.InvestigatedAt == 0
+			if currentRung == 1 {
+				// At Rung 1, a healthy fixer making progress is NOT zero progress.
+				healthy, _ := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now)
+				if healthy {
+					zeroProgress = false
 				}
 			}
-			reason := "escalate-meta-alarm"
-			if c.RuleID == "trunk-proof-lag" || c.RuleID == "trunk-proof-stalled" {
-				reason = "trunk-proof-alarm"
+			if currentRung >= 2 && now.Sub(time.UnixMilli(anchor)) >= bound && (!whaleAttached || zeroProgress) {
+				reason := "whale-escalation-bound-exceeded"
+				if isLoopDownRule(c.RuleID) {
+					reason = "loop-down-owner-bound-exceeded"
+				} else if isTrunkRedRule(c.RuleID) {
+					reason = "trunk-red-owner-bound-exceeded"
+				}
+				if !whaleAttached {
+					reason += ":no-whale-attached"
+				} else {
+					reason += ":zero-progress"
+				}
+				evidence, options := buildRung3Options(c, remedyCmd)
+				transitions = append(transitions, escalationTransition{
+					Candidate:    c,
+					TargetRung:   3,
+					EscalatedTo:  "owner",
+					Reason:       reason,
+					TrunkStatus:  trunkStatus,
+					ActiveFixers: fixers,
+					RemedyCmd:    remedyCmd,
+					Evidence:     evidence,
+					Options:      options,
+				})
+				continue
 			}
-			transitions = append(transitions, escalationTransition{
-				Candidate:    c,
-				TargetRung:   2,
-				EscalatedTo:  "operator-session",
-				Reason:       reason,
-				TrunkStatus:  trunkStatus,
-				ActiveFixers: fixers,
-				RemedyCmd:    remedyCmd,
-			})
-			continue
-		}
 
-		if currentRung == 1 && c.RuleID == "drain-trunk-fixer-filed" {
-			if healthy, reason := evaluateRung1FixerHealth(rd, c, fixers, now); !healthy {
+			if currentRung == 0 {
+				if c.RuleID == "drain-trunk-fixer-filed" {
+					if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now); healthy {
+						transitions = append(transitions, escalationTransition{
+							Candidate:    c,
+							TargetRung:   1,
+							EscalatedTo:  "",
+							Reason:       "rung1-express-fixer",
+							TrunkStatus:  trunkStatus,
+							ActiveFixers: fixers,
+						})
+						continue
+					} else {
+						transitions = append(transitions, escalationTransition{
+							Candidate:    c,
+							TargetRung:   2,
+							EscalatedTo:  "operator-session",
+							Reason:       reason,
+							TrunkStatus:  trunkStatus,
+							ActiveFixers: fixers,
+							RemedyCmd:    remedyCmd,
+						})
+						continue
+					}
+				}
+				reason := "escalate-meta-alarm"
+				if c.RuleID == "trunk-proof-lag" || c.RuleID == "trunk-proof-stalled" {
+					reason = "trunk-proof-alarm"
+				}
 				transitions = append(transitions, escalationTransition{
 					Candidate:    c,
 					TargetRung:   2,
@@ -560,10 +547,37 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 					ActiveFixers: fixers,
 					RemedyCmd:    remedyCmd,
 				})
+				continue
+			}
+
+			if currentRung == 1 && c.RuleID == "drain-trunk-fixer-filed" {
+				if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now); !healthy {
+					transitions = append(transitions, escalationTransition{
+						Candidate:    c,
+						TargetRung:   2,
+						EscalatedTo:  "operator-session",
+						Reason:       reason,
+						TrunkStatus:  trunkStatus,
+						ActiveFixers: fixers,
+						RemedyCmd:    remedyCmd,
+					})
+				}
 			}
 		}
+		return transitions
 	}
-	return transitions, nil
+
+	if e.State != nil && e.Store != nil {
+		var transitions []escalationTransition
+		if err := e.Store.ReadTx(context.Background(), func(srd *store.Reader) error {
+			transitions = buildTransitions(srd)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		return transitions, nil
+	}
+	return buildTransitions(rd), nil
 }
 
 func (e Evaluator) applyEscalationsTx(tx StateWriter, rules []Rule, now time.Time) ([]notify.OwnerEscalationNotice, error) {
@@ -697,6 +711,36 @@ func (e Evaluator) dispatchOwnerNotices(ctx context.Context, notices []notify.Ow
 		}
 	}
 	return nil
+}
+
+func (e Evaluator) scopeRulesForStore(ctx context.Context, rules []Rule) ([]Rule, error) {
+	if e.Store == nil {
+		return rules, nil
+	}
+	var charterName string
+	if err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+		charterName = charterNameForReaderWith(rd, e.cache)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return rulesInCharterScope(rules, charterName), nil
+}
+
+func (e Evaluator) applyEscalationsDeferred(ctx context.Context, tx StateWriter, rules []Rule, now time.Time) (func(), error) {
+	if e.Store == nil {
+		return nil, nil
+	}
+	notices, err := e.applyEscalationsTx(tx, rules, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(notices) == 0 {
+		return nil, nil
+	}
+	return func() {
+		_ = e.dispatchOwnerNotices(ctx, notices)
+	}, nil
 }
 
 func resetEscalationOnReopen(tx StateWriter, alertID string) error {
