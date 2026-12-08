@@ -47,6 +47,12 @@ type Pass struct {
 	// ExpressLimitSet makes ExpressLimit binding at zero: an operator's saved express
 	// target of 0 stops new express starts, where an unset limit leaves them uncapped.
 	ExpressLimitSet bool `json:"-"`
+	// ExtraActiveRuns carries live agent runs tracked in-memory outside lane leases
+	// (such as alert triage and post-gate review readers) for cap accounting.
+	ExtraActiveRuns []ActiveRun `json:"-"`
+	// BackendCaps and SeatCaps optionally override store runtime_config caps for tests.
+	BackendCaps map[string]int `json:"-"`
+	SeatCaps    map[string]int `json:"-"`
 	// Operator examination considers one item's next step while still reading
 	// every existing lane reservation and readiness dependency. It must not
 	// allocate free lanes to sibling plans that this command will not execute.
@@ -274,6 +280,8 @@ type Decision struct {
 	// DeferredBy names the resource hold's blocker, such as a fork owner,
 	// the trunk's fixer, or a closed backend.
 	DeferredBy string `json:"deferred_by,omitempty"`
+	// CapHold names the specific backend, seat, or pool cap holding a waiting item.
+	CapHold string `json:"cap_hold,omitempty"`
 	// CycleResolution records why the planner broke a wait cycle in this item's favor.
 	CycleResolution string `json:"cycle_resolution,omitempty"`
 	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.

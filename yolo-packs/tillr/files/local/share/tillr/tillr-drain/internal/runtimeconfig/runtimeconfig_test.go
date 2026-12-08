@@ -101,3 +101,106 @@ func TestSetReadAndResetDispatchIntakeSources(t *testing.T) {
 		t.Fatalf("ReadDispatchIntakeSources after Reset = %v, want empty", got)
 	}
 }
+
+func TestExpressBonusValidationAndResolution(t *testing.T) {
+	good := []string{
+		`0`,
+		`3`,
+		`{"mode":"ratio","ratio":0.5,"floor":1}`,
+		`{"mode":"fixed","count":2}`,
+		`{"mode":"floor","floor":3}`,
+	}
+	for _, raw := range good {
+		if err := Validate(ExpressLanes, []byte(raw)); err != nil {
+			t.Errorf("Validate(express_lanes, %s) = %v, want nil", raw, err)
+		}
+	}
+	bad := []string{
+		`-1`,
+		`{}`,
+		`{"mode":"bogus"}`,
+		`{"mode":"fixed"}`,
+		`{"mode":"floor"}`,
+		`{"mode":"ratio","ratio":-0.1}`,
+	}
+	for _, raw := range bad {
+		if err := Validate(ExpressLanes, []byte(raw)); err == nil {
+			t.Errorf("Validate(express_lanes, %s) = nil, want error", raw)
+		}
+	}
+
+	// Default when unset and no settings fallback: ratio 0.5 with floor 1.
+	if got, set := ResolveExpressLimit(0, 0, nil, false); !set || got != 1 {
+		t.Fatalf("ResolveExpressLimit(0, 0, nil, false) = (%d, %v), want (1, true)", got, set)
+	}
+	if got, set := ResolveExpressLimit(4, 0, nil, false); !set || got != 2 {
+		t.Fatalf("ResolveExpressLimit(4, 0, nil, false) = (%d, %v), want (2, true)", got, set)
+	}
+	if got, set := ResolveExpressLimit(5, 0, nil, false); !set || got != 3 {
+		t.Fatalf("ResolveExpressLimit(5, 0, nil, false) = (%d, %v), want (3, true)", got, set)
+	}
+	// Settings fallback when positive and no override.
+	if got, set := ResolveExpressLimit(4, 5, nil, false); !set || got != 5 {
+		t.Fatalf("ResolveExpressLimit(4, 5, nil, false) = (%d, %v), want (5, true)", got, set)
+	}
+	// Fixed integer override 0 is binding.
+	if got, set := ResolveExpressLimit(4, 5, 0, true); !set || got != 0 {
+		t.Fatalf("ResolveExpressLimit(4, 5, 0, true) = (%d, %v), want (0, true)", got, set)
+	}
+	// Ratio with floor.
+	ratio := 0.25
+	floor := 2
+	if got, set := ResolveExpressLimit(4, 0, ExpressBonusSpec{Mode: "ratio", Ratio: &ratio, Floor: &floor}, true); !set || got != 2 {
+		t.Fatalf("ratio+floor(4) = (%d, %v), want (2, true)", got, set)
+	}
+	if got, set := ResolveExpressLimit(12, 0, ExpressBonusSpec{Mode: "ratio", Ratio: &ratio, Floor: &floor}, true); !set || got != 3 {
+		t.Fatalf("ratio+floor(12) = (%d, %v), want (3, true)", got, set)
+	}
+	// Fixed mode.
+	count := 3
+	if got, set := ResolveExpressLimit(4, 0, ExpressBonusSpec{Mode: "fixed", Count: &count}, true); !set || got != 3 {
+		t.Fatalf("fixed(3) = (%d, %v), want (3, true)", got, set)
+	}
+	// Floor mode.
+	if got, set := ResolveExpressLimit(2, 0, ExpressBonusSpec{Mode: "floor", Floor: &floor}, true); !set || got != 2 {
+		t.Fatalf("floor(2) = (%d, %v), want (2, true)", got, set)
+	}
+}
+
+func TestReadCapsFromReaderZeroAndNullOmitted(t *testing.T) {
+	_ = event.Register(ChangedKind, "tillr-drain")
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	at := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if _, err := Set(ctx, storePath, BackendCaps, map[string]any{"agy-build": 2, "agy-designer": 0, "other": nil}, "whale", at, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Set(ctx, storePath, SeatCaps, map[string]any{"design": 1, "build": 0}, "whale", at, false); err != nil {
+		t.Fatal(err)
+	}
+	s, err = store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var bCaps, sCaps map[string]int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		bCaps, sCaps, rErr = ReadCapsFromReader(r)
+		return rErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bCaps) != 1 || bCaps["agy-build"] != 2 {
+		t.Fatalf("backendCaps = %v, want only agy-build=2", bCaps)
+	}
+	if len(sCaps) != 1 || sCaps["design"] != 1 {
+		t.Fatalf("seatCaps = %v, want only design=1", sCaps)
+	}
+}

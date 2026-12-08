@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -771,6 +772,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveOrdinary map[string]string
 	var initialActiveMechanic map[string]string
 	var initialActiveExpress map[string]string
+	var initialOcc OccupancySnapshot
+	var backendCaps, seatCaps map[string]int
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
@@ -811,15 +814,35 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	if err := readTx(func(r *store.Reader) error {
 		var err error
-		initialActiveOrdinary, initialActiveMechanic, err = CollectActiveAgentPools(r, at, works, designHistory, ExpressByIDFromRows(items))
+		backendCaps, seatCaps, err = runtimeconfig.ReadCapsFromReader(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		if tick.BackendCaps != nil {
+			backendCaps = tick.BackendCaps
+		}
+		if tick.SeatCaps != nil {
+			seatCaps = tick.SeatCaps
+		}
+		if tick.ItemWorktrees && !tick.ExpressLimitSet && tick.ExpressLimit == 0 {
+			if ov, found, ovErr := runtimeconfig.ReadExpressOverrideFromReader(r); ovErr != nil {
+				return storelog.ReadFailure(ovErr)
+			} else if found {
+				ordCount := 0
+				if tick.AvailableLanes != nil {
+					ordCount = ordinaryLaneCount(*tick.AvailableLanes)
+				}
+				tick.ExpressLimit, tick.ExpressLimitSet = runtimeconfig.ResolveExpressLimit(ordCount, 0, ov, true)
+			}
+		}
+		initialOcc, err = CollectOccupancySnapshot(r, at, works, designHistory, ExpressByIDFromRows(items), tick.ItemWorktrees, tick.ExtraActiveRuns)
 		if err != nil {
 			return err
 		}
+		initialActiveOrdinary = initialOcc.Ordinary
+		initialActiveMechanic = initialOcc.Mechanic
 		if tick.ItemWorktrees && tick.ExpressBounded() {
-			initialActiveExpress, err = CollectActiveExpressAgents(r, at, works, designHistory, ExpressByIDFromRows(items))
-			if err != nil {
-				return err
-			}
+			initialActiveExpress = initialOcc.Express
 		}
 		initialActiveExcl, initialExclBusy, err = CollectExclusiveState(r, at, works, designHistory, exclByID, tick)
 		if err != nil {
@@ -901,6 +924,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			waits: waits, MaskedWorkers: maskedWorkers,
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
+			backendCaps: maps.Clone(backendCaps), seatCaps: maps.Clone(seatCaps),
+			activeByBackend: maps.Clone(initialOcc.ByBackend), activeBySeat: maps.Clone(initialOcc.BySeat), activeRuns: maps.Clone(initialOcc.Runs),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:                unproved,
 			liveFailed:              liveFailed,
@@ -1640,8 +1665,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 				var lane string
 				isMechanic := isMechanicDecision(decision, item)
-				slotOpen := exclReason == "" && p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
-				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.RunningAgentLimit > 0)
+				decBackend, decSeat := decisionBackendAndSeat(decision, item.Seat)
+				slotOpen := exclReason == "" && p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat)
+				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "")
 				wtBound, wtMover := false, ""
 				if slotOpen && !isCommand {
 					wtBound, wtMover = p.worktreeBoundReached(item.ItemID)
@@ -1669,6 +1695,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					} else if limitFull {
 						decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonAgentLimit, ""
 						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
+						decision.CapHold = p.lastCapHold
 					} else {
 						decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonNoLane, ""
 					}
@@ -1682,7 +1709,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							p.plannedNewWorktrees++
 						}
 						p.Assigned[lane] = true
-						p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
+						p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, item.ItemID, decBackend, decSeat)
 						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 					}
 				}
@@ -1695,17 +1722,19 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					runKey = decision.RunRequest.RunID
 				}
 				isMechanic := isMechanicDecision(decision, item)
-				if !p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey) {
+				decBackend, decSeat := decisionBackendAndSeat(decision, item.Seat)
+				if !p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat) {
 					decision.From, decision.To = "candidate", ""
-					if isMechanic || p.RunningAgentLimit > 0 {
+					if isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "" {
 						decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
 						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
+						decision.CapHold = p.lastCapHold
 					} else {
 						decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoLane
 					}
 					identifyDecision(&decision)
 				} else {
-					p.claimAgentSlot(item.Express, isMechanic, isCommand, decision.LaneID, runKey)
+					p.claimAgentSlotFor(item.Express, isMechanic, isCommand, decision.LaneID, runKey, item.ItemID, decBackend, decSeat)
 				}
 			}
 			if depHold && !decision.WorkflowRelease {
@@ -2379,6 +2408,13 @@ type Planner struct {
 	ActiveExpressAgents   map[string]string
 	mechanicMaxConcurrent int
 	activeMechanicAgents  map[string]string
+	backendCaps           map[string]int
+	seatCaps              map[string]int
+	activeByBackend       map[string]int
+	activeBySeat          map[string]int
+	activeRuns            map[string]ActiveRun
+	lastCapHold           string
+	lastCapDeferred       string
 	plannedNewWorktrees   int
 	pausedBlocked         map[string]bool
 	pausedReserved        map[string]string
@@ -2952,8 +2988,8 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		isCommand := item.Command != nil
 		isMechanic := isMechanicDecision(decision, item)
 		runKey := drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
-		slotOpen := p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
-		limitFull := !slotOpen && (isMechanic || p.RunningAgentLimit > 0)
+		slotOpen := p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, attempt.backend, item.Seat)
+		limitFull := !slotOpen && (isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "")
 		if slotOpen && !isCommand {
 			if wtBound, wtMover := p.worktreeBoundReached(item.ItemID); wtBound {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonWorktreeBound
@@ -2974,6 +3010,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 				if ownLaneFree && limitFull {
 					decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
 					decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
+					decision.CapHold = p.lastCapHold
 				} else {
 					decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoLane
 				}
@@ -2989,6 +3026,12 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			ok = true
 		}
 		if doc := deskDocument(item, p.Tick.Comments); doc != "" {
+			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey) {
+				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+				decision.DeferredBy = p.lastCapDeferred
+				decision.CapHold = p.lastCapHold
+				break
+			}
 			lane = desk.CommentDesk(doc)
 			if p.Held[lane] || p.Assigned[lane] {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonDocumentDeskBusy
@@ -3009,13 +3052,18 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			// Retained candidates can occupy every offered lane. One serial
 			// repair desk lets repairs proceed without discarding those
 			// worktrees or admitting ordinary work.
-			lane = "desk-trunk-fixer"
-			ok = !p.Held[lane] && !p.Assigned[lane]
+			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey) {
+				limitFull = true
+			} else {
+				lane = "desk-trunk-fixer"
+				ok = !p.Held[lane] && !p.Assigned[lane]
+			}
 		}
 		if !ok {
 			if limitFull {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
 				decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
+				decision.CapHold = p.lastCapHold
 			} else {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoLane
 			}
@@ -3031,7 +3079,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		if p.captureStart == nil && p.needsNewWorktree(item.ItemID) {
 			p.plannedNewWorktrees++
 		}
-		p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
+		p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, item.ItemID, attempt.backend, item.Seat)
 		p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 		if p.captureStart == nil && (drainmodel.IsTrunkFixer(item.ItemID) || drainmodel.IsDisabledRepair(item.ItemID)) {
 			p.activeFixers = append(p.activeFixers, activeFixerClaim{
@@ -4445,22 +4493,148 @@ func isMechanicDecision(d Decision, row ItemRow) bool {
 	return d.RunRequest != nil && d.RunRequest.Seat == item.SeatMechanic
 }
 
-func (p *planner) agentSlotOpen(express, isMechanic, isCommand bool, runKey string) bool {
-	if isMechanic {
-		return p.mechanicAgentSlotOpen(isCommand, runKey)
+func decisionBackendAndSeat(d Decision, fallbackSeat string) (string, string) {
+	backend, seat := "", d.Seat
+	if seat == "" {
+		seat = fallbackSeat
 	}
-	return p.ordinaryAgentSlotOpen(express, isCommand, runKey)
+	if d.RunRequest != nil {
+		backend = d.RunRequest.Backend
+		if d.RunRequest.Seat != "" {
+			seat = d.RunRequest.Seat
+		}
+	}
+	return backend, seat
+}
+
+func (p *planner) deferredRunsForBackend(backend string) string {
+	var runs []string
+	for _, r := range p.activeRuns {
+		if r.Backend == backend && r.RunID != "" {
+			runs = append(runs, r.RunID)
+		}
+	}
+	sort.Strings(runs)
+	return strings.Join(runs, ", ")
+}
+
+func (p *planner) deferredRunsForSeat(seat string) string {
+	var runs []string
+	for _, r := range p.activeRuns {
+		if r.Seat == seat && r.RunID != "" {
+			runs = append(runs, r.RunID)
+		}
+	}
+	sort.Strings(runs)
+	return strings.Join(runs, ", ")
+}
+
+func (p *planner) capCheckOpen(backend, seat, runKey string) bool {
+	if p.captureStart != nil {
+		return true
+	}
+	if runKey != "" {
+		if _, exists := p.activeRuns[runKey]; exists {
+			return true
+		}
+	}
+	if cap := p.backendCaps[backend]; backend != "" && cap > 0 && p.activeByBackend[backend] >= cap {
+		p.lastCapHold = fmt.Sprintf("backend cap %s (%d/%d)", backend, p.activeByBackend[backend], cap)
+		p.lastCapDeferred = p.deferredRunsForBackend(backend)
+		return false
+	}
+	if cap := p.seatCaps[seat]; seat != "" && cap > 0 && p.activeBySeat[seat] >= cap {
+		p.lastCapHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, p.activeBySeat[seat], cap)
+		p.lastCapDeferred = p.deferredRunsForSeat(seat)
+		return false
+	}
+	return true
+}
+
+func (p *planner) claimCapSlot(backend, seat, lane, itemID, pool, runKey string) {
+	if p.captureStart != nil {
+		return
+	}
+	if runKey == "" {
+		runKey = "planned:" + lane
+	}
+	if _, exists := p.activeRuns[runKey]; exists {
+		return
+	}
+	if p.activeRuns == nil {
+		p.activeRuns = map[string]ActiveRun{}
+	}
+	if p.activeByBackend == nil {
+		p.activeByBackend = map[string]int{}
+	}
+	if p.activeBySeat == nil {
+		p.activeBySeat = map[string]int{}
+	}
+	p.activeRuns[runKey] = ActiveRun{
+		RunID:   runKey,
+		LaneID:  lane,
+		ItemID:  itemID,
+		Backend: backend,
+		Seat:    seat,
+		Pool:    pool,
+	}
+	if backend != "" {
+		p.activeByBackend[backend]++
+	}
+	if seat != "" {
+		p.activeBySeat[seat]++
+	}
+}
+
+func (p *planner) agentSlotOpen(express, isMechanic, isCommand bool, runKey string) bool {
+	return p.agentSlotOpenFor(express, isMechanic, isCommand, runKey, "", "")
+}
+
+func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string) bool {
+	p.lastCapHold = ""
+	p.lastCapDeferred = ""
+	var poolOpen bool
+	if isMechanic {
+		poolOpen = p.mechanicAgentSlotOpen(isCommand, runKey)
+	} else {
+		poolOpen = p.ordinaryAgentSlotOpen(express, isCommand, runKey)
+	}
+	if !poolOpen {
+		return false
+	}
+	if isCommand {
+		return true
+	}
+	return p.capCheckOpen(backend, seat, runKey)
 }
 
 func (p *planner) claimAgentSlot(express, isMechanic, isCommand bool, lane, runKey string) {
+	p.claimAgentSlotFor(express, isMechanic, isCommand, lane, runKey, "", "", "")
+}
+
+func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, runKey, itemID, backend, seat string) {
 	if isMechanic {
 		p.claimMechanicAgentSlot(isCommand, lane, runKey)
-		return
+	} else {
+		p.claimOrdinaryAgentSlot(express, isCommand, lane, runKey)
 	}
-	p.claimOrdinaryAgentSlot(express, isCommand, lane, runKey)
+	if !isCommand {
+		pool := "ordinary"
+		if isMechanic {
+			pool = "mechanic"
+		} else if express || drainmodel.IsExpressLane(lane) {
+			pool = "express"
+		} else if strings.HasPrefix(lane, "desk-") {
+			pool = "desk"
+		}
+		p.claimCapSlot(backend, seat, lane, itemID, pool, runKey)
+	}
 }
 
 func (p *planner) agentSlotDeferredBy(isMechanic bool) string {
+	if p.lastCapDeferred != "" {
+		return p.lastCapDeferred
+	}
 	if isMechanic {
 		return runhistory.ActiveOrdinaryAgentSummary(p.activeMechanicAgents)
 	}
@@ -4481,6 +4655,7 @@ func (p *planner) mechanicAgentSlotOpen(isCommand bool, runKey string) bool {
 	if len(p.activeMechanicAgents) < limit {
 		return true
 	}
+	p.lastCapHold = fmt.Sprintf("mechanic pool cap (%d/%d)", len(p.activeMechanicAgents), limit)
 	return false
 }
 
@@ -4493,6 +4668,11 @@ func (p *planner) renameClaimedAgentSlot(oldKey, newKey string) {
 			delete(m, oldKey)
 			m[newKey] = lane
 		}
+	}
+	if ar, ok := p.activeRuns[oldKey]; ok {
+		delete(p.activeRuns, oldKey)
+		ar.RunID = newKey
+		p.activeRuns[newKey] = ar
 	}
 }
 
@@ -4518,6 +4698,8 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 			return true
 		}
 		p.LaneShort = true
+		p.lastCapHold = fmt.Sprintf("express pool cap (%d/%d)", len(p.ActiveExpressAgents), p.Tick.ExpressLimit)
+		p.lastCapDeferred = runhistory.ActiveOrdinaryAgentSummary(p.ActiveExpressAgents)
 		return false
 	}
 	if p.captureStart != nil || express || isCommand {
@@ -4534,6 +4716,9 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 		return true
 	}
 	p.LaneShort = true
+	if limit > 0 {
+		p.lastCapHold = fmt.Sprintf("ordinary pool cap (%d/%d)", len(p.ActiveOrdinaryAgents), limit)
+	}
 	return false
 }
 

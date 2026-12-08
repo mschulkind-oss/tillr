@@ -161,6 +161,7 @@
         "action": "hold",
         "reason": "agent-limit",
         "deferred_by": "run-ready-a1-n1",
+        "cap_hold": "ordinary pool cap (1/1)",
         "seat": "build"
       }
     }

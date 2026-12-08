@@ -1430,3 +1430,216 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 	}
 	return active, nil
 }
+
+// ActiveRun describes one live or continuing agent run in the occupancy snapshot.
+type ActiveRun struct {
+	RunID   string
+	LaneID  string
+	ItemID  string
+	Backend string
+	Seat    string
+	Pool    string
+}
+
+// OccupancySnapshot holds live agent occupancy grouped by pool, backend, and seat.
+type OccupancySnapshot struct {
+	Ordinary  map[string]string
+	Mechanic  map[string]string
+	Express   map[string]string
+	ByBackend map[string]int
+	BySeat    map[string]int
+	Runs      map[string]ActiveRun
+}
+
+// CollectOccupancySnapshot builds the full concurrency occupancy snapshot across
+// ordinary, mechanic, express, desk, and caller-supplied extra active runs (such as
+// alert triage and post-gate review readers).
+func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, includeExpress bool, extraActive []ActiveRun) (OccupancySnapshot, error) {
+	ordinary, mechanic, err := CollectActiveAgentPools(r, at, works, byRun, expressByID)
+	if err != nil {
+		return OccupancySnapshot{}, err
+	}
+	var express map[string]string
+	if includeExpress {
+		express, err = CollectActiveExpressAgents(r, at, works, byRun, expressByID)
+		if err != nil {
+			return OccupancySnapshot{}, err
+		}
+	} else {
+		express = map[string]string{}
+	}
+	snap := OccupancySnapshot{
+		Ordinary:  ordinary,
+		Mechanic:  mechanic,
+		Express:   express,
+		ByBackend: map[string]int{},
+		BySeat:    map[string]int{},
+		Runs:      map[string]ActiveRun{},
+	}
+	recordRun := func(runKey, laneID, pool string) error {
+		if runKey == "" {
+			return nil
+		}
+		if _, exists := snap.Runs[runKey]; exists {
+			return nil
+		}
+		backend, seat, itemID, err := resolveActiveRunMeta(r, works, byRun, runKey, laneID)
+		if err != nil {
+			return err
+		}
+		snap.Runs[runKey] = ActiveRun{
+			RunID:   runKey,
+			LaneID:  laneID,
+			ItemID:  itemID,
+			Backend: backend,
+			Seat:    seat,
+			Pool:    pool,
+		}
+		if backend != "" {
+			snap.ByBackend[backend]++
+		}
+		if seat != "" {
+			snap.BySeat[seat]++
+		}
+		return nil
+	}
+	for runKey, laneID := range ordinary {
+		if err := recordRun(runKey, laneID, "ordinary"); err != nil {
+			return OccupancySnapshot{}, err
+		}
+	}
+	for runKey, laneID := range mechanic {
+		if err := recordRun(runKey, laneID, "mechanic"); err != nil {
+			return OccupancySnapshot{}, err
+		}
+	}
+	for runKey, laneID := range express {
+		if err := recordRun(runKey, laneID, "express"); err != nil {
+			return OccupancySnapshot{}, err
+		}
+	}
+	// Include live desk-* and non-item-worktree express-* leases in backend/seat totals.
+	rawLanes, err := ReadRawLanes(r)
+	if err != nil {
+		return OccupancySnapshot{}, err
+	}
+	nowMS := at.UnixMilli()
+	for _, row := range rawLanes {
+		if row.State != drainmodel.LaneStateLeased {
+			continue
+		}
+		if row.LeasedUntil.Valid && row.LeasedUntil.Int64 <= nowMS {
+			continue
+		}
+		runID := row.RunID.String
+		if runID == "" {
+			runID = "lane:" + row.LaneID
+		}
+		if _, exists := snap.Runs[runID]; exists {
+			continue
+		}
+		if !strings.HasPrefix(row.LaneID, "desk-") && !drainmodel.IsExpressLane(row.LaneID) {
+			continue
+		}
+		if work := LookupPendingWork(works, byRun, "", row.RunID.String, row.LaneID); work != nil {
+			if IsCommandRunInWork(work, row.RunID.String) {
+				continue
+			}
+			if inGate, err := CandidateInGateNotAgent(r, work, work.Decision.ItemID, row.RunID.String, row.LaneID); err != nil {
+				return OccupancySnapshot{}, err
+			} else if inGate {
+				continue
+			}
+		}
+		pool := "desk"
+		if drainmodel.IsExpressLane(row.LaneID) {
+			pool = "express"
+		}
+		if err := recordRun(runID, row.LaneID, pool); err != nil {
+			return OccupancySnapshot{}, err
+		}
+	}
+	for _, extra := range extraActive {
+		if extra.RunID == "" {
+			continue
+		}
+		if _, exists := snap.Runs[extra.RunID]; exists {
+			continue
+		}
+		snap.Runs[extra.RunID] = extra
+		if extra.Backend != "" {
+			snap.ByBackend[extra.Backend]++
+		}
+		if extra.Seat != "" {
+			snap.BySeat[extra.Seat]++
+		}
+	}
+	return snap, nil
+}
+
+func resolveActiveRunMeta(r *store.Reader, works, byRun map[string]*PendingWork, runKey, laneID string) (backend, seat, itemID string, err error) {
+	if work := LookupPendingWork(works, byRun, "", runKey, laneID); work != nil {
+		itemID = work.Decision.ItemID
+		seat = work.Decision.Seat
+		if work.Decision.RunRequest != nil && (work.Decision.RunRequest.RunID == runKey || runKey == "lane:"+laneID || strings.HasPrefix(runKey, "continuing:") || strings.HasPrefix(runKey, "settling:")) {
+			backend = work.Decision.RunRequest.Backend
+			if work.Decision.RunRequest.Seat != "" {
+				seat = work.Decision.RunRequest.Seat
+			}
+		}
+		if (backend == "" || seat == "") && work.Decision.Workflow != nil {
+			for _, node := range ParallelNodes(work.Decision) {
+				if node.RunRequest != nil && node.RunRequest.RunID == runKey {
+					backend = node.RunRequest.Backend
+					if node.RunRequest.Seat != "" {
+						seat = node.RunRequest.Seat
+					} else if node.Seat != "" {
+						seat = node.Seat
+					}
+					break
+				}
+			}
+		}
+	}
+	if (backend == "" || seat == "") && runKey != "" && !strings.HasPrefix(runKey, "lane:") && !strings.HasPrefix(runKey, "continuing:") && !strings.HasPrefix(runKey, "settling:") {
+		var dbBackend, dbSeat, dbItem sql.NullString
+		qErr := r.QueryRow(`SELECT backend, seat, item_id FROM runs WHERE run_id = ?`, runKey).Scan(&dbBackend, &dbSeat, &dbItem)
+		if qErr != nil && qErr != sql.ErrNoRows {
+			return "", "", "", qErr
+		}
+		if qErr == nil {
+			if backend == "" {
+				backend = dbBackend.String
+			}
+			if seat == "" {
+				seat = dbSeat.String
+			}
+			if itemID == "" {
+				itemID = dbItem.String
+			}
+		}
+		if backend == "" || seat == "" {
+			var evBackend, evSeat, evItem sql.NullString
+			eErr := r.QueryRow(
+				`SELECT json_extract(payload,'$.request.backend'), COALESCE(NULLIF(json_extract(payload,'$.request.seat'),''), json_extract(payload,'$.seat')), json_extract(payload,'$.item_id')
+				 FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`,
+				judgeRequestKind, runKey,
+			).Scan(&evBackend, &evSeat, &evItem)
+			if eErr != nil && eErr != sql.ErrNoRows {
+				return "", "", "", eErr
+			}
+			if eErr == nil {
+				if backend == "" {
+					backend = evBackend.String
+				}
+				if seat == "" {
+					seat = evSeat.String
+				}
+				if itemID == "" {
+					itemID = evItem.String
+				}
+			}
+		}
+	}
+	return backend, seat, itemID, nil
+}

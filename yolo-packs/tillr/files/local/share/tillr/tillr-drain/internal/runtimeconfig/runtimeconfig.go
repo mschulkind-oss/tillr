@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"sort"
 	"time"
 
@@ -65,14 +66,45 @@ type Row struct {
 	UpdatedBy string `json:"updated_by"`
 }
 
+// ExpressBonusSpec configures bonus express capacity above ordinary_lanes.
+// Mode may be "ratio" (ratio of ordinary_lanes, optional floor), "fixed" (fixed count),
+// or "floor" (minimum floor). Default when unset is ratio 0.5 with floor 1.
+type ExpressBonusSpec struct {
+	Mode  string   `json:"mode,omitempty"`
+	Ratio *float64 `json:"ratio,omitempty"`
+	Count *int     `json:"count,omitempty"`
+	Floor *int     `json:"floor,omitempty"`
+}
+
+const (
+	DefaultExpressRatio = 0.5
+	DefaultExpressFloor = 1
+)
+
 // Validate reports whether valueJSON is a legal value for key.
 func Validate(key string, valueJSON []byte) error {
 	switch key {
-	case OrdinaryLanes, ExpressLanes:
+	case OrdinaryLanes:
 		var n int
 		if err := json.Unmarshal(valueJSON, &n); err != nil || n < 0 {
 			return fmt.Errorf("%s must be an integer of zero or more, got %s", key, valueJSON)
 		}
+	case ExpressLanes:
+		var n int
+		if err := json.Unmarshal(valueJSON, &n); err == nil {
+			if n < 0 {
+				return fmt.Errorf("%s must be an integer of zero or more, got %s", key, valueJSON)
+			}
+			return nil
+		}
+		var spec ExpressBonusSpec
+		if err := json.Unmarshal(valueJSON, &spec); err == nil && (spec.Mode != "" || spec.Ratio != nil || spec.Count != nil || spec.Floor != nil) {
+			if err := validateExpressBonusSpec(spec); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			return nil
+		}
+		return fmt.Errorf("%s must be an integer of zero or more or an express bonus object, got %s", key, valueJSON)
 	case PolicyPath:
 		var s string
 		if err := json.Unmarshal(valueJSON, &s); err != nil || s == "" {
@@ -297,6 +329,152 @@ func ReadDispatchIntakeSources(ctx context.Context, storePath string) ([]string,
 func contains(key string) bool {
 	i := sort.SearchStrings(sortedKeys, key)
 	return i < len(sortedKeys) && sortedKeys[i] == key
+}
+
+func validateExpressBonusSpec(spec ExpressBonusSpec) error {
+	switch spec.Mode {
+	case "", "ratio", "fixed", "floor":
+	default:
+		return fmt.Errorf("unknown mode %q (want ratio, fixed, or floor)", spec.Mode)
+	}
+	if spec.Ratio != nil && (math.IsNaN(*spec.Ratio) || math.IsInf(*spec.Ratio, 0) || *spec.Ratio < 0) {
+		return fmt.Errorf("ratio must be zero or more")
+	}
+	if spec.Count != nil && *spec.Count < 0 {
+		return fmt.Errorf("count must be zero or more")
+	}
+	if spec.Floor != nil && *spec.Floor < 0 {
+		return fmt.Errorf("floor must be zero or more")
+	}
+	if spec.Mode == "fixed" && spec.Count == nil {
+		return fmt.Errorf("mode fixed requires count")
+	}
+	if spec.Mode == "floor" && spec.Floor == nil {
+		return fmt.Errorf("mode floor requires floor")
+	}
+	return nil
+}
+
+// ResolveExpressLimit computes the express lane cap as bonus capacity above ordinaryLanes.
+// When hasOverride is true, override may be an int/float64 fixed count or an ExpressBonusSpec.
+// When neither override nor positive settingsExpress is present, it defaults to
+// DefaultExpressRatio (0.5) of ordinaryLanes with a floor of DefaultExpressFloor (1).
+func ResolveExpressLimit(ordinaryLanes int, settingsExpress int64, override any, hasOverride bool) (int, bool) {
+	if hasOverride {
+		switch v := override.(type) {
+		case int:
+			return max(0, v), true
+		case int64:
+			return max(0, int(v)), true
+		case float64:
+			return max(0, int(v)), true
+		case ExpressBonusSpec:
+			return evalExpressBonusSpec(ordinaryLanes, v), true
+		case *ExpressBonusSpec:
+			if v != nil {
+				return evalExpressBonusSpec(ordinaryLanes, *v), true
+			}
+		case map[string]any:
+			raw, err := json.Marshal(v)
+			if err == nil {
+				var spec ExpressBonusSpec
+				if json.Unmarshal(raw, &spec) == nil {
+					return evalExpressBonusSpec(ordinaryLanes, spec), true
+				}
+			}
+		}
+	}
+	if settingsExpress > 0 {
+		return int(settingsExpress), true
+	}
+	n := int(math.Ceil(float64(max(0, ordinaryLanes)) * DefaultExpressRatio))
+	if n < DefaultExpressFloor {
+		n = DefaultExpressFloor
+	}
+	return n, true
+}
+
+func evalExpressBonusSpec(ordinaryLanes int, spec ExpressBonusSpec) int {
+	switch {
+	case spec.Mode == "fixed" || (spec.Mode == "" && spec.Count != nil && spec.Ratio == nil):
+		n := 0
+		if spec.Count != nil {
+			n = *spec.Count
+		}
+		if spec.Floor != nil && n < *spec.Floor {
+			n = *spec.Floor
+		}
+		return max(0, n)
+	case spec.Mode == "floor" || (spec.Mode == "" && spec.Floor != nil && spec.Ratio == nil && spec.Count == nil):
+		n := 0
+		if spec.Floor != nil {
+			n = *spec.Floor
+		}
+		return max(0, n)
+	default:
+		r := DefaultExpressRatio
+		if spec.Ratio != nil {
+			r = *spec.Ratio
+		}
+		n := int(math.Ceil(float64(max(0, ordinaryLanes)) * r))
+		if spec.Floor != nil && n < *spec.Floor {
+			n = *spec.Floor
+		}
+		return max(0, n)
+	}
+}
+
+// ReadExpressOverrideFromReader reads the stored express_lanes override if present.
+func ReadExpressOverrideFromReader(r *store.Reader) (any, bool, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, false, err
+	}
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, ExpressLanes).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	return decode(raw), true, nil
+}
+
+// ReadCapsFromReader reads positive backend_caps and seat_caps from drain_runtime_config.
+// Caps of 0 or null impose no ceiling and are omitted from the returned maps.
+func ReadCapsFromReader(r *store.Reader) (backendCaps map[string]int, seatCaps map[string]int, err error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, nil, err
+	}
+	backendCaps, err = readPositiveCapMap(r, BackendCaps)
+	if err != nil {
+		return nil, nil, err
+	}
+	seatCaps, err = readPositiveCapMap(r, SeatCaps)
+	if err != nil {
+		return nil, nil, err
+	}
+	return backendCaps, seatCaps, nil
+}
+
+func readPositiveCapMap(r *store.Reader, key string) (map[string]int, error) {
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var m map[string]*int
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", key, err)
+	}
+	out := make(map[string]int, len(m))
+	for k, v := range m {
+		if v != nil && *v > 0 {
+			out[k] = *v
+		}
+	}
+	return out, nil
 }
 
 var sortedKeys = func() []string {

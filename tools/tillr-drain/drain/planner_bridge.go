@@ -310,6 +310,9 @@ func exclusiveByIDFromRows(items []itemRow) map[string]bool {
 func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
 	return internalplanner.CollectActiveExpressAgents(r, at, works, byRun, expressByID)
 }
+func collectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool, includeExpress bool, extraActive []internalplanner.ActiveRun) (internalplanner.OccupancySnapshot, error) {
+	return internalplanner.CollectOccupancySnapshot(r, at, works, byRun, expressByID, includeExpress, extraActive)
+}
 func exclusiveRunLabel(runID, itemID, fallbackPrefix, fallbackID string) string {
 	return internalplanner.ExclusiveRunLabel(runID, itemID, fallbackPrefix, fallbackID)
 }
