@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -124,7 +126,7 @@ func elapsedTimeHitsInText(name, text string) []timingHit {
 	}
 
 	var hits []timingHit
-	deltas := make(map[string]int)
+	deltas := make(map[string]*regexp.Regexp)
 	for i, line := range splitLines(text) {
 		number := i + 1
 		if directRe.MatchString(line) || (checkInline && matchGoInline(line)) {
@@ -132,11 +134,12 @@ func elapsedTimeHitsInText(name, text string) []timingHit {
 			continue
 		}
 		if m := assignRe.FindStringSubmatch(line); m != nil {
-			deltas[m[1]] = number
+			if _, exists := deltas[m[1]]; !exists {
+				deltas[m[1]] = regexp.MustCompile(`\b` + regexp.QuoteMeta(m[1]) + `\b\s*(?:[<>]=?)`)
+			}
 			continue
 		}
-		for v := range deltas {
-			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(v) + `\b\s*(?:[<>]=?)`)
+		for _, re := range deltas {
 			if re.MatchString(line) {
 				hits = append(hits, timingHit{name: name, number: number, snippet: strings.Join(strings.Fields(line), " ")})
 				break
@@ -566,7 +569,7 @@ func blobBytes(root, rev, filePath string) ([]byte, bool, error) {
 	if kind != "blob" || (mode != "100644" && mode != "100755") {
 		return nil, false, nil
 	}
-	cmd := exec.Command("git", "-C", root, "cat-file", "blob", obj)
+	cmd := exec.Command(gitExecutable(), "-C", root, "cat-file", "blob", obj)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -578,6 +581,124 @@ func blobBytes(root, rev, filePath string) ([]byte, bool, error) {
 		return nil, false, errors.New(msg)
 	}
 	return stdout.Bytes(), true, nil
+}
+
+func readBlobsBatch(root string, revPaths map[string][]string) (map[[2]string][]byte, error) {
+	keyToObj := make(map[[2]string]string)
+	seenObj := make(map[string]bool)
+	var uniqueObjs []string
+
+	revs := make([]string, 0, len(revPaths))
+	for rev := range revPaths {
+		revs = append(revs, rev)
+	}
+	sort.Strings(revs)
+
+	const chunkSize = 500
+	for _, rev := range revs {
+		paths := revPaths[rev]
+		if len(paths) == 0 {
+			continue
+		}
+		seenPath := make(map[string]bool, len(paths))
+		dedup := make([]string, 0, len(paths))
+		for _, p := range paths {
+			if p != "" && !seenPath[p] {
+				seenPath[p] = true
+				dedup = append(dedup, p)
+			}
+		}
+		for start := 0; start < len(dedup); start += chunkSize {
+			end := start + chunkSize
+			if end > len(dedup) {
+				end = len(dedup)
+			}
+			args := append([]string{"ls-tree", "-z", rev, "--"}, dedup[start:end]...)
+			listing, err := gitRun(root, true, args...)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range strings.Split(listing, "\x00") {
+				if entry == "" {
+					continue
+				}
+				meta, found, ok := strings.Cut(entry, "\t")
+				if !ok || !seenPath[found] {
+					continue
+				}
+				fields := strings.Fields(meta)
+				if len(fields) != 3 {
+					continue
+				}
+				mode, kind, obj := fields[0], fields[1], fields[2]
+				if kind != "blob" || (mode != "100644" && mode != "100755") {
+					continue
+				}
+				keyToObj[[2]string{rev, found}] = obj
+				if !seenObj[obj] {
+					seenObj[obj] = true
+					uniqueObjs = append(uniqueObjs, obj)
+				}
+			}
+		}
+	}
+
+	out := make(map[[2]string][]byte, len(keyToObj))
+	if len(uniqueObjs) == 0 {
+		return out, nil
+	}
+
+	var stdinBuf bytes.Buffer
+	for _, obj := range uniqueObjs {
+		stdinBuf.WriteString(obj)
+		stdinBuf.WriteByte('\n')
+	}
+	cmd := exec.Command(gitExecutable(), "-C", root, "cat-file", "--batch")
+	cmd.Stdin = &stdinBuf
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = "git cat-file --batch failed"
+		}
+		return nil, errors.New(msg)
+	}
+
+	objContent := make(map[string][]byte, len(uniqueObjs))
+	r := bufio.NewReader(&stdout)
+	for _, obj := range uniqueObjs {
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("read cat-file header for %s: %w", obj, err)
+		}
+		header = strings.TrimSuffix(header, "\n")
+		fields := strings.Fields(header)
+		if len(fields) == 2 && fields[1] == "missing" {
+			return nil, fmt.Errorf("cannot read blob %s", obj)
+		}
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("unexpected cat-file header %q", header)
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid cat-file size %q: %w", fields[2], err)
+		}
+		data := make([]byte, size)
+		if _, err := io.ReadFull(r, data); err != nil {
+			return nil, fmt.Errorf("read blob %s: %w", obj, err)
+		}
+		if nl, err := r.ReadByte(); err != nil || nl != '\n' {
+			return nil, fmt.Errorf("read blob %s trailing newline: %v", obj, err)
+		}
+		objContent[obj] = data
+	}
+
+	for key, obj := range keyToObj {
+		out[key] = objContent[obj]
+	}
+	return out, nil
 }
 
 type structuralFinding struct {
@@ -1122,11 +1243,49 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 		return nil, nil
 	}
 
-	var declarations []timingDeclaration
-	rawHead, hasHeadDecl, err := blobBytes(root, head, timingDeclarationsPath)
+	headBatch := make([]string, 0, len(changedTests)+2)
+	headBatch = append(headBatch, timingDeclarationsPath, "config/tillr/gate-policy.json")
+	for p := range changedTests {
+		headBatch = append(headBatch, p)
+	}
+	var baseBatch []string
+	if declChanged {
+		baseBatch = append(baseBatch, timingDeclarationsPath)
+	}
+	for p := range changedTests {
+		if strings.HasSuffix(p, "_test.go") {
+			baseBatch = append(baseBatch, p)
+		}
+	}
+	blobs, err := readBlobsBatch(root, map[string][]string{
+		head: headBatch,
+		base: baseBatch,
+	})
 	if err != nil {
 		return nil, err
 	}
+	getBlob := func(rev, p string) ([]byte, bool, error) {
+		if data, ok := blobs[[2]string{rev, p}]; ok {
+			return data, true, nil
+		}
+		if rev == head {
+			for _, bp := range headBatch {
+				if bp == p {
+					return nil, false, nil
+				}
+			}
+		} else if rev == base {
+			for _, bp := range baseBatch {
+				if bp == p {
+					return nil, false, nil
+				}
+			}
+		}
+		return blobBytes(root, rev, p)
+	}
+
+	var declarations []timingDeclaration
+	rawHead, hasHeadDecl := blobs[[2]string{head, timingDeclarationsPath}]
 	if hasHeadDecl {
 		declarations, err = parseTimingDeclarations(rawHead, timingDeclarationsPath)
 		if err != nil {
@@ -1137,10 +1296,7 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	addedDeclKeys := make(map[[2]string]bool)
 	removedDeclFiles := make(map[string]bool)
 	if declChanged {
-		rawBase, hasBaseDecl, err := blobBytes(root, base, timingDeclarationsPath)
-		if err != nil {
-			return nil, err
-		}
+		rawBase, hasBaseDecl := blobs[[2]string{base, timingDeclarationsPath}]
 		var baseDecls []timingDeclaration
 		if hasBaseDecl {
 			baseDecls, err = parseTimingDeclarations(rawBase, timingDeclarationsPath)
@@ -1191,10 +1347,7 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	}
 
 	var tb testbudgets.Policy
-	rawPolicy, hasPolicy, err := blobBytes(root, head, "config/tillr/gate-policy.json")
-	if err != nil {
-		return nil, err
-	}
+	rawPolicy, hasPolicy := blobs[[2]string{head, "config/tillr/gate-policy.json"}]
 	if hasPolicy {
 		tb, err = testbudgets.ParseGatePolicyBytes(rawPolicy, "config/tillr/gate-policy.json")
 		if err != nil {
@@ -1217,7 +1370,7 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	var structuralHits []structuralFinding
 	matched := make(map[[2]string]bool)
 	for _, name := range scanPaths {
-		content, ok, err := blobBytes(root, head, name)
+		content, ok, err := getBlob(head, name)
 		if err != nil {
 			return nil, err
 		}
@@ -1228,7 +1381,7 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 		elapsedHits = append(elapsedHits, elapsedTimeHitsInText(name, text)...)
 		deadlineHits = append(deadlineHits, shortDeadlineHitsInText(name, text)...)
 		if tb.Present && changedTests[name] && strings.HasSuffix(name, "_test.go") {
-			baseBytes, hasBase, err := blobBytes(root, base, name)
+			baseBytes, hasBase, err := getBlob(base, name)
 			if err != nil {
 				return nil, err
 			}

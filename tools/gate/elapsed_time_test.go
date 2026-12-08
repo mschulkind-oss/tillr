@@ -511,3 +511,52 @@ func TestElapsedTimeReportsMalformedBaseDeclarations(t *testing.T) {
 		t.Fatalf("malformed base declarations: code=%d out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestReadBlobsBatchReadsMultipleRevsAndSkipsMissing(t *testing.T) {
+	t.Parallel()
+	f := newChangeFixture(t, true)
+	if err := os.MkdirAll(filepath.Join(f.repo, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.repo, "pkg", "a_test.go"), []byte("package pkg\n// v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.repo, "pkg", "b_test.go"), []byte("package pkg\n// same\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev1 := f.commit()
+
+	if err := os.WriteFile(filepath.Join(f.repo, "pkg", "a_test.go"), []byte("package pkg\n// v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.repo, "pkg", "c_test.go"), []byte("package pkg\n// new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev2 := f.commit()
+
+	blobs, err := readBlobsBatch(f.repo, map[string][]string{
+		rev1: {"pkg/a_test.go", "pkg/b_test.go", "pkg/missing_test.go"},
+		rev2: {"pkg/a_test.go", "pkg/b_test.go", "pkg/c_test.go"},
+	})
+	if err != nil {
+		t.Fatalf("readBlobsBatch: %v", err)
+	}
+	if got := string(blobs[[2]string{rev1, "pkg/a_test.go"}]); got != "package pkg\n// v1\n" {
+		t.Fatalf("rev1 a_test.go = %q", got)
+	}
+	if got := string(blobs[[2]string{rev2, "pkg/a_test.go"}]); got != "package pkg\n// v2\n" {
+		t.Fatalf("rev2 a_test.go = %q", got)
+	}
+	if got := string(blobs[[2]string{rev1, "pkg/b_test.go"}]); got != "package pkg\n// same\n" {
+		t.Fatalf("rev1 b_test.go = %q", got)
+	}
+	if got := string(blobs[[2]string{rev2, "pkg/b_test.go"}]); got != "package pkg\n// same\n" {
+		t.Fatalf("rev2 b_test.go = %q", got)
+	}
+	if got := string(blobs[[2]string{rev2, "pkg/c_test.go"}]); got != "package pkg\n// new\n" {
+		t.Fatalf("rev2 c_test.go = %q", got)
+	}
+	if _, ok := blobs[[2]string{rev1, "pkg/missing_test.go"}]; ok {
+		t.Fatalf("unexpected entry for missing_test.go")
+	}
+}

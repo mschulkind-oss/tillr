@@ -90,7 +90,7 @@ func gitExecutable() string {
 			n, _ := f.Read(buf)
 			_ = f.Close()
 			head := string(buf[:n])
-			if strings.HasPrefix(head, "#!") && (strings.Contains(head, "_yg_tool=git") || strings.Contains(head, "YOLO_BLOCK_CONFIG")) {
+			if strings.HasPrefix(head, "#!") && (strings.Contains(head, "_yg_tool=git") || strings.Contains(head, "YOLO_BLOCK_CONFIG") || strings.Contains(head, "tillr-git-guard")) {
 				continue
 			}
 			realGitPath = cand
