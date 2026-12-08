@@ -1985,6 +1985,7 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		// appending the unit in the template would print "none seconds" (design D-RW1).
 		{Placeholder: "TIMEOUT_SECONDS", Text: wallWords(spec.TimeoutMS)},
 		{Placeholder: "OUT_OF_FENCE_PATHS", Text: OutOfFence(durableDir)},
+		{Placeholder: "LEFT_UNDONE_RULE", Text: leftUndoneRuleFor(recorded.FiledRequest)},
 		{Placeholder: "SETTLED", Text: settled},
 		{Placeholder: "FACTS", Text: facts},
 		{Placeholder: "METHOD", Text: "The item states no method. Change what the work needs, and nothing else; write the failing reproduction first where this repository's rules require one."},

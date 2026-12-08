@@ -29,7 +29,7 @@
     "rank": "m",
     "workflow": "",
     "judge_mode": "",
-    "category": "feature",
+    "category": "fix",
     "express": false,
     "exclusive": false,
     "trunk_repair": false,

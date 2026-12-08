@@ -177,6 +177,57 @@ func TestShouldPromoteFeatureRequest(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "imperative do not fail stays on build",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-bug1",
+				Title:        "Do not fail when store is empty",
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				IntakeSource: "request",
+				WritePaths:   []string{"tools/tillr-drain/drain/pass.go"},
+			},
+			want: false,
+		},
+		{
+			name: "imperative use configured stays on build",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-bug2",
+				Title:        "Use configured backend timeout",
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				IntakeSource: "request",
+				WritePaths:   []string{"tools/tillr-run/run/exec.go"},
+			},
+			want: false,
+		},
+		{
+			name: "explicit feature category promotes even without title signal",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-feat-explicit",
+				Title:        "Support custom export",
+				Category:     CategoryFeature,
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				IntakeSource: "request",
+				WritePaths:   []string{"tools/tillr-view/serve.go"},
+			},
+			want:       true,
+			wantReason: "category=feature",
+		},
+		{
+			name: "positively signaled feature request promotes",
+			in: PrincipleZeroInput{
+				ItemID:       "item-request-feat-signal",
+				Title:        "Implement milestone export endpoint",
+				Seat:         "build",
+				Workflow:     "single-worker@v1",
+				IntakeSource: "request",
+				WritePaths:   []string{"tools/tillr-view/serve.go"},
+			},
+			want:       true,
+			wantReason: "category=feature",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1522,7 +1522,7 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 	if _, alreadyRead := p.FilingReads[row.ItemID]; alreadyRead {
 		return false
 	}
-	if p.WorkflowHasPlan[row.ItemID] || p.Latest[row.ItemID] != "" {
+	if p.WorkflowHasPlan[row.ItemID] {
 		return false
 	}
 	return p.Policy != nil && len(p.Policy.SeatList(item.SeatScout)) > 0
@@ -1603,7 +1603,11 @@ func (l *Loop) settleFilingReadRun(ctx context.Context, decision Decision, reque
 	raw := l.readFilingReadOutput(lane, request.RunID)
 	res, err := parseFilingReadResult(raw)
 	if err != nil {
-		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed filing-read output: "+err.Error())}
+		detail := "malformed filing-read output: " + err.Error()
+		if holdErr := l.holdItemFault(ctx, Candidate{ItemID: request.ItemID, RunID: request.RunID, LaneID: lane}, ReasonSettleFailed, detail); holdErr != nil && asItemTerminal(holdErr) == nil {
+			return laneOutcome{err: holdErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), detail)}
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {

@@ -87,8 +87,23 @@ func TestClassifyCategory(t *testing.T) {
 			want: CategoryFix,
 		},
 		{
-			name: "feature default",
+			name: "feature positive signal",
 			in:   CategoryInput{ItemID: "item-ocr1", Title: "Add closed category column on items"},
+			want: CategoryFeature,
+		},
+		{
+			name: "imperative do not fail defaults to fix",
+			in:   CategoryInput{ItemID: "item-req-1", Title: "Do not fail when store is empty"},
+			want: CategoryFix,
+		},
+		{
+			name: "imperative use configured defaults to fix",
+			in:   CategoryInput{ItemID: "item-req-2", Title: "Use configured backend timeout"},
+			want: CategoryFix,
+		},
+		{
+			name: "feat prefix classifies as feature",
+			in:   CategoryInput{ItemID: "item-req-3", Title: "feat: support custom export"},
 			want: CategoryFeature,
 		},
 	}

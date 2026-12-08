@@ -108,7 +108,10 @@ func ClassifyCategory(in CategoryInput) string {
 	if hasTitleSignal(title, []string{"chore:", "chore ", "refactor:", "refactor ", "maintenance:", "infra:", "gate-perf", "gate perf", "ci:", "build:", "deps:", "cleanup"}) {
 		return CategoryMaintenance
 	}
-	return CategoryFeature
+	if hasTitleSignal(title, []string{"feat:", "feat(", "feature:", "feature ", "add ", "implement ", "introduce ", "support ", "create ", "build "}) || strings.HasPrefix(title, "new ") {
+		return CategoryFeature
+	}
+	return CategoryFix
 }
 
 // OperationalMilestone returns roadmapMilestone when non-empty, or the operational label

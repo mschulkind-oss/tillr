@@ -1356,6 +1356,46 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 			t.Fatalf("DisableFilingRead must skip filing-read and dispatch build directly, got %+v", d)
 		}
 	})
+
+	t.Run("failed filing read without row retries filing read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || !d.FilingRead || d.Reason != ReasonFilingRead {
+			t.Fatalf("expected initial filing-read dispatch, got %+v", d)
+		}
+
+		// Simulate a failed filing-read run (exit code 3 on quota) that recorded no
+		// request_filing_reads row.
+		exit3 := 3
+		ts := l.cfg.Now().Format(time.RFC3339)
+		rec := run.Record{RunID: d.RunRequest.RunID, ItemID: id, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: &exit3, StartedAt: ts, FinishedAt: ts}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+		next := planFor(t, l, id)
+		if !next.FilingRead || next.Seat != item.SeatScout || next.Action != ActionHold || next.Reason != "backend-closed" {
+			t.Fatalf("expected filing-read hold on closed backend after exit-3 run with no request_filing_reads row, got %+v", next)
+		}
+
+		// Once the backend is open again (or after a non-closing failure), filing-read dispatches again rather than leaking into build.
+		f2, l2 := generatedFixture(t)
+		l2.cfg.Policy.Seats["scout"] = "fixture"
+		id2 := fileFixtureRequestWith(t, f2, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		d2 := planFor(t, l2, id2)
+		if d2.Action != ActionDispatch || !d2.FilingRead {
+			t.Fatalf("expected initial filing-read dispatch, got %+v", d2)
+		}
+		exit0 := 0
+		rec2 := run.Record{RunID: d2.RunRequest.RunID, ItemID: id2, LaneID: d2.LaneID, Backend: d2.RunRequest.Backend, State: run.StateExited, ExitCode: &exit0, StartedAt: ts, FinishedAt: ts}
+		fixtureWrite(t, f2, func(tx *store.Tx) error { return applyTerminal(tx, rec2) })
+
+		next2 := planFor(t, l2, id2)
+		if next2.Action != ActionDispatch || next2.Seat != item.SeatScout || !next2.FilingRead || next2.Reason != ReasonFilingRead {
+			t.Fatalf("expected filing-read retry after failed run with no request_filing_reads row, got %+v", next2)
+		}
+	})
 }
 
 func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {

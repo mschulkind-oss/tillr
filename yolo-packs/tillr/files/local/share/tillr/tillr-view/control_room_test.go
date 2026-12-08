@@ -76,6 +76,7 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M2' WHERE item_id = 'item-m2-1'`)
 	h.exec(`UPDATE items SET category = 'fix', roadmap_milestone = 'Fixer' WHERE item_id IN ('item-fix-landed', 'fixer-trunk-1', 'item-alert-queued')`)
 	h.exec(`UPDATE items SET category = 'maintenance', roadmap_milestone = 'M1' WHERE item_id = 'item-spin'`)
+	h.exec(`UPDATE items SET category = 'feature' WHERE item_id LIKE 'item-seed-%'`)
 
 	// Runs
 	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, workflow, state, started_at, finished_at, usage_tokens, event_seq) VALUES
@@ -456,6 +457,7 @@ func TestControlRoomMilestoneBurndown(t *testing.T) {
 	h.exec(`UPDATE items SET roadmap_milestone = 'M1' WHERE item_id IN ('m1-a', 'm1-b')`)
 	h.exec(`UPDATE items SET roadmap_milestone = 'M2' WHERE item_id = 'm2-a'`)
 	h.exec(`UPDATE items SET roadmap_milestone = 'Fixer' WHERE item_id = 'fix-1'`)
+	h.exec(`UPDATE items SET category = 'feature' WHERE item_id LIKE 'item-seed-%'`)
 
 	h.exec(`CREATE TABLE IF NOT EXISTS landings (
 		landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
@@ -738,6 +740,7 @@ func TestControlRoomQueueFrontAndLandedVelocity(t *testing.T) {
 	h.exec(`UPDATE items SET category = 'fix', roadmap_milestone = 'Fixer' WHERE item_id LIKE 'defect-%'`)
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M3' WHERE item_id LIKE 'item-m3-%'`)
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M0' WHERE item_id = 'item-parked'`)
+	h.exec(`UPDATE items SET category = 'feature' WHERE item_id LIKE 'item-unm-%'`)
 
 	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-fix-1', 'defect-fix-01', 'lane-1', 'pi-build', 'running', ?, 0)`, nowMS-10*60*1000)
 

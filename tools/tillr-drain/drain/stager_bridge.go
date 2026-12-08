@@ -63,6 +63,7 @@ const (
 	braceLiteralsFile           = stager.BraceLiteralsFile
 	DesignDocumentRule          = stager.DesignDocumentRule
 	FiledRequestFlawRule        = stager.FiledRequestFlawRule
+	LeftUndoneBriefRule         = stager.LeftUndoneBriefRule
 	DesignProvenanceRule        = stager.DesignProvenanceRule
 	DesignOpenQuestionRule      = stager.DesignOpenQuestionRule
 	DesignCompanionPlanRule     = stager.DesignCompanionPlanRule
@@ -76,6 +77,7 @@ var (
 	errCandidateLaneReleased = stager.ErrCandidateLaneReleased
 	errTrunkAcquittedHeld    = stager.ErrTrunkAcquittedHeld
 	docsDocumentPattern      = stager.DocsDocumentPattern
+	leftUndoneRuleFor        = stager.LeftUndoneRuleFor
 )
 
 func forkCheckDeclID(kind string, label string, root string) string {

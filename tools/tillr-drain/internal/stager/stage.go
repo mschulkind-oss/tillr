@@ -565,6 +565,10 @@ func RenderBriefWithEnding(templatePath, itemID string, values BriefValues, capa
 	if strings.Contains(Placeholder.ReplaceAllString(body, ""), "{{") {
 		return "", drainmodel.Externalf("the brief template %s carries a '{{' that is not one of its placeholders: the template is the thing to fix, not the item, and a brief is refused rather than launched with an unfilled placeholder", templatePath)
 	}
+	if provided["LEFT_UNDONE_RULE"] == "" {
+		body = strings.ReplaceAll(body, "\n\n{{LEFT_UNDONE_RULE}}\n\n", "\n\n")
+		body = strings.ReplaceAll(body, "\n{{LEFT_UNDONE_RULE}}\n", "\n")
+	}
 	// A brace pair in a value is carried intact: the substitution below is one pass, so text
 	// that looks like a placeholder is never filled again. Staging records how many such pairs
 	// the brief carries (braceLiteralsFile), which is how the adapter's preflight tells them
@@ -710,6 +714,20 @@ const DesignDocumentRule = "Only an item's designer changes a design document: w
 // FiledRequestFlawRule instructs worker seats on filed requests to finish buildable work
 // and submit a left-undone list rather than stopping unless nothing can be built (P7).
 const FiledRequestFlawRule = "On a filed request, when you meet a flaw or a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) that leaves other work buildable, finish the rest, commit, and submit a `left_undone` list (via `land` or a `LEFT-UNDONE:` JSON block before `RESULT: done`); end with `OBSTACLE: definition` only when nothing can be built (P7)."
+
+// LeftUndoneBriefRule is the brief's Finishing/Report-shape instruction for partial
+// completion (`LEFT-UNDONE:` / `left_undone`), rendered only for filed requests that carry
+// request_words.
+const LeftUndoneBriefRule = "On a filed request, when you meet a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) while other work can still be built, finish the rest, commit, and list what you left undone: in `LEFT-UNDONE:` as a JSON array of `{\"quote\" | \"criterion_id\", \"reason\", \"evidence\"}` objects immediately before `RESULT: done` (or in `left_undone` when calling `land`). End with `OBSTACLE: definition` only when nothing can be built."
+
+// LeftUndoneRuleFor returns LeftUndoneBriefRule when filedRequest is true, or "" for
+// generated items without request_words.
+func LeftUndoneRuleFor(filedRequest bool) string {
+	if !filedRequest {
+		return ""
+	}
+	return LeftUndoneBriefRule
+}
 
 // DesignProvenanceRule instructs the design seat to record designer and operator decisions
 // as theirs, and never to present an unquoted decision as an owner ruling (design D-JL19).

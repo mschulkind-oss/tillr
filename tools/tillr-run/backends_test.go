@@ -28,6 +28,7 @@ var briefValues = map[string]string{
 	"TASK":               "Say the one line the item asks for.",
 	"CRITERION_1":        "the extractor reads a RESULT footer",
 	"OUT_OF_FENCE_PATHS": "- everything else",
+	"LEFT_UNDONE_RULE":   "",
 	"SEAT_LINES":         "- `build` — Build the change.",
 	"SETTLED":            "- a backend is the adapter's name or a `<adapter>-<role>` alias.",
 	"FACTS":              "- backends/ holds one directory per adapter.",

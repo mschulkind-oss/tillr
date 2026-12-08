@@ -217,10 +217,13 @@ func TestBriefDesignDocumentRuleBySeat(t *testing.T) {
 			if strings.Contains(brief, FiledRequestFlawRule) {
 				t.Fatalf("capability=%s seat=%q: unexpected FiledRequestFlawRule on non-request brief", capability, seat)
 			}
+			if strings.Contains(brief, "LEFT-UNDONE:") {
+				t.Fatalf("capability=%s seat=%q: unexpected LEFT-UNDONE: on non-request brief", capability, seat)
+			}
 			recorded.FiledRequest = true
 			reqBrief := renderFor(recorded, spec, capability)
-			if !strings.Contains(reqBrief, DesignDocumentRule) || !strings.Contains(reqBrief, FiledRequestFlawRule) {
-				t.Fatalf("capability=%s seat=%q: expected DesignDocumentRule and FiledRequestFlawRule on filed request brief", capability, seat)
+			if !strings.Contains(reqBrief, DesignDocumentRule) || !strings.Contains(reqBrief, FiledRequestFlawRule) || !strings.Contains(reqBrief, "LEFT-UNDONE:") {
+				t.Fatalf("capability=%s seat=%q: expected DesignDocumentRule, FiledRequestFlawRule, and LEFT-UNDONE: on filed request brief", capability, seat)
 			}
 		}
 		for _, seat := range omitSeats {

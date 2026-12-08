@@ -149,6 +149,7 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 		{Placeholder: "DATE", Text: now().UTC().Format("2006-01-02")},
 		{Placeholder: "TIMEOUT_SECONDS", Text: wallWords(spec.TimeoutMS)},
 		{Placeholder: "DURABLE_DIR", Text: durableDir},
+		{Placeholder: "LEFT_UNDONE_RULE", Text: leftUndoneRuleFor(recorded.FiledRequest)},
 		{Placeholder: "SETTLED", Text: settled},
 		{Placeholder: "FACTS", Text: facts},
 		{Placeholder: "METHOD", Text: "The item states no method; the order of work is yours."},
