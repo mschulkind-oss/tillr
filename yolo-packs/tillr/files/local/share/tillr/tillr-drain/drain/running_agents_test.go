@@ -751,8 +751,8 @@ func TestExpressUncappedWhenLimitZeroOrNotItemWorktrees(t *testing.T) {
 	}
 }
 
-func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
-	f, l := passFixture(t, "item-blocked", "item-closed", "item-queued")
+func TestBlockedItemRunConsumesAgentLimitWhileSettledDoesNot(t *testing.T) {
+	f, l := passFixture(t, "item-blocked", "item-closed", "item-landed", "item-resolved", "item-queued")
 	at := l.cfg.Now().UTC()
 
 	reqBlocked := &run.Request{RunID: "run-item-blocked-a10-n2", ItemID: "item-blocked", LaneID: "item-blocked", Backend: "fixture"}
@@ -761,37 +761,50 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 	reqClosed := &run.Request{RunID: "run-item-closed-a2-n1", ItemID: "item-closed", LaneID: "lane-2", Backend: "fixture"}
 	decClosed := Decision{ItemID: "item-closed", LaneID: "lane-2", Action: ActionDispatch, Attempt: 2, RunRequest: reqClosed}
 
+	reqLanded := &run.Request{RunID: "run-item-landed-a1-n1", ItemID: "item-landed", LaneID: "lane-3", Backend: "fixture"}
+	decLanded := Decision{ItemID: "item-landed", LaneID: "lane-3", Action: ActionDispatch, Attempt: 1, RunRequest: reqLanded}
+
+	reqResolved := &run.Request{RunID: "run-item-resolved-a1-n1", ItemID: "item-resolved", LaneID: "lane-4", Backend: "fixture"}
+	decResolved := Decision{ItemID: "item-resolved", LaneID: "lane-4", Action: ActionDispatch, Attempt: 1, RunRequest: reqResolved}
+
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-blocked'`); err != nil {
-			return err
+		for _, upd := range []struct {
+			id    string
+			state string
+		}{
+			{"item-blocked", StateBlocked},
+			{"item-closed", "closed"},
+			{"item-landed", "landed"},
+			{"item-resolved", "resolved-elsewhere"},
+		} {
+			if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, upd.state, upd.id); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-closed'`); err != nil {
-			return err
+		for i, item := range []struct {
+			req *run.Request
+			dec Decision
+		}{
+			{reqBlocked, decBlocked},
+			{reqClosed, decClosed},
+			{reqLanded, decLanded},
+			{reqResolved, decResolved},
+		} {
+			if _, err := run.ClaimLease(context.Background(), tx, *item.req, item.req.LaneID, at); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,started_at,finished_at,artifact_refs,event_seq)
+				 VALUES (?,?,?,?,?,?,?,?,?,0,'[]',?)`,
+				item.req.RunID, item.req.ItemID, item.req.LaneID, "fixture", "build", "", "build", run.StateRunning, at.UnixMilli(), i+1,
+			); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, dispatchStartedKind, item.req.RunID, &pendingWork{Decision: item.dec}, at); err != nil {
+				return err
+			}
 		}
-		if _, err := run.ClaimLease(context.Background(), tx, *reqBlocked, "item-blocked", at); err != nil {
-			return err
-		}
-		if _, err := run.ClaimLease(context.Background(), tx, *reqClosed, "lane-2", at); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,started_at,finished_at,artifact_refs,event_seq)
-			 VALUES (?,?,?,?,?,?,?,?,?,0,'[]',1)`,
-			reqBlocked.RunID, "item-blocked", "item-blocked", "fixture", "build", "", "build", run.StateRunning, at.UnixMilli(),
-		); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,started_at,finished_at,artifact_refs,event_seq)
-			 VALUES (?,?,?,?,?,?,?,?,?,0,'[]',2)`,
-			reqClosed.RunID, "item-closed", "lane-2", "fixture", "build", "", "build", run.StateRunning, at.UnixMilli(),
-		); err != nil {
-			return err
-		}
-		if err := appendEffect(tx, dispatchStartedKind, reqBlocked.RunID, &pendingWork{Decision: decBlocked}, at); err != nil {
-			return err
-		}
-		return appendEffect(tx, dispatchStartedKind, reqClosed.RunID, &pendingWork{Decision: decClosed}, at)
+		return nil
 	})
 
 	fixtureRead(t, f, func(r *store.Reader) error {
@@ -803,8 +816,8 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(active) != 0 {
-			t.Fatalf("collectActiveOrdinaryAgents = %v, want empty for blocked/closed items", active)
+		if len(active) != 1 || active[reqBlocked.RunID] != "item-blocked" {
+			t.Fatalf("collectActiveOrdinaryAgents = %v, want only blocked item lease %s", active, reqBlocked.RunID)
 		}
 		return nil
 	})
@@ -812,8 +825,8 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 	lanes := []string{"lane-1"}
 	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
 	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
-	if got["item-queued"].Action != ActionDispatch || got["item-queued"].LaneID != "item-queued" {
-		t.Fatalf("item-queued = %+v, want dispatch on item-queued (blocked/closed unclosed runs must not consume agent-limit)", got["item-queued"])
+	if got["item-queued"].Action != ActionHold || got["item-queued"].Reason != ReasonAgentLimit || got["item-queued"].DeferredBy != reqBlocked.RunID {
+		t.Fatalf("item-queued = %+v, want hold/%s deferred by blocked item %s", got["item-queued"], ReasonAgentLimit, reqBlocked.RunID)
 	}
 
 	fixtureRead(t, f, func(r *store.Reader) error {
@@ -821,10 +834,14 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		var sawAgentLimit bool
 		for _, row := range answer.Rows {
-			if row.Reason == ReasonAgentLimit {
-				t.Fatalf("why row %s reported %s: %+v", row.ItemID, ReasonAgentLimit, row)
+			if row.ItemID == "item-queued" && row.Reason == ReasonAgentLimit {
+				sawAgentLimit = true
 			}
+		}
+		if !sawAgentLimit {
+			t.Fatalf("why did not report %s for item-queued: %+v", ReasonAgentLimit, answer.Rows)
 		}
 		return nil
 	})
@@ -873,15 +890,15 @@ func TestSettleFailedItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 		})
 		return active
 	}
-	// Control: before the hold, the wedged item's unterminated run occupies a berth.
-	if got := count(); len(got) != 1 || got[reqWedged.RunID] == "" {
-		t.Fatalf("before settle-failed hold, active = %v, want only %s", got, reqWedged.RunID)
+	// Before the hold, both the wedged item and the live blocked item occupy berths.
+	if got := count(); len(got) != 2 || got[reqWedged.RunID] == "" || got[reqBlocked.RunID] == "" {
+		t.Fatalf("before settle-failed hold, active = %v, want %s and %s", got, reqWedged.RunID, reqBlocked.RunID)
 	}
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-wedged", RunID: reqWedged.RunID, LaneID: "item-wedged"}, ReasonSettleFailed, "settle-failed: active -> active refused"); err != nil {
 		t.Fatal(err)
 	}
-	if got := count(); len(got) != 0 {
-		t.Fatalf("collectActiveOrdinaryAgents = %v, want empty for settle-failed and blocked items", got)
+	if got := count(); len(got) != 1 || got[reqBlocked.RunID] == "" {
+		t.Fatalf("collectActiveOrdinaryAgents = %v, want only live blocked item %s after settle-failed hold", got, reqBlocked.RunID)
 	}
 }
 
@@ -1082,4 +1099,194 @@ func TestUnsettledSingleWorkerWorkflowItemDirectoryKeepsRunningAgentSlot(t *test
 	if got["item-queued"].Action != ActionHold || got["item-queued"].Reason != ReasonAgentLimit || got["item-queued"].DeferredBy != req.RunID {
 		t.Fatalf("item-queued = %+v, want hold/%s deferred by %s until single-worker@v1 item-settling finishes settling", got["item-queued"], ReasonAgentLimit, req.RunID)
 	}
+}
+
+func TestBlockedExpressItemLeaseAndReadyNodeCountAndRestartCounting(t *testing.T) {
+	f, l := passFixture(t, "item-exp-blocked", "item-exp-ready", "item-exp-closed", "item-exp-queued")
+	at := l.cfg.Now().UTC()
+	for _, id := range []string{"item-exp-blocked", "item-exp-ready", "item-exp-closed", "item-exp-queued"} {
+		setItemExpress(t, f, id, true)
+	}
+
+	w := &Workflow{
+		Name:    "scouts",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "scout", Kind: "agent", Seat: "scout", Access: "read_only"},
+			{ID: "build", Kind: "agent", Seat: "build", Access: "write"},
+		},
+		Edges: []WorkflowEdge{{From: "scout", To: "build"}},
+	}
+	reqBlocked := &run.Request{RunID: "run-exp-blocked-a1-n1", ItemID: "item-exp-blocked", LaneID: "item-exp-blocked", Backend: "fixture", Seat: "design"}
+	reqReady := &run.Request{RunID: "run-exp-ready-a1-n2", ItemID: "item-exp-ready", LaneID: "item-exp-ready", Backend: "fixture", Seat: "build", NodeID: "build"}
+	reqClosed := &run.Request{RunID: "run-exp-closed-a1-n1", ItemID: "item-exp-closed", LaneID: "item-exp-closed", Backend: "fixture", Seat: "build"}
+	decReady := Decision{ItemID: "item-exp-ready", LaneID: "item-exp-ready", Action: ActionDispatch, Attempt: 1, Workflow: w, NodeIndex: 1, Seat: "build", RunRequest: reqReady}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id IN ('item-exp-blocked', 'item-exp-ready')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-exp-closed'`); err != nil {
+			return err
+		}
+		// Existing store lease for blocked express item (e.g. present on loop restart without works entry).
+		if _, err := run.ClaimLease(context.Background(), tx, *reqBlocked, "item-exp-blocked", at); err != nil {
+			return err
+		}
+		if _, err := run.ClaimLease(context.Background(), tx, *reqClosed, "item-exp-closed", at); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, dispatchStartedKind, reqReady.RunID, &pendingWork{Decision: decReady, Ready: true}, at); err != nil {
+			return err
+		}
+		return nil
+	})
+
+	// Fresh Loop on restart: must count existing store leases and ready node runs for blocked express items,
+	// while still excluding settled (closed) express items.
+	cfg := l.cfg
+	cfg.Lanes = []string{"lane-1"}
+	cfg.ItemWorktrees = true
+	cfg.Now = func() time.Time { return at }
+	restarted, err := NewLoop(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		expressByID := map[string]bool{
+			"item-exp-blocked": true,
+			"item-exp-ready":   true,
+			"item-exp-closed":  true,
+			"item-exp-queued":  true,
+		}
+		active, err := collectActiveExpressAgents(r, at, works, byRun, expressByID)
+		if err != nil {
+			return err
+		}
+		if len(active) != 2 || active[reqBlocked.RunID] != "item-exp-blocked" || active[reqReady.RunID] != "item-exp-ready" {
+			t.Fatalf("collectActiveExpressAgents = %v, want %s and %s (and not closed %s)", active, reqBlocked.RunID, reqReady.RunID, reqClosed.RunID)
+		}
+		return nil
+	})
+
+	lanes := []string{"lane-1"}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, ExpressLimit: 2, Build: restarted.plannerBuild()}
+	got := planDecisionByItem(t, f, pass, restarted.cfg.Policy)
+	if got["item-exp-queued"].Action != ActionHold || got["item-exp-queued"].Reason != ReasonAgentLimit {
+		t.Fatalf("item-exp-queued = %+v, want hold/%s when blocked express items fill ExpressLimit=2 on restart", got["item-exp-queued"], ReasonAgentLimit)
+	}
+}
+
+func TestAtomicClaimTimePoolCapEnforcementInApplyPlanRecordedAndApplyReadyPlan(t *testing.T) {
+	t.Run("ordinary cap enforced against concurrent blocked conflict lease", func(t *testing.T) {
+		f, l := passFixture(t, "item-blocked", "item-queued")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1"}
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-blocked'`)
+			return err
+		})
+
+		// Plan item-queued while ordinary slot is open.
+		plans := mustPlan(t, l)
+		var queuedPlan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-queued" && isDispatch(p.decision) {
+				queuedPlan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("did not plan dispatch for item-queued: %+v", plans)
+		}
+
+		// Concurrently claim a lease for blocked item-blocked before applyReadyPlan/applyPlanRecorded runs.
+		conflictReq := run.Request{RunID: "run-item-blocked-conflict-a1", ItemID: "item-blocked", LaneID: "item-blocked", Backend: "fixture", Seat: "design"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := run.ClaimLease(context.Background(), tx, conflictReq, "item-blocked", at)
+			return err
+		})
+
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		timing := &PassTiming{}
+		result := &LoopResult{}
+		before := eventCount(t, f.storePath)
+		cancelled, stale, err := l.applyReadyPlan(context.Background(), queuedPlan, &base, at, timing, nil, result)
+		if err != nil || cancelled || !stale {
+			t.Fatalf("applyReadyPlan = (cancelled=%v, stale=%v, err=%v), want (false, true, nil)", cancelled, stale, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, queuedPlan.decision, ReasonAgentLimit)
+		fixtureRead(t, f, func(r *store.Reader) error {
+			leases, err := activeLeases(r, at, []string{queuedPlan.decision.LaneID})
+			if err != nil {
+				return err
+			}
+			if len(leases) != 0 {
+				t.Fatalf("item-queued claimed lease despite ordinary cap: %+v", leases)
+			}
+			return nil
+		})
+	})
+
+	t.Run("express cap enforced against concurrent blocked express lease", func(t *testing.T) {
+		f, l := passFixture(t, "item-exp-blocked", "item-exp-queued")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1"}
+		one := 1
+		l.scale.express.Store(&one)
+		setItemExpress(t, f, "item-exp-blocked", true)
+		setItemExpress(t, f, "item-exp-queued", true)
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-exp-blocked'`)
+			return err
+		})
+
+		plans := mustPlan(t, l)
+		var expPlan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-exp-queued" && isDispatch(p.decision) {
+				expPlan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("did not plan dispatch for item-exp-queued: %+v", plans)
+		}
+
+		// Concurrently claim a lease for blocked express item-exp-blocked before applyPlanRecorded runs.
+		conflictReq := run.Request{RunID: "run-exp-blocked-conflict-a1", ItemID: "item-exp-blocked", LaneID: "item-exp-blocked", Backend: "fixture", Seat: "design"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := run.ClaimLease(context.Background(), tx, conflictReq, "item-exp-blocked", at)
+			return err
+		})
+
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		gen := ""
+		before := eventCount(t, f.storePath)
+		ok, work, err := l.applyPlanRecorded(context.Background(), expPlan, &tip, at, &gen)
+		if err != nil || ok || work != nil {
+			t.Fatalf("applyPlanRecorded = (ok=%v, work=%+v, err=%v), want (false, nil, nil)", ok, work, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, expPlan.decision, ReasonAgentLimit)
+		fixtureRead(t, f, func(r *store.Reader) error {
+			leases, err := activeLeases(r, at, []string{expPlan.decision.LaneID})
+			if err != nil {
+				return err
+			}
+			if len(leases) != 0 {
+				t.Fatalf("item-exp-queued claimed lease despite express cap: %+v", leases)
+			}
+			return nil
+		})
+	})
 }

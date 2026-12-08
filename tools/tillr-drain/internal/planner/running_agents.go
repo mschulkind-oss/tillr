@@ -170,16 +170,16 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	if err != nil {
 		return nil, nil, err
 	}
-	blockedOrSettledItems, err := ReadBlockedOrSettledItemIDs(r, faultItemIDs)
+	settledItems, err := ReadSettledItemIDs(r, faultItemIDs)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	// An item held settle-failed has no live agent to wait on: its stale run
-	// must not keep a berth, the same as a blocked or settled item.
+	// must not keep a berth, the same as a settled item.
 	for itemID, f := range faults {
 		if f.Reason == runhistory.ReasonSettleFailed {
-			blockedOrSettledItems[itemID] = true
+			settledItems[itemID] = true
 		}
 	}
 
@@ -190,7 +190,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		return nil, nil, err
 	}
 	for itemID := range settleHeld {
-		blockedOrSettledItems[itemID] = true
+		settledItems[itemID] = true
 	}
 
 	nowMS := at.UnixMilli()
@@ -209,7 +209,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		runID := row.RunID.String
 		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.LaneID, GroupID: runID}]; len(members) > 0 {
 			for _, m := range members {
-				if expressByID[m.ItemID] || blockedOrSettledItems[m.ItemID] {
+				if expressByID[m.ItemID] || settledItems[m.ItemID] {
 					continue
 				}
 				work := LookupPendingWork(works, byRun, m.ItemID, m.RunID, row.LaneID)
@@ -251,7 +251,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				itemID = resolved
 			}
 		}
-		if itemID != "" && blockedOrSettledItems[itemID] {
+		if itemID != "" && (expressByID[itemID] || settledItems[itemID]) {
 			continue
 		}
 		if held, err := EndedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
@@ -290,7 +290,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				continue
 			}
 		}
-		if expressByID[itemID] || blockedOrSettledItems[itemID] {
+		if expressByID[itemID] || settledItems[itemID] {
 			continue
 		}
 		lane := work.Decision.LaneID
@@ -414,7 +414,7 @@ func ReadMechanicItemIDs(r *store.Reader) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-func ReadBlockedOrSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+func ReadSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
 		return out, nil
@@ -431,7 +431,7 @@ func ReadBlockedOrSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND state IN ('blocked', 'closed', 'landed', 'resolved-elsewhere')`, args...)
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND state IN ('closed', 'landed', 'resolved-elsewhere')`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -1274,35 +1274,74 @@ func CollectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun ma
 }
 
 // collectActiveExpressAgents returns the express agent runs in progress in item-worktree
-// mode (run key to lane id): leased, unexpired item lanes of express items, less command
-// runs and candidates that are in the gate rather than an agent.
+// mode (run key to lane id): leased, unexpired item lanes of express items, and running/ready
+// node runs of express items, less command runs and candidates that are in the gate rather than an agent.
 func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool) (map[string]string, error) {
 	rawLanes, err := ReadRawLanes(r)
 	if err != nil {
 		return nil, err
 	}
+	roByLease, err := runhistory.ReadUnsettledReadOnlyRuns(r)
+	if err != nil {
+		return nil, err
+	}
 	var candidateIDs []string
 	seen := map[string]bool{}
-	for _, row := range rawLanes {
-		if row.State == drainmodel.LaneStateLeased && expressByID[row.LaneID] && !seen[row.LaneID] {
-			seen[row.LaneID] = true
-			candidateIDs = append(candidateIDs, row.LaneID)
+	addCandidate := func(id string) {
+		if id != "" && expressByID[id] && !seen[id] {
+			seen[id] = true
+			candidateIDs = append(candidateIDs, id)
 		}
 	}
-	blockedOrSettledItems, err := ReadBlockedOrSettledItemIDs(r, candidateIDs)
+	for _, row := range rawLanes {
+		if row.State == drainmodel.LaneStateLeased {
+			addCandidate(row.LaneID)
+		}
+	}
+	for _, members := range roByLease {
+		for _, m := range members {
+			addCandidate(m.ItemID)
+		}
+	}
+	for itemID := range works {
+		addCandidate(itemID)
+	}
+	settledItems, err := ReadSettledItemIDs(r, candidateIDs)
 	if err != nil {
 		return nil, err
 	}
 	active := map[string]string{}
 	nowMS := at.UnixMilli()
+	leasedLanes := map[string]bool{}
 	for _, row := range rawLanes {
-		if row.State != drainmodel.LaneStateLeased || !expressByID[row.LaneID] || blockedOrSettledItems[row.LaneID] {
+		if row.State != drainmodel.LaneStateLeased {
 			continue
 		}
 		if row.LeasedUntil.Valid && row.LeasedUntil.Int64 <= nowMS {
 			continue
 		}
+		leasedLanes[row.LaneID] = true
 		runID := row.RunID.String
+		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.LaneID, GroupID: runID}]; len(members) > 0 {
+			hasExpressMember := false
+			for _, m := range members {
+				if !expressByID[m.ItemID] || settledItems[m.ItemID] {
+					continue
+				}
+				work := LookupPendingWork(works, byRun, m.ItemID, m.RunID, row.LaneID)
+				if work != nil && IsCommandRunInWork(work, m.RunID) {
+					continue
+				}
+				hasExpressMember = true
+				active[m.RunID] = row.LaneID
+			}
+			if hasExpressMember {
+				continue
+			}
+		}
+		if !expressByID[row.LaneID] || settledItems[row.LaneID] {
+			continue
+		}
 		if work := LookupPendingWork(works, byRun, "", runID, row.LaneID); work != nil {
 			if IsCommandRunInWork(work, runID) {
 				continue
@@ -1318,6 +1357,76 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 			key = "lane:" + row.LaneID
 		}
 		active[key] = row.LaneID
+	}
+	for itemID, work := range works {
+		if !expressByID[itemID] || settledItems[itemID] {
+			continue
+		}
+		if work == nil || work.Done || work.LaneReleased || work.LaneBusyByOther {
+			continue
+		}
+		if work.Candidate != nil || work.BoundaryFailed {
+			continue
+		}
+		if work.DirtyHold != nil || work.RedCapHold != nil || work.RepairHold != nil || work.GateStall != nil {
+			continue
+		}
+		lane := work.Decision.LaneID
+		if lane == "" || strings.HasPrefix(lane, "desk-") {
+			continue
+		}
+		if work.Ready {
+			nodes := ParallelNodes(work.Decision)
+			for _, node := range nodes {
+				if node.RunRequest == nil || IsCommandDecision(node) {
+					continue
+				}
+				if len(nodes) > 1 {
+					rec, err := runhistory.TerminalRecord(r, node.RunRequest.RunID)
+					if err != nil {
+						return nil, err
+					}
+					if rec != nil {
+						continue
+					}
+				}
+				active[node.RunRequest.RunID] = lane
+			}
+			continue
+		}
+		if work.Decision.Workflow == nil || leasedLanes[lane] {
+			continue
+		}
+		paused, err := pausedPendingWorkFn(r, work)
+		if err != nil {
+			return nil, err
+		}
+		if paused {
+			continue
+		}
+		finished, err := WorkCurrentNodeTerminal(r, work)
+		if err != nil {
+			return nil, err
+		}
+		if !finished {
+			continue
+		}
+		hasNext, err := WorkflowHasNextAgentStage(r, work.Decision)
+		if err != nil {
+			return nil, err
+		}
+		if !hasNext && drainmodel.IsPoolLaneName(lane) {
+			continue
+		}
+		key := WorkRunID(work)
+		if key == "" {
+			if hasNext {
+				key = "continuing:" + itemID
+			} else {
+				key = "settling:" + itemID
+			}
+		}
+		active[key] = lane
 	}
 	return active, nil
 }

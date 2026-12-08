@@ -2252,35 +2252,87 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			isMechanic := isMechanicDecision(d, targetRow)
-			if (isMechanic || !hasTargetRow || !targetRow.Express) && !isCommandDecision(d) && d.DeskDocument == "" && !isExpressLane(d.LaneID) && !strings.HasPrefix(d.LaneID, "desk-") {
+			if !isCommandDecision(d) && d.DeskDocument == "" && !strings.HasPrefix(d.LaneID, "desk-") {
 				retainedContinuation := work != nil && (work.Ready || d.WorkflowRestart) && !work.LaneReleased && !l.outLanes()[d.LaneID]
 				if !retainedContinuation {
-					ordinary, mechanicActive, err := collectActiveAgentPools(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
-					if err != nil {
-						return err
-					}
-					runID := ""
-					if d.RunRequest != nil {
-						runID = d.RunRequest.RunID
-					}
-					if isMechanic {
-						limit := int(l.postLandingSettings().Mechanic.MaxConcurrent)
-						if limit <= 0 {
-							limit = 1
-						}
-						if (runID == "" || mechanicActive[runID] == "") && len(mechanicActive) >= limit {
-							waitingOn := activeOrdinaryAgentSummary(mechanicActive)
-							if waitingOn == "" {
-								waitingOn = "a running mechanic agent to finish"
+					nodes := parallelNodes(d)
+					neededAgents := func(active map[string]string) (int, error) {
+						needed := 0
+						for _, node := range nodes {
+							if isCommandDecision(node) {
+								continue
 							}
-							return decline(ReasonAgentLimit, waitingOn)
+							if len(nodes) > 1 && node.RunRequest != nil {
+								rec, err := terminalRecord(tx.Reader(), node.RunRequest.RunID)
+								if err != nil {
+									return 0, err
+								}
+								if rec != nil {
+									continue
+								}
+							}
+							if node.RunRequest == nil || active[node.RunRequest.RunID] == "" {
+								needed++
+							}
 						}
-					} else if (runID == "" || ordinary[runID] == "") && len(ordinary) >= ordinaryLaneCount(l.rotationLanes()) {
-						waitingOn := activeOrdinaryAgentSummary(ordinary)
-						if waitingOn == "" {
-							waitingOn = "a running ordinary agent to finish"
+						if needed == 0 && d.RunRequest == nil {
+							needed = 1
 						}
-						return decline(ReasonAgentLimit, waitingOn)
+						return needed, nil
+					}
+					if (isMechanic || !hasTargetRow || !targetRow.Express) && !isExpressLane(d.LaneID) {
+						ordinary, mechanicActive, err := collectActiveAgentPools(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
+						if err != nil {
+							return err
+						}
+						if isMechanic {
+							limit := int(l.postLandingSettings().Mechanic.MaxConcurrent)
+							if limit <= 0 {
+								limit = 1
+							}
+							needed, err := neededAgents(mechanicActive)
+							if err != nil {
+								return err
+							}
+							if needed > 0 && len(mechanicActive)+needed > limit {
+								waitingOn := activeOrdinaryAgentSummary(mechanicActive)
+								if waitingOn == "" {
+									waitingOn = "a running mechanic agent to finish"
+								}
+								return decline(ReasonAgentLimit, waitingOn)
+							}
+						} else {
+							needed, err := neededAgents(ordinary)
+							if err != nil {
+								return err
+							}
+							if needed > 0 && len(ordinary)+needed > ordinaryLaneCount(l.rotationLanes()) {
+								waitingOn := activeOrdinaryAgentSummary(ordinary)
+								if waitingOn == "" {
+									waitingOn = "a running ordinary agent to finish"
+								}
+								return decline(ReasonAgentLimit, waitingOn)
+							}
+						}
+					} else if hasTargetRow && targetRow.Express && l.cfg.ItemWorktrees {
+						expressLimit, expressLimitSet := l.expressAgentLimit()
+						if expressLimit > 0 || expressLimitSet {
+							expressActive, err := collectActiveExpressAgents(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
+							if err != nil {
+								return err
+							}
+							needed, err := neededAgents(expressActive)
+							if err != nil {
+								return err
+							}
+							if needed > 0 && len(expressActive)+needed > expressLimit {
+								waitingOn := activeOrdinaryAgentSummary(expressActive)
+								if waitingOn == "" {
+									waitingOn = "a running express agent to finish"
+								}
+								return decline(ReasonAgentLimit, waitingOn)
+							}
+						}
 					}
 				}
 			}
