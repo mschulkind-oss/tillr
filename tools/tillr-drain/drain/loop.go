@@ -5317,7 +5317,16 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		//     candidate lands with inherited failures recorded.
 		//   * Otherwise, acquit and hold behind the fixer naming the check, fixer, and
 		//     intersecting paths.
-		outcome, acquitted, err := l.settleGateFailure(ctx, &candidate, gate, result)
+		var (
+			outcome   string
+			acquitted bool
+			err       error
+		)
+		if IsTrunkFixer(candidate.ItemID) {
+			outcome, acquitted, err = l.settleFixerPhase2Refusal(ctx, &candidate, &gate, result, fixerPhase1)
+		} else {
+			outcome, acquitted, err = l.settleGateFailure(ctx, &candidate, gate, result)
+		}
 		if err != nil {
 			if conflict := asCandidateRebaseConflict(err); conflict != nil {
 				if finishErr := gate.FinishJudgment(); finishErr != nil {

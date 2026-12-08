@@ -75,6 +75,7 @@ type RefusalPayload struct {
 	VerdictComparison  *VerdictComparison          `json:"verdict_comparison,omitempty"`
 	Selectors          map[string]string           `json:"selectors,omitempty"`
 	MechanicReadings   *mechanic.Readings          `json:"mechanic_readings,omitempty"`
+	SplitSignals       []string                    `json:"split_signals,omitempty"`
 }
 
 func diagnosisHold(st diagnosis.State, itemID string, in *runhistory.RunInputs, laneIn diagnosis.Inputs, at time.Time, holders map[string]bool) diagnosis.Admission {

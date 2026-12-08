@@ -242,11 +242,12 @@ func verifyReturnCauses(feedback *verifyFeedback) []RefusalCause {
 // retried after a half-completed tick finds the first append and writes nothing.
 func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step string) error {
 	payload := refusalPayload{
-		Detail: candidate.RefusalDetail,
-		Step:   step,
-		ItemID: candidate.ItemID,
-		LaneID: candidate.LaneID,
-		TickID: candidate.TickID,
+		Detail:        candidate.RefusalDetail,
+		Step:          step,
+		ItemID:        candidate.ItemID,
+		LaneID:        candidate.LaneID,
+		TickID:        candidate.TickID,
+		FailingChecks: append([]string(nil), candidate.FailingChecks...),
 	}
 	if step == RefusalGate && candidate.BlockConflict != nil && candidate.BlockConflict.TriageVersion == "" {
 		pinCand := candidate
@@ -421,6 +422,9 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		}
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
+	if len(candidate.SplitSignals) > 0 {
+		payload.SplitSignals = append([]string(nil), candidate.SplitSignals...)
+	}
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {

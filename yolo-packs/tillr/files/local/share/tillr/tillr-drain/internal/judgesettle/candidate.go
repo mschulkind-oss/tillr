@@ -59,6 +59,8 @@ type Candidate struct {
 	BlockConflict         *item.Conflict    `json:"block_conflict,omitempty"`
 	ConflictAnswerOnTrunk bool              `json:"conflict_answer_on_trunk,omitempty"`
 	SplitCall             *item.SplitCall   `json:"split_call,omitempty"`
+	SplitSignals          []string          `json:"-"`
+	FailingChecks         []string          `json:"-"`
 	RewriteCall           *item.RewriteCall `json:"rewrite_call,omitempty"`
 	FilingRead            bool              `json:"filing_read,omitempty"`
 	SplitDonorRunID       string            `json:"-"`

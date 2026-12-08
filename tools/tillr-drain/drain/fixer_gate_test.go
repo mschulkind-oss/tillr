@@ -791,3 +791,330 @@ func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
 		})
 	})
 }
+
+type splitTestSteps struct {
+	*twoPhaseFixerSteps
+	tipRed       map[string]bool
+	outputs      map[string]string
+	blockedItem  string
+	blockedState string
+	blockedWait  item.WaitingOn
+}
+
+func (s *splitTestSteps) ItemState(_ context.Context, itemID, _, state string, wait ...item.WaitingOn) error {
+	s.blockedItem = itemID
+	s.blockedState = state
+	if len(wait) > 0 {
+		s.blockedWait = wait[0]
+	}
+	return nil
+}
+
+func (s *splitTestSteps) fixerCheck(ctx context.Context, c Candidate, id string) (string, string) {
+	ans, out := s.twoPhaseFixerSteps.fixerCheck(ctx, c, id)
+	if custom, ok := s.outputs[id]; ok {
+		return ans, custom
+	}
+	return ans, out
+}
+
+func (s *splitTestSteps) Replay(_ context.Context, _ Candidate, _ string, checks []string) (ReplayOutcome, error) {
+	var red []string
+	for _, id := range checks {
+		if s.tipRed[id] {
+			red = append(red, id)
+		}
+	}
+	return ReplayOutcome{Known: true, Red: red}, nil
+}
+
+func TestFixerGateRefusalSplitting(t *testing.T) {
+	ctx := context.Background()
+	testA := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestOwnA"
+	testB := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/fixer:TestOtherB"
+	testC := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/fixer:TestOtherC"
+
+	t.Run("Case 1 disjoint: pre-existing T_new splits and lands pass-inherited", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{testA: "pass"},
+				gateOutcome: GateOutcome{
+					Outcome:               GateFailed,
+					FailingChecks:         []string{testB},
+					CandidateChangedPaths: []string{"tools/tillr-drain/drain/a.go"},
+					CheckReads:            map[string][]string{testB: {"tools/tillr-drain/fixer/"}},
+				},
+			},
+			tipRed: map[string]bool{testB: true},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case1-disjoint", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || !accepted || gate.Outcome != GatePassedInherited || res.Rejected != 0 {
+			t.Fatalf("settleFixerGate = (accepted=%v, outcome=%q, rejected=%d, err=%v), want (true, %q, 0, nil)", accepted, gate.Outcome, res.Rejected, err, GatePassedInherited)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id LIKE 'fixer-main-%' ORDER BY item_id`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var splitFound bool
+			for rows.Next() {
+				var id, state string
+				if err := rows.Scan(&id, &state); err != nil {
+					return err
+				}
+				if id != fixerID && state == StateInQueue {
+					splitFound = true
+				}
+			}
+			if !splitFound {
+				t.Errorf("expected a new scoped fixer in queue for %s", testB)
+			}
+			return nil
+		})
+	})
+
+	t.Run("Case 1 intersecting: pre-existing T_new splits and holds candidate behind new fixer", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{testA: "pass"},
+				gateOutcome: GateOutcome{
+					Outcome:               GateFailed,
+					FailingChecks:         []string{testB},
+					CandidateChangedPaths: []string{"tools/tillr-drain/fixer/b.go"},
+					CheckReads:            map[string][]string{testB: {"tools/tillr-drain/fixer/"}},
+				},
+			},
+			tipRed: map[string]bool{testB: true},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case1-intersect", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || accepted || !c.TrunkAcquitted || res.TrunkAcquitted != 1 || res.Rejected != 0 {
+			t.Fatalf("settleFixerGate = (accepted=%v, acq=%v, resAcq=%d, rej=%d, err=%v), want (false, true, 1, 0, nil)", accepted, c.TrunkAcquitted, res.TrunkAcquitted, res.Rejected, err)
+		}
+		if c.TrunkFixer == nil || c.TrunkFixer.FixerID == "" || c.TrunkFixer.FixerID == fixerID {
+			t.Fatalf("c.TrunkFixer = %+v, want new fixer id != %q", c.TrunkFixer, fixerID)
+		}
+		if steps.blockedItem != fixerID || steps.blockedState != StateBlocked || steps.blockedWait.Waiter != "item:"+c.TrunkFixer.FixerID {
+			t.Fatalf("ItemState = (%q, %q, %+v), want (%q, %q, item:%s)", steps.blockedItem, steps.blockedState, steps.blockedWait, fixerID, StateBlocked, c.TrunkFixer.FixerID)
+		}
+	})
+
+	t.Run("Case 2: unpinnable whole-suite fixer narrows to two packages and resolves parent elsewhere", func(t *testing.T) {
+		f, l := passFixture(t)
+		// Create tools/tillr-drain/go.mod and package dirs so DeclarationGoSuiteFailures resolves the module path.
+		for _, dir := range []string{
+			filepath.Join(f.root, "tools", "tillr-drain", "drain"),
+			filepath.Join(f.root, "tools", "tillr-drain", "fixer"),
+		} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "go.mod"), []byte("module github.com/mschulkind-oss/tillr-drain\n\ngo 1.23\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "drain", "a.go"), []byte("package drain\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "fixer", "b.go"), []byte("package fixer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, f.root, "add", "tools/tillr-drain")
+		runGit(t, f.root, "commit", "-m", "add go.mod and packages")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		suiteID := "go-test-tillr-drain"
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{suiteID}, []string{suiteID}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		multiPkgLog := strings.Join([]string{
+			"--- FAIL: TestOwnA (0.01s)",
+			"    a_test.go:10: boom A",
+			"FAIL\tgithub.com/mschulkind-oss/tillr-drain/drain\t0.02s",
+			"--- FAIL: TestOtherB (0.01s)",
+			"    b_test.go:20: boom B",
+			"FAIL\tgithub.com/mschulkind-oss/tillr-drain/fixer\t0.02s",
+		}, "\n")
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{suiteID: "fail"},
+			},
+			outputs: map[string]string{suiteID: multiPkgLog},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case2-narrow", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || accepted || !c.TrunkAcquitted || res.Rejected != 0 {
+			t.Fatalf("settleFixerGate = (accepted=%v, acq=%v, rej=%d, err=%v), want (false, true, 0, nil)", accepted, c.TrunkAcquitted, res.Rejected, err)
+		}
+		if gotState := itemStateOf(t, f.storePath, fixerID); gotState != StateResolvedElsewhere {
+			t.Fatalf("parent fixer state = %q, want %q", gotState, StateResolvedElsewhere)
+		}
+		var scopedCount int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%' AND item_id != ? AND state = ?`, fixerID, StateInQueue).Scan(&scopedCount)
+		})
+		if scopedCount != 2 {
+			t.Fatalf("scoped fixers filed = %d, want 2", scopedCount)
+		}
+	})
+
+	t.Run("Case 3: candidate-introduced regression returns RefusalGate without splitting", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{testA: "pass"},
+				gateOutcome: GateOutcome{
+					Outcome:       GateFailed,
+					FailingChecks: []string{testB},
+				},
+			},
+			tipRed: map[string]bool{testB: false},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case3-reg", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || accepted || res.Rejected != 1 || res.RefusedSteps[RefusalGate] != 1 {
+			t.Fatalf("settleFixerGate = (accepted=%v, rej=%d, steps=%v, err=%v), want (false, 1, gate:1, nil)", accepted, res.Rejected, res.RefusedSteps, err)
+		}
+	})
+
+	t.Run("Case 4: S11 disjoint swap records signal without filing split_calls", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{testA: "pass"},
+				gateOutcome: GateOutcome{
+					Outcome:       GateFailed,
+					FailingChecks: []string{testB},
+				},
+			},
+			tipRed: map[string]bool{testB: false, testC: false},
+		}
+		l.cfg.Steps = steps
+
+		c1 := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case4-1", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var g1 GateOutcome
+		var r1 LoopResult
+		if accepted, err := l.settleFixerGate(ctx, &c1, &g1, &r1); err != nil || accepted || r1.Rejected != 1 {
+			t.Fatalf("first refusal = (%v, %d, %v)", accepted, r1.Rejected, err)
+		}
+
+		steps.gateOutcome = GateOutcome{Outcome: GateFailed, FailingChecks: []string{testC}}
+		c2 := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-case4-2", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var g2 GateOutcome
+		var r2 LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c2, &g2, &r2)
+		if err != nil || accepted || r2.Rejected != 1 {
+			t.Fatalf("second refusal = (%v, %d, %v)", accepted, r2.Rejected, err)
+		}
+		if !slices.Contains(c2.SplitSignals, "S11") {
+			t.Fatalf("c2.SplitSignals = %v, want S11", c2.SplitSignals)
+		}
+		ref := refusalOf(t, f, "run-case4-2")
+		if !slices.Contains(ref.SplitSignals, "S11") {
+			t.Fatalf("recorded refusal SplitSignals = %+v, want S11", ref)
+		}
+		var splitCallCount int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM split_calls WHERE item_id = ?`, fixerID).Scan(&splitCallCount)
+		})
+		if splitCallCount != 0 {
+			t.Fatalf("split_calls count = %d, want 0 while OQ-SP2 is open", splitCallCount)
+		}
+	})
+
+	t.Run("Store error during split filing records drain.item-fault without dropping T_new or landing", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &splitTestSteps{
+			twoPhaseFixerSteps: &twoPhaseFixerSteps{
+				recordingSteps: &recordingSteps{},
+				answers:        map[string]string{testA: "pass"},
+				gateOutcome: GateOutcome{
+					Outcome:               GateFailed,
+					FailingChecks:         []string{testB},
+					CandidateChangedPaths: []string{"tools/tillr-drain/drain/a.go"},
+					CheckReads:            map[string][]string{testB: {"tools/tillr-drain/fixer/"}},
+				},
+			},
+			tipRed: map[string]bool{testB: true},
+		}
+		l.cfg.Steps = steps
+
+		splitFixerFileHook = func(context.Context, string, []string) error {
+			return errors.New("simulated store write error")
+		}
+		t.Cleanup(func() { splitFixerFileHook = nil })
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-split-store-err", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if accepted || !errors.Is(err, errItemFaultHeld) {
+			t.Fatalf("settleFixerGate = (accepted=%v, err=%v), want (false, errItemFaultHeld)", accepted, err)
+		}
+		if gotState := itemStateOf(t, f.storePath, fixerID); gotState != StateInQueue {
+			t.Fatalf("fixer state = %q, want %q", gotState, StateInQueue)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, held := faults[fixerID]
+			if !held || !strings.Contains(fault.Detail, "simulated store write error") {
+				t.Errorf("fixer fault = %+v (held %v), want store error detail", fault, held)
+			}
+			return nil
+		})
+	})
+}

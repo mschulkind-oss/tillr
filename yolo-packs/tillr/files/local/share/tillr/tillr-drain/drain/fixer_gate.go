@@ -2,18 +2,24 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -271,6 +277,44 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 		checks = append(checks, entry)
 
 		if classified.Outcome == checkresult.Fail {
+			if !fixer.HasNamedGoTests(ids) {
+				tRef, logMap, pinnedScopes := l.extractFixerRefusalTests(ctx, *c, []string{id}, map[string]string{id: checkLog})
+				decision := fixer.ClassifyFixerRefusal(fixer.RefusalSplitInput{
+					TOwn:         ids,
+					TOwnPassed:   false,
+					TRef:         tRef,
+					PinnedScopes: pinnedScopes,
+				}, c.Worktree, forkCheckDeclID)
+				if decision.Case == fixer.RefusalSplitUnpinnableNarrowed {
+					redSHA := c.BaseSHA
+					if l.cfg.Root != "" {
+						if tip, tipErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); tipErr == nil && tip != "" {
+							redSHA = tip
+						}
+					}
+					firstID, splitErr := l.fileSplitFixers(ctx, redSHA, tRef, logMap, GateOutcome{})
+					if splitErr != nil {
+						if holdErr := l.holdItemFault(ctx, *c, ReasonSettleFailed, "split fixer filing failed: "+splitErr.Error()); holdErr != nil {
+							return nil, false, holdErr
+						}
+						return nil, false, errItemFaultHeld
+					}
+					hadFinish := gate != nil && gate.Finish != nil
+					if err := writePhase1Verdict(GateFailed, checks); err != nil {
+						return nil, false, err
+					}
+					if !hadFinish {
+						if err := l.recordPhase1GateVerdict(ctx, *c, GateFailed, totalDurationMS); err != nil {
+							return nil, false, err
+						}
+					}
+					if err := l.resolveNarrowedParentFixer(ctx, c.ItemID, firstID, "narrowed into scoped fixers (first: "+firstID+")"); err != nil {
+						return nil, false, err
+					}
+					c.TrunkAcquitted = true
+					return nil, false, nil
+				}
+			}
 			hadFinish := gate != nil && gate.Finish != nil
 			if err := writePhase1Verdict(GateFailed, checks); err != nil {
 				return nil, false, err
@@ -377,6 +421,20 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 		*gate = g
 		switch gate.Outcome {
 		case GateFailed:
+			outcome, acquitted, err := l.settleFixerPhase2Refusal(ctx, c, gate, result, phase1)
+			if err != nil {
+				return false, err
+			}
+			if outcome == GatePassedInherited {
+				gate.Outcome = GatePassedInherited
+				return true, l.finishFixerPhase2(ctx, c, gate, phase1)
+			}
+			if acquitted {
+				if gate.Finish != nil {
+					_ = gate.FinishJudgment()
+				}
+				return false, nil
+			}
 			if phase1 != nil && len(phase1.checks) > 0 {
 				verdictPath := filepath.Join(RunDir(l.cfg.Root, c.RunID), GateVerdictRecord)
 				if writeVerdict, _, err := pendingFixerVerdict(verdictPath); err == nil {
@@ -582,3 +640,423 @@ func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOut
 
 // reenablesTests reports whether the candidate removes disabled-list entries, or whether
 // the list could not be read, so the repair gate must answer before the gate verdict.
+
+// splitFixerFileHook is a test-only fault injection hook for split-fixer filing errors.
+var splitFixerFileHook func(ctx context.Context, redSHA string, failing []string) error
+
+func fixerCheckOverlapsAny(a, b []string, root string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x == y || fixerCheckOverlaps(x, y, root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (l *Loop) extractFixerRefusalTests(ctx context.Context, c Candidate, checks []string, checkLogs map[string]string) ([]string, map[string]string, []fixer.FailureScope) {
+	logs := make(map[string]string, len(checkLogs))
+	for k, v := range checkLogs {
+		logs[k] = v
+	}
+	seen := make(map[string]bool, len(checks))
+	var tRef []string
+	add := func(id, logPath string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		tRef = append(tRef, id)
+		if logPath != "" && logs[id] == "" {
+			logs[id] = logPath
+		}
+	}
+	for _, id := range checks {
+		if _, ok := fixer.ParseGoTestSelector(id); ok {
+			add(id, logs[id])
+			continue
+		}
+		logPath := logs[id]
+		if (strings.HasPrefix(id, "go-test") || id == goAffectedCheckID) && logPath != "" && c.Worktree != "" {
+			pinned := gatespans.DeclarationGoSuiteFailures(ctx, l.cfg.LaneRoot, c.Worktree, id, gatespans.HeavyDeclaration{}, gatespans.HeavyCheck{
+				CheckID: id,
+				Result:  "fail",
+				LogRef:  logPath,
+				LogPath: logPath,
+			})
+			allGo := len(pinned) > 0
+			for _, chk := range pinned {
+				if _, ok := fixer.ParseGoTestSelector(chk.CheckID); !ok {
+					allGo = false
+					break
+				}
+			}
+			if allGo {
+				for _, chk := range pinned {
+					lp := chk.LogRef
+					if lp == "" {
+						lp = chk.LogPath
+					}
+					if lp == "" {
+						lp = logPath
+					}
+					add(chk.CheckID, lp)
+				}
+				continue
+			}
+		}
+		add(id, logPath)
+	}
+	if len(tRef) == 0 {
+		return nil, logs, nil
+	}
+	allPinned := true
+	inputs := make([]fixer.FailureInput, 0, len(tRef))
+	for _, id := range tRef {
+		if _, ok := fixer.ParseGoTestSelector(id); !ok {
+			allPinned = false
+		}
+		var logText string
+		if lp := logs[id]; lp != "" {
+			if raw, err := os.ReadFile(lp); err == nil {
+				logText = string(raw)
+			}
+		}
+		inputs = append(inputs, fixer.FailureInput{CheckID: id, LogText: logText})
+	}
+	var pinnedScopes []fixer.FailureScope
+	if allPinned {
+		pinnedScopes = fixer.GroupFailureScopes(inputs)
+	}
+	return tRef, logs, pinnedScopes
+}
+
+func (l *Loop) priorFixerRefusalCases(ctx context.Context, itemID string) []string {
+	if l.cfg.Store == "" || itemID == "" {
+		return nil
+	}
+	var payloadRaw string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT payload FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.step') = ? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, itemID, RefusalGate,
+		).Scan(&payloadRaw)
+	}); err != nil || payloadRaw == "" {
+		return nil
+	}
+	var body struct {
+		FailingChecks []string `json:"failing_checks"`
+		Checks        []struct {
+			CheckID string `json:"check_id"`
+			Result  string `json:"result"`
+		} `json:"checks"`
+	}
+	if json.Unmarshal([]byte(payloadRaw), &body) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range body.FailingChecks {
+		add(id)
+	}
+	for _, chk := range body.Checks {
+		if chk.Result == string(checkresult.Fail) {
+			add(chk.CheckID)
+		}
+	}
+	return out
+}
+
+func (l *Loop) checkNewCasesOnTip(ctx context.Context, c Candidate, tNew []string, checkLogs map[string]string) (map[string]bool, string, map[string]string, string, error) {
+	onTip := make(map[string]bool, len(tNew))
+	tipLogs := make(map[string]string, len(checkLogs))
+	for k, v := range checkLogs {
+		tipLogs[k] = v
+	}
+	tip := c.BaseSHA
+	if l.cfg.Root != "" {
+		if t, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()); err == nil && t != "" {
+			tip = t
+		}
+	}
+	var remaining []string
+	for _, id := range tNew {
+		openID, err := l.openFixerFor(ctx, []string{id})
+		if err == nil && openID != "" && openID != c.ItemID {
+			onTip[id] = true
+			continue
+		}
+		remaining = append(remaining, id)
+	}
+	if len(remaining) == 0 || tip == "" {
+		return onTip, tip, tipLogs, "", nil
+	}
+	if replay, ok := l.cfg.Steps.(ReplayStep); ok {
+		out, _, err := l.judgeTrunkChecks(ctx, replay, c, tip, remaining, true)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, errRestartPending) || cleanupLost(err) {
+				return nil, tip, tipLogs, "", err
+			}
+			return onTip, tip, tipLogs, err.Error(), nil
+		}
+		if !out.Known {
+			detail := out.Detail
+			if detail == "" {
+				detail = fmt.Sprintf("replay on %s gave no verdict", shortSHA(tip))
+			}
+			return onTip, tip, tipLogs, detail, nil
+		}
+		for _, id := range remaining {
+			onTip[id] = slices.Contains(out.Red, id)
+		}
+		tipLogs = preferReplayCheckLogs(tipLogs, out.CheckLogs)
+		return onTip, tip, tipLogs, "", nil
+	}
+	if reqStep, ok := l.cfg.Steps.(RequiredCheckStep); ok && l.cfg.Root != "" {
+		workBase := l.cfg.LaneRoot
+		if workBase == "" {
+			workBase = filepath.Join(l.cfg.Root, ".tillr", "lanes")
+		}
+		_ = os.MkdirAll(workBase, 0o755)
+		work, err := os.MkdirTemp(workBase, "split-tip-")
+		if err == nil {
+			_ = os.RemoveAll(work)
+			if addErr := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+				_, wtErr := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
+				return wtErr
+			}); addErr == nil {
+				defer func() {
+					_ = l.removeRevertTree(work)
+				}()
+				for _, id := range remaining {
+					if !strings.HasPrefix(id, goTestPrefix) && !fixerHeavyDeclaration(work, id) {
+						continue
+					}
+					chk, jerr := reqStep.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), work, id, "")
+					if jerr != nil {
+						continue
+					}
+					switch chk.Result {
+					case string(checkresult.Fail):
+						onTip[id] = true
+						if chk.LogRef != "" {
+							tipLogs[id] = chk.LogRef
+						} else if chk.LogPath != "" {
+							tipLogs[id] = chk.LogPath
+						}
+					case string(checkresult.Pass):
+						onTip[id] = false
+					}
+				}
+			}
+		}
+	}
+	return onTip, tip, tipLogs, "", nil
+}
+
+func (l *Loop) resolveNarrowedParentFixer(ctx context.Context, fixerID, resolvesViaItemID, reason string) error {
+	if l.cfg.Store == "" || fixerID == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		r := tx.Reader()
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, fixerID).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if finishedState(declared.Parsed, state) {
+			return nil
+		}
+		resolvesVia := "commit:" + shortSHA(fixerID)
+		if resolvesViaItemID != "" {
+			resolvesVia = "item:" + resolvesViaItemID
+		}
+		_, err = item.SetStateWithReceipt(ctx, tx, fixerID, StateResolvedElsewhere, at, item.MoveReceipt{
+			Reason:      reason,
+			By:          Utility,
+			ResolvesVia: resolvesVia,
+		})
+		return err
+	})
+}
+
+func (l *Loop) fileSplitFixers(ctx context.Context, redSHA string, failing []string, checkLogs map[string]string, gate GateOutcome) (string, error) {
+	if splitFixerFileHook != nil {
+		if err := splitFixerFileHook(ctx, redSHA, failing); err != nil {
+			return "", err
+		}
+	}
+	gate.FailingChecks = failing
+	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, checkLogs)
+	return l.routeTrunkFixer(ctx, redSHA, failing, gate, "", "")
+}
+
+func (l *Loop) settleFixerPhase2Refusal(ctx context.Context, c *Candidate, gate *GateOutcome, result *LoopResult, phase1 *fixerPhase1Outcome) (string, bool, error) {
+	tOwn, err := l.fixerNamedChecks(ctx, c.ItemID)
+	if err != nil {
+		return "", false, err
+	}
+	tRef, checkLogs, pinnedScopes := l.extractFixerRefusalTests(ctx, *c, gate.FailingChecks, gate.CheckLogs)
+	tOwnPassed := !fixerCheckOverlapsAny(tOwn, tRef, c.Worktree)
+	tNew := fixer.SubtractOwnChecks(tRef, tOwn, c.Worktree, forkCheckDeclID)
+	priorCases := l.priorFixerRefusalCases(ctx, c.ItemID)
+
+	// Case 2: Unpinnable-to-pinnable narrowing across two or more packages or signatures.
+	if !fixer.HasNamedGoTests(tOwn) && len(pinnedScopes) >= 2 {
+		decision := fixer.ClassifyFixerRefusal(fixer.RefusalSplitInput{
+			TOwn:              tOwn,
+			TOwnPassed:        tOwnPassed,
+			TRef:              tRef,
+			PriorRefusalCases: priorCases,
+			PinnedScopes:      pinnedScopes,
+		}, c.Worktree, forkCheckDeclID)
+		if decision.Case == fixer.RefusalSplitUnpinnableNarrowed {
+			redSHA := c.BaseSHA
+			if l.cfg.Root != "" {
+				if tip, tipErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); tipErr == nil && tip != "" {
+					redSHA = tip
+				}
+			}
+			firstID, splitErr := l.fileSplitFixers(ctx, redSHA, tRef, checkLogs, *gate)
+			if splitErr != nil {
+				if holdErr := l.holdItemFault(ctx, *c, ReasonSettleFailed, "split fixer filing failed: "+splitErr.Error()); holdErr != nil {
+					return "", false, holdErr
+				}
+				return "", false, errItemFaultHeld
+			}
+			if phase1 != nil && len(phase1.checks) > 0 && l.cfg.Root != "" {
+				verdictPath := filepath.Join(RunDir(l.cfg.Root, c.RunID), GateVerdictRecord)
+				if writeVerdict, _, vErr := pendingFixerVerdict(verdictPath); vErr == nil {
+					_ = writeVerdict(GateFailed, phase1.checks)
+				}
+			}
+			if err := l.resolveNarrowedParentFixer(ctx, c.ItemID, firstID, "narrowed into scoped fixers (first: "+firstID+")"); err != nil {
+				return "", false, err
+			}
+			c.TrunkAcquitted = true
+			return "", true, nil
+		}
+	}
+
+	var onTip map[string]bool
+	var redSHA string
+	var tipLogs map[string]string
+	var unjudged string
+	if tOwnPassed && len(tNew) > 0 {
+		var tipErr error
+		onTip, redSHA, tipLogs, unjudged, tipErr = l.checkNewCasesOnTip(ctx, *c, tNew, checkLogs)
+		if tipErr != nil {
+			return "", false, tipErr
+		}
+	}
+
+	decision := fixer.ClassifyFixerRefusal(fixer.RefusalSplitInput{
+		TOwn:              tOwn,
+		TOwnPassed:        tOwnPassed,
+		TRef:              tRef,
+		NewCasesOnTip:     onTip,
+		PriorRefusalCases: priorCases,
+		PinnedScopes:      pinnedScopes,
+	}, c.Worktree, forkCheckDeclID)
+
+	switch decision.Case {
+	case fixer.RefusalSplitPreExisting:
+		splitLogs := preferReplayCheckLogs(checkLogs, tipLogs)
+		firstID, splitErr := l.fileSplitFixers(ctx, redSHA, decision.NewCases, splitLogs, *gate)
+		if splitErr != nil {
+			if holdErr := l.holdItemFault(ctx, *c, ReasonSettleFailed, "split fixer filing failed: "+splitErr.Error()); holdErr != nil {
+				return "", false, holdErr
+			}
+			return "", false, errItemFaultHeld
+		}
+		changedPaths := gate.CandidateChangedPaths
+		if len(changedPaths) == 0 {
+			changedPaths = gate.SuspectPaths
+		}
+		if len(changedPaths) == 0 {
+			changedPaths = c.CandidateChangedPaths
+		}
+		if len(changedPaths) == 0 && c.BaseSHA != "" && c.Worktree != "" {
+			if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+				var pErr error
+				changedPaths, pErr = ps.changedPaths(*c)
+				if pErr != nil {
+					return "", false, pErr
+				}
+			}
+		}
+		checkReads := gate.CheckReads
+		if checkReads == nil {
+			checkReads = gate.CheckWatches
+		}
+		intersecting := intersectingRedPaths(decision.NewCases, checkReads, changedPaths)
+		if len(intersecting) == 0 && len(changedPaths) > 0 {
+			if err := l.promoteVerdictPassInherited(ctx, *c, redSHA, decision.NewCases); err != nil {
+				return "", false, err
+			}
+			l.reportf("loop: %s acquitted as pass-inherited after splitting pre-existing %s to %s\n",
+				c.ItemID, strings.Join(decision.NewCases, ", "), firstID)
+			return GatePassedInherited, false, nil
+		}
+		if err := l.recordTrunkRefusal(ctx, *c, redSHA, decision.NewCases, firstID); err != nil {
+			return "", false, err
+		}
+		reason := "trunk-already-red: " + strings.Join(decision.NewCases, ", ")
+		if len(intersecting) > 0 {
+			reason += " (fixer " + firstID + "; paths: " + strings.Join(intersecting, ", ") + ")"
+		} else {
+			reason += " (fixer " + firstID + ")"
+		}
+		if err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + firstID, Reason: reason}); err != nil {
+			return "", false, err
+		}
+		c.TrunkAcquitted = true
+		c.TrunkFixer = &trunkFixerHold{
+			FixerID:       firstID,
+			RedSHA:        redSHA,
+			FailingChecks: append([]string(nil), decision.NewCases...),
+		}
+		l.mu.Lock()
+		result.TrunkAcquitted++
+		l.mu.Unlock()
+		return "", true, nil
+
+	case fixer.RefusalSplitDisjointSwapS11:
+		c.FailingChecks = append([]string(nil), tRef...)
+		if !slices.Contains(c.SplitSignals, "S11") {
+			c.SplitSignals = append(c.SplitSignals, "S11")
+		}
+		return "", false, nil
+
+	case fixer.RefusalSplitCandidateRegression:
+		c.FailingChecks = append([]string(nil), tRef...)
+		if unjudged != "" {
+			c.RefusalDetail = strings.TrimSpace(c.RefusalDetail + " trunk replay could not judge: " + unjudged)
+		}
+		return "", false, nil
+	}
+	c.FailingChecks = append([]string(nil), tRef...)
+	return "", false, nil
+}
