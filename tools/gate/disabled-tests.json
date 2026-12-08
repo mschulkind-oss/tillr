@@ -121,16 +121,6 @@
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
     },
     {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestApplyDefaultCriteriaOnNonLandingStore",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestCompanionPlanSyncPersistsAndValidatesTrunkRepair",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
-    },
-    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestDecidedDesignNoChangeClosureIsNotReopenedUntilDocChanges",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
@@ -139,21 +129,6 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestFileRequestRefusesBeforeWriting/two-lines",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestRecordAndPromoteOutsideWorkWithEditSeat",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestResolveWorkflowsDirCheckoutToolsInstallRoot",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestSupersedeCriterionRefusals/validation_and_state_refusals",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestSyncCharterFromTrunkRef",
@@ -189,11 +164,6 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestTrunkRepairSchemaMigrationDefaultsExistingToFalse",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestWorkingMethodReportsUniquePerRunAndEntry",
-      "source": "trunk-proof",
-      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestWorkingMethodsSettings",
