@@ -447,7 +447,7 @@ func TestExecTimesOutACommandThatOutlivesItsBound(t *testing.T) {
 	laneRoot := filepath.Join(dir, "lanes")
 	pidFile := filepath.Join(dir, "pid")
 	req := base("run_001", "sh", "-c", "echo $$ > "+pidFile+"; sleep 30")
-	req.TimeoutMS = 300
+	req.TimeoutMS = 5000
 	code, out := execFace(t, db, laneRoot, envelope(t, "run.request", "req-1", req))
 	if code != 124 {
 		t.Fatalf("exec exited %d, want 124: %s", code, out)
@@ -470,6 +470,8 @@ func TestExecTimesOutACommandThatOutlivesItsBound(t *testing.T) {
 	// Wait for the state, not for a duration: the process must be gone, and the
 	// bound is on how long the test is willing to wait for that event.
 	deadline := time.Now().Add(hangGuard)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		if !proctest.Alive(t, pid) {
 			return
@@ -477,7 +479,7 @@ func TestExecTimesOutACommandThatOutlivesItsBound(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the timed-out run's process %d is still alive", pid)
 		}
-		time.Sleep(20 * time.Millisecond)
+		<-ticker.C
 	}
 }
 
