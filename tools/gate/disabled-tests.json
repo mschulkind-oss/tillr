@@ -206,79 +206,14 @@
       "failed_on": "d545fa21bbf995ca0a7e7363418392c352cbfa1f"
     },
     {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestJudgeIntakeRefusalsAreAtomic/evidence",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
       "source": "trunk-proof",
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestMechanicFilingCoalescesAndRecordsDedupKey",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestOrderExportFaceIsRemoved",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestCLITriageProvenanceAndDedupKey",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestFaceFilesTheWords",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestScheduleCLIRequestScheduleShowListAndApplyRoundTrip",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSeedRefusalNamesSync",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestStampAuditCLIFlagsAndRefusals",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncDoesNotHoldWriteLockDuringVantageIndex",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapScopeRefusesInvalidPathsWithoutWrites",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
-    },
-    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncSettingsRoadmapsLimitsImportsAndReportsSkippedBlocks",
       "source": "trunk-proof",
       "failed_on": "ba876ad0a432732ce6e6ce57b6b7b5b4eec1b350"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestTracedSyncChildReportsItsBusyFailureBeforeExit",
-      "source": "trunk-proof",
-      "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestVerdictRecordRejectsNullPayloadWithEvaluatorFlags",
