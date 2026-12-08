@@ -288,10 +288,44 @@ func cmdFormat(args []string) int {
 		}
 	}()
 
-	listing, err := exec.Command("git", "ls-files", "-z", "--", "tools/*.go", "yolo-packs/tillr/files/local/share/tillr/*.go").Output()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "format: git ls-files: %v\n", err)
+	type lsResult struct {
+		out []byte
+		err error
+	}
+	lsCh := make(chan lsResult, 1)
+	go func() {
+		out, err := exec.Command("git", "ls-files", "-s", "-z", "--", "tools/*.go", "yolo-packs/tillr/files/local/share/tillr/*.go").Output()
+		lsCh <- lsResult{out: out, err: err}
+	}()
+
+	diffCh := make(chan lsResult, 1)
+	go func() {
+		out, err := exec.Command("git", "diff-files", "--name-only", "-z", "--", "tools/*.go", "yolo-packs/tillr/files/local/share/tillr/*.go").Output()
+		diffCh <- lsResult{out: out, err: err}
+	}()
+
+	lsRes := <-lsCh
+	if lsRes.err != nil {
+		fmt.Fprintf(os.Stderr, "format: git ls-files: %v\n", lsRes.err)
 		return 1
+	}
+	diffRes := <-diffCh
+	dirtyInWT := make(map[string]bool)
+	if diffRes.err == nil {
+		raw := diffRes.out
+		for len(raw) > 0 {
+			var entry []byte
+			if idx := bytes.IndexByte(raw, 0); idx >= 0 {
+				entry = raw[:idx]
+				raw = raw[idx+1:]
+			} else {
+				entry = raw
+				raw = nil
+			}
+			if len(entry) > 0 {
+				dirtyInWT[string(entry)] = true
+			}
+		}
 	}
 
 	dirOK := map[string]bool{
@@ -309,7 +343,15 @@ func cmdFormat(args []string) int {
 		return ok
 	}
 
-	var candidates []string
+	type candidate struct {
+		path      string
+		digest    [32]byte
+		hasDigest bool
+	}
+	var candidates []candidate
+	var diskIdxs []int
+	seenPath := make(map[string]int)
+	listing := lsRes.out
 	for len(listing) > 0 {
 		var rawEntry []byte
 		if idx := bytes.IndexByte(listing, 0); idx >= 0 {
@@ -322,7 +364,12 @@ func cmdFormat(args []string) int {
 		if len(rawEntry) == 0 {
 			continue
 		}
-		path := string(rawEntry)
+		tab := bytes.IndexByte(rawEntry, '\t')
+		if tab < 0 {
+			continue
+		}
+		meta := string(rawEntry[:tab])
+		path := string(rawEntry[tab+1:])
 		if !strings.HasSuffix(path, ".go") {
 			continue
 		}
@@ -339,84 +386,132 @@ func cmdFormat(args []string) int {
 		if !cleanAncestors(dir) {
 			continue
 		}
-		candidates = append(candidates, path)
+
+		sp1 := strings.IndexByte(meta, ' ')
+		if sp1 < 0 {
+			continue
+		}
+		mode := meta[:sp1]
+		rest := meta[sp1+1:]
+		sp2 := strings.IndexByte(rest, ' ')
+		if sp2 < 0 {
+			continue
+		}
+		oid := rest[:sp2]
+		stage := rest[sp2+1:]
+
+		if prevIdx, dup := seenPath[path]; dup {
+			if candidates[prevIdx].hasDigest {
+				candidates[prevIdx].hasDigest = false
+				diskIdxs = append(diskIdxs, prevIdx)
+			}
+			continue
+		}
+
+		needDisk := diffRes.err != nil || dirtyInWT[path] || stage != "0"
+		if !needDisk {
+			if mode != "100644" && mode != "100755" {
+				continue
+			}
+			var d [32]byte
+			var decoded bool
+			if len(oid) == 40 {
+				if rawOID, err := hex.DecodeString(oid); err == nil && len(rawOID) == 20 {
+					copy(d[:20], rawOID)
+					copy(d[20:], "git-blob-v1\x00")
+					decoded = true
+				}
+			} else if len(oid) == 64 {
+				d = sha256.Sum256([]byte("git-blob-sha256:" + oid))
+				decoded = true
+			}
+			if decoded {
+				seenPath[path] = len(candidates)
+				candidates = append(candidates, candidate{path: path, digest: d, hasDigest: true})
+				continue
+			}
+		}
+
+		seenPath[path] = len(candidates)
+		diskIdxs = append(diskIdxs, len(candidates))
+		candidates = append(candidates, candidate{path: path})
 	}
 
 	if len(candidates) == 0 {
 		return 0
 	}
 
-	digests := make([][32]byte, len(candidates))
-	valid := make([]bool, len(candidates))
-	workers := runtime.GOMAXPROCS(0)
-	if workers < 2 {
-		workers = 2
-	}
-	if workers > 8 {
-		workers = 8
-	}
-	if workers > len(candidates) {
-		workers = len(candidates)
-	}
+	if len(diskIdxs) > 0 {
+		workers := runtime.GOMAXPROCS(0)
+		if workers < 2 {
+			workers = 2
+		}
+		if workers > 8 {
+			workers = 8
+		}
+		if workers > len(diskIdxs) {
+			workers = len(diskIdxs)
+		}
 
-	var nextIdx int
-	var idxMu sync.Mutex
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			h := sha256.New()
-			buf := make([]byte, 32*1024)
-			var sumBuf [32]byte
-			for {
-				idxMu.Lock()
-				start := nextIdx
-				end := start + 32
-				if end > len(candidates) {
-					end = len(candidates)
-				}
-				nextIdx = end
-				idxMu.Unlock()
-				if start >= end {
-					return
-				}
-				for i := start; i < end; i++ {
-					fsPath := filepath.FromSlash(candidates[i])
-					st, err := os.Lstat(fsPath)
-					if err != nil || !st.Mode().IsRegular() {
-						continue
+		var nextIdx int
+		var idxMu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				h := sha256.New()
+				buf := make([]byte, 32*1024)
+				var sumBuf [32]byte
+				for {
+					idxMu.Lock()
+					start := nextIdx
+					end := start + 32
+					if end > len(diskIdxs) {
+						end = len(diskIdxs)
 					}
-					f, err := os.Open(fsPath)
-					if err != nil {
-						continue
+					nextIdx = end
+					idxMu.Unlock()
+					if start >= end {
+						return
 					}
-					h.Reset()
-					_, err = io.CopyBuffer(h, f, buf)
-					_ = f.Close()
-					if err != nil {
-						continue
+					for i := start; i < end; i++ {
+						cIdx := diskIdxs[i]
+						fsPath := filepath.FromSlash(candidates[cIdx].path)
+						st, err := os.Lstat(fsPath)
+						if err != nil || !st.Mode().IsRegular() {
+							continue
+						}
+						f, err := os.Open(fsPath)
+						if err != nil {
+							continue
+						}
+						h.Reset()
+						_, err = io.CopyBuffer(h, f, buf)
+						_ = f.Close()
+						if err != nil {
+							continue
+						}
+						sum := h.Sum(sumBuf[:0])
+						copy(candidates[cIdx].digest[:], sum)
+						candidates[cIdx].hasDigest = true
 					}
-					sum := h.Sum(sumBuf[:0])
-					copy(digests[i][:], sum)
-					valid[i] = true
 				}
-			}
-		}()
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 
 	files := make([]string, 0, len(candidates))
 	groups := make(map[[32]byte][]string, len(candidates)/2+1)
 	fileDigest := make(map[string][32]byte, len(candidates))
-	for i, path := range candidates {
-		if !valid[i] {
+	for _, c := range candidates {
+		if !c.hasDigest {
 			continue
 		}
-		d := digests[i]
-		groups[d] = append(groups[d], path)
-		files = append(files, path)
-		fileDigest[path] = d
+		groups[c.digest] = append(groups[c.digest], c.path)
+		files = append(files, c.path)
+		fileDigest[c.path] = c.digest
 	}
 
 	if len(files) == 0 {
