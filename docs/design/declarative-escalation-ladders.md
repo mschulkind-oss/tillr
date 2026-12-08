@@ -56,7 +56,7 @@ vantage:
 
 To prevent retry semantics from colliding across layers ([`D-DEL1`](#D-DEL1)), three distinct mechanisms stay separate:
 
-1. **Verdict-driven iteration (`[check]`, owned by P1 [`declarative-review-loops.md`](./declarative-review-loops.md)):** Quality/review/compliance cycles where a deterministic check fails on the artifact (`exit != 0`) and returns to the worker with findings, bounded by `max_iterations` and `on_stall`.
+1. **Verdict-driven iteration (`[check]`, owned by P1 [`declarative-review-loops.md`](./declarative-review-loops.md)):** Quality/review/compliance cycles where a deterministic check fails on the artifact (`exit != 0`) and returns to the worker with findings, bounded by convergence witness (`(stage_id, input_digest)` / `finding_key`), `watch.oscillation_pairs`, and `on_stall` (with no worker round-count ceiling per [`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)).
 2. **Transient failure retry (`[retry]`, owned here):** Orchestrator-classified transient step/hook/external-call infrastructure failures (HTTP 5xx, stream idle timeout, exit `75` `EX_TEMPFAIL`, temporary lock contention). Bounded by `max_attempts` (default `3`) and `backoff` (default `["10s", "30s", "90s"]`), with an explicit `on_exhausted` disposition:
    - `"escalate:<rung>"` — routes onto a declared escalation rung (default for required steps);
    - `"hold:<hold_id>"` — parks the item on a declared hold with a live clearing handler;
