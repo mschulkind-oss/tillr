@@ -574,7 +574,9 @@
       ],
       "tools/tillr-roll/": [
         "TestCheckDeclarationsCoverSelectionInputs",
-        "TestEdgesFileHonestAndEnvRead"
+        "TestEdgesFileHonestAndEnvRead",
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestSelectionRules"
       ],
       "tools/tillr-run/": [
         "TestCheckDeclarationsCoverSelectionInputs",
@@ -691,6 +693,7 @@
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-roll/": [
+        "TestDrainNameParity",
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],

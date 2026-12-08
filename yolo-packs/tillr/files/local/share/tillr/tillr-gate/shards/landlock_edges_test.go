@@ -114,6 +114,30 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			activeTests: []string{"TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"},
 			wantRO:      shardsWantRO,
 		},
+		{
+			name:        "tillr-gate/goaffected narrowed to TestSelectionRules reads tools/tillr-roll",
+			importPath:  "github.com/mschulkind-oss/tillr-gate/goaffected",
+			activeTests: []string{"TestSelectionRules"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-roll"),
+			},
+		},
+		{
+			name:        "tillr-gate/goaffected narrowed to TestOverBudgetPackageRunsTargetedTestsPreMerge reads tools/tillr-roll",
+			importPath:  "github.com/mschulkind-oss/tillr-gate/goaffected",
+			activeTests: []string{"TestOverBudgetPackageRunsTargetedTestsPreMerge"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-roll"),
+			},
+		},
+		{
+			name:        "tillr-gate/shards narrowed to TestDrainNameParity reads tools/tillr-roll",
+			importPath:  "github.com/mschulkind-oss/tillr-gate/shards",
+			activeTests: []string{"TestDrainNameParity"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-roll"),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, ok := graph.PkgInfo[tc.importPath]
