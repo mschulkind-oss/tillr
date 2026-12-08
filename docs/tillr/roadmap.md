@@ -589,6 +589,13 @@ person who did not need to be asked.
   per-run cgroup v2 subtrees with hard `pids.max` caps (Task `s5`) waits on
   [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
 
+- [Forbid raw `syscall.Kill` and `unix.Kill` outside `procgroup` and `proctest`](../design/forbid-raw-kill-outside-procgroup.md)
+  ([build plan](../design/forbid-raw-kill-outside-procgroup-plan.md)): replaces the regex-only
+  production scan in `tools/tillr/procgroup` with a Go AST scanner covering both production and
+  `*_test.go` files under `tools/` for `syscall.Kill` and `unix.Kill`, adds
+  `proctest.SignalOwned`, and migrates all 17 offending test files under `tools/` to `procgroup`
+  or `proctest` (`rk1` and `rk2`, zero open-question waits).
+
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
   ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb5` are
   unblocked after [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
