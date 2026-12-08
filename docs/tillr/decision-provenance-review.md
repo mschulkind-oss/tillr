@@ -3,15 +3,15 @@ title: "Who made the decisions recorded in the tillr designs, and which of them 
 status: in-review
 stage: DESIGN
 tags: [tillr, review, provenance, decisions, design]
-summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the seven questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
-next: "The owner answers the seven open questions (OQ-PR9 to OQ-PR11, OQ-PR15, OQ-PR16, OQ-PR18 and OQ-PR19); OQ-PR6 and OQ-PR7 were settled on 2026-12-07. All prior settled work owned by this document — including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) — is built."
+summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the six questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
+next: "The owner answers the six open questions (OQ-PR10, OQ-PR11, OQ-PR15, OQ-PR16, OQ-PR18 and OQ-PR19); OQ-PR6, OQ-PR7, and OQ-PR9 were settled on 2026-12-07. All prior settled work owned by this document — including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) — is built."
 depends-on:
   - ../design/tillr-queue-mirrors-designs.md
 ---
 
 # Who made the decisions recorded in the tillr designs, and which of them the owner should now rule on
 
-**Status:** Awaiting the owner's rulings on seven open questions. Fifteen are settled in
+**Status:** Awaiting the owner's rulings on six open questions. Sixteen are settled in
 [the ledger](#decision-ledger), whose Built column says what each ruling still owes. All
 prior settled work owned by this document is built: the [Section 6](#6-how-this-stops-happening)
 provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)
@@ -26,18 +26,18 @@ provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate
 **Why it matters.** A decision that changes the owner's documents, repository, spend, models
 or what the owner sees is the owner's to make. Several were made by agents and built on.
 
-**The shape.** [Seven open questions](#2-questions-for-the-owner), hardest to undo first;
+**The shape.** [Six open questions](#2-questions-for-the-owner), hardest to undo first;
 then [the rule from here on](#6-how-this-stops-happening).
 
 **Cost.** Reading time. An answer that keeps today's behavior costs nothing more; one that
 changes it becomes work.
 
-**Start at:** [OQ-PR9](#OQ-PR9).
+**Start at:** [OQ-PR10](#OQ-PR10).
 
-**Needs your ruling:** [OQ-PR9](#OQ-PR9), [OQ-PR10](#OQ-PR10), [OQ-PR11](#OQ-PR11),
+**Needs your ruling:** [OQ-PR10](#OQ-PR10), [OQ-PR11](#OQ-PR11),
 [OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), [OQ-PR18](#OQ-PR18), [OQ-PR19](#OQ-PR19) (plus the
 designer's decisions `D-PR1` to `D-PR4` in [the ledger](#decision-ledger), which the owner may
-overturn). ([OQ-PR6](#OQ-PR6) and [OQ-PR7](#OQ-PR7) were settled by the owner on 2026-12-07.)
+overturn). ([OQ-PR6](#OQ-PR6), [OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled by the owner on 2026-12-07.)
 
 **Reads with:** [the queue mirrors the roadmap's designs](../design/tillr-queue-mirrors-designs.md),
 whose [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1) settles the hidden item
@@ -83,31 +83,7 @@ closed on that quote, and any other stays open.
 ([OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1)), and the pack's second copy of
 every tillr program ([OQ-SH2](../design/tillr-selfhosted-build.md#OQ-SH2)).
 
-1. 💬 **OQ-PR9: Should renaming a heading in your roadmap be able to change the queue?**
-
-   A roadmap heading that starts with `Icebox` or `Exploration` parks the designs linked under
-   it (`parkedSections` in [`sync.go`](../../tools/tillr-item/item/sync.go)), so renaming
-   "Exploration" changes the queue and `tillr item sync` prints nothing about it. A design's
-   `stage` and `status` fields likewise decide whether tillr reports that the design owes
-   work. You ruled on the Icebox ("icebox items should be loaded too, marked blocked for
-   icebox", 2026-11-18). The `Exploration` heading, and a heading acting as a switch at all,
-   are agents' choices.
-
-   - **A — All of them stay switches.** Nothing changes. A rename or a header edit goes on
-     changing the queue silently.
-   - **B — Fewer switches, and sync says what it did.** Only the `Icebox` heading and the
-     `stage` field act. Every sync lists each design it parked or loaded and the word that
-     made it.
-
-   <!-- vantage: question id=OQ-PR9 leaning="B: your rulings of 2026-11-18 need only Icebox and the stage word, and sync should say what each word made it do." -->
-
-   _Leaning:_ B: your rulings of 2026-11-18 need only Icebox and the stage word, and sync should say what each word made it do.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-PR10: Should there be a way to queue work that has no document?**
+1. 💬 **OQ-PR10: Should there be a way to queue work that has no document?**
 
    You think of a small chore and want it in the queue without writing a design. Tracked queue
    files enter only by being written in a document (`tillr item seed` refuses and points at
@@ -286,6 +262,7 @@ answers one of the nine open questions.
 | <a id="OQ-PR6"></a>[OQ-PR6](#OQ-PR6) | **Owner ruling:** The `plan` and `verify` seats stay as set in the seat-profile assignments. The owner took option A: *"A: every other seat follows what you said, and these two are the only picks you did not state."* | 2026-12-07 | [Section 2](#2-questions-for-the-owner) | Yes (current policy tiers kept) |
 | <a id="OQ-PR7"></a>[OQ-PR7](#OQ-PR7) | **Owner ruling:** When a model provider refuses work on quota, work waits by default rather than failing over unasked, while allowing spillover/failover to be configured via a custom policy: *"by default it waits, but configurable otherwise with a custom policy somehow."* | 2026-12-07 | [Seat profiles](../design/tillr-seat-profiles.md#OQ-DSP2) | Yes (waits by default per [`D-JL26`](../reference/tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26); configurable via ordered `--profiles` / layered config) |
 | <a id="OQ-PR8"></a>[OQ-PR8](#OQ-PR8) | **Owner ruling:** An unanswered question holds only the work that depends on its answer; the other steps of the design are built, and the owner accepts that an answer may cause some of that work to be redone. The owner took option B on 2026-11-27: *"B: today a step waits on a question that is not about it."* (*"B — Only what the question touches waits. The steps that name the question wait, and the other four are built. If your answer changes something they assumed, that work is redone."*) | 2026-11-27 | [Per-step question holds](../reference/tillr-per-step-question-holds.md) | Yes (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb` in `companion_plan.go`, `companion_sync.go` and `plan.go`) |
+| <a id="OQ-PR9"></a>[OQ-PR9](#OQ-PR9) | **Owner ruling:** Only the `Icebox` heading and a design's `stage` field act as sync switches (retiring `Exploration` as a heading switch), and every `tillr item sync` lists each design it parked or loaded along with the word that triggered it: *"B: your rulings of 2026-11-18 need only Icebox and the stage word, and sync should say what each word made it do."* | 2026-12-07 | [Section 2](#2-questions-for-the-owner) | No (retire `Exploration` from `parkedSections` in [`sync.go`](../../tools/tillr-item/item/sync.go) and report parked/loaded designs and triggering words in `tillr item sync`) |
 | OQ-PR12 | **Owner ruling:** Comments on a design in Vantage become work for that document's design agent, and while that comment work is open, unstarted steps of that design wait. The owner took option A: *"A: comment work closes quickly, and building on a design you have just objected to wastes runs."* | 2026-11-20 | [Designer sessions](../reference/tillr-designer-sessions.md) | Yes |
 | OQ-PR13 | **Owner ruling:** *"database only."* The hand-dragged queue order lives only in the store (`.tillr/state.db`), never in a tracked file. | 2026-11-20 | [Observatory actions](../reference/observatory-actions.md) | Yes: no tracked order file or setting remains, and `retired_order.go` in the drain retires an in-flight order record without landing it |
 | <a id="OQ-PR14"></a>[OQ-PR14](#OQ-PR14) | **Owner ruling:** No cheap model rewrites wording inside the owner's human-read design documents; prose shaping happens only on tillr's side or inside the agent-only companion `<topic>-plan.md`. The owner took option B: *"B, already settled by [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them."* | 2026-11-20 | [Section 2](#2-questions-for-the-owner) | Yes (`b21feee7` removed `[prose] rewrite = true` from `.tillr.toml`) |

@@ -42,7 +42,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
-| Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 56 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
@@ -183,7 +182,7 @@ and judgment:
 
 2. [Who chooses an item's seat, and what the plan step is for](../design/tillr-plan-step-and-seat-selection.md):
    replaces the upfront plan step and the restart after a failed verify
-   ([`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) open for owner ruling).
+   ([`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) settled 2026-12-07 on Option B, unblocking `subagent-policy-and-enforcement`).
 
 3. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
    items through the planned workflow so cheap models handle bounded mechanical steps and spend
