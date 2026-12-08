@@ -130,11 +130,6 @@
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
     },
     {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestSyncFromValidation/item-a,item-b",
-      "source": "trunk-proof",
-      "failed_on": "d545fa21bbf995ca0a7e7363418392c352cbfa1f"
-    },
-    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestSyncRefusesMalformedDisabledTestsAtHead",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
@@ -163,11 +158,6 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestWorkingMethodsSettings",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestWorkingMethodsSyncProjection",
-      "source": "trunk-proof",
-      "failed_on": "d545fa21bbf995ca0a7e7363418392c352cbfa1f"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
