@@ -131,6 +131,18 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
+			name:        "tillr-gate/goaffected narrowed to TestSelectAffectedPackagesContractConsumers reads contract consumers",
+			importPath:  "github.com/mschulkind-oss/tillr-gate/goaffected",
+			activeTests: []string{"TestSelectAffectedPackagesContractConsumers"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-drain"),
+				filepath.Join(repoRoot, "tools/tillr-item"),
+				filepath.Join(repoRoot, "tools/tillr-loop"),
+				filepath.Join(repoRoot, "tools/tillr-roll"),
+				filepath.Join(repoRoot, "tools/tillr-view"),
+			},
+		},
+		{
 			name:        "tillr-gate/shards narrowed to TestDrainNameParity reads tools/tillr-roll",
 			importPath:  "github.com/mschulkind-oss/tillr-gate/shards",
 			activeTests: []string{"TestDrainNameParity"},
