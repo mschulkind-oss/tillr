@@ -190,6 +190,8 @@ TILLR_DEPLOYED_PI_AGENT_DIR When set in the caller's environment, else the calle
 TILLR_EXTENSION_SET_RECORD_FILE Always: the file path in this run's scratch directory where the Pi adapter records the selected extension set.
 TILLR_RUN_BIN             When unset on the caller and os.Executable resolves: the active tillr-run binary path; otherwise inherited.
 TILLR_LOOP_STORE          When unset on the caller and --store is set: the canonicalized store path; otherwise inherited.
+TILLR_MAX_TURNS           When max_turns is positive: the integer turn ceiling from the request; otherwise inherited.
+TILLR_MAX_TOKENS          When max_tokens is positive: the integer token ceiling from the request; otherwise inherited.
 TILLR_TRACE_DIR          Only for the triage seat, when run_id is nonempty and the caller left it unset: <repository root>/.tillr/loop/<run_id>, the one writable trace directory inside the triage read-only view, so shell tracing never writes under the read-only work directory; otherwise inherited.
 GIT_CEILING_DIRECTORIES   Always: the parent directory of the lane root, stopping Git from walking up into an enclosing repository.
 TMPDIR                    When scratch_env is omitted or true: <run scratch>/tmp (with lifeline cleanup); false preserves the caller's value or absence.

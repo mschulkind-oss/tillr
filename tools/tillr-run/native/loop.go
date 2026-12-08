@@ -811,6 +811,12 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		})
 	}
 
+	maxTurns := 0
+	if rawMaxTurns := strings.TrimSpace(os.Getenv("TILLR_MAX_TURNS")); rawMaxTurns != "" {
+		if n, err := strconv.Atoi(rawMaxTurns); err == nil && n > 0 {
+			maxTurns = n
+		}
+	}
 	cfg := Config{
 		Backend:           *backend,
 		Model:             *model,
@@ -829,6 +835,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		SessionMode:       os.Getenv("TILLR_SESSION_MODE"),
 		PauseRequestPath:  os.Getenv("TILLR_PAUSE_REQUEST"),
 		HarnessRecordPath: os.Getenv("TILLR_HARNESS_RECORD_FILE"),
+		MaxTurns:          maxTurns,
 		Probe:             *probe,
 	}
 	runCtx := context.Background()

@@ -982,3 +982,92 @@ func TestRunCLIProbeAgainstLoopbackFakeProvider(t *testing.T) {
 		t.Fatalf("session event = %+v, want type=session and valid 36-char UUID id", sessionEvent)
 	}
 }
+
+func TestRunCLIMaxTurnsEnv(t *testing.T) {
+	cases := []struct {
+		name      string
+		envVal    string
+		wantCode  int
+		wantTurns int
+	}{
+		{name: "positive-limits-turns", envVal: "1", wantCode: native.ExitFailed, wantTurns: 1},
+		{name: "zero-uses-default", envVal: "0", wantCode: native.ExitOK, wantTurns: 2},
+		{name: "invalid-uses-default", envVal: "not-a-number", wantCode: native.ExitOK, wantTurns: 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			workDir := filepath.Join(dir, "worktree")
+			if err := os.MkdirAll(workDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte("hello"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sid := "88888888-8888-4888-8888-888888888888"
+			if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var turn int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req native.TurnRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				turn++
+				w.Header().Set("Content-Type", "text/event-stream")
+				if turn == 1 {
+					writeSSEEvent(w, map[string]any{
+						"type": "response",
+						"response": native.TurnResponse{
+							ID:         "msg-1",
+							Model:      req.Model,
+							StopReason: native.StopToolUse,
+							Content: []native.ContentBlock{{
+								Type:  native.BlockToolUse,
+								ID:    "c1",
+								Name:  "write_file",
+								Input: json.RawMessage(`{"path":"out.txt","content":"ok\n"}`),
+							}},
+						},
+					})
+					return
+				}
+				writeSSEEvent(w, map[string]any{
+					"type": "response",
+					"response": native.TurnResponse{
+						ID:         "msg-2",
+						Model:      req.Model,
+						StopReason: native.StopEndTurn,
+						Content:    []native.ContentBlock{{Type: native.BlockText, Text: "RESULT: done"}},
+					},
+				})
+			}))
+			defer srv.Close()
+
+			t.Setenv("TILLR_NATIVE_MOCK_URL", srv.URL)
+			t.Setenv("TILLR_ACCESS", "write")
+			t.Setenv("TILLR_SEAT", "build")
+			t.Setenv("TILLR_NON_LANDING", "1")
+			t.Setenv("YOLO_DURABLE_DIR", filepath.Join(dir, "scratch"))
+			t.Setenv("TILLR_MAX_TURNS", tc.envVal)
+
+			var stdout, stderr bytes.Buffer
+			code := native.RunCLI([]string{
+				"--backend", "native",
+				"--model", "mock/m",
+				"--brief", filepath.Join(dir, "brief.md"),
+				"--target", workDir,
+			}, &stdout, &stderr)
+			if code != tc.wantCode {
+				t.Fatalf("RunCLI exited %d, want %d; stderr:\n%s\nstdout:\n%s", code, tc.wantCode, stderr.String(), stdout.String())
+			}
+			if turn != tc.wantTurns {
+				t.Fatalf("turns = %d, want %d", turn, tc.wantTurns)
+			}
+		})
+	}
+}

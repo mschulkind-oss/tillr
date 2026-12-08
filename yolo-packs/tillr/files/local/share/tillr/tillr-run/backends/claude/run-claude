@@ -369,8 +369,15 @@ session_flag=--session-id
 if [ "${TILLR_SESSION_MODE:-new}" = resume ]; then
     session_flag=--resume
 fi
+max_turns=
+case "${TILLR_MAX_TURNS:-}" in
+    ''|0) ;;
+    *[!0-9]*) ;;
+    *) max_turns=$TILLR_MAX_TURNS ;;
+esac
 set -- claude -p --output-format stream-json --verbose \
     --model "$model" --effort "$effort" \
+    ${max_turns:+--max-turns} ${max_turns:+"$max_turns"} \
     ${session:+"$session_flag"} ${session:+"$session"} \
     ${subscription_settings:+--settings} ${subscription_settings:+"$subscription_settings"} \
     --strict-mcp-config --dangerously-skip-permissions \

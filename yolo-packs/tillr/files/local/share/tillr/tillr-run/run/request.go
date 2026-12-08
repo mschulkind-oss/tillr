@@ -64,6 +64,8 @@ type Backend struct {
 	CacheRetention string   `json:"cache_retention,omitempty"`
 	WorkingDir     string   `json:"working_dir,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	MaxTurns       int      `json:"max_turns,omitempty"`
+	MaxTokens      int64    `json:"max_tokens,omitempty"`
 	HarnessArgs    []string `json:"harness_args,omitempty"`
 	Probe          []string `json:"probe,omitempty"`
 }
@@ -94,6 +96,8 @@ func (b Backend) Request(itemID, laneID, runID, backendName string) Request {
 		Command:    b.command(backendName, b.route(runID)),
 		WorkingDir: workingDir,
 		TimeoutMS:  b.TimeoutSeconds * 1000,
+		MaxTurns:   b.MaxTurns,
+		MaxTokens:  b.MaxTokens,
 		EnvRefs:    []string{},
 	}
 }
@@ -127,6 +131,12 @@ func (b Backend) Missing() string {
 	}
 	if b.TimeoutSeconds < 0 {
 		return "names timeout_seconds " + strconv.Itoa(b.TimeoutSeconds) + ": a wall is zero or more seconds, and 0 is an unbounded run"
+	}
+	if b.MaxTurns < 0 {
+		return "names max_turns " + strconv.Itoa(b.MaxTurns) + ": max_turns must be zero or more"
+	}
+	if b.MaxTokens < 0 {
+		return "names max_tokens " + strconv.FormatInt(b.MaxTokens, 10) + ": max_tokens must be zero or more"
 	}
 	if len(b.Models) == 0 && b.Model == "" {
 		return "names no model: the adapter refuses an unset model, and an adapter default would be a model id in a tree that names no vendor"
@@ -232,6 +242,37 @@ func (b Backend) route(runID string) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(runID))
 	return b.Models[int(h.Sum32()%uint32(len(b.Models)))]
+}
+
+// ApplyTimeoutMS sets TimeoutMS on the request and syncs `--timeout <seconds>` on
+// non-command adapter commands so harnesses like run-agy receive `--print-timeout`.
+func (r *Request) ApplyTimeoutMS(ms int) {
+	if r == nil {
+		return
+	}
+	r.TimeoutMS = ms
+	if ms <= 0 || r.Backend == "command" || len(r.Command) == 0 {
+		return
+	}
+	sec := strconv.Itoa((ms + 999) / 1000)
+	dashDash := len(r.Command)
+	for i := 1; i < len(r.Command); i++ {
+		if r.Command[i] == "--" {
+			dashDash = i
+			break
+		}
+		if r.Command[i] == "--timeout" && i+1 < len(r.Command) {
+			updated := append([]string(nil), r.Command...)
+			updated[i+1] = sec
+			r.Command = updated
+			return
+		}
+	}
+	updated := make([]string, 0, len(r.Command)+2)
+	updated = append(updated, r.Command[:dashDash]...)
+	updated = append(updated, "--timeout", sec)
+	updated = append(updated, r.Command[dashDash:]...)
+	r.Command = updated
 }
 
 // RequestRecord wraps a request in design §5.1's envelope, so the record is one `exec`

@@ -64,6 +64,8 @@ type Request struct {
 	// operator's own stop and the lane's lease carries no expiry (`leased_until = NULL`,
 	// design D-RW1). A negative value is refused rather than read as unbounded.
 	TimeoutMS int      `json:"timeout_ms,omitempty"`
+	MaxTurns  int      `json:"max_turns,omitempty"`
+	MaxTokens int64    `json:"max_tokens,omitempty"`
 	EnvRefs   []string `json:"env_refs"`
 	// ScratchEnv defaults to true when omitted. False preserves the caller's scratch
 	// environment; the run still creates and records its own scratch directory.
@@ -647,6 +649,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	setRootEnvIfAbsent(rootLoopStoreEnv, rootStore)
 	setRootEnvIfAbsent("TILLR_RUN_TMPDIR", runTmpDir)
+	if req.MaxTurns > 0 {
+		env = append(withoutEnv(env, "TILLR_MAX_TURNS"), "TILLR_MAX_TURNS="+strconv.Itoa(req.MaxTurns))
+	}
+	if req.MaxTokens > 0 {
+		env = append(withoutEnv(env, "TILLR_MAX_TOKENS"), "TILLR_MAX_TOKENS="+strconv.FormatInt(req.MaxTokens, 10))
+	}
 	// The snapshot is staged by the drain before the run starts or resumes (D-ER4); name it
 	// only when it exists, so the variable never points at nothing.
 	if evidence := filepath.Join(durableDir, "evidence.json"); statIsFile(evidence) {
@@ -1023,6 +1031,18 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// records the run.child-session events carry.
 	payload.Usage = RollChildren(payload.Usage, workerRecords.childRollup(), workerRecords.recorded)
 	payload.SpendNote = note
+	if payload.State == StateExited && (payload.EndCause == EndNormalExit || payload.EndCause == EndSettledIdle) {
+		if req.MaxTokens > 0 && payload.Usage != nil && payload.Usage.Tokens != nil && *payload.Usage.Tokens > req.MaxTokens {
+			payload.EndCause = EndBudgetExhausted
+			payload.SettledAt, payload.HarnessEndedAt = "", ""
+		} else if rawEnding, err := os.ReadFile(filepath.Join(durableDir, EndingRecordFile)); err == nil {
+			var se StatedEnding
+			if json.Unmarshal(rawEnding, &se) == nil && strings.TrimSpace(se.Cause) == EndBudgetExhausted {
+				payload.EndCause = EndBudgetExhausted
+				payload.SettledAt, payload.HarnessEndedAt = "", ""
+			}
+		}
+	}
 	// The extracted report is run evidence, not the reusable lane's latest output.
 	// Keep a pinned copy beside the run's log (outside scratch so it survives scratch
 	// deletion) for settlement and history, and the conventional copy the lane driver
@@ -1289,6 +1309,12 @@ func checkRequest(req Request) error {
 		// A wall of zero is a choice — the run is unbounded and its lane lease carries no
 		// expiry (design D-RW1) — but a negative wall is only ever a mistake in staging.
 		return Usagef("a run.request names timeout_ms %d: a wall is zero or more milliseconds, and 0 is an unbounded run", req.TimeoutMS)
+	}
+	if req.MaxTurns < 0 {
+		return Usagef("a run.request names max_turns %d: max_turns must be zero or more", req.MaxTurns)
+	}
+	if req.MaxTokens < 0 {
+		return Usagef("a run.request names max_tokens %d: max_tokens must be zero or more", req.MaxTokens)
 	}
 	if req.Attempt < 0 {
 		return Usagef("a run.request names attempt %d: attempt must be zero (omitted) or a positive integer", req.Attempt)
