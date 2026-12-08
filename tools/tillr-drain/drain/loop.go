@@ -1425,7 +1425,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 							result.Detail = "the loop was asked to stop"
 							return nil
 						}
-						if !store.IsBusy(settleErr) {
+						if !isStoreBusyError(settleErr) {
 							return settleErr
 						}
 					}
@@ -1462,7 +1462,7 @@ func (l *Loop) maybeStageFaultBackoff(ctx context.Context, dispatchedNow, dispat
 	l.stageLaunch.Backoff = false
 	l.mu.Unlock()
 	if err != nil && ctx.Err() == nil {
-		if store.IsBusy(err) {
+		if isStoreBusyError(err) {
 			l.reportf("loop: store busy during backoff; will retry: %v\n", err)
 			l.recordBusyWrite("backoff", time.Since(backOffStart), l.cfg.Now())
 			delay := l.cfg.BackoffBase
@@ -2409,7 +2409,7 @@ func (l *Loop) prepareContinuedLane(ctx context.Context, decision Decision, item
 //     machinery's fault. Nothing about the item was learned, so it is infrastructure-class:
 //     it feeds the backoff and leaves the item in the plan for the next tick.
 func isPerItemStageFailure(spec StageSpec, err error) bool {
-	if err == nil || store.IsBusy(err) {
+	if err == nil || isStoreBusyError(err) {
 		return false
 	}
 	var forkErr *forkCheckoutUnretainedError
@@ -5841,7 +5841,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		l.mu.Unlock()
 	}
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || isStoreBusyError(err) {
 			return "", false, err
 		}
 		if errors.Is(err, errLandRecordMissing) {
@@ -7316,7 +7316,7 @@ func (l *Loop) reportActorError(ctx context.Context, step string, err error) {
 	if err == nil || errors.Is(err, errRestartPending) || stoppedByOperator(ctx, err) {
 		return
 	}
-	if store.IsBusy(err) && ctx.Err() == nil {
+	if isStoreBusyError(err) && ctx.Err() == nil {
 		return
 	}
 	l.reportf("loop: background actor %s: %v\n", step, err)

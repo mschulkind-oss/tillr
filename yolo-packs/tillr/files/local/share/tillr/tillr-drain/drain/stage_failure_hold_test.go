@@ -558,3 +558,150 @@ func TestReleaseExaminationBusySettleFaultsClearsVerdictBusyHoldAndKeepsUnrelate
 		t.Fatal(err)
 	}
 }
+
+// holdSettleFailure must not swallow or record a fault for a subprocess SQLITE_BUSY error
+// returned on a command step or start step, so runPasses retries on a later pass.
+func TestHoldSettleFailureIgnoresSubprocessSQLiteBusy(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	landBusyErr := Externalf("the land program answered exit 4 for item-a: tillr-land: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)\ntillr-loop land: tillr-loop land pass answered exit 5: no judgment was made")
+
+	if loop.holdSettleFailure(runCompletion{
+		id:          "run-item-a-a1",
+		itemID:      "item-a",
+		laneID:      "lane-1",
+		step:        "settle",
+		commandStep: true,
+		outcome:     laneOutcome{err: landBusyErr},
+	}) {
+		t.Fatal("holdSettleFailure(commandStep, subprocess SQLITE_BUSY) = true, want false")
+	}
+	if loop.holdSettleFailure(runCompletion{
+		id:      "run-item-a-a1",
+		itemID:  "item-a",
+		laneID:  "lane-1",
+		step:    "start",
+		outcome: laneOutcome{err: landBusyErr},
+	}) {
+		t.Fatal("holdSettleFailure(start, subprocess SQLITE_BUSY) = true, want false")
+	}
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("holdSettleFailure recorded fault %+v for subprocess SQLITE_BUSY", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// releaseExaminationBusySettleFaults also clears settle-failed holds recorded when
+// tillr-land exited 4 with SQLITE_BUSY during settle.
+func TestReleaseExaminationBusySettleFaultsClearsLandBusyHold(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	ctx := context.Background()
+	landDetail := "settle: the land program answered exit 4 for item-a: tillr-land: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)\ntillr-loop land: tillr-land pass answered exit 5: no judgment was made"
+	if err := loop.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, landDetail); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.releaseExaminationBusySettleFaults(ctx); err != nil {
+		t.Fatalf("releaseExaminationBusySettleFaults: %v", err)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("item-a land SQLITE_BUSY settle-failed hold was not cleared: %+v", faults["item-a"])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type busyLandOnceSteps struct {
+	countingJudgeSteps
+	landCalls atomic.Int32
+}
+
+func (s *busyLandOnceSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	if s.landCalls.Add(1) == 1 {
+		return LandOutcome{}, Externalf("the land program answered exit 4 for %s: tillr-land: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)\ntillr-loop land: tillr-loop land pass answered exit 5: no judgment was made", c.ItemID)
+	}
+	return s.countingJudgeSteps.Land(ctx, c)
+}
+
+// When Land returns a subprocess SQLITE_BUSY error during examination, Loop.Run retries
+// on a later pass without holding the item settle-failed and without stopping the loop.
+func TestLoopRetriesWhenLandReturnsSubprocessSQLiteBusy(t *testing.T) {
+	t.Parallel()
+	f, loop := passFixture(t, "item-a")
+	steps := &busyLandOnceSteps{countingJudgeSteps: countingJudgeSteps{storePath: f.storePath}}
+	loop.cfg.Steps = steps
+	loop.cfg.Lanes = []string{"lane-1"}
+	loop.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
+	loop.cfg.BackoffBase = time.Millisecond
+	var report bytes.Buffer
+	loop.cfg.Report = &report
+	stageFinishedCandidateOnLane(t, f, loop, "item-a", "lane-1")
+
+	runCtx, cancelRun := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancelRun()
+	done := make(chan struct{})
+	var res LoopResult
+	var err error
+	go func() {
+		defer close(done)
+		res, err = loop.Run(runCtx)
+	}()
+	waitUntil(t, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return steps.landCalls.Load() >= 2
+		}
+	})
+	cancelRun()
+	<-done
+	if err != nil {
+		t.Fatalf("Loop.Run failed: %v\n%s", err, report.String())
+	}
+	if res.Stop != StopOperatorStop && res.Stop != StopQueueDrained {
+		t.Fatalf("Loop.Run stop = %q (detail=%q)\n%s", res.Stop, res.Detail, report.String())
+	}
+	if got := steps.landCalls.Load(); got < 2 {
+		t.Fatalf("Land calls = %d, want >= 2 (busy + retry)\n%s", got, report.String())
+	}
+	if !strings.Contains(report.String(), "store busy during pass; will retry on a later pass") {
+		t.Fatalf("report missing store-busy retry line:\n%s", report.String())
+	}
+	s2 := openFixture(t, f.storePath)
+	defer s2.Close()
+	if err := s2.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("item-a unexpectedly held with fault %+v", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
