@@ -615,9 +615,11 @@ person who did not need to be asked.
   overturn).
 
 - **A working method one run finds reaches later runs before they hold on the same tool**
-  ([design](../design/tillr-working-methods.md)). All slices are unblocked after
-  [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1)–[`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3)
-  were pruned under the open-question gate.
+  ([design](../design/tillr-working-methods.md)): built on `main` across `wm1` (`2f1b0143`),
+  `wm2` (`98d3c7af`), `wm3` (`ad90f007`, `be021a61`, `05adcbc3`, `e38b97d2`), and `wm4`
+  (`a81b3490`) after [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1)–[`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3)
+  were pruned under the open-question gate; both the design and its
+  [companion plan](../design/tillr-working-methods-plan.md) are `stage: BUILT`.
 
 ## 5. Items: how work enters, is sized and is repaired
 

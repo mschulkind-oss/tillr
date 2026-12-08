@@ -1,12 +1,13 @@
 ---
 title: "A working method one run finds reaches later runs before they hold on the same tool — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-03
+stage: BUILT
+stage-since: 2026-12-08
+updated: 2026-12-08
 planning-actions: none
 depends-on:
   - tillr-working-methods.md
-summary: "Four-task implementation plan (wm1–wm4) for docs/design/tillr-working-methods.md, all unblocked (Waits on questions: none) after OQ-WM1 (Option B), OQ-WM2 (Option A), and OQ-WM3 (Option A) were pruned on 2026-12-02: [working_methods] settings, tracked Markdown parser/renderer, SQLite tables, and tillr item sync projection (wm1), worker ending-call working_methods transport and footer extraction across pi/claude/native (wm2), single-writer drain settlement, bounded {{METHOD}} brief injection, pre-hold OBSTACLE: tooling interception, CLI/Observatory faces, and named carryover/obstacle tests (wm3), plus settled default policy wiring under OQ-WM1 through OQ-WM3 (wm4)."
+summary: "Four-task implementation plan (wm1–wm4) for docs/design/tillr-working-methods.md, all built on main after OQ-WM1 (Option B), OQ-WM2 (Option A), and OQ-WM3 (Option A) were pruned on 2026-12-02: [working_methods] settings, tracked Markdown parser/renderer, SQLite tables, and tillr item sync projection (wm1, 2f1b0143), worker ending-call working_methods transport and footer extraction across pi/claude/native (wm2, 98d3c7af), single-writer drain settlement, bounded {{METHOD}} brief injection, pre-hold OBSTACLE: tooling interception, CLI/Observatory faces, and named carryover/obstacle tests (wm3, ad90f007, be021a61, 05adcbc3, e38b97d2), plus settled default policy wiring under OQ-WM1 through OQ-WM3 (wm4, a81b3490). Both the design and this plan were verified against ca2844052fb8 and stamped BUILT on 2026-12-08."
 vantage:
   status-chip: true
 ---
@@ -14,7 +15,7 @@ vantage:
 # A working method one run finds reaches later runs before they hold on the same tool — implementation plan
 
 **Design:** [`tillr-working-methods.md`](./tillr-working-methods.md)
-**Design stamped at:** `7ba2cace7b6dec86a9ac26793270a3a7c42c59af`
+**Design stamped at:** `946d2eabc7b242020f73958438fddb832da59162`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`wm1` through `wm4`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`OQ-WM1`](./tillr-working-methods.md#OQ-WM1) Option B, [`OQ-WM2`](./tillr-working-methods.md#OQ-WM2) Option A, and [`OQ-WM3`](./tillr-working-methods.md#OQ-WM3) Option A pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [`D-WM1`](./tillr-working-methods.md#D-WM1)–[`D-WM6`](./tillr-working-methods.md#D-WM6)) translating [Section 8.2 of the parent design](./tillr-working-methods.md#82-build-slices-overview). All four tasks (`wm1`–`wm4`) declare `Waits on questions: none` and are immediately dispatchable in `After:` order.
 
@@ -33,6 +34,8 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
 
 ### Task wm1: `[working_methods]` settings, tracked Markdown parser/renderer, SQLite tables, and `tillr item sync` projection
 
+*(Landed in `2f1b0143`.)*
+
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
@@ -47,6 +50,8 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
 
 ### Task wm2: Worker `working_methods` transport on suspending `land` / `no_change`, `WORKING-METHODS:` footer extraction, and brief template instructions
 
+*(Landed in `98d3c7af`.)*
+
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** wm1
@@ -59,6 +64,8 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
   - **c3:** [`tools/tillr-run/backends/brief-template.md`](../../tools/tillr-run/backends/brief-template.md), [`tools/tillr-run/backends/brief-template-non-landing.md`](../../tools/tillr-run/backends/brief-template-non-landing.md), and [`config/tillr/brief-template.md`](../../config/tillr/brief-template.md) document the optional `working_methods` parameter / `WORKING-METHODS:` footer block concisely, and targeted Go and Node tests cover valid, rejected, and malformed entries across `pi`, `claude`, `native`, and `extract`; `just format` and `just pack-sync` pass.
 
 ### Task wm3: Drain settlement, bounded `{{METHOD}}` injection, pre-hold `OBSTACLE: tooling` interception, CLI/Observatory surfaces, and named carryover/obstacle tests
+
+*(Landed across `ad90f007`, `be021a61`, `05adcbc3`, and `e38b97d2`.)*
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -74,6 +81,8 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
   - **c5:** The three named test suites from [Section 7](./tillr-working-methods.md#7-verification-and-named-brief-carryover-tests) (`TestWorkingMethodRecordedByRunAppearsInLaterRunBrief`, `TestToolingObstacleAnsweredByRecordedMethodReturnsToWorkerWithoutDefectHold`, and `TestWorkingMethodsTrackedSyncAndRetirement`) plus `TestArchitecture`, `just format`, and `just pack-sync` pass ([`D-WM6`](./tillr-working-methods.md#D-WM6)).
 
 ### Task wm4: Wire settled defaults for worker activation, cold-brief inclusion scope, and informed-failure demotion
+
+*(Landed in `a81b3490`.)*
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
