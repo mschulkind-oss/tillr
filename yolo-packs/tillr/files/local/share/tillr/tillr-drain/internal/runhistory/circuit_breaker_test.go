@@ -194,3 +194,88 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 		t.Fatalf("item-tokens after explicit retry = %+v, want reset", got["item-tokens"])
 	}
 }
+
+func TestReadCircuitBreakerStatesRequestAmendmentsRFC3339Nano(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const amendTS = "2026-12-04T10:13:16.997562972Z"
+	amendTime, err := time.Parse(time.RFC3339Nano, amendTS)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		// Insert 4 failed runs before the amendment timestamp.
+		for i := 1; i <= 4; i++ {
+			rid := "run-pre-" + string(rune('0'+i))
+			ts := amendTime.Add(-time.Duration(5-i) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+				 VALUES (?, 'item-amend-rfc3339', 'lane-1', 'agy', ?, 1, ?, ?, '[]', ?, 500000)`,
+				rid, run.StateExited, ts, ts+1000, i,
+			); err != nil {
+				return err
+			}
+		}
+		// Insert a request_amendments row with RFC3339Nano TEXT created_at.
+		if _, err := tx.Exec(
+			`INSERT INTO request_amendments (amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+			 VALUES ('amend-1', 'item-amend-rfc3339', 1, 'run-design-1', '[]', '{}', 'hash-1', ?)`,
+			amendTS,
+		); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-amend-rfc3339"})
+		return err
+	}); err != nil {
+		t.Fatalf("ReadCircuitBreakerStatesForItems failed on RFC3339Nano request_amendments.created_at: %v", err)
+	}
+
+	stItem := got["item-amend-rfc3339"]
+	if stItem.Tripped || stItem.FailedAttempts != 0 || stItem.CumulativeTokens != 0 {
+		t.Fatalf("item-amend-rfc3339 = %+v, want generation reset to 0", stItem)
+	}
+	if stItem.Reset.AtMS != amendTime.UnixMilli() {
+		t.Fatalf("Reset.AtMS = %d, want %d", stItem.Reset.AtMS, amendTime.UnixMilli())
+	}
+
+	// A failed run after the amendment is counted in the new generation.
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		ts := amendTime.Add(time.Minute).UnixMilli()
+		_, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+			 VALUES ('run-post-1', 'item-amend-rfc3339', 'lane-1', 'agy', ?, 1, ?, ?, '[]', 5, 250000)`,
+			run.StateExited, ts, ts+1000,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-amend-rfc3339"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stItem = got["item-amend-rfc3339"]
+	if stItem.Tripped || stItem.FailedAttempts != 1 || stItem.CumulativeTokens != 250000 {
+		t.Fatalf("item-amend-rfc3339 after post-amendment run = %+v, want 1 failed attempt and 250000 tokens", stItem)
+	}
+}

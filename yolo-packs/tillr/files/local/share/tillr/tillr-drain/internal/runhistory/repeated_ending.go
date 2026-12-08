@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -198,10 +200,23 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	runIDs := make([]string, 0)
 	for rows.Next() {
 		var rr rawRun
-		if err := rows.Scan(&rr.itemID, &rr.runID, &rr.state, &rr.exitCode, &rr.startedAt, &rr.finishedAt, &rr.eventSeq, &rr.tokens, &rr.endCause); err != nil {
+		var startedRaw, finishedRaw any
+		if err := rows.Scan(&rr.itemID, &rr.runID, &rr.state, &rr.exitCode, &startedRaw, &finishedRaw, &rr.eventSeq, &rr.tokens, &rr.endCause); err != nil {
 			rows.Close()
 			return nil, storelog.ReadFailure(err)
 		}
+		startedAt, err := parseTimestampMS(startedRaw)
+		if err != nil {
+			rows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		finishedAt, err := parseTimestampMS(finishedRaw)
+		if err != nil {
+			rows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		rr.startedAt = startedAt
+		rr.finishedAt = finishedAt
 		if !TerminalRunStates[rr.state] {
 			continue
 		}
@@ -305,8 +320,13 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		}
 		for rRows.Next() {
 			var itemID, sup string
-			var atMS int64
-			if err := rRows.Scan(&itemID, &sup, &atMS); err != nil {
+			var atRaw any
+			if err := rRows.Scan(&itemID, &sup, &atRaw); err != nil {
+				rRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
 				rRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -332,8 +352,13 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		}
 		for aRows.Next() {
 			var itemID string
-			var atMS int64
-			if err := aRows.Scan(&itemID, &atMS); err != nil {
+			var atRaw any
+			if err := aRows.Scan(&itemID, &atRaw); err != nil {
+				aRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
 				aRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -362,9 +387,15 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			return nil, storelog.ReadFailure(err)
 		}
 		for eRows.Next() {
-			var seq, atMS int64
+			var seq int64
 			var itemID string
-			if err := eRows.Scan(&seq, &itemID, &atMS); err != nil {
+			var atRaw any
+			if err := eRows.Scan(&seq, &itemID, &atRaw); err != nil {
+				eRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
 				eRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -388,9 +419,15 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			return nil, storelog.ReadFailure(err)
 		}
 		for dRows.Next() {
-			var seq, atMS int64
+			var seq int64
+			var atRaw any
 			var raw []byte
-			if err := dRows.Scan(&seq, &atMS, &raw); err != nil {
+			if err := dRows.Scan(&seq, &atRaw, &raw); err != nil {
+				dRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
 				dRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -454,4 +491,43 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		out[id] = EvaluateCircuitBreaker(id, byItem[id], resets[id], DefaultCircuitBreakerMaxFailedAttempts, DefaultCircuitBreakerMaxTokens)
 	}
 	return out, nil
+}
+
+// parseTimestampMS normalizes SQLite timestamp values stored either as Unix millisecond
+// integers or as RFC3339Nano/RFC3339 text (such as request_amendments.created_at) into
+// Unix milliseconds UTC.
+func parseTimestampMS(raw any) (int64, error) {
+	switch v := raw.(type) {
+	case nil:
+		return 0, nil
+	case int64:
+		return v, nil
+	case float64:
+		return int64(v), nil
+	case time.Time:
+		return v.UnixMilli(), nil
+	case []byte:
+		return parseTimestampStringMS(string(v))
+	case string:
+		return parseTimestampStringMS(v)
+	default:
+		return 0, fmt.Errorf("parse timestamp: unsupported type %T", raw)
+	}
+}
+
+func parseTimestampStringMS(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UnixMilli(), nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UnixMilli(), nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n, nil
+	}
+	return 0, fmt.Errorf("parse timestamp %q: invalid format", s)
 }
