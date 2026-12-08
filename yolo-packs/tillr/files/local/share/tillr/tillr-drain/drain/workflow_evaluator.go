@@ -256,6 +256,11 @@ func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, 
 		return true, err
 	}
 	if outcome != "passed" {
+		if handled, conflictErr := l.preVerifyEvaluatorConflictCheck(ctx, d, c, result); conflictErr != nil {
+			return true, conflictErr
+		} else if handled {
+			return true, nil
+		}
 		var accepted bool
 		c, accepted, err = l.judgeCandidate(ctx, c, result)
 		if errors.Is(err, errJudgeBackendHeld) || errors.Is(err, errJudgePaused) {
@@ -348,6 +353,51 @@ func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, 
 		return true, outcome.err
 	}
 	return l.finishWorkflow(ctx, d, rec, c.BaseSHA, c.HeadSHA, result)
+}
+
+func (l *Loop) preVerifyEvaluatorConflictCheck(ctx context.Context, d Decision, c Candidate, result *LoopResult) (bool, error) {
+	if l.cfg.Root == "" || c.NoChange != nil || !candidateUsesTrunkSquash(c) {
+		return false, nil
+	}
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return false, err
+	}
+	conflicts, err := l.checkTrunkSquashConflict(ctx, tip, c)
+	if err != nil {
+		return false, err
+	}
+	if len(conflicts) == 0 {
+		return false, nil
+	}
+	l.reportf("loop: %s does not apply to trunk %s before verify (%s); sending to conflict repair\n",
+		c.ItemID, shortSHA(tip), strings.Join(conflictPaths(conflicts), ", "))
+	conflictCand := c
+	if writerRun := judgeWriterRun(c); writerRun != "" && writerRun != c.RunID {
+		var hasRunRow bool
+		if readErr := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, c.RunID).Scan(&hasRunRow)
+		}); readErr == nil && !hasRunRow {
+			conflictCand.RunID = writerRun
+		}
+	}
+	stop, landed, cfErr := l.conflictFix(ctx, conflictCand, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, &PassTiming{})
+	if cfErr != nil {
+		return true, cfErr
+	}
+	if stop != "" {
+		return true, Externalf("evaluator pre-verify conflict repair stopped: %s", stop)
+	}
+	if landed {
+		if stop := l.abandon(ctx, d.LaneID, "", ""); stop != "" {
+			return true, Externalf("evaluator lane cleanup failed: %s", stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
+	if stop := l.abandon(ctx, d.LaneID, conflictCand.RunID, c.HeadSHA); stop != "" {
+		return true, Externalf("evaluator lane cleanup failed: %s", stop)
+	}
+	return true, l.markExamined(ctx, d)
 }
 
 func (l *Loop) finishEvaluatorHold(ctx context.Context, d Decision, c Candidate) error {

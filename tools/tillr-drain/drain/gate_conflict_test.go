@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -631,4 +633,382 @@ func TestActiveGateIgnoresSupportRevisionAndPackMirrorConflicts(t *testing.T) {
 		t.Fatalf("prepareActiveGate c2 after trunk move: g=%v conflicts=%v err=%v", g2b, conflicts2b, err)
 	}
 	l.unregisterActiveGate(g2b)
+}
+
+// TestReattachedLiveDetachedGateRegistersAndCancelsOnTrunkMove verifies that
+// when verifyStepOnce reattaches to an already-running detached gate
+// (liveGate && !doneGate), it registers the gate in l.activeGates via
+// prepareActiveGate and cancels immediately when checkActiveGatesOnTrunkMove
+// observes a conflicting trunk move.
+func TestReattachedLiveDetachedGateRegistersAndCancelsOnTrunkMove(t *testing.T) {
+	t.Parallel()
+	l, c, _, stager := conflictBaseFixture(t, false)
+	if s, err := store.Open(context.Background(), l.cfg.Store, true); err != nil {
+		t.Fatal(err)
+	} else {
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+			return err
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+	}
+	gateScript := filepath.Join(t.TempDir(), "slow-gate.sh")
+	startedFile := filepath.Join(t.TempDir(), "gate-started")
+	script := fmt.Sprintf("#!/bin/sh\necho started > %q\nexec sleep 60\n", startedFile)
+	if err := os.WriteFile(gateScript, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procSteps := &ProcessSteps{
+		Root:        l.cfg.Root,
+		Store:       l.cfg.Store,
+		GateProgram: gateScript,
+		Now:         l.cfg.Now,
+	}
+	l.cfg.Steps = procSteps
+
+	// Start the detached gate before verifyStepOnce runs so verifyStepOnce enters
+	// the reattaching (liveGate && !doneGate) branch.
+	h, err := procSteps.startOrAttachDetachedGate(context.Background(), c)
+	if err != nil {
+		t.Fatalf("startOrAttachDetachedGate: %v", err)
+	}
+	defer procSteps.stopDetachedGate(h)
+
+	startedTimer := time.NewTimer(hangGuard)
+	defer startedTimer.Stop()
+	startedTick := time.NewTicker(20 * time.Millisecond)
+	defer startedTick.Stop()
+	for {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		select {
+		case <-startedTimer.C:
+			t.Fatal("detached gate script did not start in time")
+		case <-startedTick.C:
+		}
+	}
+	if live, done := procSteps.hasDetachedGate(c); !live || done {
+		t.Fatalf("hasDetachedGate = (live=%v, done=%v), want (true, false)", live, done)
+	}
+
+	type verifyOut struct {
+		landed bool
+		err    error
+	}
+	doneCh := make(chan verifyOut, 1)
+	go func() {
+		_, landed, err := l.verifyStepOnce(context.Background(), &c, &LoopResult{}, &PassTiming{}, false, false)
+		doneCh <- verifyOut{landed: landed, err: err}
+	}()
+
+	// Wait for the reattached gate to register in l.activeGates via prepareActiveGate.
+	regTimer := time.NewTimer(hangGuard)
+	defer regTimer.Stop()
+	regTick := time.NewTicker(10 * time.Millisecond)
+	defer regTick.Stop()
+	for {
+		l.activeGatesMu.Lock()
+		n := len(l.activeGates)
+		l.activeGatesMu.Unlock()
+		if n == 1 {
+			break
+		}
+		select {
+		case <-regTimer.C:
+			t.Fatalf("reattached live detached gate did not register in l.activeGates (count=%d)", n)
+		case <-regTick.C:
+		}
+	}
+
+	// Move trunk with a conflicting change on shared.txt and notify active gates.
+	writeForkFile(t, filepath.Join(l.cfg.Root, "shared.txt"), "conflicting trunk change\n")
+	runGit(t, l.cfg.Root, "add", "shared.txt")
+	runGit(t, l.cfg.Root, "commit", "-qm", "conflicting trunk landing")
+	newTip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
+	l.checkActiveGatesOnTrunkMove(context.Background(), newTip)
+
+	cancelTimer := time.NewTimer(hangGuard)
+	defer cancelTimer.Stop()
+	select {
+	case out := <-doneCh:
+		if out.err != nil && !errors.Is(out.err, errRepairHeld) {
+			t.Fatalf("verifyStepOnce returned error: %v", out.err)
+		}
+		if out.landed {
+			t.Fatal("conflicting reattached detached gate should not land")
+		}
+	case <-cancelTimer.C:
+		t.Fatal("reattached live detached gate did not cancel promptly on conflicting trunk move")
+	}
+	if !conflictReturnRecorded(t, l, c.ItemID) {
+		t.Fatalf("no conflict return recorded for %s", c.ItemID)
+	}
+	if len(stager.specs) != 0 {
+		t.Fatalf("staged %d specs, want 0", len(stager.specs))
+	}
+}
+
+type preVerifySteps struct {
+	conflictGateSteps
+	laneRoot     string
+	judgeStarted *atomic.Int32
+	gateStarted  *atomic.Int32
+	t            *testing.T
+}
+
+func (s *preVerifySteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.judgeStarted.Add(1)
+	if req.Node == "judge" || req.NodeID == "evaluate" || req.Seat == "review" {
+		laneDir := filepath.Join(s.laneRoot, req.LaneID)
+		wt := filepath.Join(laneDir, WorktreeDir)
+		head := runGit(s.t, wt, "rev-parse", "HEAD")
+		tree := runGit(s.t, wt, "rev-parse", head+"^{tree}")
+		output := item.JudgeOutput{
+			EvaluatedHead: head,
+			EvaluatedTree: tree,
+			Outcome:       "pass",
+			Verdicts: []item.JudgeEntry{{
+				CriterionID:   "c1",
+				CriterionHash: item.CriterionHash("the first criterion of " + req.ItemID),
+				Verdict:       "done",
+				ClaimClass:    item.ClaimVerification,
+				Reason:        "passed",
+				Evidence:      []string{"commit:" + head},
+			}},
+		}
+		raw, _ := json.Marshal(output)
+		writeForkFile(s.t, filepath.Join(run.DurableDir(laneDir, req.RunID), "eval.output"), string(raw))
+	}
+	reportPath := filepath.Join(s.laneRoot, req.LaneID, "report.md")
+	writeForkFile(s.t, reportPath, "RESULT: done\n")
+	rec := run.Record{
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     countPtr(0),
+		StartedAt:    "2026-12-08T00:00:00Z",
+		FinishedAt:   "2026-12-08T00:00:00Z",
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+	if s.db != nil {
+		if err := s.db.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) }); err != nil {
+			return rec, "", err
+		}
+	}
+	return rec, "RESULT: done\n", nil
+}
+
+func (s *preVerifySteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	s.gateStarted.Add(1)
+	return s.conflictGateSteps.Gate(ctx, c)
+}
+
+// TestPreVerifyLoopJudgeCandidateConflictAndDisjoint verifies that before
+// judgeCandidate in verifyStepOnce (!reattaching), a conflicting trunk move
+// routes directly to conflictFix without launching a verify run, while a
+// disjoint trunk move proceeds to verify with zero rebases.
+func TestPreVerifyLoopJudgeCandidateConflictAndDisjoint(t *testing.T) {
+	t.Parallel()
+	t.Run("conflict_skips_verify", func(t *testing.T) {
+		t.Parallel()
+		l, c, _, stager := conflictBaseFixture(t, true)
+		fixtureWrite(t, refusalLoopFixture{root: l.cfg.Root, storePath: l.cfg.Store, laneRoot: l.cfg.LaneRoot}, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET judge_mode='agent', body_ref='' WHERE item_id=?`, c.ItemID)
+			return err
+		})
+		var judgeStarted, gateStarted atomic.Int32
+		l.cfg.Steps = &preVerifySteps{
+			conflictGateSteps: conflictGateSteps{root: l.cfg.Root, now: l.cfg.Now},
+			laneRoot:          l.cfg.LaneRoot,
+			judgeStarted:      &judgeStarted,
+			gateStarted:       &gateStarted,
+			t:                 t,
+		}
+		stop, landed, err := l.verifyStepOnce(context.Background(), &c, &LoopResult{}, &PassTiming{}, false, false)
+		if err != nil && !errors.Is(err, errRepairHeld) {
+			t.Fatalf("verifyStepOnce failed: %v", err)
+		}
+		if stop != "" || landed {
+			t.Fatalf("verifyStepOnce = (stop=%q, landed=%v), want (\"\", false)", stop, landed)
+		}
+		if got := judgeStarted.Load(); got != 0 {
+			t.Fatalf("verify/judge started %d times, want 0 on pre-verify conflict", got)
+		}
+		if got := gateStarted.Load(); got != 0 {
+			t.Fatalf("gate started %d times, want 0 on pre-verify conflict", got)
+		}
+		if len(stager.specs) != 0 {
+			t.Fatalf("staged %d specs, want 0", len(stager.specs))
+		}
+		if !conflictReturnRecorded(t, l, c.ItemID) {
+			t.Fatalf("no conflict return recorded for %s", c.ItemID)
+		}
+	})
+
+	t.Run("disjoint_runs_verify_without_rebase", func(t *testing.T) {
+		t.Parallel()
+		l, c, _, _ := conflictBaseFixture(t, false)
+		db, err := store.Open(context.Background(), l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET judge_mode='agent', body_ref='' WHERE item_id=?`, c.ItemID)
+			return err
+		}); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		l.currentPolicy().Seats["review"] = "reviewer"
+		l.currentPolicy().Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
+		origBase, origHead := c.BaseSHA, c.HeadSHA
+		writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, c.RunID), ItemBaseSHAFile), origBase+"\n")
+		writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, c.RunID), BaseSHAFile), origBase+"\n")
+		var judgeStarted, gateStarted atomic.Int32
+		l.cfg.Steps = &preVerifySteps{
+			conflictGateSteps: conflictGateSteps{
+				db:    db,
+				root:  l.cfg.Root,
+				now:   l.cfg.Now,
+				trees: map[string]string{},
+			},
+			laneRoot:     l.cfg.LaneRoot,
+			judgeStarted: &judgeStarted,
+			gateStarted:  &gateStarted,
+			t:            t,
+		}
+		defer db.Close()
+
+		res := &LoopResult{}
+		stop, landed, err := l.verifyStepOnce(context.Background(), &c, res, &PassTiming{}, false, false)
+		if err != nil {
+			t.Fatalf("verifyStepOnce failed: %v", err)
+		}
+		if stop != "" || !landed {
+			t.Fatalf("verifyStepOnce = (stop=%q, landed=%v, refused=%v detail=%q), want (\"\", true)", stop, landed, res.RefusedSteps, res.Detail)
+		}
+		if got := judgeStarted.Load(); got != 1 {
+			t.Fatalf("verify/judge started %d times, want 1 on disjoint trunk move", got)
+		}
+		if got := gateStarted.Load(); got != 1 {
+			t.Fatalf("gate started %d times, want 1", got)
+		}
+		if c.RebasedFromHead != "" || c.BaseSHA != origBase || c.HeadSHA != origHead {
+			t.Fatalf("candidate was rebased on disjoint trunk move: base=%s->%s head=%s->%s rebasedFrom=%s",
+				origBase, c.BaseSHA, origHead, c.HeadSHA, c.RebasedFromHead)
+		}
+	})
+}
+
+// TestPreVerifyWorkflowEvaluatorConflictAndDisjoint verifies that before
+// launching verify in settleEvaluator, a conflicting trunk move skips verify
+// and routes directly to conflictFix, while a disjoint trunk move runs verify
+// with zero rebases.
+func TestPreVerifyWorkflowEvaluatorConflictAndDisjoint(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (refusalLoopFixture, *Loop, *judgeRouteSteps, string, string) {
+		t.Helper()
+		f, l, s := judgeRouteFixture(t, "pass")
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), evaluatorWorkflow)
+		runGit(t, f.root, "add", "config/tillr/workflows")
+		runGit(t, f.root, "commit", "-qm", "evaluator workflow")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1' WHERE item_id='item-a'`)
+			return err
+		})
+		res := &LoopResult{}
+		for i := 0; i < 6 && len(s.runs) < 2; i++ {
+			graphPass(t, l, res)
+		}
+		if len(s.runs) != 2 {
+			t.Fatalf("expected 2 producer runs before evaluator, got %+v", s.runs)
+		}
+		head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
+		return f, l, s, base, head
+	}
+
+	t.Run("conflict_skips_verify", func(t *testing.T) {
+		t.Parallel()
+		f, l, s, _, _ := setup(t)
+		// Move trunk on the exact file written by the work stage (tools/item-a/result.txt).
+		if err := os.MkdirAll(filepath.Join(f.root, "tools/item-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "tools/item-a/result.txt"), "conflicting trunk edit\n")
+		runGit(t, f.root, "add", "tools/item-a/result.txt")
+		runGit(t, f.root, "commit", "-qm", "conflicting trunk move")
+
+		res := &LoopResult{}
+		// Settle the second producer run and dispatch the evaluator node, which hits
+		// the pre-verify conflict check without launching evaluate/verify and routes
+		// to conflictFix.
+		for i := 0; i < 4 && !conflictReturnRecorded(t, l, "item-a"); i++ {
+			graphPass(t, l, res)
+		}
+		if len(s.runs) != 2 {
+			t.Fatalf("evaluator/verify launched despite pre-verify conflict: runs=%+v", s.runs)
+		}
+		if res.Landed != 0 {
+			t.Fatalf("conflicting candidate should not land, got Landed=%d", res.Landed)
+		}
+		if !conflictReturnRecorded(t, l, "item-a") {
+			t.Fatal("no conflict return recorded for item-a")
+		}
+		// Verify the next planning pass routes item-a directly to in-place conflict repair
+		// at the build stage (ActionDispatch / ReasonReturned / RefusalConflict / !Restart).
+		plans := mustPlan(t, l)
+		var next Decision
+		found := false
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				next = p.decision
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("item-a not in planned decisions (%d): %+v", len(plans), plans)
+		}
+		if next.Action != ActionDispatch || next.Reason != ReasonReturned {
+			t.Fatalf("next decision = %s/%s (%+v), want dispatch/returned", next.Action, next.Reason, next)
+		}
+		if next.Returned == nil || next.Returned.Cause != RefusalConflict || next.Returned.Restart {
+			t.Fatalf("next returned = %+v, want non-restart RefusalConflict", next.Returned)
+		}
+		if next.Workflow == nil || next.NodeIndex < 0 || next.NodeIndex >= len(next.Workflow.Stages) || next.Workflow.Stages[next.NodeIndex].Seat != "build" || next.Workflow.Stages[next.NodeIndex].Access != "write" {
+			t.Fatalf("next stage = (wf=%v, idx=%d), want build write stage for in-place conflict repair", next.Workflow, next.NodeIndex)
+		}
+	})
+
+	t.Run("disjoint_runs_verify_without_rebase", func(t *testing.T) {
+		t.Parallel()
+		f, l, s, origBase, origHead := setup(t)
+		writeForkFile(t, filepath.Join(f.root, "disjoint.txt"), "unrelated trunk edit\n")
+		runGit(t, f.root, "add", "disjoint.txt")
+		runGit(t, f.root, "commit", "-qm", "disjoint trunk move")
+		trunkTip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		res := &LoopResult{}
+		for i := 0; i < 6 && res.Landed == 0; i++ {
+			graphPass(t, l, res)
+		}
+		if len(s.runs) != 3 || s.runs[2].NodeID != "evaluate" {
+			t.Fatalf("expected evaluate run on disjoint trunk move, got runs=%+v", s.runs)
+		}
+		if res.Landed != 1 {
+			t.Fatalf("disjoint candidate did not land: %+v", res)
+		}
+		// Verify no rebase occurred before evaluate ran: origHead is still based on origBase, not trunkTip.
+		if mb := runGit(t, f.root, "merge-base", trunkTip, origHead); mb != origBase {
+			t.Fatalf("merge-base(trunkTip, origHead) = %s, want %s (zero rebases)", mb, origBase)
+		}
+	})
 }

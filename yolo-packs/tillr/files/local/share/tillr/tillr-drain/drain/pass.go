@@ -3022,14 +3022,20 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 				c, candidateErr := l.evaluatorCandidate(runCtx, d)
 				err = candidateErr
 				if err == nil {
-					var accepted bool
-					_, accepted, err = l.judgeCandidate(runCtx, c, &local)
-					if errors.Is(err, errJudgeBackendHeld) || errors.Is(err, errJudgePaused) {
-						err = l.releaseExamination(runCtx, d)
+					var conflictHandled bool
+					conflictHandled, err = l.preVerifyEvaluatorConflictCheck(runCtx, d, c, &local)
+					if err == nil && conflictHandled {
 						completion.result = &local
-					} else if err == nil && !accepted {
-						evaluatorHold = &c
-						completion.result = &local
+					} else if err == nil {
+						var accepted bool
+						_, accepted, err = l.judgeCandidate(runCtx, c, &local)
+						if errors.Is(err, errJudgeBackendHeld) || errors.Is(err, errJudgePaused) {
+							err = l.releaseExamination(runCtx, d)
+							completion.result = &local
+						} else if err == nil && !accepted {
+							evaluatorHold = &c
+							completion.result = &local
+						}
 					}
 				}
 			} else if joinStage(d) {

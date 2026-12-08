@@ -4988,6 +4988,30 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if candidate.BlockConflict == nil && candidate.LandingKind != "early" {
 			l.actors.CancelPendingEarlyCut(candidate.ItemID)
+			if candidateUsesTrunkSquash(candidate) && l.cfg.Root != "" {
+				tip, tipErr := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+				if tipErr != nil {
+					if ExitCode(tipErr) == record.ExitExternal {
+						return "", false, l.candidateFault(ctx, candidate, tipErr.Error())
+					}
+					return "", false, tipErr
+				}
+				conflicts, conflictErr := l.checkTrunkSquashConflict(ctx, tip, candidate)
+				if conflictErr != nil {
+					if ExitCode(conflictErr) == record.ExitExternal {
+						return "", false, l.candidateFault(ctx, candidate, conflictErr.Error())
+					}
+					return "", false, conflictErr
+				}
+				if len(conflicts) > 0 {
+					finishPreGate()
+					l.reportf("loop: %s does not apply to trunk %s before verify (%s); sending to conflict repair\n",
+						candidate.ItemID, shortSHA(tip), strings.Join(conflictPaths(conflicts), ", "))
+					endConflict := timeHandoffPhase(ctx, "conflict_fix")
+					defer endConflict()
+					return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+				}
+			}
 			var accepted bool
 			candidate, accepted, err = l.judgeCandidate(ctx, candidate, result)
 			if err != nil || !accepted {

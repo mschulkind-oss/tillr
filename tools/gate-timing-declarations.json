@@ -134,13 +134,6 @@
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/gate_conflict_test.go",
-      "snippet": "time.Sleep(20 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing poll sleep in TestDetachedGateStopsWhenTrunkLandingConflicts touched only to assert the conflict returns to its producer",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr-drain/drain/detached_gate_fault_test.go",
       "snippet": "time.Sleep(15 * time.Millisecond)",
       "kind": "backlog",
