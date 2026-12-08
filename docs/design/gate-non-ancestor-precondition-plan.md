@@ -1,7 +1,7 @@
 ---
 title: "Restage or hold instead of looping on gate exit 4 (--base not ancestor of --head) — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-07
 planning-actions: none
 depends-on:
