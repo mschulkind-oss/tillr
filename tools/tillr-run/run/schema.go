@@ -54,6 +54,9 @@ const (
 	OfferCheckKind       = "run.offer-check"
 	SideDutyFailedKind   = "run.side-duty-failed"
 	SideDutyClearedKind  = "run.side-duty-cleared"
+	// ToolCallStallKind is the event appended when the runner's harness-agnostic
+	// stream detector stops a worker stuck in a repeated or cyclic tool-call loop.
+	ToolCallStallKind = "run.tool-call-stall"
 )
 
 // Utility is the producer name every record this utility emits carries.
@@ -75,7 +78,7 @@ const Version = "0.1.0"
 // never an event, and registering it would claim a state transition that does not
 // exist.
 func init() {
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}

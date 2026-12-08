@@ -52,6 +52,8 @@ type settledMonitor struct {
 	after           func(time.Duration) <-chan time.Time
 	silence         *silenceWatchdog
 	silenceTimedOut bool
+	stallDetector   *toolCallStallDetector
+	stall           *toolCallStall
 }
 
 // observeFault reads the adapter's fault record, if it wrote one, and says whether the
@@ -165,6 +167,15 @@ func (m *settledMonitor) observe() error {
 			m.ready = false
 			m.idle = 0
 		}
+		if m.stallDetector != nil && m.stall == nil {
+			if stall := m.stallDetector.observeLine(line); stall != nil {
+				m.stall = stall
+				if m.repeating == nil {
+					rc := stall.RepeatingCall
+					m.repeating = &rc
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -203,13 +214,7 @@ func providerMessage(message, fallback string) string {
 // whose session had settled and that did not exit (tillr-run pi-stop-at-gap).
 const HarnessEndedEvent = "tillr_harness_ended"
 
-// repeatingCall is the record's statement of one `loop_detected` event. The arguments
-// are re-encoded with sorted keys and no whitespace, so the digest does not depend on how
-// the harness spaced them.
-func repeatingCall(tool, action, shape string, raw json.RawMessage, streak int) *RepeatingCall {
-	if tool == "" && shape != "no-tool" {
-		tool = "unnamed tool"
-	}
+func canonicalToolArgs(raw json.RawMessage) (quoted, digest string) {
 	text := "null"
 	var args any
 	if len(raw) > 0 && json.Unmarshal(raw, &args) == nil {
@@ -220,14 +225,25 @@ func repeatingCall(tool, action, shape string, raw json.RawMessage, streak int) 
 			text = strings.TrimSuffix(b.String(), "\n")
 		}
 	}
-	quoted := text
+	quoted = text
 	if len(quoted) > RepeatingCallArgsLimit {
 		quoted = strings.ToValidUTF8(quoted[:RepeatingCallArgsLimit], "") + "…"
 	}
+	return quoted, fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+}
+
+// repeatingCall is the record's statement of one `loop_detected` event. The arguments
+// are re-encoded with sorted keys and no whitespace, so the digest does not depend on how
+// the harness spaced them.
+func repeatingCall(tool, action, shape string, raw json.RawMessage, streak int) *RepeatingCall {
+	if tool == "" && shape != "no-tool" {
+		tool = "unnamed tool"
+	}
+	quoted, digest := canonicalToolArgs(raw)
 	return &RepeatingCall{
 		Tool:       tool,
 		Args:       quoted,
-		ArgsDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text))),
+		ArgsDigest: digest,
 		Streak:     streak,
 		Action:     action,
 		Shape:      shape,

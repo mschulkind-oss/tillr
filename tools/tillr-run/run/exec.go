@@ -145,6 +145,10 @@ type ExecOptions struct {
 	// time.NewTimer. A test supplies one to trigger or observe silence bounds without
 	// waiting on real wall time.
 	SilenceAfter func(time.Duration) <-chan time.Time
+	// ToolCallStallThreshold is the number of consecutive identical or short-cycle
+	// normalized tool calls before the runner terminates a stuck worker. Zero uses
+	// DefaultToolCallStallThreshold (8); a negative value disables the detector.
+	ToolCallStallThreshold int
 }
 
 // SessionIDFile is the lane layout's harness session handle: one UUID, in the lane directory
@@ -857,6 +861,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
 	monitor.silence = newSilenceWatchdog(opts.SilenceTimeout, opts.SilenceAfter, 0)
+	if req.Backend != "command" {
+		monitor.stallDetector = newToolCallStallDetector(opts.ToolCallStallThreshold)
+	}
 	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor, opts.PausePoll)
 	// Wait reaps the worker, not its background children or detached sessions. End all
 	// remaining marked processes before releasing the lane in the terminal write.
@@ -931,8 +938,32 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, Internalf("recording the adapter fault: %v", err)
 		}
 	case monitor.repeating != nil:
-		// The harness ended the session itself because the model kept repeating one
-		// identical call. The exit is the harness's own; the cause names why.
+		// The harness or native stream detector ended the session because the model
+		// kept repeating identical or cyclic tool calls.
+		if monitor.stall != nil {
+			stallPayload := map[string]any{
+				"run_id":      req.RunID,
+				"tool":        monitor.stall.Tool,
+				"args":        monitor.stall.Args,
+				"args_digest": monitor.stall.ArgsDigest,
+				"streak":      monitor.stall.Streak,
+				"action":      monitor.stall.Action,
+				"shape":       monitor.stall.Shape,
+				"threshold":   monitor.stall.Threshold,
+			}
+			if monitor.stall.Period > 0 {
+				stallPayload["period"] = monitor.stall.Period
+				stallPayload["repetitions"] = monitor.stall.Repetitions
+			}
+			for key, v := range map[string]string{"item_id": req.ItemID, "lane_id": laneID, "backend": req.Backend, "node": req.Node} {
+				if v != "" {
+					stallPayload[key] = v
+				}
+			}
+			if err := workerRecords.append(writeCtx, ToolCallStallKind, stallPayload); err != nil {
+				return record.Envelope{}, Internalf("recording tool-call stall: %v", err)
+			}
+		}
 		code := cmd.ProcessState.ExitCode()
 		payload.State = StateExited
 		payload.ExitCode = &code

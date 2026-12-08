@@ -133,6 +133,7 @@ func execFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	resume := fs.Bool("resume", false, "continue the run from its lane's session id instead of starting cold: the run id, lane, brief and fence are reused, the run's log is appended to, and the store records a run.resume event on the same run (a request whose payload sets resume already asks for this)")
 	backendsDir := fs.String("backends-dir", "", "the directory the backends' extract-report programs live in: the run's spend is read from the report its backend's extractor writes (default <install-root>/tillr-run/backends)")
+	toolCallStallThreshold := fs.Int("tool-call-stall-threshold", 0, "consecutive repeated or cyclic tool calls before stopping a stalled run (0 uses default 8; negative disables)")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
@@ -203,7 +204,7 @@ func execFace(args []string) int {
 		}
 		*backendsDir = resolved
 	}
-	stored, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: *laneRoot, BackendsDir: *backendsDir, Now: at})
+	stored, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: *laneRoot, BackendsDir: *backendsDir, Now: at, ToolCallStallThreshold: *toolCallStallThreshold})
 	if err != nil {
 		// A run that could not start still produced its record: the record is the
 		// answer to "what happened", and exit 4 says the answer is not a run.

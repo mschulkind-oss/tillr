@@ -6,6 +6,7 @@ Apply
 ArtifactRef
 Backend
 ClaimLease
+DefaultToolCallStallThreshold
 DeleteQuotaPauseForRun
 DeleteQuotaPausesForItem
 DeleteUnstartedReadOnlyRun
@@ -90,6 +91,7 @@ StateRunning
 StateTimedOut
 StatusRecord
 TimeOutLeaseReclaimedRun
+ToolCallStallKind
 TransitionLaneChecked
 Usage
 Utility

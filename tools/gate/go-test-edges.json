@@ -1,6 +1,13 @@
 {
   "github.com/mschulkind-oss/tillr-cli": {
-    "builds": [],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-watch": [
+        "TestFreshWhaleHandoffEndToEnd"
+      ]
+    },
+    "builds": [
+      "github.com/mschulkind-oss/tillr-watch"
+    ],
     "read_tests": {
       "tools/tillr-watch/rules/": [
         "TestDoctorAcceptsProducerWatchRules"

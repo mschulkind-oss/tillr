@@ -370,6 +370,7 @@
         "run.resume",
         "run.side-duty-cleared",
         "run.side-duty-failed",
+        "run.tool-call-stall",
         "run.usage",
         "run.usage.copied"
       ]

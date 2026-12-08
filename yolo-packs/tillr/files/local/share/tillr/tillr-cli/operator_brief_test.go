@@ -928,3 +928,56 @@ func TestOperatorBriefLargeStoreLatency(t *testing.T) {
 		t.Fatalf("unexpected alerts: %+v", got.Alerts)
 	}
 }
+
+func TestOperatorBriefIdleWithReadyMinutes(t *testing.T) {
+	t.Parallel()
+	repo, _ := initBriefGitRepo(t)
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	rulesDir := t.TempDir()
+	seedEmptyBriefStore(t, storePath)
+
+	s, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		appendEvt := func(kind string, at time.Time) {
+			if _, err := tx.Append(event.Event{
+				Kind:       kind,
+				ObjectType: "session",
+				ObjectID:   ptrStr("sess-1"),
+				At:         at,
+				Payload:    []byte(`{"session_id":"sess-1","free_slots":1,"active_slots":1,"slot_limit":2}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Started 70m ago (10m before 1h cutoff), cleared 45m ago -> 15m inside window.
+		appendEvt("drain.slot-idle", now.Add(-70*time.Minute))
+		appendEvt("drain.slot-idle-cleared", now.Add(-45*time.Minute))
+		// Re-entered 10m ago and still open -> +10m = 25m total.
+		appendEvt("drain.slot-idle", now.Add(-10*time.Minute))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("brief failed: code=%d stderr=%q", code, stderr.String())
+	}
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.WastedWork1H.IdleWithReadyMinutes < 24.9 || got.WastedWork1H.IdleWithReadyMinutes > 25.2 {
+		t.Fatalf("idle_with_ready_minutes = %v, want ~25.0", got.WastedWork1H.IdleWithReadyMinutes)
+	}
+}

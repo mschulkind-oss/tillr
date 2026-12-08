@@ -494,6 +494,70 @@ func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H)
 	if redTotalMS > 0 {
 		ww.TrunkRedMinutes = float64(redTotalMS) / 60000.0
 	}
+
+	var idleStartMS int64
+	var idleTotalMS int64
+	if priorRows, err := r.Query(`SELECT kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts < ? ORDER BY seq DESC LIMIT 1`, cutoffMS); err != nil {
+		return err
+	} else {
+		if priorRows.Next() {
+			var kind string
+			if err := priorRows.Scan(&kind); err != nil {
+				priorRows.Close()
+				return err
+			}
+			if kind == "drain.slot-idle" {
+				idleStartMS = cutoffMS
+			}
+		}
+		if err := priorRows.Err(); err != nil {
+			priorRows.Close()
+			return err
+		}
+		priorRows.Close()
+	}
+
+	type idleEvt struct {
+		ts   int64
+		kind string
+	}
+	var idleAsc []idleEvt
+	if rows, err := r.Query(`SELECT ts, kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts >= ? ORDER BY seq ASC`, cutoffMS); err != nil {
+		return err
+	} else {
+		for rows.Next() {
+			var evt idleEvt
+			if err := rows.Scan(&evt.ts, &evt.kind); err != nil {
+				rows.Close()
+				return err
+			}
+			idleAsc = append(idleAsc, evt)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	for _, evt := range idleAsc {
+		switch evt.kind {
+		case "drain.slot-idle":
+			if idleStartMS == 0 {
+				idleStartMS = evt.ts
+			}
+		case "drain.slot-idle-cleared":
+			if idleStartMS > 0 {
+				idleTotalMS += evt.ts - idleStartMS
+				idleStartMS = 0
+			}
+		}
+	}
+	if idleStartMS > 0 {
+		idleTotalMS += now.UnixMilli() - idleStartMS
+	}
+	if idleTotalMS > 0 {
+		ww.IdleWithReadyMinutes = float64(idleTotalMS) / 60000.0
+	}
 	return nil
 }
 
