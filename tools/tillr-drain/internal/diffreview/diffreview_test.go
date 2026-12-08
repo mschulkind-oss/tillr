@@ -62,7 +62,7 @@ func TestBrief(t *testing.T) {
 		EvaluatorInstructions: "Check the schema.",
 		DiffPath:              "candidate.diff", VerdictPath: "verdict.json",
 	})
-	for _, want := range []string{"You did not\nwrite it", "- accidental:", "- unrelated:", "candidate.diff", "verdict.json", "Body text", "**c2:** Second", "feat: x", "go-test-a", "pack-sync", "bad thing", "kept because", "Check the schema."} {
+	for _, want := range []string{"You did not\nwrite it", "- accidental:", "- unrelated:", "candidate.diff", "verdict.json", "Body text", "**c2:** Second", "feat: x", "go-test-a", "pack-sync", "bad thing", "kept because", "Check the schema.", `"outcome": "pass"|"objection"|"cannot-judge"`, `"criteria":`, `"findings":`, `"paths":`} {
 		if !strings.Contains(full, want) {
 			t.Errorf("brief missing %q", want)
 		}

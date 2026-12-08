@@ -133,10 +133,14 @@ Object when a criterion is not met, or when you can point at one of these:
 Do not object to style, naming or formatting. Do not ask for a different
 design. Do not write code or propose a rewrite.
 
-Write your verdict to the file named below: an outcome (pass, objection or
-cannot-judge); one entry for every criterion; each finding with its category,
-path, line, what and why; and every changed path marked read or not read.
-Pass means every criterion met, no finding, and every path read.`
+Write your verdict to the file named below as one JSON object with this exact schema
+(do not add extra keys):
+{"outcome": "pass"|"objection"|"cannot-judge",
+ "criteria": [{"id": "<id>", "status": "met"|"not-met"|"undecided"}],
+ "findings": [{"category": "<category>", "path": "<path>", "line": <int>, "what": "<what>", "why": "<why>"}],
+ "paths": [{"path": "<path>", "read": true|false}]}
+Include one entry in "criteria" for every criterion above, and one entry in "paths" for
+every changed path. Pass means every criterion met, no finding, and every path read.`
 
 // Brief builds the reviewer's brief (tillr-diff-review.md Section 6).
 func Brief(in BriefInput) string {

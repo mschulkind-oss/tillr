@@ -48,12 +48,14 @@ you can quote both of these, word for word:
 Do not object to anything you cannot quote a rule for. Do not object from taste,
 propose a rewrite or write replacement text. Pass is the answer when nothing can be quoted.
 
-Write your verdict to the file named below as one JSON object:
-{"outcome": "pass"|"objection", "findings": [{"policy", "heading", "rule_quote",
-"file", "place", "line_quote", "why"}], "notes": ["..."]}
+Write your verdict to the file named below as one JSON object with this exact schema
+(do not add extra keys):
+{"outcome": "pass"|"objection",
+ "findings": [{"policy": "<policy>", "heading": "<heading>", "rule_quote": "<rule_quote>", "file": "<file>", "place": "<place>", "line_quote": "<line_quote>", "why": "<why>"}],
+ "notes": ["<note>"]}
 "place" is the question id or nearest heading of the offending line. "why" is one
 sentence. Every finding names a policy and file listed below. An objection carries at
-least one finding; a pass carries none.`
+least one finding; a pass carries none ("findings": []). "notes" is optional.`
 
 // ComplianceBrief builds the single multi-policy compliance-seat prompt.
 func ComplianceBrief(in ComplianceInput) string {
@@ -224,7 +226,6 @@ func ComplianceKey(findings []ComplianceFinding) string {
 
 func strictDecode(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("verdict is not the expected JSON: %w", err)
 	}

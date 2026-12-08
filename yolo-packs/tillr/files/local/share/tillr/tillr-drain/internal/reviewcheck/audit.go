@@ -37,9 +37,12 @@ Check only these five things, each a finding check:
 - criterion-testability: each criterion can be tested.
 
 Do not critique the design, the scope or the wording. Write your verdict to the file
-named below as one JSON object: {"outcome": "pass"|"objection", "findings": [{"task",
-"check", "section", "question", "why"}]}. "section" names the uncovered settled section
-(coverage) and "question" the open OQ id (question-hold); leave the other empty.`
+named below as one JSON object with this exact schema (do not add extra keys):
+{"outcome": "pass"|"objection",
+ "findings": [{"task": "<task>", "check": "<check>", "section": "<section>", "question": "<question>", "why": "<why>"}]}
+"section" names the uncovered settled section (coverage) and "question" the open OQ id
+(question-hold); leave the other empty (""). An objection carries at least one finding;
+a pass carries none ("findings": []).`
 
 // PlanBrief builds the companion-plan readiness review prompt.
 func PlanBrief(in PlanInput) string {
@@ -144,9 +147,12 @@ Report only falsifiable errors, each in one closed category:
 Subjective critique is forbidden: no trade-offs, leanings, scope, structure or wording.
 If you cannot name a category and the checked evidence, there is no finding.
 
-Write your verdict to the file named below as one JSON object: {"outcome":
-"pass"|"objection", "findings": [{"category", "path", "claim", "checked", "actual"}]}
-where "checked" is the command or file you looked at and "actual" what it showed.`
+Write your verdict to the file named below as one JSON object with this exact schema
+(do not add extra keys):
+{"outcome": "pass"|"objection",
+ "findings": [{"category": "<category>", "path": "<path>", "claim": "<claim>", "checked": "<checked>", "actual": "<actual>"}]}
+where "checked" is the command or file you looked at and "actual" what it showed. An
+objection carries at least one finding; a pass carries none ("findings": []).`
 
 // AuditBrief builds the live-design fact-and-ledger audit prompt.
 func AuditBrief(in AuditInput) string {

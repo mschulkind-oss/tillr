@@ -88,7 +88,7 @@ func TestReviewCheckComplianceVerdict(t *testing.T) {
 		"line not in file": strings.Replace(good, "- Option A: bare label", "- invented", 1),
 		"unknown policy":   strings.Replace(good, `"policy":"design-document-style"`, `"policy":"nope"`, 1),
 		"wrong file":       strings.Replace(good, `"file":"docs/a.md"`, `"file":"AGENTS.md"`, 1),
-		"unknown field":    strings.Replace(good, `"outcome"`, `"score":1,"outcome"`, 1),
+		"wrong field type": strings.Replace(good, `"objection"`, `123`, 1),
 		"pass w/ finding":  strings.Replace(good, "objection", "pass", 1),
 		"empty objection":  `{"outcome":"objection","findings":[]}`,
 		"empty place":      strings.Replace(good, `"place":"Q"`, `"place":""`, 1),
@@ -100,6 +100,10 @@ func TestReviewCheckComplianceVerdict(t *testing.T) {
 	}
 	if _, err := ValidateCompliance([]byte(`{"outcome":"pass","findings":[]}`), in); err != nil {
 		t.Errorf("pass refused: %v", err)
+	}
+	extra := strings.Replace(good, `"outcome"`, `"summary":"extra","score":1,"outcome"`, 1)
+	if _, err := ValidateCompliance([]byte(extra), in); err != nil {
+		t.Errorf("compliance verdict with extra fields refused: %v", err)
 	}
 }
 
@@ -265,5 +269,98 @@ func TestReviewCheckCombineAndRepeat(t *testing.T) {
 	}
 	if r := IdenticalRepeats(nil, []string{"c"}); len(r) != 0 {
 		t.Errorf("false repeat: %v", r)
+	}
+}
+
+func TestReviewCheckGeminiExtraFieldsAndBriefSchemas(t *testing.T) {
+	t.Parallel()
+	crit := diffreview.Criterion{ID: "c1", Text: "Adds the option."}
+	in := landingIn(true, crit)
+
+	// Regression: gemini-4-neon verdict.json payloads include top-level summary and
+	// criteria[].evidence fields.
+	geminiPass := `{
+		"outcome": "pass",
+		"summary": "All criteria are met and all changed paths were read.",
+		"criteria": [
+			{"id": "c1", "status": "met", "evidence": "Verified in main.go and config/x.toml."}
+		],
+		"findings": [],
+		"paths": [
+			{"path": "config/x.toml", "read": true},
+			{"path": "main.go", "read": true}
+		]
+	}`
+	vPass, dropped, err := ValidateLanding([]byte(geminiPass), in)
+	if err != nil {
+		t.Fatalf("ValidateLanding(geminiPass) refused: %v", err)
+	}
+	if vPass.Outcome != OutcomePass || len(dropped) != 0 || len(vPass.Criteria) != 1 || vPass.Criteria[0].Status != "met" {
+		t.Fatalf("unexpected decoded pass verdict: %+v", vPass)
+	}
+
+	geminiObjection := `{
+		"outcome": "objection",
+		"summary": "Found one bug in main.go.",
+		"criteria": [
+			{"id": "c1", "status": "not-met", "evidence": "Missing nil check in main.go:12."}
+		],
+		"findings": [
+			{"category": "bug", "path": "main.go", "line": 12, "what": "nil deref", "why": "panics on nil", "extra": "ignored"}
+		],
+		"paths": [
+			{"path": "config/x.toml", "read": true},
+			{"path": "main.go", "read": true}
+		]
+	}`
+	vObj, _, err := ValidateLanding([]byte(geminiObjection), in)
+	if err != nil {
+		t.Fatalf("ValidateLanding(geminiObjection) refused: %v", err)
+	}
+	if vObj.Outcome != OutcomeObjection || len(vObj.Findings) != 1 || vObj.Findings[0].Category != "bug" {
+		t.Fatalf("unexpected decoded objection verdict: %+v", vObj)
+	}
+
+	// Required fields and types remain strictly validated even with extra fields present.
+	if _, _, err := ValidateLanding([]byte(`{"outcome":"pass","summary":"x","criteria":[{"id":"c1","status":"met","evidence":"e"}],"findings":[],"paths":[{"path":"config/x.toml","read":"yes"},{"path":"main.go","read":true}]}`), in); err == nil {
+		t.Error("invalid bool type in paths[].read was accepted")
+	}
+	if _, _, err := ValidateLanding([]byte(`{"outcome":"pass","summary":"x","criteria":[],"findings":[],"paths":[{"path":"config/x.toml","read":true},{"path":"main.go","read":true}]}`), in); err == nil {
+		t.Error("missing criterion entry was accepted")
+	}
+
+	// Sibling post-gate decoders accept extra fields while validating required fields.
+	planIn := PlanInput{PlanPath: "p-plan.md", TopicPath: "p.md", OpenQuestions: []string{"OQ-X1"}, VerdictPath: "v"}
+	if _, err := ValidatePlan([]byte(`{"outcome":"pass","summary":"looks good","findings":[]}`), planIn); err != nil {
+		t.Errorf("ValidatePlan with summary refused: %v", err)
+	}
+	if _, err := ValidateAudit([]byte(`{"outcome":"pass","summary":"facts match","findings":[]}`)); err != nil {
+		t.Errorf("ValidateAudit with summary refused: %v", err)
+	}
+
+	// LandingBrief and sibling post-gate prompts explicitly state the exact verdict.json schema.
+	lb := LandingBrief(in)
+	for _, want := range []string{`"outcome": "pass"|"objection"|"cannot-judge"`, `"criteria":`, `"findings":`, `"paths":`} {
+		if !strings.Contains(lb, want) {
+			t.Errorf("LandingBrief missing schema token %s", want)
+		}
+	}
+	cb := ComplianceBrief(complianceIn())
+	for _, want := range []string{`"outcome": "pass"|"objection"`, `"findings":`, `"rule_quote":`, `"line_quote":`} {
+		if !strings.Contains(cb, want) {
+			t.Errorf("ComplianceBrief missing schema token %s", want)
+		}
+	}
+	pb := PlanBrief(planIn)
+	for _, want := range []string{`"outcome": "pass"|"objection"`, `"findings":`, `"task":`, `"check":`} {
+		if !strings.Contains(pb, want) {
+			t.Errorf("PlanBrief missing schema token %s", want)
+		}
+	}
+	ab := AuditBrief(AuditInput{DocPath: "d.md"})
+	for _, want := range []string{`"outcome": "pass"|"objection"`, `"findings":`, `"category":`, `"actual":`} {
+		if !strings.Contains(ab, want) {
+			t.Errorf("AuditBrief missing schema token %s", want)
+		}
 	}
 }
