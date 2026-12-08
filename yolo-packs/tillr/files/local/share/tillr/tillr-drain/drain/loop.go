@@ -4704,16 +4704,18 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			} else {
 				candidate = rebased
 			}
-			if replayed, err := l.replayOffBaseCandidate(ctx, candidate); err != nil {
-				if conflict := asCandidateRebaseConflict(err); conflict != nil {
-					l.reportf("loop: %s does not replay onto its base %s before gate (%s); the rebase is aborted\n",
-						candidate.ItemID, shortSHA(conflict.Tip), strings.Join(conflictPaths(conflict.Reports), ", "))
-					return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports}, result, timing)
-				}
-				return "", false, err
-			} else {
-				candidate = replayed
+		}
+		if replayed, err := l.replayOffBaseCandidate(ctx, candidate); err != nil {
+			if conflict := asCandidateRebaseConflict(err); conflict != nil {
+				l.reportf("loop: %s does not replay onto its base %s before gate (%s); the rebase is aborted\n",
+					candidate.ItemID, shortSHA(conflict.Tip), strings.Join(conflictPaths(conflict.Reports), ", "))
+				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports}, result, timing)
 			}
+			return "", false, err
+		} else {
+			candidate = replayed
+		}
+		if candidate.WorkerHeadSHA == "" && candidate.LandingKind != "early" {
 			if rebased, err := l.preRebaseRepairedTrunk(ctx, candidate); err != nil {
 				if conflict := asCandidateRebaseConflict(err); conflict != nil {
 					l.reportf("loop: %s does not rebase onto %s before gate (%s); the rebase is aborted\n",
@@ -5032,6 +5034,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 	} else {
+		if err := l.verifyPreGateAncestry(ctx, candidate, "reattaching to a detached gate"); err != nil {
+			return "", false, err
+		}
 		runnerChange, err = l.runnerProofChange(ctx, candidate)
 		if err != nil {
 			return "", false, err

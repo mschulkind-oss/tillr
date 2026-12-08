@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1876,4 +1877,279 @@ func TestCheckJudgeForLandingAndRecordLandedJudgeEnforceTreeEquivalence(t *testi
 	if ev.EvaluatedHead != h0 || ev.EvaluatedTree != checkedReceipt.Options.Tree || !reflect.DeepEqual(ev.Landed, []string{b1}) || b0 == "" {
 		t.Fatalf("item.verdict = %+v, want head=%s tree=%s landed=[%s]", ev, shortSHA(h0), shortSHA(checkedReceipt.Options.Tree), shortSHA(b1))
 	}
+}
+
+func TestReplayOffBaseCandidateBroadenedPaths(t *testing.T) {
+	t.Run("nonLanding", func(t *testing.T) {
+		f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+		l.nonLanding = true
+
+		writeForkFile(t, filepath.Join(f.root, "later.txt"), "nonLanding base moved\n")
+		runGit(t, f.root, "add", "later.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		c.BaseSHA = base
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), name), []byte(base+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if err != nil || !landed {
+			t.Fatalf("Verify = landed %v, err %v\n%s", landed, err, report.String())
+		}
+		if len(steps.gated) != 1 {
+			t.Fatalf("gate ran %d time(s), want 1", len(steps.gated))
+		}
+		got := steps.gated[0]
+		if got.BaseSHA != base || got.HeadSHA == c.HeadSHA {
+			t.Fatalf("gated base %s head %s; want base %s and replayed head != %s",
+				shortSHA(got.BaseSHA), shortSHA(got.HeadSHA), shortSHA(base), shortSHA(c.HeadSHA))
+		}
+		runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, got.HeadSHA)
+	})
+
+	t.Run("BaseRef", func(t *testing.T) {
+		f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+		c.BaseRef = "refs/heads/feature-base"
+
+		writeForkFile(t, filepath.Join(f.root, "later-ref.txt"), "base-ref moved\n")
+		runGit(t, f.root, "add", "later-ref.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base-ref")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		runGit(t, f.root, "update-ref", c.BaseRef, base)
+		c.BaseSHA = base
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), name), []byte(base+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if err != nil || !landed {
+			t.Fatalf("Verify = landed %v, err %v\n%s", landed, err, report.String())
+		}
+		if len(steps.gated) != 1 {
+			t.Fatalf("gate ran %d time(s), want 1", len(steps.gated))
+		}
+		got := steps.gated[0]
+		if got.BaseSHA != base || got.HeadSHA == c.HeadSHA {
+			t.Fatalf("gated base %s head %s; want base %s and replayed head != %s",
+				shortSHA(got.BaseSHA), shortSHA(got.HeadSHA), shortSHA(base), shortSHA(c.HeadSHA))
+		}
+		runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, got.HeadSHA)
+	})
+
+	t.Run("LandingKind=early without WorkerHeadSHA", func(t *testing.T) {
+		f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+		c.LandingKind = "early"
+		c.WorkerHeadSHA = ""
+
+		writeForkFile(t, filepath.Join(f.root, "later-early.txt"), "early base moved\n")
+		runGit(t, f.root, "add", "later-early.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		c.BaseSHA = base
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), name), []byte(base+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if err != nil || !landed {
+			t.Fatalf("Verify = landed %v, err %v\n%s", landed, err, report.String())
+		}
+		if len(steps.gated) != 1 {
+			t.Fatalf("gate ran %d time(s), want 1", len(steps.gated))
+		}
+		got := steps.gated[0]
+		if got.BaseSHA != base || got.HeadSHA == c.HeadSHA {
+			t.Fatalf("gated base %s head %s; want base %s and replayed head != %s",
+				shortSHA(got.BaseSHA), shortSHA(got.HeadSHA), shortSHA(base), shortSHA(c.HeadSHA))
+		}
+		runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, got.HeadSHA)
+	})
+
+	for _, itemID := range []string{"fixer-main-1234", "remote-sync-1234"} {
+		t.Run(itemID, func(t *testing.T) {
+			f, l, _, c, _, _ := ordinaryCandidateFixture(t)
+			c.ItemID = itemID
+
+			writeForkFile(t, filepath.Join(f.root, "later-maint.txt"), "maint base moved\n")
+			runGit(t, f.root, "add", "later-maint.txt")
+			runGit(t, f.root, "commit", "-qm", "chore: move base")
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			c.BaseSHA = base
+
+			got, err := l.replayOffBaseCandidate(context.Background(), c)
+			if err != nil {
+				t.Fatalf("replayOffBaseCandidate(%s): %v", itemID, err)
+			}
+			if got.BaseSHA != base || got.HeadSHA == c.HeadSHA {
+				t.Fatalf("replayed base %s head %s; want base %s and replayed head != %s",
+					shortSHA(got.BaseSHA), shortSHA(got.HeadSHA), shortSHA(base), shortSHA(c.HeadSHA))
+			}
+			runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, got.HeadSHA)
+		})
+	}
+
+	t.Run("disjoint history holds as candidate-record-mismatch", func(t *testing.T) {
+		f, l, steps, c, _, _ := ordinaryCandidateFixture(t)
+		runGit(t, c.Worktree, "checkout", "--orphan", "orphan-branch")
+		writeForkFile(t, filepath.Join(c.Worktree, "orphan.txt"), "orphan\n")
+		runGit(t, c.Worktree, "add", "orphan.txt")
+		runGit(t, c.Worktree, "commit", "-qm", "orphan commit")
+		c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if !errors.Is(err, errItemFaultHeld) || landed {
+			t.Fatalf("Verify = landed %v, err %v, want errItemFaultHeld", landed, err)
+		}
+		if len(steps.gated) != 0 {
+			t.Fatalf("gate ran %d time(s), want 0", len(steps.gated))
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, held := faults[c.ItemID]
+			if !held || fault.Reason != ReasonCandidateMismatch {
+				t.Errorf("fault = %+v (held %v), want %s", fault, held, ReasonCandidateMismatch)
+			}
+			return nil
+		})
+	})
+}
+
+func TestPreGateNonAncestorDisallowedReplayHolds(t *testing.T) {
+	assertHeldMismatch := func(t *testing.T, f refusalLoopFixture, itemID, baseSHA, headSHA string) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, held := faults[itemID]
+			if !held || fault.Reason != ReasonCandidateMismatch {
+				t.Fatalf("item %s fault = %+v (held %v), want %s", itemID, fault, held, ReasonCandidateMismatch)
+			}
+			for _, want := range []string{baseSHA, headSHA, "restage", "tillr drain retry"} {
+				if !strings.Contains(fault.Detail, want) {
+					t.Errorf("fault detail %q missing %q", fault.Detail, want)
+				}
+			}
+			var waits int
+			if err := r.QueryRow(`SELECT count(*) FROM dispatches WHERE item_id=? AND reason=?`, itemID, ReasonGateNoVerdict).Scan(&waits); err != nil {
+				return err
+			}
+			if waits != 0 {
+				t.Errorf("recorded %d gate-no-verdict wait(s), want 0", waits)
+			}
+			return nil
+		})
+	}
+
+	t.Run("WorkerHeadSHA set", func(t *testing.T) {
+		f, l, steps, c, _, _ := ordinaryCandidateFixture(t)
+		writeForkFile(t, filepath.Join(f.root, "later-worker.txt"), "base moved\n")
+		runGit(t, f.root, "add", "later-worker.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		c.BaseSHA = runGit(t, f.root, "rev-parse", TrunkRef)
+		c.WorkerHeadSHA = c.HeadSHA
+		writeForkFile(t, filepath.Join(c.Worktree, "retire.txt"), "retired\n")
+		runGit(t, c.Worktree, "add", "retire.txt")
+		runGit(t, c.Worktree, "commit", "-qm", "chore: retire")
+		c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+		c.RetirementTreeSHA = runGit(t, c.Worktree, "rev-parse", c.HeadSHA+"^{tree}")
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if !errors.Is(err, errItemFaultHeld) || landed {
+			t.Fatalf("Verify = landed %v, err %v, want errItemFaultHeld", landed, err)
+		}
+		if len(steps.gated) != 0 {
+			t.Fatalf("gate ran %d time(s), want 0", len(steps.gated))
+		}
+		assertHeldMismatch(t, f, c.ItemID, c.BaseSHA, c.HeadSHA)
+	})
+
+	t.Run("fork lane", func(t *testing.T) {
+		f, l, steps, c, _, _ := ordinaryCandidateFixture(t)
+		if err := os.WriteFile(filepath.Join(l.laneDirPath(c.LaneID), TargetFile), []byte(c.Worktree+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fencePath, err := l.itemFencePath(c.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relTarget, err := filepath.Rel(f.root, c.Worktree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fencePath, []byte(filepath.ToSlash(relTarget)+"/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := l.laneForkTarget(c.LaneID); got == "" {
+			t.Fatalf("laneForkTarget(%q) = empty, want %q", c.LaneID, c.Worktree)
+		}
+		writeForkFile(t, filepath.Join(f.root, "later-fork.txt"), "base moved\n")
+		runGit(t, f.root, "add", "later-fork.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		c.BaseSHA = runGit(t, f.root, "rev-parse", TrunkRef)
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if !errors.Is(err, errItemFaultHeld) || landed {
+			t.Fatalf("Verify = landed %v, err %v, want errItemFaultHeld", landed, err)
+		}
+		if len(steps.gated) != 0 {
+			t.Fatalf("gate ran %d time(s), want 0", len(steps.gated))
+		}
+		assertHeldMismatch(t, f, c.ItemID, c.BaseSHA, c.HeadSHA)
+	})
+
+	t.Run("reattaching", func(t *testing.T) {
+		f, l, _, c, _, _ := ordinaryCandidateFixture(t)
+		writeForkFile(t, filepath.Join(f.root, "later-reattach.txt"), "base moved\n")
+		runGit(t, f.root, "add", "later-reattach.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		c.BaseSHA = runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if err := l.verifyPreGateAncestry(context.Background(), c, "reattaching to a detached gate"); !errors.Is(err, errItemFaultHeld) {
+			t.Fatalf("verifyPreGateAncestry = %v, want errItemFaultHeld", err)
+		}
+		assertHeldMismatch(t, f, c.ItemID, c.BaseSHA, c.HeadSHA)
+	})
+
+	t.Run("context canceled", func(t *testing.T) {
+		f, l, _, c, _, _ := ordinaryCandidateFixture(t)
+		writeForkFile(t, filepath.Join(f.root, "later-cancel.txt"), "base moved\n")
+		runGit(t, f.root, "add", "later-cancel.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: move base")
+		c.BaseSHA = runGit(t, f.root, "rev-parse", TrunkRef)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := l.verifyPreGateAncestry(ctx, c, "reattaching to a detached gate")
+		if err != context.Canceled {
+			t.Fatalf("verifyPreGateAncestry err = %v, want context.Canceled", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if _, held := faults[c.ItemID]; held {
+				t.Errorf("canceled context should not hold %s as candidate-record-mismatch", c.ItemID)
+			}
+			return nil
+		})
+	})
 }

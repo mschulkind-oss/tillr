@@ -715,6 +715,39 @@ func (l *Loop) abortCandidateRebase(ctx context.Context, candidate Candidate, ti
 	return &candidateRebaseConflict{ItemID: candidate.ItemID, Tip: tip, Reports: reports, Cause: cause}
 }
 
+func disallowedReplayDetail(baseSHA, headSHA, reason string) string {
+	return fmt.Sprintf(
+		"candidate base_sha %s is not an ancestor of head_sha %s and mechanical replay is disallowed (%s); remedy: restage the lane or run tillr drain retry",
+		baseSHA, headSHA, reason,
+	)
+}
+
+func (l *Loop) disallowedReplayReason(candidate Candidate) string {
+	switch {
+	case candidate.WorkerHeadSHA != "":
+		return "bound maintenance tree (worker_head_sha set)"
+	case l.laneForkTarget(candidate.LaneID) != "":
+		return "fork delivery lane"
+	default:
+		return ""
+	}
+}
+
+// verifyPreGateAncestry checks that candidate.BaseSHA is an ancestor of
+// candidate.HeadSHA when mechanical replay is disallowed, holding as
+// candidate-record-mismatch without invoking the gate.
+func (l *Loop) verifyPreGateAncestry(ctx context.Context, candidate Candidate, reason string) error {
+	if candidate.Worktree == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" {
+		return nil
+	}
+	if _, err := l.git(ctx, candidate.Worktree, "merge-base", "--is-ancestor", candidate.BaseSHA, candidate.HeadSHA); err == nil {
+		return nil
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return l.candidateFault(ctx, candidate, disallowedReplayDetail(candidate.BaseSHA, candidate.HeadSHA, reason))
+}
+
 // replayOffBaseCandidate re-applies a candidate whose head does not descend from its
 // recorded base onto that base. The gate refuses such a pair ("--base must resolve to an
 // ancestor of --head"), and the lander squashes base..head, so an unchanged candidate
@@ -722,16 +755,15 @@ func (l *Loop) abortCandidateRebase(ctx context.Context, candidate Candidate, ti
 // give a different answer.
 //
 // Only the candidate's own commits (those after the merge-base) are replayed; the base
-// stays where it was recorded. A replay that conflicts answers a *candidateRebaseConflict
-// (rebase aborted, lane back on the candidate's head) for conflict repair. A pair with no
-// common history, or a replay that fails for another reason, is held as a candidate
-// mismatch with the remedy named. No pass count or elapsed time is involved.
+// stays where it was recorded. Where mechanical replay is disallowed (bound
+// WorkerHeadSHA or fork delivery lanes), a non-ancestor pair is held immediately as a
+// candidate mismatch with the remedy named. A replay that conflicts answers a
+// *candidateRebaseConflict (rebase aborted, lane back on the candidate's head) for
+// conflict repair. A pair with no common history, or a replay that fails for another
+// reason, is held as a candidate mismatch with the remedy named. No pass count or elapsed
+// time is involved.
 func (l *Loop) replayOffBaseCandidate(ctx context.Context, candidate Candidate) (Candidate, error) {
-	if l.nonLanding || candidate.Worktree == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" ||
-		candidate.BaseRef != "" || l.laneForkTarget(candidate.LaneID) != "" {
-		return candidate, nil
-	}
-	if IsTrunkFixer(candidate.ItemID) || IsRemoteSyncItem(candidate.ItemID) {
+	if candidate.Worktree == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" {
 		return candidate, nil
 	}
 	// The gate asks git itself, so this asks git itself: a trunk-rewrite translation
@@ -740,6 +772,9 @@ func (l *Loop) replayOffBaseCandidate(ctx context.Context, candidate Candidate) 
 		return candidate, nil
 	} else if ctx.Err() != nil {
 		return candidate, ctx.Err()
+	}
+	if reason := l.disallowedReplayReason(candidate); reason != "" {
+		return candidate, l.candidateFault(ctx, candidate, disallowedReplayDetail(candidate.BaseSHA, candidate.HeadSHA, reason))
 	}
 	fork, err := l.git(ctx, candidate.Worktree, "merge-base", candidate.BaseSHA, candidate.HeadSHA)
 	fork = strings.TrimSpace(fork)
