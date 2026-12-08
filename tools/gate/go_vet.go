@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -422,13 +427,46 @@ func vetPackageArgsWithMains(root string, modules []string, dependents map[strin
 		toQuery = append(toQuery, mod)
 	}
 
-	if len(toQuery) > 0 {
-		workers := 6
-		if workers > len(toQuery) {
-			workers = len(toQuery)
-		}
-		jobs := make(chan string, len(toQuery))
+	if len(toQuery) > 0 && len(changes) == 0 {
 		for _, mod := range toQuery {
+			skipped[mod] = true
+		}
+		return args, mainDirs, skipped, nil
+	}
+
+	if len(toQuery) > 0 {
+		bctx := buildContextFromEnv(env)
+		scanSet := make(map[string]bool, len(toQuery))
+		var toScan []string
+		for _, mod := range toQuery {
+			if !scanSet[mod] {
+				scanSet[mod] = true
+				toScan = append(toScan, mod)
+			}
+		}
+		for _, c := range changes {
+			for _, mod := range modules {
+				modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
+				if c.ModDir == modDir && !scanSet[mod] {
+					scanSet[mod] = true
+					toScan = append(toScan, mod)
+				}
+			}
+		}
+
+		type scannedMod struct {
+			nodes []goListPkg
+			own   []string
+			mains map[string]string
+			ok    bool
+		}
+		scanned := make(map[string]scannedMod, len(toScan))
+		workers := 6
+		if workers > len(toScan) {
+			workers = len(toScan)
+		}
+		jobs := make(chan string, len(toScan))
+		for _, mod := range toScan {
 			jobs <- mod
 		}
 		close(jobs)
@@ -441,49 +479,314 @@ func vetPackageArgsWithMains(root string, modules []string, dependents map[strin
 				defer wg.Done()
 				for mod := range jobs {
 					modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
-					graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Name,Dir,Imports,ForTest,Standard,Match", "./...")
-					if err != nil {
-						mu.Lock()
-						args[mod] = whole
-						mu.Unlock()
-						continue
-					}
-					graph, err := decodeGoListStream(graphRaw)
-					if err != nil {
-						mu.Lock()
-						args[mod] = whole
-						mu.Unlock()
-						continue
-					}
-					var own []string
-					mains := make(map[string]string)
-					for _, n := range graph {
-						if len(n.Match) > 0 && n.ForTest == "" && !strings.Contains(n.ImportPath, " [") && !strings.HasSuffix(n.ImportPath, ".test") {
-							own = append(own, n.ImportPath)
-							if n.Name == "main" {
-								mains[n.ImportPath] = n.Dir
+					nodes, own, mains, ok := scanModulePackages(modDir, bctx)
+					if !ok {
+						graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Name,Dir,Imports,ForTest,Standard,Match", "./...")
+						if err != nil {
+							mu.Lock()
+							scanned[mod] = scannedMod{ok: false}
+							mu.Unlock()
+							continue
+						}
+						graph, err := decodeGoListStream(graphRaw)
+						if err != nil {
+							mu.Lock()
+							scanned[mod] = scannedMod{ok: false}
+							mu.Unlock()
+							continue
+						}
+						var listOwn []string
+						listMains := make(map[string]string)
+						for _, n := range graph {
+							if len(n.Match) > 0 && n.ForTest == "" && !strings.Contains(n.ImportPath, " [") && !strings.HasSuffix(n.ImportPath, ".test") {
+								listOwn = append(listOwn, n.ImportPath)
+								if n.Name == "main" {
+									listMains[n.ImportPath] = n.Dir
+								}
 							}
 						}
+						mu.Lock()
+						scanned[mod] = scannedMod{nodes: graph, own: listOwn, mains: listMains, ok: true}
+						mu.Unlock()
+						continue
 					}
-					pkgs, needWhole := affectedVetPackages(graph, own, modDir, changes)
 					mu.Lock()
-					switch {
-					case needWhole || len(pkgs) == len(own):
-						args[mod] = whole
-						mainDirs[mod] = mains
-					case len(pkgs) == 0:
-						skipped[mod] = true
-					default:
-						args[mod] = pkgs
-						mainDirs[mod] = mains
-					}
+					scanned[mod] = scannedMod{nodes: nodes, own: own, mains: mains, ok: true}
 					mu.Unlock()
 				}
 			}()
 		}
 		wg.Wait()
+
+		var combinedGraph []goListPkg
+		for _, mod := range toScan {
+			sm := scanned[mod]
+			if sm.ok {
+				combinedGraph = append(combinedGraph, sm.nodes...)
+			}
+		}
+
+		for _, mod := range toQuery {
+			sm := scanned[mod]
+			if !sm.ok {
+				args[mod] = whole
+				continue
+			}
+			modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
+			pkgs, needWhole := affectedVetPackages(combinedGraph, sm.own, modDir, changes)
+			switch {
+			case needWhole || len(pkgs) == len(sm.own):
+				args[mod] = whole
+				mainDirs[mod] = sm.mains
+			case len(pkgs) == 0:
+				skipped[mod] = true
+			default:
+				args[mod] = pkgs
+				mainDirs[mod] = sm.mains
+			}
+		}
 	}
 	return args, mainDirs, skipped, nil
+}
+
+func buildContextFromEnv(env []string) build.Context {
+	bctx := build.Default
+	for _, e := range env {
+		k, v, ok := strings.Cut(e, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "GOOS":
+			if v != "" {
+				bctx.GOOS = v
+			}
+		case "GOARCH":
+			if v != "" {
+				bctx.GOARCH = v
+			}
+		case "CGO_ENABLED":
+			switch v {
+			case "0":
+				bctx.CgoEnabled = false
+			case "1":
+				bctx.CgoEnabled = true
+			}
+		}
+	}
+	return bctx
+}
+
+func readModulePath(modDir string) (string, bool) {
+	raw, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "module") && len(line) > len("module") && (line[len("module")] == ' ' || line[len("module")] == '\t') {
+			rest := strings.TrimSpace(line[len("module"):])
+			if rest == "" {
+				return "", false
+			}
+			if rest[0] == '"' || rest[0] == '`' {
+				if u, err := strconv.Unquote(rest); err == nil {
+					return u, true
+				}
+				return "", false
+			}
+			fields := strings.Fields(rest)
+			if len(fields) > 0 {
+				return fields[0], true
+			}
+		}
+	}
+	return "", false
+}
+
+func scanModulePackages(modDir string, bctx build.Context) ([]goListPkg, []string, map[string]string, bool) {
+	modulePath, ok := readModulePath(modDir)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	fset := token.NewFileSet()
+	var nodes []goListPkg
+	var own []string
+	mains := make(map[string]string)
+	fallback := false
+
+	err := filepath.WalkDir(modDir, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil {
+			fallback = true
+			return filepath.SkipAll
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if dir != modDir {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			if info, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !info.IsDir() {
+				return filepath.SkipDir
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			fallback = true
+			return filepath.SkipAll
+		}
+		var (
+			nonTestName    string
+			intTestName    string
+			extTestName    string
+			hasNonTest     bool
+			hasIntTest     bool
+			hasExtTest     bool
+			pkgImports     []string
+			intTestImports []string
+			extTestImports []string
+		)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			fname := entry.Name()
+			if !strings.HasSuffix(fname, ".go") {
+				continue
+			}
+			matched, err := bctx.MatchFile(dir, fname)
+			if err != nil {
+				fallback = true
+				return filepath.SkipAll
+			}
+			if !matched {
+				continue
+			}
+			f, err := parser.ParseFile(fset, filepath.Join(dir, fname), nil, parser.ImportsOnly)
+			if err != nil {
+				fallback = true
+				return filepath.SkipAll
+			}
+			pkgName := f.Name.Name
+			var fileImports []string
+			for _, imp := range f.Imports {
+				if u, err := strconv.Unquote(imp.Path.Value); err == nil {
+					fileImports = append(fileImports, u)
+				}
+			}
+			if strings.HasSuffix(fname, "_test.go") {
+				if strings.HasSuffix(pkgName, "_test") {
+					if extTestName != "" && extTestName != pkgName {
+						fallback = true
+						return filepath.SkipAll
+					}
+					extTestName = pkgName
+					hasExtTest = true
+					extTestImports = append(extTestImports, fileImports...)
+				} else {
+					if intTestName != "" && intTestName != pkgName {
+						fallback = true
+						return filepath.SkipAll
+					}
+					intTestName = pkgName
+					hasIntTest = true
+					intTestImports = append(intTestImports, fileImports...)
+				}
+			} else {
+				if nonTestName != "" && nonTestName != pkgName {
+					fallback = true
+					return filepath.SkipAll
+				}
+				nonTestName = pkgName
+				hasNonTest = true
+				pkgImports = append(pkgImports, fileImports...)
+			}
+		}
+		if !hasNonTest && !hasIntTest && !hasExtTest {
+			return nil
+		}
+		if hasNonTest && hasIntTest && nonTestName != intTestName {
+			fallback = true
+			return filepath.SkipAll
+		}
+		baseName := nonTestName
+		if baseName == "" {
+			if hasIntTest {
+				baseName = intTestName
+			} else {
+				baseName = strings.TrimSuffix(extTestName, "_test")
+			}
+		}
+		rel, err := filepath.Rel(modDir, dir)
+		if err != nil {
+			fallback = true
+			return filepath.SkipAll
+		}
+		importPath := modulePath
+		if rel != "." {
+			importPath = modulePath + "/" + filepath.ToSlash(rel)
+		}
+		own = append(own, importPath)
+		if hasNonTest && baseName == "main" {
+			mains[importPath] = dir
+		}
+		nodes = append(nodes, goListPkg{
+			ImportPath: importPath,
+			Name:       baseName,
+			Dir:        dir,
+			Imports:    dedupStrings(pkgImports),
+			Match:      []string{importPath},
+		})
+		if hasIntTest {
+			combined := make([]string, 0, len(pkgImports)+len(intTestImports))
+			combined = append(combined, pkgImports...)
+			combined = append(combined, intTestImports...)
+			nodes = append(nodes, goListPkg{
+				ImportPath: importPath + " [" + importPath + ".test]",
+				Name:       baseName,
+				Dir:        dir,
+				Imports:    dedupStrings(combined),
+				ForTest:    importPath,
+			})
+		}
+		if hasExtTest {
+			nodes = append(nodes, goListPkg{
+				ImportPath: importPath + "_test [" + importPath + ".test]",
+				Name:       extTestName,
+				Dir:        dir,
+				Imports:    dedupStrings(extTestImports),
+				ForTest:    importPath,
+			})
+		}
+		return nil
+	})
+	if err != nil || fallback {
+		return nil, nil, nil, false
+	}
+	return nodes, own, mains, true
+}
+
+func dedupStrings(in []string) []string {
+	if len(in) <= 1 {
+		return in
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 type vetModuleResult struct {
