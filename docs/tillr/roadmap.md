@@ -95,7 +95,14 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
    on zero open questions.
 
-3. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+3. [Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock](../design/landlock-drain-listing-edges.md)
+   ([build plan](../design/landlock-drain-listing-edges-plan.md)): adds `tools/tillr-roll/` to
+   `read_tests` for `TestSelectionRules`, `TestOverBudgetPackageRunsTargetedTestsPreMerge`, and
+   `TestDrainNameParity` in `tools/gate/go-test-edges.json` so narrowed `go-affected --landlock`
+   runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
+   open-question waits).
+
+4. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
