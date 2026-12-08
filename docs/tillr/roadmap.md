@@ -831,10 +831,10 @@ Eighth: these report what sections 3 and 4 repair.
   above.
 
 66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
-    alerted on without the read writing to the store. Slice 1 (`rft1`, `c857afb9`, single-flight
-    sampler and `drain.read-face-timing` event) is built on `main`; slice 2 (`rft2`, calibrated
-    `read-face-slow.toml` watch rules) remains in the
-    [companion plan](../design/tillr-read-face-timing-plan.md) pending the live baseline.
+    alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
+    `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
+    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); both the design and
+    its [companion plan](../design/tillr-read-face-timing-plan.md) are `stage: BUILT`.
 
 67. [Session recording](../design/session-recording.md): slices `sr1` (`59aed743`, Claude logs and
     `run.record.json` usage) and `sr2` (`313e3e84`, JSON-safe `bash-shim.sh`) are built on `main`;

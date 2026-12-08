@@ -2,26 +2,28 @@
 title: "A single-flight sampler in tillr-drain loop times read faces into drain.read-face-timing so read faces stay read-only — Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
-updated: 2026-12-06
+updated: 2026-12-08
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-02
+stage: BUILT
+stage-since: 2026-12-08
 tags: [tillr, watch, drain, alerting, performance, contracts, design, plan]
 depends-on:
   - tillr-read-face-timing.md
 planning-actions: none
-summary: "Companion build plan for tillr-read-face-timing.md declaring two concrete build tasks: rft1 (single-flight drain loop sampler and drain.read-face-timing event, built on main in c857afb9) and rft2 (live-baseline-calibrated watch rules and rule tests, with the 2026-12-06 live baseline recorded for drain.why) with zero open questions."
+summary: "Companion build plan for tillr-read-face-timing.md declaring two concrete build tasks: rft1 (single-flight drain loop sampler and drain.read-face-timing event, built on main in c857afb9) and rft2 (live-baseline-calibrated watch rules and rule tests, built on main in 5f868cfa using the 2026-12-06 live baseline in 2ac5fbaa) with zero open questions. Both the design and this plan were verified against 5f868cfaaafe and stamped BUILT on 2026-12-08."
 vantage:
   status-chip: true
 ---
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only — Companion Build Plan
 
-**Design:** [`tillr-read-face-timing.md`](./tillr-read-face-timing.md) | **Design stamped at:** `0aedbc35ff4e1ebf53323016bcdb5f8cc07386dc`
+**Design:** [`tillr-read-face-timing.md`](./tillr-read-face-timing.md) | **Design stamped at:** `5796bab7520218892ca7c0d4ec5aa47339b0b5f0`
 
 ## Tasks
 
 ### Task rft1: Single-flight read-face sampler and `drain.read-face-timing` event in `tools/tillr-drain`
+
+*(Landed in `c857afb9`.)*
 
 Implement Slice 1 (`D-RFT1`, `D-RFT2`, `D-RFT3`, and `D-RFT6` in the [Decision Ledger](./tillr-read-face-timing.md#decision-ledger); [§2](./tillr-read-face-timing.md#2-who-measures-and-why-not-the-face-itself-or-the-observatory), [§3.1](./tillr-read-face-timing.md#31-execution-isolation-and-concurrency-d-rft2), [§3.2](./tillr-read-face-timing.md#32-the-event-drainread-face-timing-d-rft3), and [§5.1](./tillr-read-face-timing.md#51-two-slices-d-rft6)) across a new package `tools/tillr-drain/internal/readfacetiming`, [`tools/tillr-drain/internal/storelog/events.go`](../../tools/tillr-drain/internal/storelog/events.go), [`tools/tillr-drain/drain/storelog_bridge.go`](../../tools/tillr-drain/drain/storelog_bridge.go), [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), [`tools/tillr-drain/drain/post_landing.go`](../../tools/tillr-drain/drain/post_landing.go), and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json), keeping `tools/tillr-drain` `TestArchitecture` green (no new domain `.go` file in `tools/tillr-drain/drain/` — new code goes in `tools/tillr-drain/internal/readfacetiming`, `*_bridge.go` and `*_aliases.go` files hold only type aliases, re-exports, and forwarding wrappers of at most 10 lines, and `struct Loop` stays under its field and mutex ceilings). Register `drain.read-face-timing` (`ReadFaceTimingKind`, object type `read_face`, object id `<face>`) in `storelog` and the event contract manifest; run one background single-flight sampler goroutine from `Loop.Run` (outside `pollOnly` and `ownerMigrationItem`, joined on shutdown alongside `stopSync`/`stopGC`/`stopCIWatch`, never holding loop/restart locks or store transactions during subprocess execution); resolve sibling binaries from `os.Executable()`'s directory with no `PATH` fallback; default to `["drain.why"]` invoked as `<tillr-drain> why --store <store> --root <root> [--policy <policy>] --json` (omitting `--lanes`, `--questions-cmd`, and `--questions-index`); wait `30s` after start and `5m` after each cycle finishes; count and discard stdout, cap stderr at 4 KiB, enforce a `10m` deadlock ceiling (ending the child's process group with `exit_code = 124` and `timed_out = true`), write nothing when interrupted by loop shutdown, and compute `median12_wall_ms` inside the single short `WriteTx` over at most the 11 newest earlier successful samples using `INDEXED BY events_by_object`.
 
@@ -37,6 +39,8 @@ Implement Slice 1 (`D-RFT1`, `D-RFT2`, `D-RFT3`, and `D-RFT6` in the [Decision L
   - **c4:** Unit and loop tests verify that the read face itself writes nothing to the store, a slow child never overlaps the next sample, an empty face list exits cleanly, the median appears on the 12th successful sample and ignores failures, loop shutdown during a sample kills the child process group and writes no event, `EXPLAIN QUERY PLAN` confirms `events_by_object` is used for the median query, and `TestArchitecture`, `just format`, and `just pack-sync` pass.
 
 ### Task rft2: Calibrated `read-face-slow.toml` watch rules and rule tests in `tools/tillr-watch`
+
+*(Landed in `5f868cfa`.)*
 
 Implement Slice 2 (`D-RFT4`, `D-RFT5`, and `D-RFT6` in the [Decision Ledger](./tillr-read-face-timing.md#decision-ledger); [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5), [§4.3](./tillr-read-face-timing.md#43-the-rules-d-rft4), and [§5.1](./tillr-read-face-timing.md#51-two-slices-d-rft6)) across a new shipped rule file `tools/tillr-watch/rules/read-face-slow.toml`, a new rule test file `tools/tillr-watch/read_face_slow_rule_test.go`, [`tools/tillr-watch/internal/wire/wire.go`](../../tools/tillr-watch/internal/wire/wire.go), and [`tools/tillr-watch/triage_cutover_test.go`](../../tools/tillr-watch/triage_cutover_test.go) (following [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) and [`tools/tillr-watch/fast_gate_slow_rule_test.go`](../../tools/tillr-watch/fast_gate_slow_rule_test.go), automatically embedded by [`tools/tillr-watch/shipped_rules.go`](../../tools/tillr-watch/shipped_rules.go)). Use the live `drain.read-face-timing` baseline recorded below (collected from the live store via `tillr-view events --store .tillr/state.db --since 630000`, never raw SQL, because lane workers do not have direct read access to the live store), compute `T_median_ms` and `T_sample_ms` using the [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5) formulas rounded up to whole seconds, and record the measurement date, sample count, `event_head_seq` and `wal_bytes` ranges, percentiles, and resulting thresholds in the comments above the calibrated rules.
 
