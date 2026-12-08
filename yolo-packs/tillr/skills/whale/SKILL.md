@@ -71,7 +71,7 @@ When invoked in a fresh session (or after a jail relaunch), recover any interrup
 3. **Start both wake-driven background monitors:**
    Arm an efficient, wake-driven background watcher for `tillr-watch` alarms/alerts and a recurring 30-minute check-in timer using whatever native watcher/timer primitive (or loaded background-watcher skill) the active harness provides — never polling loops:
    - **30-minute check-in timer (`attended-drain-checkin-30m`):**
-     Arm a recurring 30-minute wake-driven check-in timer so the session wakes on schedule without polling (re-arming on each wake is only needed for one-shot/exit-mode timers; recurring timers stay armed).
+     Arm a recurring 30-minute wake-driven check-in timer while the harbor has active or queued work so the session wakes on schedule without polling (re-arming on each wake is only needed for one-shot/exit-mode timers; recurring timers stay armed). **Spin down the timer when there is nothing left to do:** when the queue is empty, no lanes are running, and no trunk repair or heavy proof is in flight, stop (or do not re-arm) the check-in timer — leave only event-driven wake watchers (`tillr-watch wait`, `flapboard watch`, or a watcher that wakes if the queue becomes non-empty again), and re-arm the check-in timer only when new work arrives.
    - **Event-driven watch bell (`tillr-watch-wait`):**
 
      ```sh
@@ -94,7 +94,7 @@ When invoked in a fresh session (or after a jail relaunch), recover any interrup
 
 Long-lived coordinating sessions drift toward lazy stat recaps. **Delegate every scheduled check-in to a fresh subagent** instructed to follow [`checkin-playbook.md`](./checkin-playbook.md) end-to-end:
 
-1. **Re-arm the check-in timer (if one-shot/exit-mode)** immediately so no tide is missed; recurring timers stay armed automatically.
+1. **Check whether the harbor still has work before re-arming:** If the queue is empty, no lanes are running, and no trunk repair or heavy proof is active, **spin down the check-in timer** (stop a recurring timer or skip re-arming a one-shot timer) and leave only event-driven wake watchers armed until new work arrives. Otherwise, re-arm the check-in timer (if one-shot/exit-mode) immediately so no tide is missed; recurring timers stay armed automatically.
 2. **Spawn a fresh subagent** (async) with [`checkin-playbook.md`](./checkin-playbook.md) plus the repository's local context (lane target, policy paths, priority queue). The subagent runs the full 6-step diagnostic and repair pass — checking trunk and consumer reports, berth utilization, false `waiting_on = "owner"` and dead-end holds, `>= 4`-attempt wheel-spin loops, `tillr-view audits` for open Owner Brainstorm Briefs, and stratified code-vs-doc gate CPU time — and executes routine repairs without asking.
 3. **Verify and relay:** When the subagent finishes, verify its actions and relay a concise action-first report to the owner, including any open **Owner Brainstorm Briefs** awaiting an owner decision.
 
