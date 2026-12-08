@@ -2258,7 +2258,7 @@ func mcpTools(allowNoChange bool) []map[string]any {
 	}
 	items = append(items, map[string]any{
 		"name":        "rebase_trunk",
-		"description": "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json and advance the recorded base via tillr-run lane-rebase.",
+		"description": "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json or <lane>/trunk-overlap.json and advance the recorded base via tillr-run lane-rebase.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -2750,11 +2750,24 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if cwd == "" {
 			cwd, _ = os.Getwd()
 		}
-		notice, err := run.CheckTurnGapTrunkGreen(opts.durable, cwd, opts.base, rebaseTrunkTool)
+		greenNotice, err := run.CheckTurnGapTrunkGreen(opts.durable, cwd, opts.base, rebaseTrunkTool)
 		if err != nil {
 			fmt.Fprintf(stderr, "landing: %v\n", err)
 			return 1
 		}
+		overlapNotice, err := run.CheckTurnGapTrunkOverlap(opts.durable, cwd, opts.base, rebaseTrunkTool)
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		var parts []string
+		if greenNotice != "" {
+			parts = append(parts, greenNotice)
+		}
+		if overlapNotice != "" {
+			parts = append(parts, overlapNotice)
+		}
+		notice := strings.Join(parts, "\n\n")
 		if notice == "" {
 			return 0
 		}

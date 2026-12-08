@@ -441,3 +441,56 @@ func TestLaneRebaseStagedBaseIsRefusedLaneCommit(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }
+
+func TestLaneRebaseAuthorizesTrunkOverlapJSON(t *testing.T) {
+	root, laneDir, worktree, durableDir, base := setupLaneRebaseRepo(t)
+
+	// Worker modifies shared.txt on its branch.
+	writeFile(t, filepath.Join(worktree, "shared.txt"), "worker version\n")
+	runGit(t, worktree, "add", "shared.txt")
+	runGit(t, worktree, "commit", "-m", "worker shared")
+
+	// Trunk lands a conflicting change to shared.txt, and trunk-overlap.json authorizes it.
+	writeFile(t, filepath.Join(root, "shared.txt"), "trunk version\n")
+	runGit(t, root, "add", "shared.txt")
+	runGit(t, root, "commit", "-m", "trunk shared")
+	overlapTarget := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+
+	toRaw, _ := json.Marshal(TrunkOverlapStatus{
+		Seq:              1,
+		TargetSHA:        overlapTarget,
+		OverlappingPaths: []string{"shared.txt"},
+		UpdatedAt:        "2026-12-08T00:00:00Z",
+	})
+	writeFile(t, filepath.Join(laneDir, "trunk-overlap.json"), string(toRaw)+"\n")
+
+	// Without --reconcile: aborts cleanly and reports conflict.
+	resConflict, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: base,
+	})
+	if err == nil || resConflict.Status != "conflict" {
+		t.Fatalf("expected clean conflict abort, got res=%+v err=%v", resConflict, err)
+	}
+
+	// With --reconcile: advances rebased-base.json to overlapTarget and records TrunkOverlapSeq.
+	resRec, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: base,
+		Reconcile:  true,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase --reconcile with trunk-overlap.json: %v", err)
+	}
+	if resRec.Status != "reconciled" || resRec.EffectiveBaseSHA != overlapTarget || resRec.TrunkOverlapSeq != 1 {
+		t.Fatalf("unexpected reconcile result: %+v", resRec)
+	}
+	rb, ok, err := ReadRebasedBase(durableDir)
+	if err != nil || !ok || rb.EffectiveBaseSHA != overlapTarget || rb.TrunkOverlapSeq != 1 || !rb.Reconciled {
+		t.Fatalf("unexpected rebased-base.json: ok=%v err=%v rb=%+v", ok, err, rb)
+	}
+}

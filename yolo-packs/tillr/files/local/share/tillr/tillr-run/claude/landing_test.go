@@ -1174,6 +1174,24 @@ func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
 		t.Fatalf("repeat PostToolUse must be silent, got %q", repeat)
 	}
 
+	// 3b. PostToolUse delivers one additionalContext for trunk-overlap.json, then silent.
+	toRaw, _ := json.Marshal(run.TrunkOverlapStatus{
+		Seq:              1,
+		TargetSHA:        target1,
+		OverlappingPaths: []string{"pkg/shared.go"},
+		UpdatedAt:        "2026-12-08T00:00:00Z",
+	})
+	if err := os.WriteFile(filepath.Join(laneDir, "trunk-overlap.json"), toRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotOverlap := runPost()
+	if !strings.Contains(gotOverlap, `"hookEventName":"PostToolUse"`) || !strings.Contains(gotOverlap, "pkg/shared.go") || !strings.Contains(gotOverlap, "mcp__tillr__rebase_trunk") {
+		t.Fatalf("expected PostToolUse trunk-overlap additionalContext, got %q", gotOverlap)
+	}
+	if repeatOverlap := runPost(); repeatOverlap != "" {
+		t.Fatalf("repeat PostToolUse trunk-overlap must be silent, got %q", repeatOverlap)
+	}
+
 	// 4. PreToolUse on mcp__tillr__obstacle(kind: "trunk") denies immediately when cleared.
 	// Initialize a tiny git repo in worktree so BuildEndingOffer's headOf succeeds.
 	git := func(args ...string) string {

@@ -383,6 +383,7 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 			}
 			if !cfg.Probe && !pauseRequested(cfg.PauseRequestPath) {
 				if endingCfg.CallSuspends() && !endingCfg.ReadOnly && endingCfg.DurableDir != "" {
+					var notices []string
 					if notice, _ := run.CheckTurnGapTrunkGreen(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
 						_ = emit.emit(map[string]any{
 							"type":      "message_end",
@@ -393,9 +394,24 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 								"content":    notice,
 							},
 						})
+						notices = append(notices, notice)
+					}
+					if notice, _ := run.CheckTurnGapTrunkOverlap(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
+						_ = emit.emit(map[string]any{
+							"type":      "message_end",
+							"timestamp": nowMillis(),
+							"message": map[string]any{
+								"role":       "custom",
+								"customType": "trunk-overlap-notice",
+								"content":    notice,
+							},
+						})
+						notices = append(notices, notice)
+					}
+					if len(notices) > 0 {
 						if err := sess.AppendMessage(Message{
 							Role:    RoleUser,
-							Content: []ContentBlock{{Type: BlockText, Text: notice}},
+							Content: []ContentBlock{{Type: BlockText, Text: strings.Join(notices, "\n\n")}},
 						}); err != nil {
 							return ExitFailed
 						}
@@ -517,6 +533,12 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 		}
 		if endingCfg.CallSuspends() && !endingCfg.ReadOnly && endingCfg.DurableDir != "" {
 			if notice, _ := run.CheckTurnGapTrunkGreen(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
+				results = append(results, ContentBlock{
+					Type: BlockText,
+					Text: notice,
+				})
+			}
+			if notice, _ := run.CheckTurnGapTrunkOverlap(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
 				results = append(results, ContentBlock{
 					Type: BlockText,
 					Text: notice,

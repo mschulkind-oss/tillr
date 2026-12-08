@@ -110,7 +110,7 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 		})
 		defs = append(defs, ToolDef{
 			Name:        toolRebaseTrunk,
-			Description: "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json and advance the recorded base via tillr-run lane-rebase.",
+			Description: "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json or <lane>/trunk-overlap.json and advance the recorded base via tillr-run lane-rebase.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"reconcile":{"type":"boolean","description":"Advance base to target_sha and materialize conflict markers onto target_sha if the rebase conflicts."}},"additionalProperties":false}`),
 		})
 	}

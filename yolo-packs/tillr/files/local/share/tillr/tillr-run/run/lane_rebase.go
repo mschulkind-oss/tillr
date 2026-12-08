@@ -30,6 +30,7 @@ type LaneRebaseResult struct {
 	RebasedFromHead      string   `json:"rebased_from_head"`
 	RebasedToHead        string   `json:"rebased_to_head"`
 	TrunkGreenSeq        int      `json:"trunk_green_seq"`
+	TrunkOverlapSeq      int      `json:"trunk_overlap_seq,omitempty"`
 	ConflictingPaths     []string `json:"conflicting_paths,omitempty"`
 	ConflictingCommits   []string `json:"conflicting_commits,omitempty"`
 	Message              string   `json:"message"`
@@ -65,21 +66,42 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	if err != nil {
 		return LaneRebaseResult{}, err
 	}
+	to, hasTO, err := ReadTrunkOverlap(laneDir)
+	if err != nil {
+		return LaneRebaseResult{}, Externalf("reading trunk-overlap.json in %s: %v", laneDir, err)
+	}
 
-	targetSHA := strings.TrimSpace(tg.TargetSHA)
-	tgSeq := tg.Seq
-	if !hasTG || targetSHA == "" || tg.State == "base-proved" {
+	targetSHA := ""
+	tgSeq := 0
+	toSeq := 0
+	if hasTG && strings.TrimSpace(tg.TargetSHA) != "" && tg.State != "base-proved" {
+		targetSHA = strings.TrimSpace(tg.TargetSHA)
+		tgSeq = tg.Seq
+	}
+	if hasTO && strings.TrimSpace(to.TargetSHA) != "" {
+		toTarget := strings.TrimSpace(to.TargetSHA)
+		if targetSHA == "" {
+			targetSHA = toTarget
+			toSeq = to.Seq
+		} else if targetSHA == toTarget {
+			toSeq = to.Seq
+		} else if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", targetSHA, toTarget); ancErr == nil {
+			targetSHA = toTarget
+			toSeq = to.Seq
+		}
+	}
+	if targetSHA == "" {
 		mainSHA, mainErr := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "refs/heads/main")
 		if mainErr != nil {
-			if !hasTG {
-				return LaneRebaseResult{}, Externalf("no trunk-green.json found in %s and refs/heads/main could not be resolved: %v", laneDir, mainErr)
+			if !hasTG && !hasTO {
+				return LaneRebaseResult{}, Externalf("no trunk-green.json or trunk-overlap.json found in %s and refs/heads/main could not be resolved: %v", laneDir, mainErr)
 			}
 		} else {
 			targetSHA = mainSHA
 		}
 	}
 	if targetSHA == "" {
-		return LaneRebaseResult{}, Externalf("trunk-green.json has an empty target_sha")
+		return LaneRebaseResult{}, Externalf("trunk-green.json and trunk-overlap.json have empty target_sha")
 	}
 
 	effectiveBase := ResolveEffectiveBase(durableDir, stagedBase)
@@ -143,6 +165,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			RebasedFromHead:      origHead,
 			RebasedToHead:        origHead,
 			TrunkGreenSeq:        tgSeq,
+			TrunkOverlapSeq:      toSeq,
 		}
 		if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
 			return LaneRebaseResult{}, Externalf("writing %s: %v", RebasedBaseFile, err)
@@ -156,6 +179,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			RebasedFromHead:      origHead,
 			RebasedToHead:        origHead,
 			TrunkGreenSeq:        tgSeq,
+			TrunkOverlapSeq:      toSeq,
 			Message:              fmt.Sprintf("HEAD %s already contains %s; advanced base from %s to %s", shortSHA(origHead), shortSHA(targetSHA), shortSHA(effectiveBase), shortSHA(targetSHA)),
 		}, nil
 	}
@@ -217,6 +241,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			RebasedFromHead:      origHead,
 			RebasedToHead:        newHead,
 			TrunkGreenSeq:        tgSeq,
+			TrunkOverlapSeq:      toSeq,
 		}
 		if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
 			return LaneRebaseResult{}, Externalf("writing %s: %v", RebasedBaseFile, err)
@@ -231,6 +256,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 				RebasedFromHead:      origHead,
 				RebasedToHead:        newHead,
 				TrunkGreenSeq:        tgSeq,
+				TrunkOverlapSeq:      toSeq,
 				Message:              fmt.Sprintf("target_sha %s already contains every committed change from %s..%s (orig_head %s); base advanced to %s", shortSHA(targetSHA), shortSHA(rebaseFrom), shortSHA(origHead), shortSHA(origHead), shortSHA(targetSHA)),
 			}, nil
 		}
@@ -243,6 +269,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			RebasedFromHead:      origHead,
 			RebasedToHead:        newHead,
 			TrunkGreenSeq:        tgSeq,
+			TrunkOverlapSeq:      toSeq,
 			Message:              fmt.Sprintf("rebased %s..%s onto %s (new HEAD %s)", shortSHA(rebaseFrom), shortSHA(origHead), shortSHA(targetSHA), shortSHA(newHead)),
 		}, nil
 	}
@@ -267,6 +294,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			RebasedFromHead:    origHead,
 			RebasedToHead:      origHead,
 			TrunkGreenSeq:      tgSeq,
+			TrunkOverlapSeq:    toSeq,
 			ConflictingPaths:   conflicts,
 			ConflictingCommits: commits,
 			Message:            fmt.Sprintf("rebase onto %s conflicted on %d path(s); aborted cleanly back to %s", shortSHA(targetSHA), len(conflicts), shortSHA(origHead)),
@@ -274,10 +302,10 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		return res, Externalf("lane-rebase onto %s conflicted (%s); aborted cleanly", shortSHA(targetSHA), strings.Join(conflicts, ", "))
 	}
 
-	return reconcileOntoTarget(ctx, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA, tgSeq, conflicts, commits)
+	return reconcileOntoTarget(ctx, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA, tgSeq, toSeq, conflicts, commits)
 }
 
-func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA string, tgSeq int, conflicts, commits []string) (LaneRebaseResult, error) {
+func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA string, tgSeq, toSeq int, conflicts, commits []string) (LaneRebaseResult, error) {
 	// Pin orig_head in the run's scratch notes without touching .git/refs/.
 	notePath := filepath.Join(durableDir, "reconcile-orig-head")
 	if err := os.MkdirAll(durableDir, 0o755); err != nil {
@@ -331,6 +359,7 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		RebasedFromHead:  origHead,
 		RebasedToHead:    targetSHA,
 		TrunkGreenSeq:    tgSeq,
+		TrunkOverlapSeq:  toSeq,
 		Reconciled:       true,
 	}
 	if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
@@ -345,6 +374,7 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		RebasedFromHead:    origHead,
 		RebasedToHead:      targetSHA,
 		TrunkGreenSeq:      tgSeq,
+		TrunkOverlapSeq:    toSeq,
 		ConflictingPaths:   conflicts,
 		ConflictingCommits: commits,
 		Message:            fmt.Sprintf("advanced base to %s and materialized conflict markers from %s (orig_head saved in %s)", shortSHA(targetSHA), shortSHA(origHead), notePath),

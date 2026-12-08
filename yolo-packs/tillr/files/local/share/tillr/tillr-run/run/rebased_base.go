@@ -22,6 +22,7 @@ type RebasedBase struct {
 	RebasedFromHead      string `json:"rebased_from_head"`
 	RebasedToHead        string `json:"rebased_to_head"`
 	TrunkGreenSeq        int    `json:"trunk_green_seq"`
+	TrunkOverlapSeq      int    `json:"trunk_overlap_seq,omitempty"`
 	Reconciled           bool   `json:"reconciled,omitempty"`
 }
 

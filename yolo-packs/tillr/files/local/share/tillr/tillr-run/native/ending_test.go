@@ -1399,3 +1399,84 @@ func TestOfferCheckRefusalReturnsInSessionWithoutParking(t *testing.T) {
 		t.Fatalf("expected offer-checks.jsonl fail for C1, got %s", jsonlRaw)
 	}
 }
+
+func TestNativeLoopTrunkOverlapNoticeOnce(t *testing.T) {
+	laneDir := t.TempDir()
+	workDir := filepath.Join(laneDir, "worktree")
+	durableDir := filepath.Join(laneDir, "scratch", "run-1")
+	artifactDir := t.TempDir()
+	briefPath := filepath.Join(artifactDir, "brief.md")
+	for _, dir := range []string{workDir, durableDir, artifactDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(briefPath, []byte("# brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baseSHA := strings.Repeat("a", 40)
+	target1 := strings.Repeat("b", 40)
+
+	toRaw, _ := json.Marshal(run.TrunkOverlapStatus{
+		Seq:              1,
+		TargetSHA:        target1,
+		OverlappingPaths: []string{"pkg/shared.go"},
+		UpdatedAt:        "2026-12-08T00:00:00Z",
+	})
+	if err := os.WriteFile(filepath.Join(laneDir, "trunk-overlap.json"), toRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var turnCount int
+	var overlapNoticeCount int
+	prov := &funcProvider{fn: func(_ context.Context, req native.TurnRequest) (native.TurnResponse, error) {
+		turnCount++
+		for _, m := range req.Messages {
+			for _, b := range m.Content {
+				if strings.Contains(b.Text, "Trunk overlap notice:") {
+					overlapNoticeCount++
+				}
+			}
+		}
+		switch turnCount {
+		case 1:
+			return native.TurnResponse{
+				ID:         "t1",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "c1", Name: "read_file", Input: json.RawMessage(`{"path":"a.go"}`)}},
+			}, nil
+		case 2:
+			if overlapNoticeCount != 1 {
+				t.Fatalf("expected 1 overlap notice after turn 1 tool gap, got %d", overlapNoticeCount)
+			}
+			return native.TurnResponse{
+				ID:         "t2",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "c2", Name: "read_file", Input: json.RawMessage(`{"path":"b.go"}`)}},
+			}, nil
+		default:
+			return native.TurnResponse{ID: "t3", StopReason: native.StopEndTurn}, nil
+		}
+	}}
+
+	var out bytes.Buffer
+	code := native.Run(context.Background(), native.Config{
+		Backend:          "native",
+		Model:            "mock/test",
+		SessionID:        "88888888-8888-4888-8888-888888888888",
+		ArtifactDir:      artifactDir,
+		WorkDir:          workDir,
+		DurableDir:       durableDir,
+		BaseSHA:          baseSHA,
+		EndingCapability: run.EndingCallSuspends,
+		BriefPath:        briefPath,
+		SessionMode:      "new",
+	}, prov, noopExec{}, &out)
+	if code != native.ExitOK {
+		t.Fatalf("Run exit=%d, want 0", code)
+	}
+	ack, ok, err := run.ReadTrunkOverlapAck(durableDir)
+	if err != nil || !ok || ack.TargetSHA != target1 {
+		t.Fatalf("unexpected trunk-overlap-ack.json: ok=%v err=%v ack=%+v", ok, err, ack)
+	}
+}

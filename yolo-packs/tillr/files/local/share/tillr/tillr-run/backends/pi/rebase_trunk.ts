@@ -21,6 +21,19 @@ export interface TrunkGreenAck {
 	updated_at?: string;
 }
 
+export interface TrunkOverlapStatus {
+	seq?: number;
+	target_sha?: string;
+	overlapping_paths?: string[];
+	updated_at?: string;
+}
+
+export interface TrunkOverlapAck {
+	target_sha: string;
+	seq?: number;
+	updated_at?: string;
+}
+
 function readJsonRecord<T>(path: string): T | undefined {
 	try {
 		return JSON.parse(readFileSync(path, "utf8")) as T;
@@ -83,6 +96,66 @@ function writeTrunkGreenAckAtomic(durableDir: string, ack: TrunkGreenAck): void 
 			if (error?.code !== "ENOENT") throw error;
 		}
 	}
+}
+
+export function readTrunkOverlap(laneDir: string): TrunkOverlapStatus | undefined {
+	if (!laneDir?.trim()) return undefined;
+	return readJsonRecord<TrunkOverlapStatus>(join(laneDir, "trunk-overlap.json"));
+}
+
+function writeTrunkOverlapAckAtomic(durableDir: string, ack: TrunkOverlapAck): void {
+	mkdirSync(durableDir, { recursive: true });
+	const targetPath = join(durableDir, "trunk-overlap-ack.json");
+	const tempPath = join(durableDir, `.trunk-overlap-ack.json.${randomUUID()}.tmp`);
+	try {
+		writeFileSync(tempPath, `${JSON.stringify(ack, null, 2)}\n`, { mode: 0o644 });
+		renameSync(tempPath, targetPath);
+	} finally {
+		try {
+			unlinkSync(tempPath);
+		} catch (error: any) {
+			if (error?.code !== "ENOENT") throw error;
+		}
+	}
+}
+
+function formatOverlapPaths(paths: string[]): string {
+	const cleaned = paths.map((p) => p.trim()).filter(Boolean);
+	if (cleaned.length === 0) return "shared files";
+	if (cleaned.length <= 10) return cleaned.join(", ");
+	return `${cleaned.slice(0, 10).join(", ")} (+${cleaned.length - 10} more)`;
+}
+
+export function checkTurnGapTrunkOverlap(durableDir: string, cwd: string, stagedBase: string): string | undefined {
+	if (!durableDir?.trim()) return undefined;
+	const laneDir = resolveLaneDir(durableDir, cwd);
+	if (!laneDir) return undefined;
+	const to = readTrunkOverlap(laneDir);
+	if (!to) return undefined;
+	const target = typeof to.target_sha === "string" ? to.target_sha.trim() : "";
+	const paths = Array.isArray(to.overlapping_paths) ? to.overlapping_paths.filter((p) => typeof p === "string" && p.trim()) : [];
+	if (!target || paths.length === 0) return undefined;
+	const effectiveBase = readEffectiveBase(durableDir, stagedBase);
+	if (target === effectiveBase) return undefined;
+
+	const ack = readJsonRecord<TrunkOverlapAck>(join(durableDir, "trunk-overlap-ack.json"));
+	if (typeof ack?.target_sha === "string" && ack.target_sha.trim() === target) {
+		return undefined;
+	}
+
+	writeTrunkOverlapAckAtomic(durableDir, {
+		target_sha: target,
+		seq: to.seq,
+		updated_at: new Date().toISOString(),
+	});
+
+	const targetShort = shortSHA(target);
+	const pathsLabel = formatOverlapPaths(paths);
+	return (
+		`Trunk overlap notice: a landing at ${targetShort} modified path(s) you are touching (${pathsLabel}). ` +
+		`Call \`rebase_trunk\` (use \`reconcile: true\` if it reports a conflict) to rebase onto ${targetShort} and advance your recorded base, ` +
+		`or keep working if you prefer to resolve later.`
+	);
 }
 
 function isActionableState(state: string): boolean {
@@ -233,7 +306,7 @@ export default function rebaseTrunk(pi: any) {
 	pi.registerTool({
 		name: "rebase_trunk",
 		label: "Rebase Trunk",
-		description: "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json and advance the recorded base via tillr-run lane-rebase.",
+		description: "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json or <lane>/trunk-overlap.json and advance the recorded base via tillr-run lane-rebase.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -255,18 +328,29 @@ export default function rebaseTrunk(pi: any) {
 		if (event?.outcome !== undefined && event.outcome !== "completed") return;
 		const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 		if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) return;
-		const notice = checkTurnGapTrunkGreen(YOLO_DURABLE_DIR, ctx?.cwd || process.cwd(), TILLR_GOAL_BASE);
-		if (!notice) return;
+		const cwd = ctx?.cwd || process.cwd();
+		const greenNotice = checkTurnGapTrunkGreen(YOLO_DURABLE_DIR, cwd, TILLR_GOAL_BASE);
+		const overlapNotice = checkTurnGapTrunkOverlap(YOLO_DURABLE_DIR, cwd, TILLR_GOAL_BASE);
+		if (!greenNotice && !overlapNotice) return;
+		const entries = Array.isArray(event?.entries) ? [...event.entries] : [];
+		if (greenNotice) {
+			entries.push({
+				type: "custom_message",
+				customType: "trunk-green-notice",
+				content: greenNotice,
+				display: false,
+			});
+		}
+		if (overlapNotice) {
+			entries.push({
+				type: "custom_message",
+				customType: "trunk-overlap-notice",
+				content: overlapNotice,
+				display: false,
+			});
+		}
 		return {
-			entries: [
-				...(Array.isArray(event?.entries) ? event.entries : []),
-				{
-					type: "custom_message",
-					customType: "trunk-green-notice",
-					content: notice,
-					display: false,
-				},
-			],
+			entries,
 			continue: true,
 		};
 	});

@@ -343,6 +343,51 @@ test('pi turn-gap trunk-green notices, rebase_trunk tool, and obstacle trunk gua
   assert.equal(rb.effective_base_sha, targetSha);
 });
 
+test('pi turn-gap trunk-overlap notice and single-delivery ack deduplication', async (t) => {
+  const laneDir = mkdtempSync(join(tmpdir(), 'pi-overlap-'));
+  t.after(() => rmSync(laneDir, { recursive: true, force: true }));
+  const cwd = join(laneDir, 'worktree');
+  const durable = join(laneDir, 'scratch', 'run-1');
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(durable, { recursive: true });
+  const baseSha = 'a'.repeat(40);
+  const targetSha = 'b'.repeat(40);
+
+  let turnEnd;
+  const pi = {
+    registerTool() {},
+    on(event, fn) {
+      if (event === 'turn_end') turnEnd = fn;
+    },
+  };
+  rebaseTrunkTool(pi);
+
+  t.after(() => {
+    delete process.env.YOLO_DURABLE_DIR;
+    delete process.env.TILLR_GOAL_BASE;
+  });
+  process.env.YOLO_DURABLE_DIR = durable;
+  process.env.TILLR_GOAL_BASE = baseSha;
+
+  writeFileSync(join(laneDir, 'trunk-overlap.json'), JSON.stringify({
+    seq: 1,
+    target_sha: targetSha,
+    overlapping_paths: ['pkg/shared.go'],
+    updated_at: '2026-12-08T00:00:00Z',
+  }));
+
+  const first = await turnEnd({ outcome: 'completed', entries: [] }, { cwd });
+  assert.equal(first.continue, true);
+  assert.equal(first.entries.length, 1);
+  assert.equal(first.entries[0].customType, 'trunk-overlap-notice');
+  assert.match(first.entries[0].content, /pkg\/shared\.go/);
+  assert.match(first.entries[0].content, /rebase_trunk/);
+  assert.equal(JSON.parse(readFileSync(join(durable, 'trunk-overlap-ack.json'), 'utf8')).target_sha, targetSha);
+
+  const second = await turnEnd({ outcome: 'completed', entries: [] }, { cwd });
+  assert.equal(second, undefined);
+});
+
 test('offer-check refusal returns in-session, short-circuits same SHA, and passes through unknown', (t) => {
   const { dir, put, cwd, git, offer } = landFixture(t);
   mkdirSync(join(cwd, 'tools/gate/checks'), { recursive: true });
