@@ -428,6 +428,7 @@ func (w *backendWorkspace) filledBrief(lane string) string {
 		"FACTS":              "- backends/ holds one directory per harness.",
 		"METHOD":             "Write the failing case first.",
 		"VERIFICATION":       "```\ngo test -count=1 tests/tillr_muse_backend_test.go\n```",
+		"LEFT_UNDONE_RULE":   "",
 	}
 	text := w.template
 	for k, v := range vals {
