@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,83 +16,58 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 var (
-	gateBinaryMu   sync.Mutex
-	gateBinaryDir  string
-	gateBinaryPath string
+	itemBinary = testbin.New("tillr-item", filepath.Join("..", "..", "tillr-item"), ".")
 
-	itemBinaryOnce sync.Once
-	itemBinaryDir  string
-	itemBinaryPath string
-	itemBinaryErr  error
+	templateRepoOnce sync.Once
+	templateRepoDir  string
+	templateBaseSHA  string
+	templateHeadSHA  string
+	templateRepoErr  error
 )
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if gateBinaryDir != "" {
-		_ = os.RemoveAll(gateBinaryDir)
+	if os.Getenv("TILLR_LOOP_TEST_CLASSIFY_HELPER") == "1" {
+		os.Exit(runClassifyHelper(os.Stdin, os.Stdout, os.Stderr))
 	}
-	if itemBinaryDir != "" {
-		_ = os.RemoveAll(itemBinaryDir)
+	code := m.Run()
+	itemBinary.Cleanup()
+	if templateRepoDir != "" {
+		_ = os.RemoveAll(templateRepoDir)
 	}
 	os.Exit(code)
 }
 
-func buildItemBinary(t *testing.T) string {
-	t.Helper()
-	itemBinaryOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-item-bin-*")
-		if err != nil {
-			itemBinaryErr = err
-			return
-		}
-		itemBinaryDir = dir
-		bin := filepath.Join(dir, "tillr-item")
-		cmd := exec.Command("go", "build", "-o", bin, ".")
-		cmd.Dir = filepath.Join("..", "..", "tillr-item")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			itemBinaryErr = &os.PathError{Op: "build tillr-item", Path: bin, Err: err}
-			_ = out
-			return
-		}
-		itemBinaryPath = bin
-	})
-	if itemBinaryErr != nil {
-		t.Fatalf("build tillr-item: %v", itemBinaryErr)
+func runClassifyHelper(stdin io.Reader, stdout, stderr io.Writer) int {
+	var obs []checkresult.Observation
+	if err := json.NewDecoder(stdin).Decode(&obs); err != nil {
+		fmt.Fprintf(stderr, "tillr-gate classify helper: %v\n", err)
+		return 1
 	}
-	return itemBinaryPath
+	answers := make([]checkresult.Result, len(obs))
+	for i, o := range obs {
+		answers[i] = checkresult.Classify(o)
+	}
+	if err := json.NewEncoder(stdout).Encode(answers); err != nil {
+		fmt.Fprintf(stderr, "tillr-gate classify helper: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
-func buildGateBinary(t *testing.T) string {
+func buildItemBinary(t *testing.T) string {
 	t.Helper()
-	gateBinaryMu.Lock()
-	defer gateBinaryMu.Unlock()
-	if gateBinaryPath != "" {
-		if _, err := os.Stat(gateBinaryPath); err == nil {
-			return gateBinaryPath
-		}
-	}
-	dir, err := os.MkdirTemp("", "tillr-gate-bin-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateBinaryDir = dir
-	bin := filepath.Join(dir, "tillr-gate")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = filepath.Join("..", "..", "tillr-gate")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-gate: %v\n%s", err, out)
-	}
-	gateBinaryPath = bin
-	return gateBinaryPath
+	return itemBinary.Path(t)
 }
 
 const stubTillrGateTemplate = `#!/bin/sh
 if [ "$1" = classify ]; then
-  exec '__TILLR_GATE_BIN__' "$@"
+  TILLR_LOOP_TEST_CLASSIFY_HELPER=1 exec '__TILLR_GATE_BIN__' "$@"
 fi
 log() { printf '%s\n' "$*" >> "$STUB_LOG"; }
 log "$@"
@@ -198,41 +175,96 @@ func runGit(t *testing.T, dir string, extraEnv []string, args ...string) string 
 	return strings.TrimSpace(string(out))
 }
 
+func getTemplateRepo(t *testing.T) (dir, base, head string) {
+	t.Helper()
+	templateRepoOnce.Do(func() {
+		tmp, err := os.MkdirTemp("", "tillr-loop-template-repo-*")
+		if err != nil {
+			templateRepoErr = err
+			return
+		}
+		templateRepoDir = tmp
+		ident := []string{
+			"GIT_AUTHOR_NAME=tillr loop test",
+			"GIT_AUTHOR_EMAIL=tillr-loop@example.invalid",
+			"GIT_COMMITTER_NAME=tillr loop test",
+			"GIT_COMMITTER_EMAIL=tillr-loop@example.invalid",
+		}
+		gitRun := func(args ...string) (string, error) {
+			cmd := exec.Command("git", append([]string{"-C", tmp}, args...)...)
+			cmd.Env = append(clearGitRepoEnv(os.Environ()), ident...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %v\n%s", args, err, string(out))
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		if _, err := gitRun("init", "-q", "-b", "main"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "file.txt"), []byte("base\n"), 0o644); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if _, err := gitRun("add", "file.txt"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if _, err := gitRun("commit", "-q", "-m", "base"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if templateBaseSHA, err = gitRun("rev-parse", "HEAD"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if _, err := gitRun("checkout", "-q", "-b", "tillr/lane-1"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "file.txt"), []byte("base\ncandidate\n"), 0o644); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if _, err := gitRun("commit", "-q", "-am", "candidate"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if templateHeadSHA, err = gitRun("rev-parse", "HEAD"); err != nil {
+			templateRepoErr = err
+			return
+		}
+		if _, err := gitRun("checkout", "-q", "main"); err != nil {
+			templateRepoErr = err
+			return
+		}
+	})
+	if templateRepoErr != nil {
+		t.Fatalf("init template repo: %v", templateRepoErr)
+	}
+	return templateRepoDir, templateBaseSHA, templateHeadSHA
+}
+
 func newFixture(t *testing.T, withStubs bool) *testFixture {
 	t.Helper()
 	tmp := resolvePath(t.TempDir())
 	repo := filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
+	tmplDir, base, head := getTemplateRepo(t)
+	if err := os.CopyFS(repo, os.DirFS(tmplDir)); err != nil {
+		t.Fatalf("copy template repo: %v", err)
 	}
-	ident := []string{
-		"GIT_AUTHOR_NAME=tillr loop test",
-		"GIT_AUTHOR_EMAIL=tillr-loop@example.invalid",
-		"GIT_COMMITTER_NAME=tillr loop test",
-		"GIT_COMMITTER_EMAIL=tillr-loop@example.invalid",
-	}
-	runGit(t, repo, ident, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, repo, ident, "add", "file.txt")
-	runGit(t, repo, ident, "commit", "-q", "-m", "base")
-	base := runGit(t, repo, nil, "rev-parse", "HEAD")
-
-	runGit(t, repo, ident, "checkout", "-q", "-b", "tillr/lane-1")
-	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("base\ncandidate\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, repo, ident, "commit", "-q", "-am", "candidate")
-	head := runGit(t, repo, nil, "rev-parse", "HEAD")
-	runGit(t, repo, nil, "checkout", "-q", "main")
 
 	bin := filepath.Join(tmp, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if withStubs {
-		gateBin := strings.ReplaceAll(buildGateBinary(t), "'", "'\\''")
+		selfExe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateBin := strings.ReplaceAll(selfExe, "'", "'\\''")
 		for name, body := range map[string]string{
 			"tillr-gate": strings.Replace(stubTillrGateTemplate, "__TILLR_GATE_BIN__", gateBin, 1),
 			"tillr-land": stubTillrLand,

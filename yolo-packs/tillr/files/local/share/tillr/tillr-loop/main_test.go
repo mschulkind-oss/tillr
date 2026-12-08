@@ -9,14 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-func buildTillrLoopBin(t *testing.T, outPath string) {
+var loopBinary = testbin.New("tillr-loop", ".", ".")
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	loopBinary.Cleanup()
+	os.Exit(code)
+}
+
+func buildTillrLoopBin(t *testing.T) string {
 	t.Helper()
-	cmd := exec.Command("go", "build", "-o", outPath, ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\n%s", err, string(out))
-	}
+	return loopBinary.Path(t)
 }
 
 func resolveSymlinks(t *testing.T, p string) string {
@@ -57,8 +64,7 @@ func runGitMain(t *testing.T, dir string, env []string, args ...string) string {
 }
 
 func TestMainBinaryDescribeAndCheckArgv(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "tillr-loop")
-	buildTillrLoopBin(t, bin)
+	bin := buildTillrLoopBin(t)
 
 	out, err := exec.Command(bin, "describe").Output()
 	if err != nil {
@@ -86,8 +92,7 @@ func TestMainBinaryDescribeAndCheckArgv(t *testing.T) {
 
 func TestMainAdapterBuildIdentification(t *testing.T) {
 	tmp := resolveSymlinks(t, t.TempDir())
-	bin := filepath.Join(tmp, "tillr-loop")
-	buildTillrLoopBin(t, bin)
+	bin := buildTillrLoopBin(t)
 	binBytes, err := os.ReadFile(bin)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +156,6 @@ func TestMainAdapterBuildIdentification(t *testing.T) {
 	}
 
 	t.Setenv("TILLR_LOOP_ADAPTER_BUILD", "")
-	_ = os.Unsetenv("TILLR_LOOP_ADAPTER_BUILD")
 	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	runVerdict := func(exe string) (int, string) {
