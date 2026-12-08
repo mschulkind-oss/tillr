@@ -100,20 +100,29 @@ func splitLines(text string) []string {
 }
 
 func scratchCitations(root string) ([]string, error) {
-	paths, err := trackedMarkdown(root)
-	if err != nil {
-		return nil, err
+	cmd := exec.Command("git", "-C", root, "grep", "-a", "-l", "-z", "-F", "-e", ".yolo/durable", "-e", "YOLO_DURABLE_DIR", "--", "*.md")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+			return nil, nil
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return nil, fmt.Errorf("git grep scratch: %w: %s", err, msg)
+		}
+		return nil, fmt.Errorf("git grep scratch: %w", err)
 	}
 	var findings []string
-	for _, path := range paths {
+	for _, rawPath := range bytes.Split(stdout.Bytes(), []byte{0}) {
+		if len(rawPath) == 0 {
+			continue
+		}
+		path := string(rawPath)
 		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			return nil, err
-		}
-		// Most documents never name the scratch directory: skip the line walk
-		// for them. These literals are the only text scratchRe can match.
-		if !bytes.Contains(data, []byte(".yolo/durable")) && !bytes.Contains(data, []byte("YOLO_DURABLE_DIR")) {
-			continue
 		}
 		inFence := false
 		for i, line := range splitLines(string(data)) {
