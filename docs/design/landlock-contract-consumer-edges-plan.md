@@ -1,7 +1,7 @@
 ---
 title: "Declare tools/tillr-roll/ in read_tests for TestSelectAffectedPackagesContractConsumers under Landlock — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-08
 planning-actions: none
 depends-on:

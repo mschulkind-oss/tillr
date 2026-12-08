@@ -1,7 +1,7 @@
 ---
 title: "Declare tools/tillr-roll/ in read_tests for TestSelectAffectedPackagesContractConsumers under Landlock"
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-12-08
 updated: 2026-12-08
 tags:
