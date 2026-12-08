@@ -484,6 +484,14 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
+- [Prevent heavy trunk proof from self-triggering cascading quarantine commits](../design/trunk-proof-quarantine-cascade.md)
+  ([build plan](../design/trunk-proof-quarantine-cascade-plan.md)): skips trunk tips carrying the
+  `Tillr-Disabled-By: trunk-proof` trailer in heavy proof scheduling (`heavycadence.CheckDue`,
+  `heavycadence.ShouldRun`, and `HeavyRunner.RunAttempt`) and refuses cascading quarantine commits
+  or `fixer-main-*` filings in `Loop.landDisabledTests` when `run.TipSHA` already carries that
+  trailer, using a recorded commit fact with no cooldown, timer, or counter (`tpqc1`, zero
+  open-question waits).
+
 - [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](../reference/gate-non-ancestor-precondition.md):
   built on `main` (`5f367f4d`, `29c5d590` under designer's decisions
   [`D-GNA1`](../reference/gate-non-ancestor-precondition.md#D-GNA1)–[`D-GNA4`](../reference/gate-non-ancestor-precondition.md#D-GNA4)
