@@ -1102,7 +1102,7 @@ func TestUnsettledSingleWorkerWorkflowItemDirectoryKeepsRunningAgentSlot(t *test
 }
 
 func TestBlockedExpressItemLeaseAndReadyNodeCountAndRestartCounting(t *testing.T) {
-	f, l := passFixture(t, "item-exp-blocked", "item-exp-ready", "item-exp-closed", "item-exp-queued")
+	f, l := passFixture(t, "item-exp-blocked", "item-exp-ready", "item-exp-closed", "item-exp-queued", "item-ord-active")
 	at := l.cfg.Now().UTC()
 	for _, id := range []string{"item-exp-blocked", "item-exp-ready", "item-exp-closed", "item-exp-queued"} {
 		setItemExpress(t, f, id, true)
@@ -1120,6 +1120,7 @@ func TestBlockedExpressItemLeaseAndReadyNodeCountAndRestartCounting(t *testing.T
 	reqBlocked := &run.Request{RunID: "run-exp-blocked-a1-n1", ItemID: "item-exp-blocked", LaneID: "item-exp-blocked", Backend: "fixture", Seat: "design"}
 	reqReady := &run.Request{RunID: "run-exp-ready-a1-n2", ItemID: "item-exp-ready", LaneID: "item-exp-ready", Backend: "fixture", Seat: "build", NodeID: "build"}
 	reqClosed := &run.Request{RunID: "run-exp-closed-a1-n1", ItemID: "item-exp-closed", LaneID: "item-exp-closed", Backend: "fixture", Seat: "build"}
+	reqOrd := &run.Request{RunID: "run-ord-active-a1-n1", ItemID: "item-ord-active", LaneID: "item-ord-active", Backend: "fixture", Seat: "build"}
 	decReady := Decision{ItemID: "item-exp-ready", LaneID: "item-exp-ready", Action: ActionDispatch, Attempt: 1, Workflow: w, NodeIndex: 1, Seat: "build", RunRequest: reqReady}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -1134,6 +1135,10 @@ func TestBlockedExpressItemLeaseAndReadyNodeCountAndRestartCounting(t *testing.T
 			return err
 		}
 		if _, err := run.ClaimLease(context.Background(), tx, *reqClosed, "item-exp-closed", at); err != nil {
+			return err
+		}
+		// Occupy the single ordinary lane so ordinary capacity is full and item-exp-queued must fit in ExpressLimit.
+		if _, err := run.ClaimLease(context.Background(), tx, *reqOrd, "item-ord-active", at); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, reqReady.RunID, &pendingWork{Decision: decReady, Ready: true}, at); err != nil {
@@ -1236,7 +1241,7 @@ func TestAtomicClaimTimePoolCapEnforcementInApplyPlanRecordedAndApplyReadyPlan(t
 	})
 
 	t.Run("express cap enforced against concurrent blocked express lease", func(t *testing.T) {
-		f, l := passFixture(t, "item-exp-blocked", "item-exp-queued")
+		f, l := passFixture(t, "item-exp-blocked", "item-exp-queued", "item-ord-active")
 		at := l.cfg.Now().UTC()
 		l.cfg.ItemWorktrees = true
 		l.cfg.Lanes = []string{"lane-1"}
@@ -1245,8 +1250,13 @@ func TestAtomicClaimTimePoolCapEnforcementInApplyPlanRecordedAndApplyReadyPlan(t
 		setItemExpress(t, f, "item-exp-blocked", true)
 		setItemExpress(t, f, "item-exp-queued", true)
 
+		ordReq := run.Request{RunID: "run-ord-active-a1", ItemID: "item-ord-active", LaneID: "item-ord-active", Backend: "fixture", Seat: "build"}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-exp-blocked'`)
+			if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-exp-blocked'`); err != nil {
+				return err
+			}
+			// Occupy the single ordinary lane so ordinary capacity is full and express relies on ExpressLimit=1.
+			_, err := run.ClaimLease(context.Background(), tx, ordReq, "item-ord-active", at)
 			return err
 		})
 
@@ -1288,5 +1298,201 @@ func TestAtomicClaimTimePoolCapEnforcementInApplyPlanRecordedAndApplyReadyPlan(t
 			}
 			return nil
 		})
+	})
+}
+
+func TestExpressUsesIdleOrdinaryCapacityUpToCombinedLimit(t *testing.T) {
+	t.Parallel()
+	// 5 ordinary lanes with 2 busy (3 idle) + 2 express bonus slots = 7 total capacity (5 express slots available).
+	p := &planner{
+		Tick:                 Pass{ItemWorktrees: true, ExpressLimit: 2, ExpressLimitSet: true},
+		RunningAgentLimit:    5,
+		ActiveOrdinaryAgents: map[string]string{"ord-1": "item-ord-1", "ord-2": "item-ord-2"},
+		ActiveExpressAgents:  map[string]string{},
+	}
+	for i := 0; i < 5; i++ {
+		if !p.OrdinaryAgentSlotOpen(true, false, "") {
+			t.Fatalf("express start %d held with %d ordinary + %d express < 5+2", i, len(p.ActiveOrdinaryAgents), len(p.ActiveExpressAgents))
+		}
+		p.ClaimOrdinaryAgentSlot(true, false, "exp", "exp-"+string(rune('a'+i)))
+	}
+	p.LaneShort = false
+	if p.OrdinaryAgentSlotOpen(true, false, "") {
+		t.Fatal("6th express start allowed; 2 ordinary + 5 express already equals 5+2")
+	}
+	if !p.LaneShort {
+		t.Fatal("combined ordinary+express cap hold did not set LaneShort")
+	}
+
+	// Explicit express=0 still blocks new express starts even when ordinary lanes are idle.
+	zero := &planner{
+		Tick:                 Pass{ItemWorktrees: true, ExpressLimit: 0, ExpressLimitSet: true},
+		RunningAgentLimit:    5,
+		ActiveOrdinaryAgents: map[string]string{},
+		ActiveExpressAgents:  map[string]string{},
+	}
+	if zero.OrdinaryAgentSlotOpen(true, false, "") {
+		t.Fatal("express start allowed under explicit express=0 with idle ordinary lanes")
+	}
+}
+
+func TestExpressIdleOrdinaryCapacityInPlanAndApply(t *testing.T) {
+	t.Run("dispatches when express bonus is full but ordinary lanes have idle capacity", func(t *testing.T) {
+		f, l := passFixture(t, "item-ord-active", "item-exp-active", "item-exp-queued")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2"} // 2 ordinary lanes: 1 active, 1 idle.
+		one := 1
+		l.scale.express.Store(&one) // express bonus limit = 1, already full (1/1).
+		setItemExpress(t, f, "item-exp-active", true)
+		setItemExpress(t, f, "item-exp-queued", true)
+
+		ordReq := run.Request{RunID: "run-ord-active-a1", ItemID: "item-ord-active", LaneID: "item-ord-active", Backend: "fixture", Seat: "build"}
+		expReq := run.Request{RunID: "run-exp-active-a1", ItemID: "item-exp-active", LaneID: "item-exp-active", Backend: "fixture", Seat: "build"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := run.ClaimLease(context.Background(), tx, ordReq, "item-ord-active", at); err != nil {
+				return err
+			}
+			_, err := run.ClaimLease(context.Background(), tx, expReq, "item-exp-active", at)
+			return err
+		})
+
+		plans := mustPlan(t, l)
+		var expPlan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-exp-queued" && isDispatch(p.decision) {
+				expPlan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("item-exp-queued was not planned for dispatch despite idle ordinary lane: %+v", plans)
+		}
+
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		gen := ""
+		ok, work, err := l.applyPlanRecorded(context.Background(), expPlan, &tip, at, &gen)
+		if err != nil || !ok || work == nil {
+			t.Fatalf("applyPlanRecorded = (ok=%v, work=%+v, err=%v), want (true, non-nil, nil)", ok, work, err)
+		}
+	})
+
+	t.Run("declines with ReasonAgentLimit when both ordinary and express bonus are full", func(t *testing.T) {
+		f, l := passFixture(t, "item-ord-1", "item-ord-2", "item-exp-active", "item-exp-queued")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2"}
+		one := 1
+		l.scale.express.Store(&one)
+		setItemExpress(t, f, "item-exp-active", true)
+		setItemExpress(t, f, "item-exp-queued", true)
+
+		// Start with 1 idle ordinary lane so planner dispatches item-exp-queued.
+		ordReq1 := run.Request{RunID: "run-ord-1-a1", ItemID: "item-ord-1", LaneID: "item-ord-1", Backend: "fixture", Seat: "build"}
+		expReq := run.Request{RunID: "run-exp-active-a1", ItemID: "item-exp-active", LaneID: "item-exp-active", Backend: "fixture", Seat: "build"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := run.ClaimLease(context.Background(), tx, ordReq1, "item-ord-1", at); err != nil {
+				return err
+			}
+			_, err := run.ClaimLease(context.Background(), tx, expReq, "item-exp-active", at)
+			return err
+		})
+
+		plans := mustPlan(t, l)
+		var expPlan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-exp-queued" && isDispatch(p.decision) {
+				expPlan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("did not plan dispatch for item-exp-queued while 1 ordinary lane was idle: %+v", plans)
+		}
+
+		// Fill the remaining ordinary lane before applyPlanRecorded runs (ordinary 2/2, express 1/1).
+		ordReq2 := run.Request{RunID: "run-ord-2-a1", ItemID: "item-ord-2", LaneID: "item-ord-2", Backend: "fixture", Seat: "build"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := run.ClaimLease(context.Background(), tx, ordReq2, "item-ord-2", at)
+			return err
+		})
+
+		// Planner now also holds item-exp-queued with ReasonAgentLimit.
+		lanes := []string{"lane-1", "lane-2"}
+		got := planDecisionByItem(t, f, Pass{
+			Now:             at.Format(time.RFC3339Nano),
+			AvailableLanes:  &lanes,
+			ItemWorktrees:   true,
+			ExpressLimit:    1,
+			ExpressLimitSet: true,
+			Build:           l.plannerBuild(),
+		}, l.cfg.Policy)
+		if d := got["item-exp-queued"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
+			t.Fatalf("planner item-exp-queued = %+v, want hold/%s when ordinary and express are both full", d, ReasonAgentLimit)
+		}
+
+		// And applyPlanRecorded declines the previously planned dispatch with ReasonAgentLimit.
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		gen := ""
+		before := eventCount(t, f.storePath)
+		ok, work, err := l.applyPlanRecorded(context.Background(), expPlan, &tip, at, &gen)
+		if err != nil || ok || work != nil {
+			t.Fatalf("applyPlanRecorded = (ok=%v, work=%+v, err=%v), want (false, nil, nil)", ok, work, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, expPlan.decision, ReasonAgentLimit)
+	})
+
+	t.Run("explicit express=0 still stops new express starts despite idle ordinary lanes", func(t *testing.T) {
+		f, l := passFixture(t, "item-exp-queued")
+		at := l.cfg.Now().UTC()
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2"} // 2 idle ordinary lanes.
+		setItemExpress(t, f, "item-exp-queued", true)
+
+		// First plan with express=1 so we have a valid plannedApplication to test pass.go applyPlanRecorded against express=0.
+		one := 1
+		l.scale.express.Store(&one)
+		plans := mustPlan(t, l)
+		var expPlan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-exp-queued" && isDispatch(p.decision) {
+				expPlan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("did not plan dispatch for item-exp-queued with express=1: %+v", plans)
+		}
+
+		// Scale express explicitly to 0 (expressLimitSet == true).
+		zero := 0
+		l.scale.express.Store(&zero)
+
+		// Planner holds item-exp-queued with ReasonAgentLimit even though 2 ordinary lanes are idle.
+		lanes := []string{"lane-1", "lane-2"}
+		got := planDecisionByItem(t, f, Pass{
+			Now:             at.Format(time.RFC3339Nano),
+			AvailableLanes:  &lanes,
+			ItemWorktrees:   true,
+			ExpressLimit:    0,
+			ExpressLimitSet: true,
+			Build:           l.plannerBuild(),
+		}, l.cfg.Policy)
+		if d := got["item-exp-queued"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
+			t.Fatalf("planner item-exp-queued = %+v, want hold/%s under explicit express=0", d, ReasonAgentLimit)
+		}
+
+		// applyPlanRecorded also declines with ReasonAgentLimit despite 2 idle ordinary lanes.
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		gen := ""
+		before := eventCount(t, f.storePath)
+		ok, work, err := l.applyPlanRecorded(context.Background(), expPlan, &tip, at, &gen)
+		if err != nil || ok || work != nil {
+			t.Fatalf("applyPlanRecorded = (ok=%v, work=%+v, err=%v), want (false, nil, nil)", ok, work, err)
+		}
+		assertOnlyDispatchDecline(t, f.storePath, before, expPlan.decision, ReasonAgentLimit)
 	})
 }

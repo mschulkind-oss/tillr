@@ -278,15 +278,22 @@ func TestCommentDesksOverflowExpressUpToMaxRunning(t *testing.T) {
 	}
 }
 
-// A comment desk spends the one idle express slot first, so an unrelated express item
-// waits for express capacity instead of starting beside it.
+// A comment desk spends the one idle express slot first, so when ordinary lanes are full
+// an unrelated express item waits for express capacity instead of starting beside it.
 func TestCommentDeskBorrowsIdleExpressSlotInItemWorktreeMode(t *testing.T) {
-	f, l := passFixture(t, "item-comments-example-1", "item-exp")
+	f, l := passFixture(t, "item-comments-example-1", "item-exp", "item-ord")
 	at := l.cfg.Now().UTC()
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	setDesignFenceAndDoc(t, f, "item-comments-example-1", "docs/design/example.md", "docs/design/example.md")
 	setItemExpress(t, f, "item-exp", true)
-	lanes := []string{"lane-1", "lane-2"}
+	ordReq := run.Request{RunID: "run-item-ord-a1-n1", ItemID: "item-ord", LaneID: "item-ord", Backend: "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, ordReq, "item-ord", at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, ordReq.RunID, &pendingWork{Decision: Decision{ItemID: ordReq.ItemID, LaneID: ordReq.LaneID, Action: ActionDispatch, Attempt: 1, RunRequest: &ordReq}}, at)
+	})
+	lanes := []string{"lane-1"}
 	tick := func(limit int) map[string]Decision {
 		return planDecisionByItem(t, f, Pass{
 			Now:            at.Format(time.RFC3339Nano),
@@ -383,19 +390,26 @@ func TestCommentDesksOverflowExpressInItemWorktreeMode(t *testing.T) {
 
 // A comment desk already running holds its borrowed express slot in later passes.
 func TestRunningCommentDeskHoldsBorrowedExpressSlot(t *testing.T) {
-	f, l := passFixture(t, "item-comments-example-1", "item-exp")
+	f, l := passFixture(t, "item-comments-example-1", "item-exp", "item-ord")
 	at := l.cfg.Now().UTC()
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	setDesignFenceAndDoc(t, f, "item-comments-example-1", "docs/design/example.md", "docs/design/example.md")
 	setItemExpress(t, f, "item-exp", true)
 	req := run.Request{RunID: "run-item-comments-example-1-a1-n1", ItemID: "item-comments-example-1", LaneID: "desk-example", Backend: "fixture"}
+	ordReq := run.Request{RunID: "run-item-ord-a1-n1", ItemID: "item-ord", LaneID: "item-ord", Backend: "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := run.ClaimLease(context.Background(), tx, req, "desk-example", at); err != nil {
 			return err
 		}
-		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: Decision{ItemID: req.ItemID, LaneID: req.LaneID, Action: ActionDispatch, Attempt: 1, RunRequest: &req, DeskDocument: "docs/design/example.md"}}, at)
+		if err := appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: Decision{ItemID: req.ItemID, LaneID: req.LaneID, Action: ActionDispatch, Attempt: 1, RunRequest: &req, DeskDocument: "docs/design/example.md"}}, at); err != nil {
+			return err
+		}
+		if _, err := run.ClaimLease(context.Background(), tx, ordReq, "item-ord", at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, ordReq.RunID, &pendingWork{Decision: Decision{ItemID: ordReq.ItemID, LaneID: ordReq.LaneID, Action: ActionDispatch, Attempt: 1, RunRequest: &ordReq}}, at)
 	})
-	lanes := []string{"lane-1", "lane-2"}
+	lanes := []string{"lane-1"}
 	got := planDecisionByItem(t, f, Pass{
 		Now:            at.Format(time.RFC3339Nano),
 		AvailableLanes: &lanes,
