@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -268,5 +270,127 @@ func TestSweepRefsDoesNotHoldWriteLockDuringGitDelete(t *testing.T) {
 	}
 	if err := <-sweepDone; err != nil {
 		t.Fatalf("sweepRefs failed: %v", err)
+	}
+}
+
+// A transient SQLITE_BUSY completion pushed by a background stage/launch goroutine
+// (step == "start") must not abort passMode before remaining ready items are dispatched.
+func TestStartCompletionSQLiteBusyDoesNotAbortPassDispatch(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a", "item-b")
+	steps := &recordingSteps{}
+	loop := f.loop(t, steps, noopStager{})
+	loop.cfg.Lanes = []string{"lane-1", "lane-2"}
+	loop.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
+	loop.cfg.BackoffBase = time.Millisecond
+	report := &lockedBuffer{}
+	loop.cfg.Report = report
+
+	// Produce a real SQLITE_BUSY error matching the live drain failure.
+	holder, err := store.Open(context.Background(), f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holding, release := make(chan struct{}), make(chan struct{})
+	held := make(chan error, 1)
+	go func() {
+		held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	<-holding
+	contender, err := store.Open(context.Background(), f.storePath, false, store.WithBusyTimeout(0))
+	if err != nil {
+		close(release)
+		<-held
+		holder.Close()
+		t.Fatal(err)
+	}
+	busyErr := contender.WriteTx(context.Background(), func(*store.Tx) error { return nil })
+	contender.Close()
+	close(release)
+	if err := <-held; err != nil {
+		holder.Close()
+		t.Fatal(err)
+	}
+	holder.Close()
+	if !store.IsBusy(busyErr) {
+		t.Fatalf("expected SQLITE_BUSY error, got %v", busyErr)
+	}
+
+	// Simulate reportStageLaunchError pushing a transient start SQLITE_BUSY completion.
+	loop.completions.Push(runCompletion{
+		itemID:  "item-a",
+		step:    "start",
+		outcome: laneOutcome{err: fmt.Errorf("start item-a: %w", busyErr)},
+	})
+
+	var result LoopResult
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = loop.passMode(ctx, &result)
+	if err != nil {
+		t.Fatalf("passMode aborted on transient start SQLITE_BUSY completion: %v\nreport:\n%s", err, report.String())
+	}
+	waitUntil(t, func() bool {
+		return steps.ran("item-a") && steps.ran("item-b")
+	})
+	if !strings.Contains(report.String(), "store busy during pass; will retry on a later pass:") {
+		t.Fatalf("expected store-busy retry log, got:\n%s", report.String())
+	}
+}
+
+// recordDispatchStaged retries briefly on transient SQLITE_BUSY instead of failing
+// the whole stage attempt on a single contended write.
+func TestRecordDispatchStagedRetriesTransientSQLiteBusy(t *testing.T) {
+	t.Parallel()
+	f, l := passFixture(t, "item-a")
+	l.sessionOptions = []store.OpenOption{store.WithBusyTimeout(0)}
+
+	d := Decision{
+		Action: ActionDispatch,
+		ItemID: "item-a",
+		LaneID: "lane-1",
+		RunRequest: &run.Request{
+			RunID:   "run-item-a-a1",
+			ItemID:  "item-a",
+			LaneID:  "lane-1",
+			Backend: "stub",
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{
+			Decision: d,
+			BaseSHA:  "abc123",
+		}, l.cfg.Now().UTC())
+	})
+
+	holder, err := store.Open(context.Background(), f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	holding := make(chan struct{})
+	held := make(chan error, 1)
+	go func() {
+		held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
+			close(holding)
+			time.Sleep(60 * time.Millisecond)
+			return nil
+		})
+	}()
+	<-holding
+
+	committed, err := l.recordDispatchStaged(context.Background(), d, "abc123", "", l.cfg.Now().UTC())
+	if hErr := <-held; hErr != nil {
+		t.Fatal(hErr)
+	}
+	if err != nil {
+		t.Fatalf("recordDispatchStaged failed on transient SQLITE_BUSY: %v", err)
+	}
+	if !committed {
+		t.Fatal("recordDispatchStaged returned committed=false, want true")
 	}
 }

@@ -524,55 +524,63 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 	if l.isRestartReplaced() {
 		return false, errRestartPending
 	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
+	s, err := store.Open(ctx, l.cfg.Store, true, l.sessionOptions...)
 	if err != nil {
 		return false, err
 	}
 	defer s.Close()
 
-	committed := false
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		works, err := readPending(tx.Reader())
-		if err != nil {
-			return err
-		}
-		work := works[d.ItemID]
-		if !isWorkStageEligible(work) || work.Decision.RunRequest.RunID != d.RunRequest.RunID {
+	retryDelays := []time.Duration{100 * time.Millisecond, 250 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		committed := false
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			works, err := readPending(tx.Reader())
+			if err != nil {
+				return err
+			}
+			work := works[d.ItemID]
+			if !isWorkStageEligible(work) || work.Decision.RunRequest.RunID != d.RunRequest.RunID {
+				return nil
+			}
+			faults, err := ReadItemFaults(tx.Reader())
+			if err != nil {
+				return err
+			}
+			if _, faulted := faults[d.ItemID]; faulted {
+				return nil
+			}
+			exists, err := decisionRunRecordsExist(tx.Reader(), d)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return nil
+			}
+			payload := dispatchStaged{
+				RunID:        d.RunRequest.RunID,
+				ItemID:       d.ItemID,
+				LaneID:       d.LaneID,
+				WorktreePath: l.laneTarget(d.LaneID),
+				BaseSHA:      base,
+				RequestPath:  requestPath,
+				Decision:     d,
+			}
+			if err := appendEffect(tx, dispatchStagedKind, d.RunRequest.RunID, payload, at.UTC()); err != nil {
+				return err
+			}
+			if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
+				return err
+			}
+			committed = true
 			return nil
+		})
+		if err == nil || !store.IsBusy(err) || ctx.Err() != nil || attempt >= len(retryDelays) {
+			return committed, err
 		}
-		faults, err := ReadItemFaults(tx.Reader())
-		if err != nil {
-			return err
+		if !waitFor(ctx, retryDelays[attempt]) {
+			return false, ctx.Err()
 		}
-		if _, faulted := faults[d.ItemID]; faulted {
-			return nil
-		}
-		exists, err := decisionRunRecordsExist(tx.Reader(), d)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return nil
-		}
-		payload := dispatchStaged{
-			RunID:        d.RunRequest.RunID,
-			ItemID:       d.ItemID,
-			LaneID:       d.LaneID,
-			WorktreePath: l.laneTarget(d.LaneID),
-			BaseSHA:      base,
-			RequestPath:  requestPath,
-			Decision:     d,
-		}
-		if err := appendEffect(tx, dispatchStagedKind, d.RunRequest.RunID, payload, at.UTC()); err != nil {
-			return err
-		}
-		if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
-			return err
-		}
-		committed = true
-		return nil
-	})
-	return committed, err
+	}
 }
 
 // stageAndLaunchClaimed runs Step 1 (stageAssignedRun) followed by Step 2

@@ -3591,6 +3591,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
+	var busySkipped int
+	var lastBusyErr error
 plans:
 	for i := 0; i < len(plans); i++ {
 		if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
@@ -3686,6 +3688,12 @@ plans:
 		cancelled, changed, err := l.applyReadyPlan(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result)
 		endApply()
 		if err != nil {
+			if isStoreBusyError(err) && ctx.Err() == nil {
+				busySkipped++
+				lastBusyErr = err
+				stale = true
+				continue
+			}
 			return "", err
 		}
 		stale = stale || changed
@@ -3735,6 +3743,13 @@ plans:
 				}
 			}
 		}
+	}
+	if busySkipped > 0 {
+		if timing.Applied == 0 {
+			return "", lastBusyErr
+		}
+		l.reportf("loop: store busy during pass; will retry on a later pass: %v\n", lastBusyErr)
+		l.recordBusyWrite("pass", 0, l.cfg.Now())
 	}
 	if err := l.timePassPhase("write_holds", func() error { return l.writeHolds(ctx, holdWrites) }); err != nil {
 		return "", err

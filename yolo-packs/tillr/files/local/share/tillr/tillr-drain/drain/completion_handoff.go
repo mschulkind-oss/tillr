@@ -88,6 +88,21 @@ func (l *Loop) drainCompletions(ctx context.Context, result *LoopResult) (string
 	return stop, err
 }
 
+func (l *Loop) handleTransientStartBusy(ctx context.Context, err error) {
+	l.reportf("loop: store busy during pass; will retry on a later pass: %v\n", err)
+	l.recordBusyWrite("start", 0, l.cfg.Now())
+	delay := l.cfg.BackoffBase
+	if delay <= 0 {
+		delay = time.Second
+	}
+	time.AfterFunc(delay, func() {
+		if ctx.Err() == nil {
+			l.signalStageWake()
+			l.signalLaunchWake()
+		}
+	})
+}
+
 func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (int, string, error) {
 	// Drain only the completions already queued at entry so newly arriving
 	// completions wait for the next pass instead of postponing planning.
@@ -98,6 +113,10 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 			endStep := startPassStep(ctx, "finish_run_step")
 			stop, err := l.finishRunStepHandoff(ctx, c, result, false)
 			endStep()
+			if stop == "" && err != nil && c.step == "start" && isStoreBusyError(err) && ctx.Err() == nil {
+				l.handleTransientStartBusy(ctx, err)
+				return 1, "", nil
+			}
 			if stop != "" || err != nil {
 				return 1, stop, err
 			}
@@ -122,6 +141,10 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 		// and the pass's own plan follows this drain and advances the reservation.
 		stop, err := l.finishRunStepHandoff(ctx, c, result, false)
 		endStep()
+		if stop == "" && err != nil && c.step == "start" && isStoreBusyError(err) && ctx.Err() == nil {
+			l.handleTransientStartBusy(ctx, err)
+			continue
+		}
 		if stop != "" || err != nil {
 			return drained, stop, err
 		}

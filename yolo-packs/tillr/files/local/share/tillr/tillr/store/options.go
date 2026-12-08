@@ -8,6 +8,12 @@ import (
 // DefaultBusyTimeout is how long SQLite waits for another connection's lock.
 const DefaultBusyTimeout = 5 * time.Second
 
+// pooledConnMaxIdleTime bounds how long burst connections stay idle in multi-connection
+// pools (shared writable pools and multi-connection read pools), releasing their SQLite
+// pager caches and prepared statements without disturbing dedicated stampDB or sidecar
+// connections.
+const pooledConnMaxIdleTime = 30 * time.Second
+
 type openConfig struct {
 	busyTimeout         time.Duration
 	preserveJournalMode bool

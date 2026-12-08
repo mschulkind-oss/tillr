@@ -674,8 +674,18 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointe
 		afterCheckpoint()
 	}
 	if fence != nil {
-		// A bulk checkpoint that answers busy with no frames (-1) never started, as when an
-		// in-process writer was mid-commit; the catch-up below, with writers held back, runs it.
+		// A bulk checkpoint that answers busy with no frames (-1) never started, as when a
+		// writer was mid-commit; retry it once before Beat 2 with the fence open and the
+		// write queue free so bulk copying never runs while holding writers back.
+		if c.Busy && c.LogFrames < 0 {
+			pin.Rollback()
+			var retry Checkpointed
+			if pin, retry, err = y.repin(ctx, trace); err != nil || retry.PinBusy {
+				c.PinBusy = retry.PinBusy
+				return c, err
+			}
+			c.LogFrames, c.CopiedFrames, c.Busy = retry.LogFrames, retry.CopiedFrames, retry.Busy
+		}
 		neverRan := c.Busy && c.LogFrames < 0
 		// Beat 2: reads begun during the bulk checkpoint must end before the restart write
 		// commits, because SQLite looks for a free reader slot once, at that commit.
@@ -688,10 +698,13 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointe
 			return c, fmt.Errorf("store: waiting for this process's turn to write: %w", err)
 		}
 		defer leave()
-		// With no write able to commit now, copy what in-process writes added during the
-		// bulk checkpoint. The first pin's snapshot would hold a second checkpoint back to
-		// its own frame, so it is replaced by one at the log's current end.
-		if !timedOut && (!c.Busy || neverRan) && (!c.Complete() || queue.committedSeq() != writesBeforePassive) {
+		// With no in-process write able to commit now, copy what in-process or external
+		// writes added during the bulk checkpoint. The first pin's snapshot would hold a
+		// second checkpoint back to its own frame, so it is replaced by one at the log's
+		// current end.
+		log := ReadLog(y.writer.path)
+		externalWrote := log.Known && log.Frames > c.CopiedFrames
+		if !timedOut && (!c.Busy || neverRan) && (!c.Complete() || queue.committedSeq() != writesBeforePassive || externalWrote) {
 			pin.Rollback()
 			var delta Checkpointed
 			if pin, delta, err = y.repin(ctx, trace); err != nil || delta.PinBusy {

@@ -426,6 +426,11 @@ func openReadFresh(ctx context.Context, path, params string, cfg openConfig) (*S
 	}
 	db.SetMaxOpenConns(cfg.readConns)
 	db.SetMaxIdleConns(cfg.readConns)
+	if cfg.readConns > 1 {
+		// Multi-connection read pools use stampDB for PRAGMA data_version continuity,
+		// so reclaiming idle reader connections after bursts cannot disturb stamps.
+		db.SetConnMaxIdleTime(pooledConnMaxIdleTime)
+	}
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, readOpenError(path, err)
