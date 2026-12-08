@@ -258,6 +258,8 @@ var Rules = map[string]Rule{
 	// An outside condition hold (docs/design/tillr-outside-condition-holds.md Section 4.1):
 	// one condition answer, `tillr drain answer-condition`, releases every waiting item.
 	"condition-wait":            {"needs you", "condition", "owner", HandlerOwner, "rung:owner:decision", "Waiting on an outside condition to be satisfied"},
+	"condition-wait-probed":     {"waits on the loop", "condition", "drain", HandlerDrain, "drain:probeCondition", "Waiting on an outside condition checked automatically by a probe"},
+	"condition-probe-failed":    {"needs a cause", "condition", "triage", HandlerDesigner, "seat:designer", "Condition probe failed and needs diagnosis"},
 	"question-blocked":          {"needs you", "queue", "owner; answer the upstream question blocker", HandlerOwner, "rung:owner:question", "Waiting on an upstream design question"},
 	"question-blocked-external": {"needs you", "queue", "owner; satisfy the external blocker and answer the question", HandlerOwner, "rung:owner:question", "Waiting on an external dependency and design question"},
 	"dependency-cycle":          {"needs you", "queue", "owner; break question dependency cycle", HandlerOwner, "rung:owner:question", "Design questions have a circular dependency"},
@@ -313,7 +315,7 @@ func For(reason string) Rule {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return Rules[named]
 		}

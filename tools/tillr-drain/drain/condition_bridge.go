@@ -1,8 +1,11 @@
 package drain
 
 import (
+	"context"
+
 	"github.com/mschulkind-oss/tillr-drain/internal/conditionhold"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -11,6 +14,7 @@ type (
 	ConditionWaitRef   = conditionhold.ConditionWaitRef
 	ConditionWaiter    = conditionhold.ConditionWaiter
 	ConditionHoldGroup = conditionhold.ConditionHoldGroup
+	ConditionMeta      = conditionhold.ConditionMeta
 	conditionRowInput  = conditionhold.RowInput
 )
 
@@ -24,6 +28,14 @@ func conditionWaitRefs(waits []item.ConditionWait) []ConditionWaitRef {
 	return conditionhold.Refs(waits)
 }
 
-func buildConditionGroups(rows []conditionRowInput, storePath, reasonPrefix, class, mover string) []ConditionHoldGroup {
-	return conditionhold.BuildGroups(rows, storePath, reasonPrefix, class, mover)
+func readConditionMeta(r *store.Reader) (map[string]conditionhold.ConditionMeta, error) {
+	return conditionhold.LoadMeta(r)
+}
+
+func buildConditionGroupsWithMeta(rows []conditionRowInput, storePath string, configs map[string]settings.Condition, meta map[string]conditionhold.ConditionMeta) []ConditionHoldGroup {
+	return conditionhold.BuildGroupsWithMeta(rows, storePath, configs, meta)
+}
+
+func (l *Loop) probeConditions(ctx context.Context) error {
+	return nil
 }

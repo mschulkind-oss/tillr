@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -222,6 +224,24 @@ type Settings struct {
 	WorkingMethods   WorkingMethods
 	CI               CI
 	Tickets          Tickets
+	Conditions       map[string]Condition
+}
+
+// Default and minimum settings for repository-declared condition probes ([conditions."<key>"], D-OC4).
+const (
+	DefaultConditionInterval = 60 * time.Second
+	MinConditionInterval     = 10 * time.Second
+	DefaultConditionTimeout  = 10 * time.Second
+)
+
+// Condition configures an optional repository-declared shell-less probe for an outside
+// condition ([conditions."<key>"], D-OC4).
+type Condition struct {
+	Key      string
+	Label    string
+	Probe    []string
+	Interval time.Duration
+	Timeout  time.Duration
 }
 
 // Default external ticket bridge settings (D-ETB1).
@@ -558,8 +578,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci or tickets)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets or conditions)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -579,6 +599,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.Tickets = ticketsCfg
+			continue
+		}
+		if table == "conditions" {
+			conds, err := parseConditions(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Conditions = conds
 			continue
 		}
 		if table == "comments" {
@@ -1919,6 +1947,128 @@ func parseTicketBridgeStringSlice(path, full string, val any) ([]string, error) 
 			return nil, fmt.Errorf("%s: %s[%d]: expected a nonempty string", path, full, i)
 		}
 		out[i] = str
+	}
+	return out, nil
+}
+
+var conditionKeyShape = regexp.MustCompile(`^[a-z0-9][a-z0-9 _./:-]*$`)
+
+func normalizeConditionKey(raw string) (key, label string, err error) {
+	if strings.ContainsAny(raw, "\r\n\t") {
+		return "", "", fmt.Errorf("condition name must not contain a newline or a tab")
+	}
+	if strings.ContainsAny(raw, "#*") {
+		return "", "", fmt.Errorf("condition name must not contain `#` or `*`: %q", raw)
+	}
+	label = strings.Join(strings.Fields(strings.ReplaceAll(raw, "\u00a0", " ")), " ")
+	if label == "" {
+		return "", "", fmt.Errorf("condition name must not be empty")
+	}
+	if n := utf8.RuneCountInString(label); n > 64 {
+		return "", "", fmt.Errorf("condition name is at most 64 characters, got %d", n)
+	}
+	b := []byte(label)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	key = string(b)
+	if strings.HasPrefix(key, "item:") {
+		return "", "", fmt.Errorf("condition name must not start with the reserved prefix `item:`: %q", raw)
+	}
+	if !conditionKeyShape.MatchString(key) {
+		return "", "", fmt.Errorf("condition name is lowercase ASCII letters, digits, spaces and _ . / : -, starting with a letter or digit: %q", raw)
+	}
+	return key, label, nil
+}
+
+func isShellWithDashC(argv []string) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(argv[0]))
+	switch base {
+	case "sh", "bash", "zsh", "dash":
+	default:
+		return false
+	}
+	for _, arg := range argv[1:] {
+		if arg == "-c" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'c') {
+			return true
+		}
+	}
+	return false
+}
+
+func parseConditions(path string, values map[string]any) (map[string]Condition, error) {
+	out := make(map[string]Condition, len(values))
+	for _, rawKey := range keys(values) {
+		key, label, err := normalizeConditionKey(rawKey)
+		if err != nil {
+			return nil, fmt.Errorf("%s: conditions.%q: %w", path, rawKey, err)
+		}
+		if _, exists := out[key]; exists {
+			return nil, fmt.Errorf("%s: conditions.%q: duplicate normalized condition key %q", path, rawKey, key)
+		}
+		entry, ok := values[rawKey].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: conditions.%q: expected a table", path, rawKey)
+		}
+		cond := Condition{
+			Key:      key,
+			Label:    label,
+			Interval: DefaultConditionInterval,
+			Timeout:  DefaultConditionTimeout,
+		}
+		prefix := fmt.Sprintf("conditions.%q", rawKey)
+		for _, field := range keys(entry) {
+			val := entry[field]
+			full := prefix + "." + field
+			switch field {
+			case "label":
+				str, ok := val.(string)
+				if !ok || strings.TrimSpace(str) == "" {
+					return nil, fmt.Errorf("%s: %s: expected a nonempty string", path, full)
+				}
+				cond.Label = strings.Join(strings.Fields(str), " ")
+			case "probe":
+				argv, err := parseCIArgv(path, full, val, false)
+				if err != nil {
+					return nil, err
+				}
+				if isShellWithDashC(argv) {
+					return nil, fmt.Errorf("%s: %s: shell-less probe argv required (refusing %s with -c)", path, full, filepath.Base(argv[0]))
+				}
+				cond.Probe = argv
+			case "interval":
+				str, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("%s: %s: expected a duration string (at least %s)", path, full, MinConditionInterval)
+				}
+				d, err := time.ParseDuration(str)
+				if err != nil || d < MinConditionInterval {
+					return nil, fmt.Errorf("%s: %s=%q: expected a duration of at least %s", path, full, str, MinConditionInterval)
+				}
+				cond.Interval = d
+			case "timeout":
+				str, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("%s: %s: expected a positive duration string", path, full)
+				}
+				d, err := time.ParseDuration(str)
+				if err != nil || d <= 0 {
+					return nil, fmt.Errorf("%s: %s=%q: expected a positive duration", path, full, str)
+				}
+				cond.Timeout = d
+			default:
+				return nil, fmt.Errorf("%s: %s: expected a known condition key (label, probe, interval or timeout)", path, full)
+			}
+		}
+		out[key] = cond
 	}
 	return out, nil
 }

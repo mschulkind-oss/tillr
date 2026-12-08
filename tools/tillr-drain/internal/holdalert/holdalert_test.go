@@ -38,6 +38,11 @@ func TestClassify(t *testing.T) {
 		{"adapter-refused", false},
 		{"backend-closed", false},
 		{"backend-window", false},
+		{"condition-wait", false},
+		{"condition-wait: models present", false},
+		{"condition-wait-probed: models present", false},
+		{"condition-probe-failed", false},
+		{"condition-probe-failed: models present", false},
 	} {
 		if _, got := Classify(tc.reason); got != tc.want {
 			t.Errorf("Classify(%q) = %v, want %v", tc.reason, got, tc.want)

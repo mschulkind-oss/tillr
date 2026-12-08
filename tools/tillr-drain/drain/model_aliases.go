@@ -54,6 +54,8 @@ const (
 	ReasonNotReady                  = drainmodel.ReasonNotReady
 	ReasonNotDue                    = drainmodel.ReasonNotDue
 	ReasonConditionWait             = drainmodel.ReasonConditionWait
+	ReasonConditionWaitProbed       = drainmodel.ReasonConditionWaitProbed
+	ReasonConditionProbeFailed      = drainmodel.ReasonConditionProbeFailed
 	ReasonRunLinkMissing            = drainmodel.ReasonRunLinkMissing
 	ReasonBoundaryScopeEscape       = drainmodel.ReasonBoundaryScopeEscape
 	ReasonCandidateNoOp             = drainmodel.ReasonCandidateNoOp

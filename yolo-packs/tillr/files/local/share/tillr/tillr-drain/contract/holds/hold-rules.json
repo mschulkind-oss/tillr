@@ -168,12 +168,28 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "condition-probe-failed",
+    "class": "needs a cause",
+    "where": "condition",
+    "mover": "triage",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
+  },
+  {
     "reason": "condition-wait",
     "class": "needs you",
     "where": "condition",
     "mover": "owner",
     "handler_kind": "owner",
     "handler_id": "rung:owner:decision"
+  },
+  {
+    "reason": "condition-wait-probed",
+    "class": "waits on the loop",
+    "where": "condition",
+    "mover": "drain",
+    "handler_kind": "drain",
+    "handler_id": "drain:probeCondition"
   },
   {
     "reason": "conflict-answered",

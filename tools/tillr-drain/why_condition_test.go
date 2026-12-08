@@ -3,6 +3,8 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +126,117 @@ func TestCLIOutsideConditionWhyAndSingleAnswer(t *testing.T) {
 		if strings.HasPrefix(row.Reason, drain.ReasonConditionWait) {
 			t.Fatalf("row %s still held on condition-wait: %+v", row.ItemID, row)
 		}
+	}
+}
+
+func TestCLIProbedAndProbeFailedConditionWhyDisplay(t *testing.T) {
+	ctx := context.Background()
+	path := fixture(t, itemRecord("item-probed", "in-queue"))
+	s, err := store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{
+			ItemID:    "item-probed",
+			Condition: "models present",
+			Reason:    "needs /opt/models/qwen-7b.gguf",
+			Source:    item.ConditionSourceHand,
+			By:        "owner",
+			At:        now,
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE outside_conditions SET last_probe_status = 'absent', last_probe_at = ? WHERE condition_key = 'models present'`, now.Format(time.RFC3339))
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	root := t.TempDir()
+	tomlCfg := `
+[conditions."models present"]
+label = "Models Present"
+probe = ["/bin/true"]
+`
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, textOut := invoke(t, "why", "--store", path, "--root", root, "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("why probed text: code=%d out=%s", code, textOut)
+	}
+	text := string(textOut)
+	for _, want := range []string{
+		"condition-wait-probed: models present",
+		"models present (1 waiting; mover: drain; probe: absent)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("why probed text missing %q:\n%s", want, text)
+		}
+	}
+
+	code, jsonOut := invoke(t, "why", "--store", path, "--root", root, "--lanes", "lane-1", "--json")
+	if code != 0 {
+		t.Fatalf("why probed --json: code=%d out=%s", code, jsonOut)
+	}
+	var ans drain.WhyAnswer
+	if err := json.Unmarshal(jsonOut, &ans); err != nil {
+		t.Fatalf("unmarshal why probed --json: %v\n%s", err, jsonOut)
+	}
+	if len(ans.Conditions) != 1 {
+		t.Fatalf("Conditions len = %d, want 1: %+v", len(ans.Conditions), ans.Conditions)
+	}
+	g := ans.Conditions[0]
+	if g.HoldReason != "condition-wait-probed: models present" || g.Mover != "drain" || g.Class != "waits on the loop" || !g.ProbeConfigured || g.LastProbeStatus != "absent" {
+		t.Fatalf("unexpected probed group: %+v", g)
+	}
+
+	// Transition probe status to error and verify condition-probe-failed display.
+	s, err = store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE outside_conditions SET last_probe_status = 'error', last_probe_detail = 'exit 2' WHERE condition_key = 'models present'`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, errTextOut := invoke(t, "why", "--store", path, "--root", root, "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("why probe-failed text: code=%d out=%s", code, errTextOut)
+	}
+	errText := string(errTextOut)
+	for _, want := range []string{
+		"condition-probe-failed: models present",
+		"models present (1 waiting; mover: triage; probe: error)",
+	} {
+		if !strings.Contains(errText, want) {
+			t.Fatalf("why probe-failed text missing %q:\n%s", want, errText)
+		}
+	}
+
+	code, errJSONOut := invoke(t, "why", "--store", path, "--root", root, "--lanes", "lane-1", "--json")
+	if code != 0 {
+		t.Fatalf("why probe-failed --json: code=%d out=%s", code, errJSONOut)
+	}
+	var errAns drain.WhyAnswer
+	if err := json.Unmarshal(errJSONOut, &errAns); err != nil {
+		t.Fatalf("unmarshal why probe-failed --json: %v\n%s", err, errJSONOut)
+	}
+	if len(errAns.Conditions) != 1 {
+		t.Fatalf("probe-failed Conditions len = %d, want 1: %+v", len(errAns.Conditions), errAns.Conditions)
+	}
+	eg := errAns.Conditions[0]
+	if eg.HoldReason != "condition-probe-failed: models present" || eg.Mover != "triage" || eg.Class != "needs a cause" || !eg.ProbeConfigured || eg.LastProbeStatus != "error" {
+		t.Fatalf("unexpected probe-failed group: %+v", eg)
 	}
 }

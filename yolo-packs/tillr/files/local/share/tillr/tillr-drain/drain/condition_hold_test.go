@@ -3,6 +3,8 @@ package drain_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -190,5 +192,55 @@ func TestConditionWaitPrimaryPrecedence(t *testing.T) {
 	}
 	if got["item-obs"].Action != "hold" || got["item-obs"].Reason != "obstacle-tooling" {
 		t.Fatalf("item-obs = %+v, want hold/obstacle-tooling", got["item-obs"])
+	}
+}
+
+func TestPlannerProbedAndProbeFailedConditionReasons(t *testing.T) {
+	t.Parallel()
+	storePath := fixture(t, itemRecordRanked("a", "in-queue", "a"))
+	conditionWrite(t, storePath, func(ctx context.Context, tx *store.Tx) error {
+		at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{
+			ItemID:    "a",
+			Condition: "models present",
+			Reason:    "needs weights",
+			Source:    item.ConditionSourceHand,
+			By:        "owner",
+			At:        at,
+		})
+		return err
+	})
+
+	root := fixtureRepo(t)
+	tomlCfg := `
+[conditions."models present"]
+label = "Models Present"
+probe = ["/bin/true"]
+interval = "30s"
+timeout = "5s"
+`
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tickPath := tick(t, "2026-12-08T12:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
+	got := map[string]decision{}
+	for _, r := range planFrom(t, storePath, tickPath, root, indexStub(t)) {
+		got[r.Payload.ItemID] = r.Payload
+	}
+	if got["a"].Action != "hold" || got["a"].Reason != "condition-wait-probed" || !reflect.DeepEqual(got["a"].ConditionKeys, []string{"models present"}) {
+		t.Fatalf("probed plan = %+v, want hold/condition-wait-probed", got["a"])
+	}
+
+	conditionWrite(t, storePath, func(ctx context.Context, tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE outside_conditions SET last_probe_status = 'error', last_probe_detail = 'exit 2' WHERE condition_key = 'models present'`)
+		return err
+	})
+	gotFailed := map[string]decision{}
+	for _, r := range planFrom(t, storePath, tickPath, root, indexStub(t)) {
+		gotFailed[r.Payload.ItemID] = r.Payload
+	}
+	if gotFailed["a"].Action != "hold" || gotFailed["a"].Reason != "condition-probe-failed" || !reflect.DeepEqual(gotFailed["a"].ConditionKeys, []string{"models present"}) {
+		t.Fatalf("probe-failed plan = %+v, want hold/condition-probe-failed", gotFailed["a"])
 	}
 }

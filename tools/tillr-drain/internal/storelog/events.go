@@ -68,6 +68,9 @@ const (
 	LiveEnvErrorKind = "drain.live-env-error"
 	// LiveEnvOKKind records a live environment readiness recovery transition.
 	LiveEnvOKKind = "drain.live-env-ok"
+	// ConditionProbeFailedKind records a declared condition probe failing with exit >= 2,
+	// spawn error, or timeout (D-OC4).
+	ConditionProbeFailedKind = "drain.condition-probe-failed"
 	// FailureObservedKind records a classified failed-run observation.
 	FailureObservedKind = "drain.failure-observed"
 	// DiagnosisTicketOpenedKind records opening a fingerprint diagnosis ticket.
@@ -145,6 +148,7 @@ func init() {
 		LiveRunKind,
 		LiveEnvErrorKind,
 		LiveEnvOKKind,
+		ConditionProbeFailedKind,
 		FailureObservedKind,
 		DiagnosisTicketOpenedKind,
 		DiagnosisTicketUpdatedKind,

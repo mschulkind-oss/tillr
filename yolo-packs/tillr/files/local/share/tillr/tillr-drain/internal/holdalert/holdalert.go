@@ -38,12 +38,13 @@ func init() {
 // drain.item-fault or drain.obstacle-hold event is excluded too, whatever its reason,
 // because drain-item-fault and drain-obstacle-hold alert on those events.
 var Excluded = map[string]string{
-	"judge-unreadable": "drain-judge-unreadable",
-	"gate-stalled":     "gate-drain-stalls and gate-repeated-stall",
-	"adapter-refused":  "run-adapter-fault",
-	"backend-closed":   "drain-backend-closed",
-	"backend-window":   "drain-backend-closed (a recorded quota reset, not an operator hold)",
-	"condition-wait":   "condition-unprobed-open",
+	"judge-unreadable":       "drain-judge-unreadable",
+	"gate-stalled":           "gate-drain-stalls and gate-repeated-stall",
+	"adapter-refused":        "run-adapter-fault",
+	"backend-closed":         "drain-backend-closed",
+	"backend-window":         "drain-backend-closed (a recorded quota reset, not an operator hold)",
+	"condition-wait":         "condition-unprobed-open",
+	"condition-probe-failed": "condition-probe-failed",
 }
 
 // Hold is one operator-moved hold: the reason and the mover holdrules names for it.

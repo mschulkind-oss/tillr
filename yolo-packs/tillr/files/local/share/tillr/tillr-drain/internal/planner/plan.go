@@ -769,6 +769,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var obstacleHolds map[string]obstacles.Hold
 	var releasedObstacles map[string]string
 	var conditionWaits map[string][]item.ConditionWait
+	var conditionMeta map[string]conditionhold.ConditionMeta
 	var initialActiveOrdinary map[string]string
 	var initialActiveMechanic map[string]string
 	var initialActiveExpress map[string]string
@@ -793,6 +794,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		conditionWaits, err = conditionhold.Load(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
+		}
+		if len(conditionWaits) > 0 {
+			conditionMeta, err = conditionhold.LoadMeta(r)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
 		}
 		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
 			return storelog.ReadFailure(err)
@@ -889,6 +896,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, edges, splitParts, followups)
 	}
+	var conditionConfigs map[string]settings.Condition
+	if len(conditionWaits) > 0 && root != "" {
+		if cfg, cfgErr := settings.Read(root); cfgErr == nil {
+			conditionConfigs = cfg.Conditions
+		}
+	}
 	cycleBreaks := 0
 	for {
 		clear(maskedWorkers)
@@ -921,7 +934,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			forks:               append([]plannedFork(nil), forks...),
 			Tick:                tick, Policy: policy, Held: lanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
 			Priors: attemptPriors, Retries: retries, Classes: classes, Latest: latest, LatestFinished: latestFinished,
-			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits,
+			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits, conditionMeta: conditionMeta, conditionConfigs: conditionConfigs,
 			waits: waits, MaskedWorkers: maskedWorkers,
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
@@ -1837,7 +1850,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				} else if q := p.questionState(item); q.Reason != "" {
 					decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: q.Reason, QuestionID: q.questionID, QuestionRefs: q.questionRefs, DeferredBy: q.deferredBy, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 				} else {
-					decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonConditionWait, ConditionKeys: conditionhold.Keys(p.conditionWaits[item.ItemID]), From: "held", Attempt: p.nextAttempt(item.ItemID)}
+					decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: p.conditionHoldReason(item.ItemID), ConditionKeys: conditionhold.Keys(p.conditionWaits[item.ItemID]), From: "held", Attempt: p.nextAttempt(item.ItemID)}
 				}
 			} else {
 				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: obsHold.ReasonCode(), From: "held", Attempt: p.nextAttempt(item.ItemID)}
@@ -2428,7 +2441,9 @@ type Planner struct {
 	releasedObstacles map[string]string
 	// conditionWaits is every active outside condition wait, by item. An item with an entry
 	// is held before it is offered a lane or a backend (conditionhold.Held).
-	conditionWaits map[string][]item.ConditionWait
+	conditionWaits   map[string][]item.ConditionWait
+	conditionMeta    map[string]conditionhold.ConditionMeta
+	conditionConfigs map[string]settings.Condition
 	// questions answers what each item's design document still asks. It is the planner's
 	// only read outside the store, and it is nil-safe: a nil source answers "unknown".
 	Questions             docintake.QuestionSource
@@ -2955,7 +2970,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	case len(p.conditionWaits[item.ItemID]) > 0:
 		// An outside condition holds the item before any lane or backend is offered; one
 		// condition answer releases every waiter (docs/design/tillr-outside-condition-holds.md).
-		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonConditionWait
+		decision.Action, decision.Reason = drainmodel.ActionHold, p.conditionHoldReason(item.ItemID)
 		decision.ConditionKeys = conditionhold.Keys(p.conditionWaits[item.ItemID])
 	case retry != nil && retry.Refusal != "":
 		// The operator claimed this run was the harness's failure and the store says
@@ -7164,4 +7179,8 @@ func (p *planner) diagnosisPreAdmitDecision(diagState diagnosis.State, probeCach
 		return d, true
 	}
 	return Decision{}, false
+}
+
+func (p *planner) conditionHoldReason(itemID string) string {
+	return conditionhold.HoldReason(p.conditionWaits[itemID], p.conditionConfigs, p.conditionMeta)
 }

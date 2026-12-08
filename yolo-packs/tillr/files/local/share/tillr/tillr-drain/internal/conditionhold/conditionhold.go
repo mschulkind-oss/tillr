@@ -8,11 +8,81 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// ConditionMeta holds outside_conditions metadata for one condition key.
+type ConditionMeta struct {
+	ConditionKey    string
+	Label           string
+	ProbeDeclared   bool
+	LastProbeStatus string
+	LastProbeAt     string
+	LastProbeDetail string
+}
+
+// LoadMeta reads outside_conditions metadata keyed by condition_key.
+func LoadMeta(r *store.Reader) (map[string]ConditionMeta, error) {
+	out := map[string]ConditionMeta{}
+	var n int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='outside_conditions'`).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return out, nil
+	}
+	rows, err := r.Query(`SELECT condition_key, label, probe_declared, last_probe_status, last_probe_at, last_probe_detail FROM outside_conditions`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m ConditionMeta
+		var declared int
+		if err := rows.Scan(&m.ConditionKey, &m.Label, &declared, &m.LastProbeStatus, &m.LastProbeAt, &m.LastProbeDetail); err != nil {
+			return nil, err
+		}
+		m.ProbeDeclared = declared != 0
+		out[m.ConditionKey] = m
+	}
+	return out, rows.Err()
+}
+
+// HoldReason selects the planner hold reason prefix for an item's active condition waits.
+func HoldReason(waits []item.ConditionWait, configs map[string]settings.Condition, meta map[string]ConditionMeta) string {
+	if len(waits) == 0 {
+		return ""
+	}
+	var hasProbeFailed, hasUnprobed, hasProbed bool
+	for _, w := range waits {
+		cfg, hasCfg := configs[w.ConditionKey]
+		probed := hasCfg && len(cfg.Probe) > 0
+		m := meta[w.ConditionKey]
+		switch {
+		case probed && m.LastProbeStatus == "error":
+			hasProbeFailed = true
+		case !probed:
+			hasUnprobed = true
+		default:
+			hasProbed = true
+		}
+	}
+	switch {
+	case hasProbeFailed:
+		return "condition-probe-failed"
+	case hasUnprobed:
+		return "condition-wait"
+	case hasProbed:
+		return "condition-wait-probed"
+	default:
+		return "condition-wait"
+	}
+}
 
 // Load reads every active condition wait from the store, grouped by item. A store that has
 // never held an item on a condition answers an empty map and spends no query beyond the
@@ -143,6 +213,73 @@ func BuildGroups(rows []RowInput, storePath, holdReasonPrefix, class, mover stri
 					Class:        class,
 					Mover:        mover,
 					ClearCommand: ClearCommand(storePath, w.ConditionKey),
+				}
+				byKey[w.ConditionKey] = g
+			}
+			g.Items = append(g.Items, ConditionWaiter{
+				Place:     row.Place,
+				ItemID:    row.ItemID,
+				Document:  row.Document,
+				Source:    w.Source,
+				HeldRunID: w.HeldRunID,
+				Reason:    w.Reason,
+			})
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]ConditionHoldGroup, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *byKey[k])
+	}
+	return out
+}
+
+// BuildGroupsWithMeta aggregates active condition waits across queue-ordered rows into
+// groups sorted by condition_key, using declared probe settings and outside_conditions
+// metadata to populate each group's hold reason, mover, and probe status.
+func BuildGroupsWithMeta(rows []RowInput, storePath string, configs map[string]settings.Condition, meta map[string]ConditionMeta) []ConditionHoldGroup {
+	byKey := map[string]*ConditionHoldGroup{}
+	for _, row := range rows {
+		for _, w := range row.Waits {
+			g, ok := byKey[w.ConditionKey]
+			if !ok {
+				cfg, hasCfg := configs[w.ConditionKey]
+				probed := hasCfg && len(cfg.Probe) > 0
+				m := meta[w.ConditionKey]
+				reasonPrefix := "condition-wait"
+				if probed && m.LastProbeStatus == "error" {
+					reasonPrefix = "condition-probe-failed"
+				} else if probed {
+					reasonPrefix = "condition-wait-probed"
+				}
+				rule := holdrules.For(reasonPrefix)
+				label := m.Label
+				if label == "" {
+					label = w.Label
+				}
+				if label == "" {
+					label = cfg.Label
+				}
+				if label == "" {
+					label = w.ConditionKey
+				}
+				g = &ConditionHoldGroup{
+					ConditionKey:    w.ConditionKey,
+					Label:           label,
+					HoldReason:      reasonPrefix + ": " + w.ConditionKey,
+					Class:           rule.Class,
+					Mover:           rule.Mover,
+					ProbeConfigured: probed,
+					LastProbeStatus: m.LastProbeStatus,
+					LastProbeAt:     m.LastProbeAt,
+					ClearCommand:    ClearCommand(storePath, w.ConditionKey),
 				}
 				byKey[w.ConditionKey] = g
 			}

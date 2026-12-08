@@ -1,0 +1,25 @@
+# When a repository-declared condition probe exits >= 2, fails to spawn, or times out,
+# open one deduplicated episode keyed by condition_key and route it to triage.
+# Auto-resolves when condition.cleared lands or when the last waiter drops.
+[[rule]]
+id = "condition-probe-failed"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["drain.condition-probe-failed", "condition.cleared", "item.condition-wait.dropped"]
+
+[rule.when]
+group_by = "condition_key"
+pattern = "predicate_match"
+match = 'event.kind == "drain.condition-probe-failed"'
+clear_when = 'event.kind == "condition.cleared" or (event.kind == "item.condition-wait.dropped" and event.remaining_waiters == 0)'
+
+[rule.guidance]
+summary = "Condition probe for {{subject}} failed ({{event.detail}})."
+check = ["Run tillr drain why --store <path> to see items held on {{subject}} and inspect the probe command in .tillr.toml."]
+do = ["Repair the probe command for {{subject}}, then run tillr drain probe-conditions --store <path> --condition {{subject}} (or land the .tillr.toml fix)."]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "triage"

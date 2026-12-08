@@ -106,7 +106,7 @@ var GeneralHolds = map[string]string{
 	drainmodel.ReasonJudgeBlocked: "", drainmodel.ReasonJudgeDefective: "",
 	drainmodel.ReasonJudgeDefectiveMismatch: "", drainmodel.ReasonJudgeCloseRefused: "",
 	drainmodel.ReasonPiExtensionsBuildFailed: "",
-	drainmodel.ReasonObstacleAccess:          "", drainmodel.ReasonObstacleOwner: "", drainmodel.ReasonObstacleTooling: "", drainmodel.ReasonConditionWait: "",
+	drainmodel.ReasonObstacleAccess:          "", drainmodel.ReasonObstacleOwner: "", drainmodel.ReasonObstacleTooling: "", drainmodel.ReasonConditionWait: "", drainmodel.ReasonConditionWaitProbed: "", drainmodel.ReasonConditionProbeFailed: "",
 	drainmodel.ReasonObstacleSeat: "", drainmodel.ReasonObstacleDefinition: "",
 	ReasonIcebox: "", drainmodel.ReasonNeedsCompanionPlanSlice: "", drainmodel.ReasonWaitsOnPieces: "",
 	ReasonSplitCallDesign: "", amendment.ReasonRewriteCallDesign: "", amendment.ReasonLeftUndoneDesign: "", amendment.ReasonFilingRead: "", drainmodel.ReasonVerifyRepeatedUnfixed: "", holdlifecycle.ReasonVerifyTriage: "",

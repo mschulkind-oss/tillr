@@ -20,7 +20,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
-	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
@@ -345,6 +344,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, readFailure(err)
 	}
+	var conditionMeta map[string]ConditionMeta
+	if len(conditionWaits) > 0 {
+		conditionMeta, err = readConditionMeta(r)
+		if err != nil {
+			return answer, readFailure(err)
+		}
+	}
 	var condInputs []conditionRowInput
 	leaseLanes := append([]string(nil), offered...)
 	for lane, isBusy := range busy {
@@ -599,8 +605,8 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.Why = ReasonNotDue + ": " + detail
 			row.SetTableReason(row.Why)
 		}
-		if d.Reason == ReasonConditionWait && len(d.ConditionKeys) > 0 {
-			row.Why = ReasonConditionWait + ": " + strings.Join(d.ConditionKeys, ", ")
+		if (d.Reason == ReasonConditionWait || d.Reason == ReasonConditionWaitProbed || d.Reason == ReasonConditionProbeFailed) && len(d.ConditionKeys) > 0 {
+			row.Why = d.Reason + ": " + strings.Join(d.ConditionKeys, ", ")
 			row.SetTableReason(row.Why)
 		}
 		if d.Reason == ReasonIcebox || strings.HasPrefix(d.Reason, "icebox: ") {
@@ -1529,8 +1535,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		answer.Rows = append(answer.Rows, row)
 	}
-	condRule := holdrules.For(ReasonConditionWait)
-	answer.Conditions = buildConditionGroups(condInputs, tick.StorePath, ReasonConditionWait, condRule.Class, condRule.Mover)
+	var condConfigs map[string]settings.Condition
+	if len(condInputs) > 0 && tick.Root != "" {
+		if cfg, cfgErr := settings.Read(tick.Root); cfgErr == nil {
+			condConfigs = cfg.Conditions
+		}
+	}
+	answer.Conditions = buildConditionGroupsWithMeta(condInputs, tick.StorePath, condConfigs, conditionMeta)
 	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
 	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)
@@ -2496,6 +2507,7 @@ func LoopHandlerRegistry() map[string]escalation.LoopHandler {
 		"drain:settleTerminalRun":         h("settle a run whose item is already terminal", (*Loop).settleTerminalItem),
 		"drain:reapLaneChildren":          h("re-check recorded lane child processes", (*Loop).recheckLaneChildren),
 		"drain:waitUntilDue":              h("hold until the item's due time", (*planner).NotDue),
+		"drain:probeCondition":            h("run declared condition probes while waiters > 0 and clear answered conditions", (*Loop).probeConditions),
 		"drain:waitTrunkGreen":            h("refresh lane trunk-green proof", (*Loop).refreshLanesTrunkGreen),
 		"drain:proveTrunkOrFileFixer":     h("file the express trunk fixer", (*Loop).fileTrunkFixer),
 		"drain:awaitPriorRun":             h("reconcile the earlier loop's run before admission", (*Loop).reconcileBeforeAdmission),

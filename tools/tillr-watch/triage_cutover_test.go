@@ -56,6 +56,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"read-face-failed":                   true,
 		"read-face-median-slow":              true,
 		"read-face-sample-slow":              true,
+		"condition-probe-failed":             true,
 	}
 	wantEscalate := map[string]bool{
 		"live-check-preexisting-red":      true,
@@ -126,8 +127,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 34 || escCount != 47 || len(rules) != 81 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 81 (34 auto-item, 47 escalate)", len(rules), autoCount, escCount)
+	if autoCount != 35 || escCount != 47 || len(rules) != 82 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 82 (35 auto-item, 47 escalate)", len(rules), autoCount, escCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {

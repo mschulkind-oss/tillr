@@ -542,3 +542,48 @@ PATH = "/evil/bin"
 		}
 	}
 }
+
+func TestLandedConditionsReachRunningLoop(t *testing.T) {
+	ctx := context.Background()
+	l, git, _ := actionFixture(t)
+
+	initial, err := settings.Read(l.cfg.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.PostLanding = initial
+
+	validTip := commitSettingsFile(t, l.cfg.Root, git, `
+[conditions."models present"]
+label = "Models Present"
+probe = ["/usr/bin/test", "-f", "/opt/models/qwen.gguf"]
+interval = "30s"
+timeout = "5s"
+`, "configure condition probe")
+	l.afterLanding(ctx, validTip)
+
+	gotConds := l.conditionSettings()
+	c, ok := gotConds["models present"]
+	if !ok || c.Label != "Models Present" || len(c.Probe) != 3 || c.Interval != 30*time.Second || c.Timeout != 5*time.Second {
+		t.Fatalf("reloaded Conditions = %#v", gotConds)
+	}
+	if whyOut := readSettingsAlarms(t, l.cfg.Store); strings.Contains(whyOut, alarms.SettingsDrift) {
+		t.Fatalf("unexpected settings-drift alarm after valid [conditions] reload:\n%s", whyOut)
+	}
+
+	// Invalid shell-wrapped probe retains prior valid Conditions and raises settings-drift.
+	badTip := commitSettingsFile(t, l.cfg.Root, git, `
+[conditions."models present"]
+probe = ["sh", "-c", "test -f /opt/models/qwen.gguf"]
+`, "land invalid shell condition probe")
+	l.afterLanding(ctx, badTip)
+
+	retained := l.conditionSettings()
+	if rc, ok := retained["models present"]; !ok || len(rc.Probe) != 3 || rc.Probe[0] != "/usr/bin/test" {
+		t.Fatalf("prior valid Conditions not retained after bad landing: %#v", retained)
+	}
+	whyOut := readSettingsAlarms(t, l.cfg.Store)
+	if !strings.Contains(whyOut, alarms.SettingsDrift) || !strings.Contains(whyOut, ".tillr.toml") {
+		t.Fatalf("expected settings-drift alarm naming .tillr.toml, got:\n%s", whyOut)
+	}
+}

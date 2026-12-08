@@ -27,6 +27,12 @@ func (l *Loop) ciSettings() settings.CI {
 	return l.cfg.PostLanding.CI
 }
 
+func (l *Loop) conditionSettings() map[string]settings.Condition {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	return l.cfg.PostLanding.Conditions
+}
+
 func (l *Loop) commentsSettings() *settings.Comments {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()
@@ -238,6 +244,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Review = next.Review
 	l.cfg.PostLanding.Mechanic = next.Mechanic
 	l.cfg.PostLanding.CI = next.CI
+	l.cfg.PostLanding.Conditions = next.Conditions
 	l.cfg.PostLanding.OutsideWork = next.OutsideWork
 	l.cfg.PostLanding.WorkingMethods = next.WorkingMethods
 	l.cfg.PostLanding.Lanes.ProtectedPaths = next.Lanes.ProtectedPaths

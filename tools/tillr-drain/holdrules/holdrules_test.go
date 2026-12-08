@@ -208,11 +208,12 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	for _, rule := range Rules {
 		counts[rule.HandlerKind]++
 	}
-	// The design table covers 161 reasons (70/6/15/45/25/0); eight recorded rows that
-	// postdate it are bound to the same ladder: four drain waits (three on a ticket or
-	// defect, one on a pending trunk proof), one whale clear-fault, and three owner
-	// holds (workflow-size-budget, condition-wait, intake-source-paused).
-	want := map[HandlerKind]int{HandlerDrain: 74, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 28, HandlerHistory: 0}
+	// The design table covers 161 reasons (70/6/15/45/25/0); ten recorded rows that
+	// postdate it are bound to the same ladder: five drain waits (three on a ticket or
+	// defect, one on a pending trunk proof, one on a probed outside condition), one
+	// designer/triage hold (condition-probe-failed), one whale clear-fault, and three
+	// owner holds (workflow-size-budget, condition-wait, intake-source-paused).
+	want := map[HandlerKind]int{HandlerDrain: 75, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 46, HandlerOwner: 28, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)
@@ -223,6 +224,23 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	}
 	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
 		t.Errorf("node-answer-unread = %+v, want whale / rung:whale", r)
+	}
+}
+
+func TestForResolvesPrefixedConditionReasons(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		class  string
+		mover  string
+	}{
+		{"condition-wait: models present", "needs you", "owner"},
+		{"condition-wait-probed: models present", "waits on the loop", "drain"},
+		{"condition-probe-failed: models present", "needs a cause", "triage"},
+	} {
+		got := For(tc.reason)
+		if got.Class != tc.class || got.Mover != tc.mover {
+			t.Errorf("For(%q) = {Class:%q Mover:%q}, want {Class:%q Mover:%q}", tc.reason, got.Class, got.Mover, tc.class, tc.mover)
+		}
 	}
 }
 

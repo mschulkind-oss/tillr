@@ -26,6 +26,7 @@ drain.ci-probe-ok
 drain.ci-run
 drain.comment-reply-state
 drain.competition-round-settled
+drain.condition-probe-failed
 drain.config-changed
 drain.delivery-decision
 drain.delivery-partial
