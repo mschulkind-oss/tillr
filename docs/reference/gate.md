@@ -388,7 +388,24 @@ union of those named tests runs when read or build rules covered by those maps a
 the package (`decodeScopedTestsMap` in
 [`tools/tillr-gate/goaffected/discovery.go`](../../tools/tillr-gate/goaffected/discovery.go),
 validated by [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go)); any wider reason
-widens selection to the whole package.
+widens selection to the whole package. Under narrowed Linux Landlock (the kernel's unprivileged
+filesystem-access sandbox, enabled via `--landlock`) runs, `buildInvocationLandlockPolicy` in
+[`tools/tillr-gate/goaffected/runner.go`](../../tools/tillr-gate/goaffected/runner.go) and
+`ResolveLandlockEdgePaths` in
+[`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go) filter declared
+`reads` through `read_tests` whenever a package runs with a narrowed active test set, omitting
+any `read_tests`-scoped path whose listed tests do not intersect the shard's active tests. In
+particular, `github.com/mschulkind-oss/tillr-gate/goaffected` lists
+`TestSelectAffectedPackagesContractConsumers`
+([`tools/tillr-gate/goaffected/selection_test.go`](../../tools/tillr-gate/goaffected/selection_test.go))
+under `read_tests` for all five consumer modules whose `contract/expects` files
+`readExpectedProviders`
+([`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go))
+inspects (`tools/tillr-drain/`, `tools/tillr-item/`, `tools/tillr-loop/`, `tools/tillr-roll/`,
+and `tools/tillr-view/`), preserving per-test `read_tests` scoping and locked by a
+policy-resolution regression subtest in `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards`
+([`tools/tillr-gate/shards/landlock_edges_test.go`](../../tools/tillr-gate/shards/landlock_edges_test.go))
+([`D-LCCE1`](#D-LCCE1)–[`D-LCCE3`](#D-LCCE3)).
 
 **Proving `tillr-drain/drain` after the merge ([`D-GR53`](#D-GR53), [`D-GR54`](#D-GR54),
 [`D-GR56`](#D-GR56)).** Recorded `go-affected` timings from 2026-11-25 showed
@@ -707,7 +724,7 @@ tests in `drain`) or by amending [`D-GR38`](#D-GR38) and [`D-GR39`](#D-GR39) to 
 ## After-merge proof and the green pointer
 
 `landing_strategy` in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json)
-(`ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go))
+(`ReadGatePolicy` in [`tools/tillr/redcap/policy.go`](../../tools/tillr/redcap/policy.go))
 is a per-repository setting with two values ([`D-GR3`](#D-GR3)): `before-merge` (heavy checks
 run before the merge, keeping the trunk always green) and `after-merge` (heavy checks run
 after the merge, so the trunk may be briefly red). When the file or key is absent, the
@@ -1147,7 +1164,7 @@ The prose above explains what each is for.
 | Result words in a verdict | `pass`, `fail`, `error`, `stalled`, `unavailable`, `disabled`, `skipped: no changed path is read`, `inherited`, `pass-inherited`, `over-budget` | [`tools/tillr-gate`](../../tools/tillr-gate/) (`ResultPass` and its siblings) |
 | Result store | `<git-common-dir>/tillr-gate/results/` | `openResultStore` |
 | `just done` logs | `<git-common-dir>/tillr-gate/done-logs/<head>/` | [`tools/gate/done.go`](../../tools/gate/done.go) |
-| Gate policy (and absent-file defaults) | `landing_strategy: after-merge` (default `before-merge`), `auto_revert: true` (default `false`), `lane_base: tip` (default `green`), `budget_ms: 10000` (default `10000`) | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), `ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go) |
+| Gate policy (and absent-file defaults) | `landing_strategy: after-merge` (default `before-merge`), `auto_revert: true` (default `false`), `lane_base: tip` (default `green`), `budget_ms: 10000` (default `10000`) | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), `ReadGatePolicy` in [`tools/tillr/redcap/policy.go`](../../tools/tillr/redcap/policy.go) |
 | Go shard parameters | `SHARD_THRESHOLD = 100`; `MAX_SHARDS = 2 * runtime.NumCPU()` (`tillr-gate shards` and `tillr-gate go-affected`) | [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards), [`tools/tillr-gate/goaffected`](../../tools/tillr-gate/goaffected/) |
 | Slow-gate alert thresholds | one run over 60 s; median of 20 over 90 s | [`config/tillr/watch/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) |
 
@@ -1251,6 +1268,9 @@ Designer and implementer decisions are split by topic across three files:
 | <a id="D-FG4"></a>`D-FG4` | Unjudged fork check is not drift | [decisions-proof-and-drift.md](./gate/decisions-proof-and-drift.md#D-FG4) |
 | <a id="D-FG5"></a>`D-FG5` | Drift reporting on queue and loop | [decisions-proof-and-drift.md](./gate/decisions-proof-and-drift.md#D-FG5) |
 | <a id="D-GR54"></a>`D-GR54` | `DEFERRED_PROOF_PACKAGES` for `tillr-drain/drain` | [decisions-go-tests.md](./gate/decisions-go-tests.md#D-GR54) |
+| <a id="D-LCCE1"></a>`D-LCCE1` | `tools/tillr-roll/` `read_tests` edge for `TestSelectAffectedPackagesContractConsumers` | [decisions-go-tests.md](./gate/decisions-go-tests.md#D-LCCE1) |
+| <a id="D-LCCE2"></a>`D-LCCE2` | Per-test `read_tests` scoping under Landlock | [decisions-go-tests.md](./gate/decisions-go-tests.md#D-LCCE2) |
+| <a id="D-LCCE3"></a>`D-LCCE3` | Landlock policy regression test for `TestSelectAffectedPackagesContractConsumers` | [decisions-go-tests.md](./gate/decisions-go-tests.md#D-LCCE3) |
 
 ### Landing-velocity rulings (2026-11-05)
 

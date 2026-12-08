@@ -118,14 +118,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
    open-question waits).
 
-5. [Declare `tools/tillr-roll/` in `read_tests` for `TestSelectAffectedPackagesContractConsumers` under Landlock](../design/landlock-contract-consumer-edges.md)
-   ([build plan](../design/landlock-contract-consumer-edges-plan.md)): adds `tools/tillr-roll/` to
-   `read_tests` for `TestSelectAffectedPackagesContractConsumers` in `tools/gate/go-test-edges.json`
-   so narrowed `go-affected --landlock` runs can read `tools/tillr-roll/contract/expects` alongside
-   the already-declared `tillr-drain`, `tillr-item`, `tillr-loop`, and `tillr-view` consumer
-   modules (`lcce1`, zero open-question waits).
-
-6. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+5. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
