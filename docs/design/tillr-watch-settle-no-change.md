@@ -65,7 +65,7 @@ Verified on `4b411e361b62` on 2026-12-08:
 ### 2.2 Persistence, item-lookup bypass, and idempotency (`D-WSNC3`, `D-WSNC4`)
 
 - **No schema migration, `tracking_item_id = NULL`, and no `alert_item_links` row (`D-WSNC3`).**
-  - `validateStoreSettleItem` (SQLite) and `Settle` (in-memory, before `validateSourceSettleItem`) skip queue-item lookup for `OutcomeNoChange`, matching `OutcomeExternalFix`.
+  - `validateSettleItem` / `validateStoreSettleItem` (SQLite) and `Settle` (in-memory, before `validateSourceSettleItem`) skip queue-item lookup for `OutcomeNoChange`, matching `OutcomeExternalFix`.
   - `NeedsSettleMigration` requires only the existing settlement/tracking/lag-pair columns (`hasSettlementCols && hasTrackingCol && hasLagPairCol`), not `hasExternalCols`.
   - Both SQLite and in-memory `Settle` persist `settlement_state = "settled"`, `outcome = "no-change"`, `tracking_item_id = NULL`, `item_link_kind = NULL`, `investigated_by`, `investigated_at`, `investigation_cause`, `investigation_evidence`, `settled_by`, `settled_at`, `settled_seq`, `settled_fingerprint`, and `settled_lag_pair`, append `watch.alert.investigated` and `watch.alert.settled` (omitting `item_id` from the settled payload), and write no row to `alert_item_links`.
   - **Rejected alternative:** Adding new `no_change_*` columns on `alert_episodes` or writing a synthetic `"none"` row to `alert_item_links`. Both were rejected because `alert_episodes` already carries `investigation_cause` and `investigation_evidence` for the durable explanation, and `alert_item_links` is strictly for real queue items ([`D-AW12`](../reference/tillr-watch-alert-workflow.md#D-AW12)).

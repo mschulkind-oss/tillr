@@ -811,6 +811,13 @@ Eighth: these report what sections 3 and 4 repair.
 63. [The alert triage seat](../reference/tillr-alert-triage-seat.md): built; triage runs in a seat
     inside tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
 
+- [Add `--outcome no-change` to `tillr watch settle` (TILLR-13)](../design/tillr-watch-settle-no-change.md)
+  ([build plan](../design/tillr-watch-settle-no-change-plan.md)): amends
+  [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1)
+  ([`D-TW64`](../design/tillr-watch.md#D-TW64)) per the 2026-12-07 owner ruling on Flapboard
+  `TILLR-13` to allow settling investigated alerts with `--outcome no-change` without `--item`
+  when `--by`, `--cause`, and `--evidence` are all non-empty (`wsnc1`, zero open-question waits).
+
 64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).
 

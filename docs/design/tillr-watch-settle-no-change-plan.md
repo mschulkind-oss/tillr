@@ -18,7 +18,7 @@ The policy amendment to [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-A
 
 ## Ground truth on HEAD (`4b411e361b62`)
 
-- **`tools/tillr/watch/lifecycle.go`** defines `OutcomeExternalFix = "external-fix"`, `validateSettleOptions`, `validateExternalSettleOptions`, `checkSettleConflict`, `validateStoreSettleItem`, `validateInvestigationFields`, `NeedsSettleMigration`, `readEpisodeAction`, and `Evaluator.Settle` (in-memory and SQLite paths).
+- **`tools/tillr/watch/lifecycle.go`** defines `OutcomeExternalFix = "external-fix"`, `validateSettleOptions`, `validateExternalSettleOptions`, `checkSettleConflict`, `validateSettleItem`, `validateStoreSettleItem`, `validateInvestigationFields`, `NeedsSettleMigration`, `readEpisodeAction`, and `Evaluator.Settle` (in-memory and SQLite paths).
 - **`tools/tillr/watch/episode_machine.go`** checks `in.Outcome` in `CanSettleEpisode` against `"fix-rule"`, `"fix-fault"`, and `OutcomeExternalFix`.
 - **`tools/tillr/watch/source.go`** implements `memoryState.settle` (currently always writing `"item_id": opts.ItemID` in the settled event body) and `memoryState.readEpisodeActionLocked`.
 - **`tools/tillr/watch/status.go`** currently populates `alert.Outcome` and `alert.SettledBy` only for `OutcomeExternalFix` in `ReadStatusWithOptions`.
