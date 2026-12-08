@@ -1,0 +1,32 @@
+{
+  "id": "drain-architecture",
+  "label": "tools/tillr-drain passes TestArchitecture",
+  "command": [
+    "go",
+    "-C",
+    "tools/tillr-drain",
+    "test",
+    ".",
+    "-run",
+    "^TestArchitecture$"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "offer": true,
+  "budget_ms": 3000,
+  "timeout_ms": 30000,
+  "reads": [
+    "tools/gate/go-test-edges.json",
+    "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr/"
+  ],
+  "tools": [
+    "go"
+  ]
+}

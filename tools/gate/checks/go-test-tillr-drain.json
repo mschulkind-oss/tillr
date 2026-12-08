@@ -22,6 +22,7 @@
     "config/tillr/workflows/",
     "mise.toml",
     "tools/gate/checks/commit-identity-test.json",
+    "tools/gate/checks/drain-architecture.json",
     "tools/gate/checks/format.json",
     "tools/gate/checks/go-test-tillr-drain.json",
     "tools/gate/disabled-tests.json",

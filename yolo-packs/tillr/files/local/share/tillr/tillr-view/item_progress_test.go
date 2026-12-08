@@ -28,7 +28,10 @@ INSERT INTO node_runs VALUES
  (5002,'drain.refusal','item','item-seed-04','{"step":"verify-not-done"}'),
  (5003,'drain.refusal','run','unstarted','{"step":"fence","item_id":"item-seed-04"}'),
  (5004,'drain.refusal','run','run-2','{"step":"conflict"}'),
- (5005,'drain.refusal','item','other','{"step":"gate"}')`)
+ (5005,'drain.refusal','item','other','{"step":"gate"}'),
+ (5006,'run.offer-check','run','run-2','{"result":"fail","wall_ms":1420}'),
+ (5007,'run.offer-check','run','run-2','{"result":"unknown","wall_ms":380}'),
+ (5008,'run.offer-check','run','run-other','{"result":"fail","wall_ms":900,"item_id":"other"}')`)
 
 	s, err := store.OpenRead(context.Background(), h.store)
 	if err != nil {
@@ -43,7 +46,7 @@ INSERT INTO node_runs VALUES
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := itemProgress{RunsStarted: 1, VerifyCycles: 1, VerifyRefusals: 2, GateRefusals: 1, FenceRefusals: 1, ConflictRefusals: 1}
+	want := itemProgress{RunsStarted: 1, VerifyCycles: 1, VerifyRefusals: 2, GateRefusals: 1, FenceRefusals: 1, ConflictRefusals: 1, OfferCheckFailures: 1, OfferCheckWallMS: 1800}
 	if got["item-seed-04"] != want {
 		t.Fatalf("item-seed-04 progress = %+v, want %+v (an allocation with no run row is not a started worker)", got["item-seed-04"], want)
 	}
@@ -71,6 +74,9 @@ INSERT INTO node_runs VALUES
 	if !strings.Contains(out.String(), "1 runs started · 1 reached verify · 2 verify refusals") {
 		t.Fatalf("lanes does not print the progress: %s", out.String())
 	}
+	if !strings.Contains(out.String(), "1 offer check failures (1800 ms)") {
+		t.Fatalf("lanes does not print offer check failures: %s", out.String())
+	}
 
 	status, item, raw := h.get("/api/v1/items/item-seed-04")
 	if status != 200 || item["data"].(map[string]any)["work_summary"] != want.Text() {
@@ -97,5 +103,29 @@ INSERT INTO node_runs VALUES
 	}
 	if !found {
 		t.Fatalf("the snapshot lists no item-seed-04: %s", raw)
+	}
+}
+
+func TestItemProgressOfferCheckDefaultsZeroOnExistingStores(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES
+ (5000,'drain.refusal','run','run-2','{"step":"gate"}')`)
+
+	s, err := store.OpenRead(context.Background(), h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got map[string]itemProgress
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		got, err = readItemProgress(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := itemProgress{RunsStarted: 1, GateRefusals: 1, OfferCheckFailures: 0, OfferCheckWallMS: 0}
+	if got["item-seed-04"] != want {
+		t.Fatalf("item-seed-04 progress = %+v, want %+v", got["item-seed-04"], want)
 	}
 }

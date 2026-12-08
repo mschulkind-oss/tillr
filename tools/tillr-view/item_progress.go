@@ -18,17 +18,19 @@ import (
 //   - VerifyRefusals: the times the loop refused a candidate because its verify step did
 //     not finish (the drain.refusal event with step verify-not-done).
 type itemProgress struct {
-	RunsStarted      int `json:"runs_started"`
-	VerifyCycles     int `json:"verify_cycles"`
-	VerifyRefusals   int `json:"verify_refusals"`
-	GateRefusals     int `json:"gate_refusals"`
-	FenceRefusals    int `json:"fence_refusals"`
-	ConflictRefusals int `json:"conflict_refusals"`
+	RunsStarted        int `json:"runs_started"`
+	VerifyCycles       int `json:"verify_cycles"`
+	VerifyRefusals     int `json:"verify_refusals"`
+	GateRefusals       int `json:"gate_refusals"`
+	FenceRefusals      int `json:"fence_refusals"`
+	ConflictRefusals   int `json:"conflict_refusals"`
+	OfferCheckFailures int `json:"offer_check_failures"`
+	OfferCheckWallMS   int `json:"offer_check_wall_ms"`
 }
 
 // Text is the progress as one operator-readable clause.
 func (p itemProgress) Text() string {
-	return fmt.Sprintf("%d runs started · %d reached verify · %d verify refusals · %d gate refusals · %d fence refusals · %d conflict refusals", p.RunsStarted, p.VerifyCycles, p.VerifyRefusals, p.GateRefusals, p.FenceRefusals, p.ConflictRefusals)
+	return fmt.Sprintf("%d runs started · %d reached verify · %d verify refusals · %d gate refusals · %d fence refusals · %d conflict refusals · %d offer check failures (%d ms)", p.RunsStarted, p.VerifyCycles, p.VerifyRefusals, p.GateRefusals, p.FenceRefusals, p.ConflictRefusals, p.OfferCheckFailures, p.OfferCheckWallMS)
 }
 
 // readItemProgress answers each item's progress. A table a store does not carry leaves
@@ -80,6 +82,20 @@ func readItemProgress(r *store.Reader) (map[string]itemProgress, error) {
 			AND item IS NOT NULL GROUP BY item`, step), set); err != nil {
 			return nil, err
 		}
+	}
+	if err := fill(`SELECT COALESCE(NULLIF(json_extract(e.payload, '$.item_id'), ''), runs.item_id, CASE WHEN e.object_type = 'item' THEN e.object_id END) AS item, COUNT(*) FROM events e
+		LEFT JOIN runs ON e.object_type = 'run' AND runs.run_id = e.object_id
+		WHERE e.kind = 'run.offer-check' AND json_extract(e.payload, '$.result') = 'fail'
+		AND item IS NOT NULL GROUP BY item`,
+		func(p *itemProgress, n int) { p.OfferCheckFailures = n }); err != nil {
+		return nil, err
+	}
+	if err := fill(`SELECT COALESCE(NULLIF(json_extract(e.payload, '$.item_id'), ''), runs.item_id, CASE WHEN e.object_type = 'item' THEN e.object_id END) AS item, COALESCE(SUM(CAST(json_extract(e.payload, '$.wall_ms') AS INTEGER)), 0) FROM events e
+		LEFT JOIN runs ON e.object_type = 'run' AND runs.run_id = e.object_id
+		WHERE e.kind = 'run.offer-check'
+		AND item IS NOT NULL GROUP BY item`,
+		func(p *itemProgress, n int) { p.OfferCheckWallMS = n }); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

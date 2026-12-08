@@ -86,6 +86,9 @@
         "TestPolicyFaceAcceptsEveryShippedPolicy",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
       ],
+      "tools/gate/checks/drain-architecture.json": [
+        "TestRepoBriefTellsDrainWorkersToRunArchitectureTest"
+      ],
       "tools/gate/go-test-edges.json": [
         "TestArchitecture"
       ],
@@ -137,6 +140,7 @@
       "config/tillr/seats.json",
       "config/tillr/workflows/",
       "mise.toml",
+      "tools/gate/checks/drain-architecture.json",
       "tools/gate/go-test-edges.json",
       "tools/tillr-drain/",
       "tools/tillr-drain/contract/",

@@ -96,9 +96,7 @@ file in `drain/` (new code goes in an `internal/<pkg>` package), `*_bridge.go` a
 lines, and `struct Loop` stays under its field and mutex ceilings. Each seat acts on it:
 
 - **plan:** a piece that writes under `tools/tillr-drain` names these rules in its prompt.
-- **build:** run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before reporting
-  done, and fix the change, not the test.
-- **verify:** run the same command as one of your own checks.
+- **verify:** run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` as one of your own checks.
 
 Never raise or weaken a ceiling or rule in that test to make a change fit. Measured in the
 24 hours to 6:21 AM ET on 2026-11-28: the gate refused 19 candidates on this test, each
