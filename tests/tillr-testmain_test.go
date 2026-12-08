@@ -112,8 +112,8 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 			})
 		}
 	}
-	if found != 10 {
-		t.Errorf("checked %d TestMain builders, want 10; update the inventory for new modules", found)
+	if found != 11 {
+		t.Errorf("checked %d TestMain builders, want 11; update the inventory for new modules", found)
 	}
 }
 
@@ -176,7 +176,7 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 		extracted = append(extracted, fn)
 	}
 
-	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities bool
+	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities, usesCleanupTemplates, usesSiblingBinaries bool
 	usedSelectors := map[string]bool{}
 	for _, fn := range extracted {
 		ast.Inspect(fn, func(n ast.Node) bool {
@@ -191,6 +191,10 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 					usesCharterTemplateDir = true
 				case "cleanupBuiltUtilities":
 					usesCleanupBuiltUtilities = true
+				case "cleanupTemplates":
+					usesCleanupTemplates = true
+				case "siblingBinaries":
+					usesSiblingBinaries = true
 				}
 			}
 			return true
@@ -268,6 +272,13 @@ func (b *probeBin) Cleanup() {
 	if usesCleanupBuiltUtilities {
 		source.WriteString("var probeBuiltUtility = newProbeBin(\"builtUtility\")\n")
 		source.WriteString("func cleanupBuiltUtilities() { probeBuiltUtility.Cleanup() }\n")
+	}
+	if usesCleanupTemplates {
+		source.WriteString("var probeTemplateDir = newProbeBin(\"template\")\n")
+		source.WriteString("func cleanupTemplates() { probeTemplateDir.Cleanup() }\n")
+	}
+	if usesSiblingBinaries {
+		source.WriteString("var siblingBinaries = map[string]*probeBin{\"sibling\": newProbeBin(\"sibling\")}\n")
 	}
 
 	source.WriteString(`type suite struct{}

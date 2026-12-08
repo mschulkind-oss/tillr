@@ -16,9 +16,10 @@ import (
 var loopBinary = testbin.New("tillr-loop", ".", ".")
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	loopBinary.Cleanup()
-	os.Exit(code)
+	os.Exit(func() int {
+		defer loopBinary.Cleanup()
+		return m.Run()
+	}())
 }
 
 func buildTillrLoopBin(t *testing.T) string {
