@@ -1,12 +1,13 @@
 ---
 title: "Declared cheap checks answer a worker inside its offer call before candidate intake — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-07
+stage: BUILT
+stage-since: 2026-12-08
+updated: 2026-12-08
 planning-actions: none
 depends-on:
   - tillr-offer-checks.md
-summary: "Four-task implementation plan for tillr-offer-checks.md: och1 adds Option C offer-override schema support and OfferCheckItemCapMS validation to tillr-gate (building on --offer from 85cff693/7cf18b14); och2 wires RunOfferChecks, tillr-run offer-check, run.offer-check ingestion, and all harness hooks while deleting hardcoded format.json readers; och3 pins the end-to-end invariant in TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate; och4 declares drain-architecture.json, retires the build-seat brief prose reminder, and surfaces run.offer-check metrics in tillr-view."
+summary: "Four-task implementation plan for tillr-offer-checks.md: och1 (5151a154) adds Option C offer-override schema support and OfferCheckItemCapMS validation to tillr-gate (building on --offer from 85cff693/7cf18b14); och2 (b9207e3f) wires RunOfferChecks, tillr-run offer-check, run.offer-check ingestion, and all harness hooks while deleting hardcoded format.json readers; och3 (a1e9fd49) pins the end-to-end invariant in TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate; och4 (7b3fa49d) declares drain-architecture.json, retires the build-seat brief prose reminder, and surfaces run.offer-check metrics in tillr-view. Both the design and this plan were verified against 378b6576022d and stamped BUILT on 2026-12-08."
 vantage:
   status-chip: true
 ---
@@ -14,16 +15,18 @@ vantage:
 # Declared cheap checks answer a worker inside its offer call before candidate intake — implementation plan
 
 **Design:** [`tillr-offer-checks.md`](./tillr-offer-checks.md)
-**Design stamped at:** `af18ff0f36b1f1a47bcff1ab2a961b2948f4c976`
-**Tree surveyed at:** `43f11292` (2026-12-05)
+**Design stamped at:** `2749d3240bb8476f0dc2edfd66aa950bcf4d0d1c`
+**Tree surveyed at:** `378b6576022d` (2026-12-08)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut, item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-OCH1`](./tillr-offer-checks.md#D-OCH1)–[`D-OCH4`](./tillr-offer-checks.md#D-OCH4) plus [`OQ-OCH1`](./tillr-offer-checks.md#OQ-OCH1) pruned as Option C under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [`tillr-offer-checks.md`](./tillr-offer-checks.md). Zero open questions remain in [`tillr-offer-checks.md`](./tillr-offer-checks.md#decision-ledger).
 
-**Current tree state:** `tillr-gate checks --offer` and the fast-tier `isOfferCheck` baseline are already on `main` (`85cff693`, `7cf18b14`, in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) and [`tools/tillr-gate/checkfiles.go`](../../tools/tillr-gate/checkfiles.go)). None of the Option C `"offer": true | false` schema override, `OfferCheckItemCapMS` validation, `tillr-run` hooks, `run.offer-check` event ingestion, end-to-end drain test, or `drain-architecture.json` declaration is built yet. Every task touching `tools/tillr-drain` obeys `TestArchitecture` (no new domain `.go` file in `drain/`, wrappers at most 10 lines, `struct Loop` field and mutex ceilings unchanged), and every task touching `tools/tillr*` runs `just format` and `just pack-sync` in the same commit. Under [`D-GR32`](../reference/gate.md#result-classification), Task `och1` lands standalone so `refs/tillr/green` proves `"offer"` schema support before Task `och4` adds `"offer": true` to a tracked check declaration.
+**Current tree state:** Built on `main` (completion audit 2026-12-08 against `378b6576022d`). All four tasks landed on `main` (`och1` in `5151a154` building on `85cff693`/`7cf18b14`; `och2` in `b9207e3f`; `och3` in `a1e9fd49`; `och4` in `7b3fa49d`), hardcoded `unformattedPaths` / `formatCheckCommand` / `parseFormatFindings` / `UnformattedPaths` readers are deleted, zero related tests appear in [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json), and targeted verification tests across `tools/tillr-gate`, `tools/tillr-run`, `tools/tillr-drain`, `tools/tillr-view`, and `tools/gate` pass on `378b6576022d`.
 
 ## Tasks
 
 ### Task och1: Add Option C `"offer"` override field and `OfferCheckItemCapMS` cap to `tillr-gate`
+
+*(Landed in `5151a154`.)*
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -37,6 +40,8 @@ vantage:
 
 ### Task och2: Wire `tillr-run` offer checks across all harnesses and ingest `run.offer-check` events
 
+*(Landed in `b9207e3f`.)*
+
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** och1
@@ -44,10 +49,12 @@ vantage:
 - **Verify:** `go -C tools/tillr-run test ./claude ./native ./run -run 'OfferCheck|Offer|Landing|Ending|Progress' && node --test tools/tillr-run/backends/pi/testdata/land.test.mjs && go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
   - **c1:** [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) and [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) implement `claude.RunOfferChecks` and CLI subcommand `tillr-run offer-check --cwd <worktree> --durable <scratch> --base <base> --head <head> [--call-id <id>]` ([`D-OCH1`](./tillr-offer-checks.md#D-OCH1), [`D-OCH2`](./tillr-offer-checks.md#D-OCH2)): after replay/open-call guards and clean-worktree/ancestor/wake preconditions, short-circuit repeated `HEAD` SHAs recorded in `landing-state.json`'s `offer_refused`, skip cleanly when neither `.tillr.toml` `[gate] checks_dir` nor default `tools/gate/checks/` exists, invoke `tillr-gate checks --offer --scope-to-change --base <base> --head <head> --worktree <cwd> --logs <dir>`, append `<run-scratch>/offer-checks.jsonl` and per-check logs under `<run-scratch>/offer-checks/<seq>/<id>.log` on `fail` or `unknown`, return bounded refusal text (`30,000` chars inline + log path + the fix-or-`obstacle(trunk)` moves) on `fail` (or on `unknown` when `base..head` edited `.tillr.toml` or `<checks_dir>/`), and pass other `unknown` outcomes through to `landing-offer.json` without convicting the commit ([Section 4.4](./tillr-offer-checks.md#44-could-not-judge-never-convicts-the-workers-commit)).
-  - **c2:** [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) (`PreToolUse` `deny` and `Stop` hook), [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go) (`isErr = true, parked = false`), [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go), [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), and [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts) invoke `RunOfferChecks` / `tillr-run offer-check` before writing `landing-offer.json` or settling `RESULT: done`, never run offer checks on `obstacle` or `no_change`, and delete hardcoded `unformattedPaths` / `UnformattedPaths` from [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts), [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), and [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go) ([Section 7.1](./tillr-offer-checks.md#71-what-this-deletes)).
+  - **c2:** [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) (`PreToolUse` `deny` and `Stop` hook), [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go) (`isErr = true, parked = false`), [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go), [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), and [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts) invoke `RunOfferChecks` / `tillr-run offer-check` before writing `landing-offer.json` or settling `RESULT: done`, never run offer checks on `obstacle` or `no_change`, and delete hardcoded `unformattedPaths` from [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), `formatCheckCommand` / `parseFormatFindings` from [`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts), and `UnformattedPaths` from [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go) and [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go) ([Section 7.1](./tillr-offer-checks.md#71-what-this-deletes)).
   - **c3:** [`tools/tillr-run/run/schema.go`](../../tools/tillr-run/run/schema.go), [`tools/tillr-run/run/progress.go`](../../tools/tillr-run/run/progress.go), and [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go) register `OfferCheckKind = "run.offer-check"` (`owner = "run"`), ingest complete JSONL lines from `<durableDir>/offer-checks.jsonl` via `workerRecords.observeOfferChecks` during periodic and final `sample` passes (initializing `offerCheckOffset` from existing `run.offer-check` `seq` events on resume for crash recovery, [`D-OCH3`](./tillr-offer-checks.md#D-OCH3)), and add unit tests in [`tools/tillr-run/claude/landing_test.go`](../../tools/tillr-run/claude/landing_test.go), [`tools/tillr-run/native/ending_test.go`](../../tools/tillr-run/native/ending_test.go), [`tools/tillr-run/run/progress_test.go`](../../tools/tillr-run/run/progress_test.go), and [`tools/tillr-run/backends/pi/testdata/land.test.mjs`](../../tools/tillr-run/backends/pi/testdata/land.test.mjs) covering `TestOfferCheckRefusalReturnsInSessionWithoutParking`, same-SHA `offer_refused`, `unknown` pass-through, and `run.offer-check` ingestion; `just format` and `just pack-sync` pass.
 
 ### Task och3: Add end-to-end drain test `TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate`
+
+*(Landed in `a1e9fd49`.)*
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -61,6 +68,8 @@ vantage:
   - **c3:** Assert that the drain loop's gate recorder sees `0` gate invocations for `C1` and `1` for `C2` (whose `gate.verdict` runs `invariant-lint` outside the worker lane and records `result == "pass"` / `memory == "passed"`, not `remembered`, honoring [`OQ-ER1`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1)), `.tillr/state.db` holds `0` `call.offered` / `gate.started` / `gate.verdict` events for `C1` and `0` `drain.refusal` events (`GateRefusals == 0`), and `.tillr/state.db` holds exactly `1` `run.offer-check` event with `head_sha == C1`, `call_id == "call-1"`, `result == "fail"`, and `failed_checks == ["invariant-lint"]`; `TestArchitecture`, `just format`, and `just pack-sync` pass.
 
 ### Task och4: Declare `drain-architecture.json`, retire brief prose, and surface `run.offer-check` in `tillr-view`
+
+*(Landed in `7b3fa49d`.)*
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
