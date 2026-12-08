@@ -145,6 +145,11 @@
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
     },
     {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
+      "source": "trunk-proof",
+      "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
+    },
+    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestMechanicFilingCoalescesAndRecordsDedupKey",
       "source": "trunk-proof",
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
