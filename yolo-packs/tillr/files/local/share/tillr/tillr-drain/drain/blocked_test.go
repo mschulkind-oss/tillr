@@ -294,7 +294,7 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			wantStatus:    "raised",
 			wantWaitingOn: "design",
 			wantMover:     "",
-			wantSeat:      "design",
+			wantSeat:      "whale",
 		},
 		{
 			name:          "zero-settled-decisions",
@@ -409,6 +409,32 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 	od := p.ConflictDecision(itemRow{ItemID: "item-1"}, ownerConflict)
 	if od.Reason != ReasonConflictOwner || od.Seat != "owner" || od.DeferredBy != "run-design-1" {
 		t.Fatalf("owner conflict decision with mover = %+v", od)
+	}
+}
+
+func TestConflictDecisionGeneratedItemWithoutRequestWordsHoldsForWhale(t *testing.T) {
+	t.Parallel()
+	lanes := []string{"lane-1"}
+	p := &planner{
+		Policy: &Policy{
+			Seats:    map[string]string{"design": "designer"},
+			Backends: map[string]Backend{"designer": {Adapter: "fixture"}},
+		},
+		Tick:          Pass{AvailableLanes: &lanes},
+		FiledRequests: map[string]bool{},
+		Held:          map[string]bool{},
+		Assigned:      map[string]bool{},
+	}
+	c := item.Conflict{
+		ConflictID: "conflict-gen-1",
+		ItemID:     "slow-check-abc123",
+		RunID:      "run-slow-1",
+		Status:     "raised",
+		WaitingOn:  "design",
+	}
+	d := p.ConflictDecision(itemRow{ItemID: "slow-check-abc123", IntakeSource: item.IntakeSourceGenerated}, c)
+	if d.Action != ActionHold || d.Seat != "whale" || d.Reason != ReasonConflictWhale {
+		t.Fatalf("generated item conflict decision = %+v, want hold/whale/%s", d, ReasonConflictWhale)
 	}
 }
 

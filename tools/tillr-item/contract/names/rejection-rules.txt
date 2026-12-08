@@ -55,6 +55,7 @@ deferred-gap-unknown
 deferred-gaps-not-amended
 deferred-label
 deferred-label-duplicate
+denied-boilerplate
 denied-path
 design-doc-missing
 design-run-required

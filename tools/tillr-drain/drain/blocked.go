@@ -76,6 +76,15 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		// The design run that handed the conflict over is named beside it, so a view
 		// says which run ended without an answer (design_unanswered.go).
 		d.DeferredBy = c.DesignRunID
+	case (row.IntakeSource == item.IntakeSourceGenerated || IsGeneratedItem(row.ItemID)) && !p.FiledRequests[row.ItemID]:
+		d.Action = ActionHold
+		d.From = "held"
+		d.Seat = "whale"
+		d.Reason = ReasonConflictWhale
+		d.DeferredBy = c.DesignRunID
+		if d.DeferredBy == "" {
+			d.DeferredBy = c.RunID
+		}
 	case c.Status != "raised" && !awaitingFinishedDesignRun(p, row.ItemID, c):
 	case p.Policy == nil:
 		d.Reason = ReasonNoPolicy

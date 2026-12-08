@@ -175,18 +175,14 @@ func isConsumerCoreRule(r watch.Rule) bool {
 	return r.Scope == "core" && r.Origin() != watch.RuleSourceFile
 }
 
-// Words is the filed item's body. It asks the worker to record the investigation
-// on the alert: the evaluator settles a resolved alert only once it is
-// investigated and its linked item has landed.
+// Words is the filed item's body. It asks the worker to find why the alert fired
+// and fix the fault or the rule without touching the store (which is deny-listed
+// in lane worktrees).
 func Words(ep watch.UnroutedEpisode) string {
 	return fmt.Sprintf(`Watch alert %s (rule %s, subject %s, severity %s) resolved without anyone investigating it.
 
-Find why it fired, fix the fault or the rule if one is at fault, and record the finding on the alert before finishing:
-
-    tillr watch investigate %s --by <you> --cause <cause> --evidence <evidence>
-
-The alert settles on its own once this item lands.
-`, ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.AlertID)
+Find why it fired, fix the fault or the rule if one is at fault, and record your root-cause finding and evidence in your final report. Do not touch .tillr/ or modify store state from the lane; the alert settles outside the lane once this item lands.
+`, ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity)
 }
 
 // ruleHasBlockingItem reports whether an item linked to any episode of the rule

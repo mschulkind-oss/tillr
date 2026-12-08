@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -79,6 +80,80 @@ func (d DenyList) CheckPaths(itemID string, paths []string) error {
 			}
 			if clean == denied || strings.HasPrefix(clean, denied+"/") {
 				return Rejectionf("denied-path", itemID, "declared path %q matches denied entry %q (%s)", raw, entry.Path, entry.Reason)
+			}
+		}
+	}
+	return nil
+}
+
+var (
+	watchInvestigateCmdRe = regexp.MustCompile(`(?m)(?:^|[\s` + "`" + `"'|(;&])tillr(?:\s+watch|-watch)\s+investigate\b([^\r\n]*)`)
+	storeOrStateFlagRe    = regexp.MustCompile(`(?:^|\s)--(?:store|state)(?:=|\s|$)`)
+	deniedStorePathRe     = regexp.MustCompile(`(?:^|\s)--(?:store|state)(?:=|\s+)(\.?/)?\.tillr(?:/|\s|$)`)
+	itemDeclarationAttrRe = regexp.MustCompile(`<!--\s*tillr:\s*item\b[^>]*-->`)
+)
+
+func (d DenyList) pathEntry(target string) (DenyEntry, bool) {
+	want, ok := cleanDenyCheckPath(target)
+	if !ok {
+		return DenyEntry{}, false
+	}
+	for _, entry := range d.Entries {
+		if entry.Path == "" {
+			continue
+		}
+		if clean, ok := cleanDenyCheckPath(entry.Path); ok && clean == want {
+			return entry, true
+		}
+	}
+	return DenyEntry{}, false
+}
+
+func (d DenyList) contentEntry(target string) (DenyEntry, bool) {
+	for _, entry := range d.Entries {
+		if entry.Content == target {
+			return entry, true
+		}
+	}
+	return DenyEntry{}, false
+}
+
+// CheckRequestBoilerplate rejects known deny-list-violating command or directive
+// boilerplate in request words and criteria at filing time while sparing
+// negative mentions of path names in prose (D-RA13).
+func (d DenyList) CheckRequestBoilerplate(itemID string, words []byte, criteria []string) error {
+	if len(d.Entries) == 0 {
+		return nil
+	}
+	texts := make([]string, 0, 1+len(criteria))
+	if len(words) > 0 {
+		texts = append(texts, string(words))
+	}
+	texts = append(texts, criteria...)
+
+	if entry, ok := d.pathEntry(".tillr"); ok {
+		for _, text := range texts {
+			for _, m := range watchInvestigateCmdRe.FindAllStringSubmatch(text, -1) {
+				rest := ""
+				if len(m) > 1 {
+					rest = m[1]
+				}
+				if !storeOrStateFlagRe.MatchString(rest) {
+					return Rejectionf("denied-boilerplate", itemID, "request text contains `tillr watch investigate` without `--store` or `--state`, which targets denied path %q (%s); remove the store-mutating command or pass an explicit non-denied store path", entry.Path, entry.Reason)
+				}
+			}
+			if deniedStorePathRe.MatchString(text) {
+				return Rejectionf("denied-boilerplate", itemID, "request text targets denied path %q via `--store`/`--state` (%s); remove the store-mutating command", entry.Path, entry.Reason)
+			}
+		}
+	}
+
+	if entry, ok := d.contentEntry("item-declaration"); ok {
+		for _, text := range texts {
+			for _, m := range itemDeclarationAttrRe.FindAllString(text, -1) {
+				if strings.Contains(m, "=") {
+					return Rejectionf("denied-boilerplate", itemID, "request text contains an item declaration (`<!-- tillr: item ... -->`), which is forbidden (%s); file a plain request without document item blocks", entry.Reason)
+				}
 			}
 		}
 	}

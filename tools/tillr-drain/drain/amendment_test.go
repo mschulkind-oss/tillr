@@ -1046,25 +1046,25 @@ func TestPlannerFlawCallLifecycle(t *testing.T) {
 		var res LoopResult
 		graphPass(t, l, &res) // dispatch plan
 		graphPass(t, l, &res) // settle plan -> records rewrite call + advances to work.piece-1
-		// Next decision must hold work and dispatch design (ReasonRewriteCallDesign).
+		// Next decision must hold work and dispatch plan (ReasonRewriteCallDesign) for mechanical F3 rewrite.
 		designDec := decisionFor(t, l, itemID).decision
-		if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteCall == nil || designDec.RewriteCall.Caller != item.RewriteCallerPlanner {
-			t.Fatalf("expected planner ReasonRewriteCallDesign on design seat, got %+v", designDec)
+		if designDec.Action != ActionDispatch || designDec.Seat != "plan" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteCall == nil || designDec.RewriteCall.Caller != item.RewriteCallerPlanner {
+			t.Fatalf("expected planner ReasonRewriteCallDesign on plan seat, got %+v", designDec)
 		}
 		if !designDec.RewriteProposal || designDec.RewriteWorkflow == nil {
-			t.Fatalf("expected saved expanded workflow on design decision, got %+v", designDec)
+			t.Fatalf("expected saved expanded workflow on rewrite decision, got %+v", designDec)
 		}
 		if sawBuildPiece {
-			t.Fatal("work.piece-1 must not start before design answers")
+			t.Fatal("work.piece-1 must not start before rewrite answers")
 		}
-		graphPass(t, l, &res) // dispatch design
-		graphPass(t, l, &res) // settle design NO-AMENDMENT -> restores work.piece-1
+		graphPass(t, l, &res) // dispatch plan rewrite
+		graphPass(t, l, &res) // settle plan rewrite NO-AMENDMENT -> restores work.piece-1
 		graphPass(t, l, &res) // dispatch work.piece-1
 		if !sawBuildPiece {
-			t.Fatal("expected work.piece-1 to run after design answered NO-AMENDMENT")
+			t.Fatal("expected work.piece-1 to run after rewrite answered NO-AMENDMENT")
 		}
-		if len(steps.runs) != 3 || steps.runs[1].Backend != "designer" || steps.runs[2].NodeID != "work/piece-piece-1" {
-			t.Fatalf("expected plan -> design -> work/piece-piece-1 runs, got %+v", steps.runs)
+		if len(steps.runs) != 3 || steps.runs[1].Seat != "plan" || steps.runs[2].NodeID != "work/piece-piece-1" {
+			t.Fatalf("expected plan -> plan(rewrite) -> work/piece-piece-1 runs, got %+v", steps.runs)
 		}
 	})
 
@@ -1157,8 +1157,8 @@ func TestPlannerFlawCallLifecycle(t *testing.T) {
 		graphPass(t, l, &res) // dispatch plan
 		graphPass(t, l, &res) // settle plan
 		designDec := decisionFor(t, l, itemID).decision
-		if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteProposal {
-			t.Fatalf("expected ReasonRewriteCallDesign with RewriteProposal=false, got %+v", designDec)
+		if designDec.Action != ActionDispatch || designDec.Seat != "plan" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteProposal {
+			t.Fatalf("expected ReasonRewriteCallDesign on plan seat with RewriteProposal=false, got %+v", designDec)
 		}
 		graphPass(t, l, &res) // dispatch design
 		graphPass(t, l, &res) // settle design -> dispatches plan again
@@ -1734,4 +1734,65 @@ func TestFilingReadPreservesNodeIDAndStagesReadOnly(t *testing.T) {
 			t.Fatalf("split part must skip filing-read, got %+v", d)
 		}
 	})
+}
+
+func TestRewriteCallRoutingByFlawAndScope(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		flaws     []string
+		evidence  string
+		designDoc string
+		allowed   []string
+		noPlan    bool
+		wantSeat  string
+	}{
+		{name: "F3-to-plan", flaws: []string{"F3"}, evidence: "symbol renamed", wantSeat: "plan"},
+		{name: "F6-to-plan", flaws: []string{"F6"}, evidence: "compound criterion", wantSeat: "plan"},
+		{name: "F7-to-plan", flaws: []string{"F7"}, evidence: "mentions denied .tillr path", wantSeat: "plan"},
+		{name: "F3-F6-F7-fallback-to-build", flaws: []string{"F3", "F6"}, evidence: "mechanical wording", noPlan: true, wantSeat: "build"},
+		{name: "F1-to-design", flaws: []string{"F1"}, evidence: "other seat work", wantSeat: "design"},
+		{name: "F2-to-design", flaws: []string{"F2"}, evidence: "fact not in tree", wantSeat: "design"},
+		{name: "F3-with-design-doc-to-design", flaws: []string{"F3"}, evidence: "statement mismatch", designDoc: "docs/design/example.md", wantSeat: "design"},
+		{name: "F7-with-docs-design-path-to-design", flaws: []string{"F7"}, evidence: "touches docs/design/plan.md", allowed: []string{"docs/design/plan.md"}, wantSeat: "design"},
+		{name: "F7-architectural-conflict-to-design", flaws: []string{"F7"}, evidence: "architectural conflict with D-1", wantSeat: "design"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := generatedFixture(t)
+			if tc.noPlan {
+				delete(l.cfg.Policy.Seats, "plan")
+			} else {
+				l.cfg.Policy.Seats["plan"] = "planner"
+				l.cfg.Policy.Backends["planner"] = Backend{Adapter: "fixture"}
+			}
+			itemID := fileFixtureRequestWith(t, f, "Update handler.\n", "build", item.SingleWorkerWorkflow, []string{"tools/"}, false)
+			recordTestRewriteCall(t, l, itemID, item.RewriteCallerFiling, tc.flaws, tc.evidence)
+			lanes := []string{"lane-1"}
+			p := &planner{
+				Policy:   l.cfg.Policy,
+				Tick:     Pass{AvailableLanes: &lanes},
+				Held:     map[string]bool{},
+				Assigned: map[string]bool{},
+			}
+			row := itemRow{
+				ItemID:    itemID,
+				DesignDoc: tc.designDoc,
+				Allowed:   tc.allowed,
+			}
+			rc := item.RewriteCall{
+				CallID:   "rc-1",
+				ItemID:   itemID,
+				Caller:   item.RewriteCallerFiling,
+				Flaws:    tc.flaws,
+				Evidence: tc.evidence,
+				Status:   item.RewriteStatusPending,
+			}
+			d := rewriteCallDecision(p, row, rc, nil)
+			if d.Action != ActionDispatch || d.Seat != tc.wantSeat || d.Reason != ReasonRewriteCallDesign {
+				t.Fatalf("got Action=%s Seat=%s Reason=%s, want Dispatch/%s/%s", d.Action, d.Seat, d.Reason, tc.wantSeat, ReasonRewriteCallDesign)
+			}
+		})
+	}
 }

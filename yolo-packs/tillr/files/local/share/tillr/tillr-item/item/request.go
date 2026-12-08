@@ -186,6 +186,9 @@ func normalizeRequest(f *RequestFiling) error {
 		return err
 	}
 	f.Paths = nil
+	if err := f.DenyList.CheckRequestBoilerplate("", f.Words, nil); err != nil {
+		return err
+	}
 	criteria := []string{}
 	for _, c := range f.Criteria {
 		c = strings.TrimSpace(c)
@@ -224,6 +227,9 @@ func normalizeRequest(f *RequestFiling) error {
 	}
 	if len(expanded) > MaxRequestCriteria {
 		return Rejectionf("too-many-criteria", "", "a request carries at most %d total criteria (got %d)", MaxRequestCriteria, len(expanded))
+	}
+	if err := f.DenyList.CheckRequestBoilerplate("", nil, f.Criteria); err != nil {
+		return err
 	}
 	seenDeps := map[string]bool{}
 	deps := []string{}

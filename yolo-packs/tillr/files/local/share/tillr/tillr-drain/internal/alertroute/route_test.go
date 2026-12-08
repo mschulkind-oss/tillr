@@ -262,8 +262,18 @@ func TestRouteDoesNotRefileAfterOperatorClosureLeavesOtherRulesAlone(t *testing.
 
 func TestWordsAskForInvestigationOnTheAlert(t *testing.T) {
 	w := Words(watch.UnroutedEpisode{AlertID: "alrt-1", RuleID: "r", SubjectKey: "k", Severity: "warning"})
-	if !strings.Contains(w, "tillr watch investigate alrt-1") {
-		t.Fatalf("words do not ask for an investigation record:\n%s", w)
+	if !strings.Contains(w, "alrt-1") || !strings.Contains(w, "root-cause finding") {
+		t.Fatalf("words do not ask for an investigation finding:\n%s", w)
+	}
+	dl := item.DenyList{
+		Entries: []item.DenyEntry{
+			{Path: ".tillr", Reason: "the store and lane state belong to the loop"},
+			{Path: ".forks", Reason: "fork checkouts and the shared cache are not trunk deliverables"},
+			{Content: "item-declaration", Reason: "item declarations cannot be edited or removed; only idea intake and document triage may add them"},
+		},
+	}
+	if err := dl.CheckRequestBoilerplate("", []byte(w), nil); err != nil {
+		t.Fatalf("Words failed deny-list boilerplate validation: %v\n%s", err, w)
 	}
 }
 

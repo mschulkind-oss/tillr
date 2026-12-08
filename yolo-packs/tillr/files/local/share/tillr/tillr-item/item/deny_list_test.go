@@ -270,3 +270,113 @@ func TestDenyListEdgeCases(t *testing.T) {
 		t.Fatalf("adding denied path to existing item: got %v (rej=%+v), want denied-path with reason", err, rej)
 	}
 }
+
+func TestFileRequestRejectsDenyListBoilerplate(t *testing.T) {
+	ctx := context.Background()
+	root := scratch(t)
+	writeDenyList(t, root, `{
+  "entries": [
+    {"path": ".tillr", "reason": "the store and lane state belong to the loop"},
+    {"path": ".forks", "reason": "fork checkouts and the shared cache are not trunk deliverables"},
+    {"content": "item-declaration", "reason": "item declarations cannot be edited or removed; only idea intake and document triage may add them"}
+  ]
+}`)
+	denyList, err := item.ReadDenyList(root)
+	if err != nil {
+		t.Fatalf("ReadDenyList: %v", err)
+	}
+
+	rejected := []struct {
+		name     string
+		words    string
+		criteria []string
+		wantSub  string
+	}{
+		{
+			name:    "watch-investigate-without-store",
+			words:   "Investigate alert:\n\n    tillr watch investigate alrt-1 --by <you> --cause <cause> --evidence <evidence>\n",
+			wantSub: "--store",
+		},
+		{
+			name:    "watch-investigate-with-denied-store-path",
+			words:   "Run `tillr watch investigate alrt-1 --store .tillr/state.db --by me --cause c --evidence e`.\n",
+			wantSub: ".tillr",
+		},
+		{
+			name:     "criterion-watch-investigate-without-store",
+			words:    "Investigate alert.\n",
+			criteria: []string{"Runs `tillr watch investigate alrt-1 --by me`."},
+			wantSub:  "--store",
+		},
+		{
+			name:    "item-declaration-directive",
+			words:   "Add block:\n<!-- tillr: item id=\"item-new\" paths=\"tools/\" -->\n",
+			wantSub: "item declaration",
+		},
+	}
+
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openDenyListStore(t)
+			err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.FileRequest(ctx, tx, item.RequestFiling{
+					Words:       []byte(tc.words),
+					Title:       "Boilerplate test",
+					Criteria:    tc.criteria,
+					DenyList:    denyList,
+					Destination: item.Destination{To: "last"},
+					At:          triageAt,
+					By:          "operator",
+					Via:         "cli",
+				})
+				return err
+			})
+			rej, ok := item.RejectionOf(err)
+			if !ok || rej.Rule != "denied-boilerplate" {
+				t.Fatalf("got (%v, rej=%+v), want denied-boilerplate rejection", err, rej)
+			}
+			if !strings.Contains(rej.Msg, tc.wantSub) {
+				t.Fatalf("rejection message %q does not contain actionable hint %q", rej.Msg, tc.wantSub)
+			}
+			assertStoreEmpty(t, s)
+		})
+	}
+
+	accepted := []struct {
+		name     string
+		words    string
+		criteria []string
+	}{
+		{
+			name:     "negative-prose-mention",
+			words:    "Fix the alert handler; do not touch .tillr/ or <!-- tillr: item … --> blocks.\n",
+			criteria: []string{"Leaves .tillr/ untouched."},
+		},
+		{
+			name:  "watch-investigate-with-external-store",
+			words: "Run `tillr watch investigate alrt-1 --store /tmp/external.db --by me --cause c --evidence e`.\n",
+		},
+	}
+
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openDenyListStore(t)
+			err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.FileRequest(ctx, tx, item.RequestFiling{
+					Words:       []byte(tc.words),
+					Title:       "Allowed request",
+					Criteria:    tc.criteria,
+					DenyList:    denyList,
+					Destination: item.Destination{To: "last"},
+					At:          triageAt,
+					By:          "operator",
+					Via:         "cli",
+				})
+				return err
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}

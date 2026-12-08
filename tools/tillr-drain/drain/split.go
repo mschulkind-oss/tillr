@@ -887,10 +887,58 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 	return adv.Worked, err
 }
 
+func isMechanicalRewriteFlaw(flaw string) bool {
+	switch flaw {
+	case "F3", "F6", "F7":
+		return true
+	default:
+		return false
+	}
+}
+
+func rewriteCallTouchesDesign(row itemRow, rc item.RewriteCall) bool {
+	if strings.TrimSpace(row.DesignDoc) != "" {
+		return true
+	}
+	for _, allowed := range row.Allowed {
+		if strings.Contains(filepath.ToSlash(allowed), "docs/design/") {
+			return true
+		}
+	}
+	if strings.Contains(rc.Evidence, "docs/design/") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(rc.Evidence), "architectural") {
+		return true
+	}
+	return false
+}
+
+func rewriteCallSeat(p *planner, row itemRow, rc item.RewriteCall) string {
+	if len(rc.Flaws) == 0 || rewriteCallTouchesDesign(row, rc) {
+		return "design"
+	}
+	for _, flaw := range rc.Flaws {
+		if !isMechanicalRewriteFlaw(flaw) {
+			return "design"
+		}
+	}
+	if p != nil && p.Policy != nil {
+		if len(p.Policy.SeatList("plan")) > 0 {
+			return "plan"
+		}
+		if len(p.Policy.SeatList("build")) > 0 {
+			return "build"
+		}
+	}
+	return "design"
+}
+
 func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
+	seat := rewriteCallSeat(p, row, rc)
 	d := Decision{
 		ItemID:      row.ItemID,
-		Seat:        "design",
+		Seat:        seat,
 		Attempt:     p.NextAttempt(row.ItemID),
 		From:        "held",
 		Action:      ActionHold,
@@ -908,14 +956,14 @@ func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pen
 	}
 	switch {
 	case p.Policy == nil:
-	case len(p.Policy.SeatList("design")) == 0:
+	case len(p.Policy.SeatList(seat)) == 0:
 	default:
-		backend := p.Policy.SeatList("design")[0]
+		backend := p.Policy.SeatList(seat)[0]
 		if !policyHasBackend(p.Policy, backend) {
 			d.DeferredBy = backend
 			break
 		}
-		if !p.Policy.SeatMayStart(row.ItemID, "design", backend, p.Shut) {
+		if !p.Policy.SeatMayStart(row.ItemID, seat, backend, p.Shut) {
 			d.DeferredBy = backend
 			break
 		}
