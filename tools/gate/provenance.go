@@ -1,10 +1,17 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // The provenance check enforces decision-provenance rules D-PR1, D-PR2 and D-PR3
@@ -117,9 +124,85 @@ func hasQuoteAndDate(s string) bool {
 	return provenanceQuoteRe.MatchString(s) && provenanceDateRe.MatchString(s)
 }
 
+func isIDWordChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
 func idInCell(cell, id string) bool {
-	re := regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(id) + `($|[^A-Za-z0-9_-])`)
-	return re.MatchString(cell)
+	if id == "" {
+		return true
+	}
+	for start := 0; start <= len(cell)-len(id); {
+		idx := strings.Index(cell[start:], id)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		leftOK := pos == 0 || !isIDWordChar(cell[pos-1])
+		rightOK := pos+len(id) == len(cell) || !isIDWordChar(cell[pos+len(id)])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+	return false
+}
+
+func provenanceBatchBlobs(root, base, head string, paths []string) (map[string]string, error) {
+	specs := make([]string, 0, len(paths)*2)
+	var stdinBuf bytes.Buffer
+	for _, p := range paths {
+		h := head + ":" + p
+		b := base + ":" + p
+		specs = append(specs, h, b)
+		stdinBuf.WriteString(h)
+		stdinBuf.WriteByte('\n')
+		stdinBuf.WriteString(b)
+		stdinBuf.WriteByte('\n')
+	}
+	cmd := exec.Command(gitExecutable(), "-C", root, "cat-file", "--batch")
+	cmd.Stdin = &stdinBuf
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = "git cat-file --batch failed"
+		}
+		return nil, errors.New(msg)
+	}
+	out := make(map[string]string, len(specs))
+	r := bufio.NewReader(&stdout)
+	for _, spec := range specs {
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("read cat-file header for %s: %w", spec, err)
+		}
+		header = strings.TrimSuffix(header, "\n")
+		if strings.HasSuffix(header, " missing") {
+			continue
+		}
+		fields := strings.Fields(header)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("unexpected cat-file header %q", header)
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid cat-file size %q: %w", fields[2], err)
+		}
+		data := make([]byte, size)
+		if _, err := io.ReadFull(r, data); err != nil {
+			return nil, fmt.Errorf("read blob %s: %w", spec, err)
+		}
+		if nl, err := r.ReadByte(); err != nil || nl != '\n' {
+			return nil, fmt.Errorf("read blob %s trailing newline: %v", spec, err)
+		}
+		if fields[1] == "blob" {
+			out[spec] = string(data)
+		}
+	}
+	return out, nil
 }
 
 // questionState records, per question id, whether the document holds its directive and whether
@@ -196,17 +279,36 @@ func provenanceFindings(root, base, head string, docs []string) ([]string, error
 		return nil, nil
 	}
 	sort.Strings(paths)
-	added, err := addedMarkdownLines(root, base, head, paths)
-	if err != nil {
-		return nil, err
+	var (
+		added    map[string][]int
+		addedErr error
+		blobs    map[string]string
+		blobsErr error
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		added, addedErr = addedMarkdownLines(root, base, head, paths)
+	}()
+	go func() {
+		defer wg.Done()
+		blobs, blobsErr = provenanceBatchBlobs(root, base, head, paths)
+	}()
+	wg.Wait()
+	if addedErr != nil {
+		return nil, addedErr
+	}
+	if blobsErr != nil {
+		return nil, blobsErr
 	}
 	var findings []string
 	for _, p := range paths {
-		headText, err := gitRun(root, false, "show", head+":"+p)
-		if err != nil || headText == "" {
+		headText := blobs[head+":"+p]
+		if headText == "" {
 			continue
 		}
-		baseText, _ := gitRun(root, false, "show", base+":"+p)
+		baseText := blobs[base+":"+p]
 		lines := splitLines(headText)
 		inside := fencedMask(lines)
 		addedSet := make(map[int]bool)

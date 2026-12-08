@@ -2765,6 +2765,36 @@ func TestProvenanceCheckPreExistingNeedsLineIsNotJudged(t *testing.T) {
 	}
 }
 
+func TestProvenanceCheckMultipleDocsAndBoundaries(t *testing.T) {
+	t.Parallel()
+	f := newChangeFixture(t, true)
+	writeDoc := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(f.repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseDoc := "# Base\n\n## 2. Questions\n\n1. **OQ-1: First?**\n\n   <!-- vantage: question id=OQ-1 -->\n\n   **Answer:**\n\n   > _(empty)_\n\n## Decision Ledger\n\n| ID | Ruling | Date |\n| :--- | :--- | :--- |\n| OQ-10 | **Owner ruling:** \"other\" | 2026-01-01 |\n"
+	writeDoc("docs/tillr/base.md", baseDoc)
+	base := f.commit()
+
+	// OQ-1 is closed in base.md; only OQ-10 is in the ledger, so boundary matching must reject OQ-1.
+	closedBaseDoc := strings.Replace(baseDoc, "> _(empty)_", "> answered without quote", 1)
+	writeDoc("docs/tillr/base.md", closedBaseDoc)
+	// Also add a new doc and a doc with spaces in its path, both valid.
+	writeDoc("docs/tillr/new doc.md", provenanceLedgerHead+"| D-1 | **Owner ruling:** \"yes\" | 2026-01-02 |\n")
+	writeDoc("docs/tillr/another.md", provenanceLedgerHead+"| D-2 | Designer's decision: ok. | 2026-01-02 |\n")
+	f.commit()
+	code, out, errOut := f.check("provenance", base, "")
+	if code != 1 || !strings.Contains(out, "docs/tillr/base.md: OQ-1:") {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
 func TestDocumentsProseHoldInDecidedDocs(t *testing.T) {
 	t.Parallel()
 	const remedy = "convert the proposal to a question directive and set stage: DESIGN"
