@@ -59,6 +59,8 @@ const (
 
 	BaseReplayStartedKind = storelog.BaseReplayStartedKind
 	BaseReplayEndedKind   = storelog.BaseReplayEndedKind
+	SlotIdleKind          = storelog.SlotIdleKind
+	SlotIdleClearedKind   = storelog.SlotIdleClearedKind
 	handoffTimingFile     = storelog.HandoffTimingFile
 )
 
@@ -75,6 +77,9 @@ type (
 	boundaryViolation          = storelog.BoundaryViolation
 	boundaryCheckPayload       = storelog.BoundaryCheckPayload
 	RefusalCause               = storelog.RefusalCause
+	RepairedCheck              = storelog.RepairedCheck
+	SlotIdleFact               = storelog.SlotIdleFact
+	SlotIdleClearedFact        = storelog.SlotIdleClearedFact
 	gateJudgmentRecordError    = storelog.GateJudgmentRecordError
 	gateStartedPayload         = storelog.GateStartedPayload
 	gateStoppedPayload         = storelog.GateStoppedPayload
@@ -85,6 +90,8 @@ type (
 	handoffTiming              = storelog.HandoffTiming
 	examinationTimer           = storelog.ExaminationTimer
 )
+
+var toRepairedChecks = storelog.ToRepairedChecks
 
 // Forwarding wrappers for schema_roll.go.
 func schemaRollDir(executable, digest string) string {
@@ -246,6 +253,13 @@ func (l *Loop) recordLoopPass(ctx context.Context, pt *loopPassTimer) {
 	if at, ok := storelog.RecordLoopPass(ctx, p); ok {
 		l.lastLoopPassAt = at
 	}
+}
+
+func (l *Loop) recordSlotIdle(ctx context.Context, idle bool, fact SlotIdleFact, at time.Time) (bool, error) {
+	l.mu.Lock()
+	id, initialized := l.sessionID, l.sessionInitialized
+	l.mu.Unlock()
+	return storelog.RecordSlotIdle(ctx, l.cfg.Store, id, initialized, l.sessionOptions, idle, fact, at)
 }
 
 // Forwarding wrappers for pass_spend.go.

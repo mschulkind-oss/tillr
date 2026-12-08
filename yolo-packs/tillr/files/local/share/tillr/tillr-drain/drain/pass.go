@@ -3689,6 +3689,9 @@ plans:
 		return "", err
 	}
 	l.recordPassCapacity(ctx, plans, at)
+	if err := l.timePassPhase("observe_slot_idle", func() error { return l.observeSlotIdle(ctx, plans, at) }); err != nil {
+		l.reportf("loop: slot-idle check failed: %v\n", err)
+	}
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
 		l.runWorktreeCollection(ctx)
@@ -4891,4 +4894,67 @@ var effectfulPassSteps = []effectfulPassStep{
 		},
 		HoldReason: ReasonSettleFailed,
 	},
+}
+
+func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, at time.Time) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	limit := ordinaryLaneCount(l.lanes())
+	if limit <= 0 {
+		return nil
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store, l.sessionOptions...)
+	if err != nil {
+		return err
+	}
+	var (
+		works       map[string]*pendingWork
+		byRun       map[string]*pendingWork
+		expressByID map[string]bool
+		active      map[string]string
+	)
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		works, byRun, rerr = readPendingHistory(r)
+		if rerr != nil {
+			return rerr
+		}
+		expressByID, rerr = readExpressByID(r)
+		if rerr != nil {
+			return rerr
+		}
+		active, rerr = collectActiveOrdinaryAgents(r, at, works, byRun, expressByID)
+		return rerr
+	})
+	db.Close()
+	if err != nil {
+		return err
+	}
+	activeSlots := len(active)
+	freeSlots := max(0, limit-activeSlots)
+	var readyItems, reasons []string
+	seenReason := map[string]bool{}
+	for _, p := range plans {
+		d := p.decision
+		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] {
+			continue
+		}
+		readyItems = append(readyItems, d.ItemID)
+		if d.Reason != "" && !seenReason[d.Reason] {
+			seenReason[d.Reason] = true
+			reasons = append(reasons, d.Reason)
+		}
+	}
+	sort.Strings(readyItems)
+	sort.Strings(reasons)
+	idle := freeSlots > 0 && len(readyItems) > 0
+	_, err = l.recordSlotIdle(ctx, idle, SlotIdleFact{
+		FreeSlots:   freeSlots,
+		ActiveSlots: activeSlots,
+		SlotLimit:   limit,
+		ReadyItems:  readyItems,
+		Reasons:     reasons,
+	}, at)
+	return err
 }

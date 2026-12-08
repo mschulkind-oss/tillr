@@ -81,6 +81,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	by := fs.String("by", "owner", "actor filing the request")
 	filedBy := fs.String("filed-by", "", "provenance actor filing the request (e.g. tillr-triage); defaults to --by")
 	dedupKey := fs.String("dedup-key", "", "idempotence key (<rule_id>:<cause_key>) to deduplicate open requests for one cause")
+	incidentClass := fs.String("incident-class", "", "incident class recorded on the item.add event when creating an item")
 	mechanicRunID := fs.String("mechanic-run-id", "", "mechanic run counted against the per-run cap of 8 new items with --filed-by mechanic (default: TILLR_RUN_ID)")
 	via := fs.String("via", "cli", "face filing the request")
 	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or relative +duration such as +7d)")
@@ -156,7 +157,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

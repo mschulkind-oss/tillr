@@ -50,6 +50,9 @@ type itemPayload struct {
 	// DedupKey is the idempotence key the filing carried. Like FiledBy it rides only the
 	// item.add event that first writes the item.
 	DedupKey string `json:"dedup_key,omitempty"`
+	// IncidentClass names the incident class when supplied. Like FiledBy it rides only
+	// the item.add event that first writes the item.
+	IncidentClass string `json:"incident_class,omitempty"`
 	// HandAction is the kind (1 to 7) of the operator hand action the event records. Like
 	// FiledBy it describes the one event that carries it.
 	HandAction int         `json:"hand_action,omitempty"`
@@ -281,7 +284,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if dedupKey == "" {
 		dedupKey = strings.TrimSpace(payload.DedupKey)
 	}
-	payload.FiledBy, payload.HandAction, payload.DedupKey = "", 0, ""
+	incidentClass := strings.TrimSpace(receipt.IncidentClass)
+	if incidentClass == "" {
+		incidentClass = strings.TrimSpace(payload.IncidentClass)
+	}
+	payload.FiledBy, payload.HandAction, payload.DedupKey, payload.IncidentClass = "", 0, "", ""
 	var storedAllowedPaths []string
 	var storedDueAt, storedRecurIntervalMs *int64
 	var storedItemPayload itemPayload
@@ -588,6 +595,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if !existing {
 		payload.FiledBy = filedBy
 		payload.DedupKey = dedupKey
+		payload.IncidentClass = incidentClass
 		payload.HandAction = int(handaction.For(filedBy, receipt.HandAction, handaction.FileReadyWork))
 	}
 	if existing && from != payload.State && lc.IsFinished(payload.State) {
@@ -601,7 +609,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the stored record: %v", err)
 	}
-	payload.FiledBy, payload.HandAction, payload.DedupKey = "", 0, ""
+	payload.FiledBy, payload.HandAction, payload.DedupKey, payload.IncidentClass = "", 0, "", ""
 	kind := AddKind
 	if existing {
 		kind = UpdateKind

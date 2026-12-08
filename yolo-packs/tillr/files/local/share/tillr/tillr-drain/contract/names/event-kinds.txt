@@ -171,6 +171,8 @@ drain.settings-current
 drain.settings-drift
 drain.side-duty-cleared
 drain.side-duty-failed
+drain.slot-idle
+drain.slot-idle-cleared
 drain.split-closing-finding
 drain.split-closing-held
 drain.split-closing-refused

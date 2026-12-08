@@ -574,6 +574,9 @@ func (l *Loop) heavySelectors(ids []string) map[string]string {
 // that landed, the reverted run's ending in the same transaction: a revert on the record
 // always names the ending its item was given.
 func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusalPayload) error {
+	if p.Result == "not-possible" && len(p.RepairedChecks) == 0 && len(p.Checks) > 0 {
+		p.RepairedChecks = toRepairedChecks(p.Checks)
+	}
 	body, err := json.Marshal(p)
 	if err != nil {
 		return Internalf("encoding the %s payload: %v", RevertKind, err)

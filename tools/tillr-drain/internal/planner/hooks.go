@@ -44,15 +44,17 @@ type VerdictComparison struct {
 }
 
 type RefusalPayload struct {
-	WorkerSession      *flowgraph.WorkerSession    `json:"worker_session,omitempty"`
-	Step               string                      `json:"step"`
-	RefusalCauses      []storelog.RefusalCause     `json:"refusal_causes"`
-	ItemID             string                      `json:"item_id,omitempty"`
-	LaneID             string                      `json:"lane_id,omitempty"`
-	TickID             string                      `json:"tick_id,omitempty"`
-	RedSHA             string                      `json:"red_sha,omitempty"`
-	FailingChecks      []string                    `json:"failing_checks,omitempty"`
-	FixerItem          string                      `json:"fixer_item,omitempty"`
+	WorkerSession *flowgraph.WorkerSession `json:"worker_session,omitempty"`
+	Step          string                   `json:"step"`
+	RefusalCauses []storelog.RefusalCause  `json:"refusal_causes"`
+	ItemID        string                   `json:"item_id,omitempty"`
+	LaneID        string                   `json:"lane_id,omitempty"`
+	TickID        string                   `json:"tick_id,omitempty"`
+	RedSHA        string                   `json:"red_sha,omitempty"`
+	FailingChecks []string                 `json:"failing_checks,omitempty"`
+	FixerItem     string                   `json:"fixer_item,omitempty"`
+	// RepairedChecks names the check IDs a refused fixer item was repairing.
+	RepairedChecks     []storelog.RepairedCheck    `json:"repaired_checks,omitempty"`
 	DefectItem         string                      `json:"defect_item,omitempty"`
 	ConflictPaths      []string                    `json:"conflict_paths,omitempty"`
 	FixRunID           string                      `json:"fix_run_id,omitempty"`

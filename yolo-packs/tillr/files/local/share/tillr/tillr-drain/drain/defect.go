@@ -244,6 +244,7 @@ func (l *Loop) holdBehindDefect(ctx context.Context, c Candidate, defectID, comm
 		DefectItem: defectID, Detail: "tooling defect: " + command,
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
+	l.attachRepairedChecks(ctx, &payload)
 	if err := appendJudgment(ctx, l.cfg.Store, RefusalKind, "run", c.RunID, payload, l.cfg.Now().UTC()); err != nil {
 		return err
 	}

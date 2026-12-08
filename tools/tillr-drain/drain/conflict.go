@@ -253,6 +253,7 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 		payload.HeadSHA = candidate.HeadSHA
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
+	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
 	at := l.cfg.Now().UTC()
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)

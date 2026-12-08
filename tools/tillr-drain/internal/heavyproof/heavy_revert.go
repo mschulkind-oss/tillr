@@ -7,6 +7,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
 )
 
@@ -25,12 +26,13 @@ func RevertItemID(sha string) string {
 
 // RevertPayload is the drain.revert event: what was reverted, why, and what became of it.
 type RevertPayload struct {
-	Landing   string            `json:"landing"`
-	ItemID    string            `json:"item_id,omitempty"`
-	RunID     string            `json:"run_id,omitempty"`
-	Tip       string            `json:"tip"`
-	Checks    []string          `json:"checks"`
-	CheckLogs map[string]string `json:"check_logs,omitempty"`
+	Landing        string                   `json:"landing"`
+	ItemID         string                   `json:"item_id,omitempty"`
+	RunID          string                   `json:"run_id,omitempty"`
+	Tip            string                   `json:"tip"`
+	Checks         []string                 `json:"checks"`
+	RepairedChecks []storelog.RepairedCheck `json:"repaired_checks,omitempty"`
+	CheckLogs      map[string]string        `json:"check_logs,omitempty"`
 	// Result is "reverted", "dropped", or "not-possible".
 	Result   string `json:"result"`
 	Revert   string `json:"revert,omitempty"`

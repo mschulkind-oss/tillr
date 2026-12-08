@@ -2,7 +2,9 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -120,6 +123,33 @@ func boundaryCheckPayloadOf(scope, passID string, runs []runRef, targets []strin
 // the correlation a reader needs to find the item, lane and tick it belongs to. Step is the
 // one field the planner reads; the rest are what a reader of `tillr view events` needs to
 // follow the event back to its run.
+
+// attachRepairedChecks embeds the check IDs a refused fixer item was repairing so
+// per-check repair refusal alerts can group by check_id without altering refusal_causes.
+func (l *Loop) attachRepairedChecks(ctx context.Context, p *refusalPayload) {
+	if p == nil || len(p.RepairedChecks) > 0 || p.ItemID == "" || l.cfg.Store == "" {
+		return
+	}
+	if !IsTrunkFixer(p.ItemID) && !IsDisabledRepair(p.ItemID) {
+		return
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	var text string
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = 'trunk-green'`, p.ItemID).Scan(&text)
+	})
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			l.reportf("loop: repaired checks for %s unavailable: %v\n", p.ItemID, err)
+		}
+		return
+	}
+	p.RepairedChecks = storelog.ToRepairedChecks(fixer.FixerChecks(text))
+}
 
 // attachMechanicReadings embeds the item's readings, counting this refusal itself, on a
 // candidate-verdict refusal payload. A failure to read is reported and leaves the field
@@ -425,6 +455,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	if len(candidate.SplitSignals) > 0 {
 		payload.SplitSignals = append([]string(nil), candidate.SplitSignals...)
 	}
+	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {

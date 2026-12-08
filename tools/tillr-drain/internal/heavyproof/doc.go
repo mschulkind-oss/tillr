@@ -4,5 +4,5 @@
 // loop keeps. The Loop- and ProcessSteps-bound proof scheduling, revert, disable and
 // fixer-link glue stays in the drain package.
 //
-// tillr-arch: layer=10 imports=drainmodel,mechanicjob,boundary,gatespans,fixerloop,trunkland,graphwire,graphpolicy
+// tillr-arch: layer=10 imports=drainmodel,mechanicjob,boundary,gatespans,fixerloop,trunkland,graphwire,graphpolicy,storelog
 package heavyproof

@@ -148,6 +148,7 @@ func applyFace(args []string) (record.Envelope, int) {
 	reason := fs.String("reason", "", "why a finished item leaves its state")
 	by := fs.String("by", "", "the actor authorizing a finished-state move")
 	resolvesVia := fs.String("resolves-via", "", "the item, commit or document resolving the item")
+	incidentClass := fs.String("incident-class", "", "incident class recorded on the item.add event when creating an item")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
@@ -180,7 +181,7 @@ func applyFace(args []string) (record.Envelope, int) {
 	// both come from it, so two runs of one input produce the same bytes.
 	env.CreatedAt = at.UTC()
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, IntakeSource: item.IntakeSourceApply, ReserveApplyIntakeSource: true, DenyList: denyList, Checklists: loadedChecklists, Root: applyRoot})
+		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, IncidentClass: *incidentClass, IntakeSource: item.IntakeSourceApply, ReserveApplyIntakeSource: true, DenyList: denyList, Checklists: loadedChecklists, Root: applyRoot})
 	})
 }
 

@@ -1861,6 +1861,7 @@ func (l *Loop) holdJudge(ctx context.Context, c Candidate, judgeID, reason, deta
 		payload.VerifyFeedback = c.VerifyFeedback
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload.refusalPayload)
+	l.attachRepairedChecks(ctx, &payload.refusalPayload)
 	if reason == ReasonEvalFailed {
 		var err error
 		if c.EvidenceKey != "" {

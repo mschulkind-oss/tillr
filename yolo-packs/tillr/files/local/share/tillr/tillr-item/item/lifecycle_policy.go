@@ -24,6 +24,8 @@ type MoveReceipt struct {
 	FiledBy string
 	// DedupKey is the idempotence key a created item records on its item.add event.
 	DedupKey string
+	// IncidentClass names the incident class recorded on the created item's item.add event.
+	IncidentClass string
 	// IntakeSource names the door that created an item when the record itself omits
 	// intake_source. Ignored on updates to existing items.
 	IntakeSource string

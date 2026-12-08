@@ -193,6 +193,31 @@ type RefusalCause struct {
 	Cause string `json:"cause"`
 }
 
+// RepairedCheck names one check ID a refused fixer or revert was repairing.
+type RepairedCheck struct {
+	CheckID string `json:"check_id"`
+}
+
+// ToRepairedChecks converts check IDs into non-empty, deduplicated RepairedCheck entries.
+func ToRepairedChecks(ids []string) []RepairedCheck {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]RepairedCheck, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, RepairedCheck{CheckID: id})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // GateJudgmentRecordError distinguishes a failure to record the gate's answer
 // from a gate failure about a particular candidate.
 type GateJudgmentRecordError struct{ Err error }

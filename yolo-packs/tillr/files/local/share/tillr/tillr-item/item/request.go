@@ -73,6 +73,7 @@ type RequestFiling struct {
 	ConditionReason string
 	FiledBy         string
 	DedupKey        string
+	IncidentClass   string
 	// MechanicRunID names the mechanic run a --filed-by mechanic filing counts against.
 	MechanicRunID   string
 	InitialState    string
@@ -283,6 +284,7 @@ func normalizeRequest(f *RequestFiling) error {
 		f.By = f.FiledBy
 	}
 	f.DedupKey = strings.TrimSpace(f.DedupKey)
+	f.IncidentClass = strings.TrimSpace(f.IncidentClass)
 	if f.DedupKey != "" {
 		ruleID, causeKey, ok := strings.Cut(f.DedupKey, ":")
 		if !ok || strings.TrimSpace(ruleID) == "" || strings.TrimSpace(causeKey) == "" || strings.ContainsAny(f.DedupKey, "\r\n") {
@@ -566,7 +568,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if intakeSource == "" {
 		intakeSource = IntakeSourceRequest
 	}
-	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, DedupKey: f.DedupKey, By: f.By, IntakeSource: intakeSource}); err != nil {
+	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, DedupKey: f.DedupKey, IncidentClass: f.IncidentClass, By: f.By, IntakeSource: intakeSource}); err != nil {
 		return record.Envelope{}, err
 	}
 	for i, ec := range expanded {
@@ -615,6 +617,9 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	if f.DedupKey != "" {
 		answer["dedup_key"] = f.DedupKey
+	}
+	if f.IncidentClass != "" {
+		answer["incident_class"] = f.IncidentClass
 	}
 	if len(f.Alerts) > 0 {
 		answer["linked_alerts"] = f.Alerts
