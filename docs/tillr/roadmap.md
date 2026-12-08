@@ -478,13 +478,15 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
-- [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](../design/gate-non-ancestor-precondition.md)
-  ([build plan](../design/gate-non-ancestor-precondition-plan.md)): closes pre-gate ancestry
-  bypasses (`nonLanding`, `BaseRef`, `early`, `fixer`/`remote-sync`, and bound `WorkerHeadSHA`/fork/reattach
-  guards) and classifies `tillr-gate` exit `4` (`--base must resolve to an ancestor of --head`) as
-  a non-retryable `candidate-record-mismatch` fault so off-base candidates replay onto their
-  recorded base where safe or hold on the first failure instead of looping on `gate-no-verdict`
-  (`gna1`–`gna2`, zero open-question waits).
+- [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](../reference/gate-non-ancestor-precondition.md):
+  built on `main` (`5f367f4d`, `29c5d590` under designer's decisions
+  [`D-GNA1`](../reference/gate-non-ancestor-precondition.md#D-GNA1)–[`D-GNA4`](../reference/gate-non-ancestor-precondition.md#D-GNA4)
+  from Flapboard TILLR-15, which the owner may overturn) and graduated to `CURRENT`. Closes
+  pre-gate ancestry bypasses (`nonLanding`, `BaseRef`, `early`, `fixer`/`remote-sync`, and bound
+  `WorkerHeadSHA`/fork/reattach guards) and classifies `tillr-gate` exit `4`
+  (`--base must resolve to an ancestor of --head`) as a non-retryable `candidate-record-mismatch`
+  fault so off-base candidates replay onto their recorded base where safe or hold on the first
+  failure instead of looping on `gate-no-verdict`.
 
 20. [Why the drain cannot yet run a night alone](../design/unattended-drain.md): eight structural
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
