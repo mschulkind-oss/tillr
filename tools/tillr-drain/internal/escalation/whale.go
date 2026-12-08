@@ -2,9 +2,13 @@ package escalation
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"sort"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -132,13 +136,36 @@ func PromoteWhaleBound(ctx context.Context, storePath string, now time.Time, bou
 	defer s.Close()
 	var promoted []string
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		hasKind, err := itemsHasKindColumn(tx.Reader())
+		if err != nil {
+			return err
+		}
 		for _, c := range due {
-			route := RouteEscalation(Input{})
-			c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-			if err := item.RecordConflict(tx, c, now); err != nil {
+			cur := current[c.ItemID]
+			if cur.ConflictID != c.ConflictID || cur.Status != Whale || cur.WaitingOn != Whale {
+				continue
+			}
+			finished, err := itemFinishedOrMissing(tx.Reader(), declared.Parsed, hasKind, c.ItemID)
+			if err != nil {
 				return err
 			}
-			promoted = append(promoted, c.ItemID)
+			if finished {
+				continue
+			}
+			route := RouteEscalation(Input{})
+			cur.Status, cur.WaitingOn, cur.Mover = route.Status, route.WaitingOn, route.Mover
+			if err := item.RecordConflict(tx, cur, now); err != nil {
+				return err
+			}
+			promoted = append(promoted, cur.ItemID)
 		}
 		return nil
 	})
@@ -150,10 +177,31 @@ func dueWhaleConflicts(r *store.Reader, now time.Time, bound time.Duration) ([]i
 	if err != nil {
 		return nil, err
 	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return nil, err
+	}
+	hasKind, err := itemsHasKindColumn(r)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(conflicts))
+	for id := range conflicts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
 	cutoff := now.Add(-bound).UnixMilli()
 	var due []item.Conflict
-	for id, c := range conflicts {
+	for _, id := range ids {
+		c := conflicts[id]
 		if c.Status != Whale || c.WaitingOn != Whale {
+			continue
+		}
+		finished, err := itemFinishedOrMissing(r, declared.Parsed, hasKind, id)
+		if err != nil {
+			return nil, err
+		}
+		if finished {
 			continue
 		}
 		var last int64
@@ -165,4 +213,32 @@ func dueWhaleConflicts(r *store.Reader, now time.Time, bound time.Duration) ([]i
 		}
 	}
 	return due, nil
+}
+
+func itemsHasKindColumn(r *store.Reader) (bool, error) {
+	var has bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&has); err != nil {
+		return false, err
+	}
+	return has, nil
+}
+
+func itemFinishedOrMissing(r *store.Reader, def definition.Definition, hasKind bool, itemID string) (bool, error) {
+	var state, kind string
+	var err error
+	if hasKind {
+		err = r.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &kind)
+	} else {
+		err = r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if lc, ok := def.LifecycleFor(kind); ok {
+		return lc.IsFinished(state), nil
+	}
+	return def.IsFinished(state), nil
 }

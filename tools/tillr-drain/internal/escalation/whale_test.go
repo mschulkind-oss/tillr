@@ -104,3 +104,111 @@ func TestPromoteWhaleBoundPromotesOnlyAfterBound(t *testing.T) {
 		t.Fatalf("second promotion: %v %v", got, err)
 	}
 }
+
+func TestPromoteWhaleBoundSkipsTerminalItems(t *testing.T) {
+	t.Run("resolved-elsewhere does not crash", func(t *testing.T) {
+		ctx, path, s := openTestStore(t)
+		start := time.UnixMilli(1_000_000)
+		itemID := "item-design-design-yeet-wire-usage-stack"
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?, 'Yeet', 'in-queue', 1)`, itemID); err != nil {
+				return err
+			}
+			if err := item.RecordConflict(tx, item.Conflict{
+				ConflictID: "c-yeet",
+				ItemID:     itemID,
+				RunID:      "r-yeet",
+				Text:       "needs a whale",
+				WaitingOn:  Whale,
+				Status:     Whale,
+				Mover:      Whale,
+			}, start); err != nil {
+				return err
+			}
+			_, err := item.SetStateWithReceipt(ctx, tx, itemID, "resolved-elsewhere", start.Add(time.Minute), item.MoveReceipt{
+				ResolvesVia: "doc:docs/design/yeet-wire-usage-stack.md",
+				By:          "tillr-item/sync",
+				Reason:      "design stage reached BUILT",
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := PromoteWhaleBound(ctx, path, start.Add(2*WhaleEscalationBound), 0)
+		if err != nil {
+			t.Fatalf("PromoteWhaleBound returned error on resolved-elsewhere item: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("PromoteWhaleBound promoted terminal item: %v", got)
+		}
+	})
+
+	t.Run("skips resolved-elsewhere closed landed while promoting active", func(t *testing.T) {
+		ctx, path, s := openTestStore(t)
+		start := time.UnixMilli(1_000_000)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, id := range []string{"item-resolved", "item-closed", "item-landed", "item-active"} {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?, 'Work', 'in-queue', 1)`, id); err != nil {
+					return err
+				}
+				if err := item.RecordConflict(tx, item.Conflict{
+					ConflictID: "c-" + id,
+					ItemID:     id,
+					RunID:      "r-" + id,
+					Text:       "needs a whale",
+					WaitingOn:  Whale,
+					Status:     Whale,
+					Mover:      Whale,
+				}, start); err != nil {
+					return err
+				}
+			}
+			if _, err := item.SetStateWithReceipt(ctx, tx, "item-resolved", "resolved-elsewhere", start.Add(time.Minute), item.MoveReceipt{
+				ResolvesVia: "doc:docs/design/resolved.md",
+				By:          "tillr-item/sync",
+				Reason:      "graduated",
+			}); err != nil {
+				return err
+			}
+			if _, err := item.Close(ctx, tx, "item-closed", "superseded", "owner", start.Add(time.Minute)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed', updated_at = ? WHERE item_id = 'item-landed'`, start.Add(time.Minute).UnixMilli()); err != nil {
+				return err
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := PromoteWhaleBound(ctx, path, start.Add(2*WhaleEscalationBound), 0)
+		if err != nil {
+			t.Fatalf("PromoteWhaleBound returned error: %v", err)
+		}
+		if len(got) != 1 || got[0] != "item-active" {
+			t.Fatalf("promoted = %v, want [item-active]", got)
+		}
+
+		r, err := store.OpenRead(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		var conflicts map[string]item.Conflict
+		if err := r.ReadTx(ctx, func(tx *store.Reader) (err error) {
+			conflicts, err = item.ReadConflicts(tx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c := conflicts["item-active"]; c.Status != Owner || c.WaitingOn != Owner {
+			t.Fatalf("item-active conflict = %+v, want owner", c)
+		}
+		for _, id := range []string{"item-resolved", "item-closed", "item-landed"} {
+			if c := conflicts[id]; c.Status != Whale {
+				t.Fatalf("%s conflict status = %q, want unchanged %q", id, c.Status, Whale)
+			}
+		}
+	})
+}
