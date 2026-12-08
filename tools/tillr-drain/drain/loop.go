@@ -5847,6 +5847,13 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	case candland.StateCandidateHeld:
 		switch landed.Reason {
 		case ReasonTrunkRewritten:
+			if candidate.BaseRef != "" {
+				detail := fmt.Sprintf("step land refused %s on %s (observed %s)", ReasonTrunkRewritten, candidate.BaseRef, candidate.ObservedTrunk)
+				if holdErr := l.holdItemFault(ctx, candidate, ReasonTrunkRewritten, detail); holdErr != nil {
+					return "", false, holdErr
+				}
+				return "", false, errItemFaultHeld
+			}
 			h, err := l.observeTrunk(ctx, candidate.ObservedTrunk)
 			if err != nil {
 				return "", false, err

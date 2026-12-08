@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -269,5 +270,63 @@ func TestTrunkRewrittenLostTipHoldStopsLandCoordinatorAndReleasesLaneLock(t *tes
 	}
 	if steps.lands != 1 || steps.gates != 1 || result.Landed != 1 {
 		t.Fatalf("after trunk restored: lands=%d gates=%d landed=%d, want 1/1/1", steps.lands, steps.gates, result.Landed)
+	}
+}
+
+func TestForkDeliveryTrunkRewrittenHoldsFaultWithoutObservingMainTrunkHistory(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	mainBase := runGit(t, f.root, "rev-parse", "HEAD")
+	patchTip := runGit(t, f.root, "commit-tree", mainBase+"^{tree}", "-p", mainBase, "-m", "patch tip")
+	runGit(t, f.root, "update-ref", "refs/heads/patch/pi", patchTip)
+
+	steps := &rewrittenLandSteps{
+		dirtyPathSteps:  dirtyPathSteps{t: t, root: f.root, store: f.storePath},
+		refuseRewritten: true,
+	}
+	l.cfg.Steps = steps
+	candidate := historyCandidate(t, f, l, mainBase)
+	candidate.BaseRef = "refs/heads/patch/pi"
+	if _, err := steps.Gate(context.Background(), candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendJudgment(context.Background(), f.storePath, candidateGatedKind, "run", candidate.RunID, candidate, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	var result LoopResult
+	historyPass(t, l, &result)
+	if steps.lands != 1 {
+		t.Fatalf("first pass lands = %d, want 1", steps.lands)
+	}
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane after ReasonTrunkRewritten = (%q, %q), want (%q, \"\")", state, runID, run.LaneStateIdle)
+	}
+
+	r := openFixture(t, f.storePath)
+	defer r.Close()
+	if err := r.ReadTx(context.Background(), func(tx *store.Reader) error {
+		faults, err := ReadItemFaults(tx)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults[candidate.ItemID]
+		if !ok || fault.Reason != ReasonTrunkRewritten {
+			t.Fatalf("item fault = %+v (ok=%v), want ReasonTrunkRewritten", fault, ok)
+		}
+		h, err := readTrunkHistory(tx)
+		if err != nil {
+			return err
+		}
+		if h.Observed != mainBase || h.Lost != "" {
+			t.Fatalf("main trunk_history = %+v, want Observed=%s Lost=\"\"", h, mainBase)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := exec.Command("git", "-C", f.root, "show-ref", "--verify", "--quiet", lostTrunkRef).Run(); err == nil {
+		t.Fatalf("%s was pinned for fork-delivery ReasonTrunkRewritten", lostTrunkRef)
 	}
 }
