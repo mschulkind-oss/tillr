@@ -417,9 +417,11 @@ func TestEvaluateSlowCheckDriftPreGateBudgetPackagePressure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvaluateSlowCheckDrift: %v", err)
 	}
-	wantID := SlowCheckBaseID("github.com/mschulkind-oss/tillr-drain/drain")
-	if len(filed) != 1 || filed[0] != wantID {
-		t.Fatalf("filed = %v, want [%s]", filed, wantID)
+	pkg := "github.com/mschulkind-oss/tillr-drain/drain"
+	wantHeavyID := SlowCheckSliceID(pkg, SlowCheckSliceKindTest, "TestHeavyDrain")
+	wantOtherID := SlowCheckSliceID(pkg, SlowCheckSliceKindTest, "TestOther")
+	if len(filed) != 2 || filed[0] != wantHeavyID || filed[1] != wantOtherID {
+		t.Fatalf("filed = %v, want [%s %s]", filed, wantHeavyID, wantOtherID)
 	}
 
 	rs, err := store.OpenRead(ctx, storePath)
@@ -428,27 +430,65 @@ func TestEvaluateSlowCheckDriftPreGateBudgetPackagePressure(t *testing.T) {
 	}
 	defer rs.Close()
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		var state, rank, allowed, crit string
-		if err := r.QueryRow(`SELECT state, rank, allowed_paths FROM items WHERE item_id = ?`, wantID).Scan(&state, &rank, &allowed); err != nil {
-			return err
-		}
-		if state != drainmodel.StateInQueue || rank != "000" || !strings.Contains(allowed, "tools/tillr-drain/drain/") {
-			t.Fatalf("row = state=%q rank=%q allowed=%q", state, rank, allowed)
-		}
-		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = ?`, wantID, SlowCheckCriterion).Scan(&crit); err != nil {
-			return err
-		}
-		if !strings.Contains(crit, "TestHeavyDrain") {
-			t.Fatalf("criteria missing TestHeavyDrain: %s", crit)
+		for _, tc := range []struct {
+			id      string
+			want    string
+			notWant string
+		}{
+			{wantHeavyID, "TestHeavyDrain", "TestOther"},
+			{wantOtherID, "TestOther", "TestHeavyDrain"},
+		} {
+			var state, rank, allowed, crit string
+			if err := r.QueryRow(`SELECT state, rank, allowed_paths FROM items WHERE item_id = ?`, tc.id).Scan(&state, &rank, &allowed); err != nil {
+				return err
+			}
+			if state != drainmodel.StateInQueue || rank != "000" || !strings.Contains(allowed, "tools/tillr-drain/drain/") {
+				t.Fatalf("%s row = state=%q rank=%q allowed=%q", tc.id, state, rank, allowed)
+			}
+			if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = ?`, tc.id, SlowCheckCriterion).Scan(&crit); err != nil {
+				return err
+			}
+			if !strings.Contains(crit, tc.want) || !strings.Contains(crit, "^"+tc.want+"$") {
+				t.Fatalf("%s criteria missing focused test %s:\n%s", tc.id, tc.want, crit)
+			}
+			if strings.Contains(crit, tc.notWant) {
+				t.Fatalf("%s criteria leaked unrelated test %s:\n%s", tc.id, tc.notWant, crit)
+			}
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	profPath := filepath.Join(root, ".tillr", "profiles", wantID+".json")
-	if raw, err := os.ReadFile(profPath); err != nil || !strings.Contains(string(raw), "TestHeavyDrain") {
-		t.Fatalf("profile missing or invalid at %s: err=%v", profPath, err)
+	profPath := filepath.Join(root, ".tillr", "profiles", wantHeavyID+".json")
+	if raw, err := os.ReadFile(profPath); err != nil || !strings.Contains(string(raw), "TestHeavyDrain") || strings.Contains(string(raw), "TestOther") {
+		t.Fatalf("scoped profile missing or leaked at %s: err=%v body=%s", profPath, err, string(raw))
+	}
+
+	// Re-running with the same durations deduplicates both open per-test slices.
+	filedAgain, err := EvaluateSlowCheckDrift(ctx, root, storePath, "run-pkg-2", policy, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second EvaluateSlowCheckDrift: %v", err)
+	}
+	if len(filedAgain) != 2 || filedAgain[0] != wantHeavyID || filedAgain[1] != wantOtherID {
+		t.Fatalf("second filed = %v, want [%s %s]", filedAgain, wantHeavyID, wantOtherID)
+	}
+	rs2, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs2.Close()
+	if err := rs2.ReadTx(ctx, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'slow-check-%'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 2 {
+			t.Fatalf("expected 2 deduplicated slice items, got %d", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
