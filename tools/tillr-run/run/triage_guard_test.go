@@ -266,6 +266,79 @@ rm "$3/tmp.txt"
 	}
 }
 
+func TestTriageGuardTillrBinCacheAllowlist(t *testing.T) {
+	_, repoDir, _, env := setupTriageGuardFixture(t)
+
+	repoFile := filepath.Join(repoDir, "tracked.txt")
+	if err := os.WriteFile(repoFile, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	xdgCache := filepath.Join(t.TempDir(), "xdg-cache")
+	xdgBin := filepath.Join(xdgCache, "tillr", "bin")
+	if err := os.MkdirAll(xdgBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	homeDir := lookupEnvValue(env, "HOME")
+	homeBin := filepath.Join(homeDir, ".cache", "tillr", "bin")
+	if err := os.MkdirAll(homeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed built binaries and temp files to mimic tillr-run's cache update sequence.
+	for _, binDir := range []string{xdgBin, homeBin} {
+		for _, f := range []string{"tillr-run-abc123.tmp", "current-tillr-run-0123456789abcdef.tree.99", "stale.tmp"} {
+			if err := os.WriteFile(filepath.Join(binDir, f), []byte("data\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	envWithXDG := append(withoutEnv(append([]string{}, env...), "XDG_CACHE_HOME"), "XDG_CACHE_HOME="+xdgCache)
+
+	// Allowed: ln, mv, and rm inside $XDG_CACHE_HOME/tillr/bin/ and ~/.cache/tillr/bin/.
+	okScript := `
+set -e
+mv -f "$XDG_CACHE_HOME/tillr/bin/tillr-run-abc123.tmp" "$XDG_CACHE_HOME/tillr/bin/tillr-run-abc123"
+ln -sfn "$XDG_CACHE_HOME/tillr/bin/tillr-run-abc123" "$XDG_CACHE_HOME/tillr/bin/current-tillr-run-0123456789abcdef"
+mv -f "$XDG_CACHE_HOME/tillr/bin/current-tillr-run-0123456789abcdef.tree.99" "$XDG_CACHE_HOME/tillr/bin/current-tillr-run-0123456789abcdef.tree"
+rm -f "$XDG_CACHE_HOME/tillr/bin/stale.tmp"
+
+mv -f "$HOME/.cache/tillr/bin/tillr-run-abc123.tmp" "$HOME/.cache/tillr/bin/tillr-run-abc123"
+ln -sfn "$HOME/.cache/tillr/bin/tillr-run-abc123" "$HOME/.cache/tillr/bin/current-tillr-run-0123456789abcdef"
+mv -f "$HOME/.cache/tillr/bin/current-tillr-run-0123456789abcdef.tree.99" "$HOME/.cache/tillr/bin/current-tillr-run-0123456789abcdef.tree"
+rm -f "$HOME/.cache/tillr/bin/stale.tmp"
+`
+	code, out, stderr := runShWithEnv(t, repoDir, envWithXDG, okScript)
+	if code != 0 {
+		t.Fatalf("tillr bin cache operations failed: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+
+	// Verify the symlink points to the built binary.
+	target, err := os.Readlink(filepath.Join(xdgBin, "current-tillr-run-0123456789abcdef"))
+	if err != nil || target != filepath.Join(xdgBin, "tillr-run-abc123") {
+		t.Fatalf("xdg current symlink = %q (%v), want %q", target, err, filepath.Join(xdgBin, "tillr-run-abc123"))
+	}
+
+	// Blocked: arbitrary out-of-scratch ln/mv/rm, sibling cache dirs, traversal, and removing bin dir itself.
+	badCmds := []string{
+		"ln -sfn " + filepath.Join(xdgBin, "tillr-run-abc123") + " " + filepath.Join(repoDir, "current-tillr-run-0123456789abcdef"),
+		"ln -sfn " + filepath.Join(xdgBin, "tillr-run-abc123") + " " + filepath.Join(xdgCache, "tillr", "other-link"),
+		"ln -sfn " + filepath.Join(xdgBin, "tillr-run-abc123") + " " + filepath.Join(xdgBin, "..", "escaped-link"),
+		"mv " + repoFile + " " + filepath.Join(xdgBin, "stolen.txt"),
+		"mv " + filepath.Join(xdgBin, "tillr-run-abc123") + " " + filepath.Join(repoDir, "escaped.bin"),
+		"rm -rf " + xdgBin,
+		"rm " + repoFile,
+		"touch " + filepath.Join(xdgBin, "not-allowed.txt"),
+	}
+	for _, c := range badCmds {
+		code, _, stderr := runShWithEnv(t, repoDir, envWithXDG, c)
+		if code != 2 || !strings.Contains(stderr, "triage boundary") {
+			t.Fatalf("expected %q to exit 2 with triage boundary, got code=%d stderr=%q", c, code, stderr)
+		}
+	}
+}
+
 func TestTriageExecInstallsGuardAndReadOnlyView(t *testing.T) {
 	if !CanUseReadOnlyMountNS() {
 		// The read-only view is a private mount namespace; a process under

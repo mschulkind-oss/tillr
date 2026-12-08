@@ -105,7 +105,7 @@ func IdeaTask(ctx context.Context, root, storePath, id string) (string, []byte, 
 	if len(raw) != v.Size || fmt.Sprintf("%x", sha256.Sum256(raw)) != v.Hash {
 		return "", nil, drainmodel.Externalf("saved idea %s differs from intake hash", id)
 	}
-	guide, err := os.ReadFile(filepath.Join(root, ".agents/skills/tillr-prose-style/SKILL.md"))
+	guide, err := readProseGuide(root)
 	if err != nil {
 		return "", nil, drainmodel.Externalf("reading prose guide for %s: %v", id, err)
 	}

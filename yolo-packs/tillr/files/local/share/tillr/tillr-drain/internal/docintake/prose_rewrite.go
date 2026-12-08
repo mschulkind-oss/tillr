@@ -14,7 +14,7 @@ import (
 func ProseRewriteTask(ctx context.Context, root, id, bodyRef string) (string, error) {
 	original := item.ProseRewriteOriginal(id)
 	file, _, _ := strings.Cut(bodyRef, "#")
-	guide, err := os.ReadFile(filepath.Join(root, ".agents/skills/tillr-prose-style/SKILL.md"))
+	guide, err := readProseGuide(root)
 	if err != nil {
 		return "", drainmodel.Externalf("reading prose guide for %s: %v", id, err)
 	}

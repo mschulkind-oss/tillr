@@ -738,10 +738,40 @@ in_scratch() {
     return 1
 }
 
-check_target() {
-    if ! in_scratch "$1"; then
-        refuse "$BIN_NAME target '$1' resolves outside run scratch"
+in_tillr_bin_cache() {
+    _r="$(resolve_path "$1")" || return 1
+    [ -n "$_r" ] || return 1
+    if [ -n "${XDG_CACHE_HOME:-}" ]; then
+        _xdg_bin="$(resolve_path "${XDG_CACHE_HOME%%/}/tillr/bin")" || _xdg_bin=""
+        if [ -n "$_xdg_bin" ]; then
+            case "$_r" in
+                "$_xdg_bin"/*) return 0 ;;
+            esac
+        fi
     fi
+    if [ -n "${HOME:-}" ]; then
+        _home_bin="$(resolve_path "${HOME%%/}/.cache/tillr/bin")" || _home_bin=""
+        if [ -n "$_home_bin" ]; then
+            case "$_r" in
+                "$_home_bin"/*) return 0 ;;
+            esac
+        fi
+    fi
+    return 1
+}
+
+check_target() {
+    if in_scratch "$1"; then
+        return 0
+    fi
+    case "$BIN_NAME" in
+        ln|mv|rm)
+            if in_tillr_bin_cache "$1"; then
+                return 0
+            fi
+            ;;
+    esac
+    refuse "$BIN_NAME target '$1' resolves outside run scratch"
 }
 
 # Parse options and positional args per utility.
