@@ -251,7 +251,7 @@ type controlRoomEfficiencyRow struct {
 	Partial                 bool                   `json:"partial"`
 }
 
-func (s *server) controlRoomPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+func (s *server) controlRoomRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
 	rawNow := ""
 	if req != nil {
@@ -274,12 +274,22 @@ func (s *server) controlRoomPayload(r *store.Reader, req *http.Request) (any, *a
 		if s.vantage != nil {
 			vantageSource = s.vantage.source(req.Context())
 		}
-		data, err := buildControlRoom(context.WithoutCancel(req.Context()), r, s.root, s.vantageBase, vantageSource, now)
+		data, err := buildControlRoomStore(context.WithoutCancel(req.Context()), r, s.root, s.vantageBase, vantageSource, now)
 		if err != nil {
 			return shareBuild{failure: unreadable(err)}
 		}
 		return shareBuild{value: data}
 	})
+}
+
+func (s *server) controlRoomPost(raw any, req *http.Request) (any, *apiFailure) {
+	data := raw.(controlRoomData)
+	enriched := enrichHostedCI(context.WithoutCancel(req.Context()), s.root, data.HostedCI)
+	if enriched == nil {
+		enriched = []hostedci.Target{}
+	}
+	data.HostedCI = enriched
+	return data, nil
 }
 
 func controlRoomExtraStamp(r *store.Reader, vc *vantageCache) string {
@@ -295,6 +305,19 @@ func controlRoomExtraStamp(r *store.Reader, vc *vantageCache) string {
 }
 
 func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase string, vantageSource vantage.QuestionSource, now time.Time) (controlRoomData, error) {
+	data, err := buildControlRoomStore(ctx, r, root, vantageBase, vantageSource, now)
+	if err != nil {
+		return controlRoomData{}, err
+	}
+	enriched := enrichHostedCI(ctx, root, data.HostedCI)
+	if enriched == nil {
+		enriched = []hostedci.Target{}
+	}
+	data.HostedCI = enriched
+	return data, nil
+}
+
+func buildControlRoomStore(ctx context.Context, r *store.Reader, root, vantageBase string, vantageSource vantage.QuestionSource, now time.Time) (controlRoomData, error) {
 	now = now.UTC()
 	nowMS := now.UnixMilli()
 
@@ -354,7 +377,7 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	hostedCI, err := hostedci.Read(ctx, r, root)
+	hostedCI, err := readHostedCIStore(ctx, r)
 	if err != nil {
 		return controlRoomData{}, err
 	}

@@ -65,17 +65,31 @@ type runningWorkPayload struct {
 	Rows    []runningWorkRow   `json:"rows"`
 }
 
-func (s *server) runningWorkRoutePayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type runningWorkTxState struct {
+	payload runningWorkPayload
+	inUse   map[string]bool
+	now     time.Time
+}
+
+func (s *server) runningWorkRouteRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
 	session, _, _, err := readLoopSession(r, now)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	payload, err := buildRunningWork(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, now)
+	payload, inUse, err := buildRunningWorkStore(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, now, nil)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	return payload, nil
+	return &runningWorkTxState{payload: payload, inUse: inUse, now: now}, nil
+}
+
+func (s *server) runningWorkRoutePost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*runningWorkTxState)
+	if err := fillRunningWorkFS(&st.payload, s.root, s.obs.laneRoot, st.inUse, st.now); err != nil {
+		return nil, unreadable(err)
+	}
+	return st.payload, nil
 }
 
 func readRunningAgentLimit(r *store.Reader, session *loopSession) (*int, error) {
@@ -181,9 +195,20 @@ func buildRunningWork(r *store.Reader, root, laneRoot, loopDir string, session *
 }
 
 func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, session *loopSession, now time.Time, pre *runningWorkInputs) (runningWorkPayload, error) {
-	agentLimit, err := readRunningAgentLimit(r, session)
+	payload, inUse, err := buildRunningWorkStore(r, root, laneRoot, loopDir, session, now, pre)
 	if err != nil {
 		return runningWorkPayload{}, err
+	}
+	if err := fillRunningWorkFS(&payload, root, laneRoot, inUse, now); err != nil {
+		return runningWorkPayload{}, err
+	}
+	return payload, nil
+}
+
+func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, session *loopSession, now time.Time, pre *runningWorkInputs) (runningWorkPayload, map[string]bool, error) {
+	agentLimit, err := readRunningAgentLimit(r, session)
+	if err != nil {
+		return runningWorkPayload{}, nil, err
 	}
 	var items []storeItem
 	if pre != nil && pre.items != nil {
@@ -191,7 +216,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		items, err = readItems(r)
 		if err != nil {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	places := itemPlaces(items)
@@ -201,7 +226,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	}
 	expressItems, err := readExpressItemSet(r)
 	if err != nil {
-		return runningWorkPayload{}, err
+		return runningWorkPayload{}, nil, err
 	}
 	var dead map[string]bool
 	if pre != nil && pre.dead != nil {
@@ -209,7 +234,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		dead, err = deadRunsReader(r, loopDir)()
 		if err != nil && !isMissingTable(err) {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	var laneRows []storeLane
@@ -218,7 +243,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		laneRows, err = readLanesWith(r, func() (map[string]bool, error) { return dead, nil })
 		if err != nil && !isMissingTable(err) {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	var runs []storeRun
@@ -227,7 +252,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		runs, err = readRuns(r)
 		if err != nil && !isMissingTable(err) {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	var allocations map[string]allocation
@@ -236,7 +261,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		allocations, err = readAllocations(r)
 		if err != nil {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	allRuns := append([]storeRun(nil), runs...)
@@ -252,7 +277,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 	} else {
 		dispatchedSeats, err = dispatchSeats(r)
 		if err != nil {
-			return runningWorkPayload{}, err
+			return runningWorkPayload{}, nil, err
 		}
 	}
 	nodeKinds := readStartedNodeKinds(r)
@@ -362,18 +387,14 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 			leaseNoExpiry = entry.lane.LeasedUntilMS == nil
 		}
 
-		logPath := runLogPath(laneRoot, laneID, entry.runID)
-		action, _, grewAt := readLaneActionCounted(logPath, backend, nil)
-		action = withLogAge(action, entry.runID, grewAt, now)
-		spend, _ := readLiveRunStream(logPath)
-		if spend.Tokens == nil && run.UsageTokens != nil {
+		var spend liveSpend
+		if run.UsageTokens != nil {
 			v := *run.UsageTokens
 			spend.Tokens = &v
 		}
-		if spend.CostUSD == nil && run.CostUSD != nil {
+		if run.CostUSD != nil {
 			v := *run.CostUSD
 			spend.CostUSD = &v
-			spend.Note = ""
 		}
 
 		it := itemsByID[itemID]
@@ -393,8 +414,6 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 			StateSinceMS:  startedAt,
 			LeasedUntilMS: leasedUntil,
 			LeaseNoExpiry: leaseNoExpiry,
-			LogGrewAtMS:   grewAt,
-			LatestAction:  action,
 			Spend:         spend,
 		})
 
@@ -414,9 +433,37 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 		return rows[i].RunID < rows[j].RunID
 	})
 
+	return runningWorkPayload{
+		Summary: summary,
+		Rows:    rows,
+	}, inUse, nil
+}
+
+// fillRunningWorkFS performs the filesystem walks and live stream log reads for
+// runningWorkPayload outside any SQLite ReadTx.
+func fillRunningWorkFS(payload *runningWorkPayload, root, laneRoot string, inUse map[string]bool, now time.Time) error {
+	for i := range payload.Rows {
+		row := &payload.Rows[i]
+		logPath := runLogPath(laneRoot, row.LaneID, row.RunID)
+		action, _, grewAt := readLaneActionCounted(logPath, row.Backend, nil)
+		action = withLogAge(action, row.RunID, grewAt, now)
+		row.LogGrewAtMS = grewAt
+		row.LatestAction = action
+		spend, _ := readLiveRunStream(logPath)
+		if spend.Tokens == nil && row.Spend.Tokens != nil {
+			v := *row.Spend.Tokens
+			spend.Tokens = &v
+		}
+		if spend.CostUSD == nil && row.Spend.CostUSD != nil {
+			v := *row.Spend.CostUSD
+			spend.CostUSD = &v
+			spend.Note = ""
+		}
+		row.Spend = spend
+	}
 	wtSnap, err := measureLaneRoot(laneRoot, inUse)
 	if err != nil {
-		return runningWorkPayload{}, err
+		return err
 	}
 	runLogBytes := measureRunLogs(root)
 	var cfg settings.Settings
@@ -426,10 +473,10 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 		}
 	}
 	limitVal := 0
-	if agentLimit != nil {
-		limitVal = *agentLimit
+	if payload.Summary.AgentLimit != nil {
+		limitVal = *payload.Summary.AgentLimit
 	}
-	summary.Worktrees = runningWorkWorktrees{
+	payload.Summary.Worktrees = runningWorkWorktrees{
 		OnDisk:          wtSnap.OnDisk,
 		InUse:           wtSnap.InUse,
 		Idle:            wtSnap.Idle,
@@ -440,11 +487,7 @@ func buildRunningWorkWith(r *store.Reader, root, laneRoot, loopDir string, sessi
 		DiskBudgetBytes: cfg.Worktrees.EffectiveDiskBudgetBytes(limitVal),
 		RunLogBytes:     runLogBytes,
 	}
-
-	return runningWorkPayload{
-		Summary: summary,
-		Rows:    rows,
-	}, nil
+	return nil
 }
 
 func readNodeRunSegments(r *store.Reader, runID string, startedAtMS int64) []itemNodeSegment {

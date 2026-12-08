@@ -211,6 +211,12 @@ func (a *sharedAnswers) get(ctx context.Context, r *store.Reader, key string, ex
 		out := build()
 		return out.value, out.failure
 	}
+	return a.getWithStamp(ctx, stamp, key, extra, build)
+}
+
+// getWithStamp shares a build keyed by a storeStamp already read inside ReadTx,
+// so git or filesystem work inside build can run after ReadTx has closed.
+func (a *sharedAnswers) getWithStamp(ctx context.Context, stamp storeStamp, key string, extra func() string, build func() shareBuild) (any, *apiFailure) {
 	a.mu.Lock()
 	if a.slots == nil || len(a.slots) >= sharedSlotCap {
 		a.slots = map[string]*sharedSlot{}

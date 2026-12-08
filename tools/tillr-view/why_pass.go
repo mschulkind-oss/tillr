@@ -81,6 +81,7 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 	var head int64
 	var passAt int64
 	var passID string
+	var declaredName string
 	err = s.store.ReadTx(ctx, func(r *store.Reader) error {
 		step := time.Now()
 		mark := func(name string) { phase(ctx, name, map[string]any{"ms": msSince(time.Now, step)}); step = time.Now() }
@@ -184,9 +185,7 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		if err != nil {
 			return err
 		}
-		started = time.Now()
-		trunk, line := whyTrunkStatus(ctx, s.root, s.storePath, declared.Name, now)
-		phase(ctx, "pass_trunk", map[string]any{"ms": msSince(time.Now, started)})
+		declaredName = declared.Name
 		summary := passSummary(rows, lanes, busy, active)
 		doc = map[string]any{
 			"alarms": active, "definition": declared.Name, "event_head_seq": head,
@@ -196,13 +195,17 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		if nowStatus := passNoOrderedWork(summary, rows); nowStatus != nil {
 			doc["no_ordered_work"] = nowStatus
 		}
-		if trunk != nil {
-			doc["trunk"], doc["trunk_line"] = trunk, line
-		}
 		return nil
 	})
 	if err != nil {
 		return nil, 0, err
+	}
+	// Read trunk proof after ReadTx closes so git and secondary store reads never pin WAL.
+	trunkStarted := time.Now()
+	trunk, line := whyTrunkStatus(ctx, s.root, s.storePath, declaredName, now)
+	phase(ctx, "pass_trunk", map[string]any{"ms": msSince(time.Now, trunkStarted)})
+	if trunk != nil {
+		doc["trunk"], doc["trunk_line"] = trunk, line
 	}
 	age := now.UnixMilli() - passAt
 	if age < 0 {

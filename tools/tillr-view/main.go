@@ -201,7 +201,12 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 		if err != nil {
 			return record.Envelope{}, exitFor(err)
 		}
-		var lands bool
+		var (
+			lands          bool
+			openItems      []openCoverageItem
+			storedPush     *pushSummary
+			storedHostedCI []hostedci.Target
+		)
 		err = s.ReadTx(context.Background(), func(r *store.Reader) error {
 			declared, err := definition.ForReader(r)
 			if err != nil {
@@ -221,7 +226,7 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 				payload.HandActions[strconv.Itoa(int(kind))] = n
 			}
 			if subject != nil {
-				payload.EarlyLandings, payload.EarlyCutRepairs, err = readItemEarly(r, *root, subject.ID)
+				payload.EarlyLandings, payload.EarlyCutRepairs, err = readItemEarlyStore(r, subject.ID)
 				if err != nil {
 					return err
 				}
@@ -231,19 +236,29 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			}
 			payload.Alarms, err = readAlarms(r, *root, *policy, now)
 			if err == nil && subject == nil {
-				payload.DisabledTests = readDisabledTests(context.Background(), r, *root, now)
+				openItems = readOpenItemsForCoverage(context.Background(), r)
 			}
 			if err == nil && subject == nil && lands {
-				payload.Push = readPushSummary(context.Background(), r, *root)
+				storedPush = readPushSummaryStore(r)
 			}
 			if err == nil && subject == nil {
-				payload.HostedCI, err = hostedci.Read(context.Background(), r, *root)
+				storedHostedCI, err = readHostedCIStore(context.Background(), r)
 			}
 			return err
 		})
 		s.Close()
 		if err != nil {
 			return record.Envelope{}, exitFor(err)
+		}
+		// Run git and checkout I/O after closing ReadTx so state.db-wal is never pinned.
+		if subject != nil {
+			fillCutPaths(*root, payload.EarlyLandings, runGit)
+		} else {
+			payload.DisabledTests = buildDisabledTests(context.Background(), *root, now, openItems)
+			if lands {
+				payload.Push = fillPushSummaryGit(context.Background(), *root, storedPush)
+			}
+			payload.HostedCI = enrichHostedCI(context.Background(), *root, storedHostedCI)
 		}
 		if subject == nil && lands {
 			proof, err := heavy.ReadStatus(context.Background(), *root, *src.store)

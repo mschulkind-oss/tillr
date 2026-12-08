@@ -48,7 +48,17 @@ func ideaIDs(r *store.Reader) (map[string]bool, error) {
 	}
 	return ids, rows.Err()
 }
-func (s *server) readIdeaWords(r *store.Reader, id string) (*ideaWords, error) {
+type ideaWordsSpec struct {
+	id       string
+	path     string
+	hash     string
+	size     int
+	outcomes []ideaOutcome
+}
+
+// readIdeaWordsStore reads idea_intake metadata and linked outcomes from SQLite
+// without running git or reading files, so it can run inside ReadTx.
+func readIdeaWordsStore(r *store.Reader, id string) (*ideaWordsSpec, error) {
 	exists, err := hasTable(r, "idea_intake")
 	if err != nil || !exists {
 		return nil, err
@@ -65,24 +75,7 @@ func (s *server) readIdeaWords(r *store.Reader, id string) (*ideaWords, error) {
 	if !filepath.IsLocal(path) || filepath.ToSlash(filepath.Clean(path)) != path || strings.ContainsAny(id, "/\\") {
 		return nil, fmt.Errorf("invalid idea words path for %s", id)
 	}
-	raw, inTree, err := committedIdeaWords(s.root, path)
-	if err != nil {
-		return nil, err
-	}
-	out := &ideaWords{WordsPath: path, InTree: inTree}
-	if !inTree {
-		// The path is derived from the served store, never a request or a store row
-		// that could trick the server into reading an unrelated file.
-		raw, err = os.ReadFile(itemmeta.IdeaWordsPath(s.storePath, id))
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cannot read idea words for %s: %w", id, err)
-	}
-	if len(raw) != size || fmt.Sprintf("%x", sha256.Sum256(raw)) != hash {
-		return nil, fmt.Errorf("idea words for %s differ from saved bytes", id)
-	}
-	out.Words = string(raw)
-	out.Outcomes = []ideaOutcome{}
+	outcomes := []ideaOutcome{}
 	// Sync records the source once at first import. The receipt outlives retired
 	// blocks and hand moves, so landed outcomes remain linked to their idea.
 	rows, err := r.Query(`SELECT item_id,title,state FROM items WHERE EXISTS
@@ -98,7 +91,43 @@ func (s *server) readIdeaWords(r *store.Reader, id string) (*ideaWords, error) {
 		if err := rows.Scan(&v.ItemID, &v.Title, &v.State); err != nil {
 			return nil, err
 		}
-		out.Outcomes = append(out.Outcomes, v)
+		outcomes = append(outcomes, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &ideaWordsSpec{id: id, path: path, hash: hash, size: size, outcomes: outcomes}, nil
+}
+
+// fillIdeaWords resolves the committed or staged idea words via git / filesystem outside ReadTx.
+func (s *server) fillIdeaWords(spec *ideaWordsSpec) (*ideaWords, error) {
+	if spec == nil {
+		return nil, nil
+	}
+	raw, inTree, err := committedIdeaWords(s.root, spec.path)
+	if err != nil {
+		return nil, err
+	}
+	out := &ideaWords{WordsPath: spec.path, InTree: inTree, Outcomes: spec.outcomes}
+	if !inTree {
+		// The path is derived from the served store, never a request or a store row
+		// that could trick the server into reading an unrelated file.
+		raw, err = os.ReadFile(itemmeta.IdeaWordsPath(s.storePath, spec.id))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read idea words for %s: %w", spec.id, err)
+	}
+	if len(raw) != spec.size || fmt.Sprintf("%x", sha256.Sum256(raw)) != spec.hash {
+		return nil, fmt.Errorf("idea words for %s differ from saved bytes", spec.id)
+	}
+	out.Words = string(raw)
+	return out, nil
+}
+
+func (s *server) readIdeaWords(r *store.Reader, id string) (*ideaWords, error) {
+	spec, err := readIdeaWordsStore(r, id)
+	if err != nil || spec == nil {
+		return nil, err
+	}
+	return s.fillIdeaWords(spec)
 }

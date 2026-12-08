@@ -40,6 +40,11 @@ type pushSummary struct {
 }
 
 func readPushSummary(ctx context.Context, r *store.Reader, root string) *pushSummary {
+	return fillPushSummaryGit(ctx, root, readPushSummaryStore(r))
+}
+
+// readPushSummaryStore reads the latest push event from SQLite without spawning git.
+func readPushSummaryStore(r *store.Reader) *pushSummary {
 	out := &pushSummary{What: "none"}
 	var payload, tip string
 	var ts int64
@@ -60,12 +65,21 @@ func readPushSummary(ctx context.Context, r *store.Reader, root string) *pushSum
 		out.StateKind, out.Detail, out.Since = ev.Kind, firstLine(ev.Detail), ev.since()
 		_, out.Mover, _, _ = ev.pushRow()
 	}
-	if root != "" && out.Remote != "" && out.Ref != "" {
-		out.PublishedSHA = pushRefCommit(ctx, root, "refs/tillr/published/"+out.Remote+"/"+out.Ref)
-		out.UnpublishedGreenCount = commitsAhead(ctx, root, out.PublishedSHA, "refs/tillr/green")
-		out.UnpublishedMainCount = commitsAhead(ctx, root, out.PublishedSHA, "refs/heads/"+trunkBranchFor(root))
-	}
 	return out
+}
+
+// fillPushSummaryGit enriches a store-read pushSummary with git ref counts outside ReadTx.
+func fillPushSummaryGit(ctx context.Context, root string, stored *pushSummary) *pushSummary {
+	if stored == nil {
+		return &pushSummary{What: "none"}
+	}
+	cp := *stored
+	if root != "" && cp.Remote != "" && cp.Ref != "" {
+		cp.PublishedSHA = pushRefCommit(ctx, root, "refs/tillr/published/"+cp.Remote+"/"+cp.Ref)
+		cp.UnpublishedGreenCount = commitsAhead(ctx, root, cp.PublishedSHA, "refs/tillr/green")
+		cp.UnpublishedMainCount = commitsAhead(ctx, root, cp.PublishedSHA, "refs/heads/"+trunkBranchFor(root))
+	}
+	return &cp
 }
 
 func pushRefCommit(ctx context.Context, root, ref string) string {

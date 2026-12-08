@@ -83,6 +83,7 @@ type itemNodeExecution struct {
 	Lease        *itemNodeLease    `json:"lease,omitempty"`
 	Ending       *itemNodeEnding   `json:"ending,omitempty"`
 	Spend        *itemNodeSpend    `json:"spend,omitempty"`
+	laneID       string
 }
 type itemNodeOutput struct {
 	Name  string  `json:"name"`
@@ -435,15 +436,7 @@ func enrichItemGraphExecutions(r *store.Reader, attempts []itemGraphAttempt, run
 						CostUSD: run.CostUSD,
 					}
 				} else if hasRun && run.State == "running" {
-					logPath := runLogPath(laneRoot, laneID, runID)
-					live, _ := readLiveRunStream(logPath)
-					spend = &itemNodeSpend{
-						Turns:   live.Turns,
-						Tokens:  live.Tokens,
-						CostUSD: live.CostUSD,
-						Live:    true,
-						Note:    live.Note,
-					}
+					spend = &itemNodeSpend{Live: true}
 				}
 				node.Executions = append(node.Executions, itemNodeExecution{
 					RunID:        runID,
@@ -455,7 +448,29 @@ func enrichItemGraphExecutions(r *store.Reader, attempts []itemGraphAttempt, run
 					Lease:        lease,
 					Ending:       ending,
 					Spend:        spend,
+					laneID:       laneID,
 				})
+			}
+		}
+	}
+}
+
+// enrichItemGraphLiveSpend reads live pi stream logs for running node executions
+// after ReadTx has closed so log scans never pin state.db-wal.
+func enrichItemGraphLiveSpend(attempts []itemGraphAttempt, laneRoot string) {
+	for i := range attempts {
+		for j := range attempts[i].Nodes {
+			for k := range attempts[i].Nodes[j].Executions {
+				exec := &attempts[i].Nodes[j].Executions[k]
+				if exec.Spend == nil || !exec.Spend.Live {
+					continue
+				}
+				logPath := runLogPath(laneRoot, exec.laneID, exec.RunID)
+				live, _ := readLiveRunStream(logPath)
+				exec.Spend.Turns = live.Turns
+				exec.Spend.Tokens = live.Tokens
+				exec.Spend.CostUSD = live.CostUSD
+				exec.Spend.Note = live.Note
 			}
 		}
 	}

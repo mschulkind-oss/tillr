@@ -165,17 +165,27 @@ func readWaitingCutRepairs(r *store.Reader, itemID string) ([]earlyCutRepairView
 	return out, nil
 }
 
-// readItemEarly reads an item's early landings (with cut paths) and waiting cut repairs.
-func readItemEarly(r *store.Reader, root, itemID string) ([]earlyLandingView, []earlyCutRepairView, error) {
+// readItemEarlyStore reads an item's early landings and waiting cut repairs from SQLite
+// without running git; callers populate CutPaths with fillCutPaths after closing ReadTx.
+func readItemEarlyStore(r *store.Reader, itemID string) ([]earlyLandingView, []earlyCutRepairView, error) {
 	landings, err := readEarlyLandings(r, itemID)
 	if err != nil {
 		return nil, nil, err
 	}
-	fillCutPaths(root, landings, runGit)
 	repairs, err := readWaitingCutRepairs(r, itemID)
 	if err != nil {
 		return nil, nil, err
 	}
+	return landings, repairs, nil
+}
+
+// readItemEarly reads an item's early landings (with cut paths) and waiting cut repairs.
+func readItemEarly(r *store.Reader, root, itemID string) ([]earlyLandingView, []earlyCutRepairView, error) {
+	landings, repairs, err := readItemEarlyStore(r, itemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	fillCutPaths(root, landings, runGit)
 	return landings, repairs, nil
 }
 
