@@ -8,6 +8,7 @@ name-set refusal-reasons names/refusal-reasons.txt
 name-set lock-observation-kinds names/lock-observation-kinds.txt
 place ref-prefixes places/ref-prefixes.txt
 package land readers/land.txt
+package testseed readers/testseed.txt
 record land.landing records/land.landing.json
 table landings
 table landing_claims

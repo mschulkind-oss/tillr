@@ -237,33 +237,35 @@ func TestContractReaderSymbols(t *testing.T) {
 	// Compile-time pin that *land.Lock exposes TryAcquire() (bool, error).
 	var _ func() (bool, error) = (*land.Lock)(nil).TryAcquire
 
-	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, "land", func(fi os.FileInfo) bool {
-		return !strings.HasSuffix(fi.Name(), "_test.go")
-	}, 0)
-	if err != nil {
-		t.Fatalf("reading package land: %v", err)
-	}
-	names := map[string]bool{}
-	for _, p := range pkgs {
-		for _, f := range p.Files {
-			for _, decl := range f.Decls {
-				switch d := decl.(type) {
-				case *ast.FuncDecl:
-					if d.Recv == nil && d.Name.IsExported() {
-						names[d.Name.Name] = true
-					}
-				case *ast.GenDecl:
-					for _, spec := range d.Specs {
-						switch s := spec.(type) {
-						case *ast.TypeSpec:
-							if s.Name.IsExported() {
-								names[s.Name.Name] = true
-							}
-						case *ast.ValueSpec:
-							for _, n := range s.Names {
-								if n.IsExported() {
-									names[n.Name] = true
+	for _, pkg := range []string{"land", "testseed"} {
+		fset := token.NewFileSet()
+		pkgs, err := parser.ParseDir(fset, pkg, func(fi os.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			t.Fatalf("reading package %s: %v", pkg, err)
+		}
+		names := map[string]bool{}
+		for _, p := range pkgs {
+			for _, f := range p.Files {
+				for _, decl := range f.Decls {
+					switch d := decl.(type) {
+					case *ast.FuncDecl:
+						if d.Recv == nil && d.Name.IsExported() {
+							names[d.Name.Name] = true
+						}
+					case *ast.GenDecl:
+						for _, spec := range d.Specs {
+							switch s := spec.(type) {
+							case *ast.TypeSpec:
+								if s.Name.IsExported() {
+									names[s.Name.Name] = true
+								}
+							case *ast.ValueSpec:
+								for _, n := range s.Names {
+									if n.IsExported() {
+										names[n.Name] = true
+									}
 								}
 							}
 						}
@@ -271,15 +273,15 @@ func TestContractReaderSymbols(t *testing.T) {
 				}
 			}
 		}
-	}
-	var list []string
-	for name := range names {
-		list = append(list, name)
-	}
-	checkContractFile(t, "readers/land.txt", nameSetBytes(list))
-	for _, sym := range readNameSet(t, "readers/land.txt") {
-		if !names[sym] {
-			t.Errorf("contract/readers/land.txt lists %s, which package land no longer exports", sym)
+		var list []string
+		for name := range names {
+			list = append(list, name)
+		}
+		checkContractFile(t, "readers/"+pkg+".txt", nameSetBytes(list))
+		for _, sym := range readNameSet(t, "readers/"+pkg+".txt") {
+			if !names[sym] {
+				t.Errorf("contract/readers/%s.txt lists %s, which package %s no longer exports", pkg, sym, pkg)
+			}
 		}
 	}
 }
