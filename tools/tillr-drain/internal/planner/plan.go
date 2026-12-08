@@ -917,6 +917,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			SplitParts:          splitParts,
 			Shut:                shut,
 			quotaShut:           quotaShut,
+			reopenSlots:         maps.Clone(tick.ReopenGate),
 			forks:               append([]plannedFork(nil), forks...),
 			Tick:                tick, Policy: policy, Held: lanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
 			Priors: attemptPriors, Retries: retries, Classes: classes, Latest: latest, LatestFinished: latestFinished,
@@ -1531,10 +1532,32 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}
 					if rc, ok := p.rewriteCalls[item.ItemID]; ok && !waiting && p.lands() && work.Ready {
 						decision = p.rewriteCallDecision(item, rc, work)
+						if policyPkg.IsDispatchAction(decision.Action) {
+							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
+								decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonAgentLimit, ""
+								decision.DeferredBy = "reopen-probe:" + blockedBackend
+								decision.RunRequest = nil
+								decision.Parallel = nil
+								identifyDecision(&decision)
+							} else {
+								p.claimReopenProbesForDecision(decision)
+							}
+						}
 						goto decisionReady
 					}
 					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && !waiting && p.lands() && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
 						decision = p.leftUndoneDecision(item, work, entries)
+						if policyPkg.IsDispatchAction(decision.Action) {
+							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
+								decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonAgentLimit, ""
+								decision.DeferredBy = "reopen-probe:" + blockedBackend
+								decision.RunRequest = nil
+								decision.Parallel = nil
+								identifyDecision(&decision)
+							} else {
+								p.claimReopenProbesForDecision(decision)
+							}
+						}
 						goto decisionReady
 					}
 				}
@@ -1643,6 +1666,15 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				decision.From, decision.To = from, ""
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoLane
 				identifyDecision(&decision)
+			}
+			if policyPkg.IsDispatchAction(decision.Action) {
+				if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
+					decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonAgentLimit, ""
+					decision.DeferredBy = "reopen-probe:" + blockedBackend
+					decision.RunRequest = nil
+					decision.Parallel = nil
+					identifyDecision(&decision)
+				}
 			}
 			// Assign a replacement lane only after every hold check (including
 			// candidatePathHolder and pausedBlocked) has settled: assigning first
@@ -1785,6 +1817,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 			if p.captureStart == nil && p.lands() && fork != "" && policyPkg.IsDispatchAction((decision).Action) {
 				p.forks = append(p.forks, plannedFork{ItemID: item.ItemID, Fork: fork})
+			}
+			if policyPkg.IsDispatchAction(decision.Action) {
+				p.claimReopenProbesForDecision(decision)
 			}
 		} else if lc := lifecycleFor(def, item.Kind); p.Tick.FullProofPending && item.State == lc.Ready && !drainmodel.IsTrunkFixer(item.ItemID) {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonTrunkProofPending, From: "held", Attempt: p.nextAttempt(item.ItemID)}
@@ -2351,6 +2386,7 @@ type Planner struct {
 	// quotaShut leaves out backends closed by an infrastructure ending: a retry
 	// the owner authorized is the one dispatch that may go to one.
 	quotaShut            map[string]bool
+	reopenSlots          map[string]int
 	infrastructureClosed map[string]policyPkg.BackendOutcome
 	Conflicts            map[string]item.Conflict
 	splitCalls           map[string]item.SplitCall
@@ -2986,6 +3022,14 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			break
 		}
 		isCommand := item.Command != nil
+		if !isCommand && p.reopenGateHeld(attempt.backend) {
+			decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+			decision.DeferredBy = "reopen-probe:" + attempt.backend
+			if retry != nil && p.RetryLaneWait != nil {
+				p.RetryLaneWait[item.ItemID] = true
+			}
+			break
+		}
 		isMechanic := isMechanicDecision(decision, item)
 		runKey := drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
 		slotOpen := p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, attempt.backend, item.Seat)
@@ -3080,6 +3124,9 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			p.plannedNewWorktrees++
 		}
 		p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, item.ItemID, attempt.backend, item.Seat)
+		if !isCommand {
+			p.claimReopenProbe(attempt.backend)
+		}
 		p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 		if p.captureStart == nil && (drainmodel.IsTrunkFixer(item.ItemID) || drainmodel.IsDisabledRepair(item.ItemID)) {
 			p.activeFixers = append(p.activeFixers, activeFixerClaim{
@@ -4628,6 +4675,63 @@ func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, r
 			pool = "desk"
 		}
 		p.claimCapSlot(backend, seat, lane, itemID, pool, runKey)
+	}
+}
+
+func decisionProbeBackends(d Decision) []string {
+	nodes := ParallelNodes(d)
+	var backends []string
+	for _, n := range nodes {
+		if CommandStage(n) || n.RunRequest == nil {
+			continue
+		}
+		b := n.RunRequest.Backend
+		if b != "" && b != "command" {
+			backends = append(backends, b)
+		}
+	}
+	return backends
+}
+
+func (p *planner) reopenGateHoldForDecision(d Decision) (string, bool) {
+	if len(p.reopenSlots) == 0 {
+		return "", false
+	}
+	counts := map[string]int{}
+	for _, b := range decisionProbeBackends(d) {
+		counts[b]++
+		if slots, gated := p.reopenSlots[b]; gated && counts[b] > slots {
+			return b, true
+		}
+	}
+	return "", false
+}
+
+func (p *planner) claimReopenProbesForDecision(d Decision) {
+	if p.captureStart != nil || len(p.reopenSlots) == 0 {
+		return
+	}
+	for _, b := range decisionProbeBackends(d) {
+		if slots, gated := p.reopenSlots[b]; gated && slots > 0 {
+			p.reopenSlots[b] = slots - 1
+		}
+	}
+}
+
+func (p *planner) reopenGateHeld(backend string) bool {
+	if backend == "" || len(p.reopenSlots) == 0 {
+		return false
+	}
+	slots, gated := p.reopenSlots[backend]
+	return gated && slots <= 0
+}
+
+func (p *planner) claimReopenProbe(backend string) {
+	if p.captureStart != nil || backend == "" || len(p.reopenSlots) == 0 {
+		return
+	}
+	if slots, gated := p.reopenSlots[backend]; gated && slots > 0 {
+		p.reopenSlots[backend] = slots - 1
 	}
 }
 

@@ -294,6 +294,7 @@ func (l *Loop) runCoordinatedLaunch(ctx context.Context, itemID, runID string, w
 
 	launchCtx, startHandoff := l.beginStartHandoff(ctx, work.Decision)
 	if err := l.launchStagedRun(launchCtx, work.Decision, l.cfg.Now().UTC(), nil, result); err != nil {
+		l.cancelDecisionProbes(work.Decision)
 		finishStartHandoff(launchCtx)
 		l.reportStageLaunchError(ctx, work.Decision, err)
 		return

@@ -420,7 +420,14 @@ func (l *Loop) runParallel(ctx context.Context, d Decision, result *LoopResult, 
 				}
 				req := *node.RunRequest
 				stampDecisionRequest(node, &req)
+				if req.Backend != "" && req.Backend != "command" {
+					l.scale.reopenRamp.MarkProbeRunning(req.Backend, req.RunID, l.cfg.Now().UTC())
+				}
 				finished, _, err := l.runRestartable(ctx, req)
+				if req.Backend != "" && req.Backend != "command" {
+					clean := err == nil && finished.State == run.StateExited && finished.ExitCode != nil && *finished.ExitCode == 0
+					l.scale.reopenRamp.ObserveProbeFinished(req.Backend, req.RunID, clean)
+				}
 				c.err = err
 				if err != nil {
 					return

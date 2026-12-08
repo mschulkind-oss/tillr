@@ -226,6 +226,11 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 	if d.Action == ActionJudge && l.coordinatorOwnsJudge(p.work) {
 		return "", nil
 	}
+	if isDispatch(d) {
+		if _, ok := l.scale.reopenRamp.AllowParallelDispatch(decisionProbeBackends(d), at); !ok {
+			return "", nil
+		}
+	}
 	answers, counts, err := passAnswers(plans)
 	if err != nil {
 		return "", err

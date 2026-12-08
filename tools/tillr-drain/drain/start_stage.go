@@ -291,18 +291,21 @@ func (l *Loop) runCoordinatedStage(ctx context.Context, itemID, runID string, wo
 	}()
 
 	stageCtx, startHandoff := l.beginStartHandoff(ctx, work.Decision)
-	ready, _, err := l.stageAssignedRun(stageCtx, work.Decision, work.BaseSHA, l.cfg.Now().UTC(), result)
+	ready, cancelled, err := l.stageAssignedRun(stageCtx, work.Decision, work.BaseSHA, l.cfg.Now().UTC(), result)
 	if ready != nil {
 		startHandoff.setDecision(*ready)
 	}
 	finishStartHandoff(stageCtx)
 	if err != nil {
+		l.cancelDecisionProbes(work.Decision)
 		l.reportStageLaunchError(ctx, work.Decision, err)
 		return
 	}
-	if ready != nil {
-		l.signalLaunchWake()
+	if cancelled || ready == nil {
+		l.cancelDecisionProbes(work.Decision)
+		return
 	}
+	l.signalLaunchWake()
 }
 
 // stageAssignedRun performs Step 1 for one assigned run: acquires the

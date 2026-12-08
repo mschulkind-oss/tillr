@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -987,6 +988,8 @@ type runCompletion struct {
 	id          string
 	itemID      string
 	laneID      string
+	backend     string
+	cleanExit   bool
 	step        string
 	commandStep bool
 	outcome     laneOutcome
@@ -1219,7 +1222,12 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
 		_, isLaneStager := l.cfg.Stage.(*LaneStager)
 		_, isProcessSteps := l.cfg.Steps.(*ProcessSteps)
-		tick = Pass{ExamineItem: onlyItem, SessionID: l.currentSessionID(), OwnerMigration: l.ownerMigrationItem != "", LoopHolds: loopHolds, StartRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), BaseReplaysInFlight: replaysInFlight, TrunkProofInFlight: proofInFlight, Build: l.plannerBuild(), Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv}
+		shut, err := readQuotaShutBackends(r, at, l.cfg.Policy)
+		if err != nil {
+			return err
+		}
+		l.scale.reopenRamp.ObserveShut(shut, at)
+		tick = Pass{ExamineItem: onlyItem, SessionID: l.currentSessionID(), OwnerMigration: l.ownerMigrationItem != "", LoopHolds: loopHolds, StartRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), BaseReplaysInFlight: replaysInFlight, TrunkProofInFlight: proofInFlight, Build: l.plannerBuild(), Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv, ReopenGate: l.scale.reopenRamp.Snapshot()}
 		if refs != nil && refs.PurePass {
 			tick.DocPrereqs = l.cachedDocPrereqs()
 		}
@@ -2531,15 +2539,25 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err != nil {
 				return err
 			}
-			if err := l.claimParallelWithWorks(tx, &d, works, designHistory, shut); err != nil {
+			seatShut := shut
+			if blocked := l.scale.reopenRamp.BlockedBackends(at); len(blocked) > 0 {
+				seatShut = maps.Clone(shut)
+				if seatShut == nil {
+					seatShut = map[string]bool{}
+				}
+				for b := range blocked {
+					seatShut[b] = true
+				}
+			}
+			if err := l.claimParallelWithWorks(tx, &d, works, designHistory, seatShut); err != nil {
 				return err
 			}
-			if d.DesignContinuationFrom != "" && d.RunRequest.SessionTurn && shut[d.RunRequest.Backend] {
+			if d.DesignContinuationFrom != "" && d.RunRequest.SessionTurn && seatShut[d.RunRequest.Backend] {
 				return errSeatWindowClosed
 			}
 			nodes := parallelNodes(d)
 			for i := range nodes {
-				ok, err := selectSeatDispatch(tx, &nodes[i], l.cfg.Policy, shut, at)
+				ok, err := selectSeatDispatch(tx, &nodes[i], l.cfg.Policy, seatShut, at)
 				if err != nil {
 					return err
 				}
@@ -2549,6 +2567,25 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			d = nodes[0]
 			d.Parallel = nodes[1:]
+			var probeBackends []string
+			for _, node := range nodes {
+				if commandStage(node) || node.RunRequest == nil || node.RunRequest.Backend == "" || node.RunRequest.Backend == "command" {
+					continue
+				}
+				if len(d.Parallel) > 0 {
+					rec, err := terminalRecord(tx.Reader(), node.RunRequest.RunID)
+					if err != nil {
+						return err
+					}
+					if rec != nil {
+						continue
+					}
+				}
+				probeBackends = append(probeBackends, node.RunRequest.Backend)
+			}
+			if _, ok := l.scale.reopenRamp.AllowParallelDispatch(probeBackends, at); !ok {
+				return errSeatWindowClosed
+			}
 			if err := recordWorkflowSelection(tx, d); err != nil {
 				return err
 			}
@@ -2954,6 +2991,9 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 	// wait: ProcessSteps.Run never signals the run face on cancellation, and the
 	// next loop settles the run from its terminal record.
 	id := d.RunRequest.RunID
+	if len(d.Parallel) == 0 && d.RunRequest != nil && d.RunRequest.Backend != "" && d.RunRequest.Backend != "command" {
+		l.scale.reopenRamp.MarkProbeRunning(d.RunRequest.Backend, id, at)
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	l.mu.Lock()
 	l.markStepActive(d.ItemID, id)
@@ -3089,6 +3129,7 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 		}
 		completion.outcome.err = err
 		completion.detail = local.Detail
+		workerCleanExit := err == nil && completion.outcome.stop == "" && record.State == run.StateExited && record.ExitCode != nil && *record.ExitCode == 0
 		if local.StopStep != "" {
 			completion.step = local.StopStep
 		}
@@ -3108,6 +3149,10 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 		if !l.isExamineCoordinatorActive() && handoff && err == nil && completion.outcome.stop == "" && (parallelReady || answered) && l.shouldExamineInline(runCtx, d) {
 			l.examineWorkerEnd(runCtx, d, watched, &completion)
 		}
+		if d.RunRequest != nil {
+			completion.backend = d.RunRequest.Backend
+		}
+		completion.cleanExit = workerCleanExit
 		l.sendCompletion(ctx, completion)
 	}()
 }
@@ -3127,6 +3172,9 @@ func (l *Loop) takeCompletion(c runCompletion, result *LoopResult) (string, erro
 		}
 	}
 	l.mu.Unlock()
+	if c.id != "" && !c.fromCoordinator() {
+		l.scale.reopenRamp.ObserveProbeFinished(c.backend, c.id, c.cleanExit)
+	}
 	l.untrackRunEditRevision(c.id)
 	if c.dispatchTiming != nil {
 		l.countGeneration(result, c.timing.TickID)
@@ -3619,6 +3667,18 @@ plans:
 			// return so the loop backs off before re-dispatching.
 			return "", nil
 		}
+		if d.Action == ActionDispatch || d.Action == ActionRetry {
+			if blockedBackend, ok := l.scale.reopenRamp.AllowParallelDispatch(decisionProbeBackends(d), at); !ok {
+				d.Action = ActionHold
+				d.Reason = ReasonAgentLimit
+				d.DeferredBy = "reopen-probe:" + blockedBackend
+				d.RunRequest = nil
+				d.Parallel = nil
+				plans[i].decision = d
+				holds = append(holds, d)
+				continue
+			}
+		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && d.RunRequest != nil {
 			passClaims[d.RunRequest.RunID] = true
 		}
@@ -3981,12 +4041,14 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 			base = work.BaseSHA
 			d = work.Decision
 		}
+		l.reserveDecisionProbes(d)
 		if l.isStageCoordinatorActive() {
 			l.signalStageWake()
 			return false, false, nil
 		}
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
 		if stageErr != nil {
+			l.cancelDecisionProbes(d)
 			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || isStoreBusyError(stageErr) {
 				result.StopItemID, result.StopStep = d.ItemID, "stage"
 				return false, false, stageErr
@@ -3997,6 +4059,9 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 			}
 			_ = l.cancelStagingIfNotReplaced(ctx, d)
 			return true, false, nil
+		}
+		if cancelled {
+			l.cancelDecisionProbes(d)
 		}
 		return cancelled, false, nil
 	case ActionSettle, ActionJudge:

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/reopenramp"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr/event"
@@ -145,9 +146,45 @@ func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll 
 // scaleState is the loop's live-scale state: the saved express target, the target each
 // pool last acknowledged, and the gate that serializes scale-pause resumes.
 type scaleState struct {
-	express atomic.Pointer[int]
-	mu      sync.Mutex
-	acked   map[string]int
+	express    atomic.Pointer[int]
+	mu         sync.Mutex
+	acked      map[string]int
+	reopenRamp reopenramp.Tracker
+}
+
+func decisionProbeBackends(d Decision) []string {
+	var backends []string
+	for _, node := range parallelNodes(d) {
+		if commandStage(node) || node.RunRequest == nil {
+			continue
+		}
+		if b := node.RunRequest.Backend; b != "" && b != "command" {
+			backends = append(backends, b)
+		}
+	}
+	return backends
+}
+
+func (l *Loop) reserveDecisionProbes(d Decision) {
+	for _, node := range parallelNodes(d) {
+		if commandStage(node) || node.RunRequest == nil {
+			continue
+		}
+		if b := node.RunRequest.Backend; b != "" && b != "command" {
+			l.scale.reopenRamp.ReserveProbe(b, node.RunRequest.RunID)
+		}
+	}
+}
+
+func (l *Loop) cancelDecisionProbes(d Decision) {
+	for _, node := range parallelNodes(d) {
+		if node.RunRequest == nil {
+			continue
+		}
+		if b := node.RunRequest.Backend; b != "" && b != "command" {
+			l.scale.reopenRamp.CancelProbe(b, node.RunRequest.RunID)
+		}
+	}
 }
 
 // lanes returns the immutable set of currently offered lanes, not the set of all

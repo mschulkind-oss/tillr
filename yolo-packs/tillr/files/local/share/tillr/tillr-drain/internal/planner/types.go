@@ -119,6 +119,7 @@ type Pass struct {
 	DiagnosisProbeCache *diagnosis.ProbeCache                           `json:"-"`
 	EnableTier1Probes   bool                                            `json:"-"`
 	GetEnv              func(string) string                             `json:"-"`
+	ReopenGate          map[string]int                                  `json:"-"`
 	MaxDispatches       *int                                            `json:"max_dispatches"`
 	PolicyRef           string                                          `json:"policy_ref"`
 }
