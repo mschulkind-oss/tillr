@@ -4808,13 +4808,29 @@ func (p *planner) claimMechanicAgentSlot(isCommand bool, lane, runKey string) {
 	p.activeMechanicAgents[runKey] = lane
 }
 
+func (p *planner) ordinaryAgentLimit() int {
+	limit := p.RunningAgentLimit
+	if p.Tick.ItemWorktrees && limit == 0 && p.Tick.AvailableLanes != nil {
+		limit = ordinaryLaneCount(*p.Tick.AvailableLanes)
+	}
+	return limit
+}
+
 func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) bool {
 	if p.expressCapped(express, isCommand) {
 		if runKey != "" && p.ActiveExpressAgents[runKey] != "" {
 			return true
 		}
-		if len(p.ActiveExpressAgents) < p.Tick.ExpressLimit {
-			return true
+		if p.Tick.ExpressLimit > 0 {
+			if len(p.ActiveExpressAgents) < p.Tick.ExpressLimit {
+				return true
+			}
+			// Express capacity is bonus capacity on top of ordinary_lanes (OQ-QB3):
+			// when ordinary lanes have idle slots, allow express work to use them
+			// up to ordinaryLimit + ExpressLimit combined.
+			if len(p.ActiveOrdinaryAgents)+len(p.ActiveExpressAgents) < p.ordinaryAgentLimit()+p.Tick.ExpressLimit {
+				return true
+			}
 		}
 		p.LaneShort = true
 		p.lastCapHold = fmt.Sprintf("express pool cap (%d/%d)", len(p.ActiveExpressAgents), p.Tick.ExpressLimit)
@@ -4827,10 +4843,7 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 	if runKey != "" && p.ActiveOrdinaryAgents[runKey] != "" {
 		return true
 	}
-	limit := p.RunningAgentLimit
-	if p.Tick.ItemWorktrees && limit == 0 && p.Tick.AvailableLanes != nil {
-		limit = ordinaryLaneCount(*p.Tick.AvailableLanes)
-	}
+	limit := p.ordinaryAgentLimit()
 	if len(p.ActiveOrdinaryAgents) < limit {
 		return true
 	}

@@ -70,7 +70,7 @@ func traceFace(args []string, out io.Writer) int {
 		}
 		return record.ExitInternal
 	}
-	var body any
+	var runData []traceRunStoreData
 	var fail *apiFailure
 	err := s.store.ReadTx(ctx, func(r *store.Reader) error {
 		runs, err := selectTraceRuns(r, *runID, *itemID, *passID)
@@ -81,8 +81,15 @@ func traceFace(args []string, out io.Writer) int {
 			fail = runNotFound(*runID + *itemID + *passID)
 			return nil
 		}
-		body, err = s.exportTrace(r, runs, *format)
-		return err
+		runData = make([]traceRunStoreData, 0, len(runs))
+		for _, run := range runs {
+			d, err := readTraceRunStoreData(r, run)
+			if err != nil {
+				return err
+			}
+			runData = append(runData, d)
+		}
+		return nil
 	})
 	if err != nil {
 		return exitFor(err)
@@ -90,6 +97,11 @@ func traceFace(args []string, out io.Writer) int {
 	if fail != nil {
 		fmt.Fprintf(os.Stderr, "tillr-view: %s\n", fail.Error.Message)
 		return record.ExitNegative
+	}
+	// Run tillr-trace subprocesses after ReadTx has closed so state.db-wal is never pinned.
+	body, err := s.exportTraceData(runData, *format)
+	if err != nil {
+		return exitFor(err)
 	}
 	if err := json.NewEncoder(out).Encode(body); err != nil {
 		return exitFor(err)
@@ -163,14 +175,28 @@ func tracePass(r *store.Reader, runID string) (string, error) {
 	return time.UnixMilli(ms).UTC().Format("20060102T150405Z"), nil
 }
 
-// runSpans is shared by the waterfall and exports. The store's gate measurements
-// supplement the run's recorded observations; their exact nanoseconds must not round-trip via ms.
-func (s *server) runSpans(r *store.Reader, run storeRun) ([]span, error) {
-	spans := s.obs.timeline(run)
+type traceRunStoreData struct {
+	run   storeRun
+	gates []storeGateSpan
+	pass  string
+}
+
+func readTraceRunStoreData(r *store.Reader, run storeRun) (traceRunStoreData, error) {
 	gates, err := readGateSpans(r, run.RunID)
 	if err != nil {
-		return nil, err
+		return traceRunStoreData{}, err
 	}
+	pass, err := tracePass(r, run.RunID)
+	if err != nil {
+		return traceRunStoreData{}, err
+	}
+	return traceRunStoreData{run: run, gates: gates, pass: pass}, nil
+}
+
+// buildRunSpans merges tillr-trace timeline spans (subprocess I/O) with gate spans
+// read beforehand inside ReadTx.
+func (s *server) buildRunSpans(run storeRun, gates []storeGateSpan) []span {
+	spans := s.obs.timeline(run)
 	for _, g := range gates {
 		parent := g.ParentSpanID
 		start, end := g.StartUnixNano/1e6, g.EndUnixNano/1e6
@@ -187,10 +213,24 @@ func (s *server) runSpans(r *store.Reader, run storeRun) ([]span, error) {
 			EndUnixNano: strconv.FormatInt(g.EndUnixNano, 10), AttributesJSON: g.AttributesJSON,
 			TSSource: "store", EpistemicState: stateObserved})
 	}
-	return spans, nil
+	return spans
 }
 
-func (s *server) tracePayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+// runSpans is shared by tests and callers outside ReadTx.
+func (s *server) runSpans(r *store.Reader, run storeRun) ([]span, error) {
+	gates, err := readGateSpans(r, run.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildRunSpans(run, gates), nil
+}
+
+type traceTxState struct {
+	format string
+	data   traceRunStoreData
+}
+
+func (s *server) traceRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	format := req.URL.Query().Get("format")
 	if format == "" {
 		format = "otlp-json"
@@ -206,7 +246,16 @@ func (s *server) tracePayload(r *store.Reader, req *http.Request) (any, *apiFail
 	if !found {
 		return nil, runNotFound(id)
 	}
-	body, err := s.exportTrace(r, []storeRun{run}, format)
+	data, err := readTraceRunStoreData(r, run)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	return &traceTxState{format: format, data: data}, nil
+}
+
+func (s *server) tracePost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*traceTxState)
+	body, err := s.exportTraceData([]traceRunStoreData{st.data}, st.format)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -353,19 +402,13 @@ func exportSpans(run storeRun, pass string, spans []span) ([]exportSpan, error) 
 	return out, nil
 }
 
-func (s *server) exportTrace(r *store.Reader, runs []storeRun, format string) (any, error) {
+func (s *server) exportTraceData(runData []traceRunStoreData, format string) (any, error) {
 	resources := []any{}
 	events := []any{}
-	for n, run := range runs {
-		spans, err := s.runSpans(r, run)
-		if err != nil {
-			return nil, err
-		}
-		pass, err := tracePass(r, run.RunID)
-		if err != nil {
-			return nil, err
-		}
-		normalized, err := exportSpans(run, pass, spans)
+	for n, d := range runData {
+		run := d.run
+		spans := s.buildRunSpans(run, d.gates)
+		normalized, err := exportSpans(run, d.pass, spans)
 		if err != nil {
 			return nil, err
 		}

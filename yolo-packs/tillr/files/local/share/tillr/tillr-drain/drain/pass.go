@@ -2325,7 +2325,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					} else if hasTargetRow && targetRow.Express && l.cfg.ItemWorktrees {
 						expressLimit, expressLimitSet := l.expressAgentLimit()
 						if expressLimit > 0 || expressLimitSet {
-							expressActive, err := collectActiveExpressAgents(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
+							expressByID := expressByIDFromRows(items)
+							expressActive, err := collectActiveExpressAgents(tx.Reader(), at, works, designHistory, expressByID)
 							if err != nil {
 								return err
 							}
@@ -2334,11 +2335,28 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 								return err
 							}
 							if needed > 0 && len(expressActive)+needed > expressLimit {
-								waitingOn := activeOrdinaryAgentSummary(expressActive)
-								if waitingOn == "" {
-									waitingOn = "a running express agent to finish"
+								exceeded := true
+								// Express capacity is bonus capacity on top of ordinary_lanes (OQ-QB3):
+								// when expressLimit > 0 and ordinary lanes have idle slots, allow express
+								// work to use them up to ordinaryLimit + expressLimit combined. An explicit
+								// expressLimit == 0 (expressLimitSet == true) still stops new express starts.
+								if expressLimit > 0 {
+									ordinary, _, err := collectActiveAgentPools(tx.Reader(), at, works, designHistory, expressByID)
+									if err != nil {
+										return err
+									}
+									ordinaryLimit := ordinaryLaneCount(l.rotationLanes())
+									if len(ordinary)+len(expressActive)+needed <= ordinaryLimit+expressLimit {
+										exceeded = false
+									}
 								}
-								return decline(ReasonAgentLimit, waitingOn)
+								if exceeded {
+									waitingOn := activeOrdinaryAgentSummary(expressActive)
+									if waitingOn == "" {
+										waitingOn = "a running express agent to finish"
+									}
+									return decline(ReasonAgentLimit, waitingOn)
+								}
 							}
 						}
 					}

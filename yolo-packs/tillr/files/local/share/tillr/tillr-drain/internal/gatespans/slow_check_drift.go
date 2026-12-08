@@ -249,12 +249,24 @@ func EvaluateSlowCheckDrift(ctx context.Context, root, storePath, runID string, 
 		latestObs := obs[0]
 		profileBytes, checkProf := loadSlownessProfileSnapshot(ctx, root, storePath, latestObs.runID, obs, checkID, budget, now)
 
-		itemID, err := fileOrRefreshSlowCheck(ctx, s, root, checkID, latestObs.runID, effectiveOver, len(obs), budget, checkProf, profileBytes, prioritize, nil, now)
-		if err != nil {
-			return affectedItems, err
+		slices := planCheckSlowSlices(root, checkID, checkProf, profileBytes)
+		if len(slices) > 1 || (len(slices) == 1 && slices[0].SliceKind != "") {
+			hasOpenLegacy, err := hasOpenSlowCheckBase(ctx, s, SlowCheckBaseID(checkID))
+			if err != nil {
+				return affectedItems, err
+			}
+			if hasOpenLegacy {
+				slices = []slowCheckSlice{fallbackSlowCheckSlice(checkID, nil, checkProf, profileBytes)}
+			}
 		}
-		if itemID != "" {
-			affectedItems = append(affectedItems, itemID)
+		for _, sl := range slices {
+			itemID, err := fileOrRefreshSlowCheckSlice(ctx, s, root, checkID, latestObs.runID, effectiveOver, len(obs), budget, sl, prioritize, now)
+			if err != nil {
+				return affectedItems, err
+			}
+			if itemID != "" {
+				affectedItems = append(affectedItems, itemID)
+			}
 		}
 	}
 
@@ -478,12 +490,24 @@ func evaluateOverBudgetPackages(
 		if dirRel := resolvePackageDirRel(root, pkg); dirRel != "" {
 			allowedPaths = []string{dirRel}
 		}
-		itemID, err := fileOrRefreshSlowCheck(ctx, s, root, pkg, runID, 1, 1, budget, cp, profBytes, true, allowedPaths, now)
-		if err != nil {
-			return filed, err
+		slices := planPackageSlowSlices(root, pkg, entries, topN, allowedPaths, cp, profBytes)
+		if len(slices) > 1 || (len(slices) == 1 && slices[0].SliceKind != "") {
+			hasOpenLegacy, err := hasOpenSlowCheckBase(ctx, s, SlowCheckBaseID(pkg))
+			if err != nil {
+				return filed, err
+			}
+			if hasOpenLegacy {
+				slices = []slowCheckSlice{fallbackSlowCheckSlice(pkg, allowedPaths, cp, profBytes)}
+			}
 		}
-		if itemID != "" {
-			filed = append(filed, itemID)
+		for _, sl := range slices {
+			itemID, err := fileOrRefreshSlowCheckSlice(ctx, s, root, pkg, runID, 1, 1, budget, sl, true, now)
+			if err != nil {
+				return filed, err
+			}
+			if itemID != "" {
+				filed = append(filed, itemID)
+			}
 		}
 	}
 	return filed, nil
@@ -514,19 +538,24 @@ func writeAtomicFile(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-func fileOrRefreshSlowCheck(
+func fileOrRefreshSlowCheckSlice(
 	ctx context.Context,
 	s *store.Store,
 	root, checkID, latestRunID string,
 	overCount, windowCount int,
 	budget testbudgets.CheckBudget,
-	checkProf SlownessCheckProfile,
-	profileBytes []byte,
+	slice slowCheckSlice,
 	prioritize bool,
-	allowedPaths []string,
 	now time.Time,
 ) (string, error) {
-	baseID := SlowCheckBaseID(checkID)
+	baseID := slice.BaseID
+	if baseID == "" {
+		baseID = SlowCheckBaseID(checkID)
+	}
+	title := slice.Title
+	if title == "" {
+		title = fmt.Sprintf("speed up slow check `%s`", checkID)
+	}
 	var resultID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		declared, err := definition.ForReader(tx.Reader())
@@ -567,10 +596,10 @@ func fileOrRefreshSlowCheck(
 			resultID = openID
 			relProfile := filepath.ToSlash(filepath.Join(drainmodel.TillrDir, "profiles", openID+".json"))
 			absProfile := filepath.Join(root, filepath.FromSlash(relProfile))
-			if err := writeAtomicFile(absProfile, profileBytes); err != nil {
+			if err := writeAtomicFile(absProfile, slice.ProfileBytes); err != nil {
 				return err
 			}
-			payload, err := json.Marshal(map[string]any{
+			logPayload := map[string]any{
 				"slow_check_item":  openID,
 				"check_id":         checkID,
 				"run_id":           latestRunID,
@@ -578,7 +607,12 @@ func fileOrRefreshSlowCheck(
 				"over_target_runs": overCount,
 				"window_runs":      windowCount,
 				"check_logs":       map[string]string{checkID: relProfile},
-			})
+			}
+			if slice.SliceKind != "" {
+				logPayload["slice_kind"] = slice.SliceKind
+				logPayload["slice_target"] = slice.SliceTarget
+			}
+			payload, err := json.Marshal(logPayload)
 			if err != nil {
 				return err
 			}
@@ -599,7 +633,7 @@ func fileOrRefreshSlowCheck(
 		resultID = nextID
 		relProfile := filepath.ToSlash(filepath.Join(drainmodel.TillrDir, "profiles", nextID+".json"))
 		absProfile := filepath.Join(root, filepath.FromSlash(relProfile))
-		if err := writeAtomicFile(absProfile, profileBytes); err != nil {
+		if err := writeAtomicFile(absProfile, slice.ProfileBytes); err != nil {
 			return err
 		}
 
@@ -607,13 +641,14 @@ func fileOrRefreshSlowCheck(
 		if prioritize {
 			rank = "000"
 		}
+		allowedPaths := slice.AllowedPaths
 		if allowedPaths == nil {
 			allowedPaths = []string{}
 		}
-		criteriaText := formatSlowCheckCriteria(checkID, relProfile, overCount, windowCount, budget, checkProf)
+		criteriaText := formatSlowCheckCriteria(checkID, relProfile, overCount, windowCount, budget, slice)
 		payload, err := json.Marshal(map[string]any{
 			"item_id":       nextID,
-			"title":         fmt.Sprintf("speed up slow check `%s`", checkID),
+			"title":         title,
 			"state":         drainmodel.StateInQueue,
 			"blocked_by":    []string{},
 			"rank":          rank,
@@ -646,8 +681,9 @@ func formatSlowCheckCriteria(
 	checkID, _ string,
 	overCount, windowCount int,
 	budget testbudgets.CheckBudget,
-	prof SlownessCheckProfile,
+	slice slowCheckSlice,
 ) string {
+	prof := slice.Profile
 	var targets []string
 	if budget.CPUBudgetMS != nil {
 		targets = append(targets, fmt.Sprintf("cpu_budget_ms=%d", *budget.CPUBudgetMS))
@@ -696,18 +732,58 @@ func formatSlowCheckCriteria(
 		findingsStr = strings.Join(findings, "; ")
 	}
 
-	return fmt.Sprintf(
-		"Reduce check `%s` below its test-budget targets (%s); exceeded target on %d/%d executed runs. "+
-			"The full slowness profile is staged in this run's scratch directory and named under Facts carried; "+
-			"verify each speedup with a targeted `go test -json -run <pattern>` on the slow tests listed here (lanes do not run whole suites).\n"+
-			"- Top slow tests: %s\n"+
-			"- Redundant builds: %s\n"+
-			"- Structural findings: %s",
-		checkID, strings.Join(targets, ", "), overCount, windowCount,
-		topTestsStr,
-		buildsStr,
-		findingsStr,
-	)
+	switch slice.SliceKind {
+	case SlowCheckSliceKindTest:
+		testName := slice.SliceTarget
+		var elapsedMS int64
+		if len(prof.TopTests) > 0 {
+			testName = prof.TopTests[0].Test
+			elapsedMS = prof.TopTests[0].ElapsedMS
+		}
+		return fmt.Sprintf(
+			"Speed up slow test `%s` (%dms) in `%s` toward its test-budget targets (%s); exceeded target on %d/%d executed runs. "+
+				"Scope this change strictly to `%s` and its direct test helpers so it lands independently; do not refactor unrelated tests or packages. "+
+				"The scoped slowness profile is staged in this run's scratch directory and named under Facts carried; "+
+				"verify the speedup with a targeted `go test -json -run '%s'` on this test (lanes do not run whole suites).\n"+
+				"- Top slow tests: %s\n"+
+				"- Redundant builds: %s\n"+
+				"- Structural findings: %s",
+			testName, elapsedMS, checkID, strings.Join(targets, ", "), overCount, windowCount,
+			testName,
+			goTestRunPattern(testName),
+			topTestsStr,
+			buildsStr,
+			findingsStr,
+		)
+	case SlowCheckSliceKindPackage:
+		return fmt.Sprintf(
+			"Reduce slowness in package `%s` for check `%s` toward its test-budget targets (%s); exceeded target on %d/%d executed runs. "+
+				"Scope this change strictly to `%s` so it lands independently; do not refactor unrelated packages. "+
+				"The scoped slowness profile is staged in this run's scratch directory and named under Facts carried; "+
+				"verify each speedup with a targeted `go test -json -run <pattern>` on the slow tests listed here (lanes do not run whole suites).\n"+
+				"- Top slow tests: %s\n"+
+				"- Redundant builds: %s\n"+
+				"- Structural findings: %s",
+			slice.SliceTarget, checkID, strings.Join(targets, ", "), overCount, windowCount,
+			slice.SliceTarget,
+			topTestsStr,
+			buildsStr,
+			findingsStr,
+		)
+	default:
+		return fmt.Sprintf(
+			"Reduce check `%s` below its test-budget targets (%s); exceeded target on %d/%d executed runs. "+
+				"The full slowness profile is staged in this run's scratch directory and named under Facts carried; "+
+				"verify each speedup with a targeted `go test -json -run <pattern>` on the slow tests listed here (lanes do not run whole suites).\n"+
+				"- Top slow tests: %s\n"+
+				"- Redundant builds: %s\n"+
+				"- Structural findings: %s",
+			checkID, strings.Join(targets, ", "), overCount, windowCount,
+			topTestsStr,
+			buildsStr,
+			findingsStr,
+		)
+	}
 }
 
 // StageSlowProfile copies <root>/.tillr/profiles/<itemID>.json into durableDir for a

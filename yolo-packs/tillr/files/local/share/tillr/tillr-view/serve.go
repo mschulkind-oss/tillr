@@ -434,26 +434,26 @@ func (s *server) close() {
 // route is a GET: this face has no write path to expose.
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/snapshot", arrival(s.get(s.snapshotPayload)))
-	mux.HandleFunc("GET /api/v1/control-room", arrival(s.vantage.prefetchAsync(s.get(s.controlRoomPayload))))
+	mux.HandleFunc("GET /api/v1/snapshot", arrival(s.getPost(s.snapshotRead, s.snapshotPost)))
+	mux.HandleFunc("GET /api/v1/control-room", arrival(s.vantage.prefetchAsync(s.getPost(s.controlRoomRead, s.controlRoomPost))))
 	mux.HandleFunc("POST /api/v1/items/{id}/place", s.placeHandler)
 	mux.HandleFunc("POST /api/v1/ideas", s.ideaHandler)
 	mux.HandleFunc("POST /api/v1/items/{id}/question-wait", s.questionWaitHandler)
 	mux.HandleFunc("GET /api/v1/roadmap", arrival(s.vantage.prefetchAsync(s.get(s.roadmapPayload))))
 	// No index prefetch: a recorded pass needs none, and the planner fallback asks for it itself.
 	mux.HandleFunc("GET /api/v1/why", s.getOutsideTx(s.whyPayload))
-	mux.HandleFunc("GET /api/v1/waiting", arrival(s.vantage.prefetchAsync(s.get(s.waitingPayload))))
+	mux.HandleFunc("GET /api/v1/waiting", arrival(s.vantage.prefetchAsync(s.getPost(s.waitingRead, s.waitingPost))))
 	mux.HandleFunc("GET /api/v1/passes", arrival(s.get(s.passesPayload)))
 	mux.HandleFunc("GET /api/v1/landings", s.get(s.landingsPayload))
-	mux.HandleFunc("GET /api/v1/disabled-tests", s.get(s.disabledTestsPayload))
+	mux.HandleFunc("GET /api/v1/disabled-tests", s.getPost(s.disabledTestsRead, s.disabledTestsPost))
 	mux.HandleFunc("GET /api/v1/lanes", arrival(s.get(s.lanesPayload)))
-	mux.HandleFunc("GET /api/v1/running-work", arrival(s.get(s.runningWorkRoutePayload)))
+	mux.HandleFunc("GET /api/v1/running-work", arrival(s.getPost(s.runningWorkRouteRead, s.runningWorkRoutePost)))
 	mux.HandleFunc("GET /api/v1/landings/{id}", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/perf/checks", s.get(s.performanceChecksPayload))
 	mux.HandleFunc("GET /api/v1/perf/items", s.get(s.performanceItemsPayload))
 	mux.HandleFunc("GET /api/v1/perf/cpu", s.get(s.performanceCPUPayload))
 	mux.HandleFunc("GET /api/v1/checks/{id}", s.get(s.checkExecutionsPayload))
-	mux.HandleFunc("GET /api/v1/items/{id}", s.vantage.prefetch(s.get(s.itemPayload)))
+	mux.HandleFunc("GET /api/v1/items/{id}", s.vantage.prefetch(s.getPost(s.itemRead, s.itemPost)))
 	mux.HandleFunc("GET /api/v1/alerts", s.get(s.alertsPayload))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", s.get(s.alertPayload))
 	mux.HandleFunc("GET /api/v1/audits", s.get(s.auditsPayload))
@@ -461,7 +461,7 @@ func (s *server) routes() http.Handler {
 	// a parse found, its path, and the section the item names. It carries no prose — the
 	// board does not render the document, and Vantage owns that rendering (design §8.3).
 	// It is a read of one file the store names, not a second source of truth.
-	mux.HandleFunc("GET /api/v1/items/{id}/doc", s.vantage.prefetch(s.get(s.documentPayload)))
+	mux.HandleFunc("GET /api/v1/items/{id}/doc", s.vantage.prefetch(s.getPost(s.documentRead, s.documentPost)))
 	mux.HandleFunc("GET /api/v1/items/{id}/detail", s.getOutsideTx(s.itemDetailPayload))
 	// The board's one place for the questions waiting on the owner: every item whose design
 	// document still asks something, with the question ids and the document each link is
@@ -473,17 +473,17 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/designs", s.get(s.designsPayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.get(s.runPayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}/exchanges", s.get(s.exchangesPayload))
-	mux.HandleFunc("GET /api/v1/runs/{id}/timeline", s.get(s.timelinePayload))
-	mux.HandleFunc("GET /api/v1/runs/{id}/trace", s.get(s.tracePayload))
+	mux.HandleFunc("GET /api/v1/runs/{id}/timeline", s.getPost(s.timelineRead, s.timelinePost))
+	mux.HandleFunc("GET /api/v1/runs/{id}/trace", s.getPost(s.traceRead, s.tracePost))
 	mux.HandleFunc("GET /api/v1/runs/{id}/gate", s.get(s.gatePayload))
-	mux.HandleFunc("GET /api/v1/runs/{id}/slow", s.get(s.slowPayload))
+	mux.HandleFunc("GET /api/v1/runs/{id}/slow", s.getPost(s.slowRead, s.slowPost))
 	// The transcript: what the run's own harness stream and subprocess record say it did,
 	// paged. It is not in the snapshot for the same reason it is paged at all — a run's log
 	// is megabytes — and the single-entry child answers one entry of it whole, which is what
 	// a truncated body points at.
-	mux.HandleFunc("GET /api/v1/runs/{id}/transcript", s.get(s.transcriptPayload))
-	mux.HandleFunc("GET /api/v1/runs/{id}/transcript/{seq}", s.get(s.transcriptEntryPayload))
-	mux.HandleFunc("GET /api/v1/runs/{id}/artifacts/{kind}", s.get(s.artifactPayload))
+	mux.HandleFunc("GET /api/v1/runs/{id}/transcript", s.getPost(s.transcriptRead, s.transcriptPost))
+	mux.HandleFunc("GET /api/v1/runs/{id}/transcript/{seq}", s.getPost(s.transcriptEntryRead, s.transcriptEntryPost))
+	mux.HandleFunc("GET /api/v1/runs/{id}/artifacts/{kind}", s.getPost(s.artifactRead, s.artifactPost))
 	// The admin browser: a read-only, schema-validated view of the store's own tables
 	// (admin.go). It takes no SQL from the client.
 	mux.HandleFunc("GET /api/v1/admin/tables", s.get(s.adminTablesPayload))
@@ -617,19 +617,30 @@ const statusClientClosed = 499
 // answer is wrapped in the cursor that transaction was taken at.
 type payloadFunc func(r *store.Reader, req *http.Request) (any, *apiFailure)
 
+// postTxFunc enriches a route's read-only SQLite result after the request's ReadTx has
+// closed, so git subprocesses, tillr-trace subprocesses, and slow filesystem reads never
+// hold a SQLite read snapshot open and pin the WAL.
+type postTxFunc func(data any, req *http.Request) (any, *apiFailure)
+
 // get wraps one payload in the snapshot envelope: the read transaction, the cursor and
 // the JSON. Pinning one ReadTx per request is what makes "the two items and their runs"
 // one moment rather than two (design §3.3).
-func (s *server) get(fn payloadFunc) http.HandlerFunc { return s.serveRead(fn, false) }
+func (s *server) get(fn payloadFunc) http.HandlerFunc { return s.serveRead(fn, nil, false) }
+
+// getPost runs readFn inside a short ReadTx, closes ReadTx immediately, and then runs
+// postFn outside the transaction for git, subprocess, or slow filesystem work.
+func (s *server) getPost(readFn payloadFunc, postFn postTxFunc) http.HandlerFunc {
+	return s.serveRead(readFn, postFn, false)
+}
 
 // getOutsideTx is get for a route whose answer is not read through this server's
 // transaction: /why, which the drain plans in its own process and its own pinned read. The
 // wrapper's transaction reads only the cursor and is closed before fn runs, so the planner's
 // few hundred milliseconds do not hold the server's one store connection (store.OpenRead)
 // and every other pane's read does not wait for them. fn is handed a nil Reader.
-func (s *server) getOutsideTx(fn payloadFunc) http.HandlerFunc { return s.serveRead(fn, true) }
+func (s *server) getOutsideTx(fn payloadFunc) http.HandlerFunc { return s.serveRead(fn, nil, true) }
 
-func (s *server) serveRead(fn payloadFunc, outside bool) http.HandlerFunc {
+func (s *server) serveRead(fn payloadFunc, postFn postTxFunc, outside bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		perfNow := time.Now
@@ -653,7 +664,6 @@ func (s *server) serveRead(fn payloadFunc, outside bool) http.HandlerFunc {
 				SchemaVersion:  s.schema,
 				EventHeadSeq:   head,
 				GeneratedAt:    time.Now().UTC(),
-				Build:          s.currentBuild(),
 				VantageBaseURL: s.vantageBase,
 			}
 			if !outside {
@@ -661,8 +671,12 @@ func (s *server) serveRead(fn payloadFunc, outside bool) http.HandlerFunc {
 			}
 			return nil
 		})
+		// Populate checkout freshness (which may shell out to git) after ReadTx closes.
+		cursor.Build = s.currentBuild()
 		if outside && err == nil {
 			data, fail = fn(nil, req)
+		} else if postFn != nil && err == nil && fail == nil {
+			data, fail = postFn(data, req)
 		}
 		// /why is planned in the drain process's own pinned read transaction.
 		// Its cursor belongs to that answer, not this earlier wrapper read.
@@ -1038,21 +1052,29 @@ func liveRuns(lanes []storeLane, known []storeRun, allocations map[string]alloca
 // store stamp, pre-cleaned JSON for the large invariant slices so polls do not re-strip or
 // re-encode them, and the clock-independent alarms the quota alarms are added to.
 type snapshotShared struct {
-	data        snapshotData
-	alarms      *alarms.Stored
-	counts      json.RawMessage
-	lanes       json.RawMessage
-	items       json.RawMessage
-	recentRuns  json.RawMessage
-	runningWork json.RawMessage
+	data               snapshotData
+	alarms             *alarms.Stored
+	counts             json.RawMessage
+	lanes              json.RawMessage
+	items              json.RawMessage
+	recentRuns         json.RawMessage
+	runningWorkSummary runningWorkSummary
+	runningWorkInUse   map[string]bool
 }
 
-// snapshotPayload is the initial screen load: the whole board as one moment. The board is
-// built once per store change and shared (shared.go); what depends on the request or on the
-// clock is added to a copy of it for each request: the sources (a stat), the live session
-// clocks, the quota alarms (the clock and the policy file) and the push summary (git refs,
-// shared apart).
-func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type snapshotTxState struct {
+	built          *snapshotShared
+	drain          drainSummary
+	activeAlarms   []alarms.Alarm
+	pushStamp      storeStamp
+	hasPushStamp   bool
+	storedPush     *pushSummary
+	storedHostedCI []hostedci.Target
+}
+
+// snapshotRead runs inside ReadTx to collect all SQLite state for /api/v1/snapshot
+// without running git subprocesses or filesystem stats.
+func (s *server) snapshotRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
 	if req != nil {
 		if rawNow := req.URL.Query().Get("now"); rawNow != "" {
@@ -1087,7 +1109,6 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	built := answer.(*snapshotShared)
 	drain := built.data.Drain
 	drain.Session = session
-	sources := s.sources()
 	policy, err := alarms.ReadPolicy(s.root, s.policyRef)
 	if err != nil {
 		return nil, unreadable(err)
@@ -1096,25 +1117,56 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	var pushVal *pushSummary
-	if built.data.Completes == "landing" {
-		pushed, fail := s.pushShare.get(req.Context(), r, "push", nil, func() shareBuild {
-			// The git reads belong to the answer, not to the request that happened to build it.
-			ctx := context.WithoutCancel(req.Context())
-			summary := readPushSummary(ctx, r, s.root)
-			deps, ok := pushRefDeps(s.root, summary)
-			return shareBuild{value: summary, deps: deps, uncached: !ok}
-		})
-		if fail != nil {
-			return nil, fail
-		}
-		pushVal = pushed.(*pushSummary)
+	st := &snapshotTxState{
+		built:        built,
+		drain:        drain,
+		activeAlarms: activeAlarms,
 	}
-	hostedCI, err := hostedci.Read(context.WithoutCancel(req.Context()), r, s.root)
+	if built.data.Completes == "landing" {
+		if stamp, serr := readStoreStamp(r); serr == nil {
+			st.pushStamp = stamp
+			st.hasPushStamp = true
+		}
+		st.storedPush = readPushSummaryStore(r)
+	}
+	st.storedHostedCI, err = readHostedCIStore(context.WithoutCancel(req.Context()), r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	cleanDrain, err := marshalClean(drain)
+	return st, nil
+}
+
+// snapshotPost finishes /api/v1/snapshot after ReadTx has closed, running git ref checks
+// for push summary and hosted CI without pinning state.db-wal.
+func (s *server) snapshotPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*snapshotTxState)
+	built := st.built
+	sources := s.sources()
+	var pushVal *pushSummary
+	if built.data.Completes == "landing" {
+		buildPush := func() shareBuild {
+			// The git reads belong to the answer, not to the request that happened to build it.
+			ctx := context.WithoutCancel(req.Context())
+			summary := fillPushSummaryGit(ctx, s.root, st.storedPush)
+			deps, ok := pushRefDeps(s.root, summary)
+			return shareBuild{value: summary, deps: deps, uncached: !ok}
+		}
+		if st.hasPushStamp {
+			pushed, fail := s.pushShare.getWithStamp(req.Context(), st.pushStamp, "push", nil, buildPush)
+			if fail != nil {
+				return nil, fail
+			}
+			pushVal = pushed.(*pushSummary)
+		} else {
+			out := buildPush()
+			if out.failure != nil {
+				return nil, out.failure
+			}
+			pushVal = out.value.(*pushSummary)
+		}
+	}
+	hostedCI := enrichHostedCI(context.WithoutCancel(req.Context()), s.root, st.storedHostedCI)
+	cleanDrain, err := marshalClean(st.drain)
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot drain summary: %v", err)
 	}
@@ -1126,6 +1178,14 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot finished_by_state: %v", err)
 	}
+	rwPayload := runningWorkPayload{Summary: built.runningWorkSummary}
+	if err := fillRunningWorkFS(&rwPayload, s.root, s.obs.laneRoot, built.runningWorkInUse, s.clock().UTC()); err != nil {
+		return nil, unreadable(err)
+	}
+	cleanRunningWork, err := marshalClean(rwPayload.Summary)
+	if err != nil {
+		return nil, failure(codeStoreUnreadable, "encoding snapshot running_work: %v", err)
+	}
 	wire := map[string]any{
 		"completes":         built.data.Completes,
 		"counts":            built.counts,
@@ -1134,7 +1194,7 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 		"items":             built.items,
 		"lanes":             built.lanes,
 		"recent_runs":       built.recentRuns,
-		"running_work":      built.runningWork,
+		"running_work":      cleanRunningWork,
 		"sources":           cleanSources,
 	}
 	if wire["needs_you"], err = marshalClean(built.data.NeedsYou); err != nil {
@@ -1143,8 +1203,8 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	if wire["draining"], err = marshalClean(built.data.Draining); err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot draining: %v", err)
 	}
-	if len(activeAlarms) > 0 {
-		cleanAlarms, err := marshalClean(activeAlarms)
+	if len(st.activeAlarms) > 0 {
+		cleanAlarms, err := marshalClean(st.activeAlarms)
 		if err != nil {
 			return nil, failure(codeStoreUnreadable, "encoding snapshot alarms: %v", err)
 		}
@@ -1582,7 +1642,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	rwPayload, err := buildRunningWorkWith(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, s.clock().UTC(), &runningWorkInputs{
+	rwPayload, rwInUse, err := buildRunningWorkStore(r, s.root, s.obs.laneRoot, s.obs.loopDir, session, s.clock().UTC(), &runningWorkInputs{
 		items:           items,
 		laneRows:        laneRows,
 		runs:            runs,
@@ -1593,18 +1653,15 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	runningWorkRaw, err := marshalClean(rwPayload.Summary)
-	if err != nil {
-		return nil, unreadable(err)
-	}
 	return &snapshotShared{
-		data:        out,
-		alarms:      stored,
-		counts:      countsRaw,
-		lanes:       lanesRaw,
-		items:       itemsRaw,
-		recentRuns:  recentRaw,
-		runningWork: runningWorkRaw,
+		data:               out,
+		alarms:             stored,
+		counts:             countsRaw,
+		lanes:              lanesRaw,
+		items:              itemsRaw,
+		recentRuns:         recentRaw,
+		runningWorkSummary: rwPayload.Summary,
+		runningWorkInUse:   rwInUse,
 	}, nil
 }
 
@@ -1712,11 +1769,16 @@ func documentAnchor(root, bodyRef, designDoc string) string {
 	return fragment
 }
 
-// documentPayload answers the design document the item names. Each refusal is its own code,
-// because a client tells four different situations apart to say anything useful: the item is
-// not there, the item names no document, the document is not there, or the document is
-// outside the root this face was given.
-func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type documentTxState struct {
+	id       string
+	item     storeItem
+	designer *designerView
+	linkPath string
+}
+
+// documentRead reads the item and its last designer inside ReadTx without touching the
+// design doc file or Vantage index.
+func (s *server) documentRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	it, found, err := readItem(r, id)
 	if err != nil {
@@ -1729,7 +1791,21 @@ func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiF
 		return nil, failure(codeNoDesignDoc,
 			"item %q names no design document: its criteria are the whole commitment", id)
 	}
-	raw, path, err := readDocument(s.root, it.DesignDoc)
+	linkPath := documentLinkPath(s.root, filepath.Join(s.root, it.DesignDoc))
+	if filepath.IsAbs(it.DesignDoc) {
+		linkPath = documentLinkPath(s.root, it.DesignDoc)
+	}
+	designer, err := readLastDesigner(r, linkPath)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	return &documentTxState{id: id, item: it, designer: designer, linkPath: linkPath}, nil
+}
+
+// documentPost reads the design document and Vantage questions outside ReadTx.
+func (s *server) documentPost(rawState any, req *http.Request) (any, *apiFailure) {
+	st := rawState.(*documentTxState)
+	raw, path, err := readDocument(s.root, st.item.DesignDoc)
 	if err != nil {
 		code := codeDesignDocUnreadable
 		switch {
@@ -1743,17 +1819,13 @@ func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiF
 	// The index is reused only while the tree's Markdown is unchanged (vantagecache.go), so
 	// a question answered in Vantage while the board runs leaves the count on the next read
 	// rather than after a restart.
-	answer := readQuestions(s.vantage.source(req.Context()), it.DesignDoc)
-	designer, err := readLastDesigner(r, documentLinkPath(s.root, path))
-	if err != nil {
-		return nil, unreadable(err)
-	}
+	answer := readQuestions(s.vantage.source(req.Context()), st.item.DesignDoc)
 	return documentData{
-		LastDesigner:   designer,
-		ItemID:         id,
+		LastDesigner:   st.designer,
+		ItemID:         st.id,
 		Path:           documentLinkPath(s.root, path),
 		Frontmatter:    frontmatter.ParseFrontmatter(string(raw)),
-		Anchor:         documentAnchor(s.root, it.BodyRef, it.DesignDoc),
+		Anchor:         documentAnchor(s.root, st.item.BodyRef, st.item.DesignDoc),
 		OpenQuestions:  openQuestionCount(answer),
 		QuestionsState: answer.State,
 		Bytes:          len(raw),
@@ -2000,8 +2072,16 @@ type landingView struct {
 	TrunkAfter  string `json:"trunk_after"`
 }
 
-// itemPayload is `GET /api/v1/items/:id`.
-func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type itemTxState struct {
+	out           itemData
+	designDoc     string
+	ideaSpec      *ideaWordsSpec
+	attemptRunIDs []string
+}
+
+// itemRead collects all SQLite rows for `GET /api/v1/items/:id` inside ReadTx
+// without spawning git or reading files from disk.
+func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	it, found, err := readItem(r, id)
 	if err != nil {
@@ -2024,18 +2104,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		Attempts:       []attemptView{},
 		ClosedBlockers: []string{},
 	}
-	if it.DesignDoc != "" {
-		answer := readQuestions(s.vantage.source(req.Context()), it.DesignDoc)
-		out.Questions = answer.Questions
-		out.QuestionsSource = it.DesignDoc
-		out.QuestionsState = answer.State
-	}
 	var children map[string]childrenView
 	out.Progress, children, err = readWorkerRecords(r, "", id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	out.Idea, err = s.readIdeaWords(r, id)
+	ideaSpec, err := readIdeaWordsStore(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2183,6 +2257,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	out.Decisions = dispatchViews(dispatchRows)
 	hold := questionHoldOf(dispatchRows)
 	candidates, _ := readItemCandidates(r, id)
+	attemptRunIDs := make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		attempt := attemptView{Candidate: c, Landings: []landingView{}}
 		landings, _ := readAttempts(r, c.CandidateID)
@@ -2194,12 +2269,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		if rows := dispatchRows; len(rows) > 0 {
 			runID = rows[len(rows)-1].RunID
 		}
-		if runID != "" {
-			gate := s.obs.readRunArtifact(runID, "gate.verdict", storeRun{}, false)
-			attempt.GateRecord = &gate
-			verdicts := s.obs.readVerdictArtifacts(runID)
-			attempt.Verdicts = &verdicts
-		}
+		attemptRunIDs = append(attemptRunIDs, runID)
 		out.Attempts = append(out.Attempts, attempt)
 	}
 	out.OwnerDecisions, err = readOwnerDecisions(r, id)
@@ -2212,7 +2282,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	}
 	out.LandingCalls = callsForItem(itemCalls, id)
 	out.ParkedOnCall = parkedOnCall(out.LandingCalls)
-	if out.EarlyLandings, out.EarlyCutRepairs, err = readItemEarly(r, s.root, id); err != nil {
+	if out.EarlyLandings, out.EarlyCutRepairs, err = readItemEarlyStore(r, id); err != nil {
 		return nil, unreadable(err)
 	}
 	if out.FinalLanding, err = readFinalLanding(r, id); err != nil {
@@ -2334,6 +2404,44 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	if out.Life, err = readItemLife(r, id, out); err != nil {
 		return nil, unreadable(err)
 	}
+	return &itemTxState{
+		out:           out,
+		designDoc:     it.DesignDoc,
+		ideaSpec:      ideaSpec,
+		attemptRunIDs: attemptRunIDs,
+	}, nil
+}
+
+// itemPost finishes `GET /api/v1/items/:id` after ReadTx closes, running git
+// (early-landing cut paths, committed idea words), live log reads, artifact reads,
+// and Vantage lookups without holding a SQLite read snapshot.
+func (s *server) itemPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*itemTxState)
+	out := st.out
+	if st.designDoc != "" {
+		answer := readQuestions(s.vantage.source(req.Context()), st.designDoc)
+		out.Questions = answer.Questions
+		out.QuestionsSource = st.designDoc
+		out.QuestionsState = answer.State
+	}
+	if st.ideaSpec != nil {
+		idea, err := s.fillIdeaWords(st.ideaSpec)
+		if err != nil {
+			return nil, unreadable(err)
+		}
+		out.Idea = idea
+	}
+	fillCutPaths(s.root, out.EarlyLandings, runGit)
+	for i, runID := range st.attemptRunIDs {
+		if runID == "" || i >= len(out.Attempts) {
+			continue
+		}
+		gate := s.obs.readRunArtifact(runID, "gate.verdict", storeRun{}, false)
+		out.Attempts[i].GateRecord = &gate
+		verdicts := s.obs.readVerdictArtifacts(runID)
+		out.Attempts[i].Verdicts = &verdicts
+	}
+	enrichItemGraphLiveSpend(out.GraphAttempts, s.obs.laneRoot)
 	return out, nil
 }
 
@@ -2645,9 +2753,15 @@ type timelineData struct {
 	Note    string       `json:"note,omitempty"`
 }
 
-// timelinePayload is `GET /api/v1/runs/:id/timeline`. With no tillr-trace program it
-// answers what the store and the tick's records alone can, and says the reader is missing.
-func (s *server) timelinePayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type timelineTxState struct {
+	id    string
+	run   storeRun
+	gates []storeGateSpan
+	usage runUsage
+}
+
+// timelineRead collects the run, gate spans, and usage from SQLite inside ReadTx.
+func (s *server) timelineRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	run, found, err := readRun(r, id)
 	if err != nil {
@@ -2656,7 +2770,7 @@ func (s *server) timelinePayload(r *store.Reader, req *http.Request) (any, *apiF
 	if !found {
 		return nil, runNotFound(id)
 	}
-	spans, err := s.runSpans(r, run)
+	gates, err := readGateSpans(r, run.RunID)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2664,7 +2778,14 @@ func (s *server) timelinePayload(r *store.Reader, req *http.Request) (any, *apiF
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	if len(usage.Turns) > 0 {
+	return &timelineTxState{id: id, run: run, gates: gates, usage: usage}, nil
+}
+
+// timelinePost runs tillr-trace and builds the timeline response outside ReadTx.
+func (s *server) timelinePost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*timelineTxState)
+	spans := s.buildRunSpans(st.run, st.gates)
+	if len(st.usage.Turns) > 0 {
 		kept := spans[:0]
 		for _, sp := range spans {
 			if sp.Category != "llm_turn" {
@@ -2672,16 +2793,16 @@ func (s *server) timelinePayload(r *store.Reader, req *http.Request) (any, *apiF
 			}
 		}
 		spans = kept
-		parent := id + "/run"
-		for i, turn := range usage.Turns {
-			spans = append(spans, span{SpanID: fmt.Sprintf("%s/usage-turn/%d", id, i+1), ParentSpanID: &parent,
-				LaneID: run.LaneID, Category: "llm_turn", Label: "turn " + turn.ID,
+		parent := st.id + "/run"
+		for i, turn := range st.usage.Turns {
+			spans = append(spans, span{SpanID: fmt.Sprintf("%s/usage-turn/%d", st.id, i+1), ParentSpanID: &parent,
+				LaneID: st.run.LaneID, Category: "llm_turn", Label: "turn " + turn.ID,
 				StartedAtMS: usageClock(turn.StartedMS), FinishedAtMS: usageClock(turn.FinishedMS),
 				TSSource: "harness_stream", EpistemicState: stateObserved, Status: "recorded",
-				FirstOutputMS: turn.FirstOutputMS, OutputTPS: turn.OutputTPS, Model: turn.Model, Backend: run.Backend})
+				FirstOutputMS: turn.FirstOutputMS, OutputTPS: turn.OutputTPS, Model: turn.Model, Backend: st.run.Backend})
 		}
 	}
-	out := timelineData{Run: id, Spans: spans, Sources: s.sources()}
+	out := timelineData{Run: st.id, Spans: spans, Sources: s.sources()}
 	if !s.obs.trace.available() {
 		out.Note = "the timeline is the store's run row plus the tick's record files; " + s.obs.trace.note
 	}
@@ -2780,15 +2901,20 @@ func (s *server) gatePayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	return out, nil
 }
 
-// slowPayload is `GET /api/v1/runs/:id/slow`. It delegates directly to `traceReader`
-// (`tillr-trace slow <run_id> --json`) with no duplicated aggregation in tillr-view.
-func (s *server) slowPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+// slowRead verifies the run exists inside ReadTx without invoking tillr-trace.
+func (s *server) slowRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	if _, found, err := readRun(r, id); err != nil {
 		return nil, unreadable(err)
 	} else if !found {
 		return nil, runNotFound(id)
 	}
+	return id, nil
+}
+
+// slowPost delegates to `tillr-trace slow <run_id> --json` outside ReadTx.
+func (s *server) slowPost(raw any, req *http.Request) (any, *apiFailure) {
+	id := raw.(string)
 	if s.obs.trace == nil || !s.obs.trace.availableSlow() {
 		note := "tillr-trace is unavailable"
 		if s.obs.trace != nil && s.obs.trace.note != "" {
@@ -2886,7 +3012,13 @@ func (s *server) readGateSpansFile(runID string) ([]gateSkipView, map[string]any
 // starts from while the run is still working — and `before`/`after` walk back and forward
 // from there. The page is bounded twice (entries and bytes), so the cost of reading a run's
 // transcript does not grow with the run's log.
-func (s *server) transcriptPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type transcriptTxState struct {
+	run   storeRun
+	query transcriptQuery
+}
+
+// transcriptRead reads the run row inside ReadTx; the log scan runs in transcriptPost.
+func (s *server) transcriptRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	run, found, err := readRunOrLiveIn(r, id, s.loopDir())
 	if err != nil {
@@ -2899,7 +3031,12 @@ func (s *server) transcriptPayload(r *store.Reader, req *http.Request) (any, *ap
 	if fail != nil {
 		return nil, fail
 	}
-	return s.obs.transcript(run, query), nil
+	return &transcriptTxState{run: run, query: query}, nil
+}
+
+func (s *server) transcriptPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*transcriptTxState)
+	return s.obs.transcript(st.run, st.query), nil
 }
 
 // transcriptEntryData is one entry of a run's transcript, answered whole.
@@ -2912,10 +3049,14 @@ type transcriptEntryData struct {
 	Note           string `json:"note,omitempty"`
 }
 
-// transcriptEntryPayload is `GET /api/v1/runs/:id/transcript/:seq`: one entry with no body
-// budget, which is what a truncated entry in a page points at. The entry's sequence number
-// is the page's own, so a click on `seq` answers that entry and not a re-scan of the log.
-func (s *server) transcriptEntryPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type transcriptEntryTxState struct {
+	id  string
+	run storeRun
+	seq int
+}
+
+// transcriptEntryRead reads the run row and validates seq inside ReadTx.
+func (s *server) transcriptEntryRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	run, found, err := readRunOrLiveIn(r, id, s.loopDir())
 	if err != nil {
@@ -2929,11 +3070,16 @@ func (s *server) transcriptEntryPayload(r *store.Reader, req *http.Request) (any
 		return nil, failure(codeBadQuery, "%q is not an entry of this run's transcript: ask for the entry's seq, a non-negative integer",
 			req.PathValue("seq"))
 	}
-	page := s.obs.transcript(run, transcriptQuery{Entry: &seq, EntryID: req.URL.Query().Get("identity"), Untruncated: true, Limit: 1})
+	return &transcriptEntryTxState{id: id, run: run, seq: seq}, nil
+}
+
+func (s *server) transcriptEntryPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*transcriptEntryTxState)
+	page := s.obs.transcript(st.run, transcriptQuery{Entry: &st.seq, EntryID: req.URL.Query().Get("identity"), Untruncated: true, Limit: 1})
 	if len(page.Entries) == 0 {
 		return nil, failure(codeEntryNotFound,
 			"run %q has no transcript entry %d: read /api/v1/runs/%s/transcript for the entries it does have",
-			id, seq, id)
+			st.id, st.seq, st.id)
 	}
 	entry := page.Entries[0]
 	return transcriptEntryData{Run: page.Run, Entries: page.Entries, Sources: page.Sources,
@@ -2987,10 +3133,15 @@ type artifactData struct {
 	Artifact artifactPayload `json:"artifact"`
 }
 
-// artifactPayload is `GET /api/v1/runs/:id/artifacts/:kind`. A kind outside the closed
-// set is a caller's mistake and answers 400-shaped data at 404's status; a known kind no
-// writer produced answers 200 with present=false and the paths searched.
-func (s *server) artifactPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type artifactTxState struct {
+	id   string
+	kind string
+	run  storeRun
+}
+
+// artifactRead validates the run and artifact kind inside ReadTx; disk and tillr-trace
+// reads execute afterward in artifactPost.
+func (s *server) artifactRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")
 	kind := req.PathValue("kind")
 	run, found, err := readRun(r, id)
@@ -3005,7 +3156,12 @@ func (s *server) artifactPayload(r *store.Reader, req *http.Request) (any, *apiF
 			return nil, failure(codeUnknownKind, "%q is not one of the artifact kinds this face serves", kind)
 		}
 	}
-	return artifactData{Run: id, Artifact: s.obs.readRunArtifact(id, kind, run, true)}, nil
+	return &artifactTxState{id: id, kind: kind, run: run}, nil
+}
+
+func (s *server) artifactPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*artifactTxState)
+	return artifactData{Run: st.id, Artifact: s.obs.readRunArtifact(st.id, st.kind, st.run, true)}, nil
 }
 
 // loopDir is the loop's record directory, or "" when the server has none.

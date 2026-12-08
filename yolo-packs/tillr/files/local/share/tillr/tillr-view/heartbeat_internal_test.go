@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/presence"
 )
 
 func TestSnapshotCountsRecordedPassesAndKeepsUngatedPassesOutOfGateTrend(t *testing.T) {
@@ -111,5 +116,120 @@ func TestSnapshotSessionCarriesTheConfiguredLanes(t *testing.T) {
 	lanes, _ := session["lanes"].([]any)
 	if len(lanes) != 2 || lanes[0] != "lane-1" || lanes[1] != "express-1" {
 		t.Fatalf("session lost the loop's configured lanes: %s", raw)
+	}
+}
+
+func TestLiveOwnerDelayedHeartbeatDoesNotReportStoppedOrOrphans(t *testing.T) {
+	h := newServeHarness(t)
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatalf("CurrentOwner: %v", err)
+	}
+	rawOwner, err := json.Marshal(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	h.setNow(at)
+	now := at.UnixMilli()
+
+	h.exec(`DELETE FROM lanes; DELETE FROM runs;`)
+	h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'leased', 'run-live-1', NULL)`)
+	seedDeadRunEvents(t, h, "run-live-1", "item-seed-02", "lane-1", *here, now-15000, "")
+	h.exec(`CREATE TABLE IF NOT EXISTS drain_sessions(
+		session_id TEXT PRIMARY KEY,
+		started_at INTEGER NOT NULL,
+		refreshed_at INTEGER NOT NULL,
+		next_pass_at INTEGER NOT NULL,
+		loop_owner TEXT,
+		ended_at INTEGER
+	)`)
+	// Heartbeat and next-pass deadline are both > SessionGraceMS (5s) behind,
+	// simulating a brief SQLITE_BUSY stall while the loop PID is still alive.
+	h.exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner) VALUES('sess-live', ?, ?, ?, ?)`,
+		now-60000, now-8000, now-6000, string(rawOwner))
+
+	running, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, at)
+	if err != nil {
+		t.Fatalf("readRunning: %v", err)
+	}
+	if !running.Loop.Active {
+		t.Fatalf("live loop PID with brief delayed heartbeat reported stopped: %+v", running.Loop)
+	}
+	if running.Loop.Session == nil || running.Loop.Session.EndedAtMS != nil {
+		t.Fatalf("live loop session unexpectedly marked ended: %+v", running.Loop.Session)
+	}
+	if running.Lanes.Leased != 1 || len(running.Active) != 1 || running.Active[0].RunID != "run-live-1" {
+		t.Fatalf("active worker misclassified while loop PID is alive: lanes=%+v active=%+v", running.Lanes, running.Active)
+	}
+
+	status, env, raw := h.get("/api/v1/snapshot")
+	if status != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", status, raw)
+	}
+	summary := env["data"].(map[string]any)["drain_summary"].(map[string]any)
+	if summary["active"] != true {
+		t.Fatalf("snapshot drain_summary.active = %v, want true: %s", summary["active"], raw)
+	}
+
+	// A genuinely wedged live PID whose heartbeat exceeds LiveOwnerGraceMS still flips to inactive.
+	h.exec(`UPDATE drain_sessions SET refreshed_at = ?, next_pass_at = ? WHERE session_id = 'sess-live'`,
+		now-LiveOwnerGraceMS-5000, now-LiveOwnerGraceMS-5000)
+	wedged, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, at)
+	if err != nil {
+		t.Fatalf("readRunning (wedged): %v", err)
+	}
+	if wedged.Loop.Active {
+		t.Fatalf("wedged loop past LiveOwnerGraceMS still reported active: %+v", wedged.Loop)
+	}
+}
+
+func TestDeadOwnerPIDReportsStoppedAndFiltersOrphanedRun(t *testing.T) {
+	h := newServeHarness(t)
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatalf("CurrentOwner: %v", err)
+	}
+	// Spawn and reap a real short-lived process so we test against a genuinely exited PID.
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("spawn exited helper: %v", err)
+	}
+	deadOwner := presence.Owner{
+		PID:    cmd.Process.Pid,
+		Start:  "1",
+		Domain: here.Domain,
+		UID:    here.UID,
+	}
+	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	h.setNow(at)
+	now := at.UnixMilli()
+
+	h.exec(`DELETE FROM lanes; DELETE FROM runs;`)
+	h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'leased', 'run-dead-pid', NULL)`)
+	seedDeadRunEvents(t, h, "run-dead-pid", "item-seed-02", "lane-1", deadOwner, now-5000, "")
+	seedDeadSession(t, h, "sess-dead-pid", deadOwner, now)
+
+	running, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, at)
+	if err != nil {
+		t.Fatalf("readRunning: %v", err)
+	}
+	if running.Loop.Active {
+		t.Fatalf("exited loop PID reported active: %+v", running.Loop)
+	}
+	if running.Loop.Session == nil || running.Loop.Session.EndedAtMS == nil {
+		t.Fatalf("exited loop PID session not marked ended: %+v", running.Loop.Session)
+	}
+	if running.Lanes.Leased != 0 || len(running.Active) != 0 {
+		t.Fatalf("orphaned run of dead loop PID still reported active: lanes=%+v active=%+v", running.Lanes, running.Active)
+	}
+
+	status, env, raw := h.get("/api/v1/snapshot")
+	if status != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", status, raw)
+	}
+	summary := env["data"].(map[string]any)["drain_summary"].(map[string]any)
+	if summary["active"] != false {
+		t.Fatalf("snapshot drain_summary.active = %v, want false: %s", summary["active"], raw)
 	}
 }

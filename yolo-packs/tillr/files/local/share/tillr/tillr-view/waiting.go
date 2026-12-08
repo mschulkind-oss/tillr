@@ -331,7 +331,15 @@ func readWaitingAt(ctx context.Context, path string, questions vantage.QuestionS
 	return out, err
 }
 
-func (s *server) waitingPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+type waitingTxState struct {
+	rows    []waitingRow
+	active  []alarms.Alarm
+	loopDir string
+}
+
+// waitingRead reads SQLite-backed waiting rows and alarms inside ReadTx without
+// shelling out to git (heavyWaitingRows) or reading policy/loop files.
+func (s *server) waitingRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
 	now := s.clock().UTC()
 	rawNow := ""
 	if rawNow = req.URL.Query().Get("now"); rawNow != "" {
@@ -365,25 +373,35 @@ func (s *server) waitingPayload(r *store.Reader, req *http.Request) (any, *apiFa
 			intakeUnavail, intakeDocs, pendingDeliveries, loopResultsStamp(loopDir))
 	}, func() shareBuild {
 		rows, err := assembleWaitingAt(r, s.vantage.source(req.Context()), s.storePath, now)
-		if err == nil {
-			rows, err = policyWaitingRows(s.root, rows)
-		}
-		if err == nil {
-			rows, err = heavyWaitingRows(req.Context(), s.root, s.storePath, rows)
-		}
-		if err == nil {
-			rows = appendRepeatedStopWaiting(loopDir, rows)
-		}
 		if err != nil {
 			return shareBuild{failure: failure(codeStoreUnreadable, "waiting could not read the store: %v", err)}
 		}
-		sortWaitingDocuments(rows)
 		active, err := readAlarms(r, s.root, s.policyRef, now)
 		if err != nil {
 			return shareBuild{failure: unreadable(err)}
 		}
-		return shareBuild{value: alarmWaitingRows(active, rows)}
+		return shareBuild{value: &waitingTxState{rows: rows, active: active, loopDir: loopDir}}
 	})
+}
+
+// waitingPost appends policy, git heavy-proof, repeated-stop, and alarm rows after ReadTx closes.
+func (s *server) waitingPost(raw any, req *http.Request) (any, *apiFailure) {
+	st := raw.(*waitingTxState)
+	rows := make([]waitingRow, len(st.rows))
+	copy(rows, st.rows)
+	var err error
+	rows, err = policyWaitingRows(s.root, rows)
+	if err == nil {
+		rows, err = heavyWaitingRows(req.Context(), s.root, s.storePath, rows)
+	}
+	if err == nil {
+		rows = appendRepeatedStopWaiting(st.loopDir, rows)
+	}
+	if err != nil {
+		return nil, failure(codeStoreUnreadable, "waiting could not read the store: %v", err)
+	}
+	sortWaitingDocuments(rows)
+	return alarmWaitingRows(st.active, rows), nil
 }
 
 func waitingLoopDir(storePath, root string) string {

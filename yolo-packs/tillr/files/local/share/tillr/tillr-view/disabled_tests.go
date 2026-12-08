@@ -33,6 +33,15 @@ type disabledTestsPayload struct {
 var testIdentifierBoundaryRe = regexp.MustCompile(`[A-Za-z0-9_./-]`)
 
 func readDisabledTests(ctx context.Context, r *store.Reader, root string, now time.Time) []disabledTestEntry {
+	if root == "" {
+		return []disabledTestEntry{}
+	}
+	return buildDisabledTests(ctx, root, now, readOpenItemsForCoverage(ctx, r))
+}
+
+// buildDisabledTests resolves the disabled-test list and its git history outside any
+// SQLite ReadTx, matching selectors against openItems read beforehand.
+func buildDisabledTests(ctx context.Context, root string, now time.Time, openItems []openCoverageItem) []disabledTestEntry {
 	entries := []disabledTestEntry{}
 	if root == "" {
 		return entries
@@ -45,7 +54,6 @@ func readDisabledTests(ctx context.Context, r *store.Reader, root string, now ti
 	if hasHead && relPath != "" {
 		listedTimes = readDisabledListedTimes(ctx, root, relPath, list.Disabled)
 	}
-	openItems := readOpenItemsForCoverage(ctx, r)
 	for _, e := range list.Disabled {
 		out := disabledTestEntry{
 			Selector:  e.Selector,
@@ -318,7 +326,12 @@ func textHasFixIntent(text string) bool {
 	return false
 }
 
-func (s *server) disabledTestsPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
-	entries := readDisabledTests(req.Context(), r, s.root, s.clock().UTC())
+func (s *server) disabledTestsRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
+	return readOpenItemsForCoverage(req.Context(), r), nil
+}
+
+func (s *server) disabledTestsPost(raw any, req *http.Request) (any, *apiFailure) {
+	openItems, _ := raw.([]openCoverageItem)
+	entries := buildDisabledTests(req.Context(), s.root, s.clock().UTC(), openItems)
 	return disabledTestsPayload{Entries: entries}, nil
 }
