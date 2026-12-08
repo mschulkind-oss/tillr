@@ -3,6 +3,12 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
@@ -16,6 +22,11 @@ const SessionGraceMS int64 = int64(stop.SessionGrace / time.Millisecond)
 
 // HeartbeatIntervalMS matches the loop's one-second session refresh interval.
 const HeartbeatIntervalMS int64 = 1000
+
+// LiveOwnerGraceMS is how long a session whose recorded loop_owner process is proven
+// alive may lag behind its heartbeat or next-pass deadline (for example during a
+// transient SQLITE_BUSY stall) before being treated as stopped.
+const LiveOwnerGraceMS int64 = 60_000
 
 type loopSession struct {
 	SessionID     string `json:"session_id"`
@@ -78,19 +89,73 @@ func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, 
 		session.EndedAtMS = &ended.Int64
 		return &session, false, "the loop session has ended", nil
 	}
+	ownerAlive := false
 	if len(rawOwner) > 0 {
 		var owner presence.Owner
 		if json.Unmarshal(rawOwner, &owner) == nil {
-			if presence.SessionOwnerGone(r, readerStorePath(r), owner) {
+			storePath := readerStorePath(r)
+			if presence.SessionOwnerGone(r, storePath, owner) {
 				endedAt := session.RefreshedAtMS
 				session.EndedAtMS = &endedAt
 				return &session, false, "the loop session owner is gone", nil
 			}
+			ownerAlive = sessionOwnerAlive(owner)
 		}
 	}
-	if now.UnixMilli()-session.RefreshedAtMS > 2*HeartbeatIntervalMS ||
-		(now.UnixMilli() > session.NextPassAtMS && now.UnixMilli()-session.NextPassAtMS > SessionGraceMS) {
+	heartbeatAge := now.UnixMilli() - session.RefreshedAtMS
+	deadlineLag := now.UnixMilli() - session.NextPassAtMS
+	missedNormal := heartbeatAge > 2*HeartbeatIntervalMS ||
+		(now.UnixMilli() > session.NextPassAtMS && deadlineLag > SessionGraceMS)
+	if missedNormal {
+		if ownerAlive && heartbeatAge <= LiveOwnerGraceMS &&
+			(now.UnixMilli() <= session.NextPassAtMS || deadlineLag <= LiveOwnerGraceMS) {
+			return &session, true, "the loop session owner is alive (heartbeat delayed)", nil
+		}
 		return &session, false, "the loop missed its recorded next-pass deadline", nil
 	}
 	return &session, true, "the loop session heartbeat is current", nil
+}
+
+var localProcessDomain = sync.OnceValues(func() (string, error) {
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	ns, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(boot)) + ":" + ns, nil
+})
+
+// sessionOwnerAlive reports whether the recorded loop_owner process is positively
+// proven alive on this host via /proc/<pid>/stat start-time match (non-zombie) and
+// Unix signal 0.
+func sessionOwnerAlive(owner presence.Owner) bool {
+	if owner.PID <= 0 {
+		return false
+	}
+	hereDomain, err := localProcessDomain()
+	if err != nil || hereDomain == "" {
+		return false
+	}
+	if owner.Domain != hereDomain || owner.UID != uint32(os.Geteuid()) {
+		return false
+	}
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", owner.PID))
+	if err != nil {
+		return false
+	}
+	end := strings.LastIndexByte(string(raw), ')')
+	if end < 0 {
+		return false
+	}
+	fields := strings.Fields(string(raw[end+1:]))
+	if len(fields) < 20 || fields[0] == "Z" || fields[19] != owner.Start {
+		return false
+	}
+	if err := syscall.Kill(owner.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	return true
 }
