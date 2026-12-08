@@ -20,6 +20,7 @@ const (
 	HeavyProgressKind          = "drain.heavy-progress"
 	HeavyFaultKind             = "drain.heavy-fault"
 	FastGateTimingKind         = "drain.fast-gate-timing"
+	ReadFaceTimingKind         = "drain.read-face-timing"
 	BaseReplayStartedKind      = "drain.base-replay-started"
 	BaseReplayEndedKind        = "drain.base-replay-ended"
 	FixerAttachedKind          = "drain.fixer-attached"

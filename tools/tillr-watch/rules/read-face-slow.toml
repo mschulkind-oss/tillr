@@ -1,0 +1,103 @@
+# D-RFT4, D-RFT5, docs/design/tillr-read-face-timing.md Section 4.2 & 4.3:
+# Baseline measured 2026-12-06 (2026-12-06T16:49:09.485Z to 2026-12-06T19:03:47.231Z)
+# via `tillr-view events --store .tillr/state.db --since 630000`:
+#   face = drain.why (24 consecutive successful samples, exit_code == 0; 24 computed
+#   median12_wall_ms values; spanning 12 land.landing trunk landings in seqs 634016..639062)
+#   event_head_seq range = 634015..639061
+#   wal_bytes range = 290645432..290645432
+#   wall_ms percentiles (nearest-rank): min = 11209 ms, p50 = 17060 ms (middle-two mean 17140 ms),
+#   p95 = 41634 ms, max = 46070 ms; max_median12_ms = 17328 ms (range 13177..17328 ms)
+#   T_median_ms = ceil(max(2.0 * 17060, 1.5 * 17328) / 1000) * 1000 = 35000 ms (35 s)
+[[rule]]
+id = "read-face-median-slow"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.read-face-timing"]
+
+[rule.thresholds]
+median12_wall_ms = 35000
+
+[rule.when]
+group_by = "face"
+pattern = "predicate_match"
+match = 'event.exit_code == 0 and event.median12_wall_ms > threshold.median12_wall_ms'
+clear_when = 'event.exit_code == 0 and event.median12_wall_ms <= threshold.median12_wall_ms'
+window = "24h"
+
+[rule.guidance]
+summary = "Read face {{subject}} rolling median ({{event.median12_wall_ms}} ms) exceeded {{threshold.median12_wall_ms}} ms within {{when.window}} (latest sample {{event.wall_ms}} ms, wal_bytes {{event.wal_bytes}}, event_head_seq {{event.event_head_seq}})."
+check = [
+  "Run `tillr view events --kind drain.read-face-timing` to inspect wall_ms, median12_wall_ms, event_head_seq, and wal_bytes for {{subject}}.",
+  "Check whether the event log (event_head_seq) or WAL (wal_bytes) grew, or whether a recent trunk landing triggered a fresh vantage index scan.",
+]
+do = ["Profile {{subject}} on a copy of the store to establish what grew and file or track the item that fixes it."]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "triage"
+
+# D-RFT4, D-RFT5, docs/design/tillr-read-face-timing.md Section 4.2 & 4.3:
+# Baseline measured 2026-12-06 via `tillr-view events --store .tillr/state.db --since 630000`:
+#   face = drain.why (24 consecutive successful samples, exit_code == 0)
+#   event_head_seq range = 634015..639061, wal_bytes range = 290645432..290645432
+#   wall_ms percentiles (nearest-rank): min = 11209 ms, p50 = 17060 ms, p95 = 41634 ms, max = 46070 ms
+#   T_sample_ms = ceil(max(2.0 * 41634, 1.5 * 46070) / 1000) * 1000 = 84000 ms (84 s)
+[[rule]]
+id = "read-face-sample-slow"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.read-face-timing"]
+
+[rule.thresholds]
+wall_ms = 84000
+
+[rule.when]
+group_by = "face"
+pattern = "predicate_match"
+match = 'event.exit_code == 0 and event.wall_ms > threshold.wall_ms'
+window = "1h"
+
+[rule.guidance]
+summary = "Read face {{subject}} sample ({{event.wall_ms}} ms) exceeded {{threshold.wall_ms}} ms within {{when.window}} (median12 {{event.median12_wall_ms}} ms, wal_bytes {{event.wal_bytes}}, event_head_seq {{event.event_head_seq}})."
+check = [
+  "Run `tillr view events --kind drain.read-face-timing` to inspect wall_ms, median12_wall_ms, event_head_seq, and wal_bytes for {{subject}}.",
+  "Check whether the event log (event_head_seq) or WAL (wal_bytes) grew, or whether a new scan landed on the trunk.",
+]
+do = ["Profile {{subject}} on a copy of the store if slow samples persist and file or track the item that fixes it."]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "triage"
+
+# D-RFT4, docs/design/tillr-read-face-timing.md Section 4.3:
+# Fires on any non-zero exit_code (including 124 timeout ceiling and -1 spawn failure)
+# and clears when a later sample for the same face exits 0; needs no threshold calibration.
+[[rule]]
+id = "read-face-failed"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["drain.read-face-timing"]
+
+[rule.when]
+group_by = "face"
+pattern = "predicate_match"
+match = 'event.exit_code != 0'
+clear_when = 'event.exit_code == 0'
+
+[rule.guidance]
+summary = "Read face {{subject}} failed with exit_code {{event.exit_code}} after {{event.wall_ms}} ms (wal_bytes {{event.wal_bytes}}, event_head_seq {{event.event_head_seq}}, error {{event.error}})."
+check = [
+  "Run `tillr view events --kind drain.read-face-timing` to inspect exit_code, timed_out, error, event_head_seq, and wal_bytes for {{subject}}.",
+  "Check whether the sibling binary was missing, the store or WAL failed to open, or the sample hit the 10m deadlock ceiling.",
+]
+do = ["Reproduce {{subject}} against a copy of the store and file or track the item fixing the failure."]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "triage"
