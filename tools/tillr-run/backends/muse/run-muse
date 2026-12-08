@@ -130,6 +130,44 @@ if ! muse model-profile show "$model" --effort "$effort" >/dev/null 2>&1; then
     refuse "the model id '$model' at effort '$effort' does not resolve: fix it in the backend policy, one line, and re-dispatch — never fall back to another model"
 fi
 
+# Wire tillr-trace bash-shim.sh into BASH_ENV when a trace directory is available,
+# matching run-native, run-pi, and run-claude. Never pass through Git trace2 variables.
+unset GIT_TRACE2_EVENT GIT_TRACE2_PARENT_SID GIT_TRACE2 GIT_TRACE2_PERF
+trace_dir=${TILLR_TRACE_DIR:-}
+repo_root=${TILLR_REPO_ROOT:-}
+if [ "${TILLR_NON_LANDING:-}" != "1" ]; then
+    if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+        repo_root=$(dirname -- "$common")
+    fi
+fi
+if [ -n "${TILLR_RUN_ID:-}" ] && [ -z "$trace_dir" ] && [ -n "$repo_root" ]; then
+    trace_dir=$repo_root/.tillr/loop/$TILLR_RUN_ID
+fi
+shim=
+if trace_parent=$(CDPATH= cd -- "$SELF_DIR/../../../tillr-trace" 2>/dev/null && pwd -P); then
+    shim=$trace_parent/bash-shim.sh
+fi
+if [ -n "$trace_dir" ]; then
+    if [ -z "$shim" ] || [ ! -r "$shim" ]; then
+        record_side_duty_failure "shell-trace" "trace shim ${shim:-<unset>} is missing or unreadable"
+    elif ! _trace_err=$(mkdir -p -- "$trace_dir" 2>&1); then
+        record_side_duty_failure "shell-trace" "could not create trace dir $trace_dir: $_trace_err"
+    elif [ ! -w "$trace_dir" ]; then
+        record_side_duty_failure "shell-trace" "trace dir $trace_dir is not writable"
+    else
+        TILLR_TRACE_DIR=$trace_dir
+        BASH_ENV=$shim
+        export TILLR_TRACE_DIR BASH_ENV
+        if [ -n "$repo_root" ]; then
+            TILLR_REPO_ROOT=$repo_root
+            export TILLR_REPO_ROOT
+        fi
+    fi
+    unset _trace_err
+elif [ -n "${TILLR_RUN_ID:-}" ] && [ -z "$repo_root" ]; then
+    record_side_duty_failure "shell-trace" "TILLR_RUN_ID is set but repo root could not be resolved for trace dir"
+fi
+
 # One argv construction, so what runs is what the design specifies. `set --` is POSIX
 # shell's array; every element is quoted, because a path with a space is not a reason for
 # the harness to receive two arguments.

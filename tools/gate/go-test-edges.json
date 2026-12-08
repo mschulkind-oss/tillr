@@ -1101,6 +1101,7 @@
       ],
       "tools/tillr-run/backends/": [
         "TestARequestFromTheRequestFaceExecutesAsItStands",
+        "TestAgyAndMuseRecordProcExecViaBashEnv",
         "TestBriefPreflightRequiresSeats",
         "TestClaudeAdapterRecordsSubagentDiscovery",
         "TestClaudeAdapterTranslatesSubagentPolicyToAgents",
@@ -1171,6 +1172,9 @@
       "tools/tillr/testbin/": [
         "TestPureGoShardSkipsTillrRunBinaryBuild"
       ],
+      "tools/tillr-trace/bash-shim.sh": [
+        "TestAgyAndMuseRecordProcExecViaBashEnv"
+      ],
       "yolo-packs/tillr/programs/": [
         "TestPackLaunchersPassInstallRootOnColdAndWarmPaths",
         "TestPackLaunchersRunOwnTreeWhenCacheIsShared",
@@ -1186,6 +1190,7 @@
       "mise.toml",
       "tools/gate/checks/format.json",
       "tools/tillr-run/backends/",
+      "tools/tillr-trace/bash-shim.sh",
       "tools/tillr/eventcontract/",
       "tools/tillr/proctest/",
       "tools/tillr/testbin/",

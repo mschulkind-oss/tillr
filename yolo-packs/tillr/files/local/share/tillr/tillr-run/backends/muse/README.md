@@ -60,6 +60,29 @@ starts a fresh session in the same lane and worktree as the same attempt. Its
 first prompt names the earlier transcript, report when present, and worktree
 with uncommitted changes, followed by the original brief. No retry is spent.
 
+## The recording seam
+
+On non-probe runs, `run-muse` wires the shell-recording shim into the environment for
+`muse` and every child shell it spawns:
+
+| Variable | Value |
+| :--- | :--- |
+| `TILLR_TRACE_DIR` | `$TILLR_TRACE_DIR` if already set, otherwise `<repo-root>/.tillr/loop/<run-id>/` when `TILLR_RUN_ID` is set and the repository root resolves |
+| `BASH_ENV` | `tools/tillr-trace/bash-shim.sh`, which appends one `proc.exec` line per non-interactive `bash` command to `$TILLR_TRACE_DIR/proc-exec.jsonl` |
+| `TILLR_REPO_ROOT` | the repository root (resolved via `git rev-parse --path-format=absolute --git-common-dir`, skipped when `TILLR_NON_LANDING=1`), when non-empty |
+
+`run-muse` unsets `GIT_TRACE2_EVENT`, `GIT_TRACE2_PARENT_SID`, `GIT_TRACE2`, and
+`GIT_TRACE2_PERF` so inherited Git trace2 variables do not leak into test suites started by
+the run.
+
+All shim wiring is fail-open: if `bash-shim.sh` is missing or unreadable, `TILLR_TRACE_DIR`
+cannot be created or is not writable, or `TILLR_RUN_ID` is set without a resolvable
+repository root, `run-muse` records a `shell-trace` side-duty failure without aborting the
+run. When the harness runs shells outside the adapter's environment (for example, through a
+sandboxed launcher or non-bash shell that drops or ignores `BASH_ENV`), `proc-exec.jsonl`
+is absent or partial (`missing` in `tillr-trace`), and the run's exit code, stream, and
+candidate are unaffected.
+
 ## Declared capabilities
 
 - **writes-tree:** yes.

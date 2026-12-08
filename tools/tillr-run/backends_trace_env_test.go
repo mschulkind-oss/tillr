@@ -1,12 +1,35 @@
 package main_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func testEnv(unset []string, overrides ...string) []string {
+	drop := make(map[string]bool, len(unset)+len(overrides))
+	for _, k := range unset {
+		drop[k] = true
+	}
+	overrideKeys := make(map[string]bool, len(overrides))
+	for _, kv := range overrides {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			overrideKeys[k] = true
+		}
+	}
+	var out []string
+	for _, kv := range os.Environ() {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || drop[k] || overrideKeys[k] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, overrides...)
+}
 
 // TestNoRunAdapterExportsOrInheritsGitTrace2 pins the owner ruling of 2026-11-17: git trace2
 // recording is removed. A run's environment is inherited by every test suite the run starts,
@@ -23,6 +46,10 @@ func TestNoRunAdapterExportsOrInheritsGitTrace2(t *testing.T) {
 			[]string{"--backend", "pi", "--model", "m", "--effort", "medium"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
 		{"claude", filepath.Join("backends", "claude", "run-claude"), "claude",
 			[]string{"--backend", "claude", "--model", "m", "--effort", "medium"}, "env > \"$STUB_ENV\"\n"},
+		{"agy", filepath.Join("backends", "agy", "run-agy"), "agy",
+			[]string{"--backend", "agy", "--model", "m"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
+		{"muse", filepath.Join("backends", "muse", "run-muse"), "muse",
+			[]string{"--backend", "muse", "--model", "m", "--effort", "medium"}, "if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,7 +80,8 @@ func TestNoRunAdapterExportsOrInheritsGitTrace2(t *testing.T) {
 			traceDir := filepath.Join(base, "trace")
 			cmd := exec.Command(adapter, tc.args...)
 			cmd.Dir = worktree
-			cmd.Env = append(os.Environ(),
+			cmd.Env = testEnv(
+				[]string{"TILLR_SEAT_BASH_ENV", "TILLR_REPO_ROOT", "BASH_ENV"},
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"STUB_ENV="+envLog,
 				"TILLR_RUN_ID=run-trace2-env",
@@ -61,6 +89,8 @@ func TestNoRunAdapterExportsOrInheritsGitTrace2(t *testing.T) {
 				// What the loop's own environment might still carry from before the ruling.
 				"GIT_TRACE2_EVENT="+filepath.Join(base, "inherited.jsonl"),
 				"GIT_TRACE2_PARENT_SID=inherited",
+				"GIT_TRACE2=1",
+				"GIT_TRACE2_PERF=1",
 			)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("the adapter failed: %v: %s", err, out)
@@ -96,6 +126,10 @@ func TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo(t *testing.T)
 			[]string{"--backend", "pi", "--model", "m", "--effort", "medium"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
 		{"claude", filepath.Join("backends", "claude", "run-claude"), "claude",
 			[]string{"--backend", "claude", "--model", "m", "--effort", "medium"}, "env > \"$STUB_ENV\"\n"},
+		{"agy", filepath.Join("backends", "agy", "run-agy"), "agy",
+			[]string{"--backend", "agy", "--model", "m"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
+		{"muse", filepath.Join("backends", "muse", "run-muse"), "muse",
+			[]string{"--backend", "muse", "--model", "m", "--effort", "medium"}, "if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,7 +172,8 @@ func TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo(t *testing.T)
 			traceDir := filepath.Join(plainRoot, ".tillr", "loop", "run-nonlanding-1")
 			cmd := exec.Command(adapter, tc.args...)
 			cmd.Dir = workDir
-			cmd.Env = append(os.Environ(),
+			cmd.Env = testEnv(
+				[]string{"TILLR_SEAT_BASH_ENV", "BASH_ENV"},
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"STUB_ENV="+envLog,
 				"TILLR_RUN_ID=run-nonlanding-1",
@@ -161,6 +196,109 @@ func TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo(t *testing.T)
 			}
 			if !strings.Contains(string(raw), "TILLR_TRACE_DIR="+traceDir) {
 				t.Fatalf("expected TILLR_TRACE_DIR=%s in env:\n%s", traceDir, raw)
+			}
+		})
+	}
+}
+
+// TestAgyAndMuseRecordProcExecViaBashEnv verifies that fake agy and muse harnesses
+// receive TILLR_TRACE_DIR and BASH_ENV (pointing to bash-shim.sh) and that a
+// non-interactive bash command spawned by each records a proc.exec row in proc-exec.jsonl.
+func TestAgyAndMuseRecordProcExecViaBashEnv(t *testing.T) {
+	cases := []struct {
+		name, adapter, harness string
+		args                   []string
+		stub                   string
+	}{
+		{
+			"agy",
+			filepath.Join("backends", "agy", "run-agy"),
+			"agy",
+			[]string{"--backend", "agy", "--model", "m"},
+			"cat >/dev/null\nenv > \"$STUB_ENV\"\nbash -c 'echo shim-agy >/dev/null'\n",
+		},
+		{
+			"muse",
+			filepath.Join("backends", "muse", "run-muse"),
+			"muse",
+			[]string{"--backend", "muse", "--model", "m", "--effort", "medium"},
+			"if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\nbash -c 'echo shim-muse >/dev/null'\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter, err := filepath.Abs(tc.adapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := scratch(t, "shim-exec-"+tc.name)
+			bin := filepath.Join(base, "bin")
+			envLog := filepath.Join(base, "env.txt")
+			writeExecutable(t, filepath.Join(bin, tc.harness), "#!/bin/sh\n"+tc.stub)
+			worktree := filepath.Join(base, "lane", "worktree")
+			if err := os.MkdirAll(worktree, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "brace-literals"), []byte("0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			traceDir := filepath.Join(base, "trace")
+			cmd := exec.Command(adapter, tc.args...)
+			cmd.Dir = worktree
+			cmd.Env = testEnv(
+				[]string{"TILLR_SEAT_BASH_ENV", "TILLR_REPO_ROOT", "BASH_ENV"},
+				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"STUB_ENV="+envLog,
+				"TILLR_RUN_ID=run-shim-"+tc.name,
+				"TILLR_TRACE_DIR="+traceDir,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the adapter failed: %v: %s", err, out)
+			}
+
+			rawEnv, err := os.ReadFile(envLog)
+			if err != nil {
+				t.Fatalf("the harness stub recorded no environment: %v", err)
+			}
+			env := string(rawEnv)
+			if !strings.Contains(env, "TILLR_TRACE_DIR="+traceDir) {
+				t.Fatalf("expected TILLR_TRACE_DIR=%s in env:\n%s", traceDir, env)
+			}
+			if !strings.Contains(env, "BASH_ENV=") || !strings.Contains(env, "bash-shim.sh") {
+				t.Fatalf("expected BASH_ENV pointing to bash-shim.sh in env:\n%s", env)
+			}
+
+			procExecPath := filepath.Join(traceDir, "proc-exec.jsonl")
+			rawTrace, err := os.ReadFile(procExecPath)
+			if err != nil {
+				t.Fatalf("reading proc-exec.jsonl: %v", err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(rawTrace)), "\n")
+			if len(lines) == 0 || lines[0] == "" {
+				t.Fatalf("expected at least one proc.exec row in %s, got empty file", procExecPath)
+			}
+			found := false
+			for _, line := range lines {
+				var row map[string]any
+				if err := json.Unmarshal([]byte(line), &row); err != nil {
+					t.Fatalf("invalid JSON in proc-exec.jsonl (%q): %v", line, err)
+				}
+				if row["kind"] == "proc.exec" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("no proc.exec event found in %s:\n%s", procExecPath, rawTrace)
 			}
 		})
 	}
