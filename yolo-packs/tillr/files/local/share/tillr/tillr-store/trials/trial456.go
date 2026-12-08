@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,21 +48,37 @@ type ReaderRow struct {
 func (e *env) trial4(ctx context.Context) error {
 	t := &Trial4{}
 	e.res.Trial4 = t
-	for _, s := range allStructs {
-		e.logf("trial 4 %s", s)
-		row, err := e.readerRun(ctx, s)
-		if err != nil {
-			return fmt.Errorf("%s: %w", s, err)
-		}
-		if row.Duplicates > 0 || row.OutOfOrder > 0 || row.MissingAtEnd > 0 || row.ItemMismatches > 0 {
-			e.violate("trial 4 %s: %d duplicate events, %d out-of-order batches, %d events missing at the end, %d item revisions that differ", s, row.Duplicates, row.OutOfOrder, row.MissingAtEnd, row.ItemMismatches)
-		}
-		t.Rows = append(t.Rows, row)
+	rows := make([]ReaderRow, len(allStructs))
+	errs := make([]error, len(allStructs))
+	var wg sync.WaitGroup
+	for i, s := range allStructs {
+		wg.Add(1)
+		go func(idx int, s string) {
+			defer wg.Done()
+			e.logf("trial 4 %s", s)
+			row, err := e.readerRun(ctx, s, idx)
+			if err != nil {
+				errs[idx] = fmt.Errorf("%s: %w", s, err)
+				return
+			}
+			if row.Duplicates > 0 || row.OutOfOrder > 0 || row.MissingAtEnd > 0 || row.ItemMismatches > 0 {
+				e.violate("trial 4 %s: %d duplicate events, %d out-of-order batches, %d events missing at the end, %d item revisions that differ", s, row.Duplicates, row.OutOfOrder, row.MissingAtEnd, row.ItemMismatches)
+			}
+			rows[idx] = row
+		}(i, s)
 	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	t.Rows = rows
 	return nil
 }
 
-func (e *env) readerRun(ctx context.Context, s string) (ReaderRow, error) {
+func (e *env) readerRun(ctx context.Context, s string, seedOffset int) (ReaderRow, error) {
+	rng := rand.New(rand.NewSource(e.opt.Seed + 4 + int64(seedOffset)))
 	dir := e.dir("t4", s)
 	defer killWriter(dir)
 	base := e.cfg(s, dir)
@@ -161,7 +178,7 @@ func (e *env) readerRun(ctx context.Context, s string) (ReaderRow, error) {
 			return row, err
 		}
 		if n%4 == 3 && len(names) > 0 {
-			if err := itemRead(names[e.rng.Intn(len(names))]); err != nil {
+			if err := itemRead(names[rng.Intn(len(names))]); err != nil {
 				return row, err
 			}
 		}

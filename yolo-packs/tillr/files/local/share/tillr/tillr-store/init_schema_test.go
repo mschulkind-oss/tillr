@@ -2,14 +2,18 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -17,20 +21,59 @@ import (
 )
 
 var (
-	builtMu        sync.Mutex
-	builtUtilities = map[string]*testbin.Binary{}
+	builtMu           sync.Mutex
+	builtUtilities    = map[string]*testbin.Binary{}
+	ownerFixtures     = map[bool]*ownerFixture{}
+	ownerFixtureTemps []string
 )
 
-func buildUtility(t *testing.T, _ string, name string) string {
-	t.Helper()
+type ownerFixture struct {
+	once sync.Once
+	path string
+	err  error
+}
+
+func utilityBinary(name string) *testbin.Binary {
 	builtMu.Lock()
+	defer builtMu.Unlock()
 	u := builtUtilities[name]
 	if u == nil {
 		u = testbin.New("tillr-"+name, filepath.Join("..", "tillr-"+name), ".")
 		builtUtilities[name] = u
 	}
-	builtMu.Unlock()
-	return u.Path(t)
+	return u
+}
+
+func buildUtility(t *testing.T, _ string, name string) string {
+	t.Helper()
+	return utilityBinary(name).Path(t)
+}
+
+func buildUtilities(t *testing.T, names ...string) map[string]string {
+	t.Helper()
+	bins := make([]*testbin.Binary, len(names))
+	for i, name := range names {
+		bins[i] = utilityBinary(name)
+	}
+	paths := make([]string, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, b := range bins {
+		wg.Add(1)
+		go func(idx int, b *testbin.Binary) {
+			defer wg.Done()
+			paths[idx], errs[idx] = b.Resolve()
+		}(i, b)
+	}
+	wg.Wait()
+	out := make(map[string]string, len(names))
+	for i, name := range names {
+		if errs[i] != nil {
+			t.Fatalf("building tillr-%s: %v", name, errs[i])
+		}
+		out[name] = paths[i]
+	}
+	return out
 }
 
 func cleanupBuiltUtilities() {
@@ -39,6 +82,10 @@ func cleanupBuiltUtilities() {
 	for _, u := range builtUtilities {
 		u.Cleanup()
 	}
+	for _, dir := range ownerFixtureTemps {
+		_ = os.RemoveAll(dir)
+	}
+	ownerFixtureTemps = nil
 }
 
 func invokeUtility(t *testing.T, binary string, want int, args ...string) []byte {
@@ -87,10 +134,7 @@ func assertEmptyArray(t *testing.T, raw json.RawMessage) {
 // register the missing tables. Their logical fingerprints must not change either.
 func TestInitAloneSupportsEveryReadFace(t *testing.T) {
 	dir := t.TempDir()
-	binaries := map[string]string{}
-	for _, name := range []string{"drain", "view", "run"} {
-		binaries[name] = buildUtility(t, dir, name)
-	}
+	binaries := buildUtilities(t, "drain", "view", "run")
 	path := filepath.Join(dir, "store.db")
 	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", path)
 	before, err := store.Fingerprint(context.Background(), path)
@@ -205,18 +249,23 @@ func schemaColumns(t *testing.T, path string) map[string][]string {
 	return result
 }
 
-// Build a separate process with exactly the requested owners. The core-only form
-// reproduces a store made by the old store binary; the all-owner form provides an
-// independent schema reference without relying on the imports of the binary under test.
-func createWithOwners(t *testing.T, dir, path string, all bool) {
-	t.Helper()
-	imports := ""
-	if all {
-		for _, owner := range []string{"drain", "item", "land", "run"} {
-			imports += `_ "github.com/mschulkind-oss/tillr-` + owner + `/` + owner + `"` + "\n"
-		}
+func ownerFixtureBinary(all bool) (string, error) {
+	builtMu.Lock()
+	f := ownerFixtures[all]
+	if f == nil {
+		f = &ownerFixture{}
+		ownerFixtures[all] = f
 	}
-	source := `package main
+	builtMu.Unlock()
+
+	f.once.Do(func() {
+		imports := ""
+		if all {
+			for _, owner := range []string{"drain", "item", "land", "run"} {
+				imports += `_ "github.com/mschulkind-oss/tillr-` + owner + `/` + owner + `"` + "\n"
+			}
+		}
+		source := `package main
 import (
  "context"
  "os"
@@ -228,14 +277,88 @@ func main() {
  if err := s.Close(); err != nil { panic(err) }
 }
 `
-	file := filepath.Join(dir, "create.go")
-	if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+		buildInto := func(srcDir, outPath string) error {
+			file := filepath.Join(srcDir, "create.go")
+			if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+				return err
+			}
+			cmd := exec.Command("go", "build", "-o", outPath, file)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("build owner fixture: %v: %s", err, out)
+			}
+			return nil
+		}
+
+		if cacheDir := os.Getenv(testbin.CacheDirEnv); cacheDir != "" {
+			if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+				f.err = err
+				return
+			}
+			sum := sha256.Sum256([]byte(source + "\x00" + os.Getenv(testbin.EdgeInputsEnv)))
+			cachedBin := filepath.Join(cacheDir, fmt.Sprintf("owner-fixture-%v-%s", all, hex.EncodeToString(sum[:8])))
+			lockFile, err := os.OpenFile(cachedBin+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				f.err = err
+				return
+			}
+			defer lockFile.Close()
+			if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+				f.err = err
+				return
+			}
+			defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
+			if info, err := os.Stat(cachedBin); err == nil && !info.IsDir() {
+				f.path = cachedBin
+				return
+			}
+			srcDir, err := os.MkdirTemp("", "owner-fixture-src-")
+			if err != nil {
+				f.err = err
+				return
+			}
+			defer os.RemoveAll(srcDir)
+			tmpOut := cachedBin + fmt.Sprintf(".tmp.%d", os.Getpid())
+			if err := buildInto(srcDir, tmpOut); err != nil {
+				_ = os.Remove(tmpOut)
+				f.err = err
+				return
+			}
+			if err := os.Rename(tmpOut, cachedBin); err != nil {
+				_ = os.Remove(tmpOut)
+				f.err = err
+				return
+			}
+			f.path = cachedBin
+			return
+		}
+
+		tmpDir, err := os.MkdirTemp("", "owner-fixture-")
+		if err != nil {
+			f.err = err
+			return
+		}
+		outPath := filepath.Join(tmpDir, "create")
+		if err := buildInto(tmpDir, outPath); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			f.err = err
+			return
+		}
+		builtMu.Lock()
+		ownerFixtureTemps = append(ownerFixtureTemps, tmpDir)
+		builtMu.Unlock()
+		f.path = outPath
+	})
+	return f.path, f.err
+}
+
+// Build a separate process with exactly the requested owners. The core-only form
+// reproduces a store made by the old store binary; the all-owner form provides an
+// independent schema reference without relying on the imports of the binary under test.
+func createWithOwners(t *testing.T, _ string, path string, all bool) {
+	t.Helper()
+	binary, err := ownerFixtureBinary(all)
+	if err != nil {
 		t.Fatal(err)
-	}
-	binary := filepath.Join(dir, "create")
-	cmd := exec.Command("go", "build", "-o", binary, file)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build owner fixture: %v: %s", err, out)
 	}
 	invokeUtility(t, binary, 0, path)
 }
@@ -264,12 +387,10 @@ func drainEmptyStore(t *testing.T, dir, path string) {
 	if err := os.WriteFile(policy, []byte(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	drain := buildUtility(t, dir, "drain")
-	item := buildUtility(t, dir, "item")
-	run := buildUtility(t, dir, "run")
-	out := invokeUtility(t, drain, 0, "loop", "--root", root, "--store", path,
+	bins := buildUtilities(t, "drain", "item", "run")
+	out := invokeUtility(t, bins["drain"], 0, "loop", "--root", root, "--store", path,
 		"--lane-root", filepath.Join(dir, "lanes"), "--lanes", "1", "--policy", policy,
-		"--item-bin", item, "--run-bin", run, "--heavy-gate", "/bin/true", "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
+		"--item-bin", bins["item"], "--run-bin", bins["run"], "--heavy-gate", "/bin/true", "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
 		"--rolling=", "--replay=", "--exit-when-drained")
 	if !strings.Contains(string(out), "queue-drained") || !strings.Contains(string(out), "dispatched 0") {
 		t.Fatalf("empty store did not drain: %s", out)

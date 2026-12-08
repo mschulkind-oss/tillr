@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -130,7 +131,7 @@ func Run(ctx context.Context, opt Options) (*Results, error) {
 	}
 	defer os.RemoveAll(work)
 	e := &env{opt: opt, work: work, rng: rand.New(rand.NewSource(opt.Seed)), res: r}
-	for _, n := range opt.Trials {
+	runOne := func(n int) error {
 		var err error
 		switch n {
 		case 1:
@@ -149,7 +150,55 @@ func Run(ctx context.Context, opt Options) (*Results, error) {
 			err = fmt.Errorf("there is no trial %d", n)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("trial %d: %w", n, err)
+			return fmt.Errorf("trial %d: %w", n, err)
+		}
+		return nil
+	}
+	if len(opt.Trials) <= 1 {
+		for _, n := range opt.Trials {
+			if err := runOne(n); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		has := map[int]bool{}
+		for _, n := range opt.Trials {
+			if n < 1 || n > 6 {
+				return nil, fmt.Errorf("trial %d: there is no trial %d", n, n)
+			}
+			has[n] = true
+		}
+		runGroup := func(nums []int) error {
+			var (
+				wg   sync.WaitGroup
+				mu   sync.Mutex
+				errs []error
+			)
+			for _, n := range nums {
+				if !has[n] {
+					continue
+				}
+				wg.Add(1)
+				go func(n int) {
+					defer wg.Done()
+					if err := runOne(n); err != nil {
+						mu.Lock()
+						errs = append(errs, err)
+						mu.Unlock()
+					}
+				}(n)
+			}
+			wg.Wait()
+			if len(errs) > 0 {
+				return errs[0]
+			}
+			return nil
+		}
+		if err := runGroup([]int{1, 2, 5, 6}); err != nil {
+			return nil, err
+		}
+		if err := runGroup([]int{3, 4}); err != nil {
+			return nil, err
 		}
 	}
 	e.scanLogsForFSErrors()
@@ -182,6 +231,7 @@ func kernelVersion() string {
 }
 
 type env struct {
+	mu   sync.Mutex
 	opt  Options
 	work string
 	rng  *rand.Rand
@@ -191,18 +241,25 @@ type env struct {
 
 func (e *env) logf(format string, args ...any) {
 	if e.opt.Progress != nil {
+		e.mu.Lock()
 		fmt.Fprintf(e.opt.Progress, format+"\n", args...)
+		e.mu.Unlock()
 	}
 }
 
 func (e *env) violate(format string, args ...any) {
+	e.mu.Lock()
 	e.res.Violations = append(e.res.Violations, fmt.Sprintf(format, args...))
+	e.mu.Unlock()
 }
 
 // dir makes a fresh directory named for what it holds.
 func (e *env) dir(parts ...string) string {
+	e.mu.Lock()
 	e.n++
-	d := filepath.Join(e.work, fmt.Sprintf("%03d-%s", e.n, strings.Join(parts, "-")))
+	n := e.n
+	e.mu.Unlock()
+	d := filepath.Join(e.work, fmt.Sprintf("%03d-%s", n, strings.Join(parts, "-")))
 	_ = os.MkdirAll(d, 0o755)
 	return d
 }

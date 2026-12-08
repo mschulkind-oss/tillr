@@ -3,7 +3,9 @@ package trials
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/mschulkind-oss/tillr/graphstore"
 )
@@ -186,8 +188,23 @@ func eventKinds(ctx context.Context, st graphstore.Store, skip int) string {
 func (e *env) trial3(ctx context.Context) error {
 	t := &Trial3{}
 	e.res.Trial3 = t
-	for _, structure := range []string{StructL, StructB} {
-		for _, a := range acts() {
+	allActs := acts()
+	structs := []string{StructL, StructB}
+	type actState struct {
+		structure string
+		act       act
+		want      string
+		row       ActRow
+		kResults  []killPointResult
+	}
+	states := make([]*actState, 0, len(structs)*len(allActs))
+	type kpJob struct {
+		state *actState
+		k     int
+	}
+	var jobs []kpJob
+	for _, structure := range structs {
+		for _, a := range allActs {
 			e.logf("trial 3 %s %s", structure, a.name)
 			// The reference: the same act, uninterrupted, in process.
 			rdir := e.dir("t3ref", structure)
@@ -198,7 +215,6 @@ func (e *env) trial3(ctx context.Context) error {
 			if err := runSteps(ctx, ref, a.setup); err != nil {
 				return fmt.Errorf("%s setup: %w", a.name, err)
 			}
-			setupEvents := len(a.setup)
 			if err := runSteps(ctx, ref, a.steps); err != nil {
 				return fmt.Errorf("%s reference: %w", a.name, err)
 			}
@@ -207,45 +223,108 @@ func (e *env) trial3(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			row := ActRow{Structure: structure, Act: a.name, Writes: len(a.steps)}
-			for k := 1; k <= len(a.steps); k++ {
-				dir := e.dir("t3", structure)
-				c := NewClient(ClientConfig{Dir: dir, Kind: structure, Idle: e.opt.Idle})
-				if err := runSteps(ctx, c, a.setup); err != nil {
-					killWriter(dir)
-					return fmt.Errorf("%s setup: %w", a.name, err)
-				}
-				if err := runSteps(ctx, c, a.steps[:k]); err != nil {
-					killWriter(dir)
-					return fmt.Errorf("%s first %d writes: %w", a.name, k, err)
-				}
-				if k == 1 {
-					row.Between = eventKinds(ctx, c, setupEvents)
-				}
-				killWriter(dir)
-				row.Kills++
-				t.KillPoints++
-				// Evaluate the act again, whole, with the same request ids.
-				if err := runSteps(ctx, c, a.steps); err != nil {
-					killWriter(dir)
-					e.violate("trial 3 %s %q: after a kill following write %d the act could not be evaluated again: %v", structure, a.name, k, err)
-					t.Counterexamples++
-					continue
-				}
-				got, err := Fingerprint(ctx, c)
-				killWriter(dir)
-				if err != nil {
-					return err
-				}
-				if got != want {
-					t.Counterexamples++
-					e.violate("trial 3 %s %q: after a kill following write %d the store differs from the uninterrupted run", structure, a.name, k)
-					continue
-				}
-				row.Converged++
+			st := &actState{
+				structure: structure,
+				act:       a,
+				want:      want,
+				row:       ActRow{Structure: structure, Act: a.name, Writes: len(a.steps)},
+				kResults:  make([]killPointResult, len(a.steps)),
 			}
-			t.Acts = append(t.Acts, row)
+			states = append(states, st)
+			for k := 1; k <= len(a.steps); k++ {
+				jobs = append(jobs, kpJob{state: st, k: k})
+			}
 		}
 	}
+
+	workers := runtime.NumCPU()
+	if workers > 6 {
+		workers = 6
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	jobCh := make(chan kpJob, len(jobs))
+	for _, j := range jobs {
+		jobCh <- j
+	}
+	close(jobCh)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobCh {
+				j.state.kResults[j.k-1] = e.runTrial3KillPoint(ctx, j.state.structure, j.state.act, j.state.want, j.k)
+			}
+		}()
+	}
+	wg.Wait()
+
+	for _, st := range states {
+		setupEvents := len(st.act.setup)
+		_ = setupEvents
+		for k, res := range st.kResults {
+			if res.err != nil {
+				return res.err
+			}
+			if k == 0 {
+				st.row.Between = res.between
+			}
+			st.row.Kills++
+			t.KillPoints++
+			if res.counterexample {
+				t.Counterexamples++
+			} else {
+				st.row.Converged++
+			}
+		}
+		t.Acts = append(t.Acts, st.row)
+	}
 	return nil
+}
+
+type killPointResult struct {
+	between        string
+	counterexample bool
+	err            error
+}
+
+func (e *env) runTrial3KillPoint(ctx context.Context, structure string, a act, want string, k int) killPointResult {
+	var res killPointResult
+	dir := e.dir("t3", structure)
+	c := NewClient(ClientConfig{Dir: dir, Kind: structure, Idle: e.opt.Idle})
+	if err := runSteps(ctx, c, a.setup); err != nil {
+		killWriter(dir)
+		res.err = fmt.Errorf("%s setup: %w", a.name, err)
+		return res
+	}
+	if err := runSteps(ctx, c, a.steps[:k]); err != nil {
+		killWriter(dir)
+		res.err = fmt.Errorf("%s first %d writes: %w", a.name, k, err)
+		return res
+	}
+	if k == 1 {
+		res.between = eventKinds(ctx, c, len(a.setup))
+	}
+	killWriter(dir)
+	// Evaluate the act again, whole, with the same request ids.
+	if err := runSteps(ctx, c, a.steps); err != nil {
+		killWriter(dir)
+		e.violate("trial 3 %s %q: after a kill following write %d the act could not be evaluated again: %v", structure, a.name, k, err)
+		res.counterexample = true
+		return res
+	}
+	got, err := Fingerprint(ctx, c)
+	killWriter(dir)
+	if err != nil {
+		res.err = err
+		return res
+	}
+	if got != want {
+		res.counterexample = true
+		e.violate("trial 3 %s %q: after a kill following write %d the store differs from the uninterrupted run", structure, a.name, k)
+	}
+	return res
 }

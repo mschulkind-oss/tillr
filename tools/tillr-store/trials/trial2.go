@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,19 +67,41 @@ func cpuTicks(pid int) int {
 func (e *env) trial2(ctx context.Context) error {
 	t := &Trial2{}
 	e.res.Trial2 = t
+	type job struct {
+		s, sc string
+	}
+	var jobs []job
 	for _, s := range []string{StructB, StructL} {
 		for _, sc := range []string{"sigstop", "blocked-write", "spin-in-check"} {
-			e.logf("trial 2 %s %s", s, sc)
-			row, err := e.stuck(ctx, s, sc)
-			if err != nil {
-				return fmt.Errorf("%s %s: %w", s, sc, err)
-			}
-			if row.LostAcks > 0 || row.SecondWriterRan {
-				e.violate("trial 2 %s %s: %d acknowledged writes lost, second writer ran=%v", s, sc, row.LostAcks, row.SecondWriterRan)
-			}
-			t.Scenarios = append(t.Scenarios, row)
+			jobs = append(jobs, job{s, sc})
 		}
 	}
+	rows := make([]Stuck, len(jobs))
+	errs := make([]error, len(jobs))
+	var wg sync.WaitGroup
+	for i, j := range jobs {
+		wg.Add(1)
+		go func(idx int, j job) {
+			defer wg.Done()
+			e.logf("trial 2 %s %s", j.s, j.sc)
+			row, err := e.stuck(ctx, j.s, j.sc)
+			if err != nil {
+				errs[idx] = fmt.Errorf("%s %s: %w", j.s, j.sc, err)
+				return
+			}
+			if row.LostAcks > 0 || row.SecondWriterRan {
+				e.violate("trial 2 %s %s: %d acknowledged writes lost, second writer ran=%v", j.s, j.sc, row.LostAcks, row.SecondWriterRan)
+			}
+			rows[idx] = row
+		}(i, j)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	t.Scenarios = rows
 	return nil
 }
 
@@ -125,7 +148,7 @@ func (e *env) stuck(ctx context.Context, structure, scenario string) (Stuck, err
 		defer fifoReader.Close()
 	}
 	notice := make(chan string, 8)
-	c := NewClient(ClientConfig{Dir: dir, Kind: structure, Idle: e.opt.Idle, NoticeAfter: 400 * time.Millisecond,
+	c := NewClient(ClientConfig{Dir: dir, Kind: structure, Idle: e.opt.Idle, NoticeAfter: 150 * time.Millisecond,
 		Notice: func(s string) {
 			select {
 			case notice <- s:
@@ -168,7 +191,7 @@ func (e *env) stuck(ctx context.Context, structure, scenario string) (Stuck, err
 		}
 	case "blocked-write":
 		if structure == StructB {
-			_, _ = create("block-1", 400*time.Millisecond)
+			_, _ = create("block-1", 200*time.Millisecond)
 		} else {
 			if _, err := create("blk", 5*time.Second); err != nil {
 				return row, err
@@ -179,7 +202,7 @@ func (e *env) stuck(ctx context.Context, structure, scenario string) (Stuck, err
 					return row, fmt.Errorf("the FIFO never filled")
 				}
 				id := fmt.Sprintf("blkrev/%d", i)
-				_, err := write(id, 400*time.Millisecond, func(c2 context.Context) (graphstore.Result, error) {
+				_, err := write(id, 200*time.Millisecond, func(c2 context.Context) (graphstore.Result, error) {
 					return c.ReviseItem(c2, graphstore.ReviseItemRequest{RequestID: id, ItemID: "blk", Base: int64(i + 1), Definition: graphstore.Definition{Title: "blk", Body: pad}})
 				})
 				if err != nil {
@@ -188,7 +211,7 @@ func (e *env) stuck(ctx context.Context, structure, scenario string) (Stuck, err
 			}
 		}
 	case "spin-in-check":
-		_, _ = create("spin-1", 400*time.Millisecond)
+		_, _ = create("spin-1", 200*time.Millisecond)
 	}
 	row.AckedBefore = len(acked)
 	row.WriterState = ProcState(pid)
@@ -198,18 +221,18 @@ func (e *env) stuck(ctx context.Context, structure, scenario string) (Stuck, err
 
 	// What a client sees: a write, a read.
 	drain(notice)
-	wctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	wctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
 	_, werr := c.CreateItem(wctx, graphstore.CreateItemRequest{RequestID: "during-write", ItemID: "during-write", Definition: graphstore.Definition{Title: "d"}})
 	cancel()
-	row.WriteDuring = outcome(werr, 1500*time.Millisecond)
+	row.WriteDuring = outcome(werr, 400*time.Millisecond)
 	select {
 	case row.ClientNotice = <-notice:
 	default:
 	}
-	rctx, cancel := context.WithTimeout(ctx, time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	_, rerr := c.Head(rctx)
 	cancel()
-	row.ReadDuring = outcome(rerr, time.Second)
+	row.ReadDuring = outcome(rerr, 300*time.Millisecond)
 	if structure == StructL {
 		evs, gap, err := ReadEventsDir(dir, 0)
 		if err != nil {
