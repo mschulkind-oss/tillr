@@ -1,0 +1,30 @@
+# Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a worker slot
+# stays free while a ready item waits for 2 minutes.
+[[rule]]
+id = "drain-slot-idle"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.slot-idle", "drain.slot-idle-cleared"]
+
+[rule.when]
+group_by = "global"
+pattern = "duration_without_event"
+after = 'event.kind == "drain.slot-idle"'
+match = 'event.kind == "drain.slot-idle-cleared"'
+threshold_duration = "2m"
+window = "24h"
+
+[rule.guidance]
+summary = "A worker slot has been idle for {{elapsed}} while ready items ({{event.ready_items}}) wait ({{event.reasons}})."
+check = [
+  "Run tillr drain why to see why ready items ({{event.ready_items}}) are not starting despite {{event.free_slots}} free worker slot(s) out of {{event.slot_limit}}.",
+]
+do = [
+  "Clear the hold or resource bottleneck preventing ready items from claiming the free worker slot.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

@@ -1,0 +1,31 @@
+# Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a revert or
+# fixer for the same check is refused a second time.
+[[rule]]
+id = "drain-repair-refused"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.refusal", "drain.revert"]
+
+[rule.when]
+for_each = "repaired_checks"
+group_by = "check_id"
+pattern = "count_in_window"
+match = 'event.kind == "drain.refusal" or (event.kind == "drain.revert" and event.result == "not-possible")'
+threshold = 2
+window = "24h"
+
+[rule.guidance]
+summary = "Repair for check {{subject}} was refused {{count}} times in the last 24 hours (latest event {{event.kind}}, item {{event.item_id}})."
+check = [
+  "Inspect the recent drain.refusal and drain.revert (result=not-possible) events carrying repaired_checks for {{subject}}.",
+  "Run tillr drain why to see why the fixer or automatic revert for {{subject}} could not land.",
+]
+do = [
+  "Diagnose and repair the blocker preventing {{subject}} from being fixed or reverted on the trunk.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

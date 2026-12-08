@@ -1,0 +1,29 @@
+# Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a second
+# incident is filed under an incident class that already has one this run.
+[[rule]]
+id = "drain-same-class-twice"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["item.add"]
+
+[rule.when]
+group_by = "incident_class"
+pattern = "count_in_window"
+match = 'event.kind == "item.add" and not empty(event.incident_class)'
+threshold = 2
+window = "24h"
+
+[rule.guidance]
+summary = "Incident class {{subject}} was filed {{count}} times in the last 24 hours (latest item {{event.item_id}})."
+check = [
+  "Inspect the item.add events carrying incident_class={{subject}} and the underlying failures.",
+]
+do = [
+  "Report the repeated incident class {{subject}} to the owner as a statement about the class and address the recurring root cause.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
