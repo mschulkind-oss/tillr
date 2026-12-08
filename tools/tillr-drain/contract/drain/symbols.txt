@@ -19,6 +19,7 @@ ConditionHoldGroup
 DefaultBackoffBase
 DefaultFallbackPollInterval
 DefaultFixerGateProgram
+DefaultNodeTimeoutMS
 DefaultReplayProgram
 DefaultRollingProgram
 DrainingLane

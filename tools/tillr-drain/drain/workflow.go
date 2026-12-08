@@ -394,7 +394,9 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 			}
 		}
 		next.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, runID, judgeBackend)
-		next.RunRequest.TimeoutMS = stage.TimeoutMS
+		if ms := resolveStageTimeoutMS(stage, next.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+			next.RunRequest.ApplyTimeoutMS(ms)
+		}
 	}
 	if next.RunRequest == nil {
 		return fmt.Errorf("workflow seat %s cannot build a request", stage.Seat)

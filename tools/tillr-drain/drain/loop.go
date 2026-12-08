@@ -331,10 +331,11 @@ type LoopConfig struct {
 	QuestionsIndex string
 	// VantageURL and VantageRepo are handed over at startup for reply confirmation.
 	// Empty values disable confirmation; this check never reads settings.
-	VantageURL       string
-	VantageRepo      string
-	WorkflowDefaults map[string]string
-	Comments         *settings.Comments
+	VantageURL           string
+	VantageRepo          string
+	WorkflowDefaults     map[string]string
+	DefaultNodeTimeoutMS int
+	Comments             *settings.Comments
 	// Restart enables explicit requests to replace this loop's process in place.
 	Restart *RestartConfig
 	// ExitWhenDrained opts out of the default wait when nothing is dispatchable.

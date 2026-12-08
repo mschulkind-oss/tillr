@@ -29,8 +29,12 @@ func RefreshRestartRequestForBackend(pol *policy.Policy, d Decision, prev *run.R
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		stage := d.Workflow.Stages[d.NodeIndex]
 		fresh.NodeID = stage.ID
-		if stage.TimeoutMS > 0 {
-			fresh.TimeoutMS = stage.TimeoutMS
+		ms := ResolveStageTimeoutMS(stage, fresh.TimeoutMS, 0)
+		if ms == 0 && prev.TimeoutMS > 0 {
+			ms = prev.TimeoutMS
+		}
+		if ms > 0 {
+			fresh.ApplyTimeoutMS(ms)
 		}
 	} else if prev.NodeID != "" {
 		fresh.NodeID = prev.NodeID

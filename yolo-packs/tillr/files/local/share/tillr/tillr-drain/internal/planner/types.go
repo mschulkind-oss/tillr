@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -28,7 +29,26 @@ const (
 	CandidateDiscardedKind = "drain.candidate-discarded"
 	CandidateGatedKind     = "drain.gated"
 	JudgeLandedKind        = "drain.judge.landed"
+	// DefaultNodeTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
+	// build and design workflow nodes when no explicit stage or policy timeout is set.
+	DefaultNodeTimeoutMS = 15 * 60 * 1000
 )
+
+// ResolveStageTimeoutMS returns the effective wall timeout in milliseconds for a
+// workflow stage: stage.TimeoutMS if positive, else currentTimeoutMS if positive,
+// else defaultNodeTimeoutMS when the stage runs on the build or design seat.
+func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defaultNodeTimeoutMS int) int {
+	if stage.TimeoutMS > 0 {
+		return stage.TimeoutMS
+	}
+	if currentTimeoutMS > 0 {
+		return currentTimeoutMS
+	}
+	if defaultNodeTimeoutMS > 0 && (stage.Seat == "build" || stage.Seat == "design") {
+		return defaultNodeTimeoutMS
+	}
+	return 0
+}
 
 // ExpressBounded reports whether the express pool has a limit, including a limit of zero.
 func (t Pass) ExpressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimitSet }
@@ -114,14 +134,15 @@ type Pass struct {
 	DisableFilingRead bool `json:"disable_filing_read,omitempty"`
 	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
 	// start on one is planned onto a free lane.
-	OutLanes            map[string]bool                                 `json:"-"`
-	DiagnosisProbe      func(diagnosis.ProbeSpec) diagnosis.ProbeResult `json:"-"`
-	DiagnosisProbeCache *diagnosis.ProbeCache                           `json:"-"`
-	EnableTier1Probes   bool                                            `json:"-"`
-	GetEnv              func(string) string                             `json:"-"`
-	ReopenGate          map[string]int                                  `json:"-"`
-	MaxDispatches       *int                                            `json:"max_dispatches"`
-	PolicyRef           string                                          `json:"policy_ref"`
+	OutLanes             map[string]bool                                 `json:"-"`
+	DiagnosisProbe       func(diagnosis.ProbeSpec) diagnosis.ProbeResult `json:"-"`
+	DiagnosisProbeCache  *diagnosis.ProbeCache                           `json:"-"`
+	EnableTier1Probes    bool                                            `json:"-"`
+	GetEnv               func(string) string                             `json:"-"`
+	ReopenGate           map[string]int                                  `json:"-"`
+	DefaultNodeTimeoutMS int                                             `json:"default_node_timeout_ms,omitempty"`
+	MaxDispatches        *int                                            `json:"max_dispatches"`
+	PolicyRef            string                                          `json:"policy_ref"`
 }
 
 // At is the tick's injected clock, parsed. It is the only clock this face reads: every

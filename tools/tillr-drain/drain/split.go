@@ -1199,7 +1199,9 @@ func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, re
 	} else if l.cfg.Policy != nil {
 		backend := l.cfg.Policy.FirstBackend(request.ItemID, stage.Seat)
 		restored.Decision.RunRequest = l.cfg.Policy.Request(request.ItemID, lane, runID, backend)
-		restored.Decision.RunRequest.TimeoutMS = stage.TimeoutMS
+		if ms := resolveStageTimeoutMS(stage, restored.Decision.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+			restored.Decision.RunRequest.ApplyTimeoutMS(ms)
+		}
 	} else {
 		restored.Decision.RunRequest = &run.Request{
 			ItemID:  request.ItemID,

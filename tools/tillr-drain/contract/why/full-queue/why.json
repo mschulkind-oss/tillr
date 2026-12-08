@@ -31,7 +31,8 @@
               "write_scope": "inherit",
               "kind": "agent",
               "seat": "build",
-              "access": "write"
+              "access": "write",
+              "timeout_ms": 900000
             }
           ],
           "edges": [],
@@ -41,9 +42,9 @@
             ],
             "requires_candidate": "commit_required"
           },
-          "sha256": "e6dfec86c31f12c640b35186fef3b6c8a8c9f0ca138fae0c6cfd3a610c1bde70",
+          "sha256": "e397b69bf9ff37e66bfad2a7d9e9477c8cd641731be631252695a7fe1ece9be6",
           "sources": {
-            "single-worker@v1": "e6dfec86c31f12c640b35186fef3b6c8a8c9f0ca138fae0c6cfd3a610c1bde70"
+            "single-worker@v1": "e397b69bf9ff37e66bfad2a7d9e9477c8cd641731be631252695a7fe1ece9be6"
           }
         },
         "selected_workflow": "single-worker@v1",
@@ -87,10 +88,10 @@
             "--effort",
             "low",
             "--timeout",
-            "60"
+            "900"
           ],
           "working_dir": "worktree",
-          "timeout_ms": 60000,
+          "timeout_ms": 900000,
           "env_refs": []
         },
         "seat": "build",

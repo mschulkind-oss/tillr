@@ -100,6 +100,12 @@ func laneHolder(t *testing.T, f refusalLoopFixture, lane string) string {
 // refused to judge at all, so no evidence could ever release them.
 func TestARelaunchedJailsEndedRunIsRecoveredByTheNewLoop(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
+	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+	runGit(t, f.root, "commit", "-qm", "unbounded single-worker workflow")
 	p := mustPlan(t, l)[0]
 	if p.decision.RunRequest.TimeoutMS != 0 {
 		t.Fatal("test must use an unbounded run")

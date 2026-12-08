@@ -8,6 +8,7 @@ import (
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -155,6 +156,13 @@ func pendingHistoryCacheFor(path string) *internalplanner.PendingHistoryCacheEnt
 }
 func clonePendingHistoryState(s *pendingHistoryState) *pendingHistoryState {
 	return internalplanner.ClonePendingHistoryState(s)
+}
+
+// DefaultNodeTimeoutMS is the default 15-minute wall timeout for build and design workflow nodes.
+const DefaultNodeTimeoutMS = internalplanner.DefaultNodeTimeoutMS
+
+func resolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defaultNodeTimeoutMS int) int {
+	return internalplanner.ResolveStageTimeoutMS(stage, currentTimeoutMS, defaultNodeTimeoutMS)
 }
 func cloneWorkValue(v reflect.Value) reflect.Value   { return internalplanner.CloneWorkValue(v) }
 func repairTemplateHash(path string) (string, error) { return internalplanner.RepairTemplateHash(path) }

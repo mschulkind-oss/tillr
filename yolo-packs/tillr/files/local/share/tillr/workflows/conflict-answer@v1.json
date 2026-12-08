@@ -7,6 +7,7 @@
       "kind": "agent",
       "seat": "design",
       "access": "write",
+      "timeout_ms": 900000,
       "prompt": "Answer the raised definition conflict in conflict.json. Triage in two steps: read conflict.json, the governing design document and up to four named files yourself and resolve with no subagent when they settle it; otherwise launch one parallel batch of at most four scouts, never go test ./... or repo-wide shell searches here. Do not run test suites or shard scripts, and do not edit Go code; instead, state any measurement or code change needed as a build item in the design. Confirm every existing code symbol, Go type, decoder allowlist, hook flag, and tracked config file your answer relies on before committing; if only the owner can decide or the existing spec already answers the worker, commit nothing and end blocked naming NEXT-ACTOR: owner or NEXT-ACTOR: build."
     },
     {

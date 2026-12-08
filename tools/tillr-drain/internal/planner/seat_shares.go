@@ -96,10 +96,14 @@ func SelectSeatDispatch(tx *store.Tx, d *Decision, p *policy.Policy, shut map[st
 	if old.WorkingDir == stager.PlainDir {
 		copy.WorkingDir = stager.PlainDir
 	}
-	copy.TimeoutMS = request.TimeoutMS
-	if d.Workflow != nil && d.Workflow.Stages[d.NodeIndex].TimeoutMS > 0 {
-		copy.TimeoutMS = d.Workflow.Stages[d.NodeIndex].TimeoutMS
+	ms := request.TimeoutMS
+	if d.Workflow != nil {
+		ms = ResolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], ms, 0)
 	}
+	if ms == 0 && old.TimeoutMS > 0 {
+		ms = old.TimeoutMS
+	}
+	copy.ApplyTimeoutMS(ms)
 	StampDecisionRequest(*d, &copy)
 	d.RunRequest = &copy
 	if d.Designer != nil {

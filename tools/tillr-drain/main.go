@@ -492,6 +492,9 @@ func planFace(args []string) int {
 		return fail(drain.Usagef("%v", err))
 	}
 	tick.WorkflowDefaults = repositorySettings.WorkflowDefaults
+	if tick.DefaultNodeTimeoutMS == 0 {
+		tick.DefaultNodeTimeoutMS = drain.DefaultNodeTimeoutMS
+	}
 	tick.Comments = repositorySettings.Comments
 	tick.ItemWorktrees = true
 	// The policy is loaded before the store is read, so a tick naming an unreadable
@@ -579,6 +582,9 @@ func onceFace(args []string) int {
 		return fail(drain.Usagef("%v", err))
 	}
 	tick.WorkflowDefaults = repositorySettings.WorkflowDefaults
+	if tick.DefaultNodeTimeoutMS == 0 {
+		tick.DefaultNodeTimeoutMS = drain.DefaultNodeTimeoutMS
+	}
 	tick.Comments = repositorySettings.Comments
 	tick.ItemWorktrees = true
 	policy, err := readPolicy(*root, tick.PolicyRef)
@@ -1303,6 +1309,7 @@ func loopFace(args []string) int {
 	laneRoot := fs.String("lane-root", "", "where the lanes' worktrees live (default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
 	backoffBase := fs.Duration("backoff-base", drain.DefaultBackoffBase, "the wait before the next attempt after the first consecutive infrastructure failure; each further one doubles it, up to 5m. It is a wait and not a stop: the loop reports the failure and keeps trying, because the pile still holds work")
 	fallbackPoll := fs.Duration("fallback-poll", drain.DefaultFallbackPollInterval, "fallback store reconciliation poll interval when no relayed notification arrives (D-SN6)")
+	defaultNodeTimeout := fs.Duration("default-node-timeout", time.Duration(drain.DefaultNodeTimeoutMS)*time.Millisecond, "default wall timeout for build and design workflow nodes without an explicit timeout_ms (0 disables)")
 	classifyUnanchored := fs.Bool("classify-unanchored", true, "classify write_paths for an unanchored repository request before a lane is allocated, even with no bin/pi-forks.list")
 	noNotify := fs.Bool("no-notify", false, "disable local notification relay subscription and rely on fallback polling only (D-SN7)")
 	policyPath := fs.String("policy", "", "the backend policy (default <root>/config/tillr/backend-policy.json)")
@@ -1485,6 +1492,9 @@ func loopFace(args []string) int {
 	}
 	*noNotify = noNotifyVal
 
+	if *defaultNodeTimeout < 0 {
+		return failStartup(drain.Usagef("--default-node-timeout must be zero or positive, got %s", *defaultNodeTimeout))
+	}
 	gatePolicy, absent, err := drain.ReadGatePolicy(*root)
 	if err != nil {
 		return failStartup(err)
@@ -1838,8 +1848,9 @@ func loopFace(args []string) int {
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,
-		CandidateSizeLimits: &repositorySettings.CandidateSize,
-		Restart:             restartConfig(), PostLanding: repositorySettings,
+		DefaultNodeTimeoutMS: int(defaultNodeTimeout.Milliseconds()),
+		CandidateSizeLimits:  &repositorySettings.CandidateSize,
+		Restart:              restartConfig(), PostLanding: repositorySettings,
 		TrunkBranch: repositorySettings.TrunkBranch(),
 	})
 	if err != nil {
