@@ -182,6 +182,7 @@ seed runs seed/runs.sql
 record exit-codes exit-codes.txt
 package run readers/run.txt
 package extract readers/extract.txt
+package testseed readers/testseed.txt
 table runs tables/runs.txt
 table lanes tables/lanes.txt
 table read_only_runs tables/read_only_runs.txt

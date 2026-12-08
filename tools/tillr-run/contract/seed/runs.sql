@@ -28,6 +28,8 @@ CREATE TABLE runs (
   artifact_refs TEXT NOT NULL DEFAULT '[]',
   event_seq     INTEGER NOT NULL DEFAULT 0,
   extension_set TEXT,
+  usage_tokens  INTEGER,
+  usage_cost_usd REAL,
   child_runs    INTEGER,
   child_tokens  INTEGER,
   child_cost_usd REAL,
@@ -36,5 +38,5 @@ CREATE TABLE runs (
   scout_fallback INTEGER,
   runner_pid    INTEGER,
   runner_start  TEXT
-, usage_cost_usd REAL, usage_tokens INTEGER);
+);
 INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs) VALUES ('run-seed-01', NULL, 'lane-1', 'pi', 'exited', 0, 1794787200000, 1794787260000, '[]');
