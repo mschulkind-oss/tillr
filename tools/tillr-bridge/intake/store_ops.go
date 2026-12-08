@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -73,21 +74,22 @@ func recordCursorError(ctx context.Context, s *store.Store, bridgeName, errMsg s
 }
 
 type activeInboundLink struct {
-	LinkID    string
-	ItemID    string
-	ItemState string
+	LinkID         string
+	ItemID         string
+	ItemState      string
+	ExternalStatus string
 }
 
 func findActiveInboundLink(r *store.Reader, bridgeName, externalID string) (activeInboundLink, bool, error) {
 	var link activeInboundLink
 	err := r.QueryRow(`
-		SELECT l.link_id, l.item_id, i.state
+		SELECT l.link_id, l.item_id, i.state, l.external_status
 		FROM external_ticket_links l
 		JOIN items i ON i.item_id = l.item_id
 		WHERE l.bridge_name = ? AND l.direction = 'inbound' AND l.external_id = ? AND l.active = 1
 		LIMIT 1`,
 		bridgeName, externalID,
-	).Scan(&link.LinkID, &link.ItemID, &link.ItemState)
+	).Scan(&link.LinkID, &link.ItemID, &link.ItemState, &link.ExternalStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return activeInboundLink{}, false, nil
 	}
@@ -143,8 +145,8 @@ func (e *Engine) processTicketID(ctx context.Context, externalID, threadID, repl
 	}); err != nil {
 		return ticketOutcome{}, err
 	}
-	if hasPreLink && preLink.ItemState != "landed" {
-		// Already linked to an active non-landed item; update cursor/timestamp only.
+	if hasPreLink && preLink.ItemState != "landed" && preLink.ItemState != "blocked" && preLink.ExternalStatus != contract.StatusNeedsInfo {
+		// Already linked to an active non-landed, non-blocked item; update cursor/timestamp only.
 		nowUnix := e.now().UTC().UnixMilli()
 		if err := e.store.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(
@@ -212,6 +214,9 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 	}
 
 	if hasPreLink {
+		if preLink.ItemState == "blocked" || preLink.ExternalStatus == contract.StatusNeedsInfo {
+			return e.ingestNeedsInfoReply(ctx, preLink, t, comments, eventCursor, denyList)
+		}
 		if preLink.ItemState != "landed" || !isUpstreamOpen(t.Status) {
 			nowUnix := e.now().UTC().UnixMilli()
 			if err := e.store.WriteTx(ctx, func(tx *store.Tx) error {
@@ -457,4 +462,148 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 type recordEnvelopeID struct {
 	ID      string
 	Payload json.RawMessage
+}
+
+func (e *Engine) ingestNeedsInfoReply(ctx context.Context, preLink activeInboundLink, t contract.ExternalTicket, comments []contract.ExternalComment, eventCursor string, denyList item.DenyList) (ticketOutcome, error) {
+	now := e.now().UTC()
+	nowUnix := now.UnixMilli()
+
+	// Filter out self-actor comments (echo suppression) and empty bodies.
+	var candidateComments []contract.ExternalComment
+	for _, c := range comments {
+		if e.bridge.Actor != "" && c.Actor == e.bridge.Actor {
+			continue
+		}
+		if strings.TrimSpace(c.Body) == "" {
+			continue
+		}
+		candidateComments = append(candidateComments, c)
+	}
+
+	out := ticketOutcome{Deduplicated: true, ItemID: preLink.ItemID}
+	err := e.store.WriteTx(ctx, func(tx *store.Tx) error {
+		r := tx.Reader()
+		var itemKind, itemState, itemTask string
+		if err := r.QueryRow(`SELECT kind, state, COALESCE(task, '') FROM items WHERE item_id = ?`, preLink.ItemID).Scan(&itemKind, &itemState, &itemTask); err != nil {
+			return err
+		}
+
+		rwWords, err := item.RequestWords(r, preLink.ItemID)
+		if err != nil {
+			return err
+		}
+		hasRequestWords := rwWords != nil
+
+		existingText := itemTask
+		if hasRequestWords {
+			existingText = string(rwWords)
+		}
+
+		var newComments []contract.ExternalComment
+		for _, c := range candidateComments {
+			if c.CommentID != "" {
+				if strings.Contains(existingText, "[comment:"+c.CommentID+"]") {
+					continue
+				}
+			} else if strings.Contains(existingText, strings.TrimSpace(c.Body)) {
+				continue
+			}
+			newComments = append(newComments, c)
+		}
+
+		var latestCommentID string
+		var unblocked bool
+		if len(newComments) > 0 && itemState == "blocked" {
+			var b strings.Builder
+			b.WriteString(strings.TrimRight(existingText, "\n"))
+			for _, c := range newComments {
+				ts := ""
+				if !c.CreatedAt.IsZero() {
+					ts = " " + c.CreatedAt.UTC().Format(time.RFC3339)
+				}
+				marker := ""
+				if c.CommentID != "" {
+					marker = fmt.Sprintf(" [comment:%s]", c.CommentID)
+				}
+				b.WriteString(fmt.Sprintf("\n\n---\nRequester reply (%s%s%s):\n%s\n",
+					c.Actor, marker, ts, strings.TrimSpace(c.Body)))
+				if c.CommentID != "" {
+					latestCommentID = c.CommentID
+				}
+			}
+			updatedText := b.String()
+			latestActor := newComments[len(newComments)-1].Actor
+			editIn := item.EditItemInput{
+				ItemID:   preLink.ItemID,
+				By:       "tillr-bridge",
+				Reason:   "needs_info reply from " + latestActor,
+				At:       now,
+				DenyList: denyList,
+			}
+			if hasRequestWords {
+				editIn.RequestWords = &updatedText
+			} else {
+				editIn.Task = &updatedText
+			}
+			if _, err := item.EditItem(ctx, tx, editIn); err != nil {
+				return fmt.Errorf("ingest needs_info reply edit %s: %w", preLink.ItemID, err)
+			}
+
+			if _, err := item.UnblockToReady(ctx, tx, preLink.ItemID, now); err != nil {
+				return fmt.Errorf("unblock %s after needs_info reply: %w", preLink.ItemID, err)
+			}
+			if err := item.ClearActiveHoldsByCause(tx, preLink.ItemID, item.HoldCauseConflictOwner, "operator", "reply:"+latestCommentID, now); err != nil {
+				return fmt.Errorf("clear owner holds for %s after needs_info reply: %w", preLink.ItemID, err)
+			}
+			unblocked = true
+
+			if e.bridge.SyncInProgress {
+				idemKey := fmt.Sprintf("tillr:in-progress:%s:%s:%s", preLink.ItemID, t.ExternalID, latestCommentID)
+				if latestCommentID == "" {
+					idemKey = fmt.Sprintf("tillr:in-progress:%s:%s:%d", preLink.ItemID, t.ExternalID, nowUnix)
+				}
+				payload, err := json.Marshal(contract.UpdateRequest{
+					ExternalID:       t.ExternalID,
+					Status:           contract.StatusInProgress,
+					ReplyToCommentID: latestCommentID,
+					TillrItemID:      preLink.ItemID,
+					IdempotencyKey:   idemKey,
+				})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`
+					INSERT INTO external_ticket_outbox (
+						link_id, item_id, bridge_name, external_id, operation,
+						payload_json, idempotency_key, state, attempts, next_attempt_at, last_error, created_at
+					) VALUES (?, ?, ?, ?, 'update', ?, ?, 'pending', 0, 0, '', ?)
+					ON CONFLICT(idempotency_key) DO NOTHING`,
+					preLink.LinkID, preLink.ItemID, e.bridge.Name, t.ExternalID, string(payload), idemKey, nowUnix,
+				); err != nil {
+					return err
+				}
+			}
+		}
+
+		nextStatus := t.Status
+		if unblocked && e.bridge.SyncInProgress {
+			nextStatus = contract.StatusInProgress
+		}
+		if _, err := tx.Exec(`
+			UPDATE external_ticket_links
+			SET reply_to_id = CASE WHEN ? != '' THEN ? ELSE reply_to_id END,
+			    external_status = ?,
+			    last_seen_cursor = CASE WHEN ? != '' THEN ? ELSE last_seen_cursor END,
+			    updated_at = ?
+			WHERE link_id = ?`,
+			latestCommentID, latestCommentID, nextStatus, eventCursor, eventCursor, nowUnix, preLink.LinkID,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return ticketOutcome{}, err
+	}
+	return out, nil
 }

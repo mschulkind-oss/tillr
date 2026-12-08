@@ -113,6 +113,29 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	return recordLifecycle(tx, p, at, "close", reason, by)
 }
 
+// UnblockToReady transitions a blocked item back to its definition's ready state,
+// releasing any prior blocked-run or owner-conflict gate so external replies can
+// return the item to the queue.
+func UnblockToReady(ctx context.Context, tx *store.Tx, itemID string, at time.Time) (record.Envelope, error) {
+	p, _, err := readStoredItem(tx.Reader(), itemID)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	d, err := itemDefinition(tx.Reader())
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	lc, ok := d.LifecycleFor(p.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", itemID, "item %q has unknown kind %q for definition %q", itemID, p.Kind, d.Name)
+	}
+	return SetStateWithReceipt(ctx, tx, itemID, lc.Ready, at, MoveReceipt{
+		Reason:          "unblocked by external reply",
+		By:              "tillr-bridge",
+		conflictRelease: true,
+	})
+}
+
 // refuseClaimedLanding refuses to finish an item a landing is publishing. The lander's
 // first short write claims the landing (landing_claims, tools/tillr-land/land/schema.go)
 // and its receipt write removes the claim; between them the trunk moves with no store write
