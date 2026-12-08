@@ -390,6 +390,7 @@
     ],
     "read_tests": {
       "config/tillr/gate-policy.json": [
+        "TestCheckExceedsPreGateBudgetRepoPolicy",
         "TestDocumentsDeclarationDelegatesTheCallerRange",
         "TestModuleSuiteSelectionInLaneGatePlan",
         "TestPlanSelectsTheGoToolSteps",

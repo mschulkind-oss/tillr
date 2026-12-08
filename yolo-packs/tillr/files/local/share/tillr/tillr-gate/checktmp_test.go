@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -221,4 +222,57 @@ func TestCheckPrivateTmpUsesRunTmpDirWhenSet(t *testing.T) {
 	if fallbackTmp := strings.TrimSpace(string(body)); !strings.HasPrefix(fallbackTmp, "/tmp/tc-") {
 		t.Fatalf("fallback TMPDIR = %q, want /tmp/tc-*", fallbackTmp)
 	}
+}
+
+func TestCheckPrivateTmpHoldsFlockWhileRunning(t *testing.T) {
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	workDir := scratch(t, "checktmp-flock-work")
+	logsDir := scratch(t, "checktmp-flock-logs")
+	ready := filepath.Join(workDir, "ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var lockContended bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		var tmp string
+		for i := 0; i < 500; i++ {
+			if b, err := os.ReadFile(ready); err == nil && len(bytesTrimSpace(b)) > 0 {
+				tmp = bytesTrimSpace(b)
+				break
+			}
+			<-ticker.C
+		}
+		if tmp != "" {
+			if f, err := os.OpenFile(filepath.Join(tmp, ".lock"), os.O_RDWR, 0); err == nil {
+				err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+				if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+					lockContended = true
+				}
+				_ = f.Close()
+			}
+		}
+		cancel()
+	}()
+
+	sources := &watchSources{Context: ctx}
+	runCheckWithOptions(PlanCheck{
+		CheckID: "flock",
+		Scope:   "change",
+		Command: []string{"sh", "-c", `echo "$TMPDIR" > ` + ready + `; echo detail > "$TMPDIR/diag.log"; sleep 60 & wait`},
+	}, workDir, logsDir, 0, RunOptions{watchdog: sources}, nil)
+	<-done
+	if !lockContended {
+		t.Fatal("expected $TMPDIR/.lock to be flock-held while check ran")
+	}
+	if _, err := os.Stat(filepath.Join(logsDir, "00-flock-artifacts", ".lock")); !os.IsNotExist(err) {
+		t.Fatalf(".lock should not be preserved in artifacts, stat err=%v", err)
+	}
+}
+
+func bytesTrimSpace(b []byte) string {
+	return strings.TrimSpace(string(b))
 }

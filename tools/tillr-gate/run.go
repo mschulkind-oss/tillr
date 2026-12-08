@@ -542,8 +542,9 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	cmd := sources.Command(check.Command)
 	cmd.Dir = root
 	cmd.Env = env
-	if tmp := makeCheckTmp(); tmp != "" {
+	if tmp, unlockTmp := makeCheckTmp(); tmp != "" {
 		defer func() {
+			unlockTmp()
 			if logDir != "" && logPath != "" {
 				c := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: outcome.Result})
 				if c.Outcome != checkresult.Pass {
@@ -1085,7 +1086,7 @@ var checkTmpSeq atomic.Uint64
 // TILLR_RUN_TMPDIR is set to an existing directory, the directory is created
 // inside it so outer-host tmp sweepers do not mistake an inner-namespace PID
 // for a dead host process. Otherwise it is created under /tmp.
-func makeCheckTmp() string {
+func makeCheckTmp() (string, func()) {
 	parent := "/tmp"
 	if runTmp := strings.TrimSpace(os.Getenv("TILLR_RUN_TMPDIR")); runTmp != "" {
 		if abs, err := filepath.Abs(runTmp); err == nil {
@@ -1096,9 +1097,23 @@ func makeCheckTmp() string {
 	}
 	dir := filepath.Join(parent, fmt.Sprintf("tc-%d-%d", os.Getpid(), checkTmpSeq.Add(1)))
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return ""
+		return "", func() {}
 	}
-	return dir
+	lockPath := filepath.Join(dir, ".lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return dir, func() {}
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+		return dir, func() {}
+	}
+	return dir, func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+	}
 }
 
 // withCheckTmp points TMPDIR and GOTMPDIR at tmp, TILLR_NOTIFY_DIR at tmp/n

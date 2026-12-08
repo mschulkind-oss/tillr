@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -495,5 +496,46 @@ func TestSweepStaleTmpDirsReapsStaleDrainAndRollDirsAndPreservesLiveAndRecent(t 
 		if _, err := os.Lstat(kept); err != nil {
 			t.Fatalf("expected %q to remain untouched, got lstat err=%v", kept, err)
 		}
+	}
+}
+
+func TestSweepStaleTmpDirsPreservesFlockedDirAcrossPIDNamespaces(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const myUID = 1000
+	const foreignPID = 999992
+
+	flockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-1")
+	if err := os.Mkdir(flockedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.OpenFile(filepath.Join(flockedDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockFile.Close()
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	unlockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-2")
+	if err := os.Mkdir(unlockedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unlockedDir, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerUID := func(os.FileInfo) (int, bool) { return myUID, true }
+	if err := SweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID); err != nil {
+		t.Fatalf("SweepStaleTmpDirsWith: %v", err)
+	}
+
+	if _, err := os.Stat(flockedDir); err != nil {
+		t.Fatalf("expected flocked dir %q to remain untouched, got err=%v", flockedDir, err)
+	}
+	if _, err := os.Stat(unlockedDir); !os.IsNotExist(err) {
+		t.Fatalf("expected unlocked dead-PID dir %q to be removed, got err=%v", unlockedDir, err)
 	}
 }

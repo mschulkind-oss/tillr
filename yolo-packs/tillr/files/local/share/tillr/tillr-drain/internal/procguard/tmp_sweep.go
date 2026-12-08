@@ -157,6 +157,9 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 			continue
 		}
 		if isScoped {
+			if isTmpDirFlocked(path) {
+				continue
+			}
 			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
 				continue
 			}
@@ -189,6 +192,23 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func isTmpDirFlocked(dir string) bool {
+	lockPath := filepath.Join(dir, ".lock")
+	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return true
+	}
+	if err == nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}
+	return false
 }
 
 func isAgeGatedTmpName(name string) bool {
