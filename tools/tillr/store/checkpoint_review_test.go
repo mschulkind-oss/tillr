@@ -53,10 +53,10 @@ func TestTheOwnersPinHoldsAfterAnOutsideFullCheckpoint(t *testing.T) {
 	}
 }
 
-// The owner says whether its write restarted the log. A writer in another program that
-// commits between the checkpoint and the owner's write keeps the log from restarting (this
-// process's own writers are held back and copied, below), so the answer is "not restarted",
-// with the log's length, rather than a complete checkpoint read as success.
+// The owner says whether its write restarted the log. A reader in another program that
+// holds a snapshot across the restart write keeps SQLite from taking all four reader slots
+// to restart the log, so the answer is "not restarted", with the log's length, rather than
+// a complete checkpoint read as success.
 func TestTheOwnerReportsWhetherTheLogRestarted(t *testing.T) {
 	path := checkpointStore(t)
 	owner := ownCheckpoints(t, path)
@@ -66,25 +66,29 @@ func TestTheOwnerReportsWhetherTheLogRestarted(t *testing.T) {
 	ctx := context.Background()
 
 	writeOne(t, face, "missed-1")
-	// A plain connection stands for another program: it does not take this process's write
-	// queue, which the owner holds across the restart write.
-	other, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(0)")
+	// A plain connection stands for another program: it does not wait at this process's
+	// read fence, so its open snapshot blocks _walRestartLog.
+	other, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	restore := store.SetAfterCheckpoint(func() {
-		if _, err := other.Exec(`INSERT INTO meta (key, value) VALUES ('inside-window', '1')`); err != nil {
-			t.Error(err)
-		}
-	})
+	extTx, err := other.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := extTx.QueryRowContext(ctx, `SELECT count(*) FROM meta`).Scan(&n); err != nil {
+		extTx.Rollback()
+		t.Fatal(err)
+	}
 	missed, err := owner.Checkpoint(ctx)
-	restore()
+	extTx.Rollback()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if missed.Restarted {
-		t.Errorf("a commit inside the owner's window still reads as a restart: %+v", missed)
+		t.Errorf("an open external reader still reads as a restart: %+v", missed)
 	}
 	if missed.LogFrames == 0 || missed.LogBytes == 0 {
 		t.Errorf("a missed restart does not report the log's length: %+v", missed)

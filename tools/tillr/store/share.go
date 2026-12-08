@@ -283,6 +283,9 @@ func (e *sharedEntry) sizePool() {
 		e.maxIdle = n
 	}
 	e.proto.db.SetMaxIdleConns(e.maxIdle)
+	if e.proto.writable || e.key.readConns > 1 {
+		e.proto.db.SetConnMaxIdleTime(pooledConnMaxIdleTime)
+	}
 }
 
 // releaseLease gives one lease back; the last one closes the connections. A writable
