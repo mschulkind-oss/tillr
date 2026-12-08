@@ -2194,6 +2194,82 @@ func TestDrainSubpackageIsolation(t *testing.T) {
 	}
 }
 
+func TestDrainInternalPackagesRunPreMergeOQDPD1OptionA(t *testing.T) {
+	root := repoRoot(t)
+	rootGraph := getRootGraph(t)
+
+	// OQ-DPD1 Option A: only tillr-drain/drain is deferred among tillr-drain packages;
+	// every extracted tools/tillr-drain/internal/* package runs in pre-merge go-affected.
+	for pkg := range goaffected.DeferredProofPackages {
+		if strings.HasPrefix(pkg, "github.com/mschulkind-oss/tillr-drain") &&
+			pkg != "github.com/mschulkind-oss/tillr-drain/drain" {
+			t.Fatalf("DeferredProofPackages must defer only tillr-drain/drain within tillr-drain, found %s", pkg)
+		}
+	}
+	if !goaffected.DeferredProofPackages["github.com/mschulkind-oss/tillr-drain/drain"] {
+		t.Fatal("DeferredProofPackages missing github.com/mschulkind-oss/tillr-drain/drain")
+	}
+
+	deferred, _, _ := goaffected.ResolveDeferredPackages(root)
+	if !deferred["github.com/mschulkind-oss/tillr-drain/drain"] {
+		t.Fatal("ResolveDeferredPackages missing github.com/mschulkind-oss/tillr-drain/drain")
+	}
+	for pkg := range deferred {
+		if strings.HasPrefix(pkg, "github.com/mschulkind-oss/tillr-drain/internal/") {
+			t.Fatalf("ResolveDeferredPackages unexpectedly deferred internal package %s", pkg)
+		}
+	}
+
+	const internalPrefix = "github.com/mschulkind-oss/tillr-drain/internal/"
+	var internalPkgs []string
+	for _, ip := range rootGraph.ModuleTestPkgs["tools/tillr-drain"] {
+		if strings.HasPrefix(ip, internalPrefix) {
+			internalPkgs = append(internalPkgs, ip)
+		}
+	}
+	if len(internalPkgs) == 0 {
+		t.Fatal("expected at least one tools/tillr-drain/internal/* test package")
+	}
+
+	edges, err := goaffected.LoadEdges(root)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+	edgeCache := goaffected.NewEdgeDigestCache()
+
+	for _, ip := range internalPkgs {
+		info := rootGraph.PkgInfo[ip]
+		if len(info.TestFiles) == 0 {
+			t.Fatalf("%s has no TestFiles", ip)
+		}
+		changedPath := filepath.ToSlash(filepath.Join(info.DirRel, info.TestFiles[0]))
+		sel, err := goaffected.SelectAffectedPackagesWithOptions(root, []string{changedPath}, goaffected.SelectOptions{
+			Graph:     rootGraph,
+			Edges:     edges,
+			EdgeCache: edgeCache,
+		})
+		if err != nil {
+			t.Fatalf("SelectAffectedPackagesWithOptions(%s): %v", changedPath, err)
+		}
+		if slices.Contains(sel.DeferredPostMerge, ip) || slices.Contains(sel.DeferredOverBudget, ip) {
+			t.Fatalf("%s was deferred (postMerge=%v overBudget=%v)", ip, sel.DeferredPostMerge, sel.DeferredOverBudget)
+		}
+		found := false
+		for _, item := range sel.Selected {
+			if item.ImportPath == ip {
+				found = true
+				if len(item.SelectedTests) != 0 {
+					t.Fatalf("%s selected only targeted tests %v; expected full pre-merge subpackage run", ip, item.SelectedTests)
+				}
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s was not selected pre-merge for %s (selected=%+v)", ip, changedPath, sel.Selected)
+		}
+	}
+}
+
 func TestCheckDrainTestParity(t *testing.T) {
 	initRepo := func(t *testing.T) (string, string) {
 		t.Helper()

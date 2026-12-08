@@ -1,7 +1,7 @@
 ---
 title: "Implementation plan: tillr-drain single-job internal package decomposition"
-status: accepted
-stage: DECIDED
+status: implemented
+stage: BUILT
 updated: 2026-12-08
 planning-actions: none
 tags:
@@ -11,21 +11,21 @@ tags:
   - architecture
   - testing
   - plan
-summary: "Materializes the extractions of docs/design/tillr-drain-package-decomposition.md (E08–E20, E22, and OQ-DPD1 policy task E23; E01–E07 landed, E21 superseded in 1827b94d) into fifteen self-contained build tasks with strict integer layer=<N> headers and conflict-free wave dependencies. Tasks e08–e20 and e22 have landed on main; only e23 remains."
-next: "Tasks e08–e20 and e22 have landed on main (e22 ratcheted architecture_test.go to 167 allowlisted drain files, maxLoopFields = 148, and maxLoopMutexes = 22). Dispatch e23 to apply OQ-DPD1 Option A in tools/tillr-gate/goaffected and graduate the design and companion plan."
+summary: "Materializes the extractions of docs/design/tillr-drain-package-decomposition.md (E08–E20, E22, and OQ-DPD1 policy task E23; E01–E07 landed, E21 superseded in 1827b94d) into fifteen self-contained build tasks with strict integer layer=<N> headers and conflict-free wave dependencies. All tasks (e08–e20, e22, and e23) are built."
+next: "None — all tasks (e08–e20, e22, and e23) are built, architecture_test.go is ratcheted to 167 allowlisted drain files, maxLoopFields = 148, and maxLoopMutexes = 22, and OQ-DPD1 Option A is enforced in tools/tillr-gate/goaffected."
 depends-on:
   - tillr-drain-package-decomposition.md
 ---
 
 # Implementation plan: tillr-drain single-job internal package decomposition
 
-**Status:** 2026-12-07. Companion implementation plan for [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md). Waves 1–16a (`E01`–`E20`, `E22`) have all landed on `main`, and `E21` (`internal/startfast`) was superseded in `1827b94d`. [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) is settled as **Option A** (all extracted `tools/tillr-drain/internal/*` packages run in pre-merge `go-affected`; `DeferredProofPackages` keeps only `tillr-drain/drain`). Only [`e23`](#task-e23-apply-deferredproofpackages-policy-and-graduate-the-design) remains unbuilt.
+**Status:** 2026-12-08. Companion implementation plan for [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md). Waves 1–16b (`E01`–`E20`, `E22`, and `E23`) are all built, and `E21` (`internal/startfast`) was superseded in `1827b94d`. [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) is settled as **Option A** (all extracted `tools/tillr-drain/internal/*` packages run in pre-merge `go-affected`; `DeferredProofPackages` keeps only `tillr-drain/drain`).
 
-**Design stamped at:** `b07941745911072d855082cd6cc18164e6c5de37`
+**Design stamped at:** `5ddc351f2c0b64d6aa7e0a601a97c00efba34c45`
 
 **Owner rulings vs. designer decisions.** Inherited owner rulings live in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) ([`R-DPD1`](./tillr-drain-package-decomposition.md#R-DPD1), [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) Option A), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR47`](../reference/gate.md#D-GR47), [`D-GR54`](../reference/gate.md#D-GR54), [`D-FG1`](../reference/gate.md#D-FG1)), [`fast-gate-tillr-drain-options.md`](../reference/fast-gate-tillr-drain-options.md) ([`OQ-DFG1`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1) Option C), and [`landing-principles.md`](./landing-principles.md). Every concrete package boundary, integer layer assignment, file split, wave edge, and criterion in [`D-DPD1`](./tillr-drain-package-decomposition.md#D-DPD1)–[`D-DPD14`](./tillr-drain-package-decomposition.md#D-DPD14), [`D-DPD16`](./tillr-drain-package-decomposition.md#D-DPD16)–[`D-DPD25`](./tillr-drain-package-decomposition.md#D-DPD25), and this companion plan is a **designer's decision that the owner may overturn**.
 
-> **In short.** Fifteen single-commit `build` tasks decompose `tools/tillr-drain/drain` (`197` non-test `.go` files and `159` `struct Loop` fields at `e83b81e3`) into single-job `tools/tillr-drain/internal/*` packages with strictly increasing integer `layer=<N>` headers (`3` through `13`), ratcheting `architecture_test.go` in `e22` (`e31736af`, [`D-DPD24`](./tillr-drain-package-decomposition.md#D-DPD24)) to `167` allowlisted `drain` files, `maxLoopFields = 148`, and `maxLoopMutexes = 22` while preserving zero dropped tests and zero multi-lane merge collisions. Only [`e23`](#task-e23-apply-deferredproofpackages-policy-and-graduate-the-design) remains unbuilt.
+> **In short.** Fifteen single-commit `build` tasks decompose `tools/tillr-drain/drain` (`197` non-test `.go` files and `159` `struct Loop` fields at `e83b81e3`) into single-job `tools/tillr-drain/internal/*` packages with strictly increasing integer `layer=<N>` headers (`3` through `13`), ratcheting `architecture_test.go` in `e22` (`e31736af`, [`D-DPD24`](./tillr-drain-package-decomposition.md#D-DPD24)) to `167` allowlisted `drain` files, `maxLoopFields = 148`, and `maxLoopMutexes = 22`, and applying [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) Option A in `e23` while preserving zero dropped tests and zero multi-lane merge collisions.
 
 **Why it matters.** Waves 1–4 (`E01`–`E07`) proved that extracting leaf and Layer-1/Layer-2 packages behind `drain/*_bridge.go` type aliases lands cleanly alongside active queue traffic, keeps `TestArchitecture` in `< 0.2 s` pre-merge, and restores sub-second pre-merge unit testing on extracted packages (`160` `Test*` functions across `internal/*` on `e83b81e3`). Reconciling the remaining waves against `e83b81e3` ([`D-DPD16`](./tillr-drain-package-decomposition.md#D-DPD16)) unblocks three fast extractions (`e09`, `e10`, `e12`) right away while holding subprocess-heavy package deferral cleanly on [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1).
 
