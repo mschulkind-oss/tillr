@@ -1,0 +1,21 @@
+{
+  "id": "testmain-cleanup",
+  "label": "TestRepositoryTestMainCleanup passes when a TestMain test file or cleanup probe changes",
+  "command": [
+    "tools/gate/repo-gate",
+    "testmain-cleanup"
+  ],
+  "scope": "change",
+  "tier": "heavy",
+  "timeout_ms": 120000,
+  "reads": [
+    "tools/",
+    "tests/tillr-testmain_test.go",
+    "tests/tillr_scratch_test.go"
+  ],
+  "tools": [
+    "git",
+    "go"
+  ],
+  "remember": false
+}

@@ -48,6 +48,8 @@ func run(args []string) int {
 		return cmdGoVet(rest)
 	case "go-module-inventory":
 		return cmdGoModuleInventory(rest)
+	case "testmain-cleanup":
+		return cmdTestMainCleanup(rest)
 	case "disabled-tests":
 		return cmdDisabledTests(rest)
 	case "sh-syntax":
