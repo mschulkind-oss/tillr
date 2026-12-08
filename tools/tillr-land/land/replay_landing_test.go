@@ -10,6 +10,7 @@ import (
 )
 
 func TestRecordReplayLandingBindsVerdictAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "board.sqlite3"), true)
 	if err != nil {

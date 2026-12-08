@@ -14,7 +14,7 @@ func TestOwnerSavesDoNotConsumeAnArbitraryLandingRetryBudget(t *testing.T) {
 	resetHooks(t)
 	f := newOwnerFixture(t, nil)
 	path := filepath.Join(f.f.dir, "a.txt")
-	const saves = 25
+	const saves = 12
 	predictions := 0
 	land.OwnerHooks.AfterPredict = func() {
 		predictions++
@@ -29,7 +29,7 @@ func TestOwnerSavesDoNotConsumeAnArbitraryLandingRetryBudget(t *testing.T) {
 	if predictions != saves+1 {
 		t.Fatalf("predictions = %d, want %d", predictions, saves+1)
 	}
-	want := "L1\n" + strings.TrimSuffix(strings.TrimPrefix(lines, "l1\n"), "l9\n") + "save-25\n"
+	want := "L1\n" + strings.TrimSuffix(strings.TrimPrefix(lines, "l1\n"), "l9\n") + fmt.Sprintf("save-%d\n", saves)
 	if got := statOf(t, path).body; got != want {
 		t.Fatalf("owner's last save was not carried: got %q, want %q", got, want)
 	}

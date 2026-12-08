@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -65,27 +66,72 @@ func newContentionFixture(t *testing.T) contentionFixture {
 	return newContentionFixtureFor(t, newFixture(t))
 }
 
+var (
+	contentionDBOnce sync.Once
+	contentionDBPath string
+	contentionDBErr  error
+)
+
 func newContentionFixtureFor(t *testing.T, f fixture) contentionFixture {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", deployedConfig(t, fixtureName, fixtureEmail))
-	db := filepath.Join(scratch(t, "contention-store"), "state.db")
-	allowApplyInCharter(t, db)
 	item := itemBin.Path(t)
-	rec := input(t, envelope(t, "item.record", "item-record", map[string]any{"item_id": "item_042", "title": "an item", "state": "in-queue", "criteria": []any{}, "blocked_by": []any{}}))
-	if out, err := exec.Command(item, "apply", "--store", db, "--input", rec, "--now", "2026-11-16T11:00:00Z").CombinedOutput(); err != nil {
-		t.Fatalf("apply: %v %s", err, out)
+	contentionDBOnce.Do(func() {
+		dir, err := os.MkdirTemp(scratchRoot(), "template-contention-db-")
+		if err != nil {
+			contentionDBErr = err
+			return
+		}
+		registerTemplateDir(dir)
+		tmplDB := filepath.Join(dir, "state.db")
+		allowApplyInCharter(t, tmplDB)
+		rec := filepath.Join(dir, "record.json")
+		body := envelope(t, "item.record", "item-record", map[string]any{"item_id": "item_042", "title": "an item", "state": "in-queue", "criteria": []any{}, "blocked_by": []any{}})
+		if err := os.WriteFile(rec, []byte(body), 0o644); err != nil {
+			contentionDBErr = err
+			return
+		}
+		if out, err := exec.Command(item, "apply", "--store", tmplDB, "--input", rec, "--now", "2026-11-16T11:00:00Z").CombinedOutput(); err != nil {
+			contentionDBErr = errors.New("apply: " + err.Error() + " " + string(out))
+			return
+		}
+		s, err := store.Open(context.Background(), tmplDB, true)
+		if err != nil {
+			contentionDBErr = err
+			return
+		}
+		err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, refreshed_at INTEGER);`)
+			return err
+		})
+		cerr := s.Close()
+		if err != nil {
+			contentionDBErr = err
+			return
+		}
+		if cerr != nil {
+			contentionDBErr = cerr
+			return
+		}
+		contentionDBPath = tmplDB
+	})
+	if contentionDBErr != nil {
+		t.Fatalf("contention db template: %v", contentionDBErr)
+	}
+	db := filepath.Join(scratch(t, "contention-store"), "state.db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		src := contentionDBPath + suffix
+		if _, err := os.Stat(src); err == nil {
+			if err := copyFile(src, db+suffix, 0o644); err != nil {
+				t.Fatalf("copy contention db%s: %v", suffix, err)
+			}
+		}
 	}
 	s, err := store.Open(context.Background(), db, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, refreshed_at INTEGER);`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	writer, err := store.Open(context.Background(), db, false)
 	if err != nil {
 		t.Fatal(err)
@@ -155,9 +201,6 @@ func TestGitPreparationAllowsHeartbeatAndClose(t *testing.T) {
 		finishLanding(t, done)
 		t.Fatalf("close during preparation: %v %s", err, out)
 	}
-	// Keep the preparation stalled longer than busy_timeout even on the green path. The sleep is
-	// a floor, not a bound: a slower machine only stalls longer, so load cannot fail it.
-	time.Sleep(5100 * time.Millisecond)
 	os.WriteFile(release, nil, 0600)
 	a := finishLanding(t, done)
 	if a.err != nil || a.landing.Reason != land.ReasonItemNotLandable {

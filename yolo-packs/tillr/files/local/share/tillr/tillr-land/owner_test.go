@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -21,9 +22,89 @@ func newOwnerFixture(t *testing.T, extra func(dir string)) contentionFixture {
 	return newOwnerFixtureWith(t, extra, nil)
 }
 
+var (
+	ownerTemplateOnce sync.Once
+	ownerTemplate     fixture
+	ownerTemplateErr  error
+)
+
+func buildOwnerTemplate() (fixture, error) {
+	root, err := os.MkdirTemp(scratchRoot(), "template-owner-")
+	if err != nil {
+		return fixture{}, err
+	}
+	registerTemplateDir(root)
+	dir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "init", "-b", "master"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(lines), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "untouched.txt"), []byte("u\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("k\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "add", "-A"); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-m", "base"); err != nil {
+		return fixture{}, err
+	}
+	base, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "-b", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("L1\n"+strings.TrimPrefix(lines, "l1\n")), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "add", "-A"); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-m", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	head, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	tree, err := templateGit(dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "master"); err != nil {
+		return fixture{}, err
+	}
+	return fixture{dir: dir, ref: "master", baseSHA: base, headSHA: head, treeSHA: tree}, nil
+}
+
 // newOwnerFixtureWith also lets the candidate's commit carry extra changes.
 func newOwnerFixtureWith(t *testing.T, extra, candidate func(dir string)) contentionFixture {
 	t.Helper()
+	if extra == nil && candidate == nil {
+		ownerTemplateOnce.Do(func() {
+			ownerTemplate, ownerTemplateErr = buildOwnerTemplate()
+		})
+		if ownerTemplateErr != nil {
+			t.Fatalf("cannot create owner fixture template: %v", ownerTemplateErr)
+		}
+		dir := filepath.Join(scratch(t, "repo"), "repo")
+		copyDir(t, ownerTemplate.dir, dir)
+		f := ownerTemplate
+		f.dir = dir
+		return newContentionFixtureFor(t, f)
+	}
 	dir := filepath.Join(scratch(t, "repo"), "repo")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

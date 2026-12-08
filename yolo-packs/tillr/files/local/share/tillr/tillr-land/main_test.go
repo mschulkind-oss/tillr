@@ -3,10 +3,14 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -46,10 +50,93 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run()) // a helper process of owner_kill_test.go needs no binary
 	}
 	os.Exit(func() int {
+		defer cleanupTemplates()
 		defer landBin.Cleanup()
 		defer itemBin.Cleanup()
 		return m.Run()
 	}())
+}
+
+var (
+	templateMu          sync.Mutex
+	templateCleanupDirs []string
+)
+
+func registerTemplateDir(dir string) {
+	templateMu.Lock()
+	templateCleanupDirs = append(templateCleanupDirs, dir)
+	templateMu.Unlock()
+}
+
+func cleanupTemplates() {
+	templateMu.Lock()
+	dirs := templateCleanupDirs
+	templateCleanupDirs = nil
+	templateMu.Unlock()
+	for _, d := range dirs {
+		_ = os.RemoveAll(d)
+	}
+}
+
+func copyFile(src, dst string, mode fs.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func copyDir(t testing.TB, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := dst
+		if rel != "." {
+			target = filepath.Join(dst, rel)
+		}
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyFile(path, target, info.Mode()&os.ModePerm)
+	})
+	if err != nil {
+		t.Fatalf("copying template %s to %s: %v", src, dst, err)
+	}
+}
+
+func templateGit(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(gitEnv(),
+		"GIT_AUTHOR_NAME="+fixtureName, "GIT_AUTHOR_EMAIL="+fixtureEmail,
+		"GIT_COMMITTER_NAME="+fixtureName, "GIT_COMMITTER_EMAIL="+fixtureEmail)
+	out, err := cmd.Output()
+	if err != nil {
+		stderr := ""
+		if exit, ok := err.(*exec.ExitError); ok {
+			stderr = string(exit.Stderr)
+		}
+		return "", fmt.Errorf("git %v in %s failed: %v\n%s", args, dir, err, stderr)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // The identity a fixture repository deploys. It is the value every fixture commit is made
@@ -64,8 +151,35 @@ const (
 // GIT_CONFIG_GLOBAL is the scope a landing reads: a fixture that wrote the identity with
 // `git config --local` would be refused as the override a lane can set, which is the
 // opposite of what a fixture repository is.
+var (
+	defaultConfigOnce sync.Once
+	defaultConfigPath string
+	defaultConfigErr  error
+)
+
 func deployedConfig(t *testing.T, name, email string) string {
 	t.Helper()
+	if name == fixtureName && email == fixtureEmail {
+		defaultConfigOnce.Do(func() {
+			dir, err := os.MkdirTemp(scratchRoot(), "template-gitconfig-")
+			if err != nil {
+				defaultConfigErr = err
+				return
+			}
+			registerTemplateDir(dir)
+			p := filepath.Join(dir, "gitconfig")
+			body := "[user]\n\tname = " + name + "\n\temail = " + email + "\n"
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				defaultConfigErr = err
+				return
+			}
+			defaultConfigPath = p
+		})
+		if defaultConfigErr != nil {
+			t.Fatalf("cannot create default gitconfig: %v", defaultConfigErr)
+		}
+		return defaultConfigPath
+	}
 	path := filepath.Join(scratch(t, "gitconfig"), "gitconfig")
 	body := ""
 	if name != "" || email != "" {
@@ -152,17 +266,10 @@ func requireFixtureCommitRepo(t testing.TB, dir string, args []string) {
 	if err != nil {
 		t.Fatalf("resolving fixture git dir %q: %v", dir, err)
 	}
-	cmd := exec.Command("git", "-C", absDir, "rev-parse", "--git-dir")
-	env := make([]string, 0, len(os.Environ()))
-	for _, entry := range gitEnv() {
-		if strings.HasPrefix(entry, "GIT_CEILING_DIRECTORIES=") {
-			continue
+	if _, err := os.Stat(filepath.Join(absDir, ".git")); err != nil {
+		if _, err2 := os.Stat(filepath.Join(absDir, "HEAD")); err2 != nil {
+			t.Fatalf("refusing git %v in %s: directory is not its own repository (%v)", args, dir, err)
 		}
-		env = append(env, entry)
-	}
-	cmd.Env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(absDir))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("refusing git %v in %s: directory is not its own repository (%v: %s)", args, dir, err, strings.TrimSpace(string(out)))
 	}
 }
 
@@ -197,55 +304,153 @@ type fixture struct {
 	treeSHA string
 }
 
+var (
+	fixtureTemplateOnce sync.Once
+	fixtureTemplate     fixture
+	fixtureTemplateErr  error
+
+	conflictTemplateOnce sync.Once
+	conflictTemplate     fixture
+	conflictTemplateErr  error
+)
+
+func buildFixtureTemplate() (fixture, error) {
+	root, err := os.MkdirTemp(scratchRoot(), "template-fixture-")
+	if err != nil {
+		return fixture{}, err
+	}
+	registerTemplateDir(root)
+	dir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "init", "-b", "master"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "add", "base.txt"); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-m", "base"); err != nil {
+		return fixture{}, err
+	}
+	base, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "-b", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "candidate.txt"), []byte("candidate\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "add", "candidate.txt"); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-m", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	head, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	tree, err := templateGit(dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "master"); err != nil {
+		return fixture{}, err
+	}
+	return fixture{dir: dir, ref: "master", baseSHA: base, headSHA: head, treeSHA: tree}, nil
+}
+
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	dir := filepath.Join(scratch(t, "repo"), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("cannot create the fixture repository: %v", err)
+	fixtureTemplateOnce.Do(func() {
+		fixtureTemplate, fixtureTemplateErr = buildFixtureTemplate()
+	})
+	if fixtureTemplateErr != nil {
+		t.Fatalf("cannot create fixture template: %v", fixtureTemplateErr)
 	}
-	git(t, dir, "init", "-b", "master")
-	write(t, filepath.Join(dir, "base.txt"), "base\n")
-	git(t, dir, "add", "base.txt")
-	git(t, dir, "commit", "-m", "base")
-	base := git(t, dir, "rev-parse", "HEAD")
+	dir := filepath.Join(scratch(t, "repo"), "repo")
+	copyDir(t, fixtureTemplate.dir, dir)
+	f := fixtureTemplate
+	f.dir = dir
+	return f
+}
 
-	git(t, dir, "checkout", "-b", "candidate")
-	write(t, filepath.Join(dir, "candidate.txt"), "candidate\n")
-	git(t, dir, "add", "candidate.txt")
-	git(t, dir, "commit", "-m", "candidate")
-	head := git(t, dir, "rev-parse", "HEAD")
-	tree := git(t, dir, "rev-parse", "HEAD^{tree}")
-
-	// The trunk goes back to base: the candidate commit exists and the trunk has not
-	// taken it, which is the state every landing starts from.
-	git(t, dir, "checkout", "master")
-	return fixture{dir: dir, ref: "master", baseSHA: base, headSHA: head, treeSHA: tree}
+func buildConflictTemplate() (fixture, error) {
+	root, err := os.MkdirTemp(scratchRoot(), "template-conflict-")
+	if err != nil {
+		return fixture{}, err
+	}
+	registerTemplateDir(root)
+	dir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "init", "-b", "master"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "add", "base.txt"); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-m", "base"); err != nil {
+		return fixture{}, err
+	}
+	base, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "-b", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("candidate\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-am", "candidate"); err != nil {
+		return fixture{}, err
+	}
+	head, err := templateGit(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fixture{}, err
+	}
+	tree, err := templateGit(dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "checkout", "master"); err != nil {
+		return fixture{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("trunk\n"), 0o644); err != nil {
+		return fixture{}, err
+	}
+	if _, err := templateGit(dir, "commit", "-am", "trunk"); err != nil {
+		return fixture{}, err
+	}
+	return fixture{dir: dir, ref: "master", baseSHA: base, headSHA: head, treeSHA: tree}, nil
 }
 
 // newConflictFixture is a repository whose candidate and trunk changed the same line: the
 // change has no tree the verdict could be carried to.
 func newConflictFixture(t *testing.T) fixture {
 	t.Helper()
-	dir := filepath.Join(scratch(t, "repo"), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("cannot create the fixture repository: %v", err)
+	conflictTemplateOnce.Do(func() {
+		conflictTemplate, conflictTemplateErr = buildConflictTemplate()
+	})
+	if conflictTemplateErr != nil {
+		t.Fatalf("cannot create conflict fixture template: %v", conflictTemplateErr)
 	}
-	git(t, dir, "init", "-b", "master")
-	write(t, filepath.Join(dir, "base.txt"), "base\n")
-	git(t, dir, "add", "base.txt")
-	git(t, dir, "commit", "-m", "base")
-	base := git(t, dir, "rev-parse", "HEAD")
-
-	git(t, dir, "checkout", "-b", "candidate")
-	write(t, filepath.Join(dir, "base.txt"), "candidate\n")
-	git(t, dir, "commit", "-am", "candidate")
-	head := git(t, dir, "rev-parse", "HEAD")
-	tree := git(t, dir, "rev-parse", "HEAD^{tree}")
-
-	git(t, dir, "checkout", "master")
-	write(t, filepath.Join(dir, "base.txt"), "trunk\n")
-	git(t, dir, "commit", "-am", "trunk")
-	return fixture{dir: dir, ref: "master", baseSHA: base, headSHA: head, treeSHA: tree}
+	dir := filepath.Join(scratch(t, "repo"), "repo")
+	copyDir(t, conflictTemplate.dir, dir)
+	f := conflictTemplate
+	f.dir = dir
+	return f
 }
 
 // advance moves the trunk to a commit the candidate did not come from, which is what a

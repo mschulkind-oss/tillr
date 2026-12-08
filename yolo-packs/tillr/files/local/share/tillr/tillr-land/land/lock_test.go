@@ -59,6 +59,7 @@ func readHolder(t *testing.T, path string) map[string]any {
 // The negative control is the waiter's own error — with the first lock released the same
 // acquire succeeds.
 func TestALiveLandLockIsWaitedForAndNeverPreempted(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratch(t), "land.lock")
 	ctx := context.Background()
 
@@ -105,6 +106,7 @@ func TestALiveLandLockIsWaitedForAndNeverPreempted(t *testing.T) {
 // is the holder name: a record this lander could not parse would answer "another
 // landing".
 func TestTheLandLockReadsTheMergeQueuesRecord(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratch(t), "land.lock")
 	host, _ := os.Hostname()
 	holdLock(t, path, map[string]any{
@@ -128,6 +130,7 @@ func TestTheLandLockReadsTheMergeQueuesRecord(t *testing.T) {
 // lander that no longer exists. A recorded pid that is provably gone is taken over, and
 // the takeover names the stale holder so the next reader can see who it displaced.
 func TestTheLandLockTakesOverADeadHolder(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratch(t), "land.lock")
 	dead := exec.Command("sh", "-c", "exit 0")
 	if err := dead.Run(); err != nil {
@@ -163,6 +166,7 @@ func TestTheLandLockTakesOverADeadHolder(t *testing.T) {
 }
 
 func TestTryAcquireNonBlocking(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratch(t), "land.lock")
 
 	first, err := land.OpenLock(path)

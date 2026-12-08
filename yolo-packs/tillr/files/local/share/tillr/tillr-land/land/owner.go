@@ -354,34 +354,69 @@ func (t *Trunk) storedEntry(worktree, path string, d diskState) (entry, error) {
 	return entry{}, nil
 }
 
-func (t *Trunk) isBinary(worktree, path, attrSource string, blobs ...entry) (bool, error) {
+func (t *Trunk) isBinary(worktree, path, attrSource string, blobs ...entry) (bool, []string, error) {
 	out, err := t.gitIn(worktree, "check-attr", "--source="+attrSource, "-z", "diff", "merge", "binary", "--", path)
 	if err != nil {
-		return false, Externalf("reading the attributes of %s: %v", path, err)
+		return false, nil, Externalf("reading the attributes of %s: %v", path, err)
 	}
 	f := strings.Split(out, "\x00")
 	for i := 0; i+2 < len(f); i += 3 {
 		if ((f[i+1] == "diff" || f[i+1] == "merge") && f[i+2] == "unset") || (f[i+1] == "binary" && f[i+2] == "set") {
-			return true, nil
+			return true, nil, nil
 		}
 	}
-	for _, b := range blobs {
+	var toRead []int
+	var stdinBuf strings.Builder
+	for i, b := range blobs {
 		if b.absent() {
 			continue
 		}
-		content, err := t.gitIn(worktree, "cat-file", "blob", b.OID)
-		if err != nil {
-			return false, Externalf("reading blob %s: %v", b.OID, err)
+		toRead = append(toRead, i)
+		stdinBuf.WriteString(b.OID)
+		stdinBuf.WriteByte('\n')
+	}
+	contents := make([]string, len(blobs))
+	if len(toRead) == 0 {
+		return false, contents, nil
+	}
+	batchOut, err := t.gitStdin(worktree, []byte(stdinBuf.String()), nil, "cat-file", "--batch")
+	if err != nil {
+		return false, nil, Externalf("reading blobs: %v", err)
+	}
+	rest := batchOut
+	for _, idx := range toRead {
+		nl := strings.IndexByte(rest, '\n')
+		if nl < 0 {
+			return false, nil, Externalf("reading blob %s: truncated header", blobs[idx].OID)
 		}
+		header := rest[:nl]
+		rest = rest[nl+1:]
+		fields := strings.Fields(header)
+		if len(fields) < 3 || fields[1] != "blob" {
+			return false, nil, Externalf("reading blob %s: unexpected header %q", blobs[idx].OID, header)
+		}
+		var size int
+		for _, ch := range fields[2] {
+			if ch < '0' || ch > '9' {
+				return false, nil, Externalf("reading blob %s: invalid size %q", blobs[idx].OID, fields[2])
+			}
+			size = size*10 + int(ch-'0')
+		}
+		if len(rest) < size+1 {
+			return false, nil, Externalf("reading blob %s: truncated body", blobs[idx].OID)
+		}
+		content := rest[:size]
+		rest = rest[size+1:]
 		head := content
 		if len(head) > 8000 {
 			head = head[:8000]
 		}
 		if strings.Contains(head, "\x00") {
-			return true, nil
+			return true, nil, nil
 		}
+		contents[idx] = content
 	}
-	return false, nil
+	return false, contents, nil
 }
 
 // merge3 is the three-way merge of one path's entries, ours being the landing's and theirs the
@@ -418,14 +453,14 @@ func (t *Trunk) merge3(worktree, path, attrSource string, base, ours, theirs ent
 	case ours.OID == base.OID:
 		oid = theirs.OID
 	default:
-		binary, err := t.isBinary(worktree, path, attrSource, base, ours, theirs)
+		binary, contents, err := t.isBinary(worktree, path, attrSource, base, ours, theirs)
 		if err != nil {
 			return entry{}, false, err
 		}
 		if binary {
 			return entry{}, true, nil
 		}
-		merged, conflict, err := t.mergeFile(worktree, base, ours, theirs)
+		merged, conflict, err := t.mergeFile(worktree, contents[0], contents[1], contents[2])
 		if err != nil || conflict {
 			return entry{}, conflict, err
 		}
@@ -434,18 +469,14 @@ func (t *Trunk) merge3(worktree, path, attrSource string, base, ours, theirs ent
 	return entry{mode, oid}, false, nil
 }
 
-func (t *Trunk) mergeFile(worktree string, base, ours, theirs entry) (string, bool, error) {
+func (t *Trunk) mergeFile(worktree, baseContent, oursContent, theirsContent string) (string, bool, error) {
 	dir, err := os.MkdirTemp("", "tillr-merge-")
 	if err != nil {
 		return "", false, Externalf("creating a merge scratch directory: %v", err)
 	}
 	defer os.RemoveAll(dir)
 	var files []string
-	for i, e := range []entry{ours, base, theirs} {
-		content, err := t.gitIn(worktree, "cat-file", "blob", e.OID)
-		if err != nil {
-			return "", false, Externalf("reading blob %s: %v", e.OID, err)
-		}
+	for i, content := range []string{oursContent, baseContent, theirsContent} {
 		name := filepath.Join(dir, fmt.Sprint(i))
 		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
 			return "", false, Externalf("writing %s: %v", name, err)

@@ -71,6 +71,7 @@ func readNameSet(t *testing.T, rel string) []string {
 // landing-proof prints the gated and landed trees of the landed row a trunk commit names, and
 // exits nonzero for a commit no landed row names. It opens the store read-only.
 func TestContractLandingProofFace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratch(t, "landing-proof"), "state.db")
 	s, err := store.Open(ctx, path, true)
@@ -120,6 +121,7 @@ func TestContractLandingProofFace(t *testing.T) {
 }
 
 func TestContractPassFace(t *testing.T) {
+	t.Parallel()
 	flags := []string{
 		"--store", "--repo", "--item", "--run", "--base", "--head",
 		"--message-from", "--run-dir", "--observed-trunk", "--base-ref",
@@ -176,6 +178,7 @@ func TestContractPassFace(t *testing.T) {
 }
 
 func TestContractNameSets(t *testing.T) {
+	t.Parallel()
 	checkContractFile(t, "names/results.txt", nameSetBytes([]string{
 		land.ResultLanded,
 		land.ResultSquashConflict,
@@ -198,6 +201,7 @@ func TestContractNameSets(t *testing.T) {
 }
 
 func TestContractRefPrefixes(t *testing.T) {
+	t.Parallel()
 	prefixes := []string{
 		land.LandedRefPrefix,
 		land.RecoveryPrefix,
@@ -234,6 +238,7 @@ func TestContractRefPrefixes(t *testing.T) {
 }
 
 func TestContractReaderSymbols(t *testing.T) {
+	t.Parallel()
 	// Compile-time pin that *land.Lock exposes TryAcquire() (bool, error).
 	var _ func() (bool, error) = (*land.Lock)(nil).TryAcquire
 
@@ -287,6 +292,7 @@ func TestContractReaderSymbols(t *testing.T) {
 }
 
 func TestContractLandingRecord(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	wantLanding := land.Landing{
 		LandingID:         "landing-example-0001",
@@ -332,6 +338,7 @@ func TestContractLandingRecord(t *testing.T) {
 }
 
 func TestContractProvidedTablesAndEvents(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("contract", "provides"))
 	if err != nil {
 		t.Fatal(err)
