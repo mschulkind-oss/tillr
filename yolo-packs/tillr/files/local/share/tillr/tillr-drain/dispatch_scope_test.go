@@ -104,4 +104,37 @@ func TestDispatchScopeFaceRoundTripAndConfigReset(t *testing.T) {
 	if st.Mode != "all" || !st.Changed {
 		t.Fatalf("--all output = %+v, want mode=all changed=true", st)
 	}
+
+	// Restrict to request, then manually unpause and repause individual targets without widening sources.
+	if code, out := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--sources", "request"); code != 0 {
+		t.Fatalf("--sources request exit %d: %s", code, out)
+	}
+	code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--unpause", "heavy-repair-1, alrt-abc", "--json")
+	if code != 0 {
+		t.Fatalf("--unpause exit %d: %s", code, raw)
+	}
+	st = dispatchScopeOutput{}
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != "scoped" || !st.Changed || !slices.Equal(st.Sources, []string{"request"}) || !slices.Equal(st.Unpaused, []string{"alrt-abc", "heavy-repair-1"}) {
+		t.Fatalf("--unpause output = %+v, want scoped [request] and unpaused [alrt-abc heavy-repair-1]", st)
+	}
+
+	code, text = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--status")
+	if code != 0 || !strings.Contains(text, "manually unpaused targets: alrt-abc, heavy-repair-1") {
+		t.Fatalf("--status text exit %d:\n%s", code, text)
+	}
+
+	code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--repause", "alrt-abc", "--json")
+	if code != 0 {
+		t.Fatalf("--repause exit %d: %s", code, raw)
+	}
+	st = dispatchScopeOutput{}
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Changed || !slices.Equal(st.Sources, []string{"request"}) || !slices.Equal(st.Unpaused, []string{"heavy-repair-1"}) {
+		t.Fatalf("--repause output = %+v, want sources [request] and unpaused [heavy-repair-1]", st)
+	}
 }

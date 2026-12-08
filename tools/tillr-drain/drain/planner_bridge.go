@@ -436,3 +436,6 @@ func readEdges(r *store.Reader) (map[string][]itemEdge, error) {
 func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
 	return internalplanner.ReadLandedAttemptsForItems(r, itemIDs)
 }
+func heldByDispatchScope(r *store.Reader, itemID string) (string, error) {
+	return internalplanner.HeldByDispatchScope(r, itemID)
+}

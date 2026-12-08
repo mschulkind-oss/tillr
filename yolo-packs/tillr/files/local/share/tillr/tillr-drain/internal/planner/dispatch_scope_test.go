@@ -321,16 +321,24 @@ func TestPlanDispatchScopeSafetyRepairsVsSlowCheck(t *testing.T) {
 		"fixer-main-1",
 		"defect-1",
 		"flaky-1",
-		"heavy-repair-1",
 		"sync-remote-1",
 		"repair-disabled-1",
 	}
-	allIDs := append(append([]string(nil), safetyIDs...), "slow-check-1")
+	pausedByDefaultIDs := []string{
+		"slow-check-1",
+		"heavy-repair-1",
+		"heavy-repair-legacy",
+	}
+	allIDs := append(append([]string(nil), safetyIDs...), pausedByDefaultIDs...)
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 		for i, id := range allIDs {
 			rank := "a-000" + string(rune('1'+i)) + "0"
-			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 1, 'generated', 1)`,
-				id, id, rank); err != nil {
+			src := "generated"
+			if id == "heavy-repair-legacy" {
+				src = ""
+			}
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 1, ?, 1)`,
+				id, id, rank, src); err != nil {
 				return err
 			}
 			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "in-queue"}, now); err != nil {
@@ -375,7 +383,7 @@ func TestPlanDispatchScopeSafetyRepairsVsSlowCheck(t *testing.T) {
 		return decisions
 	}
 
-	// In --interrupt mode, safety repairs dispatch while slow-check-* stays paused.
+	// In --interrupt mode, safety repairs dispatch while slow-check-* and heavy-repair-* (including empty intake_source) stay paused.
 	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, runtimeconfig.InterruptIntakeSources, "whale", now, false); err != nil {
 		t.Fatal(err)
 	}
@@ -385,16 +393,86 @@ func TestPlanDispatchScopeSafetyRepairsVsSlowCheck(t *testing.T) {
 			t.Fatalf("%s in --interrupt = %+v, want dispatch", id, d)
 		}
 	}
-	if d := got["slow-check-1"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceGenerated {
-		t.Fatalf("slow-check-1 in --interrupt = %+v, want hold %s: %s", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceGenerated)
+	for _, id := range pausedByDefaultIDs {
+		if d := got[id]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceGenerated {
+			t.Fatalf("%s in --interrupt = %+v, want hold %s: %s", id, d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceGenerated)
+		}
 	}
 
-	// Explicitly adding generated to dispatch_intake_sources admits slow-check-*.
+	// Manually unpausing heavy-repair-1 admits only heavy-repair-1 without widening dispatch_intake_sources.
+	if _, err := runtimeconfig.UnpauseDispatchScopeTargets(ctx, storePath, []string{"heavy-repair-1"}, "whale", now.Add(500*time.Millisecond), false); err != nil {
+		t.Fatal(err)
+	}
+	got = planMap()
+	if d := got["heavy-repair-1"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("heavy-repair-1 after manual unpause = %+v, want dispatch", d)
+	}
+	if d := got["heavy-repair-legacy"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceGenerated {
+		t.Fatalf("heavy-repair-legacy after unpausing only heavy-repair-1 = %+v, want hold", d)
+	}
+	if d := got["slow-check-1"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceGenerated {
+		t.Fatalf("slow-check-1 after unpausing only heavy-repair-1 = %+v, want hold", d)
+	}
+	sources, err := runtimeconfig.ReadDispatchIntakeSources(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != len(runtimeconfig.InterruptIntakeSources) {
+		t.Fatalf("dispatch_intake_sources was widened to %v", sources)
+	}
+
+	// Explicitly adding generated to dispatch_intake_sources admits slow-check-* and heavy-repair-legacy.
 	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceRequest, definition.IntakeSourceGenerated}, "whale", now.Add(time.Second), false); err != nil {
 		t.Fatal(err)
 	}
 	got = planMap()
 	if d := got["slow-check-1"]; d.Action != drainmodel.ActionDispatch {
 		t.Fatalf("slow-check-1 with generated enabled = %+v, want dispatch", d)
+	}
+	if d := got["heavy-repair-legacy"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("heavy-repair-legacy with generated enabled = %+v, want dispatch", d)
+	}
+}
+
+func TestPlanDispatchScopeHoldsBeforeSpecialDecisions(t *testing.T) {
+	t.Parallel()
+	p := &planner{
+		At:                      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		dispatchIntakeSources:   map[string]bool{definition.IntakeSourceRequest: true},
+		admittedByDispatchScope: map[string]bool{},
+		Conflicts: map[string]item.Conflict{
+			"item-conflict": {ConflictID: "c1", Status: "raised"},
+		},
+		splitCalls: map[string]item.SplitCall{
+			"item-split": {RunID: "r1"},
+		},
+		rewriteCalls: map[string]item.RewriteCall{
+			"item-rewrite": {},
+		},
+		repeatedUnfixed: map[string]VerifyRepeatedUnfixed{
+			"item-repeat": {RunID: "r3"},
+		},
+		FiledRequests: map[string]bool{
+			"item-filing": true,
+		},
+		FilingReads: map[string]item.FilingRead{},
+	}
+
+	cases := []struct {
+		name string
+		row  ItemRow
+	}{
+		{name: "conflict", row: ItemRow{ItemID: "item-conflict", State: "blocked", IntakeSource: definition.IntakeSourceSyncPlan, Seat: "build"}},
+		{name: "split", row: ItemRow{ItemID: "item-split", State: "in-queue", IntakeSource: definition.IntakeSourceSyncPlan, Seat: "build"}},
+		{name: "rewrite", row: ItemRow{ItemID: "item-rewrite", State: "in-queue", IntakeSource: definition.IntakeSourceSyncPlan, Seat: "build"}},
+		{name: "repeated-unfixed", row: ItemRow{ItemID: "item-repeat", State: "in-queue", IntakeSource: definition.IntakeSourceSyncPlan, Seat: "build"}},
+		{name: "filing-read", row: ItemRow{ItemID: "item-filing", State: "in-queue", IntakeSource: definition.IntakeSourceSyncPlan, Seat: "build"}},
+	}
+	for _, tc := range cases {
+		d := p.decide(tc.row, nil)
+		want := drainmodel.ReasonIntakeSourcePaused + ": " + definition.IntakeSourceSyncPlan
+		if d.Action != drainmodel.ActionHold || d.Reason != want {
+			t.Fatalf("%s: decide() = %+v, want hold %q", tc.name, d, want)
+		}
 	}
 }

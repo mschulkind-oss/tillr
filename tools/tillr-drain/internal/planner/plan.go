@@ -779,6 +779,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
 	var dispatchSources []string
+	var dispatchUnpaused []string
 	var followups map[string][]string
 	exclByID := ExclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
@@ -809,6 +810,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return storelog.ReadFailure(err)
 		}
 		if len(dispatchSources) > 0 {
+			dispatchUnpaused, err = runtimeconfig.ReadDispatchScopeUnpausedFromReader(r)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
 			followups, err = readFollowupTargets(r)
 			if err != nil {
 				return err
@@ -888,13 +893,20 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		itemOrder[row.ItemID] = i
 	}
 	var dispatchScopeSet map[string]bool
+	var dispatchUnpausedSet map[string]bool
 	var admittedByDispatchScope map[string]bool
 	if len(dispatchSources) > 0 {
 		dispatchScopeSet = make(map[string]bool, len(dispatchSources))
 		for _, src := range dispatchSources {
 			dispatchScopeSet[src] = true
 		}
-		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, edges, splitParts, followups)
+		if len(dispatchUnpaused) > 0 {
+			dispatchUnpausedSet = make(map[string]bool, len(dispatchUnpaused))
+			for _, id := range dispatchUnpaused {
+				dispatchUnpausedSet[id] = true
+			}
+		}
+		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchUnpausedSet, edges, splitParts, followups)
 	}
 	var conditionConfigs map[string]settings.Condition
 	if len(conditionWaits) > 0 && root != "" {
@@ -1543,7 +1555,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}); err != nil {
 						return nil, nil, storelog.ReadFailure(err)
 					}
-					if rc, ok := p.rewriteCalls[item.ItemID]; ok && !waiting && p.lands() && work.Ready {
+					if rc, ok := p.rewriteCalls[item.ItemID]; ok && !waiting && p.lands() && work.Ready && p.heldByDispatchScope(item) == "" {
 						decision = p.rewriteCallDecision(item, rc, work)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
@@ -1558,7 +1570,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						}
 						goto decisionReady
 					}
-					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && !waiting && p.lands() && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
+					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && !waiting && p.lands() && p.heldByDispatchScope(item) == "" && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
 						decision = p.leftUndoneDecision(item, work, entries)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
@@ -2665,13 +2677,12 @@ func effectiveItemIntakeSource(item ItemRow) string {
 }
 
 func isSafetyRepairItem(itemID string) bool {
-	if drainmodel.IsSlowCheckItem(itemID) {
+	if drainmodel.IsSlowCheckItem(itemID) || drainmodel.IsHeavyRepairItem(itemID) {
 		return false
 	}
 	return drainmodel.IsTrunkFixer(itemID) ||
 		drainmodel.IsDefectItem(itemID) ||
 		drainmodel.IsFlakyRepairItem(itemID) ||
-		drainmodel.IsHeavyRepairItem(itemID) ||
 		drainmodel.IsRemoteSyncItem(itemID) ||
 		drainmodel.IsReleaseStabilizationItem(itemID)
 }
@@ -2708,6 +2719,7 @@ func computeDispatchScopeAdmitted(
 	items []ItemRow,
 	states map[string]string,
 	dispatchScopeSet map[string]bool,
+	unpausedSet map[string]bool,
 	edges map[string][]itemEdge,
 	splitParts map[string]item.SplitPartMembership,
 	followups map[string][]string,
@@ -2738,6 +2750,10 @@ func computeDispatchScopeAdmitted(
 		if docintake.FinishedState(def, it.State) {
 			continue
 		}
+		if unpausedSet[it.ItemID] {
+			admit(it.ItemID)
+			continue
+		}
 		if isSafetyRepairItem(it.ItemID) {
 			admit(it.ItemID)
 			continue
@@ -2766,6 +2782,89 @@ func computeDispatchScopeAdmitted(
 	return admitted
 }
 
+func dispatchScopeHoldReason(item ItemRow) string {
+	src := effectiveItemIntakeSource(item)
+	if src == "" {
+		return drainmodel.ReasonIntakeSourcePaused
+	}
+	return drainmodel.ReasonIntakeSourcePaused + ": " + src
+}
+
+// HeldByDispatchScope evaluates the active dispatch_intake_sources filter (and any
+// manual per-item unpauses) for a single item inside an open read transaction.
+func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
+	if r == nil || itemID == "" {
+		return "", nil
+	}
+	dispatchSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	if len(dispatchSources) == 0 {
+		return "", nil
+	}
+	dispatchUnpaused, err := runtimeconfig.ReadDispatchScopeUnpausedFromReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	def := declared.Parsed
+	items, err := readItems(r)
+	if err != nil {
+		return "", err
+	}
+	states := make(map[string]string, len(items))
+	openItemIDs := make([]string, 0, len(items))
+	var target ItemRow
+	found := false
+	for _, it := range items {
+		states[it.ItemID] = it.State
+		openItemIDs = append(openItemIDs, it.ItemID)
+		if it.ItemID == itemID {
+			target = it
+			found = true
+		}
+	}
+	if !found {
+		return "", nil
+	}
+	if lc := lifecycleFor(def, target.Kind); lc.IsFinished(target.State) {
+		return "", nil
+	}
+	edges, err := ReadEdges(r)
+	if err != nil {
+		return "", err
+	}
+	splits, err := item.ReadSplitsForItems(r, openItemIDs)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	splitParts := item.SplitPartIndex(splits)
+	followups, err := readFollowupTargets(r)
+	if err != nil {
+		return "", err
+	}
+	dispatchScopeSet := make(map[string]bool, len(dispatchSources))
+	for _, src := range dispatchSources {
+		dispatchScopeSet[src] = true
+	}
+	var unpausedSet map[string]bool
+	if len(dispatchUnpaused) > 0 {
+		unpausedSet = make(map[string]bool, len(dispatchUnpaused))
+		for _, id := range dispatchUnpaused {
+			unpausedSet[id] = true
+		}
+	}
+	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, unpausedSet, edges, splitParts, followups)
+	if admitted[itemID] {
+		return "", nil
+	}
+	return dispatchScopeHoldReason(target), nil
+}
+
 func (p *planner) heldByDispatchScope(item ItemRow) string {
 	if len(p.dispatchIntakeSources) == 0 {
 		return ""
@@ -2773,11 +2872,7 @@ func (p *planner) heldByDispatchScope(item ItemRow) string {
 	if p.admittedByDispatchScope[item.ItemID] {
 		return ""
 	}
-	src := effectiveItemIntakeSource(item)
-	if src == "" {
-		return drainmodel.ReasonIntakeSourcePaused
-	}
-	return drainmodel.ReasonIntakeSourcePaused + ": " + src
+	return dispatchScopeHoldReason(item)
 }
 
 func (p *planner) notDue(item ItemRow) bool {
@@ -2795,6 +2890,15 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.From = "held"
 		decision.Attempt = p.nextAttempt(item.ItemID)
 		return decision
+	}
+	if !lc.IsFinished(item.State) {
+		if scopeHold := p.heldByDispatchScope(item); scopeHold != "" {
+			decision.Action = drainmodel.ActionHold
+			decision.Reason = scopeHold
+			decision.From = "held"
+			decision.Attempt = p.nextAttempt(item.ItemID)
+			return decision
+		}
 	}
 	conflict, hasConflict := p.Conflicts[item.ItemID]
 	// An explicit owner disposition (apply/state) can release a blocked item.

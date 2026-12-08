@@ -16,6 +16,7 @@ func TestValidateRuntimeConfigKeys(t *testing.T) {
 		OrdinaryLanes: `0`, ExpressLanes: `3`, PolicyPath: `"config/p.json"`,
 		BackendCaps: `{"claude":2,"codex":null}`, SeatCaps: `{}`, WorkCaps: `{"fixer":1}`, SeatProfile: `{"profile":"x"}`,
 		DispatchIntakeSources: `["request","idea","generated","alert-triage"]`,
+		DispatchScopeUnpaused: `["heavy-repair-1","alrt-1"]`,
 	}
 	for k, v := range good {
 		if err := Validate(k, []byte(v)); err != nil {
@@ -24,7 +25,7 @@ func TestValidateRuntimeConfigKeys(t *testing.T) {
 	}
 	bad := map[string]string{
 		OrdinaryLanes: `-1`, ExpressLanes: `"x"`, PolicyPath: `""`, BackendCaps: `{"a":-1}`, SeatCaps: `[1]`, WorkCaps: `null`,
-		DispatchIntakeSources: `[]`, "bogus": `1`,
+		DispatchIntakeSources: `[]`, DispatchScopeUnpaused: `null`, "bogus": `1`,
 	}
 	for k, v := range bad {
 		if err := Validate(k, []byte(v)); err == nil {
@@ -34,6 +35,11 @@ func TestValidateRuntimeConfigKeys(t *testing.T) {
 	for _, badDispatch := range []string{`["bogus"]`, `["request","request"]`, `"request"`} {
 		if err := Validate(DispatchIntakeSources, []byte(badDispatch)); err == nil {
 			t.Errorf("Validate(%s, %s) = nil, want an error", DispatchIntakeSources, badDispatch)
+		}
+	}
+	for _, badUnpaused := range []string{`[""]`, `["a","a"]`, `"a"`} {
+		if err := Validate(DispatchScopeUnpaused, []byte(badUnpaused)); err == nil {
+			t.Errorf("Validate(%s, %s) = nil, want an error", DispatchScopeUnpaused, badUnpaused)
 		}
 	}
 }
@@ -99,6 +105,41 @@ func TestSetReadAndResetDispatchIntakeSources(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("ReadDispatchIntakeSources after Reset = %v, want empty", got)
+	}
+
+	// Per-target manual unpause/repause round-trip.
+	changed, err = UnpauseDispatchScopeTargets(ctx, storePath, []string{"heavy-repair-1", "alrt-1", "heavy-repair-1"}, "whale", at.Add(2*time.Second), false)
+	if err != nil || !changed {
+		t.Fatalf("UnpauseDispatchScopeTargets = (%v, %v), want (true, nil)", changed, err)
+	}
+	unpaused, err := ReadDispatchScopeUnpaused(ctx, storePath)
+	if err != nil {
+		t.Fatalf("ReadDispatchScopeUnpaused: %v", err)
+	}
+	if !slices.Equal(unpaused, []string{"alrt-1", "heavy-repair-1"}) {
+		t.Fatalf("ReadDispatchScopeUnpaused = %v, want [alrt-1 heavy-repair-1]", unpaused)
+	}
+	changed, err = RepauseDispatchScopeTargets(ctx, storePath, []string{"alrt-1"}, "whale", at.Add(3*time.Second), false)
+	if err != nil || !changed {
+		t.Fatalf("RepauseDispatchScopeTargets(alrt-1) = (%v, %v), want (true, nil)", changed, err)
+	}
+	unpaused, err = ReadDispatchScopeUnpaused(ctx, storePath)
+	if err != nil {
+		t.Fatalf("ReadDispatchScopeUnpaused after partial repause: %v", err)
+	}
+	if !slices.Equal(unpaused, []string{"heavy-repair-1"}) {
+		t.Fatalf("ReadDispatchScopeUnpaused = %v, want [heavy-repair-1]", unpaused)
+	}
+	changed, err = RepauseDispatchScopeTargets(ctx, storePath, []string{"heavy-repair-1"}, "whale", at.Add(4*time.Second), false)
+	if err != nil || !changed {
+		t.Fatalf("RepauseDispatchScopeTargets(heavy-repair-1) = (%v, %v), want (true, nil)", changed, err)
+	}
+	unpaused, err = ReadDispatchScopeUnpaused(ctx, storePath)
+	if err != nil {
+		t.Fatalf("ReadDispatchScopeUnpaused after full repause: %v", err)
+	}
+	if len(unpaused) != 0 {
+		t.Fatalf("ReadDispatchScopeUnpaused after full repause = %v, want empty", unpaused)
 	}
 }
 

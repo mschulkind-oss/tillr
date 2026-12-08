@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,8 +17,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/alertrouting"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	pol "github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -486,6 +489,8 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		return
 	}
 	var eligible []watch.EligibleTriageEpisode
+	var dispatchSources []string
+	var dispatchUnpaused []string
 	var shut map[string]bool
 	var closedPlans map[string]pol.ClosedBackendAlertPlan
 	now := l.cfg.Now().UTC()
@@ -508,6 +513,30 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				}
 			}
 			if len(eligible) > 0 {
+				dispatchSources, qErr = runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
+				if qErr != nil {
+					return qErr
+				}
+				if len(dispatchSources) > 0 && !slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
+					dispatchUnpaused, qErr = runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)
+					if qErr != nil {
+						return qErr
+					}
+					unpausedSet := make(map[string]bool, len(dispatchUnpaused))
+					for _, id := range dispatchUnpaused {
+						unpausedSet[id] = true
+					}
+					filtered := eligible[:0]
+					for _, ep := range eligible {
+						if unpausedSet[ep.AlertID] {
+							filtered = append(filtered, ep)
+						}
+					}
+					eligible = filtered
+				}
+				if len(eligible) == 0 {
+					return nil
+				}
 				shut, qErr = readQuotaShutBackends(rd, now, policy)
 				if qErr != nil {
 					return qErr

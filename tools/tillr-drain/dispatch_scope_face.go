@@ -20,8 +20,20 @@ import (
 type dispatchScopeOutput struct {
 	Mode        string   `json:"mode"`
 	Sources     []string `json:"sources,omitempty"`
+	Unpaused    []string `json:"unpaused,omitempty"`
 	Changed     bool     `json:"changed"`
 	LoopPresent bool     `json:"loop_present"`
+}
+
+func splitCSVTargets(csv string) []string {
+	var out []string
+	for _, part := range strings.Split(csv, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func dispatchScopeFace(args []string) int {
@@ -31,6 +43,8 @@ func dispatchScopeFace(args []string) int {
 	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause unreferenced roadmap sync-design/sync-plan/sync-block items and slow-check-* drift items; run request, idea, comment, doc-triage, safety repairs, and their transitive dependency/descendant closure)")
 	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors")
 	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter so all doors dispatch")
+	unpauseCSV := fs.String("unpause", "", "comma-separated list of item IDs or alert triage IDs to manually unpause without widening dispatch_intake_sources")
+	repauseCSV := fs.String("repause", "", "comma-separated list of item IDs or alert triage IDs to remove from manual scope unpause")
 	status := fs.Bool("status", false, "print the active dispatch intake-source filter")
 	asJSON := fs.Bool("json", false, "emit the result as JSON")
 	if err := parseFlags(fs, args); err != nil {
@@ -39,21 +53,34 @@ func dispatchScopeFace(args []string) int {
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 
-	mutations := 0
+	scopeMutations := 0
 	if *interrupt {
-		mutations++
+		scopeMutations++
 	}
 	if setFlags["sources"] {
-		mutations++
+		scopeMutations++
 	}
 	if *all {
-		mutations++
+		scopeMutations++
 	}
-	if mutations > 1 {
+	if scopeMutations > 1 {
 		return fail(drain.Usagef("dispatch-scope: --interrupt, --sources, and --all are mutually exclusive"))
 	}
+	if setFlags["unpause"] && setFlags["repause"] {
+		return fail(drain.Usagef("dispatch-scope: --unpause and --repause are mutually exclusive"))
+	}
+	if *all && (setFlags["unpause"] || setFlags["repause"]) {
+		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --unpause or --repause"))
+	}
+	mutations := scopeMutations
+	if setFlags["unpause"] {
+		mutations++
+	}
+	if setFlags["repause"] {
+		mutations++
+	}
 	if *status && mutations > 0 {
-		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with --interrupt, --sources, or --all"))
+		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with --interrupt, --sources, --all, --unpause, or --repause"))
 	}
 	if *path == "" {
 		*path = filepath.Join(*root, ".tillr", "state.db")
@@ -83,24 +110,43 @@ func dispatchScopeFace(args []string) int {
 			if _, statErr := os.Stat(*path); statErr != nil {
 				return fail(fmt.Errorf("dispatch-scope: store %s: %w (initialize the store first with `tillr store init`)", *path, statErr))
 			}
-			var target []string
-			if *interrupt {
-				target = append([]string(nil), runtimeconfig.InterruptIntakeSources...)
-			} else {
-				for _, part := range strings.Split(*sourcesCSV, ",") {
-					trimmed := strings.TrimSpace(part)
-					if trimmed != "" {
-						target = append(target, trimmed)
+			if *interrupt || setFlags["sources"] {
+				var target []string
+				if *interrupt {
+					target = append([]string(nil), runtimeconfig.InterruptIntakeSources...)
+				} else {
+					target = splitCSVTargets(*sourcesCSV)
+					if len(target) == 0 {
+						return fail(drain.Usagef("dispatch-scope: --sources requires at least one intake_source name"))
 					}
 				}
-				if len(target) == 0 {
-					return fail(drain.Usagef("dispatch-scope: --sources requires at least one intake_source name"))
+				c, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchIntakeSources, target, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
 				}
+				changed = changed || c
 			}
-			var err error
-			changed, err = runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchIntakeSources, target, operator.Username, at, live)
-			if err != nil {
-				return fail(err)
+			if setFlags["unpause"] {
+				targets := splitCSVTargets(*unpauseCSV)
+				if len(targets) == 0 {
+					return fail(drain.Usagef("dispatch-scope: --unpause requires at least one item or alert triage ID"))
+				}
+				c, err := runtimeconfig.UnpauseDispatchScopeTargets(ctx, *path, targets, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
+				}
+				changed = changed || c
+			}
+			if setFlags["repause"] {
+				targets := splitCSVTargets(*repauseCSV)
+				if len(targets) == 0 {
+					return fail(drain.Usagef("dispatch-scope: --repause requires at least one item or alert triage ID"))
+				}
+				c, err := runtimeconfig.RepauseDispatchScopeTargets(ctx, *path, targets, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
+				}
+				changed = changed || c
 			}
 		}
 	}
@@ -109,9 +155,14 @@ func dispatchScopeFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	unpaused, err := runtimeconfig.ReadDispatchScopeUnpaused(ctx, *path)
+	if err != nil {
+		return fail(err)
+	}
 	out := dispatchScopeOutput{
 		Mode:        "all",
 		Sources:     current,
+		Unpaused:    unpaused,
 		Changed:     changed,
 		LoopPresent: live,
 	}
@@ -132,6 +183,9 @@ func dispatchScopeFace(args []string) int {
 		fmt.Println("dispatch-scope: all intake sources enabled (no filter active)")
 	} else {
 		fmt.Printf("dispatch-scope: scoped to %s (safety repairs and dependency/descendant closure enabled)\n", strings.Join(out.Sources, ", "))
+	}
+	if len(out.Unpaused) > 0 {
+		fmt.Printf("dispatch-scope: manually unpaused targets: %s\n", strings.Join(out.Unpaused, ", "))
 	}
 	return record.ExitOK
 }

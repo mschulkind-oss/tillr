@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -32,6 +34,7 @@ const (
 	WorkCaps              = "work_caps"
 	SeatProfile           = "seat_profile"
 	DispatchIntakeSources = "dispatch_intake_sources"
+	DispatchScopeUnpaused = "dispatch_scope_unpaused"
 )
 
 // InterruptIntakeSources is the canonical intake_source filter for interrupt-driven mode,
@@ -45,7 +48,7 @@ var InterruptIntakeSources = []string{
 }
 
 // Keys lists every operator-settable key in display order.
-var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources}
+var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused}
 
 // Groups maps a `config --reset` group name to the keys it clears.
 var Groups = map[string][]string{
@@ -139,6 +142,21 @@ func Validate(key string, valueJSON []byte) error {
 				return fmt.Errorf("%s[%d]: duplicate intake_source %q", key, i, src)
 			}
 			seen[src] = true
+		}
+	case DispatchScopeUnpaused:
+		var targets []string
+		if err := json.Unmarshal(valueJSON, &targets); err != nil || targets == nil {
+			return fmt.Errorf("%s must be an array of target IDs, got %s", key, valueJSON)
+		}
+		seen := make(map[string]bool, len(targets))
+		for i, id := range targets {
+			if strings.TrimSpace(id) == "" {
+				return fmt.Errorf("%s[%d]: target ID must not be empty", key, i)
+			}
+			if seen[id] {
+				return fmt.Errorf("%s[%d]: duplicate target ID %q", key, i, id)
+			}
+			seen[id] = true
 		}
 	default:
 		return fmt.Errorf("unknown runtime config key %q", key)
@@ -324,6 +342,159 @@ func ReadDispatchIntakeSources(ctx context.Context, storePath string) ([]string,
 		return readErr
 	})
 	return sources, err
+}
+
+// ReadDispatchScopeUnpausedFromReader reads the stored dispatch_scope_unpaused list inside
+// an existing read transaction. Missing tables or absent rows return nil, nil.
+func ReadDispatchScopeUnpausedFromReader(r *store.Reader) ([]string, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchScopeUnpaused).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var targets []string
+	if err := json.Unmarshal([]byte(raw), &targets); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", DispatchScopeUnpaused, err)
+	}
+	return targets, nil
+}
+
+// ReadDispatchScopeUnpaused reads the stored dispatch_scope_unpaused list from storePath.
+// Missing stores, tables, or rows return nil, nil.
+func ReadDispatchScopeUnpaused(ctx context.Context, storePath string) ([]string, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer s.Close()
+	var targets []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		targets, readErr = ReadDispatchScopeUnpausedFromReader(r)
+		return readErr
+	})
+	return targets, err
+}
+
+// UnpauseDispatchScopeTargets adds one or more item or alert triage IDs to dispatch_scope_unpaused
+// without widening dispatch_intake_sources.
+func UnpauseDispatchScopeTargets(ctx context.Context, storePath string, targets []string, actor string, at time.Time, loopPresent bool) (bool, error) {
+	clean, err := normalizeScopeTargets(targets)
+	if err != nil {
+		return false, err
+	}
+	return mutateDispatchScopeUnpaused(ctx, storePath, actor, at, loopPresent, func(existing []string) []string {
+		merged := append([]string(nil), existing...)
+		for _, id := range clean {
+			if !slices.Contains(merged, id) {
+				merged = append(merged, id)
+			}
+		}
+		sort.Strings(merged)
+		return merged
+	})
+}
+
+// RepauseDispatchScopeTargets removes one or more item or alert triage IDs from dispatch_scope_unpaused.
+func RepauseDispatchScopeTargets(ctx context.Context, storePath string, targets []string, actor string, at time.Time, loopPresent bool) (bool, error) {
+	clean, err := normalizeScopeTargets(targets)
+	if err != nil {
+		return false, err
+	}
+	remove := make(map[string]bool, len(clean))
+	for _, id := range clean {
+		remove[id] = true
+	}
+	return mutateDispatchScopeUnpaused(ctx, storePath, actor, at, loopPresent, func(existing []string) []string {
+		var next []string
+		for _, id := range existing {
+			if !remove[id] {
+				next = append(next, id)
+			}
+		}
+		return next
+	})
+}
+
+func normalizeScopeTargets(targets []string) ([]string, error) {
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("%s requires at least one target ID", DispatchScopeUnpaused)
+	}
+	seen := make(map[string]bool, len(targets))
+	clean := make([]string, 0, len(targets))
+	for _, raw := range targets {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%s target ID must not be empty", DispatchScopeUnpaused)
+		}
+		if !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	return clean, nil
+}
+
+func mutateDispatchScopeUnpaused(ctx context.Context, storePath, actor string, at time.Time, loopPresent bool, update func([]string) []string) (bool, error) {
+	s, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	changed := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(storelog.RuntimeConfigSchema); err != nil {
+			return err
+		}
+		var prevRaw string
+		var existing []string
+		hadPrev := true
+		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchScopeUnpaused).Scan(&prevRaw); errors.Is(err, sql.ErrNoRows) {
+			hadPrev = false
+		} else if err != nil {
+			return err
+		} else if err := json.Unmarshal([]byte(prevRaw), &existing); err != nil {
+			return fmt.Errorf("decoding %s: %w", DispatchScopeUnpaused, err)
+		}
+		next := update(existing)
+		if len(next) == 0 {
+			if !hadPrev {
+				return nil
+			}
+			if _, err := tx.Exec(`DELETE FROM drain_runtime_config WHERE key=?`, DispatchScopeUnpaused); err != nil {
+				return err
+			}
+			changed = true
+			return emit(tx, DispatchScopeUnpaused, decode(prevRaw), nil, "operator", actor, loopPresent, at)
+		}
+		body, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if hadPrev && sameJSON(prevRaw, body) {
+			return nil
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+VALUES(?,?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
+value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, DispatchScopeUnpaused, string(body), at.UTC().Format(time.RFC3339Nano), actor); err != nil {
+			return err
+		}
+		var previous any
+		if hadPrev {
+			previous = decode(prevRaw)
+		}
+		changed = true
+		return emit(tx, DispatchScopeUnpaused, previous, decode(string(body)), "operator", actor, loopPresent, at)
+	})
+	return changed, err
 }
 
 func contains(key string) bool {

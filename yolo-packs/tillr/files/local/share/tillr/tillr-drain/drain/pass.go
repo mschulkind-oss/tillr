@@ -352,6 +352,15 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		}
 	}
 	if work.Ready {
+		if holdReason, err := heldByDispatchScope(r, d.ItemID); err != nil {
+			return Decision{}, err
+		} else if holdReason != "" {
+			d.Action, d.Reason, d.From, d.To = ActionHold, holdReason, "held", ""
+			d.RunRequest = nil
+			d.Inputs = inputs
+			identifyDecision(&d)
+			return d, nil
+		}
 		// The original dispatch already consumed the design answer. Ready
 		// continuations replay the node, not that one-time conflict transition.
 		d.ConflictID = ""
@@ -762,6 +771,14 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			}
 			d.To, d.Action, d.Reason = "candidate", ActionSettle, ActionSettle
 		} else if evaluatorNode(d) && rec == nil {
+			if holdReason, err := heldByDispatchScope(r, d.ItemID); err != nil {
+				return Decision{}, err
+			} else if holdReason != "" {
+				d.Action, d.Reason, d.From, d.To = ActionHold, holdReason, "held", ""
+				d.RunRequest = nil
+				identifyDecision(&d)
+				return d, nil
+			}
 			// Retry the judge's retained handoff, never allocate another evaluator id.
 			if policy != nil && d.RunRequest != nil && !commandStage(d) {
 				target, move, hasBackend := resolveStepBackend(policy, d.ItemID, d.Seat, d.RunRequest.Backend, shut)
