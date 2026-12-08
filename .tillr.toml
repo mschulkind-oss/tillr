@@ -4,7 +4,7 @@ template = "config/tillr/brief-template.md"
 
 [lanes]
 # Reserves lanes for express items.
-express = 2
+express = 3
 
 [candidate_size]
 # Sets advisory thresholds recorded beside each verifier refusal; neither blocks landing.

@@ -95,14 +95,23 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
    on zero open questions.
 
-3. [Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock](../design/landlock-drain-listing-edges.md)
+3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../design/tillr-trunk-conflict-cost.md)
+   ([build plan](../design/tillr-trunk-conflict-cost-plan.md)): settled under designer's decisions
+   [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
+   [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) and
+   [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
+   operator request (which the owner may overturn). Task `tcc1` is built on `main` (`95bd48b0`,
+   alongside sibling `s4` in `339795ff` and `JudgeReceipt` carry-over in `d24bb8f0`); remaining
+   tasks `tcc2` and `tcc3` are unblocked with zero open questions.
+
+4. [Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock](../design/landlock-drain-listing-edges.md)
    ([build plan](../design/landlock-drain-listing-edges-plan.md)): adds `tools/tillr-roll/` to
    `read_tests` for `TestSelectionRules`, `TestOverBudgetPackageRunsTargetedTestsPreMerge`, and
    `TestDrainNameParity` in `tools/gate/go-test-edges.json` so narrowed `go-affected --landlock`
    runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
    open-question waits).
 
-4. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+5. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
@@ -543,16 +552,6 @@ person who did not need to be asked.
   unblocked after [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
   [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2) were pruned under the
   open-question gate (`trb6` deferred).
-
-- **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
-  ([design](../design/tillr-trunk-conflict-cost.md),
-  [build plan](../design/tillr-trunk-conflict-cost-plan.md)). Settled under designer's decisions
-  [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
-  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) and
-  [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
-  operator request (which the owner may overturn). Task `tcc1` is built on `main` (`95bd48b0`,
-  alongside sibling `s4` in `339795ff` and `JudgeReceipt` carry-over in `d24bb8f0`); remaining
-  tasks `tcc2` and `tcc3` are unblocked with zero open questions.
 
 - **Started-item step dispatch order and pass-over recording**
   ([reference](../reference/started-item-step-dispatch-order.md)): built and graduated to
