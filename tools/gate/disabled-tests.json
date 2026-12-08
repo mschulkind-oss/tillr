@@ -255,6 +255,21 @@
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
     },
     {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncDryRunFreshStore",
+      "source": "trunk-proof",
+      "failed_on": "7f6b540e2858f6e33526e60cf4c7314937f6a571"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncFaceExitCodesAndOutput",
+      "source": "trunk-proof",
+      "failed_on": "7f6b540e2858f6e33526e60cf4c7314937f6a571"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapOutsideDocs",
+      "source": "trunk-proof",
+      "failed_on": "7f6b540e2858f6e33526e60cf4c7314937f6a571"
+    },
+    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks",
       "source": "trunk-proof",
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
@@ -273,6 +288,11 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestTracedSyncChildReportsItsBusyFailureBeforeExit",
       "source": "trunk-proof",
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestTrunkRepairRequestAndApply",
+      "source": "trunk-proof",
+      "failed_on": "7f6b540e2858f6e33526e60cf4c7314937f6a571"
     },
     {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestVerdictRecordRejectsNullPayloadWithEvaluatorFlags",
