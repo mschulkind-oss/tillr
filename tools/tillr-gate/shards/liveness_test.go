@@ -264,7 +264,7 @@ func TestHung(t *testing.T) { for { time.Sleep(time.Second) } }
 		t.Fatal(err)
 	}
 	eventsPath := filepath.Join(root, "events.jsonl")
-	code, stdout, stderr := runCLIInSubprocess(t, []string{root, "-k", "1", "--shard-timeout", "2", "--events", eventsPath}, nil, "")
+	code, stdout, stderr := runCLIInSubprocess(t, []string{root, "-k", "1", "--shard-timeout", "10", "--events", eventsPath}, nil, "")
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code; stdout=%s stderr=%s", stdout, stderr)
 	}
