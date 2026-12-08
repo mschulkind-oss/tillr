@@ -62,18 +62,6 @@
       "first_line": "restart_offer_test.go:48: expected workflow dispatch, got {WorkerSessionReason: BackendMove:\u003cnil\u003e Parallel:[] BuildRestartFrom: DeskDocument: Designer:\u003cnil\u003e DesignerSessionID: DesignerReason: NodeStartRunID: WorkflowRestart:false UnreadFooter: UnreadReportRestart:false NodeInfraFailures:0 WorkflowRelease:false FreshNodeStage:false Workflow:\u003cnil\u003e SelectedWorkflow: WorkflowSource: NodeIndex:0 NodeBaseSHA: PreviousReport: ConflictID: BlockConflict:\u003cnil\u003e SplitCall:\u003cnil\u003e RewriteCall:\u003cnil\u003e FilingRead:true RewriteWorkflow:\u003cnil\u003e RewriteNodeIndex:0 RewriteNodeBase: RewriteAttempt:0 RewritePreviousReport: RewriteProposal:false RewriteCandidate:\u003cnil\u003e EditRevision:0 LeftUndone:[] LeftUndoneCandidate:\u003cnil\u003e LeftUndoneWorkflow:\u003cnil\u003e LeftUndoneNodeIndex:0 LeftUndoneNodeBase: SplitDonor:\u003cnil\u003e Inputs:\u003cnil\u003e ReusedNodes:[] ReusedAttempt:0 DesignContinuationFrom: DesignContinuationHead: DispatchBuild:87356c4de87f652f83bbc2cdef31f88cb395328fbcf501b3a5531afb3a1ad210 IntakeSource: Readmitted:false Returned:\u003cnil\u003e RetryCandidate:\u003cnil\u003e RepeatedCall:\u003cnil\u003e Position:queued Transition:dispatch TransitionID:transition-item-request-dfe0162254-a1-queued-running Attempt:1 From:queued To:running PassID: DecisionID:decision-item-request-dfe0162254-a1-queued-running ItemID:item-request-dfe0162254 Kind: Action:dispatch Reason:filing-read DueAt:\u003cnil\u003e LaneID:lane-1 RunRequest:0x1121ede7ba40 liveContinuation:false RetryID: SupersedesRunID: DeferredBy: CycleResolution: ContendedPaths:[] BackendHoldCause: BackendHoldMover: InfrastructureFrom: QuestionID: QuestionRefs:[] Seat:scout SelectSeat:true}"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestSplitPartTakesWholePassesStraightToLand",
-      "source": "trunk-proof",
-      "failed_on": "f860315267a720cc57c2a695f14603cc98877a79",
-      "first_line": "split_carving_test.go:320: judgeCalls = 0, want 1"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestSplitPartTakesWholeRefusalReturnsToBuildAndPasses",
-      "source": "trunk-proof",
-      "failed_on": "f860315267a720cc57c2a695f14603cc98877a79",
-      "first_line": "split_carving_test.go:437: judgeCalls = 0, want 2"
-    },
-    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTrunkObstacleGateCheckWithProseKeptAsEvidence/known-id-followed-by-prose",
       "source": "trunk-proof",
       "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
