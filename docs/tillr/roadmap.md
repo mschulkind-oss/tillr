@@ -118,7 +118,13 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
    open-question waits).
 
-5. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+5. [Deflake drain loop tests that fail under heavy parallel load](../design/drain-parallel-loop-test-deflake.md)
+   ([build plan](../design/drain-parallel-loop-test-deflake-plan.md)): reproduces and eliminates
+   the parallel `-race` timing dependence (rejected/held candidates and double-counted runs)
+   across five `t.Parallel()` tests in `tools/tillr-drain/drain/` without removing parallelism,
+   masking with sleeps, or relaxing `TestArchitecture` (`dpl1`, zero open-question waits).
+
+6. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
