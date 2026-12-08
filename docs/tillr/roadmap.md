@@ -216,11 +216,12 @@ and judgment:
 7. [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
    single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
    focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
-   cases, and bounded cross-fixer brief handoff with narrow reproduction commands. Task `tfs-s1`
-   (`D-TFS1`) is built on `main` (`91cef49a`, with follow-ups `eb22d116`, `5c2111f9`, and
-   `39d308ad`); remaining Tasks `tfs-s2` through `tfs-s4` in the
-   [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) wait on zero
-   open questions.
+   cases, bounded cross-fixer brief handoff with narrow reproduction commands, and non-starving
+   moving-trunk filing / held-fixer handling. All five tasks (`tfs-s1` through `tfs-s5`,
+   `D-TFS1`–`D-TFS5`) in the
+   [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) are built on
+   `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
+   and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
 
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
