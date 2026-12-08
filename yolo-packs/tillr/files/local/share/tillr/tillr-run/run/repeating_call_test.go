@@ -263,3 +263,40 @@ func TestLoopDetectedEndedTerminatesLiveHarness(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopDetectedEndedPreservesCleanExitWhenHarnessExitsShortlyAfter(t *testing.T) {
+	s, root := leaseFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Emit loop_detected, then take longer than PausePoll to finish tearing down and exit 0.
+	// A poll tick that observes loop_detected before exit must not SIGKILL a process that is
+	// already exiting cleanly.
+	script := `printf '{"type":"loop_detected","action":"ended","shape":"no-tool","toolName":"","args":null,"streak":5}\n'; sleep 0.15; printf '{"type":"agent_end","messages":[]}\n'`
+	env, err := run.Exec(ctx, s, run.Request{
+		RunID:      "run-live-loop-clean-exit",
+		LaneID:     "lane-live-loop",
+		Backend:    "fixture",
+		Command:    []string{"/bin/sh", "-c", script},
+		WorkingDir: ".",
+	}, run.ExecOptions{
+		LaneRoot:  filepath.Join(root, "lanes"),
+		Now:       time.Now().UTC(),
+		PausePoll: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]run.Record{"record": rec, "status": statusRun(t, s, "run-live-loop-clean-exit")} {
+		exitStr := "<nil>"
+		if got.ExitCode != nil {
+			exitStr = fmt.Sprintf("%d", *got.ExitCode)
+		}
+		if got.EndCause != run.EndRepeatingCall || got.State != run.StateExited || got.ExitCode == nil || *got.ExitCode != 0 {
+			t.Errorf("%s: cause %q state %q exit %s, want repeating-call, exited 0", name, got.EndCause, got.State, exitStr)
+		}
+	}
+}

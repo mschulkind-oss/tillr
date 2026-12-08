@@ -50,7 +50,10 @@ func ReadPauseKind(backendsDir, adapter string) (string, error) {
 
 // pausePollInterval is how often a live run reads the store for a pause request. Each
 // read takes a WAL shared-memory lock, so a short interval across many runs adds contention.
-const pausePollInterval = time.Second
+const (
+	pausePollInterval  = time.Second
+	repeatingExitGrace = time.Second
+)
 
 type pauseRequest struct {
 	TimeoutMS int64 `json:"timeout_ms"`
@@ -119,6 +122,13 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 	defer ticker.Stop()
 	defer monitor.silence.stop()
 	var sample <-chan time.Time
+	var repeatingTimer *time.Timer
+	var repeatingKill <-chan time.Time
+	defer func() {
+		if repeatingTimer != nil {
+			repeatingTimer.Stop()
+		}
+	}()
 	for {
 		// Prefer a natural exit to a pending observation.
 		select {
@@ -147,6 +157,24 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				monitor.silenceTimedOut = true
 				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
 				return <-done, false, false, cleanupErr
+			}
+		case <-repeatingKill:
+			select {
+			case err := <-done:
+				return err, false, false, nil
+			default:
+			}
+			if ctx.Err() == nil {
+				// The harness recorded a detected loop as ended and did not exit within
+				// the grace window; end the group rather than letting an in-session hook
+				// prompt it again.
+				killErr := procgroup.Kill(cmd.Process.Pid)
+				waitErr := <-done
+				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+					return waitErr, false, false, cleanupErr
+				}
+				_ = killErr
+				return waitErr, false, false, nil
 			}
 		case at := <-sample:
 			if monitor.sample(ctx, cmd.Process.Pid) {
@@ -205,15 +233,23 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 					return err, false, false, nil
 				default:
 				}
-				// The harness recorded a detected loop as ended; end the group rather than
-				// letting an in-session hook prompt it again.
-				killErr := procgroup.Kill(cmd.Process.Pid)
-				waitErr := <-done
-				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
-					return waitErr, false, false, cleanupErr
+				if monitor.stall != nil {
+					// The native stall detector ended a stuck worker; end the group now.
+					killErr := procgroup.Kill(cmd.Process.Pid)
+					waitErr := <-done
+					if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+						return waitErr, false, false, cleanupErr
+					}
+					_ = killErr
+					return waitErr, false, false, nil
 				}
-				_ = killErr
-				return waitErr, false, false, nil
+				// The harness recorded a detected loop as ended and is usually about to
+				// exit 0. Give it a brief grace window to exit cleanly before killing
+				// the group (in case an in-session hook prompts it again).
+				if repeatingKill == nil {
+					repeatingTimer = time.NewTimer(repeatingExitGrace)
+					repeatingKill = repeatingTimer.C
+				}
 			}
 			if sample == nil && obsErr == nil && monitor.reportReady(ctx) {
 				monitor.sample(ctx, cmd.Process.Pid) // Baseline, not an idle sample.
