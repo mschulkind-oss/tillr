@@ -23,14 +23,21 @@ fi
 
 current=$cache/current-$bin-$(printf %s "$script_dir" | sha256 | cut -c1-16)
 
-newer() {
+find_bin=
+if [ -x /usr/bin/find ]; then
+	find_bin=/usr/bin/find
+elif [ -x /bin/find ]; then
+	find_bin=/bin/find
+fi
+
+newer_sh() {
 	for entry in "$1"/*; do
 		[ -e "$entry" ] || continue
 		if [ -d "$entry" ]; then
 			case ${entry##*/} in
 			node_modules | dist | checks) continue ;;
 			esac
-			newer "$entry" && return 0
+			newer_sh "$entry" && return 0
 		else
 			case ${entry##*/} in
 			*_test.go) ;;
@@ -41,11 +48,30 @@ newer() {
 	return 1
 }
 
-if [ -x "$current" ] && ! newer "$script_dir" && ! newer "$tillr_dir"; then
+has_newer() {
+	if [ -n "$find_bin" ]; then
+		ref=$current
+		if command -v readlink >/dev/null 2>&1; then
+			target=$(readlink "$current" 2>/dev/null || :)
+			[ -n "$target" ] && ref=$target
+		fi
+		set -- "$script_dir"
+		[ -d "$tillr_dir" ] && set -- "$@" "$tillr_dir"
+		hit=$("$find_bin" "$@" \
+			\( -name node_modules -o -name dist -o -name checks \) -prune -o \
+			-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
+			-newer "$ref" -print | head -n 1)
+		[ -n "$hit" ]
+		return $?
+	fi
+	newer_sh "$script_dir" || newer_sh "$tillr_dir"
+}
+
+if [ -x "$current" ] && ! has_newer; then
 	exec "$current" "$@"
 fi
 
-sources() {
+sources_sh() {
 	for dir in "$@"; do
 		for entry in "$dir"/*; do
 			[ -e "$entry" ] || continue
@@ -53,7 +79,7 @@ sources() {
 				case ${entry##*/} in
 				node_modules | dist | checks) continue ;;
 				esac
-				sources "$entry"
+				sources_sh "$entry"
 			else
 				case ${entry##*/} in
 				*_test.go) ;;
@@ -62,6 +88,20 @@ sources() {
 			fi
 		done
 	done
+}
+
+sources() {
+	if [ -n "$find_bin" ]; then
+		for dir in "$@"; do
+			[ -d "$dir" ] || continue
+			"$find_bin" "$dir" \
+				\( -name node_modules -o -name dist -o -name checks \) -prune -o \
+				-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
+				-print
+		done
+		return 0
+	fi
+	sources_sh "$@"
 }
 
 go_ver=$(go version 2>/dev/null || echo unknown)
