@@ -20,3 +20,15 @@ func DecodeStrictTOML(path string, raw []byte, dst any) error {
 	}
 	return nil
 }
+
+// hasPackTable reports whether raw TOML bytes declare a top-level [pack] table.
+// Malformed TOML or duplicate keys are returned as file-path errors.
+func hasPackTable(path string, raw []byte) (bool, error) {
+	cleanPath := filepath.ToSlash(path)
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil {
+		return false, fmt.Errorf("%s: %w", cleanPath, err)
+	}
+	_, ok := doc["pack"].(map[string]any)
+	return ok, nil
+}

@@ -168,7 +168,7 @@ func Compile(dir string, opts ...Option) (*EffectivePolicy, error) {
 	loopsDir := filepath.Join(dir, "loops")
 	escDir := filepath.Join(dir, "escalation")
 
-	hasPack, err := pathExists(packPath)
+	hasPackFile, err := pathExists(packPath)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +185,21 @@ func Compile(dir string, opts ...Option) (*EffectivePolicy, error) {
 		return nil, err
 	}
 
+	var (
+		hasPack bool
+		rawPack []byte
+	)
+	if hasPackFile {
+		rawPack, err = os.ReadFile(packPath)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.ToSlash(packPath), err)
+		}
+		hasPack, err = hasPackTable(packPath, rawPack)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Zero-config repository: resolve cleanly to the embedded default pack.
 	if !hasPack && !hasLock && !hasLoops && !hasEsc {
 		return compileBuiltinDefault(cfg)
@@ -198,11 +213,7 @@ func Compile(dir string, opts ...Option) (*EffectivePolicy, error) {
 	)
 
 	if hasPack {
-		raw, err := os.ReadFile(packPath)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", manifestFile, err)
-		}
-		if err := DecodeStrictTOML(manifestFile, raw, &manifest); err != nil {
+		if err := DecodeStrictTOML(manifestFile, rawPack, &manifest); err != nil {
 			return nil, err
 		}
 	} else {

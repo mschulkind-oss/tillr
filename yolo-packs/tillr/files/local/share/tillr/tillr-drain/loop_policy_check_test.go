@@ -71,6 +71,29 @@ func TestLoopCheckValidDomainPolicy(t *testing.T) {
 	}
 }
 
+func TestLoopCheckIgnoresYoloJailRootPackToml(t *testing.T) {
+	root, storePath, itemStub := setupMinimalLoopCheckRoot(t)
+
+	writeLoopPolicyFile(t, filepath.Join(root, "pack.toml"), `
+name = "yolo-pack"
+version = "0.1.0"
+
+[build]
+dockerfile = "Dockerfile"
+
+[skills]
+paths = ["skills"]
+
+[briefing]
+file = "BRIEFING.md"
+`)
+
+	code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath, "--item-bin", itemStub, "--brief-template", filepath.Join(root, "brief.md"))
+	if code != 0 {
+		t.Fatalf("loop --check with yolo-jail root pack.toml exited %d, want 0: %s", code, out)
+	}
+}
+
 func TestLoopCheckFailsFastBeforeSQLiteOnPolicyErrors(t *testing.T) {
 	tests := []struct {
 		name    string

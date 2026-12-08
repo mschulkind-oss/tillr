@@ -296,6 +296,67 @@ on_timeout = "escalate:owner"
 	}
 }
 
+func TestCompileIgnoresUnrelatedRootPackTomlWithoutPackTable(t *testing.T) {
+	const yoloJailPack = `
+name = "yolo-pack"
+version = "0.1.0"
+
+[build]
+dockerfile = "Dockerfile"
+
+[skills]
+paths = ["skills"]
+
+[briefing]
+file = "BRIEFING.md"
+`
+
+	t.Run("yolo-jail pack.toml only resolves to embedded default", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "pack.toml"), yoloJailPack)
+
+		pol, err := Compile(dir)
+		if err != nil {
+			t.Fatalf("Compile failed on yolo-jail pack.toml: %v", err)
+		}
+		snap := pol.Snapshot()
+		if snap.PackGraph.Origin != "builtin" {
+			t.Fatalf("PackGraph.Origin = %q, want %q", snap.PackGraph.Origin, "builtin")
+		}
+	})
+
+	t.Run("yolo-jail pack.toml alongside loops uses implicit manifest", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "pack.toml"), yoloJailPack)
+		writeFile(t, filepath.Join(dir, "loops", "review.toml"), "workflow = \"review\"\nversion = 1\n[[steps]]\nid = \"s1\"\nkind = \"agent\"\n")
+
+		pol, err := Compile(dir)
+		if err != nil {
+			t.Fatalf("Compile failed with yolo-jail pack.toml and loops/: %v", err)
+		}
+		snap := pol.Snapshot()
+		if snap.PackGraph.Origin != "repository" {
+			t.Fatalf("PackGraph.Origin = %q, want %q", snap.PackGraph.Origin, "repository")
+		}
+		if len(snap.Loops) != 1 || snap.Loops[0].Workflow != "review" {
+			t.Fatalf("unexpected Loops: %+v", snap.Loops)
+		}
+	})
+
+	t.Run("tillr pack.toml with [pack] table and unknown top-level table is still rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n\n[build]\ndockerfile = \"Dockerfile\"\n")
+
+		_, err := Compile(dir)
+		if err == nil {
+			t.Fatalf("expected strict TOML error for unknown table alongside [pack], got nil")
+		}
+		if !strings.Contains(err.Error(), "pack.toml:") {
+			t.Fatalf("error %q does not mention pack.toml:", err.Error())
+		}
+	})
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
