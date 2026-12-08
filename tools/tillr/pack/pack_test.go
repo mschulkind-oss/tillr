@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/mschulkind-oss/tillr/pack"
 )
@@ -360,5 +361,369 @@ func TestReservedDirectoryValidation(t *testing.T) {
 	msg := err.Error()
 	if !strings.Contains(msg, "alpha-formulas, zebra-scripts") {
 		t.Fatalf("expected deterministic sorted diagnostic listing unknown dirs, got: %s", msg)
+	}
+}
+
+func TestDefaultCacheRootNeverTmp(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "/tmp/bad-cache")
+	if _, err := pack.DefaultCacheRoot(); err == nil {
+		t.Fatal("expected DefaultCacheRoot to reject /tmp XDG_CACHE_HOME")
+	}
+
+	t.Setenv("XDG_CACHE_HOME", "/var/cache/durable")
+	got, err := pack.DefaultCacheRoot()
+	if err != nil {
+		t.Fatalf("DefaultCacheRoot: %v", err)
+	}
+	want := filepath.Join("/var/cache/durable", "tillr", "packs")
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestTransitiveResolutionOrderAndLocalBuiltin(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	cacheRoot := filepath.Join(base, "cache")
+
+	builtinFS := fstest.MapFS{
+		"pack.toml": &fstest.MapFile{
+			Data: []byte("[pack]\nname = \"default-pack\"\nschema = 1\n"),
+		},
+		"loops/default.toml": &fstest.MapFile{
+			Data: []byte("workflow = \"default\"\nversion = 1\n"),
+		},
+	}
+
+	// Create sibling local packs: z_pack, a_pack -> sub_pack
+	writeFile(t, filepath.Join(base, "z_pack", "pack.toml"), "[pack]\nname = \"z-pack\"\nschema = 1\n")
+	writeFile(t, filepath.Join(base, "a_pack", "pack.toml"), `
+[pack]
+name = "a-pack"
+schema = 1
+
+[imports.sub]
+source = "../sub_pack"
+`)
+	writeFile(t, filepath.Join(base, "sub_pack", "pack.toml"), "[pack]\nname = \"sub-pack\"\nschema = 1\n")
+
+	writeFile(t, filepath.Join(root, "pack.toml"), `
+[pack]
+name = "root-pack"
+schema = 1
+
+[imports.z_local]
+source = "../z_pack"
+
+[imports.m_builtin]
+source = "builtin://default-pack"
+
+[imports.a_local]
+source = "../a_pack"
+`)
+
+	graph, err := pack.Resolve(root,
+		pack.WithCacheRoot(cacheRoot),
+		pack.WithBuiltinFS("default-pack", builtinFS),
+		pack.WithGitBinary("/nonexistent/git"),
+	)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	wantOrder := []string{"a_local", "a_local.sub", "m_builtin", "z_local"}
+	if len(graph.Order) != len(wantOrder) {
+		t.Fatalf("order = %v, want %v", graph.Order, wantOrder)
+	}
+	for i := range wantOrder {
+		if graph.Order[i] != wantOrder[i] {
+			t.Fatalf("order[%d] = %q, want %q (full: %v)", i, graph.Order[i], wantOrder[i], graph.Order)
+		}
+	}
+}
+
+func TestResolveAndCheckLockedRemotePacks(t *testing.T) {
+	const (
+		orgSHA1   = "1111111111111111111111111111111111111111"
+		orgSHA2   = "2222222222222222222222222222222222222222"
+		sharedSHA = "3333333333333333333333333333333333333333"
+		orgRepo   = "https://example.com/org/packs.git"
+		sharedURL = "https://example.com/org/shared.git"
+	)
+
+	tmp := t.TempDir()
+	cacheRoot := filepath.Join(tmp, "durable-cache")
+
+	// Seed two cached remote pack trees and compute their tree_sha256 digests.
+	orgStage := filepath.Join(tmp, "stage-org")
+	writeFile(t, filepath.Join(orgStage, "pack.toml"), "[pack]\nname = \"org-review\"\nschema = 1\n")
+	writeFile(t, filepath.Join(orgStage, "checks", "lint.toml"), "enabled = true\n")
+	orgDigest, err := pack.ComputeTreeSHA256Dir(orgStage)
+	if err != nil {
+		t.Fatalf("ComputeTreeSHA256Dir(org): %v", err)
+	}
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orgCached := pack.CacheEntryDir(cacheRoot, orgDigest)
+	if err := os.Rename(orgStage, orgCached); err != nil {
+		t.Fatal(err)
+	}
+
+	sharedStage := filepath.Join(tmp, "stage-shared")
+	writeFile(t, filepath.Join(sharedStage, "pack.toml"), "[pack]\nname = \"shared-pack\"\nschema = 1\n")
+	sharedDigest, err := pack.ComputeTreeSHA256Dir(sharedStage)
+	if err != nil {
+		t.Fatalf("ComputeTreeSHA256Dir(shared): %v", err)
+	}
+	sharedCached := pack.CacheEntryDir(cacheRoot, sharedDigest)
+	if err := os.Rename(sharedStage, sharedCached); err != nil {
+		t.Fatal(err)
+	}
+
+	builtinFS := fstest.MapFS{
+		"pack.toml": &fstest.MapFile{
+			Data: []byte("[pack]\nname = \"default-pack\"\nschema = 1\n"),
+		},
+	}
+
+	t.Run("resolve without git, deterministic order, cache miss, tamper detection", func(t *testing.T) {
+		ws := filepath.Join(tmp, "ws1")
+		consumer := filepath.Join(ws, "consumer")
+		writeFile(t, filepath.Join(ws, "local_sub", "pack.toml"), "[pack]\nname = \"local-sub\"\nschema = 1\n")
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "consumer-one"
+schema = 1
+
+[imports.z_shared]
+source = "`+sharedURL+`"
+version = "sha:`+sharedSHA+`"
+
+[imports.m_builtin]
+source = "builtin://default-pack"
+
+[imports.a_local]
+source = "../local_sub"
+
+[imports.b_org]
+source = "`+orgRepo+`//pr-review"
+version = "sha:`+orgSHA1+`"
+`)
+
+		lf := pack.Lockfile{
+			Schema: pack.SchemaVersion,
+			Entries: []pack.LockEntry{
+				{
+					Binding:     "b_org",
+					Source:      orgRepo,
+					Subpath:     "pr-review",
+					ResolvedSHA: orgSHA1,
+					TreeSHA256:  orgDigest,
+				},
+				{
+					Binding:     "z_shared",
+					Source:      sharedURL,
+					Subpath:     "",
+					ResolvedSHA: sharedSHA,
+					TreeSHA256:  sharedDigest,
+				},
+			},
+		}
+		rawLock, err := pack.EncodeLockfile(lf)
+		if err != nil {
+			t.Fatalf("EncodeLockfile: %v", err)
+		}
+		writeFile(t, filepath.Join(consumer, "packs.lock"), string(rawLock))
+
+		// Resolve & Check must NEVER call git (enforced by bogus git binary path).
+		graph, err := pack.Resolve(consumer,
+			pack.WithCacheRoot(cacheRoot),
+			pack.WithBuiltinFS("default-pack", builtinFS),
+			pack.WithGitBinary("/nonexistent/git"),
+		)
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		if err := pack.Check(consumer,
+			pack.WithCacheRoot(cacheRoot),
+			pack.WithBuiltinFS("default-pack", builtinFS),
+			pack.WithGitBinary("/nonexistent/git"),
+		); err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+
+		wantOrder := []string{"a_local", "b_org", "m_builtin", "z_shared"}
+		if len(graph.Order) != len(wantOrder) {
+			t.Fatalf("order = %v, want %v", graph.Order, wantOrder)
+		}
+		for i := range wantOrder {
+			if graph.Order[i] != wantOrder[i] {
+				t.Fatalf("order[%d] = %q, want %q (full: %v)", i, graph.Order[i], wantOrder[i], graph.Order)
+			}
+		}
+		if graph.Nodes["b_org"].SHA != orgSHA1 || graph.Nodes["b_org"].TreeSHA256 != orgDigest {
+			t.Fatalf("unexpected b_org node: %+v", graph.Nodes["b_org"])
+		}
+
+		// Tamper with cached file and verify tree_sha256 check fails loudly.
+		writeFile(t, filepath.Join(sharedCached, "pack.toml"), "[pack]\nname = \"tampered\"\nschema = 1\n")
+		err = pack.Check(consumer,
+			pack.WithCacheRoot(cacheRoot),
+			pack.WithBuiltinFS("default-pack", builtinFS),
+			pack.WithGitBinary("/nonexistent/git"),
+		)
+		if err == nil || !strings.Contains(err.Error(), "tree_sha256 mismatch") {
+			t.Fatalf("expected tree_sha256 mismatch error, got: %v", err)
+		}
+
+		// Missing cache entry fails read-only without mutating cache.
+		emptyCache := filepath.Join(tmp, "empty-cache")
+		err = pack.Check(consumer,
+			pack.WithCacheRoot(emptyCache),
+			pack.WithBuiltinFS("default-pack", builtinFS),
+			pack.WithGitBinary("/nonexistent/git"),
+		)
+		if err == nil || !strings.Contains(err.Error(), "pack cache miss") {
+			t.Fatalf("expected pack cache miss error, got: %v", err)
+		}
+		if _, statErr := os.Stat(emptyCache); !os.IsNotExist(statErr) {
+			t.Fatalf("expected read-only Check not to create cache dir %s", emptyCache)
+		}
+	})
+
+	t.Run("diamond SHA conflict fails loudly", func(t *testing.T) {
+		diamondBase := filepath.Join(tmp, "diamond-ws")
+		consumer := filepath.Join(diamondBase, "consumer-diamond")
+		writeFile(t, filepath.Join(diamondBase, "local_a", "pack.toml"), `
+[pack]
+name = "local-a"
+schema = 1
+
+[imports.org]
+source = "`+orgRepo+`//pr-review"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(diamondBase, "local_b", "pack.toml"), `
+[pack]
+name = "local-b"
+schema = 1
+
+[imports.org]
+source = "`+orgRepo+`//pr-review"
+version = "sha:`+orgSHA2+`"
+`)
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "diamond-consumer"
+schema = 1
+
+[imports.a]
+source = "../local_a"
+
+[imports.b]
+source = "../local_b"
+`)
+		lf := pack.Lockfile{
+			Schema: pack.SchemaVersion,
+			Entries: []pack.LockEntry{
+				{
+					Binding:     "a.org",
+					Source:      orgRepo,
+					Subpath:     "pr-review",
+					ResolvedSHA: orgSHA1,
+					TreeSHA256:  orgDigest,
+				},
+				{
+					Binding:     "b.org",
+					Source:      orgRepo,
+					Subpath:     "pr-review",
+					ResolvedSHA: orgSHA2,
+					TreeSHA256:  orgDigest,
+				},
+			},
+		}
+		rawLock, err := pack.EncodeLockfile(lf)
+		if err != nil {
+			t.Fatalf("EncodeLockfile: %v", err)
+		}
+		writeFile(t, filepath.Join(consumer, "packs.lock"), string(rawLock))
+
+		_, err = pack.Resolve(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git"))
+		if err == nil || !strings.Contains(err.Error(), "diamond SHA conflict") {
+			t.Fatalf("expected diamond SHA conflict error from Resolve, got: %v", err)
+		}
+	})
+
+	t.Run("diamond same SHA succeeds", func(t *testing.T) {
+		sameBase := filepath.Join(tmp, "same-ws")
+		consumer := filepath.Join(sameBase, "consumer-same")
+		writeFile(t, filepath.Join(sameBase, "local_a", "pack.toml"), `
+[pack]
+name = "local-a"
+schema = 1
+
+[imports.org]
+source = "`+orgRepo+`//pr-review"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(sameBase, "local_b", "pack.toml"), `
+[pack]
+name = "local-b"
+schema = 1
+
+[imports.org]
+source = "`+orgRepo+`//pr-review"
+version = "sha:`+orgSHA1+`"
+`)
+		writeFile(t, filepath.Join(consumer, "pack.toml"), `
+[pack]
+name = "same-consumer"
+schema = 1
+
+[imports.a]
+source = "../local_a"
+
+[imports.b]
+source = "../local_b"
+`)
+		lf := pack.Lockfile{
+			Schema: pack.SchemaVersion,
+			Entries: []pack.LockEntry{
+				{
+					Binding:     "a.org",
+					Source:      orgRepo,
+					Subpath:     "pr-review",
+					ResolvedSHA: orgSHA1,
+					TreeSHA256:  orgDigest,
+				},
+				{
+					Binding:     "b.org",
+					Source:      orgRepo,
+					Subpath:     "pr-review",
+					ResolvedSHA: orgSHA1,
+					TreeSHA256:  orgDigest,
+				},
+			},
+		}
+		rawLock, err := pack.EncodeLockfile(lf)
+		if err != nil {
+			t.Fatalf("EncodeLockfile: %v", err)
+		}
+		writeFile(t, filepath.Join(consumer, "packs.lock"), string(rawLock))
+
+		if err := pack.Check(consumer, pack.WithCacheRoot(cacheRoot), pack.WithGitBinary("/nonexistent/git")); err != nil {
+			t.Fatalf("Check with matching diamond SHA failed: %v", err)
+		}
+	})
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
