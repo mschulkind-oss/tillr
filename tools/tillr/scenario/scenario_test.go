@@ -355,6 +355,70 @@ tillr trace cost >/dev/null
 	}
 }
 
+func TestBuildMissingBinariesPartialPrebuiltResolvesSiblings(t *testing.T) {
+	// Mirror tillr-roll's staged directory: all managed binaries present except
+	// tillr-trace, which BuildMissingBinaries must compile into outDir.
+	prebuiltDir := filepath.Join(t.TempDir(), "prebuilt")
+	if err := os.MkdirAll(prebuiltDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(sharedBinDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "tillr-trace" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(sharedBinDir, e.Name()))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Link(filepath.Join(sharedBinDir, e.Name()), filepath.Join(prebuiltDir, e.Name())); err != nil {
+			raw, rerr := os.ReadFile(filepath.Join(sharedBinDir, e.Name()))
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			if werr := os.WriteFile(filepath.Join(prebuiltDir, e.Name()), raw, 0o755); werr != nil {
+				t.Fatal(werr)
+			}
+		}
+	}
+
+	outDir := filepath.Join(t.TempDir(), "out")
+	if err := scenario.BuildMissingBinaries(sharedRoot, prebuiltDir, outDir); err != nil {
+		t.Fatalf("BuildMissingBinaries: %v", err)
+	}
+	info, err := os.Lstat(filepath.Join(outDir, "tillr"))
+	if err != nil {
+		t.Fatalf("lstat outDir/tillr: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("outDir/tillr mode = %v, want regular file (not symlink into prebuiltDir)", info.Mode())
+	}
+
+	// Execute via a symlink in a separate world/bin dir, matching World.populateBinaries.
+	worldBin := filepath.Join(t.TempDir(), "world-bin")
+	if err := os.MkdirAll(worldBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outDir, "tillr"), filepath.Join(worldBin, "tillr")); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeHome := t.TempDir()
+	cmd := exec.Command(filepath.Join(worldBin, "tillr"), "trace", "cost")
+	cmd.Env = []string{
+		"PATH=" + worldBin + string(filepath.ListSeparator) + "/usr/bin:/bin",
+		"HOME=" + fakeHome,
+		"XDG_CONFIG_HOME=" + filepath.Join(fakeHome, "xdg-config"),
+		"XDG_STATE_HOME=" + filepath.Join(fakeHome, "xdg-state"),
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tillr trace cost via partial prebuilt bundle failed: %v\n%s", err, out)
+	}
+}
+
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)

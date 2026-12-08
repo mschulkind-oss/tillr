@@ -272,9 +272,8 @@ func BuildMissingBinaries(repoRoot, prebuiltDir, outDir string) error {
 		if prebuiltDir != "" {
 			srcPath := filepath.Join(prebuiltDir, b.name)
 			if info, err := os.Stat(srcPath); err == nil && info.Mode().IsRegular() {
-				_ = os.Remove(outPath)
-				if err := os.Symlink(srcPath, outPath); err != nil {
-					return fmt.Errorf("symlink %s -> %s: %w", outPath, srcPath, err)
+				if err := linkOrCopyBinary(srcPath, outPath); err != nil {
+					return fmt.Errorf("stage %s -> %s: %w", srcPath, outPath, err)
 				}
 				continue
 			}
@@ -294,6 +293,35 @@ func BuildMissingBinaries(repoRoot, prebuiltDir, outDir string) error {
 		}
 	}
 	return nil
+}
+
+// linkOrCopyBinary places a regular file at dstPath from srcPath (resolving any
+// symlink first) via hard link, falling back to a copy across filesystems.
+// Using a regular file rather than a symlink into prebuiltDir keeps siblings.Resolve
+// anchored to outDir so prebuilt binaries can find binaries compiled into outDir.
+func linkOrCopyBinary(srcPath, dstPath string) error {
+	if real, err := filepath.EvalSymlinks(srcPath); err == nil {
+		srcPath = real
+	}
+	_ = os.Remove(dstPath)
+	if err := os.Link(srcPath, dstPath); err == nil {
+		return nil
+	}
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(dstPath)
+		return err
+	}
+	return dst.Close()
 }
 
 // CreateWorld constructs a complete throwaway world at opts.Dir (or a fresh
