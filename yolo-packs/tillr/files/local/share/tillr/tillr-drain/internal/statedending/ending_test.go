@@ -106,6 +106,7 @@ func TestFromStructuredInput(t *testing.T) {
 			{State: run.StateExited, EndCause: run.EndSignal, Signal: "SIGTERM"},
 			{State: run.StateExited, EndCause: run.EndLeaseReclaimed},
 			{State: run.StateTimedOut, EndCause: run.EndTimeLimit},
+			{State: run.StateExited, EndCause: run.EndBudgetExhausted},
 			{State: run.StateExited, EndCause: run.EndSettledIdle},
 			{State: run.StateExited, EndCause: run.EndRepeatingCall},
 		} {
@@ -139,5 +140,12 @@ func TestClassifyNodeOutcome(t *testing.T) {
 		if got := ClassifyNodeOutcome(tc.outcome); got != tc.want {
 			t.Errorf("ClassifyNodeOutcome(%q) = %q, want %q", tc.outcome, got, tc.want)
 		}
+	}
+}
+
+func TestIsExceptionRunBudgetExhausted(t *testing.T) {
+	kind, obs, ok := IsExceptionRun(run.Record{State: run.StateExited, EndCause: run.EndBudgetExhausted})
+	if !ok || kind != ExceptionStalled || obs != run.EndBudgetExhausted {
+		t.Fatalf("IsExceptionRun(EndBudgetExhausted) = (%q, %q, %v), want (%q, %q, true)", kind, obs, ok, ExceptionStalled, run.EndBudgetExhausted)
 	}
 }

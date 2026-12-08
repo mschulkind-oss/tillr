@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -246,4 +248,188 @@ func TestBudgetValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWallTimeoutAndBudgetCeilingPreserveCommittedWork(t *testing.T) {
+	gitRun := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	for _, tc := range []struct {
+		name      string
+		timeoutMS int
+		maxTokens int64
+		waitWall  bool
+		script    string
+		wantState string
+		wantCause string
+	}{
+		{
+			name:      "wall-timeout",
+			timeoutMS: 5000,
+			waitWall:  true,
+			script: `#!/bin/sh
+set -eu
+echo "committed" > committed.txt
+git add committed.txt
+git commit -q -m "worker commit before wall"
+: > "$YOLO_DURABLE_DIR/committed.fifo"
+sleep 30
+`,
+			wantState: run.StateTimedOut,
+			wantCause: run.EndTimeLimit,
+		},
+		{
+			name:      "token-ceiling",
+			timeoutMS: 60000,
+			maxTokens: 1000,
+			script: `#!/bin/sh
+set -eu
+echo "committed" > committed.txt
+git add committed.txt
+git commit -q -m "worker commit before ceiling"
+exit 0
+`,
+			wantState: run.StateExited,
+			wantCause: run.EndBudgetExhausted,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			storePath := filepath.Join(root, "state.db")
+			s, err := store.Open(context.Background(), storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+
+			laneDir := filepath.Join(root, "lanes", "lane-1")
+			workDir := filepath.Join(laneDir, run.WorktreeDir)
+			if err := os.MkdirAll(workDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(workDir, "init", "-q")
+			gitRun(workDir, "config", "user.name", "Test User")
+			gitRun(workDir, "config", "user.email", "test@example.com")
+			if err := os.WriteFile(filepath.Join(workDir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(workDir, "add", "base.txt")
+			gitRun(workDir, "commit", "-q", "-m", "base")
+			baseSHA := gitRun(workDir, "rev-parse", "HEAD")
+
+			backendsDir := filepath.Join(root, "backends")
+			adapterDir := filepath.Join(backendsDir, "fixture")
+			if err := os.MkdirAll(adapterDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			adapter := filepath.Join(adapterDir, "run-fixture")
+			if err := os.WriteFile(adapter, []byte(tc.script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			extractor := filepath.Join(adapterDir, "extract-report")
+			if err := os.WriteFile(extractor, []byte(`#!/bin/sh
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+cat <<'EOF' > "$out"
+---
+tokens: 2500
+cost_usd: 0.01
+---
+EOF
+`), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(adapterDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(adapterDir, "pause-kind"), []byte("stops-at-a-gap\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			req := run.Request{
+				RunID:      "run-" + tc.name,
+				ItemID:     "item-" + tc.name,
+				LaneID:     "lane-1",
+				Backend:    "fixture",
+				Command:    []string{adapter},
+				WorkingDir: run.WorktreeDir,
+				TimeoutMS:  tc.timeoutMS,
+				MaxTokens:  tc.maxTokens,
+				EnvRefs:    []string{},
+			}
+			opts := run.ExecOptions{
+				LaneRoot:    filepath.Join(root, "lanes"),
+				BackendsDir: backendsDir,
+				Now:         time.Now().UTC(),
+			}
+			if tc.waitWall {
+				fifoDir := filepath.Join(laneDir, "scratch", req.RunID)
+				if err := os.MkdirAll(fifoDir, 0o755); err != nil {
+					t.Fatalf("mkdir scratch: %v", err)
+				}
+				fifoPath := filepath.Join(fifoDir, "committed.fifo")
+				if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+					t.Fatalf("mkfifo: %v", err)
+				}
+				opts.WallContext = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+					base, cancel := context.WithCancelCause(parent)
+					go func() {
+						f, err := os.Open(fifoPath)
+						if err == nil {
+							_ = f.Close()
+						}
+						cancel(context.DeadlineExceeded)
+					}()
+					return deadlineCauseContext{Context: base}, func() { cancel(context.Canceled) }
+				}
+			}
+			env, err := run.Exec(context.Background(), s, req, opts)
+			if err != nil {
+				t.Fatalf("Exec: %v", err)
+			}
+			rec := recordOf(t, env)
+			if rec.State != tc.wantState || rec.EndCause != tc.wantCause {
+				t.Fatalf("got state=%q end_cause=%q, want %q/%q", rec.State, rec.EndCause, tc.wantState, tc.wantCause)
+			}
+			headSHA := gitRun(workDir, "rev-parse", "HEAD")
+			if headSHA == baseSHA {
+				t.Fatalf("HEAD did not advance from %s; committed work was lost", baseSHA)
+			}
+			if got := gitRun(workDir, "show", "HEAD:committed.txt"); got != "committed" {
+				t.Fatalf("HEAD:committed.txt = %q, want %q", got, "committed")
+			}
+
+			var storedState, storedCause string
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				return r.QueryRow(`SELECT state, end_cause FROM runs WHERE run_id = ?`, req.RunID).Scan(&storedState, &storedCause)
+			}); err != nil {
+				t.Fatalf("query runs: %v", err)
+			}
+			if storedState != tc.wantState || storedCause != tc.wantCause {
+				t.Fatalf("runs row = (%q, %q), want (%q, %q)", storedState, storedCause, tc.wantState, tc.wantCause)
+			}
+		})
+	}
+}
+
+type deadlineCauseContext struct {
+	context.Context
+}
+
+func (c deadlineCauseContext) Err() error {
+	if err := c.Context.Err(); err != nil {
+		return context.Cause(c.Context)
+	}
+	return nil
 }

@@ -52,7 +52,7 @@ func IsExceptionRun(rec run.Record) (kind, observation string, ok bool) {
 		return ExceptionStopped, obs, true
 	case run.EndInterrupted, run.EndRestart:
 		return ExceptionStopped, rec.EndCause, true
-	case run.EndTimeLimit, run.EndSettledIdle:
+	case run.EndTimeLimit, run.EndSettledIdle, run.EndBudgetExhausted:
 		return ExceptionStalled, rec.EndCause, true
 	case run.EndRepeatingCall:
 		obs := "repeating-call"

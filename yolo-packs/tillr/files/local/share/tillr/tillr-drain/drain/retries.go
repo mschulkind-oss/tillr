@@ -112,9 +112,9 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		refs      string
 	)
 	if err := tx.QueryRow(
-		`SELECT item_id, run_id, backend, state, exit_code, artifact_refs
+		`SELECT item_id, run_id, backend, state, COALESCE(end_cause, ''), exit_code, artifact_refs
 		   FROM runs WHERE run_id = ?`, req.RunID,
-	).Scan(&runItemID, &rec.RunID, &rec.Backend, &rec.State, &exitCode, &refs); err != nil {
+	).Scan(&runItemID, &rec.RunID, &rec.Backend, &rec.State, &rec.EndCause, &exitCode, &refs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			faults, err := ReadItemFaults(tx.Reader())
 			if err != nil {

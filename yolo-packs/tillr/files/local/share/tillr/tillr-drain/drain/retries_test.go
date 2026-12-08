@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -78,4 +79,47 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 	if conflictCount != 3 {
 		t.Fatalf("conflict event count = %d, want 3 (raised/whale -> closed -> re-raised/whale)", conflictCount)
 	}
+}
+
+func TestAuthorizeRetryBudgetExhaustedRequiresUnjudgedAck(t *testing.T) {
+	ctx := context.Background()
+	f, l, id := provenanceFixture(t, true, "build the thing")
+	run1 := "run-budget-1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO runs(run_id, item_id, lane_id, backend, state, end_cause, exit_code, artifact_refs, started_at, finished_at)
+			 VALUES(?, ?, 'lane-1', 'fixture', ?, ?, 0, '[]', 1, 1)`,
+			run1, id, run.StateExited, run.EndBudgetExhausted,
+		)
+		return err
+	})
+
+	// Without --acknowledge unjudged, AuthorizeRetry must refuse.
+	var noAckErr error
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, noAckErr = AuthorizeRetry(ctx, tx, RetryRequest{
+			ItemID: id,
+			RunID:  run1,
+			By:     "operator",
+			Why:    "inspected work",
+			At:     l.cfg.Now(),
+		})
+		return nil
+	})
+	if noAckErr == nil || !strings.Contains(noAckErr.Error(), "--acknowledge unjudged") {
+		t.Fatalf("AuthorizeRetry without ack err = %v, want --acknowledge unjudged refusal", noAckErr)
+	}
+
+	// With --acknowledge unjudged, AuthorizeRetry must accept.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+			ItemID:      id,
+			RunID:       run1,
+			By:          "operator",
+			Why:         "inspected work",
+			Acknowledge: RetryAckUnjudged,
+			At:          l.cfg.Now(),
+		})
+		return err
+	})
 }

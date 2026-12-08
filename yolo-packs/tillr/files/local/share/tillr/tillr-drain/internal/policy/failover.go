@@ -119,6 +119,10 @@ func ClassifyAttempt(rec run.Record, log string) AttemptClass {
 			// The provider refused or failed the last model request: nothing was
 			// answered, and the failure is the backend's, whatever the exit code.
 			return AttemptInfrastructure
+		case rec.EndCause == run.EndBudgetExhausted:
+			// The run hit its wall, turn, or token ceiling: unjudged work, inspected
+			// rather than treated as answered.
+			return AttemptUnjudged
 		case code == 0:
 			return AttemptAnswered
 		case code == AdapterWallExit:

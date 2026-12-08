@@ -62,6 +62,11 @@ func TestClassifyAttemptSeparatesMachineryFromWork(t *testing.T) {
 			want: AttemptUnjudged,
 		},
 		{
+			name: "budget exhausted exit 0 is unjudged",
+			rec:  run.Record{State: run.StateExited, EndCause: run.EndBudgetExhausted, ExitCode: code(0)},
+			want: AttemptUnjudged,
+		},
+		{
 			name: "run exec's bound killed the run",
 			rec:  run.Record{State: run.StateTimedOut},
 			want: AttemptUnjudged,

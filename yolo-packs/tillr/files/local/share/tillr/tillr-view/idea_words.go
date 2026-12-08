@@ -48,6 +48,7 @@ func ideaIDs(r *store.Reader) (map[string]bool, error) {
 	}
 	return ids, rows.Err()
 }
+
 type ideaWordsSpec struct {
 	id       string
 	path     string

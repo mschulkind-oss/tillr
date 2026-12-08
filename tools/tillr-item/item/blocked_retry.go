@@ -165,7 +165,7 @@ func isRunSuperseded(r *store.Reader, itemID, runID string) (bool, error) {
 }
 
 func isTimedOutEndCause(cause string) bool {
-	return cause == "time-limit" || cause == "stream-silence" || cause == "lease-reclaimed"
+	return cause == "time-limit" || cause == "stream-silence" || cause == "lease-reclaimed" || cause == "budget-exhausted"
 }
 
 func requiredRetryAck(r *store.Reader, runID, backend, runState, endCause string, exitCode sql.NullInt64) (string, error) {
@@ -180,7 +180,7 @@ func requiredRetryAck(r *store.Reader, runID, backend, runState, endCause string
 		return blockedAckGateFailed, nil
 	}
 	timedOut := runState == runStateTimedOut || (runState == runMachineInterrupted && isTimedOutEndCause(endCause))
-	exitedWall := (runState == runStateExited || runState == runMachineFailed || runState == runMachineSucceeded) && exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit
+	exitedWall := (runState == runStateExited || runState == runMachineFailed || runState == runMachineSucceeded) && ((exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit) || endCause == "budget-exhausted")
 	if backend != "command" && (timedOut || exitedWall) {
 		return blockedAckUnjudged, nil
 	}
