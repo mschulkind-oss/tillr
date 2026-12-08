@@ -347,6 +347,23 @@ func (l *Loop) routeResolvedAlerts(ctx context.Context) {
 	}
 }
 
+func (l *Loop) routeAutoItems(ctx context.Context) {
+	effective := l.effectiveWatchRules(ctx)
+	consumerRepo := l.cfg.Root != "" && !invariants.IsTillrSourceRepo(l.cfg.Root)
+	wStore, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		l.reportf("loop: auto-item routing could not open store: %v\n", err)
+		return
+	}
+	defer wStore.Close()
+	if _, err := alertroute.RouteAutoItems(ctx, wStore, l.cfg.Now(), alertroute.AutoItemOptions{
+		ConsumerRepo: consumerRepo,
+		Rules:        effective,
+	}); err != nil {
+		l.reportf("loop: auto-item routing failed: %v\n", err)
+	}
+}
+
 func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
@@ -446,6 +463,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		return
 	}
 	l.routeResolvedAlerts(ctx)
+	l.routeAutoItems(ctx)
 	l.syncTriageReceiver()
 	policy := l.currentPolicy()
 	if policy == nil {

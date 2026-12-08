@@ -156,7 +156,9 @@ func TestTriageRefusesExpectedAndRecordsThreeOutcomes(t *testing.T) {
 		t.Fatalf("expected triage_state to remain triaging, got %q", triageState)
 	}
 
-	// 1. Outcome: filed
+	// 1. Outcome: filed (superseding D-AT7: settlement_state='investigated', quiet while item-1 is in-queue).
+	watchSQL(t, s, `ALTER TABLE items ADD COLUMN updated_at INTEGER`)
+	watchSQL(t, s, `UPDATE items SET updated_at=? WHERE item_id='item-1'`, now.UnixMilli())
 	if err := e.RecordTriage(ctx, alertID, RecordTriageOptions{
 		RunID:       "run-1",
 		Outcome:     "filed",
@@ -168,21 +170,24 @@ func TestTriageRefusesExpectedAndRecordsThreeOutcomes(t *testing.T) {
 	}
 	var sst, itemID, linkKind, tOutcome string
 	lifecycleRead(t, s, `SELECT settlement_state, tracking_item_id, item_link_kind, triage_outcome FROM alert_episodes WHERE alert_id='`+alertID+`'`, &sst, &itemID, &linkKind, &tOutcome)
-	if sst != "settled" || itemID != "item-1" || linkKind != "filed" || tOutcome != "filed" {
+	if sst != "investigated" || itemID != "item-1" || linkKind != "filed" || tOutcome != "filed" {
 		t.Fatalf("unexpected filed state: sst=%s item=%s linkKind=%s tOutcome=%s", sst, itemID, linkKind, tOutcome)
 	}
-	// Settled episode must not wake Pending.
+	// Investigated episode with active in-queue item must not wake Pending (D-TW-AF2).
 	notices, err := e.Pending(ctx, "foreground")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notices) != 0 {
-		t.Fatalf("expected 0 pending notices for triage-settled episode, got %d", len(notices))
+		t.Fatalf("expected 0 pending notices for quiet active-fix-item episode, got %d", len(notices))
 	}
 
-	// 2. Outcome: linked on an auto-resolved episode (must stay resolved).
+	// 2. Outcome: linked on an auto-resolved episode (must stay resolved/investigated until item lands).
 	now = now.Add(time.Minute)
 	watchFactKind(t, s, now, "watch-test.clear", `{}`)
+	evaluateLifecycle(t, &e)
+	// Land item-1 so D-TW-AF5 auto-settles alertID before opening the next episode.
+	watchSQL(t, s, `UPDATE items SET state='landed', updated_at=? WHERE item_id='item-1'`, now.UnixMilli())
 	evaluateLifecycle(t, &e)
 	now = now.Add(time.Minute)
 	watchFact(t, s, now, `{}`)
@@ -207,9 +212,12 @@ func TestTriageRefusesExpectedAndRecordsThreeOutcomes(t *testing.T) {
 	}
 	var epState string
 	lifecycleRead(t, s, `SELECT state, settlement_state, triage_state FROM alert_episodes WHERE alert_id='`+autoID+`'`, &epState, &sst, &triageState)
-	if epState != "resolved" || sst != "settled" || triageState != "settled" {
-		t.Fatalf("expected resolved/settled/settled, got %s/%s/%s", epState, sst, triageState)
+	if epState != "resolved" || sst != "investigated" || triageState != "settled" {
+		t.Fatalf("expected resolved/investigated/settled, got %s/%s/%s", epState, sst, triageState)
 	}
+	// Land item-2 so D-TW-AF5 auto-settles autoID before opening escID.
+	watchSQL(t, s, `UPDATE items SET state='landed', updated_at=? WHERE item_id='item-2'`, now.UnixMilli())
+	evaluateLifecycle(t, &e)
 
 	// 3. Outcome: escalated to operator-session on an auto-resolved episode -> wakes Pending with Bundle.Triage!
 	now = now.Add(time.Minute)
@@ -399,8 +407,11 @@ func TestTriageReopenResetsStateAndStatusRecent(t *testing.T) {
 		t.Fatalf("expected 0 alerts in 30s window, got %d", len(stNarrow.Alerts))
 	}
 
-	// Open a second episode, settle it via triage while still open, then emit a newer fact
-	// to trigger reopenSettledOpenItem and verify triage_state resets to untriaged.
+	// Settle the first episode via landed item (D-TW-AF5), then open a second episode,
+	// link it to an item, and emit a newer fact after landing to verify triage_state resets to untriaged.
+	watchSQL(t, s, `UPDATE items SET state='landed' WHERE item_id='item-open'`)
+	evaluateLifecycle(t, &e)
+	watchSQL(t, s, `INSERT INTO items(item_id, state, event_seq) VALUES ('item-open-2', 'in-queue', 0)`)
 	now = now.Add(time.Minute)
 	watchFact(t, s, now, `{}`)
 	evaluateLifecycle(t, &e)
@@ -415,11 +426,13 @@ func TestTriageReopenResetsStateAndStatusRecent(t *testing.T) {
 		RunID:       "run-r2",
 		Outcome:     "linked",
 		OutcomeKind: "fix-fault",
-		ItemID:      "item-open",
-		Finding:     "linked item-open",
+		ItemID:      "item-open-2",
+		Finding:     "linked item-open-2",
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Mark openID settled so a post-landing recurrence triggers reopenSettledTerminal.
+	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled', settled_seq=last_observed_seq WHERE alert_id=?`, openID)
 
 	now = now.Add(time.Minute)
 	watchFact(t, s, now, `{}`)

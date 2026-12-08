@@ -225,7 +225,7 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 
 	// 2. Settling the triage episode keeps operator-session quiet.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-fix-declined', 'fix dispatch declined', 'in-queue', 1000, 0)`)
+		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-fix-declined', 'fix dispatch declined', 'in-queue', ?, 0)`, now.UnixMilli())
 		return err
 	}); err != nil {
 		t.Fatal(err)

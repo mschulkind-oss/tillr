@@ -626,3 +626,23 @@ func TestShippedRulesNeedExplicitRequestWithoutStore(t *testing.T) {
 		t.Fatalf("store mode: rules=%+v err=%v", rules, err)
 	}
 }
+
+func TestRuleDeliveryAutoItemTemplate(t *testing.T) {
+	register(t, "test.watch")
+	dir := t.TempDir()
+	put(t, dir, "good.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"auto-item\"\n[rule.delivery.template]\ntitle = \"Fix {{subject}}\"\nwords = \"Details: {{summary}}\"\nseat = \"build\"\nworkflow = \"single-worker@v1\"\npaths = [\"tools/tillr/\"]\ncriteria = [\"c1\"]\nordinary = true\n"))
+	rules, err := LoadRules(dir)
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("LoadRules good: rules=%+v err=%v", rules, err)
+	}
+	tmpl := rules[0].Delivery.Template
+	if tmpl == nil || tmpl.Title != "Fix {{subject}}" || tmpl.Words != "Details: {{summary}}" || tmpl.Seat != "build" || tmpl.Ordinary == nil || !*tmpl.Ordinary {
+		t.Fatalf("unexpected template: %+v", tmpl)
+	}
+
+	badDir := t.TempDir()
+	put(t, badDir, "bad.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.delivery.template]\ntitle = \"x\"\nwords = \"y\"\n"))
+	if _, err := LoadRules(badDir); err == nil || !strings.Contains(err.Error(), "auto-item") {
+		t.Fatalf("expected template on escalate to fail, got err=%v", err)
+	}
+}

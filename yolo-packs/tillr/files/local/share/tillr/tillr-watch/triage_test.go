@@ -18,9 +18,10 @@ import (
 
 func seedWatchItems(t *testing.T, s *store.Store, ids ...string) {
 	t.Helper()
+	nowMs := time.Now().UnixMilli()
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		for _, id := range ids {
-			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES (?, ?, 'in-queue', 1000, 0)`, id, id); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES (?, ?, 'in-queue', ?, 0)`, id, id, nowMs); err != nil {
 				return err
 			}
 		}
@@ -133,6 +134,17 @@ func TestTriageCLIClaimRecordWaitAndStatusRecent(t *testing.T) {
 	}
 	if report.Summary.Triage.Settled != 1 || len(report.Alerts) != 1 || report.Alerts[0].Triage == nil || report.Alerts[0].Triage.Outcome != "filed" {
 		t.Fatalf("unexpected status --recent JSON: %+v", report)
+	}
+
+	// Settle alert1 (D-TW-AF5) before opening alert2.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed', updated_at=? WHERE item_id='item-1'`, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved', settlement_state='settled', settled_seq=last_observed_seq WHERE alert_id=?`, alert1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	// Open a second episode, claim it, and escalate to operator-session.

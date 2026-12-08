@@ -83,10 +83,21 @@ type Guidance struct {
 	Check, Do              []string
 }
 
+type AutoItemTemplate struct {
+	Title    string
+	Words    string
+	Seat     string
+	Workflow string
+	Paths    []string
+	Criteria []string
+	Ordinary *bool
+}
+
 type Delivery struct {
 	Remediation string
 	Receiver    string
 	AlsoNotify  []string
+	Template    *AutoItemTemplate
 }
 
 // EffectiveReceiver returns the routing receiver derived from Delivery.Remediation
@@ -816,7 +827,7 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 		}
 	}
 	d := root.table("delivery")
-	d.only("remediation", "receiver", "also_notify")
+	d.only("remediation", "receiver", "also_notify", "template")
 	var remediation string
 	if _, present := d.values["remediation"]; !present {
 		d.reject("remediation", "expected \"auto-item\" or \"escalate\" (missing delivery.remediation)")
@@ -829,7 +840,44 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 	if _, present := d.values["receiver"]; present {
 		receiver = d.text("receiver")
 	}
-	r.Delivery = Delivery{Remediation: remediation, Receiver: receiver, AlsoNotify: d.strings("also_notify", false)}
+	var tmpl *AutoItemTemplate
+	if _, present := d.values["template"]; present {
+		if remediation != RemediationAutoItem {
+			d.reject("template", "delivery.template is only valid when delivery.remediation = \"auto-item\"")
+		}
+		tt := d.table("template")
+		tt.only("title", "words", "seat", "workflow", "paths", "criteria", "ordinary")
+		title := tt.text("title")
+		words := tt.text("words")
+		var seat, workflow string
+		if _, ok := tt.values["seat"]; ok {
+			seat = tt.text("seat")
+		}
+		if _, ok := tt.values["workflow"]; ok {
+			workflow = tt.text("workflow")
+		}
+		paths := tt.strings("paths", false)
+		criteria := tt.strings("criteria", false)
+		var ordinary *bool
+		if rawOrd, ok := tt.values["ordinary"]; ok {
+			b, isBool := rawOrd.(bool)
+			if !isBool {
+				tt.reject("ordinary", "expected boolean")
+			} else {
+				ordinary = &b
+			}
+		}
+		tmpl = &AutoItemTemplate{
+			Title:    title,
+			Words:    words,
+			Seat:     seat,
+			Workflow: workflow,
+			Paths:    paths,
+			Criteria: criteria,
+			Ordinary: ordinary,
+		}
+	}
+	r.Delivery = Delivery{Remediation: remediation, Receiver: receiver, AlsoNotify: d.strings("also_notify", false), Template: tmpl}
 	checkReceiver := func(key, value string) {
 		if !isValidReceiver(value) {
 			d.reject(key, "receiver %q is not *, foreground, subscribers, triage, operator-session or a <role> handle", value)

@@ -1518,7 +1518,7 @@ func checkShippedRuleRepeatedThresholds(source string, r Rule, fc *findingCollec
 
 func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 	for _, k := range slices.Sorted(maps.Keys(dMap)) {
-		if k != "remediation" && k != "receiver" && k != "also_notify" {
+		if k != "remediation" && k != "receiver" && k != "also_notify" && k != "template" {
 			emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.%s: unknown key", k))
 		}
 	}

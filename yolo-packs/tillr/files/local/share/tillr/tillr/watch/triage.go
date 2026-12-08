@@ -395,8 +395,12 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 		}
 
 		if opts.Outcome == "filed" || opts.Outcome == "linked" {
+			// Superseding D-AT7 (D-TW-AF2 / D-TW-AF5): linking or filing an item
+			// records settlement_state='investigated' without settling the episode,
+			// so D-TW-AF2 keeps live wakes quiet while the item moves and D-TW-AF5
+			// auto-settles once the fix lands and the condition clears.
 			if _, err := tx.Exec(`UPDATE alert_episodes SET
-				settlement_state='settled',
+				settlement_state='investigated',
 				investigated_by='tillr-triage',
 				investigated_at=?,
 				investigation_cause=?,
@@ -404,11 +408,6 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 				outcome=?,
 				tracking_item_id=?,
 				item_link_kind=?,
-				settled_by='tillr-triage',
-				settled_at=?,
-				settled_seq=?,
-				settled_fingerprint=condition_fingerprint,
-				settled_lag_pair=tracked_lag_pair,
 				triage_state='settled',
 				triage_outcome=?,
 				triage_outcome_kind=?,
@@ -422,7 +421,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 				escalated_to=NULL
 				WHERE alert_id=?`,
 				nowMs, opts.Finding, opts.Finding, opts.OutcomeKind, opts.ItemID, opts.Outcome,
-				nowMs, settledSeq, opts.Outcome, opts.OutcomeKind, opts.RunID, opts.Finding, nowMs, alertID); err != nil {
+				opts.Outcome, opts.OutcomeKind, opts.RunID, opts.Finding, nowMs, alertID); err != nil {
 				return err
 			}
 			seq, err := appendAlertSeq(tx, alertID, triagedKind, now, map[string]any{
@@ -577,6 +576,95 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 			}
 		}
 		return appendAlert(tx, alertID, escalatedKind, now, triagedBody)
+	})
+}
+
+// AutoItemLinkOptions configures Evaluator.LinkAutoItem.
+type AutoItemLinkOptions struct {
+	ItemID      string
+	LinkKind    string // "filed" or "linked"
+	OutcomeKind string // "fix-fault" or "fix-rule" (defaults to "fix-fault")
+	By          string // actor recording the link (defaults to "tillr-drain")
+	Finding     string
+	Note        string
+}
+
+// LinkAutoItem links an open or resolved auto-item episode to a queue item
+// without settling it (D-TW-AF2 / D-TW-AF5), marking settlement_state='investigated'
+// and triage_state='settled' so SeatTriage is not dispatched while D-TW-AF2
+// governs quiet/re-wake and D-TW-AF5 auto-settles on landing.
+func (e Evaluator) LinkAutoItem(ctx context.Context, alertID string, opts AutoItemLinkOptions) error {
+	if strings.TrimSpace(opts.ItemID) == "" {
+		return fmt.Errorf("watch: item_id is required")
+	}
+	linkKind := opts.LinkKind
+	if linkKind == "" {
+		linkKind = "linked"
+	}
+	if linkKind != "filed" && linkKind != "linked" {
+		return fmt.Errorf("watch: invalid auto-item link_kind %q", linkKind)
+	}
+	outcomeKind := opts.OutcomeKind
+	if outcomeKind == "" {
+		outcomeKind = "fix-fault"
+	}
+	by := strings.TrimSpace(opts.By)
+	if by == "" {
+		by = "tillr-drain"
+	}
+	ws := e.watchState()
+	if ws == nil {
+		return fmt.Errorf("watch: Evaluator requires Store or State")
+	}
+	return ws.WriteState(ctx, func(tx StateWriter) error {
+		a, err := readEpisodeAction(tx, alertID)
+		if err != nil {
+			return err
+		}
+		hasTriage, err := hasTriageColumns(tx)
+		if err != nil {
+			return err
+		}
+		if !hasTriage || !a.hasSettlementCols || !a.hasTrackingCol {
+			return fmt.Errorf("alert %s: triage columns missing; migrate store first", alertID)
+		}
+		now := e.now()
+		nowMs := now.UnixMilli()
+		if _, err := tx.Exec(`UPDATE alert_episodes SET
+			settlement_state='investigated',
+			investigated_by=?,
+			investigated_at=?,
+			investigation_cause=?,
+			investigation_evidence=?,
+			outcome=?,
+			tracking_item_id=?,
+			item_link_kind=?,
+			triage_state='settled',
+			triage_outcome=?,
+			triage_outcome_kind=?,
+			triage_finding=?,
+			triaged_at=?,
+			active_triage_run_id=NULL,
+			escalated_to=NULL
+			WHERE alert_id=?`,
+			by, nowMs, opts.Finding, opts.Finding, outcomeKind, opts.ItemID, linkKind,
+			linkKind, outcomeKind, opts.Finding, nowMs, alertID); err != nil {
+			return err
+		}
+		seq, err := appendAlertSeq(tx, alertID, triagedKind, now, map[string]any{
+			"alert_id":     alertID,
+			"rule_id":      a.payload["rule_id"],
+			"subject_key":  a.payload["subject_key"],
+			"severity":     a.payload["severity"],
+			"outcome":      linkKind,
+			"outcome_kind": outcomeKind,
+			"item_id":      opts.ItemID,
+			"finding":      opts.Finding,
+		})
+		if err != nil {
+			return err
+		}
+		return upsertAlertItemLink(tx, alertID, opts.ItemID, outcomeKind, by, opts.Note, nowMs, seq)
 	})
 }
 

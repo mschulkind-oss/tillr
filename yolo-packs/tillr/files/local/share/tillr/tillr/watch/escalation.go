@@ -900,3 +900,130 @@ func EscalateItemToOwner(ctx context.Context, tx StateWriter, itemID, ruleID, re
 	}
 	return alertID, true, nil
 }
+
+// PromoteAutoItemConsumerEscalation idempotently promotes an open auto-item
+// episode to Rung 2 escalate on operator-session with a concrete D-OD8 remedy
+// command when running inside a consumer repository without tillr source.
+func (e Evaluator) PromoteAutoItemConsumerEscalation(ctx context.Context, alertID, reason, remedyCmd string) (bool, error) {
+	if strings.TrimSpace(alertID) == "" {
+		return false, errors.New("watch: PromoteAutoItemConsumerEscalation requires alertID")
+	}
+	if strings.TrimSpace(reason) == "" {
+		return false, errors.New("watch: PromoteAutoItemConsumerEscalation requires reason")
+	}
+	if strings.TrimSpace(remedyCmd) == "" {
+		return false, errors.New("watch: PromoteAutoItemConsumerEscalation requires remedyCmd")
+	}
+	ws := e.watchState()
+	if ws == nil {
+		return false, errors.New("watch: Evaluator requires Store or State")
+	}
+	var promoted bool
+	err := ws.WriteState(ctx, func(tx StateWriter) error {
+		hasEscTable, err := tableExists(tx, "alert_escalations")
+		if err != nil {
+			return err
+		}
+		if !hasEscTable {
+			if _, err := tx.Exec(alertEscalationsDDL); err != nil {
+				return err
+			}
+		}
+		var ruleID, subjectKey, severity, bundleRaw string
+		if err := tx.QueryRow(`SELECT rule_id, subject_key, severity, bundle_json FROM alert_episodes WHERE alert_id = ?`, alertID).
+			Scan(&ruleID, &subjectKey, &severity, &bundleRaw); err != nil {
+			return err
+		}
+		now := e.now()
+		nowMs := now.UnixMilli()
+		res, err := tx.Exec(`INSERT OR IGNORE INTO alert_escalations (alert_id, rung, escalated_to, reason, escalated_at) VALUES (?, 2, 'operator-session', ?, ?)`,
+			alertID, reason, nowMs)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return nil
+		}
+		promoted = true
+
+		var b Bundle
+		if bundleRaw != "" {
+			_ = json.Unmarshal([]byte(bundleRaw), &b)
+		}
+		b.RuleID = ruleID
+		b.Subject = subjectKey
+		b.Severity = severity
+		b.Escalation = &EscalationPayload{
+			EscalationRung: 2,
+			AlertID:        alertID,
+			RuleID:         ruleID,
+			Reason:         reason,
+			EscalatedTo:    "operator-session",
+			RemedyCommand:  remedyCmd,
+			BriefCommand:   BriefPointerCommand,
+		}
+		b.Triage = &TriageHeader{
+			Outcome:      "escalated",
+			EscalatedTo:  "operator-session",
+			Finding:      reason,
+			ActionNeeded: remedyCmd,
+		}
+		bundleBytes, err := b.encode()
+		if err != nil {
+			return err
+		}
+
+		hasRungCol, _ := alertEpisodesHasColumn(tx, "escalation_rung")
+		hasReasonCol, _ := alertEpisodesHasColumn(tx, "escalation_reason")
+		hasEscTo, _ := alertEpisodesHasColumn(tx, "escalated_to")
+		hasTriage, _ := hasTriageColumns(tx)
+		hasActive, _ := alertEpisodesHasColumn(tx, "active_triage_run_id")
+
+		sets := []string{"bundle_json = ?"}
+		args := []any{string(bundleBytes)}
+		if hasRungCol {
+			sets = append(sets, "escalation_rung = 2")
+		}
+		if hasReasonCol {
+			sets = append(sets, "escalation_reason = ?")
+			args = append(args, reason)
+		}
+		if hasEscTo {
+			sets = append(sets, "escalated_to = 'operator-session'")
+		}
+		if hasTriage {
+			sets = append(sets,
+				"triage_state = 'escalated'",
+				"triage_outcome = 'escalated'",
+				"triage_finding = ?",
+				"triage_action_needed = ?",
+				"triaged_at = ?",
+			)
+			args = append(args, reason, remedyCmd, nowMs)
+		}
+		if hasActive {
+			sets = append(sets, "active_triage_run_id = NULL")
+		}
+		args = append(args, alertID)
+		if _, err := tx.Exec(`UPDATE alert_episodes SET `+strings.Join(sets, ", ")+` WHERE alert_id = ?`, args...); err != nil {
+			return err
+		}
+
+		return appendAlert(tx, alertID, escalatedKind, now, map[string]any{
+			"alert_id":        alertID,
+			"rule_id":         ruleID,
+			"subject_key":     subjectKey,
+			"rung":            2,
+			"escalation_rung": 2,
+			"escalated_to":    "operator-session",
+			"reason":          reason,
+			"remedy_command":  remedyCmd,
+			"brief_command":   BriefPointerCommand,
+		})
+	})
+	return promoted, err
+}

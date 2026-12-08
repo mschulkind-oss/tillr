@@ -71,6 +71,14 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		if err != nil {
 			return err
 		}
+		hasQuietWake, err := alertEpisodesHasColumn(rd, "quiet_wake_cause")
+		if err != nil {
+			return err
+		}
+		hasTracking, err := alertEpisodesHasColumn(rd, "tracking_item_id")
+		if err != nil {
+			return err
+		}
 		settlementExpr := "'uninvestigated'"
 		if hasSettlement {
 			settlementExpr = "COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated')"
@@ -91,6 +99,14 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		if hasEscalationRung {
 			rungExpr = "COALESCE(a.escalation_rung, 0)"
 		}
+		quietWakeExpr := "''"
+		if hasQuietWake {
+			quietWakeExpr = "COALESCE(a.quiet_wake_cause, '')"
+		}
+		trackingExpr := "''"
+		if hasTracking {
+			trackingExpr = "COALESCE(a.tracking_item_id, '')"
+		}
 		rows, err := rd.Query(`WITH latest_notice AS (
       SELECT n.object_id AS alert_id, MAX(n.seq) AS seq
       FROM `+t.Events+` n
@@ -99,7 +115,7 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
         AND n.object_id IS NOT NULL
       GROUP BY n.object_id
    )
-   SELECT v.seq,v.kind,a.alert_id,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`,`+rungExpr+`,a.bundle_json
+   SELECT v.seq,v.kind,a.alert_id,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`,`+rungExpr+`,`+quietWakeExpr+`,`+trackingExpr+`,a.bundle_json
    FROM latest_notice m
    JOIN alert_episodes a ON a.alert_id=m.alert_id
    JOIN `+t.Events+` v ON v.seq=m.seq
@@ -108,56 +124,121 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 			return err
 		}
 		defer rows.Close()
+		type pendingCandidate struct {
+			notice         Notice
+			kind           string
+			ruleID         string
+			epState        string
+			settlement     string
+			activeRun      string
+			escalatedTo    string
+			triageState    string
+			escalationRung int
+			quietWakeCause string
+			trackingItemID string
+		}
+		var cands []pendingCandidate
 		var effectiveMatched map[string]bool
+		var quietWakeMatched map[string]bool
 		for rows.Next() {
-			var n Notice
-			var kind, id, epState, settlement, activeRun, escalatedTo, triageState string
-			var escalationRung int
+			var c pendingCandidate
 			var bundle []byte
-			if err := rows.Scan(&n.Seq, &kind, &n.AlertID, &id, &epState, &settlement, &activeRun, &escalatedTo, &triageState, &escalationRung, &bundle); err != nil {
+			if err := rows.Scan(&c.notice.Seq, &c.kind, &c.notice.AlertID, &c.ruleID, &c.epState, &c.settlement, &c.activeRun, &c.escalatedTo, &c.triageState, &c.escalationRung, &c.quietWakeCause, &c.trackingItemID, &bundle); err != nil {
 				return err
 			}
-			if kind == escalatedKind {
-				if !acceptsEscalations || escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") {
+			if c.kind == escalatedKind {
+				if !acceptsEscalations || c.escalatedTo == "owner" || (c.escalationRung == 1 && c.escalatedTo == "") {
 					continue
 				}
-				if escalationRung >= 2 && (epState != "open" || settlement == "settled" || !receiverMatchesOwner(escalatedTo, owner)) {
+				if c.escalationRung >= 2 && (c.epState != "open" || c.settlement == "settled" || !receiverMatchesOwner(c.escalatedTo, owner)) {
 					continue
 				}
 			} else {
 				if triageOwner {
-					if triageState != "untriaged" || settlement == "settled" || activeRun != "" || escalatedTo != "" {
+					if c.triageState != "untriaged" || c.settlement == "settled" || c.activeRun != "" || c.escalatedTo != "" {
 						continue
 					}
-					if epState != "open" && !(epState == "resolved" && settlement == "uninvestigated") {
+					if c.epState != "open" && !(c.epState == "resolved" && c.settlement == "uninvestigated") {
 						continue
 					}
 				} else {
-					if epState != "open" || settlement == "settled" || activeRun != "" || escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") {
+					if c.epState != "open" || c.settlement == "settled" || c.activeRun != "" || c.escalatedTo == "owner" || (c.escalationRung == 1 && c.escalatedTo == "") {
 						continue
 					}
 				}
 				matched := fileMatched
-				if kind == reopenedKind {
-					if effectiveMatched == nil {
-						rules, err := ReadEffectiveRules(rd, e.Rules)
-						if err != nil {
-							return err
+				if c.kind == reopenedKind {
+					if c.quietWakeCause != "" && !triageOwner {
+						if quietWakeMatched == nil {
+							rules, err := ReadEffectiveRules(rd, e.Rules)
+							if err != nil {
+								return err
+							}
+							quietWakeMatched = rulesForOwnerWithFallback(owner, rules, false)
 						}
-						effectiveMatched = rulesForOwnerWithFallback(owner, rules, triageAccepting)
+						matched = quietWakeMatched
+					} else {
+						if effectiveMatched == nil {
+							rules, err := ReadEffectiveRules(rd, e.Rules)
+							if err != nil {
+								return err
+							}
+							effectiveMatched = rulesForOwnerWithFallback(owner, rules, triageAccepting)
+						}
+						matched = effectiveMatched
 					}
-					matched = effectiveMatched
 				}
-				if !matched[id] {
+				if !matched[c.ruleID] {
 					continue
 				}
 			}
-			if err := json.Unmarshal(bundle, &n.Bundle); err != nil {
+			if err := json.Unmarshal(bundle, &c.notice.Bundle); err != nil {
 				return err
 			}
-			notices = append(notices, n)
+			cands = append(cands, c)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+
+		qCfg := e.quietConfig()
+		hasItems := false
+		if e.Store != nil && !triageOwner && len(cands) > 0 {
+			hasItems, err = qCfg.hasItemsTable(rd)
+			if err != nil {
+				return err
+			}
+		}
+		now := e.now()
+		for _, c := range cands {
+			if !triageOwner && c.kind != escalatedKind && c.settlement == "investigated" && hasItems {
+				govItemID, err := governingFixItemID(rd, c.notice.AlertID, c.trackingItemID)
+				if err != nil {
+					return err
+				}
+				if govItemID != "" {
+					qItem, activeLease, lastActivityAt, err := qCfg.readItemInfo(rd, govItemID, now)
+					if err != nil {
+						return err
+					}
+					if qItem.ItemID != "" {
+						dec := evaluateItemQuietState(qItem, activeLease, lastActivityAt, QuietEpisode{
+							AlertID:         c.notice.AlertID,
+							State:           c.epState,
+							SettlementState: c.settlement,
+							QuietWakeCause:  c.quietWakeCause,
+							ConditionFiring: c.epState == "open",
+						}, now, qCfg)
+						if dec.QuietActive {
+							continue
+						}
+					}
+				}
+			}
+			notices = append(notices, c.notice)
+		}
+		return nil
 	})
 	return notices, err
 }

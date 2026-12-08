@@ -59,6 +59,13 @@ func triageTestRules() []watch.Rule {
 
 func setupTriageLoop(t *testing.T, f refusalLoopFixture, steps Steps, rules []watch.Rule) *Loop {
 	t.Helper()
+	tillrModDir := filepath.Join(f.root, "tools", "tillr")
+	if err := os.MkdirAll(tillrModDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tillrModDir, "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	l := f.loop(t, steps, &itemContentStager{})
 	l.cfg.WatchRules = rules
 	l.cfg.TriageTemplate = filepath.Join("..", "..", "tillr-run", "backends", "brief-template-triage.md")
@@ -269,7 +276,7 @@ func TestAlertTriageConcurrencyCapWhileBuildLanesBusy(t *testing.T) {
 }
 
 func TestAlertTriageNoDispatchWhenNoneAndNoRepeatOnSettled(t *testing.T) {
-	f := newRefusalLoopFixture(t, "item-1")
+	f := newRefusalLoopFixture(t, "item-1", "item-2")
 	rules := triageTestRules()
 	var runs atomic.Int32
 	s := openWritableFixture(t, f.storePath)
@@ -278,13 +285,17 @@ func TestAlertTriageNoDispatchWhenNoneAndNoRepeatOnSettled(t *testing.T) {
 
 	steps := &triageSteps{
 		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
-			runs.Add(1)
+			n := runs.Add(1)
+			linkItem := "item-1"
+			if n > 1 {
+				linkItem = "item-2"
+			}
 			if err := eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
 				RunID:       req.RunID,
 				Outcome:     "linked",
 				OutcomeKind: "fix-fault",
-				ItemID:      "item-1",
-				Finding:     "matches item-1",
+				ItemID:      linkItem,
+				Finding:     "matches " + linkItem,
 			}); err != nil {
 				t.Errorf("RecordTriage: %v", err)
 			}
@@ -316,12 +327,29 @@ func TestAlertTriageNoDispatchWhenNoneAndNoRepeatOnSettled(t *testing.T) {
 		t.Fatalf("expected still 1 run after settled episode, got %d", runs.Load())
 	}
 
-	// Reopen episode with a newer matching fact -> re-dispatches once.
+	// Newer fact while item-1 is still open does not re-dispatch SeatTriage (already investigated/linked).
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(2*time.Minute))
 	l.dispatchAlertTriage(context.Background())
 	l.triageWG.Wait()
+	if runs.Load() != 1 {
+		t.Fatalf("expected still 1 run while linked item-1 is open, got %d", runs.Load())
+	}
+
+	// Mark item-1 landed and episode settled, then emit a newer fact -> post-landing recurrence reopens and re-dispatches once.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-1'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved', settlement_state='settled', settled_seq=last_observed_seq WHERE subject_key='s1'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(3*time.Minute))
+	l.dispatchAlertTriage(context.Background())
+	l.triageWG.Wait()
 	if runs.Load() != 2 {
-		t.Fatalf("expected 2 runs after reopen, got %d", runs.Load())
+		t.Fatalf("expected 2 runs after post-landing reopen, got %d", runs.Load())
 	}
 }
 
@@ -367,8 +395,8 @@ func TestAlertTriageAutoResolvedUninvestigated(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if state != "resolved" || settlement != "settled" || triageState != "settled" {
-		t.Fatalf("expected resolved/settled/settled, got %s/%s/%s", state, settlement, triageState)
+	if state != "resolved" || settlement != "investigated" || triageState != "settled" {
+		t.Fatalf("expected resolved/investigated/settled, got %s/%s/%s", state, settlement, triageState)
 	}
 }
 
