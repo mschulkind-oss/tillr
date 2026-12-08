@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/modules"
 )
@@ -377,7 +379,10 @@ func ComputeWebSourceDigest(root string) (string, error) {
 		digest string
 	}
 	prefix := WebSourceDir + "/"
-	var entries []entry
+	var candidates []struct {
+		rel  string
+		full string
+	}
 	for _, raw := range bytes.Split(out, []byte{0}) {
 		if len(raw) == 0 {
 			continue
@@ -387,20 +392,58 @@ func ComputeWebSourceDigest(root string) (string, error) {
 		if !IsWebBuildInput(rel) {
 			continue
 		}
-		full := filepath.Join(root, filepath.FromSlash(repoRel))
-		info, err := os.Stat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		candidates = append(candidates, struct {
+			rel  string
+			full string
+		}{rel: rel, full: filepath.Join(root, filepath.FromSlash(repoRel))})
+	}
+	results := make([]entry, len(candidates))
+	keep := make([]bool, len(candidates))
+	errs := make([]error, len(candidates))
+	if len(candidates) > 0 {
+		workers := min(len(candidates), 16)
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(candidates) {
+						return
+					}
+					c := candidates[i]
+					info, err := os.Stat(c.full)
+					if err != nil || !info.Mode().IsRegular() {
+						continue
+					}
+					data, err := os.ReadFile(c.full)
+					if err != nil {
+						errs[i] = fmt.Errorf("read observatory web source %s: %w", prefix+c.rel, err)
+						return
+					}
+					sum := sha256.Sum256(data)
+					results[i] = entry{
+						rel:    c.rel,
+						digest: hex.EncodeToString(sum[:]),
+					}
+					keep[i] = true
+				}
+			}()
 		}
-		data, err := os.ReadFile(full)
+		wg.Wait()
+	}
+	for _, err := range errs {
 		if err != nil {
-			return "", fmt.Errorf("read observatory web source %s: %w", repoRel, err)
+			return "", err
 		}
-		sum := sha256.Sum256(data)
-		entries = append(entries, entry{
-			rel:    rel,
-			digest: hex.EncodeToString(sum[:]),
-		})
+	}
+	entries := make([]entry, 0, len(candidates))
+	for i, ok := range keep {
+		if ok {
+			entries = append(entries, results[i])
+		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].rel < entries[j].rel
@@ -682,7 +725,11 @@ func ComputeSupportRevision(root string) (string, error) {
 		logical string
 		digest  string
 	}
-	var entries []entry
+	var candidates []struct {
+		repoRel string
+		logical string
+		full    string
+	}
 	for _, raw := range bytes.Split(out, []byte{0}) {
 		if len(raw) == 0 {
 			continue
@@ -692,20 +739,59 @@ func ComputeSupportRevision(root string) (string, error) {
 		if !ok {
 			continue
 		}
-		full := filepath.Join(root, filepath.FromSlash(repoRel))
-		info, err := os.Stat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		candidates = append(candidates, struct {
+			repoRel string
+			logical string
+			full    string
+		}{repoRel: repoRel, logical: logical, full: filepath.Join(root, filepath.FromSlash(repoRel))})
+	}
+	results := make([]entry, len(candidates))
+	keep := make([]bool, len(candidates))
+	errs := make([]error, len(candidates))
+	if len(candidates) > 0 {
+		workers := min(len(candidates), 16)
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(candidates) {
+						return
+					}
+					c := candidates[i]
+					info, err := os.Stat(c.full)
+					if err != nil || !info.Mode().IsRegular() {
+						continue
+					}
+					data, err := os.ReadFile(c.full)
+					if err != nil {
+						errs[i] = fmt.Errorf("read support file %s: %w", c.repoRel, err)
+						return
+					}
+					sum := sha256.Sum256(data)
+					results[i] = entry{
+						logical: c.logical,
+						digest:  hex.EncodeToString(sum[:]),
+					}
+					keep[i] = true
+				}
+			}()
 		}
-		data, err := os.ReadFile(full)
+		wg.Wait()
+	}
+	for _, err := range errs {
 		if err != nil {
-			return "", fmt.Errorf("read support file %s: %w", repoRel, err)
+			return "", err
 		}
-		sum := sha256.Sum256(data)
-		entries = append(entries, entry{
-			logical: logical,
-			digest:  hex.EncodeToString(sum[:]),
-		})
+	}
+	entries := make([]entry, 0, len(candidates))
+	for i, ok := range keep {
+		if ok {
+			entries = append(entries, results[i])
+		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].logical < entries[j].logical

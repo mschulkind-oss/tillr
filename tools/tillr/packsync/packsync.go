@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/modules"
 	"github.com/mschulkind-oss/tillr/packdocs"
@@ -81,9 +82,96 @@ func ok(stdout io.Writer, msg string) {
 var (
 	committableMu    sync.Mutex
 	committableCache map[string]map[string]string
+	prewarmWait      chan struct{}
 )
 
+func parallelFor(n int, fn func(int) error) error {
+	if n <= 0 {
+		return nil
+	}
+	if n == 1 {
+		return fn(0)
+	}
+	workers := 16
+	if n < workers {
+		workers = n
+	}
+	errs := make([]error, n)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				errs[i] = fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func prewarmCommittable(root string, modules []string) {
+	if len(modules) == 0 {
+		return
+	}
+	args := make([]string, 0, 6+len(modules))
+	args = append(args, "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--")
+	for _, m := range modules {
+		args = append(args, "tools/"+m)
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return
+	}
+	perMod := make(map[string]map[string]string, len(modules))
+	for _, m := range modules {
+		perMod[m] = make(map[string]string)
+	}
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		rest, ok := strings.CutPrefix(string(entry), "tools/")
+		if !ok {
+			continue
+		}
+		mod, rel, ok := strings.Cut(rest, "/")
+		if !ok {
+			continue
+		}
+		m, wanted := perMod[mod]
+		if !wanted || BuildOutputRe.MatchString(rel) {
+			continue
+		}
+		m[rel] = filepath.Join(root, "tools", mod, filepath.FromSlash(rel))
+	}
+	committableMu.Lock()
+	if committableCache != nil {
+		for mod, m := range perMod {
+			committableCache[root+"\x00"+mod] = m
+		}
+	}
+	committableMu.Unlock()
+}
+
 func committable(root, module string) (map[string]string, error) {
+	committableMu.Lock()
+	wait := prewarmWait
+	committableMu.Unlock()
+	if wait != nil {
+		<-wait
+	}
 	key := root + "\x00" + module
 	committableMu.Lock()
 	cached, on := committableCache[key]
@@ -199,20 +287,85 @@ func formatCommas(n int) string {
 	return b.String()
 }
 
-// CaseTreeMatchesSource checks each module's copy against its source: present, complete, and nothing extra.
-func CaseTreeMatchesSource(root string, candidate bool, stdout io.Writer) error {
-	if candidate {
-		if stdout != nil {
-			fmt.Fprintln(stdout, "n/a  the tillr pack's tree: a candidate does not carry the generated tree; the landing runs this case strictly")
-		}
-		return nil
+func filesParallel(root string) (map[string]string, error) {
+	// Walk top-level subdirectories in parallel so large modules (e.g. tillr-drain)
+	// don't bottleneck on a single goroutine's getdents64 loop.
+	topEntries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
 	}
+	found := make(map[string]string)
+	var subdirs []string
+	for _, d := range topEntries {
+		name := d.Name()
+		if d.IsDir() {
+			if name == "__pycache__" {
+				continue
+			}
+			subdirs = append(subdirs, name)
+			continue
+		}
+		if BuildOutputRe.MatchString(name) {
+			continue
+		}
+		found[name] = filepath.Join(root, name)
+	}
+	if len(subdirs) == 0 {
+		return found, nil
+	}
+	subResults := make([]map[string]string, len(subdirs))
+	if err := parallelFor(len(subdirs), func(i int) error {
+		sub := subdirs[i]
+		subRoot := filepath.Join(root, sub)
+		m := make(map[string]string)
+		if err := filepath.WalkDir(subRoot, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if BuildOutputRe.MatchString(relSlash) {
+				return nil
+			}
+			m[relSlash] = p
+			return nil
+		}); err != nil {
+			return err
+		}
+		subResults[i] = m
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, m := range subResults {
+		for k, v := range m {
+			found[k] = v
+		}
+	}
+	return found, nil
+}
+
+func checkModulesAll(root string, stdout io.Writer) error {
 	copyRoot := copyDir(root)
 	if fi, err := os.Stat(copyRoot); err != nil || !fi.IsDir() {
 		return fmt.Errorf("missing the pack's copy: %s\nrun `just pack-sync` to generate it", copyRoot)
 	}
-	checked := 0
-	for _, module := range Modules {
+	type pair struct {
+		module   string
+		relative string
+		srcPath  string
+		dstPath  string
+	}
+	modPairs := make([][]pair, len(Modules))
+	checked := make([]int, len(Modules))
+	if err := parallelFor(len(Modules), func(i int) error {
+		module := Modules[i]
 		source := filepath.Join(root, "tools", module)
 		copyMod := filepath.Join(copyRoot, module)
 		if fi, err := os.Stat(source); err != nil || !fi.IsDir() {
@@ -225,7 +378,7 @@ func CaseTreeMatchesSource(root string, candidate bool, stdout io.Writer) error 
 		if err != nil {
 			return err
 		}
-		copyFiles, err := files(copyMod)
+		copyFiles, err := filesParallel(copyMod)
 		if err != nil {
 			return err
 		}
@@ -265,9 +418,150 @@ func CaseTreeMatchesSource(root string, candidate bool, stdout io.Writer) error 
 			return fmt.Errorf("the pack's copy of %s carries %d file(s) the source does not have: %s%s\nrun `just pack-sync` (it mirrors the tree, so a stray file is a stale copy)",
 				module, len(extra), strings.Join(extra[:limit], ", "), ellipsis)
 		}
-		checked += len(sourceFiles)
+		checked[i] = len(sourceFiles)
+		ps := make([]pair, 0, len(sourceFiles))
+		for _, relative := range sortedKeys(sourceFiles) {
+			ps = append(ps, pair{
+				module:   module,
+				relative: relative,
+				srcPath:  sourceFiles[relative],
+				dstPath:  copyFiles[relative],
+			})
+		}
+		modPairs[i] = ps
+		return nil
+	}); err != nil {
+		return err
 	}
-	ok(stdout, fmt.Sprintf("every module's copy matches its source's file set (%d modules, %d files)", len(Modules), checked))
+	totalChecked := 0
+	for _, n := range checked {
+		totalChecked += n
+	}
+	pairs := make([]pair, 0, totalChecked)
+	for _, ps := range modPairs {
+		pairs = append(pairs, ps...)
+	}
+	if err := parallelFor(len(pairs), func(i int) error {
+		p := pairs[i]
+		dstInfo, err := os.Lstat(p.dstPath)
+		if err != nil {
+			return err
+		}
+		if dstInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("the pack's copy of %s/%s is a symlink; the committed tree must be self-contained", p.module, p.relative)
+		}
+		srcFile, err := os.Open(p.srcPath)
+		if err != nil {
+			return err
+		}
+		srcInfo, err := srcFile.Stat()
+		if err != nil {
+			_ = srcFile.Close()
+			return err
+		}
+		sourceBytes, err := io.ReadAll(srcFile)
+		_ = srcFile.Close()
+		if err != nil {
+			return err
+		}
+		if (srcInfo.Mode()&0o111 != 0) != (dstInfo.Mode()&0o111 != 0) {
+			return fmt.Errorf("the pack's copy of %s/%s has a different exec bit from the source: run `just pack-sync`", p.module, p.relative)
+		}
+		expected := mirroredBytes(p.relative, sourceBytes)
+		actual, err := os.ReadFile(p.dstPath)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(expected, actual) {
+			return fmt.Errorf("the pack's copy of %s/%s diverges from its source: run `just pack-sync`", p.module, p.relative)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	ok(stdout, fmt.Sprintf("every module's copy matches its source's file set (%d modules, %d files)", len(Modules), totalChecked))
+	ok(stdout, "every copied file is byte-identical to its source, with the README rewrite")
+	ok(stdout, "every copied file keeps its source's exec bit and is a regular file")
+	return nil
+}
+
+// CaseTreeMatchesSource checks each module's copy against its source: present, complete, and nothing extra.
+func CaseTreeMatchesSource(root string, candidate bool, stdout io.Writer) error {
+	if candidate {
+		if stdout != nil {
+			fmt.Fprintln(stdout, "n/a  the tillr pack's tree: a candidate does not carry the generated tree; the landing runs this case strictly")
+		}
+		return nil
+	}
+	copyRoot := copyDir(root)
+	if fi, err := os.Stat(copyRoot); err != nil || !fi.IsDir() {
+		return fmt.Errorf("missing the pack's copy: %s\nrun `just pack-sync` to generate it", copyRoot)
+	}
+	checked := make([]int, len(Modules))
+	if err := parallelFor(len(Modules), func(i int) error {
+		module := Modules[i]
+		source := filepath.Join(root, "tools", module)
+		copyMod := filepath.Join(copyRoot, module)
+		if fi, err := os.Stat(source); err != nil || !fi.IsDir() {
+			return fmt.Errorf("missing the canonical source tree: %s", source)
+		}
+		if fi, err := os.Stat(copyMod); err != nil || !fi.IsDir() {
+			return fmt.Errorf("missing the pack's copy of %s: %s\nrun `just pack-sync`", module, copyMod)
+		}
+		sourceFiles, err := committable(root, module)
+		if err != nil {
+			return err
+		}
+		copyFiles, err := filesParallel(copyMod)
+		if err != nil {
+			return err
+		}
+		var missing, extra []string
+		for k := range sourceFiles {
+			if _, ok := copyFiles[k]; !ok {
+				missing = append(missing, k)
+			}
+		}
+		sort.Strings(missing)
+		if len(missing) > 0 {
+			limit := len(missing)
+			ellipsis := ""
+			if limit > 5 {
+				limit = 5
+				ellipsis = " ..."
+			}
+			return fmt.Errorf("the pack's copy of %s is missing %d file(s): %s%s\nrun `just pack-sync`",
+				module, len(missing), strings.Join(missing[:limit], ", "), ellipsis)
+		}
+		for k := range copyFiles {
+			if module == "tillr-view" && packmirror.IsGeneratedWebDistPath(k) {
+				continue
+			}
+			if _, ok := sourceFiles[k]; !ok {
+				extra = append(extra, k)
+			}
+		}
+		sort.Strings(extra)
+		if len(extra) > 0 {
+			limit := len(extra)
+			ellipsis := ""
+			if limit > 5 {
+				limit = 5
+				ellipsis = " ..."
+			}
+			return fmt.Errorf("the pack's copy of %s carries %d file(s) the source does not have: %s%s\nrun `just pack-sync` (it mirrors the tree, so a stray file is a stale copy)",
+				module, len(extra), strings.Join(extra[:limit], ", "), ellipsis)
+		}
+		checked[i] = len(sourceFiles)
+		return nil
+	}); err != nil {
+		return err
+	}
+	totalChecked := 0
+	for _, n := range checked {
+		totalChecked += n
+	}
+	ok(stdout, fmt.Sprintf("every module's copy matches its source's file set (%d modules, %d files)", len(Modules), totalChecked))
 	return nil
 }
 
@@ -280,6 +574,13 @@ func CaseBytes(root string, candidate bool, stdout io.Writer) error {
 		return nil
 	}
 	copyRoot := copyDir(root)
+	type pair struct {
+		module   string
+		relative string
+		srcPath  string
+		dstPath  string
+	}
+	var pairs []pair
 	for _, module := range Modules {
 		copyMod := filepath.Join(copyRoot, module)
 		sourceFiles, err := committable(root, module)
@@ -287,19 +588,31 @@ func CaseBytes(root string, candidate bool, stdout io.Writer) error {
 			return err
 		}
 		for _, relative := range sortedKeys(sourceFiles) {
-			sourceBytes, err := os.ReadFile(sourceFiles[relative])
-			if err != nil {
-				return err
-			}
-			expected := mirroredBytes(relative, sourceBytes)
-			actual, err := os.ReadFile(filepath.Join(copyMod, filepath.FromSlash(relative)))
-			if err != nil {
-				return err
-			}
-			if !bytes.Equal(expected, actual) {
-				return fmt.Errorf("the pack's copy of %s/%s diverges from its source: run `just pack-sync`", module, relative)
-			}
+			pairs = append(pairs, pair{
+				module:   module,
+				relative: relative,
+				srcPath:  sourceFiles[relative],
+				dstPath:  filepath.Join(copyMod, filepath.FromSlash(relative)),
+			})
 		}
+	}
+	if err := parallelFor(len(pairs), func(i int) error {
+		p := pairs[i]
+		sourceBytes, err := os.ReadFile(p.srcPath)
+		if err != nil {
+			return err
+		}
+		expected := mirroredBytes(p.relative, sourceBytes)
+		actual, err := os.ReadFile(p.dstPath)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(expected, actual) {
+			return fmt.Errorf("the pack's copy of %s/%s diverges from its source: run `just pack-sync`", p.module, p.relative)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	ok(stdout, "every copied file is byte-identical to its source, with the README rewrite")
 	return nil
@@ -314,6 +627,13 @@ func CaseModes(root string, candidate bool, stdout io.Writer) error {
 		return nil
 	}
 	copyRoot := copyDir(root)
+	type pair struct {
+		module   string
+		relative string
+		srcPath  string
+		dstPath  string
+	}
+	var pairs []pair
 	for _, module := range Modules {
 		copyMod := filepath.Join(copyRoot, module)
 		sourceFiles, err := committable(root, module)
@@ -321,26 +641,33 @@ func CaseModes(root string, candidate bool, stdout io.Writer) error {
 			return err
 		}
 		for _, relative := range sortedKeys(sourceFiles) {
-			copyPath := filepath.Join(copyMod, filepath.FromSlash(relative))
-			sym, err := isSymlink(copyPath)
-			if err != nil {
-				return err
-			}
-			if sym {
-				return fmt.Errorf("the pack's copy of %s/%s is a symlink; the committed tree must be self-contained", module, relative)
-			}
-			srcExec, err := executable(sourceFiles[relative])
-			if err != nil {
-				return err
-			}
-			dstExec, err := executable(copyPath)
-			if err != nil {
-				return err
-			}
-			if srcExec != dstExec {
-				return fmt.Errorf("the pack's copy of %s/%s has a different exec bit from the source: run `just pack-sync`", module, relative)
-			}
+			pairs = append(pairs, pair{
+				module:   module,
+				relative: relative,
+				srcPath:  sourceFiles[relative],
+				dstPath:  filepath.Join(copyMod, filepath.FromSlash(relative)),
+			})
 		}
+	}
+	if err := parallelFor(len(pairs), func(i int) error {
+		p := pairs[i]
+		dstInfo, err := os.Lstat(p.dstPath)
+		if err != nil {
+			return err
+		}
+		if dstInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("the pack's copy of %s/%s is a symlink; the committed tree must be self-contained", p.module, p.relative)
+		}
+		srcInfo, err := os.Stat(p.srcPath)
+		if err != nil {
+			return err
+		}
+		if (srcInfo.Mode()&0o111 != 0) != (dstInfo.Mode()&0o111 != 0) {
+			return fmt.Errorf("the pack's copy of %s/%s has a different exec bit from the source: run `just pack-sync`", p.module, p.relative)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	ok(stdout, "every copied file keeps its source's exec bit and is a regular file")
 	return nil
@@ -412,12 +739,12 @@ func CaseLoopAdapter(root string, candidate bool, stdout io.Writer) error {
 		sortedWant = append(sortedWant, rel)
 	}
 	sort.Strings(sortedWant)
-	for _, rel := range sortedWant {
+	if err := parallelFor(len(sortedWant), func(i int) error {
+		rel := sortedWant[i]
 		src := filepath.Join(root, "tools", "tillr-loop", filepath.FromSlash(rel))
 		dst := filepath.Join(loopCopy, filepath.FromSlash(rel))
-		sym, symErr := isSymlink(dst)
-		fi, statErr := os.Stat(dst)
-		if statErr != nil || !fi.Mode().IsRegular() || symErr != nil || sym {
+		fi, statErr := os.Lstat(dst)
+		if statErr != nil || !fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%s must be a regular file", dst)
 		}
 		srcBytes, err := os.ReadFile(src)
@@ -431,6 +758,9 @@ func CaseLoopAdapter(root string, candidate bool, stdout io.Writer) error {
 		if !bytes.Equal(dstBytes, srcBytes) {
 			return fmt.Errorf("the pack's copy of tillr-loop/%s diverges from its source: run `just pack-sync`", rel)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	ok(stdout, "the pack delivers the tillr-loop Go module source without the old Python script")
 	return nil
@@ -539,24 +869,22 @@ func CaseStatemap(root string, candidate bool, stdout io.Writer) error {
 		if len(missing) > 0 || len(extra) > 0 {
 			return fmt.Errorf("%s diverges from tools/statemap/: missing=%v, extra=%v\nrun `just pack-sync`", label, missing, extra)
 		}
-		for _, relative := range sortedKeys(sourceFiles) {
+		sortedRels := sortedKeys(sourceFiles)
+		return parallelFor(len(sortedRels), func(i int) error {
+			relative := sortedRels[i]
 			copyPath := copyFiles[relative]
-			sym, err := isSymlink(copyPath)
+			dstInfo, err := os.Lstat(copyPath)
 			if err != nil {
 				return err
 			}
-			if sym {
+			if dstInfo.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("%s file %s is a symlink; the committed tree must be self-contained", label, relative)
 			}
 			srcExec, err := executable(sourceFiles[relative])
 			if err != nil {
 				return err
 			}
-			dstExec, err := executable(copyPath)
-			if err != nil {
-				return err
-			}
-			if srcExec != dstExec {
+			if srcExec != (dstInfo.Mode()&0o111 != 0) {
 				return fmt.Errorf("%s file %s has a different exec bit from the source: run `just pack-sync`", label, relative)
 			}
 			sourceBytes, err := os.ReadFile(sourceFiles[relative])
@@ -571,8 +899,8 @@ func CaseStatemap(root string, candidate bool, stdout io.Writer) error {
 			if !bytes.Equal(expected, actual) {
 				return fmt.Errorf("%s file %s diverges from its source: run `just pack-sync`", label, relative)
 			}
-		}
-		return nil
+			return nil
+		})
 	}
 
 	manifestPath := filepath.Join(root, "yolo-packs", "statemap", "pack.json")
@@ -1114,20 +1442,22 @@ func CaseDocsDelivered(root string, candidate bool, stdout io.Writer) error {
 		return err
 	}
 	copyRoot := copyDir(root)
-	size := 0
 	copiedSet := make(map[string]bool, len(entries))
 	expectedFiles := map[string]bool{packdocs.Snapshot: true}
-	sources := make([]string, 0, len(entries))
-	for _, e := range entries {
-		sources = append(sources, e.Source)
+	sources := make([]string, len(entries))
+	for i, e := range entries {
+		sources[i] = e.Source
 		copiedSet[e.Delivered] = true
 		if strings.HasPrefix(e.Delivered, "docs/") {
 			expectedFiles[e.Delivered] = true
 		}
+	}
+	sizes := make([]int, len(entries))
+	if err := parallelFor(len(entries), func(i int) error {
+		e := entries[i]
 		copyPath := filepath.Join(copyRoot, filepath.FromSlash(e.Delivered))
-		fi, err := os.Stat(copyPath)
-		sym, symErr := isSymlink(copyPath)
-		if err != nil || !fi.Mode().IsRegular() || symErr != nil || sym {
+		fi, err := os.Lstat(copyPath)
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("the delivered copy of %s is missing or a symlink: %s; run `just pack-docs`", e.Source, e.Delivered)
 		}
 		expected := []byte(packdocs.Transform(string(blobs[e.Blob]), e.Source, delivered, snap.Commit, snap.Date))
@@ -1145,7 +1475,14 @@ func CaseDocsDelivered(root string, candidate bool, stdout io.Writer) error {
 		if live := packdocs.LiveDirectives(string(actual)); len(live) > 0 {
 			return fmt.Errorf("the delivered copy of %s carries a live item directive: %s", e.Source, live[0])
 		}
-		size += len(actual)
+		sizes[i] = len(actual)
+		return nil
+	}); err != nil {
+		return err
+	}
+	size := 0
+	for _, s := range sizes {
+		size += s
 	}
 
 	var stray []string
@@ -1315,6 +1652,16 @@ func findRepoRoot() string {
 	if err != nil {
 		return "."
 	}
+	for dir := wd; ; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
 	out, err := exec.Command("git", "-C", wd, "rev-parse", "--show-toplevel").Output()
 	if err == nil {
 		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
@@ -1390,9 +1737,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	committableMu.Lock()
 	committableCache = make(map[string]map[string]string)
 	committableMu.Unlock()
+	var prewarmDone chan struct{}
 	defer func() {
+		if prewarmDone != nil {
+			<-prewarmDone
+		}
 		committableMu.Lock()
 		committableCache = nil
+		prewarmWait = nil
 		committableMu.Unlock()
 	}()
 	root := findRepoRoot()
@@ -1412,27 +1764,71 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	checks := []func() error{
-		func() error { return CaseTreeMatchesSource(root, candidate, stdout) },
-		func() error { return CaseBytes(root, candidate, stdout) },
-		func() error { return CaseModes(root, candidate, stdout) },
-		func() error { return CaseWebDist(root, candidate, stdout) },
-		func() error { return CaseLoopAdapter(root, candidate, stdout) },
-		func() error { return CaseWorkflows(root, candidate, stdout) },
-		func() error { return CaseStatemap(root, candidate, stdout) },
-		func() error { return CaseSupportRevision(root, candidate, stdout) },
-		func() error { return CaseBuildOutputs(stdout) },
-		func() error { return CaseCopyBuildOutputs(stdout) },
-		func() error { return CaseLaunchers(root, stdout) },
-		func() error { return CaseDocsTransform(stdout) },
-		func() error { return CaseDocsDeclaration(root, stdout) },
-		func() error { return CaseDocsStaleRule(stdout) },
-		func() error { return CaseDocsDelivered(root, candidate, stdout) },
+	var checks []func(io.Writer) error
+	if !candidate {
+		allMods := make([]string, 0, len(Modules)+1)
+		allMods = append(allMods, Modules...)
+		allMods = append(allMods, packmirror.StatemapModule)
+		prewarmDone = make(chan struct{})
+		committableMu.Lock()
+		prewarmWait = prewarmDone
+		committableMu.Unlock()
+		go func() {
+			defer close(prewarmDone)
+			prewarmCommittable(root, allMods)
+		}()
+		checks = []func(io.Writer) error{
+			func(w io.Writer) error { return checkModulesAll(root, w) },
+			func(w io.Writer) error { return CaseWebDist(root, candidate, w) },
+			func(w io.Writer) error { return CaseLoopAdapter(root, candidate, w) },
+			func(w io.Writer) error { return CaseWorkflows(root, candidate, w) },
+			func(w io.Writer) error { return CaseStatemap(root, candidate, w) },
+			func(w io.Writer) error { return CaseSupportRevision(root, candidate, w) },
+			func(w io.Writer) error { return CaseBuildOutputs(w) },
+			func(w io.Writer) error { return CaseCopyBuildOutputs(w) },
+			func(w io.Writer) error { return CaseLaunchers(root, w) },
+			func(w io.Writer) error { return CaseDocsTransform(w) },
+			func(w io.Writer) error { return CaseDocsDeclaration(root, w) },
+			func(w io.Writer) error { return CaseDocsStaleRule(w) },
+			func(w io.Writer) error { return CaseDocsDelivered(root, candidate, w) },
+		}
+	} else {
+		checks = []func(io.Writer) error{
+			func(w io.Writer) error { return CaseTreeMatchesSource(root, candidate, w) },
+			func(w io.Writer) error { return CaseBytes(root, candidate, w) },
+			func(w io.Writer) error { return CaseModes(root, candidate, w) },
+			func(w io.Writer) error { return CaseWebDist(root, candidate, w) },
+			func(w io.Writer) error { return CaseLoopAdapter(root, candidate, w) },
+			func(w io.Writer) error { return CaseWorkflows(root, candidate, w) },
+			func(w io.Writer) error { return CaseStatemap(root, candidate, w) },
+			func(w io.Writer) error { return CaseSupportRevision(root, candidate, w) },
+			func(w io.Writer) error { return CaseBuildOutputs(w) },
+			func(w io.Writer) error { return CaseCopyBuildOutputs(w) },
+			func(w io.Writer) error { return CaseLaunchers(root, w) },
+			func(w io.Writer) error { return CaseDocsTransform(w) },
+			func(w io.Writer) error { return CaseDocsDeclaration(root, w) },
+			func(w io.Writer) error { return CaseDocsStaleRule(w) },
+			func(w io.Writer) error { return CaseDocsDelivered(root, candidate, w) },
+		}
 	}
-	for _, fn := range checks {
-		if err := fn(); err != nil {
+	bufs := make([]bytes.Buffer, len(checks))
+	errs := make([]error, len(checks))
+	var wg sync.WaitGroup
+	wg.Add(len(checks))
+	for i, fn := range checks {
+		go func(idx int, check func(io.Writer) error) {
+			defer wg.Done()
+			errs[idx] = check(&bufs[idx])
+		}(i, fn)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
+		}
+		if stdout != nil && bufs[i].Len() > 0 {
+			_, _ = stdout.Write(bufs[i].Bytes())
 		}
 	}
 	return 0
