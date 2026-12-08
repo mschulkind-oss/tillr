@@ -824,11 +824,11 @@ Eighth: these report what sections 3 and 4 repair.
   three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
   (`tillr operator brief --json`). All three open questions
   ([`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1)–[`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3))
-  are settled; slices `WO-B1` (`1f329dfe`, `tillr operator contract`) and `WO-B2` (`f8a45056`,
-  mandatory binary `delivery.remediation` across all 62 shipped rules) are built on `main`, and
-  four slices (`WO-B3` through `WO-B6`) remain in the
-  [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) (promoted from
-  Icebox by owner direction).
+  are settled and all six slices are built on `main` (`WO-B1` `1f329dfe`, `WO-B2` `f8a45056` /
+  adjusted `4ab491a9`, `WO-B3` `7bf81cd8`, `WO-B4` `8b63764c`, `WO-B5`
+  `4f08cc4c`/`c033b009`/`585d4c62`, and `WO-B6` `0ad00dc6`); both the design and its
+  [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) are
+  `stage: BUILT`.
 
 - *Observatory Control Room* — promoted to [Tier 0.5](#tier-05-observatory-control-room-orthogonal-1-berth)
   above.

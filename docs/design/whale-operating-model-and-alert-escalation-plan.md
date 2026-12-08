@@ -2,10 +2,10 @@
 title: "First-class whale operating model, binary alert remediation, and unified operator briefing — Companion Build Plan"
 author: "Agent"
 date: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-08
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-03
+stage: BUILT
+stage-since: 2026-12-08
 tags: [tillr, whale, operator, watch, alerting, escalation, design, plan]
 depends-on:
   - whale-operating-model-and-alert-escalation.md
@@ -13,21 +13,23 @@ depends-on:
   - ../reference/load-invariant-test-budgets-and-slowness-profiling.md
   - ./operator-decisions-inside-tillr.md
 planning-actions: none
-summary: "Companion build plan for whale-operating-model-and-alert-escalation.md declaring six concrete build tasks (wo-b1 through wo-b6): wo-b1 (1f329dfe) and wo-b2 (f8a45056) are built on main, and remaining tasks wo-b3 through wo-b6 wait on zero open questions."
+summary: "Companion build plan for whale-operating-model-and-alert-escalation.md declaring six concrete build tasks (wo-b1 through wo-b6): all six tasks landed on main (wo-b1 in 1f329dfe, wo-b2 in f8a45056 with later adjustment in 4ab491a9, wo-b3 in 7bf81cd8, wo-b4 in 8b63764c, wo-b5 in 4f08cc4c/c033b009/585d4c62, and wo-b6 in 0ad00dc6). Both the design and this plan were verified against 571eea12bc08 and stamped BUILT on 2026-12-08."
 vantage:
   status-chip: true
 ---
 
 # First-class whale operating model, binary alert remediation, and unified operator briefing — Companion Build Plan
 
-**Design:** [`whale-operating-model-and-alert-escalation.md`](./whale-operating-model-and-alert-escalation.md) | **Design stamped at:** `3305649e742a8de9f203300131d66d371129e3e7`
-**Tree surveyed at:** `dc0389a0` (2026-12-03)
+**Design:** [`whale-operating-model-and-alert-escalation.md`](./whale-operating-model-and-alert-escalation.md) | **Design stamped at:** `434760ccf2dc2f34497361efe43c1b8c333de907`
+**Tree surveyed at:** `571eea12bc08` (2026-12-08)
 
-Tasks `wo-b1` (`1f329dfe`, `tillr operator contract [--json]`) and `wo-b2` (`f8a45056`, mandatory binary `delivery.remediation`, liveness lint, and reclassification of all 62 shipped rules) are built on `main`. Remaining tasks `wo-b3` through `wo-b6` wait on zero open questions (`Waits on questions: none`).
+All six tasks are built on `main`: `wo-b1` (`1f329dfe`, `tillr operator contract [--json]`), `wo-b2` (`f8a45056`, mandatory binary `delivery.remediation`, liveness lint, and shipped-rule reclassification; `4ab491a9` later removed backend-closure from `isLivenessRule` and returned `drain-backend-closed` to `auto-item` / `triage`), `wo-b3` (`7bf81cd8`, deduplicated `auto-item` filer wired to quiet/re-wake and auto-settle), `wo-b4` (`8b63764c`, three-rung out-of-band escalation ladder), `wo-b5` (`4f08cc4c`, `c033b009`, `585d4c62`, read-only `tillr operator brief [--json]`), and `wo-b6` (`0ad00dc6`, native repeated-tool-call stall detector and zero-script handoff).
 
 ## Tasks
 
 ### Task wo-b1: Ship versioned, repo-agnostic whale operating contract CLI (`tillr operator contract [--json]`)
+
+*(Landed in `1f329dfe`.)*
 
 Implement [`D-WO1`](./whale-operating-model-and-alert-escalation.md#D-WO1) and owner ruling [`OQ-WO3`](./whale-operating-model-and-alert-escalation.md#OQ-WO3) ([§2](./whale-operating-model-and-alert-escalation.md#2-versioned-repo-agnostic-whale-operating-contract-d-wo1)) in [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go) (following the built-in noun pattern in [`tools/tillr-cli/doctor.go`](../../tools/tillr-cli/doctor.go) and [`tools/tillr-cli/notify.go`](../../tools/tillr-cli/notify.go), reading the build stamp from [`tools/tillr/buildstamp`](../../tools/tillr/buildstamp)). Register `operator` as a built-in noun in `tools/tillr-cli`, implement read-only `tillr operator contract [--json]` embedding `contract_version = 1`, `tillr_build_sha`, a deterministic `content_hash`, and all six normative sections (`authority`, `triage_order`, `priority_rules`, `direct_vs_file`, `owner_escalation`, `standing_invariants`), keep the contract strictly repo-agnostic and language-agnostic (only tillr nouns, zero Go/Rust/Python/`*.test`/host-path tokens), and keep the pack mirror synced via `just pack-sync`.
 
@@ -44,6 +46,8 @@ Implement [`D-WO1`](./whale-operating-model-and-alert-escalation.md#D-WO1) and o
 
 ### Task wo-b2: Add mandatory binary `delivery.remediation` schema, liveness lint, and shipped rule reclassification
 
+*(Landed in `f8a45056`; later adjusted in `4ab491a9` to remove backend-closure from `isLivenessRule` and return `drain-backend-closed` to `auto-item` / `triage`.)*
+
 Implement [`D-WO2`](./whale-operating-model-and-alert-escalation.md#D-WO2) ([§3.1](./whale-operating-model-and-alert-escalation.md#31-mandatory-binary-deliveryremediation-declaration-d-wo2)) across [`tools/tillr/watch/rules.go`](../../tools/tillr/watch/rules.go), [`tools/tillr/watch/rule_schema.go`](../../tools/tillr/watch/rule_schema.go), [`tools/tillr/watch/receiver.go`](../../tools/tillr/watch/receiver.go), [`tools/tillr/watch/lint.go`](../../tools/tillr/watch/lint.go), [`tools/tillr/watch/lint_rules.go`](../../tools/tillr/watch/lint_rules.go), [`tools/tillr-watch/lint.go`](../../tools/tillr-watch/lint.go), and all shipped rule files under [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/). Add mandatory `remediation = "auto-item" | "escalate"` to `watch.Delivery`, refuse missing or unknown values in `LoadRuleDocument` / `LoadRuleLayers` and `tillr watch lint` rather than silently defaulting, enforce the liveness lint guard refusing `remediation = "auto-item"` on loop-liveness, store-availability, backend-closure, or trunk-proof-stall rules, derive routing from `remediation` (retiring the drifted `foreground` default), and reclassify all 62 shipped rules (the 60 rules listed in [§3.1](./whale-operating-model-and-alert-escalation.md#31-mandatory-binary-deliveryremediation-declaration-d-wo2) — 26 `auto-item` and 34 `escalate` — plus `drain-settled-decision-conflict` and `trunk-proof-never-green`, both `escalate`, for 26 `auto-item` and 36 `escalate`).
 
 - **Seat:** build
@@ -58,6 +62,8 @@ Implement [`D-WO2`](./whale-operating-model-and-alert-escalation.md#D-WO2) ([§3
   - **c4:** All 62 shipped rules under `tools/tillr-watch/rules/` declare explicit `remediation` (26 `auto-item` and 36 `escalate`, correcting `drain-backend-closed`, `drain-store-busy`, `trunk-proof-lag`, `trunk-proof-stalled`, `run-adapter-fault`, `run-model-timeout`, `drain-settled-decision-conflict`, and `trunk-proof-never-green` to `escalate`, and `drain-item-fifth-attempt`, `gate-fail-then-pass`, `drain-repeated-refusal`, and `land-repeated-squash-conflicts` to `auto-item`) and pass `tillr watch lint`, unit tests, `just format`, and `just pack-sync`.
 
 ### Task wo-b3: Build deduplicated `auto-item` filer in `tillr-drain` wired to `D-TW-AF1`–`D-TW-AF5` and `D-TB6`
+
+*(Landed in `7bf81cd8`.)*
 
 Implement [`D-WO3`](./whale-operating-model-and-alert-escalation.md#D-WO3), [`D-WO6`](./whale-operating-model-and-alert-escalation.md#D-WO6), and owner ruling [`OQ-WO1`](./whale-operating-model-and-alert-escalation.md#OQ-WO1) ([§3.2](./whale-operating-model-and-alert-escalation.md#32-auto-item-filing-and-quiet-re-wake-lifecycle-d-wo3) and [§6](./whale-operating-model-and-alert-escalation.md#6-alignment-with-existing-designs-d-wo6)) across [`tools/tillr/watch/eval.go`](../../tools/tillr/watch/eval.go), [`tools/tillr/watch/links.go`](../../tools/tillr/watch/links.go), [`tools/tillr/watch/triage.go`](../../tools/tillr/watch/triage.go), [`tools/tillr-drain/internal/triage/`](../../tools/tillr-drain/internal/triage/), and thin wiring in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/). Respect `tools/tillr-drain` `TestArchitecture` rules: add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain logic in an `internal/<pkg>` package), keep any `*_bridge.go` or `*_aliases.go` file to type aliases, re-exports, and forwarding wrappers of at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Keep `tillr-watch` purely observational ([`R-AW2`](../reference/tillr-watch-alert-workflow.md#R-AW2)) and make `tillr-drain` the sole writer filing one deduplicated item per `(rule_id, subject_key)` via `--dedup-key` (`watch:<rule_id>:<subject_key>`, or `slow-check-<slug>` for [`D-TB6`](../reference/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) drift items) for deterministic `auto-item` rules with a structured filing template while reserving `SeatTriage` for diagnostic rules; enforce [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand) consumer-repo safety; and stop settling `auto-item` alerts on filing so [`D-TW-AF2`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF2) keeps them quiet while moving in `in-queue`, re-wakes immediately on block/stall/close/missing/recurrence, and [`D-TW-AF5`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5) auto-settles on landing.
 
@@ -74,6 +80,8 @@ Implement [`D-WO3`](./whale-operating-model-and-alert-escalation.md#D-WO3), [`D-
 
 ### Task wo-b4: Implement three-rung out-of-band escalation ladder for meta-alarms
 
+*(Landed in `8b63764c`.)*
+
 Implement [`D-WO4`](./whale-operating-model-and-alert-escalation.md#D-WO4) and owner ruling [`OQ-WO2`](./whale-operating-model-and-alert-escalation.md#OQ-WO2) ([§4](./whale-operating-model-and-alert-escalation.md#4-out-of-band-escalation-ladder-for-meta-alarms-d-wo4)) across [`tools/tillr/watch/eval.go`](../../tools/tillr/watch/eval.go), [`tools/tillr/watch/delivery.go`](../../tools/tillr/watch/delivery.go), [`tools/tillr/watch/status.go`](../../tools/tillr/watch/status.go), [`tools/tillr-watch/wait.go`](../../tools/tillr-watch/wait.go), [`tools/tillr-watch/wake.go`](../../tools/tillr-watch/wake.go), [`tools/tillr-cli/notify.go`](../../tools/tillr-cli/notify.go), [`tools/tillr-drain/fixer/fixer.go`](../../tools/tillr-drain/fixer/fixer.go), [`tools/tillr-view/alerts.go`](../../tools/tillr-view/alerts.go), and thin wiring in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/). Respect `tools/tillr-drain` `TestArchitecture` rules: add no new domain `.go` file in `tools/tillr-drain/drain/` (place new drain logic in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Wire Rung 1 express `fixer-main-*` correlation for trunk-red check failures, Rung 2 immediate `operator-session` structured wake bypassing `last_reminder_batch_at` for non-trunk `escalate` rules or Rung 1 fixer stalls/blocks/proof-stalls (`fixer_start_grace = 10m`, `fixer_stall_after = 30m`), and Rung 3 owner escalation (`escalated_to = "owner"`, `watch.alert.escalated` with `rung: 3`, and `tillr notify` dispatch with primary evidence and real options, never `"Please run X"`) on direct owner-only obstacles or breached wall-clock bounds (`loop_down_owner_bound = 15m`, `whale_escalation_bound = 30m`, `trunk_red_owner_bound = 2h`), with per-`(alert_id, rung)` idempotency in a single SQLite transaction.
 
 - **Seat:** build
@@ -89,6 +97,8 @@ Implement [`D-WO4`](./whale-operating-model-and-alert-escalation.md#D-WO4) and o
 
 ### Task wo-b5: Implement unified read-only whale briefing command (`tillr operator brief [--json]`)
 
+*(Landed in `4f08cc4c`, `c033b009`, and `585d4c62`.)*
+
 Implement [`D-WO5`](./whale-operating-model-and-alert-escalation.md#D-WO5) and owner ruling [`OQ-WO3`](./whale-operating-model-and-alert-escalation.md#OQ-WO3) ([§5](./whale-operating-model-and-alert-escalation.md#5-unified-machine-readable-whale-briefing-surface-d-wo5)) in [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go) composing read-only state from [`tools/tillr/store`](../../tools/tillr/store), [`tools/tillr/watch/status.go`](../../tools/tillr/watch/status.go), [`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go), [`tools/tillr-drain/workers.go`](../../tools/tillr-drain/workers.go), [`tools/tillr-view/status.go`](../../tools/tillr-view/status.go), [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go), [`tools/tillr-view/alerts.go`](../../tools/tillr-view/alerts.go), Git refs, and OS process state. Expose `tillr operator brief [--json]` opening `.tillr/state.db` read-only with no write locks (`< 500ms` p95 target), emitting the `schema_version = 1` JSON object in [§5.2](./whale-operating-model-and-alert-escalation.md#52-machine-readable-json-schema-schema_version-1) (or human-readable summary in exact `triage_order`), handling fresh empty stores cleanly with exit `0` and non-null empty arrays (`[]`), and degrading cleanly with exit `2` when `.tillr/state.db` cannot be opened or queried within `2s`.
 
 - **Seat:** build
@@ -103,6 +113,8 @@ Implement [`D-WO5`](./whale-operating-model-and-alert-escalation.md#D-WO5) and o
   - **c4:** Tests verify full schema output on a populated store (meeting the `< 500ms` target), empty-store output, locked/unreadable degraded exit-`2` output, and read-only enforcement; `just format` and `just pack-sync` pass.
 
 ### Task wo-b6: Add native repeated-tool-call stall detector and retire external `attended-drain` stopgap scripts
+
+*(Landed in `0ad00dc6`.)*
 
 Implement the stopgap retirement in [`D-WO1`](./whale-operating-model-and-alert-escalation.md#D-WO1) ([§2.3](./whale-operating-model-and-alert-escalation.md#23-retiring-external-stopgap-scripts)) across [`tools/tillr-run/wall.go`](../../tools/tillr-run/wall.go), [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go), [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go), and thin wiring in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/). Respect `tools/tillr-drain` `TestArchitecture` rules: add no new domain `.go` file in `tools/tillr-drain/drain/` (place new drain logic in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Move language- and harness-agnostic repeated-tool-call stall detection into `tillr-run` / `tillr-drain` (replacing `loop-watch.py`) and verify end-to-end that a fresh whale session operates using only `tillr operator contract`, `tillr operator brief --json`, and `tillr watch wait` with zero external helper scripts (`sample.py`, `report.py`, `loop-watch.py`, `run-keeper-pack.sh`).
 
