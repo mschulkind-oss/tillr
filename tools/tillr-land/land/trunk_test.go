@@ -1,6 +1,7 @@
 package land_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // The identity a fixture repository deploys. It is the value every fixture commit is made
@@ -362,5 +364,187 @@ func TestSquashExcludesTrunkCommitsFromMessageAndAuthorDate(t *testing.T) {
 	}
 	if got := git(t, dir, "log", "-1", "--format=%aI", squash2.Commit); got != wantDate {
 		t.Fatalf("multi-commit squash author date = %q, want %q", got, wantDate)
+	}
+}
+
+// TestSquashAndLandUseActualMergeBaseAfterRebase reproduces TILLR-59: initial base A,
+// trunk moves to B touching file X, lane rebases onto B and commits C touching the same
+// line of X, and Squash/Land/RecoveredLanding are called with stale base_sha = A.
+func TestSquashAndLandUseActualMergeBaseAfterRebase(t *testing.T) {
+	deployIdentity(t)
+	dir := scratch(t)
+	git(t, dir, "init", "-b", "main")
+	write(t, filepath.Join(dir, "x.txt"), "v1\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "initial base A")
+	baseA := git(t, dir, "rev-parse", "HEAD")
+
+	// Trunk moves to B touching x.txt.
+	write(t, filepath.Join(dir, "x.txt"), "v2 from trunk B\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "trunk B updates x.txt")
+	trunkB := git(t, dir, "rev-parse", "HEAD")
+
+	// Lane rebases onto B and commits C modifying the same line of x.txt.
+	git(t, dir, "checkout", "-b", "candidate", trunkB)
+	write(t, filepath.Join(dir, "x.txt"), "v3 from rebased lane C\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "feat: update x.txt after rebase")
+	headC := git(t, dir, "rev-parse", "HEAD")
+	headCTree := git(t, dir, "rev-parse", "HEAD^{tree}")
+	git(t, dir, "checkout", "main")
+
+	opened, err := land.OpenTrunk(dir)
+	if err != nil {
+		t.Fatalf("opening trunk: %v", err)
+	}
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+
+	squash, err := opened.Squash(baseA, trunkB, headC, at)
+	if err != nil {
+		t.Fatalf("Squash with stale base A failed: %v", err)
+	}
+	if squash.Conflicted() || squash.Empty {
+		t.Fatalf("Squash with stale base A = %+v, want clean non-empty squash", squash)
+	}
+	if squash.Tree != headCTree {
+		t.Fatalf("squash tree = %s, want %s", squash.Tree, headCTree)
+	}
+	if got := git(t, dir, "show", squash.Commit+":x.txt"); got != "v3 from rebased lane C" {
+		t.Fatalf("squashed x.txt = %q, want %q", got, "v3 from rebased lane C")
+	}
+
+	// Full Land call with stale base_sha = A must also land cleanly and support crash recovery.
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatalf("opening store: %v", err)
+	}
+	defer s.Close()
+
+	landing, err := land.Land(ctx, s, opened, land.LandingRequest{
+		ItemID:  "item-rebased",
+		RunID:   "run-rebased",
+		BaseRef: "refs/heads/main",
+		BaseSHA: baseA,
+		HeadSHA: headC,
+		At:      at,
+		Verdict: land.Verdict{
+			VerdictID: "verdict-rebased",
+			BaseSHA:   baseA,
+			TreeSHA:   headCTree,
+			Result:    land.VerdictPass,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Land with stale base A failed: %v", err)
+	}
+	if !landing.Landed() {
+		t.Fatalf("Land result = %q (reason=%q conflicts=%v), want %q", landing.Result, landing.Reason, landing.ConflictPaths, land.ResultLanded)
+	}
+	if landing.LandedTree != headCTree {
+		t.Fatalf("landed tree = %s, want %s", landing.LandedTree, headCTree)
+	}
+	if got := git(t, dir, "show", landing.TrunkAfter+":x.txt"); got != "v3 from rebased lane C" {
+		t.Fatalf("landed x.txt = %q, want %q", got, "v3 from rebased lane C")
+	}
+
+	parent, recovered, err := opened.RecoveredLanding(baseA, headC, landing.TrunkAfter, landing.TrunkAfter)
+	if err != nil {
+		t.Fatalf("RecoveredLanding failed: %v", err)
+	}
+	if !recovered || parent != trunkB {
+		t.Fatalf("RecoveredLanding = (parent=%s, ok=%v), want (parent=%s, ok=true)", parent, recovered, trunkB)
+	}
+}
+
+// TestSquashUsesActualMergeBaseWhenTrunkAdvancesAfterRebase verifies that when a lane
+// rebases onto B (past stale base A) and trunk then advances further to D on another file,
+// Squash uses merge-base(D, C) = B and preserves both D's and C's changes without conflict.
+func TestSquashUsesActualMergeBaseWhenTrunkAdvancesAfterRebase(t *testing.T) {
+	deployIdentity(t)
+	dir := scratch(t)
+	git(t, dir, "init", "-b", "main")
+	write(t, filepath.Join(dir, "x.txt"), "v1\n")
+	write(t, filepath.Join(dir, "y.txt"), "y1\n")
+	git(t, dir, "add", "x.txt", "y.txt")
+	git(t, dir, "commit", "-m", "initial base A")
+	baseA := git(t, dir, "rev-parse", "HEAD")
+
+	// Trunk moves to B touching x.txt.
+	write(t, filepath.Join(dir, "x.txt"), "v2 from trunk B\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "trunk B updates x.txt")
+	trunkB := git(t, dir, "rev-parse", "HEAD")
+
+	// Trunk moves further to D touching y.txt.
+	write(t, filepath.Join(dir, "y.txt"), "y2 from trunk D\n")
+	git(t, dir, "add", "y.txt")
+	git(t, dir, "commit", "-m", "trunk D updates y.txt")
+	trunkD := git(t, dir, "rev-parse", "HEAD")
+
+	// Lane rebased onto B and committed C touching x.txt.
+	git(t, dir, "checkout", "-b", "candidate", trunkB)
+	write(t, filepath.Join(dir, "x.txt"), "v3 from lane C\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "feat: update x.txt on top of B")
+	headC := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "main")
+
+	opened, err := land.OpenTrunk(dir)
+	if err != nil {
+		t.Fatalf("opening trunk: %v", err)
+	}
+	squash, err := opened.Squash(baseA, trunkD, headC, time.Date(2026, 11, 27, 12, 5, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Squash failed: %v", err)
+	}
+	if squash.Conflicted() || squash.Empty {
+		t.Fatalf("Squash = %+v, want clean non-empty squash", squash)
+	}
+	if got := git(t, dir, "show", squash.Commit+":x.txt"); got != "v3 from lane C" {
+		t.Fatalf("squashed x.txt = %q, want %q", got, "v3 from lane C")
+	}
+	if got := git(t, dir, "show", squash.Commit+":y.txt"); got != "y2 from trunk D" {
+		t.Fatalf("squashed y.txt = %q, want %q", got, "y2 from trunk D")
+	}
+}
+
+// TestSquashPreservesConflictForUnrebasedCandidate verifies that when head has NOT been
+// rebased onto the moved trunk, Squash still performs a normal three-way merge against base
+// and reports the genuine conflict.
+func TestSquashPreservesConflictForUnrebasedCandidate(t *testing.T) {
+	deployIdentity(t)
+	dir := scratch(t)
+	git(t, dir, "init", "-b", "main")
+	write(t, filepath.Join(dir, "x.txt"), "v1\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "initial base A")
+	baseA := git(t, dir, "rev-parse", "HEAD")
+
+	// Trunk moves to B touching x.txt.
+	write(t, filepath.Join(dir, "x.txt"), "v2 from trunk B\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "trunk B updates x.txt")
+	trunkB := git(t, dir, "rev-parse", "HEAD")
+
+	// Lane branched from A (NOT rebased onto B) and also modifies x.txt.
+	git(t, dir, "checkout", "-b", "candidate", baseA)
+	write(t, filepath.Join(dir, "x.txt"), "v3 from unrebased lane C\n")
+	git(t, dir, "add", "x.txt")
+	git(t, dir, "commit", "-m", "feat: conflicting x.txt edit")
+	headC := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "main")
+
+	opened, err := land.OpenTrunk(dir)
+	if err != nil {
+		t.Fatalf("opening trunk: %v", err)
+	}
+	squash, err := opened.Squash(baseA, trunkB, headC, time.Date(2026, 11, 27, 12, 10, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Squash returned error: %v", err)
+	}
+	if !squash.Conflicted() {
+		t.Fatalf("unrebased conflicting candidate did not conflict: %+v", squash)
 	}
 }

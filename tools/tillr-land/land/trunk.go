@@ -158,7 +158,8 @@ func (t *Trunk) SquashWithMessage(base, trunk, head, source string, at time.Time
 	if err != nil {
 		return Squash{}, err
 	}
-	out, stderr, err := t.runGit(nil, "merge-tree", "--write-tree", "--merge-base="+base, trunk, head)
+	mergeBase := t.squashMergeBase(base, trunk, head)
+	out, stderr, err := t.runGit(nil, "merge-tree", "--write-tree", "--merge-base="+mergeBase, trunk, head)
 	if err != nil {
 		if conflicts := conflictReports(out); len(conflicts) > 0 {
 			return Squash{Conflicts: conflicts}, nil
@@ -187,6 +188,25 @@ func (t *Trunk) SquashWithMessage(base, trunk, head, source string, at time.Time
 		return Squash{}, Externalf("writing the squash of %s onto %s in %s: %s", head, trunk, t.repo, failureText(stderr, err))
 	}
 	return Squash{Commit: strings.TrimSpace(commit), Tree: tree}, nil
+}
+
+// squashMergeBase answers the merge-base commit for three-way merging head onto trunk.
+// Normally that is base (the candidate's recorded base_sha). When head was rebased onto a
+// newer trunk commit while base still points at an older initial base, merge-base(trunk, head)
+// is a descendant of base; using it avoids false conflicts on lines trunk changed before
+// the rebase while keeping normal three-way merge behavior for un-rebased candidates.
+func (t *Trunk) squashMergeBase(base, trunk, head string) string {
+	if base == trunk || base == head {
+		return base
+	}
+	mb, err := t.MergeBase(trunk, head)
+	if err != nil || mb == "" || mb == base {
+		return base
+	}
+	if t.IsAncestor(base, mb) {
+		return mb
+	}
+	return base
 }
 
 // StampRepair writes a gated replay repair with the configured landing identity.
@@ -425,7 +445,8 @@ func (t *Trunk) RecoveredLanding(base, head, marker, tip string) (string, bool, 
 		return "", false, nil
 	}
 	parent = strings.TrimSpace(parent)
-	out, stderr, err := t.runGit(nil, "merge-tree", "--write-tree", "--merge-base="+base, parent, head)
+	mergeBase := t.squashMergeBase(base, parent, head)
+	out, stderr, err := t.runGit(nil, "merge-tree", "--write-tree", "--merge-base="+mergeBase, parent, head)
 	if err != nil {
 		if len(conflictReports(out)) > 0 {
 			return "", false, nil
