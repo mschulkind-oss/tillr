@@ -110,6 +110,36 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestApplyDefaultCriteriaOnNonLandingStore",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestCompanionPlanSyncPersistsAndValidatesTrunkRepair",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestRecordAndPromoteOutsideWorkWithEditSeat",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestResolveWorkflowsDirCheckoutToolsInstallRoot",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestSupersedeCriterionRefusals/validation_and_state_refusals",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestWorkingMethodReportsUniquePerRunAndEntry",
+      "source": "trunk-proof",
+      "failed_on": "baaac6e58c79c3d7f20c2cf67869845e1d8726cc"
+    },
+    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestJudgeIntakeRefusalsAreAtomic/evidence",
       "source": "trunk-proof",
       "failed_on": "b9f9877a85f4ac112cd87d969e11fdd892567971"
