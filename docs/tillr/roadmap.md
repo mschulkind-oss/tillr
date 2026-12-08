@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Reconciled:** 2026-12-06, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
+**Reconciled:** 2026-12-07, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -38,6 +38,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 
 | Decision | Owner of the question | Blocks |
 | :--- | :--- | :--- |
+| Intake-source split for alert/triage filings, scope gating for `heavy-repair-*`/`alrt-*`, concurrency ceilings, `rewrite-call` seat routing, and per-run/per-item budgets | [`OQ-QB1`](../design/drain-quota-burn-and-scope-controls.md#OQ-QB1)–[`OQ-QB5`](../design/drain-quota-burn-and-scope-controls.md#OQ-QB5) | Top-priority quota-burn controls (Issues 1–4) |
 | Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
@@ -46,6 +47,14 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
+
+## Urgent: Drain quota-burn and scope controls
+
+Top priority per the owner's 2026-12-07 direction after a scoped drain burned 124.1M tokens across two five-hour quota wipes to land 3 items. Issues 1–4 go first for an external agent to plan and build; Issue 5 (`agy` quota-window detection) stays in the local limited queue until Issues 1–4 are working.
+
+1. [Fix drain quota-burn and scope controls — intake leaks, lane accounting, `design` waste, and retry/silence churn (Issues 1–4)](../design/drain-quota-burn-and-scope-controls.md) — first because a scoped drain cannot safely run on any metered backend while `dispatch_intake_sources` is bypassed by conflicts, `heavy-repair-*`, and alert-filed `"request"` items, `blocked` `conflict-answer@v1` runs escape lane accounting, `rewrite-call`/`ClassifyCategory` escalate mechanical work onto `design`, and unbounded runs/retries burn 84% of tokens with zero landings.
+
+2. [Detect `agy` quota exhaustion and pause on the reset window (Issue 5)](../design/drain-quota-burn-and-scope-controls.md#7-deferred-scope--agy-quota-detection-and-window-pausing) — sequenced strictly after Issues 1–4 land and are verified locally; parses `agy`'s `"Individual quota reached … Resets in …"` error envelope in `AgyDialect` so `tillr-drain` records `backend_windows` and `quota_pauses` instead of classifying exit 3 as `infrastructure`.
 
 ## Tier 0: Queue, escalation, and graph correctness
 
