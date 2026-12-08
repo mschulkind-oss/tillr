@@ -179,21 +179,6 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
       "source": "trunk-proof",
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestSyncSettingsRoadmapsLimitsImportsAndReportsSkippedBlocks",
-      "source": "trunk-proof",
-      "failed_on": "ba876ad0a432732ce6e6ce57b6b7b5b4eec1b350"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestVerdictRecordRejectsNullPayloadWithEvaluatorFlags",
-      "source": "trunk-proof",
-      "failed_on": "ba876ad0a432732ce6e6ce57b6b7b5b4eec1b350"
-    },
-    {
-      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestVersion",
-      "source": "trunk-proof",
-      "failed_on": "ba876ad0a432732ce6e6ce57b6b7b5b4eec1b350"
     }
   ]
 }
