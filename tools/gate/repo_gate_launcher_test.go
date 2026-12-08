@@ -13,6 +13,7 @@ import (
 // back after a checkout touches every source: a digest hit must refresh the cached binary's
 // mtime, so the next run skips re-hashing every source file.
 func TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	script, err := os.ReadFile(filepath.Join(root, "tools", "gate", "repo-gate"))
 	if err != nil {

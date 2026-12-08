@@ -1688,61 +1688,63 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 	}
 
 	markerLog := filepath.Join(f.repo, ".inventory-markers")
+	stubGo := filepath.Join(f.bin, "go")
+	stubGoScript := "#!/bin/sh\nset -eu\n" +
+		"if [ \"${1:-}\" = \"version\" ]; then\n" +
+		"  printf 'go version go1.24.0 linux/amd64\\n'\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"if [ \"${1:-}\" != \"test\" ]; then\n" +
+		"  printf 'unexpected go invocation: %s\\n' \"$*\" >&2\n" +
+		"  exit 2\n" +
+		"fi\n" +
+		"case \"$*\" in\n" +
+		"  *tillr_scratch_test.go*)\n" +
+		"    printf 'testmain-cleanup\\n' >> " + shellSingleQuote(markerLog) + "\n" +
+		"    if [ \"${FAIL_TESTMAIN:-}\" = \"1\" ]; then\n" +
+		"      printf 'simulated TestMain failure\\n' >&2\n" +
+		"      exit 1\n" +
+		"    fi\n" +
+		"    ;;\n" +
+		"  *TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite*|*TestTreeDeclarationReadingGoModuleReadsInRepoDependencies*)\n" +
+		"    case \"$*\" in\n" +
+		"      *TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite*)\n" +
+		"        printf 'declared-suites\\n' >> " + shellSingleQuote(markerLog) + "\n" +
+		"        ;;\n" +
+		"    esac\n" +
+		"    case \"$*\" in\n" +
+		"      *TestTreeDeclarationReadingGoModuleReadsInRepoDependencies*)\n" +
+		"        printf 'in-repo-deps\\n' >> " + shellSingleQuote(markerLog) + "\n" +
+		"        ;;\n" +
+		"    esac\n" +
+		"    ;;\n" +
+		"  *TestDiscoverModules*)\n" +
+		"    printf 'go-affected-modules\\n' >> " + shellSingleQuote(markerLog) + "\n" +
+		"    ;;\n" +
+		"  *)\n" +
+		"    printf 'unexpected go test invocation: %s\\n' \"$*\" >&2\n" +
+		"    exit 2\n" +
+		"    ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(stubGo, []byte(stubGoScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(f.repo, "tests"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	scratchStub := "package cleanup_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
-		"func TestTillrScratch(t *testing.T) {\n" +
-		"\tf, err := os.OpenFile(" + jsonQuote(markerLog) + ", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)\n" +
-		"\tif err != nil { t.Fatal(err) }\n" +
-		"\t_, _ = f.WriteString(\"testmain-cleanup\\n\")\n" +
-		"\t_ = f.Close()\n" +
-		"\tif os.Getenv(\"FAIL_TESTMAIN\") == \"1\" {\n" +
-		"\t\tt.Fatal(\"simulated TestMain failure\")\n" +
-		"\t}\n" +
-		"}\n"
-	if err := os.WriteFile(filepath.Join(f.repo, "tests", "tillr_scratch_test.go"), []byte(scratchStub), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.repo, "tests", "tillr_scratch_test.go"), []byte("package cleanup_test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Replace tools/gate with a minimal Go module stub for the two declared-suite tests.
 	if err := os.WriteFile(filepath.Join(f.repo, "tools", "gate", "go.mod"), []byte("module example.invalid/gate\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	treeTestStub := "package main\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
-		"func appendMarker(t *testing.T, line string) {\n" +
-		"\tt.Helper()\n" +
-		"\tf, err := os.OpenFile(" + jsonQuote(markerLog) + ", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)\n" +
-		"\tif err != nil { t.Fatal(err) }\n" +
-		"\tdefer f.Close()\n" +
-		"\tif _, err := f.WriteString(line + \"\\n\"); err != nil { t.Fatal(err) }\n" +
-		"}\n\n" +
-		"func TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite(t *testing.T) { appendMarker(t, \"declared-suites\") }\n" +
-		"func TestTreeDeclarationReadingGoModuleReadsInRepoDependencies(t *testing.T) { appendMarker(t, \"in-repo-deps\") }\n"
-	if err := os.WriteFile(filepath.Join(f.repo, "tools", "gate", "tree_checks_test.go"), []byte(treeTestStub), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.repo, "tools", "gate", "tree_checks_test.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	// Remove other .go files copied by newChangeFixture so `go test .` compiles only our stub.
-	if entries, err := os.ReadDir(filepath.Join(f.repo, "tools", "gate")); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && e.Name() != "tree_checks_test.go" {
-				_ = os.Remove(filepath.Join(f.repo, "tools", "gate", e.Name()))
-			}
-		}
 	}
 	if err := os.MkdirAll(filepath.Join(f.repo, "tools", "tillr-gate", "goaffected"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.repo, "tools", "tillr-gate", "go.mod"), []byte("module github.com/mschulkind-oss/tillr-gate\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	affectedStub := "package goaffected_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
-		"func TestDiscoverModules(t *testing.T) {\n" +
-		"\tf, err := os.OpenFile(" + jsonQuote(markerLog) + ", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)\n" +
-		"\tif err != nil { t.Fatal(err) }\n" +
-		"\tdefer f.Close()\n" +
-		"\tif _, err := f.WriteString(\"go-affected-modules\\n\"); err != nil { t.Fatal(err) }\n" +
-		"}\n"
-	if err := os.WriteFile(filepath.Join(f.repo, "tools", "tillr-gate", "goaffected", "selection_test.go"), []byte(affectedStub), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

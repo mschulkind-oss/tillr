@@ -21,6 +21,7 @@ func writeRepoTestFile(t *testing.T, repo, relPath, content string) {
 }
 
 func TestStructuralChecksModesAndDiffScoping(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 
 	// Base commit has pre-existing debt in TestLegacySleep, TestLegacyBuild, and TestLegacySerial.
@@ -144,6 +145,7 @@ func TestNewViolations(t *testing.T) {
 }
 
 func TestStructuralChecksHonorAllowlistSyncOnceTestMainAndOptOut(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	writeRepoTestFile(t, f.repo, "config/tillr/gate-policy.json", `{
 		"test_budgets": {
