@@ -1039,7 +1039,7 @@ printf 'RESULT: done\n'
 		attemptFile := filepath.Join(scratch(t, "judge-attempts"), "count")
 		f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"evidence checked","resolves_via":"doc:evidence.md"}'`, "true")
 		evalScript := fmt.Sprintf(`set -eu
-brief=%q
+brief=%q"/${TILLR_RUN_ID}/brief.md"
 digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
 test -n "$digest"
 count=0
@@ -1057,7 +1057,7 @@ else
 EOF
 fi
 printf 'RESULT: done\n'
-`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
+`, filepath.Join(f.laneRoot, "lane-1", "nodes"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
 
 		// Rewrite judge stub with actual criterion hash.
 		judgeStub := stub(t, "judge-real", strings.ReplaceAll(evalScript, "__HASH__", hash))
@@ -1095,12 +1095,13 @@ printf 'RESULT: done\n'
 	t.Run("complete-item-exit-1-leaves-criteria-unfrozen", func(t *testing.T) {
 		f, steps, stager, hash := setupEvalFixture(t, `exit 1`, "true")
 		evalScript := fmt.Sprintf(`set -eu
-brief=%q
+brief=%q"/${TILLR_RUN_ID}/brief.md"
 digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
 cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
 {"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["work:report.txt"]}]}
 EOF
-printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), filepath.Join(f.root, ".tillr/loop"))
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath.Join(f.root, ".tillr/loop"))
 		jb := f.policy.Backends["judge-backend"]
 		jb.Adapter = stub(t, "judge-fail-hook", strings.ReplaceAll(evalScript, "__HASH__", hash))
 		f.policy.Backends["judge-backend"] = jb
@@ -1130,8 +1131,9 @@ printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), filep
 		attemptFile := filepath.Join(scratch(t, "not-done-attempts"), "count")
 		f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"ok"}'`, "true")
 		evalScript := fmt.Sprintf(`set -eu
-brief=%q
+brief=%q"/${TILLR_RUN_ID}/brief.md"
 digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
 count=0
 if [ -f %q ]; then count=$(cat %q); fi
 count=$((count + 1))
@@ -1147,7 +1149,7 @@ else
 EOF
 fi
 printf 'RESULT: done\n'
-`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
+`, filepath.Join(f.laneRoot, "lane-1", "nodes"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
 		jb := f.policy.Backends["judge-backend"]
 		jb.Adapter = stub(t, "judge-not-done", strings.ReplaceAll(evalScript, "__HASH__", hash))
 		f.policy.Backends["judge-backend"] = jb
@@ -1191,12 +1193,13 @@ printf 'RESULT: done\n'
 		t.Run("short-circuit-"+tc.name, func(t *testing.T) {
 			f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"should not run"}'`, "true")
 			evalScript := fmt.Sprintf(`set -eu
-brief=%q
+brief=%q"/${TILLR_RUN_ID}/brief.md"
 digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
 cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
 {"evaluated_digest":"$digest","outcome":"fail","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"%s","claim_class":"verification-only","reason":"checked"%s,"evidence":["request:words"]}]}
 EOF
-printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), filepath.Join(f.root, ".tillr/loop"), tc.verdict, tc.extra)
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath.Join(f.root, ".tillr/loop"), tc.verdict, tc.extra)
 			jb := f.policy.Backends["judge-backend"]
 			jb.Adapter = stub(t, "judge-"+tc.name, strings.ReplaceAll(evalScript, "__HASH__", hash))
 			f.policy.Backends["judge-backend"] = jb
