@@ -44,11 +44,12 @@ const (
 	HandlerDesigner HandlerKind = "designer"
 	HandlerWhale    HandlerKind = "whale"
 	HandlerOwner    HandlerKind = "owner"
+	HandlerHook     HandlerKind = "hook"    // pack-declared external hook executable
 	HandlerHistory  HandlerKind = "history" // retired reasons; no live writer
 )
 
 // HandlerKinds lists the valid HandlerKind spellings.
-var HandlerKinds = []HandlerKind{HandlerDrain, HandlerWorker, HandlerDesigner, HandlerWhale, HandlerOwner, HandlerHistory}
+var HandlerKinds = []HandlerKind{HandlerDrain, HandlerWorker, HandlerDesigner, HandlerWhale, HandlerOwner, HandlerHook, HandlerHistory}
 
 // OwnerHandlerIDs is the closed rung:owner:* allowlist for HandlerOwner.
 var OwnerHandlerIDs = []string{"rung:owner:question", "rung:owner:decision", "rung:owner:access", "rung:owner:parked"}

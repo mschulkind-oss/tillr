@@ -190,6 +190,10 @@ func TestEveryRuleCarriesAClosedHandler(t *testing.T) {
 			if !slices.Contains(OwnerHandlerIDs, rule.HandlerID) {
 				t.Errorf("%s: owner handler %q is outside the rung:owner:* allowlist", reason, rule.HandlerID)
 			}
+		case HandlerHook:
+			if !strings.HasPrefix(rule.HandlerID, "hook:") || len(rule.HandlerID) <= len("hook:") {
+				t.Errorf("%s: hook handler %q lacks the hook:<name> prefix", reason, rule.HandlerID)
+			}
 		case HandlerHistory:
 			if rule.HandlerID != HandlerRetired {
 				t.Errorf("%s: history handler %q, want %q", reason, rule.HandlerID, HandlerRetired)
