@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,8 +76,16 @@ func TestFastA(t *testing.T) {
 	}
 }
 func TestFastB(t *testing.T) {}
-func TestSlowC(t *testing.T) { time.Sleep(1500 * time.Millisecond) }
-func TestSlowD(t *testing.T) { time.Sleep(1500 * time.Millisecond) }
+func TestSlowC(t *testing.T) {
+	if os.Getenv("TILLR_SC_BLOCK") == "1" {
+		time.Sleep(5 * time.Minute)
+	}
+}
+func TestSlowD(t *testing.T) {
+	if os.Getenv("TILLR_SC_BLOCK") == "1" {
+		time.Sleep(5 * time.Minute)
+	}
+}
 `
 	if err := os.WriteFile(filepath.Join(mod, "sc_test.go"), []byte(testSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -107,9 +116,11 @@ func TestSlowD(t *testing.T) { time.Sleep(1500 * time.Millisecond) }
 	}
 	cmd := exec.Command(exe, "shards", mod, "-k", "4", "--cache", "--landlock", "--shared-verdicts", "--durations", durationsFile)
 	cmd.Dir = repo
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	envMap := EnvSliceToMap(os.Environ())
 	delete(envMap, "TILLR_RUN_ID")
 	envMap["YOLO_DURABLE_DIR"] = durable
+	envMap["TILLR_SC_BLOCK"] = "1"
 	cmd.Env = EnvMapToSlice(envMap)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start shards subprocess: %v", err)
@@ -133,7 +144,7 @@ func TestSlowD(t *testing.T) { time.Sleep(1500 * time.Millisecond) }
 		}
 		<-ticker.C
 	}
-	_ = cmd.Process.Kill()
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	_ = cmd.Wait()
 	if passCount == 0 {
 		t.Fatalf("expected at least 1 immediate shard .pass.json checkpoint before cancellation")

@@ -110,12 +110,6 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
-      "selector": "go-test:tools/tillr-gate:github.com/mschulkind-oss/tillr-gate/shards:TestShardsSingleCompileDurationTargetedCancelResumeAndZeroLeakage",
-      "source": "trunk-proof",
-      "failed_on": "3437486219ef28b1a0ab43a590f5ae69cb3c78f1",
-      "first_line": "single_compile_test.go:163: expected resumed run to skip 2..2 completed shards, got cache: packages hit=1 partial=0 miss=0 unknown=0 not-started=0; groups cached 3 of 3"
-    },
-    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestApplyAndShowTask",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
