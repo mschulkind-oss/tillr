@@ -10,9 +10,7 @@ package keep
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -137,17 +135,4 @@ func holdsStore(paths []string, store string) bool {
 	return false
 }
 
-func procHandles(pid int) ([]string, error) {
-	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if target, err := os.Readlink(filepath.Join(dir, e.Name())); err == nil {
-			out = append(out, target)
-		}
-	}
-	return out, nil
-}
+// procHandles is implemented in keep_linux.go / keep_darwin.go / keep_other.go.

@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 
 	"github.com/mschulkind-oss/tillr/proctest"
@@ -1433,20 +1432,7 @@ func stopAndWaitPID(pid int) {
 	if pid = proctest.Resolve(pid); pid <= 0 {
 		return
 	}
-	pidfd, err := pidfdOpen(pid)
-	if err != nil {
-		return
-	}
-	defer unix.Close(pidfd)
-	_ = pidfdSendSignal(pidfd, unix.SIGTERM)
-	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
-	for {
-		_, err := unix.Poll(fds, -1)
-		if err == unix.EINTR {
-			continue
-		}
-		return
-	}
+	stopAndWaitProcess(pid)
 }
 
 func parseStartedKeeperPID(out string) int {

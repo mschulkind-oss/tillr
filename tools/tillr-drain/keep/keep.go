@@ -9,7 +9,6 @@
 package keep
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -53,58 +52,8 @@ var (
 	drainCommRE = regexp.MustCompile(`^(?:tillr-drain(?:-.{1,3})?|current-tillr-d)$`)
 )
 
-// Process returns the kernel name, birth time, and state for pid, or false after exit.
-func Process(pid int) (ProcInfo, bool) {
-	dir := filepath.Join("/proc", strconv.Itoa(pid))
-	statRaw, err := os.ReadFile(filepath.Join(dir, "stat"))
-	if err != nil {
-		return ProcInfo{}, false
-	}
-	commRaw, err := os.ReadFile(filepath.Join(dir, "comm"))
-	if err != nil {
-		return ProcInfo{}, false
-	}
-	statStr := string(statRaw)
-	idx := strings.LastIndex(statStr, ") ")
-	if idx < 0 {
-		return ProcInfo{}, false
-	}
-	fields := strings.Fields(statStr[idx+2:])
-	if len(fields) <= 19 {
-		return ProcInfo{}, false
-	}
-	return ProcInfo{
-		Comm:  strings.TrimSpace(string(commRaw)),
-		Start: fields[19],
-		State: fields[0],
-	}, true
-}
-
-// LoopArgv returns the arguments after `tillr-drain` for pid, or false.
-func LoopArgv(pid int) ([]string, bool) {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
-	if err != nil || len(raw) == 0 {
-		return nil, false
-	}
-	parts := bytes.Split(raw, []byte{0})
-	if len(parts) > 0 && len(parts[len(parts)-1]) == 0 {
-		parts = parts[:len(parts)-1]
-	}
-	argv := make([]string, len(parts))
-	for i, p := range parts {
-		argv[i] = string(p)
-	}
-	limit := 2
-	if len(argv) < limit {
-		limit = len(argv)
-	}
-	for i := 0; i < limit; i++ {
-		if drainNameRE.MatchString(filepath.Base(argv[i])) {
-			return argv[i+1:], true
-		}
-	}
-	return nil, false
-}
+// Process, LoopArgv, procCwdPath, procExeBase, listSameUIDPIDs, keeperSupported
+// live in keep_linux.go / keep_darwin.go / keep_other.go.
 
 // resolvePath mirrors Python's Path.resolve(): absolute path with symlinks resolved on the
 // longest existing prefix, preserving any non-existent trailing components.
@@ -134,9 +83,9 @@ func resolvePath(p string) string {
 	return filepath.Clean(abs)
 }
 
-// IsLoopFace reports whether pid's arguments are `tillr-drain loop` for root, read from /proc cmdline.
+// IsLoopFace reports whether pid's arguments are `tillr-drain loop` for root.
 func IsLoopFace(pid int, root string) bool {
-	procCwd, _ := filepath.EvalSymlinks(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+	procCwd := procCwdPath(pid)
 	_, ok := isFaceForRoot(pid, procCwd, root, "loop")
 	return ok
 }
@@ -181,15 +130,6 @@ func isFaceForRoot(pid int, procCwd, root, wantFace string) ([]string, bool) {
 		target = filepath.Join(base, target)
 	}
 	return rest, resolvePath(target) == resolvedRoot
-}
-
-func procExeBase(pid int) string {
-	exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
-	if err != nil {
-		return ""
-	}
-	exe = strings.TrimSuffix(exe, " (deleted)")
-	return filepath.Base(exe)
 }
 
 func isDrainProcess(pid int, info ProcInfo) bool {
@@ -446,33 +386,18 @@ func liveSessionLoopPIDs(root string) []int {
 }
 
 func findDrainProcesses(root, face string) ([]int, error) {
-	entries, err := os.ReadDir("/proc")
+	pids, err := listSameUIDPIDs(os.Getpid())
 	if err != nil {
 		return nil, err
 	}
-	uid := uint32(os.Getuid())
-	selfPID := os.Getpid()
 	resolvedRoot := resolvePath(root)
 	seen := make(map[int]struct{})
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 || pid == selfPID {
-			continue
-		}
-		dir := filepath.Join("/proc", entry.Name())
-		st, err := os.Stat(dir)
-		if err != nil {
-			continue
-		}
-		sys, ok := st.Sys().(*syscall.Stat_t)
-		if !ok || sys.Uid != uid {
-			continue
-		}
+	for _, pid := range pids {
 		info, ok := Process(pid)
 		if !ok || info.State == "Z" {
 			continue
 		}
-		procCwd, _ := filepath.EvalSymlinks(filepath.Join(dir, "cwd"))
+		procCwd := procCwdPath(pid)
 		if !isDrainProcess(pid, info) && procCwd != resolvedRoot {
 			continue
 		}
@@ -485,12 +410,12 @@ func findDrainProcesses(root, face string) ([]int, error) {
 			seen[pid] = struct{}{}
 		}
 	}
-	pids := make([]int, 0, len(seen))
+	out := make([]int, 0, len(seen))
 	for pid := range seen {
-		pids = append(pids, pid)
+		out = append(out, pid)
 	}
-	sort.Ints(pids)
-	return pids, nil
+	sort.Ints(out)
+	return out, nil
 }
 
 // FindLoops finds all of this user's drain loops running in this checkout,
@@ -932,8 +857,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "keeper: --stop and --restart cannot be combined")
 		return 2
 	}
-	if info, err := os.Stat("/proc/self/comm"); err != nil || info.IsDir() {
-		fmt.Fprintln(stderr, "keeper: the keeper needs Linux /proc and process handles")
+	if !keeperSupported() {
+		fmt.Fprintln(stderr, "keeper: the keeper needs Linux /proc or Darwin process supervision")
 		return 2
 	}
 
@@ -1001,7 +926,7 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 
 	selfInfo, ok := Process(os.Getpid())
 	if !ok {
-		return errors.New("could not read own process identity from /proc")
+		return errors.New("could not read own process identity")
 	}
 	recBytes, err := json.Marshal(lockRecord{PID: os.Getpid(), Start: selfInfo.Start})
 	if err != nil {

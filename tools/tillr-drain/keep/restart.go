@@ -203,24 +203,13 @@ func StopKeeper(path string, out io.Writer) error {
 	if err := json.NewDecoder(f).Decode(&rec); err != nil {
 		return err
 	}
-	// Open a kernel process handle BEFORE checking birth time: even if the PID
-	// is reused between verification and signaling, only this process is signaled.
-	pidfd, err := pidfdOpen(rec.PID)
+	exited, err := signalVerifiedProcess(rec.PID, rec.Start, unix.SIGTERM, true)
 	if err != nil {
-		if errors.Is(err, unix.ESRCH) {
-			fmt.Fprintln(out, "keeper: already exited")
-			return nil
-		}
 		return err
 	}
-	defer unix.Close(pidfd)
-
-	info, ok := Process(rec.PID)
-	if !ok || info.Start != rec.Start {
-		return errors.New("keeper identity changed; refusing to signal a reused PID")
-	}
-	if err := pidfdSendSignal(pidfd, unix.SIGTERM); err != nil {
-		return err
+	if exited {
+		fmt.Fprintln(out, "keeper: already exited")
+		return nil
 	}
 	fmt.Fprintln(out, "keeper: stop requested; loop left running")
 	return nil
@@ -314,26 +303,8 @@ func checkPathMatchesBuilt(root, pathEnv string, built []builtProgram) error {
 }
 
 func signalProcessSIGTERM(pid int, start string) error {
-	pidfd, err := pidfdOpen(pid)
-	if err != nil {
-		if errors.Is(err, unix.ESRCH) {
-			return nil
-		}
-		return err
-	}
-	defer unix.Close(pidfd)
-
-	info, ok := Process(pid)
-	if !ok || info.State == "Z" {
-		return nil
-	}
-	if start != "" && info.Start != start {
-		return nil
-	}
-	if err := pidfdSendSignal(pidfd, unix.SIGTERM); err != nil && !errors.Is(err, unix.ESRCH) {
-		return err
-	}
-	return nil
+	_, err := signalVerifiedProcess(pid, start, unix.SIGTERM, false)
+	return err
 }
 
 func uniqueSortedPIDs(sets ...[]int) []int {
