@@ -309,7 +309,7 @@ func DefaultOutsideWorkSettings() OutsideWorkSettings {
 }
 
 // Working-method defaults and the values [working_methods] accepts
-// (docs/design/tillr-working-methods.md, D-WM1, OQ-WM1..OQ-WM3).
+// (docs/reference/tillr-working-methods.md, D-WM1, OQ-WM1..OQ-WM3).
 const (
 	DefaultWorkingMethodsFile = "config/tillr/working-methods.md"
 

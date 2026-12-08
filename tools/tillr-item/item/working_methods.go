@@ -1,4 +1,4 @@
-// Architecture and invariants: docs/design/tillr-working-methods.md
+// Architecture and invariants: docs/reference/tillr-working-methods.md
 package item
 
 import (
@@ -97,7 +97,7 @@ func init() {
 }
 
 // WorkingMethodEntry is one working method: a compact operational recipe for a tool or
-// environment need (docs/design/tillr-working-methods.md, D-WM3).
+// environment need (docs/reference/tillr-working-methods.md, D-WM3).
 type WorkingMethodEntry struct {
 	MethodKey  string   `json:"method_key"`
 	Summary    string   `json:"summary"`
