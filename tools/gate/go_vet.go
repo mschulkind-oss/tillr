@@ -199,6 +199,28 @@ func runGoVet(root, base, head string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "go-vet: no affected Go packages")
 		return 0
 	}
+	if outBytes, errBytes, err, usedWork := vetModulesWithWork(root, modules, vetTargets, args, env); usedWork {
+		for _, mod := range vetTargets {
+			fmt.Fprintf(stdout, "go-vet: vetting %s (%s)\n", mod, describeVetArgs(args[mod]))
+		}
+		if len(outBytes) > 0 {
+			_, _ = stdout.Write(outBytes)
+		}
+		if len(errBytes) > 0 {
+			_, _ = stderr.Write(errBytes)
+		}
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				fmt.Fprintf(stdout, "go-vet: FAIL (%d modules, exit %d)\n", len(vetTargets), ee.ExitCode())
+				return 1
+			}
+			fmt.Fprintf(stderr, "go-vet: could not judge: %v\n", err)
+			return 4
+		}
+		fmt.Fprintf(stdout, "go-vet: ok (%d modules)\n", len(vetTargets))
+		return 0
+	}
 	results := vetModulesParallelArgs(root, vetTargets, direct, args, env, 4)
 
 	failed := 0
@@ -895,6 +917,187 @@ func vetModulesParallelArgs(root string, targets []string, direct map[string]map
 		}
 	}
 	return results
+}
+
+func vetModulesWithWork(root string, modules, vetTargets []string, args map[string][]string, env []string) (stdout []byte, stderr []byte, err error, usedWork bool) {
+	if len(vetTargets) <= 1 {
+		return nil, nil, nil, false
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	modPaths := make(map[string]string, len(modules))
+	maxGoVer := "1.21"
+	for _, mod := range modules {
+		modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
+		mp, goVer, hasNonLocalReplace, ok := parseGoModForWork(modDir)
+		if !ok || hasNonLocalReplace {
+			return nil, nil, nil, false
+		}
+		modPaths[mod] = mp
+		if compareGoVersions(goVer, maxGoVer) > 0 {
+			maxGoVer = goVer
+		}
+	}
+	vetArgs := make([]string, 0, len(vetTargets)+1)
+	vetArgs = append(vetArgs, "vet")
+	for _, mod := range vetTargets {
+		mp := modPaths[mod]
+		if mp == "" {
+			return nil, nil, nil, false
+		}
+		modArgs := args[mod]
+		if len(modArgs) == 0 || (len(modArgs) == 1 && modArgs[0] == "./...") {
+			vetArgs = append(vetArgs, mp+"/...")
+		} else {
+			vetArgs = append(vetArgs, modArgs...)
+		}
+	}
+
+	workDir, err := os.MkdirTemp("", "go-vet-work-*")
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	defer os.RemoveAll(workDir)
+
+	var buf strings.Builder
+	buf.WriteString("go ")
+	buf.WriteString(maxGoVer)
+	buf.WriteString("\n\nuse (\n")
+	for _, mod := range modules {
+		buf.WriteString("\t")
+		buf.WriteString(filepath.Join(absRoot, filepath.FromSlash(mod)))
+		buf.WriteString("\n")
+	}
+	buf.WriteString(")\n")
+	workFile := filepath.Join(workDir, "go.work")
+	if err := os.WriteFile(workFile, []byte(buf.String()), 0o600); err != nil {
+		return nil, nil, nil, false
+	}
+
+	cmd := exec.Command("go", vetArgs...)
+	cmd.Dir = absRoot
+	cmd.Env = withEnvVar(env, "GOWORK", workFile)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	runErr := cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), runErr, true
+}
+
+func parseGoModForWork(modDir string) (modulePath, goVer string, hasNonLocalReplace, ok bool) {
+	raw, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
+	if err != nil {
+		return "", "", false, false
+	}
+	goVer = "1.21"
+	inReplaceBlock := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inReplaceBlock {
+			if line == ")" {
+				inReplaceBlock = false
+				continue
+			}
+			if replaceHasNonLocalTarget(line) {
+				hasNonLocalReplace = true
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "replace") {
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "replace"))
+			if strings.HasPrefix(rest, "(") {
+				inReplaceBlock = true
+				continue
+			}
+			if replaceHasNonLocalTarget(rest) {
+				hasNonLocalReplace = true
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "module") && len(line) > len("module") && (line[len("module")] == ' ' || line[len("module")] == '\t') {
+			rest := strings.TrimSpace(line[len("module"):])
+			if rest != "" {
+				if rest[0] == '"' || rest[0] == '`' {
+					if u, err := strconv.Unquote(rest); err == nil {
+						modulePath = u
+					}
+				} else if fields := strings.Fields(rest); len(fields) > 0 {
+					modulePath = fields[0]
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "go") && len(line) > len("go") && (line[len("go")] == ' ' || line[len("go")] == '\t') {
+			if fields := strings.Fields(line[len("go"):]); len(fields) > 0 {
+				goVer = fields[0]
+			}
+		}
+	}
+	if modulePath == "" {
+		return "", "", false, false
+	}
+	return modulePath, goVer, hasNonLocalReplace, true
+}
+
+func replaceHasNonLocalTarget(line string) bool {
+	arrow := strings.Index(line, "=>")
+	if arrow < 0 {
+		return false
+	}
+	fields := strings.Fields(line[arrow+2:])
+	if len(fields) == 0 {
+		return false
+	}
+	t0 := fields[0]
+	return !strings.HasPrefix(t0, "./") && !strings.HasPrefix(t0, "../") && !filepath.IsAbs(t0)
+}
+
+func compareGoVersions(a, b string) int {
+	pa := parseGoVersionParts(a)
+	pb := parseGoVersionParts(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseGoVersionParts(v string) [3]int {
+	var parts [3]int
+	for i, seg := range strings.SplitN(v, ".", 3) {
+		n := 0
+		for j := 0; j < len(seg); j++ {
+			if seg[j] < '0' || seg[j] > '9' {
+				break
+			}
+			n = n*10 + int(seg[j]-'0')
+		}
+		parts[i] = n
+	}
+	return parts
+}
+
+func withEnvVar(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if !strings.HasPrefix(e, prefix) {
+			out = append(out, e)
+		}
+	}
+	return append(out, prefix+value)
 }
 
 func cmdGoVet(args []string) int {

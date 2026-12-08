@@ -367,3 +367,60 @@ func TestGoVetVetsOnlyAffectedPackagesInMultiPackageModule(t *testing.T) {
 		t.Fatalf("runGoVet = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestParseGoModForWorkAndVersionCompare(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	modA := filepath.Join(dir, "a")
+	modB := filepath.Join(dir, "b")
+	if err := os.MkdirAll(modA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(modB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modA, "go.mod"), []byte("module example.invalid/a\n\ngo 1.26.0\n\nreplace example.invalid/x => ../x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modB, "go.mod"), []byte("module example.invalid/b\n\ngo 1.24\n\nreplace (\n\texample.invalid/y => example.invalid/z v1.0.0\n)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mp, ver, nonLocal, ok := parseGoModForWork(modA)
+	if !ok || mp != "example.invalid/a" || ver != "1.26.0" || nonLocal {
+		t.Fatalf("modA = (%q, %q, %v, %v), want (example.invalid/a, 1.26.0, false, true)", mp, ver, nonLocal, ok)
+	}
+	mp, ver, nonLocal, ok = parseGoModForWork(modB)
+	if !ok || mp != "example.invalid/b" || ver != "1.24" || !nonLocal {
+		t.Fatalf("modB = (%q, %q, %v, %v), want (example.invalid/b, 1.24, true, true)", mp, ver, nonLocal, ok)
+	}
+	if compareGoVersions("1.26.0", "1.24") <= 0 || compareGoVersions("1.21", "1.21.0") != 0 {
+		t.Fatalf("unexpected compareGoVersions result")
+	}
+}
+
+func TestVetModulesWithWorkFallsBackOnSingleTargetOrNonLocalReplace(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, m := range []struct {
+		name string
+		body string
+	}{
+		{"tools/a", "module example.invalid/a\n\ngo 1.21\n"},
+		{"tools/b", "module example.invalid/b\n\ngo 1.21\n\nreplace example.invalid/x => example.invalid/y v1.0.0\n"},
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(m.name))
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "go.mod"), []byte(m.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, used := vetModulesWithWork(dir, []string{"tools/a"}, []string{"tools/a"}, nil, os.Environ()); used {
+		t.Fatalf("expected usedWork=false for single target")
+	}
+	if _, _, _, used := vetModulesWithWork(dir, []string{"tools/a", "tools/b"}, []string{"tools/a", "tools/b"}, nil, os.Environ()); used {
+		t.Fatalf("expected usedWork=false when a module has a non-local replace")
+	}
+}
