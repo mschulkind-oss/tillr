@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr/store"
@@ -23,6 +24,14 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 	defer r.Close()
 	recordedLogs := map[string]string{}
 	var latestTipCheck *fixer.TipCheckPayload
+	var crossEntries []fixer.CrossFixerEntry
+	var criteriaText string
+	for _, c := range recorded.Criteria {
+		if c.CriterionID == "trunk-green" {
+			criteriaText = c.Text
+			break
+		}
+	}
 	err = r.ReadTx(ctx, func(reader *store.Reader) error {
 		rows, qErr := reader.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq ASC`, FixerLogsKind, spec.ItemID)
 		if qErr != nil {
@@ -49,20 +58,46 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 				}
 			}
 		}
-		return rows.Err()
+		if rErr := rows.Err(); rErr != nil {
+			return rErr
+		}
+		if criteriaText == "" {
+			_ = reader.QueryRow(`SELECT COALESCE(text, '') FROM item_criteria WHERE item_id = ? AND criterion_id = 'trunk-green'`, spec.ItemID).Scan(&criteriaText)
+		}
+		now := time.Now().UTC()
+		if s.Now != nil {
+			now = s.Now()
+		}
+		var cErr error
+		crossEntries, cErr = fixer.QueryCrossFixerEntries(ctx, reader, fixer.CrossFixerQuery{
+			Root:         s.Root,
+			ItemID:       spec.ItemID,
+			CriteriaText: criteriaText,
+			AllowedPaths: recorded.AllowedPaths,
+			Now:          now,
+		})
+		return cErr
 	})
-	if err != nil || (len(recordedLogs) == 0 && latestTipCheck == nil) {
+	if err != nil {
 		return "", nil, err
 	}
 	seen := map[string]bool{}
 	var ordered []string
+	var allChecksAndSelectors []string
+	addCheckOrSelector := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ordered = append(ordered, id)
+			allChecksAndSelectors = append(allChecksAndSelectors, id)
+		}
+	}
+	for _, id := range fixer.FixerNamedChecksAndSelectors(criteriaText) {
+		addCheckOrSelector(id)
+	}
 	for _, c := range recorded.Criteria {
 		if c.CriterionID == "trunk-green" {
 			for _, id := range fixerChecks(c.Text) {
-				if !seen[id] {
-					seen[id] = true
-					ordered = append(ordered, id)
-				}
+				addCheckOrSelector(id)
 			}
 		}
 	}
@@ -143,20 +178,32 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 	if latestTipCheck != nil {
 		tipSummary = fixer.FormatTipCheckSummary(*latestTipCheck)
 	}
-	if len(checks) == 0 {
-		return tipSummary, nil, nil
-	}
-	var b strings.Builder
+	reproSection := fixer.FormatNarrowReproSection(allChecksAndSelectors)
+	crossFixerSection := fixer.FormatCrossFixerSection(crossEntries)
+
+	var sections []string
 	if tipSummary != "" {
-		b.WriteString(tipSummary)
-		b.WriteString("\n\n")
+		sections = append(sections, tipSummary)
 	}
-	b.WriteString(strings.TrimRight(fixerFailureSummary(checks, excerpts), "\n"))
-	b.WriteString("\n\nFailing trunk checks, with each one's output kept with this run:\n")
-	for _, c := range checks {
-		if c.LogRef != "" {
-			fmt.Fprintf(&b, "- `%s`: %s\n", c.CheckID, c.LogRef)
+	if reproSection != "" {
+		sections = append(sections, reproSection)
+	}
+	if crossFixerSection != "" {
+		sections = append(sections, crossFixerSection)
+	}
+	if len(checks) > 0 {
+		var fb strings.Builder
+		fb.WriteString(strings.TrimRight(fixerFailureSummary(checks, excerpts), "\n"))
+		fb.WriteString("\n\nFailing trunk checks, with each one's output kept with this run:\n")
+		for _, c := range checks {
+			if c.LogRef != "" {
+				fmt.Fprintf(&fb, "- `%s`: %s\n", c.CheckID, c.LogRef)
+			}
 		}
+		sections = append(sections, strings.TrimRight(fb.String(), "\n"))
 	}
-	return strings.TrimRight(b.String(), "\n"), copies, nil
+	if len(sections) == 0 {
+		return "", nil, nil
+	}
+	return strings.Join(sections, "\n\n"), copies, nil
 }
