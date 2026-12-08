@@ -81,6 +81,7 @@ HoldCauseGateStall
 HoldCauseItemFault
 HoldRecord
 InOrder
+IntakeSourceAlertTriage
 IntakeSourceGenerated
 IntakeSourceSyncDesign
 Internalf

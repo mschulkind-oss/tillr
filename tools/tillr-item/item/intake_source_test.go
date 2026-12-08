@@ -68,6 +68,7 @@ func TestIntakeSourceSchemaClosedSet(t *testing.T) {
 		item.IntakeSourceSplit,
 		item.IntakeSourceGenerated,
 		item.IntakeSourceApply,
+		item.IntakeSourceAlertTriage,
 	}
 	got := item.IntakeSources()
 	if len(got) != len(want) {

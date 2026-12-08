@@ -260,17 +260,18 @@ func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, de
 	var itemID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
-			Words:       []byte(words),
-			Title:       title,
-			Seat:        item.SeatBuild,
-			Workflow:    item.SingleWorkerWorkflow,
-			FiledBy:     "tillr-triage",
-			DedupKey:    dedupKey,
-			Ordinary:    true,
-			Destination: item.Destination{To: "last"},
-			At:          l.cfg.Now().UTC(),
-			By:          "tillr-triage",
-			Via:         "tillr-drain",
+			Words:        []byte(words),
+			Title:        title,
+			Seat:         item.SeatBuild,
+			Workflow:     item.SingleWorkerWorkflow,
+			FiledBy:      "tillr-triage",
+			DedupKey:     dedupKey,
+			IntakeSource: item.IntakeSourceAlertTriage,
+			Ordinary:     true,
+			Destination:  item.Destination{To: "last"},
+			At:           l.cfg.Now().UTC(),
+			By:           "tillr-triage",
+			Via:          "tillr-drain",
 		})
 		if err != nil {
 			return err

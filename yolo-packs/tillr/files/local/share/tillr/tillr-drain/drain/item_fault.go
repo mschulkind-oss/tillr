@@ -171,17 +171,18 @@ func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
 	words := fmt.Sprintf("Item %s hit %s (run %s, lane %s): %s\n\nDiagnose and fix the underlying drain/machinery fault so %s clears automatically.\n",
 		f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail, f.Reason)
 	env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
-		Words:       []byte(words),
-		Title:       title,
-		Seat:        item.SeatBuild,
-		Workflow:    item.SingleWorkerWorkflow,
-		FiledBy:     "tillr-drain",
-		DedupKey:    dedupKey,
-		Ordinary:    true,
-		Destination: item.Destination{To: "last"},
-		At:          l.cfg.Now().UTC(),
-		By:          "tillr-drain",
-		Via:         "tillr-drain",
+		Words:        []byte(words),
+		Title:        title,
+		Seat:         item.SeatBuild,
+		Workflow:     item.SingleWorkerWorkflow,
+		FiledBy:      "tillr-drain",
+		DedupKey:     dedupKey,
+		IntakeSource: item.IntakeSourceAlertTriage,
+		Ordinary:     true,
+		Destination:  item.Destination{To: "last"},
+		At:           l.cfg.Now().UTC(),
+		By:           "tillr-drain",
+		Via:          "tillr-drain",
 	})
 	if err != nil {
 		return ""

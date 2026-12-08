@@ -200,7 +200,7 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 				CreatedAt:     in.Now.UTC(),
 				Payload:       payload,
 			}
-			if _, err := item.Apply(ctx, tx, env); err != nil {
+			if _, err := item.ApplyFiledWithSource(ctx, tx, env, drainmodel.Utility, item.IntakeSourceGenerated); err != nil {
 				return err
 			}
 			if in.Reportf != nil {

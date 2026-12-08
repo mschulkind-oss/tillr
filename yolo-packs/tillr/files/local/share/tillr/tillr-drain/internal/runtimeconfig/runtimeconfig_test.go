@@ -15,7 +15,7 @@ func TestValidateRuntimeConfigKeys(t *testing.T) {
 	good := map[string]string{
 		OrdinaryLanes: `0`, ExpressLanes: `3`, PolicyPath: `"config/p.json"`,
 		BackendCaps: `{"claude":2,"codex":null}`, SeatCaps: `{}`, WorkCaps: `{"fixer":1}`, SeatProfile: `{"profile":"x"}`,
-		DispatchIntakeSources: `["request","idea","generated"]`,
+		DispatchIntakeSources: `["request","idea","generated","alert-triage"]`,
 	}
 	for k, v := range good {
 		if err := Validate(k, []byte(v)); err != nil {

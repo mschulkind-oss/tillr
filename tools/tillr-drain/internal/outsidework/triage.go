@@ -517,6 +517,7 @@ func SettleOutsideWorkTriageWithPolicy(ctx context.Context, root, dbPath, source
 					Criteria:     first.Criteria,
 					FiledBy:      fmt.Sprintf("worker:%s/%s", sourceItemID, first.SourceRunID),
 					DedupKey:     first.DedupKey,
+					IntakeSource: item.IntakeSourceAlertTriage,
 					InitialState: initialState,
 					Ordinary:     true,
 					Destination:  parseDestinationRank(d.Rank),

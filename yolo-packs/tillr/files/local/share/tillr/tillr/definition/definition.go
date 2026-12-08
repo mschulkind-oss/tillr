@@ -33,32 +33,34 @@ const (
 
 // Closed set of intake_source values recording which door created an item (D-IN2, §4).
 const (
-	IntakeSourceSyncDesign = "sync-design"
-	IntakeSourceSyncPlan   = "sync-plan"
-	IntakeSourceSyncBlock  = "sync-block"
-	IntakeSourceIdea       = "idea"
-	IntakeSourceComment    = "comment"
-	IntakeSourceRequest    = "request"
-	IntakeSourceDocTriage  = "doc-triage"
-	IntakeSourceSplit      = "split"
-	IntakeSourceGenerated  = "generated"
-	IntakeSourceApply      = "apply"
+	IntakeSourceSyncDesign  = "sync-design"
+	IntakeSourceSyncPlan    = "sync-plan"
+	IntakeSourceSyncBlock   = "sync-block"
+	IntakeSourceIdea        = "idea"
+	IntakeSourceComment     = "comment"
+	IntakeSourceRequest     = "request"
+	IntakeSourceDocTriage   = "doc-triage"
+	IntakeSourceSplit       = "split"
+	IntakeSourceGenerated   = "generated"
+	IntakeSourceApply       = "apply"
+	IntakeSourceAlertTriage = "alert-triage"
 )
 
 var validIntakeSources = map[string]bool{
-	IntakeSourceSyncDesign: true,
-	IntakeSourceSyncPlan:   true,
-	IntakeSourceSyncBlock:  true,
-	IntakeSourceIdea:       true,
-	IntakeSourceComment:    true,
-	IntakeSourceRequest:    true,
-	IntakeSourceDocTriage:  true,
-	IntakeSourceSplit:      true,
-	IntakeSourceGenerated:  true,
-	IntakeSourceApply:      true,
+	IntakeSourceSyncDesign:  true,
+	IntakeSourceSyncPlan:    true,
+	IntakeSourceSyncBlock:   true,
+	IntakeSourceIdea:        true,
+	IntakeSourceComment:     true,
+	IntakeSourceRequest:     true,
+	IntakeSourceDocTriage:   true,
+	IntakeSourceSplit:       true,
+	IntakeSourceGenerated:   true,
+	IntakeSourceApply:       true,
+	IntakeSourceAlertTriage: true,
 }
 
-// AllIntakeSources returns the closed set of ten intake_source values in canonical order.
+// AllIntakeSources returns the closed set of intake_source values in canonical order.
 func AllIntakeSources() []string {
 	return []string{
 		IntakeSourceSyncDesign,
@@ -71,10 +73,11 @@ func AllIntakeSources() []string {
 		IntakeSourceSplit,
 		IntakeSourceGenerated,
 		IntakeSourceApply,
+		IntakeSourceAlertTriage,
 	}
 }
 
-// ValidIntakeSource reports whether source is one of the ten closed intake_source values.
+// ValidIntakeSource reports whether source is one of the closed intake_source values.
 func ValidIntakeSource(source string) bool {
 	return validIntakeSources[source]
 }

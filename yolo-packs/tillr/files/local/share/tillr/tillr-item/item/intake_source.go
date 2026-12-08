@@ -54,6 +54,8 @@ func intakeSourceCommand(source string) string {
 		return "generated"
 	case IntakeSourceApply:
 		return "tillr item apply"
+	case IntakeSourceAlertTriage:
+		return "alert-triage"
 	default:
 		return source
 	}

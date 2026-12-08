@@ -15,16 +15,17 @@ import (
 
 // Closed set of intake_source values recording which door created an item (D-IN2).
 const (
-	SyncDesign = "sync-design"
-	SyncPlan   = "sync-plan"
-	SyncBlock  = "sync-block"
-	Idea       = "idea"
-	Comment    = "comment"
-	Request    = "request"
-	DocTriage  = "doc-triage"
-	Split      = "split"
-	Generated  = "generated"
-	Apply      = "apply"
+	SyncDesign  = "sync-design"
+	SyncPlan    = "sync-plan"
+	SyncBlock   = "sync-block"
+	Idea        = "idea"
+	Comment     = "comment"
+	Request     = "request"
+	DocTriage   = "doc-triage"
+	Split       = "split"
+	Generated   = "generated"
+	Apply       = "apply"
+	AlertTriage = "alert-triage"
 )
 
 const (
@@ -38,32 +39,34 @@ const (
 var itemIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 var validSources = map[string]bool{
-	SyncDesign: true,
-	SyncPlan:   true,
-	SyncBlock:  true,
-	Idea:       true,
-	Comment:    true,
-	Request:    true,
-	DocTriage:  true,
-	Split:      true,
-	Generated:  true,
-	Apply:      true,
+	SyncDesign:  true,
+	SyncPlan:    true,
+	SyncBlock:   true,
+	Idea:        true,
+	Comment:     true,
+	Request:     true,
+	DocTriage:   true,
+	Split:       true,
+	Generated:   true,
+	Apply:       true,
+	AlertTriage: true,
 }
 
 var sourceLabels = map[string]string{
-	SyncDesign: "Roadmap design sync",
-	SyncPlan:   "Companion-plan task sync",
-	SyncBlock:  "Item-comment sync",
-	Idea:       "Saved idea",
-	Comment:    "Owner review comment",
-	Request:    "Request",
-	DocTriage:  "Document triage",
-	Split:      "Split part",
-	Generated:  "Loop repair",
-	Apply:      "Structured record",
+	SyncDesign:  "Roadmap design sync",
+	SyncPlan:    "Companion-plan task sync",
+	SyncBlock:   "Item-comment sync",
+	Idea:        "Saved idea",
+	Comment:     "Owner review comment",
+	Request:     "Request",
+	DocTriage:   "Document triage",
+	Split:       "Split part",
+	Generated:   "Loop repair",
+	Apply:       "Structured record",
+	AlertTriage: "Alert triage",
 }
 
-// Sources returns the closed set of ten intake_source values in canonical order.
+// Sources returns the closed set of intake_source values in canonical order.
 func Sources() []string {
 	return []string{
 		SyncDesign,
@@ -76,10 +79,11 @@ func Sources() []string {
 		Split,
 		Generated,
 		Apply,
+		AlertTriage,
 	}
 }
 
-// Valid reports whether v is one of the ten closed intake_source values.
+// Valid reports whether v is one of the closed intake_source values.
 func Valid(v string) bool {
 	return validSources[v]
 }

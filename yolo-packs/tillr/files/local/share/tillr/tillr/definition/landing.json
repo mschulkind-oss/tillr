@@ -42,7 +42,8 @@
     "request",
     "doc-triage",
     "split",
-    "generated"
+    "generated",
+    "alert-triage"
   ],
   "hooks": null
 }

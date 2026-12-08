@@ -101,18 +101,19 @@ func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts O
 		var itemID string
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
 			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
-				Words:       []byte(Words(ep)),
-				Title:       fmt.Sprintf("Investigate resolved watch alert from rule %s", ep.RuleID),
-				Seat:        item.SeatBuild,
-				Workflow:    item.SingleWorkerWorkflow,
-				Alerts:      alerts,
-				FiledBy:     "tillr-alert-route",
-				DedupKey:    DedupKey(ep.AlertID),
-				Ordinary:    true,
-				Destination: item.Destination{To: "last"},
-				At:          now.UTC(),
-				By:          "tillr-alert-route",
-				Via:         "tillr-drain",
+				Words:        []byte(Words(ep)),
+				Title:        fmt.Sprintf("Investigate resolved watch alert from rule %s", ep.RuleID),
+				Seat:         item.SeatBuild,
+				Workflow:     item.SingleWorkerWorkflow,
+				Alerts:       alerts,
+				FiledBy:      "tillr-alert-route",
+				DedupKey:     DedupKey(ep.AlertID),
+				IntakeSource: item.IntakeSourceAlertTriage,
+				Ordinary:     true,
+				Destination:  item.Destination{To: "last"},
+				At:           now.UTC(),
+				By:           "tillr-alert-route",
+				Via:          "tillr-drain",
 			})
 			if err != nil {
 				return err

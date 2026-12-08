@@ -399,3 +399,28 @@ receiver = "operator-session"
 		}
 	})
 }
+
+func TestRouteWithOptionsStampsIntakeSourceAlertTriage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
+	s := routeStore(t)
+	seedEpisode(t, s, "alrt-stamp-1", "repo-custom", "resolved", "uninvestigated", 1)
+
+	filed, err := RouteWithOptions(ctx, s, now, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 1 {
+		t.Fatalf("filed = %+v, want 1 item", filed)
+	}
+	var got string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT intake_source FROM items WHERE item_id = ?`, filed[0].ItemID).Scan(&got)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got != item.IntakeSourceAlertTriage {
+		t.Fatalf("alertroute intake_source = %q, want %q", got, item.IntakeSourceAlertTriage)
+	}
+}

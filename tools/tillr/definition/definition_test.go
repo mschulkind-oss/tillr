@@ -208,6 +208,7 @@ func TestGitLandingLiteralValues(t *testing.T) {
 			IntakeSourceSyncDesign, IntakeSourceSyncPlan, IntakeSourceSyncBlock,
 			IntakeSourceIdea, IntakeSourceComment, IntakeSourceRequest,
 			IntakeSourceDocTriage, IntakeSourceSplit, IntakeSourceGenerated,
+			IntakeSourceAlertTriage,
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

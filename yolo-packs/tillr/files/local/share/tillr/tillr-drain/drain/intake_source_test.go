@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -73,6 +74,88 @@ func TestDrainCreationStampsIntakeSourceGenerated(t *testing.T) {
 			}
 			if got != item.IntakeSourceGenerated {
 				t.Errorf("%s intake_source=%q want %q", id, got, item.IntakeSourceGenerated)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDrainCreationStampsIntakeSourceAlertTriage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)
+	l := &Loop{cfg: LoopConfig{
+		Root:   root,
+		Store:  storePath,
+		Report: io.Discard,
+		Now:    func() time.Time { return now },
+	}}
+
+	// 1. alert_triage.go: fileTriageDefect stamps intake_source = "alert-triage".
+	triageDefectID := l.fileTriageDefect(ctx, s, "alrt-1", "triage-infra:alrt-1", "Fix triage infra", "Triage infra broke.")
+	if triageDefectID == "" {
+		t.Fatal("fileTriageDefect returned empty item_id")
+	}
+
+	// 2. item_fault.go: fileRoutineHoldDefectTx stamps intake_source = "alert-triage".
+	var holdDefectID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		holdDefectID = l.fileRoutineHoldDefectTx(tx, ItemFault{
+			ItemID: "item-fault-1",
+			RunID:  "run-fault-1",
+			LaneID: "lane-1",
+			Reason: ReasonStageFailed,
+			Detail: "stage failed",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if holdDefectID == "" {
+		t.Fatal("fileRoutineHoldDefectTx returned empty item_id")
+	}
+
+	// 3. alert_triage.go: routeResolvedAlerts stamps intake_source = "alert-triage".
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, settlement_state)
+			VALUES ('alrt-route-1', 'custom-rule', 'global', 1, 'resolved', 'warning', 'fp', 1, 1, 1, 1, '{}', 'uninvestigated')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	l.routeResolvedAlerts(ctx)
+
+	rs, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+		var routedID string
+		if err := r.QueryRow(`SELECT item_id FROM alert_item_links WHERE alert_id='alrt-route-1' AND relation='filed'`).Scan(&routedID); err != nil {
+			t.Fatalf("read routed item_id: %v", err)
+		}
+		for _, id := range []string{triageDefectID, holdDefectID, routedID} {
+			var got string
+			if err := r.QueryRow(`SELECT intake_source FROM items WHERE item_id = ?`, id).Scan(&got); err != nil {
+				t.Fatalf("read intake_source for %s: %v", id, err)
+			}
+			if got != item.IntakeSourceAlertTriage {
+				t.Errorf("%s intake_source=%q want %q", id, got, item.IntakeSourceAlertTriage)
 			}
 		}
 		return nil

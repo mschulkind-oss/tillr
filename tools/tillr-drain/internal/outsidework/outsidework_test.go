@@ -419,6 +419,20 @@ func TestSettleOutsideWorkTriageAcceptsConfiguredPolicySeats(t *testing.T) {
 			if !explicit {
 				t.Fatalf("SeatExplicit = false, want true for non-build seat")
 			}
+			sr, oerr := store.OpenRead(ctx, dbPath)
+			if oerr != nil {
+				t.Fatal(oerr)
+			}
+			defer sr.Close()
+			var intakeSource string
+			if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT intake_source FROM items WHERE item_id = (SELECT target_item_id FROM item_followups WHERE followup_link_id = ?)`, linkID).Scan(&intakeSource)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if intakeSource != item.IntakeSourceAlertTriage {
+				t.Fatalf("outside-work triage intake_source = %q, want %q", intakeSource, item.IntakeSourceAlertTriage)
+			}
 		})
 	}
 }
