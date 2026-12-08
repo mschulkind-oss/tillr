@@ -610,6 +610,14 @@ person who did not need to be asked.
   `proctest.SignalOwned`, and migrates all 17 offending test files under `tools/` to `procgroup`
   or `proctest` (`rk1` and `rk2`, zero open-question waits).
 
+- [Prevent `conflict-answer` `write_scope` from diffing a sibling objector head](../design/conflict-answer-write-scope-base.md)
+  ([build plan](../design/conflict-answer-write-scope-base-plan.md)): binds `conflict-answer@v1`
+  `worker_session.node_base_sha` to the commit actually checked out in the node worktree
+  (`base_sha` when starting on `base_sha`, `objector_head_sha` only when starting on
+  `objector_head_sha`) and guards `fenceDiffBase`, `settleNodeFormat`,
+  `settleConflictAnswerMechanical`, and `settle` so a non-ancestor `nodeBase` cannot trigger false
+  `boundary-scope-escape` refusals (`caw1`, zero open-question waits).
+
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
   ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb5` are
   unblocked after [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
