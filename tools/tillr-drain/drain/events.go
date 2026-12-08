@@ -33,12 +33,13 @@ const (
 	splitClosingRefusedKind = splitclosing.RefusedKind
 	splitClosingHeldKind    = splitclosing.HeldKind
 
-	earlyCutRepairQueuedKind  = "drain.early-cut-repair-queued"
-	earlyCutRepairClearedKind = "drain.early-cut-repair-cleared"
+	earlyCutRepairQueuedKind      = "drain.early-cut-repair-queued"
+	earlyCutRepairClearedKind     = "drain.early-cut-repair-cleared"
+	trunkRepairRemainingTestsKind = "drain.trunk-repair-remaining-tests"
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}

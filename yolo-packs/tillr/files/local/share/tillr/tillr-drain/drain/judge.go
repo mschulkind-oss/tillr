@@ -1316,6 +1316,7 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 	}
 	var criteria strings.Builder
 	var history string
+	var trunkRepair bool
 	var splitInfo *item.SplitPartInfo
 	var recordedGaps []item.RecordedSplitGap
 	var amendmentGaps []item.RecordedAmendmentGap
@@ -1325,6 +1326,11 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 		return err
 	}
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		var trErr error
+		trunkRepair, trErr = isTrunkRepairItem(r, c.ItemID)
+		if trErr != nil {
+			return trErr
+		}
 		rows, err := r.Query(`SELECT criterion_id,text,claim_class FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, c.ItemID)
 		if err != nil {
 			return err
@@ -1612,6 +1618,9 @@ Never change the worker's candidate.
 	}
 	brief += splitGapsBrief(recordedGaps)
 	brief += formatAmendmentGapsBrief(amendmentGaps)
+	if !l.nonLanding && trunkRepair {
+		brief += "\n" + trunkRepairVerifyRule + "\n"
+	}
 	// A filed request's criteria judge the work against its words, so the judge reads them
 	// too, in the same byte-counted suffix the worker's brief ends with.
 	words, err := requestWordsFor(ctx, l.cfg.Store, c.ItemID)

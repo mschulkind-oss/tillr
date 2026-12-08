@@ -243,6 +243,7 @@
         "drain.trunk-failure-linked",
         "drain.trunk-history-rewritten",
         "drain.trunk-path-dirty",
+        "drain.trunk-repair-remaining-tests",
         "drain.trunk-replay-cleared",
         "drain.trunk-replay-unknown",
         "drain.trunk-rewrite-absorbed",

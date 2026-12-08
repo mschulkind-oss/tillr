@@ -1807,6 +1807,14 @@ func stagedSeat(recorded stagedItem, spec StageSpec) string {
 // item; see loop.go.
 const trunkRepairBriefRule = "Trunk-repair task rule: `OBSTACLE: trunk` is forbidden (a red or unproved base is the work; leave unrelated red tests untouched). Commit every passing fix that leaves the trunk better and list any remaining, moved, already-passing, or other-cause named tests in `REMAINING-TESTS:` in your report instead of stopping to dispute stale task prose or partial failures. `OBSTACLE: definition` is allowed only as a last resort when zero named tests can be fixed without contradicting a settled design ruling or making an unsettled product-behavior choice."
 
+const trunkRepairVerifyRule = `## Trunk-repair partial-pass acceptance rule
+
+This item is a trunk-repair task. Pass the candidate (mark criteria done) when all of the following hold:
+1. Every test the commit fixes or touches passes (verified by your own targeted runs, not the worker's account).
+2. The commit fixes a non-empty subset of the task's failing tests (or proves all named tests already pass).
+3. No regression or standing repository guard (such as TestArchitecture, pack-sync, format, or fast checks) fails.
+4. Every unmet named test from the task statement is accounted for in the builder report's ` + "`REMAINING-TESTS:`" + ` section with status (` + "`still-failing`" + `, ` + "`already-passing`" + `, ` + "`moved`" + `, or ` + "`other-cause`" + `) and one line of evidence (never silently dropped).`
+
 func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, baseSHA, durableDir string, at time.Time) (briefValues, error) {
 	if recorded.ItemID == "" {
 		return nil, Usagef("staging %s: the store holds no item %q, and a brief is about one item", spec.RunID, spec.ItemID)

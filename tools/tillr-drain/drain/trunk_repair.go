@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	trunkRepairFile  = fixer.TrunkRepairFile
-	baseAdvancedKind = "drain.base-advanced"
+	trunkRepairFile    = fixer.TrunkRepairFile
+	baseAdvancedKind   = "drain.base-advanced"
+	remainingTestsFile = "remaining-tests.json"
 )
 
 type trunkRepairRecord = fixer.TrunkRepairRecord
@@ -1377,4 +1379,117 @@ func (l *Loop) resolveBetweenNodeConflictCandidate(ctx context.Context, decision
 			cand.Writers = []JudgeWriter{{RunID: writerRunID}}
 		}
 	}
+}
+
+func isTrunkRepairItem(r *store.Reader, itemID string) (bool, error) {
+	if IsTrunkFixer(itemID) {
+		return true, nil
+	}
+	if r == nil || itemID == "" {
+		return false, nil
+	}
+	rows, err := readItems(r)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.ItemID == itemID {
+			return row.TrunkRepair, nil
+		}
+	}
+	return false, nil
+}
+
+type remainingTestsRecord struct {
+	ItemID         string                 `json:"item_id"`
+	RunID          string                 `json:"run_id"`
+	LandedSHA      string                 `json:"landed_sha,omitempty"`
+	RemainingTests []triage.RemainingTest `json:"remaining_tests"`
+}
+
+func (l *Loop) isTrunkRepairCandidate(ctx context.Context, itemID string) bool {
+	if IsTrunkFixer(itemID) {
+		return true
+	}
+	if l.cfg.Store == "" || itemID == "" {
+		return false
+	}
+	var ok bool
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		ok, err = isTrunkRepairItem(r, itemID)
+		return err
+	})
+	return ok
+}
+
+func (l *Loop) recordLandedRemainingTests(ctx context.Context, candidate Candidate, landedSHA string) {
+	if !l.isTrunkRepairCandidate(ctx, candidate.ItemID) {
+		return
+	}
+	runIDs := make([]string, 0, len(candidate.Writers)+1)
+	seenRun := map[string]bool{}
+	addRun := func(id string) {
+		if id != "" && !seenRun[id] {
+			seenRun[id] = true
+			runIDs = append(runIDs, id)
+		}
+	}
+	for _, w := range candidate.Writers {
+		addRun(w.RunID)
+	}
+	addRun(candidate.RunID)
+
+	var entries []triage.RemainingTest
+	for _, rid := range runIDs {
+		var reportPaths []string
+		if l.cfg.Root != "" {
+			rdir := RunDir(l.cfg.Root, rid)
+			reportPaths = append(reportPaths,
+				filepath.Join(rdir, "node-report.md"),
+				filepath.Join(rdir, "report.md"),
+				filepath.Join(rdir, "run.report.md"),
+			)
+		}
+		if candidate.LaneID != "" && l.cfg.LaneRoot != "" {
+			ddir := run.DurableDir(l.laneDirPath(candidate.LaneID), rid)
+			reportPaths = append(reportPaths,
+				filepath.Join(ddir, "report.md"),
+				filepath.Join(ddir, "node-report.md"),
+			)
+		}
+		for _, p := range reportPaths {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			if parsed := triage.ParseRemainingTests(string(raw)); len(parsed) > 0 {
+				entries = append(entries, parsed...)
+			}
+			break
+		}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	rec := remainingTestsRecord{
+		ItemID:         candidate.ItemID,
+		RunID:          candidate.RunID,
+		LandedSHA:      landedSHA,
+		RemainingTests: entries,
+	}
+	if l.cfg.Root != "" && candidate.RunID != "" {
+		dir := RunDir(l.cfg.Root, candidate.RunID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			l.reportf("loop: trunk-repair %s could not create run dir for %s: %v\n", candidate.ItemID, remainingTestsFile, err)
+		} else if err := writeLandingArtifact(dir, remainingTestsFile, rec); err != nil {
+			l.reportf("loop: trunk-repair %s could not write %s: %v\n", candidate.ItemID, remainingTestsFile, err)
+		}
+	}
+	if l.cfg.Store != "" && candidate.RunID != "" {
+		if err := appendJudgment(ctx, l.cfg.Store, trunkRepairRemainingTestsKind, "run", candidate.RunID, rec, l.cfg.Now()); err != nil {
+			l.reportf("loop: trunk-repair %s could not record remaining tests event: %v\n", candidate.ItemID, err)
+		}
+	}
+	l.reportf("loop: trunk-repair %s (%s) landed with %d remaining test(s): %s\n", candidate.ItemID, shortSHA(landedSHA), len(entries), triage.FormatRemainingTestsSummary(entries))
 }

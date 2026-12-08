@@ -6031,6 +6031,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			l.recordFixerWatermarkProof(ctx, candidate, repaired)
 		}
 	}
+	l.recordLandedRemainingTests(ctx, candidate, landed.TrunkAfter)
 	l.mu.Lock()
 	result.Landed++
 	l.mu.Unlock()

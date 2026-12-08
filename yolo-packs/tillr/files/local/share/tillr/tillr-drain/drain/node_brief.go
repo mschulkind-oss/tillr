@@ -90,6 +90,9 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 	if spec.Node.Prompt != "" {
 		brief += "\nNode task: " + spec.Node.Prompt + "\n"
 	}
+	if (spec.Node.ID == "verify" || spec.Node.Seat == "verify") && (IsTrunkFixer(spec.ItemID) || spec.TrunkRepair) {
+		brief += "\n" + trunkRepairVerifyRule + "\n"
+	}
 	if landing && spec.Node.ID == "plan" && isDesignItemWithSource(spec.Kind, spec.IntakeSource, spec.ItemID) {
 		brief += "\n## Mirrored design instructions\n\n" +
 			"This item mirrors a design document (`" + spec.ItemID + "`):\n" +
