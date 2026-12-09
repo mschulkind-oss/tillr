@@ -1,7 +1,7 @@
 ---
 title: "Isolate GOCACHE under Landlock with a read-through overlay — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-09
 planning-actions: none
 depends-on:

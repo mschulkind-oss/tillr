@@ -1,7 +1,7 @@
 ---
 title: "Isolate GOCACHE under Landlock with a read-through overlay so EACCES cannot poison shared modindex entries"
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-12-09
 updated: 2026-12-09
 tags:
