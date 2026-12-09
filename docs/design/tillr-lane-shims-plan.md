@@ -1,11 +1,13 @@
 ---
 title: "Preventative shell shims and run boundaries for tillr lane workers — implementation plan"
-status: accepted
-stage: DECIDED
+status: implemented
+stage: BUILT
+updated: 2026-12-09
 planning-actions: none
 depends-on:
   - tillr-lane-shims.md
-summary: "Companion implementation plan for tillr-lane-shims.md: tasks t1–t5 are built on df35b7da94ec across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain; t6 (judge-brief bypass delivery) and t7 (OQ-LS5 required judge acknowledgment and deduplicated bypass-review feedback loop) are unheld and ready to build."
+summary: "Companion implementation plan for tillr-lane-shims.md: all seven tasks (t1–t7) are built (t1–t5 in df35b7da94ec across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain; t6 and t7 in a2f021683f3f across tillr-drain and tillr-item)."
+next: "None — all seven tasks (t1–t7) are built."
 ---
 
 # Preventative shell shims and run boundaries for tillr lane workers — implementation plan
@@ -16,7 +18,7 @@ summary: "Companion implementation plan for tillr-lane-shims.md: tasks t1–t5 a
 
 ## Ground truth and integration traps on `HEAD`
 
-Five owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5)) and thirteen designer engineering decisions (`D-LS1`–`D-LS13` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, delivery of recorded bypasses into the landing judge's brief, required judge review acknowledgment, and the deduplicated post-landing bypass-review feedback loop. Tasks `t1`–`t5` are built on `df35b7da94ec` ([`tools/tillr-run/shims/`](../../tools/tillr-run/shims/), [`tools/tillr-run/run/lane_shims.go`](../../tools/tillr-run/run/lane_shims.go), [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-run/run/lane_confine.go`](../../tools/tillr-run/run/lane_confine.go), [`tools/tillr-drain/internal/boundary/authority_refs.go`](../../tools/tillr-drain/internal/boundary/authority_refs.go), [`tools/tillr-trace/shim.go`](../../tools/tillr-trace/shim.go), and [`ShimRefusalsPanel.tsx`](../../tools/tillr-view/web/src/components/ShimRefusalsPanel.tsx)). Two tasks remain unbuilt and unheld: `t6` (`rg -n 'Recorded shim bypasses' tools/tillr-drain/` returns nothing) and `t7` (enforcing [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) / `D-LS13`).
+Five owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5)) and thirteen designer engineering decisions (`D-LS1`–`D-LS13` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, delivery of recorded bypasses into the landing judge's brief, required judge review acknowledgment, and the deduplicated post-landing bypass-review feedback loop. Tasks `t1`–`t5` are built on `df35b7da94ec` ([`tools/tillr-run/shims/`](../../tools/tillr-run/shims/), [`tools/tillr-run/run/lane_shims.go`](../../tools/tillr-run/run/lane_shims.go), [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-run/run/lane_confine.go`](../../tools/tillr-run/run/lane_confine.go), [`tools/tillr-drain/internal/boundary/authority_refs.go`](../../tools/tillr-drain/internal/boundary/authority_refs.go), [`tools/tillr-trace/shim.go`](../../tools/tillr-trace/shim.go), and [`ShimRefusalsPanel.tsx`](../../tools/tillr-view/web/src/components/ShimRefusalsPanel.tsx)). Tasks `t6` and `t7` are built in `a2f021683f3f` ([`tools/tillr-drain/internal/shimbypass/shimbypass.go`](../../tools/tillr-drain/internal/shimbypass/shimbypass.go), [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`tools/tillr-drain/drain/post_landing.go`](../../tools/tillr-drain/drain/post_landing.go), [`tools/tillr-item/item/shim_bypass.go`](../../tools/tillr-item/item/shim_bypass.go), and [`tools/tillr-item/item/judge.go`](../../tools/tillr-item/item/judge.go)); all seven tasks (`t1`–`t7`) are built.
 
 Key codebase seams and invariants to preserve across tasks:
 
