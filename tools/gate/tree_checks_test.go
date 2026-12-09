@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,6 +121,58 @@ func TestScratchExceptionFollowsDeliveredCopyToItsSource(t *testing.T) {
 	}
 	if got := excusedAs(mirror); got != "tools/tillr-view/README.md" {
 		t.Fatalf("excusedAs(%q) = %q, want tools/tillr-view/README.md", mirror, got)
+	}
+}
+
+func TestTrackedMarkdownFromIndexMatchesGit(t *testing.T) {
+	t.Parallel()
+	root := initTempRepo(t)
+	trackFile(t, root, "README.md", "# Root\n")
+	trackFile(t, root, "docs/guide.md", "# Guide\n")
+	trackFile(t, root, "src/main.go", "package main\n")
+	if out, err := exec.Command("git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+
+	got, ok := trackedMarkdownFromIndex(root)
+	if !ok {
+		t.Fatal("trackedMarkdownFromIndex(root) returned ok=false")
+	}
+	want, err := trackedMarkdownViaGit(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("trackedMarkdownFromIndex(root) = %v, want %v", got, want)
+	}
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", wt).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v: %s", err, out)
+	}
+	wtGot, wtOK := trackedMarkdownFromIndex(wt)
+	if !wtOK {
+		t.Fatal("trackedMarkdownFromIndex(wt) returned ok=false")
+	}
+	wtWant, err := trackedMarkdownViaGit(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(wtGot, wtWant) {
+		t.Fatalf("trackedMarkdownFromIndex(wt) = %v, want %v", wtGot, wtWant)
+	}
+
+	repoRoot, _ := loadTestContext(t)
+	repoGot, repoOK := trackedMarkdownFromIndex(repoRoot)
+	if !repoOK {
+		t.Fatal("trackedMarkdownFromIndex(repoRoot) returned ok=false")
+	}
+	repoWant, err := trackedMarkdownViaGit(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(repoGot, repoWant) {
+		t.Fatalf("trackedMarkdownFromIndex(repoRoot) mismatch: got %d entries, want %d", len(repoGot), len(repoWant))
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -86,7 +87,98 @@ func scanScratchFile(root, path string, dotBytes, envBytes []byte) ([]string, er
 	return findings, nil
 }
 
-func scratchCitations(root string) ([]string, error) {
+func trackedMarkdownFromIndex(root string) ([]string, bool) {
+	dotGit := filepath.Join(root, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return nil, false
+	}
+	gitDir := dotGit
+	if !info.IsDir() {
+		raw, err := os.ReadFile(dotGit)
+		if err != nil {
+			return nil, false
+		}
+		line := strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(line, "gitdir: ") {
+			return nil, false
+		}
+		p := strings.TrimSpace(line[len("gitdir: "):])
+		if p == "" {
+			return nil, false
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, p)
+		}
+		gitDir = p
+	}
+	data, err := os.ReadFile(filepath.Join(gitDir, "index"))
+	if err != nil || len(data) < 12+20 || string(data[:4]) != "DIRC" {
+		return nil, false
+	}
+	version := binary.BigEndian.Uint32(data[4:8])
+	if version != 2 && version != 3 {
+		return nil, false
+	}
+	numEntries := int(binary.BigEndian.Uint32(data[8:12]))
+	pos := 12
+	var paths []string
+	for i := 0; i < numEntries; i++ {
+		if pos+62 > len(data) {
+			return nil, false
+		}
+		mode := binary.BigEndian.Uint32(data[pos+24 : pos+28])
+		flags := binary.BigEndian.Uint16(data[pos+60 : pos+62])
+		if (flags>>12)&0x3 != 0 {
+			return nil, false
+		}
+		entryHeaderLen := 62
+		if version == 3 && (flags&0x4000) != 0 {
+			if pos+64 > len(data) {
+				return nil, false
+			}
+			extFlags := binary.BigEndian.Uint16(data[pos+62 : pos+64])
+			if (extFlags & 0x4000) != 0 {
+				return nil, false
+			}
+			entryHeaderLen = 64
+		}
+		nameStart := pos + entryHeaderLen
+		nameLen := int(flags & 0x0FFF)
+		var nameEnd int
+		if nameLen < 0x0FFF {
+			nameEnd = nameStart + nameLen
+			if nameEnd >= len(data) {
+				return nil, false
+			}
+		} else {
+			rel := bytes.IndexByte(data[nameStart:], 0)
+			if rel < 0 {
+				return nil, false
+			}
+			nameLen = rel
+			nameEnd = nameStart + rel
+		}
+		if mode>>12 != 0o16 && nameEnd-nameStart >= 3 && data[nameEnd-3] == '.' && data[nameEnd-2] == 'm' && data[nameEnd-1] == 'd' {
+			paths = append(paths, string(data[nameStart:nameEnd]))
+		}
+		pos += (entryHeaderLen + nameLen + 1 + 7) &^ 7
+	}
+	for pos+8 <= len(data)-20 {
+		sig := string(data[pos : pos+4])
+		if sig == "link" || sig == "sdir" {
+			return nil, false
+		}
+		extSize := int(binary.BigEndian.Uint32(data[pos+4 : pos+8]))
+		if extSize < 0 || pos+8+extSize > len(data)-20 {
+			break
+		}
+		pos += 8 + extSize
+	}
+	return paths, true
+}
+
+func trackedMarkdownViaGit(root string) ([]string, error) {
 	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.md")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -103,6 +195,18 @@ func scratchCitations(root string) ([]string, error) {
 	for _, rawPath := range rawPaths {
 		if len(rawPath) > 0 {
 			paths = append(paths, string(rawPath))
+		}
+	}
+	return paths, nil
+}
+
+func scratchCitations(root string) ([]string, error) {
+	paths, ok := trackedMarkdownFromIndex(root)
+	if !ok {
+		var err error
+		paths, err = trackedMarkdownViaGit(root)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if len(paths) == 0 {
