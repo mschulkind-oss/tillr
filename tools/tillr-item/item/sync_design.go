@@ -50,6 +50,12 @@ type designMirrorTransition struct {
 	applyUpdate  bool
 }
 
+type designDocHashState struct {
+	itemID    string
+	docSHA256 string
+	docStage  string
+}
+
 type designMirrorPlan struct {
 	entries          []designMirrorEntry
 	spineOrder       []string // item IDs in interleaved roadmap order
@@ -62,6 +68,7 @@ type designMirrorPlan struct {
 	parkedIDs        []string
 	unparkedIDs      []string
 	mirroredRoadmaps []string
+	docStates        []designDocHashState
 	index            *vantage.VantageIndex
 	companion        companionResult
 }
@@ -1035,6 +1042,15 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
+			if operatorClosedDesignUnchanged(r, d, stored, byPath[target].Content, role) {
+				out.docStates = append(out.docStates, designDocHashState{
+					itemID:    id,
+					docSHA256: sha256Hex(byPath[target].Content),
+					docStage:  designDocSyncStage(byPath[target].Content, role),
+				})
+				out.unchanged = append(out.unchanged, id)
+				continue
+			}
 			next := stored
 			next.Seat = desired.seat
 			next.RoadmapMilestone = rd.milestoneByTarget[target]
@@ -1058,8 +1074,18 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 					reopenFinished: true,
 				},
 			})
+			out.docStates = append(out.docStates, designDocHashState{
+				itemID:    id,
+				docSHA256: sha256Hex(byPath[target].Content),
+				docStage:  designDocSyncStage(byPath[target].Content, role),
+			})
 			continue
 		}
+		out.docStates = append(out.docStates, designDocHashState{
+			itemID:    id,
+			docSHA256: sha256Hex(byPath[target].Content),
+			docStage:  designDocSyncStage(byPath[target].Content, role),
+		})
 		waiting, _, err := ReadWaitingOn(r, id)
 		if err != nil {
 			return out, err
@@ -1168,6 +1194,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				applyUpdate:  true,
 				payload:      payload,
 			})
+			out.docStates = append(out.docStates, designDocHashState{
+				itemID:    id,
+				docSHA256: sha256Hex(byPath[target].Content),
+				docStage:  designDocSyncStage(byPath[target].Content, role),
+			})
 			continue
 		}
 
@@ -1181,6 +1212,15 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		}
 		if reopenFinished {
 			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
+				out.unchanged = append(out.unchanged, id)
+				continue
+			}
+			if operatorClosedDesignUnchanged(r, d, stored, byPath[target].Content, role) {
+				out.docStates = append(out.docStates, designDocHashState{
+					itemID:    id,
+					docSHA256: sha256Hex(byPath[target].Content),
+					docStage:  designDocSyncStage(byPath[target].Content, role),
+				})
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
@@ -1203,8 +1243,18 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				applyUpdate: true,
 				payload:     next,
 			})
+			out.docStates = append(out.docStates, designDocHashState{
+				itemID:    id,
+				docSHA256: sha256Hex(byPath[target].Content),
+				docStage:  designDocSyncStage(byPath[target].Content, role),
+			})
 			continue
 		}
+		out.docStates = append(out.docStates, designDocHashState{
+			itemID:    id,
+			docSHA256: sha256Hex(byPath[target].Content),
+			docStage:  designDocSyncStage(byPath[target].Content, role),
+		})
 		waiting, _, err := ReadWaitingOn(r, id)
 		if err != nil {
 			return out, err
@@ -1563,6 +1613,13 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 				report.Placed = append(report.Placed, SyncPlacement{ItemID: id, Place: place, From: in.OriginItemID})
 			}
 		}
+		if err := writeDesignSyncStates(tx, []designDocHashState{{
+			itemID:    id,
+			docSHA256: sha256Hex(content),
+			docStage:  designDocSyncStage(content, role),
+		}}, in.At); err != nil {
+			return SyncReport{}, err
+		}
 		report.Created = append(report.Created, id)
 		return finishReport(report), nil
 	}
@@ -1573,6 +1630,17 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	}
 	if d.IsFinished(stored.State) {
 		if noChangeSettled(tx.Reader(), in.Root, stored, content) {
+			report.Unchanged = append(report.Unchanged, id)
+			return finishReport(report), nil
+		}
+		if operatorClosedDesignUnchanged(tx.Reader(), d, stored, content, role) {
+			if err := writeDesignSyncStates(tx, []designDocHashState{{
+				itemID:    id,
+				docSHA256: sha256Hex(content),
+				docStage:  designDocSyncStage(content, role),
+			}}, in.At); err != nil {
+				return SyncReport{}, err
+			}
 			report.Unchanged = append(report.Unchanged, id)
 			return finishReport(report), nil
 		}
@@ -1608,10 +1676,24 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			}
 			report.Parked = append(report.Parked, id)
 		}
+		if err := writeDesignSyncStates(tx, []designDocHashState{{
+			itemID:    id,
+			docSHA256: sha256Hex(content),
+			docStage:  designDocSyncStage(content, role),
+		}}, in.At); err != nil {
+			return SyncReport{}, err
+		}
 		report.Updated = append(report.Updated, id)
 		return finishReport(report), nil
 	}
 
+	if err := writeDesignSyncStates(tx, []designDocHashState{{
+		itemID:    id,
+		docSHA256: sha256Hex(content),
+		docStage:  designDocSyncStage(content, role),
+	}}, in.At); err != nil {
+		return SyncReport{}, err
+	}
 	waiting, _, err := ReadWaitingOn(tx.Reader(), id)
 	if err != nil {
 		return SyncReport{}, err
@@ -1679,6 +1761,73 @@ func refreshDesignCriteria(stored []criterion, criterionText string) []criterion
 		next[0].Text = criterionText
 	}
 	return next
+}
+
+// designDocSyncStage normalizes the stage or role recorded alongside a design document's
+// content hash so sync can detect material document or stage changes after an operator close.
+func designDocSyncStage(content []byte, role string) string {
+	if stage := strings.ToUpper(strings.TrimSpace(designStage(content))); stage != "" {
+		return stage
+	}
+	return strings.ToUpper(strings.TrimSpace(role))
+}
+
+// operatorClosedDesignUnchanged reports whether a design item was closed by an actor other
+// than tillr-item/sync and its design document's content hash and stage have not materially
+// changed since the last recorded sync state. When no baseline hash has been recorded yet,
+// it returns true so sync preserves the operator's close and records the current baseline.
+func operatorClosedDesignUnchanged(r *store.Reader, d definition.Definition, stored itemPayload, current []byte, role string) bool {
+	if stored.State != d.Closed {
+		return false
+	}
+	if r == nil {
+		return true
+	}
+	hasClosedBy, err := hasReaderColumn(r, "items", "closed_by")
+	if err == nil && hasClosedBy {
+		var closedBy string
+		if qErr := r.QueryRow(`SELECT COALESCE(closed_by, '') FROM items WHERE item_id = ?`, stored.ItemID).Scan(&closedBy); qErr == nil && closedBy == "tillr-item/sync" {
+			return false
+		}
+	}
+	hasTable, err := hasReaderTable(r, "item_design_sync_state")
+	if err != nil || !hasTable {
+		return true
+	}
+	var recordedHash, recordedStage string
+	err = r.QueryRow(`SELECT doc_sha256, doc_stage FROM item_design_sync_state WHERE item_id = ?`, stored.ItemID).Scan(&recordedHash, &recordedStage)
+	if err != nil || recordedHash == "" {
+		return true
+	}
+	return recordedHash == sha256Hex(current) && strings.EqualFold(strings.TrimSpace(recordedStage), designDocSyncStage(current, role))
+}
+
+func writeDesignSyncStates(tx *store.Tx, states []designDocHashState, at time.Time) error {
+	if tx == nil || len(states) == 0 {
+		return nil
+	}
+	hasTable, err := hasReaderTable(tx.Reader(), "item_design_sync_state")
+	if err != nil {
+		return Internalf("checking item_design_sync_state table: %v", err)
+	}
+	if !hasTable {
+		return nil
+	}
+	ts := at.UTC().UnixMilli()
+	for _, st := range states {
+		if st.itemID == "" || st.docSHA256 == "" {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO item_design_sync_state (item_id, doc_sha256, doc_stage, updated_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(item_id) DO UPDATE SET doc_sha256 = excluded.doc_sha256, doc_stage = excluded.doc_stage, updated_at = excluded.updated_at`,
+			st.itemID, st.docSHA256, st.docStage, ts,
+		); err != nil {
+			return Internalf("recording design sync state for %q: %v", st.itemID, err)
+		}
+	}
+	return nil
 }
 
 // noChangeSettled reports whether a finished design item was closed by a no_change finding

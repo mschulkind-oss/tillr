@@ -110,7 +110,168 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 		return record.Envelope{}, err
 	}
 	p.HandAction = int(handaction.For(by, kind, FinishHandAction(lc.Closed, MoveReceipt{})))
-	return recordLifecycle(tx, p, at, "close", reason, by)
+	env, err := recordLifecycle(tx, p, at, "close", reason, by)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if err := releaseWaitersOnClose(ctx, tx, d, id, by, at); err != nil {
+		return record.Envelope{}, err
+	}
+	return env, nil
+}
+
+// releaseWaitersOnClose clears any downstream blocked items whose waiting_on references
+// item:<closedID> and returns them to their ready state (or not-started when that was
+// their underlying state) when no other blockers remain.
+func releaseWaitersOnClose(ctx context.Context, tx *store.Tx, d definition.Definition, closedID, by string, at time.Time) error {
+	r := tx.Reader()
+	hasWaiting, err := hasReaderColumn(r, "items", "waiting_on")
+	if err != nil {
+		return Internalf("checking items.waiting_on column: %v", err)
+	}
+	if !hasWaiting {
+		return nil
+	}
+	hasKind, err := hasReaderColumn(r, "items", "kind")
+	if err != nil {
+		return Internalf("checking items.kind column: %v", err)
+	}
+	hasUnderlying, err := hasReaderColumn(r, "items", "underlying_state")
+	if err != nil {
+		return Internalf("checking items.underlying_state column: %v", err)
+	}
+	kindExpr := `''`
+	if hasKind {
+		kindExpr = `COALESCE(kind, '')`
+	}
+	underlyingExpr := `''`
+	if hasUnderlying {
+		underlyingExpr = `COALESCE(underlying_state, '')`
+	}
+	rows, err := r.Query(
+		`SELECT item_id, state, `+kindExpr+`, waiting_on, `+underlyingExpr+`
+		   FROM items
+		  WHERE item_id != ? AND waiting_on != ''
+		  ORDER BY item_id`,
+		closedID,
+	)
+	if err != nil {
+		return Internalf("reading items waiting on %q: %v", closedID, err)
+	}
+	type blockedWaiter struct {
+		id         string
+		state      string
+		kind       string
+		underlying string
+	}
+	waitTarget := "item:" + closedID
+	var waiters []blockedWaiter
+	for rows.Next() {
+		var bw blockedWaiter
+		var waitingRaw string
+		if err := rows.Scan(&bw.id, &bw.state, &bw.kind, &waitingRaw, &bw.underlying); err != nil {
+			rows.Close()
+			return Internalf("scanning item waiting on %q: %v", closedID, err)
+		}
+		depLC, ok := d.LifecycleFor(bw.kind)
+		if !ok || bw.state != depLC.Blocked {
+			continue
+		}
+		var w WaitingOn
+		if json.Unmarshal([]byte(waitingRaw), &w) != nil || w.Waiter != waitTarget {
+			continue
+		}
+		waiters = append(waiters, bw)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return Internalf("iterating items waiting on %q: %v", closedID, err)
+	}
+	rows.Close()
+	if len(waiters) == 0 {
+		return nil
+	}
+
+	conflicts, err := ReadConflicts(r)
+	if err != nil {
+		return Internalf("reading conflicts while releasing waiters of %q: %v", closedID, err)
+	}
+	for _, bw := range waiters {
+		depLC, ok := d.LifecycleFor(bw.kind)
+		if !ok {
+			continue
+		}
+		if c, hasConflict := conflicts[bw.id]; hasConflict && c.Status == "owner" && c.DesignRunID != "" && c.TriageVersion == "" {
+			continue
+		}
+		otherBlocked, err := hasOtherOpenBlockers(tx.Reader(), d, bw.id, closedID)
+		if err != nil {
+			return err
+		}
+		if otherBlocked {
+			continue
+		}
+		targetState := depLC.Ready
+		if d.Name == definition.GitLandingName && bw.underlying == "not-started" {
+			targetState = "not-started"
+		}
+		if !depLC.Allows(bw.state, targetState) {
+			continue
+		}
+		if _, err := SetStateWithReceipt(ctx, tx, bw.id, targetState, at, MoveReceipt{
+			Reason:              fmt.Sprintf("blocker %s closed", closedID),
+			By:                  by,
+			WaitReleasedBlocker: closedID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasOtherOpenBlockers(r *store.Reader, d definition.Definition, itemID, closedID string) (bool, error) {
+	hasEdges, err := hasReaderTable(r, "item_edges")
+	if err != nil {
+		return false, Internalf("checking item_edges table: %v", err)
+	}
+	if !hasEdges {
+		return false, nil
+	}
+	hasEdgeKind, err := hasReaderColumn(r, "item_edges", "kind")
+	if err != nil {
+		return false, Internalf("checking item_edges.kind column: %v", err)
+	}
+	hasItemKind, err := hasReaderColumn(r, "items", "kind")
+	if err != nil {
+		return false, Internalf("checking items.kind column: %v", err)
+	}
+	kindExpr := `''`
+	if hasItemKind {
+		kindExpr = `COALESCE(i.kind, '')`
+	}
+	query := `SELECT i.state, ` + kindExpr + ` FROM item_edges e JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ? AND e.blocked_by != ?`
+	if hasEdgeKind {
+		query += ` AND COALESCE(NULLIF(e.kind, ''), '` + EdgeKindBlockedBy + `') = '` + EdgeKindBlockedBy + `'`
+	}
+	rows, err := r.Query(query, itemID, closedID)
+	if err != nil {
+		return false, Internalf("reading blockers of %q: %v", itemID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state, kind string
+		if err := rows.Scan(&state, &kind); err != nil {
+			return false, Internalf("scanning blocker of %q: %v", itemID, err)
+		}
+		lc, ok := d.LifecycleFor(kind)
+		if !ok || !lc.IsFinished(state) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, Internalf("iterating blockers of %q: %v", itemID, err)
+	}
+	return false, nil
 }
 
 // UnblockToReady transitions a blocked item back to its definition's ready state,

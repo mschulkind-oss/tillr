@@ -218,3 +218,77 @@ func TestCloseRefusesWithOpenDependents(t *testing.T) {
 		t.Fatalf("close blocker after dependents resolved: %d %s", code, out)
 	}
 }
+
+func TestCloseDefectUnblocksDownstreamWaiter(t *testing.T) {
+	db := filepath.Join(scratch(t, "close-defect-unblocks"), "state.db")
+	defectID := "defect-tool-123"
+	downstreamID := "item-downstream"
+	otherBlockerID := "item-other-blocker"
+	stillBlockedID := "item-still-blocked"
+	ownerBlockedID := "item-owner-blocked"
+
+	for _, id := range []string{defectID, downstreamID, otherBlockerID, stillBlockedID, ownerBlockedID} {
+		it := base(id, "item "+id)
+		it.State = "in-queue"
+		if id == stillBlockedID {
+			it.BlockedBy = []string{otherBlockerID}
+		}
+		if code, out := apply(t, db, envelope(t, "item.record", "rec-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d %s", id, code, out)
+		}
+	}
+
+	// Block downstream items on the generated defect-* item and an unrelated item on owner.
+	if code, out := run(t, "state", "--store", db, "--item", downstreamID, "--state", "blocked", "--waiter", "item:"+defectID, "--reason", "tooling-defect: broken tool", "--now", "2026-11-16T11:00:00Z"); code != 0 {
+		t.Fatalf("block %s: %d %s", downstreamID, code, out)
+	}
+	if code, out := run(t, "state", "--store", db, "--item", stillBlockedID, "--state", "blocked", "--waiter", "item:"+defectID, "--reason", "tooling-defect: broken tool", "--now", "2026-11-16T11:01:00Z"); code != 0 {
+		t.Fatalf("block %s: %d %s", stillBlockedID, code, out)
+	}
+	if code, out := run(t, "state", "--store", db, "--item", ownerBlockedID, "--state", "blocked", "--waiter", "owner", "--reason", "needs ruling", "--now", "2026-11-16T11:02:00Z"); code != 0 {
+		t.Fatalf("block %s: %d %s", ownerBlockedID, code, out)
+	}
+
+	// Seed a finished run on downstreamID to verify wait-release acquits it rather than hitting blocked-use-retry.
+	raw := seedBlockedRunTables(t, db)
+	if _, err := raw.Exec(
+		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at)
+		 VALUES ('run-downstream-1', ?, 'lane-1', 'pi', 'exited', 1, 1000, 2000)`,
+		downstreamID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Closing defect-* unblocks downstreamID back to in-queue, leaves stillBlockedID blocked
+	// (otherBlockerID is still open), and leaves ownerBlockedID untouched.
+	if code, out := run(t, "close", "--store", db, "--item", defectID, "--reason", "already fixed manually", "--by", "owner", "--now", "2026-11-16T12:00:00Z"); code != 0 {
+		t.Fatalf("close %s: %d %s", defectID, code, out)
+	}
+	if got := stateRow(t, db, defectID); got != "closed" {
+		t.Fatalf("%s state = %q, want closed", defectID, got)
+	}
+	if got := stateRow(t, db, downstreamID); got != "in-queue" {
+		t.Fatalf("%s state = %q, want in-queue", downstreamID, got)
+	}
+	if code, out := run(t, "show", "--store", db, "--item", downstreamID); code != 0 {
+		t.Fatalf("show %s: %d %s", downstreamID, code, out)
+	} else {
+		p := lifecyclePayload(t, out)
+		if p["waiting_on"] != nil || p["underlying_state"] != nil {
+			t.Fatalf("%s still has blocked metadata after blocker close: waiting_on=%v underlying_state=%v", downstreamID, p["waiting_on"], p["underlying_state"])
+		}
+	}
+	var releasePayload string
+	if err := raw.QueryRow(`SELECT payload FROM events WHERE kind = 'item.wait-released' AND object_id = ? ORDER BY seq DESC LIMIT 1`, downstreamID).Scan(&releasePayload); err != nil {
+		t.Fatalf("reading item.wait-released for %s: %v", downstreamID, err)
+	}
+	if !strings.Contains(releasePayload, defectID) || !strings.Contains(releasePayload, "run-downstream-1") {
+		t.Fatalf("item.wait-released payload = %s, want blocker %q and run_id run-downstream-1", releasePayload, defectID)
+	}
+	if got := stateRow(t, db, stillBlockedID); got != "blocked" {
+		t.Fatalf("%s state = %q, want blocked (still has open blocker %s)", stillBlockedID, got, otherBlockerID)
+	}
+	if got := stateRow(t, db, ownerBlockedID); got != "blocked" {
+		t.Fatalf("%s state = %q, want blocked (unrelated owner wait)", ownerBlockedID, got)
+	}
+}

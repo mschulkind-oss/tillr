@@ -577,6 +577,15 @@ CREATE INDEX IF NOT EXISTS item_edit_history_item ON item_edit_history(item_id, 
  );`); err != nil {
 		panic(err)
 	}
+	// from sync_design.go
+	if err := store.RegisterDDL("item-design-sync-state", `CREATE TABLE IF NOT EXISTS item_design_sync_state (
+ item_id TEXT PRIMARY KEY REFERENCES items(item_id),
+ doc_sha256 TEXT NOT NULL DEFAULT '',
+ doc_stage TEXT NOT NULL DEFAULT '',
+ updated_at INTEGER NOT NULL DEFAULT 0
+ );`); err != nil {
+		panic(err)
+	}
 	// from hold.go
 	if err := store.RegisterDDL("item-holds", HoldsDDL); err != nil {
 		panic(err)

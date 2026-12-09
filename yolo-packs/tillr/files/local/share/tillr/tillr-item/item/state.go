@@ -96,11 +96,13 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		return record.Envelope{}, err
 	}
 	var landedBlocker string
-	if d.Completes == "landing" && payload.State == lc.Blocked && !receipt.conflictRelease &&
+	if payload.State == lc.Blocked && !receipt.conflictRelease &&
 		(state == lc.Ready || (d.Name == definition.GitLandingName && state == "not-started")) {
-		landedBlocker, err = LandedBlocker(tx.Reader(), payload.WaitingOn)
-		if err != nil {
-			return record.Envelope{}, err
+		if d.Completes == "landing" {
+			landedBlocker, err = LandedBlocker(tx.Reader(), payload.WaitingOn)
+			if err != nil {
+				return record.Envelope{}, err
+			}
 		}
 		if landedBlocker == "" && receipt.WaitReleasedBlocker != "" {
 			landedBlocker = receipt.WaitReleasedBlocker
@@ -213,7 +215,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 			return record.Envelope{}, err
 		}
 		if landedBlocker != "" {
-			if err := recordWaitRelease(tx, itemID, landedBlocker, at); err != nil {
+			if err := recordWaitRelease(tx, itemID, landedBlocker, receipt.Reason, at); err != nil {
 				return record.Envelope{}, err
 			}
 		}
@@ -238,7 +240,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		return record.Envelope{}, Internalf("recording the event sequence: %v", err)
 	}
 	if landedBlocker != "" {
-		if err := recordWaitRelease(tx, itemID, landedBlocker, at); err != nil {
+		if err := recordWaitRelease(tx, itemID, landedBlocker, receipt.Reason, at); err != nil {
 			return record.Envelope{}, err
 		}
 	}

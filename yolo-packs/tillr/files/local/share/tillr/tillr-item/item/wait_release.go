@@ -38,12 +38,15 @@ func LandedBlocker(r *store.Reader, wait *WaitingOn) (string, error) {
 	return id, err
 }
 
-func recordWaitRelease(tx *store.Tx, id, blocker string, at time.Time) error {
+func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) error {
+	if strings.TrimSpace(reason) == "" {
+		reason = "blocker landed"
+	}
 	p := struct {
 		Blocker string `json:"blocker"`
 		RunID   string `json:"run_id,omitempty"`
 		Reason  string `json:"reason"`
-	}{Blocker: blocker, Reason: "blocker landed"}
+	}{Blocker: blocker, Reason: reason}
 	hasRuns, err := hasReaderTable(tx.Reader(), "runs")
 	if err != nil {
 		return err

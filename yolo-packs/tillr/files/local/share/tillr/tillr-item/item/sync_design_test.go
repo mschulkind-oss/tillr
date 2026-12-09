@@ -317,7 +317,7 @@ func TestReopenFinishedDesignItemsAndWithdrawVerdicts(t *testing.T) {
 					_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id)
 					return err
 				case "closed":
-					_, err := item.Close(context.Background(), tx, id, "superseded", "operator", syncAt.Add(2*time.Minute))
+					_, err := item.Close(context.Background(), tx, id, "design no longer routed by mirrored roadmap", "tillr-item/sync", syncAt.Add(2*time.Minute))
 					return err
 				case "resolved-elsewhere":
 					_, err := item.SetStateWithReceipt(context.Background(), tx, id, "resolved-elsewhere", syncAt.Add(2*time.Minute), item.MoveReceipt{
@@ -704,6 +704,103 @@ func TestDecidedDesignNoChangeClosureIsNotReopenedUntilDocChanges(t *testing.T) 
 	}
 	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
 		t.Fatalf("changed doc state = %q, want in-queue", got)
+	}
+}
+
+func TestOperatorClosedSyncDesignStaysClosedUntilDocChangesOrReopened(t *testing.T) {
+	s := syncStore(t)
+	roadmap := "# Roadmap\n- [Topic](design/topic.md)\n"
+	designBody := "---\ntitle: Topic\nstage: DESIGN\n---\n# Topic\n"
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", roadmap),
+		doc("docs/design/topic.md", designBody),
+	}
+	idxDesign := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{"docs/design/topic.md": "DESIGN"},
+	)
+
+	syncWithIndex(t, s, idxDesign, syncAt, docs...)
+	id := "item-design-design-topic"
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("initial state = %q, want in-queue", got)
+	}
+
+	// Operator closes the sync-design item.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.Close(context.Background(), tx, id, "not pursuing this design", "owner", syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("operator close: %v", err)
+	}
+
+	// Repeated sync passes with unchanged doc must keep the item closed.
+	for i := 2; i <= 3; i++ {
+		report := syncWithIndex(t, s, idxDesign, syncAt.Add(time.Duration(i)*time.Minute), docs...)
+		if len(report.Updated) != 0 {
+			t.Fatalf("sync %d updated = %v, want operator-closed item left closed", i, report.Updated)
+		}
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "closed" {
+			t.Fatalf("sync %d state = %q, want closed", i, got)
+		}
+	}
+
+	// Simulate an upgraded store that has no item_design_sync_state baseline row yet:
+	// sync must still keep the operator-closed item closed and record the baseline.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM item_design_sync_state WHERE item_id = ?`, id)
+		return err
+	}); err != nil {
+		t.Fatalf("delete baseline hash: %v", err)
+	}
+	report := syncWithIndex(t, s, idxDesign, syncAt.Add(4*time.Minute), docs...)
+	if len(report.Updated) != 0 {
+		t.Fatalf("legacy-baseline sync updated = %v, want empty", report.Updated)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "closed" {
+		t.Fatalf("legacy-baseline sync state = %q, want closed", got)
+	}
+	if got := column(t, s, `SELECT doc_sha256 FROM item_design_sync_state WHERE item_id=?`, id); got == "" {
+		t.Fatalf("legacy-baseline sync did not record doc_sha256")
+	}
+
+	// Explicitly reopening restores the item to in-queue and sync keeps it open.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.Reopen(context.Background(), tx, id, "decided to pursue", "owner", syncAt.Add(5*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("reopened state = %q, want in-queue", got)
+	}
+	syncWithIndex(t, s, idxDesign, syncAt.Add(6*time.Minute), docs...)
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("state after reopen+sync = %q, want in-queue", got)
+	}
+
+	// Close again as operator; then materially change the design document content/stage.
+	// Sync should now reopen the item.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.Close(context.Background(), tx, id, "parked again", "owner", syncAt.Add(7*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("second operator close: %v", err)
+	}
+	docs[1] = doc("docs/design/topic.md", "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n\nNew decision.\n")
+	idxDecided := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{"docs/design/topic.md": "DECIDED"},
+	)
+	report = syncWithIndex(t, s, idxDecided, syncAt.Add(8*time.Minute), docs...)
+	if len(report.Updated) != 1 || report.Updated[0] != id {
+		t.Fatalf("changed doc sync updated = %v, want [%s]", report.Updated, id)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("changed doc state = %q, want in-queue", got)
+	}
+	if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, id); got != "plan" {
+		t.Fatalf("changed doc seat = %q, want plan", got)
 	}
 }
 

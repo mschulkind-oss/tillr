@@ -473,6 +473,9 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			report.Unparked = append(report.Unparked, tr.id)
 		}
 	}
+	if err := writeDesignSyncStates(tx, plan.designMirror.docStates, in.At); err != nil {
+		return SyncReport{}, err
+	}
 	if err := writeCompanionWaits(tx, plan.designMirror.companion.waits); err != nil {
 		return SyncReport{}, err
 	}
