@@ -22,6 +22,7 @@ type doneFixture struct {
 	first  string
 	second string
 	head   string
+	stub   bool
 }
 
 var (
@@ -61,29 +62,36 @@ func initDoneTemplate(t *testing.T, gitconfig string) {
 			}
 			return strings.TrimSpace(string(out)), nil
 		}
-		commit := func(text string) (string, error) {
-			if err := os.WriteFile(filepath.Join(doneTemplateRepo, "file.txt"), []byte(text+"\n"), 0o644); err != nil {
-				return "", err
-			}
-			if _, err := runGit("add", "file.txt"); err != nil {
-				return "", err
-			}
-			if _, err := runGit("commit", "-q", "-m", text); err != nil {
-				return "", err
-			}
-			return runGit("rev-parse", "HEAD")
-		}
-		if _, err := runGit("init", "-q"); err != nil {
+		if _, err := runGit("init", "-q", "-b", "main"); err != nil {
 			doneTemplateErr = err
 			return
 		}
-		if doneFirstSHA, doneTemplateErr = commit("first"); doneTemplateErr != nil {
+		stream := "commit refs/heads/main\nmark :1\ncommitter fixture <fixture@example.invalid> 1700000000 +0000\ndata 5\nfirst\nM 100644 inline file.txt\ndata 6\nfirst\n\n" +
+			"commit refs/heads/main\nmark :2\ncommitter fixture <fixture@example.invalid> 1700000001 +0000\ndata 6\nsecond\nfrom :1\nM 100644 inline file.txt\ndata 7\nsecond\n\n" +
+			"commit refs/heads/main\nmark :3\ncommitter fixture <fixture@example.invalid> 1700000002 +0000\ndata 5\nthird\nfrom :2\nM 100644 inline file.txt\ndata 6\nthird\n\n"
+		imp := exec.Command("git", "fast-import", "--quiet")
+		imp.Dir = doneTemplateRepo
+		imp.Env = env
+		imp.Stdin = strings.NewReader(stream)
+		if out, err := imp.CombinedOutput(); err != nil {
+			doneTemplateErr = fmt.Errorf("git fast-import: %v: %s", err, out)
 			return
 		}
-		if doneSecondSHA, doneTemplateErr = commit("second"); doneTemplateErr != nil {
+		if _, err := runGit("checkout", "-q", "main"); err != nil {
+			doneTemplateErr = err
 			return
 		}
-		doneHeadSHA, doneTemplateErr = commit("third")
+		revs, err := runGit("rev-list", "main")
+		if err != nil {
+			doneTemplateErr = err
+			return
+		}
+		lines := strings.Split(strings.TrimSpace(revs), "\n")
+		if len(lines) != 3 {
+			doneTemplateErr = fmt.Errorf("expected 3 commits, got %q", revs)
+			return
+		}
+		doneHeadSHA, doneSecondSHA, doneFirstSHA = lines[0], lines[1], lines[2]
 	})
 	if doneTemplateErr != nil {
 		t.Fatal(doneTemplateErr)
@@ -92,7 +100,6 @@ func initDoneTemplate(t *testing.T, gitconfig string) {
 
 func newDoneFixture(t *testing.T) *doneFixture {
 	t.Helper()
-	bin := buildRepoGateForTest(t)
 	root := t.TempDir()
 	gitconfig := filepath.Join(root, "gitconfig")
 	if err := os.WriteFile(gitconfig, []byte("[user]\n name = fixture\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n"), 0o644); err != nil {
@@ -105,6 +112,27 @@ func newDoneFixture(t *testing.T) *doneFixture {
 	}
 	logFile := filepath.Join(root, "runner.log")
 	runner := filepath.Join(root, "runner")
+	env := append(os.Environ(),
+		"RUNNER_LOG="+logFile,
+		"GIT_CONFIG_GLOBAL="+gitconfig,
+		"GIT_CONFIG_NOSYSTEM=1",
+	)
+	f := &doneFixture{
+		t:      t,
+		repo:   repo,
+		log:    logFile,
+		runner: runner,
+		env:    env,
+		first:  doneFirstSHA,
+		second: doneSecondSHA,
+		head:   doneHeadSHA,
+	}
+	return f
+}
+
+func (f *doneFixture) writeRunnerScript() {
+	f.t.Helper()
+	f.bin = buildRepoGateForTest(f.t)
 	runnerScript := `#!/bin/sh
 {
   printf '['
@@ -134,26 +162,24 @@ fi
 printf '%s\n' "$body"
 exit "$code"
 `
-	if err := os.WriteFile(runner, []byte(runnerScript), 0o755); err != nil {
-		t.Fatal(err)
+	if err := os.WriteFile(f.runner, []byte(runnerScript), 0o755); err != nil {
+		f.t.Fatal(err)
 	}
-	env := append(os.Environ(),
-		"RUNNER_LOG="+logFile,
-		"GIT_CONFIG_GLOBAL="+gitconfig,
-		"GIT_CONFIG_NOSYSTEM=1",
-	)
-	f := &doneFixture{
+}
+
+func newDoneStubFixture(t *testing.T) *doneFixture {
+	t.Helper()
+	root := t.TempDir()
+	return &doneFixture{
 		t:      t,
-		bin:    bin,
-		repo:   repo,
-		log:    logFile,
-		runner: runner,
-		env:    env,
-		first:  doneFirstSHA,
-		second: doneSecondSHA,
-		head:   doneHeadSHA,
+		repo:   root,
+		runner: filepath.Join(root, "runner"),
+		env:    os.Environ(),
+		first:  "0000000000000000000000000000000000000001",
+		second: "0000000000000000000000000000000000000002",
+		head:   "0000000000000000000000000000000000000003",
+		stub:   true,
 	}
-	return f
 }
 
 func (f *doneFixture) git(args ...string) string {
@@ -168,18 +194,66 @@ func (f *doneFixture) git(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func (f *doneFixture) commit(text string) string {
-	f.t.Helper()
-	if err := os.WriteFile(filepath.Join(f.repo, "file.txt"), []byte(text+"\n"), 0o644); err != nil {
-		f.t.Fatal(err)
-	}
-	f.git("add", "file.txt")
-	f.git("commit", "-q", "-m", text)
-	return f.git("rev-parse", "HEAD")
-}
-
 func (f *doneFixture) runDone(answers map[string]any, args ...string) (int, string, string, [][]string) {
 	f.t.Helper()
+	var calls [][]string
+	var stdout, stderr bytes.Buffer
+	fullArgs := append([]string{"--runner", f.runner}, args...)
+	opts := doneOptions{
+		dir:    f.repo,
+		env:    f.env,
+		stdout: &stdout,
+		stderr: &stderr,
+		runRunner: func(_ string, runnerArgs []string, _ string, _ []string) (int, []byte, error) {
+			calls = append(calls, append([]string(nil), runnerArgs...))
+			kind := "heavy"
+			for _, a := range runnerArgs {
+				if a == "--fast-tree" {
+					kind = "fast"
+					break
+				}
+			}
+			exitCode := 0
+			if m, ok := answers[kind].(map[string]any); ok {
+				if codeVal, ok := m["code"].(int); ok {
+					exitCode = codeVal
+				}
+				if silentVal, ok := m["silent"].(bool); ok && silentVal {
+					return exitCode, nil, nil
+				}
+				if checksVal, ok := m["checks"].([][]string); ok {
+					var checks []map[string]string
+					for _, pair := range checksVal {
+						checks = append(checks, map[string]string{
+							"check_id": pair[0],
+							"result":   pair[1],
+							"log_ref":  "logs/" + pair[0] + ".log",
+						})
+					}
+					raw, _ := json.Marshal(map[string]any{
+						"payload": map[string]any{"checks": checks},
+					})
+					return exitCode, raw, nil
+				}
+			}
+			return exitCode, []byte(`{"payload":{"checks":[{"check_id":"one","result":"pass","log_ref":"logs/one.log"}]}}`), nil
+		},
+	}
+	if f.stub {
+		opts.runGit = func(_ string, _ []string, gitArgs ...string) (string, error) {
+			if len(gitArgs) > 0 && gitArgs[0] == "rev-parse" && len(gitArgs) > 1 && gitArgs[1] == "--show-toplevel" {
+				return f.repo + "\n" + filepath.Join(f.repo, ".git") + "\n" + f.head, nil
+			}
+			return "", nil
+		}
+	}
+	code := runDone(fullArgs, opts)
+	return code, stdout.String(), stderr.String(), calls
+}
+
+func (f *doneFixture) runDoneCLI(answers map[string]any, args ...string) (int, string, string, [][]string) {
+	f.t.Helper()
+	f.writeRunnerScript()
 	_ = os.WriteFile(f.log, nil, 0o644)
 	env := append([]string(nil), f.env...)
 	for k, v := range answers {
@@ -248,7 +322,7 @@ func flagVal(call []string, flag string) string {
 func TestDoneTwoPassesRunInOrderAndCleanTreePasses(t *testing.T) {
 	t.Parallel()
 	f := newDoneFixture(t)
-	code, out, errOut, calls := f.runDone(nil)
+	code, out, errOut, calls := f.runDoneCLI(nil)
 	if code != 0 || len(calls) != 2 {
 		t.Fatalf("code=%d calls=%v out=%s err=%s", code, calls, out, errOut)
 	}
@@ -280,7 +354,7 @@ func TestDoneUncommittedChangesRefusedBeforeAnyCheck(t *testing.T) {
 
 func TestDoneFailedCheckNamedWithLogAndHeavyStillRuns(t *testing.T) {
 	t.Parallel()
-	f := newDoneFixture(t)
+	f := newDoneStubFixture(t)
 	code, out, errOut, calls := f.runDone(map[string]any{
 		"fast": map[string]any{"code": 1, "checks": [][]string{{"one", "pass"}, {"two", "fail"}}},
 	})
@@ -297,7 +371,7 @@ func TestDoneFailedCheckNamedWithLogAndHeavyStillRuns(t *testing.T) {
 
 func TestDoneSkippedAndRememberedCountAsPassed(t *testing.T) {
 	t.Parallel()
-	f := newDoneFixture(t)
+	f := newDoneStubFixture(t)
 	code, out, _, _ := f.runDone(map[string]any{
 		"heavy": map[string]any{"code": 0, "checks": [][]string{{"a", "skipped: no changed path is read"}, {"b", "remembered pass"}}},
 	})
@@ -308,7 +382,7 @@ func TestDoneSkippedAndRememberedCountAsPassed(t *testing.T) {
 
 func TestDoneNoVerdictIsCouldNotJudgeAndStopsBeforeHeavy(t *testing.T) {
 	t.Parallel()
-	f := newDoneFixture(t)
+	f := newDoneStubFixture(t)
 	for _, ans := range []map[string]any{
 		{"code": 4, "silent": true},
 		{"code": 4, "checks": [][]string{{"one", "pass"}}},
@@ -322,7 +396,7 @@ func TestDoneNoVerdictIsCouldNotJudgeAndStopsBeforeHeavy(t *testing.T) {
 
 func TestDoneFastAndOnlyEachRunOnePass(t *testing.T) {
 	t.Parallel()
-	f := newDoneFixture(t)
+	f := newDoneStubFixture(t)
 	code, _, _, calls := f.runDone(nil, "--fast")
 	if code != 0 || len(calls) != 1 || calls[0][1] != "--fast-tree" {
 		t.Fatalf("fast: code=%d calls=%v", code, calls)
@@ -345,9 +419,7 @@ func TestDoneBaseIsSinceThenProvedRefWhenHeadDescends(t *testing.T) {
 	if flagVal(calls[0], "--base") != f.second {
 		t.Fatalf("expected --since base %s, got %s", f.second, flagVal(calls[0], "--base"))
 	}
-	f.git("checkout", "-q", "--orphan", "other")
-	other := f.commit("unrelated")
-	f.git("checkout", "-q", "main")
+	other := f.git("commit-tree", "-m", "unrelated", "HEAD^{tree}")
 	f.git("update-ref", "refs/tillr/green", other)
 	_, _, _, calls = f.runDone(nil, "--fast")
 	if flagVal(calls[0], "--base") != f.second {

@@ -14,7 +14,6 @@ import (
 
 func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 	t.Parallel()
-	bin := buildRepoGateForTest(t)
 	_, id := loadTestContext(t)
 	personal := id[0]
 
@@ -58,79 +57,87 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 		{true, "README.md"},
 		{true, "tools/tillr-gate/main.go"},
 	} {
-		repo := t.TempDir()
-		if err := copyDirRecursive(baseRepo, repo); err != nil {
-			t.Fatal(err)
-		}
-		gitEnv := baseGitEnv
-		runGit := func(args ...string) string {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = repo
-			cmd.Env = gitEnv
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("git %v: %v: %s", args, err, out)
+		t.Run(tc.changed, func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			if err := copyDirRecursive(baseRepo, repo); err != nil {
+				t.Fatal(err)
 			}
-			return strings.TrimSpace(string(out))
-		}
+			gitEnv := baseGitEnv
+			runGit := func(args ...string) string {
+				cmd := exec.Command("git", args...)
+				cmd.Dir = repo
+				cmd.Env = gitEnv
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
 
-		target := filepath.Join(repo, filepath.FromSlash(tc.changed))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(target, []byte("changed\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGit("add", ".")
-		runGit("commit", "-qm", "head")
-		head := runGit("rev-parse", "HEAD")
+			target := filepath.Join(repo, filepath.FromSlash(tc.changed))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte("changed\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runGit("add", ".")
+			runGit("commit", "-qm", "head")
+			head := runGit("rev-parse", "HEAD")
 
-		runnerArgsLog := filepath.Join(t.TempDir(), "runner-args.log")
-		runner := filepath.Join(t.TempDir(), "runner")
-		helpFlag := "  -scope-to-change-later\n"
-		if tc.supported {
-			helpFlag = "  -scope-to-change\n    skip unrelated checks\n"
-		}
-		script := "#!/bin/sh\n" +
-			"printf '%s\\n' \"$*\" >> \"$RUNNER_LOG\"\n" +
-			"if [ \"$1\" = \"checks\" ] && [ \"$2\" = \"--help\" ]; then\n" +
-			"  printf '%s' 'Usage of checks:\n  -fast-tree\n" + helpFlag + "' >&2\n" +
-			"  exit 0\n" +
-			"fi\n" +
-			"if [ -n \"$TILLR_FAST_TREE_TIMING\" ]; then\n" +
-			"  exit 1\n" +
-			"fi\n"
-		if err := os.WriteFile(runner, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+			helpFlag := "  -scope-to-change-later\n"
+			if tc.supported {
+				helpFlag = "  -scope-to-change\n    skip unrelated checks\n"
+			}
+			var lines []string
 
-		// Stub tools/gate/repo-gate in repo so warmTrimmedGoCache doesn't run real go-build.
-		warmLog := filepath.Join(t.TempDir(), "warm.log")
-		stubGate := filepath.Join(repo, "tools", "gate", "repo-gate")
-		if err := os.WriteFile(stubGate, []byte("#!/bin/sh\necho warm >> "+warmLog+"\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+			// Stub tools/gate/repo-gate in repo so warmTrimmedGoCache doesn't run real go-build.
+			warmLog := filepath.Join(t.TempDir(), "warm.log")
+			stubGate := filepath.Join(repo, "tools", "gate", "repo-gate")
+			if err := os.WriteFile(stubGate, []byte("#!/bin/sh\necho warm >> "+warmLog+"\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 
-		cmd := exec.Command(bin, "change-gate", "--base", base, "--head", head, "--runner", runner, "--logs", filepath.Join(repo, "logs"))
-		cmd.Dir = repo
-		cmd.Env = append(gitEnv, "RUNNER_LOG="+runnerArgsLog, "TILLR_FAST_VERDICT_OUT=")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("supported=%v changed=%s: %v: %s", tc.supported, tc.changed, err, out)
-		}
-		logBytes, _ := os.ReadFile(runnerArgsLog)
-		lines := splitLines(string(logBytes))
-		if len(lines) != 2 || lines[0] != "checks --help" {
-			t.Fatalf("runner calls = %v", lines)
-		}
-		hasScope := strings.Contains(lines[1], "--scope-to-change")
-		if hasScope != tc.supported {
-			t.Fatalf("supported=%v: hasScope=%v line=%q", tc.supported, hasScope, lines[1])
-		}
-		_, warmErr := os.Stat(warmLog)
-		wantWarm := !tc.supported || strings.HasPrefix(tc.changed, "tools/")
-		if (warmErr == nil) != wantWarm {
-			t.Fatalf("supported=%v changed=%s: warmed=%v want=%v", tc.supported, tc.changed, warmErr == nil, wantWarm)
-		}
+			var stdout, stderr bytes.Buffer
+			code := runChangeGate(
+				[]string{"--base", base, "--head", head, "--runner", "stub-runner", "--logs", filepath.Join(repo, "logs")},
+				changeGateOptions{
+					dir:       repo,
+					env:       append(gitEnv, "TILLR_FAST_VERDICT_OUT="),
+					stdout:    &stdout,
+					stderr:    &stderr,
+					goVersion: "go1.test",
+					runRunner: func(_ string, args []string, _ string, env []string) (int, []byte, error) {
+						lines = append(lines, strings.Join(args, " "))
+						if len(args) >= 2 && args[0] == "checks" && args[1] == "--help" {
+							return 0, []byte("Usage of checks:\n  -fast-tree\n" + helpFlag), nil
+						}
+						for _, e := range env {
+							if strings.HasPrefix(e, "TILLR_FAST_TREE_TIMING=") && e != "TILLR_FAST_TREE_TIMING=" {
+								return 1, nil, nil
+							}
+						}
+						return 0, nil, nil
+					},
+				},
+			)
+			if code != 0 {
+				t.Fatalf("supported=%v changed=%s: code=%d stderr=%s", tc.supported, tc.changed, code, stderr.String())
+			}
+			if len(lines) != 2 || lines[0] != "checks --help" {
+				t.Fatalf("runner calls = %v", lines)
+			}
+			hasScope := strings.Contains(lines[1], "--scope-to-change")
+			if hasScope != tc.supported {
+				t.Fatalf("supported=%v: hasScope=%v line=%q", tc.supported, hasScope, lines[1])
+			}
+			_, warmErr := os.Stat(warmLog)
+			wantWarm := !tc.supported || strings.HasPrefix(tc.changed, "tools/")
+			if (warmErr == nil) != wantWarm {
+				t.Fatalf("supported=%v changed=%s: warmed=%v want=%v", tc.supported, tc.changed, warmErr == nil, wantWarm)
+			}
+		})
 	}
 }
 
