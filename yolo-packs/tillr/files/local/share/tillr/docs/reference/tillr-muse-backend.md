@@ -10,8 +10,9 @@ covers:
   - tools/tillr-run/run/pause.go
   - tools/tillr-run/run/ending_capability.go
   - tools/tillr-run/backends/preflight.sh
-  - tools/tillr-run/backends/report.py
-  - tools/tillr-run/backends/usage.py
+  - tools/tillr-run/extract/report.go
+  - tools/tillr-run/extract/usage.go
+  - tools/tillr-run/extract/dialects.go
   - tools/tillr-run/backends/muse/
   - tools/tillr-run/backends/pi/
   - tools/tillr-run/backends/agy/
@@ -33,7 +34,7 @@ vantage:
 
 # Backend adapters, brief staging, and the Muse backend
 
-> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-11-24 against the tree.
 
@@ -47,14 +48,14 @@ Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `co
 | Request check, subprocess execution, stream capture, report extraction (`readSpend`) | [`tools/tillr-run/run/exec.go`](../../tillr-run/run/exec.go) |
 | `runs` and `quota_pauses` tables | [`tools/tillr-run/run/schema.go`](../../tillr-run/run/schema.go) |
 | `pause-kind` and `ending-capability` readers, continuation prompt | [`tools/tillr-run/run/pause.go`](../../tillr-run/run/pause.go), [`ending_capability.go`](../../tillr-run/run/ending_capability.go) |
-| Shared preflight, the one `report.md` writer, the usage sidecar helper | [`preflight.sh`](../../tillr-run/backends/preflight.sh), [`report.py`](../../tillr-run/backends/report.py), [`usage.py`](../../tillr-run/backends/usage.py) |
+| Shared preflight, the one `report.md` writer, the usage sidecar helper | [`preflight.sh`](../../tillr-run/backends/preflight.sh), [`report.go`](../../tillr-run/extract/report.go), [`usage.go`](../../tillr-run/extract/usage.go) |
 | Ten-section brief template | [`tools/tillr-run/backends/brief-template.md`](../../tillr-run/backends/brief-template.md) |
 | Harness adapters | [`muse/`](../../tillr-run/backends/muse/), [`pi/`](../../tillr-run/backends/pi/), [`agy/`](../../tillr-run/backends/agy/), [`claude/`](../../tillr-run/backends/claude/) |
 | Policy shape, `firstBackend`, seat lists and shares, seat escalation | [`tools/tillr-drain/drain/policy.go`](../../tillr-drain/drain/policy.go), [`seat_escalation.go`](../../tillr-drain/drain/seat_escalation.go) |
 | Lane staging and brief rendering; derived fence (`FencePaths`) | [`tools/tillr-drain/drain/stage.go`](../../tillr-drain/drain/stage.go), [`tools/tillr-drain/workflow/workflow.go`](../../tillr-drain/workflow/workflow.go) |
 | Attempt classification (`ClassifyAttempt`), backend closure and probes | [`tools/tillr-drain/drain/failover.go`](../../tillr-drain/drain/failover.go), [`backend_availability.go`](../../tillr-drain/drain/backend_availability.go) |
 | Boundary snapshots (`TakeBoundary`, `CompareRunObserved`) | [`tools/tillr-drain/drain/boundary.go`](../../tillr-drain/drain/boundary.go) |
-| Tracked policies and the offline four-adapter contract suite | [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), [`tests/tillr-muse-backend.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-muse-backend.test.py) |
+| Tracked policies and the offline four-adapter contract suite | [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), [`tests/tillr_muse_backend_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr_muse_backend_test.go) |
 
 ---
 
@@ -79,7 +80,7 @@ Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `co
 Each adapter directory `tools/tillr-run/backends/<name>/` provides four files:
 
 - `run-<name>` — the POSIX shell wrapper the request names as `command[0]`.
-- `extract-report` — a Python helper `readSpend` runs after the child exits, with `--backend`, `--exit-code`, and `--out`, to write the report.
+- `extract-report` — a helper `readSpend` runs after the child exits, with `--backend`, `--exit-code`, and `--out`, to write the report (dispatches to `tillr-run extract-report`).
 - `pause-kind` — one line read by `ReadPauseKind`: `stops-at-a-gap`, `stops-where-it-stands`, or `cannot-resume`.
 - `ending-capability` — one line read by `ReadEndingCapability`: `footer`, `call-suspends`, or `call-then-message`.
 
@@ -121,7 +122,7 @@ Staging prepares the lane directory for each dispatched run:
 | `<lane-dir>/report.md` | The extracted run report. |
 | `<lane-dir>/durable/<run-id>/` | Per-run scratch (`run.DurableDir`): `progress`, `pause-request`, `harness`, `resume-prompt`, and the run's pinned `report.md`. |
 
-`FencePaths` keeps the item's allowed paths first, in declared order (`TestFencePathsKeepTheItemsOwnPathsFirst`), then adds the companions a change to a `tools/tillr*` module is judged with: the module's mirror under `yolo-packs/tillr/files/local/share/tillr/<module>/`, the module's `README.md`, `yolo-packs/tillr/skills/tillr-operating/SKILL.md`, and `tests/tillr-docs.test.py`. A fence that reaches `tools/tillr-run/backends` also gains `tests/tillr-muse-backend.test.py`. The fence is derived in one place because a forgotten companion is silent.
+`FencePaths` keeps the item's allowed paths first, in declared order (`TestFencePathsKeepTheItemsOwnPathsFirst`), then adds the companions a change to a `tools/tillr*` module is judged with: the module's mirror under `yolo-packs/tillr/files/local/share/tillr/<module>/`, the module's `README.md`, `yolo-packs/tillr/skills/tillr-operating/SKILL.md`, and `tools/tillr/tillrdocs/`. A fence that reaches `tools/tillr-run/backends` also gains `tests/tillr-muse-backend.test.py`. The fence is derived in one place because a forgotten companion is silent.
 
 `renderBrief` fills the template's ten sections: `Header`, `Task`, `Scope and boundaries`, `Seats`, `Settled decisions`, `Facts carried`, `Method`, `Verification commands`, `Report shape`, and `Stop conditions`. In the default lane-worktree mode the brief tells the worker to make one commit on the lane branch; in the main-checkout mode the worker leaves its edits uncommitted (`D-MM6`, `D-MM12`).
 
@@ -133,7 +134,7 @@ Staging prepares the lane directory for each dispatched run:
 
 After the child exits, `readSpend` runs the `extract-report` beside the adapter, copies `report.md` into the lane directory, and reads the `.usage.json` companion written next to it. A failed extraction never changes how the run ended: the usage stays unknown and the reason travels as a note on the record.
 
-[`report.py`](../../tillr-run/backends/report.py) is the single writer of `report.md`; each adapter's `extract-report` supplies only the parser for its own stream. Every report has nineteen `key: value` lines (`HEADER_KEYS`), a `---` separator, and the assistant's final text:
+[`report.go`](../../tillr-run/extract/report.go) is the single writer of `report.md`; each adapter's `extract-report` supplies only the dialect for its own stream. Every report has nineteen `key: value` lines (`headerKeys`), a `---` separator, and the assistant's final text:
 
 ```text
 # run report
@@ -208,7 +209,9 @@ A failing test, an empty diff, an out-of-fence write, and a red gate are all **a
 2. The head of the item's seat list
 3. `default_backend`
 
-`checkSeats` refuses a plan in which an item asks for a seat the policy does not map, so the default never silently fills a named seat.
+If the active policy does not map an item's named seat, the planner holds that item and
+continues planning the rest. The default backend never fills a named seat. See the
+[drain invariants](../../tillr-drain/README.md#state-invariants) for how the hold clears.
 
 A run classified **infrastructure** closes its backend. Availability is projected from recorded facts only: the run's terminal event closes the backend, and a successful operator probe (`ProbeBackend`, recorded as `drain.backend-probe`) reopens it. A clock, a policy edit, a restart, or a quota reading does not. While a backend is closed, open backends take the work, and an item with no open backend holds with the closed backend named on its decision.
 
@@ -230,7 +233,7 @@ The append-only log is what makes a resume safe: a resumed segment appends to `<
 
 ## Shipped adapters
 
-All four adapters share `preflight.sh`, `report.py`, and `usage.py`, and [`tests/tillr-muse-backend.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-muse-backend.test.py) runs them offline against recorded streams under each adapter's `testdata/`.
+All four adapters share `preflight.sh`, [`report.go`](../../tillr-run/extract/report.go), and [`usage.go`](../../tillr-run/extract/usage.go), and [`tests/tillr_muse_backend_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr_muse_backend_test.go) runs them offline against recorded streams under each adapter's `testdata/`.
 
 | Backend | Pause kind | Ending capability | Harness invocation | Stream |
 | :--- | :--- | :--- | :--- | :--- |
@@ -254,8 +257,8 @@ Source-verified 2026-11-24.
 | Preflight refusal exit code | `2`, with `run-<name>: refused: ...` on stderr | `refuse` in [`preflight.sh`](../../tillr-run/backends/preflight.sh); `adapterRefusedExit` in [`failover.go`](../../tillr-drain/drain/failover.go) |
 | Adapter wall exit code | `124` | `adapterWallExit` in [`failover.go`](../../tillr-drain/drain/failover.go) |
 | Required brief headings | `Header`, `Task`, `Scope and boundaries`, `Seats`, `Settled decisions`, `Facts carried`, `Method`, `Verification commands`, `Report shape`, `Stop conditions` | `REQUIRED_HEADINGS` in [`preflight.sh`](../../tillr-run/backends/preflight.sh) |
-| `report.md` header keys (nineteen, in order) | `backend`, `model`, `route`, `effort`, `session`, `exit code`, `started`, `finished`, `stream lines`, `events`, `unparseable lines`, `tokens`, `cost usd`, `rate limit kind`, `fraction`, `status`, `reset`, `complete`, `result` | `HEADER_KEYS` in [`report.py`](../../tillr-run/backends/report.py) |
-| Extractor exit codes | `0` done, `1` failed, `2` usage, `3` blocked, `4` incomplete, `5` trunk-broken, `6` harness-ended | `EXIT_*` in [`report.py`](../../tillr-run/backends/report.py) |
+| `report.md` header keys (nineteen, in order) | `backend`, `model`, `route`, `effort`, `session`, `exit code`, `started`, `finished`, `stream lines`, `events`, `unparseable lines`, `tokens`, `cost usd`, `rate limit kind`, `fraction`, `status`, `reset`, `complete`, `result` | `headerKeys` in [`report.go`](../../tillr-run/extract/report.go) |
+| Extractor exit codes | `0` done, `1` failed, `2` usage, `3` blocked, `4` incomplete, `5` trunk-broken, `6` harness-ended | `Exit*` constants in [`report.go`](../../tillr-run/extract/report.go) |
 | `pause-kind` values | `stops-at-a-gap` (`pi`), `stops-where-it-stands` (`claude`), `cannot-resume` (`muse`, `agy`) | `PauseAtGap`, `PauseWhereItStands`, `PauseCannotResume` in [`pause.go`](../../tillr-run/run/pause.go) |
 | `ending-capability` values | `footer` (`pi`, `muse`, `agy`), `call-suspends` (`claude`), `call-then-message` (no shipped adapter) | `EndingFooter`, `EndingCallSuspends`, `EndingCallThenMessage` in [`ending_capability.go`](../../tillr-run/run/ending_capability.go) |
 | Seat `pick` values | `in-order`, `round-robin`, `random` | `Policy.Check` in [`policy.go`](../../tillr-drain/drain/policy.go) |

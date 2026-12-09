@@ -14,8 +14,8 @@ summary: "How AutoQA runs as a sectioned-off, self-gated exploratory testing too
 next: "Nothing until the owner picks the design up from the roadmap's Icebox. Picking it up means unblocking OQ-AQ2 and admitting the design-seat item below, which cuts the design into build items."
 depends-on:
   - ../reference/tillr-item-graphs.md
-  - tillr-judge-and-lifecycle.md
-  - board-utilities.md
+  - ../reference/tillr-judge-and-lifecycle.md
+  - ../reference/board-utilities.md
   - ../reference/tillr-distribution.md
 vantage:
   status-chip: true
@@ -23,7 +23,7 @@ vantage:
 
 # Standalone AutoQA on the Tillr Contracts
 
-> **Delivered copy.** This is `docs/design/tillr-autoqa.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-autoqa.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-autoqa.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-autoqa.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Iceboxed by the owner: the design is parked on [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox), neither abandoned nor accepted, and nothing below is being built. No AutoQA code exists: `rg -il autoqa tools -g '*.go'` finds only the code and tests that refuse the retired store vocabulary. The owner has ruled on nothing in this document: every row of its [ledger](#decision-ledger) is a designer's decision.
 
@@ -41,7 +41,7 @@ vantage:
 
 **Needs your ruling:** None while the design is iceboxed. [OQ-AQ2](#OQ-AQ2) is blocked until the owner picks the design up.
 
-**Reads with:** [item graphs](../reference/tillr-item-graphs.md) ([workflows](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), [producer-bound artifacts](../reference/tillr-item-graphs.md#producer-bound-artifacts) and [the workflow evaluator](../reference/tillr-item-graphs.md#workflow-evaluator)), [the judge and lifecycle](tillr-judge-and-lifecycle.md) (the judge contract, and `D-JL7`, which keeps AutoQA vocabulary out of the store), [board utilities](board-utilities.md) (the standalone utility boundaries), [tillr distribution](../reference/tillr-distribution.md) (the pack), and [the idea pipeline](tillr-idea-pipeline.md) (`derived_from` lineage).
+**Reads with:** [item graphs](../reference/tillr-item-graphs.md) ([workflows](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), [producer-bound artifacts](../reference/tillr-item-graphs.md#producer-bound-artifacts) and [the workflow evaluator](../reference/tillr-item-graphs.md#workflow-evaluator)), [the judge and lifecycle](../reference/tillr-judge-and-lifecycle.md) (the judge contract, and `D-JL7`, which keeps AutoQA vocabulary out of the store), [board utilities](../reference/board-utilities.md) (the standalone utility boundaries), [tillr distribution](../reference/tillr-distribution.md) (the pack), and [the idea pipeline](tillr-idea-pipeline.md) (`derived_from` lineage).
 
 **Words.** A **System Under Test (SUT)** is the program AutoQA probes; the first is tillr. A **workflow** is a tracked graph of nodes an item runs through, defined by [item graphs](../reference/tillr-item-graphs.md). An **evaluator slot** is the place in a workflow where a judge node sits. [The vocabulary](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md#5-the-words) defines item, node, judge, gate and lane.
 
@@ -53,10 +53,10 @@ vantage:
 
 | Capability | Where | Status |
 | :--- | :--- | :--- |
-| **Standalone queue, runner, and read UI** | `tools/tillr-{store,item,run,drain,gate,land,view}` ([board utilities](board-utilities.md)) | **Built.** Every binary takes explicit store, lane-root and record inputs, so AutoQA can drive a private `tillr` instance over `PATH`. |
+| **Standalone queue, runner, and read UI** | `tools/tillr-{store,item,run,drain,gate,land,view}` ([board utilities](../reference/board-utilities.md)) | **Built.** Every binary takes explicit store, lane-root and record inputs, so AutoQA can drive a private `tillr` instance over `PATH`. |
 | **Gate events and CLI faces** | [events.go](../../tillr-drain/drain/events.go), [tools/tillr-run/main.go](../../tillr-run/main.go), [change.go](../../tillr-gate/change.go) | **Built.** The drain publishes `boundary.check`, `gate.plan` and `gate.verdict`; `tillr-run exec` propagates the child's exit code; `tillr-gate change` and `tillr-run request` exist as CLI faces. |
 | **Fresh-store schema** | [tools/tillr-store/main.go](../../tillr-store/main.go) | **Built.** `tillr-store init` creates the full schema (`tools/tillr-store/init_schema_test.go`), so read-only faces exit `0` on a freshly initialized store. |
-| **Workflows and the evaluator slot** | [item graphs](../reference/tillr-item-graphs.md), [the judge and lifecycle](tillr-judge-and-lifecycle.md) | **Built.** Workflows supply `no_commit` read-only agent nodes, `command` nodes, typed run artifacts, and an evaluator step that declares the criterion classes it can judge in `judge_classes`. |
+| **Workflows and the evaluator slot** | [item graphs](../reference/tillr-item-graphs.md), [the judge and lifecycle](../reference/tillr-judge-and-lifecycle.md) | **Built.** Workflows supply `no_commit` read-only agent nodes, `command` nodes, typed run artifacts, and an evaluator step that declares the criterion classes it can judge in `judge_classes`. |
 | **AutoQA runner, idea refill, or bug dedup** | none | **Absent.** Every `autoqa` match under `tools/` is prose, a doc comment, or the code and tests that refuse the retired store vocabulary. |
 
 ### 1.2 What Refers to AutoQA Inside Tillr
@@ -97,14 +97,14 @@ AutoQA never shares a SQLite database, lane pool, or working tree with the Syste
 | Surface | AutoQA's private runtime (`$XDG_STATE_HOME/autoqa/<campaign>/`) | The SUT's live workspace |
 | :--- | :--- | :--- |
 | **Queue and execution store** | `state.db` (a `tillr` store holding `qa-probe` and `qa-confirm` items, selected workflows, and runs) plus `autoqa.db` (dedup signatures, surface saturation, precision ledger) | The SUT's `.tillr/state.db`: untouched during probing; written **only** when a confirmed bug is exported |
-| **Working tree and git refs** | Read-only SUT snapshot `<state_dir>/sut/<sut_sha>/` plus throwaway per-probe scratch directories | The live checkout and its trunk: **zero** reads or writes by QA lanes, so the drain's take boundary ([boundary.go](../../tillr-drain/drain/boundary.go)) never trips |
+| **Working tree and git refs** | Read-only SUT snapshot `<state_dir>/sut/<sut_sha>/` plus throwaway per-probe scratch directories | The live checkout and its trunk: **zero** reads or writes by QA lanes, so the drain's take boundary ([boundary.go](../../tillr-drain/internal/boundary/boundary.go)) never trips |
 | **Observability** | A separate `tillr view serve --store <state_dir>/state.db` instance showing probes and confirmations | The owner's `tillr view serve` stays clean of unconfirmed QA noise |
 
 **Store initialization.** `autoqa init` initializes `<state_dir>/state.db` with `tillr-store init`, which creates every table the read-only faces need.
 
 **Testing tillr with tillr, safely.** `autoqa target prepare --sut tillr --rev <sut_sha>` exports `<sut_sha>` with `git archive` and compiles the `tillr*` binaries once into `<state_dir>/sut-bin/<sut_sha>/` (digest-cached). Every probe receives that directory first on `PATH` and a fresh empty `XDG_STATE_HOME` inside its sandbox, so agents can corrupt scratch SQLite files, kill leases mid-transaction, and fuzz CLI envelopes with no path to the live checkout or its store.
 
-**Crossing into the SUT's store.** AutoQA is an ordinary client of the SUT's `tillr` store (`D-JL7` in [the judge and lifecycle](tillr-judge-and-lifecycle.md#decision-ledger)) and crosses through four faces:
+**Crossing into the SUT's store.** AutoQA is an ordinary client of the SUT's `tillr` store (`D-JL7` in [the judge and lifecycle](../reference/tillr-judge-and-lifecycle.md#decision-ledger)) and crosses through four faces:
 
 - `tillr item apply` to file a confirmed, deduplicated bug item. In the tree as built, sync from landed document blocks is the only intake for a repository's store, so whether a finding is filed by `tillr item apply` or as a document block is open as [OQ-FQ8](tillr-separable-parts.md#OQ-FQ8);
 - `tillr item verdict record` with `actor_kind: "mechanical"`, `actor: "autoqa/replay"` and `claim_class: "verification-only"`, when re-running a stored reproducer against a landed fix;
@@ -142,7 +142,7 @@ flowchart LR
 **Two parts of the funnel rest on things tillr does not have:**
 
 - **Child creation.** Neither `derived_from` edges nor creating a child item from a `no_commit` workflow is built; [the idea pipeline](tillr-idea-pipeline.md) designs the edge.
-- **A judge on a `no_commit` workflow.** The built evaluator route requires a workflow that completes on landing. This design asks for no exception to [the workflow rulebook](tillr-judge-and-lifecycle.md#rulebook-and-its-enforcement); how `qa-confirm@v1` meets it is unsettled.
+- **A judge on a `no_commit` workflow.** The built evaluator route requires a workflow that completes on landing. This design asks for no exception to [the workflow rulebook](../reference/tillr-judge-and-lifecycle.md#rulebook-and-its-enforcement); how `qa-confirm@v1` meets it is unsettled.
 
 Both workflows are static: AutoQA needs neither cycles nor graph proposals.
 
@@ -211,7 +211,7 @@ Every AutoQA reference inside tillr gets a ruling (`D-AQ7`). The last column is 
 | The pack handoff brief, [autoqa-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/tasks/autoqa-handoff.md) | **Delete.** | No: the file is in `yolo-packs/tillr/tasks/`. |
 | The tillr pack's description in [pack.json](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/pack.json) | **Keep the pack; delete the AutoQA text.** | No. |
 | A `tillr-autoqa` skill in the tillr pack | **Refuse.** The tillr pack ships only its own skills; AutoQA ships in a pack of its own. | Yes: the skill is not built, and [tillr distribution](../reference/tillr-distribution.md#the-autoqa-handoff-through-the-pack) states the rule. |
-| The AutoQA gap in the eight module READMEs | **Delete it** in one change that keeps [tests/tillr-docs.test.py](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py) passing, and regenerate the pack copy. | No: `rg -c 'AutoQA handoff skill is not shipped' tools/*/README.md` answers 1 for each of the eight. |
+| The AutoQA gap in the eight module READMEs | **Delete it** in one change that keeps [tools/tillr/tillrdocs](../../tillr/tillrdocs) passing, and regenerate the pack copy. | No: `rg -c 'AutoQA handoff skill is not shipped' tools/*/README.md` answers 1 for each of the eight. |
 | The general-purpose seams: gate events from the drain, exit-code propagation, `gate change` and `run request` | **Keep in tillr.** | Yes. |
 | The store's `autoqa` actor kind, `qa-verification` claim class and `autoqa` decider | **Retire from what can be written**, keeping old rows readable. | Yes: new writes are refused with the rule `actor-retired`. |
 

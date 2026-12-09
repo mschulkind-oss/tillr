@@ -3,12 +3,12 @@ title: "Landing principles — the durable rulings, and what enforces each"
 status: accepted
 stage: CURRENT
 tags: [tillr, landing, principles, rulings, library]
-summary: "Seventeen landing principles, each with the measurement it rests on, what enforces it, what does not, and the program it binds. A principle whose enforcement line says 'nothing' is a stated intent, not a rule."
+summary: "Eighteen landing principles, each with the measurement it rests on, what enforces it, what does not, and the program it binds. A principle whose enforcement line says 'nothing' is a stated intent, not a rule."
 ---
 
 # Landing principles
 
-> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 This is the library, not another ruling. Each entry is one durable principle, the measurement it
 rests on, **what enforces it**, what is not enforced, and a scope line naming the program it binds.
@@ -42,7 +42,8 @@ failure.
 *Enforced by:* [`tools/tillr-land`](../../tillr-land/). No refusal reason means "unverified":
 `Reasons()` in [`landing.go`](../../tillr-land/land/landing.go) is a closed set
 (`verdict-mismatch`, `verdict-failed`, `verdict-error`, `trunk-worktree-uncommitted`,
-`patch-rewind`, `patch-at-head`, `item-not-landable`, `trunk-rewritten`, `already-on-trunk`),
+`patch-rewind`, `patch-at-head`, `item-not-landable`, `trunk-rewritten`, `already-on-trunk`,
+`unchanged-tree`),
 pinned by `TestTheRefusalReasonsAreTheRegisteredSet` in
 [`conformance_test.go`](../../tillr-land/land/conformance_test.go). `squash-conflict`
 (`ResultSquashConflict`) is its own outcome, not a refusal. Refusals that are not about the
@@ -76,13 +77,18 @@ mechanism from the throughput side.
 
 The gate runs once. If the trunk moves during a gate, the already-gated change is re-applied onto
 the new tip and **landed without a second gate**, so throughput does not depend on the rate of
-incoming change.
+incoming change. Lanes run independently, landings must outpace them at ten lanes and again at
+twenty, and nothing a landing waits for may be shared between lanes except the squash itself
+(owner ruling [`D-GR2`](../reference/gate.md#D-GR2), 2026-11-15).
 
 *Basis:* re-gating on every trunk move makes landing a function of everyone else's velocity — the
 inverted polarity of principle 2. The owner's stated model is a protected branch that does not
-require candidates to be up to date before they merge.
+require candidates to be up to date before they merge, paired with the 2026-11-15 ruling
+[`D-GR2`](../reference/gate.md#D-GR2) that landings must outpace independent lanes at ten lanes
+and again at twenty.
 
-*Enforced by:* [`tools/tillr-land`](../../tillr-land/). The gate runs outside `land.lock`.
+*Enforced by:* [`tools/tillr-land`](../../tillr-land/) and [`tillr-drain`](../../tillr-drain/).
+The gate runs outside `land.lock`, and sibling gates enter without waiting on an in-flight gate.
 Under the lock, `Land` ([`landing.go`](../../tillr-land/land/landing.go)) calls `Trunk.Squash`
 to merge `base..head` onto `trunkBefore` through plumbing with no working tree, commits with the
 scope-checked `LandingIdentity` and the head's own message, and `Trunk.Move` advances the trunk
@@ -104,9 +110,17 @@ the verdict bound, `landed_tree` is the tree the trunk published.
 
 Pinned by `TestAMovedTrunkSquashesTheChangeOntoTheNewTip` and
 `TestASquashConflictIsRecordedAndPinsTheHead` in
-[`main_test.go`](../../tillr-land/main_test.go).
+[`main_test.go`](../../tillr-land/main_test.go), and at ten and twenty concurrent lanes by
+`TestTenLanesLandWithoutWaitingOnEachOther` and `TestTwentyLanesLandWithoutWaitingOnEachOther` in
+[`scale_test.go`](../../tillr-drain/drain/scale_test.go) (every sibling lands while the
+first lane's gate stays held open).
 
-*Scope:* **the landing transaction.**
+*Not enforced:* the scale tests enter at the candidate-examination seam with fixture gates and
+assert no wall-clock rate ([the gate check rules](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate-check-rules.md#a-check-asserts-what-was-recorded-never-elapsed-time));
+whether landings outpace real workers at ten and twenty lanes is observed from recorded gate and
+landing timings rather than gated by a test.
+
+*Scope:* **the landing transaction and the drain.**
 
 ## 4. Every outcome is state-changing
 
@@ -127,7 +141,7 @@ a defect by definition.
 Parks, provider failures, no-candidate lanes and machinery faults never consume an item's standing.
 The rule holds without a counter: a worker's ending is never counted, and numeric repair thresholds
 are rejected (owner ruling `D-JL10`, 2026-11-17, in
-[`tillr-judge-and-lifecycle.md`](tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
+[`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
 
 *Basis:* ten candidates sat with spent attempt budgets and none had a judged repair tree; four had
 spent the whole budget on provider failures.
@@ -148,7 +162,7 @@ Work that keeps failing escalates; it never stalls silently and never loops. Esc
 by an **identical repeat** or an explicit **named obstacle**, not by a number of attempts: neither
 worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL9` and `D-JL10`,
 2026-11-17, in the
-[judge and lifecycle decision ledger](tillr-judge-and-lifecycle.md#decision-ledger)).
+[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)).
 
 *Enforced by:* [`tillr-drain`](../../tillr-drain/). A refused worker run returns to its worker
 until an ending repeats an earlier ending of the same producer, cause and normalized evidence
@@ -262,7 +276,7 @@ retry, a design answer, or the recovery of a killed run. Infrastructure failures
 [recorded backend availability](../../tillr-drain/README.md#recorded-backend-availability).
 
 *Not enforced:* the failure fingerprint store, the fleet trip and the drain's own probes specified
-in [the cooldown-removal design](tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism).
+in [the failure-diagnosis design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-failure-diagnosis.md).
 
 *Scope:* **not lander-scoped.** The lander dispatches no lanes and keeps no retry state.
 
@@ -296,7 +310,7 @@ already ended.
   [`unlaunched_claim.go`](../../tillr-drain/drain/unlaunched_claim.go)).
 - **A design conflict awaiting an ended design run** is raised again for the design seat by how the
   run ended, never by a count
-  ([judge and lifecycle design, Section 4.3](tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9);
+  ([judge and lifecycle design, Section 4.3](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9);
   `settleUnansweredDesignRuns` in
   [`design_unanswered.go`](../../tillr-drain/drain/design_unanswered.go)).
 - **An interrupted triage run** is triaged again rather than sent to the owner
@@ -316,7 +330,7 @@ already ended.
 *Not enforced:* the gate's trunk-already-red replay cannot judge a fast-gate check id, so a design
 run refused for the trunk's sake returns to the design seat until the trunk is fixed. The remaining
 drain-side work is under
-[`D-JL14`](tillr-judge-and-lifecycle.md#47-offered-commits-own-candidate-lanes-unlaunched-claims-and-named-hold-movers-d-jl14).
+[`D-JL14`](../reference/tillr-judge-and-lifecycle.md#47-offered-commits-own-candidate-lanes-unlaunched-claims-and-named-hold-movers-d-jl14).
 
 *Scope:* **not lander-scoped.** This is the held-state half of
 [Section 11](#11-a-failure-is-diagnosed-not-waited-out): that section forbids waiting on time, this
@@ -334,18 +348,27 @@ and ad hoc commits must not break the drain.
 own rolling checkout appearing during their window.
 
 *Enforced by:* `CompareRunObserved` in
-[`boundary.go`](../../tillr-drain/drain/boundary.go). It convicts a write into a watched, idle
+[`boundary.go`](../../tillr-drain/internal/boundary/boundary.go). It convicts a write into a watched, idle
 sibling lane worktree, and the run's own lane worktree going away. It only observes a rogue ref
 inside tillr's namespaces, any other worktree's registration, and a main-checkout branch switch;
 observations go on the run's `boundary.check` event and the check stays clean. The
 [common deny-list](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md#51-the-work-and-its-statement) refuses a candidate whose
 committed change touches protected paths or item declarations. Pinned by
-`TestOrdinaryGitUseDuringARunNeverConvictsIt`.
+`TestOrdinaryGitUseDuringARunNeverConvictsIt`. For a hand-made commit on the trunk
+([`D-VO21`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md#D-VO21)), `HeavyRunner.RunAttempt` in
+[`heavy.go`](../../tillr-drain/heavyrun/heavy.go) judges the tree at the tip and advances
+`refs/tillr/green` when checks pass, `Loop.pushTipOnce` in
+[`remote_sync.go`](../../tillr-drain/drain/remote_sync.go) pushes without withholding, and
+each commit with no `landings` record is recorded once as a `drain.unrecorded-trunk-commit` event
+that holds no item, stops no proof, and raises no alarm. Pinned by
+`TestHandMadeTrunkCommitStillProvesGreen` in
+[`heavy_loop_test.go`](../../tillr-drain/drain/heavy_loop_test.go).
 
 *Not enforced:* a worker whose only escape lies outside the lanes is not stopped. A rogue ref or a
 stray worktree is named for an operator, and nothing acts on it.
 
-*Scope:* **not lander-scoped.** The lander never convicts a run.
+*Scope:* **not lander-scoped.** The lander never convicts a run; the trunk proof and the push are
+the loop's.
 
 ## 15. Land the smallest functional change
 
@@ -401,43 +424,178 @@ hand action.
 
 ## 17. Disable a flaky check, file its repair, and count it neither green nor blocking
 
-A check that both passes and fails on the same declared inputs is flaky. The response is to disable
-that check, file an item to re-enable that named check correctly, and keep it from blocking any
-unrelated candidate or holding the trunk red (owner ruling `D-GR21`, 2026-11-21, in
-[the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)).
+Under the owner's 2026-11-28 rulings ([`OQ-TPF1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF1),
+[`OQ-TPF2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2),
+[`OQ-TPF3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), amending `D-GR21` of 2026-11-21 in
+[the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)), a test that fails
+once in the trunk proof was disabled at once without rerun.
 
-Two consequences follow. A disabled check is excluded from the pass, remembered and fail counts and
-listed apart as `disabled`: the trunk is green because the check is not included, while the check
-itself is not green until its repair item lands. And the filed item names the disabled check and is
-done only when the check is back in the gate program and no longer contradicts itself.
+**Amended 2026-12-03** ([operating rulings §3.1](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)):
+Overnight evidence (2026-12-02/03) showed that unconditional single-failure disabling combined with
+after-merge-only Go testing let a single regression disable 100+ tests and spawn 52 duplicate fixers
+while advancing `refs/tillr/green`. Going forward: (1) changed-package unit/integration tests within
+the repository's pre-gate CPU budget run **pre-merge**, (2) **flakes are identified by judgment** —
+inspecting the failing test against the change at hand to determine that the change could not
+reasonably be responsible, just as a human would — across **pre-gate, post-gate, and implementation
+workers** (who may raise a flake claim with evidence), under a bounded blast-radius cap (`<= 3`
+failing tests per proof run) and global quarantine cap, and (3) change-caused or multi-test
+regressions refuse the candidate pre-gate or **auto-revert** the culprit landing post-gate instead
+of disabling tests, with fixers deduplicated by culprit commit.
+
+The listed test itself is still excluded from the pass, remembered and fail counts and reported
+apart as `disabled`, never `pass`. Its repair removes the entry from the tracked list and lands
+when the named test passes once (`"after the fix, we run it again, if it passes, that's good
+neough"`), going round the same loop again if it later fails again.
 
 *Basis:* teaching each consumer of check results about `disabled` separately produced a candidate of
 111 files that its verifier refused eleven times, because separate sites still credited a
-contradicted check green or turned `disabled` into `error`. One classifier is the remedy.
+contradicted check green or turned `disabled` into `error` (one classifier is the remedy); and on
+2026-11-27, whole-check contradiction disabling (`D-GR21`) saw `(fail, fail)` across two proof runs
+of `go-test-tillr-drain` on `50e065bc`, disabled nothing, and stalled `refs/tillr/green` all day.
 
-*Enforced by:* partly.
+*Enforced by:*
 
 - **One classifier.** Classification sites route through
   [`classify.go`](../../tillr/checkresult/classify.go) (`Classify`, `Aggregate`), guarded by
   `TestClassificationScanGoSites`, `TestClassificationScanDrainSites` and
-  [`classification-scan.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/classification-scan.test.py). `Aggregate` leaves
-  `disabled` out of both failing and unknown outcomes.
-- **Recorded episodes.** `tillr-gate classify` and `tillr-gate enable` persist a disabled marker on
-  an exact-fingerprint contradiction and keep answering `disabled` until `enable` clears it. The run
-  summary counts `disabled` apart
+  [`classification_scan_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/classification_scan_test.go). `Aggregate` leaves
+  `disabled` out of both failing and unknown outcomes, and the run summary counts `disabled` apart
   (`TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled`).
-- **Filed repair.** `sweepDisabledMarkers` in
-  [`flaky_repair.go`](../../tillr-drain/drain/flaky_repair.go) files a `flaky-<check-id>` item
-  to re-enable the check, deduplicated while open, and runs `tillr-gate enable` once it lands.
+- **Tracked disabled list and exclusion.** Disabled leaf Go test selectors
+  (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
+  outside subtests; [`OQ-TPF2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A) and whole check ids live in `[gate] disabled_tests`
+  ([`tools/gate/disabled-tests.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/disabled-tests.json) here;
+  [`disabledtests.go`](../../tillr/disabledtests/disabledtests.go)), validated by
+  [`tools/gate/checks/disabled-tests.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/disabled-tests.json).
+  `tillr-gate shards`, `tillr-gate go-affected` (unioning worktree and trunk tip),
+  `tillr-gate disabled-args` (used by `.justfile`'s `test` recipe), and `tillr-gate` whole-check
+  planning exclude listed entries; `landDisabledTests` in
+  [`heavy_revert.go`](../../tillr-drain/drain/heavy_revert.go) lands the disabling commit on
+  the trunk tip (`disable-main-`); and `tillr-gate enable` removes an entry from a worktree's list.
+- **Mechanic job, sync, one-pass repair gate, and status views.** Each proof run with disabled
+  tests or an unpinnable failure files one repair job (`fixer-main-<tip12>` via
+  [`tools/tillr-drain/internal/mechanicjob`](../../tillr-drain/internal/mechanicjob/));
+  `tillr item sync` queues one `repair-disabled-*` job per uncovered entry at `HEAD`;
+  `settleRepairGate` in [`fixer_gate.go`](../../tillr-drain/drain/fixer_gate.go) refuses
+  absent or skipped tests and accepts a removal on one pass (`-count=1`); and `tillr-drain`
+  (`heavyStatusLine`, `reportHeavyRun`) and `tillr-view` (`status`, `GET /api/v1/disabled-tests`,
+  and the Trunk screen) report listed entries and their covering items.
 
-*Not enforced:* live `tillr-gate run` still marks a contradicted check `flaky` in `annotateMemory`
-([`memory.go`](../../tillr-gate/memory.go)) and executes it, and the drain does not pass
-`--prove-disabled` when gating a repair candidate (`rg -n 'prove-disabled' tools/tillr-drain`
-returns nothing). The remaining slices are in
-[the classification inventory](../reference/gate.md#result-classification).
+*Not enforced:* `SeatMechanic` ([`tillr-mechanic-escalation.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-mechanic-escalation.md))
+and structured `test_selection` (`D-TRA6` in [`test-runner-adapters.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/test-runner-adapters.md))
+are not yet built, so proof and sync repairs currently file on the trunk fixer/build seat
+(`fixer-main-<tip12>` / `repair-disabled-<hash12>`) and match selectors by text and id.
 
-*Scope:* **not lander-scoped.** It binds `tillr-gate`, `tillr-drain` and `tillr-loop`. The lander
-reads only the top-level `gate.verdict` result and keeps no check state.
+*Scope:* **not lander-scoped.** It binds `tillr-gate`, `tillr-drain`, `tillr-item`, `tillr-view` and
+`tillr-loop`. The lander reads only the top-level `gate.verdict` result and keeps no check state.
+
+## 18. A passing verifier judgment survives a clean loop rebase; the gate runs once on the rebased tree
+
+When `tillr-drain` mechanically rebases an already-verified candidate onto a newer trunk before the
+gate (`Loop.preRebaseRepairedTrunk` in [`trunk_repair.go`](../../tillr-drain/drain/trunk_repair.go),
+or `Loop.repairMirrorOnlyConflict` in [`conflict.go`](../../tillr-drain/drain/conflict.go) when
+only derived pack-mirror paths conflicted) and the three-way merge resolves with no non-mirror hunk
+conflict, a completed passing `JudgeReceipt` (`len(receipt.Raw) > 0`, `Outcome == "pass"`) carries
+over without running another verifier; **only the gate** runs on the rebased `(new_base, prepared_tree)`.
+A verifier runs again only when no completed passing receipt exists yet (`len(receipt.Raw) == 0`),
+when a non-mirror conflict sends the candidate to `conflictFix` (`-cfix`) where a worker commits a
+new resolution ([`D-DR8`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-diff-review.md#D-DR8)), or when `item.CheckJudge` in
+[`judge.go`](../../tillr-item/item/judge.go) refuses a changed `CriterionHash`,
+`EvaluatorBinding`, or `AmendmentID`. This entry is a designer's decision from an operator request
+of 2026-11-30 ([`D-VJR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+[`D-VJR2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-verifier-judgment-across-rebase.md#D-VJR2)), which the owner may overturn.
+
+- **Which evidence runs again (comparing the three alternatives against [Section 2](#2-re-application-preserves-the-change-not-the-patch) and [Section 3](#3-gate-what-will-be-the-tip-once)).**
+  1. *The gate only (chosen).* `Trunk.Squash` in [`trunk.go`](../../tillr-land/land/trunk.go)
+     already re-applies `base_sha..head_sha` onto a moved trunk after the gate (`landed_tree !=
+     gated_tree`) with neither a second gate nor a second verifier
+     ([`D-JL28`](../reference/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)). Performing
+     that same conflict-free three-way merge *before* the gate preserves the worker's authored
+     change ([Section 2](#2-re-application-preserves-the-change-not-the-patch)) and is strictly
+     stronger than post-gate `Trunk.Squash`, because the gate then checks compilation, types,
+     contracts, and affected tests on the combined tree. Because `preRebaseRepairedTrunk` runs
+     before the gate starts on an ungated candidate, the gate still runs once on what will be the
+     tip ([Section 3](#3-gate-what-will-be-the-tip-once), [`D-GR2`](../reference/gate.md#D-GR2)),
+     and verifier spend stays one run per authored candidate ([Section 5](#5-only-verdicts-charge),
+     [`D-SPS8`](../reference/tillr-shared-path-serialization.md#D-SPS8)).
+  2. *The verifier when the rebase changed files the candidate touches; the gate always (rejected).*
+     Fails [Section 2](#2-re-application-preserves-the-change-not-the-patch) and
+     [Section 3](#3-gate-what-will-be-the-tip-once). [Section 2](#2-re-application-preserves-the-change-not-the-patch)
+     exists because sibling commits in shared files change replayed diffs and blob hashes without
+     conflicting with the candidate's hunks; on contested files such as
+     [`loop.go`](../../tillr-drain/drain/loop.go), `Trunk.Squash` merges disjoint hunks after
+     the gate with no second verifier, so demanding a second verifier when the merge happens before
+     the gate penalizes shared-file traffic and holds higher-placed contenders out. Conversely, a
+     semantic regression from a trunk repair commonly crosses file boundaries (`callee.go` vs.
+     `caller.go`), where path overlap does not fire and the gate on `(new_base, prepared_tree)`
+     catches the break.
+  3. *The verifier always (rejected).* Fails
+     [Section 2](#2-re-application-preserves-the-change-not-the-patch),
+     [Section 3](#3-gate-what-will-be-the-tip-once) ([`D-GR2`](../reference/gate.md#D-GR2)),
+     [Section 4](#4-every-outcome-is-state-changing), [Section 5](#5-only-verdicts-charge),
+     [Section 6](#6-a-budget-escalates-it-does-not-loop) (`D-JL9`, `D-JL10`), and
+     [Section 11](#11-a-failure-is-diagnosed-not-waited-out): every trunk repair newer than
+     `BaseSHA` discards the passing receipt and spends ~30.5 minutes on a `-fresh` verifier run for
+     an unchanged authored change, letting further trunk repairs trigger additional rebases and
+     re-judgments before the candidate reaches the gate.
+- **Recorded binding and check sites.** `JudgeReceipt` records `JudgedBase` (`B_0`, the candidate
+  `BaseSHA` when judged) alongside immutable `Options.Head` (`H_0`) and `Options.Tree` (`T_0`),
+  pins `H_0` at `refs/tillr/runs/<judge_run_id>` (and pre-rebase `HeadSHA` at
+  `refs/tillr/runs/<run_id>`), and retains `Candidate.RebasedFromHead = H_0` across chained clean
+  rebases. Carry-over never compares `git patch-id` ("the candidate's own diff is unchanged"), which
+  breaks on nearby context edits ([Section 2](#2-re-application-preserves-the-change-not-the-patch));
+  instead, `joinmerge.RebasePreservesTree` in
+  [`tools/tillr-drain/internal/joinmerge/`](../../tillr-drain/internal/joinmerge/) checks
+  against the object store in `l.cfg.Root` that `B_0` is an ancestor of `H_0` and `c.BaseSHA`
+  (`B_k`), `B_k` is an ancestor of `workerHead` (`c.WorkerHeadSHA` if non-empty, else `c.HeadSHA`),
+  and conflict-free three-way `git merge-tree --write-tree` re-application of `B_0..H_0` onto `B_k`
+  equals `workerHead^{tree}` (modulo `boundary.PackMirrorModule` paths matching `B_k^{tree}`). Three
+  sites enforce that binding alongside `item.CheckJudge` (called with immutable `H_0` and `T_0`):
+  `Loop.judgeCandidate` in [`judge.go`](../../tillr-drain/drain/judge.go) before the gate,
+  `Loop.checkJudgeForLanding` in [`judge_landing.go`](../../tillr-drain/drain/judge_landing.go)
+  before `tillr-land`, and `bindSavedJudge` / `Loop.recordLandedJudge` in
+  [`judge.go`](../../tillr-drain/drain/judge.go) (including `recoverJudgePublication`) when
+  recording `item.verdict` with `evaluated_head: H_0`, `evaluated_tree: T_0`, and
+  `landed: [trunk_after]`.
+- **Bounding re-judgments against trunk-repair starvation.** If judgment did not carry over, every
+  candidate bound would break settled rulings: a numeric re-judgment cap breaks
+  [Section 1](#1-a-refusal-must-be-a-verdict), [Section 5](#5-only-verdicts-charge), and
+  [Section 6](#6-a-budget-escalates-it-does-not-loop) (`D-JL9`, `D-JL10`) whether it waives review
+  or parks valid work; skipping the rebase gates against a known-red base; and holding trunk repairs
+  behind an ordinary verifier breaks [Section 3](#3-gate-what-will-be-the-tip-once) and
+  [Section 9](#9-fix-the-machinery-never-hand-carry-the-work). Under carry-over, clean loop rebases
+  cause **zero** re-judgments regardless of trunk repair frequency, and genuine non-mirror merge
+  conflicts routed to `conflictFix` (`-cfix`) remain bounded without a counter by `D-JL12` in
+  [`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#decision-ledger) (a second
+  identical conflict restarts from trunk, and a further identical conflict parks for the operator).
+
+*Basis:* in the keeper session log of 2026-11-30, `pre-rebased <item> onto <tip> before gate`
+appeared 266 times and `re-judging <item> after pre-gate rebase` appeared 100 times. One candidate
+(the authority-refs slice of the namespace-confinement fix) passed its verifier, was rebased and
+re-judged, passed again, and was rebased and re-judged a second time within roughly 45 minutes
+because two trunk repairs landed in that window, holding
+[`loop.go`](../../tillr-drain/drain/loop.go) throughout while three higher-placed items waited
+on that path. In the 24 hours before 6:40 AM US Eastern on 2026-11-30, the store recorded 46
+`-fresh` verifier runs costing $43.53 and averaging 30.5 minutes (including `-fresh` runs started
+for other reasons; the re-judgment share is not separated).
+
+*Enforced by:* `d90a0b77` (`RebasePreservesTree` and `InferPreUpgradeJudgedBase` in
+[`tools/tillr-drain/internal/joinmerge/rebase_preserves.go`](../../tillr-drain/internal/joinmerge/rebase_preserves.go)
+with tests in [`rebase_preserves_test.go`](../../tillr-drain/internal/joinmerge/rebase_preserves_test.go))
+and `d24bb8f0` (`JudgeReceipt.JudgedBase`, Git run pins, completed-receipt carry-over in
+`Loop.judgeCandidate` including `repairMirrorOnlyConflict` and `candidateReviewBackendHold` in
+[`settle_judge.go`](../../tillr-drain/drain/settle_judge.go), and `RebasePreservesTree`
+enforcement in `Loop.checkJudgeForLanding`, `bindSavedJudge`, and `Loop.recordLandedJudge`
+including `recoverJudgePublication`, in [`judge.go`](../../tillr-drain/drain/judge.go),
+[`judge_landing.go`](../../tillr-drain/drain/judge_landing.go),
+[`trunk_repair.go`](../../tillr-drain/drain/trunk_repair.go), and
+[`trunk_repair_test.go`](../../tillr-drain/drain/trunk_repair_test.go)).
+
+*Not enforced:* none.
+
+*Scope:* **not lander-scoped.** It binds `tillr-drain`'s pre-gate rebase, verify, pre-landing, and
+landing-verdict publication steps; `tillr-land` continues to enforce `gate.verdict` on
+`(base_sha, head_sha^{tree})` and three-way squash onto `trunk_before`.
 
 ---
 

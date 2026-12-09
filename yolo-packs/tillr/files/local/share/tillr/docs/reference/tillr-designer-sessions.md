@@ -13,7 +13,7 @@ covers:
   - tools/tillr-drain/drain/comment_observatory.go
   - tools/tillr-drain/drain/designer.go
   - tools/tillr-drain/drain/designer_compaction.go
-  - tools/tillr-run/backends/pi/compact
+  - tools/tillr-run/pihelper/compact.go
   - tools/tillr-view/designers.go
   - tools/tillr-view/comment_intake.go
   - tools/tillr-view/web/src/components/Designers.tsx
@@ -23,13 +23,13 @@ related:
   - ./observatory-redesign.md
   - ./observatory-actions.md
   - ./tillr-item-states.md
-  - ../design/tillr-review-comments.md
+  - ./tillr-review-comments.md
   - ../tillr/decision-provenance-review.md
 ---
 
 # Designer Sessions and Review Comments
 
-> **Delivered copy.** This is `docs/reference/tillr-designer-sessions.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-designer-sessions.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 by reading the code named in `covers`.
 UNMEASURED: whether a resumed session answers a comment better than a new one
@@ -40,8 +40,9 @@ has not been measured beyond the cost comparison in
 observatory's pages and waiting classes),
 [observatory-actions.md](observatory-actions.md) (idea intake and queue
 placement), [tillr-item-states.md](tillr-item-states.md) (item states), and
-[tillr-review-comments.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-comments.md) (a proposed
-comment command that needs no Vantage server).
+[tillr-review-comments.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-review-comments.md) (the Vantage-free
+`tillr item comment` relay, FIFO `comment` track, `ReviewAdapter` seam, and
+canonical post-save reply receipts).
 
 ---
 
@@ -98,7 +99,7 @@ Vantage review API ──► automatic intake / `tillr item comments take`
 | `tools/tillr/settings` | Parses the `[comments]` table of `.tillr.toml` |
 | `tools/tillr-item` | Reads Vantage's review endpoint, selects quiet unanswered comments, computes the batch's fence, and writes the batch and its item |
 | `tools/tillr-drain` | Polls Vantage, holds dependent items, routes desks, chooses, compacts and records designer sessions, checks replies, and delivers them after landing |
-| `tools/tillr-run/backends/pi/compact` | Compacts an expired Pi session in place and reports token counts and spend |
+| `tillr-run pi-compact` | Compacts an expired Pi session in place and reports token counts and spend |
 | `tools/tillr-view` | Serves designer sessions and comment batches read-only |
 
 ---

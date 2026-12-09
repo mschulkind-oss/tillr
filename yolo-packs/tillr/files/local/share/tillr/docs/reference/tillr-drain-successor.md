@@ -24,7 +24,7 @@ tags:
   - reference
 summary: "How tillr-drain advances the queue: a pure per-item successor function, derived positions, clock-free identities, compare-and-swap application, asynchronous settlement, store-counted generations, and a trigger-driven loop."
 depends-on:
-  - ../design/board-utilities.md
+  - ./board-utilities.md
   - ../design/landing-principles.md
   - ../design/momentum-principle.md
   - ./tillr-build-commit.md
@@ -34,7 +34,7 @@ vantage:
 
 # Drain Pass and Successor Reference
 
-> **Delivered copy.** This is `docs/reference/tillr-drain-successor.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-drain-successor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-drain-successor.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-drain-successor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 by reading the code named in `covers`.
 UNMEASURED: the Go suites test replay-invariant identities, zero-write empty

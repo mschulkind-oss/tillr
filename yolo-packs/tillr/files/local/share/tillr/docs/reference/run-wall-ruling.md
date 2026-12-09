@@ -21,7 +21,7 @@ summary: "No backend sets a run wall by default. A lease may be unbounded (timeo
 
 # The run wall: none by default, and a committed candidate is judged before wall status
 
-> **Delivered copy.** This is `docs/reference/run-wall-ruling.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/run-wall-ruling.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/run-wall-ruling.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/run-wall-ruling.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree. `D-RW1` to `D-RW4` are the designer's
 decisions; the owner may overturn any of them.
@@ -72,7 +72,7 @@ work from the start on a second backend and count against that backend.
      in `tools/tillr-run/run/lease.go`. A `NULL`-deadline lease is skipped by that reaper,
      the loop stops with `lanes-leased` naming `tillr run release <lane>`, and
      `ReleaseLane` frees it (`D-UT17` in the
-     [utilities design's decision ledger](../design/board-utilities.md#14-decision-ledger)).
+     [utilities reference's rationale](board-utilities.md#why-its-this-way)).
   4. *A stalled network stream inside a harness:* a wall on total duration cannot tell a
      stalled socket from a long stretch of thinking. An idle timeout belongs on one read
      inside the harness, never on the run.

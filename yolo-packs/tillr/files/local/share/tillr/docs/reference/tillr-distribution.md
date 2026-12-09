@@ -1,40 +1,40 @@
 ---
-title: "Distribution: one source-built pack with eight PATH binaries"
+title: "Distribution: one source-built pack with eleven PATH binaries"
 status: accepted
 stage: CURRENT
-verified: 2026-11-24
+verified: 2026-11-25
 covers:
   - yolo-packs/tillr/pack.json
   - yolo-packs/tillr/skills/
-  - tests/pack-sync.test.py
-  - tests/tillr-docs.test.py
+  - tools/tillr/packsync/
+  - tools/tillr/tillrdocs/
 tags: [tillr, pack, distribution, documentation, reference]
-summary: "tillr is distributed through one pack in a source-plus-launcher pattern: the module source is mirrored into the pack, eight program entries on PATH each build and cache one binary from that source, and documentation is split into three layers where --help alone owns flags."
+summary: "tillr is distributed through one pack in a source-plus-launcher pattern: the module source is mirrored into the pack, eleven program entries on PATH each build and cache one binary from that source, and documentation is split into three layers where --help alone owns flags."
 ---
 
-# Distribution: one source-built pack with eight `PATH` binaries
+# Distribution: one source-built pack with eleven `PATH` binaries
 
-> **Delivered copy.** This is `docs/reference/tillr-distribution.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-distribution.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** Verified 2026-11-24 against the tree. UNMEASURED here: the checks that hold it true are [`tests/pack-sync.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/pack-sync.test.py) (the mirror and the launchers) and [`tests/tillr-docs.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py) (the documentation split).
+**Status:** Verified 2026-11-25 against the tree. UNMEASURED here: the checks that hold it true are [`tools/tillr/packsync`](../../tillr/packsync) (the mirror and the launchers) and [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) (the documentation split).
 
-`tillr` is distributed through one pack, [`yolo-packs/tillr`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/pack.json), in a **source-plus-launcher** pattern: the module source is mirrored into the pack, eight `program` entries on `PATH` each build and cache one binary from that source, and documentation is split into three layers where `--help` alone owns flags.
+`tillr` is distributed through one pack, [`yolo-packs/tillr`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/pack.json), in a **source-plus-launcher** pattern: the module source is mirrored into the pack, eleven `program` entries on `PATH` each build and cache one binary from that source, and documentation is split into three layers where `--help` alone owns flags.
 
 | Component | Lives in |
 | :--- | :--- |
-| Pack declaration: eight `program` launchers, one `files` tree, the skills | [`yolo-packs/tillr`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/pack.json) |
+| Pack declaration: eleven `program` launchers, one `files` tree, the skills | [`yolo-packs/tillr`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/pack.json) |
 | Module source and its mirror | [`tools/`](https://github.com/mschulkind-oss/tillr/blob/main/tools), copied by `just pack-sync` to `yolo-packs/tillr/files/` |
-| Mirror and launcher check | [`tests/pack-sync.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/pack-sync.test.py) |
-| Documentation split check | [`tests/tillr-docs.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py) |
+| Mirror and launcher check | [`tools/tillr/packsync`](../../tillr/packsync) |
+| Documentation split check | [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) |
 | Loop composition skill | [`tillr-operating`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/skills/tillr-operating/SKILL.md) |
 
-**Cost.** The module source exists twice: under [`tools/`](https://github.com/mschulkind-oss/tillr/blob/main/tools) and, mirrored by `just pack-sync`, under [`yolo-packs/`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs). Eight `program` entries put eight launchers in `~/.local/bin/`.
+**Cost.** The module source exists twice: under [`tools/`](https://github.com/mschulkind-oss/tillr/blob/main/tools) and, mirrored by `just pack-sync`, under [`yolo-packs/`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs). Eleven `program` entries put eleven launchers in `~/.local/bin/`.
 
 ---
 
-## One pack, eight programs, and what `PATH` sees
+## Pack programs on `PATH`
 
-One pack at `yolo-packs/tillr` named `tillr` declares **eight `program` contributions** (the umbrella dispatcher `tillr` plus the seven standalone `tillr-<noun>` binaries), **one `files` contribution**, and **one `skills` contribution**.
+One pack at `yolo-packs/tillr` named `tillr` declares **eleven `program` contributions** (the umbrella dispatcher `tillr`, nine standalone `tillr-<noun>` binaries, and the `tillr-loop` Git-landing hook program), **one `files` contribution**, and **one `skills` contribution**.
 
 | Module directory | Binary on `PATH` |
 | :--- | :--- |
@@ -44,13 +44,17 @@ One pack at `yolo-packs/tillr` named `tillr` declares **eight `program` contribu
 | [`tools/tillr-gate`](../../tillr-gate) | `tillr-gate` |
 | [`tools/tillr-item`](../../tillr-item) | `tillr-item` |
 | [`tools/tillr-land`](../../tillr-land) | `tillr-land` |
+| [`tools/tillr-loop`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop) | `tillr-loop` |
+| [`tools/tillr-roll`](../../tillr-roll) | *(none: source-only rolling-release helper)* |
 | [`tools/tillr-run`](../../tillr-run) | `tillr-run` |
 | [`tools/tillr-store`](../../tillr-store) | `tillr-store` |
+| [`tools/tillr-trace`](../../tillr-trace) | `tillr-trace` |
 | [`tools/tillr-view`](../../tillr-view) | `tillr-view` |
+| [`tools/tillr-watch`](../../tillr-watch) | `tillr-watch` |
 
 Each binary's `--help` owns its face list; this document does not enumerate faces.
 
-Three constraints force eight `program` declarations rather than a single `tillr` entry:
+Three constraints require separate `program` declarations rather than a single `tillr` entry:
 
 1. **The dispatcher resolves its siblings through `PATH`.** [`tools/tillr-cli`](../../tillr-cli) refuses a noun whose `tillr-<noun>` binary is not on `PATH`.
 2. **`yolo` owns `~/.local/bin` by declaration.** `yolo` refuses a `files` contribution into `~/.local/bin`; every executable on `PATH` is a `program` contribution (`via: "pack"`).
@@ -62,8 +66,8 @@ Three constraints force eight `program` declarations rather than a single `tillr
 
 The pack delivers source as `files`, and each `program` is a launcher that builds and caches its binary.
 
-- **Source delivery (`files`):** `just pack-sync` copies the module directories named in `MODULES` of [`tests/pack-sync.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/pack-sync.test.py) into the pack's `files/local/share/tillr/<module>/`, which `yolo` renders to `~/.local/share/tillr/<module>/`. That test guards the copy against drift. [`tools/tillr`](../../tillr) is part of the tree because the binary modules resolve the shared library through relative `replace` paths in `go.mod`.
-- **Launcher mechanics (`program`):** The eight launchers are one body that differs in two assignments: the binary's name and its module (`tillr` builds from `tillr-cli`; `tillr-<noun>` builds from the module of the same name). The launcher never changes its own working directory (`go build` runs in a subshell) and ends with `exec`, so a store named relative to the caller's directory resolves in the caller's repository.
+- **Source delivery (`files`):** `just pack-sync` copies the module directories named in `Modules` of [`tools/tillr/packsync/packsync.go`](../../tillr/packsync/packsync.go) into the pack's `files/local/share/tillr/<module>/`, which `yolo` renders to `~/.local/share/tillr/<module>/`. That test guards the copy against drift. [`tools/tillr`](../../tillr) is part of the tree because the binary modules resolve the shared library through relative `replace` paths in `go.mod`.
+- **Launcher mechanics (`program`):** The launchers share one body that differs in two assignments: the binary's name and its module (`tillr` builds from `tillr-cli`; `tillr-<noun>` builds from the module of the same name). The launcher never changes its own working directory (`go build` runs in a subshell) and ends with `exec`, so a store named relative to the caller's directory resolves in the caller's repository.
 - **Warm cache fast path:** A `current-<bin>-<root-hash>` symlink under `${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin/` names the last build. On each call the launcher checks whether any non-test `.go`, `go.mod` or `go.sum` file anywhere under the source root is newer than the symlink. When nothing is newer it `exec`s the cached binary with no `go` invocation.
 - **A source change mid-session:** When a file under the source root becomes newer, the next call hashes every non-test `.go`, `go.mod` and `go.sum` file of the whole tree into a digest, builds `<bin>-<digest>` with `CGO_ENABLED=0` to a temporary name, moves it into place (or drops it when a concurrent caller won the race), repoints the symlink, and `exec`s it. In-flight processes keep the binary they loaded.
 - **A machine with no Go toolchain:**
@@ -89,7 +93,7 @@ Every fact about `tillr` has one home across three layers:
 ### The rule that prevents disagreement (One-Home Rule + Mechanical Gate)
 
 1. **Prose cites `<bin> <face> --help` instead of listing flags.** Neither a module `README.md` nor the composition skill states flag names beyond the bare `<bin> <face>` verb needed to show control flow.
-2. **Mechanical `--help` conformance check.** [`tests/tillr-docs.test.py`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py) extracts every `tillr` and `tillr-<noun>` invocation from the module `README.md` files and the skill, runs the binary built from the tree with `--help`, and fails when a documented noun or face does not exist or when a document carries a flag table (a table whose header names a flag, or an option-list line).
+2. **Mechanical `--help` conformance check.** [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) extracts every `tillr` and `tillr-<noun>` invocation from the module `README.md` files and the skill, runs the binary built from the tree with `--help`, and fails when a documented noun or face does not exist or when a document carries a flag table (a table whose header names a flag, or an option-list line).
 
 ### How a reader knows which is current — and what is unfinished
 
@@ -140,7 +144,7 @@ The pack ships identical source, launchers and skills on every machine, and carr
 | **Docs drifting from `--help`** | Flags are banned from `README` and skill files ([the documentation split](#documentation-split-and-the-honesty-rule)); the documentation test checks every documented `tillr* <face>` call against live `--help` output and rejects flag tables. |
 | **Launcher breaks without a Go toolchain** | The warm path uses only file tests and no `go` call; a cold cache without `go` exits `1` naming the missing digest and toolchain ([Build and delivery](#build-and-delivery)), and the launcher never runs at jail startup. |
 | **The pack runs `tillr` in a repository that did not ask for it** | No `briefing` and no configuration overlay runs `tillr`; the pack only puts the binaries and skills in reach. |
-| **An edit to one module leaves another module's binary stale** | The fast-path check and the digest both walk the whole source tree ([Build and delivery](#build-and-delivery)), so any source change invalidates all eight cached binaries on their next call. |
+| **An edit to one module leaves another module's binary stale** | The fast-path check and the digest both walk the whole source tree ([Build and delivery](#build-and-delivery)), so any source change invalidates all cached binaries on their next call. |
 
 ---
 

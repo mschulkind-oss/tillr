@@ -18,7 +18,7 @@ summary: "How the tillr observatory answers operator questions across linked ent
 
 # Tillr observatory — linked entity pages, read faces, and truthfulness contract
 
-> **Delivered copy.** This is `docs/reference/observatory-redesign.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-redesign.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/observatory-redesign.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-redesign.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree for the route table, the navigation links, the
 CLI face list, the HTTP route list, the waiting classes and the
@@ -161,6 +161,54 @@ Keyboard controls belong to the surface that mounts them:
 - **Span waterfall, when its axis has focus:** `+` / `=` zoom in, `-` zooms out, the arrow keys
   pan, `f` resets to the recorded bounds.
 - **Idea dialog:** `Ctrl+Enter` submits and `Escape` closes without discarding the draft.
+
+---
+
+## Agent-managed hosting and yolo jail port forwarding
+
+An agent running inside a yolo jail can start and expose the Observatory directly from the
+installed `bin` directory (`just tillr-build`) or the pack launcher (`tillr-view` on `PATH`
+under `~/.local/bin/tillr-view`, which exports `TILLR_LAUNCHER` so `LauncherCandidate` resolves
+newly rolled binaries across in-place restarts):
+
+```sh
+tillr-view serve --addr 0.0.0.0:4318 --store <path> --root <path> --policy <path> --write
+```
+
+- **Binding and origin checks:** In a yolo jail's bridged network, `127.0.0.1` is reachable only
+  inside the container. Binding `--addr 0.0.0.0:4318` exposes the listener on the container's
+  forwarded port, while `wsOriginAllowed` continues to accept loopback browser `Origin` headers
+  (`localhost` or `127.0.0.1` on any forwarded host port). `--write` enables idea intake and
+  queue placement delegated to `tillr-item` while keeping `tillr-view`'s store handle read-only.
+- **Host port publishing via `yolo-jail.toml`:** Add the port mapping to the workspace
+  `yolo-jail.toml` (`$YOLO_HOST_DIR/yolo-jail.toml` on the host, `/workspace/yolo-jail.toml`
+  inside the jail):
+
+  ```toml
+  [machine]
+  ports = [{ host = 4318, jail = 4318 }]
+  ```
+
+  When running multiple jails simultaneously, keep `jail = 4318` inside each jail and choose a
+  distinct `host` port per jail (for example `4318`, `4319`, `4320`). Apply the configuration and
+  relaunch the jail (`yolo config apply` and `yolo stop` on the host, then relaunch).
+- **Verifying reachability:** Confirm the API answers inside the jail with
+  `curl -sf http://127.0.0.1:4318/api/v1/snapshot`, then open `http://localhost:<host-port>`
+  (for example `http://localhost:4318`) from the host browser.
+- **Live updates and binary/UI rolls without a filesystem watcher:**
+  - *Live store updates:* `GET /api/v1/ws` subscribes to the local notification socket
+    (`tillr notify serve`) with `--fallback-poll` reconciliation (`15s` connected, `1s`
+    disconnected) and automatic browser reconnect (while `lanes` keeps polling).
+  - *Post-landing binary and UI rolls:* Under
+    [`tillr-restart.md`](tillr-restart.md#why-its-this-way) (`D-RT2`, `D-RT5`), neither
+    `tillr-drain loop` nor `tillr-view serve` runs a filesystem watcher or hot reload. When a
+    landing touches `roll.paths` and `roll.command` (`just tillr-roll --no-request`) installs
+    new binaries with embedded front-end assets, `tillr-drain loop` files a
+    `drain.restart-request` event for role `view` (after `drain` on schema upgrades).
+    `tillr-view serve` polls the store every `250ms`, validates the candidate binary with
+    `<args> --check`, closes WebSocket connections, shuts down within `30s`, and replaces itself
+    in place via `syscall.Exec`; the browser's WebSocket reconnects automatically. Manual rolls
+    or standalone restarts use `just tillr-roll` or `tillr-view restart --store <path> --wait`.
 
 ---
 
@@ -325,7 +373,7 @@ The observatory excludes:
 
 - **Store or git writes from the server.** Only `--write` enables the two `tillr-item` child
   process actions.
-- **Authentication.** `tillr-view serve` binds to loopback and checks loopback origins.
+- **Authentication.** `tillr-view serve` defaults to loopback (`127.0.0.1:4318`) and checks loopback origins (including loopback host ports forwarded to `--addr 0.0.0.0:4318` in a yolo jail).
 - **In-app Markdown rendering.** Documents stay in Vantage; the item page shows frontmatter,
   question counts and a link.
 - **Dollar cost or burn-rate projections** ([Icebox](../tillr/roadmap.md#icebox)).

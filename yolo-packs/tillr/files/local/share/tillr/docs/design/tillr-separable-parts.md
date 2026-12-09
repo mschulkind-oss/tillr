@@ -1,33 +1,45 @@
 ---
 title: "What tillr promises a consumer, what it changes for one, and what it will not change"
-status: in-review
-stage: DESIGN
-updated: 2026-11-24
+status: accepted
+stage: BUILT
+updated: 2026-12-03
 tags:
   - tillr
   - design
   - store
   - boundaries
-summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr."
-next: "The owner reviews the designer's decisions D-FQ1 to D-FQ5. P2, P3, P4 and P6 are not built. OQ-FQ7 and OQ-FQ8 stay blocked until a consumer needs them."
+summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr. All five unheld companion-plan tasks (s1 through s5 in tillr-separable-parts-plan.md: P3, P2, P4, the remaining D-FQ3 output/receipt surfaces, and P6) have landed on HEAD (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051) while OQ-FQ7 and OQ-FQ8 remain blocked on AutoQA leaving the Icebox."
+next: "None for unheld consumer work — tasks s1 through s5 in tillr-separable-parts-plan.md have landed (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051); OQ-FQ7 and OQ-FQ8 stay blocked until AutoQA leaves the Icebox."
 depends-on:
   - tillr-core-and-git-landing.md
   - ../reference/tillr-item-graphs.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-idea-pipeline.md
 ---
 
 # What tillr promises a consumer, and what it will not change
 
-> **Delivered copy.** This is `docs/design/tillr-separable-parts.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-separable-parts.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** The store, items, verdicts and leased runs work outside Git, and a store
-that never lands runs end to end (the worked example under
-[`tools/tillr/examples/recorded-verdict/`](../../tillr/examples/recorded-verdict/)). Four
-small pieces of work ([Section 3](#3-proposed-work)) and
-[the unbuilt units](tillr-core-and-git-landing.md#85-the-unbuilt-units) are not built. Five decisions here are the designer's and await the owner's review
-([the ledger](#decision-ledger)). The commands behind the behavior claims are in
-[Evidence](#evidence).
+**Status:** Built for all unheld consumer work, verified on `HEAD` (`3e35c17dc7d5`, 2026-12-03).
+MEASURED: `go -C tools/tillr test ./tillrdocs -run 'TestExplicitStore|TestConsumerContract'` passed
+(exercising the explicit-store standalone recipe end to end on a fresh store outside Git and
+checking every face, flag, and record constant in
+[the consumer contract reference](../reference/tillr-consumer-contract.md)), and all five
+companion-plan slices in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)
+(`s1`–`s5`, [Section 3](#3-proposed-work)) landed with tests: standalone plain-command
+`tillr run exec` and stock `command` adapter (`s1` / `P3`, `7aca104c`), explicit-store standalone
+recipe (`s2` / `P2`, `e375b693`, `8035a56e`), published consumer contract and dated change feed
+(`s3` / `P4`, `c988c8df`), `drain.node-output-accepted` events and CLI output/receipt printing on
+`tillr item show` (`s4` / `D-FQ3`, `a3f0cb26`), and shared `/proc` liveness with `interrupted`
+reporting on `tillr run status` (`s5` / `P6`, `d6454051`), alongside `P1`
+([`tools/tillr/examples/recorded-verdict/`](../../tillr/examples/recorded-verdict/)) and `P5`
+(terminal and charter-state guards). Remaining core charter units live in
+[the unbuilt charter units](tillr-core-and-git-landing.md#85-the-unbuilt-units). Only
+[`OQ-FQ1`](#decision-ledger) and the 2026-11-17 graph-change ruling
+([Section 7.2](#72-graph-change)) are owner rulings; `D-FQ1` through `D-FQ5` and the
+companion-plan slices are the designer's decisions, which the owner may overturn. The commands
+behind the behavior claims are in [Evidence](#evidence).
 
 > **In short.** tillr is a general core plus one definition per use, and Git landing is the first
 > definition. A second project uses the core through commands and records, never through Go
@@ -43,17 +55,21 @@ every change to it.
 **Start at [Section 2](#2-the-contract-between-tillr-and-a-consumer)**, the contract, then
 [Section 7](#7-a-consumers-requests-and-the-state-of-each) for the fate of each request.
 
-**Needs your ruling:** None. [OQ-FQ7](#OQ-FQ7) and [OQ-FQ8](#OQ-FQ8) are blocked, each on something
-named in it.
+**Needs your ruling:** None. [OQ-FQ7](#OQ-FQ7) and [OQ-FQ8](#OQ-FQ8) are blocked until
+[AutoQA](tillr-autoqa.md) leaves the Icebox, and hold none of Tasks `s1` through `s5` in
+[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md). `D-FQ1` through `D-FQ5` in
+[the ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
 
-**Awaits your review:** the designer's decisions `D-FQ1` to `D-FQ5` in
-[the ledger](#decision-ledger).
-
-**Reads with:** [tillr-core-and-git-landing.md](tillr-core-and-git-landing.md) (the direction
-this sits under, and its unbuilt units), [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
-one item), [tillr-judge-and-lifecycle.md](tillr-judge-and-lifecycle.md) (item states),
+**Reads with:** [Implementation plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md),
+[tillr-core-and-git-landing.md](tillr-core-and-git-landing.md) (the direction
+this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md)
+(two item kinds, decision moves and non-finishing owner handoffs),
+[tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot`,
+skippable preconditions, `release-run` and plain-directory boundaries),
+[tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
+one item), [tillr-judge-and-lifecycle.md](../reference/tillr-judge-and-lifecycle.md) (item states),
 [tillr-idea-pipeline.md](tillr-idea-pipeline.md) (item kinds and child items),
-[board-utilities.md](board-utilities.md) (the process-and-record seam),
+[board-utilities.md](../reference/board-utilities.md) (the process-and-record seam),
 [the vocabulary](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md) (which keeps this contract's lane names as aliases).
 
 ## For a consumer's agent
@@ -84,10 +100,10 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
 - **Consumer:** a program other than tillr's own loop that uses tillr's commands on a store.
 - **Store:** tillr's SQLite database of items, runs and events.
 - **Face:** one subcommand of a tillr program, such as `tillr item apply`. **Record:** the JSON
-  document a face reads or writes, in the envelope [board-utilities.md](board-utilities.md)
+  document a face reads or writes, in the envelope [board-utilities.md](../reference/board-utilities.md)
   defines.
 - **Drain:** the loop that plans, runs, gates and lands items. **Keeper:** the program that restarts
-  the drain when it exits ([tillr-keep](../../tillr-roll/tillr-keep)).
+  the drain when it exits ([`tillr-drain keep`](../../tillr-drain/keep/keep.go)).
 - **Lane:** a leased slot with its own directory, where one run executes. **Lease:** the claim on a
   lane.
 - **Gate:** the check run on a candidate commit. **Lander:** the program that puts a gated commit
@@ -112,50 +128,90 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
 - **Promised:** every read face exits 0 on a store holding only `init` and `apply`.
 - **Not promised:** that a write face creates another utility's tables.
 
-**A2. A raw `tillr item state` cannot move a finished item.** Built for the move out: a raw write
-that would change a finished item is rejected, through `state` and through `apply`. A raw write
-*to* `landed` with an open criterion, or to `resolved-elsewhere` with no pointer, is the
-terminal-state block's to close in [the lifecycle design](tillr-judge-and-lifecycle.md).
+**A2. A raw `tillr item state` cannot forge or undo a finished item.** Built
+(`checkTerminalEvidence` in [`terminal_evidence.go`](../../tillr-item/item/terminal_evidence.go)
+and `State` in [`state.go`](../../tillr-item/item/state.go)): a raw write that would leave a
+finished state is rejected unless the charter's transitions list the move with `--reason` (and a
+valid item target when `--resolves-via` names an item); under `git-landing`, a raw move *into*
+`landed` is rejected without every criterion done (`landed-criteria-unmet`) and a landing receipt
+(`landed-receipt-missing`), and a move into `resolved-elsewhere` without `--resolves-via` is
+rejected (`resolved-pointer-missing`); under `completes: "hook"`, `tillr item state --require-verdicts`
+refuses a move into a finished state when any criterion lacks a current verdict (`criteria-unjudged`,
+called by `settleHookCompletion` in [`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)).
 
-- **Promised:** a finished item stays finished against a raw writer.
+- **Promised:** a finished item stays finished against a raw writer, and moves into finished states
+  check the charter's terminal evidence.
 - **Not promised:** a check of *who* may write a state; actors are recorded, not authorized.
 
-**A3. The explicit-store route is written down.** Not built (P2). Every face takes `--store`, and
-a plain command runs as a leased run with an end cause on a store the drain never opened. A store
-has one dispatcher: the drain holds an item whose run it did not dispatch as `run-link-missing`.
+**A3. The explicit-store route is written down.** Built (`e375b693`, `8035a56e`; Task `s2` / `P2`
+in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)). Every face takes `--store`,
+and a plain command runs as a leased run with an end cause on a store the drain never opened. A
+store has one dispatcher: the drain holds an item whose run it did not dispatch as
+`run-link-missing` (`retryHoldReason` in [`plan.go`](../../tillr-drain/drain/plan.go)).
 
-- **Promised:** a recipe whose every command is checked to answer `--help` by
-  [tests/tillr-docs.test.py](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py).
+- **Promised:** a recipe in [`SKILL.md`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/skills/tillr-operating/SKILL.md)
+  whose every command is checked to answer `--help` and exercised end to end by
+  [`tools/tillr/tillrdocs`](../../tillr/tillrdocs).
 - **Not promised:** two dispatchers on one store, ever.
 
-**A4. A stock adapter for plain commands.** Not built (P3). `tillr run exec` needs an adapter
-directory holding `pause-kind` and `extract-report` beside the command, and refuses a working
-directory that is not relative to the lane, so each caller writes the same stub.
+**A4. Plain commands run through `tillr run exec` without an agent adapter stub.** Built
+(`7aca104c`; Task `s1` / `P3` in
+[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)). `Exec` in
+[`exec.go`](../../tillr-run/run/exec.go) executes `backend: "command"` (`command` and
+lane-relative `working_dir`) without `pause-kind` or `extract-report`, setting `route: ""` and
+`spend_status: "not-applicable"`; `execFace` in [`tools/tillr-run/main.go`](../../tillr-run/main.go)
+skips `run.ResolveBackendsDir()` when `--backends-dir` is omitted for `backend: "command"`; and
+[`tools/tillr-run/backends/command/`](../../tillr-run/backends/command/) ships a tracked
+`command` adapter (`pause-kind` declaring `cannot-resume`, `extract-report` writing an empty
+report) for callers passing `--backends-dir`.
 
-- **Promised:** one tracked adapter that `--backends-dir` can name, which says `cannot-resume`.
+- **Promised:** running a plain command via `tillr run exec` with no agent backend directory and a
+  tracked `cannot-resume` `command` adapter when `--backends-dir` is supplied.
 - **Not promised:** resuming a plain command.
 
-**A5. The contract is published, and each change to it is recorded.** Not built (P4). The contract
-is [Section 2](#2-the-contract-between-tillr-and-a-consumer) of this document; there is no
-changelog (`fd -i changelog tools docs` finds nothing).
+**A5. The contract is published, and each change to it is recorded.** Built (`c988c8df`; Task `s3` /
+`P4` in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)).
+[The consumer contract reference](../reference/tillr-consumer-contract.md) publishes
+[Section 2](#2-the-contract-between-tillr-and-a-consumer) alongside a dated
+[Changes](../reference/tillr-consumer-contract.md#changes) feed.
 
-- **Promised:** the contract in a tracked reference, a test that every face and record kind it
-  names exists, and a dated line in it for every change to the stable surface.
+- **Promised:** the contract in a tracked reference (`docs/reference/tillr-consumer-contract.md`), a
+  test in [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) that every face, flag and record
+  kind it names exists, and a dated line in it for every change to the stable surface.
 - **Not promised:** that the surface stops changing; only that a change is announced.
 
 ### 1.2 On the existing design path
 
-- **B1. Command nodes.** Built. **Not promised:** skipping a node whose inputs did not change.
-- **B2. Node outputs.** Built: name, type, sha256 and location per output. **Not promised:** that
-  the drain's table is readable by SQL.
-- **B3. Finishing with no commit.** Built: the `no_commit` exit, and for a definition that does not
-  land, completion on a hook's recorded verdict (`completes: "hook"`). **Not promised:** child items
-  from such an item ([OQ-FQ7](#OQ-FQ7)).
-- **B4. The evaluator slot.** Built. A judge is a different actor from the worker it judges.
+- **B1. Command nodes.** Built (`ResolveCommand` in
+  [`workflow.go`](../../tillr-drain/workflow/workflow.go), reading
+  `<root>/config/tillr/commands.json` under the drain's `--root`, and `CommandOnlyWorkflows` in
+  [`command.go`](../../tillr-drain/drain/command.go)). **Not promised:** skipping a node whose
+  inputs did not change (clean precondition skipping is built in
+  [`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#3-skippable-command-preconditions-when_outcome-skip-and-optional-inputs-d-nlw2-oq-nlw1),
+  [`OQ-NLW1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW1)).
+- **B2. Node outputs.** Built: `acceptNodeSettlementWithDelivery`
+  ([`node_outputs.go`](../../tillr-drain/drain/node_outputs.go)) records name, type, sha256
+  and location per accepted output and emits `drain.node-output-accepted` (`a3f0cb26`; Task `s4`),
+  served on the Observatory Item API (`readItemNodes` in
+  [`item_nodes.go`](../../tillr-view/item_nodes.go)) and printed on `tillr item show`
+  (`D-FQ3`). **Not promised:** that the drain's table is readable by SQL.
+- **B3. Finishing with no commit.** Built: the `no_commit` exit writes `drain.graph-completed`
+  ([`workflow_exit_record.go`](../../tillr-drain/drain/workflow_exit_record.go)), and for a
+  definition that does not land, `completes: "hook"` runs `complete-item`
+  ([`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)) and records
+  `lifecycle_reason`, `lifecycle_by` and `resolves_via` on the item; `tillr item show` prints those
+  fields and the latest `drain.graph-completed` `no_commit` receipt (`a3f0cb26`; Task `s4`).
+  **Not promised:** child items from such an item ([OQ-FQ7](#OQ-FQ7)).
+- **B4. The evaluator slot.** Built for both `git-landing` and `completes: "hook"` stores
+  (digest-bound `evaluator_slot` before `complete-item` in
+  [`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#2-digest-bound-exitevaluator_slot-before-complete-item-d-nlw1)).
+  A judge is a different actor from the worker it judges.
 - **B5. Leases without the drain.** Built: `tillr run exec` claims a lane, leases it, writes the
   end cause and releases it, and `tillr run release` frees a lane by hand. There is no heartbeat,
-  on purpose: `run` is one process with nothing resident to renew it. **Not promised:** telling a
-  dead run from a live one without the drain ([P6](#3-proposed-work)).
+  on purpose: `run` is one process with nothing resident to renew it. Telling a dead run from a
+  live one on `tillr run status` without the drain (`P6`, Task `s5`) landed in `d6454051`
+  (`StatusRecordWithLiveness` in [`read.go`](../../tillr-run/run/read.go) and
+  [`liveness.go`](../../tillr-run/run/liveness.go)).
 - **B6. Events.** A store records `item.add`, `item.update`, `run.allocate`, `run.usage` and
   `run.finish`. **Not promised:** a "purpose" field on run events beyond the node a run belongs to.
 - **B7. Dispatch policy.** Built: seat shares, lanes outside the cap and a spend ceiling, beside
@@ -177,18 +233,22 @@ core, so several of these open up in a consumer's own definition. The reasons ar
 
 | | Request | Holds inside the landing definition | What a consumer does | Standing |
 | :--- | :--- | :--- | :--- | :--- |
-| C1 | New item states per kind | The closed seven-state model. Lifecycle belongs to the definition, so another definition names its own | Names its own finished states in its definition file, as the worked example does | Open: counting outcomes in the views is not built |
-| C2 | Reopening a landed or resolved-elsewhere item | Both are terminal | Lists the move in its own definition's valid moves. Reopening a `closed` item works in the landing definition | The definition's policy |
-| C3 | A running step that rewrites the graph freely | Bounded replacement only, no model-written wiring (`D-IG2`, `D-IG3`, `D-IG5`, `D-IG9`) | Keeps its graph in its dispatcher, or one tillr item per finding | Narrowed to insertion downstream and appending; not built |
-| C4 | An uncertain outside effect as a state inside a graph | No node changes anything outside its worktree | Keeps its send step and its uncertain state. Outside a graph, `blocked` with a waiter works | Open; not built |
+| C1 | New item states per kind | The closed seven-state model. Lifecycle belongs to the definition, so another definition names its own | Names its own finished states in its definition file, as the worked example does | Item-page finished projection built; per-state counts (`finished_by_state`) in [Unit 1](tillr-core-and-git-landing.md#85-the-unbuilt-units) and two kinds in [`OQ-CK1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1) |
+| C2 | Reopening a landed or resolved-elsewhere item | Both are terminal | Lists the move in its own definition's valid moves. Reopening a `closed` item works in the landing definition | Built: the definition's policy |
+| C3 | A running step that rewrites the graph freely | Bounded replacement only, no model-written wiring (`D-IG2`, `D-IG3`, `D-IG5`, `D-IG9`) | Keeps its graph in its dispatcher, or one tillr item per finding | Narrowed to insertion downstream and appending ([Unit 3](tillr-core-and-git-landing.md#85-the-unbuilt-units)); not built |
+| C4 | An uncertain outside effect as a state inside a graph | No node changes anything outside its worktree | Keeps its send step and its uncertain state. Outside a graph, `blocked` with a waiter works | Built as charter `release-run` ([`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2), [`OQ-NLW2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | C5 | Deadlines and clocks in the plan | No timers | Orders and times work in its dispatcher | Withdrawn |
 | C6 | A Go library as the connection | Processes and records | Calls the commands in [Section 2](#2-the-contract-between-tillr-and-a-consumer) | Withdrawn |
 | C7 | Completion by "an artifact recorded and judged" | A landing completes an item; another definition completes on its hook's recorded verdict | Declares `completes: "hook"` in its definition file | Built |
-| C8 | A second loop and keeper beside the first, in one root | The keeper finds a loop by its working directory and locks per root (`find_loop` in [tillr-keep](../../tillr-roll/tillr-keep)) | Runs a loop with its own store and root | Withdrawn |
+| C8 | A second loop and keeper beside the first, in one root | The keeper finds a loop by its working directory and locks per root (`FindLoop` in [`tools/tillr-drain/keep/keep.go`](../../tillr-drain/keep/keep.go)) | Runs a loop with its own store and root | Withdrawn |
 
 ---
 
 ## 2. The contract between tillr and a consumer
+
+The authoritative contract and its dated change feed live in
+[the consumer contract reference](../reference/tillr-consumer-contract.md). The subsections below
+summarize it and preserve existing section anchors.
 
 ### 2.1 The stable surface
 
@@ -216,14 +276,25 @@ A consumer may rely on these. A change to any of them is announced as
   [envelope.go](../../tillr/record/envelope.go)), and a reader refuses a version it does not
   know.
 - **Record kinds a consumer writes:** `item.record` (to `apply`) and `run.request` (to `exec`).
-  `apply` refuses a record whose `producer.system` is not `tillr` ("record from another system"),
-  so a consumer stamps that value.
+  `Decode` in [`envelope.go`](../../tillr/record/envelope.go) refuses a record whose
+  `producer.system` is not `tillr` ("record from another system"), because `producer.system` names
+  the record-envelope family; a consumer stamps `"system": "tillr"` and names its own program and
+  version in `producer.utility` and `producer.version` (as
+  [`finding-confirmed.json`](../../tillr/examples/recorded-verdict/findings/finding-confirmed.json)
+  does with `"utility": "product-qa-example"`).
 - **What `tillr run exec` sets in a run's environment**
-  ([exec.go](../../tillr-run/run/exec.go)): `TILLR_RUN_ID`, `TILLR_ITEM_ID`, `TILLR_NODE_ID`,
-  `TILLR_LANE_ID`, `TILLR_SESSION_MODE`, `TILLR_RESUME_PROMPT_FILE`, `TILLR_PAUSE_REQUEST`,
-  `TILLR_PROGRESS_FILE`, `TILLR_READ_ONLY_GROUP`, `TILLR_CHILD_SESSIONS_ROOT` and
-  `TILLR_CHILD_SESSIONS_MARKER`. It also replaces any inherited scratch-directory variable with the
-  run's own scratch directory, `<lane dir>/durable/<run id>` (`DurableDir`).
+  (`commandEnv` in [`exec.go`](../../tillr-run/run/exec.go)): `TILLR_RUN_ID`, `TILLR_ITEM_ID`,
+  `TILLR_NODE_ID`, `TILLR_LANE_ID`, `TILLR_LOOP_STORE` (when unset), `TILLR_BACKEND`,
+  `TILLR_ACCESS`, `TILLR_SEAT`, `TILLR_LANE_DIR`, `TILLR_SCRATCH_DIR`, `TILLR_OUTPUTS_DIR`,
+  `TILLR_SESSION_MODE`, `TILLR_RESUME_PROMPT_FILE`, `TILLR_PAUSE_REQUEST`, `TILLR_PROGRESS_FILE`,
+  `TILLR_HARNESS_RECORD_FILE`, `TILLR_RUN_EXEC_ID`, `TILLR_LANE_EXEC_ID`, `TILLR_READ_ONLY_GROUP`,
+  `TILLR_CHILD_SESSIONS_ROOT` and `TILLR_CHILD_SESSIONS_MARKER`, plus `TILLR_WORKTREE_DIR` on
+  worktree targets, `TILLR_NON_LANDING=1` when `non_landing` is set, and `TILLR_EVIDENCE_FILE` when
+  staged (the authoritative list lives in
+  [the consumer contract reference](../reference/tillr-consumer-contract.md#environment-variables-set-by-tillr-run-exec)).
+  Unless `scratch_env` is `false`, it also replaces any inherited durable-scratch variable with the
+  run's own scratch directory, `<lane dir>/scratch/<run id>` (`ScratchDir`, aliased as
+  `DurableDir`).
 - **Names that carry the word "lane"** (`--lane-root`, `TILLR_LANE_ID`, `tillr-run lanes`,
   `tillr-view lanes`) stay as they are; [the vocabulary](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md) keeps them as
   aliases.
@@ -237,19 +308,23 @@ A consumer may rely on these. A change to any of them is announced as
 
 ### 2.2 What is internal, and may change daily
 
-- **Go packages.** Every package can be imported, because no module has an `internal/` directory
-  and siblings resolve by relative `replace`, but none is supported.
+- **Go packages.** Most module packages remain exported across siblings resolved by relative
+  `replace` directives (`tools/tillr-drain/internal/` and `tools/tillr-gate/internal/` are module
+  internals, and none of the `github.com/mschulkind-oss/tillr*` modules is published for standalone
+  `go get`), and no Go package is a supported consumer interface.
 - **The store's schema:** table names, columns and migrations. Read through a face, never SQL.
 - **Hold reason names, view text, and file layout** under the drain's root.
 - **Anything a module README's "Known Gaps" callout names.**
 
 ### 2.3 How a consumer learns of a breaking change
 
-There is no mechanism yet. Proposed, as [A5](#11-now-or-queued-at-once):
+Published in [the consumer contract reference](../reference/tillr-consumer-contract.md#changes)
+([A5](#11-now-or-queued-at-once)):
 
 - A change to a record's fields gets a new `record_version`, and readers of the old version are kept
   for one round.
-- Every change to the stable surface adds a dated line to the published contract in the same
+- Every change to the stable surface adds a dated line to
+  [the consumer contract reference](../reference/tillr-consumer-contract.md#changes) in the same
   commit, so `git log` on that one file is the change feed.
 - The module READMEs' Known Gaps callouts keep saying what is unfinished.
 
@@ -270,39 +345,77 @@ There is no mechanism yet. Proposed, as [A5](#11-now-or-queued-at-once):
 
 ## 3. Proposed work
 
-Four pieces of work, none built and none needing a ruling ([`D-FQ1`](#decision-ledger)).
+*Designer's sequencing decision ([`D-FQ1`](#D-FQ1), [`D-FQ3`](#D-FQ3)); the owner may overturn
+this.* All five question-independent build tasks (`s1` through `s5`) in
+[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md) have landed on `HEAD`, alongside
+`P1` ([`tools/tillr/examples/recorded-verdict/`](../../tillr/examples/recorded-verdict/)) and
+`P5` ([`terminal_evidence.go`](../../tillr-item/item/terminal_evidence.go),
+[`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)).
 
-**P2. Document how a program that is not the drain uses tillr on its own store.** *(A3.)*
+**P3 (`s1` — built in `7aca104c`). Run plain commands through standalone `tillr run exec` and ship
+a stock `command` adapter.** *(A4.)*
 
-- The tillr operating documentation gains a recipe: an explicit `--store`, a lane root outside the
-  checkout, `tillr run exec` for runs, and no drain or keeper on that store unless it is the only
-  dispatcher.
-- The recipe states that one store has one dispatcher, and names the holds the drain gives a store
-  with a second one.
-- [tests/tillr-docs.test.py](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr-docs.test.py) checks each command in it.
+- `execFace` in [`tools/tillr-run/main.go`](../../tillr-run/main.go) skips
+  `run.ResolveBackendsDir()` when `--backends-dir` is omitted and the `run.request` names
+  `"backend": "command"`, and [`tools/tillr-run/backends/command/`](../../tillr-run/backends/command/)
+  ships a tracked `command/` adapter (`pause-kind` declaring `cannot-resume` and `extract-report`
+  writing an empty report) for callers passing `--backends-dir`.
+- Tests run `/bin/true` and `/bin/false` through `tillr run exec` with no Git, no `tillr-drain` and
+  no external backend directory, asserting `state: "exited"`, `end_cause: "normal-exit"` with
+  `exit_code` `0` and `1` (`EndNormalExit` in [`apply.go`](../../tillr-run/run/apply.go)),
+  `spend_status: "not-applicable"`, recorded `run.allocate` and `run.finish` events, and zero
+  `run.usage` error events (`DescribeSpend` in [`spend.go`](../../tillr-run/run/spend.go) and
+  `writeTerminal` in [`exec.go`](../../tillr-run/run/exec.go)).
 
-**P3. Ship a stock adapter for plain commands run through `tillr run exec`.** *(A4.)*
+**P2 (`s2` — built in `e375b693`, `8035a56e`). Document how a program that is not the drain uses
+tillr on its own store.** *(A3.)*
 
-- A tracked adapter directory holds `pause-kind`, which says `cannot-resume`, and an
-  `extract-report` that writes an empty report.
-- A test runs `/bin/true` and a command that exits 1 through it, with no git and no drain, and
-  asserts both end causes and the three run events.
+- [`yolo-packs/tillr/skills/tillr-operating/SKILL.md`](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/skills/tillr-operating/SKILL.md)
+  holds the explicit-store standalone recipe: an explicit `--store`, a `--lane-root` outside the
+  checkout, `tillr run exec` for plain commands, and no drain or keeper on that store unless it is
+  the sole dispatcher.
+- The recipe states that one store has one dispatcher, and names the `run-link-missing` hold the
+  drain gives a store with unlinked runs.
+- [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) checks each command in it and runs the
+  sequence hermetically on a fresh store outside Git.
 
-**P4. Publish tillr's consumer contract and record each change to it.** *(A5.)*
+**P4 (`s3` — built in `c988c8df`). Publish tillr's consumer contract and record each change to
+it.** *(A5.)*
 
-- A tracked reference holds [Section 2](#2-the-contract-between-tillr-and-a-consumer), and
-  this document links to it instead of carrying it.
-- A test fails when a face it names does not answer `--help`, or a record kind it names is not a
-  constant in the code.
-- A dated "Changes" list in it gains a line in the same commit as any change to the stable surface.
+- [The consumer contract reference](../reference/tillr-consumer-contract.md) holds the
+  authoritative contract for [Section 2](#2-the-contract-between-tillr-and-a-consumer), and this
+  document links to it while keeping its section anchors stable for existing citations.
+- [`tools/tillr/tillrdocs`](../../tillr/tillrdocs) fails when any face or flag it names does
+  not answer `--help`, or when any record kind it names is not a constant in the code.
+- Its dated [Changes](../reference/tillr-consumer-contract.md#changes) list gains a line in the
+  same commit as any change to the stable surface.
 
-**P6. Let `tillr run status` say when a run's process is gone.** *(B5. It touches the drain's
-interrupted-run code in [orphan.go](../../tillr-drain/drain/orphan.go), so it goes last.)*
+**D-FQ3 follow-up (`s4` — built in `a3f0cb26`). Record an event for each accepted node output and
+print node outputs and `no_commit` receipts on `tillr item show`.** *(B2, B3,
+[`D-FQ3`](#D-FQ3).)*
 
-- `tillr run status` reports a run whose recorded process does not exist as interrupted, using the
-  same rule the drain uses.
-- The drain calls the run package for that rule instead of its own copy.
-- A test kills a stub run and asserts the status, with no drain running.
+- `acceptNodeSettlementWithDelivery` in
+  [`node_outputs.go`](../../tillr-drain/drain/node_outputs.go) appends
+  `drain.node-output-accepted` on each accepted output in the same transaction as `node_artifacts`.
+- `Show` in [`show.go`](../../tillr-item/item/show.go) prints accepted `node_artifacts`
+  (`node_outputs`) and the latest `drain.graph-completed` `no_commit` receipt (`graph_completed`),
+  guarded for stores the drain never opened.
+
+**P6 (`s5` — built in `d6454051`). Let `tillr run status` say when a run's process is gone.**
+*(B5, and
+[`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2).)*
+
+- [`tools/tillr-run/run/liveness.go`](../../tillr-run/run/liveness.go) owns the shared `/proc`
+  and runner-owner liveness check, `Exec` stamps `TILLR_LOOP_STORE` on spawned children when unset
+  and records `runner_pid` / `runner_start`, and `StatusRecordWithLiveness` in
+  [`read.go`](../../tillr-run/run/read.go) makes `tillr run status` report a leased `running`
+  run whose runner and marked worker processes are gone as `interrupted` without writing to the
+  store.
+- [`orphan.go`](../../tillr-drain/internal/procguard/orphan.go) calls `tillr-run/run` for live
+  marked-run discovery instead of keeping a separate copy.
+- [`status_interrupted_test.go`](../../tillr-run/status_interrupted_test.go) kills a
+  standalone `tillr run exec` run with `SIGKILL` and asserts `interrupted` on `tillr run status`,
+  with no drain running.
 
 ---
 
@@ -474,16 +587,16 @@ result.
 | R2-1. Every table created at `store init` | A reader runs before any drain has | Built |
 | R2-2. A store declared not to land | A finding never makes a commit | Built: the store records its charter, and a store whose charter is not `git-landing` skips Git, item sync and landing. [The worked example](../../tillr/examples/recorded-verdict/) runs it |
 | R2-3. Finished states keep a reason, an actor and a pointer, and leaving one is an event | A repeat points at its original; new evidence reopens it | Built: leaving a finished state without a reason is refused as `transition-reason-missing`, and a pointer to an unknown item as `pointer-unknown` |
-| R2-4. Raw writes into and out of finished states closed | Nothing rewrites what already ran | Built for moves out (`state-terminal`, `transition-not-allowed`). Whether a move into a finished state with an open criterion is refused was not re-checked |
+| R2-4. Raw writes into and out of finished states closed | Nothing rewrites what already ran | Built (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tillr-item/item/terminal_evidence.go), `State` in [`state.go`](../../tillr-item/item/state.go), and `--require-verdicts` in [`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)): moves out require a declared charter transition and `--reason`; moves into `landed` require all criteria done (`landed-criteria-unmet`) and a landing receipt (`landed-receipt-missing`); moves into `resolved-elsewhere` require `--resolves-via` (`resolved-pointer-missing`); hook completion requires current verdicts (`criteria-unjudged`) |
 | R2-5. Command steps in workflows, with the item id passed | Replay and re-judge are commands | Built: a stage's kind is `agent`, `command` or `workflow`, and a run's environment carries `TILLR_ITEM_ID` |
 | R2-6. Runs, verdicts, decisions and state moves on the item page | One person's audit of one item | Built, except that a move between unfinished states shows no actor or reason ([R3-2](#74-further-requests)) |
-| R2-7. A detail panel the charter supplies, resolved from `body_ref` | The item carries one opaque reference; the detail lives in the consumer's store | Partly: the `detail` hook is in the contract, and no page calls it (`rg -n '"detail"' tools/tillr-view tools/tillr-drain -g '*.go'` finds only unrelated fields) |
-| R2-8. Outcomes per kind, countable | How many findings a run left inconclusive | Partly: `tillr item list --state` counts each state; the item page shows a charter's finished state as not started ([R3-3](#74-further-requests)) |
-| R2-9. A core that does not preclude a charter's graph changes | [Section 7.2](#72-graph-change) | Not built as a charter's policy |
-| R2-10. No fixed size limit on a graph | A run whose every finding needs a chain of steps | Built: `tillr drain workflow check` reports a graph's size and does not refuse it. A list argument must still declare a bound (`workflow-argument-most`) |
-| R2-11. No clock whose only consequence is a kill | An agent works until it is done; a stall detector decides liveness | Open: a lane's lease still expires at the run's timeout plus a fixed grace (`LeaseGraceMS` in `tools/tillr-run/run/lease.go`). A run with timeout 0 has no expiry |
-| R2-12. An uncertain outward effect as a state that blocks a retry | A report whose send lost its session | Not built. An item `blocked` with waiter `owner` and a reason is the available substitute |
-| R2-13. Time and tokens per step attempt, with their source | The audit of one item | Partly: a command run's record says `spend_status: not-applicable` ([R3-5](#74-further-requests)) |
+| R2-7. A detail panel the charter supplies, resolved from `body_ref` | The item carries one opaque reference; the detail lives in the consumer's store | Partly: the `detail` hook is in the contract, and no page calls it (`rg -n '"detail"' tools/tillr-view tools/tillr-drain -g '*.go'` finds only unrelated fields; [Unit 2](tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
+| R2-8. Outcomes per kind, countable | How many findings a run left inconclusive | Partly: `tillr item list --state` counts each state and `ProjectItemState` in [`serveread.go`](../../tillr-view/serveread.go) projects charter finished states as `finished` (`TestCharterFinishedStateProjectsAsFinishedOnItemPage`); per-state finished counts (`finished_by_state`) are [Unit 1](tillr-core-and-git-landing.md#85-the-unbuilt-units) |
+| R2-9. A core that does not preclude a charter's graph changes | [Section 7.2](#72-graph-change) | Not built as a charter's policy ([Unit 3](tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
+| R2-10. No fixed size limit on a graph | A run whose every finding needs a chain of steps | Built: `tillr drain workflow check` reports a graph's size and does not refuse it; a list argument's `most` bound holds as `workflow-invalid` (`needs you` in [`holdrules.go`](../../tillr-drain/holdrules/holdrules.go)), and charter `max_expanded_nodes` is [Unit 3](tillr-core-and-git-landing.md#85-the-unbuilt-units) |
+| R2-11. No clock whose only consequence is a kill | An agent works until it is done; a stall detector decides liveness | Built for timeout `0`: a run with `timeout_ms: 0` has no wall kill and no lease expiry; with `timeout_ms > 0` the lease expires at start plus wall plus `LeaseGraceMS` ([`lease.go`](../../tillr-run/run/lease.go)) |
+| R2-12. An uncertain outward effect as a state that blocks a retry | A report whose send lost its session | Built as charter `release-run` in [`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2) and [`OQ-NLW2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2) |
+| R2-13. Time and tokens per step attempt, with their source | The audit of one item | Built: command runs record `spend_status: "not-applicable"` ([`spend.go`](../../tillr-run/run/spend.go)) and are excluded from unreported-spend totals ([R3-5](#74-further-requests)) |
 | R2-14. An owner acknowledgment point | "New since you last looked" | Withdrawn |
 
 ### 7.4 Further requests
@@ -493,16 +606,16 @@ a person works the queue by hand, so a request that serves only unattended opera
 
 | Request | Priority | Case | Today |
 | :--- | :--- | :--- | :--- |
-| R3-1. Two item kinds in one charter: per-kind states and moves, or a kind field the moves key on | High | Findings and bugs in one store, joined by edges. With one lifecycle a finding can move into a bug's state; with two stores a bug cannot point at its finding | Not built: the charter reader refuses any key it does not know, and an item's `kind` field is refused as `unknown-field` |
-| R3-2. A reason and an actor stored on a move between unfinished states that the charter marks as a decision | High | A person's decisions to report, approve or hold a bug are what an audit reads | Not built: `--reason` or `--by` on such a move is refused as `flag-not-stored` (`tools/tillr-item/item/finished_receipt.go`) |
-| R3-3. A charter's finished states shown as finished | Medium | How many findings are confirmed | Not built: `ProjectItemState` in `tools/tillr-view/serveread.go` knows only the landing charter's states, so any other finished state reads as `not_started` |
-| R3-4. `item show` drops the finished-state reason and pointer once the item leaves that state | Medium | A fixed bug that recurs | Not re-checked |
-| R3-5. Not-applicable spend kept apart from unreported spend | Medium | A spend audit of a run made only of commands | Not built: `SpendTotals.add` in `tools/tillr-drain/drain/spend.go` counts every run with no usage as unreported |
-| R3-6. `tillr drain workflow check <file>` finds the command registry when given one file | Medium | Checking workflow files before a run | Not re-checked |
-| R3-7. `tillr view waiting` runs when the planner and the server come from the same launcher build | High | "What needs me" | Built: `checkPlannerBuild` in `tools/tillr-view/siblings.go` accepts two programs whose launcher digests agree, pinned by the case "launcher digests agree" |
-| R3-8. A hook's refusal told apart from its crash | Medium | A hook is a program that can fail, and many runtimes exit 1 on an uncaught error | Open: `complete-item` exit 1 means "leave the item unfinished", and only other exits are a hook fault ([the hook table](../../tillr/definition/README.md)) |
-| R3-9. No agent backend policy required for a graph of command nodes only | Low | A loop that runs no agent | Not re-checked |
-| R3-10. An item's open questions shown by `item show` and on the item page | Low | A finding held on a question for the owner | Not re-checked |
+| R3-1. Two item kinds in one charter: per-kind states and moves, or a kind field the moves key on | High | Findings and bugs in one store, joined by edges. With one lifecycle a finding can move into a bug's state; with two stores a bug cannot point at its finding | Not built; designed in [Two item kinds, recorded decision moves, and hook handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md) ([`OQ-CK1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1)): the charter reader refuses any key it does not know, and an item's `kind` field is refused as `unknown-field` |
+| R3-2. A reason and an actor stored on a move between unfinished states that the charter marks as a decision | High | A person's decisions to report, approve or hold a bug are what an audit reads | Not built; designed in [Two item kinds, recorded decision moves, and hook handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md) ([`OQ-CK2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK2)): `--reason` or `--by` on such a move is refused as `flag-not-stored` ([`finished_receipt.go`](../../tillr-item/item/finished_receipt.go)) |
+| R3-3. A charter's finished states shown as finished | Medium | How many findings are confirmed | Built: `ProjectItemState` in [`serveread.go`](../../tillr-view/serveread.go) checks `item.Finished` (`TestCharterFinishedStateProjectsAsFinishedOnItemPage` in [`non_landing_test.go`](../../tillr-view/non_landing_test.go)) |
+| R3-4. `item show` drops the finished-state reason and pointer once the item leaves that state | Medium | A fixed bug that recurs | Built: `State` in [`state.go`](../../tillr-item/item/state.go) clears `lifecycle_reason`, `lifecycle_by` and `resolves_via` when an item transitions out of a finished state |
+| R3-5. Not-applicable spend kept apart from unreported spend | Medium | A spend audit of a run made only of commands | Built: `SpendTotals.Add` in [`spend.go`](../../tillr-drain/internal/drainmodel/spend.go) and `readUsage` in [`usage.go`](../../tillr-view/usage.go) ignore `spend_status == "not-applicable"` (`TestCommandNotApplicableSpendNotCountedUnrecorded` in [`non_landing_test.go`](../../tillr-view/non_landing_test.go)) |
+| R3-6. `tillr drain workflow check <file>` finds the command registry when given one file | Medium | Checking workflow files before a run | Built: `workflowRoot` in [`workflow.go`](../../tillr-drain/workflow.go) walks upward from `<file>`'s directory for `config/tillr/commands.json` before falling back to Git or the file's directory |
+| R3-7. `tillr view waiting` runs when the planner and the server come from the same launcher build | High | "What needs me" | Built: `checkPlannerBuild` in [`siblings.go`](../../tillr-view/siblings.go) compares the source digests in both executable names (`launcherDigest(self.Executable)` and `launcherDigest(planner.Executable)`), not `planner.Digest` (the drain executable's SHA-256), pinned by `TestCheckPlannerBuild` and `TestLauncherBuildsWithNoRevisionRunWaiting` |
+| R3-8. A hook's refusal told apart from its crash | Medium | A hook is a program that can fail, and many runtimes exit 1 on an uncaught error | Built: `parseHookCompletion` in [`hook_completion.go`](../../tillr-drain/drain/hook_completion.go) treats only valid JSON `{"complete": false, "reason": "..."}` on stdout (exit `0` or `1`) as a deliberate decline, and raises `complete-item-fault` on any uncaught non-zero exit without that JSON ([the hook contract](../../tillr/definition/README.md#completion-and-detail-hooks)) |
+| R3-9. No agent backend policy required for a graph of command nodes only | Low | A loop that runs no agent | Built: `CommandOnlyWorkflows` in [`command.go`](../../tillr-drain/drain/command.go) lets `NewLoop` run with `Policy: nil` when every workflow stage is a command (`hook_completion_test.go`) |
+| R3-10. An item's open questions shown by `item show` and on the item page | Low | A finding held on a question for the owner | Built: `ShowWithQuestions` in [`show.go`](../../tillr-item/item/show.go) and `itemPayload` (`GET /api/v1/items/{id}`) in [`serve.go`](../../tillr-view/serve.go) emit `questions`, `questions_source`, and `questions_state` (`questions-ok`, `questions-unknown`, `design-doc-missing`), and `ItemDetailPane` in [`ItemDetailPane.tsx`](../../tillr-view/web/src/components/ItemDetailPane.tsx) renders them |
 
 ### 7.5 The stable-surface corrections
 
@@ -510,11 +623,11 @@ a person works the queue by hand, so a request that serves only unattended opera
 | :--- | :--- |
 | `--format` is listed and no face defines it | The contract does not list it |
 | No face lists items | Built: `tillr item list` |
-| `item apply` drops an unknown field | Built; the `producer.system` rule is in the contract |
+| `item apply` drops an unknown field | Built; the `producer.system` and `producer.utility` rule is in the contract |
 | `run exec` overwrites a scratch-directory variable, undocumented | Documented in the contract |
-| The waiting class disagrees between the command and the served answer | Not built. Next unit |
-| A run requested but not started by the drain is held `run-link-missing` | Not built. Next unit |
-| An agent step's brief has sections shaped for Git | Built: plain-directory staging for a definition that does not land |
+| The waiting class disagrees between the command and the served answer | Built: [`waiting.go`](../../tillr-view/waiting.go) shares [`holdrules`](../../tillr-drain/holdrules/holdrules.go) with `tillr-drain` (`TestWaitingCLIAndAPI`) |
+| A run requested but not started by the drain is held `run-link-missing` | Built: `cancelStaging` in [`unlaunched_claim.go`](../../tillr-drain/drain/unlaunched_claim.go) retracts unlaunched claims (`TestACancelledNodeClaimIsRetractedAndTheNodeIsOfferedAgain`) |
+| An agent step's brief has sections shaped for Git | Built: plain-directory staging (`stagePlain` in [`plain_stage.go`](../../tillr-drain/drain/plain_stage.go)) and [`brief-template-non-landing.md`](../../tillr-run/backends/brief-template-non-landing.md) |
 
 ### 7.6 Four questions, answered
 
@@ -522,7 +635,7 @@ a person works the queue by hand, so a request that serves only unattended opera
    `blocked` with waiter `owner`, the `question-open` hold and `conflict-owner`. A node whose result
    is the owner's recorded answer is not built; the nearest parts are a human verdict under a
    grant, the decision ledger, and the owner-criterion hold in
-   [the lifecycle design](tillr-judge-and-lifecycle.md).
+   [the lifecycle design](../reference/tillr-judge-and-lifecycle.md).
 2. **The concern behind the graph caps.** `D-IG4` gives one reason: runaway expansion, and the
    spend that follows it. Expansion is already finite another way, because a cycle among workflow
    files is refused. The guard proposed in its place is the graph's size shown before its first
@@ -538,57 +651,79 @@ a person works the queue by hand, so a request that serves only unattended opera
 
 ### 7.7 Questions the requests leave open
 
-None of these is ruled, and none is filed as an open question in a design document yet.
+Each of the six follow-up questions raised by the requests now either has a home in a dedicated
+charter design or is answered in the built tree:
 
-1. **Two kinds.** For R3-1, per-kind lifecycles in one charter, or two stores with a pointer that
-   crosses them?
-2. **A person's moves.** For R3-2, do the reason and actor go on the move, or does a decision
-   record name the move it authorizes?
-3. **A declared bound on a list argument.** Is `workflow-argument-most` a size cap of the kind
-   R2-10 refuses? This consumer accepts a declared bound only if exceeding it leads to a
-   named next step and not a refusal.
-4. **Hook exit 1.** Is a refusal meant to be an exit code at all (R3-8)?
-5. **`producer.system`.** `tillr item apply` refuses a record whose producer system is not
-   `tillr`, so a consumer's records claim tillr wrote them. Is `producer.utility` where a consumer
-   names itself?
-6. **A person as a step.** A stage of a person's own kind is refused (`workflow-kind`), so a
-   person's decision is a `blocked` hold with waiter `owner` followed by a state move. Is a node
-   whose result is that person's recorded answer wanted?
+1. **Two kinds (`R3-1`).** Owned by
+   [`OQ-CK1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1) in
+   [Two item kinds, recorded decision moves, and hook handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md).
+2. **A person's moves (`R3-2`).** Owned by
+   [`OQ-CK2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK2) in
+   [Two item kinds, recorded decision moves, and hook handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md).
+3. **A declared bound on a list argument (`workflow-argument-most`).** Exceeding a workflow's
+   declared `most` bound holds the item visibly as `workflow-invalid: workflow-argument-most: ...`
+   (`needs you` in [`holdrules.go`](../../tillr-drain/holdrules/holdrules.go)), never dropping
+   the item silently, and charter-level `max_expanded_nodes` holds as `workflow-size-budget` with
+   `owner` as mover ([Unit 3](tillr-core-and-git-landing.md#85-the-unbuilt-units), `D-CG8`).
+4. **Hook exit 1 (`R3-8`).** Built in `parseHookCompletion`
+   ([`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)): a deliberate decline
+   writes `{"complete": false, "reason": "..."}` on stdout, whereas an uncaught exit `1` without
+   that JSON object raises `complete-item-fault`.
+5. **`producer.system` vs. `producer.utility`.** `Decode` in
+   [`envelope.go`](../../tillr/record/envelope.go) uses `producer.system` (`"tillr"`) to
+   identify the record-envelope family and leaves `producer.utility` and `producer.version` for the
+   consumer's own program name and version ([Section 2.1](#21-the-stable-surface)).
+6. **A person as a step.** Non-finishing owner/waiter handoffs at `complete-item` are owned by
+   [`OQ-CK3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK3) (`D-CK4`) in
+   [Two item kinds, recorded decision moves, and hook handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md);
+   no charter has needed a mid-graph `"person"` workflow stage kind beyond `blocked` holds and
+   `complete-item` handoffs.
 
 ---
 
 ## Evidence
 
-The behavior claims in this document were run with the binaries `just tillr-build` produces, on a
-new store file outside the repository (`$S`), last on 2026-11-18:
+The behavior claims in this document were run on `HEAD` (`3e35c17dc7d5`, 2026-12-03; earlier sweeps
+on `aab7689f9734`, 2026-11-29, and 2026-11-18) against a fresh store file outside the repository
+(`$S`):
 
 ```text
 tillr store init --store $S; tillr view waiting --store $S    "definition: git-landing ... held []", exit 0
 tillr drain why / tillr run lanes --store $S                  exit 0
-tillr item state --state landed (criterion open, no landing)  exit 0, state landed
-tillr item state --state in-queue (on that landed item)       item.rejection: raw writes cannot change a
+tillr item state --state landed (criterion open, no landing)  exit 1, item.rejection rule landed-criteria-unmet
+tillr item state --state resolved-elsewhere (no pointer)      exit 1, item.rejection rule resolved-pointer-missing
+tillr item state --state in-queue (on a landed item)          exit 1, item.rejection: raw writes cannot change a
                                                               finished item
-tillr item state --state resolved-elsewhere (fresh item,
-  no pointer)                                                 exit 0
 tillr item reopen (landed item)                               exit 1, rule item-not-closed
 tillr item close …; tillr item reopen …                       exit 0 both; reopened to in-queue
 tillr run exec --store $S --input <run.request> \
-  --lane-root <dir> --backends-dir <stub adapters>            exit 0; end_cause normal-exit;
-                                                              events run.allocate, run.usage, run.finish
+  --lane-root <dir> (backend "command", no --backends-dir)    exit 0 (/bin/true) / 1 (/bin/false); end_cause normal-exit;
+                                                              spend_status not-applicable; events run.allocate, run.finish
   (absolute working_dir)                                      refused: must be relative to the lane
-  (no adapter directory)                                      exit 2: reading adapter pause-kind
 tillr-item apply (producer.system not "tillr")                exit 2: record from another system
 tillr-view status --format json                               exit 2: flag provided but not defined: -format
-fd -t d internal tools/ (tillr modules)                       nothing
-fd -i changelog tools docs                                    nothing
+fd -t d internal tools/                                       tools/tillr-drain/internal/, tools/tillr-gate/internal/
+go -C tools/tillr test ./tillrdocs \
+  -run 'TestExplicitStore|TestConsumerContract'               ok (explicit-store recipe + consumer-contract check)
 ```
 
-**Not determined:**
+**Verified on `HEAD` (`3e35c17dc7d5`, 2026-12-03):**
 
-- whether the built command nodes, node outputs and exit condition carry the three adjustments of
-  [`D-FQ3`](#decision-ledger);
-- whether two drain loops with different roots can run on one machine;
-- whether the modules are published anywhere.
+- **All five companion-plan slices (`s1`–`s5`):** `s1` (`7aca104c`, standalone plain-command
+  `tillr run exec` and `tools/tillr-run/backends/command/`), `s2` (`e375b693`, `8035a56e`,
+  explicit-store standalone recipe in `SKILL.md` and `tillrdocs` test), `s3` (`c988c8df`,
+  `docs/reference/tillr-consumer-contract.md` and `tillrdocs` checks), `s4` (`a3f0cb26`,
+  `drain.node-output-accepted` events and `node_outputs` / `graph_completed` on `tillr item show`),
+  and `s5` (`d6454051`, shared `/proc` liveness in `tools/tillr-run/run/liveness.go` and
+  `interrupted` reporting in `StatusRecordWithLiveness`).
+- **Two drain loops with different roots on one machine:** supported (`isFaceForRoot` in
+  [`keep.go`](../../tillr-drain/keep/keep.go) scopes loop discovery and `.tillr/keep.lock` to
+  `--root`, and `LiveRunProcessIDs` in [`liveness.go`](../../tillr-run/run/liveness.go),
+  called from [`orphan.go`](../../tillr-drain/internal/procguard/orphan.go), scopes `/proc`
+  worker scans by `TILLR_LOOP_STORE`).
+- **Go module publication:** not published for standalone `go get`; sibling `go.mod` files (such as
+  [`tools/tillr-drain/go.mod`](../../tillr-drain/go.mod)) require `v0.0.0` with local
+  `replace => ../tillr*` directives.
 
 ---
 
@@ -648,24 +783,27 @@ Three kinds of row, kept apart on purpose.
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-FQ1 | tillr answers a consumer's requests by building as much as possible for it to try, not by a written proposal and a further round of talk. | 2026-11-17 | [Section 7](#7-a-consumers-requests-and-the-state-of-each) | ✅ |
 
-### The designer's decisions, awaiting the owner's review
+### The designer's decisions
 
-None is the owner's ruling, and the owner may overturn any of them.
+None is the owner's ruling, and the owner may overturn any of them ([`D-PR2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#decision-ledger)).
+Under [`OQ-PR8`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27), all five unheld build
+tasks in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md) (`s1` through `s5`)
+have landed on `HEAD`.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| OQ-FQ3 | "Are P1 to P4 queued now, and P6 after?" Closed by the designer's `D-FQ1`. | 2026-11-18 | [Section 3](#3-proposed-work) | — |
-| `D-FQ1` | P2, P3, P4 and P6 need no ruling and are ready to build, P6 last. **Evidence:** each of the first three is hours of work, and nothing they waited on remains. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 | [Section 3](#3-proposed-work) | — |
-| OQ-FQ6 | "Should the raw state face stop moving items out of a finished state before the rest of the terminal-state block lands?" Closed by the designer's `D-FQ2`. | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
-| `D-FQ2` | The move out of a finished state is closed ahead of the rest, and on the `apply` face too. **Evidence:** it is the move that puts finished work back in the queue, and it waited on nothing. **Rejected:** leaving it behind two other lifecycle items; and an operator-only flag for writing `landed`, an authorization rule no design has. | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
-| `D-FQ3` | Three adjustments were proposed to the criteria of command nodes (the registry is read from under the drain's `--root`), node outputs (each accepted output is also an event, and a read face prints them) and the exit condition (the end state and its receipt are named, and a read face prints the receipt). Whether what is built carries them is checked by whoever builds P4, and a missing one is follow-up work with the same criterion. | 2026-11-18 | [Section 1.2](#12-on-the-existing-design-path) | — |
-| `D-FQ4` | The face stays `tillr item apply`. **Evidence:** it adds or updates, and records which as the event. **Rejected:** `item add`, which misnames an update. | 2026-11-18 | [Section 2.1](#21-the-stable-surface) | ✅ |
-| `D-FQ5` | Every one of the fourteen requests of the first list is accepted, and none is declined. **Evidence:** the owner's decision rule, that a tension between Git landing and another use puts the choice in the definition. | 2026-11-17 | [Section 7.3](#73-the-first-list) | — |
+| OQ-FQ3 | "Are P1 to P4 queued now, and P6 after?" Closed by the designer's [`D-FQ1`](#D-FQ1). | 2026-11-18 | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
+| <a id="D-FQ1"></a>`D-FQ1` | **Designer's decision; the owner may overturn it.** P2, P3, P4 and P6 needed no ruling and were built (`s1`–`s3` and `s5` in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md): `7aca104c`, `e375b693`, `c988c8df`, `d6454051`), P6 last (`s5`). **Evidence:** each of the first three was hours of work, and nothing they waited on remained. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 (built 2026-12-02) | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
+| OQ-FQ6 | "Should the raw state face stop moving items out of a finished state before the rest of the terminal-state block lands?" Closed by the designer's [`D-FQ2`](#D-FQ2). | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
+| <a id="D-FQ2"></a>`D-FQ2` | **Designer's decision; the owner may overturn it.** Moves out of and into finished states enforce charter transitions and terminal evidence on both `state` and `apply`. **Evidence:** finished work must neither quietly return to the queue nor enter a terminal state without its required verdict or receipt. **Rejected:** leaving finished states unguarded behind other lifecycle items; and an operator-only flag for writing `landed`, an authorization rule no design has. | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
+| <a id="D-FQ3"></a>`D-FQ3` | **Designer's decision; the owner may overturn it.** Three adjustments apply to command nodes (the registry is read from under the drain's `--root`), node outputs (each accepted output emits `drain.node-output-accepted` and `tillr item show` prints them) and the exit condition (`tillr item show` prints the charter receipt and the latest `drain.graph-completed` `no_commit` receipt). All three are built (`ResolveCommand`, `complete-item` receipts, and Task `s4` in `a3f0cb26`). | 2026-11-18 (built 2026-11-30) | [Section 1.2](#12-on-the-existing-design-path), [Section 3](#3-proposed-work) | ✅ (`s4`) |
+| <a id="D-FQ4"></a>`D-FQ4` | **Designer's decision; the owner may overturn it.** The face stays `tillr item apply`. **Evidence:** it adds or updates, and records which as the event. **Rejected:** `item add`, which misnames an update. | 2026-11-18 | [Section 2.1](#21-the-stable-surface) | ✅ |
+| <a id="D-FQ5"></a>`D-FQ5` | **Designer's decision; the owner may overturn it.** Every one of the fourteen requests of the first list is accepted, and none is declined. **Evidence:** the owner's decision rule, that a tension between Git landing and another use puts the choice in the definition. | 2026-11-17 | [Section 7.3](#73-the-first-list) | Partly (remaining charter units in [`tillr-core-and-git-landing.md`](tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
 
 ### Closed without a decision
 
 | ID | What happened | Date | Now lives in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Counting them in the views is not built. | 2026-11-18 | [The direction](tillr-core-and-git-landing.md) | ✅ |
-| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
+| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](../reference/board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
 | OQ-FQ5 | "Does tillr hold a design round on an artifact recorded and judged as a second way an item completes?" Superseded: a definition may complete its items on a hook's recorded verdict, with no landing. Anything wider is not asked until a second definition shows a case the hook cannot express. | 2026-11-18 | [Section 1.3](#13-what-tillr-will-not-change) | ✅ |

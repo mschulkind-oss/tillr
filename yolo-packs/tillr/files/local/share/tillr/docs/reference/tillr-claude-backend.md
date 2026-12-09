@@ -7,8 +7,7 @@ covers:
   - tools/tillr-run/backends/claude/
   - tools/tillr-run/run/request.go
   - tools/tillr-drain/drain/backend_availability.go
-  - config/tillr/backend-policy.claude.json
-  - config/tillr/backend-policy.mixed.json
+  - config/tillr/backend-policy.json
 tags:
   - tillr
   - backend
@@ -20,7 +19,7 @@ vantage:
 
 # The Claude Code backend: headless runs on a subscription, and waiting when its window is spent
 
-> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree. MEASURED: the adapter's defaults
 ([What a headless run loads](#what-a-headless-run-loads)), a dispatch and landing in a scratch
@@ -40,11 +39,11 @@ waits for it.
 | Component | Lives in |
 | :--- | :--- |
 | Run adapter, report extractor, fixtures | [`tools/tillr-run/backends/claude/`](../../tillr-run/backends/claude/) (`run-claude`, `extract-report`) |
-| Delivery call server and hooks | `tools/tillr-run/backends/claude/landing` |
-| Subscription quota command | `tools/tillr-run/backends/claude/quota` |
+| Delivery call server and hooks | `tools/tillr-run/claude/landing.go` (`tillr-run claude-landing`) |
+| Subscription quota command | `tools/tillr-run/claude/quota.go` (`tillr-run claude-quota`) |
 | Harness arguments on a run request | `tools/tillr-run/run` (`harness_args`) |
 | Quota admission and the waiting view | [the drain's reference](../../tillr-drain/README.md#backend-quota-admission) |
-| Policies that route seats here | [`config/tillr/backend-policy.claude.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.claude.json), [`config/tillr/backend-policy.mixed.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.mixed.json) |
+| Policies that route seats here | Any policy whose backend row names this adapter; the example [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) declares a `claude` row and maps no seat to it |
 
 Neither policy file sets `quota` or `reserve`; opting a row in is the owner's configuration
 choice.
@@ -54,7 +53,7 @@ an argument it does not know, as every adapter does.
 
 **Reads with:** [the backend adapter reference](tillr-muse-backend.md) (what a
 backend is and the report shape), [the convergence design](../design/tillr-convergence.md) (where
-models are named), [the judge and lifecycle design](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
+models are named), [the judge and lifecycle design](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
 (why a refused run waits on its own backend), and
 [the adapter's README](../../tillr-run/backends/claude/README.md).
 
@@ -88,18 +87,18 @@ Five facts the adapter rests on:
 ## Scratch drain measurements
 
 The dispatch-and-landing path is measured in a scratch clone with its own store and one small
-build item whose committed test fails before the work and passes after it. The loop runs the
-Claude-first policy with the real gate adapter and the real lander, and with rolling checks and
+build item whose committed test fails before the work and passes after it. The loop runs a
+policy that maps every seat to the claude adapter, with the real gate adapter and the real lander, and with rolling checks and
 base replay off, so it is not the repository's full landing gate. With `ROOT` naming the
-scratch clone, `STORE` its store, and `SCRATCH` a directory holding an executable `probe-gate`
+scratch clone, `STORE` its store, `POLICY` that policy file, and `SCRATCH` a directory holding an executable `probe-gate`
 that runs the item's test:
 
 ```sh
 tillr-drain loop --exit-when-drained --root "$ROOT" --store "$STORE" \
-  --policy config/tillr/backend-policy.claude.json --lanes 1 \
-  --gate "tools/tillr-loop/tillr-loop gate --root $ROOT --store $STORE --gate-program $SCRATCH/probe-gate" \
-  --land "tools/tillr-loop/tillr-loop land --root $ROOT --store $STORE" \
-  --verdict "tools/tillr-loop/tillr-loop verdict --root $ROOT --store $STORE" \
+  --policy "$POLICY" --lanes 1 \
+  --gate "tillr-loop gate --root $ROOT --store $STORE --gate-program $SCRATCH/probe-gate" \
+  --land "tillr-loop land --root $ROOT --store $STORE" \
+  --verdict "tillr-loop verdict --root $ROOT --store $STORE" \
   --questions-cmd "uvx vantage-check index --format json" \
   --rolling '' --replay ''
 ```
@@ -186,7 +185,7 @@ own; nothing is copied into a second place.
 
 A run the subscription refuses exits nonzero and writes no `RESULT:` footer. **The run waits
 for its own backend's window, and no other backend is tried**
-([`D-JL24` and `D-JL26`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).
+([`D-JL24` and `D-JL26`](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).
 A seat names one backend, and moving a seat to another backend is a policy edit by a person.
 
 - **A run that did work continues in place.** For a single-worker item whose refusing run
@@ -214,7 +213,7 @@ until reset, whether or not it has a quota command.
   "adapter": "tools/tillr-run/backends/claude/run-claude",
   "model": "opus",
   "effort": "medium",
-  "quota": ["tools/tillr-run/backends/claude/quota"],
+  "quota": ["tillr-run", "claude-quota"],
   "reserve": 0.2
 }
 ```
@@ -265,6 +264,6 @@ Claude Code before a later probe succeeds.
 | :--- | :--- | :--- |
 | `D-CB1` | The adapter always passes `--strict-mcp-config` | Measured: connector servers triple the prompt and let a worker act outside the repository |
 | `D-CB2` | A backend row carries `harness_args`, passed unchanged after `--` | The policy holds data and the adapter holds spelling; one permission vocabulary across harnesses is not designed |
-| `D-CB3` | A seat names one backend and nothing walks a list; [`D-JL24`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | A failure is fixed, not routed around |
-| `D-CB4` | A run the subscription refuses waits for that backend's own window; [`D-JL26`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | Quota exhaustion is not an exception to `D-JL24` |
+| `D-CB3` | A seat names one backend and nothing walks a list; [`D-JL24`](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | A failure is fixed, not routed around |
+| `D-CB4` | A run the subscription refuses waits for that backend's own window; [`D-JL26`](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | Quota exhaustion is not an exception to `D-JL24` |
 | `D-CB5` | Cost on this backend is recorded as the harness's estimate | The harness reports list-price dollars; a subscription is not billed per run |

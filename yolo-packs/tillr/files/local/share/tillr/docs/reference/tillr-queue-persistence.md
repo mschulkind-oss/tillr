@@ -25,7 +25,7 @@ covers:
 depends-on:
   - ./observatory-actions.md
   - ./tillr-item-states.md
-  - ../design/board-utilities.md
+  - ./board-utilities.md
 tags: [tillr, reference, queue-persistence, sync, reconcile, vantage, store, inventory]
 summary: "How tillr projects tracked Markdown item blocks and roadmap links into .tillr/state.db without a committed JSON queue file, places first-time imports in interleaved roadmap order, parks Icebox and Exploration documents, reads open questions through one Vantage index reader, reports unfiled staged designs via tillr item reconcile, and inventories the epoch execution record via tillr store inventory."
 vantage:
@@ -34,13 +34,13 @@ vantage:
 
 # Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory
 
-> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-20. UNMEASURED: the blocks' tests are the evidence.
 
 Tillr splits queue state between Git-tracked Markdown documents and the private SQLite store (`.tillr/state.db`). Tracked documents under `docs/` hold design prose, open questions, decision ledgers, roadmap routing, and item definitions; `tillr item sync` projects those definitions into `.tillr/state.db` at loop startup, whenever `refs/heads/main` advances, and on demand, while `drain.Plan` reads `.tillr/state.db` plus the cached Vantage question index without reparsing Markdown on every tick. No JSON seed file is committed (`tillr-item seed` refuses and directs callers to `tillr item sync`), and landed commits carry no item IDs or `Tillr-Item:` trailers: when a document-backed item passes its worker fence check, `tillr-drain` removes its directive block in a loop-owned maintenance commit before gating and squashing.
 
-Two read-only companion faces expose what lies outside the synced item set: `tillr item reconcile` classifies every staged document in the Vantage planning index and prints ready-to-paste blocks for uncarried designs without mutating the store or repository, and `tillr store inventory` measures disk and ref usage across `.tillr/state.db`, `.tillr/loop/`, `.tillr/lanes/`, and `refs/tillr/*` without deleting anything.
+Two read-only companion faces expose what lies outside the synced item set: `tillr item reconcile` classifies every staged document in the Vantage planning index and prints ready-to-paste blocks for uncarried designs without mutating the store or repository, and `tillr store inventory` measures disk and ref usage across `.tillr/state.db`, `.tillr/loop/`, `.tillr/items/` (and `.tillr/lanes/` when present), and `refs/tillr/*` without deleting anything.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -51,6 +51,7 @@ Two read-only companion faces expose what lies outside the synced item set: `til
 | Shared Vantage index reader and `tillr item show` question read-through | [`tools/tillr/vantage/vantage.go`](../../tillr/vantage/vantage.go), [`tools/tillr-item/item/questions.go`](../../tillr-item/item/questions.go), [`show.go`](../../tillr-item/item/show.go) |
 | Loop startup/trunk sync runner and `tillr-view status` residue consumer | [`tools/tillr-drain/drain/sync.go`](../../tillr-drain/drain/sync.go), [`loop.go`](../../tillr-drain/drain/loop.go), [`tools/tillr-view/status.go`](../../tillr-view/status.go) |
 | Read-only staged-document reconciliation (`tillr item reconcile`) | [`tools/tillr-item/reconcile.go`](../../tillr-item/reconcile.go), [`tools/tillr-item/item/reconcile.go`](../../tillr-item/item/reconcile.go) |
+| Queue snapshot export and import (`tillr item export`, `tillr item import`) | [`tools/tillr-item/export.go`](../../tillr-item/export.go), [`tools/tillr-item/item/export.go`](../../tillr-item/item/export.go) |
 | Read-only epoch storage and Git ref report (`tillr store inventory`) | [`tools/tillr-store/inventory.go`](../../tillr-store/inventory.go) |
 
 **Reads with:** [`tools/tillr-item/README.md`](../../tillr-item/README.md) and [`tools/tillr-store/README.md`](../../tillr-store/README.md) (module-level contracts and CLI faces), [observatory actions](observatory-actions.md) (`place`, `idea` intake, `from` chaining, and the `[order] record` rebuild file), [tillr item states](tillr-item-states.md) (the seven projected states and frozen criteria), [item graphs](tillr-item-graphs.md) (workflow references and store-declared requests), [the queue mirrors the designs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md) (the unbuilt companion-plan replacement for hidden item comments, [`OQ-QM1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#OQ-QM1)), and [the decision-provenance review](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md) (owner rulings [`OQ-PR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR1), [`OQ-PR13`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR13), [`OQ-PR14`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR14) and open reviews [`OQ-PR9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR9)–[`OQ-PR11`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR11)).
@@ -61,13 +62,13 @@ Two read-only companion faces expose what lies outside the synced item set: `til
 
 | Artifact | Tier | Lives in | Committed in git | Rebuild and retention behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Design prose, `OQ-*` questions, and `## Decision Ledger` rows** | Shared source of truth | `docs/**/*.md` | **Yes** | Authoritative (`D-UT4` in [`board-utilities.md`](../design/board-utilities.md#14-decision-ledger): questions are document state, never item rows). Read through `uvx vantage-check index --format json` (`tools/tillr/vantage/vantage.go`). |
+| **Design prose, `OQ-*` questions, and `## Decision Ledger` rows** | Shared source of truth | `docs/**/*.md` | **Yes** | Authoritative (`D-UT4` in [`board-utilities.md`](board-utilities.md#why-its-this-way): questions are document state, never item rows). Read through `uvx vantage-check index --format json` (`tools/tillr/vantage/vantage.go`). |
 | **Open document-backed item definitions and `blocked_by` edges** | Shared source of truth | `<!-- inert copy of a tillr directive: item … -->` blocks in `docs/**/*.md` | **Yes** (while open) | Rebuilt on a cold store by `tillr item sync`. Removed from documents before landing by `Loop.retireDocumentBlock` (`tools/tillr-drain/drain/retire.go`), so landed items are absent on cold rebuild without scanning `git log` (`D-RS3`). Governed for future replacement by [`OQ-QM1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#OQ-QM1) (unbuilt). |
 | **Initial import order and parked-document routing** | Shared source of truth | `docs/roadmap.md`, `docs/<dir>/roadmap.md` (`[sync] roadmaps`) | **Yes** | `sync` places first-time imports in interleaved roadmap order and creates items in documents linked only under `## Icebox` or `## Exploration` as `not-started`. |
 | **Hand-dragged queue order (`items.rank`), active leases, and terminal item rows** | Scheduling projection | `.tillr/state.db` (`items`, `lanes`, `dispatches`) | **No** (private, `D-RS5`) | Kept across restarts in `.tillr/state.db`; never written back into design documents. When `.tillr.toml` sets `[order] record` ([`observatory-actions.md`](observatory-actions.md#the-order-record)), `sync` also applies that order file (ruled out by [`OQ-PR13`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR13); the removal is not built). |
 | **Store-declared requests and uncommitted idea words** | Scheduling projection | `.tillr/state.db` (`request_words`, `idea_intake`) + `<store-dir>/intake/<id>.txt` | **Idea words commit on design landing** | `tillr-item request` rows carry `storeDeclared = true` and omit document blocks (`docshare.StoreDeclared`). `tillr-item idea` writes `<store-dir>/intake/<id>.txt` and marks `GET /api/v1/items/{id}` `not yet in the tree` until committed (`tools/tillr-view/idea_words.go`); `D-QP4`'s header badge, overdue timer, and deletion lock are not built. |
 | **Sync observations (`sync_residue`, `design_without_item`)** | Scheduling projection | `.tillr/state.db` | **No** | Replaced atomically by `tillr item sync` so read faces (`tillr-view status`, `GET /api/v1/waiting`) never rescan `docs/`. |
-| **Runs, attempts, verdicts, spend, shell wrapper logs, lane trees, and `refs/tillr/*`** | Epoch execution record | `.tillr/state.db`, `.tillr/loop/<run_id>/`, `.tillr/lanes/`, `refs/tillr/*` | **No** | Retained across restarts ([`OQ-QP3`](#why-its-this-way), `D-QP7`); `tillr store inventory` measures every category without deleting anything, while `tillr store retire-epoch` and size caps remain unbuilt. Per-run Git Trace2 (`git-trace2.jsonl`, [`OQ-QP4`](#why-its-this-way)) is not recorded. |
+| **Runs, attempts, verdicts, spend, shell wrapper logs, lane trees, and `refs/tillr/*`** | Epoch execution record | `.tillr/state.db`, `.tillr/loop/<run_id>/`, `.tillr/items/`, `.tillr/lanes/`, `refs/tillr/*` | **No** | Retained across restarts ([`OQ-QP3`](#why-its-this-way), `D-QP7`); `tillr store inventory` measures every category without deleting anything, while `tillr store retire-epoch` and size caps remain unbuilt. Per-run Git Trace2 (`git-trace2.jsonl`, [`OQ-QP4`](#why-its-this-way)) is not recorded. |
 
 ---
 
@@ -123,7 +124,7 @@ A qualifying block lives inside its accepted plan or design document when one ex
 otherwise inline on [the tillr roadmap](../tillr/roadmap.md). The rest get no block:
 
 - **Owner rulings and host actions** live in Vantage question directives. A duplicate item block
-  breaks `D-UT4` of [`board-utilities.md`](../design/board-utilities.md#14-decision-ledger) and
+  breaks `D-UT4` of [`board-utilities.md`](board-utilities.md#why-its-this-way) and
   lets a lane mechanically stamp `c1` done.
 - **Slices cut from an `in-review` draft** are private staging; the design's prose already holds
   the architecture.
@@ -264,7 +265,7 @@ For routing metadata (`on-spine`, `parked`, `unrouted`), `reconcile` joins `sect
 
 - **`store`:** Byte sizes of `<store>`, `<store>-wal`, and `<store>-shm`, plus per-table row counts across every base SQLite table (`items`, `events`, `runs`, `attempts`, `dispatches`, `landings`, `verdicts`, etc.) and item counts grouped by `state`.
 - **`loop` (`<root>/.tillr/loop`):** Run directory count, recursive regular-file byte total (`total_bytes`), byte breakdown by artifact category (`logs/` vs top-level `*.json` / `*.jsonl` files vs `other`), and the oldest and newest run directories (`oldest_run`, `newest_run` by `runs.updated_at` when present in `runs`, falling back to directory mtime) with `landed` membership cross-referenced against `landings` and `items`.
-- **`lanes` (`<root>/.tillr/lanes`):** Lane directory count and recursive regular-file byte total (using `os.Lstat` without following symlinks).
+- **`items` (`<root>/.tillr/items`) and `lanes` (`<root>/.tillr/lanes`):** Item/lane directory count and recursive regular-file byte total (using `os.Lstat` without following symlinks).
 - **`refs` (`git for-each-ref refs/tillr`):** Total ref count and breakdown across `refs/tillr/runs/*`, `refs/tillr/lanes/*`, `refs/tillr/preserved/*`, and `other`, plus how many `refs/tillr/runs/<run_id>` pins belong to runs whose item is already `landed` (`runs_for_landed_items`).
 
 ---
@@ -292,6 +293,7 @@ For routing metadata (`on-spine`, `parked`, `unrouted`), `reconcile` joins `sect
 | Post-worker block retirement and squash message preservation | [`retire_test.go`](../../tillr-item/item/retire_test.go), [`tools/tillr-drain/drain/retire_test.go`](../../tillr-drain/drain/retire_test.go) |
 | Shared `vantage.VantageQuestions` reader and `tillr-item show` question states | [`tools/tillr/vantage/questions_test.go`](../../tillr/vantage/questions_test.go), [`tools/tillr-item/questions_test.go`](../../tillr-item/questions_test.go) |
 | Read-only `tillr item reconcile` partition and CLI exit codes | [`reconcile_test.go`](../../tillr-item/item/reconcile_test.go), [`tools/tillr-item/reconcile_test.go`](../../tillr-item/reconcile_test.go) |
+| Deterministic `tillr item export` and idempotent `tillr item import` round-trip | [`export_test.go`](../../tillr-item/item/export_test.go), [`tools/tillr-item/export_test.go`](../../tillr-item/export_test.go) |
 | Read-only `tillr store inventory` byte, row, and ref accounting | [`tools/tillr-store/inventory_test.go`](../../tillr-store/inventory_test.go) |
 | Backend removal of Git Trace2 environment variables | [`tools/tillr-run/backends_trace_env_test.go`](../../tillr-run/backends_trace_env_test.go) |
 
