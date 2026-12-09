@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,6 +26,43 @@ type formatFixture struct {
 	root     string
 	cache    string
 	repoGate string
+}
+
+var (
+	repoGateOnce sync.Once
+	repoGateBin  string
+	repoGateErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if repoGateBin != "" {
+		_ = os.RemoveAll(filepath.Dir(repoGateBin))
+	}
+	os.Exit(code)
+}
+
+func buildRepoGate(t *testing.T, repoRoot string) string {
+	t.Helper()
+	repoGateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "format-test-gate-")
+		if err != nil {
+			repoGateErr = err
+			return
+		}
+		bin := filepath.Join(dir, "repo-gate")
+		build := exec.Command("go", "build", "-C", filepath.Join(repoRoot, "tools", "gate"), "-o", bin, ".")
+		if out, err := build.CombinedOutput(); err != nil {
+			_ = os.RemoveAll(dir)
+			repoGateErr = fmt.Errorf("build repo-gate: %v\n%s", err, out)
+			return
+		}
+		repoGateBin = bin
+	})
+	if repoGateErr != nil {
+		t.Fatal(repoGateErr)
+	}
+	return repoGateBin
 }
 
 func newFormatFixture(t *testing.T) *formatFixture {
@@ -66,9 +105,15 @@ func newFormatFixture(t *testing.T) *formatFixture {
 	if err := os.MkdirAll(filepath.Dir(f.repoGate), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-C", filepath.Join(repoRoot, "tools", "gate"), "-o", f.repoGate, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build repo-gate: %v\n%s", err, out)
+	srcBin := buildRepoGate(t, repoRoot)
+	if err := os.Link(srcBin, f.repoGate); err != nil {
+		raw, rerr := os.ReadFile(srcBin)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if werr := os.WriteFile(f.repoGate, raw, 0o755); werr != nil {
+			t.Fatal(werr)
+		}
 	}
 	f.runCmd(0, nil, "git", "add", ".justfile")
 	return f
