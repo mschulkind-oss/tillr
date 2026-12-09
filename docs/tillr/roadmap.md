@@ -130,13 +130,14 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
    open-question waits).
 
-5. [Isolate `GOCACHE` under Landlock with a read-through overlay so `EACCES` cannot poison shared `modindex` entries](../design/landlock-gocache-isolation.md)
-   ([build plan](../design/landlock-gocache-isolation-plan.md)): moves shared `GoCacheDir` from
+5. [Isolate `GOCACHE` under Landlock with a read-through overlay so `EACCES` cannot poison shared `modindex` entries](../reference/landlock-gocache-isolation.md):
+   built on `main` (`d5aa2486` under designer's decisions
+   [`D-LGCI1`](../reference/landlock-gocache-isolation.md#D-LGCI1)–[`D-LGCI4`](../reference/landlock-gocache-isolation.md#D-LGCI4),
+   which the owner may overturn) and graduated to `CURRENT`. Moves shared `GoCacheDir` from
    `ReadWrite` to `ReadOnly` in `landlock.BuildPolicy`, redirects `GOCACHE` into `<scratch>/go-cache`
-   at the `landlock-exec` boundary via `Policy.ChildEnv`, and attaches a stdlib-only
+   at the `landlock-exec` boundary via `Policy.ChildEnv`, and attaches the stdlib-only
    `tillr-gate gocache-overlay` `GOCACHEPROG` helper so Landlocked test binaries read warm shared
-   artifacts without ever writing `permission denied` `modindex` entries into `/home/agent/.cache/go-build`
-   (`lgci1`, zero open-question waits).
+   artifacts without ever writing `permission denied` `modindex` entries into `/home/agent/.cache/go-build`.
 
 6. [Deflake drain loop tests that fail under heavy parallel load](../design/drain-parallel-loop-test-deflake.md)
    ([build plan](../design/drain-parallel-loop-test-deflake-plan.md)): reproduces and eliminates
