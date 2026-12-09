@@ -158,6 +158,14 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, "config/tillr/gate-policy.json"),
 			},
 		},
+		{
+			name:        "tillr-watch lint test reads repo .tillr.toml",
+			importPath:  "github.com/mschulkind-oss/tillr-watch",
+			activeTests: []string{"TestConditionUnprobedOpenRule"},
+			wantRO: []string{
+				filepath.Join(repoRoot, ".tillr.toml"),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, ok := graph.PkgInfo[tc.importPath]

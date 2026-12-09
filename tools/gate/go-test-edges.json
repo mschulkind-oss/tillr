@@ -1812,6 +1812,7 @@
       ]
     },
     "reads": [
+      ".tillr.toml",
       "config/tillr/backend-policy.json",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
