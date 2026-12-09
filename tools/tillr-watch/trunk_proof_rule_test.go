@@ -1024,3 +1024,133 @@ func TestTrunkCheckRedCapAdvisoryFiresPerRedCheckAndNeverEnablesRedCap(t *testin
 		t.Fatalf("summary = %q", s)
 	}
 }
+
+func TestShippedTrunkRulesUseConfiguredTrunkBranch(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[trunk]\nbranch = \"MS/dev\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env,
+		"GIT_AUTHOR_NAME=Watch Fixture", "GIT_AUTHOR_EMAIL=watch@example.invalid",
+		"GIT_COMMITTER_NAME=Watch Fixture", "GIT_COMMITTER_EMAIL=watch@example.invalid",
+	)
+	now := time.Date(2026, 4, 19, 12, 0, 0, 0, time.UTC)
+	gitAt := func(at time.Time, input string, args ...string) string {
+		t.Helper()
+		stamp := at.UTC().Format("2006-01-02T15:04:05+0000")
+		commitEnv := append(slices.Clone(env), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root, "--git-dir=" + filepath.Join(root, ".git")}, args...)...)
+		cmd.Env = commitEnv
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// Initialize repo with MS/dev only — no refs/heads/main exists.
+	gitAt(now, "", "init", "--quiet", "--initial-branch=MS/dev")
+	tree := gitAt(now, "", "mktree")
+	base := gitAt(now, "base", "commit-tree", tree)
+	gitAt(now, "", "update-ref", "refs/heads/MS/dev", base)
+	gitAt(now, "", "update-ref", "refs/tillr/green", base)
+	tip := gitAt(now.Add(time.Minute), "land", "commit-tree", tree, "-p", base)
+	gitAt(now.Add(time.Minute), "", "update-ref", "refs/heads/MS/dev", tip)
+
+	if err := os.MkdirAll(filepath.Join(root, ".git", "tillr-gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	since := now.Add(-31 * time.Minute).UTC().Format(time.RFC3339)
+	wm := `{"version":1,"checks":{"go-test-tillr-drain":{"check_id":"go-test-tillr-drain","status":"red","red_since_commit":"` + base + `","red_since_at":"` + since + `","effective_reads":["."],"fixer_item":"fixer-main-abc"}}}`
+	if err := os.WriteFile(filepath.Join(root, ".git", "tillr-gate", "check-watermarks.json"), []byte(wm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	storeDir := filepath.Join(root, ".tillr")
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(storeDir, "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	// 1. Verify shipped rules resolve refs/heads/MS/dev when inferred from storePath or root.
+	rules, err := loadRuntimeCLIRules("", "", storePath, false)
+	if err != nil {
+		t.Fatalf("loadRuntimeCLIRules: %v", err)
+	}
+	var selected []watch.Rule
+	for _, want := range []string{"trunk-proof-lag", "trunk-check-red-cap-advisory"} {
+		idx := slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == want })
+		if idx < 0 {
+			t.Fatalf("missing shipped rule %s", want)
+		}
+		selected = append(selected, rules[idx])
+	}
+	if selected[0].When.Leader != "refs/heads/MS/dev" {
+		t.Fatalf("trunk-proof-lag leader = %q, want refs/heads/MS/dev", selected[0].When.Leader)
+	}
+	if !slices.Contains(selected[1].Reads.Projections, "check_watermarks:refs/heads/MS/dev") {
+		t.Fatalf("trunk-check-red-cap-advisory projections = %v, want check_watermarks:refs/heads/MS/dev", selected[1].Reads.Projections)
+	}
+
+	// 2. Evaluate both rules at +96m: both must evaluate cleanly (no Unreadable) and fire against refs/heads/MS/dev.
+	evalNow := now.Add(96 * time.Minute)
+	e := watch.Evaluator{
+		Store: s,
+		Root:  root,
+		Rules: selected,
+		Clock: func() time.Time { return evalNow },
+	}
+	results, err := e.EvaluateRules(ctx)
+	if err != nil {
+		t.Fatalf("EvaluateRules: %v", err)
+	}
+	for _, res := range results {
+		if res.Unreadable != "" || res.Unsupported != "" {
+			t.Fatalf("rule %s failed to evaluate: unreadable=%q unsupported=%q", res.ID, res.Unreadable, res.Unsupported)
+		}
+	}
+	notices, err := e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatalf("Pending: %v", err)
+	}
+	seenRules := map[string]bool{}
+	for _, n := range notices {
+		seenRules[n.Bundle.RuleID] = true
+	}
+	if !seenRules["trunk-proof-lag"] || !seenRules["trunk-check-red-cap-advisory"] {
+		t.Fatalf("expected both trunk-proof-lag and trunk-check-red-cap-advisory notices, got %+v", notices)
+	}
+
+	// 3. CLI eval --once must not log "refs/heads/main: ref not found" on stderr.
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", storePath, "--root", root}, &out, &stderr); code != 0 {
+		t.Fatalf("eval --once code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	if strings.Contains(stderr.String(), "refs/heads/main") {
+		t.Fatalf("unexpected hardcoded refs/heads/main diagnostic on stderr: %q", stderr.String())
+	}
+
+	// 4. Default behavior: repo without .tillr.toml keeps refs/heads/main.
+	defaultRules, err := loadRuntimeCLIRules("", t.TempDir(), "", false)
+	if err != nil {
+		t.Fatalf("loadRuntimeCLIRules(default): %v", err)
+	}
+	idx := slices.IndexFunc(defaultRules, func(r watch.Rule) bool { return r.ID == "trunk-proof-lag" })
+	if idx < 0 || defaultRules[idx].When.Leader != "refs/heads/main" {
+		t.Fatalf("default trunk-proof-lag leader = %q, want refs/heads/main", defaultRules[idx].When.Leader)
+	}
+}

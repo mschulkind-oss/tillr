@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -58,6 +59,17 @@ func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
 			return fail(usagef("lint <repo-or-dir> must not be empty"))
 		}
 		opts.Root = operands[0]
+	}
+	lintRoot := opts.Root
+	if lintRoot == "" {
+		lintRoot = "."
+	}
+	if info, err := os.Stat(lintRoot); err == nil && info.IsDir() {
+		shipped, err := shippedRulesForRoot(lintRoot)
+		if err != nil {
+			return fail(err)
+		}
+		opts.ShippedFS = shipped
 	}
 
 	report, err := watch.LintWithReport(ctx, opts)

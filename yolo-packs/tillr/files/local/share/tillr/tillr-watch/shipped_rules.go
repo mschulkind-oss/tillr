@@ -1,17 +1,108 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
 //go:embed rules/*.toml
 var shippedRulesFS embed.FS
+
+const defaultTrunkRef = "refs/heads/" + settings.DefaultTrunkBranch
+
+func configuredTrunkRef(root string) (string, error) {
+	if root == "" {
+		return defaultTrunkRef, nil
+	}
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return "", err
+	}
+	return cfg.TrunkRef(), nil
+}
+
+// shippedRulesForRoot returns the embedded shipped rules with defaultTrunkRef
+// resolved to the repository's configured [trunk] branch from .tillr.toml
+// (defaulting to main when unset or absent).
+func shippedRulesForRoot(root string) (fs.FS, error) {
+	trunkRef, err := configuredTrunkRef(root)
+	if err != nil {
+		return nil, err
+	}
+	if trunkRef == defaultTrunkRef {
+		return shippedRulesFS, nil
+	}
+	return trunkRefFS{base: shippedRulesFS, trunkRef: trunkRef}, nil
+}
+
+type trunkRefFS struct {
+	base     fs.FS
+	trunkRef string
+}
+
+func (f trunkRefFS) rewrite(name string, data []byte) []byte {
+	if filepath.Ext(name) != ".toml" {
+		return data
+	}
+	return bytes.ReplaceAll(data, []byte(defaultTrunkRef), []byte(f.trunkRef))
+}
+
+func (f trunkRefFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(f.base, name)
+}
+
+func (f trunkRefFS) ReadFile(name string) ([]byte, error) {
+	data, err := fs.ReadFile(f.base, name)
+	if err != nil {
+		return nil, err
+	}
+	return f.rewrite(name, data), nil
+}
+
+func (f trunkRefFS) Open(name string) (fs.File, error) {
+	if filepath.Ext(name) != ".toml" {
+		return f.base.Open(name)
+	}
+	baseFile, err := f.base.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := baseFile.Stat()
+	baseFile.Close()
+	if err != nil {
+		return nil, err
+	}
+	data, err := f.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	return &rewrittenFile{
+		Reader: bytes.NewReader(data),
+		info:   rewrittenFileInfo{FileInfo: info, size: int64(len(data))},
+	}, nil
+}
+
+type rewrittenFile struct {
+	*bytes.Reader
+	info fs.FileInfo
+}
+
+func (f *rewrittenFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *rewrittenFile) Close() error               { return nil }
+
+type rewrittenFileInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (i rewrittenFileInfo) Size() int64 { return i.size }
 
 func inferRepoRoot(root, storePath string) string {
 	if root != "" {
@@ -42,7 +133,11 @@ func loadRuntimeCLIRules(rulesPath, root, storePath string, noShipped bool) ([]w
 func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, opts watch.RuleLoadOptions) ([]watch.Rule, error) {
 	var shipped fs.FS
 	if !noShipped {
-		shipped = shippedRulesFS
+		var err error
+		shipped, err = shippedRulesForRoot(inferRepoRoot(root, storePath))
+		if err != nil {
+			return nil, err
+		}
 	}
 	repoDir, err := repoRulesDir(rulesPath, root, storePath)
 	if err != nil {
