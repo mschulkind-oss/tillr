@@ -47,6 +47,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
+| Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), cache-warmth stickiness on quota reopen, and cross-family critique policy checks | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR4`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR4) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -263,6 +264,14 @@ and judgment:
    [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) are built on
    `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
    and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
+
+8. [Adaptive model routing and prompt-cache preservation without upfront LLM judges](../design/adaptive-model-routing-and-cache-preservation.md):
+   preserves warm prompt caches across retries and revisions with `tillr-trace` cold-prefix
+   telemetry, adds opt-in attempt-based builder cascade and cross-family critique on `standard` and
+   `design` tiers, evolves whole-profile failover into per-seat degradation with rule-firing logs,
+   and mines `state.db` wheel-spin for hand-written rule tuning; waits on owner rulings
+   [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) through
+   [`OQ-AMR4`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR4).
 
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
