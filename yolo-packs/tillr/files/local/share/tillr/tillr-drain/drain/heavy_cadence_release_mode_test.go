@@ -378,6 +378,122 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 	}
 }
 
+func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.T) {
+	f, l := passFixture(t, "item-m1", "item-m2", "item-m3", "item-m4", "item-post")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	const ms09 = "v0.9: Reliable local storage"
+	const ms10 = "v1.0: Offline client"
+
+	// Initial state: only item-m1 (a) and item-m2 (am) are in v0.9; item-m3/m4 are not yet in v0.9.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id
+				WHEN 'item-m1' THEN 'a'
+				WHEN 'item-m2' THEN 'am'
+				WHEN 'item-m3' THEN 'c'
+				WHEN 'item-m4' THEN ''
+				WHEN 'item-post' THEN 'b'
+			END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m1' THEN ?
+				WHEN 'item-m2' THEN ?
+				WHEN 'item-post' THEN ?
+				ELSE ''
+			END`, ms09, ms09, ms10)
+		return err
+	})
+
+	// 1. Activate milestone cutoff "v0.9" when its highest rank is "am" (item-m2).
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	}
+
+	// Add item-m3 (rank "an" > "am") and unranked item-m4 to v0.9, and re-rank item-m1 to "ao" (> "am").
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id
+				WHEN 'item-m1' THEN 'ao'
+				WHEN 'item-m2' THEN 'am'
+				WHEN 'item-m3' THEN 'an'
+				WHEN 'item-m4' THEN ''
+				WHEN 'item-post' THEN 'b'
+			END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m1' THEN ?
+				WHEN 'item-m2' THEN ?
+				WHEN 'item-m3' THEN ?
+				WHEN 'item-m4' THEN ?
+				WHEN 'item-post' THEN ?
+			END`, ms09, ms09, ms09, ms09, ms10)
+		return err
+	})
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5"}
+
+	var ans WhyAnswer
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why (milestone dynamic): %v", err)
+	}
+	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Rank != "ao" || ans.ReleaseMode.Cutoff.ItemID != "item-m1" {
+		t.Fatalf("dynamic milestone cutoff = %+v, want rank=ao item_id=item-m1", ans.ReleaseMode)
+	}
+	byID := map[string]WhyRow{}
+	for _, row := range ans.Rows {
+		byID[row.ItemID] = row
+	}
+	for _, id := range []string{"item-m1", "item-m2", "item-m3", "item-m4"} {
+		if row := byID[id]; row.Decision.Action != ActionDispatch {
+			t.Fatalf("%s decision = %s (%s), want dispatch inside active milestone v0.9", id, row.Decision.Action, row.Reason)
+		}
+	}
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff v0.9" {
+		t.Fatalf("item-post = %+v, want hold(held behind release cutoff v0.9)", post)
+	}
+
+	// 2. Activate item cutoff on item-m2 (currently rank "am"), then re-rank item-m2 -> "aq"
+	//    and item-m3 -> "ap" (between old "am" and new "aq").
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "item-m2"); err != nil {
+		t.Fatalf("SetReleaseCutoff(item-m2): %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id
+				WHEN 'item-m2' THEN 'aq'
+				WHEN 'item-m3' THEN 'ap'
+				ELSE rank
+			END`)
+		return err
+	})
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why (item dynamic): %v", err)
+	}
+	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Rank != "aq" {
+		t.Fatalf("dynamic item cutoff = %+v, want rank=aq", ans.ReleaseMode)
+	}
+	byID = map[string]WhyRow{}
+	for _, row := range ans.Rows {
+		byID[row.ItemID] = row
+	}
+	for _, id := range []string{"item-m1", "item-m2", "item-m3"} {
+		if row := byID[id]; row.Decision.Action != ActionDispatch {
+			t.Fatalf("%s decision = %s (%s), want dispatch before/at re-ranked anchor item-m2 (aq)", id, row.Decision.Action, row.Reason)
+		}
+	}
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff item-m2" {
+		t.Fatalf("item-post = %+v, want hold(held behind release cutoff item-m2)", post)
+	}
+}
+
 func TestHeavyCadenceSkipsBackToBackRerunAfterInFlightCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

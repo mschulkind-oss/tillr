@@ -5647,7 +5647,8 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 		terminal.Landed = true
 		return "", false, terminal
 	}
-	alreadyCompleted := isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)
+	isDesign := isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)
+	alreadyCompleted := isDesign
 	if !alreadyCompleted && l.cfg.Store != "" {
 		s, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
@@ -5698,6 +5699,18 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 			l.reportf("loop: landed %s but could not record the landing count: %v\n", candidate.ItemID, err)
 		}
 		l.syncPostLanding(ctx, candidate, trunkAfter, result)
+	} else if !isDesign && candidate.BlockConflict == nil && candidate.LandingKind != "early" {
+		// judgeLandedKind or item.verdict was already recorded before a crash, yet
+		// checkItemTerminal above confirmed the item is still non-terminal. Finish the
+		// item state transition without duplicating the judgment event or landing count.
+		if err := l.withRestartCommit(ctx, func(txCtx context.Context) error {
+			if err := l.cfg.Steps.ItemState(txCtx, candidate.ItemID, candidate.RunID, StateLanded); err != nil {
+				return err
+			}
+			return l.endItemUnfinishedRuns(txCtx, candidate.ItemID, candidate.RunID)
+		}); err != nil {
+			return "", false, err
+		}
 	}
 	return "", true, nil
 }

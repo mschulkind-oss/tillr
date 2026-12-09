@@ -101,8 +101,82 @@ func ReadReleaseModeFromReader(r *store.Reader, out *ReleaseModeState) error {
 	if cutoff.UpdatedBy == "" {
 		cutoff.UpdatedBy = cUpdatedBy
 	}
+	if err := resolveDynamicReleaseCutoff(r, &cutoff); err != nil {
+		return err
+	}
 	out.Cutoff = &cutoff
 	return nil
+}
+
+// resolveDynamicReleaseCutoff refreshes a milestone or item release cutoff against the
+// current items table so newly added or re-ranked items inside the same milestone (or
+// before a re-ranked anchor item) are evaluated against live ranks rather than the rank
+// snapshotted when --stop-after was activated.
+func resolveDynamicReleaseCutoff(r *store.Reader, cutoff *ReleaseCutoff) error {
+	if cutoff == nil {
+		return nil
+	}
+	switch cutoff.Kind {
+	case "milestone":
+		if cutoff.Milestone == "" {
+			return nil
+		}
+		var hasItems bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='items')`).Scan(&hasItems); err != nil || !hasItems {
+			return err
+		}
+		var hasMilestone int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name='roadmap_milestone'`).Scan(&hasMilestone); err != nil || hasMilestone == 0 {
+			return err
+		}
+		var itemID, rank string
+		err := r.QueryRow(
+			`SELECT item_id, rank FROM items WHERE roadmap_milestone = ? AND rank != '' ORDER BY rank DESC, item_id DESC LIMIT 1`,
+			cutoff.Milestone,
+		).Scan(&itemID, &rank)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cutoff.ItemID = itemID
+		cutoff.Rank = rank
+		return nil
+	case "item":
+		if cutoff.ItemID == "" {
+			return nil
+		}
+		var hasItems bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='items')`).Scan(&hasItems); err != nil || !hasItems {
+			return err
+		}
+		var hasMilestone int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name='roadmap_milestone'`).Scan(&hasMilestone); err != nil {
+			return err
+		}
+		query := `SELECT COALESCE(rank, ''), '' FROM items WHERE item_id = ?`
+		if hasMilestone > 0 {
+			query = `SELECT COALESCE(rank, ''), COALESCE(roadmap_milestone, '') FROM items WHERE item_id = ?`
+		}
+		var rank, milestone string
+		err := r.QueryRow(query, cutoff.ItemID).Scan(&rank, &milestone)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if rank != "" {
+			cutoff.Rank = rank
+		}
+		if hasMilestone > 0 {
+			cutoff.Milestone = milestone
+		}
+		return nil
+	default:
+		return nil
+	}
 }
 
 // ParseReleaseModeBool parses a stored boolean or 0/1 value for release_mode.

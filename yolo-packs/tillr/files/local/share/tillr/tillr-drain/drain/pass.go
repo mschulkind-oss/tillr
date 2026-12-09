@@ -3340,6 +3340,9 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 	if l.cfg.Store == "" {
 		return statepartition.BlastRadius{Quarantined: map[string]bool{}}, nil
 	}
+	if err := l.reconcileLandedItems(ctx, at); err != nil {
+		return statepartition.BlastRadius{}, err
+	}
 	s, err := store.Open(ctx, l.cfg.Store, false)
 	if err != nil {
 		return statepartition.BlastRadius{}, err
@@ -3371,6 +3374,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		return stop, err
 	}
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("reconcile_landed_items", func() error { return l.reconcileLandedItems(ctx, l.cfg.Now().UTC()) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {

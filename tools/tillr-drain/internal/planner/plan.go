@@ -2654,6 +2654,12 @@ func (p *planner) heldBehindReleaseCutoff(item ItemRow) string {
 		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
 		return ""
 	}
+	if p.releaseCutoff.Kind == "milestone" && p.releaseCutoff.Milestone != "" && item.RoadmapMilestone == p.releaseCutoff.Milestone {
+		return ""
+	}
+	if p.releaseCutoff.Kind == "item" && p.releaseCutoff.ItemID != "" && item.ItemID == p.releaseCutoff.ItemID {
+		return ""
+	}
 	if item.Express && (item.Rank == "" || item.Rank <= p.releaseCutoff.Rank) {
 		return ""
 	}

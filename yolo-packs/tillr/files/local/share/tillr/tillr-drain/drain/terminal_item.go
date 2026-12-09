@@ -327,3 +327,275 @@ func (l *Loop) resolveElsewhere(ctx context.Context, c Candidate) error {
 		return endItemUnfinishedRunsInTx(ctx, tx, c.ItemID, c.RunID, l.cfg.Now().UTC())
 	})
 }
+
+type landedReconcileCandidate struct {
+	itemID string
+	ref    item.LandingReference
+}
+
+// reconcileLandedItems self-heals items stuck in `in-queue` despite having a current,
+// unreverted final landed receipt in `landings` (FaultFinalReceiptOpen / invalid-tuple).
+//
+// It skips design items (which legitimately land companion plans while waiting on child
+// tasks), conflict-answer landings, items explicitly reopened or refused after the landing,
+// items with an active running attempt or landing claim, and landings whose candidate is
+// still awaiting normal examination/settlement.
+func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	candidates, err := l.findUnreconciledLandedItems(ctx)
+	if err != nil || len(candidates) == 0 {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if at.IsZero() {
+		at = l.cfg.Now().UTC()
+	}
+	var healed []landedReconcileCandidate
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, cand := range candidates {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, cand.itemID).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if state != StateInQueue {
+				continue
+			}
+			if declared.Parsed.Name == definition.GitLandingName {
+				resolvesVia := "item:" + cand.itemID
+				if isHexSHA(cand.ref.TrunkAfter) {
+					resolvesVia = "commit:" + cand.ref.TrunkAfter
+				}
+				reason := "reconciled item state from final landed receipt"
+				if cand.ref.LandingID != "" {
+					reason += " " + cand.ref.LandingID
+				}
+				receipt := item.MoveReceipt{
+					FinishExistingLanding: true,
+					By:                    Utility,
+					Reason:                reason,
+					ResolvesVia:           resolvesVia,
+				}
+				if _, err := item.SetStateWithReceipt(ctx, tx, cand.itemID, StateLanded, at, receipt); err != nil {
+					return err
+				}
+			} else {
+				if _, err := item.SetState(ctx, tx, cand.itemID, StateLanded, at); err != nil {
+					return err
+				}
+			}
+			if err := endItemUnfinishedRunsInTx(ctx, tx, cand.itemID, "", at); err != nil {
+				return err
+			}
+			healed = append(healed, cand)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, cand := range healed {
+		l.reportf("loop: reconciled %s from in-queue to landed (final receipt %s)\n", cand.itemID, cand.ref.LandingID)
+	}
+	return nil
+}
+
+func (l *Loop) findUnreconciledLandedItems(ctx context.Context) ([]landedReconcileCandidate, error) {
+	rs, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+
+	var out []landedReconcileCandidate
+	err = rs.ReadTx(ctx, func(r *store.Reader) error {
+		hasItems, err := tableExists(r, "items")
+		if err != nil || !hasItems {
+			return err
+		}
+		hasLandings, err := tableExists(r, "landings")
+		if err != nil || !hasLandings {
+			return err
+		}
+		var landingCols int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('landings') WHERE name IN ('landing_id', 'item_id', 'run_id', 'result', 'trunk_after')`).Scan(&landingCols); err != nil || landingCols < 5 {
+			return err
+		}
+		var hasLandingKind bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasLandingKind); err != nil {
+			return err
+		}
+		finalFilter := ""
+		if hasLandingKind {
+			finalFilter = ` AND COALESCE(NULLIF(l.kind, ''), 'final') = 'final'`
+		}
+		var hasItemKind, hasIntakeSource bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind'), EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasItemKind, &hasIntakeSource); err != nil {
+			return err
+		}
+		kindExpr := `''`
+		if hasItemKind {
+			kindExpr = `COALESCE(i.kind, '')`
+		}
+		intakeExpr := `''`
+		if hasIntakeSource {
+			intakeExpr = `COALESCE(i.intake_source, '')`
+		}
+
+		rows, err := r.Query(`SELECT DISTINCT i.item_id, `+kindExpr+`, `+intakeExpr+`
+			FROM items i
+			JOIN landings l ON l.item_id = i.item_id
+			WHERE i.state = ? AND l.result = 'landed'`+finalFilter+`
+			ORDER BY i.item_id`, StateInQueue)
+		if err != nil {
+			return err
+		}
+		type rawCand struct {
+			itemID, kind, intakeSource string
+		}
+		var raw []rawCand
+		for rows.Next() {
+			var c rawCand
+			if err := rows.Scan(&c.itemID, &c.kind, &c.intakeSource); err != nil {
+				rows.Close()
+				return err
+			}
+			raw = append(raw, c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(raw) == 0 {
+			return nil
+		}
+
+		hasEvents, err := tableExists(r, "events")
+		if err != nil {
+			return err
+		}
+		hasRuns, err := tableExists(r, "runs")
+		if err != nil {
+			return err
+		}
+		hasClaims, err := tableExists(r, "landing_claims")
+		if err != nil {
+			return err
+		}
+
+		for _, c := range raw {
+			if isDesignItemWithSource(c.kind, c.intakeSource, c.itemID) {
+				continue
+			}
+			ref, err := item.CurrentLanding(r, c.itemID)
+			if err != nil {
+				return err
+			}
+			if ref == nil {
+				continue
+			}
+			if hasRuns {
+				var running bool
+				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE item_id = ? AND state = 'running')`, c.itemID).Scan(&running); err != nil {
+					return err
+				}
+				if running {
+					continue
+				}
+			}
+			if hasClaims {
+				var claimed bool
+				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM landing_claims WHERE item_id = ?)`, c.itemID).Scan(&claimed); err != nil {
+					return err
+				}
+				if claimed {
+					continue
+				}
+			}
+			if hasEvents {
+				if ref.RunID != "" {
+					// Skip conflict-answer landings recorded against the blocked item.
+					var isConflictAnswer bool
+					if err := r.QueryRow(`SELECT EXISTS(
+						SELECT 1 FROM events
+						WHERE kind = 'item.conflict'
+						  AND object_id = ?
+						  AND json_extract(payload, '$.design_run_id') = ?
+					)`, c.itemID, ref.RunID).Scan(&isConflictAnswer); err != nil {
+						return err
+					}
+					if isConflictAnswer {
+						continue
+					}
+					// Skip runs whose candidate is still awaiting normal examination/settlement.
+					var awaitingExamine bool
+					if err := r.QueryRow(`SELECT EXISTS(
+						SELECT 1 FROM events WHERE kind = ? AND object_id = ?
+					) AND NOT EXISTS(
+						SELECT 1 FROM events WHERE kind = ? AND object_id = ?
+					)`, candidateReadyKind, ref.RunID, examinationDoneKind, ref.RunID).Scan(&awaitingExamine); err != nil {
+						return err
+					}
+					if awaitingExamine {
+						continue
+					}
+				}
+				if ref.EventSeq > 0 {
+					// Skip items explicitly transitioned back from landed to in-queue after this landing.
+					var returned int64
+					if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM (
+						SELECT seq, json_extract(payload, '$.state') AS state,
+						  json_extract(payload, '$.lifecycle_action') AS action,
+						  LAG(json_extract(payload, '$.state')) OVER (ORDER BY seq) AS previous
+						FROM events WHERE object_type = 'item' AND object_id = ? AND kind IN ('item.add', 'item.update')
+					) WHERE state = 'in-queue' AND (previous = 'landed' OR action IN ('state', 'reopen'))`, c.itemID).Scan(&returned); err != nil {
+						return err
+					}
+					if returned > ref.EventSeq {
+						continue
+					}
+					// Skip items refused after this landing (e.g., post-landing live-run failure or revert).
+					var refusedAfter bool
+					if err := r.QueryRow(`SELECT EXISTS(
+						SELECT 1 FROM events
+						WHERE kind = ? AND seq > ? AND json_extract(payload, '$.item_id') = ?
+					)`, RefusalKind, ref.EventSeq, c.itemID).Scan(&refusedAfter); err != nil {
+						return err
+					}
+					if refusedAfter {
+						continue
+					}
+				}
+			}
+			out = append(out, landedReconcileCandidate{itemID: c.itemID, ref: *ref})
+		}
+		return nil
+	})
+	return out, err
+}
+
+func isHexSHA(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
