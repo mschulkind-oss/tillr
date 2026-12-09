@@ -220,7 +220,21 @@ func isSymlink(path string) bool {
 }
 
 func gofmtEnv() []string {
-	env := os.Environ()
+	n := runtime.NumCPU()
+	if n <= 0 {
+		n = 4
+	}
+	if n > 12 {
+		n = 12
+	}
+	return gofmtEnvWithProcs(n)
+}
+
+func gofmtEnvWithProcs(defaultProcs int) []string {
+	return gofmtEnvFrom(os.Environ(), defaultProcs)
+}
+
+func gofmtEnvFrom(env []string, defaultProcs int) []string {
 	out := make([]string, 0, len(env)+3)
 	hasMem := false
 	hasProcs := false
@@ -245,14 +259,10 @@ func gofmtEnv() []string {
 		out = append(out, "GOMEMLIMIT=512MiB")
 	}
 	if !hasProcs {
-		n := runtime.NumCPU()
-		if n <= 0 {
-			n = 4
+		if defaultProcs <= 0 {
+			defaultProcs = 1
 		}
-		if n > 12 {
-			n = 12
-		}
-		out = append(out, "GOMAXPROCS="+strconv.Itoa(n))
+		out = append(out, "GOMAXPROCS="+strconv.Itoa(defaultProcs))
 	}
 	return out
 }
@@ -538,26 +548,105 @@ func cmdFormat(args []string) int {
 	var gofmtCode int
 	var gofmtStderr []byte
 	if len(pending) > 0 {
-		cmd := exec.Command(gofmtBin, append([]string{"-l"}, pending...)...)
-		cmd.Env = env
-		var outBuf, errBuf bytes.Buffer
-		cmd.Stdout = &outBuf
-		cmd.Stderr = &errBuf
-		err := cmd.Run()
-		if err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
-				gofmtCode = ee.ExitCode()
-			} else {
-				gofmtCode = 1
-			}
-		}
-		gofmtStderr = errBuf.Bytes()
 		flagged := make(map[string]bool)
-		for _, line := range strings.Split(outBuf.String(), "\n") {
-			line = strings.TrimRight(line, "\r")
-			if line != "" {
-				flagged[line] = true
+		if len(pending) < 256 {
+			cmd := exec.Command(gofmtBin, append([]string{"-l"}, pending...)...)
+			cmd.Env = env
+			var outBuf, errBuf bytes.Buffer
+			cmd.Stdout = &outBuf
+			cmd.Stderr = &errBuf
+			err := cmd.Run()
+			if err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					gofmtCode = ee.ExitCode()
+				} else {
+					gofmtCode = 1
+				}
 			}
+			gofmtStderr = errBuf.Bytes()
+			for _, line := range strings.Split(outBuf.String(), "\n") {
+				line = strings.TrimRight(line, "\r")
+				if line != "" {
+					flagged[line] = true
+				}
+			}
+		} else {
+			cpus := runtime.NumCPU()
+			if cpus <= 0 {
+				cpus = 4
+			}
+			workers := cpus
+			if workers < 4 {
+				workers = 4
+			}
+			if workers > 12 {
+				workers = 12
+			}
+			if maxByBatch := len(pending) / 128; maxByBatch < workers {
+				workers = maxByBatch
+			}
+			if workers < 1 {
+				workers = 1
+			}
+			perProc := cpus / workers
+			if perProc < 2 {
+				perProc = 2
+			}
+			batchEnv := gofmtEnvWithProcs(perProc)
+			batches := make([][]string, workers)
+			for i, p := range pending {
+				w := i % workers
+				batches[w] = append(batches[w], p)
+			}
+			type batchResult struct {
+				code   int
+				stdout string
+				stderr []byte
+			}
+			results := make([]batchResult, workers)
+			var wg sync.WaitGroup
+			wg.Add(workers)
+			for w := 0; w < workers; w++ {
+				go func(idx int) {
+					defer wg.Done()
+					cmd := exec.Command(gofmtBin, append([]string{"-l"}, batches[idx]...)...)
+					cmd.Env = batchEnv
+					var outBuf, errBuf bytes.Buffer
+					cmd.Stdout = &outBuf
+					cmd.Stderr = &errBuf
+					err := cmd.Run()
+					var code int
+					if err != nil {
+						if ee, ok := err.(*exec.ExitError); ok {
+							code = ee.ExitCode()
+						} else {
+							code = 1
+						}
+					}
+					results[idx] = batchResult{
+						code:   code,
+						stdout: outBuf.String(),
+						stderr: errBuf.Bytes(),
+					}
+				}(w)
+			}
+			wg.Wait()
+			var stderrBuf bytes.Buffer
+			for _, res := range results {
+				if res.code != 0 && gofmtCode == 0 {
+					gofmtCode = res.code
+				}
+				if len(res.stderr) > 0 {
+					stderrBuf.Write(res.stderr)
+				}
+				for _, line := range strings.Split(res.stdout, "\n") {
+					line = strings.TrimRight(line, "\r")
+					if line != "" {
+						flagged[line] = true
+					}
+				}
+			}
+			gofmtStderr = stderrBuf.Bytes()
 		}
 		for rep := range flagged {
 			if d, ok := repDigest[rep]; ok {

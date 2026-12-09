@@ -33,12 +33,14 @@ elif [ "${1:-}" = "scratch" ] && [ -f "$script_dir/scratch.go" ] && [ -f "$scrip
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-	sha256() { sha256sum | cut -d' ' -f1; }
+	sha256() { sha256sum | cut -c1-64; }
+	sha256_16() { sha256sum | cut -c1-16; }
 else
-	sha256() { shasum -a 256 | cut -d' ' -f1; }
+	sha256() { shasum -a 256 | cut -c1-64; }
+	sha256_16() { shasum -a 256 | cut -c1-16; }
 fi
 
-current=$cache/current-$bin-$(printf %s "$script_dir" | sha256 | cut -c1-16)
+current=$cache/current-$bin-$(printf %s "$script_dir" | sha256_16)
 
 find_bin=
 if [ -x /usr/bin/find ]; then
