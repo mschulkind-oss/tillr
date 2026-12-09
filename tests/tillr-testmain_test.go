@@ -105,6 +105,7 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 			}
 			found++
 			t.Run(filepath.Base(filepath.Dir(path)), func(t *testing.T) {
+				t.Parallel()
 				if unsafeExit(fn) {
 					t.Errorf("%s: TestMain calls os.Exit but only a defer removes its directory", path)
 				}
