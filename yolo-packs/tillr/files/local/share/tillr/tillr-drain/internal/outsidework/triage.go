@@ -729,20 +729,28 @@ func RecordMissingTriageBackendOnce(ctx context.Context, dbPath, sourceItemID, r
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
 		r := tx.Reader()
 		var latestPending string
-		_ = r.QueryRow(
+		if err := r.QueryRow(
 			`SELECT COALESCE(max(created_at), '') FROM item_followups
 			 WHERE source_item_id = ? AND mode = ? AND disposition = ?`,
 			sourceItemID, item.OutsideWorkModeContinue, item.OutsideWorkDispositionPendingTriage,
-		).Scan(&latestPending)
+		).Scan(&latestPending); err != nil {
+			return err
+		}
 		if latestPending == "" {
 			return nil
 		}
+		latestPendingMS, err := parseTimestampMS(latestPending)
+		if err != nil {
+			return fmt.Errorf("parse pending triage timestamp %q: %w", latestPending, err)
+		}
 		var already int
-		_ = r.QueryRow(
+		if err := r.QueryRow(
 			`SELECT count(*) FROM events
-			 WHERE kind = ? AND object_id = ? AND created_at >= ?`,
-			item.OutsideWorkTriageFailedKind, sourceItemID, latestPending,
-		).Scan(&already)
+			 WHERE kind = ? AND object_id = ? AND ts >= ?`,
+			item.OutsideWorkTriageFailedKind, sourceItemID, latestPendingMS,
+		).Scan(&already); err != nil {
+			return err
+		}
 		if already > 0 {
 			return nil
 		}
@@ -752,6 +760,23 @@ func RecordMissingTriageBackendOnce(ctx context.Context, dbPath, sourceItemID, r
 			"reason":         reason,
 		}, at)
 	})
+}
+
+func parseTimestampMS(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UnixMilli(), nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UnixMilli(), nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n, nil
+	}
+	return 0, fmt.Errorf("parse timestamp %q: invalid format", s)
 }
 
 // RecoverStaleOutsideWorkTriageClaims clears stale triage_run_id claims on

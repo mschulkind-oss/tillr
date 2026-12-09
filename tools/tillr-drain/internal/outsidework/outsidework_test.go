@@ -541,3 +541,88 @@ func TestOutsideWorkTriageBriefPassesPreflight(t *testing.T) {
 		t.Fatalf("preflight_brief failed on outside-work triage brief: %v\n%s", err, string(out))
 	}
 }
+
+func TestRecordMissingTriageBackendOnceDeduplicates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-source")
+
+	insertPending := func(linkID, runID, hash string, createdAt string) {
+		t.Helper()
+		s, err := store.Open(ctx, dbPath, false)
+		if err != nil {
+			t.Fatalf("store.Open: %v", err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO item_followups (
+					followup_link_id, source_item_id, source_run_id, mode, entry_hash,
+					title, words, disposition, created_at, updated_at
+				) VALUES (?, 'item-source', ?, ?, ?, 'Title', 'Words', ?, ?, ?)`,
+				linkID, runID, item.OutsideWorkModeContinue, hash,
+				item.OutsideWorkDispositionPendingTriage, createdAt, createdAt,
+			)
+			return err
+		}); err != nil {
+			t.Fatalf("insert pending followup %s: %v", linkID, err)
+		}
+	}
+
+	countEvents := func() int {
+		t.Helper()
+		s, err := store.OpenRead(ctx, dbPath)
+		if err != nil {
+			t.Fatalf("store.OpenRead: %v", err)
+		}
+		defer s.Close()
+		var n int
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(
+				`SELECT count(*) FROM events WHERE kind = ? AND object_id = ?`,
+				item.OutsideWorkTriageFailedKind, "item-source",
+			).Scan(&n)
+		}); err != nil {
+			t.Fatalf("count events: %v", err)
+		}
+		return n
+	}
+
+	// First batch with RFC3339Nano created_at emits once and deduplicates subsequent calls.
+	firstTS := now.Add(123456 * time.Nanosecond).UTC().Format(time.RFC3339Nano)
+	insertPending("fup-1", "run-1", "h1", firstTS)
+
+	if err := RecordMissingTriageBackendOnce(ctx, dbPath, "item-source", "no triage backend", now.Add(time.Second)); err != nil {
+		t.Fatalf("RecordMissingTriageBackendOnce(1st): %v", err)
+	}
+	if got := countEvents(); got != 1 {
+		t.Fatalf("event count after 1st call = %d, want 1", got)
+	}
+
+	if err := RecordMissingTriageBackendOnce(ctx, dbPath, "item-source", "no triage backend", now.Add(2*time.Second)); err != nil {
+		t.Fatalf("RecordMissingTriageBackendOnce(2nd): %v", err)
+	}
+	if err := RecordMissingTriageBackendOnce(ctx, dbPath, "item-source", "no triage backend", now.Add(3*time.Second)); err != nil {
+		t.Fatalf("RecordMissingTriageBackendOnce(3rd): %v", err)
+	}
+	if got := countEvents(); got != 1 {
+		t.Fatalf("event count after duplicate calls = %d, want 1", got)
+	}
+
+	// A newer pending-triage batch emits once more, then deduplicates again.
+	secondTS := now.Add(5 * time.Second).UTC().Format(time.RFC3339Nano)
+	insertPending("fup-2", "run-2", "h2", secondTS)
+
+	if err := RecordMissingTriageBackendOnce(ctx, dbPath, "item-source", "no triage backend", now.Add(6*time.Second)); err != nil {
+		t.Fatalf("RecordMissingTriageBackendOnce(new batch): %v", err)
+	}
+	if got := countEvents(); got != 2 {
+		t.Fatalf("event count after new batch = %d, want 2", got)
+	}
+	if err := RecordMissingTriageBackendOnce(ctx, dbPath, "item-source", "no triage backend", now.Add(7*time.Second)); err != nil {
+		t.Fatalf("RecordMissingTriageBackendOnce(new batch dup): %v", err)
+	}
+	if got := countEvents(); got != 2 {
+		t.Fatalf("event count after new batch duplicate = %d, want 2", got)
+	}
+}
