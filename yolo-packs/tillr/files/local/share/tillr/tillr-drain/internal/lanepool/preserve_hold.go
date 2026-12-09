@@ -20,6 +20,10 @@ import (
 // StopLaneRetained is the settlement's stop for when preservation failed.
 const StopLaneRetained = "lane-retained"
 
+// StopPreserveStoreBusy is the settlement's stop when preservation hit transient
+// store contention or a store transaction timeout and should be retried on a later pass.
+const StopPreserveStoreBusy = "preserve-store-busy"
+
 // LaneDiscardedKind records what a terminal item's lane held when its work could not be
 // preserved and was discarded.
 const LaneDiscardedKind = "drain.lane-discarded"
@@ -84,10 +88,32 @@ func (e *LaneRetainedError) Error() string {
 	return "lane " + e.Lane + " retained after preservation failed"
 }
 
+// PreserveStoreBusyError is a settlement step's answer when preservation deferred
+// because the store was busy or timed out.
+type PreserveStoreBusyError struct {
+	Lane string
+	Err  error
+}
+
+func (e *PreserveStoreBusyError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("lane %s preservation deferred (store busy): %v", e.Lane, e.Err)
+	}
+	if e.Lane != "" {
+		return "lane " + e.Lane + " preservation deferred (store busy)"
+	}
+	return "lane preservation deferred (store busy)"
+}
+
+func (e *PreserveStoreBusyError) Unwrap() error { return e.Err }
+
 // RetainedAfter answers the error for a non-empty abandon stop.
 func RetainedAfter(lane, stop string) error {
 	if stop == StopLaneRetained {
 		return &LaneRetainedError{Lane: lane}
+	}
+	if stop == StopPreserveStoreBusy {
+		return &PreserveStoreBusyError{Lane: lane}
 	}
 	return drainmodel.Externalf("lane %s retained after preservation failed", lane)
 }

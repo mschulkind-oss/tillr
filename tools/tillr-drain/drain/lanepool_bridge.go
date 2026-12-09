@@ -25,6 +25,7 @@ type (
 	MissingWorktreeSettled     = lanepool.MissingWorktreeSettled
 	laneDiscarded              = lanepool.LaneDiscarded
 	laneRetainedError          = lanepool.LaneRetainedError
+	preserveStoreBusyError     = lanepool.PreserveStoreBusyError
 	RefSweepRequest            = lanepool.RefSweepRequest
 	RefDisposition             = lanepool.RefDisposition
 	refSweepMode               = lanepool.RefSweepMode
@@ -47,6 +48,7 @@ const (
 	workPrunedKind                 = lanepool.WorkPrunedKind
 	preservedPrefix                = lanepool.PreservedPrefix
 	stopLaneRetained               = lanepool.StopLaneRetained
+	stopPreserveStoreBusy          = lanepool.StopPreserveStoreBusy
 	laneDiscardedKind              = lanepool.LaneDiscardedKind
 	missingWorktreeSettledKind     = lanepool.MissingWorktreeSettledKind
 	RetryPinLimit                  = lanepool.RetryPinLimit

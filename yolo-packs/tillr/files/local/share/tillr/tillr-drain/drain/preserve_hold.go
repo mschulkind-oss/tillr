@@ -12,7 +12,15 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func isTransientPreservationStoreError(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && isStoreBusyError(err)
+}
+
 func (l *Loop) retainUnpreserved(ctx context.Context, lane, runID, headSHA string, cause error) string {
+	if isTransientPreservationStoreError(ctx, cause) {
+		l.reportf("loop: lane %s preservation deferred: store busy or timed out; will retry on a later pass: %v\n", lane, cause)
+		return stopPreserveStoreBusy
+	}
 	l.reportf("loop: lane %s retained: could not preserve its work: %v\n", lane, cause)
 	itemID, err := l.runItem(ctx, runID)
 	if err == nil && itemID == "" {
@@ -30,6 +38,10 @@ func (l *Loop) retainUnpreserved(ctx context.Context, lane, runID, headSHA strin
 		return l.discardTerminalLane(ctx, lane, runID, headSHA, terminal, cause)
 	}
 	if err != nil {
+		if isTransientPreservationStoreError(ctx, err) {
+			l.reportf("loop: lane %s preservation hold deferred: store busy or timed out; will retry on a later pass: %v\n", lane, err)
+			return stopPreserveStoreBusy
+		}
 		l.reportf("loop: lane %s retained, and its item could not be held: %v\n", lane, err)
 		return StopFault
 	}
@@ -68,8 +80,16 @@ func (l *Loop) discardTerminalLane(ctx context.Context, lane, runID, headSHA str
 	return ""
 }
 
-// retainedOutcome turns a settlement's laneRetainedError back into the lane's stop.
+// retainedOutcome turns a settlement's laneRetainedError back into the lane's stop,
+// and turns a transient preservation store-busy stop into a retryable pass error.
 func retainedOutcome(o laneOutcome) laneOutcome {
+	if o.stop == stopPreserveStoreBusy {
+		if o.err == nil {
+			o.err = &preserveStoreBusyError{}
+		}
+		o.stop = ""
+		return o
+	}
 	var retained *laneRetainedError
 	if o.stop == "" && errors.As(o.err, &retained) {
 		return laneOutcome{stop: stopLaneRetained}

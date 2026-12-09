@@ -1658,6 +1658,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 				base = l.laneBase(d.LaneID)
 			}
 			if err := l.preserveWorkFromBase(ctx, d.LaneID, id, base, "orphaned by a loop stop"); err != nil {
+				if isTransientPreservationStoreError(ctx, err) {
+					return reapedAny, err
+				}
 				l.retainUnpreserved(ctx, d.LaneID, id, l.headOf(ctx, d.LaneID), err)
 				continue
 			}

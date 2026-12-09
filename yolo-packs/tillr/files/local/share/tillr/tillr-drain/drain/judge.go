@@ -1820,11 +1820,23 @@ func isStoreBusyDetail(msg string) bool {
 	return false
 }
 
+func isStoreTimeoutError(err error) bool {
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "store:") || strings.Contains(msg, "identifying dirty run ")
+}
+
 func isStoreBusyError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if store.IsBusy(err) {
+	var preserveBusy *preserveStoreBusyError
+	if errors.As(err, &preserveBusy) {
+		return true
+	}
+	if store.IsBusy(err) || isStoreTimeoutError(err) {
 		return true
 	}
 	return isStoreBusyDetail(err.Error())

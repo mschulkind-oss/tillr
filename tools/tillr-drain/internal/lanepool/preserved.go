@@ -473,6 +473,9 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		return err
 	}
 	if err := storelog.AppendJudgment(ctx, h.Store, WorkPreservedKind, "run", runID, p.ForEvent(), h.now().UTC()); err != nil {
+		if !strings.Contains(err.Error(), "store:") {
+			return fmt.Errorf("store: recording preserved work %s: %w", runID, err)
+		}
 		return err
 	}
 	h.reportf("loop: earlier work exists at %s: %s (%s)\n", p.Ref, p.Summary, p.Reason)
@@ -595,6 +598,9 @@ func (h RepoHost) PreservationDisposition(ctx context.Context, runID string) (*p
 		}
 		return nil
 	})
+	if err != nil && !strings.Contains(err.Error(), "store:") {
+		return old, terminal, fmt.Errorf("store: reading preservation disposition for %s: %w", runID, err)
+	}
 	return old, terminal, err
 }
 

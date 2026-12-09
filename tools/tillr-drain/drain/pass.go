@@ -3354,7 +3354,7 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var missingWT *targetWorktreeMissingError
 	var packSyncErr *packSyncError
 	var undeclared *answerDefinitionError
-	if c.itemID == "" || store.IsBusy(c.outcome.err) {
+	if c.itemID == "" || isStoreBusyError(c.outcome.err) {
 		return false
 	}
 	reason := ReasonSettleFailed
