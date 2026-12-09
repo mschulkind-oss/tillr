@@ -149,32 +149,56 @@ func readExpressItemSet(r *store.Reader) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-func readStartedNodeKinds(r *store.Reader) map[string]string {
+func readStartedNodeKindsFor(r *store.Reader, runIDs []string) map[string]string {
 	out := map[string]string{}
-	rows, err := r.Query(`SELECT object_id, payload FROM events WHERE kind='drain.started' AND object_type='run' ORDER BY seq`)
-	if err != nil {
+	if len(runIDs) == 0 {
 		return out
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var runID string
-		var raw []byte
-		if err := rows.Scan(&runID, &raw); err != nil {
-			continue
+	type startedRow struct {
+		seq   int64
+		runID string
+		raw   []byte
+	}
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := start + chunk
+		if end > len(runIDs) {
+			end = len(runIDs)
 		}
-		var d struct {
-			Decision struct {
-				NodeIndex int        `json:"node_index"`
-				Workflow  *itemGraph `json:"workflow"`
-			} `json:"decision"`
+		batch := runIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
 		}
-		if json.Unmarshal(raw, &d) != nil || d.Decision.Workflow == nil {
-			continue
+		rows, err := r.Query(`SELECT seq, object_id, payload FROM events WHERE object_id IN (`+sqlPlaceholders(len(batch))+`) AND kind = 'drain.started' AND object_type = 'run'`, args...)
+		if err != nil {
+			return out
 		}
-		idx := d.Decision.NodeIndex
-		if idx >= 0 && idx < len(d.Decision.Workflow.Stages) {
-			if kind := d.Decision.Workflow.Stages[idx].Kind; kind != "" {
-				out[runID] = kind
+		var batchRows []startedRow
+		for rows.Next() {
+			var sr startedRow
+			if err := rows.Scan(&sr.seq, &sr.runID, &sr.raw); err != nil {
+				continue
+			}
+			batchRows = append(batchRows, sr)
+		}
+		rows.Close()
+		sort.Slice(batchRows, func(i, j int) bool { return batchRows[i].seq < batchRows[j].seq })
+		for _, sr := range batchRows {
+			var d struct {
+				Decision struct {
+					NodeIndex int        `json:"node_index"`
+					Workflow  *itemGraph `json:"workflow"`
+				} `json:"decision"`
+			}
+			if json.Unmarshal(sr.raw, &d) != nil || d.Decision.Workflow == nil {
+				continue
+			}
+			idx := d.Decision.NodeIndex
+			if idx >= 0 && idx < len(d.Decision.Workflow.Stages) {
+				if kind := d.Decision.Workflow.Stages[idx].Kind; kind != "" {
+					out[sr.runID] = kind
+				}
 			}
 		}
 	}
@@ -259,7 +283,7 @@ func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, sess
 	if pre != nil && pre.allocations != nil {
 		allocations = pre.allocations
 	} else {
-		allocations, err = readAllocations(r)
+		allocations, err = readAllocationsFor(r, activeAllocationRunIDs(laneRows, runs))
 		if err != nil {
 			return runningWorkPayload{}, nil, err
 		}
@@ -280,7 +304,6 @@ func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, sess
 			return runningWorkPayload{}, nil, err
 		}
 	}
-	nodeKinds := readStartedNodeKinds(r)
 
 	type activeEntry struct {
 		runID string
@@ -325,6 +348,12 @@ func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, sess
 		}
 		entries = append(entries, activeEntry{runID: run.RunID, lane: lanePtr})
 	}
+
+	activeRunIDs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		activeRunIDs = append(activeRunIDs, entry.runID)
+	}
+	nodeKinds := readStartedNodeKindsFor(r, activeRunIDs)
 
 	rows := make([]runningWorkRow, 0, len(entries))
 	summary := runningWorkSummary{

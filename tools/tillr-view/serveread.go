@@ -2465,24 +2465,57 @@ func readAllocations(r *store.Reader) (map[string]allocation, error) {
 	return out, rows.Err()
 }
 
+func queuedItemIDs(items []storeItem) []string {
+	var out []string
+	for _, it := range items {
+		if it.State == "in-queue" && it.ItemID != "" {
+			out = append(out, it.ItemID)
+		}
+	}
+	return out
+}
+
+func activeAllocationRunIDs(lanes []storeLane, runs []storeRun) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, l := range lanes {
+		if l.State != laneStateLeased {
+			continue
+		}
+		if len(l.ActiveNodes) > 0 {
+			for _, id := range l.ActiveNodes {
+				add(id)
+			}
+		} else {
+			add(l.RunID)
+		}
+	}
+	for _, r := range runs {
+		if isLiveRunState(r.State) {
+			add(r.RunID)
+		}
+	}
+	return out
+}
+
 func readAllocationsFor(r *store.Reader, runIDs []string) (map[string]allocation, error) {
 	out := map[string]allocation{}
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	const chunk = 400
-	for start := 0; start < len(runIDs); start += chunk {
-		end := start + chunk
-		if end > len(runIDs) {
-			end = len(runIDs)
+	// Query per run with literal kind = 'run.allocate' and = ? so SQLite always
+	// chooses the partial expression index events_run_allocate_run.
+	for _, id := range runIDs {
+		if id == "" {
+			continue
 		}
-		batch := runIDs[start:end]
-		args := make([]any, 0, len(batch)+1)
-		args = append(args, allocateKind)
-		for _, id := range batch {
-			args = append(args, id)
-		}
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND json_valid(payload) AND json_extract(payload, '$.run_id') IN (`+sqlPlaceholders(len(batch))+`) ORDER BY seq`, args...)
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind = 'run.allocate' AND json_valid(payload) AND json_extract(payload, '$.run_id') = ? ORDER BY seq`, id)
 		if err != nil {
 			return nil, err
 		}
