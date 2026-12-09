@@ -244,3 +244,190 @@ func TestReadSnapshotCanonicalAndLegacyRunStates(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileAwaitingConflictRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("blocked_item_with_matching_awaiting_conflict_run_has_no_faults", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:     []Item{{ItemID: "item-ca", State: "blocked"}},
+			Runs:      []Run{{RunID: "run-ca-5", ItemID: "item-ca", LaneID: "lane-ca", Seat: "design"}},
+			Attempts:  []Attempt{{ItemID: "item-ca", Attempt: 5, RunID: "run-ca-5"}},
+			Checkouts: []Checkout{{LaneID: "lane-ca", RunID: "run-ca-5", ItemID: "item-ca", LeaseState: LeaseStateLeased}},
+			AwaitingConflictRuns: map[string]string{
+				"item-ca": "run-ca-5",
+			},
+		}
+		if faults := Reconcile(s); len(faults) != 0 {
+			t.Fatalf("expected zero faults for active conflict-answer run, got %+v", faults)
+		}
+		part := PartitionOf(s)
+		if got := part.Of("item-ca"); got != BucketActive {
+			t.Fatalf("PartitionOf(item-ca) = %q, want %q", got, BucketActive)
+		}
+	})
+
+	t.Run("blocked_item_with_matching_conflict_ro_group_has_no_faults", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items: []Item{{ItemID: "item-ca", State: "blocked"}},
+			Runs: []Run{
+				{RunID: "run-review-1", ItemID: "item-ca", LaneID: "lane-ca", ReadOnlyGroup: "run-ca-5", Seat: "review"},
+			},
+			Checkouts: []Checkout{{LaneID: "lane-ca", RunID: "run-ca-5", ItemID: "item-ca", Retained: true, LeaseState: LeaseStateReadOnlyGroup}},
+			AwaitingConflictRuns: map[string]string{
+				"item-ca": "run-ca-5",
+			},
+		}
+		if faults := Reconcile(s); len(faults) != 0 {
+			t.Fatalf("expected zero faults for conflict-answer read-only group, got %+v", faults)
+		}
+	})
+
+	t.Run("blocked_item_with_awaiting_conflict_still_flags_unrelated_orphan_run_and_lease", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items: []Item{{ItemID: "item-ca", State: "blocked"}},
+			Runs: []Run{
+				{RunID: "run-ca-5", ItemID: "item-ca", LaneID: "lane-ca", Seat: "design"},
+				{RunID: "run-orphan-4", ItemID: "item-ca", LaneID: "lane-old", Seat: "build"},
+			},
+			Attempts: []Attempt{
+				{ItemID: "item-ca", Attempt: 5, RunID: "run-ca-5"},
+				{ItemID: "item-ca", Attempt: 4, RunID: "run-orphan-4"},
+			},
+			Checkouts: []Checkout{
+				{LaneID: "lane-ca", RunID: "run-ca-5", ItemID: "item-ca", LeaseState: LeaseStateLeased},
+				{LaneID: "lane-old", RunID: "run-orphan-4", ItemID: "item-ca", LeaseState: LeaseStateLeased},
+			},
+			AwaitingConflictRuns: map[string]string{
+				"item-ca": "run-ca-5",
+			},
+		}
+		faults := Reconcile(s)
+		if len(faults) != 2 {
+			t.Fatalf("expected 2 faults for orphan run+lease, got %+v", faults)
+		}
+		if faults[0].Kind != FaultBlockedLeased || faults[1].Kind != FaultBlockedRunning {
+			t.Fatalf("fault kinds = (%s, %s), want (%s, %s)", faults[0].Kind, faults[1].Kind, FaultBlockedLeased, FaultBlockedRunning)
+		}
+	})
+
+	t.Run("paused_item_is_never_exempted", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:     []Item{{ItemID: "item-paused", State: "paused"}},
+			Runs:      []Run{{RunID: "run-ca-5", ItemID: "item-paused", LaneID: "lane-ca"}},
+			Attempts:  []Attempt{{ItemID: "item-paused", Attempt: 5, RunID: "run-ca-5"}},
+			Checkouts: []Checkout{{LaneID: "lane-ca", RunID: "run-ca-5", ItemID: "item-paused", LeaseState: LeaseStateLeased}},
+			AwaitingConflictRuns: map[string]string{
+				"item-paused": "run-ca-5",
+			},
+		}
+		faults := Reconcile(s)
+		if len(faults) != 2 {
+			t.Fatalf("expected 2 faults for paused item, got %+v", faults)
+		}
+	})
+}
+
+func TestReadSnapshotAndForItemsAwaitingConflictRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	conflictItemID := "item-ca"
+	ordinaryItemID := "item-ordinary"
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		stmts := []string{
+			`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+			`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL, seat TEXT NOT NULL DEFAULT '')`,
+			`CREATE TABLE lanes (lane_id TEXT PRIMARY KEY, state TEXT NOT NULL, retention_state TEXT NOT NULL DEFAULT 'free', run_id TEXT, leased_until INTEGER)`,
+			`CREATE TABLE node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL, outcome TEXT NOT NULL)`,
+			`INSERT INTO items (item_id, state) VALUES ('item-ca', 'blocked'), ('item-ordinary', 'blocked')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-ca-5', 'item-ca', 'lane-ca', 'running', 'design'), ('run-ord-1', 'item-ordinary', 'lane-ord', 'running', 'build')`,
+			`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES ('item-ca', 5, 'answer', 'run-ca-5', 'running'), ('item-ordinary', 1, 'build', 'run-ord-1', 'running')`,
+			`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-ca', 'leased', 'leased', 'run-ca-5', 9999999999999), ('lane-ord', 'leased', 'leased', 'run-ord-1', 9999999999999)`,
+			// Seed raised -> awaiting transition for item-ca.
+			`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (1, 'item.conflict', 'item', 'item-ca', '{"conflict_id":"c-1","item_id":"item-ca","status":"raised","waiting_on":"design"}')`,
+			`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (2, 'item.conflict', 'item', 'item-ca', '{"conflict_id":"c-1","item_id":"item-ca","status":"awaiting","waiting_on":"design","design_run_id":"run-ca-5"}')`,
+		}
+		for _, q := range stmts {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	check := func(t *testing.T, wantCAFaults bool) {
+		t.Helper()
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			full, err := ReadSnapshot(r)
+			if err != nil {
+				return err
+			}
+			scoped, err := ReadSnapshotForItems(r, []string{conflictItemID, ordinaryItemID})
+			if err != nil {
+				return err
+			}
+			for _, pair := range []struct {
+				label string
+				snap  Snapshot
+			}{
+				{"ReadSnapshot", full},
+				{"ReadSnapshotForItems", scoped},
+			} {
+				blast := AssessBlastRadius(pair.snap)
+				part := PartitionOf(pair.snap)
+				if wantCAFaults {
+					if blast.AllowsItem(conflictItemID) {
+						t.Errorf("%s: expected %s quarantined after conflict left awaiting, faults=%+v", pair.label, conflictItemID, blast.Faults)
+					}
+					if got := part.Of(conflictItemID); got != BucketInvalid {
+						t.Errorf("%s: %s bucket = %q, want %q", pair.label, conflictItemID, got, BucketInvalid)
+					}
+				} else {
+					if !blast.AllowsItem(conflictItemID) {
+						t.Errorf("%s: expected %s allowed during conflict-answer, faults=%+v", pair.label, conflictItemID, blast.Faults)
+					}
+					if got := part.Of(conflictItemID); got != BucketActive {
+						t.Errorf("%s: %s bucket = %q, want %q", pair.label, conflictItemID, got, BucketActive)
+					}
+				}
+				// Ordinary blocked item must always fault.
+				if blast.AllowsItem(ordinaryItemID) {
+					t.Errorf("%s: expected ordinary blocked item %s quarantined, faults=%+v", pair.label, ordinaryItemID, blast.Faults)
+				}
+				if got := part.Of(ordinaryItemID); got != BucketInvalid {
+					t.Errorf("%s: %s bucket = %q, want %q", pair.label, ordinaryItemID, got, BucketInvalid)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check(t, false)
+
+	// Once the conflict moves out of awaiting (e.g. escalated to owner), any lingering live
+	// run or lease on the blocked item must immediately fault again.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (3, 'item.conflict', 'item', 'item-ca', '{"conflict_id":"c-1","item_id":"item-ca","status":"owner","waiting_on":"owner","design_run_id":"run-ca-5"}')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	check(t, true)
+}

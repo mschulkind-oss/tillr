@@ -48,23 +48,42 @@ var terminalStates = map[string]bool{"landed": true, "resolved-elsewhere": true,
 
 func heldState(s string) bool { return s == stateBlocked || s == statePaused }
 
+func isAwaitingConflictRun(s Snapshot, itemID, runID string) bool {
+	return runID != "" && s.AwaitingConflictRuns[itemID] == runID
+}
+
 // Reconcile answers the contradictory tuples in s, ordered by item and kind. It passes the
 // legitimate in-flight shapes: a worker running on an open item, a candidate awaiting verify
-// (a retained checkout), an early landing on an open item, and a restart examination (a
-// retained checkout on a held item). Only a live lease or a running attempt on a blocked or
+// (a retained checkout), an early landing on an open item, a restart examination (a
+// retained checkout on a held item), and an active conflict-resolution run (conflict-answer
+// or conflict-design, recorded by item.conflict with status="awaiting" and matching
+// design_run_id) on a blocked item. Any other live lease or running attempt on a blocked or
 // paused item contradicts it.
 func Reconcile(s Snapshot) []Fault {
 	var out []Fault
+	itemState := map[string]string{}
+	for id, st := range s.SplitPartStates {
+		itemState[id] = st
+	}
+	for _, it := range s.Items {
+		itemState[it.ItemID] = it.State
+	}
 	runs := map[string][]string{}
 	for _, r := range s.Runs {
+		if itemState[r.ItemID] == stateBlocked && (isAwaitingConflictRun(s, r.ItemID, r.RunID) || isAwaitingConflictRun(s, r.ItemID, r.ReadOnlyGroup)) {
+			continue
+		}
 		runs[r.ItemID] = append(runs[r.ItemID], fmt.Sprintf("runs:%s", r.RunID))
 	}
 	newest := map[string]int{}
 	for _, a := range s.Attempts {
-		runs[a.ItemID] = append(runs[a.ItemID], fmt.Sprintf("node_runs:%s/%d", a.ItemID, a.Attempt))
 		if a.Attempt > newest[a.ItemID] {
 			newest[a.ItemID] = a.Attempt
 		}
+		if itemState[a.ItemID] == stateBlocked && isAwaitingConflictRun(s, a.ItemID, a.RunID) {
+			continue
+		}
+		runs[a.ItemID] = append(runs[a.ItemID], fmt.Sprintf("node_runs:%s/%d", a.ItemID, a.Attempt))
 	}
 	leases := map[string][]string{}
 	for _, c := range s.Checkouts {
@@ -73,6 +92,9 @@ func Reconcile(s Snapshot) []Fault {
 		}
 		rules := leaseRulesForCheckout(c, false)
 		if rules.contradictsHeldItem {
+			if itemState[c.ItemID] == stateBlocked && isAwaitingConflictRun(s, c.ItemID, c.RunID) {
+				continue
+			}
 			leases[c.ItemID] = append(leases[c.ItemID], fmt.Sprintf("lanes:%s", c.LaneID))
 		}
 	}
@@ -81,13 +103,6 @@ func Reconcile(s Snapshot) []Fault {
 		if c.Result == receiptLanded && c.Kind == receiptFinal {
 			final[c.ItemID] = append(final[c.ItemID], "landings:"+c.ItemID)
 		}
-	}
-	itemState := map[string]string{}
-	for id, st := range s.SplitPartStates {
-		itemState[id] = st
-	}
-	for _, it := range s.Items {
-		itemState[it.ItemID] = it.State
 	}
 	landedCache := map[string]bool{}
 	visiting := map[string]bool{}

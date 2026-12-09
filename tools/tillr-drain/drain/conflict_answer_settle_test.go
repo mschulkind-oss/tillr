@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -1163,4 +1164,115 @@ func TestConflictAnswerCheckNodeFailedDesignRetryUnblocksDispatch(t *testing.T) 
 	if _, err := retryDesignRun(t, f, l, checkRunID); err == nil || !strings.Contains(err.Error(), "No retry command is accepted: the loop moves.") {
 		t.Fatalf("second retry after release = %v, want NoRetryCommand(the loop moves)", err)
 	}
+}
+
+func TestConflictAnswerRunningDoesNotTriggerReconciliationFault(t *testing.T) {
+	t.Parallel()
+	f, l := conflictAnswerFixture(t, true)
+	d, _ := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+
+	// Confirm the item remains blocked while conflict-answer@v1 holds a live lease and running node_runs row.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if state != StateBlocked {
+			t.Fatalf("item-a state = %q, want %q", state, StateBlocked)
+		}
+		blast, err := statepartition.AssessSnapshot(r)
+		if err != nil {
+			return err
+		}
+		if blast.HasFaults() {
+			t.Fatalf("AssessSnapshot during active conflict-answer = %+v, want zero faults", blast.Faults)
+		}
+		for _, pair := range []struct {
+			name string
+			fn   func() (statepartition.Partition, error)
+		}{
+			{"full", func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) }},
+			{"scoped", func() (statepartition.Partition, error) {
+				return statepartition.PartitionSnapshotForItems(r, []string{"item-a"})
+			}},
+		} {
+			p, err := pair.fn()
+			if err != nil {
+				return err
+			}
+			if got := p.Of("item-a"); got != statepartition.BucketActive {
+				t.Fatalf("%s PartitionOf(item-a) = %q, want %q (faults=%+v)", pair.name, got, statepartition.BucketActive, p.Faults)
+			}
+		}
+		return nil
+	})
+
+	blast, err := l.reconcileBeforeAdmission(context.Background(), l.cfg.Now().UTC())
+	if err != nil {
+		t.Fatalf("reconcileBeforeAdmission: %v", err)
+	}
+	if blast.HasFaults() || !blast.AllowsItem("item-a") {
+		t.Fatalf("reconcileBeforeAdmission during conflict-answer = %+v, want no faults and item-a allowed", blast)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var faultEvents int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, statepartition.ReconciliationFaultKind).Scan(&faultEvents); err != nil {
+			return err
+		}
+		if faultEvents != 0 {
+			t.Fatalf("drain.reconciliation-fault events = %d, want 0", faultEvents)
+		}
+		return nil
+	})
+
+	// An ordinary blocked item (no awaiting conflict) with a running attempt and live lease
+	// must still trigger both blocked-with-running-attempt and blocked-with-leased-checkout,
+	// while item-a (running conflict-answer) remains allowed.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		stmts := []string{
+			`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-ordinary', 'ordinary', 'in-queue', 1)`,
+			`UPDATE items SET state = 'blocked' WHERE item_id = 'item-ordinary'`,
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-ord-1', 'item-ordinary', 'lane-ord', 'claude', 'running', 1, 0)`,
+			`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES ('item-ordinary', 1, 'build', 'run-ord-1', 'running')`,
+			`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-ord', 'leased', 'leased', 'run-ord-1', 9999999999999)`,
+		}
+		for _, q := range stmts {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		blast, err := statepartition.AssessSnapshot(r)
+		if err != nil {
+			return err
+		}
+		if !blast.AllowsItem("item-a") {
+			t.Fatalf("item-a (conflict-answer run %s) should remain allowed, faults=%+v", d.RunRequest.RunID, blast.Faults)
+		}
+		if blast.AllowsItem("item-ordinary") {
+			t.Fatalf("item-ordinary should be quarantined, faults=%+v", blast.Faults)
+		}
+		wantKinds := map[string]bool{
+			statepartition.FaultBlockedRunning: false,
+			statepartition.FaultBlockedLeased:  false,
+		}
+		for _, fault := range blast.Faults {
+			if fault.ItemID != "item-ordinary" {
+				t.Errorf("unexpected fault on %q: %+v", fault.ItemID, fault)
+				continue
+			}
+			if _, ok := wantKinds[fault.Kind]; ok {
+				wantKinds[fault.Kind] = true
+			}
+		}
+		for kind, seen := range wantKinds {
+			if !seen {
+				t.Errorf("missing expected fault %q on item-ordinary (faults=%+v)", kind, blast.Faults)
+			}
+		}
+		return nil
+	})
 }

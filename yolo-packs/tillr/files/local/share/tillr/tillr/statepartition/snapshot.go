@@ -78,19 +78,20 @@ type BackendWindow struct {
 
 // Snapshot is everything the reconciler and the partition read, taken in one transaction.
 type Snapshot struct {
-	Items              []Item
-	Runs               []Run
-	Attempts           []Attempt
-	Checkouts          []Checkout
-	Receipts           []Receipt
-	Claims             map[string]string // landing_claims: item id to run id
-	Holds              []Hold
-	Blockers           map[string][]string // item id to the items it waits on
-	BlockerStates      map[string]string   // optional state lookup for blockers outside Items
-	SplitRequiredParts map[string][]string // item_splits: parent item id to required part item ids
-	SplitPartStates    map[string]string   // optional state lookup for split parts outside Items
-	TrunkProofs        []TrunkProof
-	BackendWindows     []BackendWindow
+	Items                []Item
+	Runs                 []Run
+	Attempts             []Attempt
+	Checkouts            []Checkout
+	Receipts             []Receipt
+	Claims               map[string]string // landing_claims: item id to run id
+	Holds                []Hold
+	Blockers             map[string][]string // item id to the items it waits on
+	BlockerStates        map[string]string   // optional state lookup for blockers outside Items
+	SplitRequiredParts   map[string][]string // item_splits: parent item id to required part item ids
+	SplitPartStates      map[string]string   // optional state lookup for split parts outside Items
+	AwaitingConflictRuns map[string]string   // item id to active conflict-resolution run_id (latest item.conflict with status="awaiting")
+	TrunkProofs          []TrunkProof
+	BackendWindows       []BackendWindow
 }
 
 func tables(r Reader) (map[string]bool, error) {
@@ -124,7 +125,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("statepartition: listing tables: %w", err)
 	}
-	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, SplitRequiredParts: map[string][]string{}}
+	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, SplitRequiredParts: map[string][]string{}, AwaitingConflictRuns: map[string]string{}}
 	each := func(query string, scan func(*sql.Rows) error, args ...any) error {
 		rows, err := r.Query(query, args...)
 		if err != nil {
@@ -371,6 +372,19 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
+	if have["events"] {
+		if err := each(`SELECT coalesce(object_id,''), payload FROM events WHERE kind='item.conflict' ORDER BY seq`, func(rows *sql.Rows) error {
+			var objID string
+			var body []byte
+			if err := rows.Scan(&objID, &body); err != nil {
+				return err
+			}
+			recordAwaitingConflictRun(s.AwaitingConflictRuns, objID, body)
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	return s, nil
 }
 
@@ -378,11 +392,12 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 // history. When itemIDs is empty, it returns an empty snapshot.
 func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 	s := Snapshot{
-		Claims:             map[string]string{},
-		Blockers:           map[string][]string{},
-		BlockerStates:      map[string]string{},
-		SplitRequiredParts: map[string][]string{},
-		SplitPartStates:    map[string]string{},
+		Claims:               map[string]string{},
+		Blockers:             map[string][]string{},
+		BlockerStates:        map[string]string{},
+		SplitRequiredParts:   map[string][]string{},
+		SplitPartStates:      map[string]string{},
+		AwaitingConflictRuns: map[string]string{},
 	}
 	if len(itemIDs) == 0 {
 		return s, nil
@@ -712,7 +727,47 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 			}
 		}
 	}
+	if have["events"] {
+		if err := each(`SELECT coalesce(object_id,''), payload FROM events WHERE kind='item.conflict' AND object_type='item' AND object_id IN (`+ph+`) ORDER BY seq`, func(rows *sql.Rows) error {
+			var objID string
+			var body []byte
+			if err := rows.Scan(&objID, &body); err != nil {
+				return err
+			}
+			recordAwaitingConflictRun(s.AwaitingConflictRuns, objID, body)
+			return nil
+		}, itemArgs...); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	return s, nil
+}
+
+// recordAwaitingConflictRun tracks the latest item.conflict transition per item:
+// status="awaiting" with a non-empty design_run_id authorizes that conflict-resolution run
+// (conflict-answer@v1 or conflict-design) while the item remains blocked; any later
+// non-awaiting transition clears it.
+func recordAwaitingConflictRun(m map[string]string, objID string, body []byte) {
+	var c struct {
+		ItemID      string `json:"item_id"`
+		Status      string `json:"status"`
+		DesignRunID string `json:"design_run_id"`
+	}
+	if err := json.Unmarshal(body, &c); err != nil {
+		return
+	}
+	itemID := c.ItemID
+	if itemID == "" {
+		itemID = objID
+	}
+	if itemID == "" {
+		return
+	}
+	if c.Status == "awaiting" && c.DesignRunID != "" {
+		m[itemID] = c.DesignRunID
+	} else {
+		delete(m, itemID)
+	}
 }
 
 func requiredSplitPartIDs(parentID string, raw []byte) ([]string, error) {
