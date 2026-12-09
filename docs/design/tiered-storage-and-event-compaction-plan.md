@@ -1,76 +1,153 @@
 ---
-title: "Tiered storage and semantic event compaction: companion plan seed"
-status: draft
-stage: DESIGN
+title: "Tiered storage and semantic event compaction — implementation plan"
+status: accepted
+stage: DECIDED
 updated: 2026-12-09
-tags: [plan-seed, storage, compaction, sqlite, telemetry, archive, performance, drain]
-summary: "Implementation-plan seed parked during the tiered-storage and semantic-compaction design wave. OQ-TS1 and OQ-TS5 are settled by owner rulings and OQ-TS2 through OQ-TS4 as designer's decisions in the parent design; ready for the planner to survey HEAD and complete into a build plan."
+planning-actions: none
+tags: [plan, storage, compaction, sqlite, telemetry, archive, performance, drain]
 depends-on:
-  - ./tiered-storage-and-event-compaction.md
+  - tiered-storage-and-event-compaction.md
+summary: "Surveyed at commit 631ffad4c23e: eight trunk-green build tasks (ts1–ts8) implementing the three-tier SQLite storage architecture (state.db, telemetry.db, history.db + .tillr/archive/), content-addressed payload_blobs deduplication, crash-safe five-phase semantic compaction with automatic upkeep, explicit cold-history read faces, and resumable migration/status tooling, with zero open-question waits."
 vantage:
   status-chip: true
 ---
 
-# Tiered storage and semantic event compaction: companion plan seed
+# Tiered storage and semantic event compaction — implementation plan
 
-**Status:** 2026-12-09. Seeded during design; not a hand-off yet, ready for the planner to complete against `HEAD` now that the parent design is `DECIDED` ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) settled by owner rulings; [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) through [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) settled as designer's decisions in the [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger)).
+**Design:** [`tiered-storage-and-event-compaction.md`](./tiered-storage-and-event-compaction.md)
+**Tree surveyed at:** `631ffad4c23e` (2026-12-09)
 
-**Precedence:** [The tiered-storage and semantic-compaction design](./tiered-storage-and-event-compaction.md) owns all behavioral and architectural rulings. This seed only parks file-level hints, schema sketches, and planner notes that surfaced during design.
+All five decisions in the parent design's [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger) are settled ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) by owner rulings on 2026-12-09; [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) through [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) as designer's decisions that the owner may overturn). Every task below waits on zero open questions.
 
----
+## Ground truth on HEAD (`631ffad4c23e`)
 
-## 1. Implementation slices (unblocked)
+- **Monolithic `state.db` and `events` schema:** `tools/tillr/store/schema.go` is at `SchemaVersion = 8` with additive column migrations via `addMissingColumns` and `MetaDDL` (`meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`). `tools/tillr/event/append.go` (`EventsDDL`) defines `events` with `events_no_update` and `events_no_delete` triggers and inline `payload TEXT NOT NULL DEFAULT '{}'`. `tools/tillr/store/read.go`, `tools/tillr/store/eventcache.go`, and `tools/tillr/store/narrowcache.go` read `events.payload` directly without blob indirection.
+- **Checkpoint ownership:** `tools/tillr/store/checkpoint.go` (`OwnCheckpoints`, `CreateAndOwnCheckpoints`) derives its flock path from the database path (`lockPath(path)`) and writes `restartKey` and `lastCycleKey` into `meta (key, value)`. Instantiating an independent `CheckpointOwner` on `.tillr/telemetry.db` works without modifying `CheckpointOwner` as long as `telemetry.db` includes the `meta` table.
+- **Compression dependencies:** `tools/tillr/go.mod` currently depends only on `github.com/pelletier/go-toml/v2` and `modernc.org/sqlite`; `github.com/klauspost/compress` is not yet in any `tools/tillr*/go.mod`, and `zstd` is not installed on `PATH`. `tools/tillr-store/compact.go` currently uses stdlib `compress/gzip` for delete-only pruning of `housekeepingEventKinds`.
+- **Store CLI faces:** `tools/tillr-store/main.go` (`faceList`) currently exposes `init, definition, seed, check, recover, checkpoint, compact, adjudicate, inventory, events, trials`. None of `status`, `verify-archive`, `rebuild-history`, or `migrate-tiers` exist yet.
+- **Settings parser:** `tools/tillr/settings/settings.go` parses `.tillr.toml` and currently has no `[storage]` section.
+- **Telemetry producers in `tools/tillr-drain`:** `tools/tillr-drain/internal/procguard/process_cpu.go` (`drain.process-cpu`), `tools/tillr-drain/internal/procguard/tmp_usage.go` (`drain.tmp-usage`), `tools/tillr-drain/internal/procguard/cgroup_pids.go` (`drain.cgroup-pids`), `tools/tillr-drain/internal/readfacetiming/sampler.go` (`drain.read-face-timing`), `tools/tillr-drain/internal/drainmodel/lane_cpu.go` (`drain.lane-cpu`), and `tools/tillr-drain/internal/storelog/loop_pass.go` (`drain.loop-pass`), plus heartbeat and remaining `housekeepingEventKinds` from `tools/tillr-store/compact.go`, all write into `state.db`'s `events` table today.
+- **Telemetry readers and watch rules:** `tools/tillr/watch/tillr_source.go` (`ReadWindow`), `tools/tillr-view/control_room.go`, `tools/tillr-view/control_room_metrics.go`, `tools/tillr-trace/cpu.go`, and `tools/tillr-cli/operator_brief_store.go` read telemetry from `state.db`. Fifteen rules under `tools/tillr-watch/rules/` reference telemetry/housekeeping kinds (`trunk-red-no-repair.toml`, `trunk-proof-never-green.toml`, `trunk-proof-lag.toml`, `read-face-slow.toml`, `live-env-unavailable.toml`, `fast-gate-slow.toml`, `drain-tmp-usage-high.toml`, `drain-store-busy.toml`, `drain-slot-idle.toml`, `drain-process-cpu-high.toml`, `drain-pass-step-slow.toml`, `drain-loop-no-pass.toml`, `drain-cgroup-pids-high.toml`, `drain-backend-closed.toml`, `ci-watch-unavailable.toml`), and several (`drain-loop-no-pass.toml`, `drain-backend-closed.toml`, `trunk-red-no-repair.toml`, `trunk-proof-lag.toml`) combine telemetry kinds with `state.db` domain events in one window.
+- **Cold-history read surfaces:** `tools/tillr-item/internal/cli/` (`cli.go` and subcommand files) and `tools/tillr-view/` (`serve.go`, `status.go`, `serveobs.go`) read exclusively from `state.db` today.
 
-### Slice A: Telemetry DB (`.tillr/telemetry.db`) and rollup engine
+## Map and traps
 
-Follows [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) (owner ruling: choose by benchmark, defaulting to a separate read-only `*sql.DB` handle behind a unified Go store-reader facade) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (owner ruling: automatic event- and threshold-driven upkeep inside `tillr-drain`, sharing the same engine with `tillr-store compact`).
+- **Drain architecture rules (`TestArchitecture`):** Every task touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`. Place new domain code under `tools/tillr-drain/internal/<pkg>/` (never add a new domain `.go` file directly in `tools/tillr-drain/drain/`), keep `*_bridge.go` and `*_aliases.go` files limited to type aliases, re-exports, and forwarding wrappers of at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+- **Pack mirror, formatting, and repository guard tests:** Every task touching `tools/tillr*` must stage new files first, run `just format`, and run `just pack-sync` in the same commit so [`yolo-packs/tillr/`](../../yolo-packs/tillr/) stays identical. Also verify `go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$'` when adding or modifying store binaries.
+- **`CheckpointOwner` `meta` requirement:** `.tillr/telemetry.db` must include `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` so `store.OwnCheckpoints` runs independent WAL checkpoint cycles on `telemetry.db` without sharing lock paths with `state.db`.
+- **Cross-tier watch windows:** Because several `tools/tillr-watch/rules/*.toml` rules read both `state.db` domain events and `telemetry.db` samples in one `ReadWindow` call, `tools/tillr/watch/tillr_source.go` must merge both tiers in timestamp order rather than routing whole rules to a single DB.
+- **No silent deletion and no `ATTACH DATABASE` writes:** Never delete rows from `state.db` without a committed `history.db` summary (or `telemetry.db` rollup) receipt first, never delete the `MAX(seq)` anchor row in `events`, and never use `ATTACH DATABASE` for write transactions.
+- **Coordination with sibling design:** Coordinate `tools/tillr/telemetry/` and `tools/tillr-view/` archive endpoints with [`constant-time-critical-paths.md`](./constant-time-critical-paths.md) ([`OQ-CT2`](./constant-time-critical-paths.md#OQ-CT2) telemetry rings and [`OQ-CT4`](./constant-time-critical-paths.md#OQ-CT4) archive pagination) so duplicate telemetry tables are not introduced.
 
-- New package candidate: `tools/tillr/telemetry/` (dedicated SQLite WAL open/migrate, `telemetry_samples`, `telemetry_rollups`, pure rollup reducer for `5m` / `1h` / `1d` buckets, and bounded batch pruner).
-- Telemetry event producers to redirect from `state.db` to `telemetry.db`:
-  - [`tools/tillr-drain/internal/procguard/process_cpu.go`](../../tools/tillr-drain/internal/procguard/process_cpu.go) (`drain.process-cpu`).
-  - [`tools/tillr-drain/internal/readfacetiming/sampler.go`](../../tools/tillr-drain/internal/readfacetiming/sampler.go) (`drain.read-face-timing`).
-  - [`tools/tillr-drain/internal/drainmodel/lane_cpu.go`](../../tools/tillr-drain/internal/drainmodel/lane_cpu.go) (`drain.lane-cpu`).
-  - [`tools/tillr-drain/internal/storelog/loop_pass.go`](../../tools/tillr-drain/internal/storelog/loop_pass.go) (`drain.loop-pass`).
-  - Heartbeat and remaining `housekeepingEventKinds` listed in [`tools/tillr-store/compact.go`](../../tools/tillr-store/compact.go).
-- Telemetry readers to migrate onto the unified reader facade:
-  - [`tools/tillr/watch/tillr_source.go`](../../tools/tillr/watch/tillr_source.go) (`ReadWindow`).
-  - [`tools/tillr-view/control_room.go`](../../tools/tillr-view/control_room.go) and [`tools/tillr-view/control_room_metrics.go`](../../tools/tillr-view/control_room_metrics.go).
-  - [`tools/tillr-trace/cpu.go`](../../tools/tillr-trace/cpu.go).
-  - [`tools/tillr-cli/operator_brief_store.go`](../../tools/tillr-cli/operator_brief_store.go).
+## Tasks
 
-### Slice B: Cold History DB (`.tillr/history.db`), semantic summary builder, and compressed archives
+### Task ts1: Add `[storage]` settings and create `tools/tillr/telemetry/` with rollup engine and read-handle benchmark
 
-Follows [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) (`7-day` default terminal grace window, configurable via `terminal_grace_days = 7`), [`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3) (permanent zstd-compressed `.tillr/archive/` bundles by default, optional `archive_retention_days` cap), and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (owner ruling: automatic event- and threshold-driven upkeep inside `tillr-drain` yielding to hot writers, plus on-demand `tillr-store compact`).
+Add a `[storage]` configuration section in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) (and unit tests in [`tools/tillr/settings/settings_test.go`](../../tools/tillr/settings/settings_test.go)) parsing `terminal_grace_days` (default `7`), `archive_retention_days` (default `0`, permanent), `raw_retention_hours` (default `24`), `rollup_5m_days` (default `14`), `rollup_1h_days` (default `90`), `payload_compress_threshold_bytes` (default `1024`), and `compaction_size_threshold_mb` (default `50`). Create new package `tools/tillr/telemetry/` (`tools/tillr/telemetry/open.go`, `tools/tillr/telemetry/schema.go`, `tools/tillr/telemetry/rollup.go`, `tools/tillr/telemetry/read.go`, `tools/tillr/telemetry/telemetry_test.go`) implementing dedicated SQLite WAL open/migrate for `.tillr/telemetry.db` (including `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` for `store.OwnCheckpoints`, `telemetry_samples` indexed by `(kind, subject_key, ts)`, and `telemetry_rollups` for `5m`/`1h`/`1d` buckets), a pure Go rollup reducer (`count`, `min`, `p50`, `p95`, `max`, `sum`, `error_count`, `max_payload_sample`), a bounded `5,000`-row batch pruner that prunes only after the covering rollup commits, a read-only facade (`ReadTelemetryWindow`, `ReadRollups`) that returns empty results without creating files when `telemetry.db` is absent, and a Go benchmark comparing an isolated read-only `*sql.DB` handle against `ATTACH DATABASE` ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1), [Section 3.2](./tiered-storage-and-event-compaction.md#32-tier-2-telemetry-db-tillrtelemetrydb), [Section 4.2](./tiered-storage-and-event-compaction.md#42-telemetry-summarization-and-rollups)).
 
-- New package candidate: `tools/tillr/history/` (dedicated SQLite open/migrate for `history.db`: `terminal_item_summaries`, `settled_alert_summaries`, `historical_landings`, `compaction_batches`).
-- Pure summary builder: `BuildTerminalSummary(itemSnapshot, rawEvents) (TerminalItemSummary, error)` with deterministic JSON field ordering and `summary_schema_version`.
-- Archive writer and verifier: zstd-compressed JSONL bundles (`batch-<batch_id>.jsonl.zst`) using atomic `.writing` -> `fsync` -> `os.Rename`, reusing the atomic pattern already proven in [`tools/tillr-store/compact.go`](../../tools/tillr-store/compact.go).
-- Replace delete-only compaction in [`tools/tillr-store/compact.go`](../../tools/tillr-store/compact.go) with the five-phase copy, verify, seal, commit, evict engine guarded by `.tillr/compact.lock`, and add `tillr-store verify-archive` and `tillr-store rebuild-history`.
-- Explicit history read surfaces:
-  - Add `--include-history` support to `tillr-item` list/show faces in [`tools/tillr-item/internal/cli/`](../../tools/tillr-item/internal/cli/).
-  - Wire archive pagination endpoints in [`tools/tillr-view/`](../../tools/tillr-view/) to query `history.db` directly (coordinating with [`OQ-CT4`](./constant-time-critical-paths.md#OQ-CT4)).
+- **Seat:** `build`
+- **After:** none
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test -timeout 60s ./settings ./telemetry && go -C tools/tillr test -timeout 60s ./telemetry -bench=. -benchtime=100ms && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tools/tillr/settings/settings.go` parses `[storage]` defaults (`terminal_grace_days = 7`, `archive_retention_days = 0`, `raw_retention_hours = 24`, `rollup_5m_days = 14`, `rollup_1h_days = 90`, `payload_compress_threshold_bytes = 1024`, `compaction_size_threshold_mb = 50`) and rejects negative or invalid values in unit tests.
+  - **c2:** New package `tools/tillr/telemetry/` opens and migrates `.tillr/telemetry.db` with `meta`, `telemetry_samples`, and `telemetry_rollups` tables, and `ReadTelemetryWindow` / `ReadRollups` treat a missing `telemetry.db` as empty on read-only open without creating any file.
+  - **c3:** The pure rollup reducer aggregates `drain.process-cpu`, `drain.read-face-timing`, `drain.loop-pass`, `drain.lane-cpu`, and `drain.heartbeat` samples into `5m`, `1h`, and `1d` buckets, and the pruner removes expired raw/finer buckets in `<= 5,000`-row transactions only after the covering rollup commits (exiting in `O(1)` with `rolled_up = 0` when nothing is eligible).
+  - **c4:** A benchmark in `tools/tillr/telemetry/` compares isolated read-only `*sql.DB` handles against `ATTACH DATABASE` under concurrent writes ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1)), and `just format` plus `just pack-sync` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
 
-### Slice C: Content-addressed payload deduplication (`payload_blobs`)
+### Task ts2: Route `tillr-drain` telemetry writers to `telemetry.db` with independent checkpointing and automatic rollup upkeep
 
-Follows [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) (immediate content-addressed zstd compression on hot `state.db` writes at `>= 1024` bytes, keeping `< 1024`-byte payloads inline as plain JSON and failing loudly on missing digest reads).
+Redirect high-frequency telemetry and housekeeping producers in `tools/tillr-drain/` — [`tools/tillr-drain/internal/procguard/process_cpu.go`](../../tools/tillr-drain/internal/procguard/process_cpu.go), [`tools/tillr-drain/internal/procguard/tmp_usage.go`](../../tools/tillr-drain/internal/procguard/tmp_usage.go), [`tools/tillr-drain/internal/procguard/cgroup_pids.go`](../../tools/tillr-drain/internal/procguard/cgroup_pids.go), [`tools/tillr-drain/internal/readfacetiming/sampler.go`](../../tools/tillr-drain/internal/readfacetiming/sampler.go), [`tools/tillr-drain/internal/drainmodel/lane_cpu.go`](../../tools/tillr-drain/internal/drainmodel/lane_cpu.go), [`tools/tillr-drain/internal/storelog/loop_pass.go`](../../tools/tillr-drain/internal/storelog/loop_pass.go), and heartbeat / remaining `housekeepingEventKinds` writers — to write into `.tillr/telemetry.db` via `tools/tillr/telemetry/` instead of `state.db`'s `events` table ([Section 3.2](./tiered-storage-and-event-compaction.md#32-tier-2-telemetry-db-tillrtelemetrydb), [Section 5.4](./tiered-storage-and-event-compaction.md#54-migration-path-for-existing-multi-gb-statedb-files)). Create new package `tools/tillr-drain/internal/upkeep/` (`tools/tillr-drain/internal/upkeep/telemetry.go`, `tools/tillr-drain/internal/upkeep/telemetry_test.go`) owning the independent `store.OwnCheckpoints` instance on `.tillr/telemetry.db` and the automatic event-/threshold-driven rollup trigger (firing when raw samples exceed `raw_retention_hours` or `50,000` rows, with a `15`-minute safety check per [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) and [Section 5.3](./tiered-storage-and-event-compaction.md#53-triggers-degenerate-cases-and-forbidden-behaviors)), and ensure telemetry write failures (`SQLITE_BUSY` past `busy_timeout = 5000 ms` or disk I/O error) log and drop the sample without stalling or crashing the drain loop.
 
-- Schema additions in [`tools/tillr/event/append.go`](../../tools/tillr/event/append.go) and [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go): `payload_blobs(sha256 PRIMARY KEY, codec, raw_bytes, body BLOB, created_at)` and nullable `payload_sha256` column on `events`.
-- Transparent decompression in [`tools/tillr/store/read.go`](../../tools/tillr/store/read.go) (and event caches in [`tools/tillr/store/eventcache.go`](../../tools/tillr/store/eventcache.go) / [`narrowcache.go`](../../tools/tillr/store/narrowcache.go)).
-- Check Go zstd dependency policy (`github.com/klauspost/compress/zstd` vs `compress/gzip` if zero new dependencies is preferred; verify existing `go.mod` entries before adding a dependency).
+- **Seat:** `build`
+- **After:** ts1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./internal/upkeep ./internal/procguard ./internal/readfacetiming ./internal/storelog && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tillr-drain` creates `.tillr/telemetry.db` on startup and writes `drain.process-cpu`, `drain.read-face-timing`, `drain.heartbeat`, `drain.lane-cpu`, `drain.loop-pass`, `drain.fast-gate-timing`, `drain.heavy-progress`, `drain.capacity`, `drain.cgroup-pids`, `drain.tmp-usage`, `drain.backend-probe`, `drain.ci-probe-*`, `drain.live-env-*`, `drain.slot-idle*`, and `drain.store-busy` to `telemetry.db` rather than `state.db`.
+  - **c2:** New package `tools/tillr-drain/internal/upkeep/` manages an independent `store.OwnCheckpoints` on `.tillr/telemetry.db` and triggers automatic telemetry rollups when raw sample age exceeds `raw_retention_hours` or raw row count exceeds `50,000` (with a `15`-minute safety check).
+  - **c3:** Unit tests prove a `telemetry.db` write failure (`SQLITE_BUSY` or I/O error) logs and drops the sample without stalling, retry-looping, or failing the operational drain loop.
+  - **c4:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'`, `just format`, and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
 
-### Slice D: Existing store migration (`tillr-store migrate-tiers`) and observability
+### Task ts3: Migrate `tillr-watch`, `tillr-view`, `tillr-trace`, and `tillr-cli` telemetry readers onto the unified reader facade
 
-Follows [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) through [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) in the parent design's [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger).
+Update [`tools/tillr/watch/tillr_source.go`](../../tools/tillr/watch/tillr_source.go) (`ReadWindow`) to open `.tillr/telemetry.db` via `tools/tillr/telemetry/`'s isolated read-only facade and merge `telemetry_samples` with `state.db` domain `events` in timestamp order so every rule in [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) — including cross-tier rules (`drain-loop-no-pass.toml`, `drain-backend-closed.toml`, `trunk-red-no-repair.toml`, `trunk-proof-lag.toml`) — evaluates identically ([Section 3.2](./tiered-storage-and-event-compaction.md#32-tier-2-telemetry-db-tillrtelemetrydb), [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1)). Update [`tools/tillr-view/control_room.go`](../../tools/tillr-view/control_room.go), [`tools/tillr-view/control_room_metrics.go`](../../tools/tillr-view/control_room_metrics.go), [`tools/tillr-trace/cpu.go`](../../tools/tillr-trace/cpu.go) (including multi-day rollup queries such as `tillr-trace cpu --days 30`), and [`tools/tillr-cli/operator_brief_store.go`](../../tools/tillr-cli/operator_brief_store.go) to read recent telemetry windows and historical rollups from `tools/tillr/telemetry/` without failing or creating files when `telemetry.db` is absent.
 
-- Add `tillr-store migrate-tiers --store <path>` in [`tools/tillr-store/`](../../tools/tillr-store/) for resumable two-stage cutover of existing multi-GB `state.db` files.
-- Extend `tillr-store status` to report per-tier sizes (`state.db`, `state.db-wal`, `telemetry.db`, `history.db`, `.tillr/archive/`), `freelist_count / page_count`, active vs compacted item counts, and last compaction batch state.
-- Add conformance and crash-recovery tests killing the compactor between every phase (Phase 1 through Phase 5) to verify zero data loss and idempotent resume.
+- **Seat:** `build`
+- **After:** ts1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test -timeout 60s ./watch -run 'ReadWindow|Telemetry' && go -C tools/tillr-view test -timeout 60s . -run 'ControlRoom|Telemetry' && go -C tools/tillr-trace test -timeout 60s . -run 'CPU|Telemetry' && go -C tools/tillr-cli test -timeout 60s . -run 'Brief|Telemetry' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tools/tillr/watch/tillr_source.go` merges `state.db` events and `telemetry.db` samples in order inside `ReadWindow`, and tests verify both telemetry-only rules (`drain-process-cpu-high`, `read-face-slow`) and cross-tier rules (`drain-loop-no-pass`, `drain-backend-closed`, `trunk-red-no-repair`) fire and clear as expected.
+  - **c2:** `tools/tillr-view/control_room.go`, `tools/tillr-view/control_room_metrics.go`, `tools/tillr-trace/cpu.go`, and `tools/tillr-cli/operator_brief_store.go` read live telemetry and rollups via `tools/tillr/telemetry/` (including multi-day rollup queries in `tillr-trace cpu`).
+  - **c3:** All four read surfaces treat an absent `.tillr/telemetry.db` as empty without creating files or returning errors on read-only opens.
+  - **c4:** `just format` and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
 
----
+### Task ts4: Implement content-addressed `payload_blobs` deduplication and zstd compression on hot `state.db` writes
 
-## 2. Notes for the future planner
+Add `github.com/klauspost/compress/zstd` to [`tools/tillr/go.mod`](../../tools/tillr/go.mod) (updating `go.sum` and any dependent module `go.mod`/`go.sum` files) and implement content-addressed payload deduplication on hot `state.db` writes ([Section 4.3](./tiered-storage-and-event-compaction.md#43-payload-compression-and-deduplication), [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4)): add `payload_blobs(sha256 TEXT PRIMARY KEY, codec TEXT NOT NULL, raw_bytes INTEGER NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)` and nullable `payload_sha256 TEXT` on `events` in [`tools/tillr/event/append.go`](../../tools/tillr/event/append.go) and [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) (bumping `SchemaVersion` additively via `addMissingColumns`). Compress canonical compact JSON payloads with `len >= payload_compress_threshold_bytes` (default `1024`) using zstd into `payload_blobs` and store `payload_sha256` on the `events` row while keeping payloads strictly smaller than `1024` bytes inline as plain JSON. Update [`tools/tillr/store/read.go`](../../tools/tillr/store/read.go), [`tools/tillr/store/eventcache.go`](../../tools/tillr/store/eventcache.go), and [`tools/tillr/store/narrowcache.go`](../../tools/tillr/store/narrowcache.go) to resolve `payload_sha256` transparently on full-payload reads and return an explicit corruption error naming the missing SHA-256 digest if a referenced blob is absent.
 
-- Check whether `github.com/klauspost/compress` is already present in `tools/tillr/go.mod` or `tools/tillr-store/go.mod` before choosing zstd vs gzip for `payload_blobs` and `.tillr/archive/`.
-- Audit every `tools/tillr-watch/rules/*.toml` rule that references `housekeepingEventKinds` (`drain.process-cpu`, `drain.read-face-timing`, `drain.loop-pass`, `drain.heavy-progress`, `drain.cgroup-pids`, `drain.tmp-usage`, `drain.store-busy`) so the `telemetry.db` reader facade satisfies every rule's window and field expectations.
-- Check whether `tools/tillr/store/checkpoint.go` (`CheckpointOwner`) can be instantiated per SQLite file path cleanly so `state.db` and `telemetry.db` each have independent checkpoint cycles without sharing lock paths.
-- Coordinate Slice A and Slice B with [Constant-time critical paths](./constant-time-critical-paths.md) so [`OQ-CT2`](./constant-time-critical-paths.md#OQ-CT2) (telemetry rings) and [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) / [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) do not implement duplicate telemetry tables.
+- **Seat:** `build`
+- **After:** ts1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test -timeout 60s ./event ./store -run 'Payload|Blob|Append|Read|Cache|Schema|Migration' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tools/tillr/store/schema.go` and `tools/tillr/event/append.go` create `payload_blobs` and add nullable `payload_sha256` to `events` via additive migration so existing `SchemaVersion = 8` stores upgrade cleanly.
+  - **c2:** Events with payload `< 1024` bytes stay inline as plain JSON (`payload_sha256 IS NULL`), while events with payload `>= 1024` bytes are canonicalized, hashed (SHA-256), zstd-compressed once into `payload_blobs`, and deduplicated across repeated writes.
+  - **c3:** `tools/tillr/store/read.go`, `tools/tillr/store/eventcache.go`, and `tools/tillr/store/narrowcache.go` transparently reconstruct compressed payloads and return an explicit error naming the missing SHA-256 digest whenever a referenced `payload_blobs` row is missing.
+  - **c4:** `just format` and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
+
+### Task ts5: Create `tools/tillr/history/` with `history.db` schema, pure `BuildTerminalSummary`, and zstd archive writer/verifier
+
+Create new package `tools/tillr/history/` (`tools/tillr/history/open.go`, `tools/tillr/history/schema.go`, `tools/tillr/history/summary.go`, `tools/tillr/history/archive.go`, `tools/tillr/history/history_test.go`) implementing dedicated SQLite open/migrate for `.tillr/history.db` (`terminal_item_summaries` including `summary_schema_version` and every field group in [Section 4.1](./tiered-storage-and-event-compaction.md#41-terminal-item-semantic-compaction), `settled_alert_summaries`, `historical_landings`, and `compaction_batches`), read-only open returning empty history without creating files when `history.db` is absent, pure deterministic `BuildTerminalSummary(itemSnapshot, rawEvents) (TerminalItemSummary, error)`, and zstd-compressed JSONL archive bundle writer/reader/verifier (`batch-<batch_id>.jsonl.zst` written atomically via `.writing` -> `fsync` -> `os.Rename`, retaining bundles permanently by default per `archive_retention_days = 0` in [`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3)).
+
+- **Seat:** `build`
+- **After:** ts4
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test -timeout 60s ./history && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** New package `tools/tillr/history/` opens and migrates `.tillr/history.db` with `terminal_item_summaries` (carrying `summary_schema_version`), `settled_alert_summaries`, `historical_landings`, and `compaction_batches`, and read-only opens treat a missing `history.db` as empty without creating files.
+  - **c2:** `BuildTerminalSummary(itemSnapshot, rawEvents)` is pure (zero SQLite or filesystem I/O), populates identity/lineage, final outcome, execution/cost, verification/criteria, and compaction provenance fields, and produces byte-identical summaries and deterministic checksums across repeated calls.
+  - **c3:** The archive writer streams raw events (expanding any `payload_blobs` references) into `batch-<batch_id>.jsonl.zst.writing`, computes SHA-256, calls `fsync`, and atomically renames to `batch-<batch_id>.jsonl.zst`; the verifier checks SHA-256 digests against `compaction_batches` and reports corrupted or missing bundles explicitly.
+  - **c4:** `just format` and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
+
+### Task ts6: Replace delete-only compaction with crash-safe five-phase semantic compactor and wire automatic upkeep in `tillr-drain`
+
+Implement the shared crash-safe five-phase semantic compaction engine guarded by non-blocking `.tillr/compact.lock` ([Section 5.2](./tiered-storage-and-event-compaction.md#52-crash-safe-compaction-and-tier-handoff-protocol), [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2), [`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3), [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5)): select up to `200` terminal items (`landed`, `closed`, `superseded`, `resolved-elsewhere`) with no live run leases or open holds, green-ref containment for landed items, and age past `terminal_grace_days = 7`; write and seal `batch-<batch_id>.jsonl.zst`; commit `terminal_item_summaries`, `historical_landings`, and `compaction_batches` (`state = 'committed'`) to `history.db`; evict compacted hot rows from `state.db` in `<= 500`-row chunks (yielding `50 ms` when `writeQueue` has waiting hot writers, never deleting the global `MAX(seq)` anchor row, and recording `compacted_through_seq` in `meta`); then mark the batch `state = 'evicted'` and run `PRAGMA incremental_vacuum(200)`. Replace delete-only compaction in [`tools/tillr-store/compact.go`](../../tools/tillr-store/compact.go) with this engine, add `--telemetry-only`, `verify-archive`, and `rebuild-history` faces in [`tools/tillr-store/main.go`](../../tools/tillr-store/main.go), and add event-/threshold-driven compaction upkeep (`state.db > compaction_size_threshold_mb`, `state.db-wal > 8 MB`, or eligible terminal items past grace window) in `tools/tillr-drain/internal/upkeep/` (`tools/tillr-drain/internal/upkeep/compaction.go`, `tools/tillr-drain/internal/upkeep/compaction_test.go`), recording `drain.compaction-error` on failure without stalling the drain loop.
+
+- **Seat:** `build`
+- **After:** ts2, ts5
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-store test -timeout 60s . -run 'Compact|VerifyArchive|RebuildHistory|CrashRecovery' && go -C tools/tillr-drain test -timeout 60s ./internal/upkeep && go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tools/tillr-store/compact.go` runs the five-phase copy/seal/commit/evict/reclaim engine under `.tillr/compact.lock` (exiting cleanly in `O(1)` when locked or when zero items are eligible), never evicts without a committed `compaction_batches` row, never deletes the `MAX(seq)` anchor row, and supports `--telemetry-only`.
+  - **c2:** `tools/tillr-store/main.go` exposes `verify-archive` (verifying `.tillr/archive/` SHA-256 digests against `compaction_batches`) and `rebuild-history` (regenerating `terminal_item_summaries` from sealed `.jsonl.zst` bundles).
+  - **c3:** Crash-recovery tests inject failures between every phase boundary (Phase 1 through Phase 5) and verify stale `.writing` cleanup, idempotent resume of `state = 'committed'` batches, zero lost events or summaries, and intact `MAX(seq)`.
+  - **c4:** `tools/tillr-drain/internal/upkeep/` wires automatic event-/threshold-driven semantic compaction yielding to hot writers and logging `drain.compaction-error` on error without failing the loop; `TestArchitecture`, `TestEveryStoreProgramFlushesTheSQLiteTraceOnExit`, `just format`, and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
+
+### Task ts7: Wire explicit cold-history read faces (`--include-history` in `tillr-item` and Observatory archive endpoints in `tillr-view`)
+
+Add `--include-history` to `tillr-item` list and show faces in [`tools/tillr-item/internal/cli/cli.go`](../../tools/tillr-item/internal/cli/cli.go) (and corresponding command handlers under [`tools/tillr-item/internal/cli/`](../../tools/tillr-item/internal/cli/)) so callers can query `history.db` (`terminal_item_summaries`) alongside hot `state.db` items while default hot calls never open `history.db` ([Section 3.3](./tiered-storage-and-event-compaction.md#33-tier-3-cold-history-db-tillrhistorydb-and-compressed-archives-tillrarchive)). Wire archive and item-story drill-down endpoints in [`tools/tillr-view/serve.go`](../../tools/tillr-view/serve.go) and [`tools/tillr-view/status.go`](../../tools/tillr-view/status.go) to query `history.db` summaries (with on-demand `.tillr/archive/` unpack for deep item stories), keeping hot Pulse/Queue/Running endpoints strictly on `state.db` and `telemetry.db` ([Governing Invariant #2](./tiered-storage-and-event-compaction.md#governing-invariants)).
+
+- **Seat:** `build`
+- **After:** ts5
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-item test -timeout 60s ./internal/cli -run 'History|List|Show' && go -C tools/tillr-view test -timeout 60s . -run 'History|Archive|Pulse' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tillr-item list --include-history` and `tillr-item show --include-history` merge `history.db` `terminal_item_summaries` with hot `state.db` items (and treat an absent `history.db` as empty without creating files), while default invocations without `--include-history` never open `history.db`.
+  - **c2:** `tools/tillr-view/` archive and item-story endpoints serve compacted items from `history.db` and unpack raw events from `.tillr/archive/` only on explicit drill-down, while tests verify hot Pulse/Queue/Running handlers never open `history.db` or `.tillr/archive/`.
+  - **c3:** `just format` and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
+
+### Task ts8: Add `tillr-store migrate-tiers` resumable cutover and `tillr-store status` per-tier observability
+
+Add `migrate-tiers --store <path>` and `status --store <path>` faces to [`tools/tillr-store/main.go`](../../tools/tillr-store/main.go) (with new files `tools/tillr-store/migrate_tiers.go`, `tools/tillr-store/status.go`, and tests `tools/tillr-store/migrate_tiers_test.go`, `tools/tillr-store/status_test.go`) implementing [Section 5.4](./tiered-storage-and-event-compaction.md#54-migration-path-for-existing-multi-gb-statedb-files) and [Section 6](./tiered-storage-and-event-compaction.md#6-risks-trade-offs-and-observable-done-state): `migrate-tiers` backfills historical telemetry events from an existing monolithic `state.db` into `telemetry.db` rollups (evicting in `5,000`-row chunks), summarizes already-terminal items older than `terminal_grace_days` into `history.db` + `.tillr/archive/` (evicting in `200`-item chunks), is fully resumable after interruption, and supports an optional `--vacuum` maintenance rewrite enabling `PRAGMA auto_vacuum = INCREMENTAL` permanently (refusing while a `CheckpointOwner` is live); `status` reports per-tier sizes (`state.db`, `state.db-wal`, `telemetry.db`, `history.db`, `.tillr/archive/`), `freelist_count / page_count`, active vs compacted item counts, `telemetry.db` raw + rollup bucket counts, and the last `compaction_batches` state in text and `--json` formats.
+
+- **Seat:** `build`
+- **After:** ts6
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-store test -timeout 60s . -run 'MigrateTiers|Status' && go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tillr-store migrate-tiers --store <path>` backfills historical telemetry into `telemetry.db` rollups (`<= 5,000`-row chunks) and compacts eligible terminal items into `history.db` + `.tillr/archive/` (`<= 200`-item chunks), resuming cleanly with zero duplicate summaries or lost events if interrupted mid-run.
+  - **c2:** `tillr-store migrate-tiers --vacuum` (and `compact --vacuum`) rewrites the store file and enables `PRAGMA auto_vacuum = INCREMENTAL` permanently, refusing to run while a live `CheckpointOwner` holds the store lock.
+  - **c3:** `tillr-store status --store <path>` (text and `--json`) reports `state.db` and `state.db-wal` sizes, `telemetry.db` and `history.db` sizes, `.tillr/archive/` total bytes, `freelist_count / page_count`, active vs compacted item counts, telemetry raw + rollup bucket counts, and the latest compaction batch state.
+  - **c4:** `TestEveryStoreProgramFlushesTheSQLiteTraceOnExit`, `just format`, and `go run -C tools/tillr ./cmd/pack-sync-check` pass with [`yolo-packs/tillr/`](../../yolo-packs/tillr/) committed in the same commit.
