@@ -79,15 +79,16 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 			created[p.ItemID] = fw.created[p.ItemID]
 		}
 	}
-	ordered := func(id string) []orderedItem {
+	ordered := func(id, from string) []orderedItem {
 		rest := []orderedItem{}
 		for _, v := range all {
 			if v.id == id {
 				continue
 			}
-			if InOrder(v.state) || v.rank != "" {
-				rest = append(rest, v)
+			if !InOrder(v.state) && (v.rank == "" || (v.id != from && siblings[v.id] != from)) {
+				continue
 			}
+			rest = append(rest, v)
 		}
 		sort.Slice(rest, func(i, j int) bool {
 			a, b := rest[i], rest[j]
@@ -123,7 +124,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		if !created[p.id] || !InOrder(all[p.id].state) || p.from == "" || p.from == p.id || all[p.from].rank == "" {
 			continue
 		}
-		rest := ordered(p.id)
+		rest := ordered(p.id, p.from)
 		pos := -1
 		for i, v := range rest {
 			if v.id == p.from {

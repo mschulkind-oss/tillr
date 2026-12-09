@@ -41,8 +41,9 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 			target = v
 			continue
 		}
-		// Parked and finished rows without keys do not belong to a gap.
-		if v.rank == "" && !InOrder(v.state) {
+		// Parked and finished rows do not belong to the active queue order;
+		// keep them only when keyed and acting as the source or one of its siblings.
+		if !InOrder(v.state) && (v.rank == "" || (v.id != from && !sibling)) {
 			continue
 		}
 		if v.id == from && v.rank != "" {

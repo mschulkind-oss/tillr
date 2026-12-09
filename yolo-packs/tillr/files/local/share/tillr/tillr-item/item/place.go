@@ -350,8 +350,10 @@ func betweenKeys(lo, hi string) (string, bool) {
 // scopedInsertionKeys is insertionKeys for a narrowed sync (allowed non-nil). When
 // the forward re-key of a tied run would reach an item the sync did not read, it
 // re-keys the tied items before the insertion point instead, below the tie, so the
-// unread neighbor keeps its key; when that is refused too, the new item takes the tie
-// key. Otherwise it is insertionKeys.
+// unread neighbor keeps its key; when every tied item before pos is terminal
+// (!InOrder), it allocates a single key below the tie for target alone; when that
+// is refused too, the new item takes the tie key if id order holds the placement.
+// Otherwise it is insertionKeys.
 func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map[string]bool) (string, []string) {
 	key, keys := insertionKeys(rest, pos)
 	if allowed == nil || keys == nil || scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil {
@@ -359,6 +361,36 @@ func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map
 	}
 	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target, "", rest, pos, back, allowed) == nil {
 		return "", back
+	}
+	// When every tied item before pos is terminal (for example, a closed or landed
+	// source sharing its old roadmap key with an active unread neighbor), none of
+	// those items sit in the active queue order, so placing target just below the
+	// tie puts it at the source's slot before the active neighbor without touching
+	// any unread row.
+	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank {
+		tie := rest[pos].rank
+		start := pos - 1
+		for start > 0 && rest[start-1].rank == tie {
+			start--
+		}
+		allTerminalBefore := true
+		for i := start; i < pos; i++ {
+			if InOrder(rest[i].state) {
+				allTerminalBefore = false
+				break
+			}
+		}
+		if allTerminalBefore {
+			lo := ""
+			if start > 0 {
+				lo = rest[start-1].rank
+			}
+			if start == 0 || lo != "" {
+				if below, ok := betweenKeys(lo, tie); ok {
+					return below, nil
+				}
+			}
+		}
 	}
 	// Neither side of the tie can be re-keyed without rewriting an unread item, so
 	// the new item takes the tie key and no other item changes. Within a tie the

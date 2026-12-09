@@ -114,3 +114,88 @@ func TestNarrowedSyncStillRefusesTieKeyPlacementThatIdOrderWouldMove(t *testing.
 		t.Fatalf("refusal %q does not name the unread item", werr)
 	}
 }
+
+// A closed historical roadmap-governed item that still holds its old rank key
+// (e.g. r-00040) is not in the active queue order and must not block a narrowed
+// sync from placing a new plan slice after a source sharing that key, even when
+// the new item's id does not sort between the two neighbors.
+func TestNarrowedSyncPlacesAfterSourceSharingKeyWithClosedRoadmapNeighbor(t *testing.T) {
+	s := syncStore(t)
+	runSync(t, s, "", doc("docs/seed.md",
+		fromBlock("item-source", "")+fromBlock("item-tie", "")+fromBlock("item-next", "")))
+	exec(t, s, `UPDATE items SET rank='r-00040', roadmap_file='docs/roadmap.md' WHERE item_id='item-source'`)
+	exec(t, s, `UPDATE items SET state='closed', rank='r-00040', roadmap_file='docs/roadmap.md' WHERE item_id='item-tie'`)
+	exec(t, s, `UPDATE items SET rank='r-00050', roadmap_file='docs/roadmap.md' WHERE item_id='item-next'`)
+
+	// Narrowed sync reads only the new plan document; both item-source and the
+	// closed roadmap-governed item-tie are unread, and item-first sorts before
+	// item-source so a tie-key fallback cannot apply.
+	in := item.SyncInput{
+		Partial: true,
+		At:      syncAt,
+		Documents: []item.SyncDocument{
+			doc("docs/plan.md", fromBlock("item-first", "item-source")),
+		},
+	}
+	preview, perr, written, werr := previewAndWrite(t, s, in)
+	if perr != nil || werr != nil {
+		t.Fatalf("preview %v, write %v", perr, werr)
+	}
+	if !reflect.DeepEqual(preview.Placed, written.Placed) {
+		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
+	}
+	gotNew := column(t, s, `SELECT rank FROM items WHERE item_id='item-first'`)
+	if !(gotNew > "r-00040" && gotNew < "r-00050") {
+		t.Fatalf("new slice rank %q, want strictly between r-00040 and r-00050", gotNew)
+	}
+	for id, want := range map[string]string{
+		"item-source": "r-00040",
+		"item-tie":    "r-00040",
+		"item-next":   "r-00050",
+	} {
+		if got := column(t, s, `SELECT rank FROM items WHERE item_id='`+id+`'`); got != want {
+			t.Fatalf("%s rank %q, want %q", id, got, want)
+		}
+	}
+}
+
+// When a closed/landed unread source shares its historical rank key (r-00040)
+// with an active unread neighbor, narrowed sync places new plan slices just
+// below the tie in the active queue without modifying either unread row.
+func TestNarrowedSyncPlacesAfterClosedSourceSharingKeyWithActiveUnreadNeighbor(t *testing.T) {
+	s := syncStore(t)
+	runSync(t, s, "", doc("docs/seed.md",
+		fromBlock("item-prev", "")+fromBlock("item-source", "")+fromBlock("item-tie", "")))
+	exec(t, s, `UPDATE items SET rank='r-00030', roadmap_file='docs/roadmap.md' WHERE item_id='item-prev'`)
+	exec(t, s, `UPDATE items SET state='closed', rank='r-00040', roadmap_file='docs/roadmap.md' WHERE item_id='item-source'`)
+	exec(t, s, `UPDATE items SET rank='r-00040', roadmap_file='docs/roadmap.md' WHERE item_id='item-tie'`)
+
+	in := item.SyncInput{
+		Partial: true,
+		At:      syncAt,
+		Documents: []item.SyncDocument{
+			doc("docs/plan.md", fromBlock("item-first", "item-source")+fromBlock("item-second", "item-source")),
+		},
+	}
+	preview, perr, written, werr := previewAndWrite(t, s, in)
+	if perr != nil || werr != nil {
+		t.Fatalf("preview %v, write %v", perr, werr)
+	}
+	if !reflect.DeepEqual(preview.Placed, written.Placed) {
+		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
+	}
+	firstRank := column(t, s, `SELECT rank FROM items WHERE item_id='item-first'`)
+	secondRank := column(t, s, `SELECT rank FROM items WHERE item_id='item-second'`)
+	if !("r-00030" < firstRank && firstRank < secondRank && secondRank < "r-00040") {
+		t.Fatalf("slice ranks first=%q second=%q, want r-00030 < first < second < r-00040", firstRank, secondRank)
+	}
+	for id, want := range map[string]string{
+		"item-prev":   "r-00030",
+		"item-source": "r-00040",
+		"item-tie":    "r-00040",
+	} {
+		if got := column(t, s, `SELECT rank FROM items WHERE item_id='`+id+`'`); got != want {
+			t.Fatalf("%s rank %q, want %q", id, got, want)
+		}
+	}
+}
