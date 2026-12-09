@@ -37,8 +37,23 @@ function attributesToOwner(row,    n, i) {
 	return (index(n, "ruled") > 0 || index(n, "owner") > 0)
 }
 
+function hasCurlyQuote(s,    n, lines, i, ln, pos, closePos, rest) {
+	n = split(s, lines, "\n")
+	for (i = 1; i <= n; i++) {
+		ln = lines[i]
+		while ((pos = index(ln, "\342\200\234")) > 0) {
+			rest = substr(ln, pos + 3)
+			closePos = index(rest, "\342\200\235")
+			if (closePos > 1) return 1
+			if (closePos == 0) break
+			ln = substr(rest, 4)
+		}
+	}
+	return 0
+}
+
 function hasQuoteAndDate(s) {
-	return (s ~ /"[^"\n]+"|\342\200\234[^\342\200\235\n]+\342\200\235/) && (s ~ /\<[0-9]{4}-[0-9]{2}-[0-9]{2}\>/)
+	return ((s ~ /"[^"\n]+"/) || hasCurlyQuote(s)) && (s ~ /\<[0-9]{4}-[0-9]{2}-[0-9]{2}\>/)
 }
 
 function isIDWordChar(c) {
@@ -70,15 +85,37 @@ function isExcludedPath(p,    parts, n, i) {
 	return 0
 }
 
-function readRevLines(rev, p, lines,    cmd, line, n) {
-	cmd = shquote(GIT) " show " shquote(rev ":" p) " 2>/dev/null"
+function readBatchBlob(cmd, lines, pi,    hdr, flds, size, bytesRead, line, n, dummy) {
+	if ((cmd |& getline hdr) <= 0) return -1
+	if (hdr ~ / missing$/) return 0
+	split(hdr, flds, " ")
+	if (flds[2] != "blob") {
+		if (flds[3] ~ /^[0-9]+$/) {
+			size = flds[3] + 0
+			bytesRead = 0
+			while (bytesRead < size && (cmd |& getline line) > 0) {
+				bytesRead += length(line) + 1
+			}
+			if (bytesRead == size) (cmd |& getline dummy)
+		}
+		return 0
+	}
+	size = flds[3] + 0
+	if (size == 0) {
+		cmd |& getline dummy
+		return 0
+	}
 	n = 0
-	while ((cmd | getline line) > 0) {
+	bytesRead = 0
+	while (bytesRead < size && (cmd |& getline line) > 0) {
+		bytesRead += length(line) + 1
 		sub(/\r$/, "", line)
 		n++
-		lines[n] = line
+		lines[pi, n] = line
 	}
-	close(cmd)
+	if (bytesRead == size) {
+		cmd |& getline dummy
+	}
 	return n
 }
 
@@ -196,22 +233,60 @@ BEGIN {
 	exempt[2] = "awaits owner"
 	nExempt = 2
 
-	# 1. Discover changed docs/*.md paths
-	nameCmd = shquote(GIT) " -c core.quotePath=false diff --name-status --no-renames -z " shquote(BASE) " " shquote(HEAD) " -- docs/"
-	RS = "\0"
+	# 1. Discover changed docs/*.md paths and added line numbers in a single git diff
+	diffCmd = shquote(GIT) " -c core.quotePath=false diff --unified=0 --no-renames --no-color " shquote(BASE) " " shquote(HEAD) " -- docs/"
 	np = 0
-	while ((nameCmd | getline st) > 0) {
-		if ((nameCmd | getline p) <= 0) break
-		if (st == "" || p == "") continue
-		if (st == "D") continue
-		if (substr(p, 1, 5) != "docs/" || substr(p, length(p) - 2) != ".md") continue
-		if (isExcludedPath(p)) continue
-		np++
-		paths[np] = p
-		pathStatus[p] = st
+	inHeader = 0
+	isNewFile = 0
+	wantPath = 0
+	currentPath = ""
+	lineNum = 0
+	while ((diffCmd | getline dline) > 0) {
+		if (substr(dline, 1, 11) == "diff --git ") {
+			inHeader = 1
+			isNewFile = 0
+			wantPath = 0
+			currentPath = ""
+			lineNum = 0
+		} else if (inHeader) {
+			if (dline == "--- /dev/null") {
+				isNewFile = 1
+			} else if (dline == "+++ /dev/null") {
+				wantPath = 0
+			} else if (substr(dline, 1, 6) == "+++ b/") {
+				cand = substr(dline, 7)
+				if (substr(cand, 1, 5) == "docs/" && substr(cand, length(cand) - 2) == ".md" && !isExcludedPath(cand)) {
+					wantPath = 1
+					currentPath = cand
+					if (!(cand in seenPath)) {
+						seenPath[cand] = 1
+						np++
+						paths[np] = cand
+						pathStatus[cand] = isNewFile ? "A" : "M"
+					}
+				} else {
+					wantPath = 0
+				}
+			} else if (substr(dline, 1, 2) == "@@") {
+				inHeader = 0
+				if (wantPath && match(dline, /\+([0-9]+)/, hm)) {
+					lineNum = hm[1] + 0
+				} else {
+					lineNum = 0
+				}
+			}
+		} else if (substr(dline, 1, 2) == "@@") {
+			if (wantPath && match(dline, /\+([0-9]+)/, hm)) {
+				lineNum = hm[1] + 0
+			} else {
+				lineNum = 0
+			}
+		} else if (wantPath && substr(dline, 1, 1) == "+") {
+			added[currentPath, lineNum] = 1
+			lineNum++
+		}
 	}
-	close(nameCmd)
-	RS = "\n"
+	close(diffCmd)
 
 	if (np == 0) {
 		exit 0
@@ -220,43 +295,42 @@ BEGIN {
 	# Sort paths lexicographically
 	asort(paths)
 
-	# 2. Collect added line numbers via git diff --unified=0
-	diffCmd = shquote(GIT) " -c core.quotePath=false diff --unified=0 --no-renames --no-color " shquote(BASE) " " shquote(HEAD) " --"
-	for (i = 1; i <= np; i++) {
-		diffCmd = diffCmd " " shquote(paths[i])
-	}
-	currentPath = ""
-	hasPath = 0
-	lineNum = 0
-	while ((diffCmd | getline dline) > 0) {
-		if (substr(dline, 1, 6) == "+++ b/") {
-			currentPath = substr(dline, 7)
-			hasPath = 1
-		} else if (substr(dline, 1, 2) == "@@") {
-			if (match(dline, /\+([0-9]+)/, hm)) {
-				lineNum = hm[1] + 0
-			} else {
-				lineNum = 0
-			}
-		} else if (hasPath && substr(dline, 1, 1) == "+") {
-			added[currentPath, lineNum] = 1
-			lineNum++
+	# 2. Batch-read all needed HEAD and BASE blobs in a single git cat-file --batch call
+	batchCmd = shquote(GIT) " cat-file --batch"
+	for (pi = 1; pi <= np; pi++) {
+		p = paths[pi]
+		print HEAD ":" p |& batchCmd
+		if (pathStatus[p] != "A") {
+			print BASE ":" p |& batchCmd
 		}
 	}
-	close(diffCmd)
+	close(batchCmd, "to")
+	for (pi = 1; pi <= np; pi++) {
+		p = paths[pi]
+		hCount[pi] = readBatchBlob(batchCmd, hAllLines, pi)
+		if (pathStatus[p] != "A") {
+			bCount[pi] = readBatchBlob(batchCmd, bAllLines, pi)
+		} else {
+			bCount[pi] = 0
+		}
+	}
+	close(batchCmd)
 
 	# 3. Evaluate each path
 	nf = 0
 	for (pi = 1; pi <= np; pi++) {
 		p = paths[pi]
+		nh = hCount[pi]
+		if (nh <= 0) continue
 		delete hLines
-		nh = readRevLines(HEAD, p, hLines)
-		if (nh == 0) continue
+		for (i = 1; i <= nh; i++) {
+			hLines[i] = hAllLines[pi, i]
+		}
 
+		nb = bCount[pi]
 		delete bLines
-		nb = 0
-		if (pathStatus[p] != "A") {
-			nb = readRevLines(BASE, p, bLines)
+		for (i = 1; i <= nb; i++) {
+			bLines[i] = bAllLines[pi, i]
 		}
 
 		delete hInside

@@ -23,6 +23,31 @@ case $head in
 	;;
 esac
 
+is_git_guard_script() {
+	{
+		IFS= read -r line || return 1
+		case $line in
+		"#!"*) ;;
+		*) return 1 ;;
+		esac
+		case $line in
+		*"_yg_tool=git"* | *"YOLO_BLOCK_CONFIG"* | *"tillr-git-guard"*)
+			return 0
+			;;
+		esac
+		i=0
+		while [ "$i" -lt 20 ] && IFS= read -r line; do
+			case $line in
+			*"_yg_tool=git"* | *"YOLO_BLOCK_CONFIG"* | *"tillr-git-guard"*)
+				return 0
+				;;
+			esac
+			i=$((i + 1))
+		done
+		return 1
+	} <"$1" 2>/dev/null
+}
+
 find_real_git() {
 	old_ifs=$IFS
 	IFS=:
@@ -30,11 +55,9 @@ find_real_git() {
 		[ -n "$dir" ] || continue
 		cand="$dir/git"
 		if [ -x "$cand" ] && [ ! -d "$cand" ]; then
-			case $(head -c 512 "$cand" 2>/dev/null | tr -d '\0' || :) in
-			"#!"*"_yg_tool=git"* | "#!"*"YOLO_BLOCK_CONFIG"* | "#!"*"tillr-git-guard"*)
+			if is_git_guard_script "$cand"; then
 				continue
-				;;
-			esac
+			fi
 			IFS=$old_ifs
 			printf '%s\n' "$cand"
 			return 0
@@ -46,13 +69,13 @@ find_real_git() {
 
 GIT=$(find_real_git)
 
-if ! "$GIT" rev-parse "$base^{commit}" "$head^{commit}" >/dev/null 2>&1; then
-	echo "provenance: could not judge: git could not read the change" >&2
-	exit 4
-fi
-
-if ! "$GIT" merge-base --is-ancestor "$base" "$head" >/dev/null 2>&1; then
+rc=0
+"$GIT" merge-base --is-ancestor "$base^{commit}" "$head^{commit}" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 1 ]; then
 	echo "provenance: could not judge: base is not an ancestor of head" >&2
+	exit 4
+elif [ "$rc" -ne 0 ]; then
+	echo "provenance: could not judge: git could not read the change" >&2
 	exit 4
 fi
 
@@ -62,4 +85,4 @@ if [ "$script_dir" = "$0" ]; then
 fi
 
 export LC_ALL=C.UTF-8
-exec awk -v GIT="$GIT" -v BASE="$base" -v HEAD="$head" -f "$script_dir/provenance.awk"
+exec awk -b -v GIT="$GIT" -v BASE="$base" -v HEAD="$head" -f "$script_dir/provenance.awk"

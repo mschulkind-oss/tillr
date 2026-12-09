@@ -2654,6 +2654,8 @@ func TestProvenanceCheckLedgerRows(t *testing.T) {
 		{"unquoted", "| OQ-1 | **Owner ruling:** yes. | 2026-11-20 |\n", 1},
 		{"undated", "| OQ-1 | **Owner ruling:** yes. *\"Yes.\"* | |\n", 1},
 		{"curly quotes", "| OQ-1 | The owner ruled: “Yes.” | 2026-11-20 |\n", 0},
+		{"curly quotes with utf8 punctuation", "| OQ-1 | The owner ruled: “Yes — it’s fine… really–done.” | 2026-11-20 |\n", 0},
+		{"empty curly quotes", "| OQ-1 | The owner ruled: “” | 2026-11-20 |\n", 1},
 		{"ruled without quote", "| OQ-1 | The owner ruled yes | 2026-11-20 |\n", 1},
 		{"designer decision", "| D-1 | Designer's decision: the owner may overturn it. | 2026-11-20 |\n", 0},
 		{"awaits owner", "| D-2 | Awaits owner. | 2026-11-20 |\n", 0},
