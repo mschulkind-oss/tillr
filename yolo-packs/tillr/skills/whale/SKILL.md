@@ -159,6 +159,19 @@ An alert bell only works if every ring demands action. **Never blindly wave past
 
 ---
 
+## 🔍 Periodic Run-Efficiency & Bug-Cluster Audits (Mechanically Triggered)
+
+Rely on the mechanical `tillr-watch` trigger (`run-efficiency-audit-due` or `bug-class-audit` reminders) rather than human or agent memory — never run ad-hoc periodic timers for this audit. When `tillr-watch` fires a run-efficiency or bug-cluster audit reminder:
+
+1. **Spawn a cheap read-only scout subagent** (async) over the trailing 100–200 completed runs (`tillr-trace` summaries, run spend/wall/attempt/timeout/refusal metrics, worker bash hot spots, and repeated-failure clusters) within a bounded budget.
+2. **Deduplicate before routing:** Check `HEAD`, open items in `.tillr/state.db` (`tillr-item list`), and open external tickets (when an external tracker is configured) so recurring evidence is appended to existing work rather than filed twice.
+3. **Route findings generically by target:**
+   - **Own-project improvements** (this repo's code, tests, checks, or briefs): file via `tillr-item request` (or append evidence to an existing open item) in this repo's `.tillr/state.db`.
+   - **Cross-project or upstream findings** (for example `tillr`, `yolo-jail`, `vantage`, `dotfiles`, or an external dependency): file or comment through Flapboard when available, or through whatever external tracker / sink is configured for the workspace; if none is configured, record the finding in the structured audit brief for the owner.
+4. **Close the cycle cleanly:** Record the audit evidence and close the `tillr-audit` cycle (or explicit `no-change` receipt when nothing new is found) so the mechanical watch trigger resets.
+
+---
+
 ## 📝 Filing Work & Watch Rules
 
 - **Two-doors standard (Principle Zero, 2026-12-06):**

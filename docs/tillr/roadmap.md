@@ -48,6 +48,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
 | Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), cache-warmth stickiness on quota reopen, and cross-family critique policy checks | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR4`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR4) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
+| Run-efficiency audit trigger cadence, unattended self-filing authority, pluggable external-finding sink configuration, and unification with `bug-class-audit` | [`OQ-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA1) to [`OQ-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA4) | Periodic run-efficiency and bug-cluster audits (Milestone: Operational Audits on `composable-audit-loops`) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -58,6 +59,43 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 2. [Detect `agy` quota exhaustion and pause on the reset window (Issue 5)](../design/drain-quota-burn-and-scope-controls.md#7-deferred-work-agy-quota-detection-and-window-pausing) — sequenced strictly after Issues 1–4 land and are verified locally; parses `agy`'s `"Individual quota reached … Resets in …"` error envelope in `AgyDialect` so `tillr-drain` records `backend_windows` and `quota_pauses` instead of classifying exit 3 as `infrastructure`.
 
 3. [Proportionate ceremony without upfront judges, and the velocity levers behind it](../design/proportionate-ceremony-and-drain-velocity.md) ([plan seed](../design/proportionate-ceremony-and-drain-velocity-plan.md)): matches workflow and post-gate review ceremony to work size (`fast`, `standard`, `design`) with worker self-escalation and a zero-LLM Go diff-envelope guardrail, paired with mechanical `pack-sync` auto-repair, sub-60s pre-gate enforcement, disjoint-module admission scheduling, and `0001-scale-1` through `0001-scale-3` store scale (`TILLR-24` worktree reclamation already landed in `5ee7a7ee`). Waiting on owner ruling [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09).
+
+## Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)
+
+Promoted to high priority (2026-12-09) on top of the built
+[composable audit and meta-loops](../design/composable-audit-loops.md)
+([build plan](../design/composable-audit-loops-plan.md)) engine because trailing 100 to 200 run
+scout audits repeatedly surface the largest cost and latency wins across a live drain: wire
+recurring efficiency, bug-cluster, doc-drift, `.sm`-drift, and slow-check audits onto
+`tillr-audit`, `tillr-watch`, and `scheduled-tasks` (`st4`) so regressions are caught mechanically
+rather than by operator memory.
+
+1. [Periodic run-efficiency and bug-cluster audits](../design/periodic-run-efficiency-and-bug-cluster-audits.md):
+   adds a mechanical `tillr-watch` due-ness rule (`run-efficiency-audit-due` settling only on a
+   verified `loop.cycle.closed` receipt), a bounded read-only scout loop under
+   [`config/tillr/loops/`](../../config/tillr/loops/), autonomous execution via `scheduled-tasks`
+   (`st4`), and generic target routing (`scope: "self"` to `tillr-item`; `scope: "external"` through
+   a pluggable external-finding sink with zero Flapboard coupling in `tillr` core). Waits on owner
+   rulings [`OQ-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA1) through
+   [`OQ-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA4).
+
+2. [Scheduled tasks](../design/scheduled-tasks.md)
+   ([build plan](../design/scheduled-tasks-plan.md), `st1` through `st4`, zero open-question
+   waits): adds `due_at` and `recur_interval_ms` (`--due`, `--every`) with `st4` in-place
+   `landed -> in-queue` and verified `no_change` re-arm so periodic audits and goal monitors run
+   autonomously inside unattended drains when no whale is attached.
+
+3. **Doc-drift and link/citation audit:** schedule recurring Markdown link, anchor, commit-SHA
+   citation, and scratch-path checks on `tillr-audit` with mechanical evidence verification and
+   deduplicated follow-up filing (`item-request-2dc0702166`).
+
+4. **State-machine `.sm` drift and hand-rolled switch audit:** schedule recurring `statemap`
+   `check` / `export --check` / `gen --check` sweeps and hand-rolled Go switch tracking across core
+   drain packages on `tillr-audit` (`item-request-11c9023c9c`).
+
+5. **Slow-check and gate-CPU regression audit:** schedule recurring gate verdict timing and CPU
+   regression scans across fast and heavy checks on `tillr-audit` so checks regressing past budget
+   are linked or filed automatically (`item-request-dd5e062f0f`).
 
 ## Tier 0: Queue, escalation, and graph correctness
 
@@ -306,26 +344,6 @@ citizens on the same queue-and-graph substrate.
    after P1 and P2 because it bundles charters, loops, ladders, checks, and watch rules into
    `packs.lock`-pinned domain packs with `[[patches.*]]` no-fork overrides and secret-by-pointer
    `credentials.toml`, extracting `git-landing` from core so `chart` ships a clean peer pack.
-
-## Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)
-
-Ordered alongside ongoing drain operations on top of the built
-[composable audit and meta-loops](../design/composable-audit-loops.md)
-([build plan](../design/composable-audit-loops-plan.md)) engine: wire our actual recurring
-repository and drain audits onto `tillr-audit` and [`config/tillr/loops/`](../../config/tillr/loops/)
-so drift and regressions are caught mechanically and linked to deduplicated queue items.
-
-1. **Doc-drift and link/citation audit:** schedule recurring Markdown link, anchor, commit-SHA
-   citation, and scratch-path checks on `tillr-audit` with mechanical evidence verification and
-   deduplicated follow-up filing (`item-request-2dc0702166`).
-
-2. **State-machine `.sm` drift and hand-rolled switch audit:** schedule recurring `statemap`
-   `check` / `export --check` / `gen --check` sweeps and hand-rolled Go switch tracking across core
-   drain packages on `tillr-audit` (`item-request-11c9023c9c`).
-
-3. **Slow-check and gate-CPU regression audit:** schedule recurring gate verdict timing and CPU
-   regression scans across fast and heavy checks on `tillr-audit` so checks regressing past budget
-   are linked or filed automatically (`item-request-dd5e062f0f`).
 
 ## 1. A clone that builds and tests
 
@@ -780,8 +798,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 49. [Provisional design documents](../design/provisional-design-docs.md): capture a prompt and
     its first questions on the trunk before the worked design pass.
 
-50. [Scheduled tasks](../design/scheduled-tasks.md): a due time and a recurrence on an item.
-    Settled and unbuilt; the substrate of the goal monitor in the [Icebox](#icebox).
+50. *(Promoted to [Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)](#milestone-operational-audits-on-composable-audit-loops-tillr-audit).)*
 
 51. [Multi-agent competition workflows with parallel entries and star judging](../design/tillr-competition-workflow.md)
     ([build plan](../design/tillr-competition-workflow-plan.md)):
