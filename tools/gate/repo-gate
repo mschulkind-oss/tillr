@@ -15,6 +15,13 @@ script_dir=$(cd "$script_dir" && pwd)
 tillr_dir=${script_dir%/*}/tillr
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/tillr/repo-gate
 
+standalone_format=0
+if [ "${1:-}" = "format" ] && [ -f "$script_dir/format.go" ] && [ -f "$script_dir/format_standalone.go" ]; then
+	standalone_format=1
+	bin=repo-format
+	shift
+fi
+
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256() { sha256sum | cut -d' ' -f1; }
 else
@@ -49,6 +56,15 @@ newer_sh() {
 }
 
 has_newer() {
+	if [ "$standalone_format" -eq 1 ]; then
+		ref=$current
+		if command -v readlink >/dev/null 2>&1; then
+			target=$(readlink "$current" 2>/dev/null || :)
+			[ -n "$target" ] && ref=$target
+		fi
+		[ "$script_dir/format.go" -nt "$ref" ] || [ "$script_dir/format_standalone.go" -nt "$ref" ]
+		return $?
+	fi
 	if [ -n "$find_bin" ]; then
 		ref=$current
 		if command -v readlink >/dev/null 2>&1; then
@@ -105,12 +121,21 @@ sources() {
 }
 
 go_ver=$(go version 2>/dev/null || echo unknown)
-digest=$(
-	{
-		printf '%s\n' "$go_ver"
-		sources "$script_dir" "$tillr_dir" | LC_ALL=C sort | xargs cat
-	} | sha256
-)
+if [ "$standalone_format" -eq 1 ]; then
+	digest=$(
+		{
+			printf '%s\n' "$go_ver"
+			cat "$script_dir/format.go" "$script_dir/format_standalone.go"
+		} | sha256
+	)
+else
+	digest=$(
+		{
+			printf '%s\n' "$go_ver"
+			sources "$script_dir" "$tillr_dir" | LC_ALL=C sort | xargs cat
+		} | sha256
+	)
+fi
 
 built=$cache/$bin-$digest
 
@@ -144,7 +169,11 @@ if [ ! -x "$built" ]; then
 		if [ ! -x "$built" ]; then
 			(
 				cd "$script_dir"
-				CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
+				if [ "$standalone_format" -eq 1 ]; then
+					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags format_standalone -o "$tmp" format.go format_standalone.go
+				else
+					CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
+				fi
 			) || exit 1
 			if [ -x "$built" ]; then
 				rm -f "$tmp"
