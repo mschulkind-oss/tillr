@@ -73,6 +73,14 @@ Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually hap
    downstream graph nodes, and deletes the legacy count/hash/hold/failover side-channels (`gp1`
    through `gp9`, zero open-question waits).
 
+3. [Prevent premature lane release and unpinned sibling drops in parallel writer settlement](../design/parallel-writer-settlement-ordering.md)
+   ([build plan](../design/parallel-writer-settlement-ordering-plan.md)): fixes three compounding
+   parallel write-piece settlement defects (`settleParallelWriters` dead `len(d.Parallel) > 0`
+   guard releasing the lane prematurely and emitting duplicate `drain.node-advanced` events,
+   `node_runs.outcome = 'passed'` committed before `pinNodeCommit`, and `runJoinStage` silently
+   dropping unpinned siblings) that caused intermittent `TestScenarioPieces/claude` partial
+   landings under concurrent scenario load (`pws1`, zero open-question waits).
+
 ## Tier 0.5: Observatory Control Room (orthogonal `+1` berth)
 
 Promoted per the owner's 2026-12-04 direction to run in parallel alongside Tier 0–2 on a dedicated `+1` ordinary berth (`--lanes 6`) because `tools/tillr-view/web/` and `tools/tillr-view/` do not contend with `tools/tillr-drain/`:
