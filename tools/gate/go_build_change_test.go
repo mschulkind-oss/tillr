@@ -98,3 +98,80 @@ func TestGoBuildChangeModuleMarkdownOnlySkipsWithoutGoCommands(t *testing.T) {
 		t.Fatalf("exit %d, commands %v: %s", code, rec.args, out)
 	}
 }
+
+func TestBuildModulesWithWorkSingleInvocationAcrossModules(t *testing.T) {
+	root := initGoVetFixtureRepo(t, map[string]string{
+		"tools/a/go.mod":          "module example.invalid/a\n\ngo 1.24\n",
+		"tools/a/pkg/pkg.go":      "package pkg\n\nfunc Value() int { return 1 }\n",
+		"tools/a/other/other.go":  "package other\n\nfunc Unused() {}\n",
+		"tools/b/go.mod":          "module example.invalid/b\n\ngo 1.24\n\nrequire example.invalid/a v0.0.0\nreplace example.invalid/a => ../a\n",
+		"tools/b/use/use.go":      "package use\n\nimport \"example.invalid/a/pkg\"\n\nfunc Twice() int { return pkg.Value() * 2 }\n",
+		"tools/b/use/use_test.go": "package use\n\nimport \"testing\"\n\nfunc TestTwice(t *testing.T) { _ = Twice() }\n",
+	})
+	writeGoVetFixtureFiles(t, root, map[string]string{
+		"tools/a/pkg/pkg.go": "package pkg\n\nfunc Value() int { return 2 }\n",
+	})
+	base, head := commitGoVetFixture(t, root, "change a")
+	rec := &goBuildRecorder{}
+	code, out := runGoBuildChangeForTest(t, root, base, head, rec)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	testCalls := 0
+	for _, args := range rec.args {
+		if len(args) > 1 && args[0] == "go" && args[1] == "test" {
+			testCalls++
+		}
+	}
+	if testCalls != 1 {
+		t.Fatalf("expected 1 go test call via GOWORK, got %d (%v)", testCalls, rec.args)
+	}
+	got := strings.Join(rec.testArgs(), " ")
+	if !strings.Contains(got, "example.invalid/a/pkg") || !strings.Contains(got, "example.invalid/b/...") {
+		t.Fatalf("go test args %q missing expected module packages", got)
+	}
+}
+
+func TestBuildModulesWithWorkFallsBackOnSingleTargetOrNonLocalReplace(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, m := range []struct {
+		name string
+		body string
+	}{
+		{"tools/a", "module example.invalid/a\n\ngo 1.24\n"},
+		{"tools/b", "module example.invalid/b\n\ngo 1.24\n\nreplace example.invalid/x => example.invalid/y v1.0.0\n"},
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(m.name))
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "go.mod"), []byte(m.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, used := buildModulesWithWork(dir, []string{"tools/a"}, []string{"tools/a"}, nil, nil, dir, nil); used {
+		t.Fatalf("expected usedWork=false for single target")
+	}
+	if _, _, _, used := buildModulesWithWork(dir, []string{"tools/a", "tools/b"}, []string{"tools/a", "tools/b"}, nil, nil, dir, nil); used {
+		t.Fatalf("expected usedWork=false when a module has a non-local replace")
+	}
+}
+
+func TestBuildModulesWithWorkReportsFailure(t *testing.T) {
+	root := initGoVetFixtureRepo(t, map[string]string{
+		"tools/a/go.mod":          "module example.invalid/a\n\ngo 1.24\n",
+		"tools/a/pkg/pkg.go":      "package pkg\n\nfunc Value() int { return 1 }\n",
+		"tools/b/go.mod":          "module example.invalid/b\n\ngo 1.24\n\nrequire example.invalid/a v0.0.0\nreplace example.invalid/a => ../a\n",
+		"tools/b/use/use.go":      "package use\n\nimport \"example.invalid/a/pkg\"\n\nfunc Twice() int { return pkg.Value() * 2 }\n",
+		"tools/b/use/use_test.go": "package use\n\nimport \"testing\"\n\nfunc TestTwice(t *testing.T) { var _ int = Twice() }\n",
+	})
+	writeGoVetFixtureFiles(t, root, map[string]string{
+		"tools/a/pkg/pkg.go": "package pkg\n\nfunc Value() string { return \"x\" }\n",
+	})
+	base, head := commitGoVetFixture(t, root, "break b")
+	code, out := runGoBuildChangeForTest(t, root, base, head, &goBuildRecorder{})
+	if code != 1 || !strings.Contains(out, "go-build: FAIL (2 modules, exit 1)") {
+		t.Fatalf("exit %d, want 1 with FAIL summary: %s", code, out)
+	}
+}
