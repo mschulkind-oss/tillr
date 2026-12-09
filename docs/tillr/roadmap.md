@@ -43,7 +43,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
 | Projection ownership, high-churn telemetry ring tables, `.tillr/lanes/` directory hygiene, Observatory archive pagination, and `100k`-row scale-guard gate placement | [`OQ-CT1`](../design/constant-time-critical-paths.md#OQ-CT1) to [`OQ-CT5`](../design/constant-time-critical-paths.md#OQ-CT5) | Constant-time critical paths (Tier 1–2) |
-| Cross-tier telemetry read boundary, terminal grace window, cold archive retention, hot payload compression, and automatic vs manual compaction cadence | [`OQ-TS1`](../design/tiered-storage-and-event-compaction.md#OQ-TS1) to [`OQ-TS5`](../design/tiered-storage-and-event-compaction.md#OQ-TS5) | Tiered storage and semantic event compaction (Tier 1–2) |
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
@@ -162,9 +161,13 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    `state.db` into three independent tiers (hot operational `state.db` under `50 MB`, separate
    `telemetry.db` with `5m`/`1h`/`1d` rollups, and cold `history.db` terminal item summaries plus
    compressed `.tillr/archive/` bundles), paired with content-addressed `payload_blobs`
-   deduplication and a crash-safe five-phase compaction and migration pipeline (waits on
-   [`OQ-TS1`](../design/tiered-storage-and-event-compaction.md#OQ-TS1) through
-   [`OQ-TS5`](../design/tiered-storage-and-event-compaction.md#OQ-TS5)).
+   deduplication and a crash-safe five-phase compaction and migration pipeline
+   ([`OQ-TS1`](../design/tiered-storage-and-event-compaction.md#OQ-TS1) and
+   [`OQ-TS5`](../design/tiered-storage-and-event-compaction.md#OQ-TS5) settled by owner rulings;
+   [`OQ-TS2`](../design/tiered-storage-and-event-compaction.md#OQ-TS2) through
+   [`OQ-TS4`](../design/tiered-storage-and-event-compaction.md#OQ-TS4) settled as designer's
+   decisions in the [Decision Ledger](../design/tiered-storage-and-event-compaction.md#decision-ledger);
+   ready for the `plan` seat).
 
 ## Milestone: `statemap` Core Drain Migrations
 

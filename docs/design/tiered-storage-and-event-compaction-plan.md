@@ -2,32 +2,28 @@
 title: "Tiered storage and semantic event compaction: companion plan seed"
 status: draft
 stage: DESIGN
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [plan-seed, storage, compaction, sqlite, telemetry, archive, performance, drain]
-summary: "Implementation-plan seed parked during the tiered-storage and semantic-compaction design wave. Not a hand-off artifact; waits on OQ-TS1 through OQ-TS5."
+summary: "Implementation-plan seed parked during the tiered-storage and semantic-compaction design wave. OQ-TS1 and OQ-TS5 are settled by owner rulings and OQ-TS2 through OQ-TS4 as designer's decisions in the parent design; ready for the planner to survey HEAD and complete into a build plan."
 depends-on:
-  - ./tiered-storage-and-event-compaction.md#OQ-TS1
-  - ./tiered-storage-and-event-compaction.md#OQ-TS2
-  - ./tiered-storage-and-event-compaction.md#OQ-TS3
-  - ./tiered-storage-and-event-compaction.md#OQ-TS4
-  - ./tiered-storage-and-event-compaction.md#OQ-TS5
+  - ./tiered-storage-and-event-compaction.md
 vantage:
   status-chip: true
 ---
 
 # Tiered storage and semantic event compaction: companion plan seed
 
-**Status:** 2026-12-08. Seeded during design; not a hand-off, and incomplete until the design is accepted.
+**Status:** 2026-12-09. Seeded during design; not a hand-off yet, ready for the planner to complete against `HEAD` now that the parent design is `DECIDED` ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) settled by owner rulings; [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) through [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) settled as designer's decisions in the [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger)).
 
 **Precedence:** [The tiered-storage and semantic-compaction design](./tiered-storage-and-event-compaction.md) owns all behavioral and architectural rulings. This seed only parks file-level hints, schema sketches, and planner notes that surfaced during design.
 
 ---
 
-## 1. Slices waiting on open questions
+## 1. Implementation slices (unblocked)
 
 ### Slice A: Telemetry DB (`.tillr/telemetry.db`) and rollup engine
 
-Blocked on [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) (separate read-only handle vs read-only `ATTACH DATABASE`) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (automatic drain cadence vs manual CLI).
+Follows [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) (owner ruling: choose by benchmark, defaulting to a separate read-only `*sql.DB` handle behind a unified Go store-reader facade) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (owner ruling: automatic event- and threshold-driven upkeep inside `tillr-drain`, sharing the same engine with `tillr-store compact`).
 
 - New package candidate: `tools/tillr/telemetry/` (dedicated SQLite WAL open/migrate, `telemetry_samples`, `telemetry_rollups`, pure rollup reducer for `5m` / `1h` / `1d` buckets, and bounded batch pruner).
 - Telemetry event producers to redirect from `state.db` to `telemetry.db`:
@@ -44,7 +40,7 @@ Blocked on [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) (separate
 
 ### Slice B: Cold History DB (`.tillr/history.db`), semantic summary builder, and compressed archives
 
-Blocked on [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) (terminal grace window), [`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3) (permanent vs expiring `.tillr/archive/` bundles), and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (online background compaction vs explicit maintenance).
+Follows [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) (`7-day` default terminal grace window, configurable via `terminal_grace_days = 7`), [`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3) (permanent zstd-compressed `.tillr/archive/` bundles by default, optional `archive_retention_days` cap), and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) (owner ruling: automatic event- and threshold-driven upkeep inside `tillr-drain` yielding to hot writers, plus on-demand `tillr-store compact`).
 
 - New package candidate: `tools/tillr/history/` (dedicated SQLite open/migrate for `history.db`: `terminal_item_summaries`, `settled_alert_summaries`, `historical_landings`, `compaction_batches`).
 - Pure summary builder: `BuildTerminalSummary(itemSnapshot, rawEvents) (TerminalItemSummary, error)` with deterministic JSON field ordering and `summary_schema_version`.
@@ -56,7 +52,7 @@ Blocked on [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) (terminal
 
 ### Slice C: Content-addressed payload deduplication (`payload_blobs`)
 
-Blocked on [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) (hot writes immediately vs cold compaction only).
+Follows [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) (immediate content-addressed zstd compression on hot `state.db` writes at `>= 1024` bytes, keeping `< 1024`-byte payloads inline as plain JSON and failing loudly on missing digest reads).
 
 - Schema additions in [`tools/tillr/event/append.go`](../../tools/tillr/event/append.go) and [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go): `payload_blobs(sha256 PRIMARY KEY, codec, raw_bytes, body BLOB, created_at)` and nullable `payload_sha256` column on `events`.
 - Transparent decompression in [`tools/tillr/store/read.go`](../../tools/tillr/store/read.go) (and event caches in [`tools/tillr/store/eventcache.go`](../../tools/tillr/store/eventcache.go) / [`narrowcache.go`](../../tools/tillr/store/narrowcache.go)).
@@ -64,7 +60,7 @@ Blocked on [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4) (hot writ
 
 ### Slice D: Existing store migration (`tillr-store migrate-tiers`) and observability
 
-Blocked on [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) through [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5).
+Follows [`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) through [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) in the parent design's [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger).
 
 - Add `tillr-store migrate-tiers --store <path>` in [`tools/tillr-store/`](../../tools/tillr-store/) for resumable two-stage cutover of existing multi-GB `state.db` files.
 - Extend `tillr-store status` to report per-tier sizes (`state.db`, `state.db-wal`, `telemetry.db`, `history.db`, `.tillr/archive/`), `freelist_count / page_count`, active vs compacted item counts, and last compaction batch state.

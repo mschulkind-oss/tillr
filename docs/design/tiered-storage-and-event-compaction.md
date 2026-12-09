@@ -1,18 +1,18 @@
 ---
 title: "Tiered storage and semantic event compaction: keeping state.db hot without deleting history"
-status: draft
-stage: DESIGN
-updated: 2026-12-08
+status: accepted
+stage: DECIDED
+updated: 2026-12-09
 tags: [design, storage, compaction, sqlite, telemetry, archive, performance, drain]
 summary: "Next-generation three-tier storage architecture separating hot operational state (state.db), high-frequency operational telemetry (telemetry.db), and cold terminal history (history.db plus compressed archives), paired with semantic compaction, time-bucketed rollups, and payload deduplication."
-next: "Rule OQ-TS2, OQ-TS3, and OQ-TS4 to settle terminal grace windows, cold archive retention, and hot payload compression; OQ-TS1 and OQ-TS5 were settled on 2026-12-09."
+next: "Complete the companion implementation plan (docs/design/tiered-storage-and-event-compaction-plan.md) against HEAD and dispatch implementation slices."
 vantage:
   status-chip: true
 ---
 
 # Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history
 
-**Status:** 2026-12-08. Nothing built. Grounded against the repository tree at commit `5dfc0cb0` and live store measurements (`1.7 GB` `state.db`, `320 MB` WAL, `~792k` events in under 14 days).
+**Status:** 2026-12-09. Decided; nothing built yet. Grounded against the repository tree at commit `8214d549a8a9` and live store measurements (`1.7 GB` `state.db`, `320 MB` WAL, `~792k` events in under 14 days). In the [Decision Ledger](#decision-ledger), [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) are owner rulings from 2026-12-09, and [`OQ-TS2`](#OQ-TS2), [`OQ-TS3`](#OQ-TS3), and [`OQ-TS4`](#OQ-TS4) are designer's decisions applying standing rulings and standard engineering practice (not owner rulings); the owner may overturn any designer's decision.
 
 > **In short.** Putting active scheduling state, high-frequency operational telemetry, and unbounded historical item logs into one SQLite file broke down under real drain load, and compacting by deleting rows throws away operational memory. Splitting storage into three independent tiers (a tiny hot `state.db`, a separate `telemetry.db` with time-bucketed rollups, and a cold `history.db` with semantic terminal summaries plus compressed full-fidelity archives) eliminates write-lock contention and keeps the hot working set under `50 MB` without losing history.
 
@@ -24,9 +24,9 @@ vantage:
 
 **Start at** [Section 3](#3-three-tier-storage-topology) for the tier split, then [Section 4](#4-compacting-by-compacting-summaries-rollups-and-deduplication) for how compaction preserves meaning instead of deleting it.
 
-**Needs your ruling:** [`OQ-TS2`](#OQ-TS2), [`OQ-TS3`](#OQ-TS3), [`OQ-TS4`](#OQ-TS4). ([`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) were settled on 2026-12-09.)
+**Needs your ruling:** None. [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) are settled by owner rulings on 2026-12-09, and [`OQ-TS2`](#OQ-TS2) through [`OQ-TS4`](#OQ-TS4) are settled as designer's decisions in the [Decision Ledger](#decision-ledger) (the owner may overturn any designer's decision).
 
-**Reads with:** [Companion plan seed](./tiered-storage-and-event-compaction-plan.md) (seeded during design; incomplete while [`OQ-TS1`](#OQ-TS1) through [`OQ-TS5`](#OQ-TS5) are open), [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../tillr/roadmap.md).
+**Reads with:** [Companion plan seed](./tiered-storage-and-event-compaction-plan.md) (seeded during design; ready for the planner now that [`OQ-TS1`](#OQ-TS1) through [`OQ-TS5`](#OQ-TS5) are settled in the [Decision Ledger](#decision-ledger)), [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../tillr/roadmap.md).
 
 ---
 
@@ -57,7 +57,7 @@ Three existing terms keep their meanings from [the tillr roadmap](../tillr/roadm
 
 - Replacing SQLite with an external database server (PostgreSQL, ClickHouse, or Redis).
 - Changing `tillr-gate` check execution, Git worktree mechanics, or `graphpolicy` semantics.
-- Implementing code or file-level migrations in this document (those stay parked in the [companion plan seed](./tiered-storage-and-event-compaction-plan.md) until [`OQ-TS1`](#OQ-TS1) through [`OQ-TS5`](#OQ-TS5) are settled).
+- Implementing code or file-level migrations in this document (those stay parked in the [companion plan seed](./tiered-storage-and-event-compaction-plan.md) for the planner to complete against `HEAD`).
 
 ---
 
@@ -132,7 +132,7 @@ flowchart LR
   1. `telemetry_samples` (raw structured samples for the live operational window, default 24 hours, indexed by `(kind, subject_key, ts)`).
   2. `telemetry_rollups` (compact time-bucketed summaries at `5m`, `1h`, and `1d` granularity).
 - **Contention profile:** Separate SQLite file, separate `-wal`, separate write lock. A slow CPU sampler, a burst of `drain.lane-cpu` writes, or a rollup compaction pass inside `telemetry.db` can never return `SQLITE_BUSY` to a run claim or landing in `state.db`.
-- **Cross-tier reads:** How `tillr-watch` and `tillr-view` read both `state.db` and `telemetry.db` (separate read-only handles vs read-only `ATTACH DATABASE`) is settled by [`OQ-TS1`](#OQ-TS1).
+- **Cross-tier reads:** `tillr-watch`, `tillr-view`, `tillr-trace`, and `tillr-cli` default to opening `telemetry.db` as a separate read-only `*sql.DB` handle behind a unified Go store-reader facade (`ReadTelemetryWindow`, `ReadRollups`) rather than using SQLite `ATTACH DATABASE`, keeping WAL reader slots, checkpoints, and query plans isolated (subject to engineering benchmark verification per [`OQ-TS1`](#OQ-TS1)).
 
 ### 3.3 Tier 3: Cold History DB (`.tillr/history.db`) and Compressed Archives (`.tillr/archive/`)
 
@@ -149,7 +149,7 @@ Compaction reduces storage size by changing representation from verbose per-tick
 
 ### 4.1 Terminal-item semantic compaction
 
-Once an item reaches a terminal state (`landed`, `closed`, `superseded`, `resolved-elsewhere`), has no live run leases or open holds, has cleared trunk-proof containment (for `landed` items, its `trunk_after` commit is an ancestor of `refs/tillr/green`), and has aged past the **terminal grace window** (default 7 days; settled in [`OQ-TS2`](#OQ-TS2)), the compactor collapses its entire hot footprint into one structured record in `history.db`:
+Once an item reaches a terminal state (`landed`, `closed`, `superseded`, `resolved-elsewhere`), has no live run leases or open holds, has cleared trunk-proof containment (for `landed` items, its `trunk_after` commit is an ancestor of `refs/tillr/green`), and has aged past the **terminal grace window** (default `7 days`, configurable via `terminal_grace_days = 7` in `.tillr.toml`; [`OQ-TS2`](#OQ-TS2)), the compactor collapses its entire hot footprint into one structured record in `history.db`:
 
 | Field group | Preserved data in `terminal_item_summaries` |
 | :--- | :--- |
@@ -161,7 +161,7 @@ Once an item reaches a terminal state (`landed`, `closed`, `superseded`, `resolv
 
 The summary computation is a **pure Go function** (`BuildTerminalSummary(itemSnapshot, rawEvents) (TerminalItemSummary, error)`) separated from all SQLite and filesystem effects. Given the same inputs, it produces byte-identical summary records and deterministic checksums.
 
-Retention of the full-fidelity raw event bundle in `.tillr/archive/` alongside `terminal_item_summaries` (keep compressed forever vs expire after 180 days) is settled by [`OQ-TS3`](#OQ-TS3).
+Full-fidelity raw event bundles in `.tillr/archive/` are retained permanently by default alongside `terminal_item_summaries` (`archive_retention_days = 0`, meaning permanent, with an optional operator-configured positive day cap; [`OQ-TS3`](#OQ-TS3)) so history is never silently deleted and `tillr-store rebuild-history` can regenerate summaries if schemas evolve.
 
 ### 4.2 Telemetry summarization and rollups
 
@@ -201,8 +201,8 @@ CREATE TABLE IF NOT EXISTS payload_blobs (
 ```
 
 - **Threshold:** Payloads strictly smaller than `1024` bytes (default, configurable via `payload_compress_threshold_bytes`) stay inline as plain JSON text. Payloads at or above `1024` bytes are hashed (SHA-256 of canonical compact JSON), compressed with zstd, stored once in `payload_blobs`, and referenced by `payload_sha256` on the event row (leaving inline `payload` empty or carrying a small indexed header stub for fast `json_extract` keys).
-- **Read transparency:** `store.Reader` resolves `payload_sha256` transparently when callers request full event payloads, while summary/index queries never decompress blobs.
-- **Placement choice:** Whether `payload_blobs` applies immediately to hot `state.db` writes or only during compaction into `history.db` (preserving plain-text `sqlite3` inspection of hot `events`) is settled by [`OQ-TS4`](#OQ-TS4).
+- **Read transparency:** `store.Reader` resolves `payload_sha256` transparently when callers request full event payloads, while summary/index queries never decompress blobs. If a referenced `payload_sha256` is absent from `payload_blobs`, the reader fails loudly with an explicit error naming the missing digest rather than returning an empty payload.
+- **Hot write placement:** Content-addressed zstd compression applies immediately on hot `state.db` writes for payloads at or above `1024` bytes (`payload_compress_threshold_bytes = 1024`), shrinking active WAL traffic and hot DB size right away while keeping payloads strictly smaller than `1024` bytes inline as plain JSON ([`OQ-TS4`](#OQ-TS4)).
 
 ---
 
@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS payload_blobs (
 | :--- | :--- | :--- | :--- |
 | **Tier 1: `.tillr/state.db`** | `tillr-drain` (loop + compactor eviction), `tillr-land`, `tillr-item`, `tillr-watch` (active alert episodes) | `store.OpenRead` (all read faces, `tillr-view`) | SQLite `IMMEDIATE` tx + process-local `writeQueue` + `CheckpointOwner` in `tillr-drain` |
 | **Tier 2: `.tillr/telemetry.db`** | `tillr-drain` (samplers, loop-pass, lane-cpu, heartbeat, telemetry roller) | Read-only (`tillr-watch`, `tillr-view`, `tillr-trace`, `tillr-cli`) | Dedicated SQLite WAL + own `CheckpointOwner` (zero contention with `state.db`) |
-| **Tier 3a: `.tillr/history.db`** | Compactor only (`tillr-store compact` or `tillr-drain` background compactor per [`OQ-TS5`](#OQ-TS5)) | Read-only (`--include-history`, Observatory archive pages, `tillr-trace`) | Single-flight compaction flock (`.tillr/compact.lock`); never written by hot loop |
+| **Tier 3a: `.tillr/history.db`** | Compactor only (`tillr-drain` automatic event-/threshold-driven upkeep and on-demand `tillr-store compact` sharing the same engine; [`OQ-TS5`](#OQ-TS5)) | Read-only (`--include-history`, Observatory archive pages, `tillr-trace`) | Single-flight compaction flock (`.tillr/compact.lock`); never written by hot loop |
 | **Tier 3b: `.tillr/archive/`** | Compactor only | Read-only forensic unpack | Atomic `.writing` -> `fsync` -> `os.Rename` |
 
 ### 5.2 Crash-safe compaction and tier handoff protocol
@@ -236,11 +236,15 @@ No cross-database distributed transaction (`ATTACH DATABASE` write transaction) 
 
 ### 5.3 Triggers, degenerate cases, and forbidden behaviors
 
-- **Triggers:**
-  - Telemetry rollup runs on a fixed timer (`every 15 minutes` inside `tillr-drain`, or via `tillr-store compact --telemetry-only`).
-  - Semantic item compaction runs on a bounded cadence (`every 15 minutes` or when `state.db` exceeds `50 MB`, per [`OQ-TS5`](#OQ-TS5)).
+- **Triggers (event- and threshold-driven upkeep per [`OQ-TS5`](#OQ-TS5)):**
+  - *Telemetry rollups:* Triggered automatically inside `tillr-drain` when raw sample count or age crosses its threshold (e.g., raw rows older than `raw_retention_hours = 24` or raw row count exceeding `50,000`), with a low-priority `15-minute` safety check and on-demand `tillr-store compact --telemetry-only`.
+  - *Semantic item compaction:* Triggered automatically inside `tillr-drain` by event and threshold signals — when `state.db` exceeds `compaction_size_threshold_mb = 50`, `state.db-wal` exceeds `8 MB`, or eligible terminal items accumulate after settlement and green-ref containment past `terminal_grace_days = 7` — yielding to hot writers under `.tillr/compact.lock`, while `tillr-store compact` invokes the exact same engine on demand.
+- **Failure paths:**
+  - *Telemetry write failure (`SQLITE_BUSY` past `busy_timeout = 5000 ms` or disk I/O error):* Log the error and drop the telemetry sample; never stall, retry-loop, or crash the operational drain loop on `telemetry.db` failure.
+  - *Background compaction error (lock held, archive I/O error, or `history.db` write failure):* Exit cleanly with no error if `.tillr/compact.lock` is held; on I/O or SQLite error, record a `drain.compaction-error` diagnostic and retry on the next upkeep trigger without pausing or failing the drain loop.
+  - *Missing `payload_blobs` digest on read:* Return an explicit corruption error naming the missing SHA-256 digest; never silently substitute an empty payload.
 - **Degenerate inputs:**
-  - *Empty store or zero eligible items:* Compactor exits cleanly in `O(1)` with `compacted_items = 0` and writes no archive file.
+  - *Empty store or zero eligible items:* Compactor exits cleanly in `O(1)` with `compacted_items = 0` and writes no archive file. A telemetry rollup pass with zero samples past `raw_retention_hours` exits cleanly in `O(1)` with `rolled_up = 0`.
   - *Re-opened or reverted terminal item:* If a landed item is later reverted after compaction, the revert creates a new active item or records a `reverted_by_sha` update in `history.db` without needing to un-compact old raw events into `state.db`.
   - *Missing `history.db` or `telemetry.db` on read-only open:* Read faces treat an absent cold tier as empty history (returning zero historical rows, never failing or creating files on a read-only open).
   - *Corrupted cold archive bundle:* `tillr-store verify-archive` checks SHA-256 digests against `compaction_batches`; `history.db` summaries remain intact and readable even if a cold `.zst` bundle is missing.
@@ -269,7 +273,7 @@ Existing stores (such as the live `1.7 GB` `state.db` with `~792k` events) canno
 
 | Risk | Mitigation |
 | :--- | :--- |
-| Splitting `telemetry.db` breaks existing `tillr-watch` rules or `tillr-view` queries that read `events` | Route telemetry reads through a unified store-reader facade (`ReadTelemetryWindow` / `ReadRollups`) and settle the read boundary cleanly in [`OQ-TS1`](#OQ-TS1). |
+| Splitting `telemetry.db` breaks existing `tillr-watch` rules or `tillr-view` queries that read `events` | Route telemetry reads through a unified Go store-reader facade (`ReadTelemetryWindow` / `ReadRollups`) backed by a separate read-only `*sql.DB` handle by default, validated by benchmark ([`OQ-TS1`](#OQ-TS1)). |
 | Dropping `events_no_delete` during eviction weakens the append-only guarantee | Restrict eviction strictly to the compactor under `.tillr/compact.lock`, require a committed `compaction_batches` receipt in `history.db` before any eviction, and verify the invariant with conformance tests. |
 | Summary schema evolves after old items were already compacted | Store `summary_schema_version` on `terminal_item_summaries` and keep compressed full-fidelity event bundles in `.tillr/archive/` ([`OQ-TS3`](#OQ-TS3)) so `tillr-store rebuild-history` can regenerate summaries at any future version. |
 | Incremental vacuum leaves fragmentation over months | Monitor `freelist_count / page_count` in `tillr-store status`; run `PRAGMA incremental_vacuum` after every compaction cycle and alert via `tillr-watch` only if fragmentation exceeds `30%`. |
@@ -287,42 +291,18 @@ An operator running a store that previously grew to `1.7 GB` and `320 MB` WAL ob
 
 ## 7. Open questions
 
-1. 💬 **OQ-TS2: What terminal grace window should keep finished items in hot `state.db` before semantic compaction?**
+None. [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) were settled by owner rulings on 2026-12-09, and [`OQ-TS2`](#OQ-TS2) through [`OQ-TS4`](#OQ-TS4) are settled as designer's decisions in the [Decision Ledger](#decision-ledger) below (the owner may overturn any designer's decision).
 
-   <!-- vantage: question id=OQ-TS2 leaning="Keep terminal items in hot state.db for 7 days after terminal transition and green-ref containment (configurable in .tillr.toml), balancing immediate audit convenience against a small hot working set." -->
-
-   Option A retains terminal items (`landed`, `closed`, `superseded`, `resolved-elsewhere`) in hot `state.db` for 7 days after terminal settlement and trunk-proof containment, so recent landings stay directly visible on hot views while keeping `state.db` well under `50 MB`. Option B compacts after 24 hours (or immediately upon green-ref containment), minimizing hot size further but sending yesterday's landings to `history.db` sooner.
-
-   _Leaning:_ Keep terminal items in hot `state.db` for 7 days after terminal transition and green-ref containment (configurable in `.tillr.toml`), balancing immediate audit convenience against a small hot working set.
-
-   **Answer:**
-   > _(empty)_
-
-2. 💬 **OQ-TS3: Should compressed full-fidelity event bundles in `.tillr/archive/` be retained permanently alongside `history.db` summaries?**
-
-   <!-- vantage: question id=OQ-TS3 leaning="Retain zstd-compressed full-fidelity event bundles in .tillr/archive/ permanently by default (zero information loss, rebuildable summaries) with an optional operator-configured retention cap." -->
-
-   Option A keeps zstd-compressed full-fidelity item event bundles in `.tillr/archive/` permanently by default alongside `history.db` summaries. At typical compression ratios (10x to 20x on repetitive JSON), a full year of raw events costs only tens of megabytes on disk and lets `tillr-store rebuild-history` regenerate summaries if schemas evolve. Option B expires raw cold bundles after 180 days while keeping `history.db` summaries forever.
-
-   _Leaning:_ Retain zstd-compressed full-fidelity event bundles in `.tillr/archive/` permanently by default (zero information loss, rebuildable summaries) with an optional operator-configured retention cap.
-
-   **Answer:**
-   > _(empty)_
-
-3. 💬 **OQ-TS4: Should content-addressed payload compression (`payload_blobs`) apply to hot `state.db` writes immediately, or only during compaction into `history.db`?**
-
-   <!-- vantage: question id=OQ-TS4 leaning="Apply content-addressed zstd compression (above 1 KiB) to hot state.db writes immediately via payload_blobs, keeping small payloads inline as plain JSON and exposing a transparent reader." -->
-
-   Option A deduplicates and zstd-compresses payloads at or above `1 KiB` immediately on write into `state.db`'s `payload_blobs` table, shrinking active WAL traffic and hot DB size right away while keeping payloads under `1 KiB` inline as plain JSON. Option B keeps hot `events.payload` as uncompressed plain JSON for direct `sqlite3` ad-hoc inspection and compresses payloads only when sealing into `history.db` and `.tillr/archive/`.
-
-   _Leaning:_ Apply content-addressed zstd compression (above 1 KiB) to hot `state.db` writes immediately via `payload_blobs`, keeping small payloads inline as plain JSON and exposing a transparent reader.
-
-   **Answer:**
-   > _(empty)_
+---
 
 ## Decision Ledger
+
+In the ledger below, [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) are **owner rulings** (quoted verbatim from 2026-12-09). [`OQ-TS2`](#OQ-TS2), [`OQ-TS3`](#OQ-TS3), and [`OQ-TS4`](#OQ-TS4) are **designer's decisions** applying standing operating rulings ([Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), this document's governing invariants, and standard engineering practice — not owner rulings; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="OQ-TS1"></a>[OQ-TS1](#OQ-TS1) | **Owner ruling (delegated to engineering benchmark):** How `tillr-watch` and `tillr-view` read across `state.db` and `telemetry.db` (separate read-only `*sql.DB` handle vs `ATTACH DATABASE`) is an engineering detail to choose by benchmark (defaulting to isolated read-only handles): *"seems like an implementation question or something to be benchmarked, not for me to answer."* | 2026-12-09 | [Section 3](#3-three-tier-storage-topology) | No |
-| <a id="OQ-TS5"></a>[OQ-TS5](#OQ-TS5) | **Owner ruling:** Run telemetry rollups and semantic item compaction automatically via intelligent event- and threshold-based upkeep (WAL/DB size, row count, and terminal settlement triggers, yielding to hot writers) rather than requiring explicit manual invocation, while keeping `tillr-store compact` as an on-demand verb sharing the same engine: *"event / thershold/whatever based upkeep is better than explicit. be intelligent."* | 2026-12-09 | [Section 4](#4-compacting-by-compacting-summaries-rollups-and-deduplication) | No |
+| <a id="OQ-TS2"></a>[OQ-TS2](#OQ-TS2) | **Designer's decision (owner may overturn):** Retain terminal items (`landed`, `closed`, `superseded`, `resolved-elsewhere`) in hot `state.db` for a default grace window of `7 days` after terminal settlement and green-ref containment, configurable via `terminal_grace_days = 7` in `.tillr.toml` (rejected: `24 hours` or immediate compaction, which evicts recent landings sooner for negligible hot-size savings). | 2026-12-09 | [Section 4.1](#41-terminal-item-semantic-compaction) | No |
+| <a id="OQ-TS3"></a>[OQ-TS3](#OQ-TS3) | **Designer's decision (owner may overturn):** Retain zstd-compressed full-fidelity event bundles in `.tillr/archive/` permanently by default (`archive_retention_days = 0`), with an optional operator-configured positive retention cap, upholding Governing Invariant #1 (zero silent deletion) and keeping `tillr-store rebuild-history` possible (rejected: expiring raw cold bundles after `180 days` by default). | 2026-12-09 | [Section 4.1](#41-terminal-item-semantic-compaction), [Section 6](#6-risks-trade-offs-and-observable-done-state) | No |
+| <a id="OQ-TS4"></a>[OQ-TS4](#OQ-TS4) | **Designer's decision (owner may overturn):** Apply content-addressed zstd compression immediately on hot `state.db` writes via `payload_blobs` for payloads at or above `1024` bytes (`payload_compress_threshold_bytes = 1024`), keeping payloads strictly smaller than `1024` bytes inline as plain JSON and failing loudly on missing digests in `store.Reader` (rejected: compressing only during cold compaction into `history.db`, which leaves repeated multi-KiB payloads bloating active WAL traffic). | 2026-12-09 | [Section 4.3](#43-payload-compression-and-deduplication) | No |
+| <a id="OQ-TS5"></a>[OQ-TS5](#OQ-TS5) | **Owner ruling:** Run telemetry rollups and semantic item compaction automatically via intelligent event- and threshold-based upkeep (WAL/DB size, row count, and terminal settlement triggers, yielding to hot writers) rather than requiring explicit manual invocation, while keeping `tillr-store compact` as an on-demand verb sharing the same engine: *"event / thershold/whatever based upkeep is better than explicit. be intelligent."* | 2026-12-09 | [Section 4](#4-compacting-by-compacting-summaries-rollups-and-deduplication), [Section 5.3](#53-triggers-degenerate-cases-and-forbidden-behaviors) | No |
