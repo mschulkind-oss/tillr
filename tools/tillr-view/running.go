@@ -14,8 +14,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +33,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -48,6 +52,7 @@ type runningPayload struct {
 	Lanes       runningLanes  `json:"lanes"`
 	Loop        runningLoop   `json:"loop"`
 	Active      []runningRun  `json:"active"`
+	Orphaned    []runningRun  `json:"orphaned"`
 	Finished    []finishedRun `json:"finished"`
 }
 
@@ -65,6 +70,7 @@ type runningLanes struct {
 type runningLoop struct {
 	Session      *loopSession  `json:"session"`
 	Active       bool          `json:"active"`
+	SessionState string        `json:"session_state"`
 	SessionNote  string        `json:"session_note"`
 	StopReason   string        `json:"stop_reason"`
 	StopNote     string        `json:"stop_note"`
@@ -84,6 +90,8 @@ type runningRun struct {
 	LaneID        string `json:"lane_id"`
 	RunID         string `json:"run_id"`
 	ItemID        string `json:"item_id"`
+	ShortID       string `json:"short_id"`
+	Express       bool   `json:"express"`
 	Place         int    `json:"place,omitempty"`
 	Title         string `json:"title"`
 	Seat          string `json:"seat,omitempty"`
@@ -304,7 +312,7 @@ func readRunning(ctx context.Context, storePath, loopDir, laneRoot string, now t
 			EventHeadSeq:  head,
 			Source:        sourceStore,
 		}, domain, verdicts, stop, staleSeq, laneRoot)
-		session, active, note, err := readLoopSession(r, now)
+		session, active, sessionState, note, err := readLoopSessionState(r, now)
 		if err != nil {
 			return err
 		}
@@ -313,8 +321,15 @@ func readRunning(ctx context.Context, storePath, loopDir, laneRoot string, now t
 		}
 		out.Loop.Session = session
 		out.Loop.Active = active
+		out.Loop.SessionState = sessionState
 		out.Loop.SessionNote = note
 		out.Loop.RepeatedStop = repeated
+		if !active && !out.Loop.Stale && out.Loop.StopReason == "fault" && (out.Loop.SessionState == sessionStateStopped || out.Loop.SessionState == sessionStateNone) {
+			out.Loop.SessionState = sessionStateFault
+		}
+		if err := reconcileRunningOrphans(&out, domain, storePath); err != nil {
+			return err
+		}
 		return readFinishedEndings(r, domain, out.Finished)
 	})
 	if err != nil {
@@ -401,16 +416,22 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		GeneratedAt: now,
 		Snapshot:    snap,
 		Active:      []runningRun{},
+		Orphaned:    []runningRun{},
 		Finished:    []finishedRun{},
 		Lanes:       runningLanes{Idle: []string{}},
 	}
 	if domain == nil {
+		out.Loop.SessionState = sessionStateNone
 		return out
 	}
 	places := itemPlaces(domain.items)
 	items := map[string]storeItem{}
 	for _, it := range domain.items {
 		items[it.ItemID] = it
+	}
+	runsByID := map[string]storeRun{}
+	for _, run := range domain.runs {
+		runsByID[run.RunID] = run
 	}
 	for _, lane := range domain.lanes {
 		out.Lanes.Total++
@@ -429,12 +450,18 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			live = append(live, run)
 		}
 	}
+	seenActive := map[string]bool{}
 	for _, live := range live {
+		if seenActive[live.RunID] {
+			continue
+		}
+		seenActive[live.RunID] = true
 		item := items[live.ItemID]
 		row := runningRun{
 			LaneID:      live.LaneID,
 			RunID:       live.RunID,
 			ItemID:      live.ItemID,
+			Express:     isExpressRun(item, live.LaneID, live.ItemID),
 			Place:       places[item.ItemID],
 			Title:       item.Title,
 			Seat:        live.Seat,
@@ -462,6 +489,17 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			}
 		}
 		out.Active = append(out.Active, row)
+	}
+
+	// Preserve dead leased runs that readLanesWith already cleared from lane.RunID as
+	// explicit orphaned entries with null ticking clocks (TILLR-56).
+	seenOrphaned := map[string]bool{}
+	for _, lane := range domain.lanes {
+		if lane.DeadRunID == "" || seenActive[lane.DeadRunID] || seenOrphaned[lane.DeadRunID] {
+			continue
+		}
+		seenOrphaned[lane.DeadRunID] = true
+		out.Orphaned = append(out.Orphaned, orphanedRunForLane(lane, domain.allocations, runsByID, items, places, laneRoot))
 	}
 
 	candidates := map[string]storeCandidate{}
@@ -522,9 +560,10 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 	}
 
 	out.Loop = runningLoop{
-		StopReason: stop.Stop,
-		StopNote:   stop.Note,
-		RecordPath: stop.Path,
+		SessionState: sessionStateNone,
+		StopReason:   stop.Stop,
+		StopNote:     stop.Note,
+		RecordPath:   stop.Path,
 	}
 	if !stop.Env.CreatedAt.IsZero() {
 		at := stop.Env.CreatedAt
@@ -535,6 +574,10 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		out.Loop.StaleSeq = staleSeq
 		out.Loop.StaleNote = fmt.Sprintf("stale stop record — newer run exists at seq %d", staleSeq)
 	}
+	if !out.Loop.Stale && stop.Stop == "fault" {
+		out.Loop.SessionState = sessionStateFault
+	}
+	assignShortIDs(out.Active, out.Orphaned)
 	return out
 }
 
@@ -644,6 +687,17 @@ func renderRunning(w io.Writer, p runningPayload) {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat),
 				elapsedText(run.ElapsedMS), turnsText(run.Spend.Turns), costText(run.Spend.CostUSD), loopRecoveryText(run.LoopRecovery), lease, orDash(run.LogPath))
+		}
+		tw.Flush()
+	}
+	if len(p.Orphaned) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "ORPHANED (%d)\n", len(p.Orphaned))
+		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "LANE\tITEM\t#\tTITLE\tSEAT\tLOG")
+		for _, run := range p.Orphaned {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat), orDash(run.LogPath))
 		}
 		tw.Flush()
 	}
@@ -828,4 +882,334 @@ func isCharDevice(f *os.File) bool {
 		return false
 	}
 	return info.Mode()&os.ModeCharDevice != 0
+}
+
+func isExpressRun(item storeItem, laneID, itemID string) bool {
+	return item.Express || strings.HasPrefix(laneID, "express-") || docshare.IsCommentItem(itemID)
+}
+
+func orphanedRunForLane(lane storeLane, allocations map[string]allocation, runsByID map[string]storeRun, items map[string]storeItem, places map[string]int, laneRoot string) runningRun {
+	runID := lane.DeadRunID
+	row := runningRun{
+		LaneID:  lane.LaneID,
+		RunID:   runID,
+		LogPath: runLogPath(laneRoot, lane.LaneID, runID),
+	}
+	if alloc, ok := allocations[runID]; ok {
+		row.ItemID = alloc.ItemID
+		row.Seat = alloc.Seat
+		row.Workflow = alloc.Workflow
+		row.Node = alloc.Node
+		row.StartedAtMS = alloc.StartedAtMS
+	}
+	if run, ok := runsByID[runID]; ok {
+		if row.ItemID == "" {
+			row.ItemID = run.ItemID
+		}
+		if row.Seat == "" {
+			row.Seat = run.Seat
+		}
+		if row.Workflow == "" {
+			row.Workflow = run.Workflow
+		}
+		if row.Node == "" {
+			row.Node = run.Node
+		}
+		if row.StartedAtMS == 0 {
+			row.StartedAtMS = run.StartedAtMS
+		}
+	}
+	item := items[row.ItemID]
+	row.Express = isExpressRun(item, row.LaneID, row.ItemID)
+	row.Place = places[row.ItemID]
+	row.Title = item.Title
+	return row
+}
+
+// liveRunProcessesOf is a package-level hook so tests can override OS process inspection.
+var liveRunProcessesOf = liveRunProcesses
+
+// liveRunProcesses scans /proc for live worker processes carrying TILLR_RUN_ID and
+// TILLR_LOOP_STORE matching storePath.
+func liveRunProcesses(storePath string) (map[string]bool, error) {
+	if storePath == "" {
+		return map[string]bool{}, nil
+	}
+	abs, err := filepath.Abs(storePath)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		resolved = abs
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	uid := uint32(os.Geteuid())
+	self := os.Getpid()
+	live := map[string]bool{}
+	wantStore := "TILLR_LOOP_STORE=" + resolved
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		dir := filepath.Join("/proc", entry.Name())
+		info, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != uid {
+			continue
+		}
+		env, err := os.ReadFile(filepath.Join(dir, "environ"))
+		if err != nil {
+			continue
+		}
+		runID, hasStore := "", false
+		for _, v := range bytes.Split(env, []byte{0}) {
+			s := string(v)
+			if id, ok := strings.CutPrefix(s, "TILLR_RUN_ID="); ok {
+				runID = id
+			}
+			if s == wantStore {
+				hasStore = true
+			}
+		}
+		if hasStore && runID != "" {
+			live[runID] = true
+		}
+	}
+	return live, nil
+}
+
+// reconcileRunningOrphans separates dead or orphaned DB worker rows out of Active into
+// Orphaned (with null ticking fields) and reconciles Lanes.Leased and Lanes.Idle so they
+// agree with the returned Active list (TILLR-55, TILLR-56).
+func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath string) error {
+	if domain == nil {
+		return nil
+	}
+	var dead map[string]bool
+	if domain.deadRuns != nil {
+		var err error
+		dead, err = domain.deadRuns()
+		if err != nil && !isMissingTable(err) {
+			return err
+		}
+	}
+	loopInactive := out.Loop.SessionState == sessionStateOwnerDead ||
+		out.Loop.SessionState == sessionStateStopped ||
+		out.Loop.SessionState == sessionStateFault
+
+	hasLeased := false
+	for _, lane := range domain.lanes {
+		if lane.State == laneStateLeased {
+			hasLeased = true
+			break
+		}
+	}
+	var liveProcs map[string]bool
+	if loopInactive && (len(out.Active) > 0 || hasLeased) {
+		if procs, err := liveRunProcessesOf(storePath); err == nil {
+			liveProcs = procs
+		}
+	}
+
+	seenOrphaned := make(map[string]bool, len(out.Orphaned))
+	for _, r := range out.Orphaned {
+		seenOrphaned[r.RunID] = true
+	}
+
+	kept := make([]runningRun, 0, len(out.Active))
+	for _, r := range out.Active {
+		orphaned := dead[r.RunID] || (loopInactive && liveProcs != nil && !liveProcs[r.RunID])
+		if orphaned {
+			r.ElapsedMS = nil
+			r.LeaseLeftMS = nil
+			r.LeasedUntilMS = nil
+			r.LeaseNoExpiry = false
+			if !seenOrphaned[r.RunID] {
+				seenOrphaned[r.RunID] = true
+				out.Orphaned = append(out.Orphaned, r)
+			}
+			continue
+		}
+		kept = append(kept, r)
+	}
+	out.Active = kept
+
+	activeLanes := make(map[string]bool, len(out.Active))
+	for _, r := range out.Active {
+		if r.LaneID != "" {
+			activeLanes[r.LaneID] = true
+		}
+	}
+
+	out.Lanes.Leased = 0
+	out.Lanes.Idle = []string{}
+	for _, lane := range domain.lanes {
+		if lane.State != laneStateLeased {
+			out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
+			continue
+		}
+		if activeLanes[lane.LaneID] {
+			out.Lanes.Leased++
+			continue
+		}
+		laneOrphaned := seenOrphaned[lane.RunID] || dead[lane.RunID]
+		if !laneOrphaned && len(lane.ActiveNodes) > 0 {
+			allDead := true
+			for _, id := range lane.ActiveNodes {
+				if !seenOrphaned[id] && !dead[id] {
+					allDead = false
+					break
+				}
+			}
+			laneOrphaned = allDead
+		}
+		if !laneOrphaned && loopInactive && liveProcs != nil && lane.RunID != "" && !liveProcs[lane.RunID] {
+			laneOrphaned = true
+		}
+		if laneOrphaned {
+			out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
+			continue
+		}
+		out.Lanes.Leased++
+	}
+
+	assignShortIDs(out.Active, out.Orphaned)
+	return nil
+}
+
+// assignShortIDs computes a deterministic, unique 6-12 character display ref for each
+// run's ItemID (falling back to RunID when ItemID is empty) across all provided slices.
+func assignShortIDs(groups ...[]runningRun) {
+	var ids []string
+	for _, g := range groups {
+		for _, r := range g {
+			id := r.ItemID
+			if id == "" {
+				id = r.RunID
+			}
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	short := shortItemIDs(ids)
+	for _, g := range groups {
+		for i := range g {
+			id := g[i].ItemID
+			if id == "" {
+				id = g[i].RunID
+			}
+			g[i].ShortID = short[id]
+		}
+	}
+}
+
+func shortItemIDPrefix(id string) (prefix, rest string) {
+	switch {
+	case strings.HasPrefix(id, "item-part-"):
+		return "part-", strings.TrimPrefix(id, "item-part-")
+	case strings.HasPrefix(id, "item-request-"):
+		return "req-", strings.TrimPrefix(id, "item-request-")
+	case strings.HasPrefix(id, "item-idea-"):
+		return "idea-", strings.TrimPrefix(id, "item-idea-")
+	case strings.HasPrefix(id, "item-comments-"):
+		return "cmt-", strings.TrimPrefix(id, "item-comments-")
+	case strings.HasPrefix(id, "sync-remote-"):
+		return "sync-", strings.TrimPrefix(id, "sync-remote-")
+	case strings.HasPrefix(id, "item-"):
+		return "", strings.TrimPrefix(id, "item-")
+	default:
+		return "", id
+	}
+}
+
+func trimShortTail(s string) string {
+	trimmed := strings.TrimRight(s, "-_")
+	if len(trimmed) >= 6 {
+		return trimmed
+	}
+	return s
+}
+
+func shortItemCandidate(id string, extended bool) string {
+	if len(id) <= 12 {
+		return id
+	}
+	prefix, rest := shortItemIDPrefix(id)
+	if prefix != "" {
+		take := 6
+		if extended {
+			take = 12 - len(prefix)
+		}
+		if len(rest) > take {
+			rest = rest[:take]
+		}
+		return prefix + rest
+	}
+	limit := 10
+	if extended {
+		limit = 12
+	}
+	if len(rest) <= limit {
+		return rest
+	}
+	return trimShortTail(rest[:limit])
+}
+
+func shortItemHash(id string, full bool) string {
+	sum := sha256.Sum256([]byte(id))
+	h := hex.EncodeToString(sum[:])
+	if full {
+		return h[:12]
+	}
+	prefix, _ := shortItemIDPrefix(id)
+	if prefix != "" && len(prefix) <= 6 {
+		return prefix + h[:6]
+	}
+	return h[:10]
+}
+
+// shortItemIDs maps each unique non-empty ID to a concise, deterministic, collision-free
+// 6-12 character display ref (TILLR-53).
+func shortItemIDs(ids []string) map[string]string {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	out := make(map[string]string, len(unique))
+	for _, id := range unique {
+		out[id] = shortItemCandidate(id, false)
+	}
+	resolve := func(next func(string) string) {
+		counts := make(map[string]int, len(out))
+		for _, v := range out {
+			counts[v]++
+		}
+		var collided []string
+		for _, id := range unique {
+			if counts[out[id]] > 1 {
+				collided = append(collided, id)
+			}
+		}
+		for _, id := range collided {
+			out[id] = next(id)
+		}
+	}
+	resolve(func(id string) string { return shortItemCandidate(id, true) })
+	resolve(func(id string) string { return shortItemHash(id, false) })
+	resolve(func(id string) string { return shortItemHash(id, true) })
+	return out
 }

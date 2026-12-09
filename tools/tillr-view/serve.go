@@ -780,6 +780,7 @@ type drainSummary struct {
 	Restarts              map[string]restart.Answer `json:"restarts,omitempty"`
 	Active                bool                      `json:"active"`
 	Session               *loopSession              `json:"session"`
+	SessionState          string                    `json:"session_state,omitempty"`
 	SessionNote           string                    `json:"session_note"`
 	SessionGraceMS        int64                     `json:"session_grace_ms"`
 	RunningRuns           int                       `json:"running_runs"`
@@ -1087,7 +1088,7 @@ func (s *server) snapshotRead(r *store.Reader, req *http.Request) (any, *apiFail
 	}
 	// Whether the loop is live is clock-derived (the heartbeat's age), so it is read per
 	// request and is part of the key: the board is rebuilt when the loop goes quiet.
-	session, active, sessionNote, err := readLoopSession(r, now)
+	session, active, sessionState, sessionNote, err := readLoopSessionState(r, now)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1095,9 +1096,9 @@ func (s *server) snapshotRead(r *store.Reader, req *http.Request) (any, *apiFail
 	if session != nil {
 		sessionLanes = session.Lanes
 	}
-	key := fmt.Sprintf("active=%t note=%q lanes=%s", active, sessionNote, strings.Join(sessionLanes, ","))
+	key := fmt.Sprintf("active=%t state=%q note=%q lanes=%s", active, sessionState, sessionNote, strings.Join(sessionLanes, ","))
 	answer, fail := s.snapshotShare.get(req.Context(), r, key, func() string { return loopResultsStamp(s.obs.loopDir) }, func() shareBuild {
-		built, fail := s.snapshotBuild(r, req, session, active, sessionNote)
+		built, fail := s.snapshotBuild(r, req, session, active, sessionState, sessionNote)
 		if fail != nil {
 			return shareBuild{failure: fail}
 		}
@@ -1234,7 +1235,7 @@ func (s *server) snapshotPost(raw any, req *http.Request) (any, *apiFailure) {
 	return precleaned{wire}, nil
 }
 
-func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loopSession, active bool, sessionNote string) (*snapshotShared, *apiFailure) {
+func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loopSession, active bool, sessionState, sessionNote string) (*snapshotShared, *apiFailure) {
 	out := snapshotData{}
 	declared, err := definition.ForReader(r)
 	if err != nil {
@@ -1556,11 +1557,15 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 			buildNote = ""
 		}
 	}
+	if !active && stopReason == "fault" && (sessionState == sessionStateStopped || sessionState == sessionStateNone) {
+		sessionState = sessionStateFault
+	}
 	out.Drain = drainSummary{
 		UnreportedRuns:      unreported,
 		CostUnreportedRuns:  costUnreported,
 		Active:              active,
 		Session:             session,
+		SessionState:        sessionState,
 		SessionNote:         sessionNote,
 		SessionGraceMS:      SessionGraceMS,
 		RunningRuns:         running,

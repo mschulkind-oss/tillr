@@ -84,6 +84,7 @@ type storeItem struct {
 	RoadmapMilestone string
 	Waiter           string
 	WaitingReason    string
+	Express          bool
 	Finished         bool
 	HasFinding       bool
 }
@@ -307,8 +308,13 @@ func readItems(r *store.Reader) ([]storeItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	express, err := readExpressItemSet(r)
+	if err != nil {
+		return nil, err
+	}
 	for i := range items {
 		items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
+		items[i].Express = express[items[i].ItemID]
 	}
 	return items, nil
 }

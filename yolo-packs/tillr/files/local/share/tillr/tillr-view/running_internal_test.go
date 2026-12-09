@@ -5,13 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -596,4 +599,377 @@ func TestBuildRunningPayloadCanonicalRunStates(t *testing.T) {
 			t.Fatalf("Finished[%s].Outcome = %q, want %q", f.RunID, f.Outcome, want)
 		}
 	}
+}
+
+// TestRunningShortIDAndExpress pins TILLR-53: every active run carries a concise,
+// deterministic, unique 6-12 char short_id and an explicit express boolean.
+func TestRunningShortIDAndExpress(t *testing.T) {
+	partA := "item-part-abcdef1111111111111111111111111111111111111111111111111111111111"
+	partB := "item-part-abcdef2222222222222222222222222222222222222222222222222222222222"
+	deepA := "item-part-aaaaaaaaaaaaaaaa111111111111111111111111111111111111111111111111"
+	deepB := "item-part-aaaaaaaaaaaaaaaa222222222222222222222222222222222222222222222222"
+	reqID := "item-request-9f8e7d6c5b"
+	cmtID := "item-comments-design-doc-123"
+	shortExisting := "item-live"
+
+	ids := []string{partA, partB, deepA, deepB, reqID, cmtID, shortExisting}
+	got1 := shortItemIDs(ids)
+	// Reverse order must produce identical results (deterministic and order-independent).
+	rev := make([]string, len(ids))
+	for i := range ids {
+		rev[i] = ids[len(ids)-1-i]
+	}
+	got2 := shortItemIDs(rev)
+
+	seen := map[string]string{}
+	for _, id := range ids {
+		s := got1[id]
+		if s != got2[id] {
+			t.Fatalf("shortItemIDs not order-independent for %q: %q vs %q", id, s, got2[id])
+		}
+		if len(s) < 6 || len(s) > 12 {
+			t.Fatalf("short_id for %q = %q (len %d), want 6..12 chars", id, s, len(s))
+		}
+		if prev, dup := seen[s]; dup {
+			t.Fatalf("short_id collision %q between %q and %q", s, prev, id)
+		}
+		seen[s] = id
+	}
+	if got1[reqID] != "req-9f8e7d" {
+		t.Fatalf("req short_id = %q, want req-9f8e7d", got1[reqID])
+	}
+	if got1[shortExisting] != "item-live" {
+		t.Fatalf("short existing id = %q, want item-live", got1[shortExisting])
+	}
+	if got1[partA] != "part-abcdef1" || got1[partB] != "part-abcdef2" {
+		t.Fatalf("colliding part short_ids = %q, %q; want part-abcdef1, part-abcdef2", got1[partA], got1[partB])
+	}
+
+	// End-to-end JSON check via runningFace --json for ordinary vs express runs.
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedItems(t, db,
+		item.SeedItem{ItemID: partA, Title: "ordinary part", State: "in-queue", UpdatedAt: 3000},
+		item.SeedItem{ItemID: reqID, Title: "express flag item", State: "in-queue", UpdatedAt: 4000, Express: true},
+		item.SeedItem{ItemID: "item-exp-lane", Title: "express lane item", State: "in-queue", UpdatedAt: 5000},
+		item.SeedItem{ItemID: cmtID, Title: "comment desk item", State: "in-queue", UpdatedAt: 6000},
+	)
+	started := h.now.Add(-30 * time.Second)
+	if _, err := db.Exec(`DELETE FROM lanes;
+		INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES
+			('lane-1', 'leased', 'run-ord', NULL),
+			('lane-2', 'leased', 'run-exp-flag', NULL),
+			('express-1', 'leased', 'run-exp-lane', NULL),
+			('desk-1', 'leased', 'run-cmt', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	allocs := []map[string]any{
+		{"run_id": "run-ord", "item_id": partA, "backend": "pi", "lane_id": "lane-1", "started_at": started.Format(time.RFC3339)},
+		{"run_id": "run-exp-flag", "item_id": reqID, "backend": "pi", "lane_id": "lane-2", "started_at": started.Format(time.RFC3339)},
+		{"run_id": "run-exp-lane", "item_id": "item-exp-lane", "backend": "pi", "lane_id": "express-1", "started_at": started.Format(time.RFC3339)},
+		{"run_id": "run-cmt", "item_id": cmtID, "backend": "pi", "lane_id": "desk-1", "started_at": started.Format(time.RFC3339)},
+	}
+	for _, a := range allocs {
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.addEvent(started, "run.allocate", a["run_id"].(string), string(raw))
+	}
+
+	env, code := runningFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	})
+	if code != record.ExitOK {
+		t.Fatalf("running --json exited %d, want 0", code)
+	}
+	var payload runningPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if len(payload.Active) != 4 {
+		t.Fatalf("active len = %d, want 4: %+v", len(payload.Active), payload.Active)
+	}
+	byRun := map[string]runningRun{}
+	for _, r := range payload.Active {
+		byRun[r.RunID] = r
+		if len(r.ShortID) < 6 || len(r.ShortID) > 12 {
+			t.Fatalf("run %s short_id = %q, want 6..12 chars", r.RunID, r.ShortID)
+		}
+	}
+	if byRun["run-ord"].Express {
+		t.Fatalf("ordinary run reported express=true: %+v", byRun["run-ord"])
+	}
+	if !byRun["run-exp-flag"].Express {
+		t.Fatalf("express=1 item reported express=false: %+v", byRun["run-exp-flag"])
+	}
+	if !byRun["run-exp-lane"].Express {
+		t.Fatalf("express-1 lane run reported express=false: %+v", byRun["run-exp-lane"])
+	}
+	if !byRun["run-cmt"].Express {
+		t.Fatalf("comment item reported express=false: %+v", byRun["run-cmt"])
+	}
+	if byRun["run-ord"].ShortID != "part-abcdef" {
+		t.Fatalf("run-ord short_id = %q, want part-abcdef", byRun["run-ord"].ShortID)
+	}
+	if byRun["run-exp-flag"].ShortID != "req-9f8e7d" {
+		t.Fatalf("run-exp-flag short_id = %q, want req-9f8e7d", byRun["run-exp-flag"].ShortID)
+	}
+}
+
+// TestRunningSessionStatesAndNotes pins TILLR-55: loop.session_state emits the closed
+// 5-value enum ("active", "owner_dead", "stopped", "fault", "none") and owner_dead uses
+// a human-readable session_note naming the exited PID.
+func TestRunningSessionStatesAndNotes(t *testing.T) {
+	h := newRunningHarness(t)
+	// 1. No drain_sessions table -> "none"
+	p, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Loop.SessionState != sessionStateNone {
+		t.Fatalf("no session: session_state = %q, want %q", p.Loop.SessionState, sessionStateNone)
+	}
+
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE drain_sessions(
+		session_id TEXT PRIMARY KEY,
+		started_at INTEGER NOT NULL,
+		refreshed_at INTEGER NOT NULL,
+		next_pass_at INTEGER NOT NULL,
+		loop_owner TEXT,
+		ended_at INTEGER
+	)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Active session -> "active"
+	nowMS := h.now.UnixMilli()
+	if _, err := db.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at) VALUES ('s1', ?, ?, ?)`,
+		nowMS-5000, nowMS, nowMS+5000); err != nil {
+		t.Fatal(err)
+	}
+	p, err = readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Loop.Active || p.Loop.SessionState != sessionStateActive {
+		t.Fatalf("live session: active=%v session_state=%q, want true / %q", p.Loop.Active, p.Loop.SessionState, sessionStateActive)
+	}
+
+	// 3. Cleanly ended session -> "stopped"
+	if _, err := db.Exec(`UPDATE drain_sessions SET ended_at = ? WHERE session_id = 's1'`, nowMS); err != nil {
+		t.Fatal(err)
+	}
+	p, err = readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Loop.Active || p.Loop.SessionState != sessionStateStopped {
+		t.Fatalf("ended session: active=%v session_state=%q, want false / %q", p.Loop.Active, p.Loop.SessionState, sessionStateStopped)
+	}
+
+	// 4. Overdue/missed-deadline session -> "fault"
+	if _, err := db.Exec(`UPDATE drain_sessions SET ended_at = NULL, refreshed_at = ?, next_pass_at = ? WHERE session_id = 's1'`,
+		nowMS-60_000, nowMS-30_000); err != nil {
+		t.Fatal(err)
+	}
+	p, err = readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Loop.Active || p.Loop.SessionState != sessionStateFault {
+		t.Fatalf("overdue session: active=%v session_state=%q, want false / %q", p.Loop.Active, p.Loop.SessionState, sessionStateFault)
+	}
+
+	// 5. Exited owner PID -> "owner_dead" with readable PID note
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	deadOwner := presence.Owner{
+		PID:    cmd.Process.Pid,
+		Start:  "1",
+		Domain: here.Domain,
+		UID:    here.UID,
+	}
+	rawOwner, err := json.Marshal(deadOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE drain_sessions SET ended_at = NULL, refreshed_at = ?, next_pass_at = ?, loop_owner = ? WHERE session_id = 's1'`,
+		nowMS, nowMS+60_000, string(rawOwner)); err != nil {
+		t.Fatal(err)
+	}
+	p, err = readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Loop.Active || p.Loop.SessionState != sessionStateOwnerDead {
+		t.Fatalf("dead owner: active=%v session_state=%q, want false / %q", p.Loop.Active, p.Loop.SessionState, sessionStateOwnerDead)
+	}
+	wantNote := fmt.Sprintf("drain exited (PID %d not running)", deadOwner.PID)
+	if p.Loop.SessionNote != wantNote {
+		t.Fatalf("dead owner session_note = %q, want %q", p.Loop.SessionNote, wantNote)
+	}
+
+	// 6. Cleanly ended session with non-stale fault stop record -> "fault"
+	if _, err := db.Exec(`UPDATE drain_sessions SET ended_at = ?, loop_owner = NULL WHERE session_id = 's1'`, nowMS); err != nil {
+		t.Fatal(err)
+	}
+	writeLoopResult(t, h.loopDir, "20261113T070000Z", "fault", nil)
+	p, err = readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Loop.SessionState != sessionStateFault {
+		t.Fatalf("fault stop: session_state = %q, want %q", p.Loop.SessionState, sessionStateFault)
+	}
+}
+
+// TestRunningSeparatesOrphanedDBWorkersFromActive pins TILLR-55 and TILLR-56: when the
+// loop session is owner_dead/stopped/fault and worker processes are not running, stale
+// DB worker rows are separated out of active into orphaned with null ticking fields, and
+// lanes.leased is reconciled with the returned active list.
+func TestRunningSeparatesOrphanedDBWorkersFromActive(t *testing.T) {
+	t.Run("owner_dead separates leased and running DB rows with null timers", func(t *testing.T) {
+		h := newRunningHarness(t)
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		here, err := presence.CurrentOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("true")
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+		deadOwner := presence.Owner{PID: cmd.Process.Pid, Start: "1", Domain: here.Domain, UID: here.UID}
+		rawOwner, _ := json.Marshal(deadOwner)
+
+		nowMS := h.now.UnixMilli()
+		if _, err := db.Exec(`CREATE TABLE drain_sessions(
+			session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
+			refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL,
+			loop_owner TEXT, ended_at INTEGER);
+			INSERT INTO drain_sessions VALUES ('s-dead', ?, ?, ?, ?, NULL);
+			INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at)
+			VALUES ('run-ghost-row', 'item-live', 'lane-2', 'pi', 'running', ?, 0)`,
+			nowMS-10_000, nowMS, nowMS+60_000, string(rawOwner), nowMS-50_000); err != nil {
+			t.Fatal(err)
+		}
+
+		env, code := runningFace([]string{
+			"--store", h.store,
+			"--loop-dir", h.loopDir,
+			"--lane-root", h.laneRoot,
+			"--now", h.now.Format(time.RFC3339),
+			"--json",
+		})
+		if code != record.ExitOK {
+			t.Fatalf("running --json exited %d, want 0", code)
+		}
+		var p runningPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if p.Loop.SessionState != sessionStateOwnerDead {
+			t.Fatalf("session_state = %q, want %q", p.Loop.SessionState, sessionStateOwnerDead)
+		}
+		if len(p.Active) != 0 {
+			t.Fatalf("expected 0 active runs when loop owner is dead, got %+v", p.Active)
+		}
+		if p.Lanes.Leased != 0 {
+			t.Fatalf("lanes.leased = %d, want 0 reconciled with active=[]", p.Lanes.Leased)
+		}
+		if len(p.Lanes.Idle) != 2 {
+			t.Fatalf("lanes.idle = %v, want both lanes idle", p.Lanes.Idle)
+		}
+		if len(p.Orphaned) != 2 {
+			t.Fatalf("orphaned = %d (%+v), want 2 (run-live + run-ghost-row)", len(p.Orphaned), p.Orphaned)
+		}
+		for _, o := range p.Orphaned {
+			if o.ElapsedMS != nil || o.LeaseLeftMS != nil || o.LeasedUntilMS != nil || o.LeaseNoExpiry {
+				t.Fatalf("orphaned run %s still has ticking/lease fields: %+v", o.RunID, o)
+			}
+			if o.ShortID == "" {
+				t.Fatalf("orphaned run %s missing short_id: %+v", o.RunID, o)
+			}
+		}
+	})
+
+	t.Run("stopped loop keeps live worker active and separates dead worker into orphaned", func(t *testing.T) {
+		h := newRunningHarness(t)
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		nowMS := h.now.UnixMilli()
+		started := h.now.Add(-45 * time.Second)
+		alloc2, _ := json.Marshal(map[string]any{
+			"run_id": "run-dead-worker", "item_id": "item-done", "backend": "pi", "lane_id": "lane-2",
+			"started_at": started.Format(time.RFC3339),
+		})
+		h.addEvent(started, "run.allocate", "run-dead-worker", string(alloc2))
+		if _, err := db.Exec(`CREATE TABLE drain_sessions(
+			session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
+			refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL,
+			loop_owner TEXT, ended_at INTEGER);
+			INSERT INTO drain_sessions VALUES ('s-stop', ?, ?, ?, NULL, ?);
+			UPDATE lanes SET state = 'leased', run_id = 'run-dead-worker', leased_until = ? WHERE lane_id = 'lane-2'`,
+			nowMS-20_000, nowMS-5_000, nowMS+60_000, nowMS-1_000, nowMS+60_000); err != nil {
+			t.Fatal(err)
+		}
+
+		orig := liveRunProcessesOf
+		liveRunProcessesOf = func(string) (map[string]bool, error) {
+			return map[string]bool{"run-live": true}, nil
+		}
+		t.Cleanup(func() { liveRunProcessesOf = orig })
+
+		p, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Loop.SessionState != sessionStateStopped {
+			t.Fatalf("session_state = %q, want %q", p.Loop.SessionState, sessionStateStopped)
+		}
+		if len(p.Active) != 1 || p.Active[0].RunID != "run-live" {
+			t.Fatalf("active = %+v, want only run-live", p.Active)
+		}
+		if p.Active[0].ElapsedMS == nil {
+			t.Fatalf("live worker elapsed_ms = nil, want ticking clock")
+		}
+		if len(p.Orphaned) != 1 || p.Orphaned[0].RunID != "run-dead-worker" {
+			t.Fatalf("orphaned = %+v, want only run-dead-worker", p.Orphaned)
+		}
+		if p.Orphaned[0].ElapsedMS != nil || p.Orphaned[0].LeaseLeftMS != nil {
+			t.Fatalf("orphaned worker still has ticking clocks: %+v", p.Orphaned[0])
+		}
+		if p.Lanes.Leased != 1 || len(p.Lanes.Idle) != 1 || p.Lanes.Idle[0] != "lane-2" {
+			t.Fatalf("lanes = %+v, want leased=1 idle=[lane-2]", p.Lanes)
+		}
+	})
 }

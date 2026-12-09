@@ -28,6 +28,15 @@ const HeartbeatIntervalMS int64 = 1000
 // transient SQLITE_BUSY stall) before being treated as stopped.
 const LiveOwnerGraceMS int64 = 60_000
 
+// Machine-readable loop.session_state values (TILLR-55).
+const (
+	sessionStateActive    = "active"
+	sessionStateOwnerDead = "owner_dead"
+	sessionStateStopped   = "stopped"
+	sessionStateFault     = "fault"
+	sessionStateNone      = "none"
+)
+
 type loopSession struct {
 	SessionID     string `json:"session_id"`
 	StartedAtMS   int64  `json:"started_at_ms"`
@@ -40,14 +49,19 @@ type loopSession struct {
 }
 
 func readLoopSession(r *store.Reader, now time.Time) (*loopSession, bool, string, error) {
-	session, active, note, err := readLoopSessionClocks(r, now)
+	session, active, _, note, err := readLoopSessionState(r, now)
+	return session, active, note, err
+}
+
+func readLoopSessionState(r *store.Reader, now time.Time) (*loopSession, bool, string, string, error) {
+	session, active, state, note, err := readLoopSessionClocks(r, now)
 	if session != nil {
 		var raw sql.NullString
 		if r.QueryRow(`SELECT lanes FROM drain_sessions WHERE session_id = ?`, session.SessionID).Scan(&raw) == nil && raw.Valid {
 			_ = json.Unmarshal([]byte(raw.String), &session.Lanes)
 		}
 	}
-	return session, active, note, err
+	return session, active, state, note, err
 }
 
 // readConfiguredSessionLanes reads the newest session's configured lane list and a
@@ -66,7 +80,7 @@ func readConfiguredSessionLanes(r *store.Reader) ([]string, string) {
 	return lanes, sessionID + ":" + raw.String
 }
 
-func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, string, error) {
+func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, string, string, error) {
 	var session loopSession
 	var ended sql.NullInt64
 	var rawOwner []byte
@@ -80,24 +94,28 @@ func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, 
 		rawOwner = nil
 	}
 	if err == sql.ErrNoRows || isMissingTable(err) {
-		return nil, false, "no loop session has been recorded", nil
+		return nil, false, sessionStateNone, "no loop session has been recorded", nil
 	}
 	if err != nil {
-		return nil, false, "the loop session could not be read", err
+		return nil, false, sessionStateFault, "the loop session could not be read", err
 	}
 	if ended.Valid {
 		session.EndedAtMS = &ended.Int64
-		return &session, false, "the loop session has ended", nil
+		return &session, false, sessionStateStopped, "the loop session has ended", nil
 	}
+	var owner presence.Owner
 	ownerAlive := false
 	if len(rawOwner) > 0 {
-		var owner presence.Owner
 		if json.Unmarshal(rawOwner, &owner) == nil {
 			storePath := readerStorePath(r)
 			if presence.SessionOwnerGone(r, storePath, owner) {
 				endedAt := session.RefreshedAtMS
 				session.EndedAtMS = &endedAt
-				return &session, false, "the loop session owner is gone", nil
+				note := "drain exited (owner process not running)"
+				if owner.PID > 0 {
+					note = fmt.Sprintf("drain exited (PID %d not running)", owner.PID)
+				}
+				return &session, false, sessionStateOwnerDead, note, nil
 			}
 			ownerAlive = sessionOwnerAlive(owner)
 		}
@@ -109,11 +127,15 @@ func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, 
 	if missedNormal {
 		if ownerAlive && heartbeatAge <= LiveOwnerGraceMS &&
 			(now.UnixMilli() <= session.NextPassAtMS || deadlineLag <= LiveOwnerGraceMS) {
-			return &session, true, "the loop session owner is alive (heartbeat delayed)", nil
+			return &session, true, sessionStateActive, "the loop session owner is alive (heartbeat delayed)", nil
 		}
-		return &session, false, "the loop missed its recorded next-pass deadline", nil
+		note := "the loop missed its recorded next-pass deadline"
+		if ownerAlive && owner.PID > 0 {
+			note = fmt.Sprintf("drain heartbeat stalled (PID %d missed next-pass deadline)", owner.PID)
+		}
+		return &session, false, sessionStateFault, note, nil
 	}
-	return &session, true, "the loop session heartbeat is current", nil
+	return &session, true, sessionStateActive, "the loop session heartbeat is current", nil
 }
 
 var localProcessDomain = sync.OnceValues(func() (string, error) {

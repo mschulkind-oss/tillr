@@ -97,7 +97,7 @@ func TestWorkingMethodsStatusAndSnapshotCounts(t *testing.T) {
 	var snap *snapshotShared
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var fail *apiFailure
-		snap, fail = srv.snapshotBuild(r, req, nil, false, "")
+		snap, fail = srv.snapshotBuild(r, req, nil, false, sessionStateNone, "")
 		if fail != nil {
 			t.Fatalf("snapshotBuild fail: %+v", fail)
 		}
