@@ -126,6 +126,26 @@ Adjust lanes live with `tillr-drain scale --lanes <count>` (no restart required)
 
 ---
 
+## 🎯 Scoping What Sails (`dispatch-scope`)
+
+When the owner wants the harbor to work on **only** specific classes of work (for example, *"run in requests mode"* or *"only drain Flapboard/urgent fixes, not the roadmap"*), scope dispatch live with `tillr-drain dispatch-scope` instead of closing or manually holding roadmap items:
+
+- **Requests-only mode** (runs only `request` items plus safety repairs and their transitive dependencies; pauses roadmap `sync-design`/`sync-plan`/`sync-block`, `idea`, `comment`, and `doc-triage`):
+  ```sh
+  tillr-drain dispatch-scope --store .tillr/state.db --root . --sources request
+  ```
+- **Interrupt-driven mode** (runs `request`, `idea`, `comment`, `doc-triage`, and safety repairs while pausing unreferenced roadmap sync items and `slow-check-*` drift):
+  ```sh
+  tillr-drain dispatch-scope --store .tillr/state.db --root . --interrupt
+  ```
+- **Cherry-pick one paused item without widening scope:** pass `--unpause <id>` (and `--repause <id>` to re-pause it).
+- **Resume full roadmap draining:** `tillr-drain dispatch-scope --store .tillr/state.db --root . --all`.
+- **Inspect the active filter:** `tillr-drain dispatch-scope --store .tillr/state.db --root . --status` (or `tillr-drain config`).
+
+Always verify `tillr-drain config` before launching a scoped drain and respect an owner-set `dispatch_intake_sources` filter — never widen it with `--all` unless the owner asks.
+
+---
+
 ## 🔔 Tuning Watch Rules (Subagent-Driven Alert Triage)
 
 An alert bell only works if every ring demands action. **Never blindly wave past a `tillr-watch` wake without auditing it.** On every `tillr-watch wait` wake (whether an exit-mode process completion or a streaming line-mode alert):
