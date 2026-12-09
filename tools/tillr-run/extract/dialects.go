@@ -704,6 +704,45 @@ func agyEnvelope(streamText string) map[string]any {
 	return nil
 }
 
+var agyNow = time.Now
+
+func agyQuotaWindow(envelope map[string]any, now time.Time) *WindowInfo {
+	status, _ := asString(envelope["status"])
+	errMsg, _ := asString(envelope["error"])
+	if errMsg == "" {
+		return nil
+	}
+	lower := strings.ToLower(errMsg)
+	if !strings.EqualFold(status, "error") && !strings.Contains(lower, "quota") && !strings.Contains(lower, "rate limit") {
+		return nil
+	}
+	if !strings.Contains(lower, "quota") && !strings.Contains(lower, "rate limit") {
+		return nil
+	}
+	idx := strings.Index(lower, "resets in ")
+	if idx < 0 {
+		return nil
+	}
+	rest := strings.TrimSpace(errMsg[idx+len("resets in "):])
+	durToken := rest
+	if sp := strings.IndexAny(durToken, " \t\r\n"); sp >= 0 {
+		durToken = durToken[:sp]
+	}
+	durToken = strings.TrimRight(durToken, ".,;:")
+	dur, err := time.ParseDuration(durToken)
+	if err != nil || dur <= 0 {
+		return nil
+	}
+	one := 1.0
+	resetsAt := float64(now.UTC().Add(dur).Unix())
+	return &WindowInfo{
+		RateLimitType: "five_hour",
+		Status:        "rejected",
+		Utilization:   &one,
+		ResetsAt:      resetsAt,
+	}
+}
+
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 	envelope := agyEnvelope(streamText)
 	if envelope == nil {
@@ -726,11 +765,12 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 		}
 	}
 	text, _ := asString(envelope["response"])
+	window := agyQuotaWindow(envelope, agyNow())
 	var denied []any
 	if d, ok := envelope["denied_actions"].([]any); ok {
 		denied = d
 	}
-	if strings.TrimSpace(text) == "" && tokens == 0 {
+	if strings.TrimSpace(text) == "" && tokens == 0 && window == nil {
 		fmt.Fprintln(stderr, "extract-report: the envelope carries no response and no usage: this is a print timeout, not a report")
 	}
 	var incompleteReason string
@@ -755,6 +795,7 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 		Unparseable:      0,
 		Tokens:           tokensPtr,
 		PartialTokens:    present > 0 && present < len(agyUsageCounters),
+		Window:           window,
 		IncompleteReason: incompleteReason,
 	}
 }
