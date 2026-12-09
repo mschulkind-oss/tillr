@@ -930,7 +930,7 @@ func TestItemRequestToLoopWakeLatency(t *testing.T) {
 	<-entered
 
 	cmd := exec.Command(tillrBin, "item", "request", "--store", f.storePath, "--title", "Notify wake latency probe")
-	cmd.Dir = filepath.Join("..", "..", "..")
+	cmd.Dir = f.root
 	cmd.Stdin = strings.NewReader("Measure time from tillr item request to waitForTrigger wake.\n")
 	reqStart := time.Now()
 	out, err := cmd.CombinedOutput()
