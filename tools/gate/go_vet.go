@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -637,10 +638,11 @@ func scanModulePackages(modDir string, bctx build.Context) ([]goListPkg, []strin
 	if !ok {
 		return nil, nil, nil, false
 	}
-	fset := token.NewFileSet()
-	var nodes []goListPkg
-	var own []string
-	mains := make(map[string]string)
+	type dirWork struct {
+		dir     string
+		goFiles []string
+	}
+	var dirs []dirWork
 	fallback := false
 
 	err := filepath.WalkDir(modDir, func(dir string, d fs.DirEntry, err error) error {
@@ -665,133 +667,218 @@ func scanModulePackages(modDir string, bctx build.Context) ([]goListPkg, []strin
 			fallback = true
 			return filepath.SkipAll
 		}
-		var (
-			nonTestName    string
-			intTestName    string
-			extTestName    string
-			hasNonTest     bool
-			hasIntTest     bool
-			hasExtTest     bool
-			pkgImports     []string
-			intTestImports []string
-			extTestImports []string
-		)
+		var goFiles []string
 		for _, entry := range entries {
 			if entry.IsDir() {
 				continue
 			}
 			fname := entry.Name()
-			if !strings.HasSuffix(fname, ".go") {
-				continue
-			}
-			matched, err := bctx.MatchFile(dir, fname)
-			if err != nil {
-				fallback = true
-				return filepath.SkipAll
-			}
-			if !matched {
-				continue
-			}
-			f, err := parser.ParseFile(fset, filepath.Join(dir, fname), nil, parser.ImportsOnly)
-			if err != nil {
-				fallback = true
-				return filepath.SkipAll
-			}
-			pkgName := f.Name.Name
-			var fileImports []string
-			for _, imp := range f.Imports {
-				if u, err := strconv.Unquote(imp.Path.Value); err == nil {
-					fileImports = append(fileImports, u)
-				}
-			}
-			if strings.HasSuffix(fname, "_test.go") {
-				if strings.HasSuffix(pkgName, "_test") {
-					if extTestName != "" && extTestName != pkgName {
-						fallback = true
-						return filepath.SkipAll
-					}
-					extTestName = pkgName
-					hasExtTest = true
-					extTestImports = append(extTestImports, fileImports...)
-				} else {
-					if intTestName != "" && intTestName != pkgName {
-						fallback = true
-						return filepath.SkipAll
-					}
-					intTestName = pkgName
-					hasIntTest = true
-					intTestImports = append(intTestImports, fileImports...)
-				}
-			} else {
-				if nonTestName != "" && nonTestName != pkgName {
-					fallback = true
-					return filepath.SkipAll
-				}
-				nonTestName = pkgName
-				hasNonTest = true
-				pkgImports = append(pkgImports, fileImports...)
+			if strings.HasSuffix(fname, ".go") {
+				goFiles = append(goFiles, fname)
 			}
 		}
-		if !hasNonTest && !hasIntTest && !hasExtTest {
-			return nil
-		}
-		if hasNonTest && hasIntTest && nonTestName != intTestName {
-			fallback = true
-			return filepath.SkipAll
-		}
-		baseName := nonTestName
-		if baseName == "" {
-			if hasIntTest {
-				baseName = intTestName
-			} else {
-				baseName = strings.TrimSuffix(extTestName, "_test")
-			}
-		}
-		rel, err := filepath.Rel(modDir, dir)
-		if err != nil {
-			fallback = true
-			return filepath.SkipAll
-		}
-		importPath := modulePath
-		if rel != "." {
-			importPath = modulePath + "/" + filepath.ToSlash(rel)
-		}
-		own = append(own, importPath)
-		if hasNonTest && baseName == "main" {
-			mains[importPath] = dir
-		}
-		nodes = append(nodes, goListPkg{
-			ImportPath: importPath,
-			Name:       baseName,
-			Dir:        dir,
-			Imports:    dedupStrings(pkgImports),
-			Match:      []string{importPath},
-		})
-		if hasIntTest {
-			combined := make([]string, 0, len(pkgImports)+len(intTestImports))
-			combined = append(combined, pkgImports...)
-			combined = append(combined, intTestImports...)
-			nodes = append(nodes, goListPkg{
-				ImportPath: importPath + " [" + importPath + ".test]",
-				Name:       baseName,
-				Dir:        dir,
-				Imports:    dedupStrings(combined),
-				ForTest:    importPath,
-			})
-		}
-		if hasExtTest {
-			nodes = append(nodes, goListPkg{
-				ImportPath: importPath + "_test [" + importPath + ".test]",
-				Name:       extTestName,
-				Dir:        dir,
-				Imports:    dedupStrings(extTestImports),
-				ForTest:    importPath,
-			})
+		if len(goFiles) > 0 {
+			dirs = append(dirs, dirWork{dir: dir, goFiles: goFiles})
 		}
 		return nil
 	})
 	if err != nil || fallback {
 		return nil, nil, nil, false
+	}
+
+	type dirResult struct {
+		nodes    []goListPkg
+		own      string
+		mainPkg  string
+		mainDir  string
+		fallback bool
+	}
+	results := make([]dirResult, len(dirs))
+	if len(dirs) > 0 {
+		workers := runtime.GOMAXPROCS(0)
+		if workers < 1 {
+			workers = 1
+		}
+		if workers > len(dirs) {
+			workers = len(dirs)
+		}
+		var atomicIdx int
+		var idxMu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				fset := token.NewFileSet()
+				workerBctx := bctx
+				for {
+					idxMu.Lock()
+					idx := atomicIdx
+					atomicIdx++
+					idxMu.Unlock()
+					if idx >= len(dirs) {
+						return
+					}
+					dw := dirs[idx]
+					var (
+						nonTestName    string
+						intTestName    string
+						extTestName    string
+						hasNonTest     bool
+						hasIntTest     bool
+						hasExtTest     bool
+						pkgImports     []string
+						intTestImports []string
+						extTestImports []string
+						dirFallback    bool
+					)
+					for _, fname := range dw.goFiles {
+						fullPath := filepath.Join(dw.dir, fname)
+						src, err := os.ReadFile(fullPath)
+						if err != nil {
+							dirFallback = true
+							break
+						}
+						curPath := fullPath
+						curSrc := src
+						workerBctx.OpenFile = func(p string) (io.ReadCloser, error) {
+							if p == curPath {
+								return io.NopCloser(bytes.NewReader(curSrc)), nil
+							}
+							return os.Open(p)
+						}
+						matched, err := workerBctx.MatchFile(dw.dir, fname)
+						if err != nil {
+							dirFallback = true
+							break
+						}
+						if !matched {
+							continue
+						}
+						f, err := parser.ParseFile(fset, fullPath, src, parser.ImportsOnly)
+						if err != nil {
+							dirFallback = true
+							break
+						}
+						pkgName := f.Name.Name
+						var fileImports []string
+						for _, imp := range f.Imports {
+							if u, err := strconv.Unquote(imp.Path.Value); err == nil {
+								fileImports = append(fileImports, u)
+							}
+						}
+						if strings.HasSuffix(fname, "_test.go") {
+							if strings.HasSuffix(pkgName, "_test") {
+								if extTestName != "" && extTestName != pkgName {
+									dirFallback = true
+									break
+								}
+								extTestName = pkgName
+								hasExtTest = true
+								extTestImports = append(extTestImports, fileImports...)
+							} else {
+								if intTestName != "" && intTestName != pkgName {
+									dirFallback = true
+									break
+								}
+								intTestName = pkgName
+								hasIntTest = true
+								intTestImports = append(intTestImports, fileImports...)
+							}
+						} else {
+							if nonTestName != "" && nonTestName != pkgName {
+								dirFallback = true
+								break
+							}
+							nonTestName = pkgName
+							hasNonTest = true
+							pkgImports = append(pkgImports, fileImports...)
+						}
+					}
+					if dirFallback {
+						results[idx] = dirResult{fallback: true}
+						continue
+					}
+					if !hasNonTest && !hasIntTest && !hasExtTest {
+						continue
+					}
+					if hasNonTest && hasIntTest && nonTestName != intTestName {
+						results[idx] = dirResult{fallback: true}
+						continue
+					}
+					baseName := nonTestName
+					if baseName == "" {
+						if hasIntTest {
+							baseName = intTestName
+						} else {
+							baseName = strings.TrimSuffix(extTestName, "_test")
+						}
+					}
+					rel, err := filepath.Rel(modDir, dw.dir)
+					if err != nil {
+						results[idx] = dirResult{fallback: true}
+						continue
+					}
+					importPath := modulePath
+					if rel != "." {
+						importPath = modulePath + "/" + filepath.ToSlash(rel)
+					}
+					var res dirResult
+					res.own = importPath
+					if hasNonTest && baseName == "main" {
+						res.mainPkg = importPath
+						res.mainDir = dw.dir
+					}
+					res.nodes = append(res.nodes, goListPkg{
+						ImportPath: importPath,
+						Name:       baseName,
+						Dir:        dw.dir,
+						Imports:    dedupStrings(pkgImports),
+						Match:      []string{importPath},
+					})
+					if hasIntTest {
+						combined := make([]string, 0, len(pkgImports)+len(intTestImports))
+						combined = append(combined, pkgImports...)
+						combined = append(combined, intTestImports...)
+						res.nodes = append(res.nodes, goListPkg{
+							ImportPath: importPath + " [" + importPath + ".test]",
+							Name:       baseName,
+							Dir:        dw.dir,
+							Imports:    dedupStrings(combined),
+							ForTest:    importPath,
+						})
+					}
+					if hasExtTest {
+						res.nodes = append(res.nodes, goListPkg{
+							ImportPath: importPath + "_test [" + importPath + ".test]",
+							Name:       extTestName,
+							Dir:        dw.dir,
+							Imports:    dedupStrings(extTestImports),
+							ForTest:    importPath,
+						})
+					}
+					results[idx] = res
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	var nodes []goListPkg
+	var own []string
+	mains := make(map[string]string)
+	for _, res := range results {
+		if res.fallback {
+			return nil, nil, nil, false
+		}
+		if res.own == "" {
+			continue
+		}
+		own = append(own, res.own)
+		if res.mainPkg != "" {
+			mains[res.mainPkg] = res.mainDir
+		}
+		nodes = append(nodes, res.nodes...)
 	}
 	return nodes, own, mains, true
 }
