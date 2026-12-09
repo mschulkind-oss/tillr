@@ -1138,6 +1138,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 			return err
 		}
 		closeRefused := false
+		hookEvent, hookState := "", ""
 		err = db.WriteTx(ctx, func(tx *store.Tx) error {
 			if entry.Verdict == item.VerdictBlocked {
 				blockedState := StateBlocked
@@ -1145,6 +1146,9 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 					blockedState = rec.Parsed.Blocked
 				}
 				_, err := item.SetState(ctx, tx, c.ItemID, blockedState, options.At, waiting)
+				if err == nil {
+					hookEvent, hookState = LifecycleHookBlocked, blockedState
+				}
 				return err
 			}
 			if _, err := item.RecordJudge(ctx, tx, c.Judge.Raw, options); err != nil {
@@ -1155,6 +1159,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 				_, closeRefused = item.RejectionOf(err)
 				return err
 			}
+			hookEvent, hookState = LifecycleHookClose, "closed"
 			return routeDefectiveToDesign(ctx, tx, c, entry, options)
 		})
 		db.Close()
@@ -1168,6 +1173,9 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 				return l.holdJudge(ctx, c, c.Judge.Request.RunID, ReasonJudgeUnreadable, err.Error(), result)
 			}
 			return err
+		}
+		if hookEvent != "" {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), hookEvent, c.ItemID, hookState, "")
 		}
 	}
 	if reason == ReasonJudgeBlocked {

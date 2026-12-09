@@ -192,6 +192,9 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 			l.afterLandingCandidate(context.WithoutCancel(ctx), candidate, out.TrunkAfter)
 		} else {
 			l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, "")
+			if candidate.ItemID != "" {
+				l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookLand, candidate.ItemID, StateLanded, "")
+			}
 		}
 	}
 	return out, err
@@ -233,6 +236,9 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 		l.reloadSettingsOnLanding(ctx, tip)
 	}
 	l.fileShimBypassReviews(ctx, candidate)
+	if candidate.ItemID != "" {
+		l.runLifecycleHooks(ctx, LifecycleHookLand, candidate.ItemID, StateLanded, tip)
+	}
 	postLanding := l.postLandingSettings()
 	if candidate.BaseRef == "" {
 		if p := postLanding.Push; p.What == settings.PushTip || p.What == settings.PushAfterLand {

@@ -77,6 +77,7 @@ func (l *Loop) closeRemoteSyncItem(ctx context.Context, st remoteSyncState) erro
 	if err != nil || !closed {
 		return err
 	}
+	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, st.ItemID, "closed", "")
 	_, err = rawGit(ctx, l.cfg.Root, nil, "update-ref", "-d", remoteSyncPinRef(st.ItemID))
 	return err
 }

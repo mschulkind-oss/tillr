@@ -1122,6 +1122,7 @@ func (l *Loop) settleFixerPhase2Refusal(ctx context.Context, c *Candidate, gate 
 		if err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + firstID, Reason: reason}); err != nil {
 			return "", false, err
 		}
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, c.ItemID, StateBlocked, "")
 		c.TrunkAcquitted = true
 		c.TrunkFixer = &trunkFixerHold{
 			FixerID:       firstID,

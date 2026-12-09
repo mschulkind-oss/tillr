@@ -225,6 +225,38 @@ type Settings struct {
 	CI               CI
 	Tickets          Tickets
 	Conditions       map[string]Condition
+	Hooks            Hooks
+}
+
+// DefaultHookTimeoutSeconds is the default per-command timeout when [hooks] timeout_seconds is unset.
+const DefaultHookTimeoutSeconds int64 = 30
+
+// Hooks configures optional item lifecycle shell hooks ([hooks] in .tillr.toml).
+// Commands are executed via `sh -c` after the corresponding state transition.
+type Hooks struct {
+	OnLand         []string
+	OnClose        []string
+	OnBlocked      []string
+	TimeoutSeconds int64
+}
+
+// DefaultHooks returns the defaults used when [hooks] is absent.
+func DefaultHooks() Hooks {
+	return Hooks{TimeoutSeconds: DefaultHookTimeoutSeconds}
+}
+
+// Enabled reports whether at least one lifecycle hook command is configured.
+func (h Hooks) Enabled() bool {
+	return len(h.OnLand) > 0 || len(h.OnClose) > 0 || len(h.OnBlocked) > 0
+}
+
+// Timeout returns the configured per-command timeout duration, defaulting to
+// DefaultHookTimeoutSeconds when TimeoutSeconds <= 0.
+func (h Hooks) Timeout() time.Duration {
+	if h.TimeoutSeconds <= 0 {
+		return time.Duration(DefaultHookTimeoutSeconds) * time.Second
+	}
+	return time.Duration(h.TimeoutSeconds) * time.Second
 }
 
 // Default and minimum settings for repository-declared condition probes ([conditions."<key>"], D-OC4).
@@ -542,6 +574,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		Mechanic:       DefaultMechanicSettings(),
 		OutsideWork:    DefaultOutsideWorkSettings(),
 		WorkingMethods: DefaultWorkingMethods(),
+		Hooks:          DefaultHooks(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -579,12 +612,20 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets or conditions)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions or hooks)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
 			return Settings{}, refuse(table, "a table")
+		}
+		if table == "hooks" {
+			hooksCfg, err := parseHooks(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Hooks = hooksCfg
+			continue
 		}
 		if table == "ci" {
 			ciCfg, err := parseCI(path, values)
@@ -1480,6 +1521,9 @@ func (s Settings) StartupLine() string {
 		encodedNames, _ := json.Marshal(names)
 		line += " tickets.bridges=" + string(encodedNames)
 	}
+	if s.Hooks.Enabled() {
+		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
+	}
 	return line
 }
 
@@ -2072,4 +2116,69 @@ func parseConditions(path string, values map[string]any) (map[string]Condition, 
 		out[key] = cond
 	}
 	return out, nil
+}
+
+func parseHooks(path string, values map[string]any) (Hooks, error) {
+	h := DefaultHooks()
+	for _, key := range keys(values) {
+		val := values[key]
+		full := "hooks." + key
+		switch key {
+		case "on_land":
+			cmds, err := parseHookCommands(path, full, val)
+			if err != nil {
+				return Hooks{}, err
+			}
+			h.OnLand = cmds
+		case "on_close":
+			cmds, err := parseHookCommands(path, full, val)
+			if err != nil {
+				return Hooks{}, err
+			}
+			h.OnClose = cmds
+		case "on_blocked":
+			cmds, err := parseHookCommands(path, full, val)
+			if err != nil {
+				return Hooks{}, err
+			}
+			h.OnBlocked = cmds
+		case "timeout_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return Hooks{}, fmt.Errorf("%s: %s: expected a positive integer number of seconds", path, full)
+			}
+			h.TimeoutSeconds = n
+		default:
+			return Hooks{}, fmt.Errorf("%s: %s: expected a known hooks key (on_land, on_close, on_blocked or timeout_seconds)", path, full)
+		}
+	}
+	return h, nil
+}
+
+func parseHookCommands(path, full string, val any) ([]string, error) {
+	switch v := val.(type) {
+	case string:
+		if strings.ContainsRune(v, '\x00') {
+			return nil, fmt.Errorf("%s: %s: expected a command string without NUL bytes", path, full)
+		}
+		if strings.TrimSpace(v) == "" {
+			return nil, nil
+		}
+		return []string{v}, nil
+	case []any:
+		if len(v) == 0 {
+			return nil, nil
+		}
+		out := make([]string, len(v))
+		for i, entry := range v {
+			str, ok := entry.(string)
+			if !ok || strings.TrimSpace(str) == "" || strings.ContainsRune(str, '\x00') {
+				return nil, fmt.Errorf("%s: %s[%d]: expected a nonempty command string", path, full, i)
+			}
+			out[i] = str
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("%s: %s: expected a command string or array of command strings", path, full)
+	}
 }

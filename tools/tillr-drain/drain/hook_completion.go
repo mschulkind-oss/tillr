@@ -391,5 +391,11 @@ func (l *Loop) settleHookWithEvaluator(ctx context.Context, d Decision, slot, ar
 		return laneOutcome{err: err}
 	}
 	l.signalCIWatchWake()
+	switch answer.State {
+	case "closed":
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, d.ItemID, answer.State, "")
+	case StateBlocked:
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, d.ItemID, answer.State, "")
+	}
 	return laneOutcome{}
 }

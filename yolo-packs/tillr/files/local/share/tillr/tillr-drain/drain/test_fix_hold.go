@@ -66,6 +66,7 @@ func (l *Loop) recordOpenTestFixHold(ctx context.Context, candidate *Candidate, 
 	}); err != nil {
 		return false, err
 	}
+	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, candidate.ItemID, StateBlocked, "")
 	l.reportf("loop: %s held blocked by %s: gate failed only on %s, which %s fixes (trunk evidence: %s)\n",
 		candidate.ItemID, fixerID, matchedDesc, fixerID, evidence)
 	candidate.TrunkAcquitted = true

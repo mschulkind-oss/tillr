@@ -116,8 +116,12 @@ func (l *Loop) settleGateFailure(ctx context.Context, c *Candidate, gate GateOut
 		// landing rechecks any other fork against the new base.
 		wait := waits[0]
 		id := ids[wait.Fork]
-		return "", true, l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + id,
+		err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + id,
 			Reason: fmt.Sprintf("fork %s conflicts with %s (%s); waiting for %s", wait.Fork, wait.Ref, wait.CheckID, id)})
+		if err == nil {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, c.ItemID, StateBlocked, "")
+		}
+		return "", true, err
 	}
 	if gate.Unfinished {
 		return GateErrored, false, nil

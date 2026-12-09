@@ -99,7 +99,8 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 	}); err != nil || len(found)+len(alarms) == 0 {
 		return err
 	}
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var closedAlarms []string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		found, alarms, err := pending(tx.Reader())
 		if err != nil {
 			return err
@@ -122,8 +123,15 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 			}
 			l.reportf("loop: closed gate-budget item %s: %s\n", id, gateBudgetCloseReason)
 		}
+		closedAlarms = alarms
 		return nil
 	})
+	if err == nil {
+		for _, id := range closedAlarms {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, id, "closed", "")
+		}
+	}
+	return err
 }
 
 func readGreenProof(ctx context.Context, root string) (heavy.GreenProof, error) {

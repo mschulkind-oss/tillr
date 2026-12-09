@@ -178,7 +178,8 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 	}
 	defer s.Close()
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	closed := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		seen, err := judgmentSeen(tx, "drain.no-change-closed", "item", c.ItemID)
 		if err != nil || seen != 0 {
 			return err
@@ -215,6 +216,7 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 		if _, err := item.Close(ctx, tx, c.ItemID, "no_change: "+c.NoChange.WhyNoChange, closedBy, at); err != nil {
 			return err
 		}
+		closed = true
 		var callID string
 		err = tx.QueryRow(`SELECT object_id FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.tool')='no_change' ORDER BY seq DESC LIMIT 1`,
 			callOffered, c.NoChange.RunID).Scan(&callID)
@@ -250,6 +252,10 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 			"base_sha":   c.BaseSHA,
 		}, at)
 	})
+	if err == nil && closed {
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, c.ItemID, "closed", "")
+	}
+	return err
 }
 
 func stampGateFailingChecks(runDir, runID string, gate GateOutcome) []EndingCheck {

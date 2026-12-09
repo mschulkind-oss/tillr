@@ -41,6 +41,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		Mechanic:       settings.DefaultMechanicSettings(),
 		OutsideWork:    settings.DefaultOutsideWorkSettings(),
 		WorkingMethods: settings.DefaultWorkingMethods(),
+		Hooks:          settings.DefaultHooks(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -73,6 +74,7 @@ added_line_limit = 900
 		Mechanic:       settings.DefaultMechanicSettings(),
 		OutsideWork:    settings.DefaultOutsideWorkSettings(),
 		WorkingMethods: settings.DefaultWorkingMethods(),
+		Hooks:          settings.DefaultHooks(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)

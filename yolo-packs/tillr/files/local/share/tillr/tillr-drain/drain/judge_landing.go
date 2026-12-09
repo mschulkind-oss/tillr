@@ -1458,6 +1458,7 @@ func (l *Loop) stopPostGateForOwner(ctx context.Context, c Candidate, group stri
 		if err != nil {
 			return err
 		}
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, c.ItemID, StateBlocked, "")
 	}
 	return l.holdJudge(ctx, c, group, ReasonJudgeBlocked, reason, result)
 }

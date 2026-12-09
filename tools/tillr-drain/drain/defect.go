@@ -251,7 +251,11 @@ func (l *Loop) holdBehindDefect(ctx context.Context, c Candidate, defectID, comm
 	if err := l.writeBlockedByEdge(ctx, c.ItemID, defectID); err != nil {
 		return err
 	}
-	return l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + defectID, Reason: RefusalToolingDefect + ": " + clip(command, 200)})
+	if err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + defectID, Reason: RefusalToolingDefect + ": " + clip(command, 200)}); err != nil {
+		return err
+	}
+	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, c.ItemID, StateBlocked, "")
+	return nil
 }
 
 // writeBlockedByEdge records that the item is blocked by the defect item in item_edges, so the

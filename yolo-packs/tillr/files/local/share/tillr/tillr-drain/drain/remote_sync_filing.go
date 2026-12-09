@@ -148,6 +148,7 @@ func (l *Loop) fileOrUpdateRemoteSyncItemLocked(ctx context.Context, st remoteSy
 		}
 	}
 	var created, advanced bool
+	var blockedState string
 	var conflict *pushStateError
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		previous, found, err := readRemoteSyncState(tx.Reader(), st.ItemID)
@@ -180,6 +181,9 @@ func (l *Loop) fileOrUpdateRemoteSyncItemLocked(ctx context.Context, st remoteSy
 		if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, st.ItemID).Scan(&state); err != nil {
 			return err
 		}
+		if (created || advanced) && state == StateBlocked {
+			blockedState = state
+		}
 		for _, old := range superseded {
 			if _, err := item.Close(ctx, tx, old.ItemID, "superseded by "+st.ItemID, Utility, l.cfg.Now().UTC()); err != nil {
 				return err
@@ -196,6 +200,12 @@ func (l *Loop) fileOrUpdateRemoteSyncItemLocked(ctx context.Context, st remoteSy
 			}
 		}
 		return nil, classifyWrite(err)
+	}
+	for _, old := range superseded {
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, old.ItemID, "closed", "")
+	}
+	if blockedState != "" {
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, st.ItemID, blockedState, "")
 	}
 	if created {
 		l.reportf("loop: filed %s for rebase conflict onto %s on %s\n", st.ItemID, remoteSyncDestination(st), strings.Join(st.ConflictPaths, ", "))

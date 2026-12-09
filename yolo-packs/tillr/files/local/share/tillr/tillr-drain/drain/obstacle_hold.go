@@ -293,6 +293,9 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 		return nil
 	})
 	if err == nil {
+		if obs.Kind == ObstacleOwner || obs.Kind == ObstacleAccess {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, d.ItemID, StateBlocked, "")
+		}
 		if ownerNotice != nil {
 			_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
 		}

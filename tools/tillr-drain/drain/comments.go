@@ -739,6 +739,7 @@ func (l *Loop) answerCommentWithoutCommit(ctx context.Context, c Candidate, resu
 	}); err != nil {
 		return err
 	}
+	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, c.ItemID, "closed", "")
 	if batch != nil {
 		switch out.Outcome {
 		case 1:
@@ -967,7 +968,8 @@ func (l *Loop) settleCommentOutcome2(ctx context.Context, docPath string, out co
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var closedIDs []string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		rows, err := tx.Query(`SELECT item_id, state FROM items WHERE design_doc = ? AND item_id LIKE ? AND item_id != ?`, docPath, prefix+"%", designID)
 		if err != nil {
 			return err
@@ -994,8 +996,15 @@ func (l *Loop) settleCommentOutcome2(ctx context.Context, docPath string, out co
 				return err
 			}
 		}
+		closedIDs = toClose
 		return nil
 	})
+	if err == nil {
+		for _, id := range closedIDs {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, id, "closed", "")
+		}
+	}
+	return err
 }
 
 func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec run.Record) error {

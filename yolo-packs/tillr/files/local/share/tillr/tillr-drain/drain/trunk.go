@@ -1384,6 +1384,7 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + fixerID, Reason: reason}); err != nil {
 		return false, err
 	}
+	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, candidate.ItemID, StateBlocked, "")
 	l.mu.Lock()
 	result.TrunkAcquitted++
 	l.mu.Unlock()
@@ -1836,6 +1837,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	created := false
 	attachedExisting := false
 	alreadyExistsState := ""
+	var closedDuplicates []string
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
@@ -1959,6 +1961,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 					if _, err := item.Close(ctx, tx, dup.id, "superseded by "+fixerID, Utility, l.cfg.Now().UTC()); err != nil {
 						return err
 					}
+					closedDuplicates = append(closedDuplicates, dup.id)
 				}
 			}
 			raw, err := json.Marshal(paths)
@@ -2031,6 +2034,9 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	})
 	if err != nil {
 		return "", classifyWrite(err)
+	}
+	for _, dupID := range closedDuplicates {
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, dupID, "closed", "")
 	}
 	if created {
 		l.reportf("loop: filed %s for the broken trunk at %s (path hints: %s)\n",

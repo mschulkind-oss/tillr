@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -399,4 +401,114 @@ func recordRunReleased(ctx context.Context, storePath string, req releaseRunRequ
 		}
 		return appendEffect(tx, runReleasedKind, req.RunID, req, at.UTC())
 	})
+}
+
+// Lifecycle hook event names passed in TILLR_HOOK_EVENT for [hooks] in .tillr.toml.
+const (
+	LifecycleHookLand    = "land"
+	LifecycleHookClose   = "close"
+	LifecycleHookBlocked = "blocked"
+)
+
+// runLifecycleHooks executes any configured [hooks] commands for eventName
+// ("land", "close", or "blocked") via `sh -c` with a bounded per-command timeout.
+// Failures and timeouts are logged as warnings and never revert or fail the transition.
+func (l *Loop) runLifecycleHooks(ctx context.Context, eventName, itemID, itemState, commitSHA string) {
+	if l == nil || itemID == "" {
+		return
+	}
+	hooksCfg := l.postLandingSettings().Hooks
+	var commands []string
+	switch eventName {
+	case LifecycleHookLand:
+		commands = hooksCfg.OnLand
+	case LifecycleHookClose:
+		commands = hooksCfg.OnClose
+	case LifecycleHookBlocked:
+		commands = hooksCfg.OnBlocked
+	default:
+		return
+	}
+	if len(commands) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	itemTitle, storeState := l.lookupItemHookMeta(ctx, itemID)
+	if itemState == "" {
+		itemState = storeState
+	}
+	timeout := hooksCfg.Timeout()
+	rootDir := l.cfg.Root
+	storePath := l.cfg.Store
+
+	baseEnv := append(withoutProcessEnv(os.Environ(),
+		"TILLR_HOOK_EVENT",
+		"TILLR_ITEM_ID",
+		"TILLR_ITEM_TITLE",
+		"TILLR_ITEM_STATE",
+		"TILLR_COMMIT_SHA",
+		"TILLR_STORE_PATH",
+		"TILLR_ROOT",
+	),
+		"TILLR_HOOK_EVENT="+eventName,
+		"TILLR_ITEM_ID="+itemID,
+		"TILLR_ITEM_TITLE="+itemTitle,
+		"TILLR_ITEM_STATE="+itemState,
+		"TILLR_COMMIT_SHA="+commitSHA,
+		"TILLR_STORE_PATH="+storePath,
+		"TILLR_ROOT="+rootDir,
+	)
+
+	for i, command := range commands {
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		hookCtx, cancel := context.WithTimeout(ctx, timeout)
+		cmd := exec.CommandContext(hookCtx, "sh", "-c", command)
+		if rootDir != "" {
+			cmd.Dir = rootDir
+		}
+		cmd.Env = baseEnv
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error {
+			if cmd.Process != nil {
+				_ = procgroup.Kill(cmd.Process.Pid)
+			}
+			return nil
+		}
+		cmd.WaitDelay = 200 * time.Millisecond
+		out, err := cmd.CombinedOutput()
+		timedOut := errors.Is(hookCtx.Err(), context.DeadlineExceeded)
+		cancel()
+		if err != nil {
+			detail := strings.TrimSpace(string(out))
+			if len(detail) > 500 {
+				detail = detail[:500] + "..."
+			}
+			if timedOut {
+				l.reportf("loop: warning: lifecycle hook %s[%d] for %s timed out after %s: %v (output: %q)\n",
+					eventName, i, itemID, timeout, err, detail)
+			} else {
+				l.reportf("loop: warning: lifecycle hook %s[%d] for %s failed: %v (output: %q)\n",
+					eventName, i, itemID, err, detail)
+			}
+		}
+	}
+}
+
+func (l *Loop) lookupItemHookMeta(ctx context.Context, itemID string) (title, state string) {
+	if l.cfg.Store == "" || itemID == "" {
+		return "", ""
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", ""
+	}
+	defer s.Close()
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(title, ''), COALESCE(state, '') FROM items WHERE item_id = ?`, itemID).Scan(&title, &state)
+	})
+	return title, state
 }
