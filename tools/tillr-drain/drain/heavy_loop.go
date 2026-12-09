@@ -505,20 +505,26 @@ func (l *Loop) recordFixerWatermarkProof(ctx context.Context, candidate Candidat
 	if err != nil || len(ids) == 0 {
 		return
 	}
-	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
-	if err != nil || busy || hold == nil {
-		return
-	}
-	defer hold.Close()
-	checks := make([]HeavyCheck, 0, len(ids))
-	for _, id := range ids {
-		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
-	}
-	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordCheckProof(ctx, commit, checks)
+	l.recordWatermarkProofAndDerive(ctx, commit, ids)
 }
 
 func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, ids []string) {
+	l.recordWatermarkProofAndDerive(ctx, commit, ids)
+}
+
+func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string, ids []string) {
 	if l.cfg.Root == "" || commit == "" || len(ids) == 0 {
+		return
+	}
+	checks := make([]HeavyCheck, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || fixer.IsNamedGoTestSelector(id) {
+			continue
+		}
+		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+	}
+	if len(checks) == 0 {
 		return
 	}
 	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
@@ -526,11 +532,28 @@ func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, id
 		return
 	}
 	defer hold.Close()
-	checks := make([]HeavyCheck, 0, len(ids))
-	for _, id := range ids {
-		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+	derived, err := (HeavyRunner{
+		Root:  l.cfg.Root,
+		Trunk: l.trunkRef(),
+		Store: l.cfg.Store,
+		Lock:  hold,
+		Now:   l.cfg.Now,
+	}).RecordCheckProofAndDerive(ctx, commit, checks)
+	if err != nil {
+		l.reportf("loop: recording proved check watermarks at %s: %v\n", shortSHA(commit), err)
+		return
 	}
-	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordCheckProof(ctx, commit, checks)
+	if derived != "" {
+		if l.cfg.Store != "" {
+			l.recordTrunkProofState(ctx, derived, trunkproof.StateProved)
+		}
+		if l.notifyEnabled() && l.cfg.Store != "" {
+			_ = notify.Publish(l.cfg.Store, notify.Frame{
+				Topic: notify.TopicProofGreen,
+				AtMS:  l.nowTimeUTC().UnixMilli(),
+			})
+		}
+	}
 }
 
 func (l *Loop) recordFixerItemsWithLock(ctx context.Context, hold *heavyrun.LoopLock, sha string, checks []HeavyCheck) {
@@ -1069,40 +1092,107 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 					settleErr = Externalf("proved tip %s left the trunk (trunk is now %s); %s stays", run.TipSHA, current, heavy.GreenRef)
 					run.Result = "unknown"
 					run.Detail = settleErr.Error()
-				} else if run.TipSHA != base {
-					old := base
-					if old == "" {
-						old = strings.Repeat("0", len(run.TipSHA))
-					}
-					passed := []string{}
-					for _, check := range run.Checks {
-						if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
-							passed = append(passed, check.CheckID)
-						}
-					}
+				} else {
+					var derived string
+					var advanced bool
 					err = l.withRestartCommit(sctx, func(txCtx context.Context) error {
+						runner := HeavyRunner{
+							Root:  l.cfg.Root,
+							Trunk: l.trunkRef(),
+							Store: l.cfg.Store,
+							Lock:  hold,
+							Now:   l.cfg.Now,
+						}
+						var wmErr error
+						derived, wmErr = runner.RecordCheckProofAndDerive(txCtx, run.TipSHA, run.Checks)
+						if wmErr != nil {
+							return wmErr
+						}
+						if derived == run.TipSHA {
+							advanced = true
+							return nil
+						}
+						if run.TipSHA == base {
+							return nil
+						}
+						if base != "" {
+							if anc, ancErr := fixer.TrunkAncestor(txCtx, l.cfg.Root, base, run.TipSHA); ancErr == nil && !anc {
+								return nil
+							}
+						}
+						old := base
+						if derived != "" {
+							old = derived
+						}
+						if old == "" {
+							old = strings.Repeat("0", len(run.TipSHA))
+						}
+						passed := []string{}
+						for _, check := range run.Checks {
+							if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
+								passed = append(passed, check.CheckID)
+							}
+						}
 						treeSHA, err := heavy.GitOutput(txCtx, l.cfg.Root, "rev-parse", run.TipSHA+"^{tree}")
 						if err != nil {
 							return err
 						}
-						if err := heavyrun.PublishHeavyJSON(dir, "green-"+run.TipSHA+".json", heavy.GreenProof{
+						proof := heavy.GreenProof{
 							Commit:   run.TipSHA,
 							ProvedAt: l.nowTimeUTC(),
 							Passed:   passed,
 							TreeSHA:  strings.TrimSpace(treeSHA),
-						}); err != nil {
+						}
+						if err := heavyrun.PublishHeavyJSON(dir, "green-"+run.TipSHA+".json", proof); err != nil {
 							return err
 						}
-						_, err = heavy.GitOutput(txCtx, l.cfg.Root, "update-ref", heavy.GreenRef, run.TipSHA, old)
-						return err
+						if _, err := heavy.GitOutput(txCtx, l.cfg.Root, "update-ref", heavy.GreenRef, run.TipSHA, old); err != nil {
+							return err
+						}
+						if err := heavyrun.PublishHeavyJSON(dir, "green.json", proof); err != nil {
+							return err
+						}
+						advanced = true
+						return nil
 					})
 					if err != nil {
 						settleErr = Externalf("green compare-and-swap refused: %v", err)
 						run.Result = "unknown"
 						run.Detail = settleErr.Error()
-					} else {
+					} else if advanced {
 						if l.cfg.Store != "" {
 							l.recordTrunkProofState(sctx, run.TipSHA, trunkproof.StateProved)
+						}
+						if l.notifyEnabled() && l.cfg.Store != "" {
+							_ = notify.Publish(l.cfg.Store, notify.Frame{
+								Topic: notify.TopicProofGreen,
+								AtMS:  l.nowTimeUTC().UnixMilli(),
+							})
+						}
+					}
+				}
+			}
+		} else if run.TipSHA != "" {
+			if current, curErr := heavy.GitOutput(sctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}"); curErr == nil {
+				if onTrunk, ancErr := fixer.TrunkAncestor(sctx, l.cfg.Root, run.TipSHA, current); ancErr == nil && onTrunk {
+					var derived string
+					wmErr := l.withRestartCommit(sctx, func(txCtx context.Context) error {
+						runner := HeavyRunner{
+							Root:  l.cfg.Root,
+							Trunk: l.trunkRef(),
+							Store: l.cfg.Store,
+							Lock:  hold,
+							Now:   l.cfg.Now,
+						}
+						var err error
+						derived, err = runner.RecordCheckProofAndDerive(txCtx, run.TipSHA, run.Checks)
+						return err
+					})
+					if wmErr != nil {
+						l.reportf("loop: settling check watermarks at %s: %v\n", shortSHA(run.TipSHA), wmErr)
+					} else if derived != "" {
+						if l.cfg.Store != "" {
+							l.recordTrunkProofState(sctx, derived, trunkproof.StateProved)
 						}
 						if l.notifyEnabled() && l.cfg.Store != "" {
 							_ = notify.Publish(l.cfg.Store, notify.Frame{

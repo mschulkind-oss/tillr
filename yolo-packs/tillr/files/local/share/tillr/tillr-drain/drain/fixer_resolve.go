@@ -1179,6 +1179,9 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 	if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, snapLogs, payload, narrowed); err != nil {
 		return false, "", err
 	}
+	if !intermittent && len(passed) > 0 {
+		l.recordWatermarkProofAndDerive(ctx, checkedTip, passed)
+	}
 	return true, checkedTip, nil
 }
 

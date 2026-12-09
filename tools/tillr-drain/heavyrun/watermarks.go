@@ -161,18 +161,27 @@ func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
 // RecordCheckProof advances check-watermarks.json for checks proved on commit (such as
 // a fixer or revert landing). Only a loop-lock-authorized HeavyRunner may write.
 func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks []HeavyCheck) error {
-	if err := r.authorize(ctx); err != nil {
-		return err
-	}
 	if len(checks) == 0 {
-		return nil
+		return r.authorize(ctx)
+	}
+	_, err := r.RecordCheckProofAndDerive(ctx, commit, checks)
+	return err
+}
+
+// RecordCheckProofAndDerive advances check-watermarks.json for checks proved on commit
+// (or evaluates existing watermarks when checks is empty) and calls DeriveGlobalGreen.
+// It returns the newly derived global green commit, or "" when refs/tillr/green did not
+// advance. Only a loop-lock-authorized HeavyRunner may write.
+func (r HeavyRunner) RecordCheckProofAndDerive(ctx context.Context, commit string, checks []HeavyCheck) (string, error) {
+	if err := r.authorize(ctx); err != nil {
+		return "", err
 	}
 	dir, err := HeavyDirectory(ctx, r.Root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+		return "", err
 	}
 	nowFn := r.Now
 	if nowFn == nil {
@@ -180,9 +189,10 @@ func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks
 	}
 	ws, err := LoadWatermarkState(ctx, r.Root, dir, r.Store, commit, nowFn)
 	if err != nil {
-		return err
+		return "", err
 	}
 	now := nowFn()
+	updated := false
 	for _, check := range checks {
 		if check.CheckID == "" {
 			continue
@@ -201,13 +211,15 @@ func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks
 			Remember:      check.Remember,
 			FailingUnits:  check.FailingUnits,
 		}, now)
+		updated = true
 	}
-	ws.Watermarks.UpdatedAt = now.UTC()
-	if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
-		return err
+	if updated {
+		ws.Watermarks.UpdatedAt = now.UTC()
+		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
+			return "", err
+		}
 	}
-	_, err = DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
-	return err
+	return DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
 }
 
 // DeriveGlobalGreen computes the oldest green_commit along trunk's first-parent history
