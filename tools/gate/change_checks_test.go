@@ -76,7 +76,10 @@ func resolveVantageCheck() (string, string) {
 		if p, err := exec.LookPath("uvx"); err == nil {
 			uvxBinPath = p
 			if vantageCheckBin == "" {
-				out, err := exec.Command(p, "--from", "vantage-check", "sh", "-c", "command -v vantage-check").Output()
+				out, err := exec.Command(p, "--offline", "--from", "vantage-check", "sh", "-c", "command -v vantage-check").Output()
+				if err != nil {
+					out, err = exec.Command(p, "--from", "vantage-check", "sh", "-c", "command -v vantage-check").Output()
+				}
 				if err == nil {
 					cand := strings.TrimSpace(string(out))
 					if cand != "" {
@@ -526,18 +529,27 @@ func TestDocumentsRealRendererCatchesHeaderOnlyInvalidFrontmatter(t *testing.T) 
 
 func TestDocumentsRealRendererInvalidatesIndentedAndTabbedHeadingLinks(t *testing.T) {
 	t.Parallel()
-	f := newChangeFixture(t, false)
-	for _, prefix := range []string{"  ### ", "###\t"} {
-		text := "# Roadmap\n\n## First\n\n[Hidden](#hidden).\n\n## Second\n\n" + prefix + "Hidden\n"
-		f.roadmap(text)
-		if code, out, errOut := f.check("documents", "", ""); code != 0 {
-			t.Fatalf("prefix %q first: code=%d out=%s err=%s", prefix, code, out, errOut)
-		}
-		f.roadmap(strings.ReplaceAll(text, prefix+"Hidden", prefix+"Renamed"))
-		code, out, errOut := f.check("documents", "", "")
-		if code != 1 || !strings.Contains(out, "link/dead-section-anchor") {
-			t.Fatalf("prefix %q renamed: code=%d out=%s err=%s", prefix, code, out, errOut)
-		}
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{
+		{name: "indented", prefix: "  ### "},
+		{name: "tabbed", prefix: "###\t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newChangeFixture(t, false)
+			text := "# Roadmap\n\n## First\n\n[Hidden](#hidden).\n\n## Second\n\n" + tc.prefix + "Hidden\n"
+			f.roadmap(text)
+			if code, out, errOut := f.check("documents", "", ""); code != 0 {
+				t.Fatalf("prefix %q first: code=%d out=%s err=%s", tc.prefix, code, out, errOut)
+			}
+			f.roadmap(strings.ReplaceAll(text, tc.prefix+"Hidden", tc.prefix+"Renamed"))
+			code, out, errOut := f.check("documents", "", "")
+			if code != 1 || !strings.Contains(out, "link/dead-section-anchor") {
+				t.Fatalf("prefix %q renamed: code=%d out=%s err=%s", tc.prefix, code, out, errOut)
+			}
+		})
 	}
 }
 
@@ -1076,7 +1088,7 @@ func buildTillrGateForTest(t *testing.T, root string) string {
 		}
 		registerTestBinDir(dir)
 		runner := filepath.Join(dir, "tillr-gate")
-		cmd := exec.Command("go", "build", "-o", runner, ".")
+		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", runner, ".")
 		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			tillrGateBuildErr = fmt.Errorf("build tillr-gate: %w: %s", err, out)
@@ -1092,6 +1104,15 @@ func buildTillrGateForTest(t *testing.T, root string) string {
 
 func copyChecksAndStubTree(t *testing.T, root, repo, gateBin string) {
 	t.Helper()
+	copyChecksAndStubExcept(t, root, repo, gateBin)
+}
+
+func copyChecksAndStubExcept(t *testing.T, root, repo, gateBin string, keepChangeIDs ...string) {
+	t.Helper()
+	keepSet := make(map[string]bool, len(keepChangeIDs))
+	for _, id := range keepChangeIDs {
+		keepSet[id] = true
+	}
 	srcChecks := filepath.Join(root, "tools", "gate", "checks")
 	dstChecks := filepath.Join(repo, "tools", "gate", "checks")
 	if err := os.MkdirAll(dstChecks, 0o755); err != nil {
@@ -1113,8 +1134,13 @@ func copyChecksAndStubTree(t *testing.T, root, repo, gateBin string) {
 		if err := json.Unmarshal(raw, &decl); err != nil {
 			t.Fatal(err)
 		}
-		if decl["scope"] == "tree" || decl["id"] == "go-affected" || decl["id"] == "go-module-inventory" ||
-			decl["id"] == "testmain-cleanup" || decl["id"] == "gate-adapters-test" || decl["id"] == "change-checks-test" {
+		id, _ := decl["id"].(string)
+		stub := decl["scope"] == "tree" || id == "go-affected" || id == "go-module-inventory" ||
+			id == "testmain-cleanup" || id == "gate-adapters-test" || id == "change-checks-test"
+		if len(keepSet) > 0 && decl["scope"] == "change" && !keepSet[id] {
+			stub = true
+		}
+		if stub {
 			decl["command"] = []string{"true"}
 			decl["remember"] = false
 		}
@@ -1271,7 +1297,7 @@ func TestChangeWorktreeSelectsOwnDefaultDeclarations(t *testing.T) {
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
+	copyChecksAndStubExcept(t, root, f.repo, f.gateBin, "citations")
 	base := f.commit()
 
 	citPath := filepath.Join(f.repo, "tools", "gate", "checks", "citations.json")
@@ -1364,7 +1390,7 @@ func TestChangeIdentityRangeMissingDeployedAndOutranks(t *testing.T) {
 	runner := buildTillrGateForTest(t, root)
 
 	f := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
+	copyChecksAndStubExcept(t, root, f.repo, f.gateBin, "commit-identity")
 	base := f.commit()
 
 	commitWith := func(author, committer [2]string) string {
@@ -1403,7 +1429,7 @@ func TestChangeIdentityRangeMissingDeployedAndOutranks(t *testing.T) {
 
 	// Missing judgment outranks an earlier rejection.
 	f2 := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f2.repo, f2.gateBin)
+	copyChecksAndStubExcept(t, root, f2.repo, f2.gateBin, "commit-identity", "documents")
 	base2 := f2.commit()
 	f2.setEnv("GIT_AUTHOR_NAME", "Wrong")
 	if err := os.WriteFile(filepath.Join(f2.repo, "README.md"), []byte("# Changed\n"), 0o644); err != nil {
@@ -1425,7 +1451,7 @@ func TestDocumentsUnavailableRendererIsNotRejection(t *testing.T) {
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
+	copyChecksAndStubExcept(t, root, f.repo, f.gateBin, "documents")
 	base := f.commit()
 
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nEdited.\n"), 0o644); err != nil {
@@ -1568,7 +1594,7 @@ func TestChangeLoopProgramVerdictAndRendererUnavailable(t *testing.T) {
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
+	copyChecksAndStubExcept(t, root, f.repo, f.gateBin, "documents")
 	base := f.commit()
 
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nEdited.\n"), 0o644); err != nil {

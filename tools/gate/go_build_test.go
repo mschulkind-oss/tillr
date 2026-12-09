@@ -89,6 +89,7 @@ func TestGoBuildExternalReplacementsAndFileOptionsBuildWithoutMemory(t *testing.
 }
 
 func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	mods := []string{filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")}
 	for i, m := range mods {
@@ -109,12 +110,7 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 	}
 	commitFixture(t, root, "fixture")
 
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	var mu sync.Mutex
 	seen := make(map[string]bool)
@@ -126,8 +122,11 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 		}
 		return defaultGoCommand(args, dir, env)
 	}
+	run := func(toolDirs []string) int {
+		return runGoBuildWithOptions(goBuildOptions{toolDirs: toolDirs, runCmd: stubCmd, cwd: root, scratch: scratch})
+	}
 
-	if code := runGoBuild(mods, "", stubCmd); code != 0 {
+	if code := run(mods); code != 0 {
 		t.Fatalf("first run: code=%d", code)
 	}
 	if !seen["a"] || !seen["b"] || !seen["c"] {
@@ -139,7 +138,7 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 		t.Fatal(err)
 	}
 	commitFixture(t, root, "edit a")
-	if code := runGoBuild(mods, "", stubCmd); code != 0 {
+	if code := run(mods); code != 0 {
 		t.Fatalf("second run: code=%d", code)
 	}
 	if !seen["a"] || !seen["b"] || seen["c"] {
@@ -149,7 +148,7 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 	seen = make(map[string]bool)
 	trackFile(t, root, "docs/guide.md", "# Markdown only\n")
 	commitFixture(t, root, "docs")
-	if code := runGoBuild(mods, "", stubCmd); code != 0 {
+	if code := run(mods); code != 0 {
 		t.Fatalf("third run: code=%d", code)
 	}
 	if len(seen) != 0 {
@@ -160,7 +159,7 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 	if err := os.WriteFile(filepath.Join(mods[2], "main.go"), []byte("package main\nfunc main() { println(2) }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := runGoBuild(mods, "", stubCmd); code != 0 {
+	if code := run(mods); code != 0 {
 		t.Fatalf("dirty c run: code=%d", code)
 	}
 	if !seen["c"] || len(seen) != 1 {
@@ -169,6 +168,7 @@ func TestGoBuildModuleMemoryRebuildsLocalDependentsButNotUnrelatedModules(t *tes
 }
 
 func TestGoBuildCompilesTestFilesAndReportsMissingModules(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	mod := filepath.Join(root, "tool")
 	if err := os.MkdirAll(mod, 0o755); err != nil {
@@ -187,13 +187,13 @@ func TestGoBuildCompilesTestFilesAndReportsMissingModules(t *testing.T) {
 	if err != nil || code == 0 || !strings.Contains(output, "undefinedTestSymbol") {
 		t.Fatalf("code=%d err=%v out=%s", code, err, output)
 	}
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	if code := runGoBuild([]string{filepath.Join(root, "missing")}, "", nil); code != 4 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{filepath.Join(root, "missing")}, scratch: t.TempDir()}); code != 4 {
 		t.Fatalf("missing module: code=%d want=4", code)
 	}
 }
 
 func TestGoBuildDoesNotExecuteTestMain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mod := filepath.Join(root, "tool")
 	marker := filepath.Join(root, "testmain-ran")
@@ -221,6 +221,7 @@ func TestGoBuildDoesNotExecuteTestMain(t *testing.T) {
 }
 
 func TestGoBuildCatchesSourceCompileError(t *testing.T) {
+	t.Parallel()
 	mod := filepath.Join(t.TempDir(), "tool")
 	if err := os.MkdirAll(mod, 0o755); err != nil {
 		t.Fatal(err)
@@ -295,6 +296,7 @@ func TestGoBuildTrimsPathsAndLinksOnlyMainPackages(t *testing.T) {
 }
 
 func TestGoBuildHandlesLibraryMissingMainAndHealthyMain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cases := []struct {
 		name     string
@@ -324,6 +326,7 @@ func TestGoBuildHandlesLibraryMissingMainAndHealthyMain(t *testing.T) {
 }
 
 func TestGoBuildRecordsPackageAndCacheEvidence(t *testing.T) {
+	t.Parallel()
 	stdout := "{\"Action\":\"output\",\"Package\":\"fixture/tool\",\"Output\":\"ok  \\tfixture/tool\\t(cached)\\n\"}\n" +
 		"{\"Action\":\"output\",\"Package\":\"fixture/tool/lib\",\"Output\":\"ok  \\tfixture/tool/lib\\t0.001s\\n\"}\n" +
 		"{\"Action\":\"output\",\"Package\":\"fixture/tool/json-cover\",\"Output\":\"\\tfixture/tool/json-cover\\t\\tcoverage: 0.0% of statements\\n\"}\n" +
@@ -346,14 +349,10 @@ func TestGoBuildRecordsPackageAndCacheEvidence(t *testing.T) {
 }
 
 func TestGoBuildModuleMemoryRechecksBindingBeforePublication(t *testing.T) {
+	t.Parallel()
 	root, mod := moduleFixtureRepo(t)
 	original := "package main\nfunc main() {}\n"
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	calls := 0
 	stub := func(args []string, dir string, env []string) (int, string, string, error) {
@@ -370,13 +369,13 @@ func TestGoBuildModuleMemoryRechecksBindingBeforePublication(t *testing.T) {
 		}
 		return defaultGoCommand(args, dir, env)
 	}
-	if code := runGoBuild([]string{mod}, "", stub); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, runCmd: stub, cwd: root, scratch: scratch}); code != 0 {
 		t.Fatalf("first: code=%d", code)
 	}
 	if err := os.WriteFile(filepath.Join(mod, "main.go"), []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := runGoBuild([]string{mod}, "", stub); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, runCmd: stub, cwd: root, scratch: scratch}); code != 0 {
 		t.Fatalf("second: code=%d", code)
 	}
 	if calls != 2 {
@@ -389,6 +388,7 @@ func TestGoBuildModuleMemoryRechecksBindingBeforePublication(t *testing.T) {
 }
 
 func TestGoBuildModulesStartInParallelIncludingNestedModule(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	r0 := filepath.Join(root, "0")
 	r1 := filepath.Join(root, "1")
@@ -401,7 +401,6 @@ func TestGoBuildModulesStartInParallelIncludingNestedModule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
 	var mu sync.Mutex
 	seen := make(map[string]bool)
 	arrived := make(chan struct{}, 3)
@@ -423,7 +422,7 @@ func TestGoBuildModulesStartInParallelIncludingNestedModule(t *testing.T) {
 		}
 		close(release)
 	}()
-	if code := runGoBuild([]string{r0, r1}, t.TempDir(), stub); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{r0, r1}, memoryStore: t.TempDir(), runCmd: stub, scratch: t.TempDir()}); code != 0 {
 		t.Fatalf("code=%d", code)
 	}
 	if len(seen) != 3 {
@@ -432,16 +431,11 @@ func TestGoBuildModulesStartInParallelIncludingNestedModule(t *testing.T) {
 }
 
 func TestGoBuildEndToEndRecordsPackageAndCacheEvidence(t *testing.T) {
+	t.Parallel()
 	root, mod := moduleFixtureRepo(t)
 	evPath := filepath.Join(root, "go-build-evidence.json")
 	store := filepath.Join(root, ".git", "tillr-gate", "results")
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	t.Setenv("TILLR_GO_BUILD_EVIDENCE_OUT", evPath)
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	var cmds []string
 	stub := func(args []string, dir string, env []string) (int, string, string, error) {
@@ -462,7 +456,7 @@ func TestGoBuildEndToEndRecordsPackageAndCacheEvidence(t *testing.T) {
 		}
 		return defaultGoCommand(args, dir, env)
 	}
-	if code := runGoBuild([]string{mod}, store, stub); code != 1 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, memoryStore: store, runCmd: stub, cwd: root, scratch: scratch, evidencePath: evPath}); code != 1 {
 		t.Fatalf("expected fail 1, got %d", code)
 	}
 	if strings.Join(cmds, ",") != "list,test" {
@@ -496,6 +490,7 @@ func TestGoBuildEndToEndRecordsPackageAndCacheEvidence(t *testing.T) {
 }
 
 func TestGoBuildPublishesInventoryBeforeAnyCompileResult(t *testing.T) {
+	t.Parallel()
 	root, mod1 := moduleFixtureRepo(t)
 	mod2 := filepath.Join(root, "other")
 	if err := os.MkdirAll(mod2, 0o755); err != nil {
@@ -505,13 +500,7 @@ func TestGoBuildPublishesInventoryBeforeAnyCompileResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	evPath := filepath.Join(root, "go-build-evidence.json")
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	t.Setenv("TILLR_GO_BUILD_EVIDENCE_OUT", evPath)
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -534,7 +523,7 @@ func TestGoBuildPublishesInventoryBeforeAnyCompileResult(t *testing.T) {
 		_ = json.Unmarshal(raw, &snapshotDuringCompile)
 		close(release)
 	}()
-	runGoBuild([]string{mod1, mod2}, filepath.Join(root, "results"), stub)
+	runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod1, mod2}, memoryStore: filepath.Join(root, "results"), runCmd: stub, cwd: root, scratch: scratch, evidencePath: evPath})
 	if len(snapshotDuringCompile) != 2 {
 		t.Fatalf("expected 2 modules published before compile finished, got %+v", snapshotDuringCompile)
 	}
@@ -546,15 +535,10 @@ func TestGoBuildPublishesInventoryBeforeAnyCompileResult(t *testing.T) {
 }
 
 func TestGoBuildPreservesPartialDiscoveryWithoutCompiling(t *testing.T) {
+	t.Parallel()
 	root, mod := moduleFixtureRepo(t)
 	evPath := filepath.Join(root, "go-build-evidence.json")
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	t.Setenv("TILLR_GO_BUILD_EVIDENCE_OUT", evPath)
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	var cmds []string
 	stub := func(args []string, dir string, env []string) (int, string, string, error) {
@@ -566,7 +550,7 @@ func TestGoBuildPreservesPartialDiscoveryWithoutCompiling(t *testing.T) {
 		}
 		return defaultGoCommand(args, dir, env)
 	}
-	if code := runGoBuild([]string{mod}, filepath.Join(root, "results"), stub); code != 1 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, memoryStore: filepath.Join(root, "results"), runCmd: stub, cwd: root, scratch: scratch, evidencePath: evPath}); code != 1 {
 		t.Fatalf("expected 1, got %d", code)
 	}
 	if strings.Join(cmds, ",") != "list" {
@@ -581,19 +565,14 @@ func TestGoBuildPreservesPartialDiscoveryWithoutCompiling(t *testing.T) {
 }
 
 func TestGoBuildModuleReuseDoesNotClaimGoTestCacheHits(t *testing.T) {
+	t.Parallel()
 	root, mod := moduleFixtureRepo(t)
 	evPath := filepath.Join(root, "go-build-evidence.json")
 	store := filepath.Join(root, ".git", "tillr-gate", "results")
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	t.Setenv("TILLR_GO_BUILD_EVIDENCE_OUT", evPath)
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	// First run seeds the store.
-	if code := runGoBuild([]string{mod}, store, nil); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, memoryStore: store, cwd: root, scratch: scratch, evidencePath: evPath}); code != 0 {
 		t.Fatalf("seed run: code=%d", code)
 	}
 	// Second run must reuse without calling test/build.
@@ -604,7 +583,7 @@ func TestGoBuildModuleReuseDoesNotClaimGoTestCacheHits(t *testing.T) {
 		}
 		return defaultGoCommand(args, dir, env)
 	}
-	if code := runGoBuild([]string{mod}, store, stub); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{mod}, memoryStore: store, runCmd: stub, cwd: root, scratch: scratch, evidencePath: evPath}); code != 0 {
 		t.Fatalf("reuse run: code=%d", code)
 	}
 	if called {
@@ -619,6 +598,7 @@ func TestGoBuildModuleReuseDoesNotClaimGoTestCacheHits(t *testing.T) {
 }
 
 func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
 	for _, d := range []string{a, b, c} {
@@ -633,12 +613,7 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 	_ = os.WriteFile(filepath.Join(c, "c.go"), []byte("package main\nimport \"fixture/b\"\nfunc main() { _ = b.B() }\n"), 0o644)
 	commitFixture(t, root, "fixture")
 
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	var mu sync.Mutex
 	var events []string
@@ -650,9 +625,12 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 		}
 		return defaultGoCommand(args, dir, env)
 	}
+	run := func(toolDirs []string) int {
+		return runGoBuildWithOptions(goBuildOptions{toolDirs: toolDirs, runCmd: stub, cwd: root, scratch: scratch})
+	}
 
 	// Reverse order (c, b, a) proves scheduling follows replace waves.
-	if code := runGoBuild([]string{c, b, a}, "", stub); code != 0 {
+	if code := run([]string{c, b, a}); code != 0 {
 		t.Fatalf("wave run: code=%d", code)
 	}
 	if strings.Join(events, ",") != "a,b,c" {
@@ -663,7 +641,7 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 	events = nil
 	_ = os.WriteFile(filepath.Join(a, "a_test.go"), []byte("package a\n// test-only edit\n"), 0o644)
 	commitFixture(t, root, "test edit")
-	if code := runGoBuild([]string{c, b, a}, "", stub); code != 0 {
+	if code := run([]string{c, b, a}); code != 0 {
 		t.Fatalf("test edit: code=%d", code)
 	}
 	if strings.Join(events, ",") != "a" {
@@ -673,7 +651,7 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 	// Untracked test file in a invalidates only a; untracked prod file invalidates all.
 	events = nil
 	_ = os.WriteFile(filepath.Join(a, "extra_test.go"), []byte("package a\n"), 0o644)
-	_ = runGoBuild([]string{c, b, a}, "", stub)
+	_ = run([]string{c, b, a})
 	if strings.Join(events, ",") != "a" {
 		t.Fatalf("expected only a on untracked test, got %v", events)
 	}
@@ -681,7 +659,7 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 
 	events = nil
 	_ = os.WriteFile(filepath.Join(a, "extra.go"), []byte("package a\n"), 0o644)
-	_ = runGoBuild([]string{c, b, a}, "", stub)
+	_ = run([]string{c, b, a})
 	if strings.Join(events, ",") != "a,b,c" {
 		t.Fatalf("expected a,b,c on untracked prod, got %v", events)
 	}
@@ -689,6 +667,7 @@ func TestGoBuildModuleMemoryIgnoresReplacedDepTestFilesAndOrdersWaves(t *testing
 }
 
 func TestGoBuildMutualReplaceCycleRunsInParallelBeforeDownstreamWave(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
 	for _, d := range []string{a, b, c} {
@@ -700,12 +679,7 @@ func TestGoBuildMutualReplaceCycleRunsInParallelBeforeDownstreamWave(t *testing.
 	_ = os.WriteFile(filepath.Join(c, "go.mod"), []byte("module fixture/c\n\ngo 1.24\nreplace fixture/a => ../a\n"), 0o644)
 	commitFixture(t, root, "cycle")
 
-	t.Setenv("YOLO_DURABLE_DIR", t.TempDir())
-	origWD, _ := os.Getwd()
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(origWD) }()
+	scratch := t.TempDir()
 
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -736,7 +710,7 @@ func TestGoBuildMutualReplaceCycleRunsInParallelBeforeDownstreamWave(t *testing.
 		<-arrived
 		close(release)
 	}()
-	if code := runGoBuild([]string{c, b, a}, "", stub); code != 0 {
+	if code := runGoBuildWithOptions(goBuildOptions{toolDirs: []string{c, b, a}, runCmd: stub, cwd: root, scratch: scratch}); code != 0 {
 		t.Fatalf("code=%d", code)
 	}
 	if len(order) != 3 || order[2] != "c" {
@@ -891,6 +865,7 @@ func TestGoBuildCapsWaveConcurrencyAtFour(t *testing.T) {
 }
 
 func TestParseLocalReplacesFromGoModMatchesGoModEdit(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string
@@ -1040,6 +1015,7 @@ func runGoBuildChangeForTest(t *testing.T, root, base, head string, rec *goBuild
 }
 
 func TestGoBuildChangeCompilesChangedAndReverseDependentPackagesOnly(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{
 		"tools/tillr-drain/lib/lib.go": "package lib\n\nfunc Value() int { return 2 }\n",
@@ -1062,6 +1038,7 @@ func TestGoBuildChangeCompilesChangedAndReverseDependentPackagesOnly(t *testing.
 }
 
 func TestGoBuildChangeCompilesReverseDependentTestFiles(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{
 		// Run's signature changes, so drain_test.go (unchanged) no longer compiles.
@@ -1076,6 +1053,7 @@ func TestGoBuildChangeCompilesReverseDependentTestFiles(t *testing.T) {
 }
 
 func TestGoBuildChangeBreakageOutsideTheAffectedSetIsNotCompiled(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{
 		"tools/tillr-drain/use/use.go": "package use\n\nimport \"fixture/drain/lib\"\n\nfunc Twice() int { return lib.Value() * 3 }\n",
@@ -1095,6 +1073,7 @@ func TestGoBuildChangeBreakageOutsideTheAffectedSetIsNotCompiled(t *testing.T) {
 }
 
 func TestGoBuildChangeMarkdownOnlyRunsNoGoCommand(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{"docs/note.md": "# changed\n"})
 	base, head := commitGoVetFixture(t, root, "docs")

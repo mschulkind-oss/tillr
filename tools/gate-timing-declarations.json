@@ -169,13 +169,6 @@
       "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
     },
     {
-      "file": "tools/gate/go_build_test.go",
-      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-x\", \"-toolexec\", toolexec, \"./...\")",
-      "kind": "backlog",
-      "reason": "the test's subject is a go build run twice from two directories against one GOCACHE; the second run must be a separate real build to prove cache reuse",
-      "repair": "none needed while the fixture module stays one zero-import library package"
-    },
-    {
       "file": "tools/tillr-drain/drain/build_judge_test.go",
       "snippet": "time.Sleep(15 * time.Millisecond)",
       "kind": "backlog",

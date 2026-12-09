@@ -1028,12 +1028,35 @@ func moduleKeysWithMeta(root string, modules []string, runCmd goCommandFunc, met
 	return out, moduleDeps, nil
 }
 
+type goBuildOptions struct {
+	toolDirs     []string
+	memoryStore  string
+	runCmd       goCommandFunc
+	cwd          string
+	scratch      string
+	evidencePath string
+}
+
 func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int {
+	return runGoBuildWithOptions(goBuildOptions{
+		toolDirs:    toolDirs,
+		memoryStore: memoryStore,
+		runCmd:      runCmd,
+	})
+}
+
+func runGoBuildWithOptions(opts goBuildOptions) int {
+	toolDirs := opts.toolDirs
+	memoryStore := opts.memoryStore
+	runCmd := opts.runCmd
 	failJudge := func(err error) int {
 		fmt.Fprintf(os.Stderr, "go-build: could not judge: %v\n", err)
 		return 4
 	}
-	scratch := os.Getenv("YOLO_DURABLE_DIR")
+	scratch := opts.scratch
+	if scratch == "" {
+		scratch = os.Getenv("YOLO_DURABLE_DIR")
+	}
 	if scratch == "" {
 		return failJudge(errors.New("YOLO_DURABLE_DIR is not set"))
 	}
@@ -1059,9 +1082,13 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 		modules = append(modules, found...)
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return failJudge(err)
+	cwd := opts.cwd
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return failJudge(err)
+		}
 	}
 	root, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
@@ -1108,7 +1135,10 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 		tree = strings.TrimSpace(tOut)
 	}
 
-	evidencePath := os.Getenv("TILLR_GO_BUILD_EVIDENCE_OUT")
+	evidencePath := opts.evidencePath
+	if evidencePath == "" {
+		evidencePath = os.Getenv("TILLR_GO_BUILD_EVIDENCE_OUT")
+	}
 	snapshots := make(map[string]moduleEvidence)
 	var evidenceMu sync.Mutex
 	publish := func(observed moduleEvidence) {

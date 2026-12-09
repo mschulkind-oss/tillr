@@ -160,7 +160,7 @@ func TestElapsedTimeCandidateAssertionRefusedAndDeclaredPasses(t *testing.T) {
 	runner := buildTillrGateForTest(t, root)
 
 	f := newChangeFixture(t, true)
-	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
+	copyChecksAndStubExcept(t, root, f.repo, f.gateBin, "elapsed-time")
 	base := f.commit()
 
 	goTest := "package pkg\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestTiming(t *testing.T) {\n\tbegan := time.Now()\n\twaited := time.Since(began)\n\tbound := time.Second\n\tif waited > bound {\n\t\tt.Fatal(waited)\n\t}\n}\n"

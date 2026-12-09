@@ -10,6 +10,7 @@ import (
 )
 
 func TestGoBuildChangeSkipsRedundantGoListInBuildPackages(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{
 		"tools/tillr-drain/lib/lib.go": "package lib\n\nfunc Value() int { return 2 }\n",
@@ -28,6 +29,7 @@ func TestGoBuildChangeSkipsRedundantGoListInBuildPackages(t *testing.T) {
 }
 
 func TestScanModulePackagesMatchesGoListAcrossModulesAndTests(t *testing.T) {
+	t.Parallel()
 	root := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod":          "module example.invalid/a\n\ngo 1.24\n",
 		"tools/a/pkg/pkg.go":      "package pkg\n\nfunc Value() int { return 1 }\n",
@@ -89,6 +91,7 @@ func TestScanModulePackagesMatchesGoListAcrossModulesAndTests(t *testing.T) {
 }
 
 func TestGoBuildChangeModuleMarkdownOnlySkipsWithoutGoCommands(t *testing.T) {
+	t.Parallel()
 	root := goBuildChangeFixture(t)
 	writeGoVetFixtureFiles(t, root, map[string]string{"tools/tillr-drain/README.md": "# docs\n"})
 	base, head := commitGoVetFixture(t, root, "module readme")
@@ -100,6 +103,7 @@ func TestGoBuildChangeModuleMarkdownOnlySkipsWithoutGoCommands(t *testing.T) {
 }
 
 func TestBuildModulesWithWorkSingleInvocationAcrossModules(t *testing.T) {
+	t.Parallel()
 	root := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod":          "module example.invalid/a\n\ngo 1.24\n",
 		"tools/a/pkg/pkg.go":      "package pkg\n\nfunc Value() int { return 1 }\n",
@@ -159,6 +163,7 @@ func TestBuildModulesWithWorkFallsBackOnSingleTargetOrNonLocalReplace(t *testing
 }
 
 func TestBuildModulesWithWorkReportsFailure(t *testing.T) {
+	t.Parallel()
 	root := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod":          "module example.invalid/a\n\ngo 1.24\n",
 		"tools/a/pkg/pkg.go":      "package pkg\n\nfunc Value() int { return 1 }\n",

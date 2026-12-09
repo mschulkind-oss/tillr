@@ -23,6 +23,7 @@ func writeEdgeFixture(t *testing.T, files map[string]string) string {
 }
 
 func TestGoEdgesParityRefusesKeysWithoutAnEdgeInputsTest(t *testing.T) {
+	t.Parallel()
 	root := writeEdgeFixture(t, map[string]string{
 		"tools/gate/go-test-edges.json": `{
   "github.com/mschulkind-oss/tillr-x/good": {"reads": ["a"]},
@@ -57,6 +58,7 @@ func TestGoEdgesParityRefusesKeysWithoutAnEdgeInputsTest(t *testing.T) {
 }
 
 func TestGoEdgesParityRefusesUndeclaredChildGoBuild(t *testing.T) {
+	t.Parallel()
 	const crossBuild = "package a\nvar _ = \"TILLR_GATE_EDGE_INPUTS\"\nfunc f() {\n\tcmd := exec.Command(\"go\", \"build\", \"-o\", \"x\", \".\")\n\tcmd.Dir = filepath.Join(\"..\", \"..\", \"tillr-y\")\n}\n"
 	const selfBuild = "package b\nvar _ = \"TILLR_GATE_EDGE_INPUTS\"\nfunc f() {\n\tcmd := exec.Command(\"go\", \"build\", \"-o\", \"x\", \".\")\n\tgit := exec.Command(\"git\", \"-C\", d)\n\tgit.Dir = other\n\t_ = cmd\n}\n"
 	const dashC = "package e\nvar _ = \"TILLR_GATE_EDGE_INPUTS\"\nfunc f() {\n\tcmd := exec.Command(\"go\", \"-C\", \"../tillr-z\", \"test\", \"./pkg\")\n\t_ = cmd\n}\n"
@@ -90,6 +92,7 @@ func TestGoEdgesParityRefusesUndeclaredChildGoBuild(t *testing.T) {
 }
 
 func TestGoEdgesRefusesABuildTargetThatIsNotAPackage(t *testing.T) {
+	t.Parallel()
 	root := writeEdgeFixture(t, map[string]string{
 		"tools/gate/go-test-edges.json": `{
   "github.com/mschulkind-oss/tillr-x/a": {"builds": ["github.com/mschulkind-oss/tillr-y", "github.com/mschulkind-oss/tillr-y/cmd/tool", "github.com/mschulkind-oss/tillr-y/onlytests", "example.com/other"]}
@@ -113,6 +116,7 @@ func TestGoEdgesRefusesABuildTargetThatIsNotAPackage(t *testing.T) {
 }
 
 func TestGoEdgesParityHoldsForTheRepository(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +134,7 @@ func TestGoEdgesParityHoldsForTheRepository(t *testing.T) {
 }
 
 func TestGoEdgesParityIgnoresSyntheticTestModules(t *testing.T) {
+	t.Parallel()
 	const syntheticBuild = "package a\nvar _ = \"TILLR_GATE_EDGE_INPUTS\"\nfunc f() {\n\tcmd := exec.Command(\"go\", \"test\", \"-C\", filepath.Join(repo, \"tools\", \"tillr-moda\", \"pkgbad\"), \".\")\n\t_ = cmd\n}\n"
 	root := writeEdgeFixture(t, map[string]string{
 		"tools/gate/go-test-edges.json": `{
