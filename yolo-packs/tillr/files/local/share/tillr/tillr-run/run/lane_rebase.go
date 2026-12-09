@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // LaneRebaseOptions configures an in-run `tillr-run lane-rebase` invocation.
@@ -62,6 +64,11 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		return LaneRebaseResult{}, Externalf("resolving real git binary: %v", err)
 	}
 
+	trunkRef, err := resolveLaneRebaseTrunkRef(worktree, laneDir)
+	if err != nil {
+		return LaneRebaseResult{}, err
+	}
+
 	tg, hasTG, err := readLaneTrunkGreenOptional(laneDir)
 	if err != nil {
 		return LaneRebaseResult{}, err
@@ -91,13 +98,13 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		}
 	}
 	if targetSHA == "" {
-		mainSHA, mainErr := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "refs/heads/main")
-		if mainErr != nil {
+		trunkSHA, trunkErr := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", trunkRef)
+		if trunkErr != nil {
 			if !hasTG && !hasTO {
-				return LaneRebaseResult{}, Externalf("no trunk-green.json or trunk-overlap.json found in %s and refs/heads/main could not be resolved: %v", laneDir, mainErr)
+				return LaneRebaseResult{}, Externalf("no trunk-green.json or trunk-overlap.json found in %s and %s could not be resolved: %v", laneDir, trunkRef, trunkErr)
 			}
 		} else {
-			targetSHA = mainSHA
+			targetSHA = trunkSHA
 		}
 	}
 	if targetSHA == "" {
@@ -137,7 +144,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		return LaneRebaseResult{}, err
 	}
 
-	rebaseFrom, err := validateTargetAndLineage(ctx, gitBin, worktree, effectiveBase, targetSHA)
+	rebaseFrom, err := validateTargetAndLineage(ctx, gitBin, worktree, trunkRef, effectiveBase, targetSHA)
 	if err != nil {
 		return LaneRebaseResult{}, err
 	}
@@ -561,12 +568,40 @@ func checkNoActiveRebase(ctx context.Context, gitBin, worktree string) error {
 	return nil
 }
 
-func validateTargetAndLineage(ctx context.Context, gitBin, worktree, effectiveBase, targetSHA string) (string, error) {
+func resolveLaneRebaseTrunkRef(worktree, laneDir string) (string, error) {
+	env := os.Environ()
+	repoRoot := ""
+	if commonDir := discoverGitCommonDir(worktree, env); commonDir != "" && filepath.Base(commonDir) == ".git" {
+		repoRoot = filepath.Dir(commonDir)
+	}
+	if repoRoot == "" {
+		if v := lookupEnvValue(env, "TILLR_REPO_ROOT"); v != "" {
+			if abs, err := filepath.Abs(v); err == nil {
+				repoRoot = abs
+			} else {
+				repoRoot = v
+			}
+		}
+	}
+	if repoRoot == "" && laneDir != "" {
+		repoRoot = triageRepoRoot(filepath.Dir(laneDir), env)
+	}
+	if repoRoot == "" {
+		return "refs/heads/" + settings.DefaultTrunkBranch, nil
+	}
+	cfg, err := settings.Read(repoRoot)
+	if err != nil {
+		return "", Externalf("reading repository settings in %s: %v", repoRoot, err)
+	}
+	return cfg.TrunkRef(), nil
+}
+
+func validateTargetAndLineage(ctx context.Context, gitBin, worktree, trunkRef, effectiveBase, targetSHA string) (string, error) {
 	if _, err := gitOut(ctx, gitBin, worktree, "cat-file", "-e", targetSHA+"^{commit}"); err != nil {
 		return "", Externalf("target_sha %s is not a valid commit in %s", targetSHA, worktree)
 	}
-	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", targetSHA, "refs/heads/main"); err != nil {
-		return "", Externalf("target_sha %s is not an ancestor of refs/heads/main", targetSHA)
+	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", targetSHA, trunkRef); err != nil {
+		return "", Externalf("target_sha %s is not an ancestor of %s", targetSHA, trunkRef)
 	}
 	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, targetSHA); err != nil {
 		return "", Externalf("effective base %s is not an ancestor of target_sha %s", shortSHA(effectiveBase), shortSHA(targetSHA))

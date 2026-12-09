@@ -494,3 +494,96 @@ func TestLaneRebaseAuthorizesTrunkOverlapJSON(t *testing.T) {
 		t.Fatalf("unexpected rebased-base.json: ok=%v err=%v rb=%+v", ok, err, rb)
 	}
 }
+
+func TestLaneRebaseConfiguredTrunkBranch(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "-b", "MS/dev")
+	runGit(t, root, "config", "user.name", "Test")
+	runGit(t, root, "config", "user.email", "test@example.com")
+
+	writeFile(t, filepath.Join(root, ".tillr.toml"), "[trunk]\nbranch = \"MS/dev\"\n")
+	writeFile(t, filepath.Join(root, "base.txt"), "base\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-m", "base on MS/dev")
+	baseSHA := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+
+	// Create a divergent refs/heads/main branch so target_sha on MS/dev is not an ancestor of refs/heads/main.
+	runGit(t, root, "checkout", "-b", "main", baseSHA)
+	writeFile(t, filepath.Join(root, "main-only.txt"), "main only\n")
+	runGit(t, root, "add", "main-only.txt")
+	runGit(t, root, "commit", "-m", "divergent main commit")
+	mainOnlySHA := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	runGit(t, root, "checkout", "MS/dev")
+
+	laneDir := filepath.Join(root, ".tillr", "lanes", "lane-1")
+	worktree := filepath.Join(laneDir, "worktree")
+	durableDir := filepath.Join(laneDir, "scratch", "run-1")
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "worktree", "add", "-b", "lane/item-1", worktree, baseSHA)
+	runGit(t, worktree, "config", "user.name", "Test")
+	runGit(t, worktree, "config", "user.email", "test@example.com")
+	writeFile(t, filepath.Join(laneDir, "base_sha"), baseSHA+"\n")
+	writeFile(t, filepath.Join(laneDir, "item_base_sha"), baseSHA+"\n")
+
+	// Worker commits on lane/item-1.
+	writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+	runGit(t, worktree, "add", "worker.txt")
+	runGit(t, worktree, "commit", "-m", "worker commit")
+
+	// Advance MS/dev (not an ancestor of refs/heads/main) and authorize via trunk-green.json.
+	writeFile(t, filepath.Join(root, "trunk1.txt"), "trunk1\n")
+	runGit(t, root, "add", "trunk1.txt")
+	runGit(t, root, "commit", "-m", "MS/dev advance 1")
+	target1 := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	writeTrunkGreenJSON(t, laneDir, baseSHA, target1, 1)
+
+	res, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: baseSHA,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase on configured trunk MS/dev: %v", err)
+	}
+	if res.Status != "rebased" || res.EffectiveBaseSHA != target1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// Without trunk-green.json, LaneRebase falls back to refs/heads/MS/dev (not refs/heads/main).
+	if err := os.Remove(filepath.Join(laneDir, "trunk-green.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "trunk2.txt"), "trunk2\n")
+	runGit(t, root, "add", "trunk2.txt")
+	runGit(t, root, "commit", "-m", "MS/dev advance 2")
+	target2 := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+
+	res2, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: baseSHA,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase fallback on MS/dev without trunk-green.json: %v", err)
+	}
+	if res2.Status != "rebased" || res2.EffectiveBaseSHA != target2 {
+		t.Fatalf("unexpected fallback result: %+v", res2)
+	}
+
+	// A commit on refs/heads/main (not on refs/heads/MS/dev) is rejected even if the candidate
+	// worktree edits .tillr.toml to claim branch = "main".
+	writeFile(t, filepath.Join(worktree, ".tillr.toml"), "[trunk]\nbranch = \"main\"\n")
+	writeTrunkGreenJSON(t, laneDir, baseSHA, mainOnlySHA, 2)
+	if _, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: baseSHA,
+	}); err == nil || !strings.Contains(err.Error(), "refs/heads/MS/dev") {
+		t.Fatalf("expected non-trunk refusal naming refs/heads/MS/dev, got %v", err)
+	}
+}
