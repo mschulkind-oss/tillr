@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr/scenario"
 )
@@ -70,7 +69,7 @@ func TestPlannedBuildHappy(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
 			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
@@ -91,7 +90,7 @@ func TestPlannedBuildHappy(t *testing.T) {
 	t.Run("plan-do-it-now", func(t *testing.T) {
 		t.Parallel()
 		acquireWorld(t)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 
 		variantPath := filepath.Join(bundleDir, "variant-do-it-now.json")
