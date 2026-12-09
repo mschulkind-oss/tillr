@@ -340,7 +340,7 @@ func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	finished := itemState == "closed" || itemState == drainmodel.StateLanded || itemState == "resolved-elsewhere"
+	finished := itemState == "closed" || itemState == drainmodel.StateLanded || itemState == "resolved-elsewhere" || itemState == "superseded"
 
 	rows, err := QueryEndedLaneRows(r, `SELECT run_id, outcome FROM node_runs WHERE item_id = ?`, itemID)
 	if err != nil {
@@ -373,7 +373,11 @@ func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, 
 			runRows.Close()
 			return false, err
 		}
-		if (state != run.StateExited && state != run.StateFailedToStart && state != run.StateTimedOut) || leasedRunIDs[runID] || activeRunIDs[runID] {
+		runActive := state != run.StateExited && state != run.StateFailedToStart && state != run.StateTimedOut
+		if finished && (state == run.StateInterrupted || state == run.StatePaused) {
+			runActive = false
+		}
+		if runActive || leasedRunIDs[runID] || activeRunIDs[runID] {
 			runRows.Close()
 			return true, nil
 		}

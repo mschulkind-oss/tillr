@@ -352,6 +352,14 @@ func isPrunableEndedArtifact(name string) bool {
 		name == BriefFile
 }
 
+func isTerminalItemState(def definition.Definition, kind, state string) bool {
+	return lifecycleFor(def, kind).IsFinished(state) || state == "superseded"
+}
+
+func isStaticTerminalState(state string) bool {
+	return state == StateLanded || state == "closed" || state == "resolved-elsewhere" || state == "superseded" || state == "removed"
+}
+
 func (l *Loop) hasCollectableDir(lane string) bool {
 	if _, err := os.Stat(l.laneTarget(lane)); err == nil {
 		return true
@@ -360,6 +368,19 @@ func (l *Loop) hasCollectableDir(lane string) bool {
 	for _, sub := range []string{"scratch", "durable"} {
 		if _, err := os.Stat(filepath.Join(dir, sub)); err == nil {
 			return true
+		}
+	}
+	if nodeEntries, err := os.ReadDir(filepath.Join(dir, "nodes")); err == nil {
+		for _, ne := range nodeEntries {
+			if !ne.IsDir() || strings.HasPrefix(ne.Name(), ".") {
+				continue
+			}
+			nodeDir := filepath.Join(dir, "nodes", ne.Name())
+			for _, sub := range []string{"worktree", "scratch", "durable"} {
+				if _, err := os.Stat(filepath.Join(nodeDir, sub)); err == nil {
+					return true
+				}
+			}
 		}
 	}
 	entries, err := os.ReadDir(dir)
@@ -457,13 +478,7 @@ func (l *Loop) deleteIdleItemLaneRow(ctx context.Context, lane string) (bool, er
 	return lanepool.DeleteIdleItemLaneRow(ctx, l.cfg.Store, lane)
 }
 
-func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate) error {
-	end := l.beginLaneStaging(c.lane)
-	defer end()
-	if err := l.restoreForkDelivery(ctx, c.lane, c.runID); err != nil {
-		return fmt.Errorf("restoring fork checkout before collection: %w", err)
-	}
-	worktree := l.laneTarget(c.lane)
+func (l *Loop) deleteWorktreeAtPath(ctx context.Context, worktree string) error {
 	if l.cfg.RemoveEndedDir != nil {
 		if err := l.cfg.RemoveEndedDir(worktree); err != nil {
 			return err
@@ -487,6 +502,72 @@ func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate
 		}
 		return nil
 	})
+}
+
+func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate) error {
+	end := l.beginLaneStaging(c.lane)
+	defer end()
+	if err := l.restoreForkDelivery(ctx, c.lane, c.runID); err != nil {
+		return fmt.Errorf("restoring fork checkout before collection: %w", err)
+	}
+	return l.deleteWorktreeAtPath(ctx, l.laneTarget(c.lane))
+}
+
+// collectItemNodeDirs removes per-node worktrees and scratch/durable subdirectories
+// under <laneDir>/nodes/<nodeKey>/, leaving any direct files under nodes/ untouched.
+func (l *Loop) collectItemNodeDirs(ctx context.Context, laneID, itemID, itemState string) ([]string, bool) {
+	nodesDir := filepath.Join(l.laneDirPath(laneID), "nodes")
+	nodeEntries, err := os.ReadDir(nodesDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			l.recordCollectionFailed(ctx, itemID, itemState, laneID, nodesDir, err)
+			return nil, false
+		}
+		return nil, true
+	}
+	var deleted []string
+	for _, ne := range nodeEntries {
+		if !ne.IsDir() || strings.HasPrefix(ne.Name(), ".") {
+			continue
+		}
+		nodeDir := filepath.Join(nodesDir, ne.Name())
+		if l.dirHasLiveChildProcess(nodeDir) {
+			continue
+		}
+		nodeWT := filepath.Join(nodeDir, "worktree")
+		if _, statErr := os.Stat(nodeWT); statErr == nil {
+			if err := l.deleteWorktreeAtPath(ctx, nodeWT); err != nil {
+				l.recordCollectionFailed(ctx, itemID, itemState, laneID, nodeWT, err)
+				return deleted, false
+			}
+			deleted = append(deleted, "nodes/"+ne.Name()+"/worktree")
+		}
+		for _, sub := range []string{"scratch", "durable"} {
+			subPath := filepath.Join(nodeDir, sub)
+			if _, statErr := os.Stat(subPath); os.IsNotExist(statErr) {
+				continue
+			} else if statErr != nil {
+				l.recordCollectionFailed(ctx, itemID, itemState, laneID, subPath, statErr)
+				return deleted, false
+			}
+			if err := preserveLaneScratchFiles(l.cfg.Root, subPath); err != nil {
+				l.recordCollectionFailed(ctx, itemID, itemState, laneID, subPath, err)
+				return deleted, false
+			}
+			if err := l.removeEndedDir(subPath); err != nil {
+				l.recordCollectionFailed(ctx, itemID, itemState, laneID, subPath, err)
+				return deleted, false
+			}
+			deleted = append(deleted, "nodes/"+ne.Name()+"/"+sub)
+		}
+		if rem, rErr := os.ReadDir(nodeDir); rErr == nil && len(rem) == 0 {
+			_ = os.Remove(nodeDir)
+		}
+	}
+	if rem, rErr := os.ReadDir(nodesDir); rErr == nil && len(rem) == 0 {
+		_ = os.Remove(nodesDir)
+	}
+	return deleted, true
 }
 
 func (l *Loop) recordCleanEndedLane(lane, runID string, epochBefore int, restored bool) {
@@ -838,7 +919,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 					if err != nil {
 						return err
 					}
-					if exists && !lifecycleFor(declared.Parsed, kind).IsFinished(state) {
+					if exists && !isTerminalItemState(declared.Parsed, kind, state) {
 						continue
 					}
 					if !exists {
@@ -875,7 +956,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if itemID == "" || runState == run.StatePaused {
+			if itemID == "" || runState == run.StateRunning {
 				continue
 			}
 			if err := loadDeclared(); err != nil {
@@ -885,7 +966,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if exists && !lifecycleFor(declared.Parsed, kind).IsFinished(state) {
+			if exists && !isTerminalItemState(declared.Parsed, kind, state) {
 				continue
 			}
 			if !exists {
@@ -953,6 +1034,14 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			if err := qpRows.Scan(&id); err != nil {
 				qpRows.Close()
 				return err
+			}
+			state, kind, exists, err := lookupItem(id)
+			if err != nil {
+				qpRows.Close()
+				return err
+			}
+			if !exists || (declaredLoaded && isTerminalItemState(declared.Parsed, kind, state)) || isStaticTerminalState(state) {
+				continue
 			}
 			busyItems[id] = true
 		}
@@ -1123,6 +1212,11 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		}
 		deleted = append(deleted, sub)
 	}
+	nodeDeleted, ok := l.collectItemNodeDirs(ctx, c.lane, c.itemID, c.itemState)
+	if !ok {
+		return
+	}
+	deleted = append(deleted, nodeDeleted...)
 	entries, err := os.ReadDir(itemDir)
 	if err != nil && !os.IsNotExist(err) {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, err)

@@ -280,15 +280,24 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			roRows.Close()
 
-			qpRows, err := l.queryEndedLaneRows(r, `SELECT item_id FROM quota_pauses`)
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			declaredDef = declared.Parsed
+
+			qpRows, err := l.queryEndedLaneRows(r, `SELECT qp.item_id, COALESCE(i.state, '') FROM quota_pauses qp LEFT JOIN items i ON i.item_id = qp.item_id`)
 			if err != nil {
 				return err
 			}
 			for qpRows.Next() {
-				var id string
-				if err := qpRows.Scan(&id); err != nil {
+				var id, state string
+				if err := qpRows.Scan(&id, &state); err != nil {
 					qpRows.Close()
 					return err
+				}
+				if state == "" || declaredDef.IsFinished(state) || isStaticTerminalState(state) {
+					continue
 				}
 				busyItems[id] = true
 				inUse[id] = true
@@ -298,12 +307,6 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				return err
 			}
 			qpRows.Close()
-
-			declared, err := definition.ForReader(r)
-			if err != nil {
-				return err
-			}
-			declaredDef = declared.Parsed
 			return nil
 		})
 		if err != nil {
@@ -411,7 +414,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					return itemErr
 				}
 				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
-				if waitReason == "" && lifecycleFor(declaredDef, kind).IsFinished(state) && state != StateLanded {
+				if waitReason == "" && isTerminalItemState(declaredDef, kind, state) && state != StateLanded {
 					waitReason = "ended-item"
 				}
 				poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
@@ -481,9 +484,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				if err != nil {
 					return err
 				}
-				if lifecycleFor(declaredDef, kind).IsFinished(state) && state != StateLanded {
-					return nil // ended item: handled by reclaimEndedItemLanes
-				}
+				terminal := isTerminalItemState(declaredDef, kind, state)
 
 				// Determine latest run and last activity timestamp for LRU ordering.
 				var latestRunID string
@@ -500,7 +501,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					lastActive = startedAt
 				}
 
-				if !lifecycleFor(declaredDef, kind).IsFinished(state) &&
+				if !terminal &&
 					l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
 					inUse[laneID] = true
 					for _, ps := range itemScratchByLane[laneID] {
@@ -522,7 +523,12 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					}
 					return nil
 				}
-				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+				waitReason := ""
+				if terminal && state != StateLanded {
+					waitReason = "ended-item"
+				} else {
+					waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+				}
 				idleMeta[laneID] = idleWorktreeCandidate{
 					laneID:       laneID,
 					itemID:       itemID,
@@ -580,7 +586,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		var lruCands []idleWorktreeCandidate
 		for laneID, meta := range idleMeta {
 			usage, ok := snap.Items[laneID]
-			if !ok || (!usage.HasWorktree && usage.ScratchBytes == 0) {
+			if !ok || (!usage.HasWorktree && usage.ScratchBytes == 0 && !(isStaticTerminalState(meta.itemState) && usage.TotalBytes > 0)) {
 				continue
 			}
 			meta.hasWorktree = usage.HasWorktree
@@ -702,7 +708,7 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 			return ""
 		}
 	}
-	if state == StateBlocked {
+	if state == StateBlocked || state == "parked" {
 		return "wait-owner"
 	}
 
@@ -745,7 +751,7 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 				return "wait-item"
 			}
 			rule := holdrules.For(dec.Reason)
-			if rule.Class == "needs you" {
+			if rule.Class == "needs you" || rule.Class == "parked" {
 				return "wait-owner"
 			}
 		}
@@ -854,12 +860,14 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 		} else {
 			itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 		}
+		itemTerminal := false
 		if itemErr == nil {
 			declared, decErr := definition.ForReader(r)
 			if decErr != nil {
 				return decErr
 			}
-			if !lifecycleFor(declared.Parsed, kind).IsFinished(state) &&
+			itemTerminal = isTerminalItemState(declared.Parsed, kind, state)
+			if !itemTerminal &&
 				l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
 				inUse = true
 				return nil
@@ -875,12 +883,14 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 			inUse = true
 			return nil
 		}
-		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM quota_pauses WHERE item_id = ?`, itemID).Scan(&count); err != nil {
-			return err
-		}
-		if count > 0 {
-			inUse = true
-			return nil
+		if !itemTerminal {
+			if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM quota_pauses WHERE item_id = ?`, itemID).Scan(&count); err != nil {
+				return err
+			}
+			if count > 0 {
+				inUse = true
+				return nil
+			}
 		}
 		live, err := itemHasLiveOrInterruptedNode(r, itemID, leasedRunIDs, activeRunIDs)
 		if err != nil {
@@ -980,6 +990,7 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 			return false
 		}
 	}
+	terminal := isStaticTerminalState(c.itemState)
 	var deleted []string
 	target := l.laneTarget(c.laneID)
 	if _, statErr := os.Stat(target); statErr == nil {
@@ -990,18 +1001,21 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 		}
 		head, err := l.revParse(ctx, target, "HEAD")
 		if err != nil || head == "" {
-			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("reading lane head: %v", err))
-			return false
-		}
-		repo := l.lanePinRepository(c.laneID)
-		if err := writeItemPin(ctx, l.git, repo, c.itemID, head); err != nil {
-			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning item branch head: %w", err))
-			return false
-		}
-		if saved && c.latestRunID != "" {
-			if err := l.pinLane(ctx, c.laneID, c.itemID, c.latestRunID, head); err != nil {
-				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning lane head: %w", err))
+			if !terminal {
+				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("reading lane head: %v", err))
 				return false
+			}
+		} else {
+			repo := l.lanePinRepository(c.laneID)
+			if err := writeItemPin(ctx, l.git, repo, c.itemID, head); err != nil {
+				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning item branch head: %w", err))
+				return false
+			}
+			if saved && c.latestRunID != "" {
+				if err := l.pinLane(ctx, c.laneID, c.itemID, c.latestRunID, head); err != nil {
+					l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning lane head: %w", err))
+					return false
+				}
 			}
 		}
 		l.noteLaneWrite(c.laneID)
@@ -1033,9 +1047,53 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 		}
 		deleted = append(deleted, sub)
 	}
+	nodeDeleted, ok := l.collectItemNodeDirs(ctx, c.laneID, c.itemID, c.itemState)
+	if !ok {
+		return false
+	}
+	deleted = append(deleted, nodeDeleted...)
+	if terminal {
+		if entries, err := os.ReadDir(itemDir); err == nil {
+			var removedLog, removedReport, removedBrief bool
+			for _, entry := range entries {
+				if entry.IsDir() || !isPrunableEndedArtifact(entry.Name()) {
+					continue
+				}
+				artifactPath := filepath.Join(itemDir, entry.Name())
+				if rmErr := os.Remove(artifactPath); rmErr != nil && !os.IsNotExist(rmErr) {
+					l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, artifactPath, rmErr)
+					return false
+				}
+				switch {
+				case strings.HasPrefix(entry.Name(), "run-") && strings.HasSuffix(entry.Name(), ".log"):
+					removedLog = true
+				case strings.HasSuffix(entry.Name(), ".report.md"):
+					removedReport = true
+				case entry.Name() == BriefFile:
+					removedBrief = true
+				}
+			}
+			if removedLog {
+				deleted = append(deleted, "logs")
+			}
+			if removedReport {
+				deleted = append(deleted, "reports")
+			}
+			if removedBrief {
+				deleted = append(deleted, "brief")
+			}
+		}
+	}
 	if _, err := l.deleteIdleItemLaneRow(ctx, c.laneID); err != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, itemDir, fmt.Errorf("deleting idle lane row: %w", err))
 		return false
+	}
+	if terminal {
+		if rem, err := os.ReadDir(itemDir); err == nil && len(rem) == 0 {
+			if rmErr := os.Remove(itemDir); rmErr == nil {
+				deleted = append(deleted, "lane-dir")
+			}
+		}
 	}
 	if len(deleted) > 0 {
 		l.recordIdleWorktreeCollected(ctx, c.itemID, c.laneID, c.waitReason, deleted, c.bytes)
@@ -1115,7 +1173,19 @@ func (l *Loop) isEndedRunScratchCollectable(r *store.Reader, runID string, lease
 		return false, false, "", "", 0, runErr
 	}
 	if runState != run.StateExited && runState != run.StateFailedToStart && runState != run.StateTimedOut {
-		return false, false, "", "", 0, nil
+		if runState != run.StateInterrupted && runState != run.StatePaused {
+			return false, false, "", "", 0, nil
+		}
+		if itemID != "" {
+			var state string
+			if err := l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state); err == nil {
+				if !isStaticTerminalState(state) {
+					return false, false, "", "", 0, nil
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return false, false, "", "", 0, err
+			}
+		}
 	}
 	var liveNodeRuns int
 	if err := l.queryEndedLaneRow(r,

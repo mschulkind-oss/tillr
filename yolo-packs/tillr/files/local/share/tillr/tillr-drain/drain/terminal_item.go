@@ -294,6 +294,7 @@ func (l *Loop) settleTerminalItem(ctx context.Context, work *pendingWork, found 
 	if err != nil {
 		return err
 	}
+	l.signalGCWake()
 	l.reportf("loop: %s\n", body.Detail)
 	return nil
 }

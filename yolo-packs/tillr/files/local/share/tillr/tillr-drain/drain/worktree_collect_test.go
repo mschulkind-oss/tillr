@@ -829,3 +829,124 @@ func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.
 		t.Fatalf("snap.OnDisk = %d, want 1", snap.OnDisk)
 	}
 }
+
+func TestWorktreeCollectReclaimsTerminalWithInterruptedRunsAndClearsOvershoot(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	// Stage 4 items:
+	// 1. item-landed: landed (unproven), with a historical interrupted run, large scratch,
+	//    and a per-node worktree + scratch under nodes/build-1/.
+	// 2. item-closed: closed, with a historical paused run and stale quota_pauses row.
+	// 3. item-parked: in-queue with an icebox (parked) hold decision.
+	// 4. item-leased: actively leased worktree that must NEVER be reclaimed.
+	dirLanded, wtLanded, scLanded, _, _ := stageFixtureItemDir(t, f, "item-landed", "run-landed-2")
+	_, wtClosed, scClosed, _, _ := stageFixtureItemDir(t, f, "item-closed", "run-closed-2")
+	_, wtParked, scParked, _, _ := stageFixtureItemDir(t, f, "item-parked", "run-parked-1")
+	_, wtLeased, scLeased, _, _ := stageFixtureItemDir(t, f, "item-leased", "run-leased-1")
+
+	// Add a per-node git worktree and per-node scratch under item-landed/nodes/build-1/.
+	nodeDir := filepath.Join(dirLanded, "nodes", "build-1")
+	nodeWT := filepath.Join(nodeDir, "worktree")
+	nodeScratch := filepath.Join(nodeDir, "scratch", "run-landed-1")
+	if err := os.MkdirAll(nodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "worktree", "add", "--detach", nodeWT, "HEAD")
+	writeCollectFile(t, filepath.Join(nodeScratch, "node.bin"), strings.Repeat("n", 32*1024))
+	writeCollectFile(t, filepath.Join(scLanded, "landed.bin"), strings.Repeat("l", 64*1024))
+
+	now := time.Now().UnixMilli()
+	parkedPayload, err := json.Marshal(Decision{ItemID: "item-parked", Action: ActionHold, Reason: "icebox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// item-landed: landed + historical interrupted run from attempt 1.
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-landed'`, StateLanded); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES('run-landed-1','item-landed','item-landed','fixture',?,?,?,1)`,
+			run.StateInterrupted, now-40000, now-35000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-landed',0,'build','run-landed-1','interrupted')`); err != nil {
+			return err
+		}
+
+		// item-closed: closed + historical paused run + stale quota_pauses row.
+		if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-closed'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES('run-closed-1','item-closed','item-closed','fixture',?,?,?,1)`,
+			run.StatePaused, now-50000, 0); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO quota_pauses(run_id,item_id,lane_id,backend,state,paused_at) VALUES('run-closed-1','item-closed','item-closed','fixture','waiting',?)`, now); err != nil {
+			return err
+		}
+
+		// item-parked: icebox hold decision.
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?,?,'item','item-parked',?)`,
+			now, DecisionKind, string(parkedPayload)); err != nil {
+			return err
+		}
+
+		// item-leased: actively leased.
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-leased-1' WHERE lane_id='item-leased'`); err != nil {
+			return err
+		}
+		return nil
+	})
+
+	// Measure the leased item's size so we set a budget that is above the leased item alone
+	// but well below the total with item-landed's scratch + node worktree.
+	leasedSnap, err := worktreebudget.MeasureLaneRoot(f.laneRoot, map[string]bool{"item-leased": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leasedBytes := leasedSnap.Items["item-leased"].TotalBytes
+	budget := leasedBytes + 16*1024
+	if leasedSnap.TotalBytes <= budget {
+		t.Fatalf("test setup error: total %d should exceed budget %d", leasedSnap.TotalBytes, budget)
+	}
+	l.cfg.WorktreeDiskBudgetOverride = budget
+
+	// Seed an active overshoot so clearing it emits drain.worktree-budget-overshoot-cleared.
+	l.endedLanes.lastOvershoot = `{"total_bytes":999999}`
+
+	l.runWorktreeCollection(ctx)
+
+	// Terminal (landed, closed) and parked unleased worktrees/scratch/nodes must be reclaimed.
+	for _, gone := range []string{wtLanded, scLanded, nodeWT, nodeScratch, wtClosed, scClosed, wtParked, scParked} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be reclaimed, stat err=%v", gone, err)
+		}
+	}
+	// Active/leased worktree and scratch must NEVER be reclaimed.
+	for _, kept := range []string{wtLeased, scLeased} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("leased item %s must not be reclaimed: %v", kept, err)
+		}
+	}
+
+	snap := l.cachedWorktreeSnapshot()
+	if snap == nil {
+		t.Fatalf("expected cached worktree snapshot")
+	}
+	if snap.TotalBytes > budget {
+		t.Fatalf("snap.TotalBytes = %d, want <= %d after reclamation", snap.TotalBytes, budget)
+	}
+	if snap.OnDisk != 1 || snap.InUse != 1 || snap.Idle != 0 {
+		t.Fatalf("unexpected snapshot counts after reclamation: OnDisk=%d InUse=%d Idle=%d", snap.OnDisk, snap.InUse, snap.Idle)
+	}
+
+	var clearedCount int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, worktreeBudgetOvershootClearedKind).Scan(&clearedCount)
+	})
+	if clearedCount != 1 {
+		t.Fatalf("overshoot-cleared event count = %d, want 1", clearedCount)
+	}
+}

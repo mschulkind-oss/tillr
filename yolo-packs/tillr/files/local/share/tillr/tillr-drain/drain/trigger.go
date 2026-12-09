@@ -161,6 +161,7 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 			case notify.TopicProofGreen:
 				l.signalLandWake()
 				l.signalTrunkProofWake()
+				l.signalGCWake()
 				signalWake(tn.wake)
 			case notify.TopicDocsChanged:
 				l.signalSyncWake()
