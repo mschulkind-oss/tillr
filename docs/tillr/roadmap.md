@@ -526,13 +526,15 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
-- [Prevent `item-state landed` from overwriting post-land sync promotion to `plan` seat](../design/post-land-sync-design-promotion.md)
-  ([build plan](../design/post-land-sync-design-promotion-plan.md)): invalidates `l.syncedSHA`
-  under `l.actors.SyncMu` before `l.refreshDocuments` in `Loop.syncPostLanding` (and calls
+- [Prevent `item-state landed` from overwriting post-land sync promotion to `plan` seat](../reference/post-land-sync-design-promotion.md):
+  built on `main` (`21fc4c3f` under designer's decisions
+  [`D-PLS1`](../reference/post-land-sync-design-promotion.md#D-PLS1)–[`D-PLS3`](../reference/post-land-sync-design-promotion.md#D-PLS3),
+  which the owner may overturn) and graduated to `CURRENT`. Invalidates `l.syncedSHA` under
+  `l.actors.SyncMu` before `l.refreshDocuments` in `Loop.syncPostLanding` (and calls
   `syncPostLanding` in `Loop.recoverJudgePublication`) so a concurrent `startSyncActor` pass at
   `trunkAfter` cannot suppress post-land reconciliation after `completeItem` runs
   `item-state landed`, leaving mirrored `item-design-*` items immediately dispatchable in
-  `state=in-queue`, `seat=plan` (`pls1`, zero open-question waits).
+  `state=in-queue`, `seat=plan`.
 
 - [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor (TILLR-8)](../design/detached-gate-abs-paths.md)
   ([build plan](../design/detached-gate-abs-paths-plan.md)): normalizes `--root` and resolved
