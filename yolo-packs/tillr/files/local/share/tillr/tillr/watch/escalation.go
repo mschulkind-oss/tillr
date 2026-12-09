@@ -140,13 +140,22 @@ func isEscalateRule(r Rule) bool {
 	return r.Delivery.Remediation == ""
 }
 
+var whaleOwnerHandles = []string{"operator-session", "whale"}
+
 func (e Evaluator) isWhaleAttached(rd StateQuerier) bool {
 	if e.OwnerAttached != nil {
-		return e.OwnerAttached("operator-session")
+		for _, owner := range whaleOwnerHandles {
+			if e.OwnerAttached(owner) {
+				return true
+			}
+		}
+		return false
 	}
 	if e.Store != nil {
-		if isOwnerAttachedLock(e.Store.Path(), "operator-session") {
-			return true
+		for _, owner := range whaleOwnerHandles {
+			if isOwnerAttachedLock(e.Store.Path(), owner) {
+				return true
+			}
 		}
 	}
 	t := noticeTables(rd)
@@ -154,9 +163,9 @@ func (e Evaluator) isWhaleAttached(rd StateQuerier) bool {
 	if err != nil || !hasDelivery {
 		return false
 	}
-	var waitingSince sql.NullInt64
-	err = rd.QueryRow(`SELECT waiting_since FROM `+t.Delivery+` WHERE owner_handle=?`, "operator-session").Scan(&waitingSince)
-	return err == nil && waitingSince.Valid && waitingSince.Int64 > 0
+	var attached bool
+	err = rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM ` + t.Delivery + ` WHERE owner_handle IN ('operator-session', 'whale') AND waiting_since IS NOT NULL AND waiting_since > 0)`).Scan(&attached)
+	return err == nil && attached
 }
 
 func isOwnerAttachedLock(storePath, owner string) bool {
@@ -383,6 +392,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 	hasAcked, _ := alertEpisodesHasColumn(rd, "acked_at")
 	hasInv, _ := alertEpisodesHasColumn(rd, "investigated_at")
 	hasTrack, _ := alertEpisodesHasColumn(rd, "tracking_item_id")
+	hasSettlement, _ := alertEpisodesHasColumn(rd, "settlement_state")
 
 	rungExpr := "0"
 	if hasRungCol {
@@ -412,6 +422,10 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 	if hasEscTable {
 		rung2Expr = "COALESCE((SELECT ae.escalated_at FROM alert_escalations ae WHERE ae.alert_id = a.alert_id AND ae.rung = 2), 0)"
 	}
+	settlementClause := ""
+	if hasSettlement {
+		settlementClause = " AND COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') != 'settled'"
+	}
 
 	ruleIDArgs := make([]any, 0, len(escalateRules))
 	for id := range escalateRules {
@@ -423,7 +437,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 		a.opened_at, a.last_observed_at, `+ackedExpr+`, `+invExpr+`, `+trackExpr+`,
 		`+escToExpr+`, `+rungExpr+`, `+varsExpr+`, a.bundle_json, `+rung2Expr+`
 		FROM alert_episodes a
-		WHERE a.state != 'resolved' AND a.rule_id IN (`+ruleIDPlaceholders+`)
+		WHERE a.state != 'resolved'`+settlementClause+` AND a.rule_id IN (`+ruleIDPlaceholders+`)
 		ORDER BY a.opened_at, a.alert_id`, ruleIDArgs...)
 	if err != nil {
 		return nil, err

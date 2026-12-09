@@ -203,8 +203,8 @@ type Evaluator struct {
 	FixStallAfter time.Duration
 	UnqueuedGrace time.Duration
 
-	// OwnerAttached reports whether an owner handle (such as "operator-session")
-	// is currently attached. When nil, attachment is checked from flock/delivery state.
+	// OwnerAttached reports whether an owner handle (such as "operator-session"
+	// or "whale") is currently attached. When nil, attachment is checked from flock/delivery state.
 	OwnerAttached func(owner string) bool
 	// OwnerNotifier dispatches Rung 3 owner notifications after commit. When nil,
 	// Store-backed evaluators use notify.DispatchOwnerEscalation.

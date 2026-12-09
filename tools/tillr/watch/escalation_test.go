@@ -481,3 +481,267 @@ func TestEscalationRung3BoundsIdempotencyAndReopenReset(t *testing.T) {
 		t.Fatalf("expected 3 escalated events after reopen (rung 2, rung 3, reopened rung 2), got %d", escCount)
 	}
 }
+
+func testProofLagRule(t *testing.T) Rule {
+	t.Helper()
+	return Rule{
+		ID:       "trunk-proof-lag",
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"drain.heavy-progress"}},
+		When: When{
+			GroupBy:   "global",
+			Pattern:   PredicateMatch,
+			Match:     mustExpr(t, `event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"`),
+			Threshold: 1,
+			Window:    4 * time.Hour,
+		},
+		Guidance: Guidance{Summary: "Trunk proof lag"},
+		Delivery: Delivery{Remediation: RemediationEscalate, Receiver: "operator-session"},
+		Enabled:  true,
+	}
+}
+
+func TestEscalationSkipsSettledAlert(t *testing.T) {
+	ctx := context.Background()
+	s := setupEscalationStore(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	var dispatched []notify.OwnerEscalationNotice
+	eval := &Evaluator{
+		Store:         s,
+		Rules:         []Rule{testProofLagRule(t)},
+		Clock:         func() time.Time { return now },
+		OwnerAttached: func(string) bool { return false },
+		OwnerNotifier: func(_ context.Context, n notify.OwnerEscalationNotice) error {
+			dispatched = append(dispatched, n)
+			return nil
+		},
+	}
+	if _, err := eval.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	appendEscalationEvent(t, s, "drain.heavy-progress", "trunk", "main", map[string]any{"phase": "ended", "outcome": "red"}, now)
+
+	// Open and promote to Rung 2.
+	if _, err := eval.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var alertID string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id = 'trunk-proof-lag'`).Scan(&alertID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Whale investigates and settles the open alert with external-fix.
+	now = now.Add(5 * time.Minute)
+	if err := eval.Investigate(ctx, alertID, "whale", "external trunk fix applied", "observed green on upstream"); err != nil {
+		t.Fatalf("Investigate: %v", err)
+	}
+	if err := eval.Settle(ctx, alertID, SettleOptions{
+		By:      "whale",
+		Outcome: OutcomeExternalFix,
+		Ref:     "upstream@abc123",
+		Reason:  "fixed externally",
+	}); err != nil {
+		t.Fatalf("Settle: %v", err)
+	}
+
+	// Advance past DefaultTrunkRedOwnerBound (2h) with no whale attached.
+	// Settled alert must NOT escalate to Rung 3 / owner.
+	now = now.Add(DefaultTrunkRedOwnerBound + time.Minute)
+	if _, err := eval.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(dispatched) != 0 {
+		t.Fatalf("expected 0 owner escalation notices for settled alert, got %d: %+v", len(dispatched), dispatched)
+	}
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var state, settlement, escTo string
+		var rung, escCount int
+		if err := rd.QueryRow(`SELECT state, settlement_state, COALESCE(escalated_to, ''), COALESCE(escalation_rung, 0) FROM alert_episodes WHERE alert_id = ?`, alertID).
+			Scan(&state, &settlement, &escTo, &rung); err != nil {
+			return err
+		}
+		if state == "resolved" {
+			t.Fatalf("expected episode to remain open while settled, got state=%q", state)
+		}
+		if settlement != "settled" {
+			t.Fatalf("expected settlement_state=settled, got %q", settlement)
+		}
+		if rung != 2 || escTo != "operator-session" {
+			t.Fatalf("settled alert must stay at rung=2 escalated_to=operator-session, got rung=%d escalated_to=%q", rung, escTo)
+		}
+		if err := rd.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, escalatedKind, alertID).Scan(&escCount); err != nil {
+			return err
+		}
+		if escCount != 1 {
+			t.Fatalf("expected only 1 escalated event (initial rung 2), got %d", escCount)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEscalationWhaleAttachedRecognizesWhaleOwner(t *testing.T) {
+	t.Run("delivery-cursor-whale-prevents-no-whale-attached", func(t *testing.T) {
+		ctx := context.Background()
+		s := setupEscalationStore(t)
+		now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+		var dispatched []notify.OwnerEscalationNotice
+		eval := &Evaluator{
+			Store: s,
+			Rules: []Rule{testProofLagRule(t)},
+			Clock: func() time.Time { return now },
+			OwnerNotifier: func(_ context.Context, n notify.OwnerEscalationNotice) error {
+				dispatched = append(dispatched, n)
+				return nil
+			},
+		}
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Attach a live `tillr-watch wait --owner whale` consumer via BeginWait.
+		waitStart, err := eval.BeginWait(ctx, "whale")
+		if err != nil {
+			t.Fatalf("BeginWait(whale): %v", err)
+		}
+
+		appendEscalationEvent(t, s, "drain.heavy-progress", "trunk", "main", map[string]any{"phase": "ended", "outcome": "red"}, now)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var alertID string
+		if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id = 'trunk-proof-lag'`).Scan(&alertID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Investigate so zeroProgress is false, leaving only !whaleAttached as a potential Rung 3 trigger.
+		now = now.Add(5 * time.Minute)
+		if err := eval.Investigate(ctx, alertID, "whale", "investigating lag", "checking proof run"); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+
+		// Past DefaultTrunkRedOwnerBound (2h): whale is attached, so must NOT escalate to Rung 3.
+		now = now.Add(DefaultTrunkRedOwnerBound + time.Minute)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(dispatched) != 0 {
+			t.Fatalf("expected 0 owner notices while --owner whale is attached, got %d: %+v", len(dispatched), dispatched)
+		}
+
+		// Detach whale: now Rung 3 escalation with :no-whale-attached should fire.
+		if err := eval.EndWait(ctx, "whale", waitStart); err != nil {
+			t.Fatalf("EndWait(whale): %v", err)
+		}
+		now = now.Add(time.Minute)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(dispatched) != 1 {
+			t.Fatalf("expected 1 owner notice after whale detached, got %d", len(dispatched))
+		}
+		if dispatched[0].Reason != "trunk-red-owner-bound-exceeded:no-whale-attached" {
+			t.Fatalf("reason = %q, want trunk-red-owner-bound-exceeded:no-whale-attached", dispatched[0].Reason)
+		}
+	})
+
+	t.Run("owner-attached-hook-whale", func(t *testing.T) {
+		ctx := context.Background()
+		s := setupEscalationStore(t)
+		now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+		var dispatched []notify.OwnerEscalationNotice
+		eval := &Evaluator{
+			Store:         s,
+			Rules:         []Rule{testProofLagRule(t)},
+			Clock:         func() time.Time { return now },
+			OwnerAttached: func(owner string) bool { return owner == "whale" },
+			OwnerNotifier: func(_ context.Context, n notify.OwnerEscalationNotice) error {
+				dispatched = append(dispatched, n)
+				return nil
+			},
+		}
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		appendEscalationEvent(t, s, "drain.heavy-progress", "trunk", "main", map[string]any{"phase": "ended", "outcome": "red"}, now)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var alertID string
+		if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id = 'trunk-proof-lag'`).Scan(&alertID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+		if err := eval.Investigate(ctx, alertID, "whale", "investigating lag", "checking proof run"); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+
+		now = now.Add(DefaultTrunkRedOwnerBound + time.Minute)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(dispatched) != 0 {
+			t.Fatalf("expected 0 owner notices when OwnerAttached(whale)=true, got %d: %+v", len(dispatched), dispatched)
+		}
+	})
+
+	t.Run("triage-owner-does-not-count-as-whale", func(t *testing.T) {
+		ctx := context.Background()
+		s := setupEscalationStore(t)
+		now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+		var dispatched []notify.OwnerEscalationNotice
+		eval := &Evaluator{
+			Store: s,
+			Rules: []Rule{testProofLagRule(t)},
+			Clock: func() time.Time { return now },
+			OwnerNotifier: func(_ context.Context, n notify.OwnerEscalationNotice) error {
+				dispatched = append(dispatched, n)
+				return nil
+			},
+		}
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eval.BeginWait(ctx, "tillr-triage"); err != nil {
+			t.Fatalf("BeginWait(tillr-triage): %v", err)
+		}
+		appendEscalationEvent(t, s, "drain.heavy-progress", "trunk", "main", map[string]any{"phase": "ended", "outcome": "red"}, now)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var alertID string
+		if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id = 'trunk-proof-lag'`).Scan(&alertID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+		if err := eval.Investigate(ctx, alertID, "whale", "investigating lag", "checking proof run"); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+
+		now = now.Add(DefaultTrunkRedOwnerBound + time.Minute)
+		if _, err := eval.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(dispatched) != 1 {
+			t.Fatalf("expected 1 owner notice when only tillr-triage is attached, got %d", len(dispatched))
+		}
+		if dispatched[0].Reason != "trunk-red-owner-bound-exceeded:no-whale-attached" {
+			t.Fatalf("reason = %q, want trunk-red-owner-bound-exceeded:no-whale-attached", dispatched[0].Reason)
+		}
+	})
+}
