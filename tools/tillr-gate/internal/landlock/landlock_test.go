@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,14 +27,18 @@ func TestLandlockABIVersionAndPolicyRoundTrip(t *testing.T) {
 	}
 	dir := t.TempDir()
 	polPath := filepath.Join(dir, "policy.json")
+	scratch := filepath.Join(dir, "scratch")
+	goCache := filepath.Join(dir, "gocache")
+	exe := filepath.Join(dir, "tillr-gate")
 	pol := BuildPolicy(PolicyOptions{
 		RepoRoot:         dir,
 		PackageDirs:      []string{"mod/pkg"},
 		ModuleRoots:      []string{"mod"},
 		ReadPaths:        []string{"docs/guide.md"},
 		BuildDirs:        []string{"mod/cmd/tool"},
-		ScratchDir:       filepath.Join(dir, "scratch"),
-		GoCacheDir:       filepath.Join(dir, "gocache"),
+		ScratchDir:       scratch,
+		GoCacheDir:       goCache,
+		ExePath:          exe,
 		AllowLoopbackTCP: true,
 	})
 	if err := WritePolicy(polPath, pol); err != nil {
@@ -43,8 +48,18 @@ func TestLandlockABIVersionAndPolicyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadPolicy: %v", err)
 	}
-	if !got.AllowLoopbackTCP || len(got.ReadWrite) < 2 || len(got.ReadOnly) == 0 {
+	if !got.AllowLoopbackTCP || !slices.Contains(got.ReadWrite, scratch) || len(got.ReadOnly) == 0 {
 		t.Fatalf("unexpected round-trip policy: %+v", got)
+	}
+	if slices.Contains(got.ReadWrite, goCache) || !slices.Contains(got.ReadOnly, goCache) {
+		t.Fatalf("GoCacheDir must be ReadOnly (never ReadWrite): rw=%v ro=%v", got.ReadWrite, got.ReadOnly)
+	}
+	wantPrivate := filepath.Join(scratch, "go-cache")
+	if got.ChildEnv["GOCACHE"] != wantPrivate {
+		t.Fatalf("round-trip ChildEnv[GOCACHE] = %q, want %q", got.ChildEnv["GOCACHE"], wantPrivate)
+	}
+	if got.ChildEnv["GOCACHEPROG"] != QuotedGoCacheOverlayCommand(exe, goCache, wantPrivate) {
+		t.Fatalf("round-trip ChildEnv[GOCACHEPROG] = %q", got.ChildEnv["GOCACHEPROG"])
 	}
 }
 
@@ -140,6 +155,11 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 			if !errors.Is(err, syscall.EACCES) {
 				t.Fatalf("expected EACCES for non-loopback TCP dial, got: %v", err)
 			}
+		case "gocache_write_denied":
+			err := os.WriteFile(filepath.Join(os.Getenv("PROBE_GOCACHE"), "poison-d"), []byte("x"), 0o644)
+			if !errors.Is(err, syscall.EACCES) {
+				t.Fatalf("expected EACCES writing to shared GoCacheDir, got: %v", err)
+			}
 		default:
 			t.Fatalf("unknown probe %q", probe)
 		}
@@ -148,10 +168,11 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 
 	root := t.TempDir()
 	scratch := filepath.Join(root, "scratch")
+	goCache := filepath.Join(root, "gocache")
 	pkgDir := filepath.Join(root, "mod", "pkg")
 	allowedDir := filepath.Join(root, "shared")
 	deniedDir := filepath.Join(root, "secret")
-	for _, d := range []string{scratch, pkgDir, allowedDir, deniedDir} {
+	for _, d := range []string{scratch, goCache, pkgDir, allowedDir, deniedDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -174,6 +195,7 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 		PackageDirs:      []string{"mod/pkg", wd},
 		ReadPaths:        []string{"shared/allowed.txt"},
 		ScratchDir:       scratch,
+		GoCacheDir:       goCache,
 		AllowLoopbackTCP: true,
 	})
 	polPath := filepath.Join(scratch, "policy.json")
@@ -186,7 +208,7 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, probe := range []string{"allowed_read", "undeclared_read", "dev_full", "loopback_httptest", "unix_socket", "non_loopback_tcp"} {
+	for _, probe := range []string{"allowed_read", "undeclared_read", "dev_full", "loopback_httptest", "unix_socket", "non_loopback_tcp", "gocache_write_denied"} {
 		t.Run(probe, func(t *testing.T) {
 			cmd := exec.Command(exe, "-test.run=^TestLandlockEnforcesFilesystemAndNetworkBoundaries$")
 			cmd.Env = append(os.Environ(),
@@ -195,6 +217,7 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 				"PROBE_ALLOWED_FILE="+allowedFile,
 				"PROBE_DENIED_FILE="+deniedFile,
 				"PROBE_SCRATCH="+scratch,
+				"PROBE_GOCACHE="+goCache,
 			)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
@@ -204,5 +227,28 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 				t.Fatalf("probe %s failed: %v\n%s", probe, err, string(out))
 			}
 		})
+	}
+}
+
+func TestMergeChildEnvReplacesInPlaceWithoutDuplicates(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"GOCACHE=/shared/cache",
+		"GOCACHE=/duplicate/cache",
+		"GOCACHEPROG=/old/prog",
+	}
+	got := mergeChildEnv(base, map[string]string{
+		"GOCACHE":     "/scratch/go-cache",
+		"GOCACHEPROG": "",
+		"NEW_VAR":     "1",
+	})
+	want := []string{
+		"PATH=/usr/bin",
+		"GOCACHE=/scratch/go-cache",
+		"GOCACHEPROG=",
+		"NEW_VAR=1",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mergeChildEnv = %v, want %v", got, want)
 	}
 }

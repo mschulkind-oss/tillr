@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) >= 2 && os.Args[1] == landlock.ExecFace {
 		os.Exit(landlock.Exec("", os.Args[2:]))
 	}
+	if len(os.Args) >= 2 && os.Args[1] == landlock.GoCacheOverlayFace {
+		os.Exit(landlock.RunGoCacheOverlay(os.Args[2:]))
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "shards" {
 		os.Exit(RunCLI(os.Args[2:]))
 	}

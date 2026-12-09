@@ -18,12 +18,13 @@ const (
 
 // Policy defines the filesystem and TCP port allowlist enforced by landlock-exec.
 type Policy struct {
-	ReadWrite        []string `json:"read_write"`
-	ReadOnly         []string `json:"read_only"`
-	ReadDirOnly      []string `json:"read_dir_only,omitempty"`
-	AllowLoopbackTCP bool     `json:"allow_loopback_tcp"`
-	EphemeralPortMin uint16   `json:"ephemeral_port_min,omitempty"`
-	EphemeralPortMax uint16   `json:"ephemeral_port_max,omitempty"`
+	ReadWrite        []string          `json:"read_write"`
+	ReadOnly         []string          `json:"read_only"`
+	ReadDirOnly      []string          `json:"read_dir_only,omitempty"`
+	ChildEnv         map[string]string `json:"child_env,omitempty"`
+	AllowLoopbackTCP bool              `json:"allow_loopback_tcp"`
+	EphemeralPortMin uint16            `json:"ephemeral_port_min,omitempty"`
+	EphemeralPortMax uint16            `json:"ephemeral_port_max,omitempty"`
 }
 
 // PolicyOptions describes the inputs needed to construct a Policy for one test invocation.
@@ -103,9 +104,6 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	if opts.BinCacheDir != "" {
 		addRW(opts.BinCacheDir)
 	}
-	if opts.GoCacheDir != "" && opts.GoCacheDir != "off" {
-		addRW(opts.GoCacheDir)
-	}
 	if opts.UVCacheDir != "" {
 		uvAbs := cleanAbs(opts.UVCacheDir)
 		if uvAbs != "" && (repoAbs == "" || !isSubpath(uvAbs, repoAbs)) {
@@ -133,6 +131,9 @@ func BuildPolicy(opts PolicyOptions) Policy {
 
 	addRO(opts.GoRoot)
 	addRO(opts.GoModCache)
+	if opts.GoCacheDir != "" && opts.GoCacheDir != "off" {
+		addRO(opts.GoCacheDir)
+	}
 
 	for _, entry := range filepath.SplitList(opts.PathEnv) {
 		if entry == "" {
@@ -234,10 +235,29 @@ func BuildPolicy(opts PolicyOptions) Policy {
 		}
 	}
 
+	var childEnv map[string]string
+	if scratchAbs := cleanAbs(opts.ScratchDir); scratchAbs != "" {
+		childEnv = make(map[string]string, 2)
+		if strings.TrimSpace(opts.GoCacheDir) == "off" {
+			childEnv["GOCACHEPROG"] = ""
+		} else {
+			privateGoCache := filepath.Join(scratchAbs, "go-cache")
+			childEnv["GOCACHE"] = privateGoCache
+			goCacheAbs := cleanAbs(opts.GoCacheDir)
+			exeAbs := cleanAbs(opts.ExePath)
+			if goCacheAbs != "" && exeAbs != "" {
+				childEnv["GOCACHEPROG"] = QuotedGoCacheOverlayCommand(exeAbs, goCacheAbs, privateGoCache)
+			} else {
+				childEnv["GOCACHEPROG"] = ""
+			}
+		}
+	}
+
 	return Policy{
 		ReadWrite:        rw,
 		ReadOnly:         ro,
 		ReadDirOnly:      filteredRD,
+		ChildEnv:         childEnv,
 		AllowLoopbackTCP: opts.AllowLoopbackTCP,
 	}
 }

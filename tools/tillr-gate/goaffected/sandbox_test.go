@@ -273,3 +273,135 @@ func TestPlain(t *testing.T) {}
 		t.Fatal("ShouldWriteSharedVerdicts(true) with TILLR_RUN_ID unset = false, want true")
 	}
 }
+
+func TestGoAffectedLandlockSandboxDoesNotPoisonSharedGoCache(t *testing.T) {
+	if !landlock.Available() {
+		t.Skip("landlock not available on this kernel")
+	}
+
+	repo := setupLandlockFixtureRepo(t)
+	modDir := filepath.Join(repo, "tools", "tillr-moda")
+
+	// Add a real Go package in undeclared sibling pkgbad so both `go list` and `go test`
+	// exercise modindex on pkgbad and cmd/secrettool.
+	if err := os.WriteFile(filepath.Join(modDir, "pkgbad", "bad.go"), []byte("package pkgbad\n\nfunc Value() int { return 42 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "pkgbad", "bad_test.go"), []byte("package pkgbad\n\nimport \"testing\"\n\nfunc TestBadOK(t *testing.T) {\n\tif Value() != 42 {\n\t\tt.Fatal(\"unexpected value\")\n\t}\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sharedGoCache := t.TempDir()
+	hostGoCache := strings.TrimSpace(os.Getenv("GOCACHE"))
+	if hostGoCache == "" || hostGoCache == "off" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			hostGoCache = strings.TrimSpace(string(out))
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outerOverlay := ""
+	if hostGoCache != "" && hostGoCache != "off" {
+		outerOverlay = landlock.QuotedGoCacheOverlayCommand(exe, hostGoCache, sharedGoCache)
+	}
+	t.Setenv("GOCACHE", sharedGoCache)
+	t.Setenv("GOCACHEPROG", outerOverlay)
+
+	probeTest := `package pkgok
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestUndeclaredGoListAndBuildDoNotPoisonSharedCache(t *testing.T) {
+	if gc := os.Getenv("GOCACHE"); gc == "" || gc == os.Getenv("FIXTURE_SHARED_GOCACHE") {
+		t.Fatalf("expected child GOCACHE to be isolated from shared cache, got %q", gc)
+	}
+	if prog := os.Getenv("GOCACHEPROG"); !strings.Contains(prog, "gocache-overlay") {
+		t.Fatalf("expected child GOCACHEPROG to use gocache-overlay, got %q", prog)
+	}
+
+	listOut, listErr := exec.Command("go", "list", "../pkgbad").CombinedOutput()
+	if listErr == nil {
+		t.Fatalf("expected undeclared go list ../pkgbad to fail under Landlock, got:\n%s", listOut)
+	}
+	if !strings.Contains(strings.ToLower(string(listOut)), "permission denied") {
+		t.Fatalf("expected permission denied from undeclared go list, got: %v\n%s", listErr, listOut)
+	}
+
+	bin := filepath.Join(t.TempDir(), "secrettool")
+	buildOut, buildErr := exec.Command("go", "buil"+"d", "-o", bin, "../cmd/secrettool").CombinedOutput()
+	if buildErr == nil {
+		t.Fatalf("expected undeclared go build ../cmd/secrettool to fail under Landlock, got:\n%s", buildOut)
+	}
+	if !strings.Contains(strings.ToLower(string(buildOut)), "permission denied") {
+		t.Fatalf("expected permission denied from undeclared go build, got: %v\n%s", buildErr, buildOut)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(modDir, "pkgok", "pkgok_test.go"), []byte(probeTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FIXTURE_SHARED_GOCACHE", sharedGoCache)
+
+	sel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{
+			{
+				ImportPath: "example.com/moda/pkgok",
+				Module:     "tools/tillr-moda",
+				DirRel:     "tools/tillr-moda/pkgok",
+			},
+		},
+	}
+	rc, out, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		Landlock:        true,
+		DisableProgress: true,
+	})
+	if err != nil {
+		t.Fatalf("RunSelectedTests error: %v\n%s", err, out)
+	}
+	if rc != 0 {
+		t.Fatalf("RunSelectedTests failed (rc=%d):\n%s", rc, out)
+	}
+
+	// Verify the shared GOCACHE has zero poisoned modindex "permission denied" entries.
+	// Modindex entries begin with "go index v"; checking that prefix avoids false
+	// positives on compiled stdlib archives or pkgok.test containing the string literal.
+	if walkErr := filepath.WalkDir(sharedGoCache, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), "-d") {
+			return err
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if strings.HasPrefix(string(raw), "go index v") && strings.Contains(strings.ToLower(string(raw)), "permission denied") {
+			t.Errorf("shared GOCACHE modindex entry %s was poisoned with permission denied", path)
+		}
+		return nil
+	}); walkErr != nil {
+		t.Fatalf("walk shared GOCACHE: %v", walkErr)
+	}
+
+	// Verify subsequent un-Landlocked go list (direct on sharedGoCache) and go test
+	// (reading sharedGoCache first) succeed cleanly without [setup failed].
+	listCmd := exec.Command("go", "list", "./pkgbad", "./cmd/secrettool")
+	listCmd.Dir = modDir
+	listCmd.Env = append(os.Environ(), "GOCACHE="+sharedGoCache, "GOCACHEPROG=")
+	if cmdOut, cmdErr := listCmd.CombinedOutput(); cmdErr != nil || strings.Contains(string(cmdOut), "[setup failed]") {
+		t.Fatalf("post-Landlock un-sandboxed go list failed: %v\n%s", cmdErr, cmdOut)
+	}
+
+	testCmd := exec.Command("go", "test", "-count=1", "./pkgbad")
+	testCmd.Dir = modDir
+	testCmd.Env = append(os.Environ(), "GOCACHE="+sharedGoCache, "GOCACHEPROG="+outerOverlay)
+	if cmdOut, cmdErr := testCmd.CombinedOutput(); cmdErr != nil || strings.Contains(string(cmdOut), "[setup failed]") {
+		t.Fatalf("post-Landlock un-sandboxed go test failed: %v\n%s", cmdErr, cmdOut)
+	}
+}

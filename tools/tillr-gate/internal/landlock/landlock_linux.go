@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -224,6 +225,13 @@ func Exec(policyPath string, argv []string) int {
 		return 2
 	}
 
+	if gc := p.ChildEnv["GOCACHE"]; gc != "" && gc != "off" {
+		if err := os.MkdirAll(gc, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "tillr-gate landlock-exec: create private GOCACHE %s: %v\n", gc, err)
+			return 2
+		}
+	}
+
 	bin := argv[0]
 	if !strings.ContainsRune(bin, os.PathSeparator) {
 		resolved, lookErr := exec.LookPath(bin)
@@ -233,11 +241,45 @@ func Exec(policyPath string, argv []string) int {
 		}
 		bin = resolved
 	}
-	if err := syscall.Exec(bin, argv, os.Environ()); err != nil {
+	env := mergeChildEnv(os.Environ(), p.ChildEnv)
+	if err := syscall.Exec(bin, argv, env); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-gate landlock-exec: exec %s: %v\n", bin, err)
 		return 127
 	}
 	return 0
+}
+
+// mergeChildEnv applies overrides onto base without emitting duplicate keys.
+func mergeChildEnv(base []string, overrides map[string]string) []string {
+	if len(overrides) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	seen := make(map[string]bool, len(overrides))
+	for _, entry := range base {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok {
+			if val, overridden := overrides[key]; overridden {
+				if !seen[key] {
+					seen[key] = true
+					out = append(out, key+"="+val)
+				}
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	var missing []string
+	for k := range overrides {
+		if !seen[k] {
+			missing = append(missing, k)
+		}
+	}
+	sort.Strings(missing)
+	for _, k := range missing {
+		out = append(out, k+"="+overrides[k])
+	}
+	return out
 }
 
 func addPathRule(rulesetFD int, path string, access uint64) error {

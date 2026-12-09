@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == landlock.ExecFace {
 		os.Exit(landlock.Exec("", os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == landlock.GoCacheOverlayFace {
+		os.Exit(landlock.RunGoCacheOverlay(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == goaffected.InvocationGuardFlag {
 		if len(os.Args) < 5 || os.Args[3] != "--" {
 			fmt.Fprintln(os.Stderr, "go-affected: invalid --invocation-guard arguments")

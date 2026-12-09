@@ -208,3 +208,96 @@ func TestPolicyGrantsUVCacheDirOutsideRepoOnly(t *testing.T) {
 		t.Fatalf("policy grants UVCacheDir inside repo %s: %v", insideUV, pol.ReadWrite)
 	}
 }
+
+func TestPolicyIsolatesGoCacheReadOnlyAndChildEnv(t *testing.T) {
+	root := t.TempDir()
+	scratch := filepath.Join(root, "scratch")
+	goCache := filepath.Join(root, "shared-gocache")
+	exe := filepath.Join(root, "bin", "tillr-gate")
+	wantPrivate := filepath.Join(scratch, "go-cache")
+
+	// With ScratchDir, GoCacheDir, and ExePath: GoCacheDir is ReadOnly (never ReadWrite),
+	// ChildEnv redirects GOCACHE to <scratch>/go-cache and attaches gocache-overlay.
+	pol := BuildPolicy(PolicyOptions{
+		RepoRoot:   filepath.Join(root, "repo"),
+		ScratchDir: scratch,
+		GoCacheDir: goCache,
+		ExePath:    exe,
+	})
+	if slices.Contains(pol.ReadWrite, goCache) {
+		t.Fatalf("GoCacheDir %s must never appear in ReadWrite: %v", goCache, pol.ReadWrite)
+	}
+	if !slices.Contains(pol.ReadOnly, goCache) {
+		t.Fatalf("GoCacheDir %s must appear in ReadOnly: %v", goCache, pol.ReadOnly)
+	}
+	if pol.ChildEnv["GOCACHE"] != wantPrivate {
+		t.Fatalf("ChildEnv[GOCACHE] = %q, want %q", pol.ChildEnv["GOCACHE"], wantPrivate)
+	}
+	wantProg := QuotedGoCacheOverlayCommand(exe, goCache, wantPrivate)
+	if pol.ChildEnv["GOCACHEPROG"] != wantProg {
+		t.Fatalf("ChildEnv[GOCACHEPROG] = %q, want %q", pol.ChildEnv["GOCACHEPROG"], wantProg)
+	}
+
+	// Without ExePath: GOCACHE still redirected to scratch, GOCACHEPROG explicitly cleared.
+	polNoExe := BuildPolicy(PolicyOptions{
+		RepoRoot:   filepath.Join(root, "repo"),
+		ScratchDir: scratch,
+		GoCacheDir: goCache,
+	})
+	if polNoExe.ChildEnv["GOCACHE"] != wantPrivate {
+		t.Fatalf("no-exe ChildEnv[GOCACHE] = %q, want %q", polNoExe.ChildEnv["GOCACHE"], wantPrivate)
+	}
+	if v, ok := polNoExe.ChildEnv["GOCACHEPROG"]; !ok || v != "" {
+		t.Fatalf("no-exe ChildEnv[GOCACHEPROG] = (%q, %v), want (\"\", true)", v, ok)
+	}
+
+	// Without GoCacheDir: GOCACHE redirected to scratch, GOCACHEPROG explicitly cleared.
+	polNoCache := BuildPolicy(PolicyOptions{
+		RepoRoot:   filepath.Join(root, "repo"),
+		ScratchDir: scratch,
+		ExePath:    exe,
+	})
+	if polNoCache.ChildEnv["GOCACHE"] != wantPrivate {
+		t.Fatalf("no-cache ChildEnv[GOCACHE] = %q, want %q", polNoCache.ChildEnv["GOCACHE"], wantPrivate)
+	}
+	if v, ok := polNoCache.ChildEnv["GOCACHEPROG"]; !ok || v != "" {
+		t.Fatalf("no-cache ChildEnv[GOCACHEPROG] = (%q, %v), want (\"\", true)", v, ok)
+	}
+
+	// With GoCacheDir == "off": do not override GOCACHE; explicitly clear GOCACHEPROG.
+	polOff := BuildPolicy(PolicyOptions{
+		RepoRoot:   filepath.Join(root, "repo"),
+		ScratchDir: scratch,
+		GoCacheDir: "off",
+		ExePath:    exe,
+	})
+	if _, hasGC := polOff.ChildEnv["GOCACHE"]; hasGC {
+		t.Fatalf("GoCacheDir=off should not override ChildEnv[GOCACHE]: %+v", polOff.ChildEnv)
+	}
+	if v, ok := polOff.ChildEnv["GOCACHEPROG"]; !ok || v != "" {
+		t.Fatalf("GoCacheDir=off ChildEnv[GOCACHEPROG] = (%q, %v), want (\"\", true)", v, ok)
+	}
+
+	// Without ScratchDir: leave ChildEnv empty, GoCacheDir still ReadOnly.
+	polNoScratch := BuildPolicy(PolicyOptions{
+		RepoRoot:   filepath.Join(root, "repo"),
+		GoCacheDir: goCache,
+		ExePath:    exe,
+	})
+	if len(polNoScratch.ChildEnv) != 0 {
+		t.Fatalf("no-scratch ChildEnv = %+v, want empty", polNoScratch.ChildEnv)
+	}
+	if !slices.Contains(polNoScratch.ReadOnly, goCache) || slices.Contains(polNoScratch.ReadWrite, goCache) {
+		t.Fatalf("no-scratch GoCacheDir must be ReadOnly only: rw=%v ro=%v", polNoScratch.ReadWrite, polNoScratch.ReadOnly)
+	}
+
+	// ApplySandboxEnv must never touch outer GOCACHE or GOCACHEPROG.
+	env := map[string]string{"GOCACHE": goCache}
+	ApplySandboxEnv(env, scratch)
+	if env["GOCACHE"] != goCache {
+		t.Fatalf("ApplySandboxEnv changed outer GOCACHE to %q, want %q", env["GOCACHE"], goCache)
+	}
+	if _, ok := env["GOCACHEPROG"]; ok {
+		t.Fatalf("ApplySandboxEnv must not set GOCACHEPROG: %q", env["GOCACHEPROG"])
+	}
+}
