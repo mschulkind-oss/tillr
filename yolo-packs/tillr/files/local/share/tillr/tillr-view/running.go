@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/docshare"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -163,7 +164,7 @@ func runningFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	loopDir := fs.String("loop-dir", "", "the loop's record directory (default: <store dir>/loop)")
 	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
-	watch := fs.Bool("watch", false, "re-render once a second in a terminal")
+	watch := fs.Bool("watch", false, "keep rendering updates (table in a terminal, event-driven NDJSON with --json)")
 	asJSON := fs.Bool("json", false, "emit the record envelope instead of the table")
 	nowFlag := fs.String("now", "", "the clock elapsed and lease-left are measured against, RFC 3339 (default: now)")
 	if code := parseFlags(fs, args); code != record.ExitOK {
@@ -205,6 +206,23 @@ func runningFace(args []string) (record.Envelope, int) {
 	}
 
 	if *watch {
+		if *asJSON {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			var clock func() time.Time
+			if *nowFlag != "" {
+				clock = func() time.Time { return now }
+			}
+			return record.Envelope{}, watchRunningJSON(ctx, runningWatchOptions{
+				storePath:       *storePath,
+				loopDir:         *loopDir,
+				laneRoot:        *laneRoot,
+				out:             os.Stdout,
+				probeInterval:   runningWatchProbeInterval,
+				activeHeartbeat: runningWatchActiveHeartbeat,
+				now:             clock,
+			})
+		}
 		return record.Envelope{}, watchRunning(time.Second, func() int {
 			at := time.Now().UTC()
 			if *nowFlag != "" {
@@ -213,15 +231,6 @@ func runningFace(args []string) (record.Envelope, int) {
 			env, code := render(at)
 			if code != record.ExitOK {
 				return code
-			}
-			if *asJSON {
-				raw, err := record.Encode(env)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
-					return record.ExitInternal
-				}
-				fmt.Println(string(raw))
-				return record.ExitOK
 			}
 			var payload runningPayload
 			if err := json.Unmarshal(env.Payload, &payload); err != nil {
@@ -250,17 +259,22 @@ func runningFace(args []string) (record.Envelope, int) {
 // the loop result is a file beside the store, and the stale test joins it to that same
 // transaction's event head.
 func readRunning(ctx context.Context, storePath, loopDir, laneRoot string, now time.Time) (runningPayload, error) {
-	obs := &observations{loopDir: loopDir}
-	stop := obs.newestLoopResult()
-	repeated := obs.repeatedLoopStop()
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return runningPayload{}, err
 	}
 	defer s.Close()
+	return readRunningFromStore(ctx, s, storePath, loopDir, laneRoot, now)
+}
+
+// readRunningFromStore reads the running payload using an already-open read-only store handle.
+func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDir, laneRoot string, now time.Time) (runningPayload, error) {
+	obs := &observations{loopDir: loopDir}
+	stop := obs.newestLoopResult()
+	repeated := obs.repeatedLoopStop()
 
 	var out runningPayload
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		version, err := r.SchemaVersion()
 		if err != nil {
 			return err
@@ -882,6 +896,243 @@ func isCharDevice(f *os.File) bool {
 		return false
 	}
 	return info.Mode()&os.ModeCharDevice != 0
+}
+
+const (
+	// runningWatchProbeInterval is how often `running --json --watch` cheaply checks
+	// SQLite PRAGMA data_version / event head and loopDir mtime when no notify wake arrives.
+	runningWatchProbeInterval = 200 * time.Millisecond
+	// runningWatchActiveHeartbeat is how often `running --json --watch` emits a fresh
+	// snapshot while at least one run is active so elapsed/lease clocks and live spend stay current.
+	runningWatchActiveHeartbeat = time.Second
+)
+
+type runningWatchOptions struct {
+	storePath       string
+	loopDir         string
+	laneRoot        string
+	out             io.Writer
+	probeInterval   time.Duration
+	activeHeartbeat time.Duration
+	now             func() time.Time
+}
+
+type runningWatchProbe struct {
+	dataVersion int64
+	eventHead   int64
+	loopDirMod  time.Time
+}
+
+func probeRunningStore(ctx context.Context, s *store.Store, loopDir string) (runningWatchProbe, error) {
+	var p runningWatchProbe
+	if loopDir != "" {
+		if info, err := os.Stat(loopDir); err == nil {
+			p.loopDirMod = info.ModTime()
+		}
+	}
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		dv, err := r.DataVersion()
+		if err != nil {
+			return err
+		}
+		head, err := r.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		p.dataVersion = dv
+		p.eventHead = head
+		return nil
+	})
+	return p, err
+}
+
+// runningWatchFingerprint hashes the meaningful fields of runningPayload while excluding
+// wall-clock fields that tick without any underlying state change (generated_at, active
+// elapsed/lease-left clocks, and loop session heartbeat timestamps).
+func runningWatchFingerprint(p runningPayload) string {
+	norm := p
+	norm.GeneratedAt = time.Time{}
+	if norm.Loop.Session != nil {
+		sess := *norm.Loop.Session
+		sess.RefreshedAtMS = 0
+		sess.NextPassAtMS = 0
+		norm.Loop.Session = &sess
+	}
+	if len(norm.Active) > 0 {
+		active := make([]runningRun, len(norm.Active))
+		copy(active, norm.Active)
+		for i := range active {
+			active[i].ElapsedMS = nil
+			active[i].LeaseLeftMS = nil
+		}
+		norm.Active = active
+	}
+	raw, _ := json.Marshal(norm)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func writeRunningJSONLine(w io.Writer, env record.Envelope) error {
+	raw, err := record.Encode(env)
+	if err != nil {
+		return err
+	}
+	line := make([]byte, len(raw)+1)
+	copy(line, raw)
+	line[len(raw)] = '\n'
+	if _, err := w.Write(line); err != nil {
+		return err
+	}
+	if flusher, ok := w.(interface{ Flush() error }); ok {
+		return flusher.Flush()
+	}
+	return nil
+}
+
+func readRunningEnvelope(ctx context.Context, s *store.Store, storePath, loopDir, laneRoot string, at time.Time) (runningPayload, record.Envelope, int) {
+	payload, err := readRunningFromStore(ctx, s, storePath, loopDir, laneRoot, at)
+	if err != nil {
+		var mismatch schemaMismatch
+		if errors.As(err, &mismatch) {
+			fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
+			return runningPayload{}, envelope("view.running", refusal{
+				GeneratedAt: at,
+				Snapshot:    snapshot{SchemaVersion: mismatch.version, Source: sourceStore},
+			}), record.ExitIncompatible
+		}
+		return runningPayload{}, record.Envelope{}, exitFor(err)
+	}
+	return payload, envelope("view.running", payload), record.ExitOK
+}
+
+// watchRunningJSON streams compact NDJSON `view.running` envelopes without ANSI escapes.
+// It emits the initial snapshot immediately, then wakes via the local notify relay (if
+// running) and a cheap PRAGMA data_version / event_head_seq probe, emitting only when the
+// snapshot meaningfully changes or when at least one run is active and the heartbeat elapses.
+func watchRunningJSON(ctx context.Context, opts runningWatchOptions) int {
+	out := opts.out
+	if out == nil {
+		out = os.Stdout
+	}
+	probeInterval := opts.probeInterval
+	if probeInterval <= 0 {
+		probeInterval = runningWatchProbeInterval
+	}
+	activeHeartbeat := opts.activeHeartbeat
+	if activeHeartbeat <= 0 {
+		activeHeartbeat = runningWatchActiveHeartbeat
+	}
+	snapshotNow := opts.now
+	if snapshotNow == nil {
+		snapshotNow = func() time.Time { return time.Now().UTC() }
+	}
+
+	s, err := store.OpenRead(ctx, opts.storePath)
+	if err != nil {
+		return exitFor(err)
+	}
+	defer s.Close()
+
+	// Probe before the initial read so any commit landing between the probe and the read
+	// is guaranteed to move data_version on the next check. If probing fails (for example
+	// on an incompatible schema), let readRunningEnvelope produce the canonical refusal.
+	lastProbe, _ := probeRunningStore(ctx, s, opts.loopDir)
+
+	lastPayload, env, code := readRunningEnvelope(ctx, s, opts.storePath, opts.loopDir, opts.laneRoot, snapshotNow())
+	if code != record.ExitOK {
+		if ctx.Err() != nil {
+			return record.ExitOK
+		}
+		return code
+	}
+	if err := writeRunningJSONLine(out, env); err != nil {
+		if errors.Is(err, syscall.EPIPE) {
+			return record.ExitOK
+		}
+		fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
+		return record.ExitInternal
+	}
+	lastFingerprint := runningWatchFingerprint(lastPayload)
+	lastEmitAt := time.Now()
+
+	wake := make(chan struct{}, 1)
+	if sub, err := notify.Subscribe(ctx, opts.storePath); err == nil {
+		go func() {
+			defer sub.Close()
+			for {
+				if _, err := sub.Next(ctx); err != nil {
+					return
+				}
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+			}
+		}()
+	}
+
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+
+	check := func(forced bool) int {
+		at := snapshotNow()
+		nowMono := time.Now()
+		activeDue := len(lastPayload.Active) > 0 && nowMono.Sub(lastEmitAt) >= activeHeartbeat
+		sessionExpired := lastPayload.Loop.Active &&
+			lastPayload.Loop.Session != nil &&
+			at.UnixMilli() > lastPayload.Loop.Session.NextPassAtMS+SessionGraceMS
+
+		probe, err := probeRunningStore(ctx, s, opts.loopDir)
+		if err != nil {
+			if ctx.Err() != nil {
+				return record.ExitOK
+			}
+			return exitFor(err)
+		}
+		if !forced && probe == lastProbe && !activeDue && !sessionExpired {
+			return record.ExitOK
+		}
+
+		payload, env, code := readRunningEnvelope(ctx, s, opts.storePath, opts.loopDir, opts.laneRoot, at)
+		if code != record.ExitOK {
+			if ctx.Err() != nil {
+				return record.ExitOK
+			}
+			return code
+		}
+		lastProbe = probe
+		fp := runningWatchFingerprint(payload)
+		changed := fp != lastFingerprint
+		lastPayload = payload
+		if !changed && !activeDue {
+			return record.ExitOK
+		}
+		if err := writeRunningJSONLine(out, env); err != nil {
+			if errors.Is(err, syscall.EPIPE) {
+				return record.ExitOK
+			}
+			fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
+			return record.ExitInternal
+		}
+		lastFingerprint = fp
+		lastEmitAt = nowMono
+		return record.ExitOK
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return record.ExitOK
+		case <-wake:
+			if code := check(true); code != record.ExitOK {
+				return code
+			}
+		case <-ticker.C:
+			if code := check(false); code != record.ExitOK {
+				return code
+			}
+		}
+	}
 }
 
 func isExpressRun(item storeItem, laneID, itemID string) bool {
