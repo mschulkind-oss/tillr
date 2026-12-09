@@ -90,20 +90,14 @@ func ReadWhyRefusalsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 		seenSeq[e.Seq] = true
 	}
 	if len(itemIDs) > 0 {
-		const chunk = 400
-		for start := 0; start < len(itemIDs); start += chunk {
-			end := start + chunk
-			if end > len(itemIDs) {
-				end = len(itemIDs)
+		// Query per item with literal kind = 'drain.refusal' and = ? so SQLite always
+		// chooses the partial expression index events_drain_refusal_item (IN (...) loses
+		// to kind indexes on un-ANALYZEd stores).
+		for _, id := range itemIDs {
+			if id == "" {
+				continue
 			}
-			batch := itemIDs[start:end]
-			args := make([]any, 0, 1+len(batch))
-			args = append(args, storelog.RefusalKind)
-			for _, id := range batch {
-				args = append(args, id)
-			}
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-			rows, err := r.Query(`SELECT seq, object_type, object_id, payload FROM events WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.item_id') IN (`+placeholders+`)`, args...)
+			rows, err := r.Query(`SELECT seq, object_type, object_id, payload FROM events WHERE kind = 'drain.refusal' AND json_valid(payload) AND json_extract(payload,'$.item_id') = ?`, id)
 			if err != nil {
 				return nil, err
 			}
