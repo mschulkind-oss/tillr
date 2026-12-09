@@ -40,6 +40,9 @@ BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
 -- checkpoint could copy past that slot's mark, and the log never restarted.
 CREATE INDEX IF NOT EXISTS events_by_object ON events(object_id, seq);
 CREATE INDEX IF NOT EXISTS events_by_kind ON events(kind, seq);
+CREATE INDEX IF NOT EXISTS idx_events_object_kind_seq ON events(object_id, kind, seq DESC);
+CREATE INDEX IF NOT EXISTS idx_events_kind_seq ON events(kind, seq DESC);
+CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind, ts DESC);
 `
 
 // Event is one append-only event row. At is the injected clock: fixture and test
