@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,97 +38,158 @@ func warmWorkflowToolBinaries(root string) {
 	})
 }
 
+var (
+	workflowRepoTmplOnce sync.Once
+	workflowRepoTmplDir  string
+	workflowRepoTmplBase string
+	workflowRepoTmplErr  error
+)
+
+func getWorkflowRepoTemplate(root string, personal [2]string) (string, string, error) {
+	workflowRepoTmplOnce.Do(func() {
+		repo, err := os.MkdirTemp("", "workflow-repo-tmpl-*")
+		if err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		registerTestBinDir(repo)
+		gitEnv := append(os.Environ(),
+			"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_0=user.name",
+			"GIT_CONFIG_VALUE_0="+personal[0],
+			"GIT_CONFIG_KEY_1=user.email",
+			"GIT_CONFIG_VALUE_1="+personal[1],
+		)
+		runGit := func(args ...string) (string, error) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			cmd.Env = gitEnv
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %w: %s", args, err, out)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+
+		if _, err := runGit("init", "-q"); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("fixture\n"), 0o644); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		toolsDir := filepath.Join(repo, "tools")
+		if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		for _, name := range []string{"tillr-watch", "tillr-drain", "tillr-item", "tillr-run", "tillr-land"} {
+			if err := os.Symlink(filepath.Join(root, "tools", name), filepath.Join(toolsDir, name)); err != nil {
+				workflowRepoTmplErr = err
+				return
+			}
+		}
+		tillrDir := filepath.Join(toolsDir, "tillr")
+		if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		entries, err := os.ReadDir(filepath.Join(root, "tools", "tillr"))
+		if err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		for _, e := range entries {
+			if e.Name() == "examples" {
+				exDir := filepath.Join(tillrDir, "examples")
+				if err := os.MkdirAll(exDir, 0o755); err != nil {
+					workflowRepoTmplErr = err
+					return
+				}
+				if err := copyDirRecursive(filepath.Join(root, "tools", "tillr", "examples", "recorded-verdict"), filepath.Join(exDir, "recorded-verdict")); err != nil {
+					workflowRepoTmplErr = err
+					return
+				}
+			} else {
+				if err := os.Symlink(filepath.Join(root, "tools", "tillr", e.Name()), filepath.Join(tillrDir, e.Name())); err != nil {
+					workflowRepoTmplErr = err
+					return
+				}
+			}
+		}
+
+		cfgDir := filepath.Join(repo, "config", "tillr")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		if err := copyDirRecursive(filepath.Join(root, "config", "tillr", "workflows"), filepath.Join(cfgDir, "workflows")); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		if err := os.MkdirAll(filepath.Join(cfgDir, "watch"), 0o755); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		if _, err := os.Stat(filepath.Join(root, "config", "tillr", "watch")); err == nil {
+			if err := copyDirRecursive(filepath.Join(root, "config", "tillr", "watch"), filepath.Join(cfgDir, "watch")); err != nil {
+				workflowRepoTmplErr = err
+				return
+			}
+		}
+		for _, fName := range []string{"backend-policy.json", "seats.json", "commands.json"} {
+			data, err := os.ReadFile(filepath.Join(root, "config", "tillr", fName))
+			if err != nil {
+				workflowRepoTmplErr = err
+				return
+			}
+			if err := os.WriteFile(filepath.Join(cfgDir, fName), data, 0o644); err != nil {
+				workflowRepoTmplErr = err
+				return
+			}
+		}
+
+		if _, err := runGit("add", "."); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		if _, err := runGit("commit", "-qm", "chore: fixture"); err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		base, err := runGit("rev-parse", "HEAD")
+		if err != nil {
+			workflowRepoTmplErr = err
+			return
+		}
+		workflowRepoTmplDir = repo
+		workflowRepoTmplBase = base
+	})
+	return workflowRepoTmplDir, workflowRepoTmplBase, workflowRepoTmplErr
+}
+
 func setupWorkflowRepo(t *testing.T) (string, string, string) {
 	t.Helper()
-	root, id := loadTestContext(t)
+	root, _ := loadTestContext(t)
 	warmWorkflowToolBinaries(root)
+	return setupChecklistRepo(t)
+}
+
+func setupChecklistRepo(t *testing.T) (string, string, string) {
+	t.Helper()
+	root, id := loadTestContext(t)
 	personal := id[0]
 	repo := t.TempDir()
 	bin := buildRepoGateForTest(t)
 
-	gitEnv := append(os.Environ(),
-		"GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=user.name",
-		"GIT_CONFIG_VALUE_0="+personal[0],
-		"GIT_CONFIG_KEY_1=user.email",
-		"GIT_CONFIG_VALUE_1="+personal[1],
-	)
-	runGit := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = gitEnv
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-
-	runGit("init", "-q")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("fixture\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	toolsDir := filepath.Join(repo, "tools")
-	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"tillr-watch", "tillr-drain", "tillr-item", "tillr-run", "tillr-land"} {
-		if err := os.Symlink(filepath.Join(root, "tools", name), filepath.Join(toolsDir, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tillrDir := filepath.Join(toolsDir, "tillr")
-	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "tools", "tillr"))
+	tmplDir, base, err := getWorkflowRepoTemplate(root, personal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		if e.Name() == "examples" {
-			exDir := filepath.Join(tillrDir, "examples")
-			if err := os.MkdirAll(exDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := copyDirRecursive(filepath.Join(root, "tools", "tillr", "examples", "recorded-verdict"), filepath.Join(exDir, "recorded-verdict")); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			if err := os.Symlink(filepath.Join(root, "tools", "tillr", e.Name()), filepath.Join(tillrDir, e.Name())); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-
-	cfgDir := filepath.Join(repo, "config", "tillr")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+	if err := copyDirRecursive(tmplDir, repo); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyDirRecursive(filepath.Join(root, "config", "tillr", "workflows"), filepath.Join(cfgDir, "workflows")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(cfgDir, "watch"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "config", "tillr", "watch")); err == nil {
-		if err := copyDirRecursive(filepath.Join(root, "config", "tillr", "watch"), filepath.Join(cfgDir, "watch")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, fName := range []string{"backend-policy.json", "seats.json", "commands.json"} {
-		data, err := os.ReadFile(filepath.Join(root, "config", "tillr", fName))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(cfgDir, fName), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	runGit("add", ".")
-	runGit("commit", "-qm", "chore: fixture")
-	base := runGit("rev-parse", "HEAD")
 	return repo, bin, base
 }
 
@@ -388,7 +450,7 @@ func TestWorkflowsChecklistsAbsentDirPasses(t *testing.T) {
 
 func TestWorkflowsChecklistsValidFilePasses(t *testing.T) {
 	t.Parallel()
-	repo, bin, base := setupWorkflowRepo(t)
+	repo, bin, base := setupChecklistRepo(t)
 	clDir := filepath.Join(repo, "config", "tillr", "checklists")
 	if err := os.MkdirAll(clDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -485,7 +547,7 @@ func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			repo, bin, base := setupWorkflowRepo(t)
+			repo, bin, base := setupChecklistRepo(t)
 			clDir := filepath.Join(repo, "config", "tillr", "checklists")
 			if err := os.MkdirAll(clDir, 0o755); err != nil {
 				t.Fatal(err)

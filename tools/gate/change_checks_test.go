@@ -1088,7 +1088,7 @@ func buildTillrGateForTest(t *testing.T, root string) string {
 		}
 		registerTestBinDir(dir)
 		runner := filepath.Join(dir, "tillr-gate")
-		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", runner, ".")
+		cmd := exec.Command("go", "build", "-o", runner, ".")
 		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			tillrGateBuildErr = fmt.Errorf("build tillr-gate: %w: %s", err, out)
@@ -1135,11 +1135,11 @@ func copyChecksAndStubExcept(t *testing.T, root, repo, gateBin string, keepChang
 			t.Fatal(err)
 		}
 		id, _ := decl["id"].(string)
+		if len(keepSet) > 0 && !keepSet[id] {
+			continue
+		}
 		stub := decl["scope"] == "tree" || id == "go-affected" || id == "go-module-inventory" ||
 			id == "testmain-cleanup" || id == "gate-adapters-test" || id == "change-checks-test"
-		if len(keepSet) > 0 && decl["scope"] == "change" && !keepSet[id] {
-			stub = true
-		}
 		if stub {
 			decl["command"] = []string{"true"}
 			decl["remember"] = false
@@ -1235,10 +1235,11 @@ func TestChangeMarkdownOnlyRemembersGoBuildWithoutStartingCompile(t *testing.T) 
 	}
 	realGo := filepath.Join(strings.TrimSpace(string(gorootOut)), "bin", "go")
 	goWrapper := filepath.Join(f.bin, "go")
-	script := "#!/usr/bin/env python3\nimport os, sys\n" +
-		"if len(sys.argv) > 1 and sys.argv[1] in ('list', 'build', 'test'):\n" +
-		"    open(" + jsonQuote(marker) + ", 'a').write('compile\\n')\n" +
-		"os.execv(" + jsonQuote(realGo) + ", [" + jsonQuote(realGo) + ", *sys.argv[1:]])\n"
+	script := "#!/bin/sh\n" +
+		"case \"${1:-}\" in\n" +
+		"  list|build|test) printf 'compile\\n' >> " + shellSingleQuote(marker) + " ;;\n" +
+		"esac\n" +
+		"exec " + shellSingleQuote(realGo) + " \"$@\"\n"
 	if err := os.WriteFile(goWrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
