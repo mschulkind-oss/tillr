@@ -349,7 +349,13 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			checkProgressPath = filepath.Join(rollingDir, "heavy-check-progress-"+NextHeavyLegacyNonce()+".json")
 			extraEnv = append(extraEnv, "TILLR_GO_SHARDS_PROGRESS_OUT="+checkProgressPath)
 		}
-		cmd := exec.CommandContext(ctx, bin, args...)
+		isRolling := ctx.Value(HeavyOwnershipKey{}) != nil || isRollingWorktree(cfg.LaneRoot, dir)
+		runCtx, releaseSlot, slotErr := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, only, rev, isRolling)
+		if slotErr != nil {
+			return nil, slotErr
+		}
+		defer releaseSlot()
+		cmd := exec.CommandContext(runCtx, bin, args...)
 		cmd.Dir = dir
 		cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
@@ -391,9 +397,9 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			disabledPath = filepath.Join(rollingDir, "heavy-disabled-"+NextHeavyLegacyNonce()+".json")
 			cmd.Env = append(cmd.Env, DisableFailedOutEnv+"="+disabledPath)
 		}
-		stopProgressWatch := StartHeavyReplayProgressWatcher(ctx, checkProgressPath, only)
-		stopLogWatch := StartHeavyCheckLogProgressWatcher(ctx, logs, only, cfg.LogSampleInterval)
-		runErr := RunOwnedHeavy(ctx, cmd, "declaration")
+		stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
+		stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
+		runErr := RunOwnedHeavy(runCtx, cmd, "declaration")
 		stopProgressWatch()
 		stopLogWatch()
 		if checkProgressPath != "" {
@@ -404,9 +410,9 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			stepFailed = true
 			return nil, runErr
 		}
-		if ctx.Err() != nil {
+		if runCtx.Err() != nil {
 			stepFailed = true
-			return nil, ctx.Err()
+			return nil, context.Cause(runCtx)
 		}
 		env, err := DecodeHeavyVerdict([]byte(stdout.String()))
 		if err != nil {

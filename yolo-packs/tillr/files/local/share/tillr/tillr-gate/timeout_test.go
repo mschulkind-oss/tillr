@@ -1,0 +1,106 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestCheckTimeoutMSEnforcesHardWallClockKill(t *testing.T) {
+	dir := t.TempDir()
+	childPIDFile := filepath.Join(dir, "child.pid")
+	script := `sleep 60 & echo $! > "` + childPIDFile + `"; wait`
+
+	started := time.Now()
+	outcome := runCheck(PlanCheck{
+		CheckID:   "hard-timeout",
+		Scope:     "tree",
+		Tier:      "heavy",
+		TimeoutMS: 150,
+		Command:   []string{"sh", "-c", script},
+	}, dir, dir, 0)
+	elapsed := time.Since(started)
+
+	if outcome.Result != ResultError {
+		t.Fatalf("result = %q, want %q (cause=%q)", outcome.Result, ResultError, outcome.Cause)
+	}
+	if !strings.Contains(outcome.Cause, "timed out") || !strings.Contains(outcome.Cause, "timeout_ms=150") {
+		t.Fatalf("cause = %q, want timed out with timeout_ms=150", outcome.Cause)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("timed-out check took %s, expected prompt termination", elapsed)
+	}
+	logBytes, err := os.ReadFile(outcome.LogRef)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if !strings.Contains(string(logBytes), "sending SIGTERM") {
+		t.Fatalf("log missing SIGTERM notice:\n%s", string(logBytes))
+	}
+	if rawPID, err := os.ReadFile(childPIDFile); err == nil {
+		if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(rawPID))); parseErr == nil && pid > 0 {
+			if sigErr := syscall.Kill(pid, 0); sigErr == nil {
+				t.Fatalf("child pid %d still alive after timeout process group kill", pid)
+			}
+		}
+	}
+}
+
+func TestCheckTimeoutMSEscalatesSIGTERMToSIGKILL(t *testing.T) {
+	dir := t.TempDir()
+	// Ignore SIGTERM and keep sleeping; must be escalated to SIGKILL after TermGrace.
+	script := `trap '' TERM; sleep 60`
+
+	started := time.Now()
+	outcome := runCheckWithOptions(PlanCheck{
+		CheckID:   "sigterm-ignoring",
+		Scope:     "tree",
+		Tier:      "heavy",
+		TimeoutMS: 120,
+		Command:   []string{"sh", "-c", script},
+	}, dir, dir, 0, RunOptions{
+		watchdog: &watchSources{TermGrace: 80 * time.Millisecond},
+	}, nil)
+	elapsed := time.Since(started)
+
+	if outcome.Result != ResultError {
+		t.Fatalf("result = %q, want %q (cause=%q)", outcome.Result, ResultError, outcome.Cause)
+	}
+	if !strings.Contains(outcome.Cause, "timed out") {
+		t.Fatalf("cause = %q, want timed out", outcome.Cause)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("SIGKILL escalation took %s, expected prompt termination", elapsed)
+	}
+	logBytes, err := os.ReadFile(outcome.LogRef)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "sending SIGTERM") || !strings.Contains(logText, "sending SIGKILL") {
+		t.Fatalf("log missing SIGTERM -> SIGKILL escalation:\n%s", logText)
+	}
+}
+
+func TestCheckTimeoutMSZeroDoesNotKill(t *testing.T) {
+	dir := t.TempDir()
+	outcome := runCheck(PlanCheck{
+		CheckID:   "no-timeout",
+		Scope:     "tree",
+		Tier:      "fast",
+		BudgetMS:  10,
+		TimeoutMS: 0,
+		Command:   []string{"sh", "-c", "sleep 0.05"},
+	}, dir, dir, 0)
+
+	if outcome.Result != ResultPass {
+		t.Fatalf("result = %q, want %q (cause=%q)", outcome.Result, ResultPass, outcome.Cause)
+	}
+	if outcome.OverBudgetMS <= 0 {
+		t.Fatalf("expected OverBudgetMS > 0, got %d", outcome.OverBudgetMS)
+	}
+}

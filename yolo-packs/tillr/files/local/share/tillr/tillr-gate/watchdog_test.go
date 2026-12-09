@@ -203,7 +203,7 @@ func TestProgressingCheckOutlivesEveryTarget(t *testing.T) {
 					return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, nil
 				},
 			}
-			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 2,
+			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 300000,
 				Command: []string{"python3", "-c", "import os,sys\nfor line in sys.stdin:\n print(line.strip(),flush=True)\n os.write(3,b'x')"}}
 			result := runCheckWithOptions(check, dir, dir, 0, RunOptions{watchdog: sources}, nil)
 			wantResult := ResultPass

@@ -619,6 +619,9 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		outcome.Execution = executionRan
 		appendCheckTiming(logDir, check.CheckID, started.UnixMilli(), nil)
 	}
+	if check.TimeoutMS > 0 && sources.Timeout <= 0 {
+		sources.Timeout = time.Duration(check.TimeoutMS) * time.Millisecond
+	}
 	waitErr, state := watchCommand(cmd, logFile, sources)
 	if cleanupErr := endCheckGroup(cmd.Process.Pid); cleanupErr != nil {
 		fmt.Fprintf(logFile, "check process group cleanup failed: %v\n", cleanupErr)
@@ -665,7 +668,12 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		ProcessError:  processErr,
 		SilentSamples: state.SilentSamples,
 	}
-	if check.Tier == "live" && !processErr && exitCodePtr != nil {
+	if state.TimedOut {
+		obs.ExitCode = nil
+		obs.ProcessError = true
+		processErr = true
+		outcome.Cause = fmt.Sprintf("timed out after %d ms (timeout_ms=%d)", outcome.DurationMS, check.TimeoutMS)
+	} else if check.Tier == "live" && !processErr && exitCodePtr != nil {
 		unavailableCode := check.UnavailableExitCode
 		if unavailableCode == 0 {
 			unavailableCode = defaultUnavailableExitCode
@@ -724,13 +732,13 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	return outcome
 }
 
-// Non-fast timeout declarations are targets, never command deadlines.
+// checkTargetMS returns the reported budget target for a check.
+// An explicit budget_ms is a soft target; timeout_ms (> 0) is enforced as a hard wall-clock timeout.
 func checkTargetMS(check PlanCheck) int {
 	if check.BudgetMS > 0 {
 		return check.BudgetMS
 	}
-	// Older heavy declarations spell their target timeout_ms. An explicit
-	// budget_ms takes precedence; neither spelling is a kill deadline.
+	// Heavy/live declarations without budget_ms report timeout_ms as their budget target.
 	if check.Tier != "fast" && check.TimeoutMS > 0 {
 		return check.TimeoutMS
 	}

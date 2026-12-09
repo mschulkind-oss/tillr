@@ -56,14 +56,17 @@ func resolveStallDetector(explicit string) (string, error) {
 	return parseStallDetector(value)
 }
 
-// watchSources injects observation and scheduling, not a kill deadline. A nil
-// sampler requests the kernel CPU clock, initialized before the child runs.
+// watchSources injects observation and scheduling. Timeout, when positive, enforces
+// a hard wall-clock kill deadline on the child's process group (SIGTERM then SIGKILL).
+// A nil sampler requests the kernel CPU clock, initialized before the child runs.
 type watchSources struct {
-	Context context.Context
-	Now     func() time.Time
-	Ticks   func() (<-chan time.Time, func())
-	Sample  func(int, *os.File) (watchSample, error)
-	Command func([]string) *exec.Cmd
+	Context   context.Context
+	Now       func() time.Time
+	Ticks     func() (<-chan time.Time, func())
+	Sample    func(int, *os.File) (watchSample, error)
+	Command   func([]string) *exec.Cmd
+	Timeout   time.Duration
+	TermGrace time.Duration
 }
 type watchSample struct {
 	Bytes, CPUTimeMS int64
@@ -85,6 +88,7 @@ type watchdogState struct {
 	previous        watchSample
 	initialized     bool
 	SilentSamples   int
+	TimedOut        bool
 	Unavailable     string
 	OutputReadError string
 }
@@ -138,10 +142,26 @@ func sourcesFor(watchdog *watchSources) *watchSources {
 	return &copy
 }
 
+const maxTimeoutTermGrace = 2 * time.Second
+const minTimeoutTermGrace = 50 * time.Millisecond
+
+func defaultTimeoutTermGrace(timeout time.Duration) time.Duration {
+	if timeout <= 0 || timeout >= maxTimeoutTermGrace {
+		return maxTimeoutTermGrace
+	}
+	grace := timeout / 2
+	if grace < minTimeoutTermGrace {
+		return minTimeoutTermGrace
+	}
+	return grace
+}
+
 // Only sixty consecutive complete observations without output or CPU growth kill
-// the process group. Unavailable accounting is reported immediately, not only when
-// a potentially unbounded check finally exits. Our warning cannot count as progress:
-// accounting failure has already permanently disabled this execution's detection.
+// the process group as stalled. When sources.Timeout > 0, exceeding the wall-clock
+// timeout sends SIGTERM then SIGKILL to the process group. Unavailable accounting
+// is reported immediately, not only when a potentially unbounded check finally exits.
+// Our warning cannot count as progress: accounting failure has already permanently
+// disabled this execution's detection.
 func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, watchdogState) {
 	state := watchdogState{}
 	observe := func(sample watchSample, err error) bool {
@@ -165,6 +185,12 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 	go func() { done <- cmd.Wait() }()
 	ticks, stop := sources.Ticks()
 	defer stop()
+	var timeoutCh <-chan time.Time
+	if sources.Timeout > 0 {
+		timer := time.NewTimer(sources.Timeout)
+		defer timer.Stop()
+		timeoutCh = timer.C
+	}
 	var canceled <-chan struct{}
 	if sources.Context != nil {
 		canceled = sources.Context.Done()
@@ -177,6 +203,36 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 			procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
 			<-done
 			return sources.Context.Err(), state
+		case <-timeoutCh:
+			select {
+			case err := <-done:
+				return err, state
+			default:
+			}
+			state.TimedOut = true
+			fmt.Fprintf(log, "check exceeded timeout_ms (%d ms); sending SIGTERM to process group %d\n",
+				sources.Timeout.Milliseconds(), cmd.Process.Pid)
+			procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
+			grace := sources.TermGrace
+			if grace <= 0 {
+				grace = defaultTimeoutTermGrace(sources.Timeout)
+			}
+			graceTimer := time.NewTimer(grace)
+			select {
+			case err := <-done:
+				graceTimer.Stop()
+				return err, state
+			case <-canceled:
+				graceTimer.Stop()
+				procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
+				<-done
+				return sources.Context.Err(), state
+			case <-graceTimer.C:
+				fmt.Fprintf(log, "check process group %d did not exit after SIGTERM grace (%s); sending SIGKILL\n",
+					cmd.Process.Pid, grace)
+				procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
+				return <-done, state
+			}
 		case <-ticks:
 			select {
 			case err := <-done:

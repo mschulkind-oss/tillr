@@ -345,7 +345,7 @@ func TestLiveCheckUnknownClassificationAndTimeoutTarget(t *testing.T) {
 		t.Fatalf("EX_TEMPFAIL classified as (%q, %q), want (unknown, error)", res.Outcome, res.Detail)
 	}
 
-	// timeout_ms is a measured target, not a wall-clock kill
+	// budget_ms is a soft target (overrun keeps pass verdict); timeout_ms > 0 is a hard kill deadline.
 	overBudgetLogs := filepath.Join(logs, "overbudget")
 	if err := os.MkdirAll(overBudgetLogs, 0o755); err != nil {
 		t.Fatal(err)
@@ -355,7 +355,8 @@ func TestLiveCheckUnknownClassificationAndTimeoutTarget(t *testing.T) {
 		Scope:       "tree",
 		Tier:        "live",
 		Environment: "staging",
-		TimeoutMS:   1,
+		BudgetMS:    1,
+		TimeoutMS:   5000,
 		Command:     []string{"sh", "-c", "sleep 0.02"},
 	}, root, overBudgetLogs, 0)
 	if overBudgetOut.Result != ResultPass {

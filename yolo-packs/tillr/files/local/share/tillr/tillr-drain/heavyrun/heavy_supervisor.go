@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
 
@@ -334,7 +335,50 @@ func superviseStep(args []string) int {
 	return 4
 }
 
+type heavySupervisorStartedKey struct{}
+
+// WithSupervisorStarted attaches a callback invoked with the heavy supervisor's
+// PID (= PGID) immediately after the supervisor process starts.
+func WithSupervisorStarted(ctx context.Context, fn func(pid int)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, heavySupervisorStartedKey{}, fn)
+}
+
+// TerminateHeavySupervisorGroup sends SIGTERM to a live supervisor process group,
+// waits up to grace for it to exit, and escalates to SIGKILL if it is still running.
+func TerminateHeavySupervisorGroup(pid int, startTicks string, grace time.Duration) {
+	if pid <= 0 || startTicks == "" {
+		return
+	}
+	running, err := HeavySupervisorRunning(pid, startTicks)
+	if err != nil || !running {
+		return
+	}
+	_ = procgroup.Signal(pid, syscall.SIGTERM)
+	if grace <= 0 {
+		grace = CheckGroupGrace
+	}
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		running, err = HeavySupervisorRunning(pid, startTicks)
+		if err != nil || !running {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	running, err = HeavySupervisorRunning(pid, startTicks)
+	if err == nil && running {
+		_ = procgroup.Signal(pid, syscall.SIGKILL)
+	}
+}
+
 func RunSupervisedTree(cmd *exec.Cmd) error {
+	return runSupervisedTree(context.Background(), cmd)
+}
+
+func runSupervisedTree(ctx context.Context, cmd *exec.Cmd) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -356,7 +400,7 @@ func RunSupervisedTree(cmd *exec.Cmd) error {
 	cmd.ExtraFiles = append(cmd.ExtraFiles, owner)
 	err = func() error {
 		defer owner.Close()
-		return runHeavySupervisorGroup(cmd)
+		return runHeavySupervisorGroupContext(ctx, cmd)
 	}()
 	if raw, readErr := os.ReadFile(startError); readErr == nil {
 		return &HeavyCommandNotStarted{detail: string(raw)}
@@ -370,7 +414,7 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
 	// A required check at a candidate's gate is not the runner's: its subreaper
 	// supervisor ends the whole tree before the call returns.
 	if unowned, _ := ctx.Value(HeavyUnownedKey{}).(bool); unowned {
-		return RunSupervisedTree(cmd)
+		return runSupervisedTree(ctx, cmd)
 	}
 	ownership, ok := ctx.Value(HeavyOwnershipKey{}).(HeavyOwnership)
 	if !ok {
@@ -390,7 +434,7 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
 	cmd.Path = self
 	cmd.Args = append([]string{self}, argv...)
 	cmd.ExtraFiles = append(cmd.ExtraFiles, ownership.Lock, ownership.Owner)
-	err = runHeavySupervisorGroup(cmd)
+	err = runHeavySupervisorGroupContext(ctx, cmd)
 	if _, observeErr := os.Stat(ownership.Guard); observeErr == nil || !os.IsNotExist(observeErr) {
 		return &heavyCleanupUnconfirmed{detail: fmt.Sprintf("cleanup not acknowledged; checkout retained; independently recover descendants named by %s before clearing that guard", ownership.Guard)}
 	}
@@ -405,6 +449,10 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
 // Cancellation requests cleanup; it does not impose a deadline on the process
 // that owns and acknowledges that cleanup. Only its exit releases the checkout.
 func runHeavySupervisorGroup(cmd *exec.Cmd) error {
+	return runHeavySupervisorGroupContext(context.Background(), cmd)
+}
+
+func runHeavySupervisorGroupContext(ctx context.Context, cmd *exec.Cmd) error {
 	preserveSetpgid(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -417,7 +465,8 @@ func runHeavySupervisorGroup(cmd *exec.Cmd) error {
 		return err
 	}
 	cmd.WaitDelay = 0
-	return cmd.Run()
+	started, _ := ctx.Value(heavySupervisorStartedKey{}).(func(int))
+	return StartAndWait(cmd, started)
 }
 
 func applyHeavySupervisorNice() error {

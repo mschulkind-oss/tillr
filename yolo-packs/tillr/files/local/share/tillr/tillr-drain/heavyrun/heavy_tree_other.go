@@ -7,5 +7,6 @@ func PrepareHeavyTree() error {
 }
 func FinishHeavyTree() error                           { return PrepareHeavyTree() }
 func HeavySupervisorIdentity() (int, string, error)    { return 0, "", PrepareHeavyTree() }
+func HeavyProcessStartTicks(int) (string, error)       { return "", PrepareHeavyTree() }
 func HeavySupervisorRunning(int, string) (bool, error) { return false, PrepareHeavyTree() }
 func ReapWhileSupervising(<-chan int) func()           { return func() {} }

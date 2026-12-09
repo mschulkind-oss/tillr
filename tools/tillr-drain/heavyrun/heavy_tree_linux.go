@@ -107,6 +107,11 @@ func HeavySupervisorIdentity() (int, string, error) {
 	return p.PID, p.Start, err
 }
 
+func HeavyProcessStartTicks(pid int) (string, error) {
+	p, err := ReadHeavyProcess(pid)
+	return p.Start, err
+}
+
 // HeavySupervisorRunning reports whether the supervisor incarnation (pid, startTicks)
 // is still running. A reused PID has a different start_ticks, and a zombie has
 // already closed its descriptors and ended execution.
