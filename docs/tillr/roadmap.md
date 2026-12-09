@@ -814,6 +814,16 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   request that the owner may overturn). All six slices (`etb1` through `etb6`) wait on zero open
   questions.
 
+- **Derive design graduation criterion roadmap target from configured roadmaps**
+  ([design](../design/graduation-criterion-roadmap-path.md),
+  [build plan](../design/graduation-criterion-roadmap-path-plan.md)). Replaces hardcoded
+  `docs/tillr/roadmap.md` in generated `item-graduate-design-<slug>` graduation criteria with
+  configured roadmap resolution (`SyncInput.Roadmaps` and `.tillr.toml` `[sync] roadmaps`), naming
+  the single configured path when one is configured and `the repository roadmap` when multiple or
+  none are configured ([`D-GCR1`](../design/graduation-criterion-roadmap-path.md#D-GCR1) and
+  [`D-GCR2`](../design/graduation-criterion-roadmap-path.md#D-GCR2), designer's decisions from an
+  operator ticket that the owner may overturn). Build slice `gcr1` waits on zero open questions.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
