@@ -250,7 +250,7 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 		return "", nil
 	}
 	if isDispatch(d) {
-		if _, ok := l.scale.reopenRamp.AllowParallelDispatch(decisionProbeBackends(d), at); !ok {
+		if _, ok := l.scale.reopenRamp.AllowParallelDispatch(l.unfinishedDecisionProbeBackends(ctx, d), at); !ok {
 			return "", nil
 		}
 	}

@@ -86,6 +86,13 @@ else
  exec sleep 300
 fi`)
 			f := newLoopFixture(t, adapter)
+			// Override single-worker@v1 without an explicit stage timeout so the policy's 1s wall governs.
+			if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr", "workflows"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
+			git(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+			git(t, f.root, "commit", "-qm", "unbounded single-worker workflow")
 			f.setenv("WALL_STOP", markers)
 			backend := f.policy.Backends["fixture"]
 			backend.TimeoutSeconds = 1

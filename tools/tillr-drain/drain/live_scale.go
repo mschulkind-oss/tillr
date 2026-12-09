@@ -387,9 +387,52 @@ func decisionProbeBackends(d Decision) []string {
 	return backends
 }
 
+func (l *Loop) unfinishedDecisionProbeBackends(ctx context.Context, d Decision) []string {
+	if len(d.Parallel) == 0 {
+		return decisionProbeBackends(d)
+	}
+	var backends []string
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		for _, node := range parallelNodes(d) {
+			if commandStage(node) || node.RunRequest == nil {
+				continue
+			}
+			rec, err := terminalRecord(r, node.RunRequest.RunID)
+			if err != nil {
+				return err
+			}
+			if rec != nil {
+				continue
+			}
+			if b := node.RunRequest.Backend; b != "" && b != "command" {
+				backends = append(backends, b)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return decisionProbeBackends(d)
+	}
+	return backends
+}
+
 func (l *Loop) reserveDecisionProbes(d Decision) {
+	finished := map[string]bool{}
+	if len(d.Parallel) > 0 {
+		_ = l.readStore(context.Background(), func(r *store.Reader) error {
+			for _, node := range parallelNodes(d) {
+				if commandStage(node) || node.RunRequest == nil {
+					continue
+				}
+				if rec, err := terminalRecord(r, node.RunRequest.RunID); err == nil && rec != nil {
+					finished[node.RunRequest.RunID] = true
+				}
+			}
+			return nil
+		})
+	}
 	for _, node := range parallelNodes(d) {
-		if commandStage(node) || node.RunRequest == nil {
+		if commandStage(node) || node.RunRequest == nil || finished[node.RunRequest.RunID] {
 			continue
 		}
 		if b := node.RunRequest.Backend; b != "" && b != "command" {

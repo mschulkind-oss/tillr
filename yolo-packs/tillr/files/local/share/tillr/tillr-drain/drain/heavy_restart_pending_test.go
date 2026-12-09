@@ -687,6 +687,10 @@ func TestDetachedHeavyProofSurvivesExecDuringJudgeTip(t *testing.T) {
 	recordFixtureLandings(t, s.Path(), tip1, tip2)
 
 	callsLog := filepath.Join(work, "gate-calls.log")
+	unitLog := filepath.Join(work, "unit.log")
+	if err := os.WriteFile(unitLog, []byte("--- FAIL: TestUnit (0.00s)\n    unit_test.go:1: broken\nFAIL\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	proofEntered := filepath.Join(work, "proof-entered")
 	proofRelease := filepath.Join(work, "proof-release")
 	defer os.WriteFile(proofRelease, []byte("ok"), 0o644)
@@ -702,10 +706,10 @@ echo "SHA=$sha ONLY=$only" >> %s
 if [ "$sha" = %s ]; then
   touch %s
   while [ ! -e %s ]; do sleep 0.02; done
-  printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"fail","reads":["value"],"detail":"broken"}]}}\n'
+  printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"fail","reads":["value"],"log_ref":"%s"}]}}\n'
 else
   printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"pass","reads":["value"]}]}}\n'
-fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
+fi`, callsLog, callsLog, tip2, proofEntered, proofRelease, unitLog))
 
 	binPath := filepath.Join(work, "tillr-drain.bin")
 	if err := os.WriteFile(binPath, []byte("build-1"), 0o755); err != nil {
@@ -755,7 +759,9 @@ fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
 	}
 	l1.heavyState.WG.Wait()
 
+	var l2Report strings.Builder
 	l2 := newDetachedProofLoopFixture(t, root, work, s.Path(), gate, nil)
+	l2.cfg.Report = &l2Report
 	if handled, stop, err := l2.gateRestart(ctx, &LoopResult{}); handled || stop != "" || err != nil {
 		t.Fatalf("post-exec gateRestart = %v, %q, %v; want false, \"\", nil", handled, stop, err)
 	}
@@ -784,7 +790,7 @@ fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
 	}
 	var text string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil {
-		t.Fatalf("no fixer filed after detached red proof: %v", err)
+		t.Fatalf("no fixer filed after detached red proof: %v (report:\n%s)", err, l2Report.String())
 	}
 	if !strings.Contains(text, tip2[:7]) || !strings.Contains(text, base[:7]) || !strings.Contains(text, "are the suspects:") {
 		t.Fatalf("fixer criteria = %q, want LandingsNote with base %s and tip %s", text, base[:7], tip2[:7])

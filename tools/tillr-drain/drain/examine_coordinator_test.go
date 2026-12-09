@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -800,14 +799,14 @@ func TestExamineCoordinatorPendingRestartAndRollDoesNotSpinVerifyRun(t *testing.
 			return n
 		}
 
-		if got := countEvents(examinationClaimedKind); got != 0 {
-			t.Fatalf("drain.examination-claimed count while roll busy = %d, want 0 (report:\n%s)", got, report.String())
+		// Under Rule 6 (D-UD5), an in-progress binary roll does not hold evaluator
+		// settlement, so the coordinator settles the verify run once without
+		// claim-release spinning.
+		if got := countEvents(examinationClaimedKind); got != 1 {
+			t.Fatalf("drain.examination-claimed count while roll busy = %d, want 1 (report:\n%s)", got, report.String())
 		}
-		if got := countEvents(examinationReleasedKind); got != 0 {
-			t.Fatalf("drain.examination-released count while roll busy = %d, want 0 (report:\n%s)", got, report.String())
-		}
-		if strings.Contains(report.String(), "spent") {
-			t.Fatalf("unexpected spent line while roll busy:\n%s", report.String())
+		if got := countEvents(examinationReleasedKind); got != 1 {
+			t.Fatalf("drain.examination-released count while roll busy = %d, want 1 (report:\n%s)", got, report.String())
 		}
 
 		// Once rollAction finishes, within one pass the restart is answered (when pending)

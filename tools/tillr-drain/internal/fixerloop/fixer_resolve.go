@@ -72,6 +72,16 @@ func AwaitedFixers(r *store.Reader) (map[string]bool, error) {
 			awaited[fixer] = true
 		}
 	}
+	// Include trunk fixers whose waiters were already unblocked when the fixer was closed.
+	if relRows, err := r.Query(`SELECT DISTINCT json_extract(payload, '$.blocker') FROM events WHERE kind = 'item.wait-released' AND json_extract(payload, '$.blocker') LIKE 'fixer-main-%'`); err == nil {
+		for relRows.Next() {
+			var fixer string
+			if err := relRows.Scan(&fixer); err == nil && drainmodel.IsTrunkFixer(fixer) {
+				awaited[fixer] = true
+			}
+		}
+		relRows.Close()
+	}
 	return awaited, nil
 }
 

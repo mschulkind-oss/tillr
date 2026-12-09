@@ -30,6 +30,11 @@ func (s *processStepsWithStoreState) ItemState(ctx context.Context, itemID, runI
 
 func writeVerdictRecord(t *testing.T, path string, payload map[string]any) {
 	t.Helper()
+	writeRecordWithKind(t, path, LegacyGateVerdictKind, payload)
+}
+
+func writeRecordWithKind(t *testing.T, path, kind string, payload map[string]any) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +44,7 @@ func writeVerdictRecord(t *testing.T, path string, payload map[string]any) {
 	}
 	raw, err := record.Encode(record.Envelope{
 		RecordVersion: record.SupportedVersion,
-		Kind:          LegacyGateVerdictKind,
+		Kind:          kind,
 		ID:            "verdict-site-test",
 		Producer:      record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"},
 		CreatedAt:     time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
@@ -138,7 +143,7 @@ func TestSiteD2FailureContextAndSpansUseClassifier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runDir, GateSpansFile), spansRaw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeVerdictRecord(t, filepath.Join(runDir, GatePlanRecord), map[string]any{"checks": []any{}})
+	writeRecordWithKind(t, filepath.Join(runDir, GatePlanRecord), "gate.plan", map[string]any{"checks": []any{}})
 
 	classify := func(o checkresult.Observation) checkresult.Result {
 		switch o.Check {

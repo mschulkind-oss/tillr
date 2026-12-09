@@ -4826,12 +4826,17 @@ func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, r
 	}
 }
 
-func decisionProbeBackends(d Decision) []string {
+func (p *planner) decisionProbeBackends(d Decision) []string {
 	nodes := ParallelNodes(d)
 	var backends []string
 	for _, n := range nodes {
 		if CommandStage(n) || n.RunRequest == nil {
 			continue
+		}
+		if n.RunRequest.RunID != "" {
+			if _, finished := p.Classes[n.RunRequest.RunID]; finished {
+				continue
+			}
 		}
 		b := n.RunRequest.Backend
 		if b != "" && b != "command" {
@@ -4846,7 +4851,7 @@ func (p *planner) reopenGateHoldForDecision(d Decision) (string, bool) {
 		return "", false
 	}
 	counts := map[string]int{}
-	for _, b := range decisionProbeBackends(d) {
+	for _, b := range p.decisionProbeBackends(d) {
 		counts[b]++
 		if slots, gated := p.reopenSlots[b]; gated && counts[b] > slots {
 			return b, true
@@ -4859,7 +4864,7 @@ func (p *planner) claimReopenProbesForDecision(d Decision) {
 	if p.captureStart != nil || len(p.reopenSlots) == 0 {
 		return
 	}
-	for _, b := range decisionProbeBackends(d) {
+	for _, b := range p.decisionProbeBackends(d) {
 		if slots, gated := p.reopenSlots[b]; gated && slots > 0 {
 			p.reopenSlots[b] = slots - 1
 		}

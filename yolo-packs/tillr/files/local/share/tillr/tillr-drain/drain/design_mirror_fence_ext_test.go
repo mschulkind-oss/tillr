@@ -2,6 +2,7 @@ package drain_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +73,18 @@ printf 'RESULT: done\n'
 			}
 			fence := []string{"candidate.txt", "docs/design/fixture.md"}
 			report := &strings.Builder{}
-			steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
+			landBin := always(t, "land", 0)
+			if tc.ref == "" {
+				// Simulate landing advancing the design doc on trunk to BUILT so post-landing
+				// sync (which clears syncedSHA) does not reopen the landed design item in a loop.
+				landBin = stub(t, "land-mirror", fmt.Sprintf(`if [ "$1" = --help ]; then exit 0; fi
+printf -- '---\nstage: BUILT\n---\n\n# Fixture design\n\nBuilt.\n' > %q
+git -C %q add docs/design/fixture.md
+git -C %q -c user.name=stub -c user.email=stub@example.invalid commit -q -m "landed design"
+exec %q "$@"
+`, filepath.Join(f.root, "docs", "design", "fixture.md"), f.root, f.root, landBin))
+			}
+			steps := f.steps(t, always(t, "gate", 0), landBin, always(t, "verdict", 0))
 			questions := strings.Fields(indexStub(t, map[string]any{"path": "docs/design/fixture.md", "questions": []any{}}))
 			steps.QuestionsCmd = questions
 			loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,

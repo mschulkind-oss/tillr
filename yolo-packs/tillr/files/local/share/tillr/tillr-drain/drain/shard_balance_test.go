@@ -272,6 +272,10 @@ func TestRollCleanCheckoutIncludesFullTreeAndRecordsShardFailureDetails(t *testi
 	writeFixture("tools/go-test-durations.json", "{}\n", 0o644)
 
 	copyModuleTree(t, filepath.Join("..", "..", "tillr"), filepath.Join(repo, "tools", "tillr"))
+	// The synthetic roll repo builds stub binaries, so omit the live scenario suite.
+	if err := os.RemoveAll(filepath.Join(repo, "tools", "tillr", "scenario")); err != nil {
+		t.Fatal(err)
+	}
 	copyModuleTree(t, filepath.Join("..", "..", "tillr-gate"), filepath.Join(repo, "tools", "tillr-gate"))
 
 	for _, mod := range roll.Modules {

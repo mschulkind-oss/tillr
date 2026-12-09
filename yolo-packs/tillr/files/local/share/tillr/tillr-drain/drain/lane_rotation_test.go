@@ -3,6 +3,8 @@ package drain
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -346,6 +348,12 @@ func (s *laneRefusingStager) ProbeLane(_ context.Context, lane, base string) err
 // clears the same probe returns the lane to rotation.
 func TestASlowRecheckProbesALaneInsteadOfAllocatingAnItemToIt(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-a", "item-b", "item-c")
+	if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
+	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+	runGit(t, f.root, "commit", "-qm", "unbounded single-worker workflow")
 	worktree := laneWorktree(f, "lane-1")
 	writeForkFile(t, worktree+"/unlanded.txt", "nobody landed this\n")
 	runGit(t, worktree, "add", "unlanded.txt")

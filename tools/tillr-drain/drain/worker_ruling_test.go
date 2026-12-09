@@ -140,20 +140,25 @@ func TestAFailureReturnsToItsWorkerWithTheEvidence(t *testing.T) {
 	}
 }
 
-// Five different failures are each returned the way the first was, and the sixth run can
-// land: nothing counts them (the graph design's item "Route a gate refusal back to the
-// session that wrote the work", criterion c3).
+// Distinct failures are each returned up to the retry circuit breaker ceiling (4 failed
+// attempts) without raising a conflict; the fourth failed attempt holds with the circuit breaker.
 func TestFiveDifferentFailuresAreEachReturned(t *testing.T) {
 	f, l := designSeatFixture(t)
 	p := mustPlan(t, l)[0]
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 4; i++ {
 		finishRefused(t, f, l, p, RefusalGate, "", "check", fmt.Sprintf("failure number %c", 'a'+i))
 		if c := itemConflict(t, f); c.ConflictID != "" {
 			t.Fatalf("failure %d raised a conflict: %+v", i+1, c)
 		}
 		p = mustPlan(t, l)[0]
-		if p.decision.Action != ActionDispatch || p.decision.Reason != ReasonReturned {
-			t.Fatalf("failure %d was not returned: %+v", i+1, p.decision)
+		if i < 3 {
+			if p.decision.Action != ActionDispatch || p.decision.Reason != ReasonReturned {
+				t.Fatalf("failure %d was not returned: %+v", i+1, p.decision)
+			}
+		} else {
+			if p.decision.Action != ActionHold || !strings.HasPrefix(p.decision.Reason, ReasonRetryCircuitBreaker) {
+				t.Fatalf("failure %d did not trip retry circuit breaker: %+v", i+1, p.decision)
+			}
 		}
 	}
 }

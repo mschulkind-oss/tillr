@@ -48,10 +48,10 @@ func CurrentLanding(r *store.Reader, id string) (*LandingReference, error) {
 	}
 	var receipt LandingReference
 	if hasSeq {
-		err = r.QueryRow(`SELECT l.landing_id, l.run_id, l.trunk_after, l.event_seq `+query+
+		err = r.QueryRow(`SELECT COALESCE(l.landing_id, ''), COALESCE(l.run_id, ''), COALESCE(l.trunk_after, ''), COALESCE(l.event_seq, 0) `+query+
 			` ORDER BY l.event_seq DESC, l.landing_id DESC LIMIT 1`, id).Scan(&receipt.LandingID, &receipt.RunID, &receipt.TrunkAfter, &receipt.EventSeq)
 	} else {
-		err = r.QueryRow(`SELECT l.landing_id, l.run_id, l.trunk_after `+query+
+		err = r.QueryRow(`SELECT COALESCE(l.landing_id, ''), COALESCE(l.run_id, ''), COALESCE(l.trunk_after, '') `+query+
 			` ORDER BY l.rowid DESC, l.landing_id DESC LIMIT 1`, id).Scan(&receipt.LandingID, &receipt.RunID, &receipt.TrunkAfter)
 	}
 	if errors.Is(err, sql.ErrNoRows) {

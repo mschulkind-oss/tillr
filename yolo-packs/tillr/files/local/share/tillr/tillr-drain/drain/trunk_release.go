@@ -293,6 +293,10 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 	defer s.Close()
 	var ready []string
 	var pendingCandidates map[string]*pendingWork
+	type landedTestFix struct {
+		blockerID, sha string
+	}
+	var preReleasedFixes []landedTestFix
 	// The read phase gathers the git answers (the green pointer, ancestry) the write's
 	// recheck asks again, so the write runs none (gathered.go).
 	gctx, facts := gatheringFor(ctx)
@@ -301,7 +305,9 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		rowState := make(map[string]string, len(rows))
 		for _, row := range rows {
+			rowState[row.ItemID] = row.State
 			if row.State != StateBlocked {
 				continue
 			}
@@ -312,9 +318,6 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if state != "" {
 				ready = append(ready, row.ItemID)
 			}
-		}
-		if len(ready) == 0 {
-			return nil
 		}
 		works, err := readPending(r)
 		if err != nil {
@@ -329,9 +332,35 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				pendingCandidates[id] = w
 			}
 		}
+		// Also handle pending candidates whose blocker was closed via item.Close, which
+		// already unblocked the item to in-queue and recorded item.wait-released.
+		for id, w := range works {
+			if w == nil || w.Done || w.Candidate == nil || w.Decision.RunRequest == nil {
+				continue
+			}
+			if rowState[id] != StateInQueue {
+				continue
+			}
+			if pendingCandidates != nil && pendingCandidates[id] != nil {
+				continue
+			}
+			var blockerID string
+			if qerr := r.QueryRow(`SELECT COALESCE(json_extract(payload, '$.blocker'), '') FROM events WHERE kind = 'item.wait-released' AND object_id = ? ORDER BY seq DESC LIMIT 1`, id).Scan(&blockerID); qerr != nil || blockerID == "" {
+				continue
+			}
+			if pendingCandidates == nil {
+				pendingCandidates = map[string]*pendingWork{}
+			}
+			pendingCandidates[id] = w
+			if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {
+				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID, sha: fixSHA})
+			} else if strings.HasPrefix(blockerID, "defect-") || IsTrunkFixer(blockerID) {
+				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID})
+			}
+		}
 		return nil
 	})
-	if err != nil || len(ready) == 0 {
+	if err != nil || (len(ready) == 0 && len(pendingCandidates) == 0) {
 		return err
 	}
 	type missingCandidate struct {
@@ -347,62 +376,77 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			}
 		}
 	}
-	type landedTestFix struct {
-		blockerID, sha string
-	}
 	var retired []missingCandidate
-	var landedFixes []landedTestFix
-	err = writeGatheredFrom(ctx, s, facts, func(ctx context.Context, tx *store.Tx) error {
-		var curWorks map[string]*pendingWork
-		if len(missing) > 0 {
-			var werr error
-			curWorks, werr = readPending(tx.Reader())
-			if werr != nil {
-				return werr
+	landedFixes := append([]landedTestFix(nil), preReleasedFixes...)
+	if len(ready) > 0 || len(missing) > 0 {
+		err = writeGatheredFrom(ctx, s, facts, func(ctx context.Context, tx *store.Tx) error {
+			var curWorks map[string]*pendingWork
+			if len(missing) > 0 {
+				var werr error
+				curWorks, werr = readPending(tx.Reader())
+				if werr != nil {
+					return werr
+				}
 			}
-		}
-		at := l.cfg.Now().UTC()
-		for _, id := range ready {
-			state, err := l.releasableItemWait(ctx, tx.Reader(), id)
-			if err != nil {
-				return err
-			}
-			if state == "" {
-				continue
-			}
-			var receipt item.MoveReceipt
-			if wait, _, werr := item.ReadWaitingOn(tx.Reader(), id); werr == nil && wait != nil {
-				if blockerID, ok := strings.CutPrefix(wait.Waiter, "item:"); ok && blockerID != "" {
-					effectiveBlocker := blockerID
-					if declared, derr := definition.ForReader(tx.Reader()); derr == nil {
-						if rep, rerr := resolveBlockerReplacement(tx.Reader(), declared.Parsed, blockerID); rerr == nil && rep != "" {
-							effectiveBlocker = rep
+			at := l.cfg.Now().UTC()
+			handledMissing := map[string]bool{}
+			for _, id := range ready {
+				state, err := l.releasableItemWait(ctx, tx.Reader(), id)
+				if err != nil {
+					return err
+				}
+				if state == "" {
+					continue
+				}
+				var receipt item.MoveReceipt
+				if wait, _, werr := item.ReadWaitingOn(tx.Reader(), id); werr == nil && wait != nil {
+					if blockerID, ok := strings.CutPrefix(wait.Waiter, "item:"); ok && blockerID != "" {
+						effectiveBlocker := blockerID
+						if declared, derr := definition.ForReader(tx.Reader()); derr == nil {
+							if rep, rerr := resolveBlockerReplacement(tx.Reader(), declared.Parsed, blockerID); rerr == nil && rep != "" {
+								effectiveBlocker = rep
+							}
 						}
-					}
-					if landedID, berr := item.LandedBlocker(tx.Reader(), &item.WaitingOn{Waiter: "item:" + effectiveBlocker}); berr == nil && landedID != "" {
-						if testFixHeldWait(*wait) || defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) || pendingCandidates[id] != nil {
-							sha, _ := landedBlockerSHA(tx.Reader(), landedID)
-							landedFixes = append(landedFixes, landedTestFix{blockerID: landedID, sha: sha})
+						if landedID, berr := item.LandedBlocker(tx.Reader(), &item.WaitingOn{Waiter: "item:" + effectiveBlocker}); berr == nil && landedID != "" {
+							if testFixHeldWait(*wait) || defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) || pendingCandidates[id] != nil {
+								sha, _ := landedBlockerSHA(tx.Reader(), landedID)
+								landedFixes = append(landedFixes, landedTestFix{blockerID: landedID, sha: sha})
+							}
+							if effectiveBlocker != blockerID && !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
+								receipt.WaitReleasedBlocker = landedID
+							}
+						} else if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(ctx, tx.Reader(), effectiveBlocker); cerr == nil && closedWithFix {
+							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker, sha: fixSHA})
+							if !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
+								receipt.WaitReleasedBlocker = effectiveBlocker
+							}
+						} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
+							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker})
 						}
-						if effectiveBlocker != blockerID && !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
-							receipt.WaitReleasedBlocker = landedID
-						}
-					} else if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(ctx, tx.Reader(), effectiveBlocker); cerr == nil && closedWithFix {
-						landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker, sha: fixSHA})
-						if !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
-							receipt.WaitReleasedBlocker = effectiveBlocker
-						}
-					} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
-						landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker})
-					}
-					if defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) {
-						if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by IN (?, ?) AND kind IN (?, ?)`, id, blockerID, effectiveBlocker, item.EdgeKindBlockedBy, item.EdgeKindAfter); delErr != nil {
-							return delErr
+						if defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) {
+							if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by IN (?, ?) AND kind IN (?, ?)`, id, blockerID, effectiveBlocker, item.EdgeKindBlockedBy, item.EdgeKindAfter); delErr != nil {
+								return delErr
+							}
 						}
 					}
 				}
+				if m, ok := missing[id]; ok {
+					handledMissing[id] = true
+					if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID {
+						if err := appendEffect(tx, examinationDoneKind, m.runID, struct{}{}, at); err != nil {
+							return err
+						}
+						retired = append(retired, m)
+					}
+				}
+				if _, err := item.SetStateWithReceipt(ctx, tx, id, state, at, receipt); err != nil {
+					return err
+				}
 			}
-			if m, ok := missing[id]; ok {
+			for id, m := range missing {
+				if handledMissing[id] {
+					continue
+				}
 				if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID {
 					if err := appendEffect(tx, examinationDoneKind, m.runID, struct{}{}, at); err != nil {
 						return err
@@ -410,12 +454,9 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 					retired = append(retired, m)
 				}
 			}
-			if _, err := item.SetStateWithReceipt(ctx, tx, id, state, at, receipt); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}
 	if err != nil {
 		return err
 	}

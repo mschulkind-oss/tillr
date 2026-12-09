@@ -3384,7 +3384,7 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var missingWT *targetWorktreeMissingError
 	var packSyncErr *packSyncError
 	var undeclared *answerDefinitionError
-	if c.itemID == "" || isStoreBusyError(c.outcome.err) {
+	if c.itemID == "" || (isStoreBusyError(c.outcome.err) && !(c.step == "run" && errors.As(c.outcome.err, &started))) {
 		return false
 	}
 	reason := ReasonSettleFailed
@@ -3819,7 +3819,7 @@ plans:
 			return "", nil
 		}
 		if d.Action == ActionDispatch || d.Action == ActionRetry {
-			if blockedBackend, ok := l.scale.reopenRamp.AllowParallelDispatch(decisionProbeBackends(d), at); !ok {
+			if blockedBackend, ok := l.scale.reopenRamp.AllowParallelDispatch(l.unfinishedDecisionProbeBackends(ctx, d), at); !ok {
 				d.Action = ActionHold
 				d.Reason = ReasonAgentLimit
 				d.DeferredBy = "reopen-probe:" + blockedBackend

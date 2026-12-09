@@ -314,7 +314,7 @@ func TestRefSweepForkMarkerSurvivesSiblingBoundaryComparison(t *testing.T) {
 		}
 	}
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	ok, _, err := l.applyPlan(context.Background(), sibling, base, l.cfg.Now())
+	ok, work, err := l.applyPlan(context.Background(), sibling, base, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("dispatch sibling: %t %v", ok, err)
 	}
@@ -343,7 +343,11 @@ func TestRefSweepForkMarkerSurvivesSiblingBoundaryComparison(t *testing.T) {
 	if err != nil || len(violations) != 0 || len(observed) != 0 {
 		t.Fatalf("fork delivery boundary: %v %v %v", violations, observed, err)
 	}
-	if err := l.markExamined(context.Background(), sibling.decision); err != nil {
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := run.ReleaseLaneByRun(tx, work.Decision.LaneID, work.Decision.RunRequest.RunID, false, l.cfg.Now())
+		return err
+	})
+	if err := l.markExamined(context.Background(), work.Decision); err != nil {
 		t.Fatal(err)
 	}
 	sweepFixture(t, f, false)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,27 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 		})
 	}
 
+	sqlKindRe := regexp.MustCompile(`(?i)\bkind\s*=\s*'([^']+)'`)
+	collectSQLSelectedKinds := func(fn *ast.FuncDecl, selected map[string]bool) {
+		if fn == nil || fn.Body == nil {
+			return
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			for _, m := range sqlKindRe.FindAllStringSubmatch(s, -1) {
+				selected[strconv.Quote(m[1])] = true
+			}
+			return true
+		})
+	}
+
 	checked := 0
 	var mismatches []string
 	for _, file := range files {
@@ -290,6 +312,10 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 								continue
 							}
 							selected[source(arg)] = true
+						}
+					} else if id, ok := n.Fun.(*ast.Ident); ok {
+						if callee := funcs[id.Name]; callee != nil {
+							collectSQLSelectedKinds(callee, selected)
 						}
 					}
 				}

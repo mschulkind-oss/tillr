@@ -375,10 +375,10 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 				continue
 			}
 			if declared.Parsed.Name == definition.GitLandingName {
-				resolvesVia := "item:" + cand.itemID
-				if isHexSHA(cand.ref.TrunkAfter) {
-					resolvesVia = "commit:" + cand.ref.TrunkAfter
+				if !isHexSHA(cand.ref.TrunkAfter) {
+					continue
 				}
+				resolvesVia := "commit:" + cand.ref.TrunkAfter
 				reason := "reconciled item state from final landed receipt"
 				if cand.ref.LandingID != "" {
 					reason += " " + cand.ref.LandingID
@@ -496,6 +496,13 @@ func (l *Loop) findUnreconciledLandedItems(ctx context.Context) ([]landedReconci
 		if err != nil {
 			return err
 		}
+		var deliveries map[string]deliveryDecision
+		if hasEvents {
+			deliveries, err = readDeliveries(r)
+			if err != nil {
+				return err
+			}
+		}
 
 		for _, c := range raw {
 			if isDesignItemWithSource(c.kind, c.intakeSource, c.itemID) {
@@ -541,6 +548,10 @@ func (l *Loop) findUnreconciledLandedItems(ctx context.Context) ([]landedReconci
 					if isConflictAnswer {
 						continue
 					}
+					// Skip partial fork-part landings of a mixed delivery whose repo part has not landed yet.
+					if d, ok := deliveries[c.itemID]; ok && d.ForkRun != "" && d.ForkRun == ref.RunID {
+						continue
+					}
 					// Skip runs whose candidate is still awaiting normal examination/settlement.
 					var awaitingExamine bool
 					if err := r.QueryRow(`SELECT EXISTS(
@@ -555,14 +566,14 @@ func (l *Loop) findUnreconciledLandedItems(ctx context.Context) ([]landedReconci
 					}
 				}
 				if ref.EventSeq > 0 {
-					// Skip items explicitly transitioned back from landed to in-queue after this landing.
+					// Skip items added or explicitly transitioned back from landed to in-queue after this landing.
 					var returned int64
 					if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM (
-						SELECT seq, json_extract(payload, '$.state') AS state,
+						SELECT seq, kind, json_extract(payload, '$.state') AS state,
 						  json_extract(payload, '$.lifecycle_action') AS action,
 						  LAG(json_extract(payload, '$.state')) OVER (ORDER BY seq) AS previous
 						FROM events WHERE object_type = 'item' AND object_id = ? AND kind IN ('item.add', 'item.update')
-					) WHERE state = 'in-queue' AND (previous = 'landed' OR action IN ('state', 'reopen'))`, c.itemID).Scan(&returned); err != nil {
+					) WHERE state = 'in-queue' AND (kind = 'item.add' OR previous = 'landed' OR action IN ('state', 'reopen'))`, c.itemID).Scan(&returned); err != nil {
 						return err
 					}
 					if returned > ref.EventSeq {

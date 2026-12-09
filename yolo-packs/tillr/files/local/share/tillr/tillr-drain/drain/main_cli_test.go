@@ -44,12 +44,12 @@ func TestPlanDispatchesAQueuedItemOntoAnAvailableLane(t *testing.T) {
 	}
 	// The command is the policy's backend composed for the adapter: the program, the
 	// backend it must be told to be, the model id staging supplies, the effort, and the
-	// wall the policy names.
-	wantCommand := []string{"/bin/true", "--backend", "fixture", "--model", "fixture-model", "--effort", "low", "--timeout", "60"}
+	// effective stage wall (single-worker@v1 sets a 15-minute / 900s node timeout).
+	wantCommand := []string{"/bin/true", "--backend", "fixture", "--model", "fixture-model", "--effort", "low", "--timeout", "900"}
 	if strings.Join(request.Command, " ") != strings.Join(wantCommand, " ") {
 		t.Fatalf("the request's command is %v, want %v", request.Command, wantCommand)
 	}
-	if request.WorkingDir != drain.WorktreeDir || request.TimeoutMS != 60000 || request.EnvRefs == nil {
+	if request.WorkingDir != drain.WorktreeDir || request.TimeoutMS != 900000 || request.EnvRefs == nil {
 		t.Fatalf("the request's working_dir %q / timeout_ms %d / env_refs %v are not the defaults",
 			request.WorkingDir, request.TimeoutMS, request.EnvRefs)
 	}
@@ -694,8 +694,8 @@ func TestPlanIgnoresLegacyZeroFailoverBudget(t *testing.T) {
 	}
 }
 
-// A backend with no wall plans an unbounded request: timeout_ms 0 and no `--timeout` on the
-// adapter's argv.
+// A backend with no wall still receives the default 15-minute build-node wall timeout
+// (900,000 ms / --timeout 900) from single-worker@v1 and DefaultNodeTimeoutMS.
 func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) {
 	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
@@ -716,13 +716,12 @@ func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) 
 	if request == nil {
 		t.Fatalf("the decision carries no run_request")
 	}
-	if request.TimeoutMS != 0 {
-		t.Fatalf("the unbounded request carries timeout_ms %d, want 0", request.TimeoutMS)
+	if request.TimeoutMS != drain.DefaultNodeTimeoutMS {
+		t.Fatalf("the request carries timeout_ms %d, want %d", request.TimeoutMS, drain.DefaultNodeTimeoutMS)
 	}
-	for _, element := range request.Command {
-		if element == "--timeout" {
-			t.Fatalf("the unbounded request passes a wall to the adapter: %v", request.Command)
-		}
+	want := []string{"/bin/true", "--backend", "first", "--model", "route-a", "--timeout", "900"}
+	if strings.Join(request.Command, " ") != strings.Join(want, " ") {
+		t.Fatalf("the request's command is %v, want %v", request.Command, want)
 	}
 }
 

@@ -226,6 +226,7 @@ func TestPatchBranchRetirementDoesNotChangeTheExportedForkHead(t *testing.T) {
 	git(t, fork, "add", ".")
 	git(t, fork, "commit", "-m", "base")
 	base := git(t, fork, "rev-parse", "HEAD")
+	git(t, f.root, "fetch", "--no-tags", fork, base+":refs/heads/patch/fixture")
 	writeFile(t, filepath.Join(fork, "candidate.txt"), "change\n")
 	git(t, fork, "add", "candidate.txt")
 	git(t, fork, "commit", "-m", "exported change")

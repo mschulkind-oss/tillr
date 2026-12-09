@@ -118,7 +118,7 @@ func TestWhyLegacyDefinitionReasonsUnchanged(t *testing.T) {
 	}
 	rows := string(out)
 	rows = strings.TrimPrefix(rows, "definition: "+definition.GitLandingName+"\n")
-	want := "1\tready (the item ready)\tqueued\tready\tthe next pass\n2\tblocked (the item blocked)\theld\tblocked\tdrain; ready\n3\tempty (the item empty)\tqueued\tagent-limit\tdrain; run-ready-a1-n1\n"
+	want := "1\tready (the item ready)\tqueued\tready\tthe next pass\n2\tblocked (the item blocked)\theld\tblocked\tdrain; ready\n3\tempty (the item empty)\tqueued\tagent-limit: ordinary pool cap (1/1)\tdrain; run-ready-a1-n1\n"
 	if !strings.HasPrefix(rows, want) {
 		t.Fatalf("legacy rows: %q", rows)
 	}

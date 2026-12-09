@@ -225,6 +225,13 @@ func releaseWaitersOnClose(ctx context.Context, tx *store.Tx, d definition.Defin
 		}); err != nil {
 			return err
 		}
+		if hasEdges, err := hasReaderTable(tx.Reader(), "item_edges"); err == nil && hasEdges {
+			if hasEdgeKind, err := hasReaderColumn(tx.Reader(), "item_edges", "kind"); err == nil && hasEdgeKind {
+				if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND kind = ?`, bw.id, closedID, EdgeKindAfter); err != nil {
+					return Internalf("deleting after edge for %q -> %q: %v", bw.id, closedID, err)
+				}
+			}
+		}
 	}
 	return nil
 }

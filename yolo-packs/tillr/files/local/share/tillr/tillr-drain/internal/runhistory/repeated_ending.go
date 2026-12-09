@@ -455,6 +455,12 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		case step == "trunk-already-red":
 			// Acquitted because trunk was already red; do not charge the item's attempt budget.
 			failed = false
+		case strings.TrimSpace(rr.endCause.String) == run.EndSignal ||
+			strings.TrimSpace(rr.endCause.String) == run.EndLeaseReclaimed ||
+			strings.TrimSpace(rr.endCause.String) == run.EndRestart ||
+			(strings.TrimSpace(rr.endCause.String) == "" && rr.exitCode.Valid && (rr.exitCode.Int64 == 130 || rr.exitCode.Int64 == 143)):
+			// Interrupted by signal, restart, or lease reclaim; do not charge the item's failure budget.
+			failed = false
 		case step != "":
 			failed = true
 		case gateFailed[rr.runID]:

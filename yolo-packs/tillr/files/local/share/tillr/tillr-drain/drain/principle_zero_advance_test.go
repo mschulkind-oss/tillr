@@ -129,7 +129,15 @@ func TestAdvanceNodePrincipleZeroPromotionOnAttemptOne(t *testing.T) {
 
 func TestValidateRequestSkipsRoadmapForBlockConflictDesignStep(t *testing.T) {
 	f, l := generatedFixture(t)
-	reqID := fileFixtureRequestWith(t, f, "Implement feature X.\n", "build", item.SingleWorkerWorkflow, nil, false)
+	var reqID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
+			Words: []byte("Implement feature X.\n"), Title: "Implement feature X", Seat: "build", Workflow: item.SingleWorkerWorkflow,
+			Destination: item.Destination{To: "first"}, At: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), By: "owner", Via: "cli",
+		})
+		reqID = env.ID
+		return err
+	})
 	ctx := context.Background()
 	if err := l.stageLanes(ctx); err != nil {
 		t.Fatal(err)
