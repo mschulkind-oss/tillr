@@ -1162,13 +1162,14 @@ func copyChecksAndStubExcept(t *testing.T, root, repo, gateBin string, keepChang
 	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "repo-gate"), binBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Copy provenance helper scripts so tools/gate/checks/provenance.json resolves them.
+	// Copy provenance and test-env-lint helper scripts so their check declarations resolve them.
 	for _, helper := range []struct {
 		name string
 		mode os.FileMode
 	}{
 		{"provenance.sh", 0o755},
 		{"provenance.awk", 0o644},
+		{"test-env-lint.sh", 0o755},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, "tools", "gate", helper.name))
 		if err != nil {

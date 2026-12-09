@@ -208,19 +208,21 @@ func testEnvLintFindings(root, base, head string) ([]string, error) {
 	}
 	sort.Strings(changedGoTests)
 
+	blobs, err := readBlobsBatch(root, map[string][]string{
+		head: changedGoTests,
+		base: changedGoTests,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	var findings []string
 	for _, p := range changedGoTests {
-		headBytes, ok, err := blobBytes(root, head, p)
-		if err != nil {
-			return nil, err
-		}
+		headBytes, ok := blobs[[2]string{head, p}]
 		if !ok {
 			continue
 		}
-		baseBytes, hasBase, err := blobBytes(root, base, p)
-		if err != nil {
-			return nil, err
-		}
+		baseBytes, hasBase := blobs[[2]string{base, p}]
 		findings = append(findings, collectTestEnvLintFindingsForFile(p, baseBytes, hasBase, headBytes)...)
 	}
 	return findings, nil
