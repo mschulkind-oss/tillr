@@ -29,6 +29,17 @@ var plainTargetMetadataFiles = []string{
 	"brace_literals",
 }
 
+// defaultPlainRootExcludeDirs lists heavy/ignored directory names skipped during
+// <root> walks in TakePlainBoundary so non-landing repos with large build,
+// dependency, or tool-state trees do not trip the 2 GiB walk cap.
+var defaultPlainRootExcludeDirs = map[string]bool{
+	".git":         true,
+	".venv":        true,
+	"node_modules": true,
+	".yolo":        true,
+	".tillr":       true,
+}
+
 // PlainBoundarySpec describes the directory trees a Git-free plain boundary
 // snapshot covers.
 type PlainBoundarySpec struct {
@@ -130,7 +141,7 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 		if err != nil {
 			return nil, err
 		}
-		entries, err := walkPlainTree(ctx, absDir, nil, budget)
+		entries, err := walkPlainTree(ctx, absDir, nil, nil, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +173,7 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 			}
 			excludes = append(excludes, absLaneRoot)
 		}
-		entries, err := walkPlainTree(ctx, absRoot, excludes, budget)
+		entries, err := walkPlainTree(ctx, absRoot, excludes, defaultPlainRootExcludeDirs, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -215,7 +226,7 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 			if targetSet[laneDir] || siblingSet[laneDir] {
 				continue
 			}
-			entries, err := walkPlainTree(ctx, laneDir, nil, budget)
+			entries, err := walkPlainTree(ctx, laneDir, nil, nil, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -288,7 +299,7 @@ func canonicalPathSet(paths []string) (map[string]bool, error) {
 	return set, nil
 }
 
-func walkPlainTree(ctx context.Context, root string, excludes []string, budget *plainWalkBudget) ([]PlainEntry, error) {
+func walkPlainTree(ctx context.Context, root string, excludes []string, excludeDirNames map[string]bool, budget *plainWalkBudget) ([]PlainEntry, error) {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, fmt.Errorf("stating %s: %w", root, err)
@@ -311,7 +322,7 @@ func walkPlainTree(ctx context.Context, root string, excludes []string, budget *
 				return ctx.Err()
 			}
 			full := filepath.Join(dir, de.Name())
-			if isPlainExcluded(full, excludes) {
+			if (de.IsDir() && excludeDirNames[de.Name()]) || isPlainExcluded(full, excludes) {
 				continue
 			}
 			rel := de.Name()

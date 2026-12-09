@@ -239,3 +239,115 @@ func TestCheckPlainWriteScopeAndSymlinkEscape(t *testing.T) {
 		t.Fatalf("expected symlink escape refusal, got detail=%q err=%v", detail, err)
 	}
 }
+
+func TestTakePlainBoundaryExcludesDefaultHeavyDirsOnRoot(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+	laneRoot := filepath.Join(root, ".tillr", "lanes")
+	storePath := filepath.Join(root, ".tillr", "store.db")
+
+	excludedDirs := []string{
+		filepath.Join(root, ".git"),
+		filepath.Join(root, ".venv"),
+		filepath.Join(root, "node_modules"),
+		filepath.Join(root, "packages", "app", "node_modules"),
+		filepath.Join(root, ".yolo"),
+		filepath.Join(root, ".tillr"),
+	}
+	for _, d := range excludedDirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Exceed MaxBytes (64) in every excluded directory.
+		if err := os.WriteFile(filepath.Join(d, "blob.bin"), make([]byte, 128), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "definition.json"), []byte(`{"name":"ok"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storePath, []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targetLane := filepath.Join(laneRoot, "item-1")
+	idleLane := filepath.Join(laneRoot, "item-2")
+	for _, d := range []string{filepath.Join(targetLane, "work"), idleLane} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(targetLane, "brief.md"), []byte("brief"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idleLane, "note.txt"), []byte("idle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := PlainBoundarySpec{
+		Root:       root,
+		LaneRoot:   laneRoot,
+		Store:      storePath,
+		Targets:    []string{targetLane},
+		Lanes:      []string{idleLane},
+		WorkingDir: "work",
+		RunID:      "run-1",
+		MaxBytes:   64,
+	}
+
+	before, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary with heavy excluded dirs failed: %v", err)
+	}
+
+	// Tampering in watched <root> files, idle lanes, and target staging metadata is still detected.
+	if err := os.WriteFile(filepath.Join(root, "definition.json"), []byte(`{"name":"tampered"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idleLane, "note.txt"), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetLane, "brief.md"), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(after) failed: %v", err)
+	}
+	violations, err := ComparePlain(before, after)
+	if err != nil {
+		t.Fatalf("ComparePlain failed: %v", err)
+	}
+	if len(violations) != 3 {
+		t.Fatalf("expected 3 tamper violations, got %d: %+v", len(violations), violations)
+	}
+
+	// <lane>/<working_dir> walk via SnapshotPlainDir still enforces MaxBytes even for excluded dir names.
+	workNodeModules := filepath.Join(targetLane, "work", "node_modules")
+	if err := os.MkdirAll(workNodeModules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workNodeModules, "pkg.js"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Dir: filepath.Join(targetLane, "work"), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "exceeded 64 bytes") {
+		t.Fatalf("expected byte limit error on <lane>/<working_dir>, got %v", err)
+	}
+}
+
+func TestTakePlainBoundaryNonExcludedExceedsMaxBytesFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "large.bin"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Root: root, MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "exceeded 64 bytes") {
+		t.Fatalf("expected byte limit error for non-excluded file, got %v", err)
+	}
+}
