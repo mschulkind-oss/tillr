@@ -170,11 +170,11 @@ func adapterRun(t *testing.T, c adapterCase, execID string, extra ...string) (in
 func TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout(t *testing.T) {
 	for _, c := range wallAdapters {
 		t.Run(c.adapter, func(t *testing.T) {
-			code, parent := adapterRun(t, c, "", "--timeout", "1")
+			code, parent := adapterRun(t, c, "", "--timeout", "3")
 			if code != 124 {
-				t.Fatalf("run-%s --timeout 1 exited %d, want 124: %s", c.adapter, code, parent)
+				t.Fatalf("run-%s --timeout 3 exited %d, want 124: %s", c.adapter, code, parent)
 			}
-			if !strings.Contains(parent, " wall 1 -- ") {
+			if !strings.Contains(parent, " wall 3 -- ") {
 				t.Fatalf("the harness's parent was %q, want a tillr-run wall wrapper", parent)
 			}
 		})
