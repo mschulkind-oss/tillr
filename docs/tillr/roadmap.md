@@ -522,6 +522,14 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
+- [Prevent `item-state landed` from overwriting post-land sync promotion to `plan` seat](../design/post-land-sync-design-promotion.md)
+  ([build plan](../design/post-land-sync-design-promotion-plan.md)): invalidates `l.syncedSHA`
+  under `l.actors.SyncMu` before `l.refreshDocuments` in `Loop.syncPostLanding` (and calls
+  `syncPostLanding` in `Loop.recoverJudgePublication`) so a concurrent `startSyncActor` pass at
+  `trunkAfter` cannot suppress post-land reconciliation after `completeItem` runs
+  `item-state landed`, leaving mirrored `item-design-*` items immediately dispatchable in
+  `state=in-queue`, `seat=plan` (`pls1`, zero open-question waits).
+
 - [Prevent heavy trunk proof from self-triggering cascading quarantine commits](../design/trunk-proof-quarantine-cascade.md)
   ([build plan](../design/trunk-proof-quarantine-cascade-plan.md)): skips trunk tips carrying the
   `Tillr-Disabled-By: trunk-proof` trailer in heavy proof scheduling (`heavycadence.CheckDue`,
