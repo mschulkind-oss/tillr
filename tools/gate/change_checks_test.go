@@ -1136,6 +1136,22 @@ func copyChecksAndStubTree(t *testing.T, root, repo, gateBin string) {
 	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "repo-gate"), binBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Copy provenance helper scripts so tools/gate/checks/provenance.json resolves them.
+	for _, helper := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"provenance.sh", 0o755},
+		{"provenance.awk", 0o644},
+	} {
+		data, err := os.ReadFile(filepath.Join(root, "tools", "gate", helper.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "tools", "gate", helper.name), data, helper.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestChangeMarkdownOnlyRemembersGoBuildWithoutStartingCompile(t *testing.T) {

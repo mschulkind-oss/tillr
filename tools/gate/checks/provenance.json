@@ -2,21 +2,22 @@
   "id": "provenance",
   "label": "decision provenance of changed design documents",
   "command": [
-    "tools/gate/repo-gate",
-    "provenance"
+    "sh",
+    "tools/gate/provenance.sh"
   ],
   "scope": "change",
   "tier": "fast",
   "budget_ms": 300,
   "reads": [
     "docs/",
-    "tools/gate/provenance.go",
-    "tools/gate/change_common.go",
-    "tools/gate/main.go",
+    "tools/gate/provenance.sh",
+    "tools/gate/provenance.awk",
     "tools/gate/checks/provenance.json"
   ],
   "tools": [
-    "git"
+    "sh",
+    "git",
+    "awk"
   ],
   "remember": false
 }
