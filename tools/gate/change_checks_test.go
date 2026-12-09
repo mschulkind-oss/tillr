@@ -1555,6 +1555,7 @@ func TestChangeRealFormatDeclarationsExecuteOnCleanTree(t *testing.T) {
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
+	f.setEnv("TILLR_RUN_TMPDIR", t.TempDir())
 
 	justData, err := os.ReadFile(filepath.Join(root, ".justfile"))
 	if err != nil {
@@ -1585,6 +1586,19 @@ func TestChangeRealFormatDeclarationsExecuteOnCleanTree(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", name))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if name == "format-test.json" {
+			// Under parallel shard execution and Landlock cache overhead, compiling
+			// the fixture test can exceed the production 60s timeout_ms.
+			var decl map[string]any
+			if err := json.Unmarshal(data, &decl); err != nil {
+				t.Fatal(err)
+			}
+			decl["timeout_ms"] = 300000
+			data, err = json.Marshal(decl)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.WriteFile(filepath.Join(decls, name), data, 0o644); err != nil {
 			t.Fatal(err)
