@@ -25,17 +25,32 @@ fi
 [ -s "$list_file" ] || exit 0
 
 rc=0
-xargs -0 -r sh -c '
-	LC_ALL=C grep -a -l -Z -F -e ".yolo/durable" -e "YOLO_DURABLE_DIR" -- "$@"
-	grc=$?
-	if [ "$grc" -gt 1 ]; then
-		exit 255
+if command -v rg >/dev/null 2>&1; then
+	xargs -0 -r sh -c '
+		rg --no-config -a -l -0 -F -e ".yolo/durable" -e "YOLO_DURABLE_DIR" -- "$@"
+		grc=$?
+		if [ "$grc" -gt 1 ]; then
+			exit 255
+		fi
+		exit 0
+	' _ <"$list_file" >"$hits_file" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		echo 'scratch: could not judge: rg failed' >&2
+		exit 4
 	fi
-	exit 0
-' _ <"$list_file" >"$hits_file" || rc=$?
-if [ "$rc" -ne 0 ]; then
-	echo 'scratch: could not judge: grep failed' >&2
-	exit 4
+else
+	xargs -0 -r sh -c '
+		LC_ALL=C grep -a -l -Z -F -e ".yolo/durable" -e "YOLO_DURABLE_DIR" -- "$@"
+		grc=$?
+		if [ "$grc" -gt 1 ]; then
+			exit 255
+		fi
+		exit 0
+	' _ <"$list_file" >"$hits_file" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		echo 'scratch: could not judge: grep failed' >&2
+		exit 4
+	fi
 fi
 [ -s "$hits_file" ] || exit 0
 
