@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 
 // runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
 func runTests(m *testing.M) int {
+	_ = os.Unsetenv("TILLR_ITEM_ID")
 	defer binBuilder.Cleanup()
 	defer func() {
 		if charterTemplateDir != "" {

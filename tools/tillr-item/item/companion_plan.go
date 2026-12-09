@@ -1182,8 +1182,11 @@ func extractTaskPathMentions(lines []string, fenced []bool, startIdx, endIdx int
 			})
 		}
 
-		// Whitespace-free inline code spans `...` containing `/`
+		// Whitespace-free inline code spans `...` containing `/` outside parenthetical prose.
 		for _, loc := range inlineCodeSpan.FindAllStringSubmatchIndex(line, -1) {
+			if insideParens(line, loc[0]) {
+				continue
+			}
 			rawSpan := line[loc[2]:loc[3]]
 			cleaned, isDir, ok := normalizeInlineSpan(rawSpan, trunk)
 			if !ok {
@@ -1208,7 +1211,7 @@ func extractBulletPaths(text string, lineNum int, isCreates bool, trunk *trunkTr
 	// Strip leading nested bullet marker if present.
 	t = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(t, "- "), "* "), "+ "))
 	var out []taskPathMention
-	for _, entry := range splitList(t) {
+	for _, entry := range splitBulletEntries(t) {
 		entry = strings.TrimSpace(entry)
 		if entry == "" || strings.EqualFold(entry, "none") {
 			continue
@@ -1217,38 +1220,111 @@ func extractBulletPaths(text string, lineNum int, isCreates bool, trunk *trunkTr
 		if !created {
 			created = hasCreationWordingInClause(entry)
 		}
-		var rawPath string
-		if m := inlineCodeSpan.FindStringSubmatch(entry); m != nil {
-			rawPath = m[1]
+		stripped := strings.TrimSpace(stripParentheticals(entry))
+		if stripped == "" {
+			continue
+		}
+		var rawPaths []string
+		if matches := inlineCodeSpan.FindAllStringSubmatch(stripped, -1); len(matches) > 0 {
+			for _, m := range matches {
+				rawPaths = append(rawPaths, m[1])
+			}
 		} else {
-			fields := strings.Fields(entry)
+			fields := strings.Fields(stripped)
 			if len(fields) > 0 {
-				rawPath = strings.Trim(fields[0], "`,;:")
+				rawPaths = append(rawPaths, strings.Trim(fields[0], "`,;:"))
 			}
 		}
-		if rawPath == "" {
-			continue
+		for _, rawPath := range rawPaths {
+			if rawPath == "" {
+				continue
+			}
+			cleaned, isDir, ok := normalizeExplicitPath(rawPath, trunk)
+			if !ok {
+				continue
+			}
+			out = append(out, taskPathMention{
+				path:       cleaned,
+				line:       lineNum,
+				isDir:      isDir,
+				created:    created,
+				fromBullet: true,
+			})
 		}
-		cleaned, isDir, ok := normalizeExplicitPath(rawPath, trunk)
-		if !ok {
-			continue
-		}
-		out = append(out, taskPathMention{
-			path:       cleaned,
-			line:       lineNum,
-			isDir:      isDir,
-			created:    created,
-			fromBullet: true,
-		})
 	}
 	return out
+}
+
+// splitBulletEntries splits a comma-separated bullet value on top-level commas only,
+// keeping parenthetical prose annotations such as `(`Foo`, `Bar`)` or `(..., if any)` intact.
+func splitBulletEntries(value string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if part := strings.TrimSpace(value[start:i]); part != "" {
+					out = append(out, part)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if part := strings.TrimSpace(value[start:]); part != "" {
+		out = append(out, part)
+	}
+	return out
+}
+
+func stripParentheticals(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 {
+				b.WriteByte(s[i])
+			}
+		}
+	}
+	return b.String()
+}
+
+func insideParens(s string, pos int) bool {
+	depth := 0
+	for i := 0; i < pos && i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth > 0
 }
 
 func normalizeExplicitPath(raw string, _ *trunkTree) (string, bool, bool) {
 	s := strings.TrimSpace(raw)
 	s, _, _ = strings.Cut(s, "#")
 	s = stripLineSuffix(s)
-	if s == "" || hasDisallowedPathChars(s) {
+	if s == "" || !strings.Contains(s, "/") || hasDisallowedPathChars(s) {
 		return "", false, false
 	}
 	if strings.HasPrefix(s, "/") || strings.Contains(s, "://") || strings.HasPrefix(s, "mailto:") || strings.HasPrefix(s, "refs/") {
@@ -1327,19 +1403,35 @@ func stripLineSuffix(s string) string {
 		if idx <= 0 || idx == len(s)-1 {
 			break
 		}
-		digits := true
-		for j := idx + 1; j < len(s); j++ {
-			if s[j] < '0' || s[j] > '9' {
-				digits = false
-				break
-			}
-		}
-		if !digits {
+		if !isLineOrRange(s[idx+1:]) {
 			break
 		}
 		s = s[:idx]
 	}
 	return s
+}
+
+func isLineOrRange(s string) bool {
+	start, end, hasDash := strings.Cut(s, "-")
+	if !isAllDigits(start) {
+		return false
+	}
+	if hasDash {
+		return isAllDigits(end)
+	}
+	return true
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func hasDisallowedPathChars(s string) bool {

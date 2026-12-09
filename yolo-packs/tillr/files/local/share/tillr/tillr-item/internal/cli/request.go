@@ -26,6 +26,22 @@ func runIDOrEnv(v string) string {
 	return strings.TrimSpace(os.Getenv("TILLR_RUN_ID"))
 }
 
+func blockedByWithEnvDefault(blockedBy []string, independent bool) []string {
+	if independent {
+		return blockedBy
+	}
+	envItemID := strings.TrimSpace(os.Getenv("TILLR_ITEM_ID"))
+	if envItemID == "" {
+		return blockedBy
+	}
+	for _, id := range blockedBy {
+		if strings.TrimSpace(id) == envItemID {
+			return blockedBy
+		}
+	}
+	return append(blockedBy, envItemID)
+}
+
 func requestFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("request")
 	fs.Usage = func() {
@@ -62,6 +78,7 @@ func requestFace(args []string) (record.Envelope, int) {
 		blockedBy = append(blockedBy, id)
 		return nil
 	})
+	independent := fs.Bool("independent", false, "do not default --blocked-by to TILLR_ITEM_ID when filed from inside a running lane")
 	var waitConditions []string
 	fs.Func("wait-condition", "an outside condition name this request waits on from filing; repeat for each", func(c string) error {
 		waitConditions = append(waitConditions, c)
@@ -157,6 +174,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
+	blockedBy = blockedByWithEnvDefault(blockedBy, *independent)
 	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"

@@ -324,3 +324,102 @@ depends-on:
 		t.Fatalf("trunk findings = %+v, want 1 plan-task-missing-path for tools/live.go", reportTrunk.Findings)
 	}
 }
+
+func TestCompanionPlanIgnoresParentheticalProseAndBareSymbols(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite("docs/design/topic.md", "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n")
+	mustWrite("internal/packload/patchedtrees.go", "package packload\n")
+	mustWrite("internal/host/cli.go", "package host\n")
+
+	planRel := "docs/design/topic-plan.md"
+	mustWrite(planRel, `---
+title: Topic Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - topic.md
+---
+## Tasks
+
+### Task t1: Ignore parenthetical prose and bare Go symbols
+- **After:** none
+- **Seat:** build
+- **Paths:** `+"`internal/packload/patchedtrees.go`"+` (`+"`loadPatchedTrees`"+`, `+"`mergePatchedTrees`"+`, `+"`applyOverlay`"+`), `+"`internal/host/cli.go`"+` (and its fake host CLI testdata, if any)
+- **Writes:**
+  - `+"`internal/packload/patchedtrees.go`"+` (`+"`Config.Load`"+`, `+"`Validate`"+`)
+  - (and its fake host CLI testdata, if any)
+  - `+"`BareSymbol`"+`, prose word
+- **Criteria:**
+  - **c1:** Update `+"`internal/packload/patchedtrees.go`"+` (`+"`loadPatchedTrees`"+`, `+"`mergePatchedTrees`"+`) and `+"`internal/host/cli.go`"+` (and its fake host CLI testdata, if any, e.g. `+"`testdata/fake-cli/fixture.json`"+`).
+  - **c2:** Also touch `+"`internal/missing/real.go`"+`.
+`)
+
+	report, err := CheckCompanionPlan(dir, planRel)
+	if err != nil {
+		t.Fatalf("CheckCompanionPlan: %v", err)
+	}
+	if len(report.Findings) != 1 {
+		t.Fatalf("findings = %d (%+v), want 1 finding for internal/missing/real.go only", len(report.Findings), report.Findings)
+	}
+	if report.Findings[0].Rule != ruleTaskMissingPath || report.Findings[0].Path != "internal/missing/real.go" {
+		t.Fatalf("finding[0] = %+v, want plan-task-missing-path for internal/missing/real.go", report.Findings[0])
+	}
+}
+
+func TestCompanionPlanStripsLineRangeSuffixes(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite("docs/design/topic.md", "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n")
+	mustWrite("internal/packload/patchedtrees.go", "package packload\n")
+
+	planRel := "docs/design/topic-plan.md"
+	mustWrite(planRel, `---
+title: Topic Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - topic.md
+---
+## Tasks
+
+### Task t1: Strip line-range suffixes before trunk lookup
+- **After:** none
+- **Seat:** build
+- **Paths:** `+"`internal/packload/patchedtrees.go:229-256`"+`
+- **Criteria:**
+  - **c1:** Refactor `+"`internal/packload/patchedtrees.go:229-256`"+` and `+"`internal/packload/patchedtrees.go:42`"+`.
+  - **c2:** Check missing range `+"`internal/packload/missing.go:229-256`"+`.
+`)
+
+	report, err := CheckCompanionPlan(dir, planRel)
+	if err != nil {
+		t.Fatalf("CheckCompanionPlan: %v", err)
+	}
+	if len(report.Findings) != 1 {
+		t.Fatalf("findings = %d (%+v), want 1 finding for internal/packload/missing.go", len(report.Findings), report.Findings)
+	}
+	if report.Findings[0].Rule != ruleTaskMissingPath || report.Findings[0].Path != "internal/packload/missing.go" {
+		t.Fatalf("finding[0] = %+v, want plan-task-missing-path for internal/packload/missing.go", report.Findings[0])
+	}
+}
