@@ -14,6 +14,11 @@
       "first_line": "fast_checks_test.go:152: ../base_sha: code=4 out=fast-checks: checking d0df44996c72..fe9ef0deb396 (base: ../base_sha)"
     },
     {
+      "selector": "go-test:tools/tillr-cli:github.com/mschulkind-oss/tillr-cli:TestOperatorBriefLargeStoreLatency",
+      "source": "trunk-proof",
+      "failed_on": "ac42f308191c5a7ca74921485f972b251ed5ce7f"
+    },
+    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedBuildPieceScheduling",
       "source": "trunk-proof",
       "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
