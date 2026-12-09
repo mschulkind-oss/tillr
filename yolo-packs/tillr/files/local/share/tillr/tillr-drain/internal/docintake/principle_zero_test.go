@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
-	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -240,11 +239,11 @@ func TestRequestTaskForStagedAndValidateRoadmapAttachment(t *testing.T) {
 }
 
 func TestScopePromotedRequestCriteria(t *testing.T) {
-	fixed := []diffreview.Criterion{
-		{ID: "c1", Text: "Fixed 1"},
-		{ID: "c2", Text: "Fixed 2"},
-		{ID: "c3", Text: "Fixed 3"},
-		{ID: "c4", Text: "Fixed 4"},
+	fixed := []Criterion{
+		{CriterionID: "c1", Text: "Fixed 1"},
+		{CriterionID: "c2", Text: "Fixed 2"},
+		{CriterionID: "c3", Text: "Fixed 3"},
+		{CriterionID: "c4", Text: "Fixed 4"},
 	}
 	active, deferred := ScopePromotedRequestCriteria(fixed)
 	if len(active) != 4 || len(deferred) != 0 {
@@ -254,23 +253,23 @@ func TestScopePromotedRequestCriteria(t *testing.T) {
 		t.Fatalf("expected empty note for no deferred criteria, got %q", note)
 	}
 
-	withCustom := append(append([]diffreview.Criterion(nil), fixed...),
-		diffreview.Criterion{ID: "c5", Text: "CLI supports --json flag"},
-		diffreview.Criterion{ID: "c6", Text: "Unit tests cover --json output"},
-		diffreview.Criterion{ID: "c7", Text: "goldfish check passes"},
+	withCustom := append(append([]Criterion(nil), fixed...),
+		Criterion{CriterionID: "c5", Text: "CLI supports --json flag"},
+		Criterion{CriterionID: "c6", Text: "Unit tests cover --json output"},
+		Criterion{CriterionID: "c7", Text: "goldfish check passes"},
 	)
 	active, deferred = ScopePromotedRequestCriteria(withCustom)
 	if len(active) != 4 || len(deferred) != 3 {
 		t.Fatalf("with custom: active=%d deferred=%d, want 4, 3", len(active), len(deferred))
 	}
 	for i, wantID := range []string{"c1", "c2", "c3", "c4"} {
-		if active[i].ID != wantID {
-			t.Fatalf("active[%d].ID = %q, want %q", i, active[i].ID, wantID)
+		if active[i].CriterionID != wantID {
+			t.Fatalf("active[%d].CriterionID = %q, want %q", i, active[i].CriterionID, wantID)
 		}
 	}
 	for i, wantID := range []string{"c5", "c6", "c7"} {
-		if deferred[i].ID != wantID {
-			t.Fatalf("deferred[%d].ID = %q, want %q", i, deferred[i].ID, wantID)
+		if deferred[i].CriterionID != wantID {
+			t.Fatalf("deferred[%d].CriterionID = %q, want %q", i, deferred[i].CriterionID, wantID)
 		}
 	}
 	note := FormatDeferredRequestCriteria(deferred)

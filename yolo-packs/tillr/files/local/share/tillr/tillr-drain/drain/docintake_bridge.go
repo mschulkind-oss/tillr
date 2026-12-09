@@ -201,8 +201,20 @@ func (l *Loop) requestLandingContext(ctx context.Context, itemID, seat string) (
 }
 
 func scopePromotedRequestCriteria(criteria []diffreview.Criterion) ([]diffreview.Criterion, string) {
-	active, deferred := docintake.ScopePromotedRequestCriteria(criteria)
-	return active, docintake.FormatDeferredRequestCriteria(deferred)
+	in := make([]docintake.Criterion, len(criteria))
+	for i, c := range criteria {
+		in[i] = docintake.Criterion{CriterionID: c.ID, Text: c.Text}
+	}
+	activeIn, deferred := docintake.ScopePromotedRequestCriteria(in)
+	return diffreviewCriteria(activeIn), docintake.FormatDeferredRequestCriteria(deferred)
+}
+
+func diffreviewCriteria(in []docintake.Criterion) []diffreview.Criterion {
+	out := make([]diffreview.Criterion, len(in))
+	for i, c := range in {
+		out[i] = diffreview.Criterion{ID: c.CriterionID, Text: c.Text}
+	}
+	return out
 }
 
 func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {
