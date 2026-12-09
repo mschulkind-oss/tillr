@@ -874,6 +874,15 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
     [`OQ-LC1`](../reference/tillr-landing-call.md#OQ-LC1) settled (Option A, idle-until-proven
     worktree retention), and graduated to `CURRENT`.
 
+- [Exempt `agy` run reports from `usage-extract` `cost usd` alarms](../design/agy-usage-extract-unknown-cost.md)
+  ([build plan](../design/agy-usage-extract-unknown-cost-plan.md)): teaches `inspectReportSideDuties`
+  and `recordRunSideDuties` in [`tools/tillr-run/run/side_duty.go`](../../tools/tillr-run/run/side_duty.go)
+  (and `Exec` in [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) to accept
+  `cost usd: unknown` on `agy` runs (`agy`, `agy-*` policy backends, and runners backed by
+  `run-agy`) and clear latched `usage-extract` alarms when token usage is present, while keeping
+  `tokens` checks on `agy` and `cost usd` checks on USD-reporting backends (`aue1`, zero
+  open-question waits).
+
 61. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
     its first step, copying the shortlisted task records, runs no model.
 
