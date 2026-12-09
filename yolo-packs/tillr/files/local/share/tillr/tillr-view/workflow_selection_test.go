@@ -7,8 +7,7 @@ import (
 
 func TestItemWorkflowSelection(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT)`)
-	h.exec(`INSERT INTO workflow_selections VALUES('item-seed-02','build@v2','default','')`)
+	h.exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-seed-02','build@v2','default','')`)
 	status, body, raw := h.get("/api/v1/items/item-seed-02")
 	if status != http.StatusOK {
 		t.Fatalf("%d: %s", status, raw)

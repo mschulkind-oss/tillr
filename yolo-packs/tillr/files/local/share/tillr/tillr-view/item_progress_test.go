@@ -16,9 +16,8 @@ import (
 // attempts that reached a verify-seat worker, and the verify refusals.
 func TestItemProgressCountsStartedRunsVerifyCyclesAndVerifyRefusals(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT,seat TEXT);
-INSERT INTO node_runs VALUES
- ('item-seed-04',1,'plan','run-2','passed','plan'),
+	h.exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome,seat) VALUES
+ ('item-seed-04',1,'plan','run-plan-1','passed','plan'),
  ('item-seed-04',1,'check','run-2','passed','verify'),
  ('item-seed-04',2,'check','run-never-started','running','verify'),
  ('item-seed-04',3,'plan','run-never-started-2','running','plan')`)

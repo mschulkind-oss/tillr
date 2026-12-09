@@ -5,7 +5,6 @@ import "testing"
 func TestRunSeatWorkflowNodeHTTPAPI(t *testing.T) {
 	h := newServeHarness(t)
 	perfExec(t, h, `
-		ALTER TABLE dispatches ADD COLUMN seat TEXT;
 		INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,exit_code,started_at,finished_at,event_seq)
 		VALUES ('run-new','item-seed-02','lane-a','pi','edit','work','piece-view','exited',0,2000,3000,10),
 		       ('run-old-dispatched','item-seed-02','lane-b','pi',NULL,NULL,NULL,'exited',0,1500,1800,11),

@@ -11,9 +11,8 @@ import (
 
 func TestWaitingNamesPendingCommentDeliveryAfterClosure(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE comment_deliveries(run_id TEXT PRIMARY KEY,item_id TEXT,document TEXT,blob_id TEXT,body TEXT,written INTEGER);
- UPDATE items SET state='closed' WHERE item_id='item-seed-02';
- INSERT INTO comment_deliveries VALUES('reply-run','item-seed-02','docs/design/edited.md','blob','{}',0);`)
+	h.exec(`UPDATE items SET state='closed' WHERE item_id='item-seed-02';
+ INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written) VALUES('reply-run','item-seed-02','docs/design/edited.md','blob','{}',0);`)
 	assertRows := func(rows []waitingRow) {
 		t.Helper()
 		for _, row := range rows {

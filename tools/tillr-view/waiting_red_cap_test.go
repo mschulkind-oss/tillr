@@ -36,8 +36,7 @@ func TestWaitingRedCapNamesFixer(t *testing.T) {
 	}
 	defer db.Close()
 	h.seed(item.SeedItem{ItemID: "cap-item", Title: "cap item", State: "in-queue"})
-	_, err = db.Exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT;
- INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('cap-hold','cap-item','hold','red-cap: red_cap.landings=2 (2 since green); checks: unit; waiting on fixer-main-123456789012','fixer-main-123456789012',1000)`)
+	_, err = db.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('cap-hold','cap-item','hold','red-cap: red_cap.landings=2 (2 since green); checks: unit; waiting on fixer-main-123456789012','fixer-main-123456789012',1000)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +64,7 @@ func TestWaitingRedCapDisplaysChecksPathsAndFixers(t *testing.T) {
 	}
 	defer db.Close()
 	h.seed(item.SeedItem{ItemID: "cap-scoped", Title: "cap scoped", State: "in-queue"})
-	_, err = db.Exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT;
- INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES (
+	_, err = db.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES (
    'cap-hold-scoped',
    'cap-scoped',
    'hold',

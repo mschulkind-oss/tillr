@@ -200,8 +200,6 @@ func TestSnapshotAndLanesDoNotRebuildOnHeartbeatCommits(t *testing.T) {
 	at := time.Date(2026, 11, 23, 5, 50, 0, 0, time.UTC)
 	h.setNow(at)
 	now := at.UnixMilli()
-	h.exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-		refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER)`)
 	h.exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at)
 		VALUES ('live', ?, ?, ?)`, now-30000, now, now+60000)
 

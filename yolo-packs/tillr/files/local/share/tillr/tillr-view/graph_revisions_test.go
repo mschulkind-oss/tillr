@@ -12,8 +12,7 @@ import (
 
 func TestGraphRevisionItemAndWaiting(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE graph_revisions(revision_id INTEGER PRIMARY KEY,item_id TEXT,proposing_run TEXT,proposing_node TEXT,target TEXT,workflow TEXT,rule TEXT,detail TEXT,before_nodes INTEGER,after_nodes INTEGER,recorded_at INTEGER)`)
-	h.exec(`INSERT INTO graph_revisions VALUES(1,'item-seed-06','plan-run','open','write','replacement@v1','','',4,5,1000),(2,'item-seed-06','second-run','plan-again','write','replacement@v1','proposal-target-started','write has a run',5,5,2000)`)
+	h.exec(`INSERT INTO graph_revisions(revision_id,item_id,attempt,proposing_run,proposing_node,target,workflow,rule,detail,before_graph,after_graph,before_nodes,after_nodes,recorded_at) VALUES(1,'item-seed-06',1,'plan-run','open','write','replacement@v1','','','{}','{}',4,5,1000),(2,'item-seed-06',1,'second-run','plan-again','write','replacement@v1','proposal-target-started','write has a run','{}','{}',5,5,2000)`)
 	status, body, raw := h.get("/api/v1/items/item-seed-06")
 	if status != http.StatusOK {
 		t.Fatalf("%d: %s", status, raw)

@@ -179,7 +179,6 @@ func TestWaitingMoversAndLeaseOnlyRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.dir, "docs/design.md"), []byte("# Design\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
 	h.exec(`UPDATE items SET design_doc = 'docs/design.md' WHERE item_id = 'item-seed-02'`)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at,deferred_by) VALUES
@@ -295,7 +294,6 @@ func TestWaitingExclusiveRulesNameRunningWork(t *testing.T) {
 	}
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
 	h.seed(item.SeedItem{ItemID: "item-excl", Title: "solo item", State: "in-queue", UpdatedAt: 1000})
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('d-excl','item-excl','hold','exclusive-busy','run-active-a1',2000)`)
 

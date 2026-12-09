@@ -186,8 +186,6 @@ func TestLanesGroupsConfiguredDrainingAndIdleHistorical(t *testing.T) {
 	h.setNow(at)
 	now := at.UnixMilli()
 	h.exec(`DELETE FROM lanes`)
-	h.exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-		refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER, lanes TEXT)`)
 	h.exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, lanes)
 		VALUES ('live', ?, ?, ?, '["lane-1"]')`, now-30000, now, now+60000)
 

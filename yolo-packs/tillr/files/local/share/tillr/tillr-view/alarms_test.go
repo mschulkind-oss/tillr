@@ -26,16 +26,12 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 	}
 	seedItems(t, db, item.SeedItem{ItemID: "judged", Title: "Finished change", State: "in-progress", UpdatedAt: 1000})
 	for _, q := range []string{
-		`CREATE TABLE backend_outcomes(terminal_seq INTEGER PRIMARY KEY, class TEXT NOT NULL, closes INTEGER NOT NULL)`,
-		`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`,
-		`ALTER TABLE dispatches ADD COLUMN seat TEXT`,
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795248000000,'run.finish','run','down','{"run_id":"down","backend":"fixture","state":"exited","exit_code":2}')`,
 		`INSERT INTO backend_outcomes SELECT seq,'infrastructure',1 FROM events WHERE object_id='down'`,
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795247999999,'drain.candidate','run','candidate-run','{"item_id":"judged","run_id":"candidate-run","lane_id":"lane-2"}')`,
 		`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at,deferred_by,seat) VALUES ('judge-hold','judged','lane-2','candidate-run','hold','backend-closed',1795248000000,'fixture','review')`,
-		`CREATE TABLE backend_windows(backend TEXT PRIMARY KEY,kind TEXT,run_id TEXT,reset_at INTEGER)`,
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795248000000,'run.finish','run','limited','{"run_id":"limited","backend":"quota-peer","state":"exited"}')`,
-		`INSERT INTO backend_windows VALUES ('quota-peer','five_hour','limited',1795248120000)`,
+		`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES ('quota-peer','five_hour',1.0,'closed',1795248120000,'limited')`,
 	} {
 		sqlRun(q)
 	}

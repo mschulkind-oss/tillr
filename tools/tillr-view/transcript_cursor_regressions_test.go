@@ -86,7 +86,7 @@ func TestTranscriptBackwardBoundarySurvivesEarlierChronologicalInsertion(t *test
 
 func TestLaneKeepsItsRunsAttemptWhenANewerAttemptExistsElsewhere(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT); UPDATE runs SET item_id='item-seed-02' WHERE run_id='run-2'; UPDATE lanes SET run_id='run-1'; INSERT INTO node_runs VALUES('item-seed-02',1,'old-node','run-1','passed'),('item-seed-02',2,'new-node','run-2','running')`)
+	h.exec(`UPDATE runs SET item_id='item-seed-02' WHERE run_id='run-2'; UPDATE lanes SET run_id='run-1'; INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-02',1,'old-node','run-1','passed'),('item-seed-02',2,'new-node','run-2','running')`)
 	_, _, raw := h.get("/api/v1/lanes")
 	var answer struct {
 		Data []laneRow `json:"data"`

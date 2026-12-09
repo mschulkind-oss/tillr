@@ -17,11 +17,8 @@ func TestItemGraphNodesAndSingleWorker(t *testing.T) {
 	if err := os.WriteFile(path, []byte("result text"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h.exec(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT);
- CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- CREATE TABLE node_artifacts(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,name TEXT,type TEXT,sha256 TEXT,location TEXT);
- INSERT INTO workflow_selections VALUES('item-seed-04','test@v1','block','{"stages":[{"id":"outer/a","parent":"outer","kind":"agent","seat":"scout","access":"read"},{"id":"outer/b","parent":"outer","kind":"agent","seat":"review","access":"read"},{"id":"write","kind":"command","command_ref":"build","access":"write"}],"edges":[{"from_node":"outer/a","to_node":"write"},{"from_node":"outer/b","to_node":"write"}]}');
- INSERT INTO node_runs VALUES('item-seed-04',1,'outer/a','run-1','passed'),('item-seed-04',1,'outer/b','run-2','running');`)
+	h.exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-seed-04','test@v1','block','{"stages":[{"id":"outer/a","parent":"outer","kind":"agent","seat":"scout","access":"read"},{"id":"outer/b","parent":"outer","kind":"agent","seat":"review","access":"read"},{"id":"write","kind":"command","command_ref":"build","access":"write"}],"edges":[{"from_node":"outer/a","to_node":"write"},{"from_node":"outer/b","to_node":"write"}]}');
+ INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'outer/a','run-1','passed'),('item-seed-04',1,'outer/b','run-2','running');`)
 	// Use the store's quoted literal rather than an API path for the artifact location.
 	h.exec("INSERT INTO node_artifacts VALUES('item-seed-04',1,'outer/a','run-1','report','text',''," + "'" + path + "')")
 	status, _, raw := h.get("/api/v1/items/item-seed-04")
@@ -77,12 +74,9 @@ func TestItemGraphBundleOutputVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.exec(fmt.Sprintf(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT);
- CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- CREATE TABLE node_artifacts(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,name TEXT,type TEXT,sha256 TEXT,location TEXT);
- INSERT INTO workflow_selections VALUES('item-seed-04','bundle@v1','block','{"stages":[{"id":"entrant","kind":"agent","seat":"scout","access":"read_only"}],"edges":[]}');
- INSERT INTO node_runs VALUES('item-seed-04',1,'entrant','run-b1','passed');
- INSERT INTO node_artifacts VALUES('item-seed-04',1,'entrant','run-b1','entry','bundle','%s','%s');`, b.SHA256, bundleDir))
+	h.exec(fmt.Sprintf(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-seed-04','bundle@v1','block','{"stages":[{"id":"entrant","kind":"agent","seat":"scout","access":"read_only"}],"edges":[]}');
+ INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'entrant','run-b1','passed');
+ INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-seed-04',1,'entrant','run-b1','entry','bundle','%s','%s');`, b.SHA256, bundleDir))
 
 	readOutputs := func() []itemNodeOutput {
 		status, _, raw := h.get("/api/v1/items/item-seed-04")
@@ -130,11 +124,8 @@ func TestItemGraphBundleOutputVerification(t *testing.T) {
 
 func TestItemNodesSkippedOutcome(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT);
- CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- CREATE TABLE node_artifacts(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,name TEXT,type TEXT,sha256 TEXT,location TEXT);
- INSERT INTO workflow_selections VALUES('item-seed-04','skip@v1','block','{"stages":[{"id":"a","kind":"command","command_ref":"probe","access":"read_only","skippable":true},{"id":"b","kind":"agent","seat":"build","access":"write"},{"id":"c","kind":"agent","seat":"verify","access":"read_only"}],"edges":[{"from_node":"a","to_node":"b","when_outcome":"pass"},{"from_node":"b","to_node":"c"}]}');
- INSERT INTO node_runs VALUES('item-seed-04',1,'a','run-a','skipped'),('item-seed-04',1,'b','run-b','skipped'),('item-seed-04',1,'c','run-c','passed');`)
+	h.exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-seed-04','skip@v1','block','{"stages":[{"id":"a","kind":"command","command_ref":"probe","access":"read_only","skippable":true},{"id":"b","kind":"agent","seat":"build","access":"write"},{"id":"c","kind":"agent","seat":"verify","access":"read_only"}],"edges":[{"from_node":"a","to_node":"b","when_outcome":"pass"},{"from_node":"b","to_node":"c"}]}');
+ INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'a','run-a','skipped'),('item-seed-04',1,'b','run-b','skipped'),('item-seed-04',1,'c','run-c','passed');`)
 
 	status, _, raw := h.get("/api/v1/items/item-seed-04")
 	if status != 200 {

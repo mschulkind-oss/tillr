@@ -258,9 +258,7 @@ func TestRunningLiveSessionSupersedesOldStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	_, err = db.Exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER,
-	 refreshed_at INTEGER, next_pass_at INTEGER, ended_at INTEGER);
-	 INSERT INTO drain_sessions VALUES ('session-live', ?, ?, ?, NULL)`,
+	_, err = db.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, ended_at) VALUES ('session-live', ?, ?, ?, NULL)`,
 		h.now.Add(-30*time.Second).UnixMilli(), h.now.Add(-time.Second).UnixMilli(), h.now.Add(time.Second).UnixMilli())
 	if err != nil {
 		t.Fatal(err)
@@ -744,16 +742,6 @@ func TestRunningSessionStatesAndNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE drain_sessions(
-		session_id TEXT PRIMARY KEY,
-		started_at INTEGER NOT NULL,
-		refreshed_at INTEGER NOT NULL,
-		next_pass_at INTEGER NOT NULL,
-		loop_owner TEXT,
-		ended_at INTEGER
-	)`); err != nil {
-		t.Fatal(err)
-	}
 
 	// 2. Active session -> "active"
 	nowMS := h.now.UnixMilli()
@@ -868,11 +856,7 @@ func TestRunningSeparatesOrphanedDBWorkersFromActive(t *testing.T) {
 		rawOwner, _ := json.Marshal(deadOwner)
 
 		nowMS := h.now.UnixMilli()
-		if _, err := db.Exec(`CREATE TABLE drain_sessions(
-			session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-			refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL,
-			loop_owner TEXT, ended_at INTEGER);
-			INSERT INTO drain_sessions VALUES ('s-dead', ?, ?, ?, ?, NULL);
+		if _, err := db.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, ended_at) VALUES ('s-dead', ?, ?, ?, ?, NULL);
 			INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at)
 			VALUES ('run-ghost-row', 'item-live', 'lane-2', 'pi', 'running', ?, 0)`,
 			nowMS-10_000, nowMS, nowMS+60_000, string(rawOwner), nowMS-50_000); err != nil {
@@ -933,11 +917,7 @@ func TestRunningSeparatesOrphanedDBWorkersFromActive(t *testing.T) {
 			"started_at": started.Format(time.RFC3339),
 		})
 		h.addEvent(started, "run.allocate", "run-dead-worker", string(alloc2))
-		if _, err := db.Exec(`CREATE TABLE drain_sessions(
-			session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-			refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL,
-			loop_owner TEXT, ended_at INTEGER);
-			INSERT INTO drain_sessions VALUES ('s-stop', ?, ?, ?, NULL, ?);
+		if _, err := db.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, ended_at) VALUES ('s-stop', ?, ?, ?, NULL, ?);
 			UPDATE lanes SET state = 'leased', run_id = 'run-dead-worker', leased_until = ? WHERE lane_id = 'lane-2'`,
 			nowMS-20_000, nowMS-5_000, nowMS+60_000, nowMS-1_000, nowMS+60_000); err != nil {
 			t.Fatal(err)

@@ -34,8 +34,6 @@ func TestLanesSeatPrecedenceHistoryAndNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`
-		ALTER TABLE dispatches ADD COLUMN seat TEXT;
-		CREATE TABLE node_runs(item_id TEXT, node_id TEXT, run_id TEXT, attempt INTEGER, outcome TEXT);
 		INSERT INTO lanes(lane_id,state,run_id,leased_until)
 		VALUES ('lane-run','idle','',NULL),
 		       ('lane-dispatch','idle','',NULL),
@@ -109,7 +107,6 @@ func TestRunningPassesAndStatusSeatCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`
-		ALTER TABLE dispatches ADD COLUMN seat TEXT;
 		INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,exit_code,started_at,finished_at,event_seq)
 		VALUES ('run-new','item-seed-02','lane-a','pi','edit','work','piece-view','exited',0,2000,3000,10),
 		       ('run-old-dispatched','item-seed-02','lane-b','pi',NULL,NULL,NULL,'exited',0,1500,1800,11),

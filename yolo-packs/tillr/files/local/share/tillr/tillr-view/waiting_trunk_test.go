@@ -20,7 +20,6 @@ func TestWaitingBrokenTrunkNamesTheFixer(t *testing.T) {
 	}
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
 	h.seed(item.SeedItem{ItemID: "tree-red", Title: "tree red", State: "in-queue"})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES('tree-red','tree-red','hold','trunk-broken','fixer-main-abcdef',1000)`)
 	status, body, raw := h.get("/api/v1/waiting")

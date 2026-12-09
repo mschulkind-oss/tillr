@@ -19,8 +19,7 @@ func TestWaitingShowsOnlyUnexpiredBackendWindows(t *testing.T) {
 	defer db.Close()
 	reset := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	for _, statement := range []string{
-		`CREATE TABLE backend_windows (backend TEXT PRIMARY KEY,kind TEXT NOT NULL,reset_at INTEGER NOT NULL)`,
-		`INSERT INTO backend_windows VALUES ('claude','five_hour',` + strconv.FormatInt(reset.UnixMilli(), 10) + `),('pi','seven_day',1)`,
+		`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES ('claude','five_hour',1.0,'closed',` + strconv.FormatInt(reset.UnixMilli(), 10) + `,'run-c'),('pi','seven_day',1.0,'closed',1,'run-p')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)

@@ -13,10 +13,7 @@ import (
 
 func TestSnapshotCountsRecordedPassesAndKeepsUngatedPassesOutOfGateTrend(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE drain_passes ADD COLUMN ended_at INTEGER;
-	 ALTER TABLE drain_passes ADD COLUMN gate_count INTEGER;
-	 ALTER TABLE dispatches ADD COLUMN pass_id TEXT;
-	 INSERT INTO drain_passes(tick_id,started_at,stage_ms,dispatch_ms,gate_ms,land_ms,gate_budget_ms,gate_over_budget,ended_at,gate_count)
+	h.exec(`INSERT INTO drain_passes(tick_id,started_at,stage_ms,dispatch_ms,gate_ms,land_ms,gate_budget_ms,gate_over_budget,ended_at,gate_count)
 	 VALUES ('pass-3',2500,0,0,0,0,330000,0,2501,0);
 	 INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at,pass_id)
 	 VALUES ('new','item-seed-06','hold','blocked',2500,'pass-3')`)
@@ -36,8 +33,6 @@ func TestSnapshotCountsRecordedPassesAndKeepsUngatedPassesOutOfGateTrend(t *test
 func TestSnapshotLiveSessionHidesHistoricalStop(t *testing.T) {
 	h := newServeHarness(t)
 	writeLoopResult(t, h.loopDir, "20261113T065219Z", "operator-stop", nil)
-	h.exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-	 refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER)`)
 	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	h.setNow(at)
 	now := at.UnixMilli()
@@ -77,8 +72,6 @@ func TestLoopLivenessNeverComesFromLeases(t *testing.T) {
 
 func TestLoopLivenessUsesTheSessionDeadlineAndStop(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-	 refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER)`)
 	h.exec(`DELETE FROM lanes; UPDATE runs SET state = 'finished'`)
 	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	h.setNow(at)
@@ -104,8 +97,6 @@ func TestLoopLivenessUsesTheSessionDeadlineAndStop(t *testing.T) {
 
 func TestSnapshotSessionCarriesTheConfiguredLanes(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
-	 refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER, lanes TEXT)`)
 	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	h.setNow(at)
 	now := at.UnixMilli()

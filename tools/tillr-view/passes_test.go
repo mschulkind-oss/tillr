@@ -19,11 +19,9 @@ func seedPasses(t *testing.T, h *serveHarness) {
 	perfExec(t, h, `UPDATE items SET rank = 'b' WHERE item_id = 'item-seed-02';
  UPDATE items SET rank = 'a' WHERE item_id = 'item-seed-04';
  DELETE FROM dispatches;
- ALTER TABLE dispatches ADD COLUMN pass_id TEXT;
  DELETE FROM drain_passes;
- INSERT INTO drain_passes VALUES ('p1',1000,12,13,14,15,100,0),('p2',2000,0,0,0,0,100,0);
- CREATE TABLE drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER, refreshed_at INTEGER, next_pass_at INTEGER, ended_at INTEGER);
- INSERT INTO drain_sessions VALUES ('s1',1000,2900,3000,3000),('s2',4000,4900,5000,5000);
+ INSERT INTO drain_passes(tick_id,started_at,stage_ms,dispatch_ms,gate_ms,land_ms,gate_budget_ms,gate_over_budget) VALUES ('p1',1000,12,13,14,15,100,0),('p2',2000,0,0,0,0,100,0);
+ INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES ('s1',1000,2900,3000,3000),('s2',4000,4900,5000,5000);
  INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at,pass_id) VALUES
  ('d1','item-seed-02','lane-a','run-1','dispatch','ready',1000,'p1'),
  ('d2','item-seed-04',NULL,NULL,'hold','blocked',1000,'p1'),

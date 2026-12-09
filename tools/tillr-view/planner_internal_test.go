@@ -322,8 +322,7 @@ func TestLanesReadFromAnotherMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ALTER TABLE dispatches ADD COLUMN seat TEXT;
-		INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at, seat)
+	if _, err := db.Exec(`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at, seat)
 		VALUES ('decision-run-2', 'item-seed-04', 'lane-a', 'run-2', 'dispatch', 'ready', 2900, 'builder')`); err != nil {
 		t.Fatal(err)
 	}

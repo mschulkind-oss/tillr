@@ -97,8 +97,7 @@ func TestPassesRetryRetainsDispatchLinksAndPhases(t *testing.T) {
 func TestPassesUnmeasuredAndMeasuredZeroGates(t *testing.T) {
 	h := newServeHarness(t)
 	seedPasses(t, h)
-	perfExec(t, h, `ALTER TABLE drain_passes ADD COLUMN gate_count INTEGER;
- UPDATE drain_passes SET gate_ms = 0, gate_count = 0 WHERE tick_id = 'p1'`)
+	perfExec(t, h, `UPDATE drain_passes SET gate_ms = 0, gate_count = 0 WHERE tick_id = 'p1'`)
 	rows := passData(t, h, "")
 	phases := rows[2].(map[string]any)["phases"].(map[string]any)
 	if phases["gate_ms"] != nil || phases["stage_ms"] != float64(12) {
@@ -149,7 +148,6 @@ func TestPassesActiveSessionHasNoInventedStop(t *testing.T) {
 func TestPassesClaimMS(t *testing.T) {
 	h := newServeHarness(t)
 	seedPasses(t, h)
-	perfExec(t, h, `ALTER TABLE drain_passes ADD COLUMN claim_ms INTEGER`)
 
 	// NULL claim_ms stays null in API and prints "claim: absent" before "stage:".
 	rows := passData(t, h, "")

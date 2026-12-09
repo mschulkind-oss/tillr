@@ -11,7 +11,6 @@ import (
 func TestWaitingHeldQueueNamesFixerCheckAndOwner(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT NOT NULL DEFAULT ''`)
 	h.seed(item.SeedItem{
 		ItemID:    "fixer-main-red",
 		Title:     "fix trunk",
@@ -50,7 +49,6 @@ func TestWaitingHeldQueueNamesFixerCheckAndOwner(t *testing.T) {
 func TestWaitingFixerPackageBusyNamesActiveFixerAndFault(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT NOT NULL DEFAULT ''`)
 	h.seed(
 		item.SeedItem{
 			ItemID:    "fixer-main-active",

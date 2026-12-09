@@ -28,8 +28,7 @@ func TestItemGraphHistoryRestartKeepsAttempt(t *testing.T) {
 			}
 			if tc.node != "worker" {
 				// The restart overwrites the node row. Only the start event retains the interrupted run's node.
-				h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- INSERT INTO node_runs VALUES('item-seed-02',2,'work/build',?,'passed'),('item-seed-02',4,'work/build',?,'passed')`, tc.restart, tc.later)
+				h.exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-02',2,'work/build',?,'passed'),('item-seed-02',4,'work/build',?,'passed')`, tc.restart, tc.later)
 			}
 			h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES
  ('run.child-session','run',?,json_object('run_id',?,'item_id','item-seed-02','session_id','child','role','reviewer'),2050)`, tc.first, tc.first)
@@ -73,14 +72,10 @@ func TestItemGraphHistoryRestartKeepsAttempt(t *testing.T) {
 
 func TestItemGraphHistoryRetriesChildrenAndRevisions(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT);
- CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- CREATE TABLE node_reused(item_id TEXT,attempt INTEGER,node_id TEXT,source_attempt INTEGER);
- CREATE TABLE graph_revisions(revision_id INTEGER PRIMARY KEY,item_id TEXT,attempt INTEGER,proposing_run TEXT,proposing_node TEXT,target TEXT,workflow TEXT,rule TEXT,detail TEXT,before_graph TEXT,after_graph TEXT,before_nodes INTEGER,after_nodes INTEGER,recorded_at INTEGER);
- INSERT INTO workflow_selections VALUES('item-seed-04','test@v1','block','{"stages":[{"id":"old","kind":"agent","seat":"scout","access":"read"}],"edges":[]}');
- INSERT INTO node_runs VALUES('item-seed-04',1,'old','first','passed'),('item-seed-04',2,'new','retry','passed'),('item-seed-04',2,'unseen','run-none','running');
- INSERT INTO node_reused VALUES('item-seed-04',2,'old',1);
- INSERT INTO graph_revisions VALUES(1,'item-seed-04',2,'first-try','old','next','new@v1','','','{}','{"stages":[{"id":"old","kind":"agent","access":"read"},{"id":"new","parent":"group","kind":"agent","access":"read"},{"id":"unseen","kind":"agent","access":"read"}],"edges":[]}',1,3,1000);
+	h.exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-seed-04','test@v1','block','{"stages":[{"id":"old","kind":"agent","seat":"scout","access":"read"}],"edges":[]}');
+ INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'old','first','passed'),('item-seed-04',2,'new','retry','passed'),('item-seed-04',2,'unseen','run-none','running');
+ INSERT INTO node_reused(item_id,attempt,node_id,source_attempt) VALUES('item-seed-04',2,'old',1);
+ INSERT INTO graph_revisions(revision_id,item_id,attempt,proposing_run,proposing_node,target,workflow,rule,detail,before_graph,after_graph,before_nodes,after_nodes,recorded_at) VALUES(1,'item-seed-04',2,'first-try','old','next','new@v1','','','{}','{"stages":[{"id":"old","kind":"agent","access":"read"},{"id":"new","parent":"group","kind":"agent","access":"read"},{"id":"unseen","kind":"agent","access":"read"}],"edges":[]}',1,3,1000);
  INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES
  ('drain.started','run','first-try','{"decision":{"item_id":"item-seed-04","attempt":2,"node_index":1,"workflow":{"stages":[{"id":"old"},{"id":"new"},{"id":"unseen"}],"edges":[]}}}',1000),
  ('run.child-session','run','first-try','{"run_id":"first-try","item_id":"item-seed-04","session_id":"child","role":"reviewer"}',1001),

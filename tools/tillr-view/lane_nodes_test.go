@@ -16,7 +16,7 @@ import (
 // replayed it (about 0.6 s apiece on a live store).
 func TestLanesAskWhichRunsAreDeadOnce(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT); UPDATE runs SET item_id='item-seed-04' WHERE run_id='run-1'; INSERT INTO node_runs VALUES('item-seed-04',1,'a-build','run-2','running'),('item-seed-04',1,'b-build','run-3','running')`)
+	h.exec(`UPDATE runs SET item_id='item-seed-04' WHERE run_id='run-1'; INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'a-build','run-2','running'),('item-seed-04',1,'b-build','run-3','running')`)
 	calls := 0
 	prev := deadRunsOf
 	deadRunsOf = func(r *store.Reader, storePath, loopDir string) (map[string]bool, error) {
@@ -34,7 +34,7 @@ func TestLanesAskWhichRunsAreDeadOnce(t *testing.T) {
 
 func TestLaneWorkflowCountsAttemptsAndSpansAllRecordedNodes(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT); UPDATE runs SET item_id='item-seed-04' WHERE run_id='run-1'; INSERT INTO node_runs VALUES('item-seed-04',1,'z-scout','run-1','passed'),('item-seed-04',1,'a-build','run-2','running')`)
+	h.exec(`UPDATE runs SET item_id='item-seed-04' WHERE run_id='run-1'; INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-04',1,'z-scout','run-1','passed'),('item-seed-04',1,'a-build','run-2','running')`)
 	for _, fixture := range []struct{ id, body string }{
 		{"run-1", "{\"step\":\"stage\",\"started_at_ms\":500,\"finished_at_ms\":800}\n{\"step\":\"graph\",\"started_at_ms\":1000,\"finished_at_ms\":2000}\n"},
 		{"run-2", "{\"step\":\"graph\",\"started_at_ms\":3000,\"finished_at_ms\":null}\n"},
@@ -109,8 +109,7 @@ func TestTranscriptIdentitySurvivesChronologicalMerge(t *testing.T) {
 
 func TestLaneNodesUsesSharedOutcomeClassifier(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
-		INSERT INTO node_runs VALUES
+	h.exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES
 			('item-seed-04',1,'n-run','run-1','running'),
 			('item-seed-04',1,'n-skip','run-s','skipped'),
 			('item-seed-04',1,'n-pass','run-p','passed'),

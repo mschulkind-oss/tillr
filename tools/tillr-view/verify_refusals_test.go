@@ -31,8 +31,7 @@ func verifyRefusalsFor(t *testing.T, h *serveHarness, item string) []any {
 
 func TestVerifyRefusalsNameTheStepThatRanNext(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
- INSERT INTO node_runs VALUES('item-seed-06',1,'verify','verify-1','failed'),('item-seed-06',1,'work','work-2','passed'),('item-seed-06',2,'verify','verify-2','failed');`)
+	h.exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-seed-06',1,'verify','verify-1','failed'),('item-seed-06',1,'work','work-2','passed'),('item-seed-06',2,'verify','verify-2','failed');`)
 	refusal := func(run, detail, extra string) string {
 		return fmt.Sprintf(`{"run_id":%q,"item_id":"item-seed-06","step":"verify-not-done","detail":%q%s}`, run, detail, extra)
 	}

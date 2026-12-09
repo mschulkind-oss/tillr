@@ -31,8 +31,7 @@ func whyPassHarness(t *testing.T, live bool) (*serveHarness, func() int) {
 		at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 		h.setNow(at)
 		now := at.UnixMilli()
-		h.exec(`CREATE TABLE IF NOT EXISTS drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER)`)
-		h.exec(fmt.Sprintf(`INSERT INTO drain_sessions VALUES ('live', 1, %d, %d, NULL)`, now, now+3600_000))
+		h.exec(fmt.Sprintf(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, ended_at) VALUES ('live', 1, %d, %d, NULL)`, now, now+3600_000))
 	}
 	return h, func() int {
 		raw, _ := os.ReadFile(marker)
@@ -129,12 +128,10 @@ func TestWhyQueuedItemsBehindBusyLanesShowLaneWaitInsteadOfNotYetPlanned(t *test
 	now := at.UnixMilli()
 
 	// Configure 2 ordinary lanes and 1 express lane on the live session, plus rank and express columns on items.
-	h.exec(`ALTER TABLE drain_sessions ADD COLUMN lanes TEXT`)
 	h.exec(fmt.Sprintf(`UPDATE drain_sessions SET refreshed_at = %d, next_pass_at = %d, lanes = '["lane-1","lane-2","express-1"]' WHERE session_id = 'live'`, now, now+3600_000))
-	h.exec(`ALTER TABLE dispatches ADD COLUMN pass_id TEXT NOT NULL DEFAULT ''`)
 
 	h.exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM runs; DELETE FROM lanes; DELETE FROM items; DELETE FROM drain_passes`)
-	h.exec(fmt.Sprintf(`INSERT INTO drain_passes VALUES ('tick-9', %d, 12, 4, 3, 5, 0, '')`, now-30_000))
+	h.exec(fmt.Sprintf(`INSERT INTO drain_passes(tick_id,started_at,stage_ms,dispatch_ms,gate_ms,land_ms,gate_budget_ms,gate_over_budget) VALUES ('tick-9', %d, 12, 4, 3, 5, 0, '')`, now-30_000))
 
 	// All 3 lanes (lane-1, lane-2, express-1) are busy, and there are more queued items than lanes:
 	//   #1 item-run-1 (running on lane-1)

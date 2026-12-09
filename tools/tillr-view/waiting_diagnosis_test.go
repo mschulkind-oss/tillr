@@ -8,7 +8,6 @@ import (
 
 func TestWaitingDiagnosisTicketHoldNamesTicket(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
 	h.exec(`DELETE FROM dispatches`)
 	h.seed(item.SeedItem{ItemID: "failed", Title: "failed", State: "in-queue"})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at,deferred_by) VALUES('failed','failed','hold','diagnosis-ticket-held',1000,'fp-abc')`)

@@ -82,7 +82,7 @@ symbol readiness Edge
 symbol readiness History
 symbol readiness Item
 symbol readiness ItemDecision
-symbol readiness Read
+symbol readiness ReadForItems
 symbol readiness ReadItemDecision
 symbol readiness ReadLatestDecisions
 symbol readiness ReadStoppedRun
