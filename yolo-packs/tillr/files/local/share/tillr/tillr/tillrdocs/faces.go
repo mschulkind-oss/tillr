@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ var (
 		}
 		return m
 	}()
+	shadowFaceLineRe = regexp.MustCompile(`(?m)^\t"shadow":[ \t]+shadowFace,\n`)
 )
 
 // InlineSpans returns every backtick span in text, allowing a single newline inside one and nothing else.
@@ -397,11 +399,11 @@ func FacesHelpFixtureError(scratch, root string) error {
 		return err
 	}
 	source := string(srcBytes)
-	target := "\t\"shadow\":        shadowFace,\n"
-	if !strings.Contains(source, target) {
+	loc := shadowFaceLineRe.FindStringIndex(source)
+	if loc == nil {
 		return fmt.Errorf("tillr-gate main.go no longer registers the shadow face expected by the fixture")
 	}
-	if err := os.WriteFile(gateMain, []byte(strings.Replace(source, target, "", 1)), 0o644); err != nil {
+	if err := os.WriteFile(gateMain, []byte(source[:loc[0]]+source[loc[1]:]), 0o644); err != nil {
 		return err
 	}
 
