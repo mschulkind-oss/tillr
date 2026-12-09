@@ -801,3 +801,77 @@ func TestProcessStepsProbeDefectCommand(t *testing.T) {
 		t.Fatal("ProbeDefectCommand(false) = true, want false")
 	}
 }
+
+func TestReleaseTrunkAcquittalsSkipsLandedBlockerAndBusyExaminationInQueue(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("landed blocker already released", func(t *testing.T) {
+		f, l, _, reqID, fixer, firstCand := acquittedCandidateFixture(t)
+		repaired := ownerCommit(t, f.root, "repair.txt")
+		runGit(t, f.root, "update-ref", GreenRef, repaired)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixer); err != nil {
+				return err
+			}
+			return recordFixtureLanding(tx, fixer, "fixer-run-1", repaired, 1)
+		})
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("first releaseTrunkAcquittals: %v", err)
+		}
+		if got := fixerState(t, f, reqID); got != StateInQueue {
+			t.Fatalf("after first release: state = %s, want %s", got, StateInQueue)
+		}
+
+		// Simulate preRebaseRepairedTrunk moving the worktree HEAD before candidatePreparedKind is written.
+		ownerCommit(t, firstCand.Worktree, "rebased.txt")
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("second releaseTrunkAcquittals: %v", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			w := works[reqID]
+			if w == nil || w.Done {
+				t.Fatalf("pending work after second release = %+v, want kept (!Done)", w)
+			}
+			return nil
+		})
+	})
+
+	t.Run("closed blocker while run is busy", func(t *testing.T) {
+		f, l, _, reqID, fixer, firstCand := acquittedCandidateFixture(t)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := item.Close(ctx, tx, fixer, "false red", "operator", l.cfg.Now())
+			return err
+		})
+		l.mu.Lock()
+		if l.examiningRuns == nil {
+			l.examiningRuns = map[string]bool{}
+		}
+		l.examiningRuns[firstCand.RunID] = true
+		l.mu.Unlock()
+		defer func() {
+			l.mu.Lock()
+			delete(l.examiningRuns, firstCand.RunID)
+			l.mu.Unlock()
+		}()
+
+		ownerCommit(t, firstCand.Worktree, "rebased.txt")
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("releaseTrunkAcquittals: %v", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			w := works[reqID]
+			if w == nil || w.Done {
+				t.Fatalf("pending work while run busy = %+v, want kept (!Done)", w)
+			}
+			return nil
+		})
+	})
+}

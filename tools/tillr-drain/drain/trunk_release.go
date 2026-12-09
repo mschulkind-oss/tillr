@@ -258,6 +258,15 @@ func trunkAcquittedWait(wait item.WaitingOn) bool {
 	return ok && IsTrunkFixer(fixer)
 }
 
+func (l *Loop) isRunBusy(runID string) bool {
+	if runID == "" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.active[runID] || l.activeBrackets[runID] || l.examiningRuns[runID] || l.gateLand.HasRun(runID)
+}
+
 func (l *Loop) candidateCommitAvailable(ctx context.Context, work *pendingWork) bool {
 	if work == nil || work.Candidate == nil || work.Candidate.HeadSHA == "" {
 		return false
@@ -334,6 +343,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 		}
 		// Also handle pending candidates whose blocker was closed via item.Close, which
 		// already unblocked the item to in-queue and recorded item.wait-released.
+		var declaredForClose *definition.Definition
 		for id, w := range works {
 			if w == nil || w.Done || w.Candidate == nil || w.Decision.RunRequest == nil {
 				continue
@@ -348,15 +358,32 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if qerr := r.QueryRow(`SELECT COALESCE(json_extract(payload, '$.blocker'), '') FROM events WHERE kind = 'item.wait-released' AND object_id = ? ORDER BY seq DESC LIMIT 1`, id).Scan(&blockerID); qerr != nil || blockerID == "" {
 				continue
 			}
-			if pendingCandidates == nil {
-				pendingCandidates = map[string]*pendingWork{}
+			var blockerState string
+			if berr := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, blockerID).Scan(&blockerState); berr != nil {
+				continue
 			}
-			pendingCandidates[id] = w
+			if declaredForClose == nil {
+				declared, derr := definition.ForReader(r)
+				if derr != nil {
+					return derr
+				}
+				declaredForClose = &declared.Parsed
+			}
+			if !closedState(*declaredForClose, blockerState) {
+				continue
+			}
 			if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {
 				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID, sha: fixSHA})
 			} else if strings.HasPrefix(blockerID, "defect-") || IsTrunkFixer(blockerID) {
 				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID})
 			}
+			if w.Candidate.RebasedFromHead != "" || l.isRunBusy(w.Decision.RunRequest.RunID) {
+				continue
+			}
+			if pendingCandidates == nil {
+				pendingCandidates = map[string]*pendingWork{}
+			}
+			pendingCandidates[id] = w
 		}
 		return nil
 	})
@@ -368,10 +395,14 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 	}
 	missing := map[string]missingCandidate{}
 	for id, w := range pendingCandidates {
-		if !l.candidateCommitAvailable(ctx, w) {
+		runID := w.Decision.RunRequest.RunID
+		if l.isRunBusy(runID) {
+			continue
+		}
+		if !l.candidateCommitAvailable(ctx, w) && !l.isRunBusy(runID) {
 			missing[id] = missingCandidate{
 				itemID:  id,
-				runID:   w.Decision.RunRequest.RunID,
+				runID:   runID,
 				headSHA: w.Candidate.HeadSHA,
 			}
 		}
@@ -432,7 +463,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				}
 				if m, ok := missing[id]; ok {
 					handledMissing[id] = true
-					if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID {
+					if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID && w.Candidate != nil && w.Candidate.HeadSHA == m.headSHA {
 						if err := appendEffect(tx, examinationDoneKind, m.runID, struct{}{}, at); err != nil {
 							return err
 						}
@@ -447,7 +478,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				if handledMissing[id] {
 					continue
 				}
-				if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID {
+				if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID && w.Candidate != nil && w.Candidate.HeadSHA == m.headSHA {
 					if err := appendEffect(tx, examinationDoneKind, m.runID, struct{}{}, at); err != nil {
 						return err
 					}
