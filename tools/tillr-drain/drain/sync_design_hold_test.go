@@ -491,6 +491,43 @@ func TestMirroredAcceptedDesignNoChangeStampsBuiltWithoutRebuilding(t *testing.T
 	}
 }
 
+func TestMirroredAcceptedDesignNoChangeUpdatesLastLandedTipAndPushes(t *testing.T) {
+	for _, what := range []string{settings.PushAfterLand, settings.PushTip} {
+		t.Run(what, func(t *testing.T) {
+			f, l, base, id := setupMirroredAcceptedDesignFixture(t, "already-built-"+what)
+			remote := filepath.Join(t.TempDir(), "upstream.git")
+			runGit(t, f.root, "init", "--bare", remote)
+			runGit(t, f.root, "remote", "add", "origin", remote)
+			runGit(t, f.root, "push", "-u", "origin", TrunkRef)
+
+			l.cfg.PostLanding.Push = settings.Push{
+				What:   what,
+				Remote: "origin",
+				Ref:    TrunkRef,
+			}
+			steps := &mirroredPlanSteps{workflowSteps: base, mode: "no-change"}
+			l.cfg.Steps = steps
+
+			result := &LoopResult{}
+			for i := 0; i < 20 && itemStateInStore(t, f, id) == "in-queue"; i++ {
+				graphPass(t, l, result)
+			}
+			waitAction(t, &l.pushAction)
+
+			if steps.lands != 1 {
+				t.Fatalf("lands = %d, want 1", steps.lands)
+			}
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			if got := l.trunkState.LastLandedTip(); got != tip {
+				t.Fatalf("trunkState.LastLandedTip() = %q, want %q", got, tip)
+			}
+			if got := runGit(t, f.root, "--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef); got != tip {
+				t.Fatalf("remote %s = %s, want %s", TrunkRef, got, tip)
+			}
+		})
+	}
+}
+
 func writeDocumentsGateFailure(t *testing.T, root, runID, output string) string {
 	t.Helper()
 	runDir := RunDir(root, runID)

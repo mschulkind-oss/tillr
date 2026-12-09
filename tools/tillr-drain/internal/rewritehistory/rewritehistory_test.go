@@ -200,3 +200,59 @@ func TestRewriteHistoryScanOrphanedDocCitations(t *testing.T) {
 		t.Errorf("reachable commit reported: %+v", none)
 	}
 }
+
+func TestRewriteHistoryScanOrphanedDocCitationsBatchedMultipleFiles(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	old1 := commitFile(t, dir, "x.txt", "x\n", "old1")
+	old2 := commitFile(t, dir, "y.txt", "y\n", "old2")
+	gitIn(t, dir, "checkout", "-q", "--orphan", "new")
+	gitIn(t, dir, "rm", "-rqf", ".")
+
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("docs/a.md", "intro\nfirst "+old1[:10]+"\n")
+	write("docs/nested/b file.md", "no trailing newline "+old2)
+	write("docs/EMPTY.MD", "")
+	write("docs/upper.MD", "refs "+old1[:8]+" and "+old2[:9]+"\n")
+	write("docs/clean.md", "nothing orphaned here\n")
+	write("notes.txt", "non-markdown cites "+old1+" "+old2+"\n")
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "commit", "-q", "-m", "docs")
+	tip := gitIn(t, dir, "rev-parse", "HEAD")
+
+	r := Repo{Dir: dir}
+	got, err := r.ScanOrphanedDocCitations(context.Background(), tip, []string{old1, old2, tip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upperPair := []Citation{
+		{Path: "docs/upper.MD", Line: 1, Cited: old1[:8], Old: old1},
+		{Path: "docs/upper.MD", Line: 1, Cited: old2[:9], Old: old2},
+	}
+	if upperPair[0].Cited > upperPair[1].Cited {
+		upperPair[0], upperPair[1] = upperPair[1], upperPair[0]
+	}
+	want := []Citation{
+		{Path: "docs/a.md", Line: 2, Cited: old1[:10], Old: old1},
+		{Path: "docs/nested/b file.md", Line: 1, Cited: old2, Old: old2},
+		upperPair[0],
+		upperPair[1],
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d citations %+v, want %d %+v", len(got), got, len(want), want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("citation[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

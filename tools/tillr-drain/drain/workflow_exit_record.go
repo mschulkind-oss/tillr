@@ -483,7 +483,7 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 	if gate.Outcome != GatePassed && gate.Outcome != GatePassedInherited {
 		return false, Candidate{}, Externalf("stamping %s BUILT failed gate (%s): %s", docPath, gate.Outcome, strings.Join(gate.FailingChecks, ", "))
 	}
-	land, err := l.cfg.Steps.Land(ctx, stampCand)
+	land, err := l.landWithActions(ctx, stampCand)
 	if err != nil {
 		return false, Candidate{}, err
 	}
