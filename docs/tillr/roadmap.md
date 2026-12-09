@@ -638,6 +638,15 @@ person who did not need to be asked.
   `settleConflictAnswerMechanical`, and `settle` so a non-ancestor `nodeBase` cannot trigger false
   `boundary-scope-escape` refusals (`caw1`, zero open-question waits).
 
+- [Route non-build seat worker obstacles through `routeObstacle`](../design/non-build-seat-obstacle-routing.md)
+  ([build plan](../design/non-build-seat-obstacle-routing-plan.md)): removes the build-only seat
+  check (`d.Seat == "" || d.Seat == "build"`) from `workerContract` in
+  `tools/tillr-drain/drain/obstacle_route.go` so non-build seat workers (`seat: design`, `edit`,
+  `plan`, etc.) on regular items (`BlockConflict == nil`, `Backend != "command"`, non-comment
+  items) route complete `OBSTACLE: trunk` (and `delivery` / `tooling`) reports through
+  `Loop.routeObstacle` instead of falling through to `Loop.reportedBlock` and misrouting into a
+  `waiting_on: "design"` conflict (`nbor1`, zero open-question waits).
+
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
   ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb5` are
   unblocked after [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
