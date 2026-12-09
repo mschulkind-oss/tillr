@@ -156,6 +156,17 @@ func getChangeFixtureTemplate(root string, personal [2]string) (string, string, 
 			changeFixtureTmplErr = err
 			return
 		}
+		for _, kv := range [][2]string{
+			{"maintenance.auto", "false"},
+			{"maintenance.autoDetach", "false"},
+			{"gc.auto", "0"},
+			{"gc.autoDetach", "false"},
+		} {
+			if _, err := runGit("config", kv[0], kv[1]); err != nil {
+				changeFixtureTmplErr = err
+				return
+			}
+		}
 		if _, err := runGit("add", "-A"); err != nil {
 			changeFixtureTmplErr = err
 			return
@@ -2937,5 +2948,39 @@ func TestReadStoredResultMalformedEmitsDiagnosticLine(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "malformed") || !strings.Contains(buf.String(), "judging again") {
 		t.Fatalf("stderr = %q, want malformed stored result diagnostic and judging again", buf.String())
+	}
+}
+
+func TestChangeFixtureTemplateDisablesBackgroundMaintenance(t *testing.T) {
+	t.Parallel()
+	root, id := loadTestContext(t)
+	tmplDir, _, err := getChangeFixtureTemplate(root, id[0])
+	if err != nil {
+		t.Fatalf("getChangeFixtureTemplate: %v", err)
+	}
+	for _, want := range []struct {
+		key  string
+		want string
+	}{
+		{"maintenance.auto", "false"},
+		{"maintenance.autoDetach", "false"},
+		{"gc.auto", "0"},
+		{"gc.autoDetach", "false"},
+	} {
+		cmd := exec.Command("git", "-C", tmplDir, "config", "--local", "--get", want.key)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git config --local --get %s failed: %v (%s)", want.key, err, out)
+		}
+		if got := strings.TrimSpace(string(out)); got != want.want {
+			t.Fatalf("%s = %q, want %q", want.key, got, want.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tmplDir, ".git", "objects", "maintenance.lock")); !os.IsNotExist(err) {
+		t.Fatalf("template repo has unexpected maintenance.lock state: %v", err)
+	}
+	dst := t.TempDir()
+	if err := copyDirRecursive(tmplDir, dst); err != nil {
+		t.Fatalf("copyDirRecursive: %v", err)
 	}
 }
