@@ -1,7 +1,7 @@
 ---
 title: "Prevent item-state landed from overwriting post-land sync promotion to plan seat — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-09
 planning-actions: none
 depends-on:
