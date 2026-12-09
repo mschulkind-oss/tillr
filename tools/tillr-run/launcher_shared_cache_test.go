@@ -60,16 +60,15 @@ func TestPackLaunchersRunOwnTreeWhenCacheIsShared(t *testing.T) {
 				}
 				return strings.TrimSpace(string(out))
 			}
-			// tree replaces the install tree with one holding marker, its files dated in the
-			// past, as a tree another container built earlier looks to this one.
-			tree := func(marker string, old time.Time) {
-				if err := os.RemoveAll(root); err != nil {
+			// makeTree builds a tree holding marker with files dated in the past, as a tree
+			// another container built earlier looks to this one. Building both trees before
+			// swapping them into root guarantees distinct inodes rather than letting
+			// RemoveAll + WriteFile reuse freed inodes with matching size and mtime.
+			makeTree := func(dir, marker string, old time.Time) {
+				if err := os.MkdirAll(filepath.Join(dir, mod), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.MkdirAll(filepath.Join(root, mod), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				for _, p := range []string{filepath.Join(root, "marker.json"), filepath.Join(root, mod, "main.go")} {
+				for _, p := range []string{filepath.Join(dir, "marker.json"), filepath.Join(dir, mod, "main.go")} {
 					if err := os.WriteFile(p, []byte(marker), 0o644); err != nil {
 						t.Fatal(err)
 					}
@@ -78,9 +77,18 @@ func TestPackLaunchersRunOwnTreeWhenCacheIsShared(t *testing.T) {
 					}
 				}
 			}
+			if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			past := time.Now().Add(-time.Hour)
+			treeA := filepath.Join(home, "tree-a")
+			treeB := filepath.Join(home, "tree-b")
+			makeTree(treeA, "alpha", past)
+			makeTree(treeB, "bravo", past)
 
-			tree("alpha", past)
+			if err := os.Rename(treeA, root); err != nil {
+				t.Fatal(err)
+			}
 			if got := invoke(); got != "alpha" {
 				t.Fatalf("tree A = %q, want alpha", got)
 			}
@@ -95,7 +103,12 @@ func TestPackLaunchersRunOwnTreeWhenCacheIsShared(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(fakebin, "go"), []byte(goStub), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			tree("bravo", past)
+			if err := os.Rename(root, treeA); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(treeB, root); err != nil {
+				t.Fatal(err)
+			}
 			if got := invoke(); got != "bravo" {
 				t.Fatalf("tree B = %q, want bravo (ran the other tree's binary)", got)
 			}
