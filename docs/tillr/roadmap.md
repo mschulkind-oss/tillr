@@ -526,6 +526,14 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
+- [Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots](../design/worktree-budget-largest-eviction.md)
+  ([build plan](../design/worktree-budget-largest-eviction-plan.md)): sorts Phase 3 over-budget
+  idle worktree/scratch candidates largest-first (with LRU tie-breaking), discovers ended
+  collectable scratch under settled `lane_closing-*` and other non-item-row lanes, prevents
+  double-counted byte subtraction with a bounded re-measure continuation pass so overshoots clear
+  in a single pass, and tracks `preservedLanes` plus non-pool stage locks so preserved, locked,
+  and active-run worktrees and scratch stay untouched (`wbe1`, zero open-question waits).
+
 - [Prevent `item-state landed` from overwriting post-land sync promotion to `plan` seat](../reference/post-land-sync-design-promotion.md):
   built on `main` (`21fc4c3f` under designer's decisions
   [`D-PLS1`](../reference/post-land-sync-design-promotion.md#D-PLS1)–[`D-PLS3`](../reference/post-land-sync-design-promotion.md#D-PLS3),
