@@ -2552,6 +2552,10 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 							if err != nil {
 								return err
 							}
+						} else if purePass && (work == nil || !(work.Ready || d.WorkflowRestart)) {
+							if refs := l.cachedTrunkRefs(); refs != nil && refs.BlockBases[d.ItemID] != "" {
+								base = refs.BlockBases[d.ItemID]
+							}
 						}
 					}
 					if base != green {
@@ -2560,6 +2564,32 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				} else if l.gatePolicy.LaneBase != "tip" && !l.laneBootstrapReported {
 					l.reportf("loop: no green pointer yet; cutting lanes from trunk tip\n")
 					l.laneBootstrapReported = true
+				}
+				if base != "" && (work == nil || !(work.Ready || d.WorkflowRestart)) {
+					stale, found, err := latestStaleBase(tx.Reader(), d.ItemID)
+					if err != nil {
+						return err
+					}
+					if found && stale.BaseSHA != "" && base == stale.BaseSHA {
+						target := stale.RequiredBaseSHA
+						if target != "" {
+							resolved, rErr := heavy.RewriteResolve(tx.Reader(), target)
+							if rErr != nil {
+								return rErr
+							}
+							target = resolved
+						}
+						if target != "" && target != stale.BaseSHA {
+							base = target
+							l.reportf("loop: %s restage advancing base from stale %s to %s\n", d.ItemID, shortSHA(stale.BaseSHA), shortSHA(base))
+						} else {
+							detail := fmt.Sprintf("restage base %s did not advance past stale base %s (%s)", shortSHA(base), shortSHA(stale.BaseSHA), stale.Lacks)
+							if holdErr := l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonStaleBase, detail); holdErr != nil {
+								return holdErr
+							}
+							return decline(ReasonStaleBase, holdrules.For(ReasonStaleBase).Mover)
+						}
+					}
 				}
 			}
 			if work != nil && (work.Ready || d.WorkflowRestart) && work.BaseSHA != "" {

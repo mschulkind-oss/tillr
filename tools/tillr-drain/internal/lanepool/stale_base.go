@@ -38,12 +38,13 @@ func init() {
 
 // StaleBase is the payload of a drain.stale-base event.
 type StaleBase struct {
-	RunID      string `json:"run_id"`
-	ItemID     string `json:"item_id"`
-	BaseSHA    string `json:"base_sha"`
-	TrunkSHA   string `json:"trunk_sha"`
-	Lacks      string `json:"lacks"`
-	ConflictID string `json:"conflict_id,omitempty"`
+	RunID           string `json:"run_id"`
+	ItemID          string `json:"item_id"`
+	BaseSHA         string `json:"base_sha"`
+	TrunkSHA        string `json:"trunk_sha"`
+	RequiredBaseSHA string `json:"required_base_sha,omitempty"`
+	Lacks           string `json:"lacks"`
+	ConflictID      string `json:"conflict_id,omitempty"`
 }
 
 // DispatchRecord is what drain.started recorded for a run's first dispatch.
@@ -151,6 +152,32 @@ func RunBaseLacks(ctx context.Context, r *store.Reader, root, runID, trunk strin
 		return out, err
 	}
 	lacks := []string{}
+	required := ""
+	advanceRequired := func(candidate string) error {
+		if candidate == "" {
+			return nil
+		}
+		if required == "" || required == candidate {
+			required = candidate
+			return nil
+		}
+		newer, err := ContainsCommit(ctx, root, required, candidate)
+		if err != nil {
+			return err
+		}
+		if newer {
+			required = candidate
+			return nil
+		}
+		older, err := ContainsCommit(ctx, root, candidate, required)
+		if err != nil {
+			return err
+		}
+		if !older {
+			required = trunk
+		}
+		return nil
+	}
 	cache := BlockSource{}
 	if d.Inputs != nil && d.Inputs.ItemBlock != "" && fields.BodyRef != "" {
 		carrier, err := BlockCarrier(ctx, root, d.Base, trunk, d.ItemID, fields, d.Inputs.ItemBlock, cache)
@@ -159,6 +186,9 @@ func RunBaseLacks(ctx context.Context, r *store.Reader, root, runID, trunk strin
 		}
 		if carrier != "" {
 			lacks = append(lacks, fmt.Sprintf("its block %s as dispatched (on trunk from %s)", fields.BodyRef, boundary.ShortSHA(carrier)))
+			if err := advanceRequired(carrier); err != nil {
+				return out, err
+			}
 		}
 	}
 	for _, blocker := range blockers {
@@ -192,8 +222,12 @@ func RunBaseLacks(ctx context.Context, r *store.Reader, root, runID, trunk strin
 		}
 		if !inBase {
 			lacks = append(lacks, fmt.Sprintf("the landing of %s (%s)", blocker, boundary.ShortSHA(landed)))
+			if err := advanceRequired(landed); err != nil {
+				return out, err
+			}
 		}
 	}
+	out.RequiredBaseSHA = required
 	out.Lacks = strings.Join(lacks, " and ")
 	return out, nil
 }
@@ -233,6 +267,26 @@ func BlockCarrier(ctx context.Context, root, base, trunk, itemID string, f runhi
 		}
 	}
 	return "", nil
+}
+
+// LatestStaleBase returns the most recent drain.stale-base finding recorded for itemID.
+func LatestStaleBase(r *store.Reader, itemID string) (StaleBase, bool, error) {
+	var raw []byte
+	err := r.QueryRow(
+		`SELECT payload FROM events WHERE kind=? AND json_extract(payload, '$.item_id')=? ORDER BY seq DESC LIMIT 1`,
+		StaleBaseKind, itemID,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StaleBase{}, false, nil
+	}
+	if err != nil {
+		return StaleBase{}, false, err
+	}
+	var out StaleBase
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return StaleBase{}, false, err
+	}
+	return out, true, nil
 }
 
 // RecordStaleBase appends the finding; it is information for the record, and the

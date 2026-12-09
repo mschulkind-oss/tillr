@@ -63,7 +63,8 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	released := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return err
@@ -97,9 +98,16 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 			}
 			l.reportf("loop: %s conflict %s answered as a stale base: run %s on %s lacks %s\n", c.ItemID, c.ConflictID, f.stale.RunID, shortSHA(f.stale.BaseSHA), f.stale.Lacks)
 			l.staleBaseChecked[c.ConflictID] = true
+			released = true
 		}
 		return nil
 	})
+	if err == nil && released {
+		if _, rErr := l.refreshTrunkCache(ctx, trunk); rErr != nil {
+			l.reportf("loop: refreshing trunk cache after stale-base conflict release: %v\n", rErr)
+		}
+	}
+	return err
 }
 
 // staleBlockedReport decides a run's `blocked` report before it becomes a conflict.
@@ -170,5 +178,10 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 		l.reportf("loop: %s reported blocked on a stale base: run %s on %s lacks %s; restaging\n", d.ItemID, finding.RunID, shortSHA(finding.BaseSHA), finding.Lacks)
 		return nil
 	})
+	if err == nil && stale {
+		if _, rErr := l.refreshTrunkCache(ctx, trunk); rErr != nil {
+			l.reportf("loop: refreshing trunk cache after stale-base on %s: %v\n", d.ItemID, rErr)
+		}
+	}
 	return stale, err
 }

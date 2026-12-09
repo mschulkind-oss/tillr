@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1186,6 +1187,174 @@ func TestRecheckLanesAdmitsStaleBaseItemLanesForLandedBlockers(t *testing.T) {
 		}
 		if l.outLanes()["item-spin"] {
 			t.Fatalf("item-spin was not admitted after a new blocker landed")
+		}
+	})
+}
+
+func TestStaleBaseRestageDoesNotRedispatchOnIdenticalStaleGreen(t *testing.T) {
+	setup := func(t *testing.T) (refusalLoopFixture, *Loop, *bytes.Buffer, string, string, *pendingWork) {
+		t.Helper()
+		ctx := context.Background()
+		f, l := passFixture(t, "item-a")
+		var report bytes.Buffer
+		l.cfg.Report = &report
+		l.gatePolicy.LaneBase = "green"
+		if s, err := store.Open(ctx, f.storePath, true); err != nil {
+			t.Fatal(err)
+		} else {
+			seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+			s.Close()
+		}
+		// staleGreen predates the new block file added on trunk HEAD.
+		staleGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+		runGit(t, f.root, "update-ref", GreenRef, staleGreen)
+		if _, err := l.refreshTrunkCache(ctx, staleGreen); err != nil {
+			t.Fatalf("refreshTrunkCache(staleGreen): %v", err)
+		}
+		// Write the new block file uncommitted so the planner hashes it while claiming on staleGreen.
+		writeBlock(t, f.root, "item-a", "- **c1:** file added on trunk after green")
+		p := decisionFor(t, l, "item-a")
+		ok, work, err := l.applyPlan(ctx, p, staleGreen, l.cfg.Now())
+		if err != nil || !ok || work == nil || work.BaseSHA != staleGreen {
+			t.Fatalf("initial claim on staleGreen: ok=%v work=%+v err=%v", ok, work, err)
+		}
+		// Commit the new file on trunk HEAD while refs/tillr/green stays at staleGreen.
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "add briefs/item-a.md on trunk")
+		newSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		// Worker reports obstacle on the missing file and settles as stale-base.
+		settleBlocked(t, f, l, work.Decision, work.BaseSHA)
+		if !strings.Contains(report.String(), "reported blocked on a stale base") || !strings.Contains(report.String(), "on trunk from "+shortSHA(newSHA)) {
+			t.Fatalf("expected stale-base log naming %s, got:\n%s", shortSHA(newSHA), report.String())
+		}
+		return f, l, &report, staleGreen, newSHA, work
+	}
+
+	t.Run("pure_pass_advances_past_stale_green", func(t *testing.T) {
+		ctx := context.Background()
+		_, l, _, staleGreen, newSHA, _ := setup(t)
+
+		// Even in PurePass mode with refs/tillr/green still behind HEAD, the restage
+		// must advance onto newSHA and never re-dispatch on staleGreen.
+		l.actors.Active.Store(true)
+		t.Cleanup(func() { l.actors.Active.Store(false) })
+		var gen string
+		plans, _, err := l.passPlansMode(ctx, l.cfg.Now(), &gen)
+		if err != nil {
+			t.Fatalf("passPlansMode: %v", err)
+		}
+		var plan plannedApplication
+		var found bool
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				plan, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("item-a missing from plans")
+		}
+		if plan.decision.Action != ActionDispatch || plan.decision.Reason != ReasonRestagedStaleBase {
+			t.Fatalf("restage decision = %+v, want dispatch/%s", plan.decision, ReasonRestagedStaleBase)
+		}
+		ok, next, err := l.applyPlan(ctx, plan, newSHA, l.cfg.Now())
+		if err != nil || !ok || next == nil {
+			t.Fatalf("restage applyPlan: ok=%v next=%+v err=%v", ok, next, err)
+		}
+		if next.BaseSHA == staleGreen {
+			t.Fatalf("restage re-dispatched on identical stale green %s", staleGreen)
+		}
+		if next.BaseSHA != newSHA {
+			t.Fatalf("restage BaseSHA = %s, want %s", next.BaseSHA, newSHA)
+		}
+	})
+
+	t.Run("stale_cache_without_block_base_still_advances_to_required", func(t *testing.T) {
+		ctx := context.Background()
+		_, l, _, staleGreen, newSHA, _ := setup(t)
+
+		// Simulate a stale PurePass cache where BlockBases is empty and Tip/Green still sit at staleGreen.
+		l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: staleGreen, Green: staleGreen, Valid: true})
+		l.actors.Active.Store(true)
+		t.Cleanup(func() { l.actors.Active.Store(false) })
+		var gen string
+		plans, _, err := l.passPlansMode(ctx, l.cfg.Now(), &gen)
+		if err != nil {
+			t.Fatalf("passPlansMode: %v", err)
+		}
+		var plan plannedApplication
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				plan = p
+				break
+			}
+		}
+		ok, next, err := l.applyPlan(ctx, plan, staleGreen, l.cfg.Now())
+		if err != nil || !ok || next == nil {
+			t.Fatalf("restage applyPlan with stale cache: ok=%v next=%+v err=%v", ok, next, err)
+		}
+		if next.BaseSHA == staleGreen {
+			t.Fatalf("restage with stale cache re-dispatched on identical stale green %s", staleGreen)
+		}
+		if next.BaseSHA != newSHA {
+			t.Fatalf("restage with stale cache BaseSHA = %s, want %s", next.BaseSHA, newSHA)
+		}
+	})
+
+	t.Run("holds_stale_base_when_no_newer_target_exists", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, staleGreen, _, work := setup(t)
+
+		// Record a stale-base finding with no RequiredBaseSHA (e.g. cannot advance past staleGreen)
+		// and a stale PurePass cache still pointing at staleGreen.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return recordStaleBase(tx, staleBase{
+				RunID:    work.Decision.RunRequest.RunID,
+				ItemID:   "item-a",
+				BaseSHA:  staleGreen,
+				TrunkSHA: staleGreen,
+				Lacks:    "missing path without target",
+			}, l.cfg.Now())
+		})
+		l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: staleGreen, Green: staleGreen, Valid: true})
+		l.actors.Active.Store(true)
+		t.Cleanup(func() { l.actors.Active.Store(false) })
+		var gen string
+		plans, _, err := l.passPlansMode(ctx, l.cfg.Now(), &gen)
+		if err != nil {
+			t.Fatalf("passPlansMode: %v", err)
+		}
+		var plan plannedApplication
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				plan = p
+				break
+			}
+		}
+		ok, _, err := l.applyPlan(ctx, plan, staleGreen, l.cfg.Now())
+		if err != nil {
+			t.Fatalf("applyPlan error: %v", err)
+		}
+		if ok {
+			t.Fatalf("applyPlan dispatched on identical stale base %s instead of holding", staleGreen)
+		}
+		// Next pass must hold the item on ReasonStaleBase rather than re-dispatching.
+		plans2, _, err := l.passPlansMode(ctx, l.cfg.Now(), &gen)
+		if err != nil {
+			t.Fatalf("second passPlansMode: %v", err)
+		}
+		var held bool
+		for _, p := range plans2 {
+			if p.decision.ItemID == "item-a" {
+				held = true
+				if p.decision.Action != ActionHold || p.decision.Reason != ReasonStaleBase {
+					t.Fatalf("next pass decision = %+v, want hold/%s", p.decision, ReasonStaleBase)
+				}
+			}
+		}
+		if !held {
+			t.Fatalf("item-a missing from second pass plans")
 		}
 	})
 }

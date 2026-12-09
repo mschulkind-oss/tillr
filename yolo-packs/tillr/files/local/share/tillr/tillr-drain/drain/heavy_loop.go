@@ -1493,7 +1493,7 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 						return err
 					}
 					for _, row := range rows {
-						if row.State != StateInQueue && row.State != StateBlocked {
+						if row.State != StateInQueue && row.State != StateBlocked && row.State != StateInProgress {
 							continue
 						}
 						if IsTrunkFixer(row.ItemID) || IsRemoteSyncItem(row.ItemID) {
