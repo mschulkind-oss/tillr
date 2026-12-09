@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -197,6 +198,11 @@ func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error)
 
 func (l *Loop) requestLandingContext(ctx context.Context, itemID, seat string) (string, string, error) {
 	return docintake.RequestLandingContext(ctx, l.cfg.Root, l.cfg.Store, itemID, seat)
+}
+
+func scopePromotedRequestCriteria(criteria []diffreview.Criterion) ([]diffreview.Criterion, string) {
+	active, deferred := docintake.ScopePromotedRequestCriteria(criteria)
+	return active, docintake.FormatDeferredRequestCriteria(deferred)
 }
 
 func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {

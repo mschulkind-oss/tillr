@@ -1138,7 +1138,9 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 			return in, "", err
 		}
 		if itemText != "" {
-			in.ItemText = itemText
+			var deferredNote string
+			in.Criteria, deferredNote = scopePromotedRequestCriteria(in.Criteria)
+			in.ItemText = itemText + deferredNote
 		}
 		reqSuffix = suffix
 	}

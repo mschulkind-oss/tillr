@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
@@ -123,6 +124,45 @@ Expected deliverable for this design turn:
 3. Do not add, edit or remove any ` + "`<!-- tillr: item … -->`" + ` comment in any document.
 
 Judge ` + "`c1`" + ` and the diff against this promoted design-turn deliverable (roadmap placement, design doc, and companion plan for the requested work) rather than expecting direct implementation of the requested code or config change in this run.`
+}
+
+func isFixedRequestCriterionID(id string) bool {
+	switch id {
+	case "c1", "c2", "c3", "c4":
+		return true
+	default:
+		return false
+	}
+}
+
+// ScopePromotedRequestCriteria splits a Principle-Zero-promoted request's criteria into
+// the fixed request criteria (c1–c4) judged on the design turn and any custom or
+// checklist criteria (c5+) deferred to the follow-on implementation slices.
+func ScopePromotedRequestCriteria(criteria []diffreview.Criterion) (active, deferred []diffreview.Criterion) {
+	for _, c := range criteria {
+		if isFixedRequestCriterionID(c.ID) {
+			active = append(active, c)
+		} else {
+			deferred = append(deferred, c)
+		}
+	}
+	return active, deferred
+}
+
+// FormatDeferredRequestCriteria formats custom/checklist criteria omitted from a
+// Principle-Zero-promoted design-turn landing review's pass/fail criteria list so the
+// reviewer has context for the planned work without judging unimplemented runtime
+// criteria or emitting cannot-judge.
+func FormatDeferredRequestCriteria(deferred []diffreview.Criterion) string {
+	if len(deferred) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nDeferred implementation criteria (omitted from the pass/fail Criteria list below because they apply to the follow-on implementation slices, not this design-only turn; do NOT emit `cannot-judge` for them or include them in your verdict's `criteria` array):\n")
+	for _, c := range deferred {
+		fmt.Fprintf(&b, "- **%s:** %s\n", c.ID, strings.TrimSpace(c.Text))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func requestPromotionState(ctx context.Context, root, storePath, itemID, seat string, fallbackItemSeat bool) (bool, []string, error) {

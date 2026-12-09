@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -235,5 +236,54 @@ func TestRequestTaskForStagedAndValidateRoadmapAttachment(t *testing.T) {
 	}
 	if !strings.Contains(emptySeatText, "Principle Zero") || !strings.Contains(emptySeatSuffix, "## Saved request words (verbatim;") {
 		t.Fatalf("expected Principle-Zero landing context with empty seat fallback, got (%q, %q)", emptySeatText, emptySeatSuffix)
+	}
+}
+
+func TestScopePromotedRequestCriteria(t *testing.T) {
+	fixed := []diffreview.Criterion{
+		{ID: "c1", Text: "Fixed 1"},
+		{ID: "c2", Text: "Fixed 2"},
+		{ID: "c3", Text: "Fixed 3"},
+		{ID: "c4", Text: "Fixed 4"},
+	}
+	active, deferred := ScopePromotedRequestCriteria(fixed)
+	if len(active) != 4 || len(deferred) != 0 {
+		t.Fatalf("fixed only: active=%d deferred=%d, want 4, 0", len(active), len(deferred))
+	}
+	if note := FormatDeferredRequestCriteria(deferred); note != "" {
+		t.Fatalf("expected empty note for no deferred criteria, got %q", note)
+	}
+
+	withCustom := append(append([]diffreview.Criterion(nil), fixed...),
+		diffreview.Criterion{ID: "c5", Text: "CLI supports --json flag"},
+		diffreview.Criterion{ID: "c6", Text: "Unit tests cover --json output"},
+		diffreview.Criterion{ID: "c7", Text: "goldfish check passes"},
+	)
+	active, deferred = ScopePromotedRequestCriteria(withCustom)
+	if len(active) != 4 || len(deferred) != 3 {
+		t.Fatalf("with custom: active=%d deferred=%d, want 4, 3", len(active), len(deferred))
+	}
+	for i, wantID := range []string{"c1", "c2", "c3", "c4"} {
+		if active[i].ID != wantID {
+			t.Fatalf("active[%d].ID = %q, want %q", i, active[i].ID, wantID)
+		}
+	}
+	for i, wantID := range []string{"c5", "c6", "c7"} {
+		if deferred[i].ID != wantID {
+			t.Fatalf("deferred[%d].ID = %q, want %q", i, deferred[i].ID, wantID)
+		}
+	}
+	note := FormatDeferredRequestCriteria(deferred)
+	for _, want := range []string{
+		"Deferred implementation criteria",
+		"follow-on implementation slices",
+		"cannot-judge",
+		"- **c5:** CLI supports --json flag",
+		"- **c6:** Unit tests cover --json output",
+		"- **c7:** goldfish check passes",
+	} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("deferred note missing %q:\n%s", want, note)
+		}
 	}
 }

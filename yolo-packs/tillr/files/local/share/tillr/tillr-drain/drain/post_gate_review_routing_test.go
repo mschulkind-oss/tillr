@@ -664,4 +664,133 @@ func TestPostGateReviewRouting(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("Principle-Zero-promoted request defers custom criteria c5+ out of landing judge criteria", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		var promotedID, buildID string
+		title := "Add CLI export subcommand"
+		words := "Add a CLI export subcommand with JSON output and tests."
+		customCriteria := []string{
+			"CLI export subcommand prints valid JSON",
+			"Unit tests cover CLI export edge cases",
+			"goldfish check passes",
+		}
+		s, err := store.Open(ctx, p.l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			env, fErr := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:       []byte(words),
+				Title:       title,
+				Seat:        "design",
+				Category:    "feature",
+				Workflow:    "single-worker@v1",
+				Criteria:    customCriteria,
+				Destination: item.Destination{To: "last"},
+				At:          time.Now(),
+				By:          "owner",
+			})
+			if fErr != nil {
+				return fErr
+			}
+			promotedID = env.ID
+
+			buildEnv, bErr := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:       []byte(words + "\n"),
+				Title:       "Build CLI export subcommand",
+				Seat:        "build",
+				Category:    "feature",
+				Workflow:    "single-worker@v1",
+				Criteria:    customCriteria,
+				Destination: item.Destination{To: "last"},
+				At:          time.Now().Add(time.Second),
+				By:          "owner",
+			})
+			if bErr != nil {
+				return bErr
+			}
+			buildID = buildEnv.ID
+			return nil
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+
+		head := p.commit(t, "docs(design): add CLI export design, plan, and roadmap entry", map[string]string{
+			"docs/design/cli-export.md":      "---\nstage: DESIGN\n---\n# CLI export\n",
+			"docs/design/cli-export-plan.md": "---\nstage: DESIGN\n---\n# Plan\n",
+			"docs/tillr/roadmap.md":          "# Roadmap\n\n## M1\n- [cli-export](../design/cli-export.md)\n",
+		})
+
+		cand := p.candidate(promotedID, "run-"+promotedID+"-a2-n2", p.base, head)
+		cand.Seat = "design"
+
+		var landingBrief string
+		// Landing judge passes with ONLY c1..c4; c5..c7 must NOT be required.
+		landingPassFixedOnly := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"},{"id":"c2","status":"met"},{"id":"c3","status":"met"},{"id":"c4","status":"met"}],"findings":[],"paths":[{"path":"docs/design/cli-export.md","read":true},{"path":"docs/design/cli-export-plan.md","read":true},{"path":"docs/tillr/roadmap.md","read":true}]}`
+		ln := &launcher{
+			t: t,
+			verdicts: map[string]string{
+				"compliance":                      pgCompliancePass,
+				"audit:docs/design/cli-export.md": pgAuditPass,
+				"landing":                         landingPassFixedOnly,
+			},
+			before: func(s postgatereview.Session) {
+				if s.Reader == "landing" {
+					landingBrief = s.Brief
+				}
+			},
+		}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, cand, &LoopResult{})
+		if err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v (routes=%+v); want advance", advance, err, p.routes(t, promotedID))
+		}
+
+		// Split the brief at "## Criteria" and "## Commit message" to check the pass/fail list directly.
+		beforeCriteria, afterCriteria, ok := strings.Cut(landingBrief, "\n## Criteria\n")
+		if !ok {
+			t.Fatalf("landing brief missing ## Criteria section:\n%s", landingBrief)
+		}
+		criteriaSection, _, ok := strings.Cut(afterCriteria, "\n## Commit message\n")
+		if !ok {
+			t.Fatalf("landing brief missing ## Commit message section:\n%s", landingBrief)
+		}
+
+		for _, id := range []string{"**c1:**", "**c2:**", "**c3:**", "**c4:**"} {
+			if !strings.Contains(criteriaSection, id) {
+				t.Fatalf("criteria section missing %s:\n%s", id, criteriaSection)
+			}
+		}
+		for _, id := range []string{"**c5:**", "**c6:**", "**c7:**"} {
+			if strings.Contains(criteriaSection, id) {
+				t.Fatalf("criteria section must NOT include deferred runtime criterion %s:\n%s", id, criteriaSection)
+			}
+		}
+		for _, want := range []string{
+			"Deferred implementation criteria",
+			"follow-on implementation slices",
+			"cannot-judge",
+			"**c5:** CLI export subcommand prints valid JSON",
+			"**c6:** Unit tests cover CLI export edge cases",
+			"**c7:** goldfish check passes",
+		} {
+			if !strings.Contains(beforeCriteria, want) {
+				t.Fatalf("item context missing deferred-criteria note %q:\n%s", want, beforeCriteria)
+			}
+		}
+
+		// Non-promoted build-seat request keeps custom criteria c5..c7 in brief.Criteria.
+		buildCand := p.candidate(buildID, "run-"+buildID+"-a1-n1", p.base, head)
+		buildCand.Seat = "build"
+		buildBrief, _, err := p.l.postGateLandingBrief(ctx, buildCand)
+		if err != nil {
+			t.Fatalf("postGateLandingBrief(build): %v", err)
+		}
+		if len(buildBrief.Criteria) != 7 {
+			t.Fatalf("non-promoted build request criteria count = %d, want 7 (%+v)", len(buildBrief.Criteria), buildBrief.Criteria)
+		}
+	})
 }
