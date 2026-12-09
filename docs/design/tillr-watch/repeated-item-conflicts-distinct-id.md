@@ -3,7 +3,7 @@ title: "Count distinct conflict IDs in drain-repeated-item-conflicts so re-raisi
 author: "Agent"
 date: 2026-11-26
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-11-26
 tags: [tillr, watch, drain, conflict, retry, alert, design]
 summary: "Amend D-TW51 backward-only so drain-repeated-item-conflicts adds distinct_by = \"conflict_id\" on its count_in_window rule, keeping the append-only item.conflict transition log truthful when tillr drain retry re-raises an existing conflict with a revised instruction while counting each conflict_id once in 24 hours."
