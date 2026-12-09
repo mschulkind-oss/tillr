@@ -86,7 +86,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			mergeRepo = candidate.Worktree
 		}
 		var baseErr error
-		mergeBase, baseErr = effectivebase.EffectiveBase(ctx, mergeRepo, candidate.BaseSHA, reapplyHead, mainSHA)
+		mergeBase, baseErr = l.conflictMergeBase(ctx, mergeRepo, candidate, reapplyHead, mainSHA)
 		if baseErr != nil {
 			return "", false, baseErr
 		}
@@ -106,17 +106,23 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			landed.ConflictPaths = filteredReports
 		}
 	}
-	if !resetCheckout && candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" &&
+	canMechanicalRebase := !resetCheckout && candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" &&
 		mainSHA != "" && mainSHA != candidate.BaseSHA &&
 		candidate.BaseRef == "" && !IsRemoteSyncItem(candidate.ItemID) &&
-		l.laneBasedOnTrunk(candidate.LaneID) && candidate.MechanicalRebaseCount < 2 {
+		candidate.MechanicalRebaseCount < 2
+	if canMechanicalRebase && (l.laneBasedOnTrunk(candidate.LaneID) || (!l.nonLanding && l.laneForkTarget(candidate.LaneID) == "" && candidate.BlockConflict != nil)) {
 		if markersErr == nil && tree != "" && len(mergeReports) == 0 {
+			if candidate.BlockConflict != nil && mergeBase != candidate.BaseSHA {
+				candidate.ConflictAnswerOnTrunk = true
+			}
 			return l.mechanicalRebaseFromTree(ctx, candidate, mainSHA, reapplyHead, tree, result, timing)
 		}
-		if moved, moveErr := l.tryMechanicalMoveLaneOntoTip(ctx, candidate, mainSHA, reapplyHead); moveErr != nil {
-			return "", false, moveErr
-		} else if moved != "" {
-			return l.finishMechanicalRebase(ctx, candidate, mainSHA, reapplyHead, moved, result, timing)
+		if l.laneBasedOnTrunk(candidate.LaneID) {
+			if moved, moveErr := l.tryMechanicalMoveLaneOntoTip(ctx, candidate, mainSHA, reapplyHead); moveErr != nil {
+				return "", false, moveErr
+			} else if moved != "" {
+				return l.finishMechanicalRebase(ctx, candidate, mainSHA, reapplyHead, moved, result, timing)
+			}
 		}
 	}
 	markers := ""
@@ -293,6 +299,54 @@ func conflictRepeatsIn(cycle conflictCycle, candidate Candidate, key string) boo
 	}
 	_, repeated := repeatedEnding(chain, chainEnding{RunID: candidate.RunID, Cause: RefusalConflict, Key: key})
 	return repeated
+}
+
+// conflictMergeBase resolves the three-way merge base for a candidate against trunkSHA.
+// Beyond effectivebase.EffectiveBaseEnv, when a conflict-answer candidate's recorded
+// BaseSHA is a stale historical objector_head_sha (not an ancestor of reapplyHead, or
+// already behind the actual merge-base of reapplyHead and trunkSHA), it uses the actual
+// merge-base of reapplyHead and trunkSHA instead of replaying against the obsolete
+// pre-ruling objector_head_sha.
+func (l *Loop) conflictMergeBase(ctx context.Context, repo string, candidate Candidate, reapplyHead, trunkSHA string) (string, error) {
+	mergeBase, err := effectivebase.EffectiveBaseEnv(ctx, repo, candidate.BaseSHA, reapplyHead, trunkSHA, l.cfg.ChildEnv)
+	if err != nil {
+		return "", err
+	}
+	if candidate.BlockConflict == nil || repo == "" || mergeBase == "" || reapplyHead == "" || trunkSHA == "" || mergeBase == trunkSHA {
+		return mergeBase, nil
+	}
+	mbOut, mbErr := l.git(ctx, repo, "merge-base", reapplyHead, trunkSHA)
+	if mbErr != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return mergeBase, nil
+	}
+	actualMB := strings.TrimSpace(mbOut)
+	if actualMB == "" || actualMB == mergeBase {
+		return mergeBase, nil
+	}
+	baseOnHead, err := containsCommit(ctx, repo, mergeBase, reapplyHead)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return mergeBase, nil
+	}
+	if !baseOnHead {
+		return actualMB, nil
+	}
+	baseBehindMB, err := containsCommit(ctx, repo, mergeBase, actualMB)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return mergeBase, nil
+	}
+	if baseBehindMB {
+		return actualMB, nil
+	}
+	return mergeBase, nil
 }
 
 // mergeTree runs the same three-way merge the lander ran and returns the written tree SHA

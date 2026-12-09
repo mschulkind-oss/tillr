@@ -2584,10 +2584,21 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.SessionID = decision.DesignerSessionID
 			spec.DesignContinuationHead = decision.DesignContinuationHead
 		} else if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) {
-			spec.KeptHeadSHA = decision.BlockConflict.ObjectorHeadSHA
-			spec.KeptItemBaseSHA = decision.BlockConflict.LastTakeInSHA
-			if spec.KeptItemBaseSHA == "" {
-				spec.KeptItemBaseSHA = mainSHA
+			if l.cfg.Root != "" && mainSHA != "" && decision.BlockConflict.ObjectorHeadSHA != mainSHA {
+				if onTrunk, ancErr := containsCommit(ctx, l.cfg.Root, decision.BlockConflict.ObjectorHeadSHA, mainSHA); ancErr == nil && onTrunk {
+					decision.ConflictAnswerOnTrunk = true
+					spec.ConflictAnswerOnTrunk = true
+					if decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA {
+						decision.NodeBaseSHA = ""
+					}
+				}
+			}
+			if !conflictAnswerSkipsObjectorHead(decision) {
+				spec.KeptHeadSHA = decision.BlockConflict.ObjectorHeadSHA
+				spec.KeptItemBaseSHA = decision.BlockConflict.LastTakeInSHA
+				if spec.KeptItemBaseSHA == "" {
+					spec.KeptItemBaseSHA = mainSHA
+				}
 			}
 		} else if decision.ConflictID != "" && decision.BlockConflict == nil && l.cfg.Store != "" {
 			if conflict, ok, err := l.conflictForItem(ctx, request.ItemID); err != nil {
@@ -4890,6 +4901,14 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 		}
 		if candidate.BlockConflict != nil && candidate.LandingKind != "early" {
+			if candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && candidate.Worktree != "" && candidate.HeadSHA != "" {
+				if candidate.BaseSHA != "" && candidate.BaseSHA != candidate.BlockConflict.ObjectorHeadSHA &&
+					l.conflictAnswerDiffBase(ctx, candidate.Worktree, candidate.BaseSHA, candidate.BlockConflict.ObjectorHeadSHA, candidate.HeadSHA) == candidate.BaseSHA {
+					candidate.ConflictAnswerOnTrunk = true
+				} else if onHead, ancErr := containsCommit(ctx, candidate.Worktree, candidate.BlockConflict.ObjectorHeadSHA, candidate.HeadSHA); ancErr == nil && !onHead {
+					candidate.ConflictAnswerOnTrunk = true
+				}
+			}
 			answerCand := candidate
 			if candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk {
 				answerCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA

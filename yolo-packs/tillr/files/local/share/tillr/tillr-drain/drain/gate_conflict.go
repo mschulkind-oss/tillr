@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-
-	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 )
 
 // activeGate tracks one running candidate gate so a trunk landing can test
@@ -83,7 +81,7 @@ func (l *Loop) checkTrunkSquashConflict(ctx context.Context, tip string, candida
 	if candidate.WorkerHeadSHA != "" {
 		reapplyHead = candidate.WorkerHeadSHA
 	}
-	baseSHA, err := effectivebase.EffectiveBaseEnv(ctx, l.cfg.Root, candidate.BaseSHA, reapplyHead, tip, l.cfg.ChildEnv)
+	baseSHA, err := l.conflictMergeBase(ctx, l.cfg.Root, candidate, reapplyHead, tip)
 	if err != nil {
 		return nil, err
 	}

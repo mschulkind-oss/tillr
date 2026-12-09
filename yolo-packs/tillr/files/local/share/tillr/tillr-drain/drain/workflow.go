@@ -872,6 +872,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				nodeBase = base
 			}
 		}
+		if isConflictAnswerNode(d, "answer") {
+			nodeBase = l.conflictAnswerDiffBase(ctx, target, base, nodeBase, head)
+		}
 		dirty, err = l.git(ctx, target, "status", "--porcelain", "--untracked-files=all")
 		if err != nil {
 			return true, err
@@ -1468,7 +1471,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if isConflictAnswerNode(d, "check") {
 		checkBase := base
 		if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
-			checkBase = d.BlockConflict.ObjectorHeadSHA
+			checkBase = l.conflictAnswerDiffBase(ctx, target, base, d.BlockConflict.ObjectorHeadSHA, head)
 		}
 		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, outputErr)
 		if verdictErr != nil {
@@ -2067,6 +2070,33 @@ func isConflictAnswerNode(d Decision, nodeID string) bool {
 		d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].ID == nodeID
 }
 
+// conflictAnswerDiffBase returns the actual starting base for a conflict-answer@v1
+// node's diff and write_scope checks. When the worktree started on base rather than a
+// stale objector_head_sha (either because objectorOrNodeBase is not an ancestor of head
+// or because base has already advanced past objectorOrNodeBase), it returns base so
+// unrelated trunk commits are not swept into the diff.
+func (l *Loop) conflictAnswerDiffBase(ctx context.Context, target, base, objectorOrNodeBase, head string) string {
+	if objectorOrNodeBase == "" || base == "" || objectorOrNodeBase == base || target == "" || head == "" {
+		if objectorOrNodeBase != "" {
+			return objectorOrNodeBase
+		}
+		return base
+	}
+	baseOnHead, err := containsCommit(ctx, target, base, head)
+	if err != nil || !baseOnHead {
+		return objectorOrNodeBase
+	}
+	nodeOnHead, err := containsCommit(ctx, target, objectorOrNodeBase, head)
+	if err != nil || !nodeOnHead {
+		return base
+	}
+	nodeBehindBase, err := containsCommit(ctx, target, objectorOrNodeBase, base)
+	if err == nil && nodeBehindBase {
+		return base
+	}
+	return objectorOrNodeBase
+}
+
 func (l *Loop) tryApplyConflictCorrections(ctx context.Context, d Decision, rec run.Record, target, base, head string, verdict conflictcheck.Verdict) (bool, string, error) {
 	if l.nonLanding || len(verdict.Corrections) == 0 {
 		return false, "", nil
@@ -2179,7 +2209,7 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 	}
 	candBase := base
 	if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
-		candBase = d.BlockConflict.ObjectorHeadSHA
+		candBase = l.conflictAnswerDiffBase(ctx, target, base, d.BlockConflict.ObjectorHeadSHA, head)
 	}
 	cand := Candidate{
 		ItemID:                d.ItemID,
