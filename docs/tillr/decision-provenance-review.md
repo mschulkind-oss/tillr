@@ -3,15 +3,15 @@ title: "Who made the decisions recorded in the tillr designs, and which of them 
 status: in-review
 stage: DESIGN
 tags: [tillr, review, provenance, decisions, design]
-summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the six questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
-next: "The owner answers the six open questions (OQ-PR10, OQ-PR11, OQ-PR15, OQ-PR16, OQ-PR18 and OQ-PR19); OQ-PR6, OQ-PR7, and OQ-PR9 were settled on 2026-12-07. All prior settled work owned by this document — including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) — is built."
+summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the two questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
+next: "The owner answers the two remaining open questions (OQ-PR10 and OQ-PR19); OQ-PR11, OQ-PR15, OQ-PR16, and OQ-PR18 were settled on 2026-12-09 (and OQ-PR6, OQ-PR7, and OQ-PR9 on 2026-12-07). All prior settled work owned by this document — including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) — is built; OQ-PR16 requires removing unruled Observatory write modifications."
 depends-on:
   - ../design/tillr-queue-mirrors-designs.md
 ---
 
 # Who made the decisions recorded in the tillr designs, and which of them the owner should now rule on
 
-**Status:** Awaiting the owner's rulings on six open questions. Sixteen are settled in
+**Status:** Awaiting the owner's rulings on two open questions. Twenty are settled in
 [the ledger](#decision-ledger), whose Built column says what each ruling still owes. All
 prior settled work owned by this document is built: the [Section 6](#6-how-this-stops-happening)
 provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)
@@ -26,7 +26,7 @@ provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate
 **Why it matters.** A decision that changes the owner's documents, repository, spend, models
 or what the owner sees is the owner's to make. Several were made by agents and built on.
 
-**The shape.** [Six open questions](#2-questions-for-the-owner), hardest to undo first;
+**The shape.** [Two open questions](#2-questions-for-the-owner), hardest to undo first;
 then [the rule from here on](#6-how-this-stops-happening).
 
 **Cost.** Reading time. An answer that keeps today's behavior costs nothing more; one that
@@ -34,10 +34,9 @@ changes it becomes work.
 
 **Start at:** [OQ-PR10](#OQ-PR10).
 
-**Needs your ruling:** [OQ-PR10](#OQ-PR10), [OQ-PR11](#OQ-PR11),
-[OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), [OQ-PR18](#OQ-PR18), [OQ-PR19](#OQ-PR19) (plus the
+**Needs your ruling:** [OQ-PR10](#OQ-PR10), [OQ-PR19](#OQ-PR19) (plus the
 designer's decisions `D-PR1` to `D-PR4` in [the ledger](#decision-ledger), which the owner may
-overturn). ([OQ-PR6](#OQ-PR6), [OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled by the owner on 2026-12-07.)
+overturn). ([OQ-PR6](#OQ-PR6), [OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled on 2026-12-07; [OQ-PR11](#OQ-PR11), [OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), and [OQ-PR18](#OQ-PR18) were settled on 2026-12-09.)
 
 **Reads with:** [the queue mirrors the roadmap's designs](../design/tillr-queue-mirrors-designs.md),
 whose [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1) settles the hidden item
@@ -103,85 +102,7 @@ every tillr program ([OQ-SH2](../design/tillr-selfhosted-build.md#OQ-SH2)).
 
    > _(empty — fill in when decided)_
 
-5. 💬 **OQ-PR11: When you jot down an idea, should a design agent turn it into work without checking back with you?**
-
-   You type a half-formed idea into the box on the observatory, and your words are saved. A
-   design agent then takes one turn on the idea, the result of that turn lands, and titled
-   pieces of work replace the idea in the queue. Only an idea the agent thinks needs you
-   stops. Saving your words was your request; what happens next was an agent's choice.
-
-   - **A — Straight into the queue, as today.** You see the pieces once they exist.
-   - **B — You approve first.** The proposed pieces wait for your OK before they replace the
-     idea. Nothing is queued that you have not seen, and every idea costs you a second visit.
-
-   <!-- vantage: question id=OQ-PR11 leaning="A: it does what you asked for, and an idea that needs you already stops for you." -->
-
-   _Leaning:_ A: it does what you asked for, and an idea that needs you already stops for you.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-6. 💬 **OQ-PR15: Should copies of your tillr designs be installed in every other workspace?**
-
-   [`tools/tillr/cmd/pack-docs`](../../tools/tillr/cmd/pack-docs) (`tools/tillr/packdocs`) copies every design that
-   [the status index](./design-status.md) marks `shipped` into the pack, so every workspace
-   that installs tillr gets them. No ledger row records that decision. The copies are a
-   snapshot, and removing them is a small job.
-
-   - **A — The designs travel with tillr.** Agents elsewhere can read what tillr does. Their
-     copy lags the originals until the next copy is made.
-   - **B — Programs only.** Nothing stale is out there to mislead. An agent elsewhere has to
-     be told what tillr does, or work it out from the programs.
-
-   <!-- vantage: question id=OQ-PR15 leaning="A: agents in other projects read them to learn what tillr does, and the cost is a snapshot that lags." -->
-
-   _Leaning:_ A: agents in other projects read them to learn what tillr does, and the cost is a snapshot that lags.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-7. 💬 **OQ-PR16: May tillr's web page change the queue without a login?**
-
-   You drag a piece of work up the queue on the observatory, or type an idea into its box.
-   The server accepts those two kinds of change when it is started with `--write`. It checks
-   that the request came from its own page and asks for no login. An agent chose that.
-
-   - **A — Changes allowed, no login.** You drag and type with nothing in the way. So can
-     anyone else who can reach the page while it runs with `--write`.
-   - **B — Changes allowed behind a login.** A login has to be built and kept working.
-   - **C — Read-only.** You reorder the queue and add ideas from the command line.
-
-   <!-- vantage: question id=OQ-PR16 leaning="A: you asked for dragging, which needs the page to change things, and the server listens on your own machine." -->
-
-   _Leaning:_ A: you asked for dragging, which needs the page to change things, and the server listens on your own machine.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-8. 💬 **OQ-PR18: Should an agent's run have a time limit?**
-
-   A run has no time limit unless one is set, a run that has committed is judged on its
-   commit before any set limit is looked at, and a run stopped at a set limit before
-   committing is resumed. An agent wrote those rules
-   ([run wall ruling](../reference/run-wall-ruling.md)). No dated quotation of yours rules on a
-   default limit or on how many times a stopped run resumes.
-
-   - **A — No limit, and a stopped run always resumes.** A long run finishes. A run that is
-     going nowhere keeps spending until something else notices.
-   - **B — A default limit.** You say how long. Runs past it are stopped.
-
-   <!-- vantage: question id=OQ-PR18 leaning="A: a fixed limit kills finished work, and a cap on resumes is an arbitrary count." -->
-
-   _Leaning:_ A: a fixed limit kills finished work, and a cap on resumes is an arbitrary count.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-9. 💬 **OQ-PR19: When a check hangs a second time, should the work be handed to you?**
+2. 💬 **OQ-PR19: When a check hangs a second time, should the work be handed to you?**
 
    You ruled that a time budget is a target and only a stall ends a check: "target budgets,
    watch for stalls, but don't let 'load is high' cause failures that would otherwise finish
@@ -263,10 +184,14 @@ answers one of the nine open questions.
 | <a id="OQ-PR7"></a>[OQ-PR7](#OQ-PR7) | **Owner ruling:** When a model provider refuses work on quota, work waits by default rather than failing over unasked, while allowing spillover/failover to be configured via a custom policy: *"by default it waits, but configurable otherwise with a custom policy somehow."* | 2026-12-07 | [Seat profiles](../design/tillr-seat-profiles.md#OQ-DSP2) | Yes (waits by default per [`D-JL26`](../reference/tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26); configurable via ordered `--profiles` / layered config) |
 | <a id="OQ-PR8"></a>[OQ-PR8](#OQ-PR8) | **Owner ruling:** An unanswered question holds only the work that depends on its answer; the other steps of the design are built, and the owner accepts that an answer may cause some of that work to be redone. The owner took option B on 2026-11-27: *"B: today a step waits on a question that is not about it."* (*"B — Only what the question touches waits. The steps that name the question wait, and the other four are built. If your answer changes something they assumed, that work is redone."*) | 2026-11-27 | [Per-step question holds](../reference/tillr-per-step-question-holds.md) | Yes (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb` in `companion_plan.go`, `companion_sync.go` and `plan.go`) |
 | <a id="OQ-PR9"></a>[OQ-PR9](#OQ-PR9) | **Owner ruling:** Only the `Icebox` heading and a design's `stage` field act as sync switches (retiring `Exploration` as a heading switch), and every `tillr item sync` lists each design it parked or loaded along with the word that triggered it: *"B: your rulings of 2026-11-18 need only Icebox and the stage word, and sync should say what each word made it do."* | 2026-12-07 | [Section 2](#2-questions-for-the-owner) | No (retire `Exploration` from `parkedSections` in [`sync.go`](../../tools/tillr-item/item/sync.go) and report parked/loaded designs and triggering words in `tillr item sync`) |
+| <a id="OQ-PR11"></a>[OQ-PR11](#OQ-PR11) | **Owner ruling:** Ideas go straight into the queue after one design turn without a second owner approval step, stopping only when the idea needs the owner: *"A: it does what you asked for, and an idea that needs you already stops for you."* | 2026-12-09 | [Section 2](#2-questions-for-the-owner) | Yes |
 | OQ-PR12 | **Owner ruling:** Comments on a design in Vantage become work for that document's design agent, and while that comment work is open, unstarted steps of that design wait. The owner took option A: *"A: comment work closes quickly, and building on a design you have just objected to wastes runs."* | 2026-11-20 | [Designer sessions](../reference/tillr-designer-sessions.md) | Yes |
 | OQ-PR13 | **Owner ruling:** *"database only."* The hand-dragged queue order lives only in the store (`.tillr/state.db`), never in a tracked file. | 2026-11-20 | [Observatory actions](../reference/observatory-actions.md) | Yes: no tracked order file or setting remains, and `retired_order.go` in the drain retires an in-flight order record without landing it |
 | <a id="OQ-PR14"></a>[OQ-PR14](#OQ-PR14) | **Owner ruling:** No cheap model rewrites wording inside the owner's human-read design documents; prose shaping happens only on tillr's side or inside the agent-only companion `<topic>-plan.md`. The owner took option B: *"B, already settled by [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them."* | 2026-11-20 | [Section 2](#2-questions-for-the-owner) | Yes (`b21feee7` removed `[prose] rewrite = true` from `.tillr.toml`) |
+| <a id="OQ-PR15"></a>[OQ-PR15](#OQ-PR15) | **Owner ruling:** Deliver the right consumer-facing documentation (non-landing charters, contracts, and Goldfish self-teaching CLI docs) in the right place so consumers can use tillr effectively: *"We need to make sure that the right information is available at the right place. The idea for the designs is that writing non-landing charters is a thing that consumers do. Consumers need the documentation for that. You can also look at the Goldfish design stuff. We need to make sure that the right things are provided to our consumers so they can use our software effectively."* | 2026-12-09 | [Section 2](#2-questions-for-the-owner) | Partly (audit and align `pack-docs` / consumer charter docs with Goldfish conventions) |
+| <a id="OQ-PR16"></a>[OQ-PR16](#OQ-PR16) | **Owner ruling:** Keep the Observatory web page read-only for now and remove unruled write modifications that snuck in: *"let's keep it readonly for now. rwemove any modifications that snuck in."* | 2026-12-09 | [Section 2](#2-questions-for-the-owner) | No (remove unruled `--write` / queue-mutation endpoints from `tools/tillr-view`) |
 | OQ-PR17 | **Owner ruling:** An agent judges as the judging step of the work's flow, with that step's instructions and references; no permission is issued to it and nothing about it expires: *"It's not a temporary grant. It's not a thing that will change on a whim. It's encoded for a purpose. ... here is the flow. There is a judge at this point, and they judge based on this."* | 2026-11-20 | [The judge design](../reference/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow) | Yes for intake: a verdict that cites a grant is rejected as `grant-retired` in [`verdict.go`](../../tools/tillr-item/item/verdict.go) |
+| <a id="OQ-PR18"></a>[OQ-PR18](#OQ-PR18) | **Owner ruling:** No hard default run time limit; pair unbounded runs with alarms and check-ins: *"no limit, but alarms and checkins"* | 2026-12-09 | [Run wall ruling](../reference/run-wall-ruling.md) | Partly (confirm alarms and check-ins cover long-running sessions without hard kills) |
 | OQ-PR20 | **Owner ruling (closed under [OQ-PR22](#OQ-PR22) on the owner's ruling of [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)):** There is no cap on landings while a check is failing on the trunk; work that does not touch what the failing check reads keeps landing, and work that touches it waits for the repair. The owner asked *"why does a red check hold a queue?"* and took the stated leaning: *"C, weakly: it lets through exactly the items that cannot have made the red worse, so nothing is hidden and no 20-landing stop is needed; it is weak because a red on one of the eight whole-tree checks still holds the queue, and only B moves it then."* | 2026-11-18 | [Graph is the path](../design/tillr-graph-is-the-path.md#OQ-GP7) | Yes, as a drain rule (`pass-inherited`, `trunk-already-red`; see [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)) |
 | <a id="OQ-PR21"></a>[OQ-PR21](#OQ-PR21) | **Owner ruling:** A decision that touches the owner's documents, repository, money, models or what the owner sees is put to the owner as a question, and nothing is built on that design until the owner answers; engineering detail is marked as the agent's and may be built on. The owner took option A, the stated leaning: *"A: it matches what you said on 2026-11-18, that you decide product direction and trade-offs and the agent decides engineering detail."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes: per-step question holds in sync and planner ([OQ-PR8](#OQ-PR8)) and provenance brief rules in `node_brief.go` |
 | <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |

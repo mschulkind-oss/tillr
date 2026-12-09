@@ -5,7 +5,7 @@ stage: DESIGN
 updated: 2026-12-08
 tags: [design, performance, complexity, sqlite, drain, view, watch, land, gate]
 summary: "Comprehensive algorithmic complexity audit across all tillr critical paths and the target architecture to make every hot scheduling, reconciliation, watch, landing, and Observatory path O(1) or O(delta) in historical size, backed by mechanical EXPLAIN QUERY PLAN and scale-invariance guards."
-next: "Rule OQ-CT1 through OQ-CT5 to settle projection ownership, telemetry retention, lane-directory indexing, Observatory archive pagination, and scale-guard gate placement."
+next: "Rule OQ-CT2, OQ-CT3, and OQ-CT4 to settle telemetry retention, lane-directory indexing, and Observatory archive pagination; OQ-CT1 and OQ-CT5 were settled on 2026-12-09."
 vantage:
   status-chip: true
 ---
@@ -24,7 +24,7 @@ vantage:
 
 **Start at** [Section 2](#2-complexity-inventory-verified-wrong-scaling-offenders) for the verified audit, then [Section 3](#3-target-architecture-five-mechanisms-for-o1-and-odelta-critical-paths) and [Section 4](#4-principle-zero-mechanical-regression-guards).
 
-**Needs your ruling:** [`OQ-CT1`](#OQ-CT1), [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4), [`OQ-CT5`](#OQ-CT5).
+**Needs your ruling:** [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4). ([`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) were settled on 2026-12-09.)
 
 **Reads with:** [Companion plan seed](./constant-time-critical-paths-plan.md) (seeded during design; incomplete while [`OQ-CT1`](#OQ-CT1) through [`OQ-CT5`](#OQ-CT5) are open), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](./tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../tillr/roadmap.md).
 
@@ -201,18 +201,7 @@ An operator running a store with 100,000+ historical events, 5,000+ landed items
 
 ## 6. Open questions
 
-1. 💬 **OQ-CT1: Should materialized critical-path projections be maintained by Go helpers inside `store.Tx`, or by SQLite triggers?**
-
-   <!-- vantage: question id=OQ-CT1 leaning="Go write-transaction helpers inside store.Tx, plus a deterministic tillr-store rebuild-projections command, reserving SQLite triggers only for simple table-level counters." -->
-
-   Option A maintains `active_item_work`, `active_item_faults`, and `control_room_rollups` through explicit Go helpers called inside the same `store.Tx` that appends the source event, backed by `tillr-store rebuild-projections` for recovery. Option B maintains them entirely through SQLite `AFTER INSERT` triggers using `json_extract`, which guarantees every writer (even raw SQL) updates projections automatically but makes complex JSON folds harder to test, debug, and evolve across schema versions.
-
-   _Leaning:_ Go write-transaction helpers inside `store.Tx`, plus a deterministic `tillr-store rebuild-projections` command, reserving SQLite triggers only for simple table-level counters.
-
-   **Answer:**
-   > _(empty)_
-
-2. 💬 **OQ-CT2: Should high-churn telemetry move out of `events` into bounded ring-buffer tables, or stay in `events` with periodic pruning?**
+1. 💬 **OQ-CT2: Should high-churn telemetry move out of `events` into bounded ring-buffer tables, or stay in `events` with periodic pruning?**
 
    <!-- vantage: question id=OQ-CT2 leaning="Move high-churn telemetry (drain.process-cpu, drain.read-face-timing, drain.loop-pass, drain.lane-cpu, drain.heartbeat) into bounded ring-buffer tables with a 7-day or 10,000-row cap per kind, keeping events strictly append-only for domain history." -->
 
@@ -223,7 +212,7 @@ An operator running a store with 100,000+ historical events, 5,000+ landed items
    **Answer:**
    > _(empty)_
 
-3. 💬 **OQ-CT3: How should `.tillr/lanes/` prevent 2,200+ historical item directories from slowing down active lane sweeps?**
+2. 💬 **OQ-CT3: How should `.tillr/lanes/` prevent 2,200+ historical item directories from slowing down active lane sweeps?**
 
    <!-- vantage: question id=OQ-CT3 leaning="Track active on-disk lane directories in SQLite and remove ended item directories immediately after terminal settlement and green-ref containment, keeping .tillr/lanes/ containing only active or preserved items." -->
 
@@ -234,7 +223,7 @@ An operator running a store with 100,000+ historical events, 5,000+ landed items
    **Answer:**
    > _(empty)_
 
-4. 💬 **OQ-CT4: Should `tillr-view` (Observatory) default to active-set plus bounded-window views with cursor pagination for archives, or keep unbounded full-history endpoints?**
+3. 💬 **OQ-CT4: Should `tillr-view` (Observatory) default to active-set plus bounded-window views with cursor pagination for archives, or keep unbounded full-history endpoints?**
 
    <!-- vantage: question id=OQ-CT4 leaning="Default live Observatory views to active items plus 24h and 7d materialized rollups, and require explicit keyset cursor pagination for historical item, run, and landing archives." -->
 
@@ -245,13 +234,9 @@ An operator running a store with 100,000+ historical events, 5,000+ landed items
    **Answer:**
    > _(empty)_
 
-5. 💬 **OQ-CT5: Where should the synthetic `100` vs `100,000`-row scale-invariance test suite run: fast pre-gate or heavy gate?**
+## Decision Ledger
 
-   <!-- vantage: question id=OQ-CT5 leaning="Run the EXPLAIN QUERY PLAN no-full-SCAN suite in the fast pre-gate, and run the 100k-row synthetic scale-invariance suite (asserting deterministic row/scan counts within 2x) in the heavy gate." -->
-
-   Option A runs the millisecond `EXPLAIN QUERY PLAN` no-full-`SCAN` suite in the fast pre-gate and runs the `100k`-row synthetic scale-invariance suite in the heavy gate, protecting the fast-gate budget while still blocking regressions on every trunk proof. Option B runs a smaller synthetic scale test (for example `100` vs `10,000` rows, checking row-read counters rather than wall time) directly in the fast pre-gate so regressions are caught before landing.
-
-   _Leaning:_ Run the `EXPLAIN QUERY PLAN` no-full-`SCAN` suite in the fast pre-gate, and run the `100k`-row synthetic scale-invariance suite (asserting deterministic row/scan counts within 2x) in the heavy gate.
-
-   **Answer:**
-   > _(empty)_
+| ID | Ruling / Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-CT1"></a>[OQ-CT1](#OQ-CT1) | **Owner ruling:** Build custom Go-side projections or adopt a fast pluggable embedded library / tiny in-process TSDB engine rather than relying on SQLite JSON triggers, choosing the fastest option by engineering benchmark: *"we should absolutely code our own if that's going to be a major speedup or look for libraries. tons of people do stuff like this. or maybe we can use a tiny server ins ide. another pluggable piece I'm sure exists. tons of tsdbs these days."* | 2026-12-09 | [Section 3](#3-target-architecture-five-mechanisms-for-o1-and-odelta-critical-paths) | No |
+| <a id="OQ-CT5"></a>[OQ-CT5](#OQ-CT5) | **Owner ruling:** Run the millisecond `EXPLAIN QUERY PLAN` no-full-`SCAN` suite in the fast pre-gate and run the `100k`-row synthetic scale-invariance suite in the heavy gate: *"heavy"* | 2026-12-09 | [Section 4](#4-principle-zero-mechanical-regression-guards) | No |
