@@ -193,3 +193,100 @@ func TestCmdFormatParallelBatching(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanDigestSet(t *testing.T) {
+	dir := t.TempDir()
+	cacheFile := filepath.Join(dir, "clean.bin")
+
+	d1 := [32]byte{1, 2, 3}
+	d2 := [32]byte{2, 3, 4}
+	d3 := [32]byte{3, 4, 5}
+	d4 := [32]byte{9, 9, 9}
+
+	var s cleanDigestSet
+	s.add(d2)
+	saveCleanDigests(cacheFile, s, map[[32]byte]bool{d1: true, d3: true})
+
+	loaded := loadCleanDigests(cacheFile)
+	if len(loaded.sorted) != 96 || len(loaded.extra) != 0 {
+		t.Fatalf("expected sorted slice without map, got sorted=%d extra=%d", len(loaded.sorted), len(loaded.extra))
+	}
+	for _, want := range [][32]byte{d1, d2, d3} {
+		if !loaded.has(want) {
+			t.Fatalf("loaded.has(%x) = false, want true", want[:4])
+		}
+	}
+	if loaded.has(d4) {
+		t.Fatalf("loaded.has(%x) = true, want false", d4[:4])
+	}
+
+	// Unsorted file falls back to map.
+	unsorted := append(append([]byte(nil), d3[:]...), d1[:]...)
+	if err := os.WriteFile(cacheFile, unsorted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loadedUnsorted := loadCleanDigests(cacheFile)
+	if !loadedUnsorted.has(d1) || !loadedUnsorted.has(d3) || loadedUnsorted.has(d4) {
+		t.Fatalf("unsorted fallback lookup failed")
+	}
+}
+
+func TestTryReadGitIndexCandidates(t *testing.T) {
+	repo := t.TempDir()
+	t.Chdir(repo)
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	gitRun("init", "-q")
+
+	pkgDir := filepath.Join(repo, "tools", "pkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cleanFile := filepath.Join(pkgDir, "clean.go")
+	if err := os.WriteFile(cleanFile, []byte("package pkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirtyFile := filepath.Join(pkgDir, "dirty.go")
+	if err := os.WriteFile(dirtyFile, []byte("package pkg\nvar A = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vendorFile := filepath.Join(repo, "tools", "vendor", "skip.go")
+	if err := os.MkdirAll(filepath.Dir(vendorFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vendorFile, []byte("package vendor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "tools")
+
+	// Modify dirtyFile on disk after staging.
+	if err := os.WriteFile(dirtyFile, []byte("package pkg\nvar A = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, diskIdxs, ok := tryReadGitIndexCandidates(func(string) bool { return true })
+	if !ok {
+		t.Fatalf("expected tryReadGitIndexCandidates to succeed")
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("got %d candidates, want 2: %+v", len(candidates), candidates)
+	}
+	if len(diskIdxs) == 0 {
+		t.Fatalf("expected at least dirty.go in diskIdxs")
+	}
+	foundDirtyInDisk := false
+	for _, idx := range diskIdxs {
+		if candidates[idx].path == "tools/pkg/dirty.go" {
+			foundDirtyInDisk = true
+		}
+	}
+	if !foundDirtyInDisk {
+		t.Fatalf("expected tools/pkg/dirty.go in diskIdxs, got %v", diskIdxs)
+	}
+}
