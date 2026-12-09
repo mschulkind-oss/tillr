@@ -1,6 +1,6 @@
 # tillr-loop
 
-> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `033b21d403` (2026-11-24), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 `tillr-loop` is the Git-landing definition's **hook program**: one executable that
 answers judgments the core cannot make, following the
@@ -15,7 +15,7 @@ its definition's `hooks` to the following object (the path is relative to the re
 where the loop starts):
 
 ```json
-{"argv":["python3","tools/tillr-loop/tillr-loop"],"names":["gate","land","verdict","fixer-gate","replay","rolling"]}
+{"argv":["tillr-loop"],"names":["gate","land","verdict","fixer-gate","replay","rolling"]}
 ```
 
 With that declaration, the drain selects all six steps without step flags and checks
@@ -24,11 +24,11 @@ With that declaration, the drain selects all six steps without step flags and ch
 
 ```sh
 tillr drain loop --root <repo> --lanes 1 \
-  --gate    "tools/tillr-loop/tillr-loop gate --root <repo>" \
-  --land    "tools/tillr-loop/tillr-loop land" \
-  --verdict "tools/tillr-loop/tillr-loop verdict"
+  --gate    "tillr-loop gate --root <repo>" \
+  --land    "tillr-loop land" \
+  --verdict "tillr-loop verdict"
 
-tools/tillr-loop/tillr-loop self-check \
+tillr-loop self-check \
   --item <id> --lane <id> --run <id> --worktree <lane-worktree> --base <sha> --head <sha>
 ```
 
@@ -41,13 +41,14 @@ named check in the candidate's worktree.
 
 `replay --only <check>` and `rolling (--all | --since <sha>)` judge the revision checked
 out in the caller's working directory. All three faces run declarations from
-`tools/gate/checks` (`revision_check` in the adapter):
+`[gate] checks_dir` in `.tillr.toml`, defaulting to `tools/gate/checks`
+(`revision_check` in the adapter):
 
 | Face | What runs |
 |---|---|
-| `rolling` | every heavy whole-tree declaration: `tillr-gate checks --heavy-tree --base HEAD --head HEAD --worktree . --checks tools/gate/checks --logs <logs>` |
+| `rolling` | every heavy whole-tree declaration: `tillr-gate checks --heavy-tree --base HEAD --head HEAD --worktree . --checks <checks_dir> --logs <logs>` |
 | `replay`, `fixer-gate`, naming a heavy declaration | the same command with `--only <check>` |
-| `replay`, `fixer-gate`, naming a fast whole-tree declaration | `python3 tools/gate/tree-check.py --only <check> --base HEAD --head HEAD --runner <tillr-gate>` |
+| `replay`, `fixer-gate`, naming a fast whole-tree declaration | `tillr-gate tree-check --only <check> --base HEAD --head HEAD --runner <tillr-gate> --checks <checks_dir>` |
 
 A name that is not a whole-tree declaration is refused with exit 4 and runs nothing: a
 change check compares two commits, so it has no verdict on a single revision. A missing
@@ -58,38 +59,35 @@ directory, environment (including `TILLR_GATE_SPANS_OUT`) and process id, and it
 status reaches the caller untranslated: an unknown result is never turned into a
 judgment. The hook name selects the operation; the only selector is `--only`.
 
-In flag mode the drain defaults `--replay` to `python3 tools/tillr-loop/tillr-loop replay
---only {only}` and `--fixer-gate` to `python3 tools/tillr-loop/tillr-loop fixer-gate`. It
-runs no rolling program unless `--rolling` names one, because the declared heavy checks
-are its after-merge proof.
+In flag mode the drain defaults `--replay` to `tillr-loop replay --only {only}` and
+`--fixer-gate` to `tillr-loop fixer-gate`. It runs no rolling program unless `--rolling`
+names one, because the declared heavy checks are its after-merge proof.
 
 ## Step programs belong to the running build
 
-When a configured command names this repository's standard adapter under the loop's
-`--root`, the drain runs its own compiled-in copy, not the live working-tree file. This
-applies to gate, fixer gate, land and verdict, whether the command runs the adapter
-through `python3` or directly as a script. Startup prints one line per step identifying the build's
-embedded adapter or an unchanged caller-configured program. Other scripts run exactly
-as configured; naming a different adapter path does not select the embedded copy.
-Definition hooks also run the exact declared executable, not the build's embedded
-adapter, even when the declaration names the standard adapter path.
+When a configured command names `tillr-loop`, `builtin:tillr-loop`, or the legacy
+`tools/tillr-loop/tillr-loop` path under the loop's `--root`, the drain runs its own
+compiled-in Go adapter package ([`loop`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/loop)), not an external executable from the
+live working tree. This applies to gate, fixer gate, land and verdict. Startup prints one
+line per step identifying the build's compiled-in adapter or an unchanged caller-configured
+program. Other programs run exactly as configured; naming a different adapter path does
+not select the compiled-in adapter. Definition hooks also run the exact declared
+executable, not the build's compiled-in adapter, even when the declaration names
+`tillr-loop`.
 
-The copy is committed as [tillr-loop.py](../tillr-drain/drain/tillr-loop.py) and embedded
-in the drain binary. A landing that edits the source therefore does not change a running
-loop's next step. Rebuild the tillr programs together and restart the loop to change its
-standard step programs. Direct invocations from a shell still read the file named on
-that command line. The underlying repository checks are not embedded by this mechanism.
+Because the Go adapter package is compiled directly into `tillr-drain`, a landing that edits
+its source does not change a running loop's next step. Rebuild the tillr programs together
+and restart the loop to change its standard step programs. Direct invocations of
+`tillr-loop` from a shell run the installed or built binary. The underlying repository
+checks are not embedded by this mechanism.
 
-After editing the adapter, regenerate its copy, then mirror the pack and commit both:
+After editing `tools/tillr-loop`, mirror the pack and commit both:
 
 ```sh
-python3 tools/tillr-loop/sync-adapter.py
 just pack-sync
 ```
 
-Both the drain suite and this adapter's suite refuse drift between source and copy.
-`just tillr-build` compiles the committed copy from the same revision as its Go
-programs; it does not regenerate from the current checkout.
+`just tillr-build` compiles the adapter from the same revision as the other Go programs.
 
 The drain supplies its build stamp through `TILLR_LOOP_ADAPTER_BUILD`. If `tillr-item
 show` omits a criterion's `claim_class` field, verdict refuses with exit 4, says the
@@ -131,8 +129,8 @@ rather than counted as free. Measurement reports what the work cost; it never re
 A red gate, a refused fence, or a landing that did not take records a run-level
 `drain.refusal`, not an `item.verdict`. Criteria are unchanged and unjudged text stays
 editable. An ordinary refused landing is held as `land-refused`, while a squash conflict
-gets a conflict-fix run and, when that is exhausted, the `conflict-exhausted` hold.
-Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../docs/design/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
+returns to the producer session that last wrote the conflicting paths, uncounted, through policy rule row 11.
+Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
 
 The loop appends the candidate to whatever program string it is given — one flag per
 field, `--item --lane --run --worktree --base --head --root` — and then the flags each
@@ -149,7 +147,7 @@ That mode is separate from `self-check`, which composes and displays real invoca
 
 | Face | Real invocation | What it derives |
 |---|---|---|
-| `gate` | `tillr-gate change --item I --lane L --run U --worktree W --base B --head H --now T --output <run>/gate.change.json`, then `tillr-gate plan --registry R --input gate.change.json --output gate.plan.json --root <worktree>`, then `tillr-gate run --input gate.plan.json --worktree <worktree> --output gate.verdict.json --logs <run>/logs --gate python3 --gate-arg tools/gate/change-gate.py --gate-arg --base --gate-arg <base> --gate-arg --head --gate-arg <head> --gate-arg --runner --gate-arg tillr-gate --gate-arg --logs --gate-arg <run>/change-logs` (`--gate-program P` replaces the program's words) | the candidate's argv for `tillr-gate change`, which derives the `gate.change` record itself: base, `head^{tree}` and `git diff --name-only base...head`, all read in the candidate worktree. Which checks the change owes stays `plan`'s decision. The registry `R` is `--registry`, else `$TILLR_LOOP_REGISTRY`, else the candidate worktree's `tools/gate/checks` directory, so a lane that adds or changes a declaration is judged by it. |
+| `gate` | `tillr-gate change --item I --lane L --run U --worktree W --base B --head H --now T --output <run>/gate.change.json`, then `tillr-gate plan --registry R --input gate.change.json --output gate.plan.json --root <worktree>`, then `tillr-gate run --input gate.plan.json --worktree <worktree> --output gate.verdict.json --logs <run>/logs --gate <tillr-gate> --gate-arg change-gate --gate-arg --base --gate-arg <base> --gate-arg --head --gate-arg <head> --gate-arg --runner --gate-arg <tillr-gate> --gate-arg --logs --gate-arg <run>/change-logs` (`--gate-program P` replaces the program's words) | the candidate's argv for `tillr-gate change`, which derives the `gate.change` record itself: base, `head^{tree}` and `git diff --name-only base...head`, all read in the candidate worktree. Which checks the change owes stays `plan`'s decision. The registry `R` is `--registry`, else `$TILLR_LOOP_REGISTRY`, else the candidate worktree's `[gate] checks_dir` from `.tillr.toml` (defaulting to `tools/gate/checks`), so a lane that adds or changes a declaration is judged by it. |
 | `land` | `tillr-land pass --store S --repo R --item I --run U --base B --head H --verdict <run>/gate.verdict.json --base-ref <branch> --now T --run-dir <run> [--message-from M] [--observed-trunk O]` | `--observed-trunk` is the loop's last observed trunk tip, passed through unchanged: the lander refuses with `trunk-rewritten` under the land lock if the trunk no longer contains it, and records it. `--repo` = root, `--store` = `<root>/.tillr/state.db`, `--base-ref` = the branch the root is checked out on. There is no queue record and no derived candidate id: the gate's verdict is the only input, and the candidate's own four fields name the landing. |
 | `verdict` | `tillr-item show --store S --item <id> --root R` to read the frozen criteria, then one `tillr-item verdict record --store S --input <record> --now T` per criterion | one `item.verdict` per criterion whose stored `claim_class` is `verification-only`: the store's frozen text hashed, `done` on `--verdict pass` after a landing, `actor_kind: mechanical`, and the gate verdict, run and head as its evidence. A criterion of any other class is left for a non-mechanical verdict. |
 
@@ -163,7 +161,7 @@ It is bookkeeping rather than judgment, which is why it is a
 sibling of `run exec` and not a fourth adapter face: the verdict retires criteria, and this
 says where the item's work stands.
 
-The default judgment is [`tools/gate/change-gate.py`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/change-gate.py), run by
+The default judgment is `tillr-gate change-gate`, run by
 `tillr-gate run --gate`. It runs `tillr-gate checks --fast-tree` once with the candidate's
 base and head: the declared change checks and the fast whole-tree checks, scoped to the
 change when the runner supports `--scope-to-change`. The base must be an ancestor of the
@@ -171,9 +169,9 @@ head, and the head must be the commit checked out in the worktree; otherwise the
 answers exit 4. An unavailable check answers "could not judge," not "candidate rejected."
 
 `tillr-gate` keeps the outer plan and verdict record because `tillr-land pass` binds that
-record to the candidate tree. The programs are spelled **relative** so they resolve inside
-the candidate worktree. Change-check logs live in `<run>/change-logs`, beside the run's
-other records.
+record to the candidate tree. Both `change-gate` and `tree-check` run directly from the
+resolved `tillr-gate` binary, never from the candidate worktree's `tools/gate/`.
+Change-check logs live in `<run>/change-logs`, beside the run's other records.
 
 `--root` defaults to the checkout the adapter runs in (`git rev-parse --show-toplevel`),
 `--store` to `<root>/.tillr/state.db`, `--work-dir` to `<root>/.tillr/loop`, `--now` to the
@@ -209,7 +207,7 @@ becomes `true`.
 - **No root** — no `--root` and a working directory that is not a checkout.
 - **A plan that cannot be made** (gate) — a gate with no registry would pass everything,
   so with none named (`--registry`, else `$TILLR_LOOP_REGISTRY`) the plan reads the
-  candidate's own `tools/gate/checks` declarations. A `tillr-gate change` or `plan` that
+  candidate's `[gate] checks_dir` declarations from `.tillr.toml` (default `tools/gate/checks`). A `tillr-gate change` or `plan` that
   fails is exit 4: no verdict, never a pass, and the drain gates the same candidate again.
 - **A revision check that cannot judge** (fixer-gate, replay) — a head that is not checked
   out, or a name that is not a whole-tree declaration: exit 4.
@@ -239,9 +237,10 @@ The drain records the combined judgment before it hands the verdict to the lande
 
 ## Test
 
-`python3 tools/tillr-loop/test.py` runs the three adapters against stub stand-ins for the
-real programs (a temp directory on PATH, one per face, each answering a chosen exit code
-and logging its argv). It pins the gate and land and verdict mappings above, a missing
+`just go-test-shards tools/tillr-loop` (or `cd tools/tillr-loop && go test ./...`) runs the
+Go suite for the three adapters against stub stand-ins for the real programs (a temp directory
+on PATH, one per face, each answering a chosen exit code and logging its argv). It pins the
+gate and land and verdict mappings above, a missing
 judge as exit 4, a change that cannot be derived as exit 4, the candidate argv the gate
 hands `tillr-gate change` and that the adapter writes no change record of its own, the exact
 argv the gate hands `tillr-gate run` (the `--gate`/`--gate-arg` program and `--logs`) and
@@ -262,8 +261,8 @@ flag added to the drain fails the drain's suite until this adapter accepts it an
 regenerated, and a flag this adapter stops accepting fails this suite.
 
 It runs every case and reports all failures before exiting non-zero, so one stale assertion
-cannot hide the rest. The gate runs it too, as the `tillr-loop` check
-([`tools/gate/checks/tillr-loop.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/tillr-loop.json)): a heavy whole-tree
-declaration whose reads include this directory, so `just done` and the drain's after-merge
-proof run it, and a case that stops describing the adapter is caught without anyone
-running the suite by hand.
+cannot hide the rest. The gate runs it too, as the `go-test-tillr-loop` check
+([`tools/gate/checks/go-test-tillr-loop.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/go-test-tillr-loop.json)): a
+heavy whole-tree declaration whose reads include this directory, so `just done` and the
+drain's after-merge proof run it, and a case that stops describing the adapter is caught
+without anyone running the suite by hand.
