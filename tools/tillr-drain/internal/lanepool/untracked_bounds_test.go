@@ -2,12 +2,15 @@ package lanepool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -156,5 +159,104 @@ func TestSnapshotWorkAndUntrackedOverBoundRespectRootGitignore(t *testing.T) {
 	}
 	if treeHas(t, wt, snap.Tree, "tools/drain.test") {
 		t.Error("ignored tools/drain.test should not be staged into snapshot tree")
+	}
+}
+
+func TestPreserveWorkUsesNormalUntrackedModeAndPreservesNestedUntrackedFiles(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h, wt := boundsHost(t, preserved.UntrackedBounds{})
+	st, err := store.Open(ctx, h.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-1','item-a','lane-1','run-1','dispatch','ready',1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	baseGit := h.Git
+	var gitCalls [][]string
+	h.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		gitCalls = append(gitCalls, append([]string(nil), args...))
+		return baseGit(ctx, dir, args...)
+	}
+
+	// Only untracked files inside nested untracked directories (no tracked edits):
+	// git status --porcelain --untracked-files=normal reports "?? nested/",
+	// which must still trigger snapshotting and preserve the nested files.
+	writeTestFile(t, filepath.Join(wt, "nested/deep/file.txt"), "deep content\n")
+	writeTestFile(t, filepath.Join(wt, "nested/other.txt"), "other content\n")
+
+	if err := h.PreserveWorkFromBase(ctx, "lane-1", "run-1", "", "test"); err != nil {
+		t.Fatalf("PreserveWorkFromBase: %v", err)
+	}
+
+	sawNormalStatus := false
+	for _, args := range gitCalls {
+		if slices.Contains(args, "--untracked-files=all") {
+			t.Fatalf("PreserveWorkFromBase invoked git with --untracked-files=all: %v", args)
+		}
+		if slices.Contains(args, "status") && slices.Contains(args, "--untracked-files=normal") {
+			sawNormalStatus = true
+		}
+	}
+	if !sawNormalStatus {
+		t.Fatalf("PreserveWorkFromBase did not invoke git status --untracked-files=normal; calls = %v", gitCalls)
+	}
+
+	ref := PreservedPrefix + "run-1"
+	for path, want := range map[string]string{
+		"nested/deep/file.txt": "deep content\n",
+		"nested/other.txt":     "other content\n",
+	} {
+		got := runGitTest(t, wt, "show", ref+":"+path)
+		if got != strings.TrimSuffix(want, "\n") {
+			t.Fatalf("preserved %s = %q, want %q", path, got, strings.TrimSuffix(want, "\n"))
+		}
+	}
+
+	// Verify ApplyPreservedWork also uses --untracked-files=normal and refuses nested untracked dirs.
+	gitCalls = nil
+	_, err = h.ApplyPreservedWork(ctx, "lane-1", wt, preserved.PreservedWork{Ref: ref})
+	var refErr *LaneRefusalError
+	if !errors.As(err, &refErr) || refErr.Reason != drainmodel.ReasonLaneUncommittedWork {
+		t.Fatalf("ApplyPreservedWork on dirty worktree = %v, want %s", err, drainmodel.ReasonLaneUncommittedWork)
+	}
+	sawNormalStatus = false
+	for _, args := range gitCalls {
+		if slices.Contains(args, "--untracked-files=all") {
+			t.Fatalf("ApplyPreservedWork invoked git with --untracked-files=all: %v", args)
+		}
+		if slices.Contains(args, "status") && slices.Contains(args, "--untracked-files=normal") {
+			sawNormalStatus = true
+		}
+	}
+	if !sawNormalStatus {
+		t.Fatalf("ApplyPreservedWork did not invoke git status --untracked-files=normal; calls = %v", gitCalls)
+	}
+
+	// Clean worktree and verify ApplyPreservedWork restores the nested untracked files.
+	if err := os.RemoveAll(filepath.Join(wt, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	conflict, err := h.ApplyPreservedWork(ctx, "lane-1", wt, preserved.PreservedWork{Ref: ref})
+	if err != nil || conflict != nil {
+		t.Fatalf("ApplyPreservedWork on clean worktree: conflict=%+v err=%v", conflict, err)
+	}
+	for path, want := range map[string]string{
+		"nested/deep/file.txt": "deep content\n",
+		"nested/other.txt":     "other content\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(wt, path))
+		if err != nil {
+			t.Fatalf("read restored %s: %v", path, err)
+		}
+		if string(got) != want {
+			t.Fatalf("restored %s = %q, want %q", path, string(got), want)
+		}
 	}
 }

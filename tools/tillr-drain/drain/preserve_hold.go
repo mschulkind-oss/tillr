@@ -38,7 +38,7 @@ func (l *Loop) retainUnpreserved(ctx context.Context, lane, runID, headSHA strin
 
 func (l *Loop) discardTerminalLane(ctx context.Context, lane, runID, headSHA string, terminal *itemTerminalError, cause error) string {
 	target := l.laneTarget(lane)
-	status, _ := l.git(ctx, target, "status", "--porcelain", "--untracked-files=all")
+	status, _ := l.git(ctx, target, "status", "--porcelain", "--untracked-files=normal")
 	lines := []string{}
 	for _, line := range strings.Split(status, "\n") {
 		if strings.TrimSpace(line) != "" {

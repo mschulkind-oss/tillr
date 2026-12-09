@@ -109,7 +109,7 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 	if err := l.clearStaleIndexLock(ctx, lane, runID); err != nil {
 		return false, err
 	}
-	status, err := l.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+	status, err := l.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return false, err
 	}

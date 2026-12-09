@@ -2972,7 +2972,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			} else if p != nil && p.Ref != "" {
 				skipSameDirty := false
 				if p.LaneID == decision.LaneID && (decision.WorkflowRestart || (spec.Continue && func() bool {
-					status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+					status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 					return err == nil && strings.TrimSpace(status) != ""
 				}())) {
 					skipSameDirty = true

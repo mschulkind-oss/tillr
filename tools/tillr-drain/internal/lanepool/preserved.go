@@ -356,7 +356,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 	if err := h.clearStaleIndexLock(ctx, lane, runID); err != nil {
 		return err
 	}
-	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return err
 	}
@@ -920,7 +920,7 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 	if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.Ref); err != nil {
 		return nil, &PreserveHoldError{Reason: drainmodel.ReasonPreservedWorkMissing, Err: fmt.Errorf("preserved work ref %s is missing in %s: %w", p.Ref, target, err)}
 	}
-	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return nil, err
 	}

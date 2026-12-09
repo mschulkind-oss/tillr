@@ -938,3 +938,23 @@ func TestUntrackedOverBoundEndedSaveHoldsCheckoutWithTrackedEditsSaved(t *testin
 	}
 	_ = f
 }
+
+func TestSaveEndedItemWorkDetectsAndPreservesNestedUntrackedFiles(t *testing.T) {
+	f, l, _ := plannedFixture(t)
+	ctx := context.Background()
+	wt := l.lanePath("lane-1")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
+	if err := os.MkdirAll(filepath.Join(wt, "nested/deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(wt, "nested/deep/note.txt"), "nested note")
+
+	saved, err := l.saveEndedItemWork(ctx, "lane-1", "run-item-a-a1-n1", "item-a", "closed", "ended-item-lane")
+	if err != nil || !saved {
+		t.Fatalf("saveEndedItemWork: saved=%v err=%v, want saved=true err=nil", saved, err)
+	}
+	if got := runGit(t, wt, "show", endedWorkPrefix+"run-item-a-a1-n1:nested/deep/note.txt"); got != "nested note" {
+		t.Fatalf("saved nested/deep/note.txt = %q, want %q", got, "nested note")
+	}
+	_ = f
+}
