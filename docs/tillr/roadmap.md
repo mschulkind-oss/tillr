@@ -978,6 +978,15 @@ Eighth: these report what sections 3 and 4 repair.
   of `sync-design` parent items do not fire false-positive warnings while genuine wasted-run
   `resolved-elsewhere` alerts remain active (`resd1`, zero open-question waits).
 
+- [Exempt completed split parents from `drain-resolved-elsewhere-after-run`](../design/tillr-watch/resolved-elsewhere-split-parent.md)
+  ([build plan](../design/tillr-watch/resolved-elsewhere-split-parent-plan.md)): exposes boolean
+  `item.split_parts_landed` on the `items` watch projection across `watch.ItemRow`,
+  `TillrStoreSource`, `checkProjectionOperands`, `lintRuleExpr`, and all `ItemTableReader`
+  implementations, and adds `and not item.split_parts_landed` to
+  `drain-resolved-elsewhere-after-run.toml` so completed split parents whose required split parts
+  all landed do not fire false-positive warnings when closed as `resolved-elsewhere` while
+  incomplete split parents and ordinary items still alert (`t1`, zero open-question waits).
+
 64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).
 
