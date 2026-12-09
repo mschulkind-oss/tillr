@@ -19,6 +19,7 @@ import (
 )
 
 func TestBuildEnvOnlyForwardsEnvRefsAndSafeBase(t *testing.T) {
+	t.Parallel()
 	envMap := map[string]string{
 		"PATH":            "/usr/bin",
 		"HOME":            "/home/test",
@@ -47,6 +48,7 @@ func TestBuildEnvOnlyForwardsEnvRefsAndSafeBase(t *testing.T) {
 }
 
 func TestCapsConstantsMatchSpec(t *testing.T) {
+	t.Parallel()
 	if supervisor.MaxUnaryStdoutBytes != 4*1024*1024 {
 		t.Fatalf("MaxUnaryStdoutBytes = %d, want 4 MiB", supervisor.MaxUnaryStdoutBytes)
 	}
@@ -104,6 +106,7 @@ printf '{"record_version":1,"kind":"ticket.adapter.capabilities-result","id":"r1
 }
 
 func TestRunUnaryTimeoutKillsProcessGroupWithSIGTERMThenSIGKILL(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 	sigFile := filepath.Join(t.TempDir(), "got.term")
 	// Spawn a background grandchild that ignores SIGTERM, and parent also traps SIGTERM.
@@ -167,6 +170,7 @@ wait
 }
 
 func TestRunUnaryStdoutCapExceeded(t *testing.T) {
+	t.Parallel()
 	script := writeTestScript(t, `
 cat >/dev/null
 dd if=/dev/zero bs=2048 count=1 2>/dev/null | tr '\0' 'x'
@@ -187,6 +191,7 @@ dd if=/dev/zero bs=2048 count=1 2>/dev/null | tr '\0' 'x'
 }
 
 func TestRunUnaryStdoutCapExceededLargeOutputDoesNotHangUntilTimeout(t *testing.T) {
+	t.Parallel()
 	// Write far more than MaxUnaryStdoutBytes + kernel pipe buffer (64 KiB),
 	// then sleep longer than UnaryTimeout so a failure to drain/kill returns ErrTimeout.
 	script := writeTestScript(t, `
@@ -211,6 +216,7 @@ sleep 30
 }
 
 func TestRunUnaryLargeStderrDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	// Emit 512 KiB (> MaxStderrBytes + 64 KiB pipe buffer) to stderr, then valid JSON on stdout.
 	script := writeTestScript(t, `
 cat >/dev/null
@@ -235,6 +241,7 @@ printf '{"record_version":1,"kind":"ticket.adapter.capabilities-result","id":"r1
 }
 
 func TestRunWatchLargeStderrDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	// Emit 512 KiB (> MaxStderrBytes + 64 KiB pipe buffer) to stderr, then one heartbeat and exit 0.
 	script := writeTestScript(t, `
 cat >/dev/null
@@ -262,6 +269,7 @@ printf '{"record_version":1,"kind":"ticket.adapter.event","id":"e1","producer":{
 }
 
 func TestRunWatchStopWithFullLineBufferDoesNotRace(t *testing.T) {
+	t.Parallel()
 	// Emit many events rapidly so lineCh (buffer 16) fills up, then stop on callback error.
 	readyFile := filepath.Join(t.TempDir(), "ready")
 	script := writeTestScript(t, fmt.Sprintf(`
@@ -299,6 +307,7 @@ sleep 10
 }
 
 func TestRunWatchStreamHeartbeatAndSilenceTimeout(t *testing.T) {
+	t.Parallel()
 	script := writeTestScript(t, `
 cat >/dev/null
 printf '{"record_version":1,"kind":"ticket.adapter.event","id":"e1","producer":{"system":"tillr","utility":"fake","version":"0.1.0"},"created_at":"2026-12-07T00:00:00Z","payload":{"event_type":"heartbeat","cursor":"1:1","timestamp":"2026-12-07T00:00:00Z"}}\n'
@@ -326,6 +335,7 @@ sleep 5
 }
 
 func TestRunWatchLineCapExceeded(t *testing.T) {
+	t.Parallel()
 	script := writeTestScript(t, `
 cat >/dev/null
 dd if=/dev/zero bs=2048 count=1 2>/dev/null | tr '\0' 'x'
@@ -346,6 +356,7 @@ printf '\n'
 }
 
 func TestRunWatchCursorExpiredExit1(t *testing.T) {
+	t.Parallel()
 	errJSON, _ := json.Marshal(contract.AdapterError{
 		Code:    contract.ErrorCodeCursorExpired,
 		Message: "cursor expired",
@@ -373,8 +384,10 @@ exit 1
 }
 
 func TestRunUnaryExitCodes0Through5(t *testing.T) {
+	t.Parallel()
 	for code := 1; code <= 5; code++ {
 		t.Run(fmt.Sprintf("exit-%d", code), func(t *testing.T) {
+			t.Parallel()
 			body := "cat >/dev/null\n"
 			if code == 1 {
 				body += `echo '{"code":"not_found","message":"missing"}'` + "\n"

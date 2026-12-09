@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -56,9 +57,58 @@ func (f *fakeOutboxClient) File(_ context.Context, req contract.FileRequest) (co
 	}, nil
 }
 
+var (
+	templateStoreOnce  sync.Once
+	templateStoreFiles map[string][]byte
+	templateStoreErr   error
+)
+
+func loadTemplateStoreFiles() (map[string][]byte, error) {
+	templateStoreOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "outbox-tmpl-*")
+		if err != nil {
+			templateStoreErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "store.db")
+		st, err := store.Open(context.Background(), p, true)
+		if err != nil {
+			templateStoreErr = err
+			return
+		}
+		if err := st.Close(); err != nil {
+			templateStoreErr = err
+			return
+		}
+		files := make(map[string][]byte, 3)
+		for _, name := range []string{"store.db", "store.db-wal", "store.db-shm"} {
+			b, rerr := os.ReadFile(filepath.Join(dir, name))
+			if rerr == nil {
+				files[name] = b
+			} else if !os.IsNotExist(rerr) {
+				templateStoreErr = rerr
+				return
+			}
+		}
+		templateStoreFiles = files
+	})
+	return templateStoreFiles, templateStoreErr
+}
+
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "store.db"), true)
+	files, err := loadTemplateStoreFiles()
+	if err != nil {
+		t.Fatalf("template store: %v", err)
+	}
+	dir := t.TempDir()
+	for name, b := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	st, err := store.Open(context.Background(), filepath.Join(dir, "store.db"), false)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -99,6 +149,7 @@ func seedOutboxUpdate(t *testing.T, st *store.Store, bridge, extID, itemID, link
 }
 
 func TestDefaultBackoffBounds(t *testing.T) {
+	t.Parallel()
 	want := []time.Duration{
 		5 * time.Second,
 		15 * time.Second,
@@ -115,6 +166,7 @@ func TestDefaultBackoffBounds(t *testing.T) {
 }
 
 func TestOutboxPerTicketSerializationAndBackoffBlocking(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
@@ -190,6 +242,7 @@ func TestOutboxPerTicketSerializationAndBackoffBlocking(t *testing.T) {
 }
 
 func TestOutboxPermanent4xxDeadLetterAndAlert(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	outboxID := seedOutboxUpdate(t, st, "fb", "T-404", "item-404", "", contract.StatusResolved, "k-404", 1000)
@@ -251,6 +304,7 @@ func TestOutboxPermanent4xxDeadLetterAndAlert(t *testing.T) {
 }
 
 func TestOutboxMaxAttemptsDeadLetterAndAlert(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	outboxID := seedOutboxUpdate(t, st, "fb", "T-503", "item-503", "", contract.StatusNeedsInfo, "k-503", 1000)
@@ -306,9 +360,11 @@ func TestOutboxMaxAttemptsDeadLetterAndAlert(t *testing.T) {
 }
 
 func TestOutboxWriteTxFailurePropagatesWithoutInfiniteLoop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("processUpdate WriteTx failure", func(t *testing.T) {
+		t.Parallel()
 		st := openTestStore(t)
 		seedOutboxUpdate(t, st, "fb", "T-1", "item-1", "", contract.StatusTriaged, "k-upd", 1000)
 
@@ -346,6 +402,7 @@ func TestOutboxWriteTxFailurePropagatesWithoutInfiniteLoop(t *testing.T) {
 	})
 
 	t.Run("processFile WriteTx failure", func(t *testing.T) {
+		t.Parallel()
 		st := openTestStore(t)
 		payload, _ := json.Marshal(contract.FileRequest{
 			TargetProject:  "proj",
@@ -407,6 +464,7 @@ func TestOutboxWriteTxFailurePropagatesWithoutInfiniteLoop(t *testing.T) {
 			{name: "dead", err: &supervisor.AdapterExitError{ExitCode: contract.ExitNegative}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				st := openTestStore(t)
 				seedOutboxUpdate(t, st, "fb", "T-err", "item-err", "", contract.StatusTriaged, "k-"+tc.name, 1000)
 

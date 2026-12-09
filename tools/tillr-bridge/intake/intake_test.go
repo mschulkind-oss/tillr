@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +56,7 @@ func (c *loopStubClient) Get(ctx context.Context, req contract.GetRequest) (cont
 }
 
 func TestDefaultBackoff(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		attempt int
 		want    time.Duration
@@ -78,6 +77,7 @@ func TestDefaultBackoff(t *testing.T) {
 }
 
 func TestEngineSyncOutboundInertAndCursorExpiredRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 
@@ -177,6 +177,7 @@ func TestEngineSyncOutboundInertAndCursorExpiredRecovery(t *testing.T) {
 }
 
 func TestRunWatchLoopCursorNotAdvancedOnProcessFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 
@@ -278,6 +279,7 @@ func TestRunWatchLoopCursorNotAdvancedOnProcessFailure(t *testing.T) {
 }
 
 func TestRunWatchLoopCursorExpiredAndExponentialBackoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 
@@ -362,6 +364,7 @@ func TestRunWatchLoopCursorExpiredAndExponentialBackoff(t *testing.T) {
 }
 
 func TestRunPollLoopAndFatalExit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 
@@ -543,24 +546,7 @@ func (c *fakeClient) Get(ctx context.Context, req contract.GetRequest) (contract
 
 func setupTestRepoAndStore(t *testing.T) (string, *store.Store) {
 	t.Helper()
-	repo := t.TempDir()
-	toml := `
-[intake]
-dir = "docs/intake"
-paths = ["docs/"]
-`
-	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(toml), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(repo, ".tillr"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(context.Background(), filepath.Join(repo, ".tillr", "store.db"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return repo, st
+	return setupUnitTestRepoAndStore(t)
 }
 
 func defaultBridge(name string) settings.TicketBridge {
@@ -612,6 +598,7 @@ func seedFakeTicket(t *testing.T, fc *fakeClient, ticket contract.ExternalTicket
 }
 
 func TestRoutingRequestIdeaAndTriage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -735,6 +722,7 @@ func (s stubTriageRunner) Triage(ctx context.Context, bridge string, ticket cont
 }
 
 func TestDefaultDoorTriage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -769,6 +757,7 @@ func TestDefaultDoorTriage(t *testing.T) {
 }
 
 func TestDefaultDoorRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -820,6 +809,7 @@ func TestDefaultDoorRequest(t *testing.T) {
 }
 
 func TestEchoSuppressionAndThreeLayerDedup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -1000,6 +990,7 @@ func TestEchoSuppressionAndThreeLayerDedup(t *testing.T) {
 }
 
 func TestWatchCursorExpiredReconciliationAndBackoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -1083,6 +1074,7 @@ func TestWatchCursorExpiredReconciliationAndBackoff(t *testing.T) {
 }
 
 func TestListPollingWhenWatchDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupTestRepoAndStore(t)
 	fc := newFakeClient()
@@ -1119,6 +1111,7 @@ func TestListPollingWhenWatchDisabled(t *testing.T) {
 }
 
 func TestDefaultBackoffBounds(t *testing.T) {
+	t.Parallel()
 	want := []time.Duration{
 		5 * time.Second,
 		15 * time.Second,
@@ -1135,6 +1128,7 @@ func TestDefaultBackoffBounds(t *testing.T) {
 }
 
 func TestComposeWordsTruncatesOldestNonRootComments(t *testing.T) {
+	t.Parallel()
 	t.Helper()
 	tkt := contract.ExternalTicket{
 		ExternalID: "T-99",

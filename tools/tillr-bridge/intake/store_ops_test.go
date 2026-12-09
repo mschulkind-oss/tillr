@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,6 +50,64 @@ func (s *stubTriage) Triage(context.Context, string, contract.ExternalTicket, []
 	return s.dec, s.err
 }
 
+var (
+	templateStoreOnce  sync.Once
+	templateStoreFiles map[string][]byte
+	templateStoreErr   error
+)
+
+func loadTemplateStoreFiles() (map[string][]byte, error) {
+	templateStoreOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "intake-tmpl-*")
+		if err != nil {
+			templateStoreErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "store.db")
+		st, err := store.Open(context.Background(), p, true)
+		if err != nil {
+			templateStoreErr = err
+			return
+		}
+		if err := st.Close(); err != nil {
+			templateStoreErr = err
+			return
+		}
+		files := make(map[string][]byte, 3)
+		for _, name := range []string{"store.db", "store.db-wal", "store.db-shm"} {
+			b, rerr := os.ReadFile(filepath.Join(dir, name))
+			if rerr == nil {
+				files[name] = b
+			} else if !os.IsNotExist(rerr) {
+				templateStoreErr = rerr
+				return
+			}
+		}
+		templateStoreFiles = files
+	})
+	return templateStoreFiles, templateStoreErr
+}
+
+func openTemplateStore(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	files, err := loadTemplateStoreFiles()
+	if err != nil {
+		t.Fatalf("template store: %v", err)
+	}
+	for name, b := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	st, err := store.Open(context.Background(), filepath.Join(dir, "store.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
 func setupUnitTestRepoAndStore(t *testing.T) (string, *store.Store) {
 	t.Helper()
 	repo := t.TempDir()
@@ -60,15 +119,11 @@ paths = ["docs/"]
 	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(repo, ".tillr"), 0o755); err != nil {
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), filepath.Join(repo, ".tillr", "store.db"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return repo, st
+	return repo, openTemplateStore(t, tillrDir)
 }
 
 func unitBridge(name string) settings.TicketBridge {
@@ -82,6 +137,7 @@ func unitBridge(name string) settings.TicketBridge {
 }
 
 func TestResolveDoor(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		ticket      contract.ExternalTicket
@@ -142,6 +198,7 @@ func TestResolveDoor(t *testing.T) {
 }
 
 func TestSanitizeTitleAndComposeWords(t *testing.T) {
+	t.Parallel()
 	got := SanitizeTitle("gh", contract.ExternalTicket{
 		ExternalID: "12",
 		Title:      "Fix\n{{template}}\r\nissue",
@@ -180,6 +237,7 @@ func TestSanitizeTitleAndComposeWords(t *testing.T) {
 }
 
 func TestCursorPersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, st := setupUnitTestRepoAndStore(t)
 
@@ -219,6 +277,7 @@ func TestCursorPersistence(t *testing.T) {
 }
 
 func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -299,6 +358,7 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 }
 
 func TestIngestTicket3LayerDedupAndReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -377,6 +437,7 @@ func TestIngestTicket3LayerDedupAndReopen(t *testing.T) {
 }
 
 func TestIngestTicketTriageDoorDecline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 	bridge := unitBridge("gh")
@@ -413,6 +474,7 @@ func TestIngestTicketTriageDoorDecline(t *testing.T) {
 }
 
 func TestIngestTicketLayer2Dedup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, st := setupUnitTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -600,6 +662,7 @@ func TestIngestTicketLayer2Dedup(t *testing.T) {
 }
 
 func TestDefaultBackoffAndNewValidation(t *testing.T) {
+	t.Parallel()
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("expected error for missing store")
 	}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestNeedsInfoRoundTripUnblocking(t *testing.T) {
+	t.Parallel()
 	repoRoot, st := setupTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 
@@ -210,6 +211,7 @@ func TestNeedsInfoRoundTripUnblocking(t *testing.T) {
 }
 
 func TestNeedsInfoNonBlockedPreservesExternalStatus(t *testing.T) {
+	t.Parallel()
 	repoRoot, st := setupTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 
@@ -311,6 +313,7 @@ func TestNeedsInfoNonBlockedPreservesExternalStatus(t *testing.T) {
 }
 
 func TestNeedsInfoHoldClearFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	repoRoot, st := setupTestRepoAndStore(t)
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 
