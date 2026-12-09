@@ -151,6 +151,11 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
       "source": "trunk-proof",
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout/pi",
+      "source": "trunk-proof",
+      "failed_on": "037ee6542098c289d39b03a9a84bd2a3cfa839bf"
     }
   ]
 }
