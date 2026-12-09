@@ -100,20 +100,19 @@ func splitLines(text string) []string {
 }
 
 func scratchCitations(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "grep", "-a", "-l", "-z", "-F", "-e", ".yolo/durable", "-e", "YOLO_DURABLE_DIR", "--", "*.md")
+	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.md")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-			return nil, nil
-		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return nil, fmt.Errorf("git grep scratch: %w: %s", err, msg)
+			return nil, fmt.Errorf("git ls-files scratch: %w: %s", err, msg)
 		}
-		return nil, fmt.Errorf("git grep scratch: %w", err)
+		return nil, fmt.Errorf("git ls-files scratch: %w", err)
 	}
+	dotBytes := []byte(".yolo/durable")
+	envBytes := []byte("YOLO_DURABLE_DIR")
 	var findings []string
 	for _, rawPath := range bytes.Split(stdout.Bytes(), []byte{0}) {
 		if len(rawPath) == 0 {
@@ -123,6 +122,9 @@ func scratchCitations(root string) ([]string, error) {
 		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			return nil, err
+		}
+		if !bytes.Contains(data, dotBytes) && !bytes.Contains(data, envBytes) {
+			continue
 		}
 		inFence := false
 		for i, line := range splitLines(string(data)) {
