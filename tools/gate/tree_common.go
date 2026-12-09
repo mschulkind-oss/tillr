@@ -11,28 +11,15 @@ import (
 	"unicode"
 )
 
-const (
-	deliveredPrefix     = "yolo-packs/tillr/files/local/share/tillr/"
-	deliveredDocsPrefix = deliveredPrefix + "docs/"
-)
+const deliveredDocsPrefix = deliveredPrefix + "docs/"
 
 var (
-	scratchRe               = regexp.MustCompile(`\.yolo/durable|YOLO_DURABLE_DIR`)
 	designCitationDocRe     = regexp.MustCompile(`(?i)\.(?:md|markdown)(?:#.*)?$`)
 	markdownHeadingRe       = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
 	markdownHTMLAnchorRe    = regexp.MustCompile(`<a\s+[^>]*(?:id|name)="([^"]+)"`)
 	markdownVantageQuestion = regexp.MustCompile(`<!--\s*vantage:\s*question\s+id=([^\s]+)`)
 	yamlListItemRe          = regexp.MustCompile(`^-\s+(.*)$`)
 )
-
-var scratchExceptions = []struct {
-	allowed string
-	marker  string
-}{
-	{"docs/reference/tillr-distribution.md", "$YOLO_DURABLE_DIR/bin"},
-	{"tools/tillr-view/README.md", "tillr-observatory/<key>/`, where `<key>`"},
-	{"tools/tillr-view/README.md", "`<checkout>/.yolo/durable/tillr-observatory/logs/<hostname>-<port>/` and prints it at"},
-}
 
 var designCitationFields = map[string]bool{
 	"depends-on":    true,
@@ -75,17 +62,6 @@ func trackedMarkdown(root string) ([]string, error) {
 	return paths, nil
 }
 
-func excusedAs(path string) string {
-	if !strings.HasPrefix(path, deliveredPrefix) {
-		return path
-	}
-	rest := path[len(deliveredPrefix):]
-	if strings.HasPrefix(rest, "docs/") {
-		return rest
-	}
-	return "tools/" + rest
-}
-
 func splitLines(text string) []string {
 	if text == "" {
 		return nil
@@ -97,61 +73,6 @@ func splitLines(text string) []string {
 		lines = lines[:len(lines)-1]
 	}
 	return lines
-}
-
-func scratchCitations(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.md")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return nil, fmt.Errorf("git ls-files scratch: %w: %s", err, msg)
-		}
-		return nil, fmt.Errorf("git ls-files scratch: %w", err)
-	}
-	dotBytes := []byte(".yolo/durable")
-	envBytes := []byte("YOLO_DURABLE_DIR")
-	var findings []string
-	for _, rawPath := range bytes.Split(stdout.Bytes(), []byte{0}) {
-		if len(rawPath) == 0 {
-			continue
-		}
-		path := string(rawPath)
-		data, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return nil, err
-		}
-		if !bytes.Contains(data, dotBytes) && !bytes.Contains(data, envBytes) {
-			continue
-		}
-		inFence := false
-		for i, line := range splitLines(string(data)) {
-			number := i + 1
-			trimmedLeft := strings.TrimLeft(line, " \t\v\f\r")
-			if strings.HasPrefix(trimmedLeft, "```") || strings.HasPrefix(trimmedLeft, "~~~") {
-				inFence = !inFence
-				continue
-			}
-			if inFence || !scratchRe.MatchString(line) {
-				continue
-			}
-			excused := excusedAs(path)
-			allowedHit := false
-			for _, ex := range scratchExceptions {
-				if excused == ex.allowed && strings.Contains(line, ex.marker) {
-					allowedHit = true
-					break
-				}
-			}
-			if allowedHit {
-				continue
-			}
-			findings = append(findings, fmt.Sprintf("%s:%d: %s", path, number, strings.TrimSpace(line)))
-		}
-	}
-	return findings, nil
 }
 
 type frontmatterEntry struct {
@@ -349,24 +270,6 @@ func cmdDesignCitations(args []string) int {
 	findings, err := designCitationFindings(cwd)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "design-citations: could not judge: %v\n", err)
-		return 4
-	}
-	if len(findings) > 0 {
-		fmt.Println(strings.Join(findings, "\n"))
-		return 1
-	}
-	return 0
-}
-
-func cmdScratch(args []string) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "scratch: could not judge: %v\n", err)
-		return 4
-	}
-	findings, err := scratchCitations(cwd)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "scratch: could not judge: %v\n", err)
 		return 4
 	}
 	if len(findings) > 0 {
