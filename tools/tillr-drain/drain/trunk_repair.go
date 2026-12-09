@@ -307,7 +307,18 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 	if err != nil {
 		return err
 	}
-	if len(lanes) == 0 || len(landings) == 0 {
+	if len(lanes) == 0 {
+		return nil
+	}
+	for _, lane := range lanes {
+		if _, err := trunkgreen.PruneOrphanedOverlap(ctx, l.cfg.Root, lane.laneDir, mainSHA); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			l.reportf("loop: trunk-overlap prune for %s (%s): %v\n", lane.laneID, lane.itemID, err)
+		}
+	}
+	if len(landings) == 0 {
 		return nil
 	}
 	slices.Reverse(landings)

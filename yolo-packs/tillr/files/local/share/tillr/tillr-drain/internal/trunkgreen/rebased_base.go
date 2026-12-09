@@ -132,13 +132,21 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	authTarget := ""
 	authSource := FileName
 	if hasTG && strings.TrimSpace(tg.TargetSHA) != "" && tg.State != StateBaseProved {
-		authTarget = strings.TrimSpace(tg.TargetSHA)
+		tgTarget := strings.TrimSpace(tg.TargetSHA)
+		if isAncestor(ctx, worktree, tgTarget, trunkTip) {
+			authTarget = tgTarget
+		}
 	}
+	staleOverlap := false
 	if hasTO && strings.TrimSpace(to.TargetSHA) != "" {
 		toTarget := strings.TrimSpace(to.TargetSHA)
-		if authTarget == "" || isAncestor(ctx, worktree, authTarget, toTarget) {
-			authTarget = toTarget
-			authSource = OverlapFileName
+		if isAncestor(ctx, worktree, toTarget, trunkTip) {
+			if authTarget == "" || isAncestor(ctx, worktree, authTarget, toTarget) {
+				authTarget = toTarget
+				authSource = OverlapFileName
+			}
+		} else {
+			staleOverlap = true
 		}
 	}
 	if authTarget != "" {
@@ -194,6 +202,10 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 				}
 			}
 		}
+	}
+
+	if staleOverlap {
+		_ = ResetOverlap(laneDir)
 	}
 
 	return RebasedBaseSettlement{

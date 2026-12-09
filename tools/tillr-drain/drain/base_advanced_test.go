@@ -248,3 +248,92 @@ func TestValidateLandingOfferAndSettleBaseWithRefusedLaneStagedBase(t *testing.T
 		t.Fatalf("rebasedFrom = %s, want %s", rebasedFrom, origHead)
 	}
 }
+
+func TestSettleRebasedBaseIgnoresOrphanedTrunkOverlapTarget(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, cand, stagedBase, _ := ordinaryCandidateFixture(t)
+	laneDir := l.laneDirPath(cand.LaneID)
+	worktree := l.laneTarget(cand.LaneID)
+	durableDir := run.DurableDir(laneDir, cand.RunID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origHead := cand.HeadSHA
+
+	// Simulate a pre-replay trunk commit recorded in trunk-overlap.json, then
+	// replay/reset main onto a new commit so the overlap target_sha is orphaned.
+	writeForkFile(t, filepath.Join(f.root, "pre-replay.txt"), "old\n")
+	runGit(t, f.root, "add", "pre-replay.txt")
+	runGit(t, f.root, "commit", "-qm", "pre-replay trunk commit")
+	orphanedSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteOverlapMonotonic(ctx, f.root, laneDir, trunkgreen.OverlapStatus{
+		TargetSHA:        orphanedSHA,
+		OverlappingPaths: []string{"pre-replay.txt"},
+	}); err != nil || !wrote {
+		t.Fatalf("WriteOverlapMonotonic(orphaned): wrote=%v err=%v", wrote, err)
+	}
+
+	// Replay main from stagedBase onto a new commit; orphanedSHA is no longer an ancestor of main.
+	runGit(t, f.root, "reset", "--hard", stagedBase)
+	writeForkFile(t, filepath.Join(f.root, "replayed.txt"), "new\n")
+	runGit(t, f.root, "add", "replayed.txt")
+	runGit(t, f.root, "commit", "-qm", "replayed trunk commit")
+	replayedMain := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Rebase the lane cleanly onto replayedMain and record rebased-base.json.
+	runGit(t, worktree, "rebase", "--onto", replayedMain, stagedBase, "HEAD")
+	newHead := runGit(t, worktree, "rev-parse", "HEAD")
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    stagedBase,
+		PreviousBaseSHA:  stagedBase,
+		EffectiveBaseSHA: replayedMain,
+		RebasedFromHead:  origHead,
+		RebasedToHead:    newHead,
+		TrunkOverlapSeq:  1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(durableDir, trunkgreen.RebasedBaseFile), rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte("11111111-1111-4111-8111-111111111111\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(RunDir(f.root, cand.RunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, cand.RunID), endingCapabilityFile), []byte("call-suspends\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := Decision{
+		ItemID: cand.ItemID,
+		LaneID: cand.LaneID,
+		RunRequest: &run.Request{
+			ItemID:  cand.ItemID,
+			RunID:   cand.RunID,
+			Command: []string{"pi"},
+		},
+	}
+	rec := run.Record{RunID: cand.RunID}
+	offer := landingOffer{
+		CallID: "call-ba-orphaned-overlap",
+		Commit: newHead,
+		Base:   replayedMain,
+	}
+	if _, err := l.validateLandingOffer(ctx, d, rec, replayedMain, offer); err != nil {
+		t.Fatalf("validateLandingOffer with orphaned trunk-overlap.json: %v", err)
+	}
+	if got := l.laneFile(cand.LaneID, BaseSHAFile); got != replayedMain {
+		t.Fatalf("BaseSHAFile = %s, want %s", got, replayedMain)
+	}
+	if got := l.laneFile(cand.LaneID, ItemBaseSHAFile); got != replayedMain {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, replayedMain)
+	}
+	if _, ok, err := trunkgreen.ReadOverlap(laneDir); err != nil || ok {
+		t.Fatalf("expected orphaned trunk-overlap.json removed on settlement, got ok=%v err=%v", ok, err)
+	}
+}

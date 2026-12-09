@@ -56,6 +56,37 @@ func ResetOverlap(laneDir string) error {
 	return nil
 }
 
+// PruneOrphanedOverlap removes <lane>/trunk-overlap.json when its target_sha is
+// no longer an ancestor of trunkTip (for example, an orphaned pre-replay commit
+// after trunk was rewritten).
+func PruneOrphanedOverlap(ctx context.Context, root, laneDir, trunkTip string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	trunkTip = strings.TrimSpace(trunkTip)
+	if root == "" || laneDir == "" || trunkTip == "" {
+		return false, nil
+	}
+	st, ok, err := ReadOverlap(laneDir)
+	if err != nil || !ok {
+		return false, err
+	}
+	target := strings.TrimSpace(st.TargetSHA)
+	if target == "" {
+		return false, nil
+	}
+	if !gitObjectExists(ctx, root, trunkTip+"^{commit}") {
+		return false, nil
+	}
+	if isAncestor(ctx, root, target, trunkTip) {
+		return false, nil
+	}
+	if err := ResetOverlap(laneDir); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // CanonicalizePaths cleans, deduplicates, and sorts repository-relative paths.
 func CanonicalizePaths(paths []string) []string {
 	if len(paths) == 0 {
@@ -178,12 +209,18 @@ func WriteOverlapMonotonic(ctx context.Context, root, laneDir string, next Overl
 	}
 	if hasExisting && strings.TrimSpace(existing.TargetSHA) != "" {
 		if next.TargetSHA != existing.TargetSHA {
-			ahead, err := lanepool.ContainsCommit(ctx, root, existing.TargetSHA, next.TargetSHA)
-			if err != nil {
-				return existing, false, err
-			}
-			if !ahead {
-				return existing, false, nil
+			trunkRef := "refs/heads/" + lanepool.TrunkBranchFor(root)
+			existingOrphaned := gitObjectExists(ctx, root, trunkRef+"^{commit}") &&
+				!isAncestor(ctx, root, existing.TargetSHA, trunkRef) &&
+				isAncestor(ctx, root, next.TargetSHA, trunkRef)
+			if !existingOrphaned {
+				ahead, err := lanepool.ContainsCommit(ctx, root, existing.TargetSHA, next.TargetSHA)
+				if err != nil {
+					return existing, false, err
+				}
+				if !ahead {
+					return existing, false, nil
+				}
 			}
 		} else {
 			merged := CanonicalizePaths(append(append([]string(nil), existing.OverlappingPaths...), next.OverlappingPaths...))

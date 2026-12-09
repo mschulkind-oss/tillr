@@ -102,3 +102,75 @@ func TestTrunkOverlapMonotonicAndWorktreePaths(t *testing.T) {
 		t.Fatalf("expected trunk-overlap.json removed by Reset, got ok=%v err=%v", ok, err)
 	}
 }
+
+func TestTrunkOverlapOrphanedTargetReplacedAndPruned(t *testing.T) {
+	ctx := context.Background()
+	root, base := initGitRepo(t)
+	laneDir := t.TempDir()
+
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "old.go")
+	runGit("commit", "-m", "pre-replay")
+	orphaned := runGit("rev-parse", "HEAD")
+
+	if _, wrote, err := WriteOverlapMonotonic(ctx, root, laneDir, OverlapStatus{
+		TargetSHA:        orphaned,
+		OverlappingPaths: []string{"old.go"},
+	}); err != nil || !wrote {
+		t.Fatalf("WriteOverlapMonotonic(orphaned): wrote=%v err=%v", wrote, err)
+	}
+
+	// Replay main from base onto a new commit.
+	runGit("reset", "--hard", base)
+	if err := os.WriteFile(filepath.Join(root, "new.go"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "new.go")
+	runGit("commit", "-m", "replayed")
+	replayed := runGit("rev-parse", "HEAD")
+
+	// WriteOverlapMonotonic replaces the orphaned target_sha with the on-trunk replayed target.
+	st, wrote, err := WriteOverlapMonotonic(ctx, root, laneDir, OverlapStatus{
+		TargetSHA:        replayed,
+		OverlappingPaths: []string{"new.go"},
+	})
+	if err != nil || !wrote || st.TargetSHA != replayed || st.Seq != 2 {
+		t.Fatalf("WriteOverlapMonotonic(replayed) = (%+v, %v, %v)", st, wrote, err)
+	}
+
+	// PruneOrphanedOverlap keeps live on-trunk overlap notices.
+	pruned, err := PruneOrphanedOverlap(ctx, root, laneDir, replayed)
+	if err != nil || pruned {
+		t.Fatalf("PruneOrphanedOverlap(live) = (%v, %v), want (false, nil)", pruned, err)
+	}
+
+	// Rewrite trunk-overlap.json with the orphaned target again and verify PruneOrphanedOverlap removes it.
+	if err := ResetOverlap(laneDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, wrote, err := WriteOverlapMonotonic(ctx, root, laneDir, OverlapStatus{
+		TargetSHA:        orphaned,
+		OverlappingPaths: []string{"old.go"},
+	}); err != nil || !wrote {
+		t.Fatalf("WriteOverlapMonotonic(orphaned again): wrote=%v err=%v", wrote, err)
+	}
+	pruned, err = PruneOrphanedOverlap(ctx, root, laneDir, replayed)
+	if err != nil || !pruned {
+		t.Fatalf("PruneOrphanedOverlap(orphaned) = (%v, %v), want (true, nil)", pruned, err)
+	}
+	if _, ok, err := ReadOverlap(laneDir); err != nil || ok {
+		t.Fatalf("expected orphaned trunk-overlap.json removed, got ok=%v err=%v", ok, err)
+	}
+}
