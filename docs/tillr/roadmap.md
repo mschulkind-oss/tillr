@@ -45,6 +45,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
+| Ceremony diff-envelope bounds, omitted `--ceremony` default, `fast` post-gate review, disjoint-module admission, and `pack-sync` auto-repair scope | [`OQ-PCV1`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV1) to [`OQ-PCV5`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV5) | Proportionate ceremony and drain velocity campaign (below) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -53,6 +54,8 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 1. [Fix drain quota-burn and scope controls — intake leaks, lane accounting, `design` waste, and retry/silence churn (Issues 1–4)](../design/drain-quota-burn-and-scope-controls.md) ([build plan](../design/drain-quota-burn-and-scope-controls-plan.md), `qb1` through `qb8`, zero open-question waits) — first because a scoped drain cannot safely run on any metered backend while `dispatch_intake_sources` is bypassed by conflicts, `heavy-repair-*`, and alert-filed `"request"` items, `blocked` `conflict-answer@v1` runs escape lane accounting, `rewrite-call`/`ClassifyCategory` escalate mechanical work onto `design`, and unbounded runs/retries burn 84% of tokens with zero landings.
 
 2. [Detect `agy` quota exhaustion and pause on the reset window (Issue 5)](../design/drain-quota-burn-and-scope-controls.md#7-deferred-work-agy-quota-detection-and-window-pausing) — sequenced strictly after Issues 1–4 land and are verified locally; parses `agy`'s `"Individual quota reached … Resets in …"` error envelope in `AgyDialect` so `tillr-drain` records `backend_windows` and `quota_pauses` instead of classifying exit 3 as `infrastructure`.
+
+3. [Proportionate ceremony without upfront judges, and the velocity levers behind it](../design/proportionate-ceremony-and-drain-velocity.md) ([plan seed](../design/proportionate-ceremony-and-drain-velocity-plan.md)): matches workflow and post-gate review ceremony to work size (`fast`, `standard`, `design`) with worker self-escalation and a zero-LLM Go diff-envelope guardrail, paired with mechanical `pack-sync` auto-repair, sub-60s pre-gate enforcement, disjoint-module admission scheduling, and `0001-scale-1` through `0001-scale-3` store scale (`TILLR-24` worktree reclamation already landed in `5ee7a7ee`). Waiting on owner rulings [`OQ-PCV1`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV1) through [`OQ-PCV5`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV5).
 
 ## Tier 0: Queue, escalation, and graph correctness
 
