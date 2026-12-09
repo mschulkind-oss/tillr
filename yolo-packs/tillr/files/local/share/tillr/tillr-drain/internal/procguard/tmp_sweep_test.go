@@ -36,6 +36,13 @@ func TestSweepStaleTmpDirsRemovesDeadOwnedLeavesLiveAndForeign(t *testing.T) {
 	deadTC := mustMkdirWithFile("tc-" + strconv.Itoa(deadPID) + "-1")
 	deadTH := mustMkdirWithFile("th-" + strconv.Itoa(deadPID) + "-2")
 	deadTR := mustMkdirWithFile("tr-" + strconv.Itoa(deadPID) + "-3")
+	staleTime := time.Now().Add(-scopedTmpLegacyGrace - time.Minute)
+	for _, dir := range []string{deadTC, deadTH, deadTR} {
+		if err := os.Chtimes(dir, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshUnlockedDeadTC := mustMkdirWithFile("tc-" + strconv.Itoa(deadPID) + "-fresh")
 	liveTC := mustMkdirWithFile("tc-" + strconv.Itoa(livePID) + "-1")
 	liveTH := mustMkdirWithFile("th-" + strconv.Itoa(livePID) + "-2")
 	liveTR := mustMkdirWithFile("tr-" + strconv.Itoa(livePID) + "-3")
@@ -71,7 +78,7 @@ func TestSweepStaleTmpDirsRemovesDeadOwnedLeavesLiveAndForeign(t *testing.T) {
 			t.Fatalf("dead-PID dir %q still exists (err=%v)", removed, err)
 		}
 	}
-	for _, kept := range []string{liveTC, liveTH, liveTR, foreignTC, unrelated, noSeq, badPID, regFile, symPath, symTarget} {
+	for _, kept := range []string{freshUnlockedDeadTC, liveTC, liveTH, liveTR, foreignTC, unrelated, noSeq, badPID, regFile, symPath, symTarget} {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Fatalf("expected %q to remain untouched, got stat err=%v", kept, err)
 		}
@@ -179,8 +186,12 @@ func TestSweepStaleTmpDirsSingleColumnContainerSweepsDeadAndLeavesLive(t *testin
 	deadTH := filepath.Join(tmpRoot, "th-"+strconv.Itoa(deadPID)+"-2")
 	deadTR := filepath.Join(tmpRoot, "tr-"+strconv.Itoa(deadPID)+"-3")
 	liveTC := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(livePID)+"-1")
+	staleTime := time.Now().Add(-scopedTmpLegacyGrace - time.Minute)
 	for _, dir := range []string{deadTC, deadTH, deadTR, liveTC} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, staleTime, staleTime); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -504,38 +515,102 @@ func TestSweepStaleTmpDirsPreservesFlockedDirAcrossPIDNamespaces(t *testing.T) {
 	tmpRoot := t.TempDir()
 	procRoot := t.TempDir()
 	const myUID = 1000
-	const foreignPID = 999992
+	const foreignPID = 999999
 
+	// Simulates a live check/gate running inside a nested PID namespace whose
+	// inner PID does not exist in outer /proc, even when mtime is old.
 	flockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-1")
 	if err := os.Mkdir(flockedDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	lockFile, err := os.OpenFile(filepath.Join(flockedDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(filepath.Join(flockedDir, tmpLiveLockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lockFile.Close()
 	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(flockedDir, staleTime, staleTime); err != nil {
+		_ = lockFile.Close()
 		t.Fatal(err)
 	}
 
-	unlockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-2")
-	if err := os.Mkdir(unlockedDir, 0o700); err != nil {
+	// Backwards compatibility: legacy .lock held by an older binary is also preserved.
+	legacyLockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-legacy-locked")
+	if err := os.Mkdir(legacyLockedDir, 0o700); err != nil {
+		_ = lockFile.Close()
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(unlockedDir, ".lock"), nil, 0o600); err != nil {
+	legacyLockFile, err := os.OpenFile(filepath.Join(legacyLockedDir, tmpLegacyLockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+	defer legacyLockFile.Close()
+	if err := syscall.Flock(int(legacyLockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+
+	// Unlocked lockfile (crashed owner): reclaimed immediately even with fresh mtime.
+	unlockedDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-2")
+	if err := os.Mkdir(unlockedDir, 0o700); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unlockedDir, tmpLiveLockName), nil, 0o600); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+
+	// Legacy unlocked dir (no lockfile): preserved while recent, reclaimed once stale.
+	legacyRecentDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-3")
+	if err := os.Mkdir(legacyRecentDir, 0o700); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+	legacyStaleDir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(foreignPID)+"-4")
+	if err := os.Mkdir(legacyStaleDir, 0o700); err != nil {
+		_ = lockFile.Close()
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(legacyStaleDir, staleTime, staleTime); err != nil {
+		_ = lockFile.Close()
 		t.Fatal(err)
 	}
 
 	ownerUID := func(os.FileInfo) (int, bool) { return myUID, true }
 	if err := SweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID); err != nil {
-		t.Fatalf("SweepStaleTmpDirsWith: %v", err)
+		_ = lockFile.Close()
+		t.Fatalf("SweepStaleTmpDirsWith (while locked): %v", err)
 	}
 
-	if _, err := os.Stat(flockedDir); err != nil {
-		t.Fatalf("expected flocked dir %q to remain untouched, got err=%v", flockedDir, err)
+	for _, kept := range []string{flockedDir, legacyLockedDir, legacyRecentDir} {
+		if _, err := os.Stat(kept); err != nil {
+			_ = lockFile.Close()
+			t.Fatalf("expected %q to remain untouched while locked/recent, got err=%v", kept, err)
+		}
 	}
-	if _, err := os.Stat(unlockedDir); !os.IsNotExist(err) {
-		t.Fatalf("expected unlocked dead-PID dir %q to be removed, got err=%v", unlockedDir, err)
+	for _, removed := range []string{unlockedDir, legacyStaleDir} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			_ = lockFile.Close()
+			t.Fatalf("expected %q to be removed, got err=%v", removed, err)
+		}
+	}
+
+	// Release/close the lock on flockedDir and confirm SweepStaleTmpDirsWith reclaims it cleanly.
+	if err := lockFile.Close(); err != nil {
+		t.Fatalf("close lockFile: %v", err)
+	}
+	if err := os.Chtimes(flockedDir, time.Now(), time.Now()); err != nil {
+		t.Fatalf("touch flockedDir: %v", err)
+	}
+	if err := SweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID); err != nil {
+		t.Fatalf("SweepStaleTmpDirsWith (after unlock): %v", err)
+	}
+	if _, err := os.Stat(flockedDir); !os.IsNotExist(err) {
+		t.Fatalf("expected %q to be reclaimed after lock release, got err=%v", flockedDir, err)
 	}
 }

@@ -279,12 +279,26 @@ func NodeDir(laneDir, runID string) string { return filepath.Join(laneDir, "node
 // because a fabricated started_at would make the record a lie about what happened.
 var runTmpSeq atomic.Uint64
 
-func makeRunTmpDir() string {
+func makeRunTmpDir() (string, func()) {
 	dir := fmt.Sprintf("/tmp/tr-%d-%d", os.Getpid(), runTmpSeq.Add(1))
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return ""
+		return "", func() {}
 	}
-	return dir
+	lockPath := filepath.Join(dir, ".tillr-live.lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return dir, func() {}
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+		return dir, func() {}
+	}
+	return dir, func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+	}
 }
 
 func resolveExecRepoRoot(laneRoot, workDir string, env []string, nonLanding bool) string {
@@ -455,10 +469,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if v := os.Getenv("TILLR_RUN_TMPDIR"); v != "" {
 		runTmpDir = canonicalPath(v)
 		_ = os.MkdirAll(runTmpDir, 0o700)
-	} else if d := makeRunTmpDir(); d != "" {
+	} else if d, unlockTmp := makeRunTmpDir(); d != "" {
 		runTmpDir = d
 		ownRunTmpDir = true
-		defer os.RemoveAll(runTmpDir)
+		defer func() {
+			_ = os.RemoveAll(runTmpDir)
+			unlockTmp()
+		}()
 	}
 	storeID := ""
 	if s != nil && s.Path() != "" {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -34,12 +35,26 @@ func heavyArtifactsDir(only string) string {
 
 var heavyStepTmpSeq atomic.Uint64
 
-func makeHeavyStepTmp() string {
+func makeHeavyStepTmp() (string, func()) {
 	dir := fmt.Sprintf("/tmp/th-%d-%d", os.Getpid(), heavyStepTmpSeq.Add(1))
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return ""
+		return "", func() {}
 	}
-	return dir
+	lockPath := filepath.Join(dir, ".tillr-live.lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return dir, func() {}
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+		return dir, func() {}
+	}
+	return dir, func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
+	}
 }
 
 func withHeavyStepTmp(env []string, tmp string) []string {
@@ -338,12 +353,13 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd.Dir = dir
 		cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
-		if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
+		if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
 			artDest := ""
 			if logs != "" {
 				artDest = filepath.Join(logs, heavyArtifactsDir(only))
 			}
 			defer func() {
+				defer unlockTmp()
 				if stepFailed && artDest != "" {
 					PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
 				}
@@ -508,12 +524,13 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
 	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
 	stepFailed := false
-	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
+	if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
 		artDest := ""
 		if logPath != "" {
 			artDest = strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
 		}
 		defer func() {
+			defer unlockTmp()
 			if stepFailed && artDest != "" {
 				PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
 			}

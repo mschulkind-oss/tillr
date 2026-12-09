@@ -422,8 +422,11 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-run", strings.Join(patterns, "/"), rel)
 	cmd.Dir = root
 	extraGoEnv := append([]string{"CGO_ENABLED=0", "YOLO_DURABLE_DIR=" + scratch, "GIT_CONFIG_GLOBAL=" + config}, FixerExtraEnv(ctx)...)
-	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
-		defer os.RemoveAll(stepTmp)
+	if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
+		defer func() {
+			_ = os.RemoveAll(stepTmp)
+			unlockTmp()
+		}()
 		cmd.Env = withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp)
 	} else {
 		cmd.Env = cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...)

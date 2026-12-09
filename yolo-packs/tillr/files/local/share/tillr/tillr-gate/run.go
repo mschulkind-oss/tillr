@@ -544,7 +544,7 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	cmd.Env = env
 	if tmp, unlockTmp := makeCheckTmp(); tmp != "" {
 		defer func() {
-			unlockTmp()
+			defer unlockTmp()
 			if logDir != "" && logPath != "" {
 				c := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: outcome.Result})
 				if c.Outcome != checkresult.Pass {
@@ -1021,6 +1021,9 @@ func preserveCheckTmpArtifacts(srcDir, destDir string, budget int64) int64 {
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		if rel == ".tillr-live.lock" || rel == ".lock" {
+			return nil
+		}
 		switch strings.ToLower(filepath.Ext(d.Name())) {
 		case ".test", ".a", ".o", ".so", ".dylib", ".exe":
 			return nil
@@ -1099,7 +1102,7 @@ func makeCheckTmp() (string, func()) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", func() {}
 	}
-	lockPath := filepath.Join(dir, ".lock")
+	lockPath := filepath.Join(dir, ".tillr-live.lock")
 	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return dir, func() {}

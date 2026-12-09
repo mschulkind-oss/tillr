@@ -57,6 +57,9 @@ func PreserveTmpArtifacts(srcDir, destDir string, budget int64) int64 {
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		if rel == ".tillr-live.lock" || rel == ".lock" {
+			return nil
+		}
 		switch strings.ToLower(filepath.Ext(d.Name())) {
 		case ".test", ".a", ".o", ".so", ".dylib", ".exe":
 			return nil

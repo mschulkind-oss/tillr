@@ -247,7 +247,7 @@ func TestCheckPrivateTmpHoldsFlockWhileRunning(t *testing.T) {
 			<-ticker.C
 		}
 		if tmp != "" {
-			if f, err := os.OpenFile(filepath.Join(tmp, ".lock"), os.O_RDWR, 0); err == nil {
+			if f, err := os.OpenFile(filepath.Join(tmp, ".tillr-live.lock"), os.O_RDWR, 0); err == nil {
 				err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 				if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
 					lockContended = true
@@ -266,10 +266,10 @@ func TestCheckPrivateTmpHoldsFlockWhileRunning(t *testing.T) {
 	}, workDir, logsDir, 0, RunOptions{watchdog: sources}, nil)
 	<-done
 	if !lockContended {
-		t.Fatal("expected $TMPDIR/.lock to be flock-held while check ran")
+		t.Fatal("expected $TMPDIR/.tillr-live.lock to be flock-held while check ran")
 	}
-	if _, err := os.Stat(filepath.Join(logsDir, "00-flock-artifacts", ".lock")); !os.IsNotExist(err) {
-		t.Fatalf(".lock should not be preserved in artifacts, stat err=%v", err)
+	if _, err := os.Stat(filepath.Join(logsDir, "00-flock-artifacts", ".tillr-live.lock")); !os.IsNotExist(err) {
+		t.Fatalf(".tillr-live.lock should not be preserved in artifacts, stat err=%v", err)
 	}
 }
 

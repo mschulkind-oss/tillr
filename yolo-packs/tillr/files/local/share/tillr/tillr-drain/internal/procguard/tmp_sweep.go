@@ -12,12 +12,18 @@ import (
 )
 
 const (
-	tmpSweepInterval   = time.Minute
-	goBuildGracePeriod = 5 * time.Minute
+	tmpSweepInterval     = time.Minute
+	goBuildGracePeriod   = 5 * time.Minute
+	scopedTmpLegacyGrace = 10 * time.Minute
+	tmpLiveLockName      = ".tillr-live.lock"
+	tmpLegacyLockName    = ".lock"
 )
 
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
-// whose <pid> is no longer present under /proc, and /tmp/go-build*,
+// whose <pid> is no longer present under /proc and whose live lock (.tillr-live.lock
+// or legacy .lock) is not held (with legacy unlocked directories additionally gated by
+// scopedTmpLegacyGrace so recent dirs from older binaries or the mkdir-to-flock window
+// are not unlinked), and /tmp/go-build*,
 // /tmp/tillr-drain-bin-*, /tmp/roll-lost-worker-*, and /tmp/tillr-drain-shared-*
 // directories owned by the current UID that are older than goBuildGracePeriod and not
 // referenced by any live process in /proc (via cwd, exe, or open fd), leaving live and
@@ -157,8 +163,16 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 			continue
 		}
 		if isScoped {
-			if isTmpDirFlocked(path) {
+			switch checkScopedTmpLock(path) {
+			case scopedTmpLockHeld:
 				continue
+			case scopedTmpLockAbsent:
+				if now.Sub(info.ModTime()) < scopedTmpLegacyGrace {
+					continue
+				}
+			case scopedTmpLockReleased:
+				// Lockfile exists and is unheld: owning process is gone;
+				// fall through to /proc check and immediate removal.
 			}
 			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
 				continue
@@ -194,21 +208,40 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 	return errors.Join(errs...)
 }
 
-func isTmpDirFlocked(dir string) bool {
-	lockPath := filepath.Join(dir, ".lock")
-	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
-	if err != nil {
-		return false
+type scopedTmpLock int
+
+const (
+	scopedTmpLockAbsent scopedTmpLock = iota
+	scopedTmpLockHeld
+	scopedTmpLockReleased
+)
+
+func checkScopedTmpLock(dir string) scopedTmpLock {
+	sawLockFile := false
+	for _, name := range []string{tmpLiveLockName, tmpLegacyLockName} {
+		lockPath := filepath.Join(dir, name)
+		f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return scopedTmpLockHeld
+		}
+		sawLockFile = true
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			_ = f.Close()
+			return scopedTmpLockHeld
+		}
+		if err == nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		}
+		_ = f.Close()
 	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-		return true
+	if sawLockFile {
+		return scopedTmpLockReleased
 	}
-	if err == nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	}
-	return false
+	return scopedTmpLockAbsent
 }
 
 func isAgeGatedTmpName(name string) bool {

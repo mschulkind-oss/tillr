@@ -317,6 +317,9 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(deadDir1, ".tillr-live.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l.cfg.TmpUsagePath = fakeTmp
 	l.cfg.TmpUsageStatfs = func(string) (TmpStatfs, error) {
 		return TmpStatfs{FSType: "tmpfs", FSUsedBytes: 1 << 20, FSTotalBytes: 4 << 30}, nil
@@ -370,6 +373,9 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 	// +2m: a newly stranded dead-PID dir is also reaped on the next periodic pass.
 	deadDir2 := filepath.Join(fakeTmp, "tr-99999992-2")
 	if err := os.Mkdir(deadDir2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deadDir2, ".tillr-live.lock"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setNow(now.Add(time.Minute))
