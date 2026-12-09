@@ -2,6 +2,7 @@ package cleanup_test
 
 import (
 	"bytes"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -86,12 +88,21 @@ func TestExitGuardControls(t *testing.T) {
 	}
 }
 
+type probeSpec struct {
+	name              string
+	path              string
+	pkgName           string
+	src               string
+	usesExec          bool
+	hasExternalImport bool
+}
+
 func TestRepositoryTestMainCleanup(t *testing.T) {
 	paths, err := filepath.Glob("../tools/tillr*/*_test.go")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("cannot find tillr test sources: %v", err)
 	}
-	found := 0
+	var specs []probeSpec
 	for _, path := range paths {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, path, nil, 0)
@@ -103,18 +114,97 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 			if !ok || fn.Name.Name != "TestMain" {
 				continue
 			}
-			found++
-			t.Run(filepath.Base(filepath.Dir(path)), func(t *testing.T) {
-				t.Parallel()
-				if unsafeExit(fn) {
-					t.Errorf("%s: TestMain calls os.Exit but only a defer removes its directory", path)
-				}
-				probeCleanup(t, path, fset, file)
+			name := filepath.Base(filepath.Dir(path))
+			if unsafeExit(fn) {
+				t.Errorf("%s: TestMain calls os.Exit but only a defer removes its directory", path)
+			}
+			pkgName := fmt.Sprintf("p%d", len(specs))
+			src, usesExec, hasExternal := buildProbeSource(t, path, fset, file, pkgName)
+			specs = append(specs, probeSpec{
+				name:              name,
+				path:              path,
+				pkgName:           pkgName,
+				src:               src,
+				usesExec:          usesExec,
+				hasExternalImport: hasExternal,
 			})
 		}
 	}
-	if found != 11 {
-		t.Errorf("checked %d TestMain builders, want 11; update the inventory for new modules", found)
+	if len(specs) != 11 {
+		t.Errorf("checked %d TestMain builders, want 11; update the inventory for new modules", len(specs))
+	}
+
+	dir := t.TempDir()
+	writeFile := func(rel, body string, mode os.FileMode) string {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		return full
+	}
+
+	fakeGoDir := filepath.Join(dir, "fakebin")
+	writeFile(filepath.Join("fakebin", "go"), "#!/bin/sh\nexit \"${BUILD_EXIT:-0}\"\n", 0o700)
+
+	// Compile all stdlib-only probes into a single binary to avoid N separate go build invocations.
+	var stdlibSpecs []probeSpec
+	for _, sp := range specs {
+		if !sp.hasExternalImport {
+			stdlibSpecs = append(stdlibSpecs, sp)
+		}
+	}
+	var (
+		combinedOnce  sync.Once
+		combinedProbe string
+		combinedErr   string
+	)
+	buildCombined := func() (string, string) {
+		combinedOnce.Do(func() {
+			if len(stdlibSpecs) == 0 {
+				return
+			}
+			writeFile("go.mod", "module probe\n", 0o600)
+			var mainSrc bytes.Buffer
+			mainSrc.WriteString("package main\n\nimport (\n\t\"os\"\n")
+			for _, sp := range stdlibSpecs {
+				writeFile(filepath.Join(sp.pkgName, "probe.go"), sp.src, 0o600)
+				mainSrc.WriteString("\t\"probe/" + sp.pkgName + "\"\n")
+			}
+			mainSrc.WriteString(")\n\nfunc main() {\n\tswitch os.Getenv(\"PROBE_TARGET\") {\n")
+			for _, sp := range stdlibSpecs {
+				mainSrc.WriteString("\tcase " + fmt.Sprintf("%q", sp.name) + ":\n\t\t" + sp.pkgName + ".Run()\n")
+			}
+			mainSrc.WriteString("\t}\n}\n")
+			writeFile("main.go", mainSrc.String(), 0o600)
+
+			combinedProbe = filepath.Join(dir, "probe")
+			if err := buildProbeBinary(dir, combinedProbe, "."); err != nil {
+				combinedErr = fmt.Sprintf("building combined probe: %v", err)
+			}
+		})
+		return combinedProbe, combinedErr
+	}
+
+	for _, sp := range specs {
+		sp := sp
+		t.Run(sp.name, func(t *testing.T) {
+			t.Parallel()
+			var probe string
+			if sp.hasExternalImport {
+				probe = buildExternalProbe(t, sp)
+			} else {
+				var errMsg string
+				probe, errMsg = buildCombined()
+				if errMsg != "" {
+					t.Fatal(errMsg)
+				}
+			}
+			runProbeCases(t, sp.name, probe, fakeGoDir, sp.usesExec)
+		})
 	}
 }
 
@@ -161,12 +251,12 @@ func testbinVars(file *ast.File) []string {
 	return names
 }
 
-// Compile the actual setup functions in a small process. The fake go command replaces
-// only the child binary build; the real Go compiler builds this probe. suite.Run models
-// successful/failed tests and a panic on the setup goroutine. An unrecovered panic on a
-// separate testing goroutine terminates the process without unwinding TestMain, and is
-// deliberately not claimed to be recoverable here.
-func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File) {
+// buildProbeSource extracts the setup functions into a compilable package. The fake go
+// command replaces only the child binary build; the real Go compiler builds this probe.
+// suite.Run models successful/failed tests and a panic on the setup goroutine. An
+// unrecovered panic on a separate testing goroutine terminates the process without
+// unwinding TestMain, and is deliberately not claimed to be recoverable here.
+func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.File, pkgName string) (string, bool, bool) {
 	t.Helper()
 	var extracted []*ast.FuncDecl
 	for _, decl := range file.Decls {
@@ -208,8 +298,9 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 		lazySet[name] = true
 	}
 
+	var hasExternalImport bool
 	var source bytes.Buffer
-	source.WriteString("package main\nimport (\n\t\"os\"\n")
+	source.WriteString("package " + pkgName + "\nimport (\n\t\"os\"\n")
 	for _, imp := range file.Imports {
 		importPath := strings.Trim(imp.Path.Value, `"`)
 		if importPath == "os" || importPath == "testing" {
@@ -221,6 +312,13 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 		}
 		if importPath == "os/exec" {
 			usesExec = true
+		}
+		firstSeg := importPath
+		if idx := strings.IndexByte(firstSeg, '/'); idx >= 0 {
+			firstSeg = firstSeg[:idx]
+		}
+		if strings.ContainsRune(firstSeg, '.') {
+			hasExternalImport = true
 		}
 		if imp.Name != nil {
 			source.WriteString("\t" + imp.Name.Name + " " + imp.Path.Value + "\n")
@@ -306,7 +404,7 @@ func (*suite) Run() int {
 	}
 	return 0
 }
-func main() { TestMain(&suite{}) }
+func Run() { TestMain(&suite{}) }
 `)
 	for _, fn := range extracted {
 		var body bytes.Buffer
@@ -316,21 +414,39 @@ func main() { TestMain(&suite{}) }
 		source.WriteString(strings.ReplaceAll(body.String(), "*testing.M", "*suite"))
 		source.WriteString("\n")
 	}
-	dir := t.TempDir()
-	write := func(name, body string, mode os.FileMode) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), mode); err != nil {
-			t.Fatal(err)
+	return source.String(), usesExec, hasExternalImport
+}
+
+func buildProbeBinary(workDir, outPath, target string) error {
+	var once sync.Once
+	var buildErr error
+	once.Do(func() {
+		cmd := exec.Command("go", "build", "-trimpath", "-o", outPath, target)
+		cmd.Dir = workDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("%v\n%s", err, out)
 		}
+	})
+	return buildErr
+}
+
+func buildExternalProbe(t *testing.T, sp probeSpec) string {
+	t.Helper()
+	subDir := t.TempDir()
+	probeFile := filepath.Join(subDir, "probe.go")
+	body := strings.Replace(sp.src, "package "+sp.pkgName, "package main", 1) + "\nfunc main() { Run() }\n"
+	if err := os.WriteFile(probeFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	write("probe.go", source.String(), 0o600)
-	probe := filepath.Join(dir, "probe")
-	cmd := exec.Command("go", "build", "-o", probe, filepath.Join(dir, "probe.go"))
-	cmd.Dir = filepath.Dir(path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building probe: %v\n%s", err, out)
+	probe := filepath.Join(subDir, "probe")
+	if err := buildProbeBinary(filepath.Dir(sp.path), probe, probeFile); err != nil {
+		t.Fatalf("building probe: %v", err)
 	}
-	write("go", "#!/bin/sh\nexit \"${BUILD_EXIT:-0}\"\n", 0o700)
+	return probe
+}
+
+func runProbeCases(t *testing.T, name, probe, fakeGoDir string, usesExec bool) {
+	t.Helper()
 	cases := []struct {
 		mode, build string
 		code        int
@@ -343,7 +459,7 @@ func main() { TestMain(&suite{}) }
 			code        int
 		}{"build-fail", "1", 1})
 	}
-	if filepath.Base(filepath.Dir(path)) == "tillr-drain" {
+	if name == "tillr-drain" {
 		// The deliberately killed process helper must reuse its parent's resources.
 		cases = append(cases, struct {
 			mode, build string
@@ -359,7 +475,8 @@ func main() { TestMain(&suite{}) }
 				helper = "1"
 			}
 			cmd.Env = append(os.Environ(), "YOLO_DURABLE_DIR="+root, "TMPDIR="+root,
-				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"PATH="+fakeGoDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"PROBE_TARGET="+name,
 				"PROBE_MODE="+tc.mode, "BUILD_EXIT="+tc.build, "RUN_OUTPUT_HELPER="+helper)
 			out, err := cmd.CombinedOutput()
 			code := 0
