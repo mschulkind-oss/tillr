@@ -2,8 +2,8 @@
   "id": "scratch",
   "label": "Whole-tree scratch check",
   "command": [
-    "tools/gate/repo-gate",
-    "scratch"
+    "sh",
+    "tools/gate/scratch.sh"
   ],
   "scope": "tree",
   "tier": "fast",
@@ -12,7 +12,9 @@
     "."
   ],
   "tools": [
-    "go",
-    "git"
+    "sh",
+    "git",
+    "grep",
+    "awk"
   ]
 }

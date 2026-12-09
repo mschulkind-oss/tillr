@@ -33,7 +33,7 @@ func trackFile(t *testing.T, root, name, content string) {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("git", "-C", root, "add", name)
+	cmd := exec.Command("git", "-C", root, "add", "--", name)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git add %s: %v: %s", name, err, out)
 	}
@@ -173,6 +173,85 @@ func TestTrackedMarkdownFromIndexMatchesGit(t *testing.T) {
 	}
 	if !slices.Equal(repoGot, repoWant) {
 		t.Fatalf("trackedMarkdownFromIndex(repoRoot) mismatch: got %d entries, want %d", len(repoGot), len(repoWant))
+	}
+}
+
+func TestScratchScriptProseFencesExceptionsAndEdgeCases(t *testing.T) {
+	t.Parallel()
+	repoRoot, _ := loadTestContext(t)
+	script := filepath.Join(repoRoot, "tools", "gate", "scratch.sh")
+
+	runScript := func(dir string, extraEnv ...string) (int, string, string) {
+		cmd := exec.Command("sh", script)
+		cmd.Dir = dir
+		if len(extraEnv) > 0 {
+			cmd.Env = extraEnv
+		}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
+			return 0, stdout.String(), stderr.String()
+		}
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("run scratch.sh: %v", err)
+		}
+		return exitErr.ExitCode(), stdout.String(), stderr.String()
+	}
+
+	root := initTempRepo(t)
+	if code, out, errOut := runScript(root); code != 0 {
+		t.Fatalf("empty repo: expected exit 0, got %d (out=%q err=%q)", code, out, errOut)
+	}
+
+	trackFile(t, root, "guide.md", "# Guide\nEvidence `.yolo/durable/report.md`.\n")
+	if code, out, _ := runScript(root); code != 1 || !strings.Contains(out, "guide.md:2") {
+		t.Fatalf("prose citation: expected exit 1 with guide.md:2, got %d (%q)", code, out)
+	}
+
+	trackFile(t, root, "guide.md", "```sh\ncat .yolo/durable/report.md\n```\n")
+	if code, out, errOut := runScript(root); code != 0 {
+		t.Fatalf("fenced citation: expected exit 0, got %d (out=%q err=%q)", code, out, errOut)
+	}
+
+	location := "build into `$YOLO_DURABLE_DIR/bin` and prepend it to PATH.\n"
+	trackFile(t, root, "docs/reference/tillr-distribution.md", location)
+	if code, out, errOut := runScript(root); code != 0 {
+		t.Fatalf("distribution exception: expected exit 0, got %d (out=%q err=%q)", code, out, errOut)
+	}
+
+	copyPath := "yolo-packs/tillr/files/local/share/tillr/docs/reference/tillr-distribution.md"
+	trackFile(t, root, copyPath, location)
+	if code, out, errOut := runScript(root); code != 0 {
+		t.Fatalf("delivered copy exception: expected exit 0, got %d (out=%q err=%q)", code, out, errOut)
+	}
+
+	// Non-ASCII, quoted/backslash, and leading-dash filenames must be scanned, not skipped.
+	specialNames := []string{
+		"café-\"quote\"-\\slash.md",
+		"-leading-dash.md",
+	}
+	for _, name := range specialNames {
+		trackFile(t, root, name, "line1\r\nEvidence `.yolo/durable/special.md`.\r\n")
+		if code, out, errOut := runScript(root); code != 1 || !strings.Contains(out, name+":2:") {
+			t.Fatalf("special filename %q: expected exit 1 with %s:2:, got %d (out=%q err=%q)", name, name, code, out, errOut)
+		}
+		trackFile(t, root, name, "# clean\n")
+	}
+
+	// Missing tracked file on disk must fail with exit 4 ('could not judge'), not silently pass.
+	trackFile(t, root, "missing.md", "# clean\n")
+	if err := os.Remove(filepath.Join(root, "missing.md")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runScript(root); code != 4 || !strings.Contains(errOut, "could not judge") {
+		t.Fatalf("missing tracked file: expected exit 4 with 'could not judge', got %d (out=%q err=%q)", code, out, errOut)
+	}
+
+	if code, _, errOut := runScript(root, "PATH=/not-a-tool-directory"); code != 4 || !strings.Contains(errOut, "could not judge") {
+		t.Fatalf("missing git: expected exit 4 with 'could not judge', got %d (%q)", code, errOut)
 	}
 }
 
