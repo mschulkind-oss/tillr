@@ -2,7 +2,7 @@
 title: "Constant-time critical paths across tillr: eliminating history-scaled queries, walks, and folds"
 status: draft
 stage: DESIGN
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [design, performance, complexity, sqlite, drain, view, watch, land, gate]
 summary: "Comprehensive algorithmic complexity audit across all tillr critical paths and the target architecture to make every hot scheduling, reconciliation, watch, landing, and Observatory path O(1) or O(delta) in historical size, backed by mechanical EXPLAIN QUERY PLAN and scale-invariance guards."
 next: "Rule OQ-CT2, OQ-CT3, and OQ-CT4 to settle telemetry retention, lane-directory indexing, and Observatory archive pagination; OQ-CT1 and OQ-CT5 were settled on 2026-12-09."
@@ -26,7 +26,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4). ([`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) were settled on 2026-12-09.)
 
-**Reads with:** [Companion plan seed](./constant-time-critical-paths-plan.md) (seeded during design; incomplete while [`OQ-CT1`](#OQ-CT1) through [`OQ-CT5`](#OQ-CT5) are open), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](./tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../tillr/roadmap.md).
+**Reads with:** [Companion plan](./constant-time-critical-paths-plan.md) (currently a `stage: DESIGN` seed on trunk; keeping it at `stage: DESIGN` skips task-schema validation, whereas promoting it to `stage: DECIDED` — or omitting `stage` — requires `planning-actions: none` and `depends-on` naming `constant-time-critical-paths.md` in frontmatter plus a `## Tasks` section of `### Task <local_id>: <Title>` entries carrying `- **Criteria:**` with 1 to 8 `- **c<N>:**` bullets and optional `- **After:**`, `- **Seat:**`, and `- **Waits on questions:**` citing blocked questions in backtick-quoted repo-relative form (`docs/design/constant-time-critical-paths.md#<OQ-id>`) for [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), or [`OQ-CT4`](#OQ-CT4), or `none` where unblocked), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](./tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../tillr/roadmap.md).
 
 ---
 
@@ -48,7 +48,7 @@ Every critical path in `tillr` must run in $O(1)$, $O(\Delta)$, or $O(\text{acti
 
 - Optimizing one-off offline exports (`tillr item export`), one-time schema migrations, or ad-hoc forensic CLI queries (`tillr-trace` full-corpus scans).
 - Changing SQLite's storage engine or replacing `.tillr/state.db`.
-- Implementing code in this design wave (implementation details stay in the [companion plan seed](./constant-time-critical-paths-plan.md) until [`OQ-CT1`](#OQ-CT1) through [`OQ-CT5`](#OQ-CT5) are settled).
+- Implementing code in this design wave (implementation slices live in the [companion plan](./constant-time-critical-paths-plan.md); any commit that promotes that plan to `stage: DECIDED` must carry `planning-actions: none`, `depends-on` naming `constant-time-critical-paths.md`, and `## Tasks` using `### Task <local_id>: <Title>` with `- **Criteria:**` and `- **Waits on questions:**` citing remaining open questions in backtick-quoted repo-relative form (`docs/design/constant-time-critical-paths.md#<OQ-id>`) for [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), or [`OQ-CT4`](#OQ-CT4), or `none` for unblocked slices).
 
 ---
 
@@ -113,7 +113,7 @@ Every state currently reconstructed by folding `events` from `seq = 0` or scanni
 - **`active_item_work`**: one row per non-terminal item holding its current pending-work state, latest run ID, lane ID, latest refusal step, latest gate verdict digest, retry authorization, and active conflict run ID. Rows are inserted or updated on item/run/refusal/verdict/conflict writes and deleted when the item enters a terminal state (`landed`, `closed`, `resolved-elsewhere`).
 - **`active_item_faults`**: one row per currently held item (replacing full folds of `drain.item-fault`, `drain.item-fault-cleared`, and dirty `boundary.check`). Deleted on clear or terminal item transition.
 - **`heavy_proof_summary` and `control_room_rollups`**: single-row or fixed-bucket summary tables (for example, 24 hourly buckets and 7 daily buckets for efficiency metrics, plus a bounded ring of the last 50 heavy-proof durations for `HeavyProofMedianMS`).
-- **One-writer rule and rebuild path**: Every projection table is updated strictly inside the same SQLite write transaction (`store.Tx`) as its source event or state mutation (whether via Go projection helpers or SQLite triggers, settled by [`OQ-CT1`](#OQ-CT1)). No read face ever mutates a projection. If a schema upgrade or recovery leaves a projection out of sync, `tillr-store rebuild-projections` reconstructs all projections deterministically from the authoritative tables and events in one exclusive write transaction, recording a `projection_head_seq` watermark in `meta`.
+- **One-writer rule and rebuild path**: Every projection is updated strictly with its source event or state mutation using custom Go-side projection helpers or a benchmark-selected pluggable embedded library / tiny in-process TSDB engine rather than SQLite JSON triggers (settled by [`OQ-CT1`](#OQ-CT1)). No read face ever mutates a projection. If a schema upgrade or recovery leaves a projection out of sync, `tillr-store rebuild-projections` reconstructs all projections deterministically from the authoritative tables and events in one exclusive write transaction, recording a `projection_head_seq` watermark in `meta`.
 - **Degenerate inputs and failure handling**: On an empty store or zero active items, every projection returns an empty set in $O(1)$ without error. If a write transaction rolls back, the projection update rolls back atomically with the event append.
 
 ### 3.2 Mechanism 2: Cursor-based $O(\Delta)$ readers and active-set eviction
@@ -171,7 +171,7 @@ An indexed query can still scale linearly if it scans all rows of a growing kind
 - Execute each critical path (`passPlans`, `Why`, `statepartition.ReadSnapshot`, `collectIdleWorktrees`, `TillrStoreSource.ReadWindow` + `Project`, `control_room` payload, `land.Proof`) against both stores and assert:
   1. **Bounded row/entry visits**: SQLite row reads (via a read counter or `eventRowsRead`), `os.ReadDir` entry counts, and `/proc` scan counts on the Large store stay within `2x` of the Small store (and strictly $O(1)$ in historical row count).
   2. **Bounded wall-time ratio**: Median wall time on the Large store stays within `2x` of the Small store (with a generous floor such as `5ms` to avoid timer-jitter flakes).
-- Placement of the `100k`-row suite (fast pre-gate vs heavy gate) is open in [`OQ-CT5`](#OQ-CT5).
+- Per [`OQ-CT5`](#OQ-CT5), the millisecond `EXPLAIN QUERY PLAN` no-full-`SCAN` suite runs in the fast pre-gate and the `100k`-row synthetic scale-invariance suite runs in the heavy gate.
 
 ---
 
