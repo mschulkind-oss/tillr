@@ -130,13 +130,21 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    runs can read `tools/tillr-drain`'s local `../tillr-roll` replace target (`ldle1`, zero
    open-question waits).
 
-5. [Deflake drain loop tests that fail under heavy parallel load](../design/drain-parallel-loop-test-deflake.md)
+5. [Isolate `GOCACHE` under Landlock with a read-through overlay so `EACCES` cannot poison shared `modindex` entries](../design/landlock-gocache-isolation.md)
+   ([build plan](../design/landlock-gocache-isolation-plan.md)): moves shared `GoCacheDir` from
+   `ReadWrite` to `ReadOnly` in `landlock.BuildPolicy`, redirects `GOCACHE` into `<scratch>/go-cache`
+   at the `landlock-exec` boundary via `Policy.ChildEnv`, and attaches a stdlib-only
+   `tillr-gate gocache-overlay` `GOCACHEPROG` helper so Landlocked test binaries read warm shared
+   artifacts without ever writing `permission denied` `modindex` entries into `/home/agent/.cache/go-build`
+   (`lgci1`, zero open-question waits).
+
+6. [Deflake drain loop tests that fail under heavy parallel load](../design/drain-parallel-loop-test-deflake.md)
    ([build plan](../design/drain-parallel-loop-test-deflake-plan.md)): reproduces and eliminates
    the parallel `-race` timing dependence (rejected/held candidates and double-counted runs)
    across five `t.Parallel()` tests in `tools/tillr-drain/drain/` without removing parallelism,
    masking with sleeps, or relaxing `TestArchitecture` (`dpl1`, zero open-question waits).
 
-6. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+7. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
