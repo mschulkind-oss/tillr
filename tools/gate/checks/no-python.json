@@ -2,8 +2,9 @@
   "id": "no-python",
   "label": "No tracked Python files or extensionless Python shebangs",
   "command": [
-    "tools/gate/repo-gate",
-    "no-python"
+    "sh",
+    "-c",
+    "set -u\npy=$(git ls-files '*.py') || { echo 'no-python: could not judge: git ls-files failed' >&2; exit 4; }\nfail=0\nif [ -n \"$py\" ]; then\n\tprintf '%s\\n' \"$py\" | while IFS= read -r p; do\n\t\t[ -n \"$p\" ] && printf 'no-python: tracked Python file: %s\\n' \"$p\"\n\tdone\n\tfail=1\nfi\next_list=$(git ls-files -s -z | awk 'BEGIN{RS=\"\\0\"; ORS=\"\\0\"} /^100/ {sub(/^[^\\t]*\\t/, \"\"); base=$0; sub(/^.*\\//, \"\", base); sub(/^\\./, \"\", base); if (index(base, \".\") == 0) print $0}' | xargs -0 -r grep -Els '^[[:blank:]]*#!.*python') || {\n\trc=$?\n\tif [ \"$rc\" -ne 1 ] && [ \"$rc\" -ne 123 ]; then\n\t\techo 'no-python: could not judge: shebang scan failed' >&2\n\t\texit 4\n\tfi\n}\nif [ -n \"${ext_list:-}\" ]; then\n\tprintf '%s\\n' \"$ext_list\" | while IFS= read -r p; do\n\t\t[ -n \"$p\" ] && printf 'no-python: extensionless Python shebang: %s\\n' \"$p\"\n\tdone\n\tfail=1\nfi\nexit \"$fail\""
   ],
   "scope": "tree",
   "tier": "fast",
@@ -12,7 +13,7 @@
     "."
   ],
   "tools": [
-    "go",
+    "sh",
     "git"
   ]
 }
