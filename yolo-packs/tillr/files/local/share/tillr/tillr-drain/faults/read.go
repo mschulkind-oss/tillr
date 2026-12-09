@@ -68,35 +68,11 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, e
 	if err != nil {
 		return nil, err
 	}
-	dirtyRows, err := r.Query(`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 ORDER BY seq`)
+	dirtyEvents, err := readDirtyBoundaryChecks(r, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer dirtyRows.Close()
-	for dirtyRows.Next() {
-		var e event.Event
-		var ts int64
-		var objID sql.NullString
-		var rev sql.NullInt64
-		var payload string
-		if err := dirtyRows.Scan(&e.Seq, &ts, &e.Kind, &e.ObjectType, &objID, &rev, &payload); err != nil {
-			return nil, err
-		}
-		e.At = time.UnixMilli(ts).UTC()
-		if objID.Valid {
-			v := objID.String
-			e.ObjectID = &v
-		}
-		if rev.Valid {
-			v := rev.Int64
-			e.Revision = &v
-		}
-		e.Payload = json.RawMessage(payload)
-		events = append(events, e)
-	}
-	if err := dirtyRows.Err(); err != nil {
-		return nil, err
-	}
+	events = append(events, dirtyEvents...)
 	if len(events) == 0 {
 		return map[string]Hold{}, nil
 	}
@@ -121,14 +97,64 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, e
 	return resolved, nil
 }
 
+// readDirtyBoundaryChecks reads only non-clean boundary.check events after since via
+// the partial index events_boundary_dirty so clean checks are never scanned.
+func readDirtyBoundaryChecks(r *store.Reader, since int64) ([]event.Event, error) {
+	rows, err := r.Query(
+		`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events INDEXED BY events_boundary_dirty WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`,
+		since,
+	)
+	if err != nil && strings.Contains(err.Error(), "no such index") {
+		rows, err = r.Query(
+			`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`,
+			since,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []event.Event
+	for rows.Next() {
+		var e event.Event
+		var ts int64
+		var objID sql.NullString
+		var rev sql.NullInt64
+		var payload string
+		if err := rows.Scan(&e.Seq, &ts, &e.Kind, &e.ObjectType, &objID, &rev, &payload); err != nil {
+			return nil, err
+		}
+		e.At = time.UnixMilli(ts).UTC()
+		if objID.Valid {
+			v := objID.String
+			e.ObjectID = &v
+		}
+		if rev.Valid {
+			v := rev.Int64
+			e.Revision = &v
+		}
+		e.Payload = json.RawMessage(payload)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // Fold extends per-item, per-reason state with ordered events. With no supplied
 // events, read only the relevant kinds after seq, not the whole log.
 func Fold(r *store.Reader, seq int64, byItem map[string]map[string]Hold, events []event.Event) error {
 	if events == nil {
 		var err error
-		events, err = r.EventsOfKind(seq, HeldKind, "boundary.check", ClearedKind)
+		events, err = r.EventsOfKind(seq, HeldKind, ClearedKind)
 		if err != nil {
 			return err
+		}
+		dirtyEvents, err := readDirtyBoundaryChecks(r, seq)
+		if err != nil {
+			return err
+		}
+		if len(dirtyEvents) > 0 {
+			events = append(events, dirtyEvents...)
+			sort.Slice(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
 		}
 	}
 	put := func(f Hold) {

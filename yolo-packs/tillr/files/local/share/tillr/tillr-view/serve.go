@@ -1266,8 +1266,9 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	runs, _ := readRuns(r)
 	// The attempt history is the planner's, and it is read from the table rather than from
 	// the leases below: a retry is a second attempt at finished work, so a run a lease
-	// projects is not evidence the item has run before.
-	history, err := readiness.Read(r, readinessRuns(runs))
+	// projects is not evidence the item has run before. Scope to queued items so snapshot
+	// cost scales O(active_items) instead of O(total_events).
+	history, err := readiness.ReadForItems(r, readinessRuns(runs), queuedItemIDs(items))
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1278,7 +1279,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// appended. Projecting one from the other is what makes the surface agree with the
 	// lease. Measured 2026-11-14 during the first real drain: lane-1 `leased` on
 	// run-item-obs-filter-20261114T063154Z, `runs_live: 0`, `running_runs: 0`.
-	allocations, allocErr := readAllocations(r)
+	allocations, allocErr := readAllocationsFor(r, activeAllocationRunIDs(laneRows, runs))
 	if allocErr == nil {
 		runs = append(runs, liveRuns(laneRows, runs, allocations)...)
 	}

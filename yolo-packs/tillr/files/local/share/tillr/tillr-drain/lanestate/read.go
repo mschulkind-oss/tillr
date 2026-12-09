@@ -392,29 +392,35 @@ func runIDsForItems(r *store.Reader, itemIDs []string) ([]string, error) {
 			}
 			rows.Close()
 		}
-		for _, kind := range []string{"drain.started", "drain.node-advanced", "drain.graph-changed"} {
-			sArgs := make([]any, 0, 1+len(batch))
-			sArgs = append(sArgs, kind)
-			sArgs = append(sArgs, args...)
-			sRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.decision.item_id') IN (`+placeholders+`)`, sArgs...)
-			if err != nil {
-				return nil, err
-			}
-			for sRows.Next() {
-				var id sql.NullString
-				if err := sRows.Scan(&id); err != nil {
+		// Query per item with literal kind predicates and = ? so SQLite always matches
+		// the partial expression indexes events_drain_started_item, events_node_advanced_item,
+		// and events_graph_changed_item (IN (...) loses to kind indexes on un-ANALYZEd stores).
+		for _, query := range []string{
+			`SELECT object_id FROM events WHERE kind = 'drain.started' AND json_valid(payload) AND json_extract(payload,'$.decision.item_id') = ?`,
+			`SELECT object_id FROM events WHERE kind = 'drain.node-advanced' AND json_valid(payload) AND json_extract(payload,'$.decision.item_id') = ?`,
+			`SELECT object_id FROM events WHERE kind = 'drain.graph-changed' AND json_valid(payload) AND json_extract(payload,'$.decision.item_id') = ?`,
+		} {
+			for _, itemID := range batch {
+				sRows, err := r.Query(query, itemID)
+				if err != nil {
+					return nil, err
+				}
+				for sRows.Next() {
+					var id sql.NullString
+					if err := sRows.Scan(&id); err != nil {
+						sRows.Close()
+						return nil, err
+					}
+					if id.Valid {
+						add(id.String)
+					}
+				}
+				if err := sRows.Err(); err != nil {
 					sRows.Close()
 					return nil, err
 				}
-				if id.Valid {
-					add(id.String)
-				}
-			}
-			if err := sRows.Err(); err != nil {
 				sRows.Close()
-				return nil, err
 			}
-			sRows.Close()
 		}
 	}
 	return out, nil

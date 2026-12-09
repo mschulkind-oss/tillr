@@ -2,6 +2,7 @@ package readiness
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -224,6 +225,371 @@ func Read(r *store.Reader, runs []Run) (*History, error) {
 	h.obstacleHolds = obsHolds
 	h.releasedObstacles = relObs
 	return h, nil
+}
+
+// ReadForItems answers the planner's attempt history scoped to itemIDs and their runs,
+// reading events via object_id indexes so cost scales O(active_items) instead of O(total_events).
+func ReadForItems(r *store.Reader, runs []Run, itemIDs []string) (*History, error) {
+	h := &History{
+		ran:               map[string]bool{},
+		known:             map[string]bool{},
+		inProgress:        map[string]bool{},
+		retries:           map[string]retryAuthorization{},
+		judged:            map[string]bool{},
+		unjudged:          map[string]bool{},
+		latest:            map[string]string{},
+		refusals:          map[string]string{},
+		gateFailed:        map[string]bool{},
+		gatePassed:        map[string]bool{},
+		obstacleHolds:     map[string]obstacles.Hold{},
+		releasedObstacles: map[string]string{},
+	}
+	if len(itemIDs) == 0 {
+		return h, nil
+	}
+	itemSet := make(map[string]bool, len(itemIDs))
+	uniqueItems := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if id == "" || itemSet[id] {
+			continue
+		}
+		itemSet[id] = true
+		uniqueItems = append(uniqueItems, id)
+	}
+	if len(uniqueItems) == 0 {
+		return h, nil
+	}
+	seenRuns := map[string]bool{}
+	var runIDs []string
+	for _, run := range runs {
+		if run.ItemID == "" || !itemSet[run.ItemID] {
+			continue
+		}
+		h.ran[run.ItemID] = true
+		h.latest[run.ItemID] = run.RunID
+		if runUnjudged(run) {
+			h.unjudged[run.RunID] = true
+		}
+		if run.RunID != "" && !seenRuns[run.RunID] {
+			seenRuns[run.RunID] = true
+			runIDs = append(runIDs, run.RunID)
+		}
+	}
+	if err := readItemHistoryForItems(r, h, uniqueItems); err != nil {
+		return nil, err
+	}
+	verdicts, err := readGateVerdictsForRuns(r, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	for runID, verdict := range verdicts {
+		h.judged[runID] = true
+		if verdict == "fail" {
+			h.gateFailed[runID] = true
+		}
+		if verdict == "pass" || verdict == "pass-inherited" {
+			h.gatePassed[runID] = true
+		}
+	}
+	if err := readRetryAuthorizationsForItems(r, h, uniqueItems); err != nil {
+		return nil, err
+	}
+	if err := readRefusalsForRuns(r, h, runIDs); err != nil {
+		return nil, err
+	}
+	obsHolds, relObs, err := obstacles.ReadForItems(r, uniqueItems, runIDs)
+	if err != nil && !IsMissingTable(err) {
+		return nil, err
+	}
+	if obsHolds != nil {
+		h.obstacleHolds = obsHolds
+	}
+	if relObs != nil {
+		h.releasedObstacles = relObs
+	}
+	return h, nil
+}
+
+func readItemHistoryForItems(r *store.Reader, h *History, itemIDs []string) error {
+	events, err := r.EventsForObjects(0, itemIDs)
+	if err != nil {
+		if IsMissingTable(err) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range events {
+		if e.ObjectType != "item" || e.ObjectID == nil || *e.ObjectID == "" {
+			continue
+		}
+		itemID := *e.ObjectID
+		var body struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(e.Payload, &body); err != nil || body.State == "" {
+			continue
+		}
+		h.known[itemID] = true
+		if body.State == stateInProgress {
+			h.inProgress[itemID] = true
+		}
+	}
+	return nil
+}
+
+func readGateVerdictsForRuns(r *store.Reader, runIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(runIDs) == 0 {
+		return out, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := start + chunk
+		if end > len(runIDs) {
+			end = len(runIDs)
+		}
+		batch := runIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(
+			`SELECT seq, COALESCE(object_id, ''), payload FROM events WHERE object_id IN (`+placeholders+`) AND kind IN ('gate.verdict', 'drain.gate-verdict') AND object_type = 'run'`,
+			args...,
+		)
+		if err != nil {
+			if IsMissingTable(err) {
+				return out, nil
+			}
+			return nil, err
+		}
+		type verdictRow struct {
+			seq     int64
+			runID   string
+			payload string
+		}
+		var batchRows []verdictRow
+		for rows.Next() {
+			var vr verdictRow
+			if err := rows.Scan(&vr.seq, &vr.runID, &vr.payload); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			batchRows = append(batchRows, vr)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		sort.Slice(batchRows, func(i, j int) bool { return batchRows[i].seq < batchRows[j].seq })
+		for _, vr := range batchRows {
+			var body struct {
+				RunID  string `json:"run_id"`
+				Result string `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(vr.payload), &body); err != nil {
+				continue
+			}
+			runID := vr.runID
+			if runID == "" {
+				runID = body.RunID
+			}
+			if runID == "" {
+				continue
+			}
+			out[runID] = body.Result
+		}
+	}
+	return out, nil
+}
+
+func readRefusalsForRuns(r *store.Reader, h *History, runIDs []string) error {
+	if len(runIDs) == 0 {
+		return nil
+	}
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := start + chunk
+		if end > len(runIDs) {
+			end = len(runIDs)
+		}
+		batch := runIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(
+			`SELECT seq, COALESCE(object_id, ''), COALESCE(json_extract(payload, '$.step'), '') FROM events WHERE object_id IN (`+placeholders+`) AND kind = 'drain.refusal' AND object_type = 'run'`,
+			args...,
+		)
+		if err != nil {
+			if IsMissingTable(err) {
+				return nil
+			}
+			return err
+		}
+		type refusalRow struct {
+			seq   int64
+			runID string
+			step  string
+		}
+		var batchRows []refusalRow
+		for rows.Next() {
+			var rr refusalRow
+			if err := rows.Scan(&rr.seq, &rr.runID, &rr.step); err != nil {
+				rows.Close()
+				return err
+			}
+			batchRows = append(batchRows, rr)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		sort.Slice(batchRows, func(i, j int) bool { return batchRows[i].seq < batchRows[j].seq })
+		for _, rr := range batchRows {
+			if rr.runID != "" && rr.step != "" {
+				h.refusals[rr.runID] = rr.step
+			}
+		}
+	}
+	return nil
+}
+
+func readRetryAuthorizationsForItems(r *store.Reader, h *History, itemIDs []string) error {
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	type retryRow struct {
+		retryID    string
+		itemID     string
+		supersedes string
+	}
+	var retries []retryRow
+	var retryIDs []string
+	seenRetry := map[string]bool{}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(
+			`SELECT retry_id, item_id, supersedes_run_id, requested_at
+			   FROM retries WHERE item_id IN (`+placeholders+`) ORDER BY requested_at, retry_id`,
+			args...,
+		)
+		if err != nil {
+			if IsMissingTable(err) {
+				return nil
+			}
+			return err
+		}
+		for rows.Next() {
+			var (
+				retryID    string
+				itemID     string
+				supersedes string
+				requested  int64
+			)
+			if err := rows.Scan(&retryID, &itemID, &supersedes, &requested); err != nil {
+				rows.Close()
+				return err
+			}
+			retries = append(retries, retryRow{retryID: retryID, itemID: itemID, supersedes: supersedes})
+			if retryID != "" && !seenRetry[retryID] {
+				seenRetry[retryID] = true
+				retryIDs = append(retryIDs, retryID)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	if len(retries) == 0 {
+		return nil
+	}
+	acks, err := readRetryAcksForIDs(r, retryIDs)
+	if err != nil {
+		return err
+	}
+	for _, row := range retries {
+		h.retries[row.itemID] = retryAuthorization{supersedes: row.supersedes, acknowledge: acks[row.retryID]}
+	}
+	return nil
+}
+
+func readRetryAcksForIDs(r *store.Reader, retryIDs []string) (map[string]string, error) {
+	acks := map[string]string{}
+	if len(retryIDs) == 0 {
+		return acks, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(retryIDs); start += chunk {
+		end := start + chunk
+		if end > len(retryIDs) {
+			end = len(retryIDs)
+		}
+		batch := retryIDs[start:end]
+		args := make([]any, 0, len(batch)+1)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, retryAckKind)
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(
+			`SELECT seq, COALESCE(object_id, ''), payload FROM events WHERE object_id IN (`+placeholders+`) AND kind = ? AND object_type = 'retry'`,
+			args...,
+		)
+		if err != nil {
+			if IsMissingTable(err) {
+				return acks, nil
+			}
+			return nil, err
+		}
+		type ackRow struct {
+			seq     int64
+			retryID string
+			payload string
+		}
+		var batchRows []ackRow
+		for rows.Next() {
+			var ar ackRow
+			if err := rows.Scan(&ar.seq, &ar.retryID, &ar.payload); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			batchRows = append(batchRows, ar)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		sort.Slice(batchRows, func(i, j int) bool { return batchRows[i].seq < batchRows[j].seq })
+		for _, ar := range batchRows {
+			var body struct {
+				Acknowledge string `json:"acknowledge"`
+			}
+			if err := json.Unmarshal([]byte(ar.payload), &body); err != nil || body.Acknowledge == "" || ar.retryID == "" {
+				continue
+			}
+			acks[ar.retryID] = body.Acknowledge
+		}
+	}
+	return acks, nil
 }
 
 // runUnjudged answers whether a wall cut the run short. It is the two shapes ClassifyAttempt

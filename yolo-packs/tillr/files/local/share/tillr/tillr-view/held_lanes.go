@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr/store"
@@ -84,21 +83,20 @@ func readHeldByLaneForOpenItems(r *store.Reader) (map[string]lanestate.HeldLane,
 		runID  string
 	}
 	latestByItem := map[string]latestDecision{}
-	const chunk = 400
-	for start := 0; start < len(keptIDs); start += chunk {
-		end := start + chunk
-		if end > len(keptIDs) {
-			end = len(keptIDs)
+	// Query per item with literal kind predicates and = ? so SQLite always matches
+	// the partial expression indexes events_drain_started_item, events_node_advanced_item,
+	// and events_graph_changed_item.
+	queries := []string{
+		`SELECT seq, payload FROM events WHERE kind = 'drain.started' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+		`SELECT seq, payload FROM events WHERE kind = 'drain.node-advanced' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+		`SELECT seq, payload FROM events WHERE kind = 'drain.graph-changed' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+	}
+	for _, keptID := range keptIDs {
+		if keptID == "" {
+			continue
 		}
-		batch := keptIDs[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		for _, kind := range []string{"drain.started", "drain.node-advanced", "drain.graph-changed"} {
-			args := make([]any, 0, 1+len(batch))
-			args = append(args, kind)
-			for _, id := range batch {
-				args = append(args, id)
-			}
-			rows, err := r.Query(`SELECT seq, payload FROM events WHERE kind = ? AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') IN (`+placeholders+`)`, args...)
+		for _, query := range queries {
+			rows, err := r.Query(query, keptID)
 			if isMissingTable(err) {
 				return out, nil
 			}

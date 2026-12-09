@@ -156,7 +156,7 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	} else if cErr != nil && !isMissingTable(cErr) {
 		return nil, cErr
 	}
-	if d.history, err = readiness.Read(r, readinessRuns(d.runs)); err != nil {
+	if d.history, err = readiness.ReadForItems(r, readinessRuns(d.runs), queuedItemIDs(d.items)); err != nil {
 		return nil, err
 	}
 	for _, c := range d.candidates {

@@ -373,16 +373,28 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		}
 	}
 	if have["events"] {
-		if err := each(`SELECT coalesce(object_id,''), payload FROM events WHERE kind='item.conflict' ORDER BY seq`, func(rows *sql.Rows) error {
-			var objID string
-			var body []byte
-			if err := rows.Scan(&objID, &body); err != nil {
-				return err
+		if have["items"] {
+			activeIDs := make([]string, 0, len(s.Items))
+			for _, it := range s.Items {
+				if !terminalStates[it.State] {
+					activeIDs = append(activeIDs, it.ItemID)
+				}
 			}
-			recordAwaitingConflictRun(s.AwaitingConflictRuns, objID, body)
-			return nil
-		}); err != nil {
-			return Snapshot{}, err
+			if err := readAwaitingConflictRunsForItems(r, s.AwaitingConflictRuns, activeIDs); err != nil {
+				return Snapshot{}, err
+			}
+		} else {
+			if err := each(`SELECT coalesce(object_id,''), payload FROM events WHERE kind='item.conflict' ORDER BY seq`, func(rows *sql.Rows) error {
+				var objID string
+				var body []byte
+				if err := rows.Scan(&objID, &body); err != nil {
+					return err
+				}
+				recordAwaitingConflictRun(s.AwaitingConflictRuns, objID, body)
+				return nil
+			}); err != nil {
+				return Snapshot{}, err
+			}
 		}
 	}
 	return s, nil
@@ -728,19 +740,34 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	if have["events"] {
-		if err := each(`SELECT coalesce(object_id,''), payload FROM events WHERE kind='item.conflict' AND object_type='item' AND object_id IN (`+ph+`) ORDER BY seq`, func(rows *sql.Rows) error {
-			var objID string
-			var body []byte
-			if err := rows.Scan(&objID, &body); err != nil {
-				return err
-			}
-			recordAwaitingConflictRun(s.AwaitingConflictRuns, objID, body)
-			return nil
-		}, itemArgs...); err != nil {
+		if err := readAwaitingConflictRunsForItems(r, s.AwaitingConflictRuns, itemIDs); err != nil {
 			return Snapshot{}, err
 		}
 	}
 	return s, nil
+}
+
+// readAwaitingConflictRunsForItems reads only the latest item.conflict event per named item
+// via idx_events_object_kind_seq so cost scales O(active_items) instead of O(total_events).
+func readAwaitingConflictRunsForItems(r Reader, dst map[string]string, itemIDs []string) error {
+	for _, itemID := range itemIDs {
+		if itemID == "" {
+			continue
+		}
+		var body []byte
+		err := r.QueryRow(
+			`SELECT payload FROM events WHERE object_id = ? AND kind = 'item.conflict' ORDER BY seq DESC LIMIT 1`,
+			itemID,
+		).Scan(&body)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		recordAwaitingConflictRun(dst, itemID, body)
+	}
+	return nil
 }
 
 // recordAwaitingConflictRun tracks the latest item.conflict transition per item:

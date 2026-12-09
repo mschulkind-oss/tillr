@@ -862,6 +862,45 @@ func readVersionFolds(r *store.Reader) (versionFolds, error) {
 	return versionFolds{works: works, faults: faults}, nil
 }
 
+func readVersionFoldsForItems(r *store.Reader, itemIDs []string) (versionFolds, error) {
+	works, err := readPending(r)
+	if err != nil {
+		return versionFolds{}, err
+	}
+	faults, err := ReadItemFaultsForItems(r, itemIDs, pendingRunIDsForItems(works, itemIDs))
+	if err != nil {
+		return versionFolds{}, err
+	}
+	return versionFolds{works: works, faults: faults}, nil
+}
+
+func pendingRunIDsForItems(works map[string]*pendingWork, itemIDs []string) []string {
+	var runIDs []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			runIDs = append(runIDs, id)
+		}
+	}
+	for _, itemID := range itemIDs {
+		w := works[itemID]
+		if w == nil {
+			continue
+		}
+		if w.Decision.RunRequest != nil {
+			add(w.Decision.RunRequest.RunID)
+		}
+		if w.Candidate != nil {
+			add(w.Candidate.RunID)
+		}
+		for _, seg := range w.Resumes {
+			add(seg.RunID)
+		}
+	}
+	return runIDs
+}
+
 // inputVersion answers d's input version in r, folding the log for it alone. A transaction
 // that versions more than one decision reads the folds once and calls inputVersionFrom.
 func inputVersion(r *store.Reader, d Decision) (string, error) {
@@ -1354,7 +1393,13 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	heldVersions := make([]string, len(decisions))
 	postPlanRead := func(r *store.Reader) error {
 		var err error
-		folds, err = readVersionFolds(r)
+		decisionItemIDs := make([]string, 0, len(decisions))
+		for i := range decisions {
+			if decisions[i].ItemID != "" {
+				decisionItemIDs = append(decisionItemIDs, decisions[i].ItemID)
+			}
+		}
+		folds, err = readVersionFoldsForItems(r, decisionItemIDs)
 		if err != nil {
 			return err
 		}
@@ -2034,7 +2079,16 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			return err
 		}
 		works, designHistory := pending.Works, pending.ByRun
-		faults, err := ReadItemFaults(tx.Reader())
+		faultItemIDs := make([]string, 0, 1+len(p.expressAheadHeld))
+		if p.decision.ItemID != "" {
+			faultItemIDs = append(faultItemIDs, p.decision.ItemID)
+		}
+		for id := range p.expressAheadHeld {
+			if id != "" {
+				faultItemIDs = append(faultItemIDs, id)
+			}
+		}
+		faults, err := ReadItemFaultsForItems(tx.Reader(), faultItemIDs, pendingRunIDsForItems(works, faultItemIDs))
 		if err != nil {
 			return err
 		}
@@ -2232,7 +2286,13 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			if !l.nonLanding {
-				conflicts, err := item.ReadConflicts(tx.Reader())
+				var blockedIDs []string
+				for _, row := range items {
+					if row.ItemID != d.ItemID && row.State == StateBlocked {
+						blockedIDs = append(blockedIDs, row.ItemID)
+					}
+				}
+				conflicts, err := item.ReadConflictsForItems(tx.Reader(), blockedIDs)
 				if err != nil {
 					return err
 				}

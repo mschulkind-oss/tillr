@@ -3,6 +3,7 @@ package statepartition
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -430,4 +431,45 @@ func TestReadSnapshotAndForItemsAwaitingConflictRun(t *testing.T) {
 	}
 
 	check(t, true)
+}
+
+func TestReadSnapshotConflictQueryUsesCoveringIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`EXPLAIN QUERY PLAN SELECT payload FROM events WHERE object_id = ? AND kind = 'item.conflict' ORDER BY seq DESC LIMIT 1`, "item-a")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			plan = append(plan, detail)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		joined := strings.Join(plan, "; ")
+		if strings.Contains(joined, "SCAN events") {
+			t.Fatalf("query scanned events: %q", joined)
+		}
+		if !strings.Contains(joined, "USING INDEX idx_events_object_kind_seq") {
+			t.Fatalf("query plan = %q, want USING INDEX idx_events_object_kind_seq", joined)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
