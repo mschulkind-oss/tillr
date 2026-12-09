@@ -69,6 +69,8 @@ func TestGoEdgesParityRefusesUndeclaredChildGoBuild(t *testing.T) {
   "github.com/mschulkind-oss/tillr-x/e": {"builds": ["github.com/mschulkind-oss/tillr-z/pkg"]}
 }`,
 		"tools/tillr-x/go.mod":      "module github.com/mschulkind-oss/tillr-x\n",
+		"tools/tillr-y/go.mod":      "module github.com/mschulkind-oss/tillr-y\n",
+		"tools/tillr-z/go.mod":      "module github.com/mschulkind-oss/tillr-z\n",
 		"tools/tillr-x/a/a_test.go": crossBuild,
 		"tools/tillr-x/b/b_test.go": selfBuild,
 		"tools/tillr-x/c/c_test.go": strings.Replace(crossBuild, "package a", "package c", 1),
@@ -124,5 +126,23 @@ func TestGoEdgesParityHoldsForTheRepository(t *testing.T) {
 	}
 	if got, err := buildTargetFindings(root); err != nil || len(got) != 0 {
 		t.Fatalf("build target findings: %q (%v)", got, err)
+	}
+}
+
+func TestGoEdgesParityIgnoresSyntheticTestModules(t *testing.T) {
+	const syntheticBuild = "package a\nvar _ = \"TILLR_GATE_EDGE_INPUTS\"\nfunc f() {\n\tcmd := exec.Command(\"go\", \"test\", \"-C\", filepath.Join(repo, \"tools\", \"tillr-moda\", \"pkgbad\"), \".\")\n\t_ = cmd\n}\n"
+	root := writeEdgeFixture(t, map[string]string{
+		"tools/gate/go-test-edges.json": `{
+  "github.com/mschulkind-oss/tillr-x/a": {"reads": ["r"]}
+}`,
+		"tools/tillr-x/go.mod":      "module github.com/mschulkind-oss/tillr-x\n",
+		"tools/tillr-x/a/a_test.go": syntheticBuild,
+	})
+	got, err := edgeParityFindings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("findings = %q, want synthetic module ignored", got)
 	}
 }

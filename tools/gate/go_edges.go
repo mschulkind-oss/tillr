@@ -67,6 +67,14 @@ func edgeParityFindings(root string) ([]string, error) {
 	if info, err := os.Stat(filepath.Join(root, "tools", "gate", "go.mod")); err == nil && !info.IsDir() {
 		modules = append(modules, "tools/gate")
 	}
+	knownModules := make(map[string]bool, len(modules))
+	for _, mod := range modules {
+		if mod == "tools/gate" {
+			knownModules["tillr-repo-gate"] = true
+		} else {
+			knownModules[strings.TrimPrefix(mod, "tools/")] = true
+		}
+	}
 	// Collect every package directory once, then scan them concurrently: the check runs in the
 	// fast-check budget and reading every test file serially does not fit it.
 	var dirs []string
@@ -164,6 +172,10 @@ func edgeParityFindings(root string) ([]string, error) {
 			pkg = edgeModulePrefix + strings.TrimPrefix(relSlash, "tools/")
 		}
 		for _, tg := range sc.targets {
+			modName, _, _ := strings.Cut(strings.TrimPrefix(tg.importPath, edgeModulePrefix), "/")
+			if !knownModules[modName] {
+				continue
+			}
 			if !buildDeclared(edges[pkg].Builds, tg) {
 				findings = append(findings, fmt.Sprintf("%s: %s runs go build or go test on %s without declaring it in tools/gate/go-test-edges.json builds", pkg, sc.targetFile[tg.importPath], tg.importPath))
 			}
