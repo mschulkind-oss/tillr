@@ -10,9 +10,77 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var workflowToolWarmOnce sync.Once
+var (
+	workflowToolWarmOnce sync.Once
+	workflowToolTestBins []*testbin.Binary
+	workflowToolTestMu   sync.Mutex
+)
+
+func cleanupWorkflowToolTestBins() {
+	workflowToolTestMu.Lock()
+	bins := append([]*testbin.Binary(nil), workflowToolTestBins...)
+	workflowToolTestBins = nil
+	workflowToolTestMu.Unlock()
+	for _, b := range bins {
+		b.Cleanup()
+	}
+}
+
+func seedWorkflowToolCacheFromTestBin(name, moduleDir, pkg string, env []string) bool {
+	cacheDir := resolveWorkflowToolCacheDir()
+	if cacheDir == "" {
+		return false
+	}
+	moduleDirs, err := collectWorkflowModuleDirs(moduleDir)
+	if err != nil {
+		return false
+	}
+	digest, err := hashWorkflowToolSources(name, moduleDirs, env)
+	if err != nil {
+		return false
+	}
+	cachedBin := filepath.Join(cacheDir, name+"-"+digest)
+	if info, statErr := os.Stat(cachedBin); statErr == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+		return true
+	}
+	b := testbin.New(name, moduleDir, pkg)
+	workflowToolTestMu.Lock()
+	workflowToolTestBins = append(workflowToolTestBins, b)
+	workflowToolTestMu.Unlock()
+	srcBin, err := b.Resolve()
+	if err != nil {
+		return false
+	}
+	if mkErr := os.MkdirAll(cacheDir, 0o755); mkErr != nil {
+		return false
+	}
+	tmpFile, tmpErr := os.CreateTemp(cacheDir, name+"-"+digest+".tmp-*")
+	if tmpErr != nil {
+		return false
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Remove(tmpPath)
+	if err := os.Link(srcBin, tmpPath); err != nil {
+		data, rerr := os.ReadFile(srcBin)
+		if rerr != nil {
+			return false
+		}
+		if werr := os.WriteFile(tmpPath, data, 0o755); werr != nil {
+			_ = os.Remove(tmpPath)
+			return false
+		}
+	}
+	if err := os.Rename(tmpPath, cachedBin); err != nil {
+		_ = os.Remove(tmpPath)
+		return false
+	}
+	return true
+}
 
 func warmWorkflowToolBinaries(root string) {
 	workflowToolWarmOnce.Do(func() {
@@ -31,7 +99,11 @@ func warmWorkflowToolBinaries(root string) {
 				if name == "tillr-workflow-check" {
 					pkg = "./cmd/workflow-check"
 				}
-				_, _ = ensureWorkflowToolPackage(name, resolveToolModule(root, module), pkg, env, tmp)
+				modDir := resolveToolModule(root, module)
+				if seedWorkflowToolCacheFromTestBin(name, modDir, pkg, env) {
+					return
+				}
+				_, _ = ensureWorkflowToolPackage(name, modDir, pkg, env, tmp)
 			}(tool[0], tool[1])
 		}
 		wg.Wait()

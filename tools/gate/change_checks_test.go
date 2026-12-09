@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 func TestMain(m *testing.M) {
@@ -20,6 +22,8 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cleanupTestBinaries()
+	cleanupTillrGateTestBin()
+	cleanupWorkflowToolTestBins()
 	os.Exit(code)
 }
 
@@ -1074,27 +1078,22 @@ func TestDocumentsPassRestingOnWorkingTreeNotRemembered(t *testing.T) {
 
 var (
 	tillrGateBuildOnce sync.Once
+	tillrGateBin       *testbin.Binary
 	tillrGateBinPath   string
 	tillrGateBuildErr  error
 )
 
+func cleanupTillrGateTestBin() {
+	if tillrGateBin != nil {
+		tillrGateBin.Cleanup()
+	}
+}
+
 func buildTillrGateForTest(t *testing.T, root string) string {
 	t.Helper()
 	tillrGateBuildOnce.Do(func() {
-		var dir string
-		dir, tillrGateBuildErr = os.MkdirTemp("", "tillr-gate-test-*")
-		if tillrGateBuildErr != nil {
-			return
-		}
-		registerTestBinDir(dir)
-		runner := filepath.Join(dir, "tillr-gate")
-		cmd := exec.Command("go", "build", "-o", runner, ".")
-		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			tillrGateBuildErr = fmt.Errorf("build tillr-gate: %w: %s", err, out)
-			return
-		}
-		tillrGateBinPath = runner
+		tillrGateBin = testbin.New("tillr-gate", filepath.Join(root, "tools", "tillr-gate"), ".")
+		tillrGateBinPath, tillrGateBuildErr = tillrGateBin.Resolve()
 	})
 	if tillrGateBuildErr != nil {
 		t.Fatal(tillrGateBuildErr)
@@ -2596,8 +2595,13 @@ func TestDocumentsPlanningIndexExcludesScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("uvx", "vantage-check", "index", "--format", "json")
+	uvxBin := filepath.Join(f.bin, "uvx")
+	if _, err := os.Stat(uvxBin); err != nil {
+		uvxBin = "uvx"
+	}
+	cmd := exec.Command(uvxBin, "vantage-check", "index", "--format", "json")
 	cmd.Dir = f.repo
+	cmd.Env = f.env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("vantage-check index: %v: %s", err, out)

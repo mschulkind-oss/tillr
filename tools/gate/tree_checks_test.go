@@ -496,7 +496,8 @@ func TestTreeDeclarationReadingGoModuleReadsInRepoDependencies(t *testing.T) {
 
 func loadShardRunnerFlags(t *testing.T, root string) map[string]bool {
 	t.Helper()
-	cmd := exec.Command("go", "run", "-C", filepath.Join(root, "tools", "tillr-gate"), ".", "shards", "--help")
+	runner := buildTillrGateForTest(t, root)
+	cmd := exec.Command(runner, "shards", "--help")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("tillr-gate shards --help: %v: %s", err, out)
