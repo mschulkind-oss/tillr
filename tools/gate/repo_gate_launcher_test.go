@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -74,5 +75,67 @@ func TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit(t *testing.T) {
 	}
 	if info.ModTime().Before(old.Add(time.Minute)) {
 		t.Fatalf("cached binary mtime %v is still aged after a digest hit: warm path stays cold", info.ModTime())
+	}
+}
+
+func TestRepoGateLauncherSerializesConcurrentColdBuilds(t *testing.T) {
+	t.Parallel()
+	root, _ := loadTestContext(t)
+	script, err := os.ReadFile(filepath.Join(root, "tools", "gate", "repo-gate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	gateDir := filepath.Join(dir, "gate")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(gateDir, "repo-gate")
+	for path, body := range map[string]string{
+		launcher:                          string(script),
+		filepath.Join(gateDir, "go.mod"):  "module fixture\n\ngo 1.21\n",
+		filepath.Join(gateDir, "main.go"): "package main\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := filepath.Join(dir, "cache")
+	goCache := os.Getenv("GOCACHE")
+	if goCache == "" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			goCache = strings.TrimSpace(string(out))
+		}
+	}
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command(launcher)
+			env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+			if goCache != "" {
+				env = append(env, "GOCACHE="+goCache)
+			}
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				errs <- err
+				t.Logf("launcher output: %s", out)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent launcher failed: %v", err)
+	}
+	locks, err := filepath.Glob(filepath.Join(cache, "tillr", "repo-gate", "*.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(locks) != 0 {
+		t.Fatalf("leftover lock directories: %v", locks)
 	}
 }

@@ -35,7 +35,7 @@ newer_sh() {
 		[ -e "$entry" ] || continue
 		if [ -d "$entry" ]; then
 			case ${entry##*/} in
-			node_modules | dist | checks) continue ;;
+			node_modules | dist | checks | testdata) continue ;;
 			esac
 			newer_sh "$entry" && return 0
 		else
@@ -58,7 +58,7 @@ has_newer() {
 		set -- "$script_dir"
 		[ -d "$tillr_dir" ] && set -- "$@" "$tillr_dir"
 		hit=$("$find_bin" "$@" \
-			\( -name node_modules -o -name dist -o -name checks \) -prune -o \
+			\( -name node_modules -o -name dist -o -name checks -o -name testdata \) -prune -o \
 			-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
 			-newer "$ref" -print | head -n 1)
 		[ -n "$hit" ]
@@ -77,7 +77,7 @@ sources_sh() {
 			[ -e "$entry" ] || continue
 			if [ -d "$entry" ]; then
 				case ${entry##*/} in
-				node_modules | dist | checks) continue ;;
+				node_modules | dist | checks | testdata) continue ;;
 				esac
 				sources_sh "$entry"
 			else
@@ -95,7 +95,7 @@ sources() {
 		for dir in "$@"; do
 			[ -d "$dir" ] || continue
 			"$find_bin" "$dir" \
-				\( -name node_modules -o -name dist -o -name checks \) -prune -o \
+				\( -name node_modules -o -name dist -o -name checks -o -name testdata \) -prune -o \
 				-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
 				-print
 		done
@@ -120,18 +120,41 @@ if [ ! -x "$built" ]; then
 		exit 1
 	}
 	mkdir -p "$cache"
+	lock=$built.lock
 	tmp=$built.$$
-	trap 'rm -f "$tmp"' EXIT HUP INT TERM
-	(
-		cd "$script_dir"
-		CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
-	) || exit 1
-	if [ -x "$built" ]; then
-		rm -f "$tmp"
-	else
-		mv -f "$tmp" "$built"
+	held=0
+	while true; do
+		if mkdir "$lock" 2>/dev/null; then
+			held=1
+			break
+		fi
+		[ -x "$built" ] && break
+		if [ -f "$lock/pid" ]; then
+			holder=$(cat "$lock/pid" 2>/dev/null || :)
+			if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+				rm -rf "$lock" 2>/dev/null || :
+				continue
+			fi
+		fi
+		sleep 0.05 2>/dev/null || sleep 1
+	done
+	if [ "$held" -eq 1 ]; then
+		trap 'rm -f "$tmp"; rm -rf "$lock"' EXIT HUP INT TERM
+		printf '%s\n' "$$" >"$lock/pid" 2>/dev/null || :
+		if [ ! -x "$built" ]; then
+			(
+				cd "$script_dir"
+				CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
+			) || exit 1
+			if [ -x "$built" ]; then
+				rm -f "$tmp"
+			else
+				mv -f "$tmp" "$built"
+			fi
+		fi
+		rm -rf "$lock"
+		trap - EXIT HUP INT TERM
 	fi
-	trap - EXIT HUP INT TERM
 fi
 
 # Refresh the binary's mtime: a checkout makes every source newer than it, and the warm
