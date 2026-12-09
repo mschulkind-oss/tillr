@@ -86,8 +86,9 @@ func TestRunSpendRollupsAndPassSpendCarryChildShares(t *testing.T) {
 	h := newServeHarness(t)
 	perfExec(t, h, `INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_tokens,usage_cost_usd,child_runs,child_tokens,child_cost_usd,parent_read_calls,parent_search_bash_calls)
  VALUES('split','item-seed-02','lane-1','claude','exited',1,2,1000,2.0,2,300,0.5,4,7)`)
-	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT,run_id TEXT,carried_over INTEGER,usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
-	perfExec(t, h, `INSERT INTO drain_pass_spend VALUES('pass-s','split',0,1000,2.0),('pass-s','legacy',0,50,.01)`)
+	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT NOT NULL,run_id TEXT NOT NULL,carried_over INTEGER NOT NULL,settled_loop TEXT NOT NULL DEFAULT '',usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
+	perfExec(t, h, `DELETE FROM drain_pass_spend`)
+	perfExec(t, h, `INSERT INTO drain_pass_spend(pass_id,run_id,carried_over,settled_loop,usage_tokens,usage_cost_usd) VALUES('pass-s','split',0,'',1000,2.0),('pass-s','legacy',0,'',50,.01)`)
 	s, err := store.OpenRead(context.Background(), h.store)
 	if err != nil {
 		t.Fatal(err)

@@ -44,7 +44,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 	}
 	execSQL(string(schema))
 	execSQL(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words TEXT NOT NULL DEFAULT '')`)
-	execSQL(`CREATE TABLE retries (
+	execSQL(`CREATE TABLE IF NOT EXISTS retries (
 		retry_id          TEXT PRIMARY KEY,
 		item_id           TEXT NOT NULL,
 		supersedes_run_id TEXT NOT NULL,

@@ -58,8 +58,9 @@ func seedCopiedView(t *testing.T, h *serveHarness, copied bool) {
 	if !copied {
 		perfExec(t, h, `UPDATE runs SET usage_tokens=1600,usage_cost_usd=.05 WHERE run_id='copy'`)
 	}
-	perfExec(t, h, `CREATE TABLE drain_pass_spend(pass_id TEXT,run_id TEXT,carried_over INTEGER,usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
-	perfExec(t, h, `INSERT INTO drain_pass_spend SELECT 'copied-pass',run_id,0,usage_tokens,usage_cost_usd FROM runs`)
+	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT NOT NULL,run_id TEXT NOT NULL,carried_over INTEGER NOT NULL,settled_loop TEXT NOT NULL DEFAULT '',usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
+	perfExec(t, h, `DELETE FROM drain_pass_spend`)
+	perfExec(t, h, `INSERT INTO drain_pass_spend(pass_id,run_id,carried_over,settled_loop,usage_tokens,usage_cost_usd) SELECT 'copied-pass',run_id,0,'',usage_tokens,usage_cost_usd FROM runs`)
 }
 
 func TestCopiedUsageCorrectionLowersItemAndObservatoryTotals(t *testing.T) {
@@ -100,12 +101,12 @@ func TestCopiedUsagePassCorrectionMatchesOnlyInvalidatedPair(t *testing.T) {
 	bin := copiedUsageBinary(t, h)
 	perfExec(t, h, `UPDATE drain_pass_spend SET carried_over=1 WHERE run_id='copy'`)
 	// The same run can have a different historical measurement from a prior span.
-	perfExec(t, h, `INSERT INTO drain_pass_spend VALUES('copied-pass','unmatched',0,900,.02)`)
+	perfExec(t, h, `INSERT INTO drain_pass_spend(pass_id,run_id,carried_over,settled_loop,usage_tokens,usage_cost_usd) VALUES('copied-pass','unmatched',0,'',900,.02)`)
 	copiedUsageCommand(t, bin, h.store, "--apply", "--reason", "preceding report reused")
 	// A later measurement on the corrected run must not restore its copied snapshot
 	// or replace the unaffected snapshots with the latest measurement.
 	perfExec(t, h, `UPDATE runs SET usage_tokens=777,usage_cost_usd=.07 WHERE run_id='copy'`)
-	perfExec(t, h, `INSERT INTO drain_pass_spend VALUES('other-pass','copy',0,700,.01)`)
+	perfExec(t, h, `INSERT INTO drain_pass_spend(pass_id,run_id,carried_over,settled_loop,usage_tokens,usage_cost_usd) VALUES('other-pass','copy',0,'',700,.01)`)
 	s, err := store.OpenRead(context.Background(), h.store)
 	if err != nil {
 		t.Fatal(err)

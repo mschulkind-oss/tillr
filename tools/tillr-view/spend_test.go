@@ -40,8 +40,9 @@ func TestEndedRunsRemainInItemSpendAndMissingRunMakesLowerBound(t *testing.T) {
 
 func TestPassSpendSeparatesInheritedCostAndPrintsMissingCounts(t *testing.T) {
 	h := newServeHarness(t)
-	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT,run_id TEXT,carried_over INTEGER,usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
-	perfExec(t, h, `INSERT INTO drain_pass_spend VALUES('pass-2','inherited',1,1500,.03),('pass-2','missing',1,NULL,NULL),('pass-2','new',0,100,.01)`)
+	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT NOT NULL,run_id TEXT NOT NULL,carried_over INTEGER NOT NULL,settled_loop TEXT NOT NULL DEFAULT '',usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)
+	perfExec(t, h, `DELETE FROM drain_pass_spend`)
+	perfExec(t, h, `INSERT INTO drain_pass_spend(pass_id,run_id,carried_over,settled_loop,usage_tokens,usage_cost_usd) VALUES('pass-2','inherited',1,'',1500,.03),('pass-2','missing',1,'',NULL,NULL),('pass-2','new',0,'',100,.01)`)
 	s, err := store.OpenRead(context.Background(), h.store)
 	if err != nil {
 		t.Fatal(err)
