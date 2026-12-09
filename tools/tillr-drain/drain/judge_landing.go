@@ -180,6 +180,7 @@ func (l *Loop) recoverJudgePublication(ctx context.Context, c Candidate, result 
 	if err := l.bumpLandings(ctx); err != nil {
 		l.reportf("loop: settled landed %s but could not record the landing count: %v\n", c.ItemID, err)
 	}
+	l.syncPostLanding(ctx, published, published.Judge.Options.Landed, result)
 	return true, nil
 }
 

@@ -649,6 +649,10 @@ func (l *Loop) syncPostLanding(ctx context.Context, candidate Candidate, trunkAf
 	l.actors.SyncMu.Lock()
 	defer l.actors.SyncMu.Unlock()
 
+	l.mu.Lock()
+	l.syncedSHA = ""
+	l.mu.Unlock()
+
 	if ((itemSeat == "design" && !isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)) || item.IsCommentItem(candidate.ItemID)) && len(designDocs) > 0 {
 		s, err := store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
