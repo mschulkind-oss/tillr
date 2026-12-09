@@ -113,8 +113,26 @@ has_newer() {
 	newer_sh "$script_dir" || newer_sh "$tillr_dir"
 }
 
+exec_retry() {
+	target=$1
+	shift
+	attempts=0
+	while [ "$attempts" -lt 10 ]; do
+		set +e
+		( exec "$target" "$@" )
+		rc=$?
+		set -e
+		if [ "$rc" -ne 126 ]; then
+			exit "$rc"
+		fi
+		attempts=$((attempts + 1))
+		sleep 0.05 2>/dev/null || sleep 1
+	done
+	exec "$target" "$@"
+}
+
 if [ -x "$current" ] && ! has_newer; then
-	exec "$current" "$@"
+	exec_retry "$current" "$@"
 fi
 
 sources_sh() {
@@ -182,8 +200,10 @@ else
 fi
 
 built=$cache/$bin-$digest
+fresh_build=0
 
 if [ ! -x "$built" ]; then
+	fresh_build=1
 	command -v go >/dev/null 2>&1 || {
 		echo "$bin: no cached binary for $digest and no go toolchain to build it" >&2
 		exit 1
@@ -234,8 +254,11 @@ if [ ! -x "$built" ]; then
 	fi
 fi
 
-# Refresh the binary's mtime: a checkout makes every source newer than it, and the warm
-# path above compares sources against this file. Without it each run re-hashes every source.
-touch "$built" 2>/dev/null || :
+# Refresh the binary's mtime on a digest hit without opening it for writing: a checkout
+# makes every source newer than it, and the warm path above compares sources against
+# this file. Skip when freshly built so concurrent waiters do not touch a new binary.
+if [ "$fresh_build" -eq 0 ]; then
+	touch -c "$built" 2>/dev/null || :
+fi
 ln -sfn "$built" "$current"
-exec "$built" "$@"
+exec_retry "$built" "$@"
