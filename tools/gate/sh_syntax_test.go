@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,5 +68,43 @@ func TestShSyntaxFindings(t *testing.T) {
 	got, err = shSyntaxFindings(repo)
 	if err != nil || len(got) < 2 {
 		t.Fatalf("bad repo: want findings for bad and y.sh, got %v err %v", got, err)
+	}
+}
+
+func TestShSyntaxFindingsManyAndError(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	for i := 0; i < 120; i++ {
+		p := filepath.Join(repo, fmt.Sprintf("f%03d.sh", i))
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("add", ".")
+	got, err := shSyntaxFindings(repo)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("clean many: findings %v err %v", got, err)
+	}
+
+	if os.Geteuid() == 0 {
+		return
+	}
+	for i := 0; i < 120; i++ {
+		p := filepath.Join(repo, fmt.Sprintf("f%03d.sh", i))
+		if err := os.Chmod(p, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(p, 0o644)
+	}
+	if _, err := shSyntaxFindings(repo); err == nil {
+		t.Fatal("expected error for unreadable tracked files, got nil")
 	}
 }

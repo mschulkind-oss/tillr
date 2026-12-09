@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // isPOSIXShScript reports whether a tracked file is judged as POSIX sh: its
@@ -112,37 +115,93 @@ func shSyntaxFindings(root string) ([]string, error) {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
 	dash, _ := exec.LookPath("dash")
-	var findings []string
+	var paths []string
 	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
+		if len(raw) > 0 {
+			paths = append(paths, string(raw))
 		}
-		p := string(raw)
-		abs := filepath.Join(root, filepath.FromSlash(p))
-		info, err := os.Lstat(abs)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		// Only a header is read for files that cannot qualify by name.
-		head, err := readHead(abs, 256)
-		if err != nil {
-			return nil, err
-		}
-		if !isPOSIXShScript(p, head) {
-			continue
-		}
-		data, err := os.ReadFile(abs)
-		if err != nil {
-			return nil, err
-		}
-		for _, l := range ambiguousArithmetic(string(data)) {
-			findings = append(findings, fmt.Sprintf("sh-syntax: %s:%d: `$((` is not arithmetic; write `$( (cmd) 2>&1 )` or `$({ cmd; } 2>&1)`", p, l))
-		}
-		if dash != "" {
-			if o, err := exec.Command(dash, "-n", abs).CombinedOutput(); err != nil {
-				findings = append(findings, fmt.Sprintf("sh-syntax: %s: dash -n: %s", p, strings.TrimSpace(string(o))))
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if len(paths) < workers {
+		workers = len(paths)
+	}
+	if workers == 0 {
+		return nil, nil
+	}
+
+	var next atomic.Int64
+	var stop atomic.Bool
+	var mu sync.Mutex
+	var findings []string
+	var firstErr error
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var localFindings []string
+			for !stop.Load() {
+				i := int(next.Add(1) - 1)
+				if i >= len(paths) {
+					break
+				}
+				p := paths[i]
+				abs := filepath.Join(root, filepath.FromSlash(p))
+				info, err := os.Lstat(abs)
+				if err != nil || !info.Mode().IsRegular() {
+					continue
+				}
+				// Only a header is read for files that cannot qualify by name.
+				head, err := readHead(abs, 256)
+				if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					stop.Store(true)
+					return
+				}
+				if !isPOSIXShScript(p, head) {
+					continue
+				}
+				data, err := os.ReadFile(abs)
+				if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					stop.Store(true)
+					return
+				}
+				for _, l := range ambiguousArithmetic(string(data)) {
+					localFindings = append(localFindings, fmt.Sprintf("sh-syntax: %s:%d: `$((` is not arithmetic; write `$( (cmd) 2>&1 )` or `$({ cmd; } 2>&1)`", p, l))
+				}
+				if dash != "" {
+					if o, err := exec.Command(dash, "-n", abs).CombinedOutput(); err != nil {
+						localFindings = append(localFindings, fmt.Sprintf("sh-syntax: %s: dash -n: %s", p, strings.TrimSpace(string(o))))
+					}
+				}
 			}
-		}
+			if len(localFindings) > 0 {
+				mu.Lock()
+				findings = append(findings, localFindings...)
+				mu.Unlock()
+			}
+		}()
+	}
+
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	sort.Strings(findings)
 	return findings, nil

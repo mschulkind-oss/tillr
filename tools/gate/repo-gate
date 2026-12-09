@@ -16,9 +16,14 @@ tillr_dir=${script_dir%/*}/tillr
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/tillr/repo-gate
 
 standalone_format=0
+standalone_sh_syntax=0
 if [ "${1:-}" = "format" ] && [ -f "$script_dir/format.go" ] && [ -f "$script_dir/format_standalone.go" ]; then
 	standalone_format=1
 	bin=repo-format
+	shift
+elif [ "${1:-}" = "sh-syntax" ] && [ -f "$script_dir/sh_syntax.go" ] && [ -f "$script_dir/sh_syntax_standalone.go" ]; then
+	standalone_sh_syntax=1
+	bin=repo-sh-syntax
 	shift
 fi
 
@@ -63,6 +68,15 @@ has_newer() {
 			[ -n "$target" ] && ref=$target
 		fi
 		[ "$script_dir/format.go" -nt "$ref" ] || [ "$script_dir/format_standalone.go" -nt "$ref" ]
+		return $?
+	fi
+	if [ "$standalone_sh_syntax" -eq 1 ]; then
+		ref=$current
+		if command -v readlink >/dev/null 2>&1; then
+			target=$(readlink "$current" 2>/dev/null || :)
+			[ -n "$target" ] && ref=$target
+		fi
+		[ "$script_dir/sh_syntax.go" -nt "$ref" ] || [ "$script_dir/sh_syntax_standalone.go" -nt "$ref" ]
 		return $?
 	fi
 	if [ -n "$find_bin" ]; then
@@ -128,6 +142,13 @@ if [ "$standalone_format" -eq 1 ]; then
 			cat "$script_dir/format.go" "$script_dir/format_standalone.go"
 		} | sha256
 	)
+elif [ "$standalone_sh_syntax" -eq 1 ]; then
+	digest=$(
+		{
+			printf '%s\n' "$go_ver"
+			cat "$script_dir/sh_syntax.go" "$script_dir/sh_syntax_standalone.go"
+		} | sha256
+	)
 else
 	digest=$(
 		{
@@ -171,6 +192,8 @@ if [ ! -x "$built" ]; then
 				cd "$script_dir"
 				if [ "$standalone_format" -eq 1 ]; then
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags format_standalone -o "$tmp" format.go format_standalone.go
+				elif [ "$standalone_sh_syntax" -eq 1 ]; then
+					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags sh_syntax_standalone -o "$tmp" sh_syntax.go sh_syntax_standalone.go
 				else
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
 				fi
