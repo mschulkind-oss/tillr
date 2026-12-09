@@ -91,6 +91,7 @@ func ForReader(r *store.Reader) (Record, error) {
 			lc.Finished = slices.Clone(lc.Finished)
 			lc.Transitions = slices.Clone(lc.Transitions)
 			lc.CandidateCheck = slices.Clone(lc.CandidateCheck)
+			lc.DefaultCriteria = slices.Clone(lc.DefaultCriteria)
 			kinds[k] = lc
 		}
 		rec.Parsed.Kinds = kinds

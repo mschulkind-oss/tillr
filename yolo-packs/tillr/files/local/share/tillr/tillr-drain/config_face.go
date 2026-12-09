@@ -152,7 +152,8 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	ordinary := configSetting{Key: runtimeconfig.OrdinaryLanes, Value: lanes, Source: laneSource, Detail: laneDetail}
 	add(ordinary)
 	last := &out[len(out)-1]
-	last.Status = laneStatus(ctx, storePath, live, asInt(last.Value))
+	effectiveOrdinary := asInt(last.Value)
+	last.Status = laneStatus(ctx, storePath, live, effectiveOrdinary)
 
 	express := configSetting{Key: runtimeconfig.ExpressLanes, Value: int(cfg.Lanes.Express), Source: sourceBuiltinDefault}
 	if cfg.Lanes.Express > 0 {
@@ -160,6 +161,20 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	}
 	add(express)
 	out[len(out)-1].Status = settledStatus(live)
+
+	commentsMax := configSetting{
+		Key:    "comments_max_running",
+		Value:  effectiveOrdinary,
+		Source: sourceBuiltinDefault,
+		Detail: "follows ordinary_lanes",
+	}
+	if cfg.Comments != nil && cfg.Comments.MaxRunning > 0 {
+		commentsMax.Value = int(cfg.Comments.MaxRunning)
+		commentsMax.Source = sourceSettings
+		commentsMax.Detail = "[comments] max_running"
+	}
+	commentsMax.Status = settledStatus(live)
+	out = append(out, commentsMax)
 
 	polSetting := configSetting{Key: runtimeconfig.PolicyPath, Value: filepath.Join(root, "config", "tillr", "backend-policy.json"), Source: sourceBuiltinDefault}
 	ref, profileNames, _, polSource, polDetail, handled, err := resolveSettingsAndEnvRungs(root, cfg)

@@ -254,9 +254,15 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			}
 		}
 	}
-	if len(payload.Criteria) == 0 && len(d.DefaultCriteria) > 0 {
-		payload.Criteria = make([]criterion, len(d.DefaultCriteria))
-		for i, dc := range d.DefaultCriteria {
+	effectiveKind := payload.Kind
+	if effectiveKind == "" && existing {
+		if stored, _, readErr := readStoredItem(tx.Reader(), payload.ItemID); readErr == nil {
+			effectiveKind = stored.Kind
+		}
+	}
+	if defaultCriteria := d.DefaultCriteriaFor(effectiveKind); len(payload.Criteria) == 0 && len(defaultCriteria) > 0 {
+		payload.Criteria = make([]criterion, len(defaultCriteria))
+		for i, dc := range defaultCriteria {
 			payload.Criteria[i] = criterion{
 				CriterionID: dc.CriterionID,
 				Text:        dc.Text,

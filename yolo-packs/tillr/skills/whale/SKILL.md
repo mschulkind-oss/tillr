@@ -20,6 +20,7 @@ This skill holds the generic **method** for operating any `tillr` repository. Re
 - Run all commands from the repository root with `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` on `PATH`.
 - The store lives at `.tillr/state.db` — **always** read and write through the `tillr` CLI, never open SQLite directly.
 - Read the repository's own guide and `.tillr.toml` first in a new session to learn its configured lane count, backend policy path, watch-rules directory, and standing policies.
+- Before defaulting sync sources or scope when invoking `/whale`, check personal briefings (`AGENTS.md` and user instructions) for standing `/whale` sync sources, scope limits, and repository-specific operating rules.
 
 ---
 

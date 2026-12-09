@@ -160,6 +160,103 @@ func TestDefaultsAndIndependentReads(t *testing.T) {
 	}
 }
 
+func TestPerKindDefaultCriteria(t *testing.T) {
+	raw := `{
+		"definition": "mixed",
+		"version": 1,
+		"states": ["queued", "waiting", "closed", "done"],
+		"ready": "queued",
+		"blocked": "waiting",
+		"closed": "closed",
+		"finished": ["done", "closed"],
+		"transitions": [{"from": "queued", "to": "done"}],
+		"completes": "hook",
+		"hooks": {"argv": ["hook"], "names": ["complete-item"]},
+		"default_kind": "task",
+		"default_criteria": [
+			{"criterion_id": "top1", "text": "Top-level check"}
+		],
+		"kinds": {
+			"task": {
+				"default_seat": "build"
+			},
+			"finding": {
+				"default_criteria": [
+					{"criterion_id": "f1", "text": "Finding is verified"},
+					{"criterion_id": "f2", "text": "Disposition is recorded", "claim_class": "direction"}
+				]
+			},
+			"audit": {
+				"states": ["queued", "waiting", "closed", "done"],
+				"ready": "queued",
+				"blocked": "waiting",
+				"closed": "closed",
+				"finished": ["done", "closed"],
+				"transitions": [{"from": "queued", "to": "done"}],
+				"default_criteria": [
+					{"criterion_id": "a1", "text": "Audit report filed"}
+				]
+			}
+		}
+	}`
+	d, err := Read(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("Read per-kind default_criteria: %v", err)
+	}
+	wantTop := []DefaultCriterion{{CriterionID: "top1", Text: "Top-level check"}}
+	wantFinding := []DefaultCriterion{
+		{CriterionID: "f1", Text: "Finding is verified"},
+		{CriterionID: "f2", Text: "Disposition is recorded", ClaimClass: "direction"},
+	}
+	wantAudit := []DefaultCriterion{{CriterionID: "a1", Text: "Audit report filed"}}
+
+	if got := d.DefaultCriteriaFor("finding"); !reflect.DeepEqual(got, wantFinding) {
+		t.Fatalf("DefaultCriteriaFor(finding) = %+v, want %+v", got, wantFinding)
+	}
+	if got := d.DefaultCriteriaFor("audit"); !reflect.DeepEqual(got, wantAudit) {
+		t.Fatalf("DefaultCriteriaFor(audit) = %+v, want %+v", got, wantAudit)
+	}
+	if got := d.DefaultCriteriaFor("task"); !reflect.DeepEqual(got, wantTop) {
+		t.Fatalf("DefaultCriteriaFor(task) = %+v, want fallback %+v", got, wantTop)
+	}
+	if got := d.DefaultCriteriaFor(""); !reflect.DeepEqual(got, wantTop) {
+		t.Fatalf("DefaultCriteriaFor('') = %+v, want default_kind fallback %+v", got, wantTop)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "blank id",
+			body: `{"definition":"m","version":1,"states":["ready"],"ready":"ready","blocked":"ready","closed":"ready","completes":"landing","kinds":{"finding":{"default_criteria":[{"criterion_id":" ","text":"ok"}]}}}`,
+			want: "kinds.finding.default_criteria[0].criterion_id",
+		},
+		{
+			name: "blank text",
+			body: `{"definition":"m","version":1,"states":["ready"],"ready":"ready","blocked":"ready","closed":"ready","completes":"landing","kinds":{"finding":{"default_criteria":[{"criterion_id":"f1","text":"  "}]}}}`,
+			want: "kinds.finding.default_criteria[0].text",
+		},
+		{
+			name: "duplicate id",
+			body: `{"definition":"m","version":1,"states":["ready"],"ready":"ready","blocked":"ready","closed":"ready","completes":"landing","kinds":{"finding":{"default_criteria":[{"criterion_id":"f1","text":"a"},{"criterion_id":"f1","text":"b"}]}}}`,
+			want: "kinds.finding.default_criteria: duplicate",
+		},
+		{
+			name: "unknown claim_class",
+			body: `{"definition":"m","version":1,"states":["ready"],"ready":"ready","blocked":"ready","closed":"ready","completes":"landing","kinds":{"finding":{"default_criteria":[{"criterion_id":"f1","text":"a","claim_class":"magic"}]}}}`,
+			want: "kinds.finding.default_criteria[0].claim_class",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Read(strings.NewReader(tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Read(%s) = %v, want %q", tc.name, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestGitLandingAcceptsTillrLoopHooksWithoutChangingDefault(t *testing.T) {
 	d, err := GitLanding()
 	if err != nil {

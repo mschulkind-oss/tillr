@@ -1508,7 +1508,7 @@ and writes it beside the brief as `session-id`. `resume` names the id it continu
 
 An item created by `tillr item comments take` dispatches on the design seat to its
 document's desk. New build dispatches for that document wait with `design-under-comment`
-until the batch settles. `comments.max_running` (default 3) bounds occupied desks; an item
+until the batch settles. `comments.max_running` (defaults to `ordinary_lanes`) bounds occupied desks; an item
 beyond it waits with `waits on a desk`. Comment items queue after trunk fixers and ahead of
 rewrites, express and ordinary work, first in first out, and always run the
 `single-worker@v1` workflow whatever `[workflows.default]` names.

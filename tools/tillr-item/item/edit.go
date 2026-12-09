@@ -226,12 +226,12 @@ func criterionNumber(cid string) (int, bool) {
 	return n, true
 }
 
-func isStandardCriterion(hasRequestWords bool, d definition.Definition, c criterion) bool {
+func isStandardCriterion(hasRequestWords bool, d definition.Definition, kind string, c criterion) bool {
 	if hasRequestWords {
 		n, ok := criterionNumber(c.CriterionID)
 		return ok && n >= 1 && n <= len(requestCriteria)
 	}
-	for _, dc := range d.DefaultCriteria {
+	for _, dc := range d.DefaultCriteriaFor(kind) {
 		if dc.Text == c.Text {
 			return true
 		}
@@ -342,14 +342,14 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 
 	r := tx.Reader()
 	var (
-		title, task, state, rawAllowedPaths, seat, workflow string
-		expressInt, exclusiveInt, currentRev                int
-		dueAtNull, recurNull                                sql.NullInt64
+		title, task, state, kind, rawAllowedPaths, seat, workflow string
+		expressInt, exclusiveInt, currentRev                      int
+		dueAtNull, recurNull                                      sql.NullInt64
 	)
 	err = r.QueryRow(
-		`SELECT title, COALESCE(task, ''), state, COALESCE(allowed_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0)
+		`SELECT title, COALESCE(task, ''), state, COALESCE(kind, ''), COALESCE(allowed_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0)
 		 FROM items WHERE item_id = ?`, itemID,
-	).Scan(&title, &task, &state, &rawAllowedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev)
+	).Scan(&title, &task, &state, &kind, &rawAllowedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EditItemResult{}, Rejectionf("not-found", itemID, "no item %q in this store", itemID)
 	}
@@ -478,7 +478,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 			if !ok {
 				return EditItemResult{}, Rejectionf("criterion-unknown", itemID, "unknown criterion %q", cid)
 			}
-			if isStandardCriterion(hasRequestWords, d, storedCriteria[idx]) {
+			if isStandardCriterion(hasRequestWords, d, kind, storedCriteria[idx]) {
 				return EditItemResult{}, Rejectionf("criterion-standard", itemID, "criterion %s is a standard criterion and cannot be changed", cid)
 			}
 			text := strings.TrimSpace(rawText)
@@ -507,7 +507,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		var standard []EditCriterion
 		maxNum := 0
 		for i, c := range storedCriteria {
-			if isStandardCriterion(hasRequestWords, d, c) {
+			if isStandardCriterion(hasRequestWords, d, kind, c) {
 				standard = append(standard, after.Criteria[i])
 				if n, ok := criterionNumber(c.CriterionID); ok && n > maxNum {
 					maxNum = n
@@ -615,7 +615,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		}
 		var filerCriteria []string
 		for _, c := range after.Criteria {
-			if !isStandardCriterion(true, d, criterion{CriterionID: c.CriterionID, Text: c.Text}) {
+			if !isStandardCriterion(true, d, kind, criterion{CriterionID: c.CriterionID, Text: c.Text}) {
 				filerCriteria = append(filerCriteria, c.Text)
 			}
 		}

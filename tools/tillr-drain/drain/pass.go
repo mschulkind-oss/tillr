@@ -2194,7 +2194,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				// reservation does not spend another slot; competing owners and
 				// live leases on this desk were rejected above.
 				delete(held, d.LaneID)
-				if countDocumentDesks(held, nil) >= commentsMaxRunning(comments) {
+				if countDocumentDesks(held, nil) >= commentsMaxRunning(comments, ordinaryLaneCount(l.rotationLanes())) {
 					return decline("document desks are at capacity", "a document desk to become free")
 				}
 			}

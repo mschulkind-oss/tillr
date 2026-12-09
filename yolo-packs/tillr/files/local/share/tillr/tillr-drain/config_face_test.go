@@ -285,6 +285,46 @@ func TestConfigFaceShowsSeatProfilePolicyStateAndBareReset(t *testing.T) {
 	}
 }
 
+func TestConfigFaceCommentsMaxRunningFollowsOrdinaryLanesAndExplicitToml(t *testing.T) {
+	root, storePath := configFixture(t)
+
+	// Built-in default: follows ordinary_lanes (2).
+	by := configJSON(t, root, storePath)
+	if got := by["comments_max_running"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 2 {
+		t.Fatalf("default comments_max_running = %+v, want 2 from built-in default", got)
+	}
+
+	// Follows ordinary_lanes when raised via env.
+	t.Setenv("TILLR_DRAIN_LANES", "4")
+	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 4 {
+		t.Fatalf("env ordinary_lanes comments_max_running = %+v, want 4", got)
+	}
+
+	// Follows ordinary_lanes when [comments] omits max_running in .tillr.toml.
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nlanes = 5\n[comments]\npaths = [\"docs/design/\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 5 {
+		t.Fatalf("toml without max_running comments_max_running = %+v, want 5", got)
+	}
+
+	// Follows ordinary_lanes when overridden by operator scale.
+	if err := drain.Scale(context.Background(), storePath, 7); err != nil {
+		t.Fatal(err)
+	}
+	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 7 {
+		t.Fatalf("operator ordinary_lanes comments_max_running = %+v, want 7", got)
+	}
+
+	// Explicit [comments] max_running in .tillr.toml is honored over ordinary_lanes.
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nlanes = 5\n[comments]\npaths = [\"docs/design/\"]\nmax_running = 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceSettings || asInt(got.Value) != 3 {
+		t.Fatalf("explicit toml comments_max_running = %+v, want 3 from .tillr.toml", got)
+	}
+}
+
 func containsStr(haystack, needle string) bool {
 	return len(needle) == 0 || (len(haystack) >= len(needle) && (func() bool {
 		for i := 0; i+len(needle) <= len(haystack); i++ {

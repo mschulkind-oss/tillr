@@ -206,3 +206,110 @@ func TestApplyDefaultCriteriaOnNonLandingStore(t *testing.T) {
 		t.Fatalf("custom criteria overridden: %+v", got.Criteria)
 	}
 }
+
+func TestApplyPerKindDefaultCriteria(t *testing.T) {
+	ctx := context.Background()
+	charter := `{
+		"definition": "mixed",
+		"version": 1,
+		"states": ["queued", "waiting", "closed", "done"],
+		"ready": "queued",
+		"blocked": "waiting",
+		"closed": "closed",
+		"finished": ["done", "closed"],
+		"transitions": [{"from": "queued", "to": "done"}, {"from": "queued", "to": "waiting"}, {"from": "queued", "to": "closed"}],
+		"prerequisites": [],
+		"completes": "hook",
+		"default_kind": "task",
+		"default_criteria": [
+			{"criterion_id": "top1", "text": "Top-level default criterion"}
+		],
+		"kinds": {
+			"task": {
+				"default_seat": "build"
+			},
+			"finding": {
+				"default_criteria": [
+					{"criterion_id": "f1", "text": "Finding is verified"},
+					{"criterion_id": "f2", "text": "Disposition is recorded", "claim_class": "direction"}
+				]
+			}
+		},
+		"hooks": {"argv": ["hook"], "names": ["complete-item"]}
+	}`
+	s := openNonLandingStore(t, charter)
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+
+	applyRaw := func(id string, body map[string]any) []struct {
+		CriterionID string `json:"criterion_id"`
+		Text        string `json:"text"`
+		ClaimClass  string `json:"claim_class"`
+	} {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := record.Envelope{
+			RecordVersion: 1,
+			Kind:          item.RecordKind,
+			ID:            id,
+			Producer:      record.Producer{System: "tillr", Utility: "test", Version: "0.1.0"},
+			CreatedAt:     now,
+			Payload:       payload,
+		}
+		var out record.Envelope
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			out, err = item.Apply(ctx, tx, env)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Criteria []struct {
+				CriterionID string `json:"criterion_id"`
+				Text        string `json:"text"`
+				ClaimClass  string `json:"claim_class"`
+			} `json:"criteria"`
+		}
+		if err := json.Unmarshal(out.Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Criteria
+	}
+
+	// Kind with its own default_criteria takes precedence over top-level default_criteria.
+	findingCriteria := applyRaw("req-finding", map[string]any{
+		"item_id": "item-finding",
+		"title":   "Finding item",
+		"kind":    "finding",
+		"state":   "queued",
+	})
+	if len(findingCriteria) != 2 ||
+		findingCriteria[0].CriterionID != "f1" || findingCriteria[0].Text != "Finding is verified" || findingCriteria[0].ClaimClass != "verification-only" ||
+		findingCriteria[1].CriterionID != "f2" || findingCriteria[1].Text != "Disposition is recorded" || findingCriteria[1].ClaimClass != "direction" {
+		t.Fatalf("finding default criteria = %+v", findingCriteria)
+	}
+
+	// Kind omitting default_criteria falls back to top-level default_criteria.
+	taskCriteria := applyRaw("req-task", map[string]any{
+		"item_id": "item-task",
+		"title":   "Task item",
+		"kind":    "task",
+		"state":   "queued",
+	})
+	if len(taskCriteria) != 1 || taskCriteria[0].CriterionID != "top1" || taskCriteria[0].Text != "Top-level default criterion" {
+		t.Fatalf("task fallback default criteria = %+v", taskCriteria)
+	}
+
+	// Default kind (omitted kind) also falls back to top-level default_criteria when default_kind omits its own.
+	defaultKindCriteria := applyRaw("req-default-kind", map[string]any{
+		"item_id": "item-default-kind",
+		"title":   "Default kind item",
+		"state":   "queued",
+	})
+	if len(defaultKindCriteria) != 1 || defaultKindCriteria[0].CriterionID != "top1" {
+		t.Fatalf("default_kind fallback default criteria = %+v", defaultKindCriteria)
+	}
+}

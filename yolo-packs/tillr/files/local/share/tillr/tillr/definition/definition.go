@@ -85,17 +85,18 @@ func ValidIntakeSource(source string) bool {
 // Lifecycle declares one state vocabulary, its role states, finished states,
 // and allowed transitions, plus optional per-kind dispatch and candidate-check settings.
 type Lifecycle struct {
-	States                  []string     `json:"states"`
-	Ready                   string       `json:"ready"`
-	Blocked                 string       `json:"blocked"`
-	Closed                  string       `json:"closed"`
-	Finished                []string     `json:"finished"`
-	Transitions             []Transition `json:"transitions"`
-	DefaultSeat             string       `json:"default_seat,omitempty"`
-	DefaultWorkflow         string       `json:"default_workflow,omitempty"`
-	Express                 bool         `json:"express,omitempty"`
-	CandidateCheck          []string     `json:"candidate_check,omitempty"`
-	AllowsResolvedElsewhere bool         `json:"allows_resolved_elsewhere,omitempty"`
+	States                  []string           `json:"states"`
+	Ready                   string             `json:"ready"`
+	Blocked                 string             `json:"blocked"`
+	Closed                  string             `json:"closed"`
+	Finished                []string           `json:"finished"`
+	Transitions             []Transition       `json:"transitions"`
+	DefaultSeat             string             `json:"default_seat,omitempty"`
+	DefaultWorkflow         string             `json:"default_workflow,omitempty"`
+	Express                 bool               `json:"express,omitempty"`
+	CandidateCheck          []string           `json:"candidate_check,omitempty"`
+	AllowsResolvedElsewhere bool               `json:"allows_resolved_elsewhere,omitempty"`
+	DefaultCriteria         []DefaultCriterion `json:"default_criteria,omitempty"`
 }
 
 // HasState reports whether the lifecycle declares the state.
@@ -265,9 +266,20 @@ func (d Definition) LifecycleFor(kind string) (Lifecycle, bool) {
 		top.Express = lc.Express
 		top.CandidateCheck = slices.Clone(lc.CandidateCheck)
 		top.AllowsResolvedElsewhere = lc.AllowsResolvedElsewhere
+		top.DefaultCriteria = slices.Clone(lc.DefaultCriteria)
 		return top, true
 	}
 	return lc, true
+}
+
+// DefaultCriteriaFor returns the effective default criteria for kind: the kind's
+// own default_criteria when declared and non-empty, otherwise the top-level
+// default_criteria.
+func (d Definition) DefaultCriteriaFor(kind string) []DefaultCriterion {
+	if lc, ok := d.LifecycleFor(kind); ok && len(lc.DefaultCriteria) > 0 {
+		return lc.DefaultCriteria
+	}
+	return d.DefaultCriteria
 }
 
 // AllStates returns the union of all declared states across kinds (or top-level States).
@@ -656,22 +668,12 @@ func (d Definition) Validate() error {
 	if d.Retention != "keep" {
 		return fmt.Errorf("retention: only keep is supported, got %q", d.Retention)
 	}
-	seenCriteria := make(map[string]bool, len(d.DefaultCriteria))
-	for i, c := range d.DefaultCriteria {
-		if strings.TrimSpace(c.CriterionID) == "" {
-			return fmt.Errorf("default_criteria[%d].criterion_id: must be non-blank", i)
-		}
-		if strings.TrimSpace(c.Text) == "" {
-			return fmt.Errorf("default_criteria[%d].text: must be non-blank", i)
-		}
-		if seenCriteria[c.CriterionID] {
-			return fmt.Errorf("default_criteria: duplicate criterion_id %q", c.CriterionID)
-		}
-		seenCriteria[c.CriterionID] = true
-		switch c.ClaimClass {
-		case "", "verification-only", "red-gate-triage", "direction", "owner-only":
-		default:
-			return fmt.Errorf("default_criteria[%d].claim_class: unknown claim class %q", i, c.ClaimClass)
+	if err := validateDefaultCriteria("default_criteria", d.DefaultCriteria); err != nil {
+		return err
+	}
+	for _, k := range d.sortedKindNames() {
+		if err := validateDefaultCriteria("kinds."+k+".default_criteria", d.Kinds[k].DefaultCriteria); err != nil {
+			return err
 		}
 	}
 	seenPaths := map[string]bool{}
@@ -732,6 +734,28 @@ func (d Definition) Validate() error {
 	for _, name := range d.Hooks.Names {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("hooks.names: empty hook name")
+		}
+	}
+	return nil
+}
+
+func validateDefaultCriteria(prefix string, criteria []DefaultCriterion) error {
+	seenCriteria := make(map[string]bool, len(criteria))
+	for i, c := range criteria {
+		if strings.TrimSpace(c.CriterionID) == "" {
+			return fmt.Errorf("%s[%d].criterion_id: must be non-blank", prefix, i)
+		}
+		if strings.TrimSpace(c.Text) == "" {
+			return fmt.Errorf("%s[%d].text: must be non-blank", prefix, i)
+		}
+		if seenCriteria[c.CriterionID] {
+			return fmt.Errorf("%s: duplicate criterion_id %q", prefix, c.CriterionID)
+		}
+		seenCriteria[c.CriterionID] = true
+		switch c.ClaimClass {
+		case "", "verification-only", "red-gate-triage", "direction", "owner-only":
+		default:
+			return fmt.Errorf("%s[%d].claim_class: unknown claim class %q", prefix, i, c.ClaimClass)
 		}
 	}
 	return nil

@@ -38,7 +38,7 @@ func TestCommentsSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := s.Comments
-			if c == nil || c.QuietSeconds != 60 || c.PollSeconds != 15 || c.MaxRunning != 3 || c.CompactOverTokens != 40000 || c.RefreshHours != 0 {
+			if c == nil || c.QuietSeconds != 60 || c.PollSeconds != 15 || c.MaxRunning != 0 || c.CompactOverTokens != 40000 || c.RefreshHours != 0 {
 				t.Fatalf("defaults: %+v", c)
 			}
 			if len(c.Paths) != len(tc.wantPaths) {

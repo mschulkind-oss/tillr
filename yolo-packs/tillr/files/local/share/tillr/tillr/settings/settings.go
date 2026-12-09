@@ -478,7 +478,8 @@ func (c *Comments) EffectivePaths(documentFedGitLanding bool) []string {
 }
 
 // Comments configures automatic review intake. Seconds and hours are wall-clock units;
-// CompactOverTokens counts conversation tokens, and MaxRunning counts desk runs.
+// CompactOverTokens counts conversation tokens, and MaxRunning counts desk runs
+// (0 means unset, defaulting to ordinary_lanes).
 type Comments struct {
 	VantageURL        string
 	Repo              string
@@ -610,7 +611,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			continue
 		}
 		if table == "comments" {
-			s.Comments = &Comments{QuietSeconds: 60, PollSeconds: 15, MaxRunning: 3, CompactOverTokens: 40000}
+			s.Comments = &Comments{QuietSeconds: 60, PollSeconds: 15, CompactOverTokens: 40000}
 		}
 		for _, key := range keys(values) {
 			value := values[key]

@@ -218,11 +218,14 @@ func deskDocument(row ItemRow, _ *settings.Comments) string {
 	return ""
 }
 
-func commentsMaxRunning(c *settings.Comments) int64 {
+func commentsMaxRunning(c *settings.Comments, ordinaryLanes int) int64 {
 	if c != nil && c.MaxRunning > 0 {
 		return c.MaxRunning
 	}
-	return 3
+	if ordinaryLanes < 0 {
+		return 0
+	}
+	return int64(ordinaryLanes)
 }
 
 func countDocumentDesks(held, assigned map[string]bool) int64 {

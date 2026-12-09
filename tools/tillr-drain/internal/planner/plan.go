@@ -3224,7 +3224,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 				decision.DeferredBy = p.deskOwners[lane]
 				break
 			}
-			if countDocumentDesks(p.Held, p.Assigned) >= commentsMaxRunning(p.Tick.Comments) {
+			if countDocumentDesks(p.Held, p.Assigned) >= commentsMaxRunning(p.Tick.Comments, p.RunningAgentLimit) {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonDeskCapacity
 				decision.DeferredBy = doc
 				break

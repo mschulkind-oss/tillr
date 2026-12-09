@@ -249,7 +249,7 @@ func TestWritingSessionAnswersFirstComment(t *testing.T) {
 
 func TestCommentDesksOverflowExpressUpToMaxRunning(t *testing.T) {
 	f, l, _ := commentFixture(t, "")
-	l.cfg.Lanes = []string{"lane-1", "express-1"}
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "express-1"}
 	l.cfg.Comments = nil
 	for i := 0; i < 4; i++ {
 		writeForkFile(t, filepath.Join(f.root, fmt.Sprintf("docs/design/ov-%d.md", i)), "# Design\n")
@@ -268,13 +268,13 @@ func TestCommentDesksOverflowExpressUpToMaxRunning(t *testing.T) {
 		d := p.decision
 		if itemIsComment(d.ItemID) && d.Action == ActionDispatch {
 			dispatched++
-			if strings.HasPrefix(d.LaneID, "express-") || d.LaneID == "lane-1" {
+			if strings.HasPrefix(d.LaneID, "express-") || strings.HasPrefix(d.LaneID, "lane-") {
 				t.Fatalf("desk took a pool lane: %+v", d)
 			}
 		}
 	}
 	if dispatched != 3 {
-		t.Fatalf("comment desks dispatched = %d, want default max_running 3 with the express slot borrowed", dispatched)
+		t.Fatalf("comment desks dispatched = %d, want default max_running matching ordinary_lanes (3) with the express slot borrowed", dispatched)
 	}
 }
 
@@ -338,7 +338,7 @@ func TestCommentDeskBorrowsIdleExpressLaneInNamedLaneMode(t *testing.T) {
 }
 
 // Express items fill every express slot; four waiting comment documents still start
-// three desks at once (default comments.max_running) and take none of the express slots.
+// desks up to ordinary_lanes (default comments.max_running) and take none of the express slots.
 func TestCommentDesksOverflowExpressInItemWorktreeMode(t *testing.T) {
 	ids := []string{"item-exp-a", "item-exp-b"}
 	for i := 0; i < 4; i++ {
@@ -378,8 +378,8 @@ func TestCommentDesksOverflowExpressInItemWorktreeMode(t *testing.T) {
 			t.Fatalf("waiting comment desk = %+v, want hold/%s", d, ReasonDeskCapacity)
 		}
 	}
-	if desks != 3 {
-		t.Fatalf("comment desks dispatched = %d, want 3 (default comments.max_running)", desks)
+	if desks != 2 {
+		t.Fatalf("comment desks dispatched = %d, want 2 (default comments.max_running == ordinary_lanes)", desks)
 	}
 	for _, id := range []string{"item-exp-a", "item-exp-b"} {
 		if d := got[id]; d.Action == ActionDispatch {
@@ -419,5 +419,66 @@ func TestRunningCommentDeskHoldsBorrowedExpressSlot(t *testing.T) {
 	}, l.cfg.Policy)
 	if d := got["item-exp"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
 		t.Fatalf("express item = %+v, want hold/%s behind the running comment desk", d, ReasonAgentLimit)
+	}
+}
+
+func TestCommentDesksMaxRunningFollowsOrdinaryLanesAndHonorsExplicitSetting(t *testing.T) {
+	ids := make([]string, 0, 5)
+	for i := 0; i < 5; i++ {
+		ids = append(ids, fmt.Sprintf("item-comments-cap%d-1", i))
+	}
+	f, l := passFixture(t, ids...)
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	for i := 0; i < 5; i++ {
+		doc := fmt.Sprintf("docs/design/cap%d.md", i)
+		setDesignFenceAndDoc(t, f, fmt.Sprintf("item-comments-cap%d-1", i), doc, doc)
+	}
+	countDispatched := func(lanes []string, comments *settings.Comments) int {
+		t.Helper()
+		got := planDecisionByItem(t, f, Pass{
+			Now:            at.Format(time.RFC3339Nano),
+			AvailableLanes: &lanes,
+			ItemWorktrees:  true,
+			Comments:       comments,
+			Build:          l.plannerBuild(),
+		}, l.cfg.Policy)
+		dispatched := 0
+		for _, id := range ids {
+			d := got[id]
+			if d.Action == ActionDispatch {
+				dispatched++
+			} else if d.Reason != ReasonDeskCapacity {
+				t.Fatalf("waiting comment desk %s = %+v, want hold/%s", id, d, ReasonDeskCapacity)
+			}
+		}
+		return dispatched
+	}
+
+	// Default (unset) follows ordinary_lanes: 4 ordinary lanes -> 4 desks.
+	if got := countDispatched([]string{"lane-1", "lane-2", "lane-3", "lane-4"}, nil); got != 4 {
+		t.Fatalf("unset comments with 4 ordinary lanes dispatched = %d, want 4", got)
+	}
+	// Scaling ordinary_lanes to 2 lowers the default desk cap to 2.
+	if got := countDispatched([]string{"lane-1", "lane-2"}, nil); got != 2 {
+		t.Fatalf("unset comments with 2 ordinary lanes dispatched = %d, want 2", got)
+	}
+	// [comments] table without max_running in .tillr.toml still follows ordinary_lanes.
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[comments]\npaths = [\"docs/design/\"]\n")
+	cfgDefault, err := settings.Read(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countDispatched([]string{"lane-1", "lane-2", "lane-3", "lane-4"}, cfgDefault.Comments); got != 4 {
+		t.Fatalf("toml without max_running and 4 ordinary lanes dispatched = %d, want 4", got)
+	}
+	// Explicit [comments] max_running in .tillr.toml is honored regardless of ordinary_lanes.
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[comments]\npaths = [\"docs/design/\"]\nmax_running = 2\n")
+	cfgExplicit, err := settings.Read(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countDispatched([]string{"lane-1", "lane-2", "lane-3", "lane-4"}, cfgExplicit.Comments); got != 2 {
+		t.Fatalf("explicit max_running=2 with 4 ordinary lanes dispatched = %d, want 2", got)
 	}
 }
