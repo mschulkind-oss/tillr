@@ -534,6 +534,14 @@ person who did not need to be asked.
   `item-state landed`, leaving mirrored `item-design-*` items immediately dispatchable in
   `state=in-queue`, `seat=plan` (`pls1`, zero open-question waits).
 
+- [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor (TILLR-8)](../design/detached-gate-abs-paths.md)
+  ([build plan](../design/detached-gate-abs-paths-plan.md)): normalizes `--root` and resolved
+  `--store` in `loopFace` (`tools/tillr-drain/main.go`) and normalizes `gateDir`, `specPath`,
+  non-empty `detachedGateSpec` path fields, and `s.Root`-derived gate output environment paths with
+  `filepath.Abs` in `startOrAttachDetachedGate` (`tools/tillr-drain/drain/steps.go`) before
+  spawning `--tillr-gate-supervisor` with `cmd.Dir = candidate.Worktree` (`dga1`, zero
+  open-question waits).
+
 - [Prevent heavy trunk proof from self-triggering cascading quarantine commits](../design/trunk-proof-quarantine-cascade.md)
   ([build plan](../design/trunk-proof-quarantine-cascade-plan.md)): skips trunk tips carrying the
   `Tillr-Disabled-By: trunk-proof` trailer in heavy proof scheduling (`heavycadence.CheckDue`,
