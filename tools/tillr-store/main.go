@@ -116,6 +116,8 @@ func run(args []string) int {
 		env, code = trialsFace(rest)
 	case "checkpoint":
 		env, code = checkpointFace(rest)
+	case "compact":
+		env, code = compactFace(rest)
 	case "adjudicate":
 		env, code = adjudicateFace(rest)
 	default:
@@ -663,7 +665,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "init, definition, seed, check, recover, checkpoint, adjudicate, inventory, events or trials"
+const faceList = "init, definition, seed, check, recover, checkpoint, compact, adjudicate, inventory, events or trials"
 
 // helpExit is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer
