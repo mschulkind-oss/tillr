@@ -1,12 +1,13 @@
 ---
 title: "Exempt sync-design parents resolved by their own child slices from drain-resolved-elsewhere-after-run (TILLR-10) — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-09
+stage: BUILT
+stage-since: 2026-12-10
+updated: 2026-12-10
 planning-actions: none
 depends-on:
   - watch-exempt-sync-design-resolved-elsewhere.md
-summary: "Surveyed at commit ea3ece0250c2: single-commit build slice (resd1) projecting item.intake_source in tools/tillr/watch and tools/tillr-item/schema, narrowing drain-resolved-elsewhere-after-run.toml, adding targeted tests, and syncing yolo-packs/tillr, with zero open-question waits."
+summary: "Surveyed at commit ea3ece0250c2 and built on main in 9bf4e592: single-commit build slice (resd1) projecting item.intake_source in tools/tillr/watch and tools/tillr-item/schema, narrowing drain-resolved-elsewhere-after-run.toml, adding targeted tests, and syncing yolo-packs/tillr."
 ---
 
 # Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` (TILLR-10) — implementation plan
@@ -14,7 +15,7 @@ summary: "Surveyed at commit ea3ece0250c2: single-commit build slice (resd1) pro
 **Design:** [`watch-exempt-sync-design-resolved-elsewhere.md`](./watch-exempt-sync-design-resolved-elsewhere.md)
 **Tree surveyed at:** `ea3ece0250c2` (2026-12-09)
 
-Decisions [`D-RESD1`](./watch-exempt-sync-design-resolved-elsewhere.md#D-RESD1)–[`D-RESD3`](./watch-exempt-sync-design-resolved-elsewhere.md#D-RESD3) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10`), which the owner may overturn. Task `resd1` waits on zero open questions.
+Decisions [`D-RESD1`](./watch-exempt-sync-design-resolved-elsewhere.md#D-RESD1)–[`D-RESD3`](./watch-exempt-sync-design-resolved-elsewhere.md#D-RESD3) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10`), which the owner may overturn. Task `resd1` landed on `main` in `9bf4e592` (verified against `285e61c74d09`, 2026-12-10).
 
 ## Ground truth on HEAD (`ea3ece0250c2`)
 

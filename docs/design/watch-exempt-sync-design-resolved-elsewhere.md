@@ -1,16 +1,16 @@
 ---
 title: "Exempt sync-design parents resolved by their own child slices from drain-resolved-elsewhere-after-run (TILLR-10)"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-09
-updated: 2026-12-09
+stage: BUILT
+stage-since: 2026-12-10
+updated: 2026-12-10
 tags:
   - tillr
   - watch
   - alerting
   - sync-design
   - design
-summary: "Exposes item.intake_source through the source-neutral items projection in tools/tillr/watch and updates drain-resolved-elsewhere-after-run to exempt normal tillr-item/sync doc-stage completions of sync-design parent items while preserving genuine wasted-run alerts."
+summary: "Exposes item.intake_source through the source-neutral items projection in tools/tillr/watch and updates drain-resolved-elsewhere-after-run to exempt normal tillr-item/sync doc-stage completions of sync-design parent items while preserving genuine wasted-run alerts. Built on main in 9bf4e592."
 depends-on:
   - tillr-watch.md
   - tillr-queue-mirrors-designs.md
@@ -21,7 +21,7 @@ vantage:
 
 # Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` (TILLR-10)
 
-**Status:** 2026-12-09. Decided; implementation has not started. Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` lives in [`watch-exempt-sync-design-resolved-elsewhere-plan.md`](./watch-exempt-sync-design-resolved-elsewhere-plan.md).
+**Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` in [`watch-exempt-sync-design-resolved-elsewhere-plan.md`](./watch-exempt-sync-design-resolved-elsewhere-plan.md) landed in `9bf4e592`.
 
 > **In short.** Expose the existing `items.intake_source` column as `item.intake_source` in the `items` watch projection (`tools/tillr/watch` + `tools/tillr-item/schema`) and exempt `sync-design` parent items whose `resolved-elsewhere` transition is performed by `tillr-item/sync` with a `doc:` pointer from `drain-resolved-elsewhere-after-run`, while continuing to alert on genuine wasted-run `resolved-elsewhere` transitions.
 
