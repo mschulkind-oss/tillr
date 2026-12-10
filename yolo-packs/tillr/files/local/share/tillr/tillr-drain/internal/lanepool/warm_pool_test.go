@@ -3,10 +3,12 @@ package lanepool
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -667,4 +669,449 @@ func TestWarmPoolReclaimsOrphanedLinkedSlotAndRespectsContextCancel(t *testing.T
 			t.Fatalf("Acquire under full pool err = %v, want context.DeadlineExceeded", err)
 		}
 	})
+}
+
+func TestWarmPoolConcurrentAcquireNeverCollides(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	itemsRoot := filepath.Join(repo, ".tillr", "items")
+	if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:        repo,
+		LaneRoot:        itemsRoot,
+		MaxSlots:        3,
+		ReclaimInterval: 10 * time.Millisecond,
+		Getenv:          func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	const workers = 6
+	const rounds = 4
+	var mu sync.Mutex
+	activeSlots := map[string]string{} // canonical slot -> itemID
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*rounds)
+	for w := 0; w < workers; w++ {
+		w := w
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx := context.Background()
+			for r := 0; r < rounds; r++ {
+				itemID := fmt.Sprintf("item-request-%d-%d", w, r)
+				branch := "tillr/test/" + itemID
+				slot, rel, err := pool.Acquire(ctx, branch, commit1)
+				if err != nil {
+					errCh <- fmt.Errorf("%s Acquire: %w", itemID, err)
+					return
+				}
+
+				linkPath := filepath.Join(itemsRoot, itemID, "worktree")
+				if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+					rel()
+					errCh <- fmt.Errorf("%s mkdir: %w", itemID, err)
+					return
+				}
+				if err := os.Symlink(slot, linkPath); err != nil {
+					rel()
+					errCh <- fmt.Errorf("%s symlink: %w", itemID, err)
+					return
+				}
+				pool.NoteLinked(slot)
+
+				mu.Lock()
+				if prev, exists := activeSlots[slot]; exists {
+					mu.Unlock()
+					errCh <- fmt.Errorf("COLLISION: slot %s assigned concurrently to %s and %s", slot, prev, itemID)
+					return
+				}
+				activeSlots[slot] = itemID
+				mu.Unlock()
+
+				// Write an uncommitted sentinel file and verify it is not clobbered.
+				sentinel := filepath.Join(linkPath, "uncommitted-"+itemID+".txt")
+				if err := os.WriteFile(sentinel, []byte(itemID), 0o644); err != nil {
+					errCh <- fmt.Errorf("%s write sentinel: %w", itemID, err)
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+				got, err := os.ReadFile(sentinel)
+				if err != nil || string(got) != itemID {
+					errCh <- fmt.Errorf("%s sentinel clobbered: got=%q err=%v", itemID, string(got), err)
+					return
+				}
+				gotBranch, err := pool.gitOutput(ctx, linkPath, "symbolic-ref", "--short", "HEAD")
+				if err != nil || gotBranch != branch {
+					errCh <- fmt.Errorf("%s branch clobbered: got=%q want=%q err=%v", itemID, gotBranch, branch, err)
+					return
+				}
+
+				mu.Lock()
+				delete(activeSlots, slot)
+				mu.Unlock()
+
+				if err := os.Remove(linkPath); err != nil {
+					errCh <- fmt.Errorf("%s remove link: %w", itemID, err)
+					return
+				}
+				if r%2 == 0 {
+					pool.Release(ctx, slot)
+				} else {
+					rel()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+}
+
+func TestWarmPoolOrphanReclaimScansItemsAndLanesDirs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("lane-root-points-to-lanes-while-symlink-lives-in-items", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		lanesRoot := filepath.Join(repo, ".tillr", "lanes")
+		itemsRoot := filepath.Join(repo, ".tillr", "items")
+		if err := os.MkdirAll(lanesRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot:        repo,
+			LaneRoot:        lanesRoot,
+			Tier2Dir:        filepath.Join(itemsRoot, ".pool-lanes"),
+			MaxSlots:        4,
+			ReclaimInterval: 10 * time.Millisecond,
+			Getenv:          func(string) string { return "" },
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		slot0, _, err := pool.Acquire(ctx, "tillr/test/item-request-f1c7286680", commit1)
+		if err != nil {
+			t.Fatalf("Acquire item-1: %v", err)
+		}
+		link1 := filepath.Join(itemsRoot, "item-request-f1c7286680", "worktree")
+		if err := os.MkdirAll(filepath.Dir(link1), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(slot0, link1); err != nil {
+			t.Fatal(err)
+		}
+		pool.NoteLinked(slot0)
+
+		// Plant uncommitted work in item-1's worktree.
+		wipFile := filepath.Join(link1, "wip.txt")
+		if err := os.WriteFile(wipFile, []byte("item-1-wip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Second concurrent item MUST NOT reclaim slot0 even though LaneRoot is .tillr/lanes
+		// and item-1's symlink lives under .tillr/items.
+		slot1, rel1, err := pool.Acquire(ctx, "tillr/test/item-request-460423dcda", commit1)
+		if err != nil {
+			t.Fatalf("Acquire item-2: %v", err)
+		}
+		defer rel1()
+
+		if slot1 == slot0 {
+			t.Fatalf("COLLISION: item-2 acquired slot0 %q while item-1 was still linked at %s", slot0, link1)
+		}
+		data, err := os.ReadFile(wipFile)
+		if err != nil || string(data) != "item-1-wip" {
+			t.Fatalf("item-1 uncommitted work damaged: data=%q err=%v", string(data), err)
+		}
+		branch1, err := pool.gitOutput(ctx, slot0, "symbolic-ref", "--short", "HEAD")
+		if err != nil || branch1 != "tillr/test/item-request-f1c7286680" {
+			t.Fatalf("slot0 branch = %q (err=%v), want tillr/test/item-request-f1c7286680", branch1, err)
+		}
+
+		if err := os.Remove(link1); err != nil {
+			t.Fatal(err)
+		}
+		pool.Release(ctx, slot0)
+	})
+
+	t.Run("relative-lane-root-still-finds-items-symlinks", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		itemsRoot := filepath.Join(repo, ".tillr", "items")
+		if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot: repo,
+			LaneRoot: filepath.Join(".tillr", "items"),
+			Tier2Dir: filepath.Join(itemsRoot, ".pool-lanes"),
+			MaxSlots: 4,
+			Getenv:   func(string) string { return "" },
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		slot0, _, err := pool.Acquire(ctx, "tillr/test/item-rel-1", commit1)
+		if err != nil {
+			t.Fatalf("Acquire 1: %v", err)
+		}
+		link1 := filepath.Join(itemsRoot, "item-rel-1", "worktree")
+		if err := os.MkdirAll(filepath.Dir(link1), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(slot0, link1); err != nil {
+			t.Fatal(err)
+		}
+		pool.NoteLinked(slot0)
+
+		slot1, rel1, err := pool.Acquire(ctx, "tillr/test/item-rel-2", commit1)
+		if err != nil {
+			t.Fatalf("Acquire 2: %v", err)
+		}
+		defer rel1()
+		if slot1 == slot0 {
+			t.Fatalf("COLLISION with relative LaneRoot: item-2 stole slot0 %q", slot0)
+		}
+
+		_ = os.Remove(link1)
+		pool.Release(ctx, slot0)
+	})
+}
+
+func TestWarmPoolStaleReleaseCannotStealFreshlyAcquiredSlot(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	itemsRoot := filepath.Join(repo, ".tillr", "items")
+	if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:        repo,
+		LaneRoot:        itemsRoot,
+		MaxSlots:        4,
+		ReclaimInterval: 10 * time.Millisecond,
+		Getenv:          func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slotA, relA, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("Acquire A: %v", err)
+	}
+	linkA := filepath.Join(itemsRoot, "item-a", "worktree")
+	if err := os.MkdirAll(filepath.Dir(linkA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slotA, linkA); err != nil {
+		t.Fatal(err)
+	}
+	pool.NoteLinked(slotA)
+
+	// Simulate item-a's symlink being removed before item-a calls Release, and item-b
+	// immediately reclaiming + acquiring slotA (before item-b creates its symlink).
+	if err := os.Remove(linkA); err != nil {
+		t.Fatal(err)
+	}
+	slotB, relB, err := pool.Acquire(ctx, "tillr/test/item-b", commit1)
+	if err != nil {
+		t.Fatalf("Acquire B: %v", err)
+	}
+	defer relB()
+	if slotB != slotA {
+		t.Fatalf("expected item-b to reclaim %q, got %q", slotA, slotB)
+	}
+
+	// Now BOTH item-a's stale closure relA() and a direct pool.Release(ctx, slotA)
+	// arrive BEFORE item-b symlinks slotB. Neither may detach or free slotB!
+	relA()
+	pool.Release(ctx, slotA)
+
+	if !pool.IsLeased(slotB) {
+		t.Fatalf("stale Release unleased item-b's active slot %q", slotB)
+	}
+	branchB, err := pool.gitOutput(ctx, slotB, "symbolic-ref", "--short", "HEAD")
+	if err != nil || branchB != "tillr/test/item-b" {
+		t.Fatalf("stale Release detached/changed slotB branch: got %q (err=%v), want tillr/test/item-b", branchB, err)
+	}
+
+	// A concurrent item-c MUST get a different slot, not slotB.
+	slotC, relC, err := pool.Acquire(ctx, "tillr/test/item-c", commit1)
+	if err != nil {
+		t.Fatalf("Acquire C: %v", err)
+	}
+	defer relC()
+	if slotC == slotB {
+		t.Fatalf("COLLISION: item-c acquired slotB %q after stale Release from item-a", slotB)
+	}
+}
+
+func TestWarmPoolHardInvariantRefusesOrAvoidsLiveSymlinkedSlot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ReuseSlot-refuses-multi-symlink-collision", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		itemsRoot := filepath.Join(repo, ".tillr", "items")
+		if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot: repo,
+			LaneRoot: itemsRoot,
+			MaxSlots: 4,
+			Getenv:   func(string) string { return "" },
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		slot0, _, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		link1 := filepath.Join(itemsRoot, "item-1", "worktree")
+		link2 := filepath.Join(itemsRoot, "item-2", "worktree")
+		for _, l := range []string{link1, link2} {
+			if err := os.MkdirAll(filepath.Dir(l), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(slot0, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pool.NoteLinked(slot0)
+
+		wip := filepath.Join(slot0, "precious.txt")
+		if err := os.WriteFile(wip, []byte("do-not-wipe"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// ReuseSlot MUST refuse when two distinct item symlinks point to slot0.
+		err = pool.ReuseSlot(ctx, slot0, "tillr/test/item-2", commit1)
+		if !errors.Is(err, errSlotReferenced) {
+			t.Fatalf("ReuseSlot with 2 symlinks err = %v, want errSlotReferenced", err)
+		}
+		// Uncommitted work and branch must remain untouched.
+		got, readErr := os.ReadFile(wip)
+		if readErr != nil || string(got) != "do-not-wipe" {
+			t.Fatalf("slot0 wiped despite ReuseSlot refusal: data=%q err=%v", string(got), readErr)
+		}
+		branch, err := pool.gitOutput(ctx, slot0, "symbolic-ref", "--short", "HEAD")
+		if err != nil || branch != "tillr/test/item-1" {
+			t.Fatalf("slot0 branch changed despite refusal: got %q (err=%v)", branch, err)
+		}
+
+		_ = os.Remove(link1)
+		_ = os.Remove(link2)
+		pool.Release(ctx, slot0)
+	})
+
+	t.Run("prepareSlot-refuses-live-symlink-on-acquire", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		itemsRoot := filepath.Join(repo, ".tillr", "items")
+		if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot: repo,
+			LaneRoot: itemsRoot,
+			MaxSlots: 4,
+			Getenv:   func(string) string { return "" },
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		slot0, _, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		link1 := filepath.Join(itemsRoot, "item-1", "worktree")
+		if err := os.MkdirAll(filepath.Dir(link1), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(slot0, link1); err != nil {
+			t.Fatal(err)
+		}
+		wip := filepath.Join(slot0, "keep-me.txt")
+		if err := os.WriteFile(wip, []byte("intact"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Direct prepareSlot with allowSingleReferrer=false MUST refuse before
+		// running git checkout/reset/clean.
+		err = pool.prepareSlot(ctx, pool.Tier2Root(), slot0, "tillr/test/item-2", commit1, true, false)
+		if !errors.Is(err, errSlotReferenced) {
+			t.Fatalf("prepareSlot on live symlinked slot err = %v, want errSlotReferenced", err)
+		}
+		got, readErr := os.ReadFile(wip)
+		if readErr != nil || string(got) != "intact" {
+			t.Fatalf("slot0 wiped despite prepareSlot invariant: data=%q err=%v", string(got), readErr)
+		}
+
+		_ = os.Remove(link1)
+		pool.Release(ctx, slot0)
+	})
+}
+
+func TestWarmPoolCrossPoolInstanceExclusivity(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	itemsRoot := filepath.Join(repo, ".tillr", "items")
+	if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: itemsRoot,
+		MaxSlots: 4,
+		Getenv:   func(string) string { return "" },
+	}
+	pool1 := NewWarmPool(cfg)
+	pool2 := NewWarmPool(cfg)
+	defer pool1.DestroyIdle(context.Background())
+	defer pool2.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	// Pool 1 acquires slot-0 (not yet symlinked).
+	slot1, rel1, err := pool1.Acquire(ctx, "tillr/test/p1-item", commit1)
+	if err != nil {
+		t.Fatalf("pool1 Acquire: %v", err)
+	}
+	defer rel1()
+
+	// Pool 2 (simulating a second process sharing the same Tier-2 root) MUST skip
+	// slot-0 via advisory flock and acquire a distinct slot.
+	slot2, rel2, err := pool2.Acquire(ctx, "tillr/test/p2-item", commit1)
+	if err != nil {
+		t.Fatalf("pool2 Acquire: %v", err)
+	}
+	defer rel2()
+
+	if slot1 == slot2 {
+		t.Fatalf("COLLISION across WarmPool instances: both acquired %q", slot1)
+	}
+
+	// Verify lock file contains owner PID metadata.
+	lockPath := slotLockFilePath(pool1.Tier2Root(), filepath.Base(slot1))
+	meta, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("reading slot lock metadata %s: %v", lockPath, err)
+	}
+	if !strings.Contains(string(meta), fmt.Sprintf("pid=%d", os.Getpid())) {
+		t.Fatalf("slot lock metadata = %q, want pid=%d", string(meta), os.Getpid())
+	}
 }
