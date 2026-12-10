@@ -98,3 +98,81 @@ func TestItemTableReaderPreservesSQLNullVsEmptyString(t *testing.T) {
 		t.Fatalf("ListFixerItems NULL vs empty mismatch: %+v", fixers)
 	}
 }
+
+func TestItemTableReaderIntakeSourcePresentAndAbsent(t *testing.T) {
+	rd := itemTableReader{}
+
+	// Store with intake_source column.
+	dbWith, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "with.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbWith.Close()
+	_, err = dbWith.Exec(`
+		CREATE TABLE items (
+			item_id TEXT PRIMARY KEY,
+			state TEXT,
+			seat TEXT,
+			waiting_on TEXT,
+			kind TEXT,
+			intake_source TEXT,
+			updated_at INTEGER,
+			event_seq INTEGER
+		);
+		INSERT INTO items(item_id, state, seat, waiting_on, kind, intake_source, updated_at, event_seq) VALUES
+			('item-design-a', 'resolved-elsewhere', 'design', NULL, 'design', 'sync-design', 10, 1),
+			('item-null', 'in-queue', 'build', NULL, '', NULL, 20, 2);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok, err := rd.GetItem(dbWith, "item-design-a")
+	if err != nil || !ok || !got.IntakeSource.Valid || got.IntakeSource.String != "sync-design" {
+		t.Fatalf("GetItem(item-design-a) = (%+v, %v, %v), want intake_source=sync-design", got, ok, err)
+	}
+	gotNull, ok, err := rd.GetItem(dbWith, "item-null")
+	if err != nil || !ok || gotNull.IntakeSource.Valid {
+		t.Fatalf("GetItem(item-null) = (%+v, %v, %v), want NULL intake_source", gotNull, ok, err)
+	}
+	byIDs, err := rd.GetItems(dbWith, []string{"item-design-a", "item-null"})
+	if err != nil || !byIDs["item-design-a"].IntakeSource.Valid || byIDs["item-design-a"].IntakeSource.String != "sync-design" || byIDs["item-null"].IntakeSource.Valid {
+		t.Fatalf("GetItems intake_source mismatch: %+v, err=%v", byIDs, err)
+	}
+	all, err := rd.ListAllItems(dbWith)
+	if err != nil || !all["item-design-a"].IntakeSource.Valid || all["item-design-a"].IntakeSource.String != "sync-design" || all["item-null"].IntakeSource.Valid {
+		t.Fatalf("ListAllItems intake_source mismatch: %+v, err=%v", all, err)
+	}
+
+	// Older store without intake_source column.
+	dbOld, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbOld.Close()
+	_, err = dbOld.Exec(`
+		CREATE TABLE items (
+			item_id TEXT PRIMARY KEY,
+			state TEXT,
+			seat TEXT,
+			waiting_on TEXT,
+			updated_at INTEGER
+		);
+		INSERT INTO items(item_id, state, seat, waiting_on, updated_at) VALUES ('item-old', 'in-queue', 'build', NULL, 10);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRow, ok, err := rd.GetItem(dbOld, "item-old")
+	if err != nil || !ok || oldRow.IntakeSource.Valid {
+		t.Fatalf("GetItem(old) = (%+v, %v, %v), want invalid IntakeSource", oldRow, ok, err)
+	}
+	oldByIDs, err := rd.GetItems(dbOld, []string{"item-old"})
+	if err != nil || oldByIDs["item-old"].IntakeSource.Valid {
+		t.Fatalf("GetItems(old) = (%+v, %v), want invalid IntakeSource", oldByIDs, err)
+	}
+	oldAll, err := rd.ListAllItems(dbOld)
+	if err != nil || oldAll["item-old"].IntakeSource.Valid {
+		t.Fatalf("ListAllItems(old) = (%+v, %v), want invalid IntakeSource", oldAll, err)
+	}
+}

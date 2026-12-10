@@ -685,7 +685,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		cols += ", variables_json"
 	}
 	if hasSettlement {
-		cols += ", COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')"
+		cols += ", COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), COALESCE(outcome, ''), COALESCE(settled_by, '')"
 	}
 	if hasEscalated {
 		cols += ", COALESCE(escalated_to, '')"
@@ -697,7 +697,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		cols += ", COALESCE(escalation_reason, '')"
 	}
 	if hasExternal {
-		cols += ", COALESCE(outcome, ''), COALESCE(settled_by, ''), COALESCE(settled_repo, ''), COALESCE(settled_commit, ''), COALESCE(settled_ref, ''), COALESCE(settled_reason, '')"
+		cols += ", COALESCE(settled_repo, ''), COALESCE(settled_commit, ''), COALESCE(settled_ref, ''), COALESCE(settled_reason, '')"
 	}
 	if hasTriage {
 		cols += ", COALESCE(NULLIF(triage_state, ''), 'untriaged'), COALESCE(triage_outcome, ''), COALESCE(triage_outcome_kind, ''), COALESCE(triage_run_id, ''), COALESCE(triage_finding, '')"
@@ -742,7 +742,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		var until sql.NullInt64
 		var by, itemID *string
 		var rawVars sql.NullString
-		var settlement, escalated string
+		var settlement, settledOutcome, settledBy, escalated string
 		var triageState, triageOutcome, triageOutcomeKind, triageRunID, triageFinding string
 		dest := []any{&alert.ID, &alert.RuleID, &alert.Subject, &epNum, &alert.State, &alert.Severity, &opened, &alert.Observed, &by, &until}
 		if hasOccurrence {
@@ -760,7 +760,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 			dest = append(dest, &rawVars)
 		}
 		if hasSettlement {
-			dest = append(dest, &settlement)
+			dest = append(dest, &settlement, &settledOutcome, &settledBy)
 		}
 		if hasEscalated {
 			dest = append(dest, &escalated)
@@ -771,9 +771,9 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		if hasEscReason {
 			dest = append(dest, &alert.EscalationReason)
 		}
-		var ext struct{ outcome, by, repo, commit, ref, reason string }
+		var ext struct{ repo, commit, ref, reason string }
 		if hasExternal {
-			dest = append(dest, &ext.outcome, &ext.by, &ext.repo, &ext.commit, &ext.ref, &ext.reason)
+			dest = append(dest, &ext.repo, &ext.commit, &ext.ref, &ext.reason)
 		}
 		if hasTriage {
 			dest = append(dest, &triageState, &triageOutcome, &triageOutcomeKind, &triageRunID, &triageFinding)
@@ -797,9 +797,13 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		} else {
 			alert.Settlement = "uninvestigated"
 		}
-		if hasExternal && alert.Settlement == "settled" && ext.outcome == OutcomeExternalFix {
-			alert.Outcome, alert.SettledBy = ext.outcome, ext.by
-			alert.SettledRepo, alert.SettledCommit, alert.SettledRef, alert.SettledReason = ext.repo, ext.commit, ext.ref, ext.reason
+		if hasSettlement && alert.Settlement == "settled" {
+			if hasExternal && settledOutcome == OutcomeExternalFix {
+				alert.Outcome, alert.SettledBy = settledOutcome, settledBy
+				alert.SettledRepo, alert.SettledCommit, alert.SettledRef, alert.SettledReason = ext.repo, ext.commit, ext.ref, ext.reason
+			} else if settledOutcome == OutcomeNoChange {
+				alert.Outcome, alert.SettledBy = settledOutcome, settledBy
+			}
 		}
 		if alert.Settlement != "settled" {
 			unsettledAt := opened

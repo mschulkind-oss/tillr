@@ -139,6 +139,9 @@ func (s *TillrStoreSource) Project(ctx context.Context, names []string) (map[str
 					if f.value.kind.Valid {
 						entry["item.kind"] = f.value.kind.String
 					}
+					if f.value.intakeSource.Valid {
+						entry["item.intake_source"] = f.value.intakeSource.String
+					}
 					if f.value.eventSeq > 0 {
 						entry["item.event_seq"] = f.value.eventSeq
 					}
@@ -263,13 +266,14 @@ func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error
 	out := make(map[string]projectionFact[itemFacts], len(rows))
 	for id, r := range rows {
 		out[id] = projectionFact[itemFacts]{value: itemFacts{
-			id:        id,
-			exists:    true,
-			state:     r.State,
-			seat:      r.Seat,
-			waitingOn: r.WaitingOn,
-			kind:      r.Kind,
-			eventSeq:  r.EventSeq,
+			id:           id,
+			exists:       true,
+			state:        r.State,
+			seat:         r.Seat,
+			waitingOn:    r.WaitingOn,
+			kind:         r.Kind,
+			intakeSource: r.IntakeSource,
+			eventSeq:     r.EventSeq,
 		}}
 	}
 	return out, nil
@@ -371,10 +375,10 @@ func loadAllWorkflows(rd *store.Reader) (map[string]projectionFact[sql.NullStrin
 }
 
 type itemFacts struct {
-	id                           string
-	exists                       bool
-	state, seat, waitingOn, kind sql.NullString
-	eventSeq                     int64
+	id                                         string
+	exists                                     bool
+	state, seat, waitingOn, kind, intakeSource sql.NullString
+	eventSeq                                   int64
 }
 
 // storeFacts live for one snapshot, including negative lookups. A rule never
@@ -456,13 +460,14 @@ func (p *storeFacts) item(subject string) (itemFacts, error) {
 			fact.err = err
 		} else if exists {
 			fact.value = itemFacts{
-				id:        subject,
-				exists:    true,
-				state:     row.State,
-				seat:      row.Seat,
-				waitingOn: row.WaitingOn,
-				kind:      row.Kind,
-				eventSeq:  row.EventSeq,
+				id:           subject,
+				exists:       true,
+				state:        row.State,
+				seat:         row.Seat,
+				waitingOn:    row.WaitingOn,
+				kind:         row.Kind,
+				intakeSource: row.IntakeSource,
+				eventSeq:     row.EventSeq,
 			}
 		}
 		p.items[subject] = fact
@@ -751,6 +756,8 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 			column = item.waitingOn
 		case "item.kind":
 			column = item.kind
+		case "item.intake_source":
+			column = item.intakeSource
 		case "item.fixer_proved":
 			return fixerProved[op.ref]
 		case "git.ref":

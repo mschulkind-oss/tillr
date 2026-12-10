@@ -161,8 +161,8 @@ func TestSettleValidationItemVerificationAndIdempotency(t *testing.T) {
 		opts SettleOptions
 		want string
 	}{
-		{"expected outcome", SettleOptions{By: "op", Outcome: "expected", ItemID: "item-open"}, "fix-rule or fix-fault"},
-		{"silence outcome", SettleOptions{By: "op", Outcome: "silence", ItemID: "item-open"}, "fix-rule or fix-fault"},
+		{"expected outcome", SettleOptions{By: "op", Outcome: "expected", ItemID: "item-open"}, "fix-rule, fix-fault, external-fix, or no-change"},
+		{"silence outcome", SettleOptions{By: "op", Outcome: "silence", ItemID: "item-open"}, "fix-rule, fix-fault, external-fix, or no-change"},
 		{"bad link kind", SettleOptions{By: "op", Outcome: "fix-rule", ItemID: "item-open", LinkKind: "other"}, "filed or linked"},
 		{"missing item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-missing"}, "not found"},
 		{"closed item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-closed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-closed --reason <text>"},
@@ -639,4 +639,147 @@ func TestSettledAlertNotReopenedByEventsBeforeLinkedFixLanded(t *testing.T) {
 	if cause != "recurred-after-item-landed" {
 		t.Fatalf("cause = %q, want recurred-after-item-landed", cause)
 	}
+}
+
+func TestSettleNoChange(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+
+	rule := Rule{
+		ID:       "no-change-rule",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+		Delivery: Delivery{Receiver: "foreground"},
+	}
+
+	t.Run("sqlite store path", func(t *testing.T) {
+		s := watchStore(t)
+		seedItemsTable(t, s)
+		e := Evaluator{Store: s, Rules: []Rule{rule}, Clock: func() time.Time { return now }}
+		evaluateLifecycle(t, &e)
+		watchFact(t, s, now, `{"subject":"s1"}`)
+		evaluateLifecycle(t, &e)
+
+		var alertID string
+		lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='s1'`, &alertID)
+
+		// Reject missing/invalid fields and incompatible options.
+		for _, bad := range []SettleOptions{
+			{By: "", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "", Evidence: "top output"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: ""},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "unknown", Evidence: "top output"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output", ItemID: "item-1"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output", LinkKind: "filed"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output", Reason: "benign"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output", Ref: "pr#1"},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "host load", Evidence: "top output", Repo: "tillr", Commit: "abc"},
+		} {
+			if err := e.Settle(ctx, alertID, bad); err == nil {
+				t.Fatalf("Settle(%+v) = nil, want error", bad)
+			}
+		}
+
+		opts := SettleOptions{
+			By:       "op",
+			Outcome:  OutcomeNoChange,
+			Cause:    "transient host CPU burst",
+			Evidence: "vmstat showed 95% host iowait during backup",
+		}
+		if err := e.Settle(ctx, alertID, opts); err != nil {
+			t.Fatalf("Settle(no-change): %v", err)
+		}
+
+		// Verify DB columns, NULL tracking_item_id, zero alert_item_links, and event payload omitting item_id.
+		var sst, outcome, cause, evidence string
+		var trkID, linkKind sql.NullString
+		lifecycleRead(t, s, `SELECT settlement_state, outcome, investigation_cause, investigation_evidence, tracking_item_id, item_link_kind FROM alert_episodes WHERE alert_id='`+alertID+`'`, &sst, &outcome, &cause, &evidence, &trkID, &linkKind)
+		if sst != "settled" || outcome != OutcomeNoChange || cause != opts.Cause || evidence != opts.Evidence || trkID.Valid || linkKind.Valid {
+			t.Fatalf("episode = (sst=%q outcome=%q cause=%q evidence=%q trk=%+v lk=%+v)", sst, outcome, cause, evidence, trkID, linkKind)
+		}
+		var linkCount int
+		lifecycleRead(t, s, `SELECT COUNT(*) FROM alert_item_links WHERE alert_id='`+alertID+`'`, &linkCount)
+		if linkCount != 0 {
+			t.Fatalf("alert_item_links count = %d, want 0", linkCount)
+		}
+		var settledPayload string
+		lifecycleRead(t, s, `SELECT payload FROM events WHERE kind='watch.alert.settled' AND object_id='`+alertID+`'`, &settledPayload)
+		if strings.Contains(settledPayload, `"item_id"`) {
+			t.Fatalf("watch.alert.settled payload unexpectedly contains item_id: %s", settledPayload)
+		}
+
+		// Idempotent on identical retry.
+		if err := e.Settle(ctx, alertID, opts); err != nil {
+			t.Fatalf("idempotent Settle(no-change) retry: %v", err)
+		}
+		// Conflicting cause, evidence, or actor is rejected.
+		for _, conflict := range []SettleOptions{
+			{By: "other", Outcome: OutcomeNoChange, Cause: opts.Cause, Evidence: opts.Evidence},
+			{By: "op", Outcome: OutcomeNoChange, Cause: "different cause", Evidence: opts.Evidence},
+			{By: "op", Outcome: OutcomeNoChange, Cause: opts.Cause, Evidence: "different evidence"},
+		} {
+			if err := e.Settle(ctx, alertID, conflict); err == nil {
+				t.Fatalf("conflicting Settle(%+v) = nil, want error", conflict)
+			}
+		}
+
+		// Status projection populates Outcome and SettledBy for no-change.
+		st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Alerts) != 1 || st.Alerts[0].Outcome != OutcomeNoChange || st.Alerts[0].SettledBy != "op" {
+			t.Fatalf("ReadStatus alerts = %+v, want outcome=no-change settled_by=op", st.Alerts)
+		}
+	})
+
+	t.Run("in-memory source path", func(t *testing.T) {
+		src := &memoryObservationSource{}
+		sourceRule := rule
+		sourceRule.Scope = "*"
+		e := Evaluator{Source: src, Rules: []Rule{sourceRule}, Clock: func() time.Time { return now }}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+		src.append("watch-test.fact", now, map[string]any{"subject": "s2"})
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("Pending = %+v (%v)", notices, err)
+		}
+		alertID := notices[0].AlertID
+		opts := SettleOptions{
+			By:       "op",
+			Outcome:  OutcomeNoChange,
+			Cause:    "expected one-off operator action",
+			Evidence: "manual restart logged at 12:00Z",
+		}
+		if err := e.Settle(ctx, alertID, opts); err != nil {
+			t.Fatalf("Source Settle(no-change): %v", err)
+		}
+		ep := e.mem.findAlertLocked(alertID)
+		if ep.settlementState != "settled" || ep.outcome.String != OutcomeNoChange || ep.trackingItemID.Valid || ep.investigationCause.String != opts.Cause || ep.investigationEvidence.String != opts.Evidence {
+			t.Fatalf("source settled episode = (sst=%q outcome=%+v trk=%+v cause=%+v ev=%+v)", ep.settlementState, ep.outcome, ep.trackingItemID, ep.investigationCause, ep.investigationEvidence)
+		}
+		// Idempotent repeat succeeds; conflicting cause fails.
+		if err := e.Settle(ctx, alertID, opts); err != nil {
+			t.Fatalf("Source idempotent Settle(no-change): %v", err)
+		}
+		if err := e.Settle(ctx, alertID, SettleOptions{By: "op", Outcome: OutcomeNoChange, Cause: "other", Evidence: opts.Evidence}); err == nil {
+			t.Fatal("Source conflicting Settle(no-change) = nil, want error")
+		}
+		// Settled event omits item_id.
+		for _, ev := range e.mem.events {
+			if ev.kind == settledKind && ev.objectID == alertID && strings.Contains(string(ev.payload), `"item_id"`) {
+				t.Fatalf("in-memory settled payload unexpectedly contains item_id: %s", string(ev.payload))
+			}
+		}
+	})
 }

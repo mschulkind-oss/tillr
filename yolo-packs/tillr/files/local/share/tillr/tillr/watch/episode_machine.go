@@ -78,7 +78,7 @@ func (episodeHandlers) CanSettleEpisode(_ context.Context, in SettleInput) (bool
 	if strings.TrimSpace(in.By) == "" {
 		return false, nil
 	}
-	if in.Outcome != "fix-rule" && in.Outcome != "fix-fault" && in.Outcome != OutcomeExternalFix {
+	if in.Outcome != "fix-rule" && in.Outcome != "fix-fault" && in.Outcome != OutcomeExternalFix && in.Outcome != OutcomeNoChange {
 		return false, nil
 	}
 	if in.InlineInvestigate {

@@ -798,3 +798,60 @@ func TestWatchItemKindProjectionAndPerKindTerminal(t *testing.T) {
 		t.Fatalf("notices = %+v, %v", notices, err)
 	}
 }
+
+func TestItemIntakeSourceProjectionAndRuleEval(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	s := watchStore(t)
+	watchSQL(t, s, `CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT, kind TEXT, intake_source TEXT, event_seq INTEGER)`)
+	watchSQL(t, s, `INSERT INTO items(item_id, state, intake_source, event_seq) VALUES ('item-design-x', 'resolved-elsewhere', 'sync-design', 1), ('item-req-y', 'resolved-elsewhere', 'request', 2)`)
+
+	src := NewTillrStoreSource(s)
+	proj, err := src.Project(ctx, []string{"items"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemsProj, _ := proj["items"].(map[string]map[string]any)
+	if itemsProj["item-design-x"]["item.intake_source"] != "sync-design" || itemsProj["item-req-y"]["item.intake_source"] != "request" {
+		t.Fatalf("items projection item.intake_source = %+v", itemsProj)
+	}
+
+	register(t, "watch-test.fact")
+	rule := strings.NewReplacer(
+		`scope = "workflow:*"`, `scope = "core"`,
+		`"test.watch"`, `"watch-test.fact"`,
+		"[rule.when]", "projections=['items']\n[rule.when]",
+		`window = "90s"`, "window = '90s'\nkeep_on_terminal_item = true\n"+`match = 'item.state == "resolved-elsewhere" and not (item.intake_source == "sync-design")'`,
+	).Replace(validRule)
+	e := Evaluator{Store: s, Rules: watchRules(t, rule), Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"detail":{"item-id":"item-design-x"}}`)
+	watchFact(t, s, now, `{"detail":{"item-id":"item-req-y"}}`)
+	got, err := e.EvaluateRules(ctx)
+	if err != nil || len(got) != 1 || got[0].Diagnostic() != "" {
+		t.Fatalf("EvaluateRules(item.intake_source) = %+v, %v", got, err)
+	}
+	notices, err := e.Pending(ctx, "foreground")
+	if err != nil || len(notices) != 1 || notices[0].Bundle.Subject != "item-req-y" {
+		t.Fatalf("notices = %+v, err=%v, want only item-req-y", notices, err)
+	}
+
+	// Older store without intake_source column evaluates item.intake_source == "sync-design" as false.
+	sOld := watchStore(t)
+	watchSQL(t, sOld, `CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT)`)
+	watchSQL(t, sOld, `INSERT INTO items(item_id, state) VALUES ('item-old-1', 'resolved-elsewhere')`)
+	eOld := Evaluator{Store: sOld, Rules: watchRules(t, rule), Clock: func() time.Time { return now }}
+	if _, err := eOld.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, sOld, now, `{"detail":{"item-id":"item-old-1"}}`)
+	gotOld, err := eOld.EvaluateRules(ctx)
+	if err != nil || len(gotOld) != 1 || gotOld[0].Diagnostic() != "" {
+		t.Fatalf("EvaluateRules(old store) = %+v, %v", gotOld, err)
+	}
+	noticesOld, err := eOld.Pending(ctx, "foreground")
+	if err != nil || len(noticesOld) != 1 || noticesOld[0].Bundle.Subject != "item-old-1" {
+		t.Fatalf("old-store notices = %+v, err=%v, want item-old-1", noticesOld, err)
+	}
+}

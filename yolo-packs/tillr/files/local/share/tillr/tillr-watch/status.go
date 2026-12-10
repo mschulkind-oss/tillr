@@ -104,6 +104,8 @@ func renderStatus(s watch.Status, onlyUnsettled, includeResolved bool, recent ti
 				target = a.SettledRepo + "@" + a.SettledCommit
 			}
 			suffix += " outcome=" + a.Outcome + " settled_by=" + jsonString(a.SettledBy) + " external=" + jsonString(target) + " reason=" + jsonString(a.SettledReason)
+		} else if a.Outcome == watch.OutcomeNoChange {
+			suffix += " outcome=" + a.Outcome + " settled_by=" + jsonString(a.SettledBy)
 		}
 		if a.UnsettledFor != "" {
 			suffix += " unsettled_for=" + a.UnsettledFor

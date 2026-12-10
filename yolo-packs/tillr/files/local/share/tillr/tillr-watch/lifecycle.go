@@ -30,7 +30,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		f.StringVar(&evidence, "evidence", "", "concrete evidence read")
 	case "settle":
 		f.StringVar(&by, "by", "", "actor settling the alert")
-		f.StringVar(&outcome, "outcome", "", "settlement outcome (fix-rule, fix-fault or external-fix)")
+		f.StringVar(&outcome, "outcome", "", "settlement outcome (fix-rule, fix-fault, external-fix or no-change)")
 		f.StringVar(&item, "item", "", "queue item ID")
 		f.StringVar(&linkKind, "link-kind", "", "link kind (filed or linked)")
 		f.StringVar(&repo, "repo", "", "external-fix: repository holding the fix")
@@ -99,6 +99,9 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		case "investigate":
 			return "investigated", applyFailure(e.Investigate(ctx, id, by, cause, evidence))
 		default: // settle
+			if outcome == watch.OutcomeNoChange {
+				return "settled (no-change)", applyFailure(e.Settle(ctx, id, settleOpts))
+			}
 			target := item
 			if outcome == watch.OutcomeExternalFix {
 				target = settleOpts.ExternalTarget()

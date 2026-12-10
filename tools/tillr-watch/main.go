@@ -33,6 +33,7 @@ const help = `Usage:
   tillr watch investigate ID (--store PATH | --state PATH) --by ACTOR --cause TEXT --evidence TEXT
   tillr watch settle ID (--store PATH | --state PATH) --by ACTOR --outcome (fix-rule|fix-fault) --item ITEM_ID [--link-kind filed|linked] [--cause TEXT --evidence TEXT]
   tillr watch settle ID (--store PATH | --state PATH) --by ACTOR --outcome external-fix (--repo REPO --commit COMMIT | --ref TEXT) --reason TEXT [--cause TEXT --evidence TEXT]
+  tillr watch settle ID (--store PATH | --state PATH) --by ACTOR --outcome no-change --cause TEXT --evidence TEXT
   tillr watch claim-triage ID --run RUN_ID --store PATH
   tillr watch record-triage ID --run RUN_ID --outcome (filed|linked|escalated) --finding TEXT [--outcome-kind (fix-fault|fix-rule)] [--item ITEM_ID] [--escalate-to (operator-session|owner)] [--action-needed TEXT] [--question TEXT] [--option TEXT]... --store PATH
   tillr watch silence ID (--store PATH | --state PATH) --by ACTOR --item ITEM_ID --reason TEXT (--until DUR_OR_TIME | --until-change) [--cause TEXT --evidence TEXT] [--rules DIR] [--root DIR] [--no-shipped-rules]

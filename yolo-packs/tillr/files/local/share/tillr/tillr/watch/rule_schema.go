@@ -89,7 +89,7 @@ func checkProjectionOperands(k keys, r Rule, refs, proofRefs map[string]bool) {
 				}
 			case strings.HasPrefix(operand.name, "item."):
 				switch operand.name {
-				case "item.id", "item.state", "item.seat", "item.waiting_on", "item.kind":
+				case "item.id", "item.state", "item.seat", "item.waiting_on", "item.kind", "item.intake_source":
 					if r.When.GroupBy == "global" || !slices.Contains(r.Reads.Projections, "items") {
 						k.reject(expr.key, "%s requires an items projection and a non-global subject", operand.name)
 					}

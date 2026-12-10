@@ -1827,21 +1827,28 @@ func (m *memoryState) readEpisodeActionLocked(id string) (*memEpisode, episodeAc
 		settlementState = "uninvestigated"
 	}
 	return ep, episodeAction{
-		state:             ep.state,
-		fingerprint:       ep.conditionFingerprint,
-		openedSeq:         ep.openedSeq,
-		lastObservedSeq:   ep.lastObservedSeq,
-		ackedBy:           ep.ackedBy,
-		ackedNote:         ep.ackedNote,
-		trackingItemID:    ep.trackingItemID,
-		trackedLagPair:    ep.trackedLagPair,
-		settlementState:   settlementState,
-		outcome:           ep.outcome,
-		settledBy:         ep.settledBy,
-		hasTrackingCol:    true,
-		hasLagPairCol:     true,
-		hasAckCols:        true,
-		hasSettlementCols: true,
+		state:                 ep.state,
+		fingerprint:           ep.conditionFingerprint,
+		openedSeq:             ep.openedSeq,
+		lastObservedSeq:       ep.lastObservedSeq,
+		ackedBy:               ep.ackedBy,
+		ackedNote:             ep.ackedNote,
+		trackingItemID:        ep.trackingItemID,
+		trackedLagPair:        ep.trackedLagPair,
+		settlementState:       settlementState,
+		outcome:               ep.outcome,
+		settledBy:             ep.settledBy,
+		investigationCause:    ep.investigationCause,
+		investigationEvidence: ep.investigationEvidence,
+		settledRepo:           ep.settledRepo,
+		settledCommit:         ep.settledCommit,
+		settledRef:            ep.settledRef,
+		settledReason:         ep.settledReason,
+		hasExternalCols:       true,
+		hasTrackingCol:        true,
+		hasLagPairCol:         true,
+		hasAckCols:            true,
+		hasSettlementCols:     true,
 		payload: map[string]any{
 			"alert_id": id, "rule_id": ep.ruleID, "subject_key": ep.subjectKey, "severity": ep.severity,
 		},
@@ -1923,8 +1930,18 @@ func (m *memoryState) settle(id string, now time.Time, change func(*memEpisode, 
 		"severity":    ep.severity,
 		"by":          opts.By,
 		"outcome":     opts.Outcome,
-		"item_id":     opts.ItemID,
 		"settled_seq": ep.settledSeq.Int64,
+	}
+	if opts.Outcome == OutcomeExternalFix {
+		body["reason"] = opts.Reason
+		if opts.Ref != "" {
+			body["ref"] = opts.Ref
+		} else {
+			body["repo"] = opts.Repo
+			body["commit"] = opts.Commit
+		}
+	} else if opts.Outcome != OutcomeNoChange {
+		body["item_id"] = opts.ItemID
 	}
 	if opts.LinkKind != "" {
 		body["link_kind"] = opts.LinkKind

@@ -8,6 +8,14 @@
 # item.state == "resolved-elsewhere") after a worker run was already allocated
 # for it (run.allocate) within 24 hours. Keep the episode open on the
 # terminal item (keep_on_terminal_item = true) and attach no automatic remedy.
+#
+# Exemptions:
+# - Normal sync-design doc-stage completion (TILLR-10): a sync-design parent
+#   (item.intake_source == "sync-design") resolved by tillr-item/sync with a
+#   doc: pointer after its own child slices stamped the design doc BUILT/DONE.
+# - Pre-dispatch fixer proof (TILLR-28): a trunk fixer resolved as
+#   resolved-elsewhere with drain.fixer-proved (where pre-dispatch verification
+#   proved the trunk green after run.allocate without spawning a worker).
 
 [[rule]]
 id = "drain-resolved-elsewhere-after-run"
@@ -15,14 +23,15 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["run.allocate", "item.update"]
+events = ["run.allocate", "item.update", "drain.fixer-proved"]
 projections = ["items"]
 
 [rule.when]
-group_by = "item_id"
+group_by = { any = ["item_id", "fixer_item", "object_id"] }
 pattern = "predicate_match"
 after = 'event.kind == "run.allocate"'
-match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and item.state == "resolved-elsewhere"'
+match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and item.state == "resolved-elsewhere" and not (item.intake_source == "sync-design" and event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:")'
+clear_when = 'event.kind == "drain.fixer-proved"'
 window = "24h"
 keep_on_terminal_item = true
 

@@ -31,10 +31,11 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "triage" ||
 		len(rule.Delivery.AlsoNotify) != 0 ||
-		!slices.Equal(rule.Reads.Events, []string{wire.AllocateKind, wire.UpdateKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.AllocateKind, wire.UpdateKind, wire.FixerProvedKind}) ||
 		!slices.Equal(rule.Reads.Projections, []string{"items"}) ||
-		rule.When.GroupBy != "item_id" ||
+		!slices.Equal(rule.When.GroupByAny, []string{"item_id", "fixer_item", "object_id"}) ||
 		rule.When.Pattern != watch.PredicateMatch ||
+		rule.When.ClearWhen == nil ||
 		rule.When.Window != 24*time.Hour ||
 		!rule.When.KeepOnTerminalItem {
 		t.Fatalf("unexpected %s configuration: %+v", ruleID, rule)
@@ -45,14 +46,54 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}
 	}
 
-	seedItem := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state string, at time.Time) {
+	seedItemWithSource := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state, intakeSource string, at time.Time) {
 		t.Helper()
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			var hasCol bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasCol); err != nil {
+				return err
+			}
+			if !hasCol {
+				if _, err := tx.Exec(`ALTER TABLE items ADD COLUMN intake_source TEXT NOT NULL DEFAULT ''`); err != nil {
+					return err
+				}
+			}
 			_, err := tx.Exec(
-				`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, ?, ?)
-				 ON CONFLICT(item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
-				itemID, itemID, state, at.UnixMilli(),
+				`INSERT INTO items (item_id, title, state, intake_source, updated_at) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(item_id) DO UPDATE SET state = excluded.state, intake_source = CASE WHEN excluded.intake_source != '' THEN excluded.intake_source ELSE items.intake_source END, updated_at = excluded.updated_at`,
+				itemID, itemID, state, intakeSource, at.UnixMilli(),
 			)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seedItem := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state string, at time.Time) {
+		t.Helper()
+		seedItemWithSource(ctx, t, st, itemID, state, "", at)
+	}
+
+	appendFixerProved := func(ctx context.Context, t *testing.T, st *store.Store, fixerID, green string, at time.Time) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"fixer_item": fixerID,
+			"green":      green,
+			"proved_at":  at.UTC().Format(time.RFC3339),
+			"checks":     []string{"lint-ci"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := fixerID
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       wire.FixerProvedKind,
+				ObjectType: "run",
+				ObjectID:   &id,
+				At:         at,
+				Payload:    body,
+			})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -88,7 +129,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}
 	}
 
-	appendItemUpdate := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state, resolvesVia, reason string, at time.Time) {
+	appendItemUpdateBy := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state, resolvesVia, reason, by string, at time.Time) {
 		t.Helper()
 		seedItem(ctx, t, st, itemID, state, at)
 		payload := map[string]any{
@@ -102,7 +143,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}
 		if reason != "" {
 			payload["lifecycle_reason"] = reason
-			payload["lifecycle_by"] = "tillr-drain"
+			payload["lifecycle_by"] = by
 			payload["lifecycle_action"] = "state"
 		}
 		body, err := json.Marshal(payload)
@@ -122,6 +163,11 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	appendItemUpdate := func(ctx context.Context, t *testing.T, st *store.Store, itemID, state, resolvesVia, reason string, at time.Time) {
+		t.Helper()
+		appendItemUpdateBy(ctx, t, st, itemID, state, resolvesVia, reason, "tillr-drain", at)
 	}
 
 	t0 := time.Date(2026, 11, 23, 17, 35, 0, 0, time.UTC)
@@ -246,6 +292,90 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}
 		if len(notices) != 0 {
 			t.Fatalf("unexpected alerts: %+v", notices)
+		}
+	})
+
+	t.Run("TILLR-10 sync-design parent resolved by tillr-item/sync doc pointer stays quiet while boundary cases alert", func(t *testing.T) {
+		ctx, st, e, now := newHarness(t, []watch.Rule{rule})
+
+		// Exempt: sync-design parent with prior design run, resolved by tillr-item/sync via doc: pointer.
+		const syncDesignID = "item-design-design-price-model"
+		seedItemWithSource(ctx, t, st, syncDesignID, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-design-price-model-a1-n1", syncDesignID, "lane-1", "design", t0.Add(time.Minute))
+		appendItemUpdateBy(ctx, t, st, syncDesignID, "resolved-elsewhere", "doc:docs/design/price-model.md", "design stage reached built", "tillr-item/sync", t0.Add(2*time.Minute))
+
+		// Must still alert: sync-design item resolved by a non-sync actor.
+		const syncDesignByDrain = "item-design-by-drain"
+		seedItemWithSource(ctx, t, st, syncDesignByDrain, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-by-drain-a1-n1", syncDesignByDrain, "lane-2", "design", t0.Add(3*time.Minute))
+		appendItemUpdateBy(ctx, t, st, syncDesignByDrain, "resolved-elsewhere", "doc:docs/design/other.md", "resolved by drain", "tillr-drain", t0.Add(4*time.Minute))
+
+		// Must still alert: sync-design item resolved via commit: pointer.
+		const syncDesignByCommit = "item-design-by-commit"
+		seedItemWithSource(ctx, t, st, syncDesignByCommit, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-by-commit-a1-n1", syncDesignByCommit, "lane-3", "design", t0.Add(5*time.Minute))
+		appendItemUpdateBy(ctx, t, st, syncDesignByCommit, "resolved-elsewhere", "commit:abc1234", "design stage reached built", "tillr-item/sync", t0.Add(6*time.Minute))
+
+		// Must still alert: non-sync-design item resolved via doc: pointer even by tillr-item/sync.
+		const reqByDoc = "item-request-doc-resolved"
+		seedItemWithSource(ctx, t, st, reqByDoc, "in-queue", "request", t0)
+		appendRunAllocate(ctx, t, st, "run-item-request-doc-resolved-a1-n1", reqByDoc, "lane-4", "build", t0.Add(7*time.Minute))
+		appendItemUpdateBy(ctx, t, st, reqByDoc, "resolved-elsewhere", "doc:docs/design/foo.md", "already covered", "tillr-item/sync", t0.Add(8*time.Minute))
+
+		*now = t0.Add(10 * time.Minute)
+		res, err := e.EvaluateRules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 1 || res[0].Skipped != 0 {
+			t.Fatalf("eval results = %+v, want Skipped=0", res)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(notices))
+		for _, n := range notices {
+			got = append(got, n.Bundle.Subject)
+		}
+		slices.Sort(got)
+		want := []string{syncDesignByCommit, syncDesignByDrain, reqByDoc}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("TILLR-10 alert subjects = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("TILLR-28 pre-dispatch fixer proof stays quiet while unproved fixer resolved-elsewhere still alerts", func(t *testing.T) {
+		ctx, st, e, now := newHarness(t, []watch.Rule{rule})
+
+		// Exempt: trunk fixer allocated, then pre-dispatch proof resolves it with drain.fixer-proved.
+		const provedFixer = "fixer-main-ba2a02c905b5-4a6d67"
+		seedItemWithSource(ctx, t, st, provedFixer, "in-queue", "generated", t0)
+		appendRunAllocate(ctx, t, st, "run-fixer-main-ba2a02c905b5-4a6d67-a1-n1", provedFixer, "lane-1", "build", t0.Add(time.Minute))
+		appendItemUpdateBy(ctx, t, st, provedFixer, "resolved-elsewhere", "commit:d4170e8d1853", "every check the fixer names (lint-ci) passes on the trunk tip d4170e8d1853: another commit repaired the trunk", "drain", t0.Add(2*time.Minute))
+		appendFixerProved(ctx, t, st, provedFixer, "d4170e8d1853", t0.Add(2*time.Minute))
+
+		// Must still alert: trunk fixer resolved-elsewhere after run without drain.fixer-proved.
+		const unprovedFixer = "fixer-main-deadbeef0000-111111"
+		seedItemWithSource(ctx, t, st, unprovedFixer, "in-queue", "generated", t0)
+		appendRunAllocate(ctx, t, st, "run-fixer-main-deadbeef0000-111111-a1-n1", unprovedFixer, "lane-2", "build", t0.Add(3*time.Minute))
+		appendItemUpdateBy(ctx, t, st, unprovedFixer, "resolved-elsewhere", "commit:1234567890ab", "resolved without repository diff", "drain", t0.Add(4*time.Minute))
+
+		*now = t0.Add(6 * time.Minute)
+		res, err := e.EvaluateRules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 1 || res[0].Skipped != 0 {
+			t.Fatalf("eval results = %+v, want Skipped=0", res)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(notices) != 1 || notices[0].Bundle.Subject != unprovedFixer {
+			t.Fatalf("TILLR-28 notices = %+v, want only %s", notices, unprovedFixer)
 		}
 	})
 

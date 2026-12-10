@@ -68,6 +68,10 @@ func (watchItemTableReader) GetItem(rd watch.StateQuerier, itemID string) (watch
 	if err != nil {
 		return watch.ItemRow{}, false, err
 	}
+	hasIntakeSource, err := watchHasItemCol(rd, "intake_source")
+	if err != nil {
+		return watch.ItemRow{}, false, err
+	}
 
 	seatExpr := "NULL"
 	if hasSeat {
@@ -81,6 +85,10 @@ func (watchItemTableReader) GetItem(rd watch.StateQuerier, itemID string) (watch
 	if hasKind {
 		kindExpr = "kind"
 	}
+	intakeExpr := "NULL"
+	if hasIntakeSource {
+		intakeExpr = "intake_source"
+	}
 	updExpr := "0"
 	if hasUpdatedAt {
 		updExpr = "COALESCE(updated_at, 0)"
@@ -91,8 +99,8 @@ func (watchItemTableReader) GetItem(rd watch.StateQuerier, itemID string) (watch
 	}
 
 	row := watch.ItemRow{ItemID: itemID}
-	q := `SELECT state, ` + seatExpr + `, ` + waitExpr + `, ` + kindExpr + `, ` + updExpr + `, ` + seqExpr + ` FROM items WHERE item_id = ?`
-	err = rd.QueryRow(q, itemID).Scan(&row.State, &row.Seat, &row.WaitingOn, &row.Kind, &row.UpdatedAt, &row.EventSeq)
+	q := `SELECT state, ` + seatExpr + `, ` + waitExpr + `, ` + kindExpr + `, ` + intakeExpr + `, ` + updExpr + `, ` + seqExpr + ` FROM items WHERE item_id = ?`
+	err = rd.QueryRow(q, itemID).Scan(&row.State, &row.Seat, &row.WaitingOn, &row.Kind, &row.IntakeSource, &row.UpdatedAt, &row.EventSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return watch.ItemRow{}, false, nil
 	}
@@ -115,9 +123,16 @@ func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (m
 	if err != nil {
 		return nil, err
 	}
+	hasIntakeSource, err := watchHasItemCol(rd, "intake_source")
+	if err != nil {
+		return nil, err
+	}
 	cols := "item_id, state"
 	if hasKind {
 		cols += ", kind"
+	}
+	if hasIntakeSource {
+		cols += ", intake_source"
 	}
 	if hasEventSeq {
 		cols += ", COALESCE(event_seq, 0)"
@@ -137,6 +152,9 @@ func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (m
 		dest := []any{&r.ItemID, &r.State}
 		if hasKind {
 			dest = append(dest, &r.Kind)
+		}
+		if hasIntakeSource {
+			dest = append(dest, &r.IntakeSource)
 		}
 		if hasEventSeq {
 			dest = append(dest, &r.EventSeq)
@@ -158,9 +176,16 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 	if err != nil {
 		return nil, err
 	}
+	hasIntakeSource, err := watchHasItemCol(rd, "intake_source")
+	if err != nil {
+		return nil, err
+	}
 	cols := "item_id, state, seat, waiting_on"
 	if hasKind {
 		cols += ", kind"
+	}
+	if hasIntakeSource {
+		cols += ", intake_source"
 	}
 	if hasEventSeq {
 		cols += ", COALESCE(event_seq, 0)"
@@ -176,6 +201,9 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 		dest := []any{&r.ItemID, &r.State, &r.Seat, &r.WaitingOn}
 		if hasKind {
 			dest = append(dest, &r.Kind)
+		}
+		if hasIntakeSource {
+			dest = append(dest, &r.IntakeSource)
 		}
 		if hasEventSeq {
 			dest = append(dest, &r.EventSeq)

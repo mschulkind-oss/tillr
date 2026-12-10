@@ -1073,7 +1073,7 @@ func lintRuleExpr(whenMap map[string]any, key string, required bool, groupBy str
 			}
 		case strings.HasPrefix(op.name, "item."):
 			switch op.name {
-			case "item.id", "item.state", "item.seat", "item.waiting_on", "item.kind":
+			case "item.id", "item.state", "item.seat", "item.waiting_on", "item.kind", "item.intake_source":
 				if groupBy == "global" || !slices.Contains(reads.Projections, "items") {
 					emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: %s requires an items projection and a non-global subject", key, op.name))
 				}

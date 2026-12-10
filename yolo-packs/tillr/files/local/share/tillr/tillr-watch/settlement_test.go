@@ -101,7 +101,7 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"settle", alertID, "--by", "operator", "--outcome", "expected", "--item", "item-open"}, "fix-rule or fix-fault"},
+		{[]string{"settle", alertID, "--by", "operator", "--outcome", "expected", "--item", "item-open"}, "fix-rule, fix-fault, external-fix, or no-change"},
 		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-missing"}, "not found"},
 		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-closed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-closed --reason <text>"},
 		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-stale"}, "file a new item"},
