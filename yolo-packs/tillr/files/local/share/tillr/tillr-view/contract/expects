@@ -220,4 +220,5 @@ table tillr-drain node_reused
 table tillr-drain node_runs
 table tillr-drain ready_step_holds
 table tillr-drain retries
+table tillr-drain telemetry_samples
 table tillr-drain trunk_rewrites

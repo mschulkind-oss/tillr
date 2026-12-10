@@ -104,6 +104,7 @@ table node_exceptions
 table scale_pauses
 table scale_pause_intents
 table scale_acks
+table telemetry_samples
 event drain.revert
 event drain.graph-completed
 event drain.refusal

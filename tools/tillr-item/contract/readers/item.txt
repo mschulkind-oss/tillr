@@ -19,6 +19,7 @@ Apply
 ApplyFiledWithSource
 BlocksFrom
 CharterSyncErrorMetaKey
+CheckCompanionPlan
 CheckCompanionPlanWithOptions
 CheckDocumentSharing
 CheckJudge
@@ -84,6 +85,7 @@ HoldRecord
 InOrder
 IntakeSourceAlertTriage
 IntakeSourceGenerated
+IntakeSourceRequest
 IntakeSourceSyncDesign
 Internalf
 IsCommentItem

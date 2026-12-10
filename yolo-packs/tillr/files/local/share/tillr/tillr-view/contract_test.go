@@ -351,11 +351,13 @@ func TestContractEventKindsAndSessionGrace(t *testing.T) {
 		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 			lit := m[1]
 			if lit == "drain.loop" || lit == planDecisionKind ||
-				lit == "drain.gate-plan" || lit == "drain.gate-verdict" {
+				lit == "drain.gate-plan" || lit == "drain.gate-verdict" ||
+				lit == "drain.system-cpu" {
 				// drain.loop is the loop result file record kind; drain.decision is the
 				// un-registered plan-decisions record kind in contract/drain/plan-decisions.json.
 				// drain.gate-plan and drain.gate-verdict are dual-matched by tillr-view ahead
 				// of tillr-drain switching emission from gate.plan and gate.verdict.
+				// drain.system-cpu is a telemetry.db telemetry_samples kind, not a state.db event kind.
 				continue
 			}
 			if prefixes[lit] {

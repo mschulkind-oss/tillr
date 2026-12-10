@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1227,6 +1228,7 @@ func (l *Loop) trySettleRewriteCallDraftDesign(ctx context.Context, decision Dec
 	}
 	rc := *decision.RewriteCall
 	ref := qFile + "#" + qID
+	route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
 	bc := &item.Conflict{
 		ConflictID:          "rewrite-call-" + rc.CallID,
 		ItemID:              rc.ItemID,
@@ -1238,7 +1240,7 @@ func (l *Loop) trySettleRewriteCallDraftDesign(ctx context.Context, decision Dec
 		QuestionRunID:       request.RunID,
 		Text:                fmt.Sprintf("Amendment call %s (%s) authored draft design %s on design run %s.\n\nOwner question: %s", rc.CallID, strings.Join(rc.Flaws, ", "), ref, request.RunID, ref),
 		Status:              "question",
-		WaitingOn:           "owner",
+		WaitingOn:           route.WaitingOn,
 		BlockedCriteria:     []string{},
 	}
 	if strings.TrimSpace(log) != "" {
