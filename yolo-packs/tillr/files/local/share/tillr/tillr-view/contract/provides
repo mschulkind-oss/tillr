@@ -3,6 +3,7 @@
 # a route is an HTTP route of its serve face. Every entry is pinned by a test in
 # tools/tillr-view/contract_test.go. Sentences are never contract (P5).
 face status
+face statusline
 face events
 face heavy-misses
 face waiting

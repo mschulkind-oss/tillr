@@ -102,6 +102,8 @@ func run(args []string) int {
 		env, code = lanesFace(rest)
 	case "running":
 		env, code = runningFace(rest)
+	case "statusline":
+		return statuslineFace(rest, os.Stdout)
 	case "run":
 		env, code = runFace(rest, os.Stdout)
 	case "trace":
@@ -429,7 +431,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "status, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart or perf-log"
+const faceList = "status, statusline, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart or perf-log"
 
 // helpExit is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

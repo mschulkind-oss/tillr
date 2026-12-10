@@ -1,0 +1,427 @@
+// statusline is the fast, single-line harbor status face for shell prompts and editor
+// footers (TILLR-100). It opens the store read-only (PRAGMA query_only = ON via
+// store.OpenRead), uses only bounded indexed queries (no full-table scans and no git or
+// log-file I/O), and emits either a compact human statusline or structured JSON.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
+type statuslinePayload struct {
+	Text               string  `json:"text"`
+	RunningLanes       int     `json:"running_lanes"`
+	TargetLanes        int     `json:"target_lanes"`
+	Queued             int     `json:"queued"`
+	Blocked            int     `json:"blocked"`
+	Alarms             int     `json:"alarms"`
+	CongestionState    string  `json:"congestion_state"`
+	CacheHitPct        float64 `json:"cache_hit_pct"`
+	TimeGoodputPct     float64 `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64   `json:"gate_queue_wait_p50_ms"`
+}
+
+type statuslineTrunk struct {
+	State   string // "green", "red", or ""
+	SinceMS int64
+}
+
+// statuslineFace is the `tillr-view statusline` CLI face.
+func statuslineFace(args []string, out io.Writer) int {
+	fs := newFlagSet("statusline")
+	storePath := fs.String("store", "", "the store to read (required)")
+	asJSON := fs.Bool("json", false, "emit structured JSON instead of the single-line text summary")
+	loopDir := fs.String("loop-dir", "", "the loop's record directory (default: <store dir>/loop)")
+	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
+	root := fs.String("root", "", "repository whose accepted policy is in use (default: derived from --store)")
+	nowFlag := fs.String("now", "", "the observation clock, RFC 3339 (default: now)")
+	if code := parseFlags(fs, args); code != record.ExitOK {
+		if code == helpExit {
+			return record.ExitOK
+		}
+		return code
+	}
+	if *storePath == "" {
+		return usagef("statusline needs --store <path>")
+	}
+	now := time.Now().UTC()
+	if *nowFlag != "" {
+		parsed, err := time.Parse(time.RFC3339, *nowFlag)
+		if err != nil {
+			return usagef("--now %q is not an RFC 3339 timestamp: %v", *nowFlag, err)
+		}
+		now = parsed.UTC()
+	}
+	if *loopDir == "" {
+		*loopDir = filepath.Join(filepath.Dir(*storePath), "loop")
+	}
+	if *laneRoot == "" {
+		*laneRoot = defaultLaneRoot(filepath.Dir(*storePath))
+	}
+	policyRoot := *root
+	if policyRoot == "" && filepath.Base(filepath.Dir(*storePath)) == ".tillr" {
+		policyRoot = filepath.Dir(filepath.Dir(*storePath))
+	}
+
+	payload, err := readStatusline(context.Background(), *storePath, *loopDir, *laneRoot, policyRoot, now)
+	if err != nil {
+		return exitFor(err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(payload); err != nil {
+			fmt.Fprintf(os.Stderr, "tillr-view: writing statusline: %v\n", err)
+			return record.ExitExternal
+		}
+		return record.ExitOK
+	}
+	if _, err := fmt.Fprintln(out, payload.Text); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-view: writing statusline: %v\n", err)
+		return record.ExitExternal
+	}
+	return record.ExitOK
+}
+
+// readStatusline gathers all statusline metrics in a single read-only transaction using
+// only bounded indexed queries from running_store.go, running_throughput.go, and alarms.
+func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoot string, now time.Time) (statuslinePayload, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return statuslinePayload{}, err
+	}
+	defer s.Close()
+
+	obs := &observations{loopDir: loopDir}
+	stop := obs.newestLoopResult()
+
+	var (
+		out        statuslinePayload
+		loopActive bool
+		stopReason string
+		trunk      statuslineTrunk
+		hasThru    bool
+	)
+
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		version, err := r.SchemaVersion()
+		if err != nil {
+			return err
+		}
+		if !schemaSupported(version) {
+			return schemaMismatch{version: version}
+		}
+		session, active, _, _, err := readLoopSessionState(r, now)
+		if err != nil {
+			return err
+		}
+		loopActive = active
+
+		domain, verdicts, err := readRunningDomain(r, loopDir, now)
+		if err != nil {
+			return err
+		}
+
+		running := buildRunningPayload(now, snapshot{
+			SchemaVersion: version,
+			Source:        sourceStore,
+		}, domain, verdicts, stop, 0, laneRoot)
+		if !active {
+			stopReason = running.Loop.StopReason
+		}
+		if err := reconcileRunningOrphans(&running, domain, storePath); err != nil {
+			return err
+		}
+
+		out.RunningLanes = len(running.Active)
+		limit, err := readRunningAgentLimit(r, session)
+		if err != nil {
+			return err
+		}
+		if limit != nil {
+			out.TargetLanes = *limit
+		} else {
+			out.TargetLanes = running.Lanes.Total
+		}
+
+		activeItems := make(map[string]bool, len(running.Active))
+		for _, run := range running.Active {
+			if run.ItemID != "" {
+				activeItems[run.ItemID] = true
+			}
+		}
+		queued, blocked, err := countStatuslineQueue(r, domain.items, activeItems)
+		if err != nil {
+			return err
+		}
+		out.Queued = queued
+		out.Blocked = blocked
+
+		activeAlarms, err := readAlarms(r, policyRoot, "", now)
+		if err != nil {
+			return err
+		}
+		out.Alarms = len(activeAlarms)
+
+		throughput, err := readRunningThroughput(r, domain, verdicts, now)
+		if err != nil {
+			return err
+		}
+		if throughput != nil {
+			hasThru = true
+			out.CongestionState = throughput.CongestionState
+			out.CacheHitPct = throughput.CacheHitPct
+			out.TimeGoodputPct = throughput.TimeGoodputPct
+			out.GateQueueWaitP50MS = throughput.GateQueueWaitP50MS
+		}
+
+		trunk, err = readStatuslineTrunk(r)
+		if err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return statuslinePayload{}, err
+	}
+
+	out.Text = formatStatuslineText(out, loopActive, stopReason, trunk, hasThru, now)
+	return out, nil
+}
+
+// countStatuslineQueue classifies open items already loaded by readRunningDomain into
+// queued and blocked counts, using one indexed primary-key lookup on item_edges for
+// in-queue items not currently running.
+func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool) (queued, blocked int, err error) {
+	var candidateIDs []string
+	for _, it := range items {
+		switch it.State {
+		case itemmeta.StateBlocked:
+			blocked++
+		case itemmeta.StateInQueue:
+			if !activeItems[it.ItemID] {
+				candidateIDs = append(candidateIDs, it.ItemID)
+			}
+		}
+	}
+	if len(candidateIDs) == 0 {
+		return queued, blocked, nil
+	}
+	blockedByEdge, err := readBlockedInQueueItems(r, candidateIDs)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, id := range candidateIDs {
+		if blockedByEdge[id] {
+			blocked++
+		} else {
+			queued++
+		}
+	}
+	return queued, blocked, nil
+}
+
+func readBlockedInQueueItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		if isMissingTable(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch)+3)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, itemmeta.StateLanded, itemmeta.StateResolvedElsewhere, itemmeta.StateClosed)
+		query := `SELECT DISTINCT e.item_id
+			FROM item_edges e
+			JOIN items dep ON dep.item_id = e.blocked_by
+			WHERE e.item_id IN (` + sqlPlaceholders(len(batch)) + `)
+			  AND dep.state NOT IN (?, ?, ?)`
+		if hasKind {
+			query += ` AND COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from'`
+		}
+		rows, err := r.Query(query, args...)
+		if err != nil {
+			if isMissingTable(err) {
+				return out, nil
+			}
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// readStatuslineTrunk determines the latest trunk health (green/red) and its timestamp
+// using bounded ORDER BY seq DESC LIMIT queries on the events(kind, seq) index.
+func readStatuslineTrunk(r *store.Reader) (statuslineTrunk, error) {
+	var faultSeq, faultTS int64
+	if err := r.QueryRow(`SELECT seq, ts FROM events WHERE kind = 'drain.heavy-fault' ORDER BY seq DESC LIMIT 1`).Scan(&faultSeq, &faultTS); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+		return statuslineTrunk{}, err
+	}
+
+	var clearedSeq, clearedTS int64
+	if err := r.QueryRow(`SELECT seq, ts FROM events WHERE kind = 'drain.heavy-fault-cleared' ORDER BY seq DESC LIMIT 1`).Scan(&clearedSeq, &clearedTS); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+		return statuslineTrunk{}, err
+	}
+
+	var progressSeq, progressTS int64
+	var progressOutcome string
+	rows, err := r.Query(`SELECT seq, ts, payload FROM events WHERE kind = 'drain.heavy-progress' ORDER BY seq DESC LIMIT 10`)
+	if err != nil && !isMissingTable(err) {
+		return statuslineTrunk{}, err
+	}
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var seq, ts int64
+			var raw string
+			if err := rows.Scan(&seq, &ts, &raw); err != nil {
+				return statuslineTrunk{}, err
+			}
+			var p struct {
+				Phase   string `json:"phase"`
+				Outcome string `json:"outcome"`
+			}
+			if json.Unmarshal([]byte(raw), &p) == nil && p.Phase == "ended" && (p.Outcome == "green" || p.Outcome == "red") {
+				progressSeq, progressTS, progressOutcome = seq, ts, p.Outcome
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return statuslineTrunk{}, err
+		}
+	}
+
+	// Determine whether trunk is currently red or green from the newest terminal signal.
+	if faultSeq > 0 && faultSeq > clearedSeq && (progressOutcome != "green" || faultSeq > progressSeq) {
+		return statuslineTrunk{State: "red", SinceMS: faultTS}, nil
+	}
+	if progressOutcome == "red" && progressSeq > clearedSeq {
+		return statuslineTrunk{State: "red", SinceMS: progressTS}, nil
+	}
+	if progressOutcome == "green" && progressSeq >= clearedSeq {
+		return statuslineTrunk{State: "green", SinceMS: progressTS}, nil
+	}
+	if clearedSeq > 0 {
+		return statuslineTrunk{State: "green", SinceMS: clearedTS}, nil
+	}
+	return statuslineTrunk{}, nil
+}
+
+func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, trunk statuslineTrunk, hasThru bool, now time.Time) string {
+	var parts []string
+
+	if !loopActive && p.RunningLanes == 0 {
+		if stopReason == "paused" {
+			parts = append(parts, "tillr paused")
+		} else {
+			parts = append(parts, "tillr idle")
+		}
+		if p.Queued > 0 {
+			parts = append(parts, fmt.Sprintf("%d queued", p.Queued))
+		}
+		if p.Blocked > 0 {
+			parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
+		}
+		if p.Alarms > 0 {
+			parts = append(parts, formatAlarmBadge(p.Alarms))
+		}
+		return strings.Join(parts, " · ")
+	}
+
+	if p.TargetLanes > 0 {
+		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
+	} else {
+		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+	}
+	if p.Queued > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued", p.Queued))
+	}
+	if p.Blocked > 0 {
+		parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
+	}
+	if trunk.State != "" {
+		if trunk.SinceMS > 0 {
+			age := now.Sub(time.UnixMilli(trunk.SinceMS))
+			parts = append(parts, fmt.Sprintf("%s %s", trunk.State, formatCompactAge(age)))
+		} else {
+			parts = append(parts, trunk.State)
+		}
+	}
+	if hasThru {
+		if p.CacheHitPct > 0 {
+			parts = append(parts, fmt.Sprintf("%d%% cache", int(math.Round(p.CacheHitPct))))
+		}
+		if p.CongestionState != "" {
+			parts = append(parts, p.CongestionState)
+		}
+	}
+	if p.Alarms > 0 {
+		parts = append(parts, formatAlarmBadge(p.Alarms))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatAlarmBadge(n int) string {
+	if n == 1 {
+		return "⚠ 1 alarm"
+	}
+	return fmt.Sprintf("⚠ %d alarms", n)
+}
+
+func formatCompactAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
