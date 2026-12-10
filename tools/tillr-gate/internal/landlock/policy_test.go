@@ -305,3 +305,36 @@ func TestPolicyIsolatesGoCacheReadOnlyAndChildEnv(t *testing.T) {
 		t.Fatalf("ApplySandboxEnv must not set GOCACHEPROG: %q", env["GOCACHEPROG"])
 	}
 }
+
+func TestPolicyIgnoresDeniedRepoMiseConfigInChildEnv(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	inside := filepath.Join(repo, "mise.toml")
+	writeTestFile(t, inside, "[tools]\n")
+
+	t.Setenv("MISE_IGNORED_CONFIG_PATHS", "/existing/ignored")
+
+	// When mise.toml is not in ReadPaths, it must be excluded from ReadOnly
+	// and added to ChildEnv[MISE_IGNORED_CONFIG_PATHS] so mise shims do not
+	// fail with EACCES while walking up through the repo root.
+	polDenied := BuildPolicy(PolicyOptions{RepoRoot: repo})
+	if slices.Contains(polDenied.ReadOnly, inside) {
+		t.Fatalf("policy unexpectedly granted %s", inside)
+	}
+	got := filepath.SplitList(polDenied.ChildEnv["MISE_IGNORED_CONFIG_PATHS"])
+	if !slices.Contains(got, "/existing/ignored") || !slices.Contains(got, inside) {
+		t.Fatalf("ChildEnv[MISE_IGNORED_CONFIG_PATHS] = %q, want both /existing/ignored and %s", polDenied.ChildEnv["MISE_IGNORED_CONFIG_PATHS"], inside)
+	}
+
+	// When mise.toml IS in ReadPaths, it is readable and must not be ignored.
+	polAllowed := BuildPolicy(PolicyOptions{
+		RepoRoot:  repo,
+		ReadPaths: []string{"mise.toml"},
+	})
+	if !slices.Contains(polAllowed.ReadOnly, inside) {
+		t.Fatalf("policy did not grant declared ReadPath %s", inside)
+	}
+	if v, ok := polAllowed.ChildEnv["MISE_IGNORED_CONFIG_PATHS"]; ok {
+		t.Fatalf("ChildEnv[MISE_IGNORED_CONFIG_PATHS] = %q, want unset when mise.toml is readable", v)
+	}
+}

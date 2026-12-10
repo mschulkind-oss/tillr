@@ -257,6 +257,13 @@ func BuildPolicy(opts PolicyOptions) Policy {
 		}
 	}
 
+	if ignored := deniedRepoToolchainConfigs(repoAbs, roSeen, rwSeen); len(ignored) > 0 {
+		if childEnv == nil {
+			childEnv = make(map[string]string, 1)
+		}
+		childEnv["MISE_IGNORED_CONFIG_PATHS"] = mergePathList(os.Getenv("MISE_IGNORED_CONFIG_PATHS"), ignored)
+	}
+
 	return Policy{
 		ReadWrite:        rw,
 		ReadOnly:         ro,
@@ -495,6 +502,69 @@ func ToolchainConfigPaths(repoAbs string) []string {
 		cur = next
 	}
 	return out
+}
+
+// deniedRepoToolchainConfigs returns the mise configuration paths at repoAbs that
+// exist on disk but are not granted read access by the policy. Putting them in
+// MISE_IGNORED_CONFIG_PATHS prevents mise shims (such as go, gofmt, python3) from
+// failing with EACCES when walking up through the repo root in shards that do not
+// declare mise.toml as a read edge.
+func deniedRepoToolchainConfigs(repoAbs string, roSeen, rwSeen map[string]bool) []string {
+	if repoAbs == "" {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, pattern := range toolchainConfigGlobs {
+		matches, _ := filepath.Glob(filepath.Join(repoAbs, pattern))
+		for _, m := range matches {
+			abs := cleanAbs(m)
+			if abs == "" || seen[abs] {
+				continue
+			}
+			if pathCoveredBy(abs, roSeen) || pathCoveredBy(abs, rwSeen) {
+				continue
+			}
+			seen[abs] = true
+			out = append(out, abs)
+		}
+	}
+	return out
+}
+
+func pathCoveredBy(p string, allowed map[string]bool) bool {
+	cur := cleanAbs(p)
+	for cur != "" {
+		if allowed[cur] {
+			return true
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return false
+}
+
+func mergePathList(existing string, extra []string) string {
+	var parts []string
+	seen := make(map[string]bool)
+	for _, entry := range filepath.SplitList(existing) {
+		if entry == "" || seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		parts = append(parts, entry)
+	}
+	for _, entry := range extra {
+		if entry == "" || seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		parts = append(parts, entry)
+	}
+	return strings.Join(parts, string(os.PathListSeparator))
 }
 
 // sandboxCacheEnv names the toolchain cache directories a sandboxed test process

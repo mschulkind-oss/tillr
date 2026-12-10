@@ -82,7 +82,7 @@ if [ "$probe" -eq 1 ]; then
     if [ -f "$mod/go.mod" ] && [ "$(basename "$(dirname "$mod")")" = "tools" ] && command -v go >/dev/null 2>&1; then
         tmp=$(mktemp "${TMPDIR:-/tmp}/tillr-run-XXXXXX")
         trap 'rm -f "$tmp"' EXIT INT TERM
-        CGO_ENABLED=0 go build -trimpath -C "$mod" -o "$tmp" .
+        CGO_ENABLED=0 go build -C "$mod" -trimpath -o "$tmp" .
         set +e
         "$tmp" "$@"
         rc=$?
@@ -177,7 +177,7 @@ mod=$(CDPATH= cd -- "$SELF_DIR/../.." && pwd)
 if [ -f "$mod/go.mod" ] && [ "$(basename "$(dirname "$mod")")" = "tools" ] && command -v go >/dev/null 2>&1; then
     tmp=$(mktemp "${TMPDIR:-/tmp}/tillr-run-XXXXXX")
     trap 'rm -f "$tmp"' EXIT INT TERM
-    CGO_ENABLED=0 go build -trimpath -C "$mod" -o "$tmp" .
+    CGO_ENABLED=0 go build -C "$mod" -trimpath -o "$tmp" .
     set +e
     "$tmp" "$@" 2>"$err"
     rc=$?
