@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -226,4 +228,31 @@ func testEnvLintFindings(root, base, head string) ([]string, error) {
 		findings = append(findings, collectTestEnvLintFindingsForFile(p, baseBytes, hasBase, headBytes)...)
 	}
 	return findings, nil
+}
+
+func cmdTestEnvLint(args []string) int {
+	failJudge := func(err error) int {
+		fmt.Fprintf(os.Stderr, "test-env-lint: could not judge: %v\n", err)
+		return 4
+	}
+	if len(args) != 2 {
+		return failJudge(errors.New("missing base and head arguments; supply BASE HEAD"))
+	}
+	base, head := args[0], args[1]
+	root, err := os.Getwd()
+	if err != nil {
+		return failJudge(err)
+	}
+	if _, _, err := validateBaseHeadSHAs(root, base, head); err != nil {
+		return failJudge(err)
+	}
+	findings, err := testEnvLintFindings(root, base, head)
+	if err != nil {
+		return failJudge(err)
+	}
+	if len(findings) > 0 {
+		fmt.Println(strings.Join(findings, "\n"))
+		return 1
+	}
+	return 0
 }

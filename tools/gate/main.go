@@ -29,9 +29,10 @@ func run(args []string) int {
 		"commit-identity",
 		"documents",
 		"file-size",
-		"provenance",
-		"test-env-lint":
+		"provenance":
 		return runChangeCheck(sub, rest)
+	case "test-env-lint":
+		return cmdTestEnvLint(rest)
 	case "elapsed-time":
 		return cmdElapsedTime(rest)
 	case "format":

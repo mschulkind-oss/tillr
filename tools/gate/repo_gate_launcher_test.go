@@ -316,6 +316,64 @@ func TestRepoGateLauncherBuildsStandaloneScratch(t *testing.T) {
 	}
 }
 
+func TestRepoGateLauncherBuildsStandaloneTestEnvLint(t *testing.T) {
+	t.Parallel()
+	root, _ := loadTestContext(t)
+	script, err := os.ReadFile(filepath.Join(root, "tools", "gate", "repo-gate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone, err := os.ReadFile(filepath.Join(root, "tools", "gate", "test_env_lint_standalone.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	gateDir := filepath.Join(dir, "gate")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(gateDir, "repo-gate")
+	for path, body := range map[string]string{
+		launcher:                         string(script),
+		filepath.Join(gateDir, "go.mod"): "module fixture\n\ngo 1.21\n",
+		filepath.Join(gateDir, "test_env_lint.go"):            "package main\n\nimport \"fmt\"\n\nfunc cmdTestEnvLint(args []string) int { fmt.Println(\"ok\", args); return 0 }\nfunc testEnvLintFindings(root, base, head string) ([]string, error) { return nil, nil }\n",
+		filepath.Join(gateDir, "test_env_lint_standalone.go"): string(standalone),
+		filepath.Join(gateDir, "broken.go"):                   "package main\n\nfunc broken() { undefinedSymbol() }\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := filepath.Join(dir, "cache")
+	goCache := os.Getenv("GOCACHE")
+	if goCache == "" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			goCache = strings.TrimSpace(string(out))
+		}
+	}
+	cmd := exec.Command(launcher, "test-env-lint")
+	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+	if goCache != "" {
+		env = append(env, "GOCACHE="+goCache)
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("standalone test-env-lint failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "ok []") {
+		t.Fatalf("unexpected output %q, want ok []", string(out))
+	}
+	current, err := filepath.Glob(filepath.Join(cache, "tillr", "repo-gate", "current-repo-test-env-lint-*"))
+	if err != nil || len(current) != 1 {
+		t.Fatalf("current-repo-test-env-lint link: %v %v", current, err)
+	}
+	full, err := filepath.Glob(filepath.Join(cache, "tillr", "repo-gate", "repo-gate-*"))
+	if err != nil || len(full) != 0 {
+		t.Fatalf("unexpected full repo-gate binary built: %v %v", full, err)
+	}
+}
+
 func TestRepoGateLauncherRetriesExecOnTransientETXTBSY(t *testing.T) {
 	t.Parallel()
 	root, _ := loadTestContext(t)

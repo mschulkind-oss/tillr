@@ -18,6 +18,7 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}/tillr/repo-gate
 standalone_format=0
 standalone_sh_syntax=0
 standalone_scratch=0
+standalone_test_env_lint=0
 if [ "${1:-}" = "format" ] && [ -f "$script_dir/format.go" ] && [ -f "$script_dir/format_standalone.go" ]; then
 	standalone_format=1
 	bin=repo-format
@@ -29,6 +30,10 @@ elif [ "${1:-}" = "sh-syntax" ] && [ -f "$script_dir/sh_syntax.go" ] && [ -f "$s
 elif [ "${1:-}" = "scratch" ] && [ -f "$script_dir/scratch.go" ] && [ -f "$script_dir/scratch_standalone.go" ]; then
 	standalone_scratch=1
 	bin=repo-scratch
+	shift
+elif [ "${1:-}" = "test-env-lint" ] && [ -f "$script_dir/test_env_lint.go" ] && [ -f "$script_dir/test_env_lint_standalone.go" ]; then
+	standalone_test_env_lint=1
+	bin=repo-test-env-lint
 	shift
 fi
 
@@ -98,6 +103,15 @@ has_newer() {
 			[ -n "$target" ] && ref=$target
 		fi
 		[ "$script_dir/scratch.go" -nt "$ref" ] || [ "$script_dir/scratch_standalone.go" -nt "$ref" ]
+		return $?
+	fi
+	if [ "$standalone_test_env_lint" -eq 1 ]; then
+		ref=$current
+		if command -v readlink >/dev/null 2>&1; then
+			target=$(readlink "$current" 2>/dev/null || :)
+			[ -n "$target" ] && ref=$target
+		fi
+		[ "$script_dir/test_env_lint.go" -nt "$ref" ] || [ "$script_dir/test_env_lint_standalone.go" -nt "$ref" ]
 		return $?
 	fi
 	if [ -n "$find_bin" ]; then
@@ -200,6 +214,13 @@ elif [ "$standalone_scratch" -eq 1 ]; then
 			cat "$script_dir/scratch.go" "$script_dir/scratch_standalone.go"
 		} | sha256
 	)
+elif [ "$standalone_test_env_lint" -eq 1 ]; then
+	digest=$(
+		{
+			printf '%s\n' "$go_ver"
+			cat "$script_dir/test_env_lint.go" "$script_dir/test_env_lint_standalone.go"
+		} | sha256
+	)
 else
 	digest=$(
 		{
@@ -249,6 +270,8 @@ if [ ! -x "$built" ]; then
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags sh_syntax_standalone -o "$tmp" sh_syntax.go sh_syntax_standalone.go
 				elif [ "$standalone_scratch" -eq 1 ]; then
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags scratch_standalone -o "$tmp" scratch.go scratch_standalone.go
+				elif [ "$standalone_test_env_lint" -eq 1 ]; then
+					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags test_env_lint_standalone -o "$tmp" test_env_lint.go test_env_lint_standalone.go
 				else
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
 				fi
