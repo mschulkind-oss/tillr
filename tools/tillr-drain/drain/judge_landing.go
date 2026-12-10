@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -695,6 +696,7 @@ type postGateRoute struct {
 	Objection      string   `json:"objection,omitempty"`
 	WriterResponse string   `json:"writer_response,omitempty"`
 	Unreadable     []string `json:"unreadable,omitempty"`
+	Advisory       []string `json:"advisory,omitempty"`
 }
 
 // postGateStage names the commit point a gated candidate stands at. Early design landing
@@ -859,14 +861,27 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 		writerResponse, _ = l.git(ctx, c.Worktree, "log", "-1", "--format=%B", c.HeadSHA)
 		writerResponse = strings.TrimSpace(writerResponse)
 	}
-	decided := postgatereview.Decide(res, prior, writerResponse)
+	landedDocs := map[string]bool{}
+	for _, f := range cand.Files {
+		if !f.Deleted && f.Before != "" {
+			landedDocs[path.Clean(f.Path)] = true
+		}
+	}
+	decided := postgatereview.DecideWithOptions(res, prior, writerResponse, postgatereview.DecideOptions{
+		IsBuildPhase: !isDesignItemWithSource(c.Kind, c.IntakeSource, c.ItemID) && stage != reviewrules.StageEarlyCut,
+		LandedDocs:   landedDocs,
+	})
 	route.Action, route.Keys, route.Repeats, route.Turns = decided.Action, decided.Keys, decided.Repeats, decided.Turns
+	route.Advisory = decided.Advisory
 	if decided.Action == postgatereview.ActionReturn && postGateDesignerStaged(c, decided) {
 		route.Keys = decided.DesignerKeys
 	}
 	route.Objection, route.WriterResponse, route.Unreadable = decided.Objection, decided.WriterResponse, decided.Unreadable
 	if err := l.recordPostGate(ctx, c, route, res.Events); err != nil {
 		return false, err
+	}
+	if len(decided.Advisory) > 0 {
+		l.reportf("loop: %s post-gate prose-only compliance objections downgraded to advisory (%d)\n", c.ItemID, len(decided.Advisory))
 	}
 	switch decided.Action {
 	case postgatereview.ActionAdvance:

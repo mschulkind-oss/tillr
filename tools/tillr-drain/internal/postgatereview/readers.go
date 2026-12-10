@@ -47,8 +47,14 @@ func ComplianceReader(in reviewcheck.ComplianceInput) Reader {
 			out.Key = reviewcheck.ComplianceKey(v.Findings)
 			for _, f := range v.Findings {
 				out.Objections = append(out.Objections, reviewcheck.Objection{
-					Reader: reviewcheck.ReaderCompliance, Actor: actor(actors[f.Policy]), File: f.File,
-					Text: fmt.Sprintf("%s / %s at %s: %s (rule: %q; line: %q)", f.Policy, f.Heading, f.Place, f.Why, f.RuleQuote, f.LineQuote),
+					Reader:    reviewcheck.ReaderCompliance,
+					Actor:     actor(actors[f.Policy]),
+					File:      f.File,
+					Text:      fmt.Sprintf("%s / %s at %s: %s (rule: %q; line: %q)", f.Policy, f.Heading, f.Place, f.Why, f.RuleQuote, f.LineQuote),
+					Policy:    f.Policy,
+					Heading:   f.Heading,
+					Place:     f.Place,
+					ProseOnly: reviewcheck.IsProseOnlyCompliance(f.Policy, f.Heading),
 				})
 			}
 			return out, nil

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/reviewrules"
 )
 
 // Reader names for Objection.Reader.
@@ -20,10 +22,28 @@ const (
 
 // Objection is one finding of either reader, reduced to what a writer needs.
 type Objection struct {
-	Reader string // compliance or review
-	Actor  string // who repairs it; empty means worker
-	File   string
-	Text   string
+	Reader    string // compliance or review
+	Actor     string // who repairs it; empty means worker
+	File      string
+	Text      string
+	Policy    string // compliance policy id, when Reader == ReaderCompliance
+	Heading   string // compliance rule id/heading, when Reader == ReaderCompliance
+	Place     string // compliance finding location, when Reader == ReaderCompliance
+	ProseOnly bool   // true for style/prose-only compliance objections
+}
+
+// IsProseOnlyCompliance reports whether a compliance policy or rule heading checks
+// prose/style rather than functional, correctness, or security defects.
+func IsProseOnlyCompliance(policy, heading string) bool {
+	switch policy {
+	case reviewrules.DesignDocumentStyleID, "reference-document-style":
+		return true
+	}
+	switch heading {
+	case "design-doc-tradeoffs", "prose-plain":
+		return true
+	}
+	return false
 }
 
 // Batch is one returned turn: the objections one actor repairs together.

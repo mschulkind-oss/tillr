@@ -364,3 +364,47 @@ func TestReviewCheckGeminiExtraFieldsAndBriefSchemas(t *testing.T) {
 		}
 	}
 }
+
+func TestProseOnlyComplianceHelpers(t *testing.T) {
+	t.Parallel()
+	if !IsProseOnlyCompliance("design-document-style", "design-doc-tradeoffs") {
+		t.Fatal("design-document-style / design-doc-tradeoffs must be prose-only")
+	}
+	if !IsProseOnlyCompliance("custom-policy", "design-doc-tradeoffs") {
+		t.Fatal("design-doc-tradeoffs heading must be prose-only regardless of policy")
+	}
+	if !IsProseOnlyCompliance("reference-document-style", "reference-present-tense") {
+		t.Fatal("reference-document-style must be prose-only")
+	}
+	if IsProseOnlyCompliance("repo-pack-and-scope-rules", "agents-no-scratch-citation") {
+		t.Fatal("repo-pack-and-scope-rules must not be prose-only")
+	}
+	if IsProseOnlyCompliance("notes-style", "no-todo") {
+		t.Fatal("non-prose rulebook must not be prose-only")
+	}
+
+	key := ComplianceKey([]ComplianceFinding{
+		{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: "docs/design/a.md", Place: "Section 3"},
+		{Policy: "repo-pack-and-scope-rules", Heading: "agents-no-scratch-citation", File: "AGENTS.md", Place: "top"},
+	})
+	tuples := ComplianceKeyTuples(key)
+	if len(tuples) != 2 {
+		t.Fatalf("ComplianceKeyTuples = %+v, want 2 tuples", tuples)
+	}
+	if tuples[0] != [4]string{"design-document-style", "design-doc-tradeoffs", "docs/design/a.md", "Section 3"} {
+		t.Fatalf("tuples[0] = %+v", tuples[0])
+	}
+	if got := ComplianceKeyTuples("landing:bug:a.go"); got != nil {
+		t.Fatalf("non-compliance key tuples = %+v, want nil", got)
+	}
+
+	recomputed := ComplianceKeyFromObjections([]Objection{
+		{Reader: ReaderCompliance, Policy: "repo-pack-and-scope-rules", Heading: "agents-no-scratch-citation", File: "AGENTS.md", Place: "top"},
+	})
+	want := ComplianceKey([]ComplianceFinding{
+		{Policy: "repo-pack-and-scope-rules", Heading: "agents-no-scratch-citation", File: "AGENTS.md", Place: "top"},
+	})
+	if recomputed != want {
+		t.Fatalf("ComplianceKeyFromObjections = %q, want %q", recomputed, want)
+	}
+}

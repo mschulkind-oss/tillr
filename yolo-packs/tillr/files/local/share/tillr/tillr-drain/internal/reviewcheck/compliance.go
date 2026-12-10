@@ -224,6 +224,41 @@ func ComplianceKey(findings []ComplianceFinding) string {
 	return "compliance:" + joinSorted(tuples)
 }
 
+// ComplianceKeyFromObjections builds the compliance repeat key for a subset of
+// compliance objections (for example, after prose-only findings are downgraded to
+// advisory). Returns empty string when no objection carries a policy id.
+func ComplianceKeyFromObjections(objs []Objection) string {
+	tuples := make([]string, 0, len(objs))
+	for _, o := range objs {
+		if o.Policy == "" {
+			continue
+		}
+		tuples = append(tuples, strings.Join([]string{o.Policy, o.Heading, o.File, o.Place}, "\x1f"))
+	}
+	if len(tuples) == 0 {
+		return ""
+	}
+	return "compliance:" + joinSorted(tuples)
+}
+
+// ComplianceKeyTuples decodes the (policy, heading, file, place) tuples encoded in a
+// key produced by ComplianceKey. Non-compliance or unparseable keys return nil.
+func ComplianceKeyTuples(key string) [][4]string {
+	body, ok := strings.CutPrefix(key, "compliance:")
+	if !ok || body == "" {
+		return nil
+	}
+	var out [][4]string
+	for _, entry := range strings.Split(body, "\x1e") {
+		parts := strings.Split(entry, "\x1f")
+		if len(parts) != 4 {
+			continue
+		}
+		out = append(out, [4]string{parts[0], parts[1], parts[2], parts[3]})
+	}
+	return out
+}
+
 func strictDecode(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(v); err != nil {

@@ -462,3 +462,133 @@ func TestPlanAndAuditReadersRepairByDesigner(t *testing.T) {
 		t.Fatalf("audit verdict = %+v err = %v", v, err)
 	}
 }
+
+func proseComplianceVerdict(policy, heading, file, place string) Verdict {
+	f := reviewcheck.ComplianceFinding{Policy: policy, Heading: heading, File: file, Place: place}
+	return Verdict{
+		Reader: "compliance",
+		Seat:   reviewcheck.ReaderCompliance,
+		Key:    reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{f}),
+		Objections: []reviewcheck.Objection{{
+			Reader:    reviewcheck.ReaderCompliance,
+			Actor:     reviewcheck.ActorDesigner,
+			File:      file,
+			Text:      policy + " / " + heading + " at " + place + ": missing rejected alternative",
+			Policy:    policy,
+			Heading:   heading,
+			Place:     place,
+			ProseOnly: reviewcheck.IsProseOnlyCompliance(policy, heading),
+		}},
+	}
+}
+
+func TestDecideProseOnlyComplianceCap(t *testing.T) {
+	t.Parallel()
+	const doc = "docs/design/feature.md"
+
+	t.Run("first design-doc-tradeoffs objection on brand-new doc triggers 1 normal repair round", func(t *testing.T) {
+		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
+		r := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
+		if r.Action != ActionReturn || len(r.Keys) != 1 || len(r.Advisory) != 0 {
+			t.Fatalf("attempt 1 route = %+v, want ActionReturn with 1 key and no advisory", r)
+		}
+		if !r.DesignerFirst || len(r.Batches) != 1 || r.Batches[0].Actor != reviewcheck.ActorDesigner {
+			t.Fatalf("attempt 1 batches = %+v, want designer batch", r.Batches)
+		}
+	})
+
+	t.Run("repeated design-doc-tradeoffs on attempt >= 2 degrades to advisory and advances", func(t *testing.T) {
+		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
+		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
+		if r1.Action != ActionReturn {
+			t.Fatalf("attempt 1 route = %+v, want ActionReturn", r1)
+		}
+		// Exact same place on attempt 2 degrades to advisory instead of owner-stop or spin.
+		r2Same := DecideWithOptions(verdicts(v1), r1.Keys, "added rejected alternative", DecideOptions{})
+		if r2Same.Action != ActionAdvance || len(r2Same.Advisory) != 1 || len(r2Same.Keys) != 0 {
+			t.Fatalf("attempt 2 (same place) route = %+v, want ActionAdvance with 1 advisory", r2Same)
+		}
+		// Different section/place on attempt 2 for the same prose rule ALSO degrades to advisory.
+		v2Diff := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 5")
+		r2Diff := DecideWithOptions(verdicts(v2Diff), r1.Keys, "fixed section 3", DecideOptions{})
+		if r2Diff.Action != ActionAdvance || len(r2Diff.Advisory) != 1 || len(r2Diff.Keys) != 0 {
+			t.Fatalf("attempt 2 (different section) route = %+v, want ActionAdvance with 1 advisory", r2Diff)
+		}
+	})
+
+	t.Run("functional objection alongside prose-only objection still blocks normally", func(t *testing.T) {
+		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
+		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
+
+		v2Prose := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 4")
+		v2Bug := objection("landing", reviewcheck.ReaderReview, reviewcheck.ActorWorker, "landing:bug:pkg/x.go", "pkg/x.go")
+		r2 := DecideWithOptions(verdicts(v2Prose, v2Bug), r1.Keys, "edited doc", DecideOptions{})
+		if r2.Action != ActionReturn {
+			t.Fatalf("route = %+v, want ActionReturn for functional bug", r2)
+		}
+		if r2.DesignerFirst || len(r2.Batches) != 1 || r2.Batches[0].Actor != reviewcheck.ActorWorker {
+			t.Fatalf("batches = %+v, want only worker batch (prose degraded to advisory)", r2.Batches)
+		}
+		if len(r2.Advisory) != 1 || !reflect.DeepEqual(r2.Keys, []string{"landing:bug:pkg/x.go"}) {
+			t.Fatalf("keys = %v advisory = %v, want only landing key and 1 advisory", r2.Keys, r2.Advisory)
+		}
+
+		// Mixed compliance verdict: repeated prose-only + non-prose compliance rule still blocks on non-prose rule.
+		mixed := Verdict{
+			Reader: "compliance",
+			Seat:   reviewcheck.ReaderCompliance,
+			Key: reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{
+				{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 4"},
+				{Policy: "repo-pack-and-scope-rules", Heading: "agents-no-scratch-citation", File: doc, Place: "Section 2"},
+			}),
+			Objections: []reviewcheck.Objection{
+				v2Prose.Objections[0],
+				{
+					Reader:  reviewcheck.ReaderCompliance,
+					Actor:   reviewcheck.ActorWorker,
+					File:    doc,
+					Text:    "repo-pack-and-scope-rules / agents-no-scratch-citation: cites scratch",
+					Policy:  "repo-pack-and-scope-rules",
+					Heading: "agents-no-scratch-citation",
+					Place:   "Section 2",
+				},
+			},
+		}
+		rMixed := DecideWithOptions(verdicts(mixed), r1.Keys, "edited doc", DecideOptions{})
+		if rMixed.Action != ActionReturn || len(rMixed.Advisory) != 1 || rMixed.DesignerFirst {
+			t.Fatalf("mixed route = %+v, want ActionReturn on worker non-prose rule + 1 advisory", rMixed)
+		}
+		if len(rMixed.Batches) != 1 || len(rMixed.Batches[0].Objections) != 1 || rMixed.Batches[0].Objections[0].Policy != "repo-pack-and-scope-rules" {
+			t.Fatalf("mixed batches = %+v, want only non-prose compliance finding", rMixed.Batches)
+		}
+	})
+
+	t.Run("already-landed design doc in build phase degrades design-document-style to advisory immediately", func(t *testing.T) {
+		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
+		rBuild := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{
+			IsBuildPhase: true,
+			LandedDocs:   map[string]bool{doc: true},
+		})
+		if rBuild.Action != ActionAdvance || len(rBuild.Advisory) != 1 || len(rBuild.Keys) != 0 {
+			t.Fatalf("build phase landed doc route = %+v, want immediate ActionAdvance with 1 advisory", rBuild)
+		}
+
+		// Same doc in a design item (IsBuildPhase == false) still gets its 1 normal repair round.
+		rDesign := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{
+			IsBuildPhase: false,
+			LandedDocs:   map[string]bool{doc: true},
+		})
+		if rDesign.Action != ActionReturn || len(rDesign.Advisory) != 0 {
+			t.Fatalf("design phase landed doc route = %+v, want ActionReturn on attempt 1", rDesign)
+		}
+
+		// Brand-new design doc in a build phase (not in LandedDocs) still gets its 1 normal repair round.
+		rNewInBuild := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{
+			IsBuildPhase: true,
+			LandedDocs:   map[string]bool{},
+		})
+		if rNewInBuild.Action != ActionReturn || len(rNewInBuild.Advisory) != 0 {
+			t.Fatalf("build phase brand-new doc route = %+v, want ActionReturn on attempt 1", rNewInBuild)
+		}
+	})
+}

@@ -793,4 +793,127 @@ func TestPostGateReviewRouting(t *testing.T) {
 			t.Fatalf("non-promoted build request criteria count = %d, want 7 (%+v)", len(buildBrief.Criteria), buildBrief.Criteria)
 		}
 	})
+
+	t.Run("prose-only design-doc-tradeoffs caps at 1 repair round and degrades on landed doc in build phase", func(t *testing.T) {
+		tradeoffsBook := reviewrules.Rulebook{
+			ID:          reviewrules.DesignDocumentStyleID,
+			Include:     []string{"docs/**/*.md"},
+			DocStages:   []string{"DESIGN", "DECIDED"},
+			RepairActor: "designer",
+			Rules: []reviewrules.Rule{{
+				ID:   "design-doc-tradeoffs",
+				Text: "A design document names what it rejected beside what it chose, so a reader can tell a decision from a default.",
+			}},
+		}
+		tradeoffsObj := func(file, place, line string) string {
+			return `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"design-doc-tradeoffs","rule_quote":"names what it rejected beside what it chose","file":"` + file + `","place":"` + place + `","line_quote":"` + line + `","why":"missing rejected alternative"}]}`
+		}
+
+		t.Run("brand-new design doc allows 1 repair round then degrades repeat to advisory", func(t *testing.T) {
+			p := newPGFixture(t, "design-spin")
+			p.l.cfg.reviewBooks = []reviewrules.Rulebook{tradeoffsBook}
+			doc := "docs/design/spin.md"
+			head1 := p.commit(t, "draft design", map[string]string{
+				doc: "---\nstage: DESIGN\n---\n# Spin\n\n## Section 2\nWe choose A.\n\n## Section 4\nWe choose B.\n",
+			})
+			ln := &launcher{t: t, verdicts: map[string]string{
+				"compliance":   tradeoffsObj(doc, "Section 2", "We choose A."),
+				"audit:" + doc: pgAuditPass,
+				"landing":      pgLandingPass(doc),
+			}}
+			p.l.cfg.PostGateReaders = ln.run
+			c1 := p.candidate("design-spin", "run-design-spin-1", p.base, head1)
+			c1.Kind = "design"
+			advance, err := p.l.postGateReview(ctx, c1, &LoopResult{})
+			if err != nil || advance {
+				t.Fatalf("attempt 1 postGateReview = %v, %v; want return for 1st repair round", advance, err)
+			}
+
+			// Attempt 2: compliance complains about a different section under the same prose rule.
+			head2 := p.commit(t, "add rejected alternative in section 2", map[string]string{
+				doc: "---\nstage: DESIGN\n---\n# Spin\n\n## Section 2\nWe choose A and reject Z.\n\n## Section 4\nWe choose B.\n",
+			})
+			ln.verdicts["compliance"] = tradeoffsObj(doc, "Section 4", "We choose B.")
+			c2 := p.candidate("design-spin", "run-design-spin-2", p.base, head2)
+			c2.Kind = "design"
+			advance, err = p.l.postGateReview(ctx, c2, &LoopResult{})
+			if err != nil || !advance {
+				t.Fatalf("attempt 2 postGateReview = %v, %v; want advance with advisory", advance, err)
+			}
+			routes := p.routes(t, "design-spin")
+			if len(routes) != 2 || routes[0].Action != postgatereview.ActionReturn || routes[1].Action != postgatereview.ActionAdvance || len(routes[1].Advisory) != 1 {
+				t.Fatalf("routes = %+v, want [return, advance+1 advisory]", routes)
+			}
+		})
+
+		t.Run("already-landed design doc in build phase degrades to advisory immediately without staging design", func(t *testing.T) {
+			p := newPGFixture(t, "build-landed-doc")
+			p.l.cfg.reviewBooks = []reviewrules.Rulebook{tradeoffsBook}
+			doc := "docs/design/landed.md"
+			// Land the design doc onto base (trunk) before the build candidate starts.
+			landedBase := p.commit(t, "land design doc", map[string]string{
+				doc: "---\nstage: DECIDED\n---\n# Landed\n\n## Section 2\nWe choose A.\n",
+			})
+			head := p.commit(t, "update status note in landed design doc", map[string]string{
+				doc:          "---\nstage: DECIDED\n---\n# Landed\n\n## Section 2\nWe choose A.\n\nImplemented.\n",
+				"notes/b.go": "package b\n",
+			})
+			ln := &launcher{t: t, verdicts: map[string]string{
+				"compliance":   tradeoffsObj(doc, "Section 2", "We choose A."),
+				"audit:" + doc: pgAuditPass,
+				"landing":      pgLandingPass(doc, "notes/b.go"),
+			}}
+			p.l.cfg.PostGateReaders = ln.run
+			c := p.candidate("build-landed-doc", "run-build-1", landedBase, head)
+			advance, err := p.l.postGateReview(ctx, c, &LoopResult{})
+			if err != nil || !advance {
+				t.Fatalf("build phase landed doc postGateReview = %v, %v; want immediate advance", advance, err)
+			}
+			routes := p.routes(t, "build-landed-doc")
+			if len(routes) != 1 || routes[0].Action != postgatereview.ActionAdvance || len(routes[0].Advisory) != 1 {
+				t.Fatalf("routes = %+v, want immediate advance with 1 advisory", routes)
+			}
+			var conflicts map[string]item.Conflict
+			fixtureRead(t, p.f, func(r *store.Reader) error {
+				var err error
+				conflicts, err = item.ReadConflicts(r)
+				return err
+			})
+			if _, raised := conflicts["build-landed-doc"]; raised {
+				t.Fatalf("unexpected design conflict staged on build item: %+v", conflicts["build-landed-doc"])
+			}
+		})
+
+		t.Run("functional landing objection alongside repeated prose-only objection still blocks", func(t *testing.T) {
+			p := newPGFixture(t, "build-mixed")
+			p.l.cfg.reviewBooks = []reviewrules.Rulebook{tradeoffsBook}
+			doc := "docs/design/landed-mixed.md"
+			landedBase := p.commit(t, "land design doc", map[string]string{
+				doc: "---\nstage: DECIDED\n---\n# Landed\n\n## Section 2\nWe choose A.\n",
+			})
+			head := p.commit(t, "touch doc and code with bug", map[string]string{
+				doc:           "---\nstage: DECIDED\n---\n# Landed\n\n## Section 2\nWe choose A.\n\nUpdated.\n",
+				"notes/a.txt": "bad\n",
+			})
+			bug := `{"category":"bug","path":"notes/a.txt","line":1,"what":"wrong value","why":"breaks contract"}`
+			ln := &launcher{t: t, verdicts: map[string]string{
+				"compliance":   tradeoffsObj(doc, "Section 2", "We choose A."),
+				"audit:" + doc: pgAuditPass,
+				"landing":      pgLanding("objection", bug, doc, "notes/a.txt"),
+			}}
+			p.l.cfg.PostGateReaders = ln.run
+			c := p.candidate("build-mixed", "run-build-mixed-1", landedBase, head)
+			advance, err := p.l.postGateReview(ctx, c, &LoopResult{})
+			if err != nil || advance {
+				t.Fatalf("mixed postGateReview = %v, %v; want return for functional bug", advance, err)
+			}
+			routes := p.routes(t, "build-mixed")
+			if len(routes) != 1 || routes[0].Action != postgatereview.ActionReturn || len(routes[0].Advisory) != 1 {
+				t.Fatalf("routes = %+v, want ActionReturn + 1 advisory", routes)
+			}
+			if detail := p.refusal(t, "build-mixed", RefusalVerifyNotDone); !strings.Contains(detail, "wrong value") {
+				t.Fatalf("RefusalVerifyNotDone detail = %q, want functional bug returned to worker", detail)
+			}
+		})
+	})
 }
