@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -43,8 +44,12 @@ type MatchedSurvivor struct {
 }
 
 type preparedDir struct {
-	raw      string
-	resolved string
+	raw          string
+	resolved     string
+	rawBase      string
+	resolvedBase string
+	rawParent    string
+	resolvedPar  string
 }
 
 type preparedRunSpec struct {
@@ -56,19 +61,80 @@ type preparedRunSpec struct {
 	laneDir     *preparedDir
 }
 
-func prepareDir(dir string) *preparedDir {
-	if dir == "" {
-		return nil
+// evalSymlinksCalls counts filepath.EvalSymlinks invocations in procguard path
+// matching so tests and benchmarks can assert syscall reductions directly.
+var evalSymlinksCalls atomic.Int64
+
+type symlinkResolveCache struct {
+	resolved map[string]string
+}
+
+func newSymlinkResolveCache() *symlinkResolveCache {
+	return &symlinkResolveCache{resolved: make(map[string]string, 64)}
+}
+
+func evalSymlinksTracked(path string) (string, error) {
+	evalSymlinksCalls.Add(1)
+	return filepath.EvalSymlinks(path)
+}
+
+func (c *symlinkResolveCache) resolve(clean string) (string, bool) {
+	if c == nil {
+		res, err := evalSymlinksTracked(clean)
+		if err != nil {
+			return "", false
+		}
+		return filepath.Clean(res), true
 	}
-	raw := filepath.Clean(dir)
-	p := &preparedDir{raw: raw}
-	if res, err := filepath.EvalSymlinks(raw); err == nil {
-		p.resolved = filepath.Clean(res)
+	if res, ok := c.resolved[clean]; ok {
+		return res, res != ""
+	}
+	res, err := evalSymlinksTracked(clean)
+	if err != nil {
+		c.resolved[clean] = ""
+		return "", false
+	}
+	resClean := filepath.Clean(res)
+	c.resolved[clean] = resClean
+	return resClean, true
+}
+
+func newPreparedDir(raw, resolved string) preparedDir {
+	p := preparedDir{
+		raw:       raw,
+		resolved:  resolved,
+		rawBase:   filepath.Base(raw),
+		rawParent: filepath.Dir(raw),
+	}
+	if resolved != "" {
+		p.resolvedBase = filepath.Base(resolved)
+		p.resolvedPar = filepath.Dir(resolved)
 	}
 	return p
 }
 
+func prepareDir(dir string) *preparedDir {
+	return prepareDirWithCache(dir, nil)
+}
+
+func prepareDirWithCache(dir string, cache *symlinkResolveCache) *preparedDir {
+	if dir == "" {
+		return nil
+	}
+	raw := filepath.Clean(dir)
+	var resolved string
+	if res, ok := cache.resolve(raw); ok {
+		resolved = res
+	}
+	p := newPreparedDir(raw, resolved)
+	return &p
+}
+
 func prepareDirs(dirs []string) []preparedDir {
+	return prepareDirsWithCache(dirs, nil)
+}
+
+func prepareDirsWithCache(dirs []string, cache *symlinkResolveCache) []preparedDir {
 	if len(dirs) == 0 {
 		return nil
 	}
@@ -83,7 +149,7 @@ func prepareDirs(dirs []string) []preparedDir {
 			continue
 		}
 		seen[clean] = true
-		if p := prepareDir(clean); p != nil {
+		if p := prepareDirWithCache(clean, cache); p != nil {
 			out = append(out, *p)
 		}
 	}
@@ -238,17 +304,81 @@ func pathWithinPreparedDir(candidate string, dir preparedDir) bool {
 	if candidate == "" {
 		return false
 	}
-	clean := filepath.Clean(candidate)
+	return pathWithinCleanDirCached(filepath.Clean(candidate), dir, nil)
+}
+
+func pathWithinCleanDirCached(clean string, dir preparedDir, cache *symlinkResolveCache) bool {
+	if clean == "" {
+		return false
+	}
 	if withinCleanDir(clean, dir.raw) || (dir.resolved != "" && withinCleanDir(clean, dir.resolved)) {
 		return true
 	}
-	if res, err := filepath.EvalSymlinks(clean); err == nil {
-		resClean := filepath.Clean(res)
+	if !mayMatchViaSymlink(clean, dir) {
+		return false
+	}
+	if resClean, ok := cache.resolve(clean); ok {
 		if withinCleanDir(resClean, dir.raw) || (dir.resolved != "" && withinCleanDir(resClean, dir.resolved)) {
 			return true
 		}
 	}
 	return false
+}
+
+func mayMatchViaSymlink(clean string, dir preparedDir) bool {
+	if len(clean) <= 1 || clean[0] != '/' {
+		return false
+	}
+	rawBase := dir.rawBase
+	if rawBase == "" && dir.raw != "" {
+		rawBase = filepath.Base(dir.raw)
+	}
+	if rawBase != "" && rawBase != "/" && rawBase != "." && pathContainsSegment(clean, rawBase) {
+		return true
+	}
+	resolvedBase := dir.resolvedBase
+	if resolvedBase == "" && dir.resolved != "" {
+		resolvedBase = filepath.Base(dir.resolved)
+	}
+	if resolvedBase != "" && resolvedBase != "/" && resolvedBase != "." && resolvedBase != rawBase && pathContainsSegment(clean, resolvedBase) {
+		return true
+	}
+	rawParent := dir.rawParent
+	if rawParent == "" && dir.raw != "" {
+		rawParent = filepath.Dir(dir.raw)
+	}
+	if rawParent != "" && rawParent != "/" && rawParent != "." && withinCleanDir(clean, rawParent) {
+		return true
+	}
+	resolvedPar := dir.resolvedPar
+	if resolvedPar == "" && dir.resolved != "" {
+		resolvedPar = filepath.Dir(dir.resolved)
+	}
+	if resolvedPar != "" && resolvedPar != "/" && resolvedPar != "." && resolvedPar != rawParent && withinCleanDir(clean, resolvedPar) {
+		return true
+	}
+	return false
+}
+
+func pathContainsSegment(clean, seg string) bool {
+	if seg == "" || len(clean) < len(seg) {
+		return false
+	}
+	offset := 0
+	for {
+		idx := strings.Index(clean[offset:], seg)
+		if idx < 0 {
+			return false
+		}
+		abs := offset + idx
+		end := abs + len(seg)
+		beforeOK := abs == 0 || clean[abs-1] == '/'
+		afterOK := end == len(clean) || clean[end] == '/'
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = abs + 1
+	}
 }
 
 func withinCleanDir(candidate, dir string) bool {
@@ -261,7 +391,62 @@ func withinCleanDir(candidate, dir string) bool {
 	if dir == "/" {
 		return strings.HasPrefix(candidate, "/")
 	}
-	return strings.HasPrefix(candidate, dir+string(filepath.Separator))
+	return len(candidate) > len(dir) && candidate[len(dir)] == filepath.Separator && strings.HasPrefix(candidate, dir)
+}
+
+type parsedCmdline struct {
+	rawArgs    []string
+	cleanPaths []string
+	hasSlash   bool
+}
+
+func parseCmdlineArgs(args [][]byte) parsedCmdline {
+	if len(args) == 0 {
+		return parsedCmdline{}
+	}
+	out := parsedCmdline{
+		rawArgs: make([]string, 0, len(args)),
+	}
+	for _, rawArg := range args {
+		if len(rawArg) == 0 {
+			continue
+		}
+		arg := string(rawArg)
+		out.rawArgs = append(out.rawArgs, arg)
+		if strings.IndexByte(arg, '/') < 0 {
+			continue
+		}
+		out.hasSlash = true
+		if len(arg) > 1 && arg[0] == '/' {
+			out.cleanPaths = append(out.cleanPaths, filepath.Clean(arg))
+		} else if _, val, ok := strings.Cut(arg, "="); ok && len(val) > 1 && val[0] == '/' {
+			out.cleanPaths = append(out.cleanPaths, filepath.Clean(val))
+		}
+	}
+	return out
+}
+
+func (p parsedCmdline) matchedPreparedDir(dir preparedDir, cache *symlinkResolveCache) (string, bool) {
+	if len(p.rawArgs) == 0 {
+		return "", false
+	}
+	if !p.hasSlash && strings.HasPrefix(dir.raw, "/") && (dir.resolved == "" || strings.HasPrefix(dir.resolved, "/")) {
+		return "", false
+	}
+	for _, clean := range p.cleanPaths {
+		if pathWithinCleanDirCached(clean, dir, cache) {
+			return dir.raw, true
+		}
+	}
+	for _, arg := range p.rawArgs {
+		if len(arg) >= len(dir.raw) && stringContainsDirBoundary(arg, dir.raw) {
+			return dir.raw, true
+		}
+		if dir.resolved != "" && dir.resolved != dir.raw && len(arg) >= len(dir.resolved) && stringContainsDirBoundary(arg, dir.resolved) {
+			return dir.resolved, true
+		}
+	}
+	return "", false
 }
 
 func isPathBoundaryBefore(b byte) bool {
@@ -304,37 +489,21 @@ func stringContainsDirBoundary(s, dir string) bool {
 }
 
 func cmdlineMatchesPreparedDir(args [][]byte, dir preparedDir) bool {
-	for _, rawArg := range args {
-		if len(rawArg) == 0 {
-			continue
-		}
-		arg := string(rawArg)
-		if strings.HasPrefix(arg, "/") && pathWithinPreparedDir(arg, dir) {
-			return true
-		}
-		if _, val, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(val, "/") && pathWithinPreparedDir(val, dir) {
-			return true
-		}
-		if stringContainsDirBoundary(arg, dir.raw) {
-			return true
-		}
-		if dir.resolved != "" && dir.resolved != dir.raw && stringContainsDirBoundary(arg, dir.resolved) {
-			return true
-		}
-	}
-	return false
+	_, ok := parseCmdlineArgs(args).matchedPreparedDir(dir, nil)
+	return ok
 }
 
-func procPathsMatchDir(cwd, exe string, cmdArgs [][]byte, dir preparedDir) bool {
-	if pathWithinPreparedDir(cwd, dir) || pathWithinPreparedDir(exe, dir) {
+func procPathsMatchDirCached(cwdClean, exeClean string, cmd parsedCmdline, dir preparedDir, cache *symlinkResolveCache) bool {
+	if (cwdClean != "" && pathWithinCleanDirCached(cwdClean, dir, cache)) || (exeClean != "" && pathWithinCleanDirCached(exeClean, dir, cache)) {
 		return true
 	}
-	return cmdlineMatchesPreparedDir(cmdArgs, dir)
+	_, ok := cmd.matchedPreparedDir(dir, cache)
+	return ok
 }
 
-func procPathsMatchAny(cwd, exe string, cmdArgs [][]byte, dirs []preparedDir) bool {
+func procPathsMatchAnyCached(cwdClean, exeClean string, cmd parsedCmdline, dirs []preparedDir, cache *symlinkResolveCache) bool {
 	for _, d := range dirs {
-		if procPathsMatchDir(cwd, exe, cmdArgs, d) {
+		if procPathsMatchDirCached(cwdClean, exeClean, cmd, d, cache) {
 			return true
 		}
 	}
@@ -359,6 +528,7 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		return nil, err
 	}
 	ancestors := ancestorPIDs(procRoot, selfPID)
+	resolveCache := newSymlinkResolveCache()
 
 	runs := make([]preparedRunSpec, len(in.Runs))
 	for i, r := range in.Runs {
@@ -366,14 +536,14 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 			runID:       r.RunID,
 			laneID:      r.LaneID,
 			execIDs:     r.ExecIDs,
-			scratchDirs: prepareDirs(r.ScratchDirs),
-			runTmpDirs:  prepareDirs(r.RunTmpDirs),
-			laneDir:     prepareDir(r.LaneDir),
+			scratchDirs: prepareDirsWithCache(r.ScratchDirs, resolveCache),
+			runTmpDirs:  prepareDirsWithCache(r.RunTmpDirs, resolveCache),
+			laneDir:     prepareDirWithCache(r.LaneDir, resolveCache),
 		}
 	}
 	unleased := make(map[string]preparedDir, len(in.UnleasedLanes))
 	for lane, dir := range in.UnleasedLanes {
-		if p := prepareDir(dir); p != nil {
+		if p := prepareDirWithCache(dir, resolveCache); p != nil {
 			unleased[lane] = *p
 		}
 	}
@@ -439,20 +609,27 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		if err != nil && !errors.Is(err, os.ErrPermission) {
 			return nil, fmt.Errorf("checking process %d cmdline: %w", pid, err)
 		}
-		cmdArgs := bytes.Split(rawCmdline, []byte{0})
+		parsedCmd := parseCmdlineArgs(bytes.Split(rawCmdline, []byte{0}))
+		var cwdClean, exeClean string
+		if cwd != "" {
+			cwdClean = filepath.Clean(cwd)
+		}
+		if exe != "" {
+			exeClean = filepath.Clean(exe)
+		}
 
 		var matchedRunID, matchedLaneID string
 		matched := false
 		matchedRunTmp := false
 		for _, r := range runs {
-			hitRunTmp := procPathsMatchAny(cwd, exe, cmdArgs, r.runTmpDirs)
+			hitRunTmp := procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.runTmpDirs, resolveCache)
 			if (markers.runID != "" && markers.runID == r.runID && in.StorePath != "" && markers.store == in.StorePath) ||
 				(markers.rootRunID != "" && markers.rootRunID == r.runID && in.StorePath != "" && markers.rootStore == in.StorePath) ||
 				(markers.execID != "" && r.execIDs[markers.execID]) ||
 				(markers.rootExecID != "" && r.execIDs[markers.rootExecID]) ||
-				procPathsMatchAny(cwd, exe, cmdArgs, r.scratchDirs) ||
+				procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.scratchDirs, resolveCache) ||
 				hitRunTmp ||
-				(r.laneDir != nil && procPathsMatchDir(cwd, exe, cmdArgs, *r.laneDir)) {
+				(r.laneDir != nil && procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, *r.laneDir, resolveCache)) {
 				matched = true
 				matchedRunTmp = hitRunTmp
 				matchedRunID = r.runID
@@ -469,7 +646,7 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 			}
 			if !matched {
 				for lane, laneDir := range unleased {
-					if procPathsMatchDir(cwd, exe, cmdArgs, laneDir) {
+					if procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, laneDir, resolveCache) {
 						matched = true
 						matchedLaneID = lane
 						break

@@ -3,11 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -491,4 +493,222 @@ func TestPendingHistoryCacheReopensPausedJudgeUnreadableWithoutMutatingCachedBas
 	if w := reopenedSnap.Works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
 		t.Fatalf("prior cached snapshot was mutated: %+v", w)
 	}
+}
+
+func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatalf("InitFixture: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 20; i++ {
+			id := fmt.Sprintf("item-%03d", i)
+			runID := fmt.Sprintf("run-%03d", i)
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 100)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(run.Record{
+				RunID:    runID,
+				ItemID:   id,
+				LaneID:   "lane-1",
+				Backend:  "fixture",
+				State:    run.StatePaused,
+				EndCause: run.EndRestart,
+			})
+			seq, err := tx.Append(event.Event{
+				Kind:       run.FinishKind,
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    payload,
+				At:         now,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, event_seq)
+				VALUES (?, ?, 'lane-1', 'fixture', ?, 100, 200, ?)`, runID, id, run.StatePaused, seq); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	base := newPendingHistoryState()
+
+	// 1. Cold call performs 1 full scan.
+	beforeScans := pausedJudgeReopenFullScans.Load()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+		t.Fatalf("cold reopen performed %d full scans, want 1", got)
+	}
+
+	// 2. Repeated ReadTx with unchanged store performs 0 full scans.
+	beforeScans = pausedJudgeReopenFullScans.Load()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if _, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil); err != nil {
+			return err
+		}
+		// Scoped call reuses warm full snapshot with 0 scans.
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, true, []string{"item-001"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 0 {
+		t.Fatalf("warm unchanged reopen performed %d full scans, want 0", got)
+	}
+
+	// 3. Telemetry-only event advances EventHeadSeq & DataVersion: still 0 full scans.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		runID := "run-001"
+		_, err := tx.Append(event.Event{
+			Kind:       procguard.RunScratchProcessKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    []byte(`{"run_id":"run-001","live_count":0}`),
+			At:         now,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeScans = pausedJudgeReopenFullScans.Load()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 0 {
+		t.Fatalf("telemetry-only event reopen performed %d full scans, want 0", got)
+	}
+
+	// 4. Non-telemetry event (refusal) invalidates cache and triggers 1 refresh scan.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		runID := "run-001"
+		_, err := tx.Append(event.Event{
+			Kind:       RefusalKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    []byte(`{"step":"judge-unreadable"}`),
+			At:         now.Add(time.Second),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeScans = pausedJudgeReopenFullScans.Load()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+		t.Fatalf("non-telemetry event reopen performed %d full scans, want 1", got)
+	}
+
+	// 5. Direct SQL UPDATE without appending an event invalidates cache.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE runs SET state = 'exited' WHERE run_id = 'run-001'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeScans = pausedJudgeReopenFullScans.Load()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+		t.Fatalf("direct SQL UPDATE reopen performed %d full scans, want 1", got)
+	}
+}
+
+func BenchmarkReopenPausedJudgeUnreadableSnapshotCached(b *testing.B) {
+	ctx := context.Background()
+	storePath := filepath.Join(b.TempDir(), "bench.db")
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 300; i++ {
+			id := fmt.Sprintf("item-%04d", i)
+			runID := fmt.Sprintf("run-%04d", i)
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 100)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(run.Record{
+				RunID:    runID,
+				ItemID:   id,
+				LaneID:   "lane-1",
+				Backend:  "fixture",
+				State:    run.StatePaused,
+				EndCause: run.EndRestart,
+			})
+			seq, err := tx.Append(event.Event{
+				Kind:       run.FinishKind,
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    payload,
+				At:         now,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, event_seq)
+				VALUES (?, ?, 'lane-1', 'fixture', ?, 100, 200, ?)`, runID, id, run.StatePaused, seq); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+
+	base := newPendingHistoryState()
+	// Warm cache once.
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+		return err
+	}); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ResetTimer()
+	beforeScans := pausedJudgeReopenFullScans.Load()
+	for i := 0; i < b.N; i++ {
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
+			return err
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(pausedJudgeReopenFullScans.Load()-beforeScans)/float64(b.N), "fullscans/op")
 }

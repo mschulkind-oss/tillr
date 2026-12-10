@@ -10,8 +10,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -89,29 +92,279 @@ func reopenPausedJudgeUnreadableSnapshot(r *store.Reader, s *pendingHistoryState
 	return reopenPausedJudgeUnreadableSnapshotForItems(r, s, alreadyCloned, nil)
 }
 
-func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHistoryState, alreadyCloned bool, scopeItemIDs []string) (*pendingHistoryState, []string, error) {
-	if r == nil || s == nil {
-		return s, nil, nil
+// pausedJudgeReopenFullScans counts how many times reopenPausedJudgeUnreadableSnapshotForItems
+// ran its SQLite scan of runs/items/events rather than serving from cache.
+var pausedJudgeReopenFullScans atomic.Int64
+
+type pausedJudgeEligibleReadOnceKey struct{}
+
+type pausedJudgeFileStat struct {
+	exists  bool
+	size    int64
+	modNano int64
+}
+
+type pausedJudgeFileStamp struct {
+	db  pausedJudgeFileStat
+	wal pausedJudgeFileStat
+}
+
+func statPausedJudgeFile(path string) pausedJudgeFileStat {
+	info, err := os.Stat(path)
+	if err != nil {
+		return pausedJudgeFileStat{}
 	}
+	return pausedJudgeFileStat{
+		exists:  true,
+		size:    info.Size(),
+		modNano: info.ModTime().UnixNano(),
+	}
+}
+
+func statPausedJudgeStoreFiles(path string) pausedJudgeFileStamp {
+	return pausedJudgeFileStamp{
+		db:  statPausedJudgeFile(path),
+		wal: statPausedJudgeFile(path + "-wal"),
+	}
+}
+
+type pausedJudgeEligibleSnapshot struct {
+	eligible    map[string]pausedJudgeHoldInfo
+	eligibleIDs []string
+}
+
+type pausedJudgeEligibleCacheEntry struct {
+	mu          sync.Mutex
+	dataVersion int64
+	eventHead   int64
+	anchorSeq   int64
+	anchorTS    int64
+	anchorKind  string
+	fileStamp   pausedJudgeFileStamp
+	maxRunRowID int64
+	hasRunRowID bool
+	snap        pausedJudgeEligibleSnapshot
+	hasSnapshot bool
+}
+
+var pausedJudgeEligibleCaches sync.Map // cleaned absolute store path -> *pausedJudgeEligibleCacheEntry
+
+func pausedJudgeEligibleCacheFor(path string) *pausedJudgeEligibleCacheEntry {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	entry, _ := pausedJudgeEligibleCaches.LoadOrStore(filepath.Clean(path), &pausedJudgeEligibleCacheEntry{})
+	return entry.(*pausedJudgeEligibleCacheEntry)
+}
+
+func readPausedJudgeMaxRunRowID(r *store.Reader) (int64, bool) {
+	var maxID int64
+	err := r.QueryRow(`SELECT COALESCE(MAX(rowid), 0) FROM runs`).Scan(&maxID)
+	if err != nil {
+		return 0, false
+	}
+	return maxID, true
+}
+
+func readPausedJudgeEventAnchor(r *store.Reader, seq int64) (int64, string, bool) {
+	if seq <= 0 {
+		return 0, "", true
+	}
+	var ts int64
+	var kind string
+	err := r.QueryRow(`SELECT ts, kind FROM events WHERE seq = ?`, seq).Scan(&ts, &kind)
+	if err != nil {
+		return 0, "", false
+	}
+	return ts, kind, true
+}
+
+func samePausedJudgeEventAnchor(r *store.Reader, seq, ts int64, kind string) bool {
+	if seq <= 0 {
+		return true
+	}
+	gotTS, gotKind, ok := readPausedJudgeEventAnchor(r, seq)
+	return ok && gotTS == ts && gotKind == kind
+}
+
+func onlyTelemetryEventsSince(r *store.Reader, sinceSeq int64) (bool, error) {
+	var ok bool
+	err := r.QueryRow(
+		`SELECT NOT EXISTS(
+			SELECT 1 FROM events
+			WHERE seq > ? AND kind NOT IN (
+				'drain.loop-pass',
+				'drain.process-cpu',
+				'drain.run-scratch-process',
+				'run.heartbeat',
+				'run.child-session'
+			)
+		)`,
+		sinceSeq,
+	).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return ok, err
+}
+
+func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pausedJudgeEligibleCacheEntry) (pausedJudgeEligibleSnapshot, bool, int64, int64, pausedJudgeFileStamp, bool) {
+	dataVersion, dvErr := r.DataVersion()
+	eventHead, ehErr := r.EventHeadSeq()
+	fileStamp := statPausedJudgeStoreFiles(storePath)
+	metaOK := dvErr == nil && ehErr == nil
+
+	entry.mu.Lock()
+	hasSnapshot := entry.hasSnapshot
+	cachedSnap := entry.snap
+	cachedDV := entry.dataVersion
+	cachedHead := entry.eventHead
+	cachedAnchorSeq := entry.anchorSeq
+	cachedAnchorTS := entry.anchorTS
+	cachedAnchorKind := entry.anchorKind
+	cachedStamp := entry.fileStamp
+	cachedMaxRunRowID := entry.maxRunRowID
+	cachedHasRunRowID := entry.hasRunRowID
+	entry.mu.Unlock()
+
+	if !hasSnapshot || !metaOK {
+		return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, fileStamp, metaOK
+	}
+	// Fast path 1: store did not move at all.
+	if dataVersion == cachedDV && eventHead == cachedHead && fileStamp == cachedStamp {
+		return cachedSnap, true, dataVersion, eventHead, fileStamp, metaOK
+	}
+	// Fast path 2: only telemetry events were appended (runs/items/refusals/faults/quota_pauses untouched).
+	if eventHead > cachedHead && cachedHasRunRowID && samePausedJudgeEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
+		if maxRunRowID, ok := readPausedJudgeMaxRunRowID(r); ok && maxRunRowID == cachedMaxRunRowID {
+			if onlyTelem, err := onlyTelemetryEventsSince(r, cachedHead); err == nil && onlyTelem {
+				anchorTS, anchorKind, anchorOK := readPausedJudgeEventAnchor(r, eventHead)
+				entry.mu.Lock()
+				if entry.hasSnapshot && eventHead >= entry.eventHead {
+					entry.dataVersion = dataVersion
+					entry.eventHead = eventHead
+					entry.fileStamp = fileStamp
+					if anchorOK {
+						entry.anchorSeq = eventHead
+						entry.anchorTS = anchorTS
+						entry.anchorKind = anchorKind
+					}
+				}
+				entry.mu.Unlock()
+				return cachedSnap, true, dataVersion, eventHead, fileStamp, metaOK
+			}
+		}
+	}
+	return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, fileStamp, metaOK
+}
+
+func loadPausedJudgeEligibleCached(r *store.Reader, scopeItemIDs []string) (pausedJudgeEligibleSnapshot, error) {
+	if !runhistory.IsReadOnlyReader(r) {
+		return loadPausedJudgeEligibleFull(r, scopeItemIDs)
+	}
+	if scopeItemIDs != nil {
+		// If a warm full snapshot is already valid for this store, filter it with zero scans.
+		storePath := r.StorePath()
+		if storePath == "" {
+			storePath, _ = runhistory.ReaderStorePath(r)
+		}
+		if storePath != "" {
+			entry := pausedJudgeEligibleCacheFor(storePath)
+			if snap, hit, _, _, _, _ := tryPausedJudgeEligibleCacheHit(r, storePath, entry); hit {
+				return filterPausedJudgeEligible(snap, scopeItemIDs), nil
+			}
+		}
+		return loadPausedJudgeEligibleFull(r, scopeItemIDs)
+	}
+	v, err := r.ReadOnce(pausedJudgeEligibleReadOnceKey{}, func() (any, error) {
+		storePath := r.StorePath()
+		if storePath == "" {
+			var pathErr error
+			storePath, pathErr = runhistory.ReaderStorePath(r)
+			if pathErr != nil || storePath == "" {
+				return loadPausedJudgeEligibleFull(r, nil)
+			}
+		}
+		entry := pausedJudgeEligibleCacheFor(storePath)
+		snap, hit, dataVersion, eventHead, fileStamp, metaOK := tryPausedJudgeEligibleCacheHit(r, storePath, entry)
+		if hit {
+			return snap, nil
+		}
+		snap, err := loadPausedJudgeEligibleFull(r, nil)
+		if err != nil {
+			return pausedJudgeEligibleSnapshot{}, err
+		}
+		if metaOK {
+			maxRunRowID, hasRunRowID := readPausedJudgeMaxRunRowID(r)
+			anchorTS, anchorKind, anchorOK := readPausedJudgeEventAnchor(r, eventHead)
+			entry.mu.Lock()
+			entry.snap = snap
+			entry.hasSnapshot = true
+			entry.dataVersion = dataVersion
+			entry.eventHead = eventHead
+			entry.fileStamp = fileStamp
+			entry.maxRunRowID = maxRunRowID
+			entry.hasRunRowID = hasRunRowID
+			if anchorOK {
+				entry.anchorSeq = eventHead
+				entry.anchorTS = anchorTS
+				entry.anchorKind = anchorKind
+			} else {
+				entry.anchorSeq = 0
+				entry.anchorTS = 0
+				entry.anchorKind = ""
+			}
+			entry.mu.Unlock()
+		}
+		return snap, nil
+	})
+	if err != nil {
+		return pausedJudgeEligibleSnapshot{}, err
+	}
+	return v.(pausedJudgeEligibleSnapshot), nil
+}
+
+func filterPausedJudgeEligible(snap pausedJudgeEligibleSnapshot, scopeItemIDs []string) pausedJudgeEligibleSnapshot {
+	if len(snap.eligible) == 0 || len(scopeItemIDs) == 0 {
+		return pausedJudgeEligibleSnapshot{}
+	}
+	scope := make(map[string]bool, len(scopeItemIDs))
+	for _, id := range scopeItemIDs {
+		scope[id] = true
+	}
+	out := pausedJudgeEligibleSnapshot{
+		eligible: make(map[string]pausedJudgeHoldInfo),
+	}
+	for _, id := range snap.eligibleIDs {
+		if scope[id] {
+			out.eligible[id] = snap.eligible[id]
+			out.eligibleIDs = append(out.eligibleIDs, id)
+		}
+	}
+	return out
+}
+
+func loadPausedJudgeEligibleFull(r *store.Reader, scopeItemIDs []string) (pausedJudgeEligibleSnapshot, error) {
+	pausedJudgeReopenFullScans.Add(1)
 	var candidateItems []string
 	if scopeItemIDs == nil {
 		rows, err := r.Query(`SELECT DISTINCT item_id FROM runs WHERE state = ? AND item_id IS NOT NULL AND item_id != ''`, run.StatePaused)
 		if err != nil {
 			if !isMissingSchemaErr(err) {
-				return s, nil, err
+				return pausedJudgeEligibleSnapshot{}, err
 			}
 		} else {
 			for rows.Next() {
 				var id string
 				if err := rows.Scan(&id); err != nil {
 					rows.Close()
-					return s, nil, err
+					return pausedJudgeEligibleSnapshot{}, err
 				}
 				candidateItems = append(candidateItems, id)
 			}
 			if err := rows.Err(); err != nil {
 				rows.Close()
-				return s, nil, err
+				return pausedJudgeEligibleSnapshot{}, err
 			}
 			rows.Close()
 		}
@@ -135,13 +388,13 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 				if isMissingSchemaErr(err) {
 					break
 				}
-				return s, nil, err
+				return pausedJudgeEligibleSnapshot{}, err
 			}
 			for rows.Next() {
 				var id string
 				if err := rows.Scan(&id); err != nil {
 					rows.Close()
-					return s, nil, err
+					return pausedJudgeEligibleSnapshot{}, err
 				}
 				if !seen[id] {
 					seen[id] = true
@@ -150,10 +403,92 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 			}
 			if err := rows.Err(); err != nil {
 				rows.Close()
-				return s, nil, err
+				return pausedJudgeEligibleSnapshot{}, err
 			}
 			rows.Close()
 		}
+	}
+	if len(candidateItems) == 0 {
+		return pausedJudgeEligibleSnapshot{}, nil
+	}
+
+	sort.Strings(candidateItems)
+	var preMatched []pausedJudgeHoldInfo
+	var preMatchedIDs []string
+	for _, id := range candidateItems {
+		info, ok, err := precheckPausedJudgeUnreadableItem(r, id, nil)
+		if err != nil {
+			return pausedJudgeEligibleSnapshot{}, err
+		}
+		if ok {
+			preMatched = append(preMatched, info)
+			preMatchedIDs = append(preMatchedIDs, id)
+		}
+	}
+	if len(preMatched) == 0 {
+		return pausedJudgeEligibleSnapshot{}, nil
+	}
+
+	defRec, err := definition.ForReader(r)
+	if err != nil {
+		if isMissingSchemaErr(err) {
+			return pausedJudgeEligibleSnapshot{}, nil
+		}
+		return pausedJudgeEligibleSnapshot{}, err
+	}
+	def := defRec.Parsed
+
+	if !holdEnabled(def, ReasonJudgeUnreadable) {
+		return pausedJudgeEligibleSnapshot{}, nil
+	}
+
+	var eligible map[string]pausedJudgeHoldInfo
+	var eligibleIDs []string
+	var itemFaults map[string]ItemFault
+	var obsHolds map[string]obstacles.Hold
+	faultsLoaded := false
+	for idx, id := range preMatchedIDs {
+		info := preMatched[idx]
+		if finishedState(def, info.itemState) || info.itemState != def.Ready {
+			continue
+		}
+		if !faultsLoaded {
+			itemFaults, err = ReadItemFaults(r)
+			if err != nil {
+				return pausedJudgeEligibleSnapshot{}, err
+			}
+			obsHolds, _, err = ReadObstacleHolds(r)
+			if err != nil {
+				return pausedJudgeEligibleSnapshot{}, err
+			}
+			faultsLoaded = true
+		}
+		if fault, ok := itemFaults[id]; ok && holdEnabled(def, fault.Reason) {
+			continue
+		}
+		if obsHold, ok := obsHolds[id]; ok && holdEnabled(def, obsHold.ReasonCode()) {
+			continue
+		}
+		if eligible == nil {
+			eligible = make(map[string]pausedJudgeHoldInfo)
+		}
+		eligible[id] = info
+		eligibleIDs = append(eligibleIDs, id)
+	}
+	return pausedJudgeEligibleSnapshot{
+		eligible:    eligible,
+		eligibleIDs: eligibleIDs,
+	}, nil
+}
+
+func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHistoryState, alreadyCloned bool, scopeItemIDs []string) (*pendingHistoryState, []string, error) {
+	if r == nil || s == nil {
+		return s, nil, nil
+	}
+
+	snap, err := loadPausedJudgeEligibleCached(r, scopeItemIDs)
+	if err != nil {
+		return s, nil, err
 	}
 
 	hadReopened := false
@@ -163,66 +498,12 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 			break
 		}
 	}
-	if len(candidateItems) == 0 && !hadReopened {
+	if len(snap.eligible) == 0 && !hadReopened {
 		return s, nil, nil
 	}
 
-	sort.Strings(candidateItems)
-	var preMatched []pausedJudgeHoldInfo
-	var preMatchedIDs []string
-	for _, id := range candidateItems {
-		info, ok, err := precheckPausedJudgeUnreadableItem(r, id, s.Works[id])
-		if err != nil {
-			return s, nil, err
-		}
-		if ok {
-			preMatched = append(preMatched, info)
-			preMatchedIDs = append(preMatchedIDs, id)
-		}
-	}
-	if len(preMatched) == 0 && !hadReopened {
-		return s, nil, nil
-	}
-
-	defRec, err := definition.ForReader(r)
-	if err != nil {
-		if isMissingSchemaErr(err) {
-			return s, nil, nil
-		}
-		return s, nil, err
-	}
-	def := defRec.Parsed
-
-	eligible := map[string]pausedJudgeHoldInfo{}
-	if len(preMatched) > 0 && holdEnabled(def, ReasonJudgeUnreadable) {
-		var itemFaults map[string]ItemFault
-		var obsHolds map[string]obstacles.Hold
-		faultsLoaded := false
-		for idx, id := range preMatchedIDs {
-			info := preMatched[idx]
-			if finishedState(def, info.itemState) || info.itemState != def.Ready {
-				continue
-			}
-			if !faultsLoaded {
-				itemFaults, err = ReadItemFaults(r)
-				if err != nil {
-					return s, nil, err
-				}
-				obsHolds, _, err = ReadObstacleHolds(r)
-				if err != nil {
-					return s, nil, err
-				}
-				faultsLoaded = true
-			}
-			if fault, ok := itemFaults[id]; ok && holdEnabled(def, fault.Reason) {
-				continue
-			}
-			if obsHold, ok := obsHolds[id]; ok && holdEnabled(def, obsHold.ReasonCode()) {
-				continue
-			}
-			eligible[id] = info
-		}
-	}
+	eligible := snap.eligible
+	eligibleIDs := snap.eligibleIDs
 
 	ensureCloned := func() {
 		if !alreadyCloned {
@@ -261,11 +542,10 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 		}
 	}
 
-	for _, id := range preMatchedIDs {
-		info, ok := eligible[id]
-		if !ok {
-			continue
-		}
+	var def definition.Definition
+	defLoaded := false
+	for _, id := range eligibleIDs {
+		info := eligible[id]
 		w := s.Works[id]
 		if w != nil {
 			if !w.Done && !w.ReopenedPausedJudge {
@@ -291,6 +571,17 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 				markChanged(id)
 			}
 			continue
+		}
+		if !defLoaded {
+			defRec, err := definition.ForReader(r)
+			if err != nil {
+				if isMissingSchemaErr(err) {
+					return s, changed, nil
+				}
+				return s, nil, err
+			}
+			def = defRec.Parsed
+			defLoaded = true
 		}
 		synth, err := synthesizePausedJudgeWork(r, def, id, info)
 		if err != nil {

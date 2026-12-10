@@ -255,6 +255,7 @@ func loadRunScratchSnapshot(
 			return qErr
 		}
 		defer runRows.Close()
+		resolveCache := newSymlinkResolveCache()
 		for runRows.Next() {
 			var runID, itemID, laneID, refsRaw string
 			if runRows.Scan(&runID, &itemID, &laneID, &refsRaw) != nil || runID == "" {
@@ -263,7 +264,7 @@ func loadRunScratchSnapshot(
 			if liveRunIDs[runID] {
 				continue
 			}
-			rawDirs, canonical := buildRunScratchDirs(laneRoot, laneID, runID, refsRaw)
+			rawDirs, canonical := buildRunScratchDirsWithCache(laneRoot, laneID, runID, refsRaw, resolveCache)
 			if len(rawDirs) == 0 {
 				continue
 			}
@@ -314,6 +315,10 @@ func seedActiveScratchRunsFromReader(r *store.Reader) map[string]scratchRunState
 }
 
 func buildRunScratchDirs(laneRoot, laneID, runID, refsRaw string) ([]preparedDir, string) {
+	return buildRunScratchDirsWithCache(laneRoot, laneID, runID, refsRaw, nil)
+}
+
+func buildRunScratchDirsWithCache(laneRoot, laneID, runID, refsRaw string, cache *symlinkResolveCache) ([]preparedDir, string) {
 	var candidates []string
 	var canonical string
 	if laneRoot != "" && laneID != "" {
@@ -332,10 +337,12 @@ func buildRunScratchDirs(laneRoot, laneID, runID, refsRaw string) ([]preparedDir
 		}
 		candidates = append(candidates, clean)
 	}
-	prepared := prepareDirs(candidates)
+	prepared := prepareDirsWithCache(candidates, cache)
 	for i := range prepared {
 		if prepared[i].resolved == "/" {
 			prepared[i].resolved = ""
+			prepared[i].resolvedBase = ""
+			prepared[i].resolvedPar = ""
 		}
 	}
 	return prepared, canonical
@@ -356,6 +363,7 @@ func scanRunScratchProcesses(
 	if err != nil {
 		return out
 	}
+	resolveCache := newSymlinkResolveCache()
 	for _, entry := range entries {
 		name := entry.Name()
 		pid, err := strconv.Atoi(name)
@@ -379,7 +387,10 @@ func scanRunScratchProcesses(
 		if err != nil || len(rawCmdline) == 0 {
 			continue
 		}
-		cmdArgs := bytes.Split(rawCmdline, []byte{0})
+		parsedCmd := parseCmdlineArgs(bytes.Split(rawCmdline, []byte{0}))
+		if len(parsedCmd.rawArgs) == 0 {
+			continue
+		}
 
 		var runMatches []struct {
 			runID       string
@@ -387,7 +398,7 @@ func scanRunScratchProcesses(
 		}
 		for _, er := range endedRuns {
 			for _, pd := range er.scratchDirs {
-				if matchedPath, ok := cmdlineMatchedPreparedDir(cmdArgs, pd); ok {
+				if matchedPath, ok := parsedCmd.matchedPreparedDir(pd, resolveCache); ok {
 					runMatches = append(runMatches, struct {
 						runID       string
 						matchedPath string
@@ -427,25 +438,7 @@ func scanRunScratchProcesses(
 }
 
 func cmdlineMatchedPreparedDir(args [][]byte, dir preparedDir) (string, bool) {
-	for _, rawArg := range args {
-		if len(rawArg) == 0 {
-			continue
-		}
-		arg := string(rawArg)
-		if strings.HasPrefix(arg, "/") && pathWithinPreparedDir(arg, dir) {
-			return dir.raw, true
-		}
-		if _, val, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(val, "/") && pathWithinPreparedDir(val, dir) {
-			return dir.raw, true
-		}
-		if stringContainsDirBoundary(arg, dir.raw) {
-			return dir.raw, true
-		}
-		if dir.resolved != "" && dir.resolved != dir.raw && stringContainsDirBoundary(arg, dir.resolved) {
-			return dir.resolved, true
-		}
-	}
-	return "", false
+	return parseCmdlineArgs(args).matchedPreparedDir(dir, nil)
 }
 
 func buildRunScratchTransitions(

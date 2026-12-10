@@ -5,8 +5,15 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -56,8 +63,216 @@ func (content *itemContent) version() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// ContentVersionFullScans counts how many times ReadAllItemContentVersions
+// executed a full SQLite scan and JSON hash rebuild rather than serving from cache.
+var ContentVersionFullScans atomic.Int64
+
+type contentVersionsReadOnceKey struct{}
+
+type fileStatStamp struct {
+	exists  bool
+	size    int64
+	modNano int64
+}
+
+type storeFileStamp struct {
+	db  fileStatStamp
+	wal fileStatStamp
+}
+
+func statOneFile(path string) fileStatStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStatStamp{}
+	}
+	return fileStatStamp{
+		exists:  true,
+		size:    info.Size(),
+		modNano: info.ModTime().UnixNano(),
+	}
+}
+
+func statStoreFiles(path string) storeFileStamp {
+	return storeFileStamp{
+		db:  statOneFile(path),
+		wal: statOneFile(path + "-wal"),
+	}
+}
+
+type contentTableStats struct {
+	itemCount        int64
+	maxItemUpdatedAt int64
+	maxItemEventSeq  int64
+	critCount        int64
+	edgeCount        int64
+}
+
+type contentVersionsCacheEntry struct {
+	mu          sync.Mutex
+	dataVersion int64
+	eventHead   int64
+	anchorSeq   int64
+	anchorTS    int64
+	anchorKind  string
+	fileStamp   storeFileStamp
+	stats       contentTableStats
+	hasStats    bool
+	versions    map[string]string // lightweight itemID -> sha256 hex only; never retains raw JSON blobs
+}
+
+var contentVersionsCaches sync.Map // cleaned absolute store path -> *contentVersionsCacheEntry
+
+func contentVersionsCacheFor(path string) *contentVersionsCacheEntry {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	entry, _ := contentVersionsCaches.LoadOrStore(filepath.Clean(path), &contentVersionsCacheEntry{})
+	return entry.(*contentVersionsCacheEntry)
+}
+
+func readContentTableStats(r *store.Reader) (contentTableStats, bool) {
+	var st contentTableStats
+	err := r.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM items),
+		(SELECT COALESCE(MAX(updated_at), 0) FROM items),
+		(SELECT COALESCE(MAX(event_seq), 0) FROM items),
+		(SELECT COUNT(*) FROM item_criteria),
+		(SELECT COUNT(*) FROM item_edges)`).Scan(
+		&st.itemCount, &st.maxItemUpdatedAt, &st.maxItemEventSeq, &st.critCount, &st.edgeCount,
+	)
+	if err != nil {
+		return contentTableStats{}, false
+	}
+	return st, true
+}
+
+func readEventAnchor(r *store.Reader, seq int64) (int64, string, bool) {
+	if seq <= 0 {
+		return 0, "", true
+	}
+	var ts int64
+	var kind string
+	err := r.QueryRow(`SELECT ts, kind FROM events WHERE seq = ?`, seq).Scan(&ts, &kind)
+	if err != nil {
+		return 0, "", false
+	}
+	return ts, kind, true
+}
+
+func sameEventAnchor(r *store.Reader, seq, ts int64, kind string) bool {
+	if seq <= 0 {
+		return true
+	}
+	gotTS, gotKind, ok := readEventAnchor(r, seq)
+	return ok && gotTS == ts && gotKind == kind
+}
+
+func hasItemContentDeltaEvents(r *store.Reader, sinceSeq int64) (bool, error) {
+	var exists bool
+	err := r.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM events WHERE seq > ? AND (object_type = 'item' OR kind = ? OR kind LIKE 'item.%'))`,
+		sinceSeq, item.ConflictKind,
+	).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return exists, err
+}
+
 func ReadAllItemContentVersions(r *store.Reader, schema VersionSchema) (map[string]string, error) {
-	return readItemContentVersions(r, schema, nil)
+	if r == nil || !runhistory.IsReadOnlyReader(r) {
+		return readItemContentVersions(r, schema, nil)
+	}
+	v, err := r.ReadOnce(contentVersionsReadOnceKey{}, func() (any, error) {
+		return loadAllItemContentVersionsCached(r, schema)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(v.(map[string]string)), nil
+}
+
+func loadAllItemContentVersionsCached(r *store.Reader, schema VersionSchema) (map[string]string, error) {
+	storePath := r.StorePath()
+	if storePath == "" {
+		var err error
+		storePath, err = runhistory.ReaderStorePath(r)
+		if err != nil || storePath == "" {
+			return readItemContentVersions(r, schema, nil)
+		}
+	}
+	entry := contentVersionsCacheFor(storePath)
+
+	dataVersion, dvErr := r.DataVersion()
+	eventHead, ehErr := r.EventHeadSeq()
+	fileStamp := statStoreFiles(storePath)
+
+	entry.mu.Lock()
+	cached := entry.versions
+	cachedDV := entry.dataVersion
+	cachedHead := entry.eventHead
+	cachedAnchorSeq := entry.anchorSeq
+	cachedAnchorTS := entry.anchorTS
+	cachedAnchorKind := entry.anchorKind
+	cachedStamp := entry.fileStamp
+	cachedStats := entry.stats
+	cachedHasStats := entry.hasStats
+	entry.mu.Unlock()
+
+	if cached != nil && dvErr == nil && ehErr == nil {
+		// Fast path 1: store did not move at all.
+		if dataVersion == cachedDV && eventHead == cachedHead && fileStamp == cachedStamp {
+			return cached, nil
+		}
+		// Fast path 2: new events were appended; verify no item content/criteria/edges/conflict changed.
+		if eventHead > cachedHead && cachedHasStats && sameEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
+			if stats, ok := readContentTableStats(r); ok && stats == cachedStats {
+				if hasDelta, err := hasItemContentDeltaEvents(r, cachedHead); err == nil && !hasDelta {
+					anchorTS, anchorKind, anchorOK := readEventAnchor(r, eventHead)
+					entry.mu.Lock()
+					if entry.versions != nil && eventHead >= entry.eventHead {
+						entry.dataVersion = dataVersion
+						entry.eventHead = eventHead
+						entry.fileStamp = fileStamp
+						if anchorOK {
+							entry.anchorSeq = eventHead
+							entry.anchorTS = anchorTS
+							entry.anchorKind = anchorKind
+						}
+					}
+					entry.mu.Unlock()
+					return cached, nil
+				}
+			}
+		}
+	}
+
+	versions, err := readItemContentVersions(r, schema, nil)
+	if err != nil {
+		return nil, err
+	}
+	if dvErr == nil && ehErr == nil {
+		stats, hasStats := readContentTableStats(r)
+		anchorTS, anchorKind, anchorOK := readEventAnchor(r, eventHead)
+		entry.mu.Lock()
+		entry.versions = versions
+		entry.dataVersion = dataVersion
+		entry.eventHead = eventHead
+		entry.fileStamp = fileStamp
+		entry.stats = stats
+		entry.hasStats = hasStats
+		if anchorOK {
+			entry.anchorSeq = eventHead
+			entry.anchorTS = anchorTS
+			entry.anchorKind = anchorKind
+		} else {
+			entry.anchorSeq = 0
+			entry.anchorTS = 0
+			entry.anchorKind = ""
+		}
+		entry.mu.Unlock()
+	}
+	return versions, nil
 }
 
 func ReadItemContentVersion(r *store.Reader, schema VersionSchema, itemID string) (string, error) {
@@ -76,6 +291,9 @@ func ReadItemContentVersion(r *store.Reader, schema VersionSchema, itemID string
 // Place may rewrite rank, updated_at and event_seq even on neighboring rows;
 // none is evidence that an already planned start's content changed.
 func readItemContentVersions(r *store.Reader, _ VersionSchema, only *string) (map[string]string, error) {
+	if only == nil {
+		ContentVersionFullScans.Add(1)
+	}
 	fields := []string{"i.state", "i.title", "COALESCE(i.body_ref,'')", "COALESCE(i.design_doc,'')"}
 	for _, col := range []string{"allowed_paths", "seat", "express", "exclusive", "workflow", "workflow_args", "judge_mode", "prose", "waiting_on"} {
 		fallback := "''"
