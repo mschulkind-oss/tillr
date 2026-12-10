@@ -20,6 +20,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -137,6 +138,50 @@ type ProcessSteps struct {
 	selfExe          string
 	detachedPoolMu   sync.Mutex
 	detachedPool     *detachedpool.Pool
+	warmLanePoolMu   sync.Mutex
+	warmLanePool     *lanepool.WarmPool
+}
+
+// WarmLanePool returns the shared Tier-2 warm lane worktree pool for this ProcessSteps,
+// creating it lazily on first use and updating its slot bound to ordinary + express + 2.
+func (s *ProcessSteps) WarmLanePool(poolCfg settings.Pool, ordinary, express int) *lanepool.WarmPool {
+	if s == nil {
+		return nil
+	}
+	s.warmLanePoolMu.Lock()
+	defer s.warmLanePoolMu.Unlock()
+	if s.warmLanePool == nil {
+		s.warmLanePool = lanepool.NewWarmPool(lanepool.WarmPoolConfig{
+			RepoRoot:         s.Root,
+			LaneRoot:         s.LaneRoot,
+			Tier2Dir:         poolCfg.Tier2Dir,
+			MaxSlots:         lanepool.DefaultMaxSlots(ordinary, express),
+			PreservePaths:    poolCfg.PreservePaths,
+			Lockfiles:        poolCfg.Lockfiles,
+			DepsSyncCmd:      poolCfg.DepsSyncCmd,
+			Getenv:           s.childEnvValue,
+			WithRegistryLock: withWorktreeRegistryLock,
+			AuthorizeRoot:    authorizeWorktreeRoot,
+			UnlockWorktree:   unlockRegisteredWorktree,
+		})
+	} else {
+		s.warmLanePool.SetMaxSlots(ordinary, express)
+	}
+	return s.warmLanePool
+}
+
+// CloseWarmLanePool marks the Tier-2 warm lane pool closed while leaving Tier-2
+// slots intact on disk across restarts.
+func (s *ProcessSteps) CloseWarmLanePool() {
+	if s == nil {
+		return
+	}
+	s.warmLanePoolMu.Lock()
+	pool := s.warmLanePool
+	s.warmLanePoolMu.Unlock()
+	if pool != nil {
+		pool.Close()
+	}
 }
 
 func (s *ProcessSteps) detachedWorktreePool() *detachedpool.Pool {
@@ -392,6 +437,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 			runEnv = append(runEnv, "TILLR_TRACE_DIR="+traceDir)
 		}
 	}
+	runEnv = lanepool.SharedCacheEnv(runEnv, s.childEnvValue(detachedpool.ScratchDirEnv), s.LaneRoot, "")
 	cmd.Env = withGitCeilingEnv(runEnv, s.LaneRoot)
 	// Both streams are regular files: even stdout must survive replacement of
 	// the loop. Close the parent's handles immediately after inheritance so the
@@ -1868,6 +1914,7 @@ func (s *ProcessSteps) checkProcessEnv(base []string, extra ...string) []string 
 	strip = append(strip, gateHintEnv...)
 	out := withoutProcessEnv(base, strip...)
 	out = append(out, "PYTHONDONTWRITEBYTECODE=1")
+	out = lanepool.SharedCacheEnv(out, s.childEnvValue(detachedpool.ScratchDirEnv), s.LaneRoot, "")
 	out = append(out, s.forkRootEnv()...)
 	out = append(out, s.gitCeilingEnv()...)
 	return append(out, extra...)

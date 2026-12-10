@@ -48,6 +48,10 @@ const (
 	// FallbackScratchSubdir is the directory name under LaneRoot used when Tier 1 spills
 	// to Tier 2 and TILLR_SCRATCH_DIR is unset.
 	FallbackScratchSubdir = ".pool-detached"
+
+	// FallbackLanePoolSubdir is the directory name under LaneRoot used for the Tier-2
+	// warm lane worktree pool when neither [pool] tier2_dir nor TILLR_SCRATCH_DIR is set.
+	FallbackLanePoolSubdir = ".pool-lanes"
 )
 
 // Config configures a shared warm detached-worktree pool for one repository.
@@ -124,6 +128,29 @@ func ScratchDetachedRoot(repoRoot, laneRoot, scratchEnvVal string) string {
 	}
 	if lane := strings.TrimSpace(laneRoot); lane != "" {
 		return filepath.Join(canonicalBasePath(lane), FallbackScratchSubdir)
+	}
+	return ""
+}
+
+// Tier2LanePoolRoot returns the durable Tier-2 directory for the warm lane
+// worktree pool (NEVER Tier 1 tmpfs):
+//  1. <tier2DirOverride>/<repo-scope>/lanes when tier2DirOverride is set;
+//  2. <TILLR_SCRATCH_DIR>/<repo-scope>/lanes when scratchEnvVal is set;
+//  3. <laneRoot>/.pool-lanes when laneRoot is non-empty;
+//  4. "" otherwise.
+func Tier2LanePoolRoot(repoRoot, laneRoot, tier2DirOverride, scratchEnvVal string) string {
+	if override := strings.TrimSpace(tier2DirOverride); override != "" {
+		base := override
+		if !filepath.IsAbs(base) && strings.TrimSpace(repoRoot) != "" {
+			base = filepath.Join(repoRoot, base)
+		}
+		return filepath.Join(canonicalBasePath(base), repoScope(repoRoot), "lanes")
+	}
+	if scratch := strings.TrimSpace(scratchEnvVal); scratch != "" {
+		return filepath.Join(canonicalBasePath(scratch), repoScope(repoRoot), "lanes")
+	}
+	if lane := strings.TrimSpace(laneRoot); lane != "" {
+		return filepath.Join(canonicalBasePath(lane), FallbackLanePoolSubdir)
 	}
 	return ""
 }

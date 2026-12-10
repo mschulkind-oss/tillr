@@ -2485,6 +2485,7 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 			})
 		}
 	}()
+	_ = l.warmLanePool()
 	return stagelaunch.RetryGitConfigLock(ctx, waitFor, func() error {
 		return l.cfg.Stage.Stage(ctx, spec)
 	})
@@ -6610,7 +6611,7 @@ func (l *Loop) snapshot(ctx context.Context, targets, watched []string, opening 
 	if l.nonLanding {
 		return l.snapshotPlain(ctx, targets, watched, opening...)
 	}
-	spec := BoundarySpec{Repo: l.cfg.Root, Targets: targets, LaneRoot: l.cfg.LaneRoot}
+	spec := BoundarySpec{Repo: l.cfg.Root, Targets: targets, LaneRoot: l.cfg.LaneRoot, LanePoolRoot: l.postLandingSettings().Pool.Tier2Dir}
 	// Only the lanes this tick is not dispatching are watched. A lane whose own run is in
 	// flight writes in its own worktree, and a sibling bracket that watched it would convict
 	// the sibling's own work as a write into it.

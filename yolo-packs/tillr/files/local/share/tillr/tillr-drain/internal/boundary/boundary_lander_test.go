@@ -136,4 +136,37 @@ func TestBoundaryExcusesNodeCheckoutsAndNodeRefs(t *testing.T) {
 	}) {
 		t.Fatal("loopPlaces.worktree should excuse node checkout")
 	}
+
+	// Tier-2 warm lane worktree pool slots (detached or on a sibling lane branch)
+	// are excused, while a run's own target slot is never excused.
+	poolPlaces := loopPlaces{
+		root:         "/tmp/items",
+		scope:        "items-12345678",
+		lanePoolRoot: "/work/scratch/repo-abcdef01/lanes",
+		targets:      []string{"/work/scratch/repo-abcdef01/lanes/slot-0"},
+	}
+	if !poolPlaces.worktree(Worktree{
+		Path:   "/work/scratch/repo-abcdef01/lanes/slot-1",
+		Branch: "",
+	}) {
+		t.Fatal("loopPlaces.worktree should excuse idle detached Tier-2 warm lane slot")
+	}
+	if !poolPlaces.worktree(Worktree{
+		Path:   "/work/scratch/repo-abcdef01/lanes/slot-2",
+		Branch: "refs/heads/tillr/items-12345678/item-b",
+	}) {
+		t.Fatal("loopPlaces.worktree should excuse sibling Tier-2 warm lane slot on lane branch")
+	}
+	if poolPlaces.worktree(Worktree{
+		Path:   "/work/scratch/repo-abcdef01/lanes/slot-0",
+		Branch: "refs/heads/tillr/items-12345678/item-a",
+	}) {
+		t.Fatal("loopPlaces.worktree must never excuse a run's own target slot")
+	}
+	if poolPlaces.worktree(Worktree{
+		Path:   "/work/scratch/repo-abcdef01/lanes/slot-3",
+		Branch: "refs/heads/main",
+	}) {
+		t.Fatal("loopPlaces.worktree must not excuse a non-lane branch in a warm slot")
+	}
 }

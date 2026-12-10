@@ -478,11 +478,42 @@ func (l *Loop) deleteIdleItemLaneRow(ctx context.Context, lane string) (bool, er
 	return lanepool.DeleteIdleItemLaneRow(ctx, l.cfg.Store, lane)
 }
 
+func (l *Loop) warmLanePool() *lanepool.WarmPool {
+	if l == nil {
+		return nil
+	}
+	poolCfg := l.postLandingSettings().Pool
+	if !poolCfg.EffectiveEnabled() {
+		return nil
+	}
+	if stager, ok := l.cfg.Stage.(*LaneStager); ok && stager.WarmPool != nil {
+		return stager.WarmPool
+	}
+	if steps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+		wp := steps.WarmLanePool(poolCfg, ordinaryLaneCount(l.lanes()), int(expressLaneCount(l.lanes())))
+		if stager, ok := l.cfg.Stage.(*LaneStager); ok && stager.WarmPool == nil {
+			stager.WarmPool = wp
+		}
+		return wp
+	}
+	return nil
+}
+
 func (l *Loop) deleteWorktreeAtPath(ctx context.Context, worktree string) error {
 	if l.cfg.RemoveEndedDir != nil {
 		if err := l.cfg.RemoveEndedDir(worktree); err != nil {
 			return err
 		}
+	}
+	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, _ := filepath.EvalSymlinks(worktree)
+		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("removing warm lane symlink %s: %w", worktree, err)
+		}
+		if wp := l.warmLanePool(); wp != nil && target != "" && wp.Owns(target) {
+			wp.Release(ctx, target)
+		}
+		return nil
 	}
 	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
 		// Git neither removes nor prunes a locked registration, so deleting the directory

@@ -67,6 +67,10 @@ type BoundarySpec struct {
 	// bracket straddles one of those is not convicted of it (loopPlaces.worktree). Empty names no
 	// lane root, and then nothing is excused by it.
 	LaneRoot string
+	// LanePoolRoot optionally names an explicit Tier-2 warm lane worktree pool root
+	// (e.g. from [pool] tier2_dir). When empty, TakeBoundary derives the default Tier-2
+	// lane pool root from TILLR_SCRATCH_DIR or LaneRoot.
+	LanePoolRoot string
 }
 
 // StoreState is the store file's identity in one snapshot: what a file stat can see of
@@ -121,6 +125,7 @@ type Boundary struct {
 	LaneScope           string            `json:"lane_scope,omitempty"`
 	ReplayRoot          string            `json:"replay_root,omitempty"`
 	ScratchDetachedRoot string            `json:"scratch_detached_root,omitempty"`
+	LanePoolRoot        string            `json:"lane_pool_root,omitempty"`
 	Store               *StoreState       `json:"store,omitempty"`
 	Refs                map[string]string `json:"refs"`
 	Worktrees           []Worktree        `json:"worktrees"`
@@ -285,6 +290,7 @@ func TakeBoundary(ctx context.Context, spec BoundarySpec) (*Boundary, error) {
 		}
 	}
 
+	lanePoolRoot := detachedpool.Tier2LanePoolRoot(repo, laneRoot, spec.LanePoolRoot, os.Getenv(detachedpool.ScratchDirEnv))
 	snapshot := &Boundary{
 		Repo:                repo,
 		Targets:             targets,
@@ -295,6 +301,7 @@ func TakeBoundary(ctx context.Context, spec BoundarySpec) (*Boundary, error) {
 		LaneScope:           laneScope,
 		ReplayRoot:          EphemeralReplayRoot(repo, os.Getenv(EphemeralDirEnv)),
 		ScratchDetachedRoot: detachedpool.ScratchDetachedRoot(repo, laneRoot, os.Getenv(detachedpool.ScratchDirEnv)),
+		LanePoolRoot:        lanePoolRoot,
 		Refs:                refs,
 		Worktrees:           worktrees,
 	}
@@ -466,13 +473,13 @@ func compareRunRefs(before, after *Boundary) []Violation {
 }
 
 // loopPlaces is the lane root a bracket names, its lane-branch scope, and its pooled
-// detached worktree directories: the places only the loop itself writes (worktree, deskBranch).
+// worktree directories: the places only the loop itself writes (worktree, deskBranch).
 type loopPlaces struct {
-	root, scope, replayRoot, scratchDetachedRoot string
-	targets                                      []string
+	root, scope, replayRoot, scratchDetachedRoot, lanePoolRoot string
+	targets                                                    []string
 }
 
-// loopPlacesOf answers the bracket's lane root and detached pool roots: either side's, since
+// loopPlacesOf answers the bracket's lane root and pool roots: either side's, since
 // sameSpan admits a side that names none only beside one that does.
 func loopPlacesOf(before, after *Boundary) loopPlaces {
 	places := loopPlaces{
@@ -480,6 +487,7 @@ func loopPlacesOf(before, after *Boundary) loopPlaces {
 		scope:               before.LaneScope,
 		replayRoot:          before.ReplayRoot,
 		scratchDetachedRoot: before.ScratchDetachedRoot,
+		lanePoolRoot:        before.LanePoolRoot,
 		targets:             before.Targets,
 	}
 	if places.root == "" {
@@ -490,6 +498,9 @@ func loopPlacesOf(before, after *Boundary) loopPlaces {
 	}
 	if places.scratchDetachedRoot == "" {
 		places.scratchDetachedRoot = after.ScratchDetachedRoot
+	}
+	if places.lanePoolRoot == "" {
+		places.lanePoolRoot = after.LanePoolRoot
 	}
 	return places
 }
@@ -609,6 +620,9 @@ func (p loopPlaces) worktree(wt Worktree) bool {
 	if p.scratchDetachedRoot != "" && dir == strings.TrimSuffix(p.scratchDetachedRoot, "/") {
 		return wt.Branch == ""
 	}
+	if p.lanePoolRoot != "" && dir == strings.TrimSuffix(p.lanePoolRoot, "/") && strings.HasPrefix(base, "slot-") {
+		return wt.Branch == "" || (p.scope != "" && strings.HasPrefix(wt.Branch, "refs/heads/tillr/"+p.scope+"/"))
+	}
 	if p.root == "" {
 		return false
 	}
@@ -620,6 +634,8 @@ func (p loopPlaces) worktree(wt Worktree) bool {
 		return wt.Branch == ""
 	case dir == filepath.Join(root, detachedpool.FallbackScratchSubdir):
 		return wt.Branch == ""
+	case dir == filepath.Join(root, detachedpool.FallbackLanePoolSubdir) && strings.HasPrefix(base, "slot-"):
+		return wt.Branch == "" || (p.scope != "" && strings.HasPrefix(wt.Branch, "refs/heads/tillr/"+p.scope+"/"))
 	case base == run.WorktreeDir && filepath.Dir(dir) == root && strings.HasPrefix(filepath.Base(dir), "desk-"):
 		return p.scope != "" && wt.Branch == "refs/heads/tillr/"+p.scope+"/"+filepath.Base(dir)
 	case p.nodeWorktree(wt, root):

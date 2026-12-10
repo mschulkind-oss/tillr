@@ -226,6 +226,32 @@ type Settings struct {
 	Tickets          Tickets
 	Conditions       map[string]Condition
 	Hooks            Hooks
+	Pool             Pool
+}
+
+// Pool configures Tier-2 warm lane worktree pooling, selective clean exclusions,
+// and lockfile-hash-gated dependency sync ([pool] in .tillr.toml).
+type Pool struct {
+	Enabled       bool
+	EnabledSet    bool
+	PreservePaths []string
+	Lockfiles     []string
+	DepsSyncCmd   []string
+	Tier2Dir      string
+}
+
+// DefaultPool returns the safe defaults used when [pool] is absent.
+func DefaultPool() Pool {
+	return Pool{Enabled: true}
+}
+
+// EffectiveEnabled reports whether warm lane worktree pooling is active.
+// A zero-value Pool (EnabledSet == false) defaults to enabled.
+func (p Pool) EffectiveEnabled() bool {
+	if !p.EnabledSet {
+		return true
+	}
+	return p.Enabled
 }
 
 // DefaultHookTimeoutSeconds is the default per-command timeout when [hooks] timeout_seconds is unset.
@@ -575,6 +601,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		OutsideWork:    DefaultOutsideWorkSettings(),
 		WorkingMethods: DefaultWorkingMethods(),
 		Hooks:          DefaultHooks(),
+		Pool:           DefaultPool(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -612,12 +639,20 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions or hooks)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks or pool)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
 			return Settings{}, refuse(table, "a table")
+		}
+		if table == "pool" {
+			poolCfg, err := parsePool(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Pool = poolCfg
+			continue
 		}
 		if table == "hooks" {
 			hooksCfg, err := parseHooks(path, values)
@@ -1524,6 +1559,12 @@ func (s Settings) StartupLine() string {
 	if s.Hooks.Enabled() {
 		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
 	}
+	if s.Pool.EnabledSet || len(s.Pool.PreservePaths) > 0 || len(s.Pool.Lockfiles) > 0 || len(s.Pool.DepsSyncCmd) > 0 || s.Pool.Tier2Dir != "" {
+		line += fmt.Sprintf(" pool.enabled=%t pool.preserve_paths=%d pool.lockfiles=%d pool.deps_sync_cmd=%d", s.Pool.Enabled, len(s.Pool.PreservePaths), len(s.Pool.Lockfiles), len(s.Pool.DepsSyncCmd))
+		if s.Pool.Tier2Dir != "" {
+			line += fmt.Sprintf(" pool.tier2_dir=%s", strconv.Quote(s.Pool.Tier2Dir))
+		}
+	}
 	return line
 }
 
@@ -2180,5 +2221,137 @@ func parseHookCommands(path, full string, val any) ([]string, error) {
 		return out, nil
 	default:
 		return nil, fmt.Errorf("%s: %s: expected a command string or array of command strings", path, full)
+	}
+}
+
+// ReadPool reads only <root>/.tillr.toml's [pool] table and returns it, or
+// DefaultPool() when the file or [pool] is absent.
+func ReadPool(root string) (Pool, error) {
+	path := filepath.Join(root, ".tillr.toml")
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return DefaultPool(), nil
+	}
+	if err != nil {
+		return Pool{}, fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	return ParsePool(path, raw)
+}
+
+// ParsePool is ReadPool over bytes already read; path only names the file in refusals.
+func ParsePool(path string, raw []byte) (Pool, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return Pool{}, fmt.Errorf("%s: expected valid TOML: %w", path, err)
+	}
+	rawPool, present := tables["pool"]
+	if !present {
+		return DefaultPool(), nil
+	}
+	values, ok := rawPool.(map[string]any)
+	if !ok {
+		return Pool{}, fmt.Errorf("%s: pool: expected a table", path)
+	}
+	return parsePool(path, values)
+}
+
+func parsePool(path string, values map[string]any) (Pool, error) {
+	p := DefaultPool()
+	for _, key := range keys(values) {
+		val := values[key]
+		full := "pool." + key
+		switch key {
+		case "enabled":
+			b, ok := val.(bool)
+			if !ok {
+				return Pool{}, fmt.Errorf("%s: %s: expected a boolean", path, full)
+			}
+			p.Enabled = b
+			p.EnabledSet = true
+		case "preserve_paths":
+			paths, err := parsePoolRelPaths(path, full, val)
+			if err != nil {
+				return Pool{}, err
+			}
+			p.PreservePaths = paths
+		case "lockfiles":
+			files, err := parsePoolRelPaths(path, full, val)
+			if err != nil {
+				return Pool{}, err
+			}
+			p.Lockfiles = files
+		case "deps_sync_cmd":
+			cmd, err := parsePoolDepsSyncCmd(path, full, val)
+			if err != nil {
+				return Pool{}, err
+			}
+			p.DepsSyncCmd = cmd
+		case "tier2_dir":
+			str, ok := val.(string)
+			if !ok || strings.ContainsRune(str, '\x00') {
+				return Pool{}, fmt.Errorf("%s: %s: expected a path string without NUL bytes", path, full)
+			}
+			p.Tier2Dir = strings.TrimSpace(str)
+		default:
+			return Pool{}, fmt.Errorf("%s: %s: expected a known pool key (enabled, preserve_paths, lockfiles, deps_sync_cmd or tier2_dir)", path, full)
+		}
+	}
+	return p, nil
+}
+
+func parsePoolRelPaths(path, full string, val any) ([]string, error) {
+	rawList, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s: expected an array of repository-relative paths", path, full)
+	}
+	if len(rawList) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(rawList))
+	out := make([]string, 0, len(rawList))
+	for i, entry := range rawList {
+		str, ok := entry.(string)
+		if !ok || strings.ContainsRune(str, '\x00') {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a clean repository-relative path", path, full, i)
+		}
+		trimmed := strings.TrimSuffix(strings.TrimSpace(str), "/")
+		if !validRepoFilePath(trimmed) {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a clean repository-relative path outside .git", path, full, i)
+		}
+		clean := filepath.ToSlash(filepath.Clean(trimmed))
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out, nil
+}
+
+func parsePoolDepsSyncCmd(path, full string, val any) ([]string, error) {
+	switch v := val.(type) {
+	case string:
+		if strings.ContainsRune(v, '\x00') {
+			return nil, fmt.Errorf("%s: %s: expected a command string without NUL bytes", path, full)
+		}
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil, nil
+		}
+		return []string{"sh", "-c", trimmed}, nil
+	case []any:
+		if len(v) == 0 {
+			return nil, nil
+		}
+		out := make([]string, len(v))
+		for i, entry := range v {
+			str, ok := entry.(string)
+			if !ok || strings.TrimSpace(str) == "" || strings.ContainsRune(str, '\x00') {
+				return nil, fmt.Errorf("%s: %s[%d]: expected a nonempty argument string", path, full, i)
+			}
+			out[i] = str
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("%s: %s: expected a command string or argv array", path, full)
 	}
 }

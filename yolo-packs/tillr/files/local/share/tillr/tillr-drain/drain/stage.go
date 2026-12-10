@@ -26,6 +26,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -181,6 +182,9 @@ type LaneStager struct {
 	Questions func(context.Context) QuestionSource
 	// GitEnv is extra NAME=value entries for git subprocesses; nil uses the process environment.
 	GitEnv []string
+	// WarmPool optionally supplies durable Tier-2 warm lane worktree slots (slot-0..slot-N)
+	// with selective clean and lockfile-hash-gated dependency sync.
+	WarmPool *lanepool.WarmPool
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
@@ -1422,13 +1426,34 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	if err := s.refuseStaleBlockedByBase(ctx, spec); err != nil {
 		return err
 	}
+	poolCfg, _ := settings.ReadPool(s.Root)
+	branch := LaneBranch(s.LaneRoot, spec.LaneID)
+	if s.WarmPool != nil && poolCfg.EffectiveEnabled() {
+		if linfo, lerr := os.Lstat(worktree); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+			if target, rerr := filepath.EvalSymlinks(worktree); rerr == nil && s.WarmPool.Owns(target) {
+				if err := s.WarmPool.ReuseSlot(ctx, target, branch, spec.BaseSHA); err != nil {
+					return Externalf("reusing warm lane slot %s: %v", target, err)
+				}
+				return nil
+			}
+		} else if os.IsNotExist(lerr) {
+			slotPath, release, err := s.WarmPool.Acquire(ctx, branch, spec.BaseSHA)
+			if err != nil {
+				return Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)
+			}
+			if err := os.Symlink(slotPath, worktree); err != nil {
+				release()
+				return Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
+			}
+			return nil
+		}
+	}
 	// The branch is scoped by the lane root, so the holder of it is never a lane in another
 	// root — but it can be this lane's own directory moved aside, and `worktree add -B`
 	// answers that with a `fatal:` line that names no lane. The check runs before the
 	// clearing so a refusal leaves the lane's previous worktree alone; one held at this
 	// lane's own path is the registration we can reuse in place without touching the
 	// worktree registry or taking land.lock.
-	branch := LaneBranch(s.LaneRoot, spec.LaneID)
 	endList := timeHandoffPhase(ctx, "list_worktrees")
 	worktrees, err := listWorktrees(ctx, s.Root)
 	endList()
@@ -1616,17 +1641,38 @@ func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, bas
 		}
 	}
 	if _, err := s.git(ctx, worktree, "checkout", "--force", "-B", branch, baseSHA); err != nil {
-		if _, cleanErr := s.git(ctx, worktree, "clean", "-fd"); cleanErr != nil {
+		if cleanErr := s.cleanWorktreeForReuse(ctx, worktree); cleanErr != nil {
 			return false
 		}
 		if _, err := s.git(ctx, worktree, "checkout", "--force", "-B", branch, baseSHA); err != nil {
 			return false
 		}
 	}
-	if _, err := s.git(ctx, worktree, "clean", "-fd"); err != nil {
+	if err := s.cleanWorktreeForReuse(ctx, worktree); err != nil {
 		return false
 	}
 	return true
+}
+
+func (s *LaneStager) cleanWorktreeForReuse(ctx context.Context, worktree string) error {
+	poolCfg, _ := settings.ReadPool(s.Root)
+	if len(poolCfg.PreservePaths) > 0 {
+		if err := lanepool.SelectiveClean(ctx, worktree, poolCfg.PreservePaths, s.GitEnv); err != nil {
+			return err
+		}
+	} else {
+		if _, err := s.git(ctx, worktree, "clean", "-fd"); err != nil {
+			return err
+		}
+	}
+	if len(poolCfg.DepsSyncCmd) > 0 {
+		stateFile := filepath.Join(filepath.Dir(worktree), ".slot-sync-state.json")
+		syncEnv := lanepool.SharedCacheEnv(os.Environ(), "", s.LaneRoot, poolCfg.Tier2Dir)
+		if _, _, err := lanepool.SyncDeps(ctx, worktree, stateFile, poolCfg.PreservePaths, poolCfg.Lockfiles, poolCfg.DepsSyncCmd, syncEnv); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // refuseUnlandedCommit refuses a lane that holds a commit neither the base nor trunk nor a

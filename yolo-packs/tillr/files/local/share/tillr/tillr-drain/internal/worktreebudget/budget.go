@@ -57,10 +57,68 @@ func (s Snapshot) DiskBoundHolding() bool {
 	return s.DiskBudgetBytes > 0 && s.TotalBytes >= s.DiskBudgetBytes
 }
 
+// DefaultSkipDepDirs names heavy dependency trees skipped via filepath.SkipDir
+// during worktreebudget walks so GC ticks never descend into hundreds of
+// thousands of preserved dependency files.
+var defaultSkipDepDirs = map[string]bool{
+	"node_modules": true,
+	".venv":        true,
+	"target":       true,
+}
+
+type skipMatcher struct {
+	names    map[string]bool
+	relPaths map[string]bool
+}
+
+func newSkipMatcher(preservePaths []string) skipMatcher {
+	names := make(map[string]bool, len(defaultSkipDepDirs)+len(preservePaths))
+	for k, v := range defaultSkipDepDirs {
+		names[k] = v
+	}
+	var relPaths map[string]bool
+	for _, raw := range preservePaths {
+		p := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+		if p == "" || p == "." {
+			continue
+		}
+		clean := filepath.ToSlash(filepath.Clean(p))
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+			continue
+		}
+		if !strings.Contains(clean, "/") {
+			names[clean] = true
+		} else {
+			if relPaths == nil {
+				relPaths = map[string]bool{}
+			}
+			relPaths[clean] = true
+		}
+	}
+	return skipMatcher{names: names, relPaths: relPaths}
+}
+
+func (m skipMatcher) shouldSkip(root, path string, name string) bool {
+	if m.names[name] {
+		return true
+	}
+	if len(m.relPaths) == 0 {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return m.relPaths[filepath.ToSlash(rel)]
+}
+
 // MeasureLaneRoot walks <laneRoot>/* and measures worktree, scratch+durable,
-// top-level item-*/*.log, and dot-directory bytes.
+// top-level item-*/*.log, and dot-directory bytes, skipping standard heavy
+// dependency directories (node_modules, .venv, target) and any declared
+// preservePaths via filepath.SkipDir.
 // Missing directories or files that vanish mid-walk do not fail the measurement.
-func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
+func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
+	skip := newSkipMatcher(preservePaths)
 	snap := Snapshot{
 		Items: map[string]ItemUsage{},
 	}
@@ -82,7 +140,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 			continue
 		}
 		if strings.HasPrefix(entry.Name(), ".") {
-			snap.TotalBytes += dirBytes(filepath.Join(laneRoot, entry.Name()))
+			snap.TotalBytes += dirBytesWithSkip(filepath.Join(laneRoot, entry.Name()), skip)
 			continue
 		}
 		laneID := entry.Name()
@@ -100,7 +158,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 		wtPath := filepath.Join(laneDir, "worktree")
 		if st, err := os.Stat(wtPath); err == nil && st.IsDir() {
 			usage.HasWorktree = true
-			usage.WorktreeBytes = dirBytes(wtPath)
+			usage.WorktreeBytes = dirBytesWithSkip(wtPath, skip)
 			allWorktrees = append(allWorktrees, DirBytes{
 				Path:   wtPath,
 				ItemID: laneID,
@@ -121,7 +179,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 				p := filepath.Join(subPath, se.Name())
 				var b int64
 				if se.IsDir() {
-					b = dirBytes(p)
+					b = dirBytesWithSkip(p, skip)
 					db := DirBytes{Path: p, ItemID: laneID, RunID: se.Name(), Bytes: b, InUse: usage.InUse}
 					usage.ScratchDirs = append(usage.ScratchDirs, db)
 					allScratch = append(allScratch, db)
@@ -167,7 +225,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 				nodeWT := filepath.Join(nodeDir, "worktree")
 				if st, err := os.Stat(nodeWT); err == nil && st.IsDir() {
 					usage.HasWorktree = true
-					b := dirBytes(nodeWT)
+					b := dirBytesWithSkip(nodeWT, skip)
 					usage.WorktreeBytes += b
 					usage.TotalBytes += b
 					snap.WorktreeBytes += b
@@ -198,7 +256,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 						p := filepath.Join(subPath, se.Name())
 						var b int64
 						if se.IsDir() {
-							b = dirBytes(p)
+							b = dirBytesWithSkip(p, skip)
 							db := DirBytes{Path: p, ItemID: laneID, RunID: se.Name(), Bytes: b, InUse: usage.InUse}
 							usage.ScratchDirs = append(usage.ScratchDirs, db)
 							allScratch = append(allScratch, db)
@@ -288,8 +346,12 @@ func FormatBytes(n int64) string {
 }
 
 func dirBytes(root string) int64 {
+	return dirBytesWithSkip(root, newSkipMatcher(nil))
+}
+
+func dirBytesWithSkip(root string, skip skipMatcher) int64 {
 	var total int64
-	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
@@ -297,6 +359,9 @@ func dirBytes(root string) int64 {
 			return nil
 		}
 		if d.IsDir() {
+			if path != root && skip.shouldSkip(root, path, d.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		info, err := d.Info()

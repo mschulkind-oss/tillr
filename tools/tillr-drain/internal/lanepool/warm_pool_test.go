@@ -1,0 +1,375 @@
+package lanepool
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
+)
+
+func initTestRepo(t *testing.T) (repo string, commit1 string) {
+	t.Helper()
+	repo = t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules/\n.venv/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "package-lock.json"), []byte(`{"lockfileVersion":3,"v":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "index.js"), []byte("console.log(1)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+	commit1 = runGit("rev-parse", "HEAD")
+	return repo, commit1
+}
+
+func commitLockfileChange(t *testing.T, repo, body string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, "package-lock.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "package-lock.json"},
+		{"commit", "-m", "update lockfile"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-parse: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestLanePoolWarmSlotReusePreservesDeps(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	tier1 := t.TempDir()
+	tier2 := t.TempDir()
+	laneRoot := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:      repo,
+		LaneRoot:      laneRoot,
+		MaxSlots:      DefaultMaxSlots(1, 0),
+		PreservePaths: []string{"node_modules"},
+		Getenv: func(key string) string {
+			switch key {
+			case detachedpool.EphemeralDirEnv:
+				return tier1
+			case detachedpool.ScratchDirEnv:
+				return tier2
+			default:
+				return os.Getenv(key)
+			}
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slot1, rel1, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+	if err != nil {
+		t.Fatalf("Acquire 1: %v", err)
+	}
+	// Must live on Tier 2, NEVER Tier 1 tmpfs.
+	canonTier2 := canonicalSlotPath(tier2)
+	if !strings.HasPrefix(slot1, canonTier2+string(filepath.Separator)) {
+		t.Fatalf("slot1 = %q, want under Tier-2 %q", slot1, canonTier2)
+	}
+	if strings.HasPrefix(slot1, canonicalSlotPath(tier1)+string(filepath.Separator)) {
+		t.Fatalf("slot1 = %q must never live under Tier-1 %q", slot1, tier1)
+	}
+
+	// Simulate installed node_modules and untracked junk outside preserve_paths.
+	depFile := filepath.Join(slot1, "node_modules", "left-pad", "index.js")
+	if err := os.MkdirAll(filepath.Dir(depFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(depFile, []byte("module.exports = 'kept'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	junkFile := filepath.Join(slot1, "untracked-junk.tmp")
+	if err := os.WriteFile(junkFile, []byte("delete me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	junkDirFile := filepath.Join(slot1, "scratch-dir", "junk.txt")
+	if err := os.MkdirAll(filepath.Dir(junkDirFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(junkDirFile, []byte("delete dir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rel1()
+
+	// Second run reuses the exact same warm slot on a different branch.
+	slot2, rel2, err := pool.Acquire(ctx, "tillr/test/item-2", commit1)
+	if err != nil {
+		t.Fatalf("Acquire 2: %v", err)
+	}
+	defer rel2()
+	if slot2 != slot1 {
+		t.Fatalf("expected warm slot reuse: slot2=%q != slot1=%q", slot2, slot1)
+	}
+	if pool.CreatedCount() != 1 {
+		t.Fatalf("CreatedCount = %d, want 1 (reused warm slot)", pool.CreatedCount())
+	}
+
+	// Preserved node_modules MUST survive.
+	gotDep, err := os.ReadFile(depFile)
+	if err != nil {
+		t.Fatalf("preserved dep missing after slot reuse: %v", err)
+	}
+	if string(gotDep) != "module.exports = 'kept'\n" {
+		t.Fatalf("preserved dep content = %q", string(gotDep))
+	}
+
+	// Untracked junk outside preserve_paths MUST be wiped.
+	if _, err := os.Stat(junkFile); !os.IsNotExist(err) {
+		t.Fatalf("untracked junk file should be deleted, stat err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(junkDirFile)); !os.IsNotExist(err) {
+		t.Fatalf("untracked junk dir should be deleted, stat err = %v", err)
+	}
+}
+
+func TestLanePoolLockfileHashSyncAndSelfHealingRetry(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	tier2 := t.TempDir()
+	counterFile := filepath.Join(t.TempDir(), "sync-count.log")
+
+	// Script: appends one line to counterFile, fails if node_modules/.corrupt exists,
+	// otherwise creates node_modules/ok.txt and records NPM_CONFIG_CACHE.
+	syncScript := `
+echo "run" >> "` + counterFile + `"
+if [ -f node_modules/.corrupt ]; then
+  echo "corrupted node_modules!" >&2
+  exit 1
+fi
+mkdir -p node_modules
+printf "%s" "$NPM_CONFIG_CACHE" > node_modules/npm-cache.txt
+`
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:      repo,
+		MaxSlots:      2,
+		PreservePaths: []string{"node_modules"},
+		Lockfiles:     []string{"package-lock.json"},
+		DepsSyncCmd:   []string{"sh", "-c", syncScript},
+		SyncEnv:       []string{"PATH=" + os.Getenv("PATH")},
+		Getenv: func(key string) string {
+			if key == detachedpool.ScratchDirEnv {
+				return tier2
+			}
+			return os.Getenv(key)
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+
+	// Run 1: initial sync must execute.
+	slot, rel, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+	if err != nil {
+		t.Fatalf("Acquire 1: %v", err)
+	}
+	if pool.SyncCount() != 1 {
+		t.Fatalf("SyncCount after run 1 = %d, want 1", pool.SyncCount())
+	}
+	// Verify shared Tier-2 NPM_CONFIG_CACHE was propagated.
+	cacheGot, err := os.ReadFile(filepath.Join(slot, "node_modules", "npm-cache.txt"))
+	if err != nil {
+		t.Fatalf("reading npm-cache.txt: %v", err)
+	}
+	wantCache := filepath.Join(tier2, "caches", "npm")
+	if string(cacheGot) != wantCache {
+		t.Fatalf("NPM_CONFIG_CACHE = %q, want %q", string(cacheGot), wantCache)
+	}
+	rel()
+
+	// Run 2: same lockfile hash -> sync MUST be skipped!
+	slot2, rel2, err := pool.Acquire(ctx, "tillr/test/item-2", commit1)
+	if err != nil {
+		t.Fatalf("Acquire 2: %v", err)
+	}
+	if slot2 != slot {
+		t.Fatalf("expected same slot, got %q != %q", slot2, slot)
+	}
+	if pool.SyncCount() != 1 {
+		t.Fatalf("SyncCount after unchanged lockfile = %d, want 1 (skipped)", pool.SyncCount())
+	}
+	rel2()
+
+	// Run 3: lockfile changes + preserved node_modules is corrupted -> first sync fails,
+	// auto-wipes node_modules (removing .corrupt), and retries once -> succeeds!
+	if err := os.WriteFile(filepath.Join(slot, "node_modules", ".corrupt"), []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit2 := commitLockfileChange(t, repo, `{"lockfileVersion":3,"v":2}`)
+
+	slot3, rel3, err := pool.Acquire(ctx, "tillr/test/item-3", commit2)
+	if err != nil {
+		t.Fatalf("Acquire 3 (auto-wipe retry): %v", err)
+	}
+	defer rel3()
+	if slot3 != slot {
+		t.Fatalf("expected same slot, got %q != %q", slot3, slot)
+	}
+	if pool.SyncCount() != 2 {
+		t.Fatalf("SyncCount after lockfile change = %d, want 2", pool.SyncCount())
+	}
+	if pool.RetryCount() != 1 {
+		t.Fatalf("RetryCount after corruption = %d, want 1", pool.RetryCount())
+	}
+	if _, err := os.Stat(filepath.Join(slot3, "node_modules", ".corrupt")); !os.IsNotExist(err) {
+		t.Fatalf(".corrupt marker should have been wiped before retry")
+	}
+	if _, err := os.Stat(filepath.Join(slot3, "node_modules", "npm-cache.txt")); err != nil {
+		t.Fatalf("rebuilt node_modules missing after retry: %v", err)
+	}
+}
+
+func TestLanePoolDepsSyncRetryFailureEscalates(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	tier2 := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:      repo,
+		MaxSlots:      2,
+		PreservePaths: []string{"node_modules"},
+		Lockfiles:     []string{"package-lock.json"},
+		DepsSyncCmd:   []string{"sh", "-c", "echo broken >&2; exit 2"},
+		Getenv: func(key string) string {
+			if key == detachedpool.ScratchDirEnv {
+				return tier2
+			}
+			return os.Getenv(key)
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	_, _, err := pool.Acquire(context.Background(), "tillr/test/item-fail", commit1)
+	if err == nil {
+		t.Fatalf("expected error when both sync and retry fail")
+	}
+	if !strings.Contains(err.Error(), "auto-wipe retry also failed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if pool.RetryCount() != 1 {
+		t.Fatalf("RetryCount = %d, want 1", pool.RetryCount())
+	}
+}
+
+func TestLanePoolSharedCacheEnvPropagation(t *testing.T) {
+	t.Parallel()
+	tier2 := t.TempDir()
+	baseEnv := []string{
+		"PATH=/usr/bin:/bin",
+		"GOCACHE=/existing/gocache",
+		"UV_CACHE_DIR=/custom/uv",
+	}
+	got := SharedCacheEnv(baseEnv, tier2, "", "")
+
+	if v := envLookup(got, "GOCACHE"); v != "/existing/gocache" {
+		t.Fatalf("GOCACHE was modified: got %q", v)
+	}
+	if v := envLookup(got, "UV_CACHE_DIR"); v != "/custom/uv" {
+		t.Fatalf("pre-set UV_CACHE_DIR was overwritten: got %q", v)
+	}
+	for _, tc := range []struct {
+		envVar string
+		subdir string
+	}{
+		{"NPM_CONFIG_CACHE", "npm"},
+		{"PNPM_STORE_DIR", "pnpm"},
+		{"CARGO_HOME", "cargo"},
+		{"PIP_CACHE_DIR", "pip"},
+	} {
+		want := filepath.Join(tier2, "caches", tc.subdir)
+		if v := envLookup(got, tc.envVar); v != want {
+			t.Fatalf("%s = %q, want %q", tc.envVar, v, want)
+		}
+	}
+}
+
+func TestLanePoolBoundedSlotsWaitAndRelease(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	tier2 := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		MaxSlots: 1,
+		Getenv: func(key string) string {
+			if key == detachedpool.ScratchDirEnv {
+				return tier2
+			}
+			return os.Getenv(key)
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slot1, rel1, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+	if err != nil {
+		t.Fatalf("Acquire 1: %v", err)
+	}
+
+	// Second acquire blocks while MaxSlots==1 is full, then succeeds once rel1 is called.
+	done := make(chan string, 1)
+	go func() {
+		s, rel, err := pool.Acquire(ctx, "tillr/test/item-2", commit1)
+		if err == nil {
+			rel()
+			done <- s
+		}
+	}()
+	select {
+	case s := <-done:
+		t.Fatalf("second Acquire returned %q while slot1 was still leased", s)
+	case <-time.After(50 * time.Millisecond):
+	}
+	rel1()
+	select {
+	case s := <-done:
+		if s != slot1 {
+			t.Fatalf("second Acquire got %q, want reused %q", s, slot1)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second Acquire after release")
+	}
+}

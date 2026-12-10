@@ -569,7 +569,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		s.Close()
 	}
 
-	snap, err := worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse)
+	preservePaths := l.postLandingSettings().Pool.PreservePaths
+	snap, err := worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse, preservePaths...)
 	if err != nil {
 		return worktreebudget.Snapshot{}, err
 	}
@@ -674,7 +675,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		}
 
 		// Re-measure after collections so returned snapshot is exact.
-		snap, err = worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse)
+		snap, err = worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse, preservePaths...)
 		if err != nil {
 			return worktreebudget.Snapshot{}, err
 		}

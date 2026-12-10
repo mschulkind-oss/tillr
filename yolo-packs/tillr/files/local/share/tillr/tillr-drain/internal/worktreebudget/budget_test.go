@@ -207,3 +207,51 @@ func TestMeasureLaneRootIncludesTopLevelLogsAndDotDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestMeasureLaneRootSkipsHeavyDepDirsAndPreservePaths(t *testing.T) {
+	t.Parallel()
+	laneRoot := t.TempDir()
+	wt := filepath.Join(laneRoot, "item-js", "worktree")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "index.ts"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Heavy standard dep directories that must be skipped via filepath.SkipDir.
+	for _, rel := range []string{
+		filepath.Join("node_modules", "pkg", "big.js"),
+		filepath.Join(".venv", "lib", "python.so"),
+		filepath.Join("target", "debug", "crate.rlib"),
+		filepath.Join("web", "node_modules", "nested.js"),
+		filepath.Join("custom-cache", "blob.bin"),
+		filepath.Join("frontend", "dist", "bundle.js"),
+	} {
+		p := filepath.Join(wt, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, 50000), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Without extra preservePaths: node_modules, .venv, target (including nested web/node_modules) are skipped,
+	// while custom-cache and frontend/dist are counted.
+	snapDefault, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-js": true})
+	if err != nil {
+		t.Fatalf("MeasureLaneRoot default: %v", err)
+	}
+	if snapDefault.WorktreeBytes != 128+100000 {
+		t.Fatalf("default WorktreeBytes = %d, want %d (only index.ts + custom-cache + frontend/dist)", snapDefault.WorktreeBytes, 128+100000)
+	}
+
+	// With configured preservePaths: custom-cache and frontend/dist are also skipped.
+	snapCustom, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-js": true}, "custom-cache", "frontend/dist")
+	if err != nil {
+		t.Fatalf("MeasureLaneRoot custom: %v", err)
+	}
+	if snapCustom.WorktreeBytes != 128 {
+		t.Fatalf("custom WorktreeBytes = %d, want 128 (all dep & preserve dirs skipped)", snapCustom.WorktreeBytes)
+	}
+}
