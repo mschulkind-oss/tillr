@@ -97,6 +97,14 @@ func resolvePiDir(explicit string) string {
 	return ""
 }
 
+func isNothingToCompactError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
+	return strings.Contains(msg, "nothing to compact") || msg == "already compacted"
+}
+
 func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID, sessionFile string, stdout, stderr io.Writer) (retErr error) {
 	journalPath := os.Getenv("TILLR_COMPACTION_JOURNAL")
 	compactDispatched := false
@@ -270,6 +278,40 @@ func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID, sess
 	compactDispatched = true
 	result, err := request("compact")
 	if err != nil {
+		if !isNothingToCompactError(err) {
+			return err
+		}
+		// Pi rejected compaction locally in prepareCompaction before any paid
+		// LLM request or transcript write. Remove the pre-created journal so
+		// the next dispatch is not wedged on an unreceipted journal, then exit
+		// cleanly with a skipped no-op receipt.
+		if journalPath != "" {
+			_ = os.Remove(journalPath)
+		}
+		_ = stdin.Close()
+		waitErr := cmd.Wait()
+		exited = true
+		if timedOut.Load() {
+			return errors.New("compaction exceeded the explicit timeout")
+		}
+		if waitErr != nil {
+			if exitErr, ok := waitErr.(*exec.ExitError); ok {
+				return fmt.Errorf("Pi exited with status %d", exitErr.ExitCode())
+			}
+			return waitErr
+		}
+		skippedReceipt := struct {
+			Skipped bool   `json:"skipped"`
+			Reason  string `json:"reason"`
+		}{
+			Skipped: true,
+			Reason:  strings.TrimSpace(err.Error()),
+		}
+		outBytes, err := json.Marshal(skippedReceipt)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stdout, string(outBytes))
 		return err
 	}
 	before, hasBefore := result["tokensBefore"]

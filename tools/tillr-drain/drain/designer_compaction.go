@@ -189,6 +189,15 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		if err = json.Unmarshal(raw, j.Receipt); err != nil {
 			return nil, err
 		}
+		if j.Receipt.Skipped {
+			_ = os.Remove(path)
+			reason := strings.TrimSpace(j.Receipt.Reason)
+			if reason == "" {
+				reason = "nothing to compact"
+			}
+			l.reportf("loop: compact %s skipped: %s\n", d.DesignerSessionID, reason)
+			return nil, nil
+		}
 		if j.Receipt.TokensBefore == nil || j.Receipt.TokensAfter == nil {
 			return nil, fmt.Errorf("compact omitted token measurements")
 		}
@@ -317,6 +326,9 @@ func (l *Loop) defaultPrePauseCompact(ctx context.Context, req PrePauseCompactRe
 			var parsed designerCompaction
 			if err := json.Unmarshal(raw, &parsed); err != nil {
 				return PrePauseCompactReceipt{}, err
+			}
+			if parsed.Skipped {
+				return PrePauseCompactReceipt{}, nil
 			}
 			receipt := PrePauseCompactReceipt{
 				TokensBefore: parsed.TokensBefore,

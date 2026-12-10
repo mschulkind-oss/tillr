@@ -100,6 +100,8 @@ type DesignerCompaction struct {
 	TokensAfter  *int     `json:"tokens_after"`
 	Tokens       *int64   `json:"tokens"`
 	CostUSD      *float64 `json:"cost_usd"`
+	Skipped      bool     `json:"skipped,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
 }
 
 // ResumeFacts are the Decision fields FailedDesignerResume reads.

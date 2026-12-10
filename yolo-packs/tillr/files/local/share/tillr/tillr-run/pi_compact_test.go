@@ -145,6 +145,8 @@ for line in sys.stdin.buffer:
     elif c['type'] == 'compact':
         if '`+compactBehavior+`' == 'fail':
             print(json.dumps({'type': 'response', 'id': c['id'], 'success': False, 'error': 'provider error'}), flush=True)
+        elif '`+compactBehavior+`' == 'too-small':
+            print(json.dumps({'type': 'response', 'id': c['id'], 'success': False, 'error': 'Nothing to compact (session too small)'}), flush=True)
         else:
             data = {'tokensBefore': 60000, 'estimatedTokensAfter': 18000, 'usage': {'totalTokens': 900, 'cost': {'total': 0.09}}}
             print(json.dumps({'type': 'response', 'id': c['id'], 'success': True, 'data': data}), flush=True)
@@ -226,6 +228,40 @@ for line in sys.stdin.buffer:
 		}
 		if _, err := os.Stat(journal); err != nil {
 			t.Fatalf("expected in-flight compact failure to preserve journal, stat err=%v", err)
+		}
+	})
+
+	t.Run("nothing to compact exits 0 and removes journal", func(t *testing.T) {
+		slotB, transcript, journal, binDir := makeFixture(t, "too-small")
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact",
+			"--backend", "pi-designer",
+			"--model", "fixture-model",
+			"--effort", "medium",
+			"--session-id", sid,
+			"--session-file", transcript,
+			"--pi-dir", piDir,
+		)
+		cmd.Dir = slotB
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_COMPACTION_JOURNAL="+journal,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected nothing-to-compact to succeed as no-op, got err=%v\n%s", err, out)
+		}
+		var receipt struct {
+			Skipped bool   `json:"skipped"`
+			Reason  string `json:"reason"`
+		}
+		if err := json.Unmarshal(out, &receipt); err != nil {
+			t.Fatalf("unmarshal no-op receipt %q: %v", out, err)
+		}
+		if !receipt.Skipped || !strings.Contains(receipt.Reason, "Nothing to compact") {
+			t.Fatalf("unexpected no-op receipt: %+v", receipt)
+		}
+		if _, err := os.Stat(journal); !os.IsNotExist(err) {
+			t.Fatalf("expected nothing-to-compact no-op to remove journal, stat err=%v", err)
 		}
 	})
 }

@@ -310,3 +310,64 @@ func TestBuildAgentDirHelpers(t *testing.T) {
 		t.Fatalf("unexpected rewriteBuildCmd: %s", rewritten)
 	}
 }
+
+func TestRunCompactNothingToCompactIsNoOp(t *testing.T) {
+	for _, piErr := range []string{
+		"Nothing to compact (session too small)",
+		"Already compacted",
+	} {
+		t.Run(piErr, func(t *testing.T) {
+			dir := t.TempDir()
+			transcript := filepath.Join(dir, "transcript.jsonl")
+			if err := os.WriteFile(transcript, []byte("{\"type\":\"session\",\"id\":\"sess-1\"}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			journalPath := filepath.Join(dir, "journal.json")
+			if err := os.WriteFile(journalPath, []byte(`{"session_id":"sess-1","checkpoint":"prev"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			harness := filepath.Join(dir, "pi-harness.sh")
+			script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *get_state*)
+      printf '{"type":"response","id":"get_state","success":true,"data":{"sessionId":"sess-1","sessionFile":"%s"}}\n' "` + transcript + `"
+      ;;
+    *compact*)
+      printf '{"type":"response","id":"compact","success":false,"error":"%s"}\n' "` + piErr + `"
+      exit 0
+      ;;
+  esac
+done
+`
+			if err := os.WriteFile(harness, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			t.Setenv("TILLR_COMPACTION_JOURNAL", journalPath)
+			var out, errBuf bytes.Buffer
+			code := RunCompact([]string{
+				"--backend", "pi",
+				"--model", "claude-sonnet",
+				"--session-id", "sess-1",
+				"--pi-dir", dir,
+			}, &out, &errBuf)
+			if code != 0 {
+				t.Fatalf("RunCompact(%q) exited %d: stderr=%s", piErr, code, errBuf.String())
+			}
+			var receipt struct {
+				Skipped bool   `json:"skipped"`
+				Reason  string `json:"reason"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+				t.Fatalf("invalid no-op receipt JSON %q: %v", out.String(), err)
+			}
+			if !receipt.Skipped || receipt.Reason != piErr {
+				t.Fatalf("unexpected no-op receipt: %+v", receipt)
+			}
+			if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
+				t.Fatalf("expected journal to be removed on no-op compaction, stat err=%v", err)
+			}
+		})
+	}
+}

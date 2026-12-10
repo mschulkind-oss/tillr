@@ -373,4 +373,83 @@ echo '{"tokens_before":50000,"tokens_after":20000,"tokens":1200,"cost_usd":0.12}
 			t.Fatalf("expected ambiguous compaction completion guard on retry, got: %v", err)
 		}
 	})
+
+	t.Run("nothing to compact is a clean no-op with no leftover journal", func(t *testing.T) {
+		f, l, _ := commentFixture(t, "")
+		number := 1
+		server := stubReview(t, &number)
+		defer server.Close()
+		id := takeFixtureComment(t, f, server.URL)
+
+		dir := t.TempDir()
+		runPi := filepath.Join(dir, "run-pi")
+		writeForkFile(t, runPi, "#!/bin/sh\n")
+		if err := os.Chmod(runPi, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		transcript := filepath.Join(dir, "sessions", "--pool-lanes-slot-1-worktree--", "2026-01-01T00-00-00-000Z_"+session+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, transcript, "{\"type\":\"session\",\"id\":\""+session+"\"}\n")
+		const checkpoint = "previous-run-too-small"
+		putDesigner(t, f, lastDesigner{
+			Document:   doc,
+			SessionID:  session,
+			RunID:      checkpoint,
+			Backend:    "pi-designer",
+			Model:      "fixture-model",
+			Transcript: transcript,
+		})
+
+		// Stub tillr-run pi-compact returning a skipped no-op receipt (exit 0)
+		// without removing TILLR_COMPACTION_JOURNAL itself, verifying drain also
+		// cleans up the pre-created journal defensively.
+		runStub := filepath.Join(dir, "tillr-run")
+		writeForkFile(t, runStub, "#!/bin/sh\necho '{\"skipped\":true,\"reason\":\"Nothing to compact (session too small)\"}'\n")
+		if err := os.Chmod(runStub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
+
+		runID := "compacting-run-too-small"
+		if err := os.MkdirAll(RunDir(f.root, runID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		req := run.Request{
+			RunID:   runID,
+			ItemID:  id,
+			LaneID:  "desk-example",
+			Backend: "pi-designer",
+			Command: []string{runPi, "--backend", "pi-designer", "--model", "fixture-model"},
+		}
+		if err := os.MkdirAll(l.laneTarget(req.LaneID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		decision := Decision{
+			ItemID:            id,
+			LaneID:            req.LaneID,
+			DeskDocument:      doc,
+			DesignerSessionID: session,
+			DesignerReason:    "resumed-compacted",
+			RunRequest:        &req,
+		}
+
+		if err := l.compactDesigner(context.Background(), decision); err != nil {
+			t.Fatalf("expected nothing-to-compact to succeed as no-op, got: %v", err)
+		}
+		journalPath := designerCompactionFile(l, session, checkpoint)
+		if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
+			t.Fatalf("expected no unreceipted journal on disk after no-op, stat err=%v", err)
+		}
+		if _, err := os.Stat(filepath.Join(RunDir(f.root, runID), "compaction.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected no compaction.json after no-op, stat err=%v", err)
+		}
+
+		// Subsequent retry with the same checkpoint also succeeds cleanly.
+		if err := l.compactDesigner(context.Background(), decision); err != nil {
+			t.Fatalf("expected second compactDesigner call after no-op to succeed, got: %v", err)
+		}
+	})
 }
