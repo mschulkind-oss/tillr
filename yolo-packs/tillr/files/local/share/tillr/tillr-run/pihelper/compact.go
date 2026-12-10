@@ -114,6 +114,11 @@ func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID, sess
 		if _, err := os.Stat(sessionFile); err != nil {
 			return fmt.Errorf("session file %s: %w", sessionFile, err)
 		}
+		if wd, err := os.Getwd(); err == nil && wd != "" {
+			if err := ensureSessionHeaderCwd(sessionFile, wd); err != nil {
+				return err
+			}
+		}
 		sessionTarget = sessionFile
 	}
 
