@@ -574,6 +574,16 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   `JudgeReceipt`s carry over across clean loop rebases via worktree-free `RebasePreservesTree`
   verification so only the gate runs on the rebased candidate.
 
+- [Goldfish CLI Anti-Rot: starter `goldfish.json` probes, Level-2 verification tests, and gate wiring](../design/goldfish-cli-anti-rot.md)
+  ([build plan](../design/goldfish-cli-anti-rot-plan.md)): adds a repository-root `goldfish.json`
+  probe manifest covering `statemap` (`goldfish_level: 2`) and all 14 `tillr*` CLI binaries
+  (read-only verbs and refusal paths), a fast untagged manifest validator (`TestGoldfishManifestValid`),
+  a build-tagged two-layer Go anti-rot test (`TestGoldfishCLIAntiRot` running unconditional
+  zero-side-effects, no-ANSI, exit-code, and valid-JSON/schema-v1 assertions plus
+  `goldfish check --level N` when `goldfish` is on `PATH`), and a dedicated heavy gate check
+  `tools/gate/checks/goldfish-cli.json` (`gar1`, zero open-question waits under designer's
+  decisions [`D-GAR1`](../design/goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](../design/goldfish-cli-anti-rot.md#D-GAR6)).
+
 ## 4. A drain that runs unattended
 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
