@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -128,8 +130,10 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	}
 	// Record rule load baselines before advertising waiting_since so events
 	// appended as soon as attachment is visible are judged as post-load.
-	var lastVersion int64
-	var hasVersion bool
+	var lastStamp storeWatchStamp
+	var hasStamp bool
+	var watchedKinds map[string]bool
+	hasTimeRule := hasTimeTriggeredRule(e.Rules)
 	// The triage receiver's lease drops with no store write when its process
 	// dies, so a change in it forces a fresh evaluation like a new version.
 	var lastAccepting bool
@@ -137,14 +141,14 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		lastAccepting = watch.TriageReceiverAccepting(e.Store.Path())
 		if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 			var err error
-			lastVersion, err = storeDataVersion(ctx, e.Store)
+			lastStamp, watchedKinds, hasTimeRule, err = initStoreWatchState(ctx, e.Store, opts.owner, e.Rules)
 			return err
 		}); timedOut {
 			return timeoutWait(out, opts)
 		} else if err != nil {
 			return waitStoreFailure(ctx, err)
 		}
-		hasVersion = true
+		hasStamp = true
 	}
 	var diagnostics ruleDiagnostics
 	var initialResults []watch.RuleResult
@@ -192,19 +196,33 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			opts.hooks.onPass()
 		}
 		changed := true
-		var currentVersion int64
-		if hasVersion {
+		var currentStamp storeWatchStamp
+		if hasStamp {
+			var overridesChanged bool
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 				var err error
-				currentVersion, err = storeDataVersion(ctx, e.Store)
+				currentStamp, changed, overridesChanged, err = detectStoreChange(ctx, e.Store, opts.owner, lastStamp, watchedKinds)
 				return err
 			}); timedOut {
 				return timeoutWait(out, opts)
 			} else if err != nil {
 				return waitStoreFailure(ctx, err)
 			}
-			changed = currentVersion != lastVersion
-			if tick && hasTimeTriggeredRule(e.Rules) {
+			if overridesChanged {
+				if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+					var err error
+					watchedKinds, hasTimeRule, err = readWatchedRuleInfo(ctx, e.Store, e.Rules)
+					return err
+				}); timedOut {
+					return timeoutWait(out, opts)
+				} else if err != nil {
+					return waitStoreFailure(ctx, err)
+				}
+			}
+			if !changed {
+				lastStamp = currentStamp
+			}
+			if tick && hasTimeRule {
 				changed = true
 			}
 			if accepting := watch.TriageReceiverAccepting(e.Store.Path()); accepting != lastAccepting {
@@ -224,7 +242,9 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				return waitStoreFailure(ctx, err)
 			}
 			diagnostics.report(stderr, results)
-			lastVersion = currentVersion
+			if hasStamp {
+				lastStamp = currentStamp
+			}
 		}
 		notices := lastNotices
 		if changed || !checkedDelivery {
@@ -349,14 +369,193 @@ func hasTimeTriggeredRule(rules []watch.Rule) bool {
 	return false
 }
 
-func storeDataVersion(ctx context.Context, st *store.Store) (int64, error) {
-	var v int64
+const maxIncrementalKindScan = 256
+
+type storeWatchMeta struct {
+	ownerSeenSeq         int64
+	ownerShownSeq        int64
+	ownerLastRemindBatch int64
+	overrideCount        int64
+	overrideMaxSetAt     int64
+	silenceCount         int64
+	silenceMaxCreated    int64
+	silenceMaxLifted     int64
+	episodeCount         int64
+	episodeMaxSeq        int64
+	episodeMaxAcked      int64
+	episodeMaxSettled    int64
+	episodeMaxTriaged    int64
+	episodeMaxResolved   int64
+}
+
+type storeWatchStamp struct {
+	valid       bool
+	dataVersion int64
+	eventSeq    int64
+	meta        storeWatchMeta
+}
+
+func collectWatchedKinds(rules []watch.Rule) map[string]bool {
+	kinds := make(map[string]bool)
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		for _, k := range r.Reads.Events {
+			kinds[k] = true
+		}
+	}
+	return kinds
+}
+
+func isRelevantEventKind(kind string, watchedKinds map[string]bool) bool {
+	if watchedKinds[kind] {
+		return true
+	}
+	return strings.HasPrefix(kind, "watch.") ||
+		strings.HasPrefix(kind, "item.") ||
+		strings.HasPrefix(kind, "land.")
+}
+
+func readStoreWatchMeta(rd *store.Reader, owner string) (storeWatchMeta, error) {
+	var m storeWatchMeta
+	err := rd.QueryRow(
+		`SELECT seen_seq, shown_seq, COALESCE(last_reminder_batch_at, 0) FROM foreground_delivery WHERE owner_handle = ?`,
+		owner,
+	).Scan(&m.ownerSeenSeq, &m.ownerShownSeq, &m.ownerLastRemindBatch)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return storeWatchMeta{}, err
+	}
+	if err := rd.QueryRow(
+		`SELECT COUNT(*), COALESCE(MAX(set_at), 0) FROM watch_rule_overrides`,
+	).Scan(&m.overrideCount, &m.overrideMaxSetAt); err != nil {
+		return storeWatchMeta{}, err
+	}
+	if err := rd.QueryRow(
+		`SELECT COUNT(*), COALESCE(MAX(created_at), 0), COALESCE(MAX(lifted_at), 0) FROM watch_silences`,
+	).Scan(&m.silenceCount, &m.silenceMaxCreated, &m.silenceMaxLifted); err != nil {
+		return storeWatchMeta{}, err
+	}
+	if err := rd.QueryRow(
+		`SELECT COUNT(*), COALESCE(MAX(last_observed_seq), 0), COALESCE(MAX(acked_at), 0), COALESCE(MAX(settled_at), 0), COALESCE(MAX(triaged_at), 0), COALESCE(MAX(resolved_at), 0) FROM alert_episodes`,
+	).Scan(&m.episodeCount, &m.episodeMaxSeq, &m.episodeMaxAcked, &m.episodeMaxSettled, &m.episodeMaxTriaged, &m.episodeMaxResolved); err != nil {
+		return storeWatchMeta{}, err
+	}
+	return m, nil
+}
+
+func initStoreWatchState(ctx context.Context, st *store.Store, owner string, fileRules []watch.Rule) (storeWatchStamp, map[string]bool, bool, error) {
+	var stamp storeWatchStamp
+	var watchedKinds map[string]bool
+	var hasTimeRule bool
 	err := st.ReadTx(ctx, func(rd *store.Reader) error {
-		var err error
-		v, err = rd.DataVersion()
-		return err
+		v, err := rd.DataVersion()
+		if err != nil {
+			return err
+		}
+		seq, err := rd.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		meta, err := readStoreWatchMeta(rd, owner)
+		if err != nil {
+			return err
+		}
+		effective, err := watch.ReadEffectiveRules(rd, fileRules)
+		if err != nil {
+			return err
+		}
+		stamp = storeWatchStamp{
+			valid:       true,
+			dataVersion: v,
+			eventSeq:    seq,
+			meta:        meta,
+		}
+		watchedKinds = collectWatchedKinds(effective)
+		hasTimeRule = hasTimeTriggeredRule(effective)
+		return nil
 	})
-	return v, err
+	return stamp, watchedKinds, hasTimeRule, err
+}
+
+func readWatchedRuleInfo(ctx context.Context, st *store.Store, fileRules []watch.Rule) (map[string]bool, bool, error) {
+	var watchedKinds map[string]bool
+	var hasTimeRule bool
+	err := st.ReadTx(ctx, func(rd *store.Reader) error {
+		effective, err := watch.ReadEffectiveRules(rd, fileRules)
+		if err != nil {
+			return err
+		}
+		watchedKinds = collectWatchedKinds(effective)
+		hasTimeRule = hasTimeTriggeredRule(effective)
+		return nil
+	})
+	return watchedKinds, hasTimeRule, err
+}
+
+func detectStoreChange(ctx context.Context, st *store.Store, owner string, last storeWatchStamp, watchedKinds map[string]bool) (next storeWatchStamp, changed bool, overridesChanged bool, err error) {
+	err = st.ReadTx(ctx, func(rd *store.Reader) error {
+		v, err := rd.DataVersion()
+		if err != nil {
+			return err
+		}
+		if last.valid && v == last.dataVersion {
+			next = last
+			changed = false
+			return nil
+		}
+		seq, err := rd.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		meta, err := readStoreWatchMeta(rd, owner)
+		if err != nil {
+			return err
+		}
+		next = storeWatchStamp{
+			valid:       true,
+			dataVersion: v,
+			eventSeq:    seq,
+			meta:        meta,
+		}
+		if !last.valid {
+			changed = true
+			overridesChanged = true
+			return nil
+		}
+		overridesChanged = meta.overrideCount != last.meta.overrideCount ||
+			meta.overrideMaxSetAt != last.meta.overrideMaxSetAt
+		metaChanged := meta != last.meta
+		if metaChanged {
+			changed = true
+			return nil
+		}
+		if seq == last.eventSeq {
+			changed = false
+			return nil
+		}
+		if seq < last.eventSeq || seq-last.eventSeq > maxIncrementalKindScan {
+			changed = true
+			return nil
+		}
+		rows, err := rd.Query(`SELECT DISTINCT kind FROM events WHERE seq > ? AND seq <= ?`, last.eventSeq, seq)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var kind string
+			if err := rows.Scan(&kind); err != nil {
+				return err
+			}
+			if isRelevantEventKind(kind, watchedKinds) {
+				changed = true
+				return nil
+			}
+		}
+		return rows.Err()
+	})
+	return next, changed, overridesChanged, err
 }
 
 func evaluateRules(ctx context.Context, e *watch.Evaluator, hooks *waitTestHooks) ([]watch.RuleResult, error) {

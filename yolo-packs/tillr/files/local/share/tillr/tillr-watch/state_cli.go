@@ -70,7 +70,13 @@ func loadStateRules(rulesPath, root string) ([]watch.Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return watch.LoadRuleLayersWithOptions(nil, repoDir, watch.RuleLoadOptions{AllowUnregisteredKinds: true, NoTillrStore: true})
+	opts := watch.RuleLoadOptions{AllowUnregisteredKinds: true, NoTillrStore: true}
+	key := compiledRuleKey{
+		noShipped: true,
+		repoDir:   canonicalRuleDir(repoDir),
+		opts:      opts,
+	}
+	return ruleLayerCache.load(key, nil, repoDir)
 }
 
 // openExistingState opens a state file for writing without creating it.

@@ -25,9 +25,9 @@ const (
 	defaultFallbackPoll      = 15 * time.Second
 	initialReconnectBackoff  = 100 * time.Millisecond
 	maxReconnectBackoff      = time.Second
-	defaultMinNotifyInterval = 250 * time.Millisecond
+	defaultMinNotifyInterval = 500 * time.Millisecond
 	defaultMaxNotifyCooldown = 5 * time.Second
-	notifyCooldownMultiplier = 9
+	notifyCooldownMultiplier = 19
 )
 
 var (

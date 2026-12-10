@@ -7,6 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -130,13 +135,111 @@ func loadRuntimeCLIRules(rulesPath, root, storePath string, noShipped bool) ([]w
 	return loadCLIRulesWithOptions(rulesPath, root, storePath, noShipped, watch.RuleLoadOptions{AllowUnregisteredKinds: true})
 }
 
+type compiledRuleKey struct {
+	noShipped bool
+	trunkRef  string
+	repoDir   string
+	opts      watch.RuleLoadOptions
+}
+
+type compiledRuleEntry struct {
+	fingerprint string
+	rules       []watch.Rule
+}
+
+type compiledRuleCache struct {
+	mu      sync.RWMutex
+	entries map[compiledRuleKey]compiledRuleEntry
+	loads   atomic.Int64
+}
+
+var ruleLayerCache = &compiledRuleCache{
+	entries: make(map[compiledRuleKey]compiledRuleEntry),
+}
+
+func (c *compiledRuleCache) load(key compiledRuleKey, shipped fs.FS, repoDir string) ([]watch.Rule, error) {
+	fp, err := ruleDirFingerprint(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if ok && entry.fingerprint == fp {
+		return slices.Clone(entry.rules), nil
+	}
+	rules, err := watch.LoadRuleLayersWithOptions(shipped, repoDir, key.opts)
+	if err != nil {
+		return nil, err
+	}
+	c.loads.Add(1)
+	c.mu.Lock()
+	c.entries[key] = compiledRuleEntry{
+		fingerprint: fp,
+		rules:       slices.Clone(rules),
+	}
+	c.mu.Unlock()
+	return rules, nil
+}
+
+func ruleDirFingerprint(repoDir string) (string, error) {
+	if repoDir == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	err := filepath.WalkDir(repoDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || filepath.Ext(d.Name()) != ".toml" {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(repoDir, path)
+		if err != nil {
+			rel = path
+		}
+		b.WriteString(rel)
+		b.WriteByte('\x00')
+		b.WriteString(strconv.FormatInt(info.Size(), 10))
+		b.WriteByte('\x00')
+		b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+func canonicalRuleDir(repoDir string) string {
+	if repoDir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(repoDir); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(repoDir)
+}
+
 func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, opts watch.RuleLoadOptions) ([]watch.Rule, error) {
 	var shipped fs.FS
+	var trunkRef string
 	if !noShipped {
 		var err error
-		shipped, err = shippedRulesForRoot(inferRepoRoot(root, storePath))
+		inferred := inferRepoRoot(root, storePath)
+		trunkRef, err = configuredTrunkRef(inferred)
 		if err != nil {
 			return nil, err
+		}
+		if trunkRef == defaultTrunkRef {
+			shipped = shippedRulesFS
+		} else {
+			shipped = trunkRefFS{base: shippedRulesFS, trunkRef: trunkRef}
 		}
 	}
 	repoDir, err := repoRulesDir(rulesPath, root, storePath)
@@ -146,7 +249,13 @@ func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, 
 	if noShipped && repoDir == "" {
 		return nil, fmt.Errorf("--no-shipped-rules requires --rules or an existing <root>/config/tillr/watch directory")
 	}
-	return watch.LoadRuleLayersWithOptions(shipped, repoDir, opts)
+	key := compiledRuleKey{
+		noShipped: noShipped,
+		trunkRef:  trunkRef,
+		repoDir:   canonicalRuleDir(repoDir),
+		opts:      opts,
+	}
+	return ruleLayerCache.load(key, shipped, repoDir)
 }
 
 // repoRulesDir answers the repository rules directory: --rules, else the
