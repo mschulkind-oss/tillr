@@ -886,6 +886,17 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [`D-GCR2`](../design/graduation-criterion-roadmap-path.md#D-GCR2), designer's decisions from an
   operator ticket that the owner may overturn). Build slice `gcr1` waits on zero open questions.
 
+- **Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources` (`TILLR-38`)**
+  ([design](../design/local-sync-overlay-and-no-sync-intake.md),
+  [build plan](../design/local-sync-overlay-and-no-sync-intake-plan.md)). Adds `[sync] enabled`
+  (default `true`), an untracked `[sync]`-only overlay loader (`settings.ReadWithOverlay` layering
+  `.tillr.toml` < `.tillr/local.toml` < `--config-overlay` < CLI flags, preserved across trunk
+  reloads), `--config-overlay` and `--no-sync` on `tillr-drain loop` and `tillr-item sync`, and
+  clean no-op `item.sync` handling when sync is disabled or a store charter's `intake_sources`
+  omits `sync-*` ([`D-LSO1`](../design/local-sync-overlay-and-no-sync-intake.md#D-LSO1)–[`D-LSO5`](../design/local-sync-overlay-and-no-sync-intake.md#D-LSO5),
+  designer's decisions from the `TILLR-38` operator request that the owner may overturn). Build
+  slices `lso1` and `lso2` wait on zero open questions.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
