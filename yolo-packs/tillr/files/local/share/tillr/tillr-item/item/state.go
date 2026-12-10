@@ -3,11 +3,13 @@ package item
 import (
 	"context"
 	"encoding/json"
-	"github.com/mschulkind-oss/tillr/handaction"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -207,7 +209,16 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		if lc.IsFinished(state) {
 			payload.HandAction = int(handaction.For(receipt.By, receipt.HandAction, FinishHandAction(state, receipt)))
 		}
-		return recordLifecycle(tx, payload, at, action, receipt.Reason, receipt.By)
+		env, err := recordLifecycle(tx, payload, at, action, receipt.Reason, receipt.By)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		if strings.HasPrefix(itemID, "fixer-main-") && state != "landed" && (lc.IsFinished(state) || state == "done") {
+			if err := releaseWaitersForBlocker(ctx, tx, d, itemID, receipt.By, fmt.Sprintf("blocker %s %s", itemID, state), at); err != nil {
+				return record.Envelope{}, err
+			}
+		}
+		return env, nil
 	}
 	if from == lc.Blocked && state == lc.Ready && (receipt.Reason != "" || receipt.By != "") {
 		env, err := recordLifecycle(tx, payload, at, "release", receipt.Reason, receipt.By)

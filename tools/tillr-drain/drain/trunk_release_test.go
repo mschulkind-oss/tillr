@@ -875,3 +875,98 @@ func TestReleaseTrunkAcquittalsSkipsLandedBlockerAndBusyExaminationInQueue(t *te
 		})
 	})
 }
+
+func TestTrunkFixerWaiterUnblocksOnResolvedElsewhereOrClosedWithoutProofEvent(t *testing.T) {
+	ctx := context.Background()
+	for _, terminalState := range []string{StateResolvedElsewhere, "closed"} {
+		t.Run(terminalState, func(t *testing.T) {
+			fixerID := TrunkFixerID("1234567890ab")
+			f, l := passFixture(t, "held-item", fixerID)
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "update-ref", GreenRef, base)
+			red := ownerCommit(t, f.root, "red.txt")
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := item.SetState(ctx, tx, "held-item", StateBlocked, l.cfg.Now(), item.WaitingOn{
+					Waiter: "item:" + fixerID,
+					Reason: RefusalTrunkAlreadyRed + ": unit on " + red[:12],
+				}); err != nil {
+					return err
+				}
+				// Directly set fixer to terminal state without emitting drain.fixer-proved
+				// (simulating an orphaned waiter whose fixer became resolved-elsewhere or closed).
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, terminalState, fixerID)
+				return err
+			})
+
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatalf("releaseTrunkAcquittals: %v", err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state string
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id='held-item'`).Scan(&state); err != nil {
+					return err
+				}
+				waiting, _, err := item.ReadWaitingOn(r, "held-item")
+				if err != nil {
+					return err
+				}
+				if state != StateInQueue || waiting != nil {
+					t.Fatalf("held-item after fixer %s: state=%q waiting=%+v, want %q nil", terminalState, state, waiting, StateInQueue)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+func TestTrunkFixerWaiterUnblocksWhenTrunkGoesGreen(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "held-item")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	red := ownerCommit(t, f.root, "red.txt")
+	fixerID := TrunkFixerID(red)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,'in-queue',?,'build')`,
+			fixerID, "Fix trunk", l.cfg.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err := item.SetState(ctx, tx, "held-item", StateBlocked, l.cfg.Now(), item.WaitingOn{
+			Waiter: "item:" + fixerID,
+			Reason: RefusalTrunkAlreadyRed + ": unit on " + red[:12],
+		})
+		return err
+	})
+
+	// While refs/tillr/green is behind red main and fixer is open, item stays blocked.
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatalf("releaseTrunkAcquittals (while red): %v", err)
+	}
+	if got := fixerState(t, f, "held-item"); got != StateBlocked {
+		t.Fatalf("held-item while trunk red = %q, want %q", got, StateBlocked)
+	}
+
+	// Trunk goes green (refs/tillr/green catches up to repaired main) even while fixer stays open.
+	repaired := ownerCommit(t, f.root, "repaired.txt")
+	runGit(t, f.root, "update-ref", GreenRef, repaired)
+
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatalf("releaseTrunkAcquittals (when green): %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='held-item'`).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err := item.ReadWaitingOn(r, "held-item")
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || waiting != nil {
+			t.Fatalf("held-item after trunk green: state=%q waiting=%+v, want %q nil", state, waiting, StateInQueue)
+		}
+		return nil
+	})
+}

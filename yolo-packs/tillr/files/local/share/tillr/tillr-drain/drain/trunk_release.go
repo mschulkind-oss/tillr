@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -151,27 +152,34 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 			return underlying, nil
 		}
 	}
+	if !defect && state != StateLanded && (finishedState(declared.Parsed, state) || state == "done") {
+		// Any terminal/satisfied non-landing fixer state (resolved-elsewhere, done, closed)
+		// unblocks items waiting on item:fixer-main-* so waiters are never orphaned when a
+		// fixer is resolved without landing or without a separate fixer-proved event.
+		return underlying, nil
+	}
 	green, err := provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 	if err != nil {
 		return "", err
 	}
 	if state != StateLanded {
-		// A fixer resolved without landing (resolveProvedFixers, or an already-on-trunk
-		// resolution later proved) — or a live fixer kept open after a rerun passed its
-		// checks — repaired nothing itself yet: the proof of its checks is the repair
-		// evidence, recorded by resolveProvedFixers. Release once the selected base
-		// contains the proved commit, so the fresh run starts from a green tree. An open
-		// fixer whose checks no proof has passed after its last red observation releases
-		// nothing.
+		// If trunk has gone green (refs/tillr/green caught up to trunk tip or strictly
+		// passed the fixer's red commit), unblock waiters even if the fixer is still open.
+		if !defect {
+			if trunkGreen, err := l.trunkGreenForFixer(ctx, fixer); err != nil {
+				return "", err
+			} else if trunkGreen {
+				return underlying, nil
+			}
+		}
+		// A live fixer kept open after a rerun passed its checks repaired nothing itself
+		// yet: the proof of its checks is the repair evidence, recorded by
+		// resolveProvedFixers. Release once the selected base contains the proved commit,
+		// so the fresh run starts from a green tree. An open fixer whose checks no proof
+		// has passed after its last red observation releases nothing.
 		proved, err := fixerProvedGreenAfterSeen(r, fixer)
 		if err != nil {
 			return "", err
-		}
-		if proved == "" && finishedState(declared.Parsed, state) {
-			proved, err = fixerProvedGreen(r, fixer)
-			if err != nil {
-				return "", err
-			}
 		}
 		if proved == "" {
 			return "", nil
@@ -210,6 +218,33 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		return "", err
 	}
 	return underlying, nil
+}
+
+// trunkGreenForFixer reports whether refs/tillr/green proves the trunk is green
+// (at trunk tip, or strictly past the fixer's red commit).
+func (l *Loop) trunkGreenForFixer(ctx context.Context, fixerID string) (bool, error) {
+	if l.cfg.Root == "" {
+		return false, nil
+	}
+	greenSHA, err := heavyGreen(ctx, l.cfg.Root)
+	if err != nil || greenSHA == "" {
+		return false, err
+	}
+	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || mainSHA == "" {
+		return false, err
+	}
+	if greenSHA == mainSHA {
+		return true, nil
+	}
+	if short := fixer.ExtractShortSHAFromFixer(fixerID, ""); short != "" {
+		if redSHA, revErr := l.revParse(ctx, l.cfg.Root, short+"^{commit}"); revErr == nil && redSHA != "" && greenSHA != redSHA {
+			if past, ancErr := trunkAncestor(ctx, l.cfg.Root, redSHA, greenSHA); ancErr == nil && past {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // toolingDefectTrunkAdvanced reports whether trunk HEAD has strictly advanced past the
@@ -418,7 +453,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				}
 				declaredForClose = &declared.Parsed
 			}
-			if !closedState(*declaredForClose, blockerState) {
+			if !closedState(*declaredForClose, blockerState) && !finishedState(*declaredForClose, blockerState) && blockerState != "done" {
 				continue
 			}
 			if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {
@@ -502,6 +537,11 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 							}
 						} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
 							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker})
+						}
+						if trunkAcquittedWait(*wait) && receipt.WaitReleasedBlocker == "" {
+							if landedID, berr := item.LandedBlocker(tx.Reader(), &item.WaitingOn{Waiter: "item:" + effectiveBlocker}); berr == nil && landedID == "" {
+								receipt.WaitReleasedBlocker = effectiveBlocker
+							}
 						}
 						if defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) {
 							if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by IN (?, ?) AND kind IN (?, ?)`, id, blockerID, effectiveBlocker, item.EdgeKindBlockedBy, item.EdgeKindAfter); delErr != nil {

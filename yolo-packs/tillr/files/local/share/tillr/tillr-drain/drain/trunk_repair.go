@@ -321,6 +321,13 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 	if len(landings) == 0 {
 		return nil
 	}
+	overlapCeiling, ok, err := l.trunkOverlapCeiling(ctx, mainSHA)
+	if err != nil {
+		return err
+	}
+	if !ok || overlapCeiling == "" {
+		return nil
+	}
 	slices.Reverse(landings)
 	now := time.Now().UTC()
 	if l.cfg.Now != nil {
@@ -330,7 +337,7 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 
 	var onTrunkLandings []landedEntry
 	for _, ld := range landings {
-		onTrunk, err := lanepool.ContainsCommit(ctx, l.cfg.Root, ld.trunkAfter, mainSHA)
+		onTrunk, err := lanepool.ContainsCommit(ctx, l.cfg.Root, ld.trunkAfter, overlapCeiling)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -407,6 +414,31 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 		}
 	}
 	return nil
+}
+
+// trunkOverlapCeiling returns the furthest-ahead safe trunk commit that
+// trunk-overlap.json may advertise or rebase onto. When refs/tillr/green exists
+// on mainSHA, overlap targets are capped to refs/tillr/green so a lane never
+// rebases onto a red or unproved trunk tip ahead of refs/tillr/green. When
+// refs/tillr/green is absent (bootstrap), mainSHA is used.
+func (l *Loop) trunkOverlapCeiling(ctx context.Context, mainSHA string) (string, bool, error) {
+	if l.cfg.Root == "" || mainSHA == "" {
+		return "", false, nil
+	}
+	greenSHA, err := heavyGreen(ctx, l.cfg.Root)
+	if err != nil {
+		return "", false, err
+	}
+	if greenSHA != "" {
+		greenOnMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, greenSHA, mainSHA)
+		if err != nil {
+			return "", false, err
+		}
+		if greenOnMain {
+			return greenSHA, true, nil
+		}
+	}
+	return mainSHA, true, nil
 }
 
 type baseAdvancedEvent struct {
@@ -952,22 +984,38 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 	if toErr != nil {
 		return false, toErr
 	}
-	if hasTO && to.TargetSHA != "" && to.TargetSHA != itemBase {
-		afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, to.TargetSHA)
-		if err != nil {
-			return false, err
+	if hasTO && to.TargetSHA != "" {
+		ceiling, ceilingOK, cErr := l.trunkOverlapCeiling(ctx, mainSHA)
+		if cErr != nil {
+			return false, cErr
 		}
-		onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, to.TargetSHA, mainSHA)
-		if err != nil {
-			return false, err
-		}
-		if afterBase && onMain {
-			if targetSHA == "" {
-				targetSHA = to.TargetSHA
-				targetReason = "trunk-overlap.json"
-			} else if ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, targetSHA, to.TargetSHA); err == nil && ahead {
-				targetSHA = to.TargetSHA
-				targetReason = "trunk-overlap.json"
+		if ceilingOK && ceiling != "" {
+			overlapTarget := to.TargetSHA
+			onCeiling, err := lanepool.ContainsCommit(ctx, l.cfg.Root, overlapTarget, ceiling)
+			if err != nil {
+				return false, err
+			}
+			if !onCeiling {
+				overlapTarget = ceiling
+			}
+			if overlapTarget != "" && overlapTarget != itemBase {
+				afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, overlapTarget)
+				if err != nil {
+					return false, err
+				}
+				onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, overlapTarget, mainSHA)
+				if err != nil {
+					return false, err
+				}
+				if afterBase && onMain {
+					if targetSHA == "" {
+						targetSHA = overlapTarget
+						targetReason = "trunk-overlap.json"
+					} else if ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, targetSHA, overlapTarget); err == nil && ahead {
+						targetSHA = overlapTarget
+						targetReason = "trunk-overlap.json"
+					}
+				}
 			}
 		}
 	}

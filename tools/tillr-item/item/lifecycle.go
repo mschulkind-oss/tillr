@@ -124,6 +124,14 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 // item:<closedID> and returns them to their ready state (or not-started when that was
 // their underlying state) when no other blockers remain.
 func releaseWaitersOnClose(ctx context.Context, tx *store.Tx, d definition.Definition, closedID, by string, at time.Time) error {
+	return releaseWaitersForBlocker(ctx, tx, d, closedID, by, fmt.Sprintf("blocker %s closed", closedID), at)
+}
+
+// releaseWaitersForBlocker clears any downstream blocked items whose waiting_on references
+// item:<blockerID> and returns them to their ready state (or not-started when that was
+// their underlying state) when no other blockers remain.
+func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.Definition, blockerID, by, reason string, at time.Time) error {
+	closedID := blockerID
 	r := tx.Reader()
 	hasWaiting, err := hasReaderColumn(r, "items", "waiting_on")
 	if err != nil {
@@ -219,7 +227,7 @@ func releaseWaitersOnClose(ctx context.Context, tx *store.Tx, d definition.Defin
 			continue
 		}
 		if _, err := SetStateWithReceipt(ctx, tx, bw.id, targetState, at, MoveReceipt{
-			Reason:              fmt.Sprintf("blocker %s closed", closedID),
+			Reason:              reason,
 			By:                  by,
 			WaitReleasedBlocker: closedID,
 		}); err != nil {
