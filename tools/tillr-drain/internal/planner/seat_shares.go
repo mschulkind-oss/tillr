@@ -35,10 +35,13 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 		stage := d.Workflow.Stages[d.NodeIndex]
 		if stage.Kind == "command" || stage.Kind == "join" {
 			req.Seat = ""
-		} else if d.Seat != "" {
-			req.Seat = d.Seat
 		} else {
-			req.Seat = stage.Seat
+			if d.Seat != "" {
+				req.Seat = d.Seat
+			} else {
+				req.Seat = stage.Seat
+			}
+			req.MaxTurns = ResolveStageMaxTurns(stage, req.MaxTurns)
 		}
 		if workflow.HasConcurrentWriter(d.Workflow, stage.ID) {
 			req.WorkingDir = "nodes/" + drainmodel.NodeKey(stage.ID) + "/worktree"
@@ -51,6 +54,9 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 	}
 	if d.Seat != "" {
 		req.Seat = d.Seat
+		if d.Seat == "classify" {
+			req.MaxTurns = ResolveStageMaxTurns(workflow.WorkflowStage{Seat: "classify"}, req.MaxTurns)
+		}
 	}
 	if d.Workflow == nil && req.Node == "" {
 		req.Node = "worker"
@@ -93,6 +99,9 @@ func SelectSeatDispatch(tx *store.Tx, d *Decision, p *policy.Policy, shut map[st
 	// the backend-derived adapter command and model fields.
 	copy := *old
 	copy.Backend, copy.Command, copy.WorkingDir = request.Backend, request.Command, request.WorkingDir
+	if request.MaxTurns > 0 {
+		copy.MaxTurns = request.MaxTurns
+	}
 	if old.WorkingDir == stager.PlainDir {
 		copy.WorkingDir = stager.PlainDir
 	}

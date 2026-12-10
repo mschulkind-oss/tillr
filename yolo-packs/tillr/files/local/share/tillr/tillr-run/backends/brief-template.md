@@ -68,6 +68,11 @@ Writes land only inside the target named in the header. State outside it — the
 git refs, other lanes, and the main checkout whenever it is not the named target — is
 never yours to touch, whatever command you choose.
 
+Never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`,
+`.tillr/loop/`, or `.tillr/lanes/`). All needed item context is already in this brief;
+inspect only repository source files (or use the `tillr` CLI only when explicitly
+instructed).
+
 When the work is done, **commit it in the target worktree** (the lane worktree form): one
 commit on the lane's branch, a conventional message, no attribution trailers. The message
 describes the change in repository terms and never names the queue item: no item id and no

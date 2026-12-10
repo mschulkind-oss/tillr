@@ -1,12 +1,15 @@
 package drain
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 func TestPlanForwardsNodeTimeoutToRunAgyCommand(t *testing.T) {
@@ -107,5 +110,93 @@ func TestSingleWorkerAndConflictAnswerWorkflowTimeoutDefaults(t *testing.T) {
 	}
 	if ca.Stages[1].Seat != "review" || ca.Stages[1].TimeoutMS != 0 {
 		t.Fatalf("conflict-answer check stage = %+v, want timeout_ms=0", ca.Stages[1])
+	}
+}
+
+func TestEvalSeatTimeoutsAreTightenedToDefaultCeiling(t *testing.T) {
+	t.Run("plan stage tightens 80m policy timeout to DefaultNodeTimeoutMS", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr", "workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json"), `{
+  "name": "single-worker",
+  "version": 1,
+  "stages": [
+    { "id": "plan", "kind": "agent", "seat": "plan", "access": "read_only" }
+  ],
+  "edges": []
+}
+`)
+		runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+		runGit(t, f.root, "commit", "-m", "add plan-only workflow")
+
+		l.cfg.DefaultNodeTimeoutMS = DefaultNodeTimeoutMS
+		l.cfg.Policy.Backends = map[string]Backend{
+			"agy": {Adapter: "/path/run-agy", Model: "gemini-flash-low", TimeoutSeconds: 4800},
+		}
+		l.cfg.Policy.DefaultBackend = "agy"
+		l.cfg.Policy.Seats = map[string]string{"plan": "agy", "build": "agy"}
+
+		plans := mustPlan(t, l)
+		if len(plans) != 1 || plans[0].decision.RunRequest == nil {
+			t.Fatalf("plans = %+v, want 1 dispatch with RunRequest", plans)
+		}
+		req := plans[0].decision.RunRequest
+		if req.TimeoutMS != DefaultNodeTimeoutMS {
+			t.Fatalf("plan TimeoutMS = %d, want tightened %d", req.TimeoutMS, DefaultNodeTimeoutMS)
+		}
+		idx := slices.Index(req.Command, "--timeout")
+		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != "900" {
+			t.Fatalf("Command = %v, want --timeout 900", req.Command)
+		}
+	})
+
+	t.Run("implicit review dispatch tightens 80m policy timeout", func(t *testing.T) {
+		_, l := passFixture(t, "item-a")
+		l.cfg.DefaultNodeTimeoutMS = DefaultNodeTimeoutMS
+		l.cfg.Policy.Backends = map[string]Backend{
+			"agy": {Adapter: "/path/run-agy", Model: "gemini-flash-low", TimeoutSeconds: 4800},
+		}
+		l.cfg.Policy.DefaultBackend = "agy"
+		l.cfg.Policy.Seats = map[string]string{"review": "agy"}
+
+		got, open, err := l.selectReviewDispatch(context.Background(), run.Request{
+			ItemID: "item-a",
+			LaneID: "lane-1",
+			RunID:  "run-review-1",
+			Seat:   "review",
+		})
+		if err != nil {
+			t.Fatalf("selectReviewDispatch: %v", err)
+		}
+		if !open {
+			t.Fatal("selectReviewDispatch returned open=false, want true")
+		}
+		if got.TimeoutMS != DefaultNodeTimeoutMS {
+			t.Fatalf("review TimeoutMS = %d, want tightened %d", got.TimeoutMS, DefaultNodeTimeoutMS)
+		}
+	})
+}
+
+func TestWorkerBriefTemplatesForbidTillrGrep(t *testing.T) {
+	t.Parallel()
+	root := filepath.Clean(filepath.Join("..", "..", ".."))
+	for _, rel := range []string{
+		filepath.Join("tools", "tillr-run", "backends", "brief-template.md"),
+		filepath.Join("config", "tillr", "brief-template.md"),
+		filepath.Join("tools", "tillr-run", "backends", "brief-template-non-landing.md"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "Never grep, search, or read `.tillr/`") {
+			t.Errorf("%s missing explicit .tillr/ grep prohibition", rel)
+		}
+		if !strings.Contains(text, ".tillr/state.db") || !strings.Contains(text, ".tillr/lanes/") {
+			t.Errorf("%s missing concrete .tillr/ path examples", rel)
+		}
 	}
 }

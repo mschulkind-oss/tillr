@@ -33,6 +33,9 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 			if d.Action != ActionDispatch || d.Seat != "classify" || d.Workflow == nil || d.Workflow.Stages[d.NodeIndex].ID != "classify" {
 				t.Fatalf("expected classify dispatch, got action=%s seat=%s workflow=%+v", d.Action, d.Seat, d.Workflow)
 			}
+			if d.RunRequest == nil || d.RunRequest.MaxTurns != 20 {
+				t.Fatalf("classify dispatch MaxTurns = %v, want 20", d.RunRequest)
+			}
 			node := d.Workflow.Stages[d.NodeIndex]
 			s := &LaneStager{
 				Root:     f.root,
@@ -63,6 +66,9 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 			}
 			if !strings.Contains(brief, "write_paths") || !strings.Contains(brief, "do not run tests or diagnose") {
 				t.Fatalf("classify brief missing write_paths / no-test-or-diagnose guidance:\n%s", brief)
+			}
+			if !strings.Contains(brief, "never grep, search, or read `.tillr/`") {
+				t.Fatalf("classify brief missing .tillr/ grep prohibition:\n%s", brief)
 			}
 			if !strings.Contains(brief, "Output delivery (json):") {
 				t.Fatalf("classify brief missing delivery output path:\n%s", brief)

@@ -570,6 +570,12 @@ if (!foundDist) {
     fi
 fi
 
+# Enforce TILLR_MAX_TURNS when set to a positive integer (e.g. classify seat turn cap).
+case "${TILLR_MAX_TURNS:-}" in
+    ""|*[!0-9]*|0*) ;;
+    *) set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/max-turns.ts" ;;
+esac
+
 # Only runner-managed launches have a pause file. Keep pi's PID private to the
 # watcher: signaling a wall wrapper or process group would also signal tools.
 if [ -n "${TILLR_PAUSE_REQUEST:-}" ]; then

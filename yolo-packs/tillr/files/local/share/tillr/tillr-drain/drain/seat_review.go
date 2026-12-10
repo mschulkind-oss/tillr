@@ -39,6 +39,9 @@ func (l *Loop) selectReviewDispatch(ctx context.Context, req run.Request) (run.R
 			d.RunRequest.Workflow = req.Workflow
 			d.RunRequest.Node = req.Node
 			d.RunRequest.NodeID = req.NodeID
+			if ms := resolveStageTimeoutMS(WorkflowStage{Seat: d.RunRequest.Seat}, d.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+				d.RunRequest.ApplyTimeoutMS(ms)
+			}
 		}
 		ok := false
 		err = keepSeatWait(tx, func() error {

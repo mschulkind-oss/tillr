@@ -36,7 +36,7 @@ Change only what the work needs; never edit outside the target worktree or touch
 
 {{OUT_OF_FENCE_PATHS}}
 
-Commands (tests, builds, formatters, linters) run freely inside the target; only the resulting *change* paths are judged. Never touch the store, git refs, other lanes, or the main checkout (unless named as target).
+Commands (tests, builds, formatters, linters) run freely inside the target; only the resulting *change* paths are judged. Never touch the store, git refs, other lanes, or the main checkout (unless named as target). Never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`, `.tillr/loop/`, or `.tillr/lanes/`): all needed item context is already in this brief; inspect only repository source files (or use the `tillr` CLI only when explicitly instructed).
 
 When done, make **one commit in the target worktree** (conventional message, no attribution trailers, no item id or `Tillr-Item:` trailer). The loop checks HEAD; uncommitted work records `candidate-no-op`, and a second commit is not accepted. In the main-checkout form, commit nothing.
 

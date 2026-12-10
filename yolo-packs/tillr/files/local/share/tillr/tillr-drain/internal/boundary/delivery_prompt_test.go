@@ -32,5 +32,8 @@ func TestDeliveryPromptForOmitsMissingForkCatalog(t *testing.T) {
 		if !strings.Contains(prompt, "write_paths") || !strings.Contains(prompt, "do not run tests or diagnose") {
 			t.Fatalf("%s missing write_paths / no-test-or-diagnose guidance:\n%s", name, prompt)
 		}
+		if !strings.Contains(prompt, "never grep or search .tillr/") {
+			t.Fatalf("%s missing .tillr/ grep prohibition:\n%s", name, prompt)
+		}
 	}
 }

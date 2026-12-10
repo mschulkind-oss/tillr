@@ -36,7 +36,10 @@ The item's criteria, quoted verbatim. Every criterion maps to a verification lin
 This store completes items without landing on a Git branch. Work inside the target
 directory named in the header (`{{TARGET}}`) and your run's scratch directory
 (`{{DURABLE_DIR}}`). Do not create Git commits or modify the store, other lanes, or
-paths outside the target and scratch directories.
+paths outside the target and scratch directories. Never grep, search, or read `.tillr/`
+(such as `.tillr/state.db`, `.tillr/items/`, `.tillr/loop/`, or `.tillr/lanes/`): all
+needed item context is already in this brief; inspect only files in the target directory
+(or use the `tillr` CLI only when explicitly instructed).
 
 Running commands is permitted inside the target directory as needed to complete the task
 and verify the result.

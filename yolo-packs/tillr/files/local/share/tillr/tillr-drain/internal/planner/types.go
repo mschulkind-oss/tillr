@@ -30,16 +30,44 @@ const (
 	CandidateGatedKind     = "drain.gated"
 	JudgeLandedKind        = "drain.judge.landed"
 	// DefaultNodeTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
-	// build and design workflow nodes when no explicit stage or policy timeout is set.
+	// build, design, and evaluation (verify, review, docs, plan) workflow nodes when no
+	// explicit stage timeout is set.
 	DefaultNodeTimeoutMS = 15 * 60 * 1000
+	// DefaultClassifyMaxTurns caps the classify seat turn budget so write_paths
+	// classification cannot spin into unbounded turn loops.
+	DefaultClassifyMaxTurns = 20
 )
 
+// IsEvalSeat reports whether seat is an evaluation/planning seat subject to the
+// tightened evaluation timeout ceiling (verify, review, docs, plan).
+func IsEvalSeat(seat string) bool {
+	switch seat {
+	case "verify", "review", "docs", "plan":
+		return true
+	default:
+		return false
+	}
+}
+
 // ResolveStageTimeoutMS returns the effective wall timeout in milliseconds for a
-// workflow stage: stage.TimeoutMS if positive, else currentTimeoutMS if positive,
-// else defaultNodeTimeoutMS when the stage runs on the build or design seat.
+// workflow stage:
+//   - stage.TimeoutMS if positive;
+//   - for evaluation seats (verify, review, docs, plan), defaultNodeTimeoutMS acts as
+//     both the default and ceiling over longer policy timeouts (while preserving any
+//     stricter positive currentTimeoutMS);
+//   - otherwise currentTimeoutMS if positive, else defaultNodeTimeoutMS for build/design.
 func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defaultNodeTimeoutMS int) int {
 	if stage.TimeoutMS > 0 {
 		return stage.TimeoutMS
+	}
+	if IsEvalSeat(stage.Seat) {
+		if defaultNodeTimeoutMS > 0 {
+			if currentTimeoutMS == 0 || currentTimeoutMS > defaultNodeTimeoutMS {
+				return defaultNodeTimeoutMS
+			}
+			return currentTimeoutMS
+		}
+		return currentTimeoutMS
 	}
 	if currentTimeoutMS > 0 {
 		return currentTimeoutMS
@@ -48,6 +76,19 @@ func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defau
 		return defaultNodeTimeoutMS
 	}
 	return 0
+}
+
+// ResolveStageMaxTurns returns the effective turn cap for a workflow stage.
+// On the classify seat it enforces a ceiling of DefaultClassifyMaxTurns while
+// preserving any stricter positive currentMaxTurns already set by policy.
+func ResolveStageMaxTurns(stage workflow.WorkflowStage, currentMaxTurns int) int {
+	if stage.Seat == "classify" {
+		if currentMaxTurns > 0 && currentMaxTurns < DefaultClassifyMaxTurns {
+			return currentMaxTurns
+		}
+		return DefaultClassifyMaxTurns
+	}
+	return currentMaxTurns
 }
 
 // ExpressBounded reports whether the express pool has a limit, including a limit of zero.
