@@ -13,13 +13,15 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 
 ### 1. Trunk, Consumer Reports, and Backend Health
 
+- Run `git fetch origin` (when a remote is configured). If `origin/main` is ahead, fast-forward or rebase cleanly (and roll and restart live binaries immediately in repos that dogfood them), and push local landings when ready.
 - Check `git log` on trunk, `refs/tillr/green`, and any configured consumer feedback/triage queue; file new urgent defects at top priority (`--to first`).
 - Inspect the keeper log and `tillr-view alarms` for backend quota windows (`ALARM backend-window`), closed backends (`ALARM backend-closed`), or standing alarms. Apply the repository's standing profile-failover policy if a backend is rate-limited, or probe and reopen closed backends once the cause is fixed.
 
-### 2. Berth Utilization and Priority Order
+### 2. Berth Utilization, Worker Liveness, and Zero-Landing Stall Trigger
 
-- Run `tillr-view status --store .tillr/state.db` and `tillr-view running --store .tillr/state.db`.
-- Verify live ordinary workers match the configured lane target whenever schedulable `in-queue` work exists. If berths are idle, diagnose why **in this turn** (`tillr-drain why --json`, keeper log, alarms) and clear the cause.
+- Run `tillr-view status --store .tillr/state.db`, `tillr-view running --store .tillr/state.db`, `tillr-drain workers --store .tillr/state.db`, and `ps -eo etimes,pcpu,args | rg 'tillr-run exec'` (filtering out temp test binaries). `tillr-view running` alone only reports leased runs and masks `pid=- dead` workers wedged in `step=stage`.
+- Verify live ordinary OS workers match the configured lane target whenever schedulable `in-queue` work exists. If berths are idle or workers are `pid=- dead`, diagnose why **in this turn** (`tillr-drain workers`, `tillr-drain why --json`, keeper log, alarms) and clear the cause.
+- **Zero-landing stall trigger:** If `0` commits landed since the previous check-in while runs are active or work is `in-queue`, treat it as an active stall and unstick it in the same turn — inspect `tillr-drain workers`, `pipeline.jsonl`, the keeper log, and `/proc/<loop-pid>/fd`, then fix, verify, and roll directly if the drain itself is deadlocked (or capture evidence, file the bug, and restart the wedged loop — never passively queue a fix behind a jammed drain).
 - Verify top-priority work is actually running and not starved behind queue floods, low-priority backfill items, or ranking bugs.
 
 ### 3. Auto-Fix False `waiting_on = "owner"` and Dead-End Holds
