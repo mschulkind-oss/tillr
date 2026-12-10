@@ -363,6 +363,13 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleeps in TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange touched only to declare ending-capability",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-gate/timeout_test.go",
+      "snippet": "if elapsed > 5*time.Second {",
+      "kind": "backlog",
+      "reason": "pre-existing elapsed-time bound in TestCheckTimeoutMSEnforcesHardWallClockKill and TestCheckTimeoutMSEscalatesSIGTERMToSIGKILL touched only to poll for child exit",
+      "repair": "replace wall-clock assertion with a deterministic timeout/kill signal check or injected clock"
     }
   ]
 }

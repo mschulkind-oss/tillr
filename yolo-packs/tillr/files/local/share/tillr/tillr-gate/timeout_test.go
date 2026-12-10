@@ -43,11 +43,36 @@ func TestCheckTimeoutMSEnforcesHardWallClockKill(t *testing.T) {
 	}
 	if rawPID, err := os.ReadFile(childPIDFile); err == nil {
 		if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(rawPID))); parseErr == nil && pid > 0 {
-			if sigErr := syscall.Kill(pid, 0); sigErr == nil {
-				t.Fatalf("child pid %d still alive after timeout process group kill", pid)
+			const hangGuard = 5 * time.Minute
+			deadline := time.Now().Add(hangGuard)
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for !processExited(pid) {
+				if time.Now().After(deadline) {
+					t.Fatalf("child pid %d still alive after timeout process group kill", pid)
+				}
+				<-ticker.C
 			}
 		}
 	}
+}
+
+func processExited(pid int) bool {
+	if err := syscall.Kill(pid, 0); err != nil {
+		return true
+	}
+	// When PID 1 does not reap reparented children (e.g. inside a container),
+	// a terminated child remains a zombie ('Z') so syscall.Kill(pid, 0) still
+	// succeeds. Treat zombie/dead states in /proc/<pid>/stat as exited.
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if idx := strings.LastIndex(string(stat), ") "); idx != -1 && idx+2 < len(stat) {
+		state := stat[idx+2]
+		return state == 'Z' || state == 'X'
+	}
+	return false
 }
 
 func TestCheckTimeoutMSEscalatesSIGTERMToSIGKILL(t *testing.T) {
