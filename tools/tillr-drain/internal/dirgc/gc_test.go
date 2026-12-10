@@ -447,3 +447,286 @@ func TestParseDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestRunReclaimsTerminalAndCleanIdleWorktreesInBothLanesAndItems(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-10 * 24 * time.Hour)
+	recentTime := now.Add(-2 * time.Hour)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS holds (hold_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		insertItem := func(id, state string) error {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1)`, id, id); err != nil {
+				return err
+			}
+			if state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		for _, it := range [][2]string{
+			{"item-lanes-terminal", "landed"},
+			{"item-lanes-clean-idle", "in-queue"},
+			{"item-lanes-leased", "in-queue"},
+			{"item-lanes-held", "blocked"},
+			{"item-items-terminal-expired", "closed"},
+			{"item-items-clean-idle", "blocked"},
+			{"item-items-dirty", "in-queue"},
+			{"item-items-mem-active", "in-queue"},
+		} {
+			if err := insertItem(it[0], it[1]); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, run_id) VALUES ('item-lanes-leased', 'leased', 'leased', 'run-leased')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, created_at, updated_at) VALUES ('hold-1', 'item-lanes-held', 'active', 'owner-question', 'owner', 1, 1)`); err != nil {
+			return err
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lanesRoot := filepath.Join(root, ".tillr", "lanes")
+	itemsRoot := filepath.Join(root, ".tillr", "items")
+
+	for _, spec := range []struct {
+		baseRoot string
+		id       string
+		mt       time.Time
+		dirty    bool
+	}{
+		{lanesRoot, "item-lanes-terminal", recentTime, false},
+		{lanesRoot, "item-lanes-clean-idle", recentTime, false},
+		{lanesRoot, "item-lanes-leased", oldTime, false},
+		{lanesRoot, "item-lanes-held", oldTime, false},
+		{itemsRoot, "item-items-terminal-expired", oldTime, false},
+		{itemsRoot, "item-items-clean-idle", recentTime, false},
+		{itemsRoot, "item-items-dirty", oldTime, true},
+		{itemsRoot, "item-items-mem-active", oldTime, false},
+	} {
+		dir := filepath.Join(spec.baseRoot, spec.id)
+		wt := addWorktree(t, root, dir, env)
+		if spec.dirty {
+			if err := os.WriteFile(filepath.Join(wt, "wip.txt"), []byte("dirty\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setDirTimes(t, dir, spec.mt)
+	}
+
+	rep, err := Run(ctx, Options{
+		Root:        root,
+		Store:       storePath,
+		RetainAge:   7 * 24 * time.Hour,
+		Now:         now,
+		ActiveLanes: map[string]bool{"item-items-mem-active": true},
+		GitEnv:      env,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Expired terminal lane under .tillr/items/ is pruned completely.
+	if len(rep.PrunedLanes) != 1 || rep.PrunedLanes[0].Name != "item-items-terminal-expired" {
+		t.Fatalf("PrunedLanes = %+v, want only item-items-terminal-expired", rep.PrunedLanes)
+	}
+	if dirExists(filepath.Join(itemsRoot, "item-items-terminal-expired")) {
+		t.Fatalf("expected expired terminal lane in .tillr/items/ to be removed")
+	}
+
+	// Clean terminal (within retention) and clean idle worktrees in BOTH
+	// .tillr/lanes/ and .tillr/items/ are reclaimed while keeping parent lane dirs.
+	prunedWT := map[string]string{}
+	for _, e := range rep.PrunedWorktrees {
+		prunedWT[e.Name] = e.Reason
+	}
+	wantWT := map[string]string{
+		"item-lanes-terminal":   "terminal-worktree",
+		"item-lanes-clean-idle": "clean-idle-worktree",
+		"item-items-clean-idle": "clean-idle-worktree",
+	}
+	if len(prunedWT) != len(wantWT) {
+		t.Fatalf("PrunedWorktrees = %+v, want %+v", rep.PrunedWorktrees, wantWT)
+	}
+	for id, wantReason := range wantWT {
+		if got := prunedWT[id]; got != wantReason {
+			t.Errorf("PrunedWorktrees[%s] = %q, want %q", id, got, wantReason)
+		}
+	}
+	for _, gone := range []string{
+		filepath.Join(lanesRoot, "item-lanes-terminal", "worktree"),
+		filepath.Join(lanesRoot, "item-lanes-clean-idle", "worktree"),
+		filepath.Join(itemsRoot, "item-items-clean-idle", "worktree"),
+	} {
+		if dirExists(gone) {
+			t.Errorf("expected worktree %s to be reclaimed", gone)
+		}
+	}
+
+	// Active/leased, held, and dirty worktrees across BOTH roots must remain intact.
+	for _, kept := range []string{
+		filepath.Join(lanesRoot, "item-lanes-leased", "worktree"),
+		filepath.Join(lanesRoot, "item-lanes-held", "worktree"),
+		filepath.Join(itemsRoot, "item-items-dirty", "worktree"),
+		filepath.Join(itemsRoot, "item-items-mem-active", "worktree"),
+	} {
+		if !dirExists(kept) {
+			t.Errorf("expected protected worktree %s to remain intact", kept)
+		}
+	}
+
+	wtSkip := map[string]string{}
+	for _, e := range rep.Skipped {
+		if e.Kind == "worktree" {
+			wtSkip[e.Name] = e.Reason
+		}
+	}
+	if wtSkip["item-lanes-held"] != "active-hold" {
+		t.Errorf("item-lanes-held worktree skip reason = %q, want active-hold", wtSkip["item-lanes-held"])
+	}
+	if wtSkip["item-items-dirty"] != "dirty-worktree" {
+		t.Errorf("item-items-dirty worktree skip reason = %q, want dirty-worktree", wtSkip["item-items-dirty"])
+	}
+}
+
+func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-a', 'a', 'in-queue', 1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-running', 'item-a', 'item-a', 'test', 'running', 1, 0)`); err != nil {
+			return err
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeScratch := func(base, lane, sub, runID string, payloadLen int, mt time.Time, offer string) string {
+		t.Helper()
+		dir := filepath.Join(base, lane, sub, runID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if payloadLen > 0 {
+			if err := os.WriteFile(filepath.Join(dir, "blob.bin"), make([]byte, payloadLen), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if offer != "" {
+			if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(offer), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(dir, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	lanesRoot := filepath.Join(root, ".tillr", "lanes")
+	itemsRoot := filepath.Join(root, ".tillr", "items")
+
+	// Pool lane under .tillr/lanes/ with 4 completed runs (cap = 2 -> oldest 2 swept).
+	poolOld1 := makeScratch(lanesRoot, "lane-0", "scratch", "run-pool-1", 256, now.Add(-4*time.Hour), `{"ok":1}`)
+	poolOld2 := makeScratch(lanesRoot, "lane-0", "scratch", "run-pool-2", 256, now.Add(-3*time.Hour), "")
+	poolKeep1 := makeScratch(lanesRoot, "lane-0", "scratch", "run-pool-3", 256, now.Add(-2*time.Hour), "")
+	poolKeep2 := makeScratch(lanesRoot, "lane-0", "scratch", "run-pool-4", 256, now.Add(-1*time.Hour), "")
+
+	// Item lane under .tillr/items/ with running run, in-memory active run,
+	// expired-age run, and a large run that trips the total byte cap.
+	activeRunning := makeScratch(itemsRoot, "item-a", "scratch", "run-running", 2048, now.Add(-10*24*time.Hour), "")
+	activeMem := makeScratch(itemsRoot, "item-a", "scratch", "run-mem-active", 2048, now.Add(-10*24*time.Hour), "")
+	expiredAge := makeScratch(itemsRoot, "item-a", "scratch", "run-expired", 256, now.Add(-10*24*time.Hour), `{"expired":true}`)
+	largeOlder := makeScratch(itemsRoot, "item-a", "nodes/build/scratch", "run-big-older", 1024, now.Add(-150*time.Minute), "")
+
+	// Dry-run first must delete nothing.
+	dryRep, err := Run(ctx, Options{
+		Root:                  root,
+		Store:                 storePath,
+		RetainAge:             7 * 24 * time.Hour,
+		MaxLaneScratchRuns:    2,
+		MaxLaneScratchRunsSet: true,
+		MaxScratchBytes:       768,
+		MaxScratchBytesSet:    true,
+		DryRun:                true,
+		Now:                   now,
+		ActiveRuns:            map[string]bool{"run-mem-active": true},
+		GitEnv:                env,
+	})
+	if err != nil {
+		t.Fatalf("dry-run Run: %v", err)
+	}
+	if len(dryRep.PrunedScratch) != 4 {
+		t.Fatalf("dry-run PrunedScratch = %+v, want 4", dryRep.PrunedScratch)
+	}
+	for _, p := range []string{poolOld1, poolOld2, expiredAge, largeOlder} {
+		if !dirExists(p) {
+			t.Fatalf("dry-run deleted %s", p)
+		}
+	}
+
+	// Real pass sweeps expired-age, exceeds-lane-cap, and exceeds-byte-cap dirs
+	// while keeping active runs and newest within-cap scratch dirs.
+	rep, err := Run(ctx, Options{
+		Root:                  root,
+		Store:                 storePath,
+		RetainAge:             7 * 24 * time.Hour,
+		MaxLaneScratchRuns:    2,
+		MaxLaneScratchRunsSet: true,
+		MaxScratchBytes:       768,
+		MaxScratchBytesSet:    true,
+		Now:                   now,
+		ActiveRuns:            map[string]bool{"run-mem-active": true},
+		GitEnv:                env,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rep.PrunedScratch) != 4 {
+		t.Fatalf("PrunedScratch = %+v, want 4", rep.PrunedScratch)
+	}
+	for _, gone := range []string{poolOld1, poolOld2, expiredAge, largeOlder} {
+		if dirExists(gone) {
+			t.Errorf("expected scratch %s to be swept", gone)
+		}
+	}
+	for _, kept := range []string{poolKeep1, poolKeep2, activeRunning, activeMem} {
+		if !dirExists(kept) {
+			t.Errorf("expected scratch %s to be preserved", kept)
+		}
+	}
+
+	// Drain-reader files from swept scratch must be preserved in .tillr/loop/<runID>/.
+	for _, runID := range []string{"run-pool-1", "run-expired"} {
+		preserved := filepath.Join(root, ".tillr", "loop", runID, "landing-offer.json")
+		if _, err := os.Stat(preserved); err != nil {
+			t.Errorf("expected preserved landing-offer.json for %s at %s: %v", runID, preserved, err)
+		}
+	}
+}

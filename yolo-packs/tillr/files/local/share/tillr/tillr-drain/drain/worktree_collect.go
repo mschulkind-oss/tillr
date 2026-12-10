@@ -1527,19 +1527,11 @@ func (l *Loop) runWorktreeCollection(ctx context.Context) {
 			l.reportf("loop: idle worktree collection failed: %v\n", err)
 		}
 	}
+	l.sweepCompletedLaneScratch(ctx)
 	l.runPeriodicDirGC(ctx)
 }
 
-// runPeriodicDirGC runs a bounded .tillr/ retention pass at most once per
-// dirgc.DefaultPeriodicInterval, protecting all in-flight lanes and runs.
-func (l *Loop) runPeriodicDirGC(ctx context.Context) {
-	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
-		return
-	}
-	now := l.cfg.Now().UTC()
-	if !l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
-		return
-	}
+func (l *Loop) inFlightLanesAndRuns() (map[string]bool, map[string]bool) {
 	activeLanes := map[string]bool{}
 	activeRuns := map[string]bool{}
 	l.mu.Lock()
@@ -1579,6 +1571,12 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 			activeLanes[itemID] = true
 		}
 	}
+	for id := range l.stageLaunch.Stage.Runs {
+		activeRuns[id] = true
+	}
+	for id := range l.stageLaunch.Launch.Runs {
+		activeRuns[id] = true
+	}
 	for id := range l.splitClosing.active {
 		activeRuns[id] = true
 		activeLanes[splitclosing.LaneID(id)] = true
@@ -1588,6 +1586,48 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		activeLanes[splitclosing.LaneID(id)] = true
 	}
 	l.mu.Unlock()
+	return activeLanes, activeRuns
+}
+
+// sweepCompletedLaneScratch sweeps stale/completed per-lane scratch/
+// directories across .tillr/lanes/, .tillr/items/, and l.cfg.LaneRoot after
+// attempt completions under bounded per-lane count and total byte caps.
+func (l *Loop) sweepCompletedLaneScratch(ctx context.Context) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
+		return
+	}
+	_, activeRuns := l.inFlightLanesAndRuns()
+	rep, err := lanepool.SweepLaneScratchForStore(ctx, l.cfg.Store, lanepool.ScratchSweepOptions{
+		Root:            l.cfg.Root,
+		LaneRoot:        l.cfg.LaneRoot,
+		ActiveRuns:      activeRuns,
+		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
+		Now:             l.cfg.Now().UTC(),
+		PreservedFiles:  preservedScratchFiles,
+		HasLiveProcess:  l.dirHasLiveChildProcess,
+		RemoveDir:       l.removeEndedDir,
+	})
+	if err != nil {
+		l.reportf("loop: lane scratch sweep failed: %v\n", err)
+		return
+	}
+	if len(rep.Pruned) > 0 {
+		l.reportf("loop: swept %d stale lane scratch dir(s) (freed %s)\n",
+			len(rep.Pruned), worktreebudget.FormatBytes(rep.FreedBytes))
+	}
+}
+
+// runPeriodicDirGC runs a bounded .tillr/ retention pass at most once per
+// dirgc.DefaultPeriodicInterval, protecting all in-flight lanes and runs.
+func (l *Loop) runPeriodicDirGC(ctx context.Context) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	if !l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
+		return
+	}
+	activeLanes, activeRuns := l.inFlightLanesAndRuns()
 
 	rep, err := dirgc.Run(ctx, dirgc.Options{
 		Root:            l.cfg.Root,
@@ -1602,9 +1642,9 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		l.reportf("loop: periodic .tillr gc failed: %v\n", err)
 		return
 	}
-	if len(rep.PrunedLanes) > 0 || len(rep.PrunedLoopRuns) > 0 {
-		l.reportf("loop: .tillr gc pruned %d lane(s), %d loop run(s) (freed %s)\n",
-			len(rep.PrunedLanes), len(rep.PrunedLoopRuns), worktreebudget.FormatBytes(rep.FreedBytes))
+	if len(rep.PrunedLanes) > 0 || len(rep.PrunedWorktrees) > 0 || len(rep.PrunedScratch) > 0 || len(rep.PrunedLoopRuns) > 0 {
+		l.reportf("loop: .tillr gc pruned %d lane(s), %d worktree(s), %d scratch dir(s), %d loop run(s) (freed %s)\n",
+			len(rep.PrunedLanes), len(rep.PrunedWorktrees), len(rep.PrunedScratch), len(rep.PrunedLoopRuns), worktreebudget.FormatBytes(rep.FreedBytes))
 	}
 }
 
@@ -1978,28 +2018,33 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 	l.endedLaneMu.Lock()
 	defer l.endedLaneMu.Unlock()
 
-	entries, err := os.ReadDir(l.cfg.LaneRoot)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return stats, nil
-		}
-		return stats, err
-	}
-
 	type candidate struct {
 		itemID   string
+		laneDir  string
 		worktree string
 	}
 	var candidates []candidate
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || drainmodel.IsPoolLaneName(entry.Name()) {
-			continue
+	for _, laneRoot := range lanepool.CollectLaneRoots(l.cfg.Root, l.cfg.LaneRoot) {
+		entries, err := os.ReadDir(laneRoot)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return stats, err
 		}
-		wt := l.lanePath(entry.Name())
-		if info, statErr := os.Stat(wt); statErr != nil || !info.IsDir() {
-			continue
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || drainmodel.IsPoolLaneName(entry.Name()) {
+				continue
+			}
+			laneDir := filepath.Join(laneRoot, entry.Name())
+			wt := filepath.Join(laneDir, WorktreeDir)
+			if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
+				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
+			} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+				// Dangling warm-pool symlink still needs cleanup.
+				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
+			}
 		}
-		candidates = append(candidates, candidate{itemID: entry.Name(), worktree: wt})
 	}
 	if len(candidates) == 0 {
 		return stats, nil
@@ -2068,7 +2113,7 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 	l.mu.Unlock()
 
 	for _, c := range candidates {
-		if l.hasLaneCondition(c.itemID, ReasonLaneChildren) || l.dirHasLiveChildProcess(l.laneDirPath(c.itemID)) {
+		if l.hasLaneCondition(c.itemID, ReasonLaneChildren) || l.dirHasLiveChildProcess(c.laneDir) {
 			inUse[c.itemID] = true
 		}
 	}
@@ -2078,9 +2123,26 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 		return stats, err
 	}
 	terminalItems := map[string]bool{}
+	heldItems := map[string]bool{}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		leasedRunIDs := map[string]bool{}
-		rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+		hasRetention := false
+		if prRows, prErr := r.Query(`PRAGMA table_info(lanes)`); prErr == nil {
+			for prRows.Next() {
+				var cid, notnull, pk int
+				var name, ctype string
+				var dflt sql.NullString
+				if prRows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk) == nil && name == "retention_state" {
+					hasRetention = true
+				}
+			}
+			prRows.Close()
+		}
+		laneQuery := `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state != 'idle' OR COALESCE(run_id, '') != ''`
+		if hasRetention {
+			laneQuery = `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state != 'idle' OR COALESCE(retention_state, 'free') != 'free' OR COALESCE(run_id, '') != ''`
+		}
+		rows, err := l.queryEndedLaneRows(r, laneQuery)
 		if err != nil {
 			return err
 		}
@@ -2100,6 +2162,29 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			return err
 		}
 		rows.Close()
+
+		var holdsTable string
+		if err := r.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'holds'`).Scan(&holdsTable); err == nil && holdsTable == "holds" {
+			hRows, err := l.queryEndedLaneRows(r, `SELECT DISTINCT item_id FROM holds WHERE state = 'active'`)
+			if err != nil {
+				return err
+			}
+			for hRows.Next() {
+				var itemID string
+				if err := hRows.Scan(&itemID); err != nil {
+					hRows.Close()
+					return err
+				}
+				if itemID != "" {
+					heldItems[itemID] = true
+				}
+			}
+			if err := hRows.Err(); err != nil {
+				hRows.Close()
+				return err
+			}
+			hRows.Close()
+		}
 
 		works, _, err := readPendingHistory(r)
 		if err != nil {
@@ -2207,6 +2292,11 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 		if statusErr != nil || strings.TrimSpace(status) != "" {
 			unlockStage()
 			stats.KeptDirty++
+			continue
+		}
+		if heldItems[c.itemID] {
+			unlockStage()
+			stats.KeptActive++
 			continue
 		}
 		rmErr := l.removeStartupWorktree(ctx, c.worktree)

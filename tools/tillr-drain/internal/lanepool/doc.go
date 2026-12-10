@@ -1,4 +1,4 @@
-// tillr-arch: layer=4 imports=drainmodel,detachedpool,endeddispose,worktreebudget,procguard,boundary,storelog,runhistory,gatespans,splitclosing,docintake
+// tillr-arch: layer=4 imports=drainmodel,dirgc,detachedpool,endeddispose,worktreebudget,procguard,boundary,storelog,runhistory,gatespans,splitclosing,docintake
 
 // Package lanepool manages lane rotation, Tier-2 warm lane worktree pooling,
 // preserved-work snapshots, ended-item lane reclamation, dirty/stale-base holds,

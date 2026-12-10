@@ -38,19 +38,23 @@ const (
 
 // Options configures one retention/GC pass over a repository's .tillr/ tree.
 type Options struct {
-	Root            string
-	Store           string
-	LaneRoot        string
-	RetainAge       time.Duration
-	RetainAgeSet    bool
-	MaxLoopRuns     int
-	MaxLoopRunsSet  bool
-	MaxItemsPerPass int
-	DryRun          bool
-	Now             time.Time
-	ActiveLanes     map[string]bool
-	ActiveRuns      map[string]bool
-	GitEnv          []string
+	Root                  string
+	Store                 string
+	LaneRoot              string
+	RetainAge             time.Duration
+	RetainAgeSet          bool
+	MaxLoopRuns           int
+	MaxLoopRunsSet        bool
+	MaxLaneScratchRuns    int
+	MaxLaneScratchRunsSet bool
+	MaxScratchBytes       int64
+	MaxScratchBytesSet    bool
+	MaxItemsPerPass       int
+	DryRun                bool
+	Now                   time.Time
+	ActiveLanes           map[string]bool
+	ActiveRuns            map[string]bool
+	GitEnv                []string
 }
 
 // Entry records one inspected directory that was pruned (or would be pruned in
@@ -66,17 +70,19 @@ type Entry struct {
 
 // Report summarizes one retention/GC pass.
 type Report struct {
-	DryRun         bool      `json:"dry_run"`
-	RetainAge      string    `json:"retain_age"`
-	MaxLoopRuns    int       `json:"max_loop_runs"`
-	CutoffAt       time.Time `json:"cutoff_at"`
-	PrunedLanes    []Entry   `json:"pruned_lanes,omitempty"`
-	PrunedLoopRuns []Entry   `json:"pruned_loop_runs,omitempty"`
-	Skipped        []Entry   `json:"skipped,omitempty"`
-	KeptLoopRuns   int       `json:"kept_loop_runs"`
-	DeferredCount  int       `json:"deferred_count,omitempty"`
-	FreedBytes     int64     `json:"freed_bytes"`
-	Errors         []string  `json:"errors,omitempty"`
+	DryRun          bool      `json:"dry_run"`
+	RetainAge       string    `json:"retain_age"`
+	MaxLoopRuns     int       `json:"max_loop_runs"`
+	CutoffAt        time.Time `json:"cutoff_at"`
+	PrunedLanes     []Entry   `json:"pruned_lanes,omitempty"`
+	PrunedWorktrees []Entry   `json:"pruned_worktrees,omitempty"`
+	PrunedScratch   []Entry   `json:"pruned_scratch,omitempty"`
+	PrunedLoopRuns  []Entry   `json:"pruned_loop_runs,omitempty"`
+	Skipped         []Entry   `json:"skipped,omitempty"`
+	KeptLoopRuns    int       `json:"kept_loop_runs"`
+	DeferredCount   int       `json:"deferred_count,omitempty"`
+	FreedBytes      int64     `json:"freed_bytes"`
+	Errors          []string  `json:"errors,omitempty"`
 }
 
 // ParseDuration parses a Go duration string (e.g. "168h", "30m", "0") or a
@@ -107,6 +113,7 @@ func ParseDuration(raw string) (time.Duration, error) {
 type storeSnapshot struct {
 	activeItems   map[string]bool
 	terminalItems map[string]string
+	heldItems     map[string]bool
 	activeLanes   map[string]bool
 	activeRuns    map[string]bool
 	runItem       map[string]string
@@ -168,9 +175,9 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return opts.MaxItemsPerPass <= 0 || prunedTotal < opts.MaxItemsPerPass
 	}
 
-	// 1. Prune stale terminal lane directories under .tillr/lanes, .tillr/items,
-	// and any explicit LaneRoot.
-	laneRoots := collectLaneRoots(root, opts.LaneRoot)
+	// 1. Prune stale terminal lane directories and reclaim clean idle/terminal
+	// per-item worktrees under .tillr/lanes, .tillr/items, and any explicit LaneRoot.
+	laneRoots := CollectLaneRoots(root, opts.LaneRoot)
 	removedAnyWorktree := false
 	for _, laneRoot := range laneRoots {
 		if ctx.Err() != nil {
@@ -188,7 +195,53 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		_ = runGit(ctx, root, opts.GitEnv, "worktree", "prune")
 	}
 
-	// 2. Prune expired terminal .tillr/loop/run-* directories.
+	// 2. Sweep stale/completed per-lane scratch/ directories across .tillr/lanes,
+	// .tillr/items, and any explicit LaneRoot under bounded count and byte caps.
+	if ctx.Err() != nil {
+		return rep, ctx.Err()
+	}
+	scratchOpts := ScratchSweepOptions{
+		Root:              root,
+		LaneRoot:          opts.LaneRoot,
+		ActiveRuns:        snap.activeRuns,
+		RetainAge:         retainAge,
+		MaxRunsPerLane:    opts.MaxLaneScratchRuns,
+		MaxRunsPerLaneSet: opts.MaxLaneScratchRunsSet,
+		MaxTotalBytes:     opts.MaxScratchBytes,
+		MaxTotalBytesSet:  opts.MaxScratchBytesSet,
+		DryRun:            opts.DryRun,
+		Now:               now,
+	}
+	budgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
+	if opts.MaxItemsPerPass > 0 && !budgetExhausted {
+		scratchOpts.MaxItemsPerPass = opts.MaxItemsPerPass - prunedTotal
+	}
+	if budgetExhausted {
+		scratchOpts.DryRun = true
+	}
+	scratchRep, err := SweepLaneScratch(ctx, scratchOpts)
+	if err != nil {
+		rep.Errors = append(rep.Errors, err.Error())
+	} else if budgetExhausted {
+		rep.DeferredCount += len(scratchRep.Pruned) + scratchRep.DeferredCount
+	} else {
+		for _, e := range scratchRep.Pruned {
+			prunedTotal++
+			rep.PrunedScratch = append(rep.PrunedScratch, Entry{
+				Kind:    "lane-scratch",
+				Name:    e.Lane + "/" + e.RunID,
+				Path:    e.Path,
+				Reason:  e.Reason,
+				Bytes:   e.Bytes,
+				ModTime: e.ModTime,
+			})
+		}
+		rep.FreedBytes += scratchRep.FreedBytes
+		rep.DeferredCount += scratchRep.DeferredCount
+		rep.Errors = append(rep.Errors, scratchRep.Errors...)
+	}
+
+	// 3. Prune expired terminal .tillr/loop/run-* directories.
 	if ctx.Err() != nil {
 		return rep, ctx.Err()
 	}
@@ -199,35 +252,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	return rep, nil
 }
 
-func collectLaneRoots(root, extra string) []string {
-	candidates := []string{
-		filepath.Join(root, ".tillr", "lanes"),
-		filepath.Join(root, ".tillr", "items"),
-	}
-	if strings.TrimSpace(extra) != "" {
-		if abs, err := filepath.Abs(extra); err == nil {
-			candidates = append(candidates, abs)
-		} else {
-			candidates = append(candidates, extra)
-		}
-	}
-	seen := make(map[string]bool, len(candidates))
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		clean := filepath.Clean(c)
-		if seen[clean] {
-			continue
-		}
-		seen[clean] = true
-		out = append(out, clean)
-	}
-	return out
-}
-
 func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, extraActiveRuns map[string]bool) (*storeSnapshot, error) {
 	snap := &storeSnapshot{
 		activeItems:   map[string]bool{},
 		terminalItems: map[string]string{},
+		heldItems:     map[string]bool{},
 		activeLanes:   map[string]bool{},
 		activeRuns:    map[string]bool{},
 		runItem:       map[string]string{},
@@ -349,6 +378,84 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 			}
 			rows.Close()
 		}
+
+		// Active holds protect unlanded worktrees from reclamation.
+		if hasTable(r, "holds") {
+			rows, err := r.Query(`SELECT DISTINCT item_id FROM holds WHERE state = 'active'`)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying holds: %w", err)
+			}
+			for rows.Next() {
+				var itemID string
+				if err := rows.Scan(&itemID); err != nil {
+					rows.Close()
+					return err
+				}
+				if itemID != "" {
+					snap.heldItems[itemID] = true
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
+		// Live or interrupted node runs protect non-terminal lanes and runs.
+		if hasTable(r, "node_runs") {
+			rows, err := r.Query(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying node_runs: %w", err)
+			}
+			for rows.Next() {
+				var itemID, runID, outcome string
+				if err := rows.Scan(&itemID, &runID, &outcome); err != nil {
+					rows.Close()
+					return err
+				}
+				_, itemTerminal := snap.terminalItems[itemID]
+				if outcome == "" || outcome == "running" || (!itemTerminal && outcome == "interrupted") {
+					if itemID != "" {
+						snap.activeLanes[itemID] = true
+					}
+					if runID != "" {
+						snap.activeRuns[runID] = true
+					}
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
+		// Unsettled read-only runs protect their item lane and run.
+		if hasTable(r, "read_only_runs") {
+			rows, err := r.Query(`SELECT COALESCE(item_id, ''), COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying read_only_runs: %w", err)
+			}
+			for rows.Next() {
+				var itemID, runID string
+				if err := rows.Scan(&itemID, &runID); err != nil {
+					rows.Close()
+					return err
+				}
+				if itemID != "" {
+					snap.activeLanes[itemID] = true
+				}
+				if runID != "" {
+					snap.activeRuns[runID] = true
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
 		return nil
 	})
 	if err != nil {
@@ -447,7 +554,14 @@ func gcLaneRoot(
 		reason  string
 		hasWT   bool
 	}
+	type worktreeCandidate struct {
+		name    string
+		wtPath  string
+		modTime time.Time
+		reason  string
+	}
 	var candidates []laneCandidate
+	var wtCandidates []worktreeCandidate
 
 	for _, ent := range entries {
 		name := ent.Name()
@@ -470,18 +584,56 @@ func gcLaneRoot(
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-lane"})
 			continue
 		}
-		if snap.activeItems[name] {
-			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-item"})
-			continue
-		}
 
 		modTime := dirLatestModTime(fullPath)
-		if modTime.After(cutoff) {
-			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "within-retention", ModTime: modTime})
+		wtPath := filepath.Join(fullPath, "worktree")
+
+		if snap.activeItems[name] {
+			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-item"})
+			// Reclaim clean idle per-item worktree unless the item has an active hold
+			// or dirty uncommitted work.
+			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
+				if snap.heldItems[name] {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "active-hold", ModTime: modTime})
+					continue
+				}
+				dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
+				if statusErr != nil {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "git-status-error", ModTime: modTime})
+					continue
+				}
+				if dirty {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "dirty-worktree", ModTime: modTime})
+					continue
+				}
+				wtCandidates = append(wtCandidates, worktreeCandidate{
+					name:    name,
+					wtPath:  wtPath,
+					modTime: modTime,
+					reason:  "clean-idle-worktree",
+				})
+			}
 			continue
 		}
 
-		wtPath := filepath.Join(fullPath, "worktree")
+		if modTime.After(cutoff) {
+			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "within-retention", ModTime: modTime})
+			// Even while the terminal lane directory stays within retention, reclaim its
+			// clean worktree checkout immediately so worktrees do not accumulate.
+			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
+				dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
+				if statusErr == nil && !dirty {
+					wtCandidates = append(wtCandidates, worktreeCandidate{
+						name:    name,
+						wtPath:  wtPath,
+						modTime: modTime,
+						reason:  "terminal-worktree",
+					})
+				}
+			}
+			continue
+		}
+
 		hasWT := false
 		if wtInfo, err := os.Lstat(wtPath); err == nil {
 			if wtInfo.Mode()&os.ModeSymlink != 0 {
@@ -550,6 +702,44 @@ func gcLaneRoot(
 			Kind:    "lane",
 			Name:    c.name,
 			Path:    c.path,
+			Reason:  c.reason,
+			Bytes:   bytes,
+			ModTime: c.modTime,
+		})
+	}
+
+	// Reclaim clean idle and terminal worktrees oldest-first while preserving
+	// the parent lane directory and all git branch/pin refs.
+	sort.Slice(wtCandidates, func(i, j int) bool {
+		if !wtCandidates[i].modTime.Equal(wtCandidates[j].modTime) {
+			return wtCandidates[i].modTime.Before(wtCandidates[j].modTime)
+		}
+		return wtCandidates[i].name < wtCandidates[j].name
+	})
+	for _, c := range wtCandidates {
+		if ctx.Err() != nil {
+			return removedAnyWT, ctx.Err()
+		}
+		if !withinBudget() {
+			rep.DeferredCount++
+			continue
+		}
+		bytes := dirBytes(c.wtPath)
+		if !opts.DryRun {
+			if err := runGit(ctx, root, opts.GitEnv, "worktree", "remove", "--force", c.wtPath); err != nil {
+				if rmErr := os.RemoveAll(c.wtPath); rmErr != nil {
+					rep.Errors = append(rep.Errors, fmt.Sprintf("removing worktree %s: %v", c.wtPath, rmErr))
+					continue
+				}
+			}
+			removedAnyWT = true
+		}
+		*prunedTotal++
+		rep.FreedBytes += bytes
+		rep.PrunedWorktrees = append(rep.PrunedWorktrees, Entry{
+			Kind:    "worktree",
+			Name:    c.name,
+			Path:    c.wtPath,
 			Reason:  c.reason,
 			Bytes:   bytes,
 			ModTime: c.modTime,

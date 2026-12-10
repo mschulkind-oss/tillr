@@ -366,3 +366,94 @@ func TestStartupWorktreeSelfCleanupAndCollectPreserveLeasedWarmPoolSlot(t *testi
 		t.Fatalf("expected slot0 to be unleased after post-settle deleteWorktreeAtPath")
 	}
 }
+
+func TestStartupWorktreeSelfCleanupScansBothLanesAndItems(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	// Point LaneRoot at .tillr/items; startup cleanup must still scan BOTH
+	// .tillr/lanes and .tillr/items.
+	itemsRoot := filepath.Join(f.root, ".tillr", "items")
+	lanesRoot := filepath.Join(f.root, ".tillr", "lanes")
+	l.cfg.LaneRoot = itemsRoot
+
+	stageAt := func(baseRoot, itemID, itemState, runID, runState string, leased, dirty, held bool) string {
+		t.Helper()
+		itemDir := filepath.Join(baseRoot, itemID)
+		wt := filepath.Join(itemDir, WorktreeDir)
+		if err := os.MkdirAll(itemDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		base := runGit(t, f.root, "rev-parse", "HEAD")
+		runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+		if dirty {
+			writeCollectFile(t, filepath.Join(wt, "wip.txt"), "uncommitted\n")
+		}
+		now := time.Now().UnixMilli()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`,
+				itemID, itemID, StateInQueue, now, ""); err != nil {
+				return err
+			}
+			if itemState != StateInQueue {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, itemState, itemID); err != nil {
+					return err
+				}
+			}
+			laneState := run.LaneStateIdle
+			retention := "free"
+			var leaseRun any
+			if leased {
+				laneState = run.LaneStateLeased
+				retention = "leased"
+				leaseRun = runID
+			}
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES(?,?,?,?,NULL)
+				ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state, retention_state=excluded.retention_state, run_id=excluded.run_id`,
+				itemID, laneState, retention, leaseRun); err != nil {
+				return err
+			}
+			if runID != "" {
+				if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,?,?,?,?,?,?,1)`,
+					runID, itemID, itemID, "fixture", runState, now-1000, now); err != nil {
+					return err
+				}
+			}
+			if held {
+				if _, err := tx.Exec(`INSERT INTO holds(hold_id,item_id,state,cause,authorized_mover,created_at,updated_at) VALUES(?,?,'active','owner-question','owner',?,?)`,
+					"hold-"+itemID, itemID, now, now); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		return wt
+	}
+
+	wtLanesTerminal := stageAt(lanesRoot, "item-lanes-landed", StateLanded, "run-1", run.StateExited, false, false, false)
+	wtLanesCleanIdle := stageAt(lanesRoot, "item-lanes-idle", StateInQueue, "run-2", run.StateExited, false, false, false)
+	wtLanesHeld := stageAt(lanesRoot, "item-lanes-held", StateInQueue, "run-3", run.StateExited, false, false, true)
+	wtItemsCleanIdle := stageAt(itemsRoot, "item-items-idle", StateInQueue, "run-4", run.StateExited, false, false, false)
+	wtItemsDirty := stageAt(itemsRoot, "item-items-dirty", StateInQueue, "run-5", run.StateExited, false, true, false)
+	wtItemsLeased := stageAt(itemsRoot, "item-items-leased", StateInQueue, "run-6", run.StateRunning, true, false, false)
+
+	stats, err := l.startupWorktreeSelfCleanup(ctx)
+	if err != nil {
+		t.Fatalf("startupWorktreeSelfCleanup: %v", err)
+	}
+	if stats.RemovedTerminal != 1 || stats.RemovedCleanIdle != 2 || stats.KeptActive != 2 || stats.KeptDirty != 1 {
+		t.Fatalf("stats = %+v, want RemovedTerminal=1 RemovedCleanIdle=2 KeptActive=2 KeptDirty=1", stats)
+	}
+
+	for _, gone := range []string{wtLanesTerminal, wtLanesCleanIdle, wtItemsCleanIdle} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be reclaimed, stat err=%v", gone, err)
+		}
+	}
+	for _, kept := range []string{wtLanesHeld, wtItemsDirty, wtItemsLeased} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected protected worktree %s to remain: %v", kept, err)
+		}
+	}
+}
