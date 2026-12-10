@@ -233,7 +233,7 @@ func (l *Loop) migrateDisabledMarkers(ctx context.Context) {
 				BaseSHA:  tip,
 				HeadSHA:  head,
 			}
-			gate, gErr := l.cfg.Steps.Gate(migrateCtx, candidate)
+			gate, gErr := l.runStepsGate(migrateCtx, candidate)
 			if gErr != nil {
 				cleanupWork()
 				l.reportf("loop: migrating disabled markers: fast gate error: %v\n", gErr)

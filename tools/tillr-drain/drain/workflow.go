@@ -2249,7 +2249,7 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 		}
 	}
 	if l.cfg.Steps != nil {
-		gate, err := l.cfg.Steps.Gate(ctx, cand)
+		gate, err := l.runStepsGate(ctx, cand)
 		if err != nil {
 			return true, err
 		}

@@ -209,7 +209,7 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 			}
 		}(confirmedRedTip)
 	}
-	gate, err := l.cfg.Steps.Gate(gateCtx, candidate)
+	gate, err := l.runStepsGate(gateCtx, candidate)
 	cancelWatch()
 	watchWG.Wait()
 	cancelGate()
@@ -1030,7 +1030,7 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if l.cfg.Steps == nil {
 		return fail("the fast gate could not judge the list change: no step runner configured")
 	}
-	gate, err := l.cfg.Steps.Gate(ctx, candidate)
+	gate, err := l.runStepsGate(ctx, candidate)
 	if err != nil {
 		return fail("the fast gate could not judge the list change: %v", err)
 	}

@@ -1308,6 +1308,7 @@ func loopFace(args []string) int {
 	worktreeCount := fs.Int("worktree-count", 0, "worktree count bound (deprecated and ignored: worktrees are bounded by the disk budget only)")
 	worktreeDiskBudget := fs.Int64("worktree-disk-budget", 0, "worktree and scratch disk budget in bytes (0 uses .tillr.toml or 4 GiB * running-agent limit)")
 	maxConcurrentTriage := fs.Int("max-concurrent-triage", 2, "maximum concurrent alert triage runs dispatched outside build lanes (max_concurrent_triage)")
+	maxConcurrentGates := fs.Int("max-concurrent-gates", drain.DefaultMaxConcurrentGates, "maximum concurrent ordinary heavy candidate gates (fast/docs-only gates use a dedicated fast pool; express and trunk-repair gates also have dedicated reserved slots)")
 	laneRoot := fs.String("lane-root", "", "where the lanes' worktrees live (default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
 	backoffBase := fs.Duration("backoff-base", drain.DefaultBackoffBase, "the wait before the next attempt after the first consecutive infrastructure failure; each further one doubles it, up to 5m. It is a wait and not a stop: the loop reports the failure and keeps trying, because the pile still holds work")
 	fallbackPoll := fs.Duration("fallback-poll", drain.DefaultFallbackPollInterval, "fallback store reconciliation poll interval when no relayed notification arrives (D-SN6)")
@@ -1453,6 +1454,15 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	*maxConcurrentTriage = triageVal
+
+	gatesVal, gatesSrc, gatesDetail, err := resolveNonnegIntOption(
+		"max-concurrent-gates", explicitSteps, *maxConcurrentGates,
+		false, 0, drain.DefaultMaxConcurrentGates, "",
+	)
+	if err != nil {
+		return failStartup(err)
+	}
+	*maxConcurrentGates = gatesVal
 
 	tomlLaneRoot := ""
 	if repositorySettings.Drain.LaneRootSet {
@@ -1789,6 +1799,7 @@ func loopFace(args []string) int {
 	recordOpt("worktree-count", strconv.Itoa(*worktreeCount), wtCountSrc, wtCountDetail)
 	recordOpt("worktree-disk-budget", strconv.FormatInt(*worktreeDiskBudget, 10), wtBudgetSrc, wtBudgetDetail)
 	recordOpt("max-concurrent-triage", strconv.Itoa(*maxConcurrentTriage), triageSrc, triageDetail)
+	recordOpt("max-concurrent-gates", strconv.Itoa(*maxConcurrentGates), gatesSrc, gatesDetail)
 	recordOpt("lane-root", *laneRoot, laneRootSrc, laneRootDetail)
 	recordOpt("backoff-base", backoffBase.String(), backoffSrc, backoffDetail)
 	recordOpt("fallback-poll", fallbackPoll.String(), fallbackSrc, fallbackDetail)
@@ -1846,7 +1857,7 @@ func loopFace(args []string) int {
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy,
-		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained,
+		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,

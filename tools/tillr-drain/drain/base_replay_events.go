@@ -252,7 +252,14 @@ func (l *Loop) runReplay(ctx context.Context, replay ReplayStep, candidate Candi
 					trackActiveReplayWorktree(l, dir, -1)
 				},
 			})
-			out, err := replay.Replay(replayCtx, candidate, rev, checkIDs)
+			var out ReplayOutcome
+			var err error
+			if permit, semErr := l.acquireReplaySlot(flightCtx, candidate); semErr != nil {
+				out, err = ReplayOutcome{Rev: rev, Known: false}, semErr
+			} else {
+				out, err = replay.Replay(replayCtx, candidate, rev, checkIDs)
+				permit.Release()
+			}
 
 			writeCtx := flightCtx
 			if writeCtx.Err() != nil {

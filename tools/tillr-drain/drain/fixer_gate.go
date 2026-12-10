@@ -319,8 +319,13 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 	for i, id := range ids {
 		answer, output := "error", "no named-check runner configured"
 		if step != nil {
+			permit, semErr := l.acquireFixerGateSlot(ctx, *c)
+			if semErr != nil {
+				return nil, false, semErr
+			}
 			started := time.Now()
 			answer, output = step.fixerCheck(ctx, *c, id)
+			permit.Release()
 			dur := time.Since(started).Milliseconds()
 			totalDurationMS += dur
 			if gate != nil {
@@ -501,7 +506,7 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 		return false, err
 	}
 	if gate.Outcome == "" && l.cfg.Steps != nil {
-		g, err := l.cfg.Steps.Gate(ctx, *c)
+		g, err := l.runStepsGate(ctx, *c)
 		if err != nil {
 			if ExitCode(err) == record.ExitExternal {
 				return false, l.gateFault(ctx, *c, err.Error())

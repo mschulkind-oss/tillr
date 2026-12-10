@@ -60,6 +60,7 @@ func (s *LaneState) MarkDone(itemID, runID string) {
 type State struct {
 	Gate      LaneState
 	Land      LaneState
+	GateSem   *GateSemaphore
 	faultExit uint32
 }
 

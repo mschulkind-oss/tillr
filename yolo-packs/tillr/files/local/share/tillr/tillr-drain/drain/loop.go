@@ -277,6 +277,11 @@ type LoopConfig struct {
 	// MaxConcurrentTriage (max_concurrent_triage) caps concurrent alert triage runs
 	// dispatched outside build lanes. Zero uses defaultMaxConcurrentTriage (2).
 	MaxConcurrentTriage int
+	// MaxConcurrentGates (--max-concurrent-gates) caps concurrent ordinary heavy
+	// candidate gates. Zero uses DefaultMaxConcurrentGates (4). Fast/docs-only
+	// gates use a dedicated fast pool, and express/trunk-repair gates also have
+	// dedicated reserved slots.
+	MaxConcurrentGates int
 	// WatchRules optionally supplies pre-loaded watch rules for alert triage dispatch.
 	// Nil loads shipped + repository rules from disk.
 	WatchRules []watch.Rule
@@ -803,6 +808,9 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	if cfg.MaxConcurrentTriage < 0 {
 		return nil, Usagef("the loop needs a non-negative max_concurrent_triage")
 	}
+	if cfg.MaxConcurrentGates < 0 {
+		return nil, Usagef("the loop needs a non-negative --max-concurrent-gates")
+	}
 	if cfg.BackoffBase == 0 {
 		cfg.BackoffBase = DefaultBackoffBase
 	}
@@ -896,6 +904,7 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 		triageSlots:      map[string]bool{},
 		triageWake:       make(chan struct{}, 1),
 	}
+	l.gateLand.GateSem = gateland.NewGateSemaphore(cfg.MaxConcurrentGates)
 	l.stageLaunch.Ensure()
 	if cfg.PolicyRef != "" {
 		p, raw, hash, err := readPolicyContentAt(cfg.Root, cfg.PolicyRef)
@@ -5115,9 +5124,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		defer l.unregisterActiveGate(active)
 	}
-	l.mu.Lock()
-	l.gatesInFlight++
-	l.mu.Unlock()
 	if len(candidate.FlakeClaims) == 0 && l.cfg.Store != "" && candidate.RunID != "" {
 		if claims, cerr := l.offeredFlakeClaims(ctx, candidate.RunID); cerr == nil && len(claims) > 0 {
 			candidate.FlakeClaims = claims
@@ -5152,6 +5158,27 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		l.writeConflictRepairPriorRun(ctx, candidate)
 	}
 	endGate := timeHandoffPhase(ctx, "candidate_gate")
+	var gatePermit GatePermit
+	if !reattaching && !doneGate {
+		var semErr error
+		gatePermit, semErr = l.acquireGateSlot(gateCtx, candidate, true)
+		if semErr != nil {
+			endGate()
+			l.unregisterActiveGate(active)
+			if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
+				l.reportf("loop: %s no longer applies to trunk %s while waiting for gate slot (%s); sending to conflict repair\n",
+					candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
+				endConflict := timeHandoffPhase(ctx, "conflict_fix")
+				defer endConflict()
+				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+			}
+			return "", false, semErr
+		}
+		defer gatePermit.Release()
+	}
+	l.mu.Lock()
+	l.gatesInFlight++
+	l.mu.Unlock()
 	var gate GateOutcome
 	var stalledGateCount int
 	if isProc {
@@ -5234,6 +5261,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			stalledGateCount = l.gatesInFlight
 			l.gatesInFlight--
 			l.mu.Unlock()
+			gatePermit.Release()
 			endGate()
 			return "", false, lockErr
 		}
@@ -5244,6 +5272,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		l.gatesInFlight--
 		l.mu.Unlock()
 	}
+	gatePermit.Release()
 	l.unregisterActiveGate(active)
 	if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 		l.reportf("loop: %s no longer applies to trunk %s during gate (%s); stopping gate and sending to conflict repair\n",
@@ -7404,4 +7433,66 @@ func (l *Loop) checkBuildMetadata(ctx context.Context) {
 			l.clearSideDutyFailure(ctx, "build-metadata")
 		}
 	}
+}
+
+func (l *Loop) gatePriority(ctx context.Context, c Candidate, forceTrunkRepair, allowFast bool) GatePriority {
+	pri := GatePriority{Tier: GateTierOrdinary}
+	if forceTrunkRepair || IsTrunkFixer(c.ItemID) || IsRevertItem(c.ItemID) || IsDisableItem(c.ItemID) {
+		pri.Tier = GateTierTrunkRepair
+	} else {
+		var rank string
+		var express int
+		if l.cfg.Store != "" && c.ItemID != "" {
+			_ = l.readStore(ctx, func(r *store.Reader) error {
+				return r.QueryRow(
+					`SELECT COALESCE(rank, ''), COALESCE(express, 0) FROM items WHERE item_id = ?`,
+					c.ItemID,
+				).Scan(&rank, &express)
+			})
+		}
+		pri.Rank = rank
+		if express != 0 || isExpressLane(c.LaneID) {
+			pri.Tier = GateTierExpress
+		}
+	}
+	if allowFast && pri.Tier != GateTierTrunkRepair {
+		paths := c.CandidateChangedPaths
+		if len(paths) == 0 && c.Worktree != "" && c.BaseSHA != "" && c.HeadSHA != "" {
+			paths = candidateChangedPaths(ctx, c)
+		}
+		if IsFastGatePaths(paths) {
+			pri.Fast = true
+		}
+	}
+	return pri
+}
+
+func (l *Loop) acquireGateSlot(ctx context.Context, c Candidate, allowFast bool) (GatePermit, error) {
+	if l == nil || l.gateLand.GateSem == nil {
+		return GatePermit{}, nil
+	}
+	return l.gateLand.GateSem.Acquire(ctx, l.gatePriority(ctx, c, false, allowFast))
+}
+
+func (l *Loop) acquireFixerGateSlot(ctx context.Context, c Candidate) (GatePermit, error) {
+	if l == nil || l.gateLand.GateSem == nil {
+		return GatePermit{}, nil
+	}
+	return l.gateLand.GateSem.Acquire(ctx, l.gatePriority(ctx, c, true, false))
+}
+
+func (l *Loop) acquireReplaySlot(ctx context.Context, c Candidate) (GatePermit, error) {
+	if l == nil || l.gateLand.GateSem == nil {
+		return GatePermit{}, nil
+	}
+	return l.gateLand.GateSem.Acquire(ctx, l.gatePriority(ctx, c, false, false))
+}
+
+func (l *Loop) runStepsGate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	permit, err := l.acquireGateSlot(ctx, c, true)
+	if err != nil {
+		return GateOutcome{}, err
+	}
+	defer permit.Release()
+	return l.cfg.Steps.Gate(ctx, c)
 }

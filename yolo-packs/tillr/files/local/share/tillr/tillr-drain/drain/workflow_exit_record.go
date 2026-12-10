@@ -473,7 +473,7 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 			return true, stampCand, nil
 		}
 	}
-	gate, err := l.cfg.Steps.Gate(ctx, stampCand)
+	gate, err := l.runStepsGate(ctx, stampCand)
 	if err != nil {
 		return false, Candidate{}, err
 	}
