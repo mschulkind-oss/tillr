@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -1216,13 +1217,20 @@ func TestSplitClosingCheckNonBlockingLetsSecondItemLand(t *testing.T) {
 			if err := r.QueryRow(`SELECT state FROM items WHERE item_id='queue-before'`).Scan(&secondState); err != nil {
 				return err
 			}
-			if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&parentState); err != nil {
-				return err
-			}
-			return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, LoopPassKind).Scan(&passCount)
+			return r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&parentState)
 		}); err != nil {
 			t.Fatal(err)
 		}
+		tr, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(f.storePath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := tr.Count(ctx, LoopPassKind)
+		_ = tr.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		passCount = int(n)
 		return secondState, parentState, passCount
 	}
 

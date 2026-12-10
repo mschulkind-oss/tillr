@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -150,21 +151,22 @@ func (a *AsyncCPUTracker) Wait() {
 
 // CPUTrackerParams provides the loop state and callbacks needed by RecordProcessCPUIfDue.
 type CPUTrackerParams struct {
-	Mu             *sync.Mutex
-	Last           **ProcessCPUSnapshot
-	ProcRoot       string
-	CgroupRoot     string
-	TmpPath        string
-	TmpStatfs      func(string) (TmpStatfs, error)
-	LaneRoot       string
-	InFlightRunIDs func() map[string]bool
-	SelfPID        int
-	Now            func() time.Time
-	At             time.Time
-	StorePath      string
-	SessionInfo    func() (id string, initialized bool)
-	SessionOptions []store.OpenOption
-	Reportf        func(format string, args ...any)
+	Mu               *sync.Mutex
+	Last             **ProcessCPUSnapshot
+	ProcRoot         string
+	CgroupRoot       string
+	TmpPath          string
+	TmpStatfs        func(string) (TmpStatfs, error)
+	LaneRoot         string
+	InFlightRunIDs   func() map[string]bool
+	SelfPID          int
+	Now              func() time.Time
+	At               time.Time
+	StorePath        string
+	SessionInfo      func() (id string, initialized bool)
+	SessionOptions   []store.OpenOption
+	TelemetryOptions []telemetrydb.Option
+	Reportf          func(format string, args ...any)
 }
 
 func resolveProcRoot(procRoot string) string {
@@ -259,7 +261,7 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		return
 	}
 
-	id, initialized := p.SessionInfo()
+	id, _ := p.SessionInfo()
 	if id == "" {
 		id = "loop"
 	}
@@ -273,27 +275,14 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		return
 	}
 
-	s, err := store.Open(ctx, p.StorePath, !initialized, p.SessionOptions...)
-	if err != nil {
-		if ctx.Err() == nil && p.Reportf != nil {
-			p.Reportf("loop: process cpu was not recorded: %v\n", err)
-		}
-		return
-	}
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		_, err := tx.Append(event.Event{
-			Kind:       ProcessCPUKind,
-			ObjectType: "session",
-			ObjectID:   &id,
-			Payload:    body,
-			At:         at,
-		})
-		return err
-	})
-	if closeErr := s.Close(); err == nil {
-		err = closeErr
-	}
+	_, err = telemetrydb.AppendSample(ctx, p.StorePath, telemetrydb.Sample{
+		TS:         at.UnixMilli(),
+		Kind:       ProcessCPUKind,
+		ObjectType: "session",
+		ObjectID:   id,
+		SubjectKey: id,
+		Payload:    body,
+	}, p.TelemetryOptions...)
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
 			p.Reportf("loop: process cpu was not recorded: %v\n", err)

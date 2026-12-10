@@ -3,40 +3,40 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 func readLoopPassEvents(t *testing.T, storePath string) []event.Event {
 	t.Helper()
-	s := openFixture(t, storePath)
-	defer s.Close()
-	var events []event.Event
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind, object_type, object_id, payload FROM events WHERE kind = ? ORDER BY seq`, LoopPassKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev event.Event
-			var objID *string
-			var payload []byte
-			if err := rows.Scan(&ev.Kind, &ev.ObjectType, &objID, &payload); err != nil {
-				return err
-			}
-			ev.ObjectID = objID
-			ev.Payload = payload
-			events = append(events, ev)
-		}
-		return rows.Err()
-	}); err != nil {
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), LoopPassKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make([]event.Event, 0, len(samples))
+	for _, s := range samples {
+		ev := event.Event{
+			Kind:       s.Kind,
+			ObjectType: s.ObjectType,
+			Payload:    s.Payload,
+		}
+		if s.ObjectID != "" {
+			id := s.ObjectID
+			ev.ObjectID = &id
+		}
+		events = append(events, ev)
 	}
 	return events
 }
@@ -126,11 +126,9 @@ func TestLoopPassLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	l.sessionID = "session-pass-err"
 	l.sessionInitialized = true
 	l.sessionOptions = []store.OpenOption{store.WithBusyTimeout(0)}
-	holding, release := make(chan struct{}), make(chan struct{})
 	report := &lockedBuffer{}
 	l.cfg.Report = &loopPassReportWriter{
-		buf:      report,
-		onRecord: func() { close(release) },
+		buf: report,
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
@@ -140,29 +138,19 @@ func TestLoopPassLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	l.cfg.Now = func() time.Time { return now }
 
-	// Hold a write lock right before recordLoopPass writes so it fails with SQLITE_BUSY;
-	// logging the failure releases the lock so the loop finishes normally.
-	holder, err := store.Open(context.Background(), f.storePath, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Close()
-	held := make(chan error, 1)
+	// Block telemetry.db creation by placing a directory at its path right before
+	// recordLoopPass writes so the telemetry write fails while state.db stays unaffected.
+	telPath := telemetrydb.SiblingPath(f.storePath)
 	l.beforeRecordLoopPass = func() {
 		l.beforeRecordLoopPass = nil
-		go func() {
-			held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
-				close(holding)
-				<-release
-				return nil
-			})
-		}()
-		<-holding
+		if err := os.MkdirAll(telPath, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	var result LoopResult
 	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("runPasses during busy store: %v", err)
+		t.Fatalf("runPasses during telemetry write failure: %v", err)
 	}
 	if result.Stop != StopQueueDrained {
 		t.Fatalf("stop = %q, want %q", result.Stop, StopQueueDrained)
@@ -171,10 +159,9 @@ func TestLoopPassLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 		t.Fatalf("expected failure log in report, got %q", report.String())
 	}
 
-	if err := <-held; err != nil {
+	if err := os.RemoveAll(telPath); err != nil {
 		t.Fatal(err)
 	}
-
 	if events := readLoopPassEvents(t, f.storePath); len(events) != 0 {
 		t.Fatalf("expected 0 events after failed write, got %d", len(events))
 	}
@@ -182,10 +169,10 @@ func TestLoopPassLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	// Because lastLoopPassAt was not updated on failure, the next pass records without waiting 1m.
 	result = LoopResult{}
 	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("runPasses after lock release: %v", err)
+		t.Fatalf("runPasses after telemetry recovery: %v", err)
 	}
 	if events := readLoopPassEvents(t, f.storePath); len(events) != 1 {
-		t.Fatalf("expected 1 event after lock release, got %d", len(events))
+		t.Fatalf("expected 1 event after telemetry recovery, got %d", len(events))
 	}
 }
 

@@ -86,6 +86,13 @@ func (s *TillrStoreSource) ReadWindow(ctx context.Context, sinceMillis int64, ki
 	if err != nil {
 		return nil, SourceCursor{}, 0, err
 	}
+	if len(kinds) > 0 {
+		telObs, err := readTelemetryObservations(ctx, s.Store.Path(), sinceMillis, nowMillis, kinds, nil)
+		if err != nil {
+			return nil, SourceCursor{}, 0, err
+		}
+		out = mergeObservationsByTime(out, telObs)
+	}
 	return out, SourceCursor{Epoch: 1, Seq: head}, 0, nil
 }
 
@@ -194,7 +201,11 @@ func (s *TillrStoreSource) WatchTargets() ([]string, time.Duration) {
 	if s == nil || s.Store == nil || s.Store.Path() == "" {
 		return nil, defaultStorePollTick
 	}
-	return []string{s.Store.Path() + "-wal"}, defaultStorePollTick
+	targets := []string{s.Store.Path() + "-wal"}
+	if telemetryDBExists(s.Store.Path()) {
+		targets = append(targets, telemetryDBPath(s.Store.Path())+"-wal")
+	}
+	return targets, defaultStorePollTick
 }
 
 func (s *TillrStoreSource) prepareRule(ctx context.Context, r Rule, g gitSnapshot, ancestors fixerAncestorFacts) (subjectFacts, string, string, error) {
@@ -1062,6 +1073,35 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			events:        events,
 		}
 	}
+	if s.Store != nil && telemetryDBExists(s.Store.Path()) {
+		nowMillis := now.UnixMilli()
+		for _, kind := range sortedKinds {
+			if !isTelemetryKind(kind) {
+				continue
+			}
+			windowStart := kindWindowStart[kind]
+			allowedKeys := kindAllowedKeys[kind]
+			telObs, err := readTelemetryObservations(context.Background(), s.Store.Path(), windowStart, nowMillis, []string{kind}, allowedKeys)
+			if err != nil {
+				return err
+			}
+			kc := c.kinds[kind]
+			if kc == nil {
+				continue
+			}
+			var stateOnly []Observation
+			for _, ev := range kc.events {
+				if ev.Seq < telemetrySeqOffset {
+					stateOnly = append(stateOnly, ev)
+				}
+			}
+			merged := mergeObservationsByTime(stateOnly, telObs)
+			if !sameObservationList(kc.events, merged) {
+				kc.events = merged
+				kc.gen++
+			}
+		}
+	}
 	return nil
 }
 
@@ -1187,17 +1227,33 @@ func (s *TillrStoreSource) deriveRule(rd *store.Reader, r Rule, now time.Time, f
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	skipped := 0
-	nowMillis := now.UnixMilli()
+	var allObs []Observation
 	for rows.Next() {
 		obs, err := scanTillrObservation(rows)
 		if err != nil {
+			rows.Close()
 			return nil, 0, err
 		}
+		allObs = append(allObs, obs)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, 0, err
+	}
+	rows.Close()
+	if s.Store != nil && telemetryDBExists(s.Store.Path()) {
+		telObs, err := readTelemetryObservations(context.Background(), s.Store.Path(), windowStartMillis(r.When, now), now.UnixMilli(), kinds, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		allObs = mergeObservationsByTime(allObs, telObs)
+	}
+	skipped := 0
+	nowMillis := now.UnixMilli()
+	for _, obs := range allObs {
 		if err := observeRecord(r, names, obs, facts, nowMillis, subjects, subjectTuples, &skipped); err != nil {
 			return nil, 0, err
 		}
 	}
-	return subjects, skipped, rows.Err()
+	return subjects, skipped, nil
 }

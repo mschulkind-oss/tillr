@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
@@ -801,6 +802,19 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 
 		countEvents := func(kind string) int {
 			t.Helper()
+			switch kind {
+			case LoopPassKind, ProcessCPUKind, TmpUsageKind:
+				r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(f.storePath))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer r.Close()
+				n, err := r.Count(ctx, kind)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return int(n)
+			}
 			s, err := store.OpenRead(ctx, f.storePath)
 			if err != nil {
 				t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -29,38 +30,33 @@ type recordedProcessCPUEvent struct {
 
 func readProcessCPUEvents(t *testing.T, storePath string) []recordedProcessCPUEvent {
 	t.Helper()
-	s, err := store.OpenRead(context.Background(), storePath)
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer r.Close()
 
-	var out []recordedProcessCPUEvent
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind, object_type, COALESCE(object_id, ''), ts, payload FROM events WHERE kind = ? ORDER BY seq`, ProcessCPUKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev recordedProcessCPUEvent
-			var payload []byte
-			if err := rows.Scan(&ev.Kind, &ev.ObjectType, &ev.ObjectID, &ev.AtMS, &payload); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(payload, &ev.Fact); err != nil {
-				return err
-			}
-			dec := json.NewDecoder(strings.NewReader(string(payload)))
-			dec.UseNumber()
-			if err := dec.Decode(&ev.Raw); err != nil {
-				return err
-			}
-			out = append(out, ev)
-		}
-		return rows.Err()
-	}); err != nil {
+	samples, err := r.ReadByKind(context.Background(), ProcessCPUKind)
+	if err != nil {
 		t.Fatal(err)
+	}
+	out := make([]recordedProcessCPUEvent, 0, len(samples))
+	for _, s := range samples {
+		ev := recordedProcessCPUEvent{
+			Kind:       s.Kind,
+			ObjectType: s.ObjectType,
+			ObjectID:   s.ObjectID,
+			AtMS:       s.TS,
+		}
+		if err := json.Unmarshal(s.Payload, &ev.Fact); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(strings.NewReader(string(s.Payload)))
+		dec.UseNumber()
+		if err := dec.Decode(&ev.Raw); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev)
 	}
 	return out
 }
@@ -370,47 +366,38 @@ func TestProcessCPULogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	l.cfg.Now = func() time.Time { return now }
 	l.primeProcessCPU()
 
-	holding, release := make(chan struct{}), make(chan struct{})
 	report := &lockedBuffer{}
 	l.cfg.Report = &processCPUReportWriter{
-		buf:      report,
-		onRecord: func() { close(release) },
+		buf: report,
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
 		return err
 	})
 
-	// Advance 1 minute with a busy store; recordProcessCPUIfDue logs and lets the pass continue.
+	// Advance 1 minute with telemetry.db unwritable; recordProcessCPUIfDue logs and lets the pass continue.
 	now = now.Add(time.Minute)
-	l.lastLoopPassAt = now // isolate the busy write to recordProcessCPUIfDue
+	l.lastLoopPassAt = now // isolate the write failure to recordProcessCPUIfDue
 	writeFakeProcEntry(t, fakeProc, 700, "tillr-drain", "R", 3000, 0, 1000, "tillr-drain", "loop")
 
-	holder, err := store.Open(context.Background(), f.storePath, false)
-	if err != nil {
+	telPath := telemetrydb.SiblingPath(f.storePath)
+	if err := os.MkdirAll(telPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
-	held := make(chan error, 1)
-	go func() {
-		held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
-			close(holding)
-			<-release
-			return nil
-		})
-	}()
-	<-holding
 
 	var result LoopResult
 	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("runPasses during busy store: %v", err)
+		t.Fatalf("runPasses during telemetry failure: %v", err)
 	}
 	l.waitProcessCPU()
-	if err := <-held; err != nil {
+	if !strings.Contains(report.String(), "loop: process cpu was not recorded:") {
+		t.Fatalf("expected failure log in report, got %q", report.String())
+	}
+	if err := os.RemoveAll(telPath); err != nil {
 		t.Fatal(err)
 	}
 	if got := readProcessCPUEvents(t, f.storePath); len(got) != 0 {
-		t.Fatalf("expected 0 events after failed busy write, got %+v", got)
+		t.Fatalf("expected 0 events after failed write, got %+v", got)
 	}
 
 	// Next pass retries because baseline was preserved on write failure.

@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 )
 
 func TestLoopPassTimerStepsAreSeparateFromPhases(t *testing.T) {
@@ -144,17 +143,13 @@ func TestRecordLoopPassRecordsWriteBytesAndZeroWithoutTimer(t *testing.T) {
 		t.Fatal("second RecordLoopPass returned false")
 	}
 
-	s, err := store.OpenRead(ctx, storePath)
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	var events []event.Event
-	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var err error
-		events, err = r.EventsOfKind(0, LoopPassKind)
-		return err
-	}); err != nil {
+	defer r.Close()
+	events, err := r.ReadByKind(ctx, LoopPassKind)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != 2 {

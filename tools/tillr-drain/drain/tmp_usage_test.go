@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -27,33 +28,28 @@ type recordedTmpUsageEvent struct {
 
 func readTmpUsageEvents(t *testing.T, storePath string) []recordedTmpUsageEvent {
 	t.Helper()
-	s, err := store.OpenRead(context.Background(), storePath)
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer r.Close()
 
-	var out []recordedTmpUsageEvent
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind, object_type, COALESCE(object_id, ''), ts, payload FROM events WHERE kind = ? ORDER BY seq`, TmpUsageKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev recordedTmpUsageEvent
-			var payload []byte
-			if err := rows.Scan(&ev.Kind, &ev.ObjectType, &ev.ObjectID, &ev.AtMS, &payload); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(payload, &ev.Fact); err != nil {
-				return err
-			}
-			out = append(out, ev)
-		}
-		return rows.Err()
-	}); err != nil {
+	samples, err := r.ReadByKind(context.Background(), TmpUsageKind)
+	if err != nil {
 		t.Fatal(err)
+	}
+	out := make([]recordedTmpUsageEvent, 0, len(samples))
+	for _, s := range samples {
+		ev := recordedTmpUsageEvent{
+			Kind:       s.Kind,
+			ObjectType: s.ObjectType,
+			ObjectID:   s.ObjectID,
+			AtMS:       s.TS,
+		}
+		if err := json.Unmarshal(s.Payload, &ev.Fact); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev)
 	}
 	return out
 }
@@ -237,56 +233,36 @@ func TestTmpUsageLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	l.cfg.Report = &report
 	l.lastLoopPassAt = now
 
-	// Hold an exclusive write transaction so the store is busy when recordTmpUsageIfDue writes.
-	holdCtx, holdCancel := context.WithCancel(context.Background())
-	defer holdCancel()
-	locked := make(chan struct{})
-	released := make(chan struct{})
-	var busyErr atomic.Bool
-	go func() {
-		s, err := store.Open(holdCtx, f.storePath, false)
-		if err != nil {
-			busyErr.Store(true)
-			close(locked)
-			close(released)
-			return
-		}
-		defer s.Close()
-		_ = s.WriteTx(holdCtx, func(tx *store.Tx) error {
-			close(locked)
-			<-holdCtx.Done()
-			return nil
-		})
-		close(released)
-	}()
-	<-locked
-	if busyErr.Load() {
-		t.Fatal("failed to open store for lock")
+	// Block telemetry.db creation so recordTmpUsageIfDue fails to write.
+	telPath := telemetrydb.SiblingPath(f.storePath)
+	if err := os.MkdirAll(telPath, 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	// Advance 1 minute while store is busy; should log and not fail.
+	// Advance 1 minute while telemetry.db is unwritable; should log and not fail.
 	now = now.Add(time.Minute)
 	l.recordProcessCPUIfDue(context.Background())
 	l.waitProcessCPU()
 
-	holdCancel()
-	<-released
+	if err := os.RemoveAll(telPath); err != nil {
+		t.Fatal(err)
+	}
 
 	report.mu.Lock()
 	logged := strings.Join(report.lines, "")
 	report.mu.Unlock()
 	if !strings.Contains(logged, "tmp usage was not recorded") {
-		t.Fatalf("expected busy log for tmp usage, got %q", logged)
+		t.Fatalf("expected failure log for tmp usage, got %q", logged)
 	}
 	if got := readTmpUsageEvents(t, f.storePath); len(got) != 0 {
-		t.Fatalf("expected 0 %s events while store was busy, got %d", TmpUsageKind, len(got))
+		t.Fatalf("expected 0 %s events while telemetry.db was blocked, got %d", TmpUsageKind, len(got))
 	}
 
-	// Next call after lock release should succeed.
+	// Next call after recovery should succeed.
 	l.recordProcessCPUIfDue(context.Background())
 	l.waitProcessCPU()
 	if got := readTmpUsageEvents(t, f.storePath); len(got) != 1 {
-		t.Fatalf("expected 1 %s event after lock release, got %d", TmpUsageKind, len(got))
+		t.Fatalf("expected 1 %s event after telemetry recovery, got %d", TmpUsageKind, len(got))
 	}
 }
 

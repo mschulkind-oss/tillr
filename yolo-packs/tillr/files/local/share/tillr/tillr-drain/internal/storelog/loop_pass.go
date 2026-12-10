@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -223,15 +224,16 @@ func (t *LoopPassTimer) Finish() (at time.Time, wallMS int64, phasesMS map[strin
 
 // LoopPassParams holds the inputs for RecordLoopPass.
 type LoopPassParams struct {
-	StorePath      string
-	SessionID      string
-	Initialized    bool
-	SessionOptions []store.OpenOption
-	LastLoopPassAt time.Time
-	Now            func() time.Time
-	Timer          *LoopPassTimer
-	BeforeWrite    func()
-	Reportf        func(string, ...any)
+	StorePath        string
+	SessionID        string
+	Initialized      bool
+	SessionOptions   []store.OpenOption
+	TelemetryOptions []telemetrydb.Option
+	LastLoopPassAt   time.Time
+	Now              func() time.Time
+	Timer            *LoopPassTimer
+	BeforeWrite      func()
+	Reportf          func(string, ...any)
 }
 
 // RecordLoopPass appends LoopPassKind after a pass when none has been recorded yet or
@@ -286,27 +288,14 @@ func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
 	if p.BeforeWrite != nil {
 		p.BeforeWrite()
 	}
-	s, err := store.Open(ctx, p.StorePath, !p.Initialized, p.SessionOptions...)
-	if err != nil {
-		if ctx.Err() == nil && p.Reportf != nil {
-			p.Reportf("loop: the loop pass was not recorded: %v\n", err)
-		}
-		return time.Time{}, false
-	}
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		_, err := tx.Append(event.Event{
-			Kind:       LoopPassKind,
-			ObjectType: "session",
-			ObjectID:   &id,
-			Payload:    body,
-			At:         at,
-		})
-		return err
-	})
-	if closeErr := s.Close(); err == nil {
-		err = closeErr
-	}
+	_, err = telemetrydb.AppendSample(ctx, p.StorePath, telemetrydb.Sample{
+		TS:         at.UnixMilli(),
+		Kind:       LoopPassKind,
+		ObjectType: "session",
+		ObjectID:   id,
+		SubjectKey: id,
+		Payload:    body,
+	}, p.TelemetryOptions...)
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
 			p.Reportf("loop: the loop pass was not recorded: %v\n", err)

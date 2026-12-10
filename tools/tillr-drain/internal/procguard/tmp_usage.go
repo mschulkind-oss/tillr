@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 // TmpUsageKind records /tmp occupancy and top writers once per minute.
@@ -245,9 +245,8 @@ func recordTmpUsageIfDue(ctx context.Context, p CPUTrackerParams, snap *ProcessC
 	}
 
 	var id string
-	var initialized bool
 	if p.SessionInfo != nil {
-		id, initialized = p.SessionInfo()
+		id, _ = p.SessionInfo()
 	}
 	if id == "" {
 		id = "loop"
@@ -265,27 +264,14 @@ func recordTmpUsageIfDue(ctx context.Context, p CPUTrackerParams, snap *ProcessC
 		return
 	}
 
-	s, err := store.Open(ctx, p.StorePath, !initialized, p.SessionOptions...)
-	if err != nil {
-		if ctx.Err() == nil && p.Reportf != nil {
-			p.Reportf("loop: tmp usage was not recorded: %v\n", err)
-		}
-		return
-	}
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		_, err := tx.Append(event.Event{
-			Kind:       TmpUsageKind,
-			ObjectType: "session",
-			ObjectID:   &id,
-			Payload:    body,
-			At:         at,
-		})
-		return err
-	})
-	if closeErr := s.Close(); err == nil {
-		err = closeErr
-	}
+	_, err = telemetrydb.AppendSample(ctx, p.StorePath, telemetrydb.Sample{
+		TS:         at.UnixMilli(),
+		Kind:       TmpUsageKind,
+		ObjectType: "session",
+		ObjectID:   id,
+		SubjectKey: id,
+		Payload:    body,
+	}, p.TelemetryOptions...)
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
 			p.Reportf("loop: tmp usage was not recorded: %v\n", err)
