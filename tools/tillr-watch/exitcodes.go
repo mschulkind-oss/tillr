@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -105,7 +106,11 @@ func probeSchema(b backend) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	u := url.URL{Scheme: "file", Path: b.path, RawQuery: "mode=ro"}
+	probePath := b.path
+	if abs, err := filepath.Abs(probePath); err == nil {
+		probePath = abs
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(probePath), RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -419,6 +420,36 @@ func TestCompactTextOutputAndUsageErrors(t *testing.T) {
 	code, out := run(t, "compact", "--store", dbPath, "--dry-run")
 	if code != 0 {
 		t.Fatalf("compact text summary exited %d: %s", code, out)
+	}
+	if !strings.Contains(string(out), "compact (dry-run):") {
+		t.Fatalf("unexpected text summary:\n%s", out)
+	}
+}
+
+func TestCompactRelativeStorePath(t *testing.T) {
+	dir := t.TempDir()
+	bin := storeBin.Path(t)
+	relPath := filepath.Join(".tillr", "state.db")
+	runInDir := func(args ...string) (int, []byte) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode(), out
+		}
+		if err != nil {
+			t.Fatalf("running %v: %v", args, err)
+		}
+		return 0, out
+	}
+	if code, out := runInDir("init", "--store", relPath); code != 0 {
+		t.Fatalf("init exited %d: %s", code, out)
+	}
+	code, out := runInDir("compact", "--store", relPath, "--dry-run")
+	if code != 0 {
+		t.Fatalf("compact --dry-run with relative --store %q exited %d: %s", relPath, code, out)
 	}
 	if !strings.Contains(string(out), "compact (dry-run):") {
 		t.Fatalf("unexpected text summary:\n%s", out)

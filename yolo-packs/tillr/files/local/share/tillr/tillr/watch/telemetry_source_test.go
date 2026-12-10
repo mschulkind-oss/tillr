@@ -95,3 +95,53 @@ VALUES (?, 'drain.loop-pass', 'session', 'sess-1', 'sess-1', '{"session_id":"ses
 		t.Fatalf("unexpected decoded fields: obs[1]=%+v obs[2]=%+v", obs[1].Fields, obs[2].Fields)
 	}
 }
+
+func TestTillrStoreSourceMergesSiblingTelemetryDBRelativePath(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	statePath := filepath.Join(".tillr", "state.db")
+	s, err := store.Open(ctx, statePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	telPath := filepath.Join(".tillr", "telemetry.db")
+	telDB, err := sql.Open("sqlite", telPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := telDB.ExecContext(ctx, `
+CREATE TABLE telemetry_samples (
+	seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts          INTEGER NOT NULL,
+	kind        TEXT NOT NULL,
+	object_type TEXT NOT NULL DEFAULT '',
+	object_id   TEXT NOT NULL DEFAULT '',
+	subject_key TEXT NOT NULL DEFAULT '',
+	payload     TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO telemetry_samples (ts, kind, object_type, object_id, subject_key, payload)
+VALUES (?, 'drain.loop-pass', 'session', 'sess-rel', 'sess-rel', '{"session_id":"sess-rel","wall_ms":12}');
+`, base.Add(time.Minute).UnixMilli()); err != nil {
+		telDB.Close()
+		t.Fatal(err)
+	}
+	if err := telDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	src := NewTillrStoreSource(s)
+	src.Clock = func() time.Time { return base.Add(2 * time.Minute) }
+
+	obs, _, _, err := src.ReadWindow(ctx, base.UnixMilli(), []string{"drain.loop-pass"})
+	if err != nil {
+		t.Fatalf("ReadWindow with relative store path %q: %v", statePath, err)
+	}
+	if len(obs) != 1 || obs[0].Kind != "drain.loop-pass" || obs[0].Lookup("object_id") != "sess-rel" {
+		t.Fatalf("ReadWindow with relative store path got %+v, want 1 drain.loop-pass for sess-rel", obs)
+	}
+}

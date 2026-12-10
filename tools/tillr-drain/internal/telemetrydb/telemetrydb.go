@@ -140,7 +140,10 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_samples_ts
 `
 
 func sqliteDSN(path string, readOnly bool, busyTimeout time.Duration) string {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path)}
 	q := url.Values{}
 	ms := busyTimeout.Milliseconds()
 	if ms < 0 {

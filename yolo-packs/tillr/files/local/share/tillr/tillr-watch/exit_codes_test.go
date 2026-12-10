@@ -225,3 +225,28 @@ receiver = "drain:build"
 		t.Fatalf("lint with a bad flag: code=%d, want %d", code, record.ExitUsage)
 	}
 }
+
+func TestProbeSchemaRelativeStorePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	relStore := filepath.Join(".tillr", "state.db")
+	s, err := store.Open(t.Context(), relStore, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, 0)`, store.SchemaVersion+1)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = probeSchema(backend{path: relStore})
+	var incompat *incompatibleSchemaError
+	if !errors.As(err, &incompat) {
+		t.Fatalf("probeSchema(%q) = %v, want *incompatibleSchemaError", relStore, err)
+	}
+}

@@ -262,7 +262,10 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 }
 
 func openCompactDB(path string, readOnly bool) (*sql.DB, error) {
-	uri := url.URL{Scheme: "file", Path: path}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	uri := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path)}
 	if readOnly {
 		uri.RawQuery = "mode=ro&readonly_shm=1&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)"
 	} else {

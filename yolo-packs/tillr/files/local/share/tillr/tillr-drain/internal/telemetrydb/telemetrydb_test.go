@@ -292,3 +292,39 @@ func TestConcurrentQueryOnlyReadersDoNotBlockWriter(t *testing.T) {
 		t.Fatalf("final Count = (%d, %v), want %d", got, err, numWrites+1)
 	}
 }
+
+func TestOpenAndReadRelativePath(t *testing.T) {
+	ctx := context.Background()
+	t.Chdir(t.TempDir())
+
+	relPath := filepath.Join(".tillr", FileName)
+	db, err := Open(ctx, relPath)
+	if err != nil {
+		t.Fatalf("Open(%q): %v", relPath, err)
+	}
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if _, err := db.Append(ctx, Sample{
+		TS:      t0.UnixMilli(),
+		Kind:    "drain.loop-pass",
+		Payload: []byte(`{"wall_ms":7}`),
+	}); err != nil {
+		db.Close()
+		t.Fatalf("Append(%q): %v", relPath, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	r, err := OpenRead(ctx, relPath)
+	if err != nil {
+		t.Fatalf("OpenRead(%q): %v", relPath, err)
+	}
+	defer r.Close()
+	got, err := r.ReadByKind(ctx, "drain.loop-pass")
+	if err != nil {
+		t.Fatalf("ReadByKind(%q): %v", relPath, err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ReadByKind(%q) = %d rows, want 1", relPath, len(got))
+	}
+}

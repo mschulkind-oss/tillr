@@ -59,7 +59,10 @@ func readTelemetryObservations(ctx context.Context, stateDBPath string, sinceMil
 		return nil, nil
 	}
 	telPath := telemetryDBPath(stateDBPath)
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(telPath)}
+	if abs, err := filepath.Abs(telPath); err == nil {
+		telPath = abs
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(telPath)}
 	q := url.Values{}
 	q.Set("mode", "ro")
 	q.Add("_pragma", "query_only(ON)")

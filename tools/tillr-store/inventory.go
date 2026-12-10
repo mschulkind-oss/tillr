@@ -291,7 +291,10 @@ func inventoryTables(ctx context.Context, path string) ([]inventoryRow, error) {
 	// A transaction gives all table counts one view of committed rows, even while
 	// another connection holds a write transaction. No schema-version gate hides
 	// a table this binary does not know yet.
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&readonly_shm=1"}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	uri := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: "mode=ro&readonly_shm=1"}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err
