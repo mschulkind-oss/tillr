@@ -1806,6 +1806,41 @@ func readDrainTicks(r *store.Reader) ([]storeTick, error) {
 	return out, rows.Err()
 }
 
+// readRecentDrainTicks answers the last limit ticks the loop measured, oldest first.
+func readRecentDrainTicks(r *store.Reader, limit int) ([]storeTick, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := r.Query(`SELECT tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
+		gate_budget_ms, gate_over_budget FROM drain_passes WHERE COALESCE(gate_count, 1) > 0 ORDER BY started_at DESC, tick_id DESC LIMIT ?`, limit)
+	if isMissingColumn(err) {
+		rows, err = r.Query(`SELECT tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms,
+		 gate_budget_ms, gate_over_budget FROM drain_passes ORDER BY started_at DESC, tick_id DESC LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storeTick
+	for rows.Next() {
+		var t storeTick
+		var over int
+		if err := rows.Scan(&t.TickID, &t.StartedAtMS, &t.StageMS, &t.DispatchMS, &t.GateMS,
+			&t.LandMS, &t.GateBudgetMS, &over); err != nil {
+			return nil, err
+		}
+		t.OverBudget = over != 0
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
 // readItemDispatches answers the loop's decisions about one item, oldest first.
 func readItemDispatches(r *store.Reader, itemID string) ([]storeDispatch, error) {
 	rows, err := r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),

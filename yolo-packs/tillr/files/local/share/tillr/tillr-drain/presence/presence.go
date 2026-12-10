@@ -3,6 +3,7 @@ package presence
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,12 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -489,23 +493,7 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		return dead, nil
 	}
 
-	events, err := r.EventsOfKind(0,
-		"drain.started",
-		"drain.node-advanced",
-		"drain.graph-changed",
-		"drain.examination-claimed",
-		"drain.examination.owner",
-		"drain.examination-released",
-		"drain.examined",
-		"drain.done",
-		"drain.candidate-gated",
-		"drain.judge-landed",
-		"gate.verdict", "drain.gate-verdict",
-		"land.landing",
-		"drain.orphaned",
-		"run.resume",
-		"run.finish",
-	)
+	events, err := deadRunsEvents(r, leased, hasROR > 0, hasRuns > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -793,4 +781,328 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		}
 	}
 	return dead, nil
+}
+
+// deadRunsEvents loads only the events needed to replay ownership for the currently
+// leased runs, using idx_events_object_kind_seq and the partial item-id expression
+// indexes instead of scanning the entire event history.
+func deadRunsEvents(r *store.Reader, leased map[string]bool, hasROR, hasRuns bool) ([]event.Event, error) {
+	bySeq := map[int64]event.Event{}
+	covered := map[string]bool{}
+	relevantRuns := map[string]bool{}
+	relevantItems := map[string]bool{}
+
+	leasedIDs := make([]string, 0, len(leased))
+	for id := range leased {
+		if id != "" {
+			leasedIDs = append(leasedIDs, id)
+			relevantRuns[id] = true
+		}
+	}
+	sort.Strings(leasedIDs)
+
+	recordStart := func(ev event.Event) error {
+		bySeq[ev.Seq] = ev
+		if ev.ObjectID == nil {
+			return nil
+		}
+		covered[*ev.ObjectID] = true
+		relevantRuns[*ev.ObjectID] = true
+		var work replayWork
+		if err := json.Unmarshal(ev.Payload, &work); err != nil {
+			return err
+		}
+		if work.Decision.ItemID != "" {
+			relevantItems[work.Decision.ItemID] = true
+		}
+		if work.ParentRunID != "" {
+			relevantRuns[work.ParentRunID] = true
+		}
+		for _, node := range replayParallelNodes(work.Decision) {
+			if node.RunRequest != nil && node.RunRequest.RunID != "" {
+				covered[node.RunRequest.RunID] = true
+				relevantRuns[node.RunRequest.RunID] = true
+			}
+		}
+		return nil
+	}
+
+	startKinds := []string{"drain.started", "drain.node-advanced", "drain.graph-changed"}
+	startEvents, err := queryEventsByObjectAndKinds(r, leasedIDs, startKinds)
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range startEvents {
+		if err := recordStart(ev); err != nil {
+			return nil, err
+		}
+	}
+
+	// Any leased run not covered by its own object_id may be a parallel child run whose
+	// drain.started/node-advanced/graph-changed event is keyed by its parent run_id.
+	var missing []string
+	for _, id := range leasedIDs {
+		if !covered[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		itemIDs, err := itemIDsForMissingRuns(r, missing, hasROR, hasRuns)
+		if err != nil {
+			return nil, err
+		}
+		if len(itemIDs) > 0 {
+			parentStarts, err := queryStartEventsForItems(r, itemIDs)
+			if err != nil {
+				return nil, err
+			}
+			for _, ev := range parentStarts {
+				if err := recordStart(ev); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	runIDs := make([]string, 0, len(relevantRuns))
+	for id := range relevantRuns {
+		runIDs = append(runIDs, id)
+	}
+	sort.Strings(runIDs)
+
+	followKinds := []string{
+		"drain.examination-claimed",
+		"drain.examination.owner",
+		"drain.examination-released",
+		"drain.examined",
+		"drain.done",
+		"drain.candidate-gated",
+		"drain.judge-landed",
+		"gate.verdict", "drain.gate-verdict",
+		"drain.orphaned",
+		"run.resume",
+	}
+	followEvents, err := queryEventsByObjectAndKinds(r, runIDs, followKinds)
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range followEvents {
+		bySeq[ev.Seq] = ev
+	}
+
+	landingObjectSet := make(map[string]bool, len(relevantItems)+len(relevantRuns))
+	for id := range relevantItems {
+		landingObjectSet[id] = true
+	}
+	for id := range relevantRuns {
+		landingObjectSet[id] = true
+	}
+	landingObjects := make([]string, 0, len(landingObjectSet))
+	for id := range landingObjectSet {
+		landingObjects = append(landingObjects, id)
+	}
+	sort.Strings(landingObjects)
+	landingEvents, err := queryEventsByObjectAndKinds(r, landingObjects, []string{"land.landing"})
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range landingEvents {
+		bySeq[ev.Seq] = ev
+	}
+
+	out := make([]event.Event, 0, len(bySeq))
+	for _, ev := range bySeq {
+		out = append(out, ev)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Seq < out[j].Seq
+	})
+	return out, nil
+}
+
+func queryEventsByObjectAndKinds(r *store.Reader, objectIDs, kinds []string) ([]event.Event, error) {
+	if len(objectIDs) == 0 || len(kinds) == 0 {
+		return nil, nil
+	}
+	var out []event.Event
+	kindMarks := strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")
+	const chunk = 400
+	for start := 0; start < len(objectIDs); start += chunk {
+		end := start + chunk
+		if end > len(objectIDs) {
+			end = len(objectIDs)
+		}
+		batch := objectIDs[start:end]
+		objMarks := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, 0, len(batch)+len(kinds))
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		for _, k := range kinds {
+			args = append(args, k)
+		}
+		rows, err := r.Query(
+			`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, payload FROM events WHERE object_id IN (`+objMarks+`) AND kind IN (`+kindMarks+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var (
+				ev     event.Event
+				tsMS   int64
+				objID  sql.NullString
+				rawPay []byte
+			)
+			if err := rows.Scan(&ev.Seq, &tsMS, &ev.Kind, &ev.ObjectType, &objID, &rawPay); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			ev.At = time.UnixMilli(tsMS).UTC()
+			if objID.Valid {
+				id := objID.String
+				ev.ObjectID = &id
+			}
+			ev.Payload = append(json.RawMessage(nil), rawPay...)
+			out = append(out, ev)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+func itemIDsForMissingRuns(r *store.Reader, runIDs []string, hasROR, hasRuns bool) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := start + chunk
+		if end > len(runIDs) {
+			end = len(runIDs)
+		}
+		batch := runIDs[start:end]
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		if hasRuns {
+			rows, err := r.Query(`SELECT item_id FROM runs WHERE run_id IN (`+marks+`)`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var itemID sql.NullString
+				if err := rows.Scan(&itemID); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if itemID.Valid {
+					add(itemID.String)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+		if hasROR {
+			rows, err := r.Query(`SELECT item_id FROM read_only_runs WHERE run_id IN (`+marks+`)`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var itemID sql.NullString
+				if err := rows.Scan(&itemID); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if itemID.Valid {
+					add(itemID.String)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+		for _, id := range batch {
+			rows, err := r.Query(`SELECT json_extract(payload, '$.item_id') FROM events WHERE kind = 'run.allocate' AND json_valid(payload) AND json_extract(payload, '$.run_id') = ?`, id)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var itemID sql.NullString
+				if err := rows.Scan(&itemID); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if itemID.Valid {
+					add(itemID.String)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func queryStartEventsForItems(r *store.Reader, itemIDs []string) ([]event.Event, error) {
+	queries := []string{
+		`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, payload FROM events WHERE kind = 'drain.started' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+		`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, payload FROM events WHERE kind = 'drain.node-advanced' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+		`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, payload FROM events WHERE kind = 'drain.graph-changed' AND json_valid(payload) AND json_extract(payload, '$.decision.item_id') = ?`,
+	}
+	var out []event.Event
+	for _, itemID := range itemIDs {
+		for _, q := range queries {
+			rows, err := r.Query(q, itemID)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var (
+					ev     event.Event
+					tsMS   int64
+					objID  sql.NullString
+					rawPay []byte
+				)
+				if err := rows.Scan(&ev.Seq, &tsMS, &ev.Kind, &ev.ObjectType, &objID, &rawPay); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				ev.At = time.UnixMilli(tsMS).UTC()
+				if objID.Valid {
+					id := objID.String
+					ev.ObjectID = &id
+				}
+				ev.Payload = append(json.RawMessage(nil), rawPay...)
+				out = append(out, ev)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+	}
+	return out, nil
 }

@@ -47,7 +47,7 @@ func (c landingCallView) isOpen() bool { return c.Parked }
 // readLandingCalls folds every call.* event in the store into one view per call, in offer
 // order. A store without an events table answers none.
 func readLandingCalls(r *store.Reader) ([]landingCallView, error) {
-	rows, err := r.Query(`SELECT object_id, kind, ts, payload FROM events WHERE object_type = 'call' ORDER BY seq`)
+	rows, err := r.Query(`SELECT object_id, kind, ts, payload FROM events WHERE kind IN ('call.offered', 'call.landed', 'call.answered', 'call.delivered', 'call.closed') AND object_type = 'call' ORDER BY seq`)
 	if isMissingTable(err) {
 		return []landingCallView{}, nil
 	}

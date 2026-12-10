@@ -777,7 +777,7 @@ func dsn(path string, readOnly bool, wait time.Duration) string {
 	busy := fmt.Sprintf("_pragma=busy_timeout(%d)", wait.Milliseconds())
 	params := "?" + busy + "&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=temp_store(MEMORY)&_txlock=immediate"
 	if readOnly {
-		params = "?mode=ro&" + busy + "&_pragma=temp_store(MEMORY)"
+		params = "?mode=ro&" + busy + "&_pragma=query_only(1)&_pragma=temp_store(MEMORY)"
 	}
 	return "file:" + path + params
 }

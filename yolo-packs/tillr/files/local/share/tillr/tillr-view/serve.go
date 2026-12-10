@@ -1312,7 +1312,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if session != nil {
 		configured = session.Lanes
 	}
-	heldByLane, err := readHeldByLane(r)
+	heldByLane, err := readHeldByLaneForOpenItems(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1350,7 +1350,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 			return naturalLaneLess(out.Lanes[i].LaneID, out.Lanes[j].LaneID)
 		})
 	}
-	notApplicable, err := readSpendNotApplicable(r)
+	notApplicable, err := readSpendNotApplicableFor(r, runs)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1617,7 +1617,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// The gate's own wall time, per tick and as a trend. A store written by a drain that had
 	// no tick table answers no rows, and the board says the gate has not been measured rather
 	// than drawing a zero.
-	if ticks, err := readDrainTicks(r); err == nil {
+	if ticks, err := readRecentDrainTicks(r, gateTrendLimit); err == nil {
 		if gate := gateSummaryOf(ticks); gate != nil {
 			out.Drain.GateMS = gate.LastMS
 			out.Drain.GateBudgetMS = gate.BudgetMS

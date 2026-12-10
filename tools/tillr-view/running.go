@@ -287,50 +287,27 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		if err != nil {
 			return err
 		}
-		domain, err := readStoreDomainIn(r, loopDir)
+		session, active, sessionState, note, err := readLoopSessionState(r, now)
 		if err != nil {
 			return err
 		}
-		dispatched, err := dispatchSeats(r)
-		if err != nil {
-			return err
-		}
-		if domain != nil {
-			for i := range domain.runs {
-				if domain.runs[i].Seat == "" {
-					domain.runs[i].Seat = dispatched[domain.runs[i].RunID]
-				}
-			}
-			for id, alloc := range domain.allocations {
-				if alloc.Seat == "" {
-					if seat := dispatched[id]; seat != "" {
-						alloc.Seat = seat
-						domain.allocations[id] = alloc
-					}
-				}
-			}
-		}
-		verdicts, err := readGateVerdicts(r)
+		domain, verdicts, err := readRunningDomain(r, loopDir, now)
 		if err != nil {
 			return err
 		}
 		// The stop record is stale when the newest event is newer than the file. The
 		// first event after the file is the newer run's first record, and naming that
-		// seq is what lets an operator go and read it.
+		// seq is what lets an operator go and read it. Skip completely when a live
+		// session is active because out.Loop is reset below.
 		staleSeq := int64(0)
-		if !stop.Env.CreatedAt.IsZero() {
-			_ = r.QueryRow(`SELECT seq FROM events WHERE ts > ? ORDER BY seq LIMIT 1`,
-				stop.Env.CreatedAt.UnixMilli()).Scan(&staleSeq)
+		if !active && !stop.Env.CreatedAt.IsZero() {
+			staleSeq = findStaleEventSeq(r, stop.Env.CreatedAt.UnixMilli())
 		}
 		out = buildRunningPayload(now, snapshot{
 			SchemaVersion: version,
 			EventHeadSeq:  head,
 			Source:        sourceStore,
 		}, domain, verdicts, stop, staleSeq, laneRoot)
-		session, active, sessionState, note, err := readLoopSessionState(r, now)
-		if err != nil {
-			return err
-		}
 		if active {
 			out.Loop = runningLoop{}
 		}

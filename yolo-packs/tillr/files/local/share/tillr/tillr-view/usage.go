@@ -169,6 +169,101 @@ func readSpendNotApplicable(r *store.Reader) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
+// readSpendNotApplicableFor scopes the spend_status='not-applicable' lookup to runs
+// that actually have nil CostUSD, using primary-key seq lookups or idx_events_object_kind_seq
+// instead of scanning every historical run.finish payload.
+func readSpendNotApplicableFor(r *store.Reader, runs []storeRun) (map[string]bool, error) {
+	out := map[string]bool{}
+	var seqs []int64
+	var runIDs []string
+	seenSeq := map[int64]bool{}
+	seenID := map[string]bool{}
+	for _, run := range runs {
+		if run.CostUSD != nil {
+			continue
+		}
+		if run.EventSeq > 0 {
+			if !seenSeq[run.EventSeq] {
+				seenSeq[run.EventSeq] = true
+				seqs = append(seqs, run.EventSeq)
+			}
+		} else if run.RunID != "" && !seenID[run.RunID] {
+			seenID[run.RunID] = true
+			runIDs = append(runIDs, run.RunID)
+		}
+	}
+	const chunk = 400
+	for start := 0; start < len(seqs); start += chunk {
+		end := start + chunk
+		if end > len(seqs) {
+			end = len(seqs)
+		}
+		batch := seqs[start:end]
+		args := make([]any, len(batch))
+		for i, s := range batch {
+			args[i] = s
+		}
+		rows, err := r.Query(
+			`SELECT object_id FROM events WHERE seq IN (`+sqlPlaceholders(len(batch))+`) AND kind='run.finish' AND object_type='run' AND json_extract(payload, '$.spend_status') = 'not-applicable'`,
+			args...,
+		)
+		if isMissingTable(err) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	for start := 0; start < len(runIDs); start += chunk {
+		end := start + chunk
+		if end > len(runIDs) {
+			end = len(runIDs)
+		}
+		batch := runIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := r.Query(
+			`SELECT DISTINCT object_id FROM events WHERE object_id IN (`+sqlPlaceholders(len(batch))+`) AND kind='run.finish' AND object_type='run' AND json_extract(payload, '$.spend_status') = 'not-applicable'`,
+			args...,
+		)
+		if isMissingTable(err) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 func sumUsage(r *store.Reader, runs []storeRun) (usageSum, error) {
 	out := usageSum{Models: []modelUsage{}}
 	groups := map[string][]modelUsage{}
