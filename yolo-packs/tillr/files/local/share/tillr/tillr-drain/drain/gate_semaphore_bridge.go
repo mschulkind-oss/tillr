@@ -6,6 +6,7 @@ const (
 	DefaultMaxConcurrentGates = gateland.DefaultMaxConcurrentGates
 	DefaultReservedGateSlots  = gateland.DefaultReservedGateSlots
 	DefaultFastGateSlots      = gateland.DefaultFastGateSlots
+	DefaultKeepWarmThreshold  = gateland.DefaultKeepWarmThreshold
 
 	GateTierTrunkRepair = gateland.GateTierTrunkRepair
 	GateTierExpress     = gateland.GateTierExpress
@@ -18,6 +19,7 @@ type (
 	GatePermit            = gateland.GatePermit
 	GateSemaphore         = gateland.GateSemaphore
 	GateSemaphoreSnapshot = gateland.GateSemaphoreSnapshot
+	GateSemaphoreStats    = gateland.GateSemaphoreStats
 )
 
 func NewGateSemaphore(ordinaryCap int) *GateSemaphore {

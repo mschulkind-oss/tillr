@@ -1,12 +1,14 @@
 package gateland
 
 import (
-	"container/heap"
 	"context"
+	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -23,6 +25,13 @@ const (
 	// lightweight/fast gates (docs, Markdown, and non-code config changes) so
 	// short gates never wait behind long-running code test suites.
 	DefaultFastGateSlots = 2
+
+	// DefaultKeepWarmThreshold is the elapsed time since a lane's last LLM turn
+	// after which an ordinary waiter receives keep-warm priority boost so local
+	// gate queueing does not push warm sessions past the 5-minute prompt-cache TTL.
+	DefaultKeepWarmThreshold = 3 * time.Minute
+
+	defaultQueueWaitRingSize = 128
 )
 
 // GateTier orders heavy gate admission strictly by urgency.
@@ -41,10 +50,21 @@ const (
 
 // GatePriority classifies a gate caller's pool and priority order.
 type GatePriority struct {
-	Tier  GateTier
-	Rank  string
-	Place int
-	Fast  bool
+	Tier          GateTier
+	Rank          string
+	Place         int
+	Fast          bool
+	LastLLMTurnAt time.Time
+}
+
+// IsKeepWarm reports whether p's last LLM turn has reached threshold, meaning
+// the session is approaching the 5-minute prompt-cache TTL and should be boosted
+// ahead of freshly-returned ordinary waiters.
+func (p GatePriority) IsKeepWarm(now time.Time, threshold time.Duration) bool {
+	if threshold <= 0 || p.LastLLMTurnAt.IsZero() {
+		return false
+	}
+	return now.Sub(p.LastLLMTurnAt) >= threshold
 }
 
 // Before reports whether p has strictly higher priority than other.
@@ -91,6 +111,8 @@ const (
 // returns the slot to the semaphore (handing it directly to the highest-priority
 // eligible waiter). Release is safe to call more than once and on a zero permit.
 type GatePermit struct {
+	QueueWait time.Duration
+
 	sem      *GateSemaphore
 	kind     gateSlotKind
 	released *atomic.Bool
@@ -107,48 +129,41 @@ func (p GatePermit) Release() {
 	p.sem.release(p.kind)
 }
 
-type gateWaiter struct {
-	pri     GatePriority
-	seq     uint64
-	granted chan gateSlotKind
-	index   int
-	queued  bool
+type gateGrant struct {
+	kind      gateSlotKind
+	queueWait time.Duration
 }
 
-type waiterHeap []*gateWaiter
+type gateWaiter struct {
+	pri        GatePriority
+	seq        uint64
+	enqueuedAt time.Time
+	granted    chan gateGrant
+	queued     bool
+}
 
-func (h waiterHeap) Len() int { return len(h) }
-
-func (h waiterHeap) Less(i, j int) bool {
-	if h[i].pri.Before(h[j].pri) {
+func baseWaiterBefore(a, b *gateWaiter) bool {
+	if a.pri.Before(b.pri) {
 		return true
 	}
-	if h[j].pri.Before(h[i].pri) {
+	if b.pri.Before(a.pri) {
 		return false
 	}
-	return h[i].seq < h[j].seq
+	return a.seq < b.seq
 }
 
-func (h waiterHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].index = i
-	h[j].index = j
-}
-
-func (h *waiterHeap) Push(x any) {
-	w := x.(*gateWaiter)
-	w.index = len(*h)
-	*h = append(*h, w)
-}
-
-func (h *waiterHeap) Pop() any {
-	old := *h
-	n := len(old)
-	w := old[n-1]
-	old[n-1] = nil
-	w.index = -1
-	*h = old[:n-1]
-	return w
+func waiterBefore(a, b *gateWaiter, now time.Time, keepWarmThreshold time.Duration) bool {
+	if a.pri.Tier != b.pri.Tier {
+		return a.pri.Tier < b.pri.Tier
+	}
+	if a.pri.Tier == GateTierOrdinary && keepWarmThreshold > 0 {
+		aWarm := a.pri.IsKeepWarm(now, keepWarmThreshold)
+		bWarm := b.pri.IsKeepWarm(now, keepWarmThreshold)
+		if aWarm != bWarm {
+			return aWarm
+		}
+	}
+	return baseWaiterBefore(a, b)
 }
 
 // GateSemaphore bounds concurrent gate executions across three tiers:
@@ -157,19 +172,25 @@ func (h *waiterHeap) Pop() any {
 //  2. Reserved heavy pool: dedicated slots for express and trunk-repair gates
 //     (which can also claim ordinary slots ahead of ordinary waiters).
 //  3. Ordinary heavy pool: capped at ordinaryCap, admitted strictly by
-//     GatePriority with FIFO tie-breaking.
+//     GatePriority with cache-TTL keep-warm boost and FIFO tie-breaking.
 type GateSemaphore struct {
 	ordinaryCap int
 	reservedCap int
 	fastCap     int
 
-	mu               sync.Mutex
-	ordinaryInFlight int
-	reservedInFlight int
-	fastInFlight     int
-	nextSeq          uint64
-	heavyWaiters     waiterHeap
-	fastWaiters      waiterHeap
+	mu                sync.Mutex
+	keepWarmThreshold time.Duration
+	nowFn             func() time.Time
+	ordinaryInFlight  int
+	reservedInFlight  int
+	fastInFlight      int
+	nextSeq           uint64
+	heavyWaiters      []*gateWaiter
+	fastWaiters       []*gateWaiter
+	keepWarmBoosts    int64
+	waitRing          []int64
+	waitRingIdx       int
+	waitRingCount     int
 }
 
 // NewGateSemaphore returns a 3-tier GateSemaphore with ordinaryCap ordinary
@@ -197,17 +218,67 @@ func NewGateSemaphoreWithPools(ordinaryCap, reservedCap, fastCap int) *GateSemap
 		fastCap = 0
 	}
 	return &GateSemaphore{
-		ordinaryCap: ordinaryCap,
-		reservedCap: reservedCap,
-		fastCap:     fastCap,
+		ordinaryCap:       ordinaryCap,
+		reservedCap:       reservedCap,
+		fastCap:           fastCap,
+		keepWarmThreshold: DefaultKeepWarmThreshold,
+		nowFn:             time.Now,
+		waitRing:          make([]int64, defaultQueueWaitRingSize),
 	}
 }
 
-func (s *GateSemaphore) newPermit(kind gateSlotKind) GatePermit {
+// SetKeepWarmThreshold overrides the elapsed-time threshold since LastLLMTurnAt
+// that triggers keep-warm boost for ordinary waiters. A duration <= 0 disables
+// keep-warm boost.
+func (s *GateSemaphore) SetKeepWarmThreshold(d time.Duration) {
+	s.mu.Lock()
+	s.keepWarmThreshold = d
+	s.mu.Unlock()
+}
+
+// SetClock overrides the wall clock used for keep-warm evaluation and queue-wait
+// measurement. Passing nil restores time.Now.
+func (s *GateSemaphore) SetClock(fn func() time.Time) {
+	s.mu.Lock()
+	if fn == nil {
+		s.nowFn = time.Now
+	} else {
+		s.nowFn = fn
+	}
+	s.mu.Unlock()
+}
+
+func (s *GateSemaphore) nowLocked() time.Time {
+	if s.nowFn == nil {
+		return time.Now()
+	}
+	return s.nowFn()
+}
+
+func (s *GateSemaphore) recordQueueWaitLocked(d time.Duration) {
+	if len(s.waitRing) == 0 {
+		return
+	}
+	ms := d.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	s.waitRing[s.waitRingIdx] = ms
+	s.waitRingIdx = (s.waitRingIdx + 1) % len(s.waitRing)
+	if s.waitRingCount < len(s.waitRing) {
+		s.waitRingCount++
+	}
+}
+
+func (s *GateSemaphore) newPermit(kind gateSlotKind, queueWait time.Duration) GatePermit {
+	if queueWait < 0 {
+		queueWait = 0
+	}
 	return GatePermit{
-		sem:      s,
-		kind:     kind,
-		released: &atomic.Bool{},
+		QueueWait: queueWait,
+		sem:       s,
+		kind:      kind,
+		released:  &atomic.Bool{},
 	}
 }
 
@@ -219,20 +290,23 @@ func (s *GateSemaphore) Acquire(ctx context.Context, pri GatePriority) (GatePerm
 		return GatePermit{}, err
 	}
 	s.mu.Lock()
+	now := s.nowLocked()
 	if pri.Fast && s.fastCap > 0 {
 		if s.fastInFlight < s.fastCap && len(s.fastWaiters) == 0 {
 			s.fastInFlight++
+			s.recordQueueWaitLocked(0)
 			s.mu.Unlock()
-			return s.newPermit(slotFast), nil
+			return s.newPermit(slotFast, 0), nil
 		}
 		w := &gateWaiter{
-			pri:     pri,
-			seq:     s.nextSeq,
-			granted: make(chan gateSlotKind, 1),
-			queued:  true,
+			pri:        pri,
+			seq:        s.nextSeq,
+			enqueuedAt: now,
+			granted:    make(chan gateGrant, 1),
+			queued:     true,
 		}
 		s.nextSeq++
-		heap.Push(&s.fastWaiters, w)
+		s.fastWaiters = append(s.fastWaiters, w)
 		s.mu.Unlock()
 		return s.awaitWaiter(ctx, w, &s.fastWaiters)
 	}
@@ -240,50 +314,100 @@ func (s *GateSemaphore) Acquire(ctx context.Context, pri GatePriority) (GatePerm
 	if pri.Tier <= GateTierExpress {
 		if s.reservedInFlight < s.reservedCap {
 			s.reservedInFlight++
+			s.recordQueueWaitLocked(0)
 			s.mu.Unlock()
-			return s.newPermit(slotReserved), nil
+			return s.newPermit(slotReserved, 0), nil
 		}
 		if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
 			s.ordinaryInFlight++
+			s.recordQueueWaitLocked(0)
 			s.mu.Unlock()
-			return s.newPermit(slotOrdinary), nil
+			return s.newPermit(slotOrdinary, 0), nil
 		}
 	} else {
 		if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
 			s.ordinaryInFlight++
+			s.recordQueueWaitLocked(0)
 			s.mu.Unlock()
-			return s.newPermit(slotOrdinary), nil
+			return s.newPermit(slotOrdinary, 0), nil
 		}
 	}
 
 	w := &gateWaiter{
-		pri:     pri,
-		seq:     s.nextSeq,
-		granted: make(chan gateSlotKind, 1),
-		queued:  true,
+		pri:        pri,
+		seq:        s.nextSeq,
+		enqueuedAt: now,
+		granted:    make(chan gateGrant, 1),
+		queued:     true,
 	}
 	s.nextSeq++
-	heap.Push(&s.heavyWaiters, w)
+	s.heavyWaiters = append(s.heavyWaiters, w)
 	s.mu.Unlock()
 	return s.awaitWaiter(ctx, w, &s.heavyWaiters)
 }
 
-func (s *GateSemaphore) awaitWaiter(ctx context.Context, w *gateWaiter, q *waiterHeap) (GatePermit, error) {
+func removeWaiterLocked(q *[]*gateWaiter, target *gateWaiter) {
+	waiters := *q
+	for i, w := range waiters {
+		if w == target {
+			last := len(waiters) - 1
+			waiters[i] = waiters[last]
+			waiters[last] = nil
+			*q = waiters[:last]
+			return
+		}
+	}
+}
+
+func (s *GateSemaphore) popBestWaiterLocked(q *[]*gateWaiter, now time.Time, maxTier GateTier) (*gateWaiter, bool) {
+	waiters := *q
+	bestIdx := -1
+	for i, w := range waiters {
+		if w.pri.Tier > maxTier {
+			continue
+		}
+		if bestIdx < 0 || waiterBefore(w, waiters[bestIdx], now, s.keepWarmThreshold) {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return nil, false
+	}
+	best := waiters[bestIdx]
+	if best.pri.Tier == GateTierOrdinary && best.pri.IsKeepWarm(now, s.keepWarmThreshold) {
+		for i, other := range waiters {
+			if i == bestIdx {
+				continue
+			}
+			if other.pri.Tier == GateTierOrdinary && !other.pri.IsKeepWarm(now, s.keepWarmThreshold) && baseWaiterBefore(other, best) {
+				s.keepWarmBoosts++
+				break
+			}
+		}
+	}
+	last := len(waiters) - 1
+	waiters[bestIdx] = waiters[last]
+	waiters[last] = nil
+	*q = waiters[:last]
+	return best, true
+}
+
+func (s *GateSemaphore) awaitWaiter(ctx context.Context, w *gateWaiter, q *[]*gateWaiter) (GatePermit, error) {
 	select {
-	case kind := <-w.granted:
-		return s.newPermit(kind), nil
+	case g := <-w.granted:
+		return s.newPermit(g.kind, g.queueWait), nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		if w.queued {
-			heap.Remove(q, w.index)
+			removeWaiterLocked(q, w)
 			w.queued = false
 			s.mu.Unlock()
 			return GatePermit{}, ctx.Err()
 		}
 		// Hand-off raced with cancellation: return the already-granted slot so
 		// it is handed to the next highest-priority waiter without leaking.
-		kind := <-w.granted
-		s.releaseLocked(kind)
+		g := <-w.granted
+		s.releaseLocked(g.kind)
 		s.mu.Unlock()
 		return GatePermit{}, ctx.Err()
 	}
@@ -296,41 +420,109 @@ func (s *GateSemaphore) release(kind gateSlotKind) {
 }
 
 func (s *GateSemaphore) releaseLocked(kind gateSlotKind) {
+	now := s.nowLocked()
 	switch kind {
 	case slotFast:
-		if len(s.fastWaiters) > 0 {
-			w := heap.Pop(&s.fastWaiters).(*gateWaiter)
+		if w, ok := s.popBestWaiterLocked(&s.fastWaiters, now, GateTierOrdinary); ok {
 			w.queued = false
-			w.granted <- slotFast
+			wait := now.Sub(w.enqueuedAt)
+			if wait < 0 {
+				wait = 0
+			}
+			s.recordQueueWaitLocked(wait)
+			w.granted <- gateGrant{kind: slotFast, queueWait: wait}
 			return
 		}
 		if s.fastInFlight > 0 {
 			s.fastInFlight--
 		}
 	case slotOrdinary:
-		if len(s.heavyWaiters) > 0 {
-			w := heap.Pop(&s.heavyWaiters).(*gateWaiter)
+		if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierOrdinary); ok {
 			w.queued = false
-			w.granted <- slotOrdinary
+			wait := now.Sub(w.enqueuedAt)
+			if wait < 0 {
+				wait = 0
+			}
+			s.recordQueueWaitLocked(wait)
+			w.granted <- gateGrant{kind: slotOrdinary, queueWait: wait}
 			return
 		}
 		if s.ordinaryInFlight > 0 {
 			s.ordinaryInFlight--
 		}
 	case slotReserved:
-		// Because heavyWaiters is a min-heap ordered by Tier first, index 0 is
-		// guaranteed to be the highest-priority express/trunk-repair waiter if
-		// any such waiter is queued.
-		if len(s.heavyWaiters) > 0 && s.heavyWaiters[0].pri.Tier <= GateTierExpress {
-			w := heap.Pop(&s.heavyWaiters).(*gateWaiter)
+		if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierExpress); ok {
 			w.queued = false
-			w.granted <- slotReserved
+			wait := now.Sub(w.enqueuedAt)
+			if wait < 0 {
+				wait = 0
+			}
+			s.recordQueueWaitLocked(wait)
+			w.granted <- gateGrant{kind: slotReserved, queueWait: wait}
 			return
 		}
 		if s.reservedInFlight > 0 {
 			s.reservedInFlight--
 		}
 	}
+}
+
+// GateSemaphoreStats is a lightweight telemetry snapshot of semaphore occupancy,
+// queue-wait latency percentiles, and keep-warm priority promotions.
+type GateSemaphoreStats struct {
+	QueueWaitP50MS int64 `json:"queue_wait_p50_ms"`
+	QueueWaitP90MS int64 `json:"queue_wait_p90_ms"`
+	KeepWarmBoosts int64 `json:"keep_warm_boosts"`
+	Active         int   `json:"active"`
+	Waiting        int   `json:"waiting"`
+}
+
+// Stats returns point-in-time queue-wait percentiles, keep-warm boost count,
+// and active/waiting slot counts.
+func (s *GateSemaphore) Stats() GateSemaphoreStats {
+	s.mu.Lock()
+	active := s.ordinaryInFlight + s.reservedInFlight + s.fastInFlight
+	waiting := len(s.heavyWaiters) + len(s.fastWaiters)
+	boosts := s.keepWarmBoosts
+	n := s.waitRingCount
+	var samples []int64
+	if n > 0 {
+		samples = make([]int64, n)
+		copy(samples, s.waitRing[:n])
+	}
+	s.mu.Unlock()
+
+	if len(samples) > 0 {
+		slices.Sort(samples)
+	}
+	return GateSemaphoreStats{
+		QueueWaitP50MS: percentileMS(samples, 0.50),
+		QueueWaitP90MS: percentileMS(samples, 0.90),
+		KeepWarmBoosts: boosts,
+		Active:         active,
+		Waiting:        waiting,
+	}
+}
+
+func percentileMS(sorted []int64, p float64) int64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	if p <= 0 {
+		return sorted[0]
+	}
+	if p >= 1 {
+		return sorted[n-1]
+	}
+	idx := int(math.Ceil(p*float64(n))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= n {
+		idx = n - 1
+	}
+	return sorted[idx]
 }
 
 // Snapshot returns current in-flight and queued counts for diagnostics and tests.

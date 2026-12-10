@@ -48,13 +48,14 @@ const runningFinishedLimit = 5
 // the last few finished runs. Every field is named for the block it belongs to, so a
 // reader can tell a live run from a finished one without reading a state word.
 type runningPayload struct {
-	GeneratedAt time.Time     `json:"generated_at"`
-	Snapshot    snapshot      `json:"snapshot"`
-	Lanes       runningLanes  `json:"lanes"`
-	Loop        runningLoop   `json:"loop"`
-	Active      []runningRun  `json:"active"`
-	Orphaned    []runningRun  `json:"orphaned"`
-	Finished    []finishedRun `json:"finished"`
+	GeneratedAt time.Time          `json:"generated_at"`
+	Snapshot    snapshot           `json:"snapshot"`
+	Lanes       runningLanes       `json:"lanes"`
+	Loop        runningLoop        `json:"loop"`
+	Active      []runningRun       `json:"active"`
+	Orphaned    []runningRun       `json:"orphaned"`
+	Finished    []finishedRun      `json:"finished"`
+	Throughput  *runningThroughput `json:"throughput,omitempty"`
 }
 
 // runningLanes is the header's lane arithmetic: how many lanes hold a lease, out of how
@@ -344,7 +345,15 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		if err := reconcileRunningOrphans(&out, domain, storePath); err != nil {
 			return err
 		}
-		return readFinishedEndings(r, domain, out.Finished)
+		if err := readFinishedEndings(r, domain, out.Finished); err != nil {
+			return err
+		}
+		throughput, err := readRunningThroughput(r, domain, verdicts, now)
+		if err != nil {
+			return err
+		}
+		out.Throughput = throughput
+		return nil
 	})
 	if err != nil {
 		return runningPayload{}, err
