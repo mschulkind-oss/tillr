@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRewrite(t *testing.T) {
@@ -264,13 +265,37 @@ func TestComputeWebSourceDigestAndPreservation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(destWeb, "dist-source-digest"), []byte(d1+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	distIndex := filepath.Join(destWeb, "dist", "index.html")
+	distDigest := filepath.Join(destWeb, "dist-source-digest")
+	for _, p := range []string{distIndex, distDigest} {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beforeIndex, err := os.Stat(distIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDigest, err := os.Stat(distDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := MirrorModule(repo, "tillr-view", &out); err != nil {
 		t.Fatalf("MirrorModule with matching web dist failed: %v", err)
 	}
-	gotHTML, err := os.ReadFile(filepath.Join(destWeb, "dist", "index.html"))
+	gotHTML, err := os.ReadFile(distIndex)
 	if err != nil || string(gotHTML) != "<!doctype html>built" {
 		t.Fatalf("preserved index.html = %q, err = %v", string(gotHTML), err)
+	}
+	afterIndex, err := os.Stat(distIndex)
+	if err != nil || !os.SameFile(beforeIndex, afterIndex) || !afterIndex.ModTime().Equal(past) {
+		t.Fatalf("expected preserved web/dist/index.html to remain untouched in place")
+	}
+	afterDigest, err := os.Stat(distDigest)
+	if err != nil || !os.SameFile(beforeDigest, afterDigest) || !afterDigest.ModTime().Equal(past) {
+		t.Fatalf("expected matching web/dist-source-digest to remain untouched in place")
 	}
 
 	// Editing a build input under src/ must change the digest.
@@ -508,4 +533,158 @@ func TestMirrorStatemap(t *testing.T) {
 	if _, err := os.Stat(tillrDst); !os.IsNotExist(err) {
 		t.Fatalf("expected stale mirrored file %s to be removed", tillrDst)
 	}
+}
+
+func TestIncrementalDiffSync(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+
+	writeFile := func(rel, content string, perm os.FileMode) {
+		t.Helper()
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeFile("tools/tillr/README.md", "[doc](../../docs/a.md)\n", 0o644)
+	writeFile("tools/tillr/keep.go", "package tillr\n", 0o644)
+	writeFile("tools/tillr/edit.go", "package tillr // v1\n", 0o644)
+	writeFile("tools/tillr/sub/deep/delete_me.go", "package deep\n", 0o644)
+	writeFile("tools/tillr/script.sh", "#!/bin/sh\necho hi\n", 0o644)
+	writeFile("tools/tillr-loop/main.go", "package main\n", 0o644)
+	writeFile("config/tillr/workflows/wf.json", "{}\n", 0o644)
+	writeFile("tools/statemap/go.mod", "module example.com/statemap\n", 0o644)
+	writeFile(StatemapSkillSrc, "# skill\n", 0o644)
+	runGit("add", ".")
+
+	// Pre-create preserved README.md for tillr-loop.
+	destLoopReadme := filepath.Join(repo, filepath.FromSlash(MirrorRoot), LoopModule, "README.md")
+	if err := os.MkdirAll(filepath.Dir(destLoopReadme), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destLoopReadme, []byte("owned by pack-docs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	syncAll := func() {
+		t.Helper()
+		var out, errBuf bytes.Buffer
+		if code := Main([]string{"--sync", repo, "tillr", LoopModule, WorkflowsMount, StatemapModule}, &out, &errBuf); code != 0 {
+			t.Fatalf("Main(--sync) = %d, stderr = %s", code, errBuf.String())
+		}
+	}
+
+	// First sync populates all destinations.
+	syncAll()
+
+	destTillr := filepath.Join(repo, filepath.FromSlash(MirrorRoot), "tillr")
+	destReadme := filepath.Join(destTillr, "README.md")
+	destKeep := filepath.Join(destTillr, "keep.go")
+	destEdit := filepath.Join(destTillr, "edit.go")
+	destDelete := filepath.Join(destTillr, "sub", "deep", "delete_me.go")
+	destScript := filepath.Join(destTillr, "script.sh")
+	destLoopMain := filepath.Join(repo, filepath.FromSlash(MirrorRoot), LoopModule, "main.go")
+	destWf := filepath.Join(repo, filepath.FromSlash(MirrorRoot), WorkflowsMount, "wf.json")
+	destStatemap := filepath.Join(repo, filepath.FromSlash(StatemapMirrorRoot), "go.mod")
+	destSkill := filepath.Join(repo, filepath.FromSlash(TillrStatemapSkillDst))
+
+	// Verify README link rewriting happened on first sync.
+	if got, err := os.ReadFile(destReadme); err != nil || string(got) != "[doc]("+Repository+"docs/a.md)\n" {
+		t.Fatalf("dest README = %q, err = %v", string(got), err)
+	}
+
+	// Backdate all destination files so any rewrite is immediately observable via mtime.
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	tracked := []string{
+		destReadme, destKeep, destEdit, destDelete, destScript,
+		destLoopMain, destLoopReadme, destWf, destStatemap, destSkill,
+	}
+	beforeInfo := make(map[string]os.FileInfo, len(tracked))
+	for _, p := range tracked {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatalf("Chtimes(%s): %v", p, err)
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("Stat(%s): %v", p, err)
+		}
+		beforeInfo[p] = fi
+	}
+
+	assertUntouched := func(paths ...string) {
+		t.Helper()
+		for _, p := range paths {
+			after, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", p, err)
+			}
+			before := beforeInfo[p]
+			if !os.SameFile(before, after) {
+				t.Fatalf("%s inode changed on no-op sync", p)
+			}
+			if !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("%s mtime changed: %v -> %v", p, before.ModTime(), after.ModTime())
+			}
+		}
+	}
+
+	// 1. Re-running sync with no source changes leaves every file's inode and mtime untouched.
+	syncAll()
+	assertUntouched(tracked...)
+
+	// 2. Modifying 1 source file rewrites ONLY that 1 destination file.
+	writeFile("tools/tillr/edit.go", "package tillr // v2\n", 0o644)
+	syncAll()
+	if got, err := os.ReadFile(destEdit); err != nil || string(got) != "package tillr // v2\n" {
+		t.Fatalf("updated destEdit = %q, err = %v", string(got), err)
+	}
+	if after, err := os.Stat(destEdit); err != nil || after.ModTime().Equal(past) {
+		t.Fatalf("expected destEdit mtime to advance after content change, got %v (err=%v)", after, err)
+	}
+	assertUntouched(destReadme, destKeep, destDelete, destScript, destLoopMain, destLoopReadme, destWf, destStatemap, destSkill)
+
+	// 3. Deleting 1 source file removes ONLY that stale destination file and prunes empty parent dirs.
+	if err := os.Remove(filepath.Join(repo, "tools", "tillr", "sub", "deep", "delete_me.go")); err != nil {
+		t.Fatal(err)
+	}
+	syncAll()
+	if _, err := os.Stat(destDelete); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed, got err=%v", destDelete, err)
+	}
+	if _, err := os.Stat(filepath.Join(destTillr, "sub", "deep")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty dir sub/deep to be pruned, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(destTillr, "sub")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty dir sub to be pruned, got err=%v", err)
+	}
+	assertUntouched(destReadme, destKeep, destScript, destLoopMain, destLoopReadme, destWf, destStatemap, destSkill)
+
+	// 4. Changing a source file's exec bit updates the destination file's mode without touching siblings.
+	if err := os.Chmod(filepath.Join(repo, "tools", "tillr", "script.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	syncAll()
+	scriptInfo, err := os.Stat(destScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scriptInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected destScript mode 0755, got %04o", scriptInfo.Mode().Perm())
+	}
+	assertUntouched(destReadme, destKeep, destLoopMain, destLoopReadme, destWf, destStatemap, destSkill)
 }

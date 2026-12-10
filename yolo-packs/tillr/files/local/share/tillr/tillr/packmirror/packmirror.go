@@ -135,22 +135,237 @@ func CheckDestination(root, dest string) error {
 	return nil
 }
 
-func copyFile(src, dst string) error {
-	info, err := os.Stat(src)
+type liveEntry struct {
+	rel string
+	src string
+}
+
+type desiredFile struct {
+	data []byte
+	perm fs.FileMode
+}
+
+func listLiveFiles(root, sourceRel string, skip func(rel string) bool) ([]liveEntry, error) {
+	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
+	cmd.Dir = root
+	out, err := cmd.Output()
 	if err != nil {
+		return nil, err
+	}
+	var live []liveEntry
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		p := string(raw)
+		if skip != nil && skip(p) {
+			continue
+		}
+		src := filepath.Join(root, filepath.FromSlash(p))
+		if _, err := os.Stat(src); err == nil {
+			live = append(live, liveEntry{rel: p, src: src})
+		}
+	}
+	return live, nil
+}
+
+func loadDesiredFromLive(live []liveEntry, prefix string, rewriteReadmes bool, skipRel func(rel string) bool) (map[string]desiredFile, int, error) {
+	desired := make(map[string]desiredFile, len(live))
+	rewritten := 0
+	for _, entry := range live {
+		relFromSource := strings.TrimPrefix(entry.rel, prefix)
+		if skipRel != nil && skipRel(relFromSource) {
+			continue
+		}
+		info, err := os.Stat(entry.src)
+		if err != nil {
+			return nil, 0, err
+		}
+		data, err := os.ReadFile(entry.src)
+		if err != nil {
+			return nil, 0, err
+		}
+		if rewriteReadmes && pathpkg.Base(relFromSource) == "README.md" {
+			before := string(data)
+			after := Rewrite(before, pathpkg.Dir(relFromSource))
+			if after != before {
+				data = []byte(after)
+				rewritten++
+			}
+		}
+		desired[relFromSource] = desiredFile{
+			data: data,
+			perm: info.Mode().Perm(),
+		}
+	}
+	return desired, rewritten, nil
+}
+
+func syncFile(dst string, want []byte, perm fs.FileMode) error {
+	fi, err := os.Lstat(dst)
+	existingRegular := false
+	if err == nil {
+		if fi.Mode().IsRegular() {
+			existingRegular = true
+			if fi.Size() == int64(len(want)) {
+				if existing, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(existing, want) {
+					if fi.Mode().Perm() == perm {
+						return nil
+					}
+					return os.Chmod(dst, perm)
+				}
+			}
+			if fi.Mode().Perm()&0o200 == 0 {
+				if err := os.Chmod(dst, perm|0o200); err != nil {
+					return err
+				}
+			}
+		} else if fi.IsDir() {
+			if err := os.RemoveAll(dst); err != nil {
+				return err
+			}
+		} else {
+			if err := os.Remove(dst); err != nil {
+				return err
+			}
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
+	if !existingRegular {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(dst, want, perm); err != nil {
 		return err
 	}
-	if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
+	return os.Chmod(dst, perm)
+}
+
+func syncDir(dest string, desired map[string]desiredFile, preserve func(rel string) bool) error {
+	desiredDirs := make(map[string]bool)
+	for rel := range desired {
+		for dir := pathpkg.Dir(rel); dir != "." && dir != "/"; dir = pathpkg.Dir(dir) {
+			if desiredDirs[dir] {
+				break
+			}
+			desiredDirs[dir] = true
+		}
+	}
+
+	destExistsAsDir := false
+	if fi, err := os.Lstat(dest); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			if err := os.Remove(dest); err != nil {
+				return err
+			}
+		} else {
+			destExistsAsDir = true
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
-		return err
+
+	if destExistsAsDir {
+		type dirEntry struct {
+			full string
+			rel  string
+		}
+		var dirs []dirEntry
+		err := filepath.WalkDir(dest, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if p == dest {
+				return nil
+			}
+			rel, err := filepath.Rel(dest, p)
+			if err != nil {
+				return err
+			}
+			relSlash := filepath.ToSlash(rel)
+			if preserve != nil && preserve(relSlash) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				if _, isFile := desired[relSlash]; isFile {
+					if err := os.RemoveAll(p); err != nil {
+						return err
+					}
+					return filepath.SkipDir
+				}
+				dirs = append(dirs, dirEntry{full: p, rel: relSlash})
+				return nil
+			}
+			if _, ok := desired[relSlash]; !ok {
+				if err := os.Remove(p); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+
+		// Prune stale empty directories bottom-up.
+		sort.Slice(dirs, func(i, j int) bool {
+			return dirs[i].rel > dirs[j].rel
+		})
+		for _, d := range dirs {
+			if desiredDirs[d.rel] {
+				continue
+			}
+			entries, err := os.ReadDir(d.full)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return err
+			}
+			if len(entries) == 0 {
+				if err := os.Remove(d.full); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
+		}
+
+		if len(desired) == 0 {
+			entries, err := os.ReadDir(dest)
+			if err == nil && len(entries) == 0 {
+				if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
+			return nil
+		}
 	}
-	_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+
+	if len(desired) == 0 {
+		return nil
+	}
+	if !destExistsAsDir {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return err
+		}
+	}
+
+	rels := make([]string, 0, len(desired))
+	for rel := range desired {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		want := desired[rel]
+		dst := filepath.Join(dest, filepath.FromSlash(rel))
+		if err := syncFile(dst, want.data, want.perm); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -162,81 +377,25 @@ func MirrorLoopAdapter(root string, stdout io.Writer) error {
 		return err
 	}
 
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	readmePath := sourceRel + "/README.md"
+	live, err := listLiveFiles(root, sourceRel, func(rel string) bool {
+		return rel == readmePath
+	})
 	if err != nil {
 		return err
 	}
 
-	type liveEntry struct {
-		rel string
-		src string
-	}
-	readmePath := sourceRel + "/README.md"
-	var live []liveEntry
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := string(raw)
-		if p == readmePath {
-			continue
-		}
-		src := filepath.Join(root, filepath.FromSlash(p))
-		if _, err := os.Stat(src); err == nil {
-			live = append(live, liveEntry{rel: p, src: src})
-		}
-	}
-
-	if fi, err := os.Lstat(dest); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			if err := os.Remove(dest); err != nil {
-				return err
-			}
-		} else {
-			entries, err := os.ReadDir(dest)
-			if err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				if entry.Name() == "README.md" {
-					continue
-				}
-				entryPath := filepath.Join(dest, entry.Name())
-				efi, err := os.Lstat(entryPath)
-				if err != nil {
-					return err
-				}
-				if efi.Mode()&os.ModeSymlink != 0 || !efi.IsDir() {
-					if err := os.Remove(entryPath); err != nil {
-						return err
-					}
-				} else {
-					if err := os.RemoveAll(entryPath); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-
-	if len(live) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	desired, _, err := loadDesiredFromLive(live, sourceRel+"/", false, nil)
+	if err != nil {
 		return err
 	}
-	prefix := sourceRel + "/"
-	for _, entry := range live {
-		relFromSource := strings.TrimPrefix(entry.rel, prefix)
-		dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := copyFile(entry.src, dst); err != nil {
-			return err
-		}
+	if err := syncDir(dest, desired, func(rel string) bool {
+		return rel == "README.md"
+	}); err != nil {
+		return err
+	}
+	if len(desired) == 0 {
+		return nil
 	}
 	if stdout != nil {
 		relDst, _ := filepath.Rel(root, dest)
@@ -253,88 +412,55 @@ func MirrorModule(root, module string, stdout io.Writer) error {
 		return err
 	}
 
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	live, err := listLiveFiles(root, sourceRel, nil)
 	if err != nil {
 		return err
 	}
 
-	type liveEntry struct {
-		rel string
-		src string
-	}
-	var live []liveEntry
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := string(raw)
-		src := filepath.Join(root, filepath.FromSlash(p))
-		if _, err := os.Stat(src); err == nil {
-			live = append(live, liveEntry{rel: p, src: src})
-		}
-	}
-
-	var preservedDistDir string
 	var wantWebDigest string
-	if module == "tillr-view" && hasWebSource(root) {
+	var preserve func(rel string) bool
+	needWebBuild := false
+	if len(live) > 0 && module == "tillr-view" && hasWebSource(root) {
 		var derr error
 		wantWebDigest, derr = ComputeWebSourceDigest(root)
 		if derr != nil {
 			return derr
 		}
 		if existingDistMatches(dest, wantWebDigest) {
-			tmpDir, terr := os.MkdirTemp("", "tillr-packmirror-web-*")
-			if terr != nil {
-				return terr
+			preserve = func(rel string) bool {
+				return rel == WebDistRel || strings.HasPrefix(rel, WebDistRel+"/")
 			}
-			defer os.RemoveAll(tmpDir)
-			if cerr := copyTree(filepath.Join(dest, filepath.FromSlash(WebDistRel)), filepath.Join(tmpDir, "dist")); cerr != nil {
-				return cerr
-			}
-			preservedDistDir = filepath.Join(tmpDir, "dist")
+		} else {
+			needWebBuild = true
 		}
 	}
 
-	if fi, err := os.Lstat(dest); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			if err := os.Remove(dest); err != nil {
+	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, preserve)
+	if err != nil {
+		return err
+	}
+
+	if wantWebDigest != "" {
+		if needWebBuild {
+			if err := buildWebDistIntoDesired(root, dest, wantWebDigest, desired, stdout); err != nil {
 				return err
 			}
 		} else {
-			if err := os.RemoveAll(dest); err != nil {
-				return err
+			desired[WebDistDigestRel] = desiredFile{
+				data: []byte(wantWebDigest + "\n"),
+				perm: 0o644,
 			}
 		}
 	}
 
-	if len(live) == 0 {
+	if err := syncDir(dest, desired, preserve); err != nil {
+		return err
+	}
+	if len(desired) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return err
-	}
-	prefix := sourceRel + "/"
-	for _, entry := range live {
-		relFromSource := strings.TrimPrefix(entry.rel, prefix)
-		dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := copyFile(entry.src, dst); err != nil {
-			return err
-		}
-	}
-	if module == "tillr-view" && wantWebDigest != "" {
-		if err := syncWebDist(root, dest, wantWebDigest, preservedDistDir, stdout); err != nil {
-			return err
-		}
-	}
-	if err := RewriteReadmes(dest, stdout); err != nil {
-		return err
-	}
 	if stdout != nil {
+		fmt.Fprintf(stdout, "pack-mirror-links: rewrote %d README(s) under %s\n", rewritten, dest)
 		relDst, _ := filepath.Rel(root, dest)
 		fmt.Fprintf(stdout, "pack-sync: mirrored %s -> %s\n", sourceRel, filepath.ToSlash(relDst))
 	}
@@ -467,26 +593,6 @@ func existingDistMatches(dest, wantDigest string) bool {
 	return strings.TrimSpace(string(raw)) == wantDigest
 }
 
-func copyTree(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(srcDir, p)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(dstDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(dst, 0o755)
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return copyFile(p, dst)
-	})
-}
-
 func ensureWebModules(webDir string, stdout io.Writer) error {
 	if _, err := exec.LookPath("node"); err != nil {
 		return fmt.Errorf("building observatory front end requires node on PATH: %w", err)
@@ -537,17 +643,7 @@ func ensureWebModules(webDir string, stdout io.Writer) error {
 	return nil
 }
 
-func syncWebDist(root, dest, wantDigest, preservedDistDir string, stdout io.Writer) error {
-	dstDist := filepath.Join(dest, filepath.FromSlash(WebDistRel))
-	dstDigest := filepath.Join(dest, filepath.FromSlash(WebDistDigestRel))
-
-	if preservedDistDir != "" {
-		if err := copyTree(preservedDistDir, dstDist); err != nil {
-			return err
-		}
-		return os.WriteFile(dstDigest, []byte(wantDigest+"\n"), 0o644)
-	}
-
+func buildWebDistIntoDesired(root, dest, wantDigest string, desired map[string]desiredFile, stdout io.Writer) error {
 	webDir := filepath.Join(root, filepath.FromSlash(WebSourceDir))
 	if err := ensureWebModules(webDir, stdout); err != nil {
 		return err
@@ -561,13 +657,40 @@ func syncWebDist(root, dest, wantDigest, preservedDistDir string, stdout io.Writ
 	if fi, err := os.Stat(filepath.Join(srcDist, "index.html")); err != nil || !fi.Mode().IsRegular() {
 		return fmt.Errorf("observatory front-end build produced no %s", filepath.Join(srcDist, "index.html"))
 	}
-	if err := copyTree(srcDist, dstDist); err != nil {
+	err := filepath.WalkDir(srcDist, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDist, p)
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		desired[pathpkg.Join(WebDistRel, filepath.ToSlash(rel))] = desiredFile{
+			data: data,
+			perm: info.Mode().Perm(),
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(dstDigest, []byte(wantDigest+"\n"), 0o644); err != nil {
-		return err
+	desired[WebDistDigestRel] = desiredFile{
+		data: []byte(wantDigest + "\n"),
+		perm: 0o644,
 	}
 	if stdout != nil {
+		dstDist := filepath.Join(dest, filepath.FromSlash(WebDistRel))
 		relDst, _ := filepath.Rel(root, dstDist)
 		fmt.Fprintf(stdout, "pack-sync: built observatory front end -> %s\n", filepath.ToSlash(relDst))
 	}
@@ -581,57 +704,20 @@ func MirrorWorkflows(root string, stdout io.Writer) error {
 		return err
 	}
 
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", WorkflowsDir)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	live, err := listLiveFiles(root, WorkflowsDir, nil)
 	if err != nil {
 		return err
 	}
 
-	type liveEntry struct {
-		rel string
-		src string
-	}
-	var live []liveEntry
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := string(raw)
-		src := filepath.Join(root, filepath.FromSlash(p))
-		if _, err := os.Stat(src); err == nil {
-			live = append(live, liveEntry{rel: p, src: src})
-		}
-	}
-
-	if fi, err := os.Lstat(dest); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			if err := os.Remove(dest); err != nil {
-				return err
-			}
-		} else {
-			if err := os.RemoveAll(dest); err != nil {
-				return err
-			}
-		}
-	}
-
-	if len(live) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	desired, _, err := loadDesiredFromLive(live, WorkflowsDir+"/", false, nil)
+	if err != nil {
 		return err
 	}
-	prefix := WorkflowsDir + "/"
-	for _, entry := range live {
-		relFromSource := strings.TrimPrefix(entry.rel, prefix)
-		dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := copyFile(entry.src, dst); err != nil {
-			return err
-		}
+	if err := syncDir(dest, desired, nil); err != nil {
+		return err
+	}
+	if len(desired) == 0 {
+		return nil
 	}
 	if stdout != nil {
 		relDst, _ := filepath.Rel(root, dest)
@@ -812,14 +898,7 @@ func WriteSupportRevision(root string) (string, error) {
 		return "", err
 	}
 	dst := filepath.Join(root, filepath.FromSlash(SupportRevisionRelPath))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return "", err
-	}
-	want := rev + "\n"
-	if existing, err := os.ReadFile(dst); err == nil && string(existing) == want {
-		return rev, nil
-	}
-	if err := os.WriteFile(dst, []byte(want), 0o644); err != nil {
+	if err := syncFile(dst, []byte(rev+"\n"), 0o644); err != nil {
 		return "", err
 	}
 	return rev, nil
@@ -829,70 +908,32 @@ func WriteSupportRevision(root string) (string, error) {
 // and yolo-packs/tillr/files/local/share/tillr/statemap, and syncs the shared statemap skill.
 func MirrorStatemap(root string, stdout io.Writer) error {
 	sourceRel := "tools/" + StatemapModule
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	live, err := listLiveFiles(root, sourceRel, nil)
 	if err != nil {
 		return err
 	}
 
-	type liveEntry struct {
-		rel string
-		src string
-	}
-	var live []liveEntry
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := string(raw)
-		src := filepath.Join(root, filepath.FromSlash(p))
-		if _, err := os.Stat(src); err == nil {
-			live = append(live, liveEntry{rel: p, src: src})
-		}
+	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, nil)
+	if err != nil {
+		return err
 	}
 
 	dests := []string{
 		filepath.Join(root, filepath.FromSlash(StatemapMirrorRoot)),
 		filepath.Join(root, filepath.FromSlash(MirrorRoot), StatemapModule),
 	}
-	prefix := sourceRel + "/"
 	for _, dest := range dests {
 		if err := CheckDestination(root, dest); err != nil {
 			return err
 		}
-		if fi, err := os.Lstat(dest); err == nil {
-			if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-				if err := os.Remove(dest); err != nil {
-					return err
-				}
-			} else {
-				if err := os.RemoveAll(dest); err != nil {
-					return err
-				}
-			}
+		if err := syncDir(dest, desired, nil); err != nil {
+			return err
 		}
-
-		if len(live) == 0 {
+		if len(desired) == 0 {
 			continue
 		}
-		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return err
-		}
-		for _, entry := range live {
-			relFromSource := strings.TrimPrefix(entry.rel, prefix)
-			dst := filepath.Join(dest, filepath.FromSlash(relFromSource))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
-			if err := copyFile(entry.src, dst); err != nil {
-				return err
-			}
-		}
-		if err := RewriteReadmes(dest, stdout); err != nil {
-			return err
-		}
 		if stdout != nil {
+			fmt.Fprintf(stdout, "pack-mirror-links: rewrote %d README(s) under %s\n", rewritten, dest)
 			relDst, _ := filepath.Rel(root, dest)
 			fmt.Fprintf(stdout, "pack-sync: mirrored %s -> %s\n", sourceRel, filepath.ToSlash(relDst))
 		}
@@ -904,10 +945,11 @@ func MirrorStatemap(root string, stdout io.Writer) error {
 		if err := CheckDestination(root, skillDst); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(skillDst), 0o755); err != nil {
+		data, err := os.ReadFile(skillSrc)
+		if err != nil {
 			return err
 		}
-		if err := copyFile(skillSrc, skillDst); err != nil {
+		if err := syncFile(skillDst, data, fi.Mode().Perm()); err != nil {
 			return err
 		}
 		if stdout != nil {
