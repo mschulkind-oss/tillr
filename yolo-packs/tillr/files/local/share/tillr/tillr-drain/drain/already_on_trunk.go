@@ -2,7 +2,12 @@ package drain
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -101,5 +106,137 @@ func (l *Loop) resolveKindElsewhere(ctx context.Context, candidate Candidate) er
 			return err
 		}
 		return endItemUnfinishedRunsInTx(ctx, tx, candidate.ItemID, candidate.RunID, l.cfg.Now().UTC())
+	})
+}
+
+// preflightTrunkBeforeDispatch runs a cheap read-only trunk/doc-status preflight before
+// staging a worktree or spawning a worker on a non-fixer item. Returning proceed=false
+// means the item is already terminal or its target document/companion plan is already
+// settled on trunk (and has been transitioned to resolved-elsewhere), so no worker runs.
+func (l *Loop) preflightTrunkBeforeDispatch(ctx context.Context, d Decision, baseSHA string) (bool, error) {
+	if d.ItemID == "" || l.cfg.Store == "" || l.nonLanding || evaluatorNode(d) {
+		return true, nil
+	}
+	if d.BlockConflict != nil || d.SplitCall != nil || d.RewriteCall != nil || d.FilingRead || len(d.LeftUndone) > 0 {
+		return true, nil
+	}
+	var (
+		finished     bool
+		kind         string
+		intakeSource string
+		seat         string
+		designDoc    string
+		bodyRef      string
+	)
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		var state string
+		if err := r.QueryRow(
+			`SELECT state, COALESCE(kind, ''), COALESCE(intake_source, ''), COALESCE(seat, ''), COALESCE(design_doc, ''), COALESCE(body_ref, '')
+			   FROM items WHERE item_id = ?`,
+			d.ItemID,
+		).Scan(&state, &kind, &intakeSource, &seat, &designDoc, &bodyRef); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				finished = true
+				return nil
+			}
+			return err
+		}
+		if finishedState(declared.Parsed, state) {
+			finished = true
+		}
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if finished {
+		return false, nil
+	}
+	if l.cfg.Root == "" {
+		return true, nil
+	}
+	nodeID := ""
+	if d.RunRequest != nil {
+		nodeID = d.RunRequest.NodeID
+	}
+	if seat == "" {
+		seat = d.Seat
+	}
+	if kind == "" {
+		kind = d.Kind
+	}
+	if intakeSource == "" {
+		intakeSource = d.IntakeSource
+	}
+	readDoc := func(relPath string) (string, bool) {
+		if baseSHA != "" {
+			if out, err := l.git(ctx, l.cfg.Root, "show", baseSHA+":"+relPath); err == nil {
+				return out, true
+			}
+		}
+		raw, err := os.ReadFile(filepath.Join(l.cfg.Root, filepath.FromSlash(relPath)))
+		if err != nil {
+			return "", false
+		}
+		return string(raw), true
+	}
+	outcome := docintake.EvaluateTrunkPreflight(docintake.TrunkPreflightInput{
+		ItemID:           d.ItemID,
+		Kind:             kind,
+		IntakeSource:     intakeSource,
+		Seat:             seat,
+		NodeID:           nodeID,
+		DesignDoc:        designDoc,
+		BodyRef:          bodyRef,
+		IsComment:        item.IsCommentItem(d.ItemID),
+		HasBlockConflict: d.BlockConflict != nil,
+	}, readDoc)
+	if !outcome.Resolved {
+		return true, nil
+	}
+	l.reportf("loop: pre-dispatch trunk preflight resolved %s (%s): resolving it elsewhere\n", d.ItemID, outcome.Reason)
+	runID := ""
+	if d.RunRequest != nil {
+		runID = d.RunRequest.RunID
+	}
+	if err := l.resolvePreflightElsewhere(ctx, d.ItemID, runID, baseSHA, outcome.Reason); err != nil {
+		var termErr *itemTerminalError
+		if errors.As(err, &termErr) {
+			return false, nil
+		}
+		return false, err
+	}
+	return false, nil
+}
+
+func (l *Loop) resolvePreflightElsewhere(ctx context.Context, itemID, runID, baseSHA, reason string) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), itemID, StateResolvedElsewhere); err != nil {
+			return err
+		}
+		via := "commit:" + baseSHA
+		if baseSHA == "" {
+			via = "item:" + itemID
+		}
+		_, err := item.SetStateWithReceipt(ctx, tx, itemID, StateResolvedElsewhere, l.cfg.Now().UTC(), item.MoveReceipt{
+			ResolvesVia: via,
+			Reason:      "pre-dispatch trunk preflight: " + reason,
+			By:          Utility,
+		})
+		if rejection, ok := item.RejectionOf(err); ok && rejection.Rule == "already-landed" {
+			_, err = item.SetState(ctx, tx, itemID, StateLanded, l.cfg.Now().UTC())
+		}
+		if err != nil {
+			return err
+		}
+		return endItemUnfinishedRunsInTx(ctx, tx, itemID, runID, l.cfg.Now().UTC())
 	})
 }

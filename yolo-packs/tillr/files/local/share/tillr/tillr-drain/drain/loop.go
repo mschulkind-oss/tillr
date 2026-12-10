@@ -2575,6 +2575,19 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			if checkedTip != "" {
 				baseSHA = checkedTip
 			}
+		} else {
+			proceed, preErr := l.preflightTrunkBeforeDispatch(ctx, decision, baseSHA)
+			if preErr != nil {
+				endPrepare()
+				if holdErr := failStage("pre-dispatch trunk preflight", preErr); holdErr != nil {
+					return nil, holdErr
+				}
+				continue
+			}
+			if !proceed {
+				endPrepare()
+				continue
+			}
 		}
 		var endingCapability string
 		if request.Backend != "command" && len(request.Command) > 0 {

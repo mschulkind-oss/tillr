@@ -26,17 +26,22 @@ const ConflictAfterRestartPrefix = "Conflict after restart:"
 // Default per-item retry circuit breaker ceilings per item generation (OQ-QB5).
 const (
 	DefaultCircuitBreakerMaxFailedAttempts       = 4
+	DefaultCircuitBreakerMaxTotalAttempts        = 5
+	DefaultCircuitBreakerMaxPingPongCycles       = 2
 	DefaultCircuitBreakerMaxTokens         int64 = 15_000_000
 )
 
 // CircuitBreakerAttempt is one terminal run attempt of an item, in chronological order.
 type CircuitBreakerAttempt struct {
 	RunID      string
+	Attempt    int
+	Seat       string
 	StartedAt  int64 // Unix milliseconds UTC
 	FinishedAt int64 // Unix milliseconds UTC
 	EventSeq   int64
 	Tokens     int64
 	Failed     bool
+	Acquitted  bool
 }
 
 // CircuitBreakerReset marks the latest generation boundary for an item: an explicit
@@ -51,11 +56,15 @@ type CircuitBreakerReset struct {
 type CircuitBreakerState struct {
 	ItemID            string
 	FailedAttempts    int
+	TotalAttempts     int
+	PingPongCycles    int
 	CumulativeTokens  int64
 	MaxFailedAttempts int
+	MaxTotalAttempts  int
+	MaxPingPongCycles int
 	MaxTokens         int64
 	Tripped           bool
-	TrippedBy         string // "attempts", "tokens", or "attempts+tokens"
+	TrippedBy         string // combination of "attempts", "non-converging", "ping-pong", "tokens"
 	Reset             CircuitBreakerReset
 }
 
@@ -64,8 +73,22 @@ func (s CircuitBreakerState) Reason() string {
 	if !s.Tripped {
 		return ""
 	}
-	return fmt.Sprintf("%s: %d failed attempts, %d tokens in generation (ceiling: %d attempts / %d tokens)",
-		drainmodel.ReasonRetryCircuitBreaker, s.FailedAttempts, s.CumulativeTokens, s.MaxFailedAttempts, s.MaxTokens)
+	var details []string
+	if s.PingPongCycles >= s.MaxPingPongCycles && s.MaxPingPongCycles > 0 {
+		details = append(details, fmt.Sprintf("%d design/review ping-pong cycles without progress (ceiling: %d)", s.PingPongCycles, s.MaxPingPongCycles))
+	}
+	if s.TotalAttempts >= s.MaxTotalAttempts && s.MaxTotalAttempts > 0 && s.FailedAttempts < s.MaxFailedAttempts {
+		details = append(details, fmt.Sprintf("%d non-converging attempts in generation (ceiling: %d)", s.TotalAttempts, s.MaxTotalAttempts))
+	}
+	if len(details) > 0 && s.FailedAttempts < s.MaxFailedAttempts && s.CumulativeTokens < s.MaxTokens {
+		return fmt.Sprintf("%s: %s", drainmodel.ReasonRetryCircuitBreaker, strings.Join(details, "; "))
+	}
+	base := fmt.Sprintf("%d failed attempts, %d tokens in generation (ceiling: %d attempts / %d tokens)",
+		s.FailedAttempts, s.CumulativeTokens, s.MaxFailedAttempts, s.MaxTokens)
+	if len(details) > 0 {
+		return fmt.Sprintf("%s: %s; %s", drainmodel.ReasonRetryCircuitBreaker, strings.Join(details, "; "), base)
+	}
+	return fmt.Sprintf("%s: %s", drainmodel.ReasonRetryCircuitBreaker, base)
 }
 
 // EvaluateCircuitBreaker computes whether itemID has tripped the per-item retry circuit
@@ -77,9 +100,16 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	if maxTokens <= 0 {
 		maxTokens = DefaultCircuitBreakerMaxTokens
 	}
+	maxTotalAttempts := DefaultCircuitBreakerMaxTotalAttempts
+	if maxAttempts > maxTotalAttempts {
+		maxTotalAttempts = maxAttempts
+	}
+	maxPingPongCycles := DefaultCircuitBreakerMaxPingPongCycles
 	st := CircuitBreakerState{
 		ItemID:            itemID,
 		MaxFailedAttempts: maxAttempts,
+		MaxTotalAttempts:  maxTotalAttempts,
+		MaxPingPongCycles: maxPingPongCycles,
 		MaxTokens:         maxTokens,
 		Reset:             reset,
 	}
@@ -91,6 +121,10 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			}
 		}
 	}
+	seenAttempts := map[int]bool{}
+	unnumberedAttempts := 0
+	var lastPingPongSeat string
+	var pingPongAlternations int
 	for i, a := range attempts {
 		if supersededIdx >= 0 && i <= supersededIdx {
 			continue
@@ -109,22 +143,55 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 		if a.Tokens > 0 {
 			st.CumulativeTokens += a.Tokens
 		}
+		if a.Acquitted {
+			continue
+		}
 		if a.Failed {
 			st.FailedAttempts++
 		}
+		if a.Attempt > 0 {
+			seenAttempts[a.Attempt] = true
+		} else {
+			unnumberedAttempts++
+		}
+		seat := strings.ToLower(strings.TrimSpace(a.Seat))
+		switch seat {
+		case "design", "review":
+			if lastPingPongSeat != "" && seat != lastPingPongSeat {
+				pingPongAlternations++
+			}
+			lastPingPongSeat = seat
+		case "":
+			// Unknown seat does not break an active ping-pong streak.
+		default:
+			// Forward progress to another seat resets the ping-pong streak.
+			lastPingPongSeat = ""
+			pingPongAlternations = 0
+		}
+	}
+	st.TotalAttempts = len(seenAttempts) + unnumberedAttempts
+	if pingPongAlternations > 0 {
+		st.PingPongCycles = (pingPongAlternations + 1) / 2
 	}
 	byAttempts := st.FailedAttempts >= maxAttempts
+	byTotal := st.TotalAttempts >= maxTotalAttempts
+	byPingPong := st.PingPongCycles >= maxPingPongCycles
 	byTokens := st.CumulativeTokens >= maxTokens
-	switch {
-	case byAttempts && byTokens:
+	var reasons []string
+	if byAttempts {
+		reasons = append(reasons, "attempts")
+	} else if byTotal {
+		reasons = append(reasons, "non-converging")
+	}
+	if byPingPong {
+		reasons = append(reasons, "ping-pong")
+	}
+	if byTokens {
+		reasons = append(reasons, "tokens")
+	}
+	if len(reasons) > 0 {
 		st.Tripped = true
-		st.TrippedBy = "attempts+tokens"
-	case byAttempts:
-		st.Tripped = true
-		st.TrippedBy = "attempts"
-	case byTokens:
-		st.Tripped = true
-		st.TrippedBy = "tokens"
+		st.TrippedBy = strings.Join(reasons, "+")
 	}
 	return st
 }
@@ -446,21 +513,93 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		dRows.Close()
 	}
 
+	// 2b. Read node_runs and seat_dispatches metadata for attempt numbers and seats.
+	type nodeRunMeta struct {
+		attempt int
+		seat    string
+		nodeID  string
+	}
+	nodeMeta := map[string]nodeRunMeta{}
+	if hasNodeRuns, err := TableExists(r, "node_runs"); err == nil && hasNodeRuns && len(runIDs) > 0 {
+		runIDsJSON, err := json.Marshal(runIDs)
+		if err != nil {
+			return nil, err
+		}
+		nRows, err := r.Query(
+			`SELECT run_id, attempt, COALESCE(seat, ''), COALESCE(node_id, '')
+			   FROM node_runs
+			  WHERE run_id IN (SELECT value FROM json_each(?))`,
+			string(runIDsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for nRows.Next() {
+			var rid string
+			var m nodeRunMeta
+			if err := nRows.Scan(&rid, &m.attempt, &m.seat, &m.nodeID); err != nil {
+				nRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			nodeMeta[rid] = m
+		}
+		if err := nRows.Err(); err != nil {
+			nRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		nRows.Close()
+	}
+
+	dispatchSeat := map[string]string{}
+	if hasSeatDispatches, err := TableExists(r, "seat_dispatches"); err == nil && hasSeatDispatches && len(runIDs) > 0 {
+		runIDsJSON, err := json.Marshal(runIDs)
+		if err != nil {
+			return nil, err
+		}
+		sRows, err := r.Query(
+			`SELECT run_id, COALESCE(seat, '')
+			   FROM seat_dispatches
+			  WHERE run_id IN (SELECT value FROM json_each(?))`,
+			string(runIDsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for sRows.Next() {
+			var rid, seat string
+			if err := sRows.Scan(&rid, &seat); err != nil {
+				sRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			if seat != "" {
+				dispatchSeat[rid] = seat
+			}
+		}
+		if err := sRows.Err(); err != nil {
+			sRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		sRows.Close()
+	}
+
 	// 4. Assemble attempts per item and evaluate.
 	byItem := map[string][]CircuitBreakerAttempt{}
 	for _, rr := range allRuns {
 		step := refusalStep[rr.runID]
 		failed := false
+		acquitted := false
 		switch {
 		case step == "trunk-already-red":
 			// Acquitted because trunk was already red; do not charge the item's attempt budget.
 			failed = false
+			acquitted = true
 		case strings.TrimSpace(rr.endCause.String) == run.EndSignal ||
 			strings.TrimSpace(rr.endCause.String) == run.EndLeaseReclaimed ||
 			strings.TrimSpace(rr.endCause.String) == run.EndRestart ||
 			(strings.TrimSpace(rr.endCause.String) == "" && rr.exitCode.Valid && (rr.exitCode.Int64 == 130 || rr.exitCode.Int64 == 143)):
 			// Interrupted by signal, restart, or lease reclaim; do not charge the item's failure budget.
 			failed = false
+			acquitted = true
 		case step != "":
 			failed = true
 		case gateFailed[rr.runID]:
@@ -481,13 +620,28 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		if rr.tokens.Valid {
 			tokens = rr.tokens.Int64
 		}
+		nm := nodeMeta[rr.runID]
+		attemptNum := nm.attempt
+		if attemptNum <= 0 {
+			attemptNum = drainmodel.AttemptFromRunID(rr.itemID, rr.runID)
+		}
+		seat := dispatchSeat[rr.runID]
+		if seat == "" {
+			seat = nm.seat
+		}
+		if seat == "" {
+			seat = nm.nodeID
+		}
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
 			RunID:      rr.runID,
+			Attempt:    attemptNum,
+			Seat:       seat,
 			StartedAt:  rr.startedAt,
 			FinishedAt: rr.finishedAt,
 			EventSeq:   rr.eventSeq,
 			Tokens:     tokens,
 			Failed:     failed,
+			Acquitted:  acquitted,
 		})
 	}
 	for _, id := range itemIDs {

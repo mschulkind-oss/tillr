@@ -279,3 +279,202 @@ func TestReadCircuitBreakerStatesRequestAmendmentsRFC3339Nano(t *testing.T) {
 		t.Fatalf("item-amend-rfc3339 after post-amendment run = %+v, want 1 failed attempt and 250000 tokens", stItem)
 	}
 }
+
+func TestCircuitBreakerPingPongAndNonConvergingAttempts(t *testing.T) {
+	t.Parallel()
+
+	// 1. One design/review cycle does not trip.
+	oneCycle := []CircuitBreakerAttempt{
+		{RunID: "run-p-a1-n1", Attempt: 1, Seat: "design", StartedAt: 100},
+		{RunID: "run-p-a1-n2", Attempt: 1, Seat: "review", StartedAt: 200},
+		{RunID: "run-p-a2-n1", Attempt: 2, Seat: "design", StartedAt: 300},
+	}
+	st := EvaluateCircuitBreaker("item-p", oneCycle, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.PingPongCycles != 1 {
+		t.Fatalf("1.5 ping-pong cycles: got %+v, want PingPongCycles=1 and not tripped", st)
+	}
+
+	// 2. Completing the 2nd design/review cycle trips the circuit breaker.
+	twoCycles := append(oneCycle, CircuitBreakerAttempt{RunID: "run-p-a2-n2", Attempt: 2, Seat: "review", StartedAt: 400})
+	st = EvaluateCircuitBreaker("item-p", twoCycles, CircuitBreakerReset{}, 0, 0)
+	if !st.Tripped || st.TrippedBy != "ping-pong" || st.PingPongCycles != 2 {
+		t.Fatalf("2 ping-pong cycles: got %+v, want tripped by ping-pong with PingPongCycles=2", st)
+	}
+	if !strings.HasPrefix(st.Reason(), drainmodel.ReasonRetryCircuitBreaker+":") || !strings.Contains(st.Reason(), "ping-pong") {
+		t.Fatalf("ping-pong Reason() = %q, want retry-circuit-breaker with ping-pong detail", st.Reason())
+	}
+
+	// 3. Forward progress on another seat (build) resets the ping-pong streak.
+	withProgress := []CircuitBreakerAttempt{
+		{RunID: "run-q-a1-n1", Attempt: 1, Seat: "design", StartedAt: 100},
+		{RunID: "run-q-a1-n2", Attempt: 1, Seat: "review", StartedAt: 200},
+		{RunID: "run-q-a1-n3", Attempt: 1, Seat: "build", StartedAt: 300},
+		{RunID: "run-q-a2-n1", Attempt: 2, Seat: "design", StartedAt: 400},
+		{RunID: "run-q-a2-n2", Attempt: 2, Seat: "review", StartedAt: 500},
+	}
+	st = EvaluateCircuitBreaker("item-q", withProgress, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.PingPongCycles != 1 {
+		t.Fatalf("ping-pong with build progress: got %+v, want PingPongCycles=1 and not tripped", st)
+	}
+
+	// 4. Multiple workflow nodes in one attempt count as 1 total attempt and do not trip.
+	singleAttemptNodes := []CircuitBreakerAttempt{
+		{RunID: "run-w-a1-n1", Attempt: 1, Seat: "plan", StartedAt: 100},
+		{RunID: "run-w-a1-n2", Attempt: 1, Seat: "scout", StartedAt: 200},
+		{RunID: "run-w-a1-n3", Attempt: 1, Seat: "build", StartedAt: 300},
+		{RunID: "run-w-a1-n4", Attempt: 1, Seat: "review", StartedAt: 400},
+		{RunID: "run-w-a1-n5", Attempt: 1, Seat: "verify", StartedAt: 500},
+		{RunID: "run-w-a1-n6", Attempt: 1, Seat: "audit", StartedAt: 600},
+	}
+	st = EvaluateCircuitBreaker("item-w", singleAttemptNodes, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.TotalAttempts != 1 {
+		t.Fatalf("6 nodes in attempt 1: got %+v, want TotalAttempts=1 and not tripped", st)
+	}
+
+	// 5. Five exit-0 non-converging attempts (a1..a5) trip even with 0 failed attempts.
+	var nonConverging []CircuitBreakerAttempt
+	for i := 1; i <= 4; i++ {
+		nonConverging = append(nonConverging, CircuitBreakerAttempt{
+			RunID: "run-nc-a" + string(rune('0'+i)), Attempt: i, Seat: "plan", StartedAt: int64(i * 100),
+		})
+	}
+	st = EvaluateCircuitBreaker("item-nc", nonConverging, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.TotalAttempts != 4 {
+		t.Fatalf("4 non-converging attempts: got %+v, want TotalAttempts=4 and not tripped", st)
+	}
+	nonConverging = append(nonConverging, CircuitBreakerAttempt{
+		RunID: "run-nc-a5", Attempt: 5, Seat: "plan", StartedAt: 500,
+	})
+	st = EvaluateCircuitBreaker("item-nc", nonConverging, CircuitBreakerReset{}, 0, 0)
+	if !st.Tripped || st.TrippedBy != "non-converging" || st.TotalAttempts != 5 {
+		t.Fatalf("5 non-converging attempts: got %+v, want tripped by non-converging", st)
+	}
+	if !strings.HasPrefix(st.Reason(), drainmodel.ReasonRetryCircuitBreaker+":") || !strings.Contains(st.Reason(), "non-converging") {
+		t.Fatalf("non-converging Reason() = %q, want retry-circuit-breaker with non-converging detail", st.Reason())
+	}
+
+	// 6. Acquitted attempts do not count toward non-converging or ping-pong ceilings.
+	var acquitted []CircuitBreakerAttempt
+	for i := 1; i <= 6; i++ {
+		seat := "design"
+		if i%2 == 0 {
+			seat = "review"
+		}
+		acquitted = append(acquitted, CircuitBreakerAttempt{
+			RunID: "run-acq-a" + string(rune('0'+i)), Attempt: i, Seat: seat, StartedAt: int64(i * 100), Acquitted: true,
+		})
+	}
+	st = EvaluateCircuitBreaker("item-acq", acquitted, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.TotalAttempts != 0 || st.PingPongCycles != 0 {
+		t.Fatalf("acquitted runs: got %+v, want 0 total/ping-pong and not tripped", st)
+	}
+}
+
+func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS seat_dispatches (
+			ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id TEXT NOT NULL UNIQUE,
+			seat TEXT NOT NULL,
+			backend TEXT NOT NULL
+		)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS node_runs (
+			item_id TEXT NOT NULL,
+			attempt INTEGER NOT NULL,
+			node_id TEXT NOT NULL,
+			run_id TEXT NOT NULL UNIQUE,
+			outcome TEXT NOT NULL,
+			seat TEXT,
+			model TEXT,
+			quick_way INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(item_id,attempt,node_id)
+		)`); err != nil {
+			return err
+		}
+
+		// item-pingpong: design -> review -> design -> review (all exit 0, no refusal).
+		pp := []struct {
+			attempt int
+			node    string
+			seat    string
+		}{
+			{1, "design", "design"},
+			{1, "review", "review"},
+			{2, "design", "design"},
+			{2, "review", "review"},
+		}
+		for i, step := range pp {
+			rid := "run-item-pingpong-a" + string(rune('0'+step.attempt)) + "-" + step.node
+			ts := baseAt.Add(time.Duration(i+1) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+				 VALUES (?, 'item-pingpong', 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+				rid, run.StateExited, ts, ts+1000, i+1,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome, seat) VALUES ('item-pingpong', ?, ?, ?, 'passed', ?)`,
+				step.attempt, step.node, rid, step.seat,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO seat_dispatches (run_id, seat, backend) VALUES (?, ?, 'agy')`,
+				rid, step.seat,
+			); err != nil {
+				return err
+			}
+		}
+
+		// item-spin: 5 exit-0 plan attempts a1..a5 without landing.
+		for i := 1; i <= 5; i++ {
+			rid := "run-item-spin-a" + string(rune('0'+i))
+			ts := baseAt.Add(time.Duration(i+10) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+				 VALUES (?, 'item-spin', 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+				rid, run.StateExited, ts, ts+1000, i+10,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO seat_dispatches (run_id, seat, backend) VALUES (?, 'plan', 'agy')`,
+				rid,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-pingpong", "item-spin"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !got["item-pingpong"].Tripped || got["item-pingpong"].TrippedBy != "ping-pong" || got["item-pingpong"].PingPongCycles != 2 {
+		t.Fatalf("item-pingpong = %+v, want tripped by ping-pong (2 cycles)", got["item-pingpong"])
+	}
+	if !got["item-spin"].Tripped || got["item-spin"].TrippedBy != "non-converging" || got["item-spin"].TotalAttempts != 5 {
+		t.Fatalf("item-spin = %+v, want tripped by non-converging (5 attempts)", got["item-spin"])
+	}
+}
