@@ -614,7 +614,81 @@ func TestLoopAndRetryHelpDocumentImplementedDefaults(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("retry --help exited %d: %s", code, out)
 	}
-	if !strings.Contains(string(out), "with --re-gate, default <root>/.tillr/state.db") {
-		t.Errorf("retry --help missing --re-gate store default:\n%s", out)
+	if !strings.Contains(string(out), "(default <root>/.tillr/state.db)") {
+		t.Errorf("retry --help missing store default:\n%s", out)
+	}
+}
+
+func TestRetryAcceptsRootWithoutStore(t *testing.T) {
+	root := t.TempDir()
+	defaultStore := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(defaultStore), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, err := store.InitFixture(ctx, defaultStore)
+	if err != nil {
+		t.Fatalf("opening fixture store: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"kind": "fixture.seed",
+		"payload": map[string]any{"records": rawRecords([]string{
+			itemRecord("item_042", "in-queue"),
+			envelope("run.record", "run-1", map[string]any{
+				"run_id":      "run-1",
+				"item_id":     "item_042",
+				"lane_id":     "lane-1",
+				"backend":     "pi",
+				"state":       "exited",
+				"exit_code":   2,
+				"started_at":  "2026-11-10T00:00:00Z",
+				"finished_at": "2026-11-10T00:01:00Z",
+			}),
+		})},
+	})
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Seed(ctx, raw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, out := invoke(t, "retry",
+		"--root", root,
+		"--item", "item_042",
+		"--run", "run-1",
+		"--by", "operator",
+		"--why", "retrying with --root",
+		"--now", "2026-11-10T00:02:00Z",
+	)
+	if code != 0 {
+		t.Fatalf("retry with --root (without --store) exited %d: %s", code, out)
+	}
+	var got struct {
+		Kind    string `json:"kind"`
+		Payload struct {
+			ItemID          string `json:"item_id"`
+			SupersedesRunID string `json:"supersedes_run_id"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decoding retry record: %v\n%s", err, out)
+	}
+	if got.Kind != "drain.retry" || got.Payload.ItemID != "item_042" || got.Payload.SupersedesRunID != "run-1" {
+		t.Fatalf("unexpected retry record: %+v", got)
+	}
+
+	// Explicit empty --root without --store still returns usage error.
+	if code, out := invoke(t, "retry",
+		"--root", "",
+		"--item", "item_042",
+		"--run", "run-1",
+		"--by", "operator",
+		"--why", "missing store and root",
+	); code != 2 || !strings.Contains(string(out), "--store") {
+		t.Fatalf("retry with empty --root and no --store: code=%d out=%s", code, out)
 	}
 }

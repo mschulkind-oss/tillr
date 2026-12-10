@@ -110,7 +110,7 @@ func TestStateFlagNotStored(t *testing.T) {
 		{"queued", []string{"--by", "reviewer"}, "--by"},
 		{"queued", []string{"--resolves-via", "doc:a.md"}, "--resolves-via"},
 		{"confirmed", []string{"--waiter", "owner"}, "--waiter"},
-		{"waiting", []string{"--waiter", "owner", "--reason", "waiting", "--by", "reviewer"}, "--by"},
+		{"waiting", []string{"--waiter", "owner", "--reason", "waiting", "--resolves-via", "doc:a.md"}, "--resolves-via"},
 	} {
 		t.Run(tc.target+tc.flag+strings.Join(tc.flags, ""), func(t *testing.T) {
 			db := findingsStore(t)
@@ -151,6 +151,57 @@ func TestStateReadyMoveRefusesReason(t *testing.T) {
 			t.Fatal("refusal moved item")
 		}
 	}
+}
+
+func TestBlockedStateRecordsByAndReason(t *testing.T) {
+	t.Run("default definition in-queue to blocked", func(t *testing.T) {
+		db := filepath.Join(scratch(t, "blocked-by-git"), "state.db")
+		p := base("item-held", "held work")
+		p.State = "in-queue"
+		if code, out := apply(t, db, envelope(t, "item.record", p.ItemID, p)); code != 0 {
+			t.Fatalf("seed: %d %s", code, out)
+		}
+		code, out := findingState(t, db, p.ItemID, "blocked", "--waiter", "owner", "--reason", "needs approval", "--by", "operator")
+		if code != 0 {
+			t.Fatalf("block with --by: %d %s", code, out)
+		}
+		if stateRow(t, db, p.ItemID) != "blocked" {
+			t.Fatalf("state = %q, want blocked", stateRow(t, db, p.ItemID))
+		}
+		ev := latestItemPayload(t, db, p.ItemID)
+		for k, want := range map[string]string{
+			"state":            "blocked",
+			"lifecycle_action": "block",
+			"lifecycle_by":     "operator",
+			"lifecycle_reason": "needs approval",
+		} {
+			if ev[k] != want {
+				t.Fatalf("event %s=%v, want %q (event=%v)", k, ev[k], want, ev)
+			}
+		}
+		code, out = run(t, "show", "--store", db, "--item", p.ItemID)
+		if code != 0 {
+			t.Fatalf("show: %d %s", code, out)
+		}
+		shown := receiptPayload(t, out)
+		for _, k := range []string{"lifecycle_reason", "lifecycle_by"} {
+			if _, ok := shown[k]; ok {
+				t.Fatalf("block wrote finished-state column %s: %s", k, out)
+			}
+		}
+	})
+
+	t.Run("custom definition queued to waiting", func(t *testing.T) {
+		db := findingsStore(t)
+		findingsItem(t, db, "finding")
+		if code, out := findingState(t, db, "finding", "waiting", "--waiter", "owner", "--reason", "needs review", "--by", "reviewer"); code != 0 {
+			t.Fatalf("block with --by: %d %s", code, out)
+		}
+		ev := latestItemPayload(t, db, "finding")
+		if ev["lifecycle_action"] != "block" || ev["lifecycle_by"] != "reviewer" || ev["lifecycle_reason"] != "needs review" {
+			t.Fatalf("event=%v", ev)
+		}
+	})
 }
 
 func TestBlockedReleaseRecordsByAndReason(t *testing.T) {

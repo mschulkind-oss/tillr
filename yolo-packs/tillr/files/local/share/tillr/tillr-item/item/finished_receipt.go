@@ -23,7 +23,7 @@ func checkStateReceipt(r *store.Reader, lc definition.Lifecycle, id, from, to st
 		stored      bool
 	}{
 		{"reason", receipt.Reason, entering || leaving || to == lc.Blocked || releasing},
-		{"by", receipt.By, entering || leaving || releasing},
+		{"by", receipt.By, entering || leaving || to == lc.Blocked || releasing},
 		{"resolves-via", receipt.ResolvesVia, entering},
 		// Internal callers may carry waiting metadata through an unblock. Only
 		// an explicitly supplied CLI --waiter is an unused flag on that move.

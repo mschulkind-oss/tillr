@@ -221,6 +221,9 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		}
 		return env, nil
 	}
+	if state == lc.Blocked && receipt.By != "" {
+		return recordLifecycle(tx, payload, at, "block", receipt.Reason, receipt.By)
+	}
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
 	body, err := json.Marshal(payload)
 	if err != nil {

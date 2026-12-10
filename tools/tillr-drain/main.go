@@ -626,7 +626,7 @@ func onceFace(args []string) int {
 // names an item and a run in a store that already exists, and creating one to hold a claim
 // about nothing is the shape this refusal removes.
 // retryHelp is the retry face's own help, ahead of its flags.
-const retryHelp = `Usage: tillr drain retry --store <path> --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged] [--re-gate] [--root <repository>] [--lane-root <path>]
+const retryHelp = `Usage: tillr drain retry [--store <path>] --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged] [--re-gate] [--root <repository>] [--lane-root <path>]
 
 Records one operator's authorization, with who asked and why. Three forms, chosen by the run or --re-gate:
 
@@ -651,7 +651,7 @@ moves instead.
 
 func retryFace(args []string) int {
 	fs := newFlagSet("retry")
-	path := fs.String("store", "", "the store to record the authorization in (with --re-gate, default <root>/.tillr/state.db)")
+	path := fs.String("store", "", "the store to record the authorization in (default <root>/.tillr/state.db)")
 	itemID := fs.String("item", "", "the item whose run is retried")
 	runID := fs.String("run", "", "the run the retry supersedes, or the design run whose objection the owner holds")
 	by := fs.String("by", "", "who asked for the retry")
@@ -659,7 +659,7 @@ func retryFace(args []string) int {
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	acknowledge := fs.String("acknowledge", "", "the outcome the retry acknowledges: gate-failed or unjudged (default: neither)")
 	reGate := fs.Bool("re-gate", false, "gate the refused candidate's same head again without a worker run")
-	root := fs.String("root", ".", "the repository holding the lane (used with --re-gate)")
+	root := fs.String("root", ".", "the repository holding the store and lane")
 	laneRoot := fs.String("lane-root", "", "the lanes directory (used with --re-gate; default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
 	fs.Usage = func() {
@@ -669,11 +669,11 @@ func retryFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *reGate && *path == "" && *root != "" {
+	if *path == "" && *root != "" {
 		*path = filepath.Join(*root, ".tillr", "state.db")
 	}
 	if *path == "" || *itemID == "" || *runID == "" || *by == "" || *why == "" {
-		return fail(drain.Usagef("retry needs --store <path>, --item <id>, --run <id>, --by <who> and --why <reason>"))
+		return fail(drain.Usagef("retry needs --store <path> (or --root <repository>), --item <id>, --run <id>, --by <who> and --why <reason>"))
 	}
 	kind, err := handaction.Parse(*handAction)
 	if err != nil {
