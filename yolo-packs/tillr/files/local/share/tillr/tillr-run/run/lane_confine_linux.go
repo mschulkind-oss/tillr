@@ -145,19 +145,30 @@ func superviseNSTarget(path string, argv []string, env []string, dir string, sta
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 16)
 	signal.Notify(sigs)
+	defer signal.Stop(sigs)
+	chld := make(chan os.Signal, 1)
+	signal.Notify(chld, syscall.SIGCHLD)
+	defer signal.Stop(chld)
 	if err := cmd.Start(); err != nil {
 		if statusFile != nil {
 			_, _ = fmt.Fprintf(statusFile, "err:%s\n", strings.ReplaceAll(err.Error(), "\n", " "))
 		}
 		return 127, err
 	}
+	targetPID := cmd.Process.Pid
 	if statusFile != nil {
 		_, _ = fmt.Fprintln(statusFile, "ok")
 	}
 	done := make(chan struct{})
+	reaperDone := make(chan struct{})
 	go func() {
+		defer close(reaperDone)
+		skipTarget := func(pid int) bool { return pid == targetPID }
+		reapUnownedZombies(skipTarget)
 		for {
 			select {
+			case <-chld:
+				reapUnownedZombies(skipTarget)
 			case s := <-sigs:
 				if sig, ok := s.(syscall.Signal); ok && sig != syscall.SIGCHLD && sig != syscall.SIGURG && sig != syscall.SIGPIPE {
 					_ = cmd.Process.Signal(sig)
@@ -169,6 +180,7 @@ func superviseNSTarget(path string, argv []string, env []string, dir string, sta
 	}()
 	err := cmd.Wait()
 	close(done)
+	<-reaperDone
 	// Everything else in the namespace dies with PID 1; reap what is already a zombie.
 	for {
 		var ws syscall.WaitStatus

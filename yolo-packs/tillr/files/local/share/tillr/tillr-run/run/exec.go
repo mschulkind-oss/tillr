@@ -843,7 +843,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		initialHead = readWorktreeHead(workDir)
 	}
 	mark.preExisting = snapshotSelfChildren()
-	startErr := cmd.Start()
+	releaseReaper, startErr := startSubreaperCmd(cmd, mark.preExisting)
 	if startErr == nil && nsStatus != nil {
 		if err := nsStatus.waitStart(); err != nil {
 			if errors.Is(err, errNSStatusClosed) && runCtx.Err() != nil {
@@ -852,11 +852,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 				// through to the normal wait path and record the signalled end.
 			} else {
 				_ = cmd.Wait()
+				releaseReaper()
 				startErr = err
 			}
 		}
 	}
 	if startErr != nil {
+		releaseReaper()
 		if nsStatus != nil {
 			nsStatus.close()
 		}
@@ -887,6 +889,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if nsStatus != nil {
 		defer nsStatus.close()
 	}
+	defer releaseReaper()
 	var note string
 	startedAt := time.Now().UTC()
 	monitor := &settledMonitor{
@@ -923,6 +926,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, cleanupErr
 	}
+	releaseReaper()
 	finishedAt := time.Now().UTC()
 	logFile.Close()
 	// The adapter's last line can arrive after the final sample; read it now.
