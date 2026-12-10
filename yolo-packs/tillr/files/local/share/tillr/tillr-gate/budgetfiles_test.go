@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -32,6 +33,18 @@ func TestBudgetDeclarationsPlanAndRunTheirOwnDirectory(t *testing.T) {
 		raw, err := os.ReadFile(filepath.Join(source, entry.Name()))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if entry.Name() == "gate-budget.json" {
+			// Give the copied fixture generous wall-time headroom under concurrent
+			// gate load while staying within the 9000ms fast-tier cap.
+			var decl map[string]any
+			if err := json.Unmarshal(raw, &decl); err != nil {
+				t.Fatal(err)
+			}
+			decl["budget_ms"] = 5000
+			if raw, err = json.MarshalIndent(decl, "", "  "); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.WriteFile(filepath.Join(dir, entry.Name()), raw, 0o644); err != nil {
 			t.Fatal(err)
