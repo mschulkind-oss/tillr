@@ -93,3 +93,139 @@ for line in sys.stdin.buffer:
 		})
 	}
 }
+
+func TestPiCompactBySessionFileAcrossWorktrees(t *testing.T) {
+	const sid = "c7fc65d5-0ebc-4a35-8581-641cf9747625"
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	piDir := filepath.Join(wd, "backends", "pi")
+
+	makeFixture := func(t *testing.T, compactBehavior string) (slotB, transcript, journal, binDir string) {
+		t.Helper()
+		dir := scratch(t, "pi-compact-cross-wt")
+		binDir = filepath.Join(dir, "bin")
+		slotA := filepath.Join(dir, ".pool-lanes", "slot-1", "worktree")
+		slotB = filepath.Join(dir, ".pool-lanes", "slot-2", "worktree")
+		if err := os.MkdirAll(slotA, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(slotB, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		transcriptDir := filepath.Join(dir, "sessions", "--pool-lanes-slot-1-worktree--")
+		if err := os.MkdirAll(transcriptDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		transcript = filepath.Join(transcriptDir, "2026-01-01T00-00-00-000Z_"+sid+".jsonl")
+		if err := os.WriteFile(transcript, []byte("{\"type\":\"session\",\"id\":\""+sid+"\"}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		journal = filepath.Join(dir, "journal.json")
+		if err := os.WriteFile(journal, []byte(`{"session_id":"`+sid+`","transcript":"`+transcript+`","offset":0}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Fake pi mirrors real Pi's cross-project behavior: passing bare UUID from slot-2
+		// aborts before answering get_state, while passing the exact transcript path opens
+		// the session in place.
+		writeExecutable(t, filepath.Join(binDir, "pi"), `#!/usr/bin/env python3
+import json, os, sys
+target = sys.argv[sys.argv.index('--session') + 1]
+if target == '`+sid+`' and os.getcwd() != '`+slotA+`':
+    sys.stderr.write("Session found in different project: `+slotA+`\nFork this session into current directory? [y/N] Aborted.\n")
+    sys.exit(0)
+assert target == '`+transcript+`', f"unexpected target {target}"
+for line in sys.stdin.buffer:
+    c = json.loads(line)
+    if c['type'] == 'get_state':
+        data = {'sessionId': '`+sid+`', 'sessionFile': '`+transcript+`'}
+        print(json.dumps({'type': 'response', 'id': c['id'], 'success': True, 'data': data}), flush=True)
+    elif c['type'] == 'compact':
+        if '`+compactBehavior+`' == 'fail':
+            print(json.dumps({'type': 'response', 'id': c['id'], 'success': False, 'error': 'provider error'}), flush=True)
+        else:
+            data = {'tokensBefore': 60000, 'estimatedTokensAfter': 18000, 'usage': {'totalTokens': 900, 'cost': {'total': 0.09}}}
+            print(json.dumps({'type': 'response', 'id': c['id'], 'success': True, 'data': data}), flush=True)
+`)
+		return slotB, transcript, journal, binDir
+	}
+
+	t.Run("session-file succeeds from different pooled worktree", func(t *testing.T) {
+		slotB, transcript, journal, binDir := makeFixture(t, "ok")
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact",
+			"--backend", "pi-designer",
+			"--model", "fixture-model",
+			"--effort", "medium",
+			"--session-id", sid,
+			"--session-file", transcript,
+			"--pi-dir", piDir,
+		)
+		cmd.Dir = slotB
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_COMPACTION_JOURNAL="+journal,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("pi-compact failed: %v\n%s", err, out)
+		}
+		var receipt struct {
+			Before int `json:"tokens_before"`
+			After  int `json:"tokens_after"`
+		}
+		if err := json.Unmarshal(out, &receipt); err != nil {
+			t.Fatalf("unmarshal receipt %q: %v", out, err)
+		}
+		if receipt.Before != 60000 || receipt.After != 18000 {
+			t.Fatalf("unexpected receipt: %+v", receipt)
+		}
+	})
+
+	t.Run("pre-compact failure removes pre-created journal", func(t *testing.T) {
+		slotB, _, journal, binDir := makeFixture(t, "ok")
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact",
+			"--backend", "pi-designer",
+			"--model", "fixture-model",
+			"--effort", "medium",
+			"--session-id", sid,
+			"--pi-dir", piDir,
+		)
+		cmd.Dir = slotB
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_COMPACTION_JOURNAL="+journal,
+		)
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected failure when bare session-id used from different worktree, got: %s", out)
+		}
+		if _, err := os.Stat(journal); !os.IsNotExist(err) {
+			t.Fatalf("expected pre-compact failure to clean up journal, stat err=%v", err)
+		}
+	})
+
+	t.Run("in-flight compact failure preserves journal", func(t *testing.T) {
+		slotB, transcript, journal, binDir := makeFixture(t, "fail")
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact",
+			"--backend", "pi-designer",
+			"--model", "fixture-model",
+			"--effort", "medium",
+			"--session-id", sid,
+			"--session-file", transcript,
+			"--pi-dir", piDir,
+		)
+		cmd.Dir = slotB
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_COMPACTION_JOURNAL="+journal,
+		)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "provider error") {
+			t.Fatalf("expected provider error, got err=%v out=%s", err, out)
+		}
+		if _, err := os.Stat(journal); err != nil {
+			t.Fatalf("expected in-flight compact failure to preserve journal, stat err=%v", err)
+		}
+	})
+}

@@ -155,6 +155,9 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 			args = append(args, "--pi-dir", filepath.Dir(d.RunRequest.Command[0]))
 		}
 		args = append(args, "--session-id", d.DesignerSessionID)
+		if len(compactPrefix) > 0 && compactPrefix[0] == "pi-compact" && previous.Transcript != "" {
+			args = append(args, "--session-file", previous.Transcript)
+		}
 		cmd := exec.CommandContext(ctx, compactBin, args...)
 		cmd.Dir = l.laneTarget(d.LaneID)
 		env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_COMPACTION_JOURNAL", "TILLR_NON_LANDING", "TILLR_REPO_ROOT", "TILLR_PI_BUILDS_DIR"),

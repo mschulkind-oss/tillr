@@ -28,9 +28,10 @@ func RunCompact(args []string, stdout, stderr io.Writer) int {
 	effort := fs.String("effort", "", "thinking effort level")
 	timeout := fs.Int("timeout", 0, "compaction timeout in seconds (0 for none)")
 	sessionID := fs.String("session-id", "", "pi session id")
+	sessionFile := fs.String("session-file", "", "exact pi session transcript path (optional; avoids cross-worktree lookup)")
 	piDirFlag := fs.String("pi-dir", "", "directory holding pi-harness.sh (default: TILLR_PI_ADAPTER_DIR, checkout, or install root)")
 	fs.Usage = func() {
-		fmt.Fprintln(stdout, "usage: tillr-run pi-compact --backend <pi|pi-*> --model <model> --session-id <id> [--effort <level>] [--timeout <sec>] [--pi-dir <dir>]")
+		fmt.Fprintln(stdout, "usage: tillr-run pi-compact --backend <pi|pi-*> --model <model> --session-id <id> [--session-file <path>] [--effort <level>] [--timeout <sec>] [--pi-dir <dir>]")
 		fs.SetOutput(stdout)
 		fs.PrintDefaults()
 	}
@@ -60,7 +61,7 @@ func RunCompact(args []string, stdout, stderr io.Writer) int {
 	}
 
 	piDir := resolvePiDir(*piDirFlag)
-	if err := runCompactExec(piDir, *model, *effort, *timeout, *sessionID, stdout, stderr); err != nil {
+	if err := runCompactExec(piDir, *model, *effort, *timeout, *sessionID, *sessionFile, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "compact: %v\n", err)
 		return 1
 	}
@@ -96,9 +97,28 @@ func resolvePiDir(explicit string) string {
 	return ""
 }
 
-func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID string, stdout, stderr io.Writer) error {
+func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID, sessionFile string, stdout, stderr io.Writer) (retErr error) {
+	journalPath := os.Getenv("TILLR_COMPACTION_JOURNAL")
+	compactDispatched := false
+	defer func() {
+		// Before request("compact") is sent, no paid compaction has been
+		// attempted; remove the pre-created journal so a startup or lookup
+		// failure does not leave a permanent "ambiguous compaction" wedge.
+		if retErr != nil && !compactDispatched && journalPath != "" {
+			_ = os.Remove(journalPath)
+		}
+	}()
+
+	sessionTarget := sessionID
+	if sessionFile != "" {
+		if _, err := os.Stat(sessionFile); err != nil {
+			return fmt.Errorf("session file %s: %w", sessionFile, err)
+		}
+		sessionTarget = sessionFile
+	}
+
 	harness := filepath.Join(piDir, "pi-harness.sh")
-	argv := []string{"--exec", "--", "--mode", "rpc", "--session", sessionID, "--model", model}
+	argv := []string{"--exec", "--", "--mode", "rpc", "--session", sessionTarget, "--model", model}
 	if effort != "" {
 		argv = append(argv, "--thinking", effort)
 	}
@@ -198,7 +218,7 @@ func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID strin
 		return errors.New("Pi opened a different session; refusing to compact")
 	}
 
-	if journalPath := os.Getenv("TILLR_COMPACTION_JOURNAL"); journalPath != "" {
+	if journalPath != "" {
 		raw, err := os.ReadFile(journalPath)
 		if err != nil {
 			return err
@@ -242,6 +262,7 @@ func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID strin
 		}
 	}
 
+	compactDispatched = true
 	result, err := request("compact")
 	if err != nil {
 		return err

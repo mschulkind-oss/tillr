@@ -200,3 +200,177 @@ func TestEnsureDesignerCompactionResolvesCommentAndNonCommentItems(t *testing.T)
 		})
 	}
 }
+
+func TestCompactDesignerAcrossPooledWorktrees(t *testing.T) {
+	const (
+		doc     = "docs/design/example.md"
+		session = "c7fc65d5-0ebc-4a35-8581-641cf9747625"
+	)
+
+	t.Run("cross-worktree session file resolves deterministically", func(t *testing.T) {
+		f, l, _ := commentFixture(t, "")
+		number := 1
+		server := stubReview(t, &number)
+		defer server.Close()
+		id := takeFixtureComment(t, f, server.URL)
+
+		dir := t.TempDir()
+		runPi := filepath.Join(dir, "run-pi")
+		writeForkFile(t, runPi, "#!/bin/sh\n")
+		if err := os.Chmod(runPi, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate a transcript originally created under pool slot A, while the
+		// current dispatch runs in a different worktree (desk-example / slot B).
+		slotATranscript := filepath.Join(dir, "sessions", "--pool-lanes-slot-1-worktree--", "2026-01-01T00-00-00-000Z_"+session+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(slotATranscript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, slotATranscript, "{\"type\":\"session\",\"id\":\""+session+"\"}\n")
+		putDesigner(t, f, lastDesigner{
+			Document:   doc,
+			SessionID:  session,
+			RunID:      "previous-run-slot-1",
+			Backend:    "pi-designer",
+			Model:      "fixture-model",
+			Transcript: slotATranscript,
+		})
+
+		// Stub tillr-run pi-compact that requires --session-file to point at
+		// slot A's transcript (matching real Pi behavior where bare --session-id
+		// from slot B aborts with a cross-project fork prompt).
+		argvFile := filepath.Join(dir, "argv")
+		runStub := filepath.Join(dir, "tillr-run")
+		writeForkFile(t, runStub, `#!/bin/sh
+printf '%s\n' "$@" > '`+argvFile+`'
+session_file=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--session-file" ]; then
+    session_file="$2"
+    shift 2
+    continue
+  fi
+  shift
+done
+if [ "$session_file" != "`+slotATranscript+`" ]; then
+  echo "compact: Pi exited before answering get_state (missing --session-file)" >&2
+  exit 1
+fi
+echo '{"tokens_before":50000,"tokens_after":20000,"tokens":1200,"cost_usd":0.12}'
+`)
+		if err := os.Chmod(runStub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
+
+		runID := "compacting-run-slot-2"
+		if err := os.MkdirAll(RunDir(f.root, runID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		req := run.Request{
+			RunID:   runID,
+			ItemID:  id,
+			LaneID:  "desk-example",
+			Backend: "pi-designer",
+			Command: []string{runPi, "--backend", "pi-designer", "--model", "fixture-model"},
+		}
+		if err := os.MkdirAll(l.laneTarget(req.LaneID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		decision := Decision{
+			ItemID:            id,
+			LaneID:            req.LaneID,
+			DeskDocument:      doc,
+			DesignerSessionID: session,
+			DesignerReason:    "resumed-compacted",
+			RunRequest:        &req,
+		}
+
+		j, err := l.ensureDesignerCompaction(context.Background(), decision)
+		if err != nil {
+			t.Fatalf("expected cross-worktree compaction to succeed, got: %v", err)
+		}
+		if j == nil || j.Receipt == nil || *j.Receipt.TokensBefore != 50000 || *j.Receipt.TokensAfter != 20000 {
+			t.Fatalf("unexpected compaction journal: %+v", j)
+		}
+		argvRaw, err := os.ReadFile(argvFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(argvRaw), "--session-file\n"+slotATranscript+"\n") {
+			t.Fatalf("expected --session-file %q in pi-compact argv, got:\n%s", slotATranscript, argvRaw)
+		}
+	})
+
+	t.Run("genuine failed compaction returns clear error and refuses unsafe retry", func(t *testing.T) {
+		f, l, _ := commentFixture(t, "")
+		number := 1
+		server := stubReview(t, &number)
+		defer server.Close()
+		id := takeFixtureComment(t, f, server.URL)
+
+		dir := t.TempDir()
+		runPi := filepath.Join(dir, "run-pi")
+		writeForkFile(t, runPi, "#!/bin/sh\n")
+		if err := os.Chmod(runPi, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		transcript := filepath.Join(dir, "sessions", "--pool-lanes-slot-1-worktree--", "2026-01-01T00-00-00-000Z_"+session+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, transcript, "{\"type\":\"session\",\"id\":\""+session+"\"}\n")
+		putDesigner(t, f, lastDesigner{
+			Document:   doc,
+			SessionID:  session,
+			RunID:      "previous-run-failed",
+			Backend:    "pi-designer",
+			Model:      "fixture-model",
+			Transcript: transcript,
+		})
+
+		runStub := filepath.Join(dir, "tillr-run")
+		writeForkFile(t, runStub, "#!/bin/sh\necho 'compact: provider returned 500' >&2\nexit 1\n")
+		if err := os.Chmod(runStub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
+
+		runID := "compacting-run-fail"
+		if err := os.MkdirAll(RunDir(f.root, runID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		req := run.Request{
+			RunID:   runID,
+			ItemID:  id,
+			LaneID:  "desk-example",
+			Backend: "pi-designer",
+			Command: []string{runPi, "--backend", "pi-designer", "--model", "fixture-model"},
+		}
+		if err := os.MkdirAll(l.laneTarget(req.LaneID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		decision := Decision{
+			ItemID:            id,
+			LaneID:            req.LaneID,
+			DeskDocument:      doc,
+			DesignerSessionID: session,
+			DesignerReason:    "resumed-compacted",
+			RunRequest:        &req,
+		}
+
+		_, err := l.ensureDesignerCompaction(context.Background(), decision)
+		if err == nil || !strings.Contains(err.Error(), "provider returned 500") {
+			t.Fatalf("expected clear failure error, got: %v", err)
+		}
+
+		// Re-dispatching after a genuine in-flight failure with no compaction
+		// checkpoint in the transcript still refuses another paid compaction.
+		_, err = l.ensureDesignerCompaction(context.Background(), decision)
+		if err == nil || !strings.Contains(err.Error(), "ambiguous compaction completion") {
+			t.Fatalf("expected ambiguous compaction completion guard on retry, got: %v", err)
+		}
+	})
+}
