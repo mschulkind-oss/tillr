@@ -15,7 +15,7 @@ func TestStoreBusyTimeoutDefaultsAndOverrides(t *testing.T) {
 		options []OpenOption
 		want    int
 	}{
-		{"default", nil, 5000},
+		{"default", nil, 30000},
 		{"short", []OpenOption{WithBusyTimeout(time.Millisecond)}, 1},
 		{"no wait", []OpenOption{WithBusyTimeout(0)}, 0},
 	} {
@@ -33,6 +33,20 @@ func TestStoreBusyTimeoutDefaultsAndOverrides(t *testing.T) {
 				if got != tc.want {
 					t.Errorf("%s busy timeout = %d, want %d", name, got, tc.want)
 				}
+			}
+			var journalMode string
+			if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
+				t.Fatal(err)
+			}
+			if journalMode != "wal" {
+				t.Errorf("writer journal_mode = %q, want %q", journalMode, "wal")
+			}
+			var synchronous int
+			if err := s.db.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil {
+				t.Fatal(err)
+			}
+			if synchronous != 1 {
+				t.Errorf("writer synchronous = %d, want 1 (NORMAL)", synchronous)
 			}
 			r, err := OpenRead(context.Background(), path, tc.options...)
 			if err != nil {

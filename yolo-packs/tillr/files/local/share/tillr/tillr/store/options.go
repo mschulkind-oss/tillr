@@ -6,7 +6,7 @@ import (
 )
 
 // DefaultBusyTimeout is how long SQLite waits for another connection's lock.
-const DefaultBusyTimeout = 5 * time.Second
+const DefaultBusyTimeout = 30 * time.Second
 
 // pooledConnMaxIdleTime bounds how long burst connections stay idle in multi-connection
 // pools (shared writable pools and multi-connection read pools), releasing their SQLite

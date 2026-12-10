@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -10,6 +11,37 @@ import (
 
 	"github.com/mschulkind-oss/tillr/event"
 )
+
+const (
+	writeRetryMaxAttempts = 5
+	writeRetryInitialWait = 25 * time.Millisecond
+	writeRetryMaxWait     = 500 * time.Millisecond
+)
+
+// isRetryableWriteErr answers whether err is a transient SQLite lock contention error
+// worth retrying on write transaction begin or commit: SQLITE_BUSY (5), SQLITE_LOCKED (6),
+// or SQLITE_PROTOCOL (15), with any extended code.
+func isRetryableWriteErr(err error) bool {
+	if IsBusy(err) {
+		return true
+	}
+	var e interface{ Code() int }
+	if !errors.As(err, &e) {
+		return false
+	}
+	return (e.Code() & 0xff) == 6
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Tx is one write transaction: the state change and the event describing it commit
 // together, so a reader never sees one without the other (design §5.1). It is the
@@ -82,9 +114,32 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 	if waited {
 		trace.record("queue.waited", nil)
 	}
+	maxRetries := writeRetryMaxAttempts
+	if s.busyTimeout <= 0 {
+		// WithBusyTimeout(0) explicitly asks for no lock waiting.
+		maxRetries = 0
+	}
+	delay := writeRetryInitialWait
+	for attempt := 0; ; attempt++ {
+		retryable, err := s.writeTxOnce(ctx, trace, queue, fn)
+		if err == nil || !retryable || attempt >= maxRetries {
+			return err
+		}
+		trace.record("retry.busy", err)
+		if err := sleepContext(ctx, delay); err != nil {
+			return fmt.Errorf("store: waiting to retry busy write transaction: %w", err)
+		}
+		delay *= 2
+		if delay > writeRetryMaxWait {
+			delay = writeRetryMaxWait
+		}
+	}
+}
+
+func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *writeQueue, fn func(*Tx) error) (retryable bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: beginning the write transaction: %w", err)
+		return isRetryableWriteErr(err), fmt.Errorf("store: beginning the write transaction: %w", err)
 	}
 	trace.record("acquired", nil)
 	// The I/O guard (ioguard.go) sees this goroutine as a writer until the commit or the
@@ -94,13 +149,13 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 	// transaction is already in; the commit's own error is the one reported.
 	defer tx.Rollback()
 	if err := fn(&Tx{ctx: ctx, tx: tx, storePath: s.path, events: s.events}); err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: committing the write transaction: %w", err)
+		return isRetryableWriteErr(err), fmt.Errorf("store: committing the write transaction: %w", err)
 	}
 	queue.committed.Add(1)
-	return nil
+	return false, nil
 }
 
 // Append writes one event inside this transaction, through the substrate's append

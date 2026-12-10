@@ -45,7 +45,7 @@ func Recover(ctx context.Context, path string) (*Store, string, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, journal, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=rw&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(%d)", path, DefaultBusyTimeout.Milliseconds()))
 	if err != nil {
 		return nil, journal, err
 	}
