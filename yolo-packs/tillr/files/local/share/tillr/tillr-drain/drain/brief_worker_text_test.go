@@ -219,3 +219,81 @@ func TestStagedWorkerBriefTrunkChecksGuidance(t *testing.T) {
 		}
 	})
 }
+
+func TestConfigBriefTemplateSlimmedAndPreflightValid(t *testing.T) {
+	t.Parallel()
+	tplPath := filepath.Join("..", "..", "..", "config", "tillr", "brief-template.md")
+	raw, err := os.ReadFile(tplPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if len(raw) >= 9000 {
+		t.Fatalf("config/tillr/brief-template.md static boilerplate is %d bytes, want < 9000 bytes", len(raw))
+	}
+	requiredHeadings := []string{
+		"Header",
+		"Task",
+		"Scope and boundaries",
+		"Seats",
+		"Settled decisions",
+		"Facts carried",
+		"Method",
+		"Verification commands",
+		"Report shape",
+		"Stop conditions",
+	}
+	lines := strings.Split(text, "\n")
+	for _, heading := range requiredHeadings {
+		found := false
+		for _, line := range lines {
+			if strings.HasPrefix(line, "## "+heading) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("config/tillr/brief-template.md missing required preflight heading %q", heading)
+		}
+	}
+	requiredPlaceholders := []string{
+		"{{ITEM_ID}}",
+		"{{TITLE}}",
+		"{{RUN_ID}}",
+		"{{BACKEND}}",
+		"{{BASE_SHA}}",
+		"{{TARGET}}",
+		"{{TARGET_KIND}}",
+		"{{DATE}}",
+		"{{TIMEOUT_SECONDS}}",
+		"{{TASK}}",
+		"{{CRITERION_1}}",
+		"{{OUT_OF_FENCE_PATHS}}",
+		"{{SEAT_LINES}}",
+		"{{SETTLED}}",
+		"{{FACTS}}",
+		"{{METHOD}}",
+		"{{VERIFICATION}}",
+		"{{LEFT_UNDONE_RULE}}",
+	}
+	for _, ph := range requiredPlaceholders {
+		if !strings.Contains(text, ph) {
+			t.Errorf("config/tillr/brief-template.md missing placeholder %s", ph)
+		}
+	}
+	recorded := refusalStagedItem("item-a")
+	spec := refusalSpec(recorded.ItemID)
+	values, err := briefValuesFor(recorded, spec, "/wt", "lane worktree", strings.Repeat("0", 40), "/lane/durable", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
+		rendered, err := renderBriefWithEnding(tplPath, recorded.ItemID, values, capability)
+		if err != nil {
+			t.Fatalf("renderBriefWithEnding(%s): %v", capability, err)
+		}
+		if strings.Contains(rendered, "<!--") || strings.Contains(rendered, "-->") {
+			t.Errorf("rendered brief (%s) still contains HTML comments", capability)
+		}
+	}
+}
