@@ -373,8 +373,10 @@ func MarkCallSplit(ctx context.Context, tx *store.Tx, callID, designRunID string
 	return err
 }
 
-// MarkCallOwner settles a pending rewrite call as "owner" and records an owner conflict.
-func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, designRunID, question string, at time.Time) error {
+// MarkCallOwnerStatus settles a pending rewrite call as "owner" without recording a
+// conflict row (used when the design run committed a draft design doc whose Vantage OQ
+// conflict is recorded by early-cut settlement).
+func MarkCallOwnerStatus(ctx context.Context, tx *store.Tx, call item.RewriteCall, designRunID string, at time.Time) error {
 	at = at.UTC()
 	if _, err := tx.Exec(`UPDATE request_rewrite_calls SET status=?, design_run_id=?, answered_at=? WHERE call_id=?`,
 		item.RewriteStatusOwner, designRunID, at.Format(time.RFC3339Nano), call.CallID); err != nil {
@@ -388,7 +390,14 @@ func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, des
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Append(event.Event{Kind: item.RewriteAnswerKind, ObjectType: "item", ObjectID: &call.ItemID, Payload: body, At: at}); err != nil {
+	_, err = tx.Append(event.Event{Kind: item.RewriteAnswerKind, ObjectType: "item", ObjectID: &call.ItemID, Payload: body, At: at})
+	return err
+}
+
+// MarkCallOwner settles a pending rewrite call as "owner" and records an owner conflict.
+func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, designRunID, question string, at time.Time) error {
+	at = at.UTC()
+	if err := MarkCallOwnerStatus(ctx, tx, call, designRunID, at); err != nil {
 		return err
 	}
 	text := fmt.Sprintf("Amendment call %s (%s) escalated to owner by design run %s.", call.CallID, strings.Join(call.Flaws, ", "), designRunID)

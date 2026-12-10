@@ -3880,7 +3880,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return l.settleSplitCallRun(ctx, decision, request, record, lane, log, at)
 	}
 	if decision.RewriteCall != nil {
-		return l.settleRewriteCallRun(ctx, decision, request, record, lane, log, at)
+		return l.settleRewriteCallRunWithContext(ctx, decision, request, record, lane, tick, mainSHA, log, at, result, timing, deferJudge, &prepared)
 	}
 	if len(decision.LeftUndone) > 0 {
 		return l.settleLeftUndoneRun(ctx, decision, request, record, lane, log, at, result)
@@ -4011,7 +4011,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	skipOwnerQuestionFallback := false
-	if decision.BlockConflict != nil && designNextActor(log) == DesignNextOwner {
+	if decision.BlockConflict != nil && (designNextActor(log) == DesignNextOwner || isOwnerObstacleReport(log)) {
 		target := l.laneTarget(lane)
 		nodeBase := l.settleBase(lane, mainSHA)
 		if decision.DesignContinuationHead != "" {

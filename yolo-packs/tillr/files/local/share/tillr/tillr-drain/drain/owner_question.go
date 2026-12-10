@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -27,7 +28,7 @@ type ownerQuestionRefusalError struct {
 
 func (e ownerQuestionRefusalError) Error() string { return e.Detail }
 
-var vantageQuestionDirectiveRe = regexp.MustCompile(`<!--\s*vantage:\s*question\b[^>]*\bid=([A-Za-z0-9_-]+)`)
+var vantageQuestionDirectiveRe = regexp.MustCompile(`<!--\s*vantage:\s*question\b[^>]*\bid=["']?([A-Za-z0-9_-]+)["']?`)
 
 func (l *Loop) readDefinition(ctx context.Context) (definition.Definition, error) {
 	if l.cfg.Store == "" {
@@ -89,8 +90,22 @@ func (l *Loop) findCommittedOwnerQuestion(ctx context.Context, target, triggerBa
 			qFile, qID = p, id
 			break
 		}
+		if id := findOpenVantageQuestionInDoc(p, []byte(raw)); id != "" {
+			qFile, qID = p, id
+			break
+		}
 	}
 	return qFile, qID, changedDocs, nonDocChanged, nil
+}
+
+func findOpenVantageQuestionInDoc(relPath string, raw []byte) string {
+	info := docquestions.ParseDocument(relPath, raw, docquestions.DefaultStages())
+	for _, q := range info.Questions {
+		if q.ID != "" && q.State != docquestions.QuestionAnswered {
+			return q.ID
+		}
+	}
+	return ""
 }
 
 // prepareOwnerQuestion authors only the document part of a design settlement. The

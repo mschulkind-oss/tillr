@@ -497,7 +497,8 @@ func ObstacleDesignInstruction(o Obstacle) string {
 const DefinitionDesignRules = "Answer a tree-fact mismatch or missing detail in the design documents under docs/ within the settled decisions. " +
 	"Revise a `D-*` designer decision in docs/ only when the request explicitly named that `D-*` ID for revision or repository evidence shows the row is wrong, and mark the row as the designer's. " +
 	"Never alter or supersede an owner ruling (an `R-*` row, an answered `OQ-*` question, or an active decision the owner made) unless the request carries dated verbatim owner words superseding it. " +
-	"Otherwise commit nothing and end with `NEXT-ACTOR: build` (the request can be built within the existing decision) or `NEXT-ACTOR: owner` (only the owner can settle the collision)."
+	"When the request collides with standing rulings or needs owner design rulings, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions and end with `NEXT-ACTOR: owner` (reserve raw `OBSTACLE: owner` without a draft design doc for genuine non-design operational/access blockers); " +
+	"otherwise commit nothing and end with `NEXT-ACTOR: build` (the request can be built within the existing decision)."
 
 // RequestObstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle on a filed request, by kind, or "" for a report that names none. A filed

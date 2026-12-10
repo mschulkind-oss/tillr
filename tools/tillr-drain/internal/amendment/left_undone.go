@@ -201,7 +201,7 @@ func LeftUndoneBriefTask(ctx LeftUndoneBriefContext) string {
 			"End with one of:\n"+
 			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share (such as updating a design doc or slice table), make that commit on this lane before ending.\n"+
 			"2. If any entry is rejected: write `%s` (`{\"entries\":[{\"entry_id\":\"...\",\"status\":\"stands\"|\"rejected\",\"note\":\"...\"}]}`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
-			"3. If only the owner can decide: write `%s` with `\"owner\"` (and `\"owner_question\"`) or end with `OBSTACLE: owner` and `QUESTION: <question>`.",
+			"3. If only the owner can decide: for a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions rather than raising raw `OBSTACLE: owner` without a draft doc; otherwise write `%s` with `\"owner\"` (and `\"owner_question\"`) or end with `OBSTACLE: owner` and `QUESTION: <question>` (reserved for non-design operational/access blockers).",
 		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, ansPath, ansPath,
 	)
 }

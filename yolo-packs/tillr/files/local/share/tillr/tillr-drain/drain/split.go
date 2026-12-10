@@ -1097,12 +1097,21 @@ func (l *Loop) settleRewriteCallUnanswered(ctx context.Context, decision Decisio
 }
 
 func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	return l.settleRewriteCallRunWithContext(ctx, decision, request, record, lane, "", "", log, at, &LoopResult{}, &PassTiming{}, false, nil)
+}
+
+func (l *Loop) settleRewriteCallRunWithContext(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, tick, mainSHA, log string, at time.Time, result *LoopResult, timing *PassTiming, deferJudge bool, prepared *bool) laneOutcome {
 	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
 		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, "design run failed", at)
 	}
 	rc := *decision.RewriteCall
 	amendRaw, splitRaw := l.readRewriteAnswerFiles(lane, request.RunID)
 	ans := parseRewriteDesignAnswer(amendRaw, splitRaw, log)
+	if ans.Kind == amendmentSettleOwner || ans.Kind == amendmentSettleUnanswered {
+		if outcome, handled := l.trySettleRewriteCallDraftDesign(ctx, decision, request, lane, tick, mainSHA, log, at, result, timing, deferJudge, prepared); handled {
+			return outcome
+		}
+	}
 	switch ans.Kind {
 	case amendmentSettleAmended:
 		s, err := store.Open(ctx, l.cfg.Store, true)
@@ -1196,6 +1205,67 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 	default:
 		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, ans.ErrorReason, at)
 	}
+}
+
+func (l *Loop) trySettleRewriteCallDraftDesign(ctx context.Context, decision Decision, request run.Request, lane, tick, mainSHA, log string, at time.Time, result *LoopResult, timing *PassTiming, deferJudge bool, prepared *bool) (laneOutcome, bool) {
+	target := l.laneTarget(lane)
+	baseSHA := l.settleBase(lane, mainSHA)
+	headSHA := l.headOf(ctx, lane)
+	if headSHA == "" || baseSHA == "" || headSHA == baseSHA {
+		return laneOutcome{}, false
+	}
+	def, err := l.readDefinition(ctx)
+	if err != nil {
+		return laneOutcome{err: err}, true
+	}
+	qFile, qID, _, nonDocChanged, err := l.findCommittedOwnerQuestion(ctx, target, baseSHA, headSHA, def)
+	if err != nil {
+		return laneOutcome{err: err}, true
+	}
+	if qFile == "" || qID == "" || len(nonDocChanged) > 0 {
+		return laneOutcome{}, false
+	}
+	rc := *decision.RewriteCall
+	ref := qFile + "#" + qID
+	bc := &item.Conflict{
+		ConflictID:          "rewrite-call-" + rc.CallID,
+		ItemID:              rc.ItemID,
+		RunID:               request.RunID,
+		DesignRunID:         request.RunID,
+		DesignBranchHeadSHA: headSHA,
+		LastTakeInSHA:       baseSHA,
+		QuestionRef:         ref,
+		QuestionRunID:       request.RunID,
+		Text:                fmt.Sprintf("Amendment call %s (%s) authored draft design %s on design run %s.\n\nOwner question: %s", rc.CallID, strings.Join(rc.Flaws, ", "), ref, request.RunID, ref),
+		Status:              "question",
+		WaitingOn:           "owner",
+		BlockedCriteria:     []string{},
+	}
+	if strings.TrimSpace(log) != "" {
+		bc.Text += "\n\nDesign run " + request.RunID + ":\n" + strings.TrimSpace(log)
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}, true
+	}
+	writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := markRewriteCallOwnerStatus(ctx, tx, rc, request.RunID, at); err != nil {
+			return err
+		}
+		if l.nonLanding || l.cfg.Root == "" {
+			return item.RecordConflict(tx, *bc, at)
+		}
+		return nil
+	})
+	s.Close()
+	if writeErr != nil {
+		return laneOutcome{err: writeErr}, true
+	}
+	if l.nonLanding || l.cfg.Root == "" {
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, "rewrite call authored draft design with Vantage OQ")}, true
+	}
+	decision.BlockConflict = bc
+	return l.settleOwnerQuestionCut(ctx, decision, request, lane, tick, mainSHA, baseSHA, headSHA, qFile, result, timing, deferJudge, prepared), true
 }
 
 func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, request run.Request, lane, reason string, at time.Time) laneOutcome {

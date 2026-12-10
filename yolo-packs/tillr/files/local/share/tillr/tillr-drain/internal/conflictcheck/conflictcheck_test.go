@@ -245,6 +245,7 @@ func TestConflictAnswerWorkflowShape(t *testing.T) {
 			Kind    string            `json:"kind"`
 			Seat    string            `json:"seat"`
 			Access  string            `json:"access"`
+			Prompt  string            `json:"prompt"`
 			Outputs map[string]string `json:"outputs"`
 		} `json:"stages"`
 		Edges []struct {
@@ -262,6 +263,11 @@ func TestConflictAnswerWorkflowShape(t *testing.T) {
 	ans, chk := wf.Stages[0], wf.Stages[1]
 	if ans.ID != "answer" || ans.Kind != "agent" || ans.Seat != "design" || ans.Access != "write" {
 		t.Fatalf("answer stage = %+v", ans)
+	}
+	for _, want := range []string{"status: draft", "docs/design/", "OQ-*", "NEXT-ACTOR: owner"} {
+		if !strings.Contains(ans.Prompt, want) {
+			t.Fatalf("conflict-answer answer.prompt missing %q:\n%s", want, ans.Prompt)
+		}
 	}
 	if chk.ID != "check" || chk.Kind != "agent" || chk.Seat != "review" || chk.Access != "read_only" ||
 		!reflect.DeepEqual(chk.Outputs, map[string]string{"verdict": "json"}) {

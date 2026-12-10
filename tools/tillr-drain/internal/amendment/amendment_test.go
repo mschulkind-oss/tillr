@@ -251,3 +251,45 @@ func TestReadCriteriaUsesRealItemCriteriaSchema(t *testing.T) {
 		t.Fatalf("ReadCriteria returned %d criteria, want >= 2", len(got))
 	}
 }
+
+func TestDesignCollisionBriefGuidancePrefersDraftDocWithVantageOQ(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		text string
+	}{
+		{
+			name: "BriefTask",
+			text: BriefTask(BriefContext{
+				Call:       item.RewriteCall{CallID: "call-1", Caller: item.RewriteCallerFiling, Flaws: []string{"F1", "F7"}},
+				DurableDir: "/tmp/durable",
+			}),
+		},
+		{
+			name: "BriefSettled",
+			text: BriefSettled("/tmp/durable"),
+		},
+		{
+			name: "ObstacleBriefTask",
+			text: ObstacleBriefTask(item.Conflict{ConflictID: "c-1", RunID: "run-1"}, "/tmp/conflict.json", "/tmp/durable"),
+		},
+		{
+			name: "ObstacleBriefSettled",
+			text: ObstacleBriefSettled("/tmp/durable"),
+		},
+		{
+			name: "LeftUndoneBriefTask",
+			text: LeftUndoneBriefTask(LeftUndoneBriefContext{
+				Entries:    []item.LeftUndoneEntry{{EntryID: "e-1"}},
+				DurableDir: "/tmp/durable",
+			}),
+		},
+	}
+	for _, tc := range cases {
+		for _, want := range []string{"status: draft", "docs/design/", "OQ-*", "OBSTACLE: owner"} {
+			if !strings.Contains(tc.text, want) {
+				t.Errorf("%s missing %q:\n%s", tc.name, want, tc.text)
+			}
+		}
+	}
+}

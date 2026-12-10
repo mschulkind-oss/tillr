@@ -111,6 +111,10 @@ func markRewriteCallSplit(ctx context.Context, tx *store.Tx, callID, runID strin
 	return amendment.MarkCallSplit(ctx, tx, callID, runID, at)
 }
 
+func markRewriteCallOwnerStatus(ctx context.Context, tx *store.Tx, call item.RewriteCall, runID string, at time.Time) error {
+	return amendment.MarkCallOwnerStatus(ctx, tx, call, runID, at)
+}
+
 func markRewriteCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, runID, question string, at time.Time) error {
 	return amendment.MarkCallOwner(ctx, tx, call, runID, question, at)
 }

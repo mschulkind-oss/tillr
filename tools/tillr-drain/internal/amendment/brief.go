@@ -24,13 +24,13 @@ func BriefTask(ctx BriefContext) string {
 	splitPath := SplitOutputPath(ctx.DurableDir)
 	return fmt.Sprintf(
 		"Answer rewrite call %s (called by %s for flaws %s). Read the whole request against the flaw list (`config/tillr/request-flaws.json`), not only the reported sentence (P6).\n\n"+
-			"No repository edits or commits are required unless a design document decision is missing or changes.\n\n"+
+			"No repository edits or commits are required unless a design document decision is missing, changes, or collides with standing rulings.\n\n"+
 			"End with exactly one of these four answers:\n"+
 			"1. Write an amendment statement JSON (`item.AmendmentStatement`) to `%s`.\n"+
 			"2. Write a split statement JSON (`item.SplitStatement`) to `%s` when F5 holds or the candidate must be carved.\n"+
 			"3. Answer no-change when the request is right as written by ending your report with:\n"+
 			"   NO-AMENDMENT: <non-empty reason>\n"+
-			"4. Escalate to the owner when only he can settle it by ending your report with:\n"+
+			"4. When the request collides with standing rulings or needs owner design rulings, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions and end with `NEXT-ACTOR: owner` (or `OBSTACLE: owner` naming the doc). Reserve raw `OBSTACLE: owner` without a draft design doc for genuine non-design operational/access/account blockers:\n"+
 			"   OBSTACLE: owner\n"+
 			"   QUESTION: <question for the owner>",
 		ctx.Call.CallID, ctx.Call.Caller, strings.Join(ctx.Call.Flaws, ", "), amendPath, splitPath,
@@ -97,6 +97,7 @@ func BriefSettled(durableDir string) string {
 			"- P1: Saved request words never change; every `readings[].quote` must match the saved words byte for byte.\n"+
 			"- P3: Nothing is dropped and nothing is added; every non-standard criterion (c5+) must be `keep`, `replace`, or `move` (when deferring cases with `deferred_cases` and mandatory `remaining_followup`).\n"+
 			"- Standard criteria (c1–c4) and verdict-frozen criteria may not be replaced.\n"+
+			"- On a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions rather than wedging on a raw `OBSTACLE: owner` without a draft doc (reserve raw `OBSTACLE: owner` for non-design operational/access blockers).\n"+
 			"- Write `amendment-statement.json` to `%s`, `split-statement.json` to `%s`, or end with `NO-AMENDMENT: <reason>` or `OBSTACLE: owner`.",
 		OutputPath(durableDir), SplitOutputPath(durableDir),
 	)
