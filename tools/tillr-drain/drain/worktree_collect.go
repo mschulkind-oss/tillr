@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
@@ -1889,6 +1890,22 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		}
 	}
 	return reapedAny, nil
+}
+
+func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev reapEvidence) ([]selfheal.DeadOrphanedRun, error) {
+	locator, _ := l.cfg.Steps.(runStreamLocator)
+	return selfheal.GatherDeadOrphanedRuns(ctx, s, ev, selfheal.OrphanReapHost[*pendingWork]{
+		StorePath:         l.cfg.Store,
+		SessionID:         l.currentSessionID(),
+		ReadPendingViews:  readPendingViews,
+		IsActive:          l.isActive,
+		IsTriageRunActive: l.isTriageRunActive,
+		Locate:            locatorFunc(locator),
+	})
+}
+
+func (l *Loop) reapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, cands []selfheal.DeadOrphanedRun) (int, error) {
+	return selfheal.ReapDeadOrphanedRunsTx(ctx, tx, at, cands, l.reportf)
 }
 
 func (l *Loop) releaseReapedRuns(ctx context.Context, s *store.Store, at time.Time, ev *reapEvidence) error {

@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -339,4 +343,110 @@ func isValidRankToken(s string) bool {
 		}
 	}
 	return true
+}
+
+// HeavyWatermarkUnjudgedWithoutFailures reports whether the heavy watermark is
+// unjudged with no failing checks.
+func HeavyWatermarkUnjudgedWithoutFailures(status heavy.HeavyStatus) bool {
+	return status.Result == "unjudged" && len(status.FailingChecks) == 0
+}
+
+// UnjudgedReleaseNeedsProof reports whether an active release mode with an
+// unjudged heavy watermark still needs a proof run at tip.
+func UnjudgedReleaseNeedsProof(ctx context.Context, root, storePath, trunkRef, tip string, releaseMode bool) bool {
+	if root == "" || !releaseMode {
+		return false
+	}
+	status, err := heavyrun.ReadHeavyStatusForBranch(ctx, root, storePath, trunkRef)
+	if err != nil || !HeavyWatermarkUnjudgedWithoutFailures(status) {
+		return false
+	}
+	if tip != "" {
+		return status.GreenCommit != tip
+	}
+	return status.GreenCommit == "" || status.GreenCommit != status.TipCommit
+}
+
+// IsRequestOrInterruptLanding reports whether an item is an express, request,
+// or interrupt-intake item permitted to land while release mode is unjudged.
+func IsRequestOrInterruptLanding(itemID, intakeSource string, express bool) bool {
+	if express {
+		return true
+	}
+	if strings.HasPrefix(itemID, "item-request-") || strings.HasPrefix(itemID, "item-interrupt-") {
+		return true
+	}
+	return slices.Contains(runtimeconfig.InterruptIntakeSources, intakeSource)
+}
+
+// ReadItemReleaseLandingMeta reads intake_source and express metadata for itemID
+// from the store reader, falling back to fallbackIntakeSource when absent.
+func ReadItemReleaseLandingMeta(r *store.Reader, itemID, fallbackIntakeSource string) (string, bool) {
+	intakeSource := fallbackIntakeSource
+	if r == nil || itemID == "" {
+		return intakeSource, false
+	}
+	var expressInt int
+	var hasIntakeSource bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err == nil && hasIntakeSource {
+		var dbSource string
+		if err := r.QueryRow(`SELECT COALESCE(intake_source, ''), COALESCE(express, 0) FROM items WHERE item_id = ?`, itemID).Scan(&dbSource, &expressInt); err == nil {
+			if dbSource != "" {
+				intakeSource = dbSource
+			}
+		}
+		return intakeSource, expressInt != 0
+	}
+	_ = r.QueryRow(`SELECT COALESCE(express, 0) FROM items WHERE item_id = ?`, itemID).Scan(&expressInt)
+	return intakeSource, expressInt != 0
+}
+
+// ReleaseModeHoldsItemWithStatus reports whether release mode holds itemID from
+// landing given whether the heavy watermark is currently unjudged.
+func ReleaseModeHoldsItemWithStatus(r *store.Reader, itemID, intakeSource string, releaseUnjudged bool) bool {
+	if drainmodel.IsReleaseStabilizationItem(itemID) {
+		return false
+	}
+	if releaseUnjudged {
+		src, express := ReadItemReleaseLandingMeta(r, itemID, intakeSource)
+		if IsRequestOrInterruptLanding(itemID, src, express) {
+			return false
+		}
+	}
+	return true
+}
+
+// ReleaseModeHoldsLanding reports whether release mode holds itemID from landing,
+// checking heavy watermark status and store metadata as needed.
+func ReleaseModeHoldsLanding(ctx context.Context, root, storePath, trunkRef string, r *store.Reader, itemID, intakeSource string, releaseMode bool) bool {
+	if drainmodel.IsReleaseStabilizationItem(itemID) {
+		return false
+	}
+	if !releaseMode {
+		return false
+	}
+	unjudged := false
+	if root != "" {
+		if status, err := heavyrun.ReadHeavyStatusForBranch(ctx, root, storePath, trunkRef); err == nil {
+			unjudged = HeavyWatermarkUnjudgedWithoutFailures(status)
+		}
+	}
+	if !unjudged {
+		return true
+	}
+	if r != nil {
+		return ReleaseModeHoldsItemWithStatus(r, itemID, intakeSource, true)
+	}
+	if storePath != "" {
+		if s, err := store.OpenRead(ctx, storePath); err == nil {
+			defer s.Close()
+			held := true
+			_ = s.ReadTx(ctx, func(rd *store.Reader) error {
+				held = ReleaseModeHoldsItemWithStatus(rd, itemID, intakeSource, true)
+				return nil
+			})
+			return held
+		}
+	}
+	return !IsRequestOrInterruptLanding(itemID, intakeSource, false)
 }

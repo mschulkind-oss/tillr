@@ -1,4 +1,4 @@
-package drain
+package selfheal
 
 import (
 	"context"
@@ -8,43 +8,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// SelfHealRetryBy marks retry authorizations recorded automatically by the drain
+// RetryBy marks retry authorizations recorded automatically by the drain
 // self-healer for interrupted run-unjudged and run-link-missing runs.
-const SelfHealRetryBy = "drain:self-heal"
+const RetryBy = "drain:self-heal"
 
 const drainBuildHashField = "drain_build_hash"
 
-func (l *Loop) currentBuildHash() (hash string, named bool) {
-	h, err := l.build.Hash()
-	if err != nil || h == "" {
-		return "", false
-	}
-	return h, l.build.Named()
-}
-
-func (l *Loop) marshalItemFaultPayload(f ItemFault) ([]byte, error) {
+// MarshalItemFaultPayload marshals f as JSON and stamps drain_build_hash on
+// settle-failed faults when buildHash is non-empty.
+func MarshalItemFaultPayload(f runhistory.ItemFault, buildHash string) ([]byte, error) {
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return nil, err
 	}
-	if f.Reason != ReasonSettleFailed {
-		return raw, nil
-	}
-	hash, _ := l.currentBuildHash()
-	if hash == "" {
+	if f.Reason != runhistory.ReasonSettleFailed || buildHash == "" {
 		return raw, nil
 	}
 	fields := map[string]any{}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	fields[drainBuildHashField] = hash
+	fields[drainBuildHashField] = buildHash
 	return json.Marshal(fields)
 }
 
@@ -61,8 +54,8 @@ func shortBuildHash(h string) string {
 // isInfraSettleFault reports whether a settle-failed fault is an infrastructure
 // settlement error eligible for automatic clearing when the tillr-drain binary
 // build hash changes (as opposed to an explicit worker/content boundary violation).
-func isInfraSettleFault(f ItemFault) bool {
-	if f.Reason != ReasonSettleFailed {
+func isInfraSettleFault(f runhistory.ItemFault) bool {
+	if f.Reason != runhistory.ReasonSettleFailed {
 		return false
 	}
 	if strings.Contains(f.Detail, "violated its read_only worktree boundary twice") {
@@ -72,15 +65,15 @@ func isInfraSettleFault(f ItemFault) bool {
 }
 
 func preUpgradeInfraSettleFaults(r *store.Reader, currentHash string, named bool) ([]struct {
-	fault        ItemFault
+	fault        runhistory.ItemFault
 	recordedHash string
 }, error) {
-	faults, err := ReadItemFaults(r)
+	faults, err := runhistory.ReadItemFaults(r)
 	if err != nil {
 		return nil, err
 	}
 	var out []struct {
-		fault        ItemFault
+		fault        runhistory.ItemFault
 		recordedHash string
 	}
 	for _, f := range faults {
@@ -101,25 +94,21 @@ func preUpgradeInfraSettleFaults(r *store.Reader, currentHash string, named bool
 			continue
 		}
 		out = append(out, struct {
-			fault        ItemFault
+			fault        runhistory.ItemFault
 			recordedHash string
 		}{fault: f, recordedHash: recordedHash})
 	}
 	return out, nil
 }
 
-// releasePreUpgradeSettleFaults clears infra settle-failed holds recorded under an
+// ReleasePreUpgradeSettleFaults clears infra settle-failed holds recorded under an
 // earlier tillr-drain binary build hash so upgraded loops automatically re-settle
 // without requiring manual clear-fault loops.
-func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
-	if l.cfg.Store == "" {
+func ReleasePreUpgradeSettleFaults(ctx context.Context, storePath, currentHash string, named bool, at time.Time, reportf func(string, ...any)) error {
+	if storePath == "" || currentHash == "" {
 		return nil
 	}
-	currentHash, named := l.currentBuildHash()
-	if currentHash == "" {
-		return nil
-	}
-	r, err := store.OpenRead(ctx, l.cfg.Store)
+	r, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return err
 	}
@@ -139,14 +128,13 @@ func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
 	if err != nil || toClear == 0 {
 		return err
 	}
-	st, err := store.Open(ctx, l.cfg.Store, true)
+	st, err := store.Open(ctx, storePath, true)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	at := l.cfg.Now().UTC()
 	var cleared []struct {
-		fault        ItemFault
+		fault        runhistory.ItemFault
 		recordedHash string
 	}
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
@@ -165,9 +153,9 @@ func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err == nil {
+	if err == nil && reportf != nil {
 		for _, entry := range cleared {
-			l.reportf("loop: cleared pre-upgrade %s hold on %s (build %s -> %s)\n",
+			reportf("loop: cleared pre-upgrade %s hold on %s (build %s -> %s)\n",
 				entry.fault.Reason, entry.fault.ItemID, shortBuildHash(entry.recordedHash), shortBuildHash(currentHash))
 		}
 	}
@@ -191,17 +179,17 @@ type selfHealCandidate struct {
 	why         string
 }
 
-// countSelfHealRetriesSinceReset counts automatic SelfHealRetryBy authorizations for
+// countSelfHealRetriesSinceReset counts automatic RetryBy authorizations for
 // itemID recorded after the latest non-self-heal reset (human retry or item amendment),
 // ensuring automatic self-healing stays bounded by the attempt circuit breaker even
 // though AuthorizeRetry writes a retries row.
 func countSelfHealRetriesSinceReset(r *store.Reader, itemID string) (int, error) {
 	var lastResetMS int64
-	if hasRetries, err := tableExists(r, "retries"); err == nil && hasRetries {
+	if hasRetries, err := runhistory.TableExists(r, "retries"); err == nil && hasRetries {
 		var ts sql.NullInt64
 		if err := r.QueryRow(
 			`SELECT MAX(requested_at) FROM retries WHERE item_id = ? AND requested_by != ?`,
-			itemID, SelfHealRetryBy,
+			itemID, RetryBy,
 		).Scan(&ts); err != nil {
 			return 0, err
 		}
@@ -209,7 +197,7 @@ func countSelfHealRetriesSinceReset(r *store.Reader, itemID string) (int, error)
 			lastResetMS = ts.Int64
 		}
 	}
-	if hasAmends, err := tableExists(r, "request_amendments"); err == nil && hasAmends {
+	if hasAmends, err := runhistory.TableExists(r, "request_amendments"); err == nil && hasAmends {
 		var ts sql.NullInt64
 		if err := r.QueryRow(
 			`SELECT MAX(created_at) FROM request_amendments WHERE item_id = ?`,
@@ -231,30 +219,38 @@ func countSelfHealRetriesSinceReset(r *store.Reader, itemID string) (int, error)
 	if evTS.Valid && evTS.Int64 > lastResetMS {
 		lastResetMS = evTS.Int64
 	}
-	hasRetries, err := tableExists(r, "retries")
+	hasRetries, err := runhistory.TableExists(r, "retries")
 	if err != nil || !hasRetries {
 		return 0, err
 	}
 	var count int
 	if err := r.QueryRow(
 		`SELECT COUNT(*) FROM retries WHERE item_id = ? AND requested_by = ? AND requested_at > ?`,
-		itemID, SelfHealRetryBy, lastResetMS,
+		itemID, RetryBy, lastResetMS,
 	).Scan(&count); err != nil {
 		return 0, err
 	}
 	return count, nil
 }
 
-// selfHealInterruptedRuns automatically authorizes retries for open in-queue items
+// InterruptedHealHost supplies loop callbacks needed by SelfHealInterruptedRuns.
+type InterruptedHealHost struct {
+	Now               func() time.Time
+	ReadActivePending func(*store.Reader) (map[string]bool, error)
+	AuthorizeRetry    func(ctx context.Context, tx *store.Tx, itemID, runID, by, why, ack string, at time.Time) error
+	Reportf           func(string, ...any)
+}
+
+// SelfHealInterruptedRuns automatically authorizes retries for open in-queue items
 // whose latest terminal run was interrupted (run-unjudged or run-link-missing) without
 // a refusal, landing, or gate verdict, subject to the per-item attempt circuit breaker.
-func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time) (int, error) {
+func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, host InterruptedHealHost) (int, error) {
 	if s == nil {
 		return 0, nil
 	}
 	var candidates []selfHealCandidate
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		iRows, err := r.Query(`SELECT item_id FROM items WHERE state = ? ORDER BY item_id`, StateInQueue)
+		iRows, err := r.Query(`SELECT item_id FROM items WHERE state = ? ORDER BY item_id`, drainmodel.StateInQueue)
 		if err != nil {
 			return err
 		}
@@ -276,11 +272,11 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			return nil
 		}
 
-		faults, err := ReadItemFaults(r)
+		faults, err := runhistory.ReadItemFaults(r)
 		if err != nil {
 			return err
 		}
-		works, err := readPending(r)
+		activePending, err := host.ReadActivePending(r)
 		if err != nil {
 			return err
 		}
@@ -288,11 +284,11 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 		if err != nil {
 			return err
 		}
-		hasRetries, err := tableExists(r, "retries")
+		hasRetries, err := runhistory.TableExists(r, "retries")
 		if err != nil {
 			return err
 		}
-		hasLandings, err := tableExists(r, "landings")
+		hasLandings, err := runhistory.TableExists(r, "landings")
 		if err != nil {
 			return err
 		}
@@ -301,7 +297,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			if _, held := faults[itemID]; held {
 				continue
 			}
-			if w := works[itemID]; w != nil && !w.Done && !w.Orphaned {
+			if activePending[itemID] {
 				continue
 			}
 			// Skip if item still has any non-terminal run row.
@@ -357,7 +353,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			var hasRefusal bool
 			if err := r.QueryRow(
 				`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`,
-				RefusalKind, rec.RunID,
+				storelog.RefusalKind, rec.RunID,
 			).Scan(&hasRefusal); err != nil {
 				return err
 			}
@@ -376,7 +372,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 					continue
 				}
 			}
-			judged, _, err := runGateResult(r, rec.RunID)
+			judged, _, err := runhistory.RunGateResult(r, rec.RunID)
 			if err != nil {
 				return err
 			}
@@ -393,8 +389,8 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 				var lastKind string
 				if err := r.QueryRow(
 					`SELECT kind FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
-					rec.RunID, loopOrphanedKind, run.ResumeKind,
-				).Scan(&lastKind); err == nil && lastKind == loopOrphanedKind {
+					rec.RunID, runhistory.LoopOrphanedKind, run.ResumeKind,
+				).Scan(&lastKind); err == nil && lastKind == runhistory.LoopOrphanedKind {
 					interrupted = true
 				}
 			}
@@ -418,13 +414,13 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			if refs != "" {
 				_ = json.Unmarshal([]byte(refs), &artifactRefs)
 			}
-			class := ClassifyAttempt(rec, logTail(artifactRefs))
-			if class == AttemptUnjudged {
+			class := policy.ClassifyAttempt(rec, policy.LogTail(artifactRefs))
+			if class == policy.AttemptUnjudged {
 				candidates = append(candidates, selfHealCandidate{
 					itemID:      itemID,
 					runID:       rec.RunID,
-					ack:         RetryAckUnjudged,
-					reasonClass: ReasonRunUnjudged,
+					ack:         runhistory.RetryAckUnjudged,
+					reasonClass: drainmodel.ReasonRunUnjudged,
 					why:         "automatic self-heal: retrying interrupted run-unjudged run",
 				})
 			} else {
@@ -432,7 +428,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 					itemID:      itemID,
 					runID:       rec.RunID,
 					ack:         "",
-					reasonClass: ReasonRunLinkMissing,
+					reasonClass: drainmodel.ReasonRunLinkMissing,
 					why:         "automatic self-heal: retrying interrupted run-link-missing run",
 				})
 			}
@@ -445,26 +441,21 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 		return 0, nil
 	}
 
-	if at.IsZero() {
-		at = l.cfg.Now().UTC()
+	if at.IsZero() && host.Now != nil {
+		at = host.Now().UTC()
 	}
 	healed := 0
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, c := range candidates {
-			if _, err := AuthorizeRetry(ctx, tx, RetryRequest{
-				ItemID:      c.itemID,
-				RunID:       c.runID,
-				By:          SelfHealRetryBy,
-				Why:         c.why,
-				Acknowledge: c.ack,
-				At:          at,
-			}); err != nil {
+			if err := host.AuthorizeRetry(ctx, tx, c.itemID, c.runID, RetryBy, c.why, c.ack, at); err != nil {
 				// Best-effort: if state changed concurrently or AuthorizeRetry refuses
 				// (e.g. already authorized or state moved), skip without failing the pass.
 				continue
 			}
 			healed++
-			l.reportf("loop: self-healed %s on %s (run %s): authorized automatic retry\n", c.reasonClass, c.itemID, c.runID)
+			if host.Reportf != nil {
+				host.Reportf("loop: self-healed %s on %s (run %s): authorized automatic retry\n", c.reasonClass, c.itemID, c.runID)
+			}
 		}
 		return nil
 	}); err != nil {

@@ -157,3 +157,19 @@ func TestReleaseCutoffStoreRoundTrip(t *testing.T) {
 		t.Fatalf("after clear ReadReleaseMode = %+v err=%v", st, err)
 	}
 }
+
+func TestReleaseModeHoldsItemWithStatus(t *testing.T) {
+	t.Parallel()
+	if ReleaseModeHoldsItemWithStatus(nil, "fixer-main-abc123", "", false) {
+		t.Fatal("stabilization item should never be held")
+	}
+	if ReleaseModeHoldsItemWithStatus(nil, "item-request-123", "", true) {
+		t.Fatal("request item should not be held when release watermark is unjudged")
+	}
+	if !ReleaseModeHoldsItemWithStatus(nil, "item-request-123", "", false) {
+		t.Fatal("request item should be held when release watermark is not unjudged")
+	}
+	if !ReleaseModeHoldsItemWithStatus(nil, "item-ordinary-1", "", true) {
+		t.Fatal("ordinary item should be held even when release watermark is unjudged")
+	}
+}

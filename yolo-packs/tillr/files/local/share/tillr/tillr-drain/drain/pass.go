@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -3005,6 +3006,32 @@ func (l *Loop) pregatherDispatch(ctx context.Context, r *store.Reader, p planned
 		_, _ = unprovedBlockers(ctx, r, l.cfg.Root, green, "", states, map[string][]itemEdge{d.ItemID: edges})
 	}
 	_, _ = blockBase(ctx, r, l.cfg.Root, green, d.ItemID)
+}
+
+func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time) (int, error) {
+	return selfheal.SelfHealInterruptedRuns(ctx, s, at, selfheal.InterruptedHealHost{
+		Now: l.cfg.Now,
+		ReadActivePending: func(r *store.Reader) (map[string]bool, error) {
+			works, err := readPending(r)
+			if err != nil {
+				return nil, err
+			}
+			active := make(map[string]bool, len(works))
+			for id, w := range works {
+				if w != nil && !w.Done && !w.Orphaned {
+					active[id] = true
+				}
+			}
+			return active, nil
+		},
+		AuthorizeRetry: func(ctx context.Context, tx *store.Tx, itemID, runID, by, why, ack string, at time.Time) error {
+			_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+				ItemID: itemID, RunID: runID, By: by, Why: why, Acknowledge: ack, At: at,
+			})
+			return err
+		},
+		Reportf: l.reportf,
+	})
 }
 
 // laneReleased is drain.lane-released's payload: the lane and why it was released.

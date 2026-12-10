@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -139,6 +140,28 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	}
 	// An item clearing fact is also a scheduling edge: the faulted item waits on the blocker.
 	return seq, itemfaultclear.RecordEdge(tx, f)
+}
+
+// SelfHealRetryBy marks retry authorizations recorded automatically by the drain
+// self-healer for interrupted run-unjudged and run-link-missing runs.
+const SelfHealRetryBy = selfheal.RetryBy
+
+func (l *Loop) currentBuildHash() (string, bool) {
+	h, err := l.build.Hash()
+	if err != nil || h == "" {
+		return "", false
+	}
+	return h, l.build.Named()
+}
+
+func (l *Loop) marshalItemFaultPayload(f ItemFault) ([]byte, error) {
+	hash, _ := l.currentBuildHash()
+	return selfheal.MarshalItemFaultPayload(f, hash)
+}
+
+func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
+	currentHash, named := l.currentBuildHash()
+	return selfheal.ReleasePreUpgradeSettleFaults(ctx, l.cfg.Store, currentHash, named, l.cfg.Now().UTC(), l.reportf)
 }
 
 func isRoutineDefectEscalatable(reason string) bool {

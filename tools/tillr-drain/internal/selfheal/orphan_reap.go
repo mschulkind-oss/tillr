@@ -1,4 +1,4 @@
-package drain
+package selfheal
 
 import (
 	"context"
@@ -9,17 +9,24 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// deadOrphanedRun describes a runs row still marked state='running' whose worker
+type laneReleasedPayload struct {
+	LaneID string `json:"lane_id"`
+	Cause  string `json:"cause"`
+}
+
+// DeadOrphanedRun describes a runs row still marked state='running' whose worker
 // process and owning loop session are gone (no live OS process and not active in
 // this loop), so startup and periodic reap passes can transition it cleanly out of
 // running and free any stale lease instead of wedging the item in run-live.
-type deadOrphanedRun struct {
+type DeadOrphanedRun struct {
 	RunID       string
 	ItemID      string
 	LaneID      string
@@ -34,15 +41,25 @@ type deadOrphanedRun struct {
 	AlreadyOrph bool
 }
 
+// OrphanReapHost supplies loop-owned callbacks needed to gather dead orphaned runs.
+type OrphanReapHost[T any] struct {
+	StorePath         string
+	SessionID         string
+	ReadPendingViews  func(*store.Reader) ([]procguard.PendingWorkView[T], error)
+	IsActive          func(runID string) bool
+	IsTriageRunActive func(runID string) bool
+	Locate            func(runID string) []string
+}
+
 func isTerminalOrphanMachineState(state string) bool {
 	return slices.Contains(run.DeclaredRunMachine().Terminal, state)
 }
 
-// gatherDeadOrphanedRuns scans runs still marked state='running' outside any write
+// GatherDeadOrphanedRuns scans runs still marked state='running' outside any write
 // transaction and returns those whose worker PID/session is dead and that have no
 // live OS process or in-memory loop worker.
-func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev reapEvidence) ([]deadOrphanedRun, error) {
-	if l.cfg.Store == "" {
+func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, ev procguard.ReapEvidence[T], host OrphanReapHost[T]) ([]DeadOrphanedRun, error) {
+	if host.StorePath == "" {
 		return nil, nil
 	}
 	here, err := procguard.CurrentLoopOwner()
@@ -64,7 +81,7 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 		hasPID       bool
 	}
 	var rows []candidateRow
-	var worksByRun map[string]procguard.PendingWorkView[*pendingWork]
+	var worksByRun map[string]procguard.PendingWorkView[T]
 	var unbounded map[string]string
 	orphanedNoResume := map[string]bool{}
 	endedSessions := map[string]bool{}
@@ -101,11 +118,11 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 		if len(rows) == 0 {
 			return nil
 		}
-		works, err := readPendingViews(r)
+		works, err := host.ReadPendingViews(r)
 		if err != nil {
 			return err
 		}
-		worksByRun = make(map[string]procguard.PendingWorkView[*pendingWork], len(works))
+		worksByRun = make(map[string]procguard.PendingWorkView[T], len(works))
 		for _, w := range works {
 			if w.RunID != "" {
 				worksByRun[w.RunID] = w
@@ -124,11 +141,11 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 			var lastKind string
 			if err := r.QueryRow(
 				`SELECT kind FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
-				c.runID, loopOrphanedKind, run.ResumeKind,
-			).Scan(&lastKind); err == nil && lastKind == loopOrphanedKind {
+				c.runID, runhistory.LoopOrphanedKind, run.ResumeKind,
+			).Scan(&lastKind); err == nil && lastKind == runhistory.LoopOrphanedKind {
 				orphanedNoResume[c.runID] = true
 			}
-			if w, hasWork := worksByRun[c.runID]; hasWork && w.LoopID != "" && w.LoopID != l.currentSessionID() {
+			if w, hasWork := worksByRun[c.runID]; hasWork && w.LoopID != "" && w.LoopID != host.SessionID {
 				if _, seen := endedSessions[w.LoopID]; !seen {
 					ended, err := procguard.DispatchSessionEnded(r, w.LoopID)
 					if err != nil {
@@ -156,16 +173,13 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 		}
 		scannedProc = true
 		var scanErr error
-		live, faces, scanErr = procguard.LiveRunProcessIDs(l.cfg.Store)
+		live, faces, scanErr = procguard.LiveRunProcessIDs(host.StorePath)
 		return scanErr
 	}
 
-	locator, _ := l.cfg.Steps.(runStreamLocator)
-	locate := locatorFunc(locator)
-
-	var out []deadOrphanedRun
+	var out []DeadOrphanedRun
 	for _, c := range rows {
-		if l.isActive(c.runID) || l.isTriageRunActive(c.runID) {
+		if (host.IsActive != nil && host.IsActive(c.runID)) || (host.IsTriageRunActive != nil && host.IsTriageRunActive(c.runID)) {
 			continue
 		}
 		if ev.DetachedGates[c.runID] || ev.ReleaseFailed[c.runID] {
@@ -188,9 +202,9 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 			if err != nil || alive {
 				continue
 			}
-			if locate != nil && !procguard.MissingRunStreams(locate, c.runID) {
+			if host.Locate != nil && !procguard.MissingRunStreams(host.Locate, c.runID) {
 				// Streams exist; if a foreign domain is still actively writing, defer.
-				if hasWork && procguard.FromOtherDomain(w.Owner, here) && procguard.ForeignRunLive(locate, c.runID, w.Owner.Domain, here.Domain) {
+				if hasWork && procguard.FromOtherDomain(w.Owner, here) && procguard.ForeignRunLive(host.Locate, c.runID, w.Owner.Domain, here.Domain) {
 					continue
 				}
 			}
@@ -206,7 +220,7 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 				}
 				ownerDead := false
 				if w.Owner != nil {
-					if *w.Owner == *here && w.LoopID == l.currentSessionID() && !w.Done && !w.Orphaned && !orphanedNoResume[c.runID] {
+					if *w.Owner == *here && w.LoopID == host.SessionID && !w.Done && !w.Orphaned && !orphanedNoResume[c.runID] {
 						// Owned by this live loop session; do not evict.
 						continue
 					}
@@ -218,7 +232,7 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 						}
 					}
 				}
-				sessionEnded := w.LoopID != "" && w.LoopID != l.currentSessionID() && (ev.Prior[c.runID] != "" || endedSessions[w.LoopID])
+				sessionEnded := w.LoopID != "" && w.LoopID != host.SessionID && (ev.Prior[c.runID] != "" || endedSessions[w.LoopID])
 				switch {
 				case orphanedNoResume[c.runID] || w.Orphaned:
 					evidence = "orphaned running row (drain.orphaned recorded, no live worker)"
@@ -245,7 +259,7 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 			}
 		}
 
-		out = append(out, deadOrphanedRun{
+		out = append(out, DeadOrphanedRun{
 			RunID:       c.runID,
 			ItemID:      c.itemID,
 			LaneID:      c.laneID,
@@ -263,19 +277,19 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 	return out, nil
 }
 
-// reapDeadOrphanedRunsTx transitions confirmed dead orphaned runs out of state='running'
+// ReapDeadOrphanedRunsTx transitions confirmed dead orphaned runs out of state='running'
 // (to timed_out / lease-reclaimed, machine_state='interrupted'), interrupts any open
 // node_runs, settles open read_only_runs, releases stale lane leases, and records
 // drain.orphaned so items are never permanently wedged in run-live across restarts.
-func (l *Loop) reapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, cands []deadOrphanedRun) (int, error) {
+func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, cands []DeadOrphanedRun, reportf func(string, ...any)) (int, error) {
 	if len(cands) == 0 {
 		return 0, nil
 	}
-	hasNodeRuns, err := tableExists(tx.Reader(), "node_runs")
+	hasNodeRuns, err := runhistory.TableExists(tx.Reader(), "node_runs")
 	if err != nil {
 		return 0, err
 	}
-	hasReadOnly, err := tableExists(tx.Reader(), "read_only_runs")
+	hasReadOnly, err := runhistory.TableExists(tx.Reader(), "read_only_runs")
 	if err != nil {
 		return 0, err
 	}
@@ -327,7 +341,7 @@ func (l *Loop) reapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time
 				RecordVersion: record.SupportedVersion,
 				Kind:          run.RecordKind,
 				ID:            "run-record-" + cand.RunID + "-reap",
-				Producer:      record.Producer{System: record.System, Utility: Utility, Version: Version},
+				Producer:      record.Producer{System: record.System, Utility: drainmodel.Utility, Version: drainmodel.Version},
 				CreatedAt:     at.UTC(),
 				Subject:       &record.Subject{Kind: "run", ID: cand.RunID},
 				Payload:       body,
@@ -373,21 +387,23 @@ func (l *Loop) reapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time
 				return reaped, rErr
 			}
 			if released {
-				if aErr := appendEffect(tx, laneReleasedKind, cand.RunID, laneReleased{
+				if aErr := runhistory.AppendEffect(tx, runhistory.LaneReleasedKind, cand.RunID, laneReleasedPayload{
 					LaneID: leasedLane,
-					Cause:  laneReleaseReap,
+					Cause:  procguard.LaneReleaseReap,
 				}, at); aErr != nil {
 					return reaped, aErr
 				}
 			}
 		}
 		if !cand.AlreadyOrph {
-			if err := appendEffect(tx, loopOrphanedKind, cand.RunID, struct{}{}, at); err != nil {
+			if err := runhistory.AppendEffect(tx, runhistory.LoopOrphanedKind, cand.RunID, struct{}{}, at); err != nil {
 				return reaped, err
 			}
 		}
 		reaped++
-		l.reportf("loop: reaped dead orphaned run %s (item %s, lane %s): %s\n", cand.RunID, cand.ItemID, laneID, cand.Evidence)
+		if reportf != nil {
+			reportf("loop: reaped dead orphaned run %s (item %s, lane %s): %s\n", cand.RunID, cand.ItemID, laneID, cand.Evidence)
+		}
 	}
 	return reaped, nil
 }
