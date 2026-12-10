@@ -42,8 +42,8 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 				req.Seat = stage.Seat
 			}
 			req.MaxTurns = ResolveStageMaxTurns(stage, req.MaxTurns)
-			if req.Seat == "classify" && req.TimeoutMS <= 0 {
-				req.ApplyTimeoutMS(DefaultClassifyTimeoutMS)
+			if req.TimeoutMS <= 0 {
+				req.ApplyTimeoutMS(ResolveStageTimeoutMS(stage, 0, DefaultNodeTimeoutMS))
 			}
 		}
 		if workflow.HasConcurrentWriter(d.Workflow, stage.ID) {
@@ -59,10 +59,10 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 		req.Seat = d.Seat
 		if d.Seat == "classify" {
 			req.MaxTurns = ResolveStageMaxTurns(workflow.WorkflowStage{Seat: "classify"}, req.MaxTurns)
-			if req.TimeoutMS <= 0 {
-				req.ApplyTimeoutMS(DefaultClassifyTimeoutMS)
-			}
 		}
+	}
+	if req.Backend != "command" && req.TimeoutMS <= 0 {
+		req.ApplyTimeoutMS(DefaultNodeTimeoutMS)
 	}
 	if d.Workflow == nil && req.Node == "" {
 		req.Node = "worker"
@@ -113,9 +113,8 @@ func SelectSeatDispatch(tx *store.Tx, d *Decision, p *policy.Policy, shut map[st
 	}
 	ms := request.TimeoutMS
 	if d.Workflow != nil {
-		ms = ResolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], ms, 0)
-	}
-	if ms == 0 && old.TimeoutMS > 0 {
+		ms = ResolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], ms, old.TimeoutMS)
+	} else if ms <= 0 && old.TimeoutMS > 0 {
 		ms = old.TimeoutMS
 	}
 	copy.ApplyTimeoutMS(ms)

@@ -2389,8 +2389,16 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					decision.RunRequest = &request
 					if routed.Command != nil {
 						decision.RunRequest = commandRequest(*routed.Command, item.ItemID, decision.LaneID, request.RunID)
-					} else if ms := ResolveStageTimeoutMS(w.Stages[resumeNode], decision.RunRequest.TimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
-						decision.RunRequest.ApplyTimeoutMS(ms)
+					} else {
+						policyTimeoutMS := decision.RunRequest.TimeoutMS
+						if policy != nil {
+							if backend, ok := policy.Backends[decision.RunRequest.Backend]; ok {
+								policyTimeoutMS = backend.TimeoutSeconds * 1000
+							}
+						}
+						if ms := ResolveStageTimeoutMS(w.Stages[resumeNode], policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
+							decision.RunRequest.ApplyTimeoutMS(ms)
+						}
 					}
 				} else if decision.RunRequest != nil && decision.BlockConflict == nil && gateBuildReturn(decision.Returned) && !decision.RunRequest.SessionTurn {
 					// Record the refused candidate commit in drain.started even for non-workflow items.

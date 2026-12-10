@@ -29,13 +29,8 @@ func RefreshRestartRequestForBackend(pol *policy.Policy, d Decision, prev *run.R
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		stage := d.Workflow.Stages[d.NodeIndex]
 		fresh.NodeID = stage.ID
-		ms := ResolveStageTimeoutMS(stage, fresh.TimeoutMS, 0)
-		if ms == 0 && prev.TimeoutMS > 0 {
-			ms = prev.TimeoutMS
-		}
-		if ms > 0 {
-			fresh.ApplyTimeoutMS(ms)
-		}
+		ms := ResolveStageTimeoutMS(stage, fresh.TimeoutMS, prev.TimeoutMS)
+		fresh.ApplyTimeoutMS(ms)
 	} else if prev.NodeID != "" {
 		fresh.NodeID = prev.NodeID
 	}
@@ -52,6 +47,13 @@ func RefreshRestartRequestForBackend(pol *policy.Policy, d Decision, prev *run.R
 		fresh.Seat = prev.Seat
 		fresh.Workflow = prev.Workflow
 		fresh.Node = prev.Node
+		if fresh.Backend != "command" && fresh.TimeoutMS <= 0 {
+			if prev.TimeoutMS > 0 {
+				fresh.ApplyTimeoutMS(prev.TimeoutMS)
+			} else {
+				fresh.ApplyTimeoutMS(DefaultNodeTimeoutMS)
+			}
+		}
 	}
 	return fresh, true
 }

@@ -30,8 +30,8 @@ const (
 	CandidateGatedKind     = "drain.gated"
 	JudgeLandedKind        = "drain.judge.landed"
 	// DefaultNodeTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
-	// build, design, and evaluation (verify, review, docs, plan) workflow nodes when no
-	// explicit stage timeout is set.
+	// workflow nodes when no explicit stage or policy timeout is set, ensuring every run
+	// holds a finite lease expiry rather than an unbounded lease.
 	DefaultNodeTimeoutMS = 15 * 60 * 1000
 	// DefaultClassifyTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
 	// classify stages when no stricter stage or policy timeout is set, ensuring classify runs
@@ -55,45 +55,49 @@ func IsEvalSeat(seat string) bool {
 }
 
 // ResolveStageTimeoutMS returns the effective wall timeout in milliseconds for a
-// workflow stage:
+// workflow stage, always returning a strictly positive finite timeout (> 0) so
+// no run can hold an unbounded lease:
 //   - stage.TimeoutMS if positive;
-//   - for the classify seat, a finite ceiling of defaultNodeTimeoutMS (or
-//     DefaultClassifyTimeoutMS when defaultNodeTimeoutMS <= 0) so classify runs never
-//     hold an unbounded lease (while preserving any stricter positive currentTimeoutMS);
-//   - for evaluation seats (verify, review, docs, plan), defaultNodeTimeoutMS acts as
-//     both the default and ceiling over longer policy timeouts (while preserving any
-//     stricter positive currentTimeoutMS);
-//   - otherwise currentTimeoutMS if positive, else defaultNodeTimeoutMS for build/design.
+//   - for read-only/lightweight seats (classify, scout), a finite ceiling of
+//     defaultNodeTimeoutMS (or DefaultNodeTimeoutMS when defaultNodeTimeoutMS <= 0),
+//     preserving any stricter positive currentTimeoutMS;
+//   - for evaluation seats (verify, review, docs, plan), defaultNodeTimeoutMS acts
+//     as both the default and ceiling over longer policy timeouts (while preserving
+//     any stricter positive currentTimeoutMS), falling back to DefaultNodeTimeoutMS
+//     when both defaultNodeTimeoutMS <= 0 and currentTimeoutMS <= 0;
+//   - for all other seats (build, design, or any custom/unknown seat),
+//     currentTimeoutMS if positive, else defaultNodeTimeoutMS if positive, else
+//     DefaultNodeTimeoutMS.
 func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defaultNodeTimeoutMS int) int {
 	if stage.TimeoutMS > 0 {
 		return stage.TimeoutMS
 	}
-	if stage.Seat == "classify" {
-		ceiling := defaultNodeTimeoutMS
-		if ceiling <= 0 {
-			ceiling = DefaultClassifyTimeoutMS
-		}
-		if currentTimeoutMS > 0 && currentTimeoutMS < ceiling {
+	fallback := defaultNodeTimeoutMS
+	if fallback <= 0 {
+		fallback = DefaultNodeTimeoutMS
+	}
+	if stage.Seat == "classify" || stage.Seat == "scout" {
+		if currentTimeoutMS > 0 && currentTimeoutMS < fallback {
 			return currentTimeoutMS
 		}
-		return ceiling
+		return fallback
 	}
 	if IsEvalSeat(stage.Seat) {
 		if defaultNodeTimeoutMS > 0 {
-			if currentTimeoutMS == 0 || currentTimeoutMS > defaultNodeTimeoutMS {
+			if currentTimeoutMS <= 0 || currentTimeoutMS > defaultNodeTimeoutMS {
 				return defaultNodeTimeoutMS
 			}
 			return currentTimeoutMS
 		}
-		return currentTimeoutMS
+		if currentTimeoutMS > 0 {
+			return currentTimeoutMS
+		}
+		return DefaultNodeTimeoutMS
 	}
 	if currentTimeoutMS > 0 {
 		return currentTimeoutMS
 	}
-	if defaultNodeTimeoutMS > 0 && (stage.Seat == "build" || stage.Seat == "design") {
-		return defaultNodeTimeoutMS
-	}
-	return 0
+	return fallback
 }
 
 // ResolveStageMaxTurns returns the effective turn cap for a workflow stage.

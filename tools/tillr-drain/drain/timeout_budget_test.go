@@ -179,6 +179,65 @@ func TestEvalSeatTimeoutsAreTightenedToDefaultCeiling(t *testing.T) {
 	})
 }
 
+func TestScoutSeatFiniteTimeout(t *testing.T) {
+	setupScout := func(t *testing.T, defaultNodeTimeoutMS, backendTimeoutSeconds int) *run.Request {
+		t.Helper()
+		f, l := passFixture(t, "item-a")
+		if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr", "workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json"), `{
+  "name": "single-worker",
+  "version": 1,
+  "stages": [
+    { "id": "scout", "kind": "agent", "seat": "scout", "access": "read_only" }
+  ],
+  "edges": []
+}
+`)
+		runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+		runGit(t, f.root, "commit", "-m", "add scout-only workflow")
+
+		l.cfg.DefaultNodeTimeoutMS = defaultNodeTimeoutMS
+		l.cfg.Policy.Backends = map[string]Backend{
+			"agy": {Adapter: "/path/run-agy", Model: "gemini-flash-low", TimeoutSeconds: backendTimeoutSeconds},
+		}
+		l.cfg.Policy.DefaultBackend = "agy"
+		l.cfg.Policy.Seats = map[string]string{"scout": "agy", "build": "agy"}
+
+		plans := mustPlan(t, l)
+		if len(plans) != 1 || plans[0].decision.RunRequest == nil {
+			t.Fatalf("plans = %+v, want 1 dispatch with RunRequest", plans)
+		}
+		return plans[0].decision.RunRequest
+	}
+
+	t.Run("scout with zero default and zero policy timeout gets finite 15m default", func(t *testing.T) {
+		req := setupScout(t, 0, 0)
+		if req.TimeoutMS != DefaultNodeTimeoutMS {
+			t.Fatalf("scout TimeoutMS = %d, want finite default %d", req.TimeoutMS, DefaultNodeTimeoutMS)
+		}
+		idx := slices.Index(req.Command, "--timeout")
+		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != "900" {
+			t.Fatalf("Command = %v, want --timeout 900", req.Command)
+		}
+	})
+
+	t.Run("scout tightens 80m policy timeout to DefaultNodeTimeoutMS", func(t *testing.T) {
+		req := setupScout(t, DefaultNodeTimeoutMS, 4800)
+		if req.TimeoutMS != DefaultNodeTimeoutMS {
+			t.Fatalf("scout TimeoutMS = %d, want tightened %d", req.TimeoutMS, DefaultNodeTimeoutMS)
+		}
+	})
+
+	t.Run("scout preserves stricter 5m policy timeout", func(t *testing.T) {
+		req := setupScout(t, DefaultNodeTimeoutMS, 300)
+		if req.TimeoutMS != 300000 {
+			t.Fatalf("scout TimeoutMS = %d, want preserved 300000", req.TimeoutMS)
+		}
+	})
+}
+
 func TestWorkerBriefTemplatesForbidTillrGrep(t *testing.T) {
 	t.Parallel()
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
