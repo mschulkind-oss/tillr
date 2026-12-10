@@ -28,7 +28,7 @@ func TestWorkerProgressInvalidatesLiveItem(t *testing.T) {
 // never read, which a payload that cannot be decoded proves.
 func TestLanesReadWorkerRecordsOnlyForLaneRuns(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('run.child-session','run','run-no-lane','not json',1001)`)
+	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('run.child-session','run','run-no-lane','"not json"',1001)`)
 	status, _, raw := h.get("/api/v1/lanes")
 	if status != http.StatusOK {
 		t.Fatalf("a record of a run no lane shows was read: %d %s", status, raw)

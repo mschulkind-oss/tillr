@@ -381,7 +381,7 @@ func TestAdminRowCarriesAllColumnsAndRelations(t *testing.T) {
 
 func TestAdminLongTextIsCutOnAPageAndWholeOnTheRow(t *testing.T) {
 	h := newServeHarness(t)
-	long := strings.Repeat("é", adminCellBytes)
+	long := `"` + strings.Repeat("é", adminCellBytes) + `"`
 	h.exec(`INSERT INTO events(ts, kind, payload) VALUES (1, 'big', ?)`, long)
 	_, page, _ := h.adminPage("/api/v1/admin/tables/events")
 	payloadAt := -1

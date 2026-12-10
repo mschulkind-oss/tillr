@@ -148,8 +148,14 @@ func noNodeEnv(t *testing.T, dir, home string) []string {
 	if err := os.MkdirAll(noNodeBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"sh", "go", "cat", "ls", "sort", "xargs", "sha256sum", "shasum", "cut", "mkdir", "mv", "rm", "ln"} {
-		if p, err := exec.LookPath(tool); err == nil {
+	goBin := filepath.Join(goEnvVal(t, "GOROOT"), "bin", "go")
+	if info, err := os.Stat(goBin); err == nil && !info.IsDir() {
+		_ = os.Symlink(goBin, filepath.Join(noNodeBin, "go"))
+	} else if p, err := exec.LookPath("go"); err == nil {
+		_ = os.Symlink(p, filepath.Join(noNodeBin, "go"))
+	}
+	for _, tool := range []string{"sh", "cat", "ls", "sort", "xargs", "sha256sum", "shasum", "cut", "mkdir", "mv", "rm", "ln"} {
+		if p, ok := lookUpSystemTool(tool); ok {
 			_ = os.Symlink(p, filepath.Join(noNodeBin, tool))
 		}
 	}
@@ -162,6 +168,17 @@ func noNodeEnv(t *testing.T, dir, home string) []string {
 	}
 	env = append(env, "PATH="+noNodeBin)
 	return append(env, launcherBaseEnv(t, home)...)
+}
+
+func lookUpSystemTool(tool string) (string, bool) {
+	for _, dir := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
+		p := filepath.Join(dir, tool)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return p, true
+		}
+	}
+	p, err := exec.LookPath(tool)
+	return p, err == nil
 }
 
 func goEnvVal(t *testing.T, name string) string {

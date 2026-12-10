@@ -200,6 +200,7 @@ func TestLanesGroupsConfiguredDrainingAndIdleHistorical(t *testing.T) {
 	h.exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES (?, 'drain.started', 'run', 'run-drain-2', '{"decision":{"item_id":"item-drain-2","lane_id":"lane-2","run_request":{"run_id":"run-drain-2","backend":"pi"}}}')`, now-900000)
 
 	h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES ('lane-3', 'idle', '', NULL)`)
+	h.exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES ('item-drain-3', 'Draining item 3', 'in-queue', ?)`, now-800000)
 	h.exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at) VALUES ('run-drain-3', 'item-drain-3', 'lane-3', 'pi', 'exited', 0, ?, ?)`, now-800000, now-700000)
 	h.exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES (?, 'drain.started', 'run', 'run-drain-3', '{"decision":{"item_id":"item-drain-3","lane_id":"lane-3","run_request":{"run_id":"run-drain-3","backend":"pi"}}}')`, now-800000)
 	h.exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES (?, 'drain.candidate-lane', 'run', 'run-drain-3', '{"candidate":{"item_id":"item-drain-3","run_id":"run-drain-3","lane_id":"lane-3"},"released":false,"reason":"candidate pin cannot be read back"}')`, now-690000)

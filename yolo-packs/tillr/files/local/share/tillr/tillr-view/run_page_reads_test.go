@@ -17,7 +17,7 @@ func TestRunScheduleFindsEveryEventNamingTheRun(t *testing.T) {
 	for i, f := range fields {
 		h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('drain.note-` + string(rune('a'+i)) + `','item','item-x','{` + f + `}',` + "2000" + `)`)
 	}
-	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('drain.note-by-object','run','run-2','not json',2001)`)
+	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('drain.note-by-object','run','run-2','"not json"',2001)`)
 	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('drain.note-other','item','item-x','{"run_id":"run-22"}',2002)`)
 	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('drain.note-text-only','item','item-x','{"text":"run-2 mentioned"}',2003)`)
 	status, _, raw := h.get("/api/v1/runs/run-2")
