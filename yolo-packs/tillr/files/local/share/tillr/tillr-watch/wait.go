@@ -62,6 +62,8 @@ type waitOptions struct {
 	fixStallAfter        time.Duration
 	follow               bool
 	noNotify             bool
+	seenThrough          int64
+	rearmThrough         int64
 	ticks                <-chan time.Time
 	hooks                *waitTestHooks
 }
@@ -264,11 +266,24 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				through = notices[len(notices)-1].Seq
 			}
 			if !opts.follow || newNotice || len(reminders) > 0 {
+				rearmThrough := through
+				if rearmThrough == 0 {
+					var timedOut bool
+					var err error
+					rearmThrough, timedOut, err = computeRearmThrough(ctx, e, &opts, deadline, onBusy, through)
+					if timedOut {
+						return timeoutWait(out, opts)
+					} else if err != nil {
+						return waitStoreFailure(ctx, err)
+					}
+				} else {
+					opts.rearmThrough = max(opts.rearmThrough, rearmThrough)
+				}
 				// A slow output reader must not hold the store's write lock.
 				// Record only complete output. If a follow-mode confirmation races
 				// this commit, the notice stays pending and the next marker prompts
 				// another confirmation.
-				if err := printNoticesAndReminders(out, opts, notices, reminders, through); err != nil {
+				if err := printNoticesAndReminders(out, opts, notices, reminders, through, rearmThrough); err != nil {
 					return record.ExitExternal, err
 				}
 				if len(notices) > 0 {
@@ -314,6 +329,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			return waitStoreFailure(ctx, err)
 		}
 		if reason == deadlineWake {
+			refreshRearmThroughBestEffort(ctx, e, &opts)
 			return timeoutWait(out, opts)
 		}
 		printed, tick = current, reason == timerWake
@@ -393,13 +409,41 @@ func waitBusyRetry(ctx context.Context, deadline <-chan time.Time, delay time.Du
 	}
 }
 
+func computeRearmThrough(ctx context.Context, e watch.Evaluator, opts *waitOptions, deadline <-chan time.Time, onBusy func(error), noticeThrough int64) (int64, bool, error) {
+	best := max(opts.rearmThrough, opts.seenThrough, noticeThrough)
+	var storeCursor int64
+	if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+		var err error
+		storeCursor, err = e.RearmCursor(ctx, opts.owner)
+		return err
+	}); timedOut {
+		opts.rearmThrough = best
+		return best, true, nil
+	} else if err != nil {
+		return 0, false, err
+	}
+	best = max(best, storeCursor)
+	opts.rearmThrough = best
+	return best, false, nil
+}
+
+func refreshRearmThroughBestEffort(ctx context.Context, e watch.Evaluator, opts *waitOptions) {
+	best := max(opts.rearmThrough, opts.seenThrough)
+	if ctx.Err() == nil {
+		if storeCursor, err := e.RearmCursor(ctx, opts.owner); err == nil {
+			best = max(best, storeCursor)
+		}
+	}
+	opts.rearmThrough = best
+}
+
 func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
-	_, err := fmt.Fprintf(out, "tillr watch: timed out with no pending notices\nre-arm: %s\n", opts.rearm(0))
+	_, err := fmt.Fprintf(out, "tillr watch: timed out with no pending notices\nre-arm: %s\n", opts.rearm(opts.rearmThrough))
 	return record.ExitNegative, err
 }
 
 func staleBuildWait(out io.Writer, opts waitOptions) (int, error) {
-	_, err := fmt.Fprintf(out, "tillr watch: running build is older than the installed build; attach again\nre-arm: %s\n", opts.rearm(0))
+	_, err := fmt.Fprintf(out, "tillr watch: running build is older than the installed build; attach again\nre-arm: %s\n", opts.rearm(opts.rearmThrough))
 	return record.ExitIncompatible, err
 }
 
@@ -656,7 +700,7 @@ func printEscalationHeader(buf *bytes.Buffer, esc *watch.EscalationPayload) {
 	}
 }
 
-func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, reminders []watch.UnsettledReminder, through int64) error {
+func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
 	var buf bytes.Buffer
 	if len(notices) > 0 {
 		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through)
@@ -693,7 +737,7 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 			return err
 		}
 	}
-	fmt.Fprintf(&buf, "re-arm: %s\n", opts.rearm(through))
+	fmt.Fprintf(&buf, "re-arm: %s\n", opts.rearm(rearmThrough))
 	_, err := buf.WriteTo(out)
 	return err
 }
@@ -733,9 +777,10 @@ func (o waitOptions) rearm(through int64) string {
 	if o.noNotify {
 		cmd += " --no-notify"
 	}
-	if through > 0 {
-		cmd += " --seen-through " + strconv.FormatInt(through, 10)
+	if through < 0 {
+		through = 0
 	}
+	cmd += " --seen-through " + strconv.FormatInt(through, 10)
 	return cmd
 }
 

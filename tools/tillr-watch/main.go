@@ -297,6 +297,10 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			ticks:                ticks,
 			hooks:                hooks,
 		}
+		if set["seen-through"] {
+			waitOpts.seenThrough = cursor
+			waitOpts.rearmThrough = cursor
+		}
 		var deadline <-chan time.Time
 		if hooks != nil && hooks.deadline != nil {
 			deadline = hooks.deadline
@@ -360,7 +364,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			// Confirm before evaluating or printing any rule diagnostics.
 			if set["seen-through"] {
 				if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-					return e.Seen(ctx, owner, cursor)
+					return e.ConfirmWaitCursor(ctx, owner, cursor)
 				}); timedOut {
 					code, err := timeoutWait(out, waitOpts)
 					if err != nil {

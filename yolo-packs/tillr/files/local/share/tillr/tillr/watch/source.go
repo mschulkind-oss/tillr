@@ -554,6 +554,42 @@ func (m *memoryState) seen(owner string, seq int64) error {
 	return nil
 }
 
+func (m *memoryState) confirmWaitCursor(owner string, seq int64) error {
+	if seq < 0 {
+		return fmt.Errorf("seen cursor must be nonnegative")
+	}
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.owners[owner]
+	if cur == nil {
+		return nil
+	}
+	target := min(seq, cur.shownSeq)
+	if target > cur.seenSeq {
+		cur.seenSeq = target
+	}
+	return nil
+}
+
+func (m *memoryState) rearmCursor(owner string) int64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var best int64
+	if cur := m.owners[owner]; cur != nil {
+		best = max(cur.shownSeq, cur.seenSeq)
+	}
+	if m.nextSeq > best {
+		best = m.nextSeq
+	}
+	return best
+}
+
 func (m *memoryState) shown(owner string, seq int64) error {
 	if m == nil {
 		return fmt.Errorf("watch: cannot record shown cursor before evaluation")

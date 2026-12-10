@@ -425,6 +425,10 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		stateMode: true, timeout: p.timeout, fallbackPoll: p.fallbackPoll, unsettledRemindAfter: p.unsettledRemindAfter,
 		follow: p.follow, noNotify: p.noNotify, ticks: ticks, hooks: hooks,
 	}
+	if p.seenThrough {
+		opts.seenThrough = p.cursor
+		opts.rearmThrough = p.cursor
+	}
 	var deadline <-chan time.Time
 	if hooks != nil && hooks.deadline != nil {
 		deadline = hooks.deadline
@@ -479,7 +483,7 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		}
 		defer attachment.Close()
 		if p.seenThrough {
-			if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.Seen(ctx, p.owner, p.cursor) }); expired {
+			if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.ConfirmWaitCursor(ctx, p.owner, p.cursor) }); expired {
 				return timedOut()
 			} else if err != nil {
 				return fail(seenFailure(err))

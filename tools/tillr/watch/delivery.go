@@ -315,6 +315,66 @@ func (e Evaluator) Seen(ctx context.Context, owner string, seq int64) error {
 	})
 }
 
+// ConfirmWaitCursor confirms a wait --seen-through cursor without failing when
+// seq exceeds shown_seq (for example after a reminder-only wake or quiet timeout
+// whose re-arm line carried the latest store seq). Any non-negative cursor is
+// accepted; seen_seq advances at most to shown_seq so unshown notices are never
+// skipped.
+func (e Evaluator) ConfirmWaitCursor(ctx context.Context, owner string, seq int64) error {
+	if seq < 0 {
+		return fmt.Errorf("seen cursor must be nonnegative")
+	}
+	if e.watchState() == nil {
+		if e.Source == nil {
+			return fmt.Errorf("watch: Evaluator requires Store or Source")
+		}
+		return e.mem.confirmWaitCursor(owner, seq)
+	}
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
+		var shown, seen int64
+		err := tx.QueryRow(`SELECT shown_seq,seen_seq FROM `+t.Delivery+` WHERE owner_handle=?`, owner).Scan(&shown, &seen)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		target := min(seq, shown)
+		if target > seen {
+			if _, err := tx.Exec(`UPDATE `+t.Delivery+` SET seen_seq=? WHERE owner_handle=?`, target, owner); err != nil {
+				return err
+			}
+			seen = target
+		}
+		return retireConfirmedAgentWatches(tx, owner, seen, e.now())
+	})
+}
+
+// RearmCursor returns the max of owner's seen_seq, shown_seq, and the latest
+// event seq in the watch backend so re-arm commands always carry a current
+// --seen-through cursor.
+func (e Evaluator) RearmCursor(ctx context.Context, owner string) (int64, error) {
+	if e.watchState() == nil {
+		if e.Source == nil {
+			return 0, fmt.Errorf("watch: Evaluator requires Store or Source")
+		}
+		return e.mem.rearmCursor(owner), nil
+	}
+	var best int64
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+		t := noticeTables(rd)
+		var shown, seen int64
+		if err := rd.QueryRow(`SELECT shown_seq,seen_seq FROM `+t.Delivery+` WHERE owner_handle=?`, owner).Scan(&shown, &seen); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		var latest int64
+		if err := rd.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM ` + t.Events).Scan(&latest); err != nil {
+			return err
+		}
+		best = max(shown, seen, latest)
+		return nil
+	})
+	return best, err
+}
+
 // Shown records successful printing, never confirmation.
 func (e Evaluator) Shown(ctx context.Context, owner string, seq int64) error {
 	if e.watchState() == nil {

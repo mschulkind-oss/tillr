@@ -86,20 +86,64 @@ func (l *Loop) augmentObstacleForFailedMethod(o Obstacle, methodKey string, cont
 	return o
 }
 
-// toolingPathsExistInRepo reports whether every path named in o's PATHS field exists in
-// the operated repository (either in the lane worktree or in l.cfg.Root). When neither
-// directory is configured, it returns true so unit tests without a checkout still exercise
-// defect filing.
-func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
-	paths := o.List("PATHS")
-	if len(paths) == 0 {
+// isTillrBinaryCommand reports whether a tooling obstacle COMMAND invokes one of
+// tillr's own binaries (such as tillr-land or tillr-gate).
+func isTillrBinaryCommand(command string) bool {
+	for _, f := range strings.Fields(command) {
+		if strings.Contains(f, "=") && !strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "/") {
+			continue
+		}
+		switch filepath.Base(f) {
+		case "tillr", "tillr-land", "tillr-gate", "tillr-drain", "tillr-loop",
+			"tillr-item", "tillr-run", "tillr-watch", "tillr-store", "tillr-view":
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// repoHasTillrSource reports whether root contains tillr's own source tree
+// (tools/tillr/go.mod or tools/tillr-land/).
+func repoHasTillrSource(root string) bool {
+	if root == "" {
+		return false
+	}
+	return invariants.IsTillrSourceRepo(root) || existingInDir(root, "tools/tillr-land")
+}
+
+// isTillrUnrelatedStop reports whether an unrelated-failure dispatch stop belongs
+// to tillr's own landing/gate machinery rather than the operated repository.
+func isTillrUnrelatedStop(s unrelatedstop.Stop) bool {
+	if s.Stage == "land" {
 		return true
 	}
+	for _, bin := range []string{"tillr-land", "tillr-gate", "tillr-loop", "tillr-drain"} {
+		if strings.Contains(s.Error, bin) {
+			return true
+		}
+	}
+	return false
+}
+
+// toolingPathsExistInRepo reports whether a tooling obstacle belongs to the operated
+// repository: its command must not name an external tillr binary in a consumer repo
+// (one without tillr's own source tree), and every path named in o's PATHS field must
+// exist in the lane worktree or l.cfg.Root. When neither directory is configured, it
+// returns true so unit tests without a checkout still exercise defect filing.
+func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
 	target := ""
 	if laneID != "" {
 		target = l.laneTarget(laneID)
 	}
 	if target == "" && l.cfg.Root == "" {
+		return true
+	}
+	if isTillrBinaryCommand(o.Field("COMMAND")) && !repoHasTillrSource(l.cfg.Root) && !repoHasTillrSource(target) {
+		return false
+	}
+	paths := o.List("PATHS")
+	if len(paths) == 0 {
 		return true
 	}
 	for _, p := range paths {
@@ -424,6 +468,10 @@ func (l *Loop) fileUnrelatedFailureStop(ctx context.Context) error {
 	s.Close()
 	if err != nil || stop == nil || stop.Filed {
 		return err
+	}
+	if l.cfg.Root != "" && !repoHasTillrSource(l.cfg.Root) && isTillrUnrelatedStop(*stop) {
+		l.reportf("loop: %s (external tillr tooling fault in consumer repo; not filing repo defect item)\n", stop.Line())
+		return nil
 	}
 	created, err := unrelatedstop.File(ctx, unrelatedstop.Filing{Store: l.cfg.Store, Rank: TrunkFixerRank, Seat: TrunkFixerSeat, Utility: Utility, Version: Version, Now: l.cfg.Now()}, *stop)
 	if created {

@@ -340,3 +340,110 @@ func TestWatchWaitResolvedUnsettledDoesNotRemind(t *testing.T) {
 		t.Fatalf("resolved unsettled alert must not remind: code=%d out=%q err=%q", code, &out, &stderr)
 	}
 }
+
+func TestWatchWaitReminderOnlyRearmEmitsSeenThrough(t *testing.T) {
+	s, rules := fixture(t, false)
+	ctx := t.Context()
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 {
+		t.Fatalf("baseline eval: %d %s", code, &stderr)
+	}
+	fact(t, s, `{"item_id":"item-a"}`)
+	fact(t, s, `{"item_id":"item-a"}`)
+
+	now := time.Now().UTC().Add(time.Second)
+	clockNow := now
+	hooks := &waitTestHooks{clock: func() time.Time { return clockNow }}
+
+	out.Reset()
+	stderr.Reset()
+	if code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks); code != 0 {
+		t.Fatalf("first wait: code=%d stderr=%q", code, &stderr)
+	}
+	var through int64
+	if _, err := fmt.Sscanf(out.String(), "TILLR_WATCH_NOTICE 1 pending, through_seq %d", &through); err != nil {
+		t.Fatalf("expected TILLR_WATCH_NOTICE: %s", &out)
+	}
+
+	// Confirm the initial notice so only the unsettled reminder will fire later.
+	clockNow = now.Add(5 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	if code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", fmt.Sprint(through), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks); code != record.ExitNegative {
+		t.Fatalf("confirm wait: code=%d out=%q stderr=%q", code, &out, &stderr)
+	}
+
+	// Append a non-alert event so latest store seq exceeds shown_seq.
+	fact(t, s, `{"item_id":"item-other-no-alert"}`)
+	var latestSeq int64
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&latestSeq)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if latestSeq <= through {
+		t.Fatalf("expected latest store seq (%d) > shown_seq (%d)", latestSeq, through)
+	}
+
+	// Reminder-only wake must emit --seen-through <latestSeq> on its re-arm line.
+	clockNow = now.Add(16 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	if code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("reminder wait: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	remOut := out.String()
+	if !strings.Contains(remOut, "TILLR_WATCH_UNSETTLED 1 unsettled reminder(s)") {
+		t.Fatalf("expected reminder-only output:\n%s", remOut)
+	}
+	wantFlag := fmt.Sprintf("--seen-through %d", latestSeq)
+	idx := strings.LastIndex(remOut, "re-arm: ")
+	if idx < 0 {
+		t.Fatalf("reminder output missing re-arm line:\n%s", remOut)
+	}
+	rearmLine := strings.TrimSpace(remOut[idx:])
+	if !strings.Contains(rearmLine, wantFlag) {
+		t.Fatalf("reminder-only re-arm line = %q, want %q", rearmLine, wantFlag)
+	}
+
+	// Re-arming immediately with --seen-through <latestSeq> (which is > shown_seq)
+	// must succeed cleanly without failing with "exceeds shown_seq".
+	clockNow = now.Add(17 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", fmt.Sprint(latestSeq), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 {
+		t.Fatalf("re-arm with --seen-through > shown_seq: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	if !strings.Contains(out.String(), wantFlag) {
+		t.Fatalf("quiet timeout re-arm line missing %q:\n%s", wantFlag, out.String())
+	}
+}
+
+func TestWatchWaitAcceptsSeenThroughAboveShownSeq(t *testing.T) {
+	s, rules := fixture(t, false)
+	ctx := t.Context()
+
+	// Fresh store: shown_seq is 0, no notices ever printed. Passing any valid
+	// non-negative --seen-through must succeed cleanly and preserve it on re-arm.
+	var out, stderr bytes.Buffer
+	code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", "42", "--timeout", "30ms", "--no-notify"}, &out, &stderr)
+	if code != record.ExitNegative || stderr.Len() != 0 {
+		t.Fatalf("wait with --seen-through 42 on fresh store: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	if !strings.Contains(out.String(), "--seen-through 42") {
+		t.Fatalf("timeout re-arm missing --seen-through 42:\n%s", out.String())
+	}
+
+	// And --seen-through 0 on an empty store also emits --seen-through 0.
+	out.Reset()
+	stderr.Reset()
+	code = run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", "0", "--timeout", "30ms", "--no-notify"}, &out, &stderr)
+	if code != record.ExitNegative || stderr.Len() != 0 {
+		t.Fatalf("wait with --seen-through 0: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	if !strings.Contains(out.String(), "--seen-through ") {
+		t.Fatalf("timeout re-arm missing --seen-through:\n%s", out.String())
+	}
+}

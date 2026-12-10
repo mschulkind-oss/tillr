@@ -3,8 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -113,4 +118,100 @@ func TestFileDefectItemDeduplicatesMultipleLanesByNormalizedCommand(t *testing.T
 	if newID == id1 {
 		t.Fatalf("expected new defect item after %s landed, got %s", id1, newID)
 	}
+}
+
+func TestToolingDefectConsumerRepoNeverFilesTillrLandGateDefect(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name            string
+		createToolsGate bool
+		paths           string
+	}{
+		{
+			name:            "consumer repo without tools/gate",
+			createToolsGate: false,
+			paths:           "tools/gate",
+		},
+		{
+			name:            "consumer repo with tools/gate checks dir but no tillr source",
+			createToolsGate: true,
+			paths:           "tools/gate",
+		},
+		{
+			name:            "consumer repo without PATHS on tillr-land command",
+			createToolsGate: false,
+			paths:           "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			itemID := "item-a"
+			if tc.createToolsGate {
+				if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			fields := map[string]string{
+				"COMMAND":  "tillr-land pass --store .tillr/state.db",
+				"EVIDENCE": "tillr-land: squash failed in consumer repo",
+			}
+			if tc.paths != "" {
+				fields["PATHS"] = tc.paths
+			}
+			obs := Obstacle{Kind: ObstacleTooling, Fields: fields}
+			d := Decision{
+				ItemID:     itemID,
+				RunRequest: &run.Request{RunID: "run-consumer-land-fault", ItemID: itemID},
+			}
+
+			if err := l.holdToolingDefect(ctx, d, obs); err != nil {
+				t.Fatalf("holdToolingDefect: %v", err)
+			}
+
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var defects int
+				if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+					return err
+				}
+				if defects != 0 {
+					t.Fatalf("defect item count = %d, want 0 (must not file tillr-land tooling defect with allowed_paths=['tools/gate'] in consumer repo)", defects)
+				}
+				active, _, err := obstacles.Read(r)
+				if err != nil {
+					return err
+				}
+				hold, ok := active[itemID]
+				if !ok || hold.ReasonCode() != ReasonObstacleTooling || hold.Mover != "operator" {
+					t.Fatalf("active hold = %+v (ok=%v), want %s with mover=operator", hold, ok, ReasonObstacleTooling)
+				}
+				return nil
+			})
+		})
+	}
+
+	t.Run("unrelated land failure stop in consumer repo does not file repo defect", func(t *testing.T) {
+		f, l := passFixture(t, "item-a", "item-b")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			for id, path := range map[string]string{"item-a": "src/a.go", "item-b": "src/b.go"} {
+				if _, err := tx.Exec(`UPDATE items SET allowed_paths = ? WHERE item_id = ?`, `["`+path+`"]`, id); err != nil {
+					return err
+				}
+				s := holdcause.Statement{ItemID: id, Reason: ReasonLandHarnessError, Stage: "land", Error: "tillr-land pass answered exit 4"}
+				if err := holdcause.Record(tx, "d-"+id, s, l.cfg.Now()); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err := l.fileUnrelatedFailureStop(ctx); err != nil {
+			t.Fatalf("fileUnrelatedFailureStop: %v", err)
+		}
+		if n := countDefects(t, f); n != 0 {
+			t.Fatalf("unrelated defect items = %d, want 0 in consumer repo for land failure", n)
+		}
+	})
 }
