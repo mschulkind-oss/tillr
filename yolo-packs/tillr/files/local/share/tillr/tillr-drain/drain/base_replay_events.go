@@ -350,11 +350,13 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 	}
 	if ps != nil && (ps.Root != "" || ps.LaneRoot != "") {
 		addParent(ps.ReplayWorktreeRoot())
+		addParent(ps.detachedWorktreePool().ScratchRoot())
 	} else if repoRoot != "" {
 		addParent(EphemeralReplayRoot(repoRoot, l.getenv(EphemeralDirEnv)))
 	}
 	if laneRoot != "" {
 		addParent(filepath.Join(laneRoot, ".replay"))
+		addParent(filepath.Join(laneRoot, ".pool-detached"))
 	}
 	for _, parent := range parents {
 		l.cleanupOrphanedReplayWorktrees(ctx, repoRoot, parent, sessionID, ps)

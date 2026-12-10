@@ -17,6 +17,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -62,6 +63,9 @@ type HeavyRunner struct {
 	WithWorktreeRegistryLock func(ctx context.Context, repo string, fn func() error) error
 	// UnlockRegisteredWorktree unlocks a stale locked worktree registration before removal.
 	UnlockRegisteredWorktree func(ctx context.Context, repo, common, work string) (string, time.Time, bool, error)
+	// DetachedPool, when set, supplies warm detached worktrees from the shared Tier-1/Tier-2
+	// pool instead of creating/reusing the single path r.Work.
+	DetachedPool *detachedpool.Pool
 	// OnUnrecorded is called when a trunk commit in base..tip has no landing record.
 	OnUnrecorded func(ctx context.Context, sha string)
 	// DeferSettlement leaves refs/tillr/green update and heavy.json publication to the
@@ -206,7 +210,7 @@ type HeavyAttempt struct {
 
 func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out HeavyAttempt, err error) {
 	out.PendingTip = requested
-	if r.Judge == nil || r.Work == "" {
+	if r.Judge == nil || (r.Work == "" && r.DetachedPool == nil) {
 		return out, Usagef("heavy runner needs a judge and a worktree path")
 	}
 	if err = r.authorize(ctx); err != nil {
@@ -693,6 +697,14 @@ func tryReuseProofWorktree(ctx context.Context, work, tip string) bool {
 }
 
 func (r HeavyRunner) inTree(ctx context.Context, tip string, fn func(string) error) error {
+	if r.DetachedPool != nil {
+		dir, release, err := r.DetachedPool.Acquire(ctx, tip)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return fn(dir)
+	}
 	if err := os.MkdirAll(filepath.Dir(r.Work), 0755); err != nil {
 		return err
 	}

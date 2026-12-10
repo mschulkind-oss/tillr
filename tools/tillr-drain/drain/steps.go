@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -134,7 +135,77 @@ type ProcessSteps struct {
 	FixerGateProgram string
 	priority         *ProcessPriority
 	selfExe          string
-	replayPool       replayWorktreePool
+	detachedPoolMu   sync.Mutex
+	detachedPool     *detachedpool.Pool
+}
+
+func (s *ProcessSteps) detachedWorktreePool() *detachedpool.Pool {
+	s.detachedPoolMu.Lock()
+	defer s.detachedPoolMu.Unlock()
+	if s.detachedPool == nil {
+		s.detachedPool = detachedpool.New(detachedpool.Config{
+			RepoRoot:         s.Root,
+			LaneRoot:         s.LaneRoot,
+			Getenv:           s.childEnvValue,
+			WithRegistryLock: withWorktreeRegistryLock,
+			AuthorizeRoot:    authorizeWorktreeRoot,
+			UnlockWorktree:   unlockRegisteredWorktree,
+			ClearAbandoned: func(ctx context.Context, _ string, parent string) {
+				s.clearAbandonedReplays(ctx, parent)
+			},
+		})
+	}
+	return s.detachedPool
+}
+
+// ReplayWorktreeRoot returns the Tier-1 per-repo directory for warm detached worktrees.
+func (s *ProcessSteps) ReplayWorktreeRoot() string {
+	return s.detachedWorktreePool().Tier1Root()
+}
+
+// CloseReplayPool prunes all idle warm detached worktrees owned by this ProcessSteps
+// and marks the pool closed so in-flight checkouts destroy their worktree on release.
+func (s *ProcessSteps) CloseReplayPool() {
+	if s == nil {
+		return
+	}
+	s.detachedPoolMu.Lock()
+	pool := s.detachedPool
+	s.detachedPoolMu.Unlock()
+	if pool != nil {
+		pool.Close()
+	}
+}
+
+func (s *ProcessSteps) ownsReplayWorktree(wt string) bool {
+	if s == nil {
+		return false
+	}
+	s.detachedPoolMu.Lock()
+	pool := s.detachedPool
+	s.detachedPoolMu.Unlock()
+	return pool != nil && pool.Owns(wt)
+}
+
+// AcquireDetachedWorktree checks out rev in a warm detached worktree from the shared
+// Tier-1/Tier-2 pool. Calling the returned release function returns the slot to the pool.
+func (s *ProcessSteps) AcquireDetachedWorktree(ctx context.Context, rev string) (string, func(), error) {
+	if s.Root == "" {
+		return "", func() {}, Usagef("the loop cannot check out %s: it was given no repository", shortSHA(rev))
+	}
+	dir, release, err := s.detachedWorktreePool().Acquire(ctx, rev)
+	if err != nil {
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", func() {}, err
+		}
+		return "", func() {}, Externalf("%v", err)
+	}
+	return dir, release, nil
+}
+
+func (s *ProcessSteps) replayWorktree(ctx context.Context, rev string) (string, func(), error) {
+	return s.AcquireDetachedWorktree(ctx, rev)
 }
 
 // childEnvValue reads one variable as this step set's children see it: the last ChildEnv
@@ -2550,13 +2621,13 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 }
 
-// rollingWorktree is the one detached worktree a rolling run judges: the tip, under the
-// lane root, so the run cannot see the trunk move underneath it.
+// rollingWorktree checks out tipSHA in the shared warm detached worktree pool so a
+// rolling run cannot see the trunk move underneath it.
 func (s *ProcessSteps) rollingWorktree(ctx context.Context, tipSHA string) (string, func(), error) {
 	if s.LaneRoot == "" {
 		return "", func() {}, Usagef("the loop cannot run the rolling tier: it was given no lane root")
 	}
-	return s.detachedWorktree(ctx, filepath.Join(s.LaneRoot, ".rolling", "worktree"), tipSHA)
+	return s.AcquireDetachedWorktree(ctx, tipSHA)
 }
 
 // runStartError is a run the face could not start: it answered with no record. It is that
@@ -2606,18 +2677,7 @@ func (s *ProcessSteps) ProbeDefectCommand(ctx context.Context, root, tipSHA, com
 	if strings.TrimSpace(command) == "" || tipSHA == "" {
 		return false, "", nil
 	}
-	var (
-		work    string
-		cleanup func()
-		err     error
-	)
-	if s.LaneRoot != "" {
-		work, cleanup, err = s.replayWorktree(ctx, tipSHA)
-	} else {
-		work, cleanup, err = s.detachedWorktreeAt(ctx, tipSHA, func() (string, error) {
-			return os.MkdirTemp("", "tillr-defect-probe-")
-		})
-	}
+	work, cleanup, err := s.AcquireDetachedWorktree(ctx, tipSHA)
 	if err != nil {
 		return false, "", err
 	}

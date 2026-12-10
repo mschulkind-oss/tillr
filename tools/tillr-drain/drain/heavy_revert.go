@@ -154,8 +154,11 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 		confirmedRedTip = cur
 	}
 	l.reportf("loop: heavy %s red from landing %s (item %s); reverting it on tip %s\n", strings.Join(ids, ","), shortSHA(landing), of.ItemID, shortSHA(tip))
-	work := filepath.Join(l.cfg.LaneRoot, ".revert", "worktree")
-	defer l.removeRevertTree(work)
+	work, releaseWork, err := l.acquireDetachedWorktree(ctx, confirmedRedTip)
+	if err != nil {
+		return RevertOutcome{}, err
+	}
+	defer releaseWork()
 	revert, reason, err := l.buildRevert(ctx, work, confirmedRedTip, tip, landing, of, ids)
 	if err != nil {
 		return RevertOutcome{}, err
@@ -390,18 +393,6 @@ func (l *Loop) revertTipPollInterval() time.Duration {
 // A reason is answered, not an error, when the revert does not apply cleanly or there
 // is nothing left to revert.
 func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string, of landingOf, ids []string) (string, string, error) {
-	if err := l.removeRevertTree(work); err != nil {
-		return "", "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(work), 0755); err != nil {
-		return "", "", err
-	}
-	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-		_, err := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, base)
-		return err
-	}); err != nil {
-		return "", "", err
-	}
 	revertArgs := []string{"revert", "--no-commit"}
 	if parents, perr := heavyGitOutput(ctx, l.cfg.Root, "rev-list", "--parents", "-n", "1", landing); perr == nil && len(strings.Fields(parents)) > 2 {
 		revertArgs = append(revertArgs, "-m", "1")
@@ -966,20 +957,11 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if err != nil {
 		return fail("reading %s: %v", l.trunkRef(), err)
 	}
-	work := filepath.Join(l.cfg.LaneRoot, ".disable", "worktree")
-	defer func() { _ = l.removeRevertTree(work) }()
-	if err := l.removeRevertTree(work); err != nil {
-		return fail("%v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
-		return fail("%v", err)
-	}
-	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-		_, err := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
-		return err
-	}); err != nil {
+	work, releaseWork, err := l.acquireDetachedWorktree(ctx, tip)
+	if err != nil {
 		return fail("checking out %s: %v", shortSHA(tip), err)
 	}
+	defer releaseWork()
 	cfg, err := settings.Read(work)
 	if err != nil {
 		return fail("reading settings at %s: %v", shortSHA(tip), err)

@@ -959,31 +959,15 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 	}
 
 	checkedTip = currentTip
-	workBase := filepath.Join(l.cfg.LaneRoot, ".predispatch")
-	if l.cfg.LaneRoot == "" {
-		workBase = os.TempDir()
-	}
-	if err := os.MkdirAll(workBase, 0o755); err != nil {
-		return false, "", err
-	}
-	work, err := os.MkdirTemp(workBase, "tip-")
+	work, releaseWork, err := l.acquireDetachedWorktree(ctx, checkedTip)
 	if err != nil {
-		return false, "", err
-	}
-	_ = os.RemoveAll(work)
-	defer func() {
-		_ = l.removeRevertTree(work)
-	}()
-	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-		_, addErr := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, checkedTip)
-		return addErr
-	}); err != nil {
 		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
 			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
 			fmt.Sprintf("pre-dispatch tip worktree checkout at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, err),
 			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "error": err.Error()})
 		return false, checkedTip, nil
 	}
+	defer releaseWork()
 
 	disabledAtTip, disabledErr := fixer.DisabledSelectorsAtDir(work)
 	if disabledErr != nil {

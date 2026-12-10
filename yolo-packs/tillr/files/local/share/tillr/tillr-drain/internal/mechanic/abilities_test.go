@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -433,5 +434,61 @@ func TestRunSuiteStripsWorkerEnvAndSkipsDirGateBin(t *testing.T) {
 		if strings.HasPrefix(e, "PATH=") && strings.Contains(e, shimBin) {
 			t.Fatalf("shim dir %q must be stripped from PATH, got %q", shimBin, e)
 		}
+	}
+}
+
+func TestRunSuiteWarmDetachedPoolReuse(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := openTestStore(t, dir)
+	laneRoot := filepath.Join(dir, ".tillr", "lanes")
+	initGitRepoForSuiteTest(t, dir)
+
+	tier1 := t.TempDir()
+	pool := detachedpool.New(detachedpool.Config{
+		RepoRoot: dir,
+		LaneRoot: laneRoot,
+		Getenv: func(key string) string {
+			switch key {
+			case detachedpool.EphemeralDirEnv:
+				return tier1
+			case detachedpool.Tier1MinFreeBytesEnv:
+				return "1"
+			case detachedpool.Tier1MinFreePctEnv:
+				return "0"
+			default:
+				return ""
+			}
+		},
+	})
+	t.Cleanup(pool.Close)
+
+	var seenDirs []string
+	for i := 0; i < 2; i++ {
+		_, err := RunSuite(context.Background(), SuiteOptions{
+			StorePath:     storePath,
+			RootDir:       dir,
+			LaneRoot:      laneRoot,
+			ItemID:        "item-pool-reuse",
+			MechanicRunID: "run-mech-pool-reuse",
+			Module:        "tools/tillr-drain",
+			DetachedPool:  pool,
+			Runner: func(ctx context.Context, cmd *exec.Cmd, class procguard.ProcessClass) error {
+				seenDirs = append(seenDirs, cmd.Dir)
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunSuite %d: %v", i+1, err)
+		}
+	}
+	if len(seenDirs) != 2 || seenDirs[0] != seenDirs[1] {
+		t.Fatalf("expected warm slot reuse across RunSuite calls, got dirs %v", seenDirs)
+	}
+	if pool.CreatedCount() != 1 {
+		t.Fatalf("pool.CreatedCount() = %d, want 1", pool.CreatedCount())
+	}
+	if _, err := os.Stat(filepath.Join(laneRoot, "item-pool-reuse", "nodes")); !os.IsNotExist(err) {
+		t.Fatalf("expected no btrfs nodes/ dir created under laneRoot, stat err=%v", err)
 	}
 }

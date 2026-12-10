@@ -4,8 +4,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 )
+
+// CutWorktreeLease tracks a lane's active detached cut-worktree checkout from
+// the shared warm detached pool until cleanupCutWorktree releases it.
+type CutWorktreeLease struct {
+	Path    string
+	Release func()
+}
 
 // State is the per-process heavy-proof bookkeeping one loop keeps: the coalescing mutex,
 // the in-flight proof and its wait group, the revert gate's lock and trunk poll interval,
@@ -33,4 +41,11 @@ type State struct {
 	RevertTipPoll time.Duration
 	// DefectProbes tracks the last trunk tip and timestamp probed per defect item.
 	DefectProbes fixerloop.DefectProbeState
+	// DetachedPoolMu guards DetachedPool and CutWorktrees.
+	DetachedPoolMu sync.Mutex
+	// DetachedPool is the fallback shared warm detached-worktree pool when Loop.cfg.Steps
+	// is not a *ProcessSteps.
+	DetachedPool *detachedpool.Pool
+	// CutWorktrees holds active detached cut-worktree leases keyed by lane ID.
+	CutWorktrees map[string]CutWorktreeLease
 }

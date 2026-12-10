@@ -917,40 +917,26 @@ func (l *Loop) checkNewCasesOnTip(ctx context.Context, c Candidate, tNew []strin
 		return onTip, tip, tipLogs, "", nil
 	}
 	if reqStep, ok := l.cfg.Steps.(RequiredCheckStep); ok && l.cfg.Root != "" {
-		workBase := l.cfg.LaneRoot
-		if workBase == "" {
-			workBase = filepath.Join(l.cfg.Root, ".tillr", "lanes")
-		}
-		_ = os.MkdirAll(workBase, 0o755)
-		work, err := os.MkdirTemp(workBase, "split-tip-")
-		if err == nil {
-			_ = os.RemoveAll(work)
-			if addErr := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-				_, wtErr := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
-				return wtErr
-			}); addErr == nil {
-				defer func() {
-					_ = l.removeRevertTree(work)
-				}()
-				for _, id := range remaining {
-					if !strings.HasPrefix(id, goTestPrefix) && !fixerHeavyDeclaration(work, id) {
-						continue
+		if work, releaseWork, addErr := l.acquireDetachedWorktree(ctx, tip); addErr == nil {
+			defer releaseWork()
+			for _, id := range remaining {
+				if !strings.HasPrefix(id, goTestPrefix) && !fixerHeavyDeclaration(work, id) {
+					continue
+				}
+				chk, jerr := reqStep.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), work, id, "")
+				if jerr != nil {
+					continue
+				}
+				switch chk.Result {
+				case string(checkresult.Fail):
+					onTip[id] = true
+					if chk.LogRef != "" {
+						tipLogs[id] = chk.LogRef
+					} else if chk.LogPath != "" {
+						tipLogs[id] = chk.LogPath
 					}
-					chk, jerr := reqStep.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), work, id, "")
-					if jerr != nil {
-						continue
-					}
-					switch chk.Result {
-					case string(checkresult.Fail):
-						onTip[id] = true
-						if chk.LogRef != "" {
-							tipLogs[id] = chk.LogRef
-						} else if chk.LogPath != "" {
-							tipLogs[id] = chk.LogPath
-						}
-					case string(checkresult.Pass):
-						onTip[id] = false
-					}
+				case string(checkresult.Pass):
+					onTip[id] = false
 				}
 			}
 		}

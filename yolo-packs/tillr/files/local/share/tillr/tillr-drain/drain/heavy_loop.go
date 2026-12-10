@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
@@ -34,6 +35,64 @@ import (
 )
 
 type heavyParentCtxKey struct{}
+
+// detachedPool returns the shared warm detached-worktree pool for this loop.
+// When Steps is *ProcessSteps, Loop shares its pool so all non-lane detached
+// checkouts (replay, rolling, revert, disable, fixer, owner_question) reuse
+// the same warm Tier-1/Tier-2 slots.
+func (l *Loop) detachedPool() *detachedpool.Pool {
+	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok && ps != nil {
+		return ps.detachedWorktreePool()
+	}
+	l.heavyState.DetachedPoolMu.Lock()
+	defer l.heavyState.DetachedPoolMu.Unlock()
+	if l.heavyState.DetachedPool == nil {
+		l.heavyState.DetachedPool = detachedpool.New(detachedpool.Config{
+			RepoRoot:         l.cfg.Root,
+			LaneRoot:         l.cfg.LaneRoot,
+			Getenv:           l.getenv,
+			WithRegistryLock: withWorktreeRegistryLock,
+			AuthorizeRoot:    authorizeWorktreeRoot,
+			UnlockWorktree:   unlockRegisteredWorktree,
+			GitEnv:           l.cfg.ChildEnv,
+		})
+	}
+	return l.heavyState.DetachedPool
+}
+
+func (l *Loop) acquireDetachedWorktree(ctx context.Context, rev string) (string, func(), error) {
+	if l.cfg.Root == "" {
+		return "", func() {}, Usagef("the loop cannot check out %s: it was given no repository", shortSHA(rev))
+	}
+	dir, release, err := l.detachedPool().Acquire(ctx, rev)
+	if err != nil {
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", func() {}, err
+		}
+		return "", func() {}, Externalf("%v", err)
+	}
+	return dir, release, nil
+}
+
+func (l *Loop) closeDetachedPool() {
+	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok && ps != nil {
+		ps.CloseReplayPool()
+	}
+	l.heavyState.DetachedPoolMu.Lock()
+	pool := l.heavyState.DetachedPool
+	leases := l.heavyState.CutWorktrees
+	l.heavyState.CutWorktrees = nil
+	l.heavyState.DetachedPoolMu.Unlock()
+	for _, lease := range leases {
+		if lease.Release != nil {
+			lease.Release()
+		}
+	}
+	if pool != nil {
+		pool.Close()
+	}
+}
 
 // startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
 // The shared flock excludes replacement loops; this mutex coalesces local triggers.
@@ -101,7 +160,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			l.heavyState.Mu.Lock()
 			requested := l.heavyState.Wanted
 			l.heavyState.Mu.Unlock()
-			runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
+			runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), DetachedPool: l.detachedPool(), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				return step.JudgeHeavy(jctx, dir, only)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
@@ -972,9 +1031,10 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 
 func (l *Loop) handleDetachedHeavyEarly(ctx context.Context, procSteps *ProcessSteps, dir string, req heavyrun.HeavyEarlyRequest) {
 	replayRunner := HeavyRunner{
-		Root:  l.cfg.Root,
-		Work:  filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree-revert-replay"),
-		Trunk: l.trunkRef(),
+		Root:         l.cfg.Root,
+		Work:         filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree-revert-replay"),
+		DetachedPool: l.detachedPool(),
+		Trunk:        l.trunkRef(),
 		Judge: func(jctx context.Context, checkDir, only string) ([]HeavyCheck, error) {
 			return procSteps.JudgeHeavy(context.WithValue(jctx, heavyrun.HeavyUnownedKey{}, true), checkDir, only)
 		},

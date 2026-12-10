@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 )
@@ -31,6 +32,9 @@ type SuiteOptions struct {
 	GateBin        string
 	CgroupMount    string
 	ProcSelfCgroup string
+	// DetachedPool optionally supplies a shared warm detached-worktree pool.
+	// When nil, RunSuite creates a per-invocation Tier-1/Tier-2 pool and closes it on exit.
+	DetachedPool *detachedpool.Pool
 	// Runner is an optional test hook overriding command execution after priority placement.
 	Runner func(ctx context.Context, cmd *exec.Cmd, class procguard.ProcessClass) error
 }
@@ -131,30 +135,27 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteResult, error) {
 	}
 	resolvedSHA := strings.TrimSpace(string(shaOut))
 
-	nodesDir := filepath.Join(opts.LaneRoot, opts.ItemID, "nodes")
-	if err := os.MkdirAll(nodesDir, 0o755); err != nil {
-		return SuiteResult{}, err
-	}
-	seq := nextSuiteSeq(nodesDir, priorUsage+1)
-	nodeDir := filepath.Join(nodesDir, fmt.Sprintf("suite-%d", seq))
-	worktreeDir := filepath.Join(nodeDir, "worktree")
-	scratchDir := filepath.Join(nodeDir, "scratch")
-	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
-		return SuiteResult{}, err
+	pool := opts.DetachedPool
+	if pool == nil {
+		pool = detachedpool.New(detachedpool.Config{
+			RepoRoot: repoDir,
+			LaneRoot: opts.LaneRoot,
+		})
+		defer pool.Close()
 	}
 
-	addOut, err := exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "add", "--detach", worktreeDir, resolvedSHA).CombinedOutput()
+	worktreeDir, releaseWT, err := pool.Acquire(ctx, resolvedSHA)
 	if err != nil {
-		_ = os.RemoveAll(nodeDir)
-		return SuiteResult{}, fmt.Errorf("staging suite worktree %s: %w (%s)", worktreeDir, err, strings.TrimSpace(string(addOut)))
+		return SuiteResult{}, fmt.Errorf("staging suite worktree at %s: %w", resolvedSHA, err)
 	}
+	defer releaseWT()
 
-	// Always remove suite-<seq> on pass, fail, or cancellation.
-	defer func() {
-		_ = exec.Command("git", "-C", repoDir, "worktree", "remove", "--force", worktreeDir).Run()
-		_ = os.RemoveAll(nodeDir)
-		_ = exec.Command("git", "-C", repoDir, "worktree", "prune").Run()
-	}()
+	scratchDir, err := os.MkdirTemp(filepath.Dir(worktreeDir), "suite-scratch-")
+	if err != nil {
+		return SuiteResult{}, fmt.Errorf("creating suite scratch dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(scratchDir) }()
+	nodeDir := worktreeDir
 
 	class := SuiteProcessClass(opts.ItemID)
 	prio := procguard.InitProcessPriority(opts.StorePath, opts.CgroupMount, opts.ProcSelfCgroup)

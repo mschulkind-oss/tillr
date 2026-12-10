@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -218,6 +219,12 @@ func (l *Loop) recoverOwnerQuestion(ctx context.Context, d *Decision, report str
 }
 
 func (l *Loop) cutWorktreePath(lane string) string {
+	l.heavyState.DetachedPoolMu.Lock()
+	lease, ok := l.heavyState.CutWorktrees[lane]
+	l.heavyState.DetachedPoolMu.Unlock()
+	if ok && lease.Path != "" {
+		return lease.Path
+	}
 	return filepath.Join(l.laneDirPath(lane), "cut-worktree")
 }
 
@@ -225,14 +232,17 @@ func (l *Loop) prepareCutWorktree(ctx context.Context, lane, cutSHA string) (str
 	if l.cfg.Root == "" {
 		return l.laneTarget(lane), nil
 	}
-	cutWT := l.cutWorktreePath(lane)
 	l.cleanupCutWorktree(ctx, lane)
-	if err := os.MkdirAll(filepath.Dir(cutWT), 0o755); err != nil {
+	cutWT, release, err := l.acquireDetachedWorktree(ctx, cutSHA)
+	if err != nil {
 		return "", err
 	}
-	if _, err := l.git(ctx, l.cfg.Root, "worktree", "add", "--detach", cutWT, cutSHA); err != nil {
-		return "", err
+	l.heavyState.DetachedPoolMu.Lock()
+	if l.heavyState.CutWorktrees == nil {
+		l.heavyState.CutWorktrees = map[string]heavyproof.CutWorktreeLease{}
 	}
+	l.heavyState.CutWorktrees[lane] = heavyproof.CutWorktreeLease{Path: cutWT, Release: release}
+	l.heavyState.DetachedPoolMu.Unlock()
 	return cutWT, nil
 }
 
@@ -240,10 +250,21 @@ func (l *Loop) cleanupCutWorktree(ctx context.Context, lane string) {
 	if l.cfg.Root == "" {
 		return
 	}
-	cutWT := l.cutWorktreePath(lane)
-	_, _ = l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", cutWT)
-	_ = os.RemoveAll(cutWT)
-	_, _ = l.git(ctx, l.cfg.Root, "worktree", "prune")
+	l.heavyState.DetachedPoolMu.Lock()
+	lease, ok := l.heavyState.CutWorktrees[lane]
+	if ok {
+		delete(l.heavyState.CutWorktrees, lane)
+	}
+	l.heavyState.DetachedPoolMu.Unlock()
+	if ok && lease.Release != nil {
+		lease.Release()
+	}
+	legacyWT := filepath.Join(l.laneDirPath(lane), "cut-worktree")
+	if _, err := os.Stat(legacyWT); err == nil {
+		_, _ = l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", legacyWT)
+		_ = os.RemoveAll(legacyWT)
+		_, _ = l.git(ctx, l.cfg.Root, "worktree", "prune")
+	}
 }
 
 func (l *Loop) ensureCommitInRoot(ctx context.Context, target, sha string) error {

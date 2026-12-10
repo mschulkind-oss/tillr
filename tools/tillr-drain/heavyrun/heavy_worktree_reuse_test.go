@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 )
 
 func logGitWorktreeActions(t *testing.T) string {
@@ -222,5 +224,71 @@ func TestHeavyMissingOrPrunableProofWorktreeFallsBackToRemoveAndAdd(t *testing.T
 				t.Fatalf("proof worktree should remain after creation: %v", err)
 			}
 		})
+	}
+}
+
+func TestHeavyRunnerDetachedPoolReuse(t *testing.T) {
+	t.Parallel()
+	root, tip1 := heavyRepo(t)
+
+	laneRoot := filepath.Join(t.TempDir(), "lanes")
+	tier1 := t.TempDir()
+	pool := detachedpool.New(detachedpool.Config{
+		RepoRoot: root,
+		LaneRoot: laneRoot,
+		Getenv: func(key string) string {
+			switch key {
+			case detachedpool.EphemeralDirEnv:
+				return tier1
+			case detachedpool.Tier1MinFreeBytesEnv:
+				return "1"
+			case detachedpool.Tier1MinFreePctEnv:
+				return "0"
+			default:
+				return ""
+			}
+		},
+	})
+	t.Cleanup(pool.Close)
+
+	var seenDirs []string
+	runner := HeavyRunner{
+		Root:         root,
+		Lock:         loopHeld(t, root),
+		DetachedPool: pool,
+		Trunk:        DefaultTrunkRef,
+		Judge: func(_ context.Context, dir, _ string) ([]HeavyCheck, error) {
+			seenDirs = append(seenDirs, dir)
+			return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+		},
+	}
+
+	if _, err := runner.RunAttempt(context.Background(), tip1); err != nil {
+		t.Fatalf("first RunAttempt(tip1): %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "value"), []byte("good2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	heavyGit(t, root, "add", "value")
+	heavyGit(t, root, "commit", "-m", "second")
+	tip2 := heavyGit(t, root, "rev-parse", "HEAD")
+
+	if _, err := runner.RunAttempt(context.Background(), tip2); err != nil {
+		t.Fatalf("second RunAttempt(tip2): %v", err)
+	}
+	if len(seenDirs) < 2 || seenDirs[0] != seenDirs[1] {
+		t.Fatalf("expected warm detached slot reuse across heavy runs, got dirs %v", seenDirs)
+	}
+	if pool.CreatedCount() != 1 {
+		t.Fatalf("pool.CreatedCount() = %d, want 1", pool.CreatedCount())
+	}
+	if _, err := os.Stat(filepath.Join(laneRoot, ".rolling", "worktree")); !os.IsNotExist(err) {
+		t.Fatalf("expected no .rolling/worktree on laneRoot, stat err=%v", err)
+	}
+	pool.Close()
+	if entries, err := os.ReadDir(pool.Tier1Root()); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("ReadDir after Close: %v", err)
+	} else if len(entries) != 0 {
+		t.Fatalf("Close left pooled worktrees behind: %v", entries)
 	}
 }

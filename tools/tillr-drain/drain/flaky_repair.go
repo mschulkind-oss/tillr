@@ -150,23 +150,14 @@ func (l *Loop) migrateDisabledMarkers(ctx context.Context) {
 			l.reportf("loop: migrating disabled markers: reading %s: %v\n", l.trunkRef(), err)
 			return
 		}
-		work := filepath.Join(l.cfg.LaneRoot, ".disable", "migrate-worktree")
-		_ = l.removeRevertTree(work)
-		if mkErr := os.MkdirAll(filepath.Dir(work), 0o755); mkErr != nil {
-			l.heavyState.RevertMu.Unlock()
-			l.reportf("loop: migrating disabled markers: %v\n", mkErr)
-			return
-		}
-		if wtErr := withWorktreeRegistryLock(migrateCtx, l.cfg.Root, func() error {
-			_, addErr := heavyGitOutput(migrateCtx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
-			return addErr
-		}); wtErr != nil {
+		work, releaseWork, wtErr := l.acquireDetachedWorktree(migrateCtx, tip)
+		if wtErr != nil {
 			l.heavyState.RevertMu.Unlock()
 			l.reportf("loop: migrating disabled markers: checking out %s: %v\n", shortSHA(tip), wtErr)
 			return
 		}
 		cleanupWork := func() {
-			_ = l.removeRevertTree(work)
+			releaseWork()
 			l.heavyState.RevertMu.Unlock()
 		}
 		cfg, cfgErr := settings.Read(work)

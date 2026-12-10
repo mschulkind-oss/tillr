@@ -1,4 +1,4 @@
-// tillr-arch: layer=2 imports=drainmodel,procguard
+// tillr-arch: layer=2 imports=drainmodel,procguard,detachedpool
 
 // Package mechanic computes the live readings that sit beside the fixed [mechanic]
 // escalation thresholds (D-MC5): per-item counts over the current convergence epoch

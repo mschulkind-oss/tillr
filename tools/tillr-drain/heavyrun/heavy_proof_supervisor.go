@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"golang.org/x/sys/unix"
 )
 
@@ -378,9 +379,18 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	}
 	var earlyFixes []HeavyEarlyFixBatch
 
+	pool := detachedpool.New(detachedpool.Config{
+		RepoRoot:         spec.Root,
+		LaneRoot:         spec.LaneRoot,
+		WithRegistryLock: cb.WithWorktreeRegistryLock,
+		UnlockWorktree:   cb.UnlockRegisteredWorktree,
+	})
+	defer pool.Close()
+
 	runner := HeavyRunner{
 		Root:                     spec.Root,
 		Work:                     spec.Work,
+		DetachedPool:             pool,
 		Trunk:                    spec.Trunk,
 		Store:                    spec.Store,
 		Lock:                     hold,
