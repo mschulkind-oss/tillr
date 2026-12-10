@@ -15,6 +15,7 @@ import (
 // Options configures Go router code generation.
 type Options struct {
 	Package string
+	Prefix  string
 }
 
 type methodDecl struct {
@@ -45,9 +46,25 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("package name is required (pass --pkg or set package in spec)")
 	}
 
+	prefix, err := normalizePrefix(opts.Prefix)
+	if err != nil {
+		return nil, err
+	}
+
 	if m.Storage != nil {
+		if prefix != "" {
+			return nil, fmt.Errorf("prefix %q is not supported for storage-mode specs (already namespaced as Declared%sMachine)", opts.Prefix, pascalCase(m.Name))
+		}
 		return generateStorageGo(m, pkg)
 	}
+
+	stateType := prefix + "State"
+	eventType := prefix + "Event"
+	errUndeclared := "Err" + prefix + "UndeclaredTransition"
+	undeclaredErrType := prefix + "UndeclaredTransitionError"
+	resultType := prefix + "TransitionResult"
+	handlersType := prefix + "Handlers"
+	stepFunc := prefix + "Step"
 
 	var guards []methodDecl
 	seenGuard := make(map[string]bool)
@@ -77,23 +94,23 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	buf.WriteString(")\n\n")
 
 	// State enum.
-	buf.WriteString("// State identifies a node in the transition graph.\n")
-	buf.WriteString("type State string\n\n")
+	fmt.Fprintf(&buf, "// %s identifies a node in the transition graph.\n", stateType)
+	fmt.Fprintf(&buf, "type %s string\n\n", stateType)
 	buf.WriteString("const (\n")
 	for _, st := range m.States {
-		fmt.Fprintf(&buf, "\tState%s State = %q\n", pascalCase(st.Name), st.Name)
+		fmt.Fprintf(&buf, "\t%s%s %s = %q\n", stateType, pascalCase(st.Name), stateType, st.Name)
 	}
 	buf.WriteString(")\n\n")
 
 	buf.WriteString("// Valid reports whether s is a declared state.\n")
-	buf.WriteString("func (s State) Valid() bool {\n")
+	fmt.Fprintf(&buf, "func (s %s) Valid() bool {\n", stateType)
 	buf.WriteString("\tswitch s {\n")
 	buf.WriteString("\tcase ")
 	for i, st := range m.States {
 		if i > 0 {
 			buf.WriteString(", ")
 		}
-		fmt.Fprintf(&buf, "State%s", pascalCase(st.Name))
+		fmt.Fprintf(&buf, "%s%s", stateType, pascalCase(st.Name))
 	}
 	buf.WriteString(":\n\t\treturn true\n")
 	buf.WriteString("\tdefault:\n\t\treturn false\n")
@@ -102,11 +119,11 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	var terminals []string
 	for _, st := range m.States {
 		if st.Terminal {
-			terminals = append(terminals, "State"+pascalCase(st.Name))
+			terminals = append(terminals, stateType+pascalCase(st.Name))
 		}
 	}
 	buf.WriteString("// IsTerminal reports whether s is a declared terminal state.\n")
-	buf.WriteString("func (s State) IsTerminal() bool {\n")
+	fmt.Fprintf(&buf, "func (s %s) IsTerminal() bool {\n", stateType)
 	if len(terminals) > 0 {
 		buf.WriteString("\tswitch s {\n")
 		fmt.Fprintf(&buf, "\tcase %s:\n\t\treturn true\n", strings.Join(terminals, ", "))
@@ -118,16 +135,16 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	buf.WriteString("}\n\n")
 
 	// Event enum.
-	buf.WriteString("// Event identifies a transition trigger.\n")
-	buf.WriteString("type Event string\n\n")
+	fmt.Fprintf(&buf, "// %s identifies a transition trigger.\n", eventType)
+	fmt.Fprintf(&buf, "type %s string\n\n", eventType)
 	buf.WriteString("const (\n")
 	for _, ev := range m.Events {
-		fmt.Fprintf(&buf, "\tEvent%s Event = %q\n", pascalCase(ev.Name), ev.Name)
+		fmt.Fprintf(&buf, "\t%s%s %s = %q\n", eventType, pascalCase(ev.Name), eventType, ev.Name)
 	}
 	buf.WriteString(")\n\n")
 
 	buf.WriteString("// Valid reports whether e is a declared event.\n")
-	buf.WriteString("func (e Event) Valid() bool {\n")
+	fmt.Fprintf(&buf, "func (e %s) Valid() bool {\n", eventType)
 	if len(m.Events) > 0 {
 		buf.WriteString("\tswitch e {\n")
 		buf.WriteString("\tcase ")
@@ -135,7 +152,7 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
-			fmt.Fprintf(&buf, "Event%s", pascalCase(ev.Name))
+			fmt.Fprintf(&buf, "%s%s", eventType, pascalCase(ev.Name))
 		}
 		buf.WriteString(":\n\t\treturn true\n")
 		buf.WriteString("\tdefault:\n\t\treturn false\n")
@@ -147,7 +164,7 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 
 	// Standalone structs declared in the spec.
 	for _, sd := range m.Structs {
-		fmt.Fprintf(&buf, "type %s struct {\n", pascalCase(sd.Name))
+		fmt.Fprintf(&buf, "type %s%s struct {\n", prefix, pascalCase(sd.Name))
 		for _, f := range sd.Fields {
 			fmt.Fprintf(&buf, "\t%s %s\n", f.Name, f.Type)
 		}
@@ -157,13 +174,13 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	// Event Input and Output structs.
 	for _, ev := range m.Events {
 		evPascal := pascalCase(ev.Name)
-		fmt.Fprintf(&buf, "type %sInput struct {\n", evPascal)
+		fmt.Fprintf(&buf, "type %s%sInput struct {\n", prefix, evPascal)
 		for _, f := range ev.Input {
 			fmt.Fprintf(&buf, "\t%s %s\n", f.Name, f.Type)
 		}
 		buf.WriteString("}\n\n")
 
-		fmt.Fprintf(&buf, "type %sOutput struct {\n", evPascal)
+		fmt.Fprintf(&buf, "type %s%sOutput struct {\n", prefix, evPascal)
 		for _, f := range ev.Output {
 			fmt.Fprintf(&buf, "\t%s %s\n", f.Name, f.Type)
 		}
@@ -171,25 +188,25 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	}
 
 	// ErrUndeclaredTransition and TransitionResult.
-	buf.WriteString("// ErrUndeclaredTransition is returned when no declared transition or guard matches (state, event).\n")
-	buf.WriteString("var ErrUndeclaredTransition = errors.New(\"undeclared transition\")\n\n")
-	buf.WriteString("// UndeclaredTransitionError provides structured details for an ErrUndeclaredTransition failure.\n")
-	buf.WriteString("type UndeclaredTransitionError struct {\n")
-	buf.WriteString("\tState State\n")
-	buf.WriteString("\tEvent Event\n")
+	fmt.Fprintf(&buf, "// %s is returned when no declared transition or guard matches (state, event).\n", errUndeclared)
+	fmt.Fprintf(&buf, "var %s = errors.New(\"undeclared transition\")\n\n", errUndeclared)
+	fmt.Fprintf(&buf, "// %s provides structured details for an %s failure.\n", undeclaredErrType, errUndeclared)
+	fmt.Fprintf(&buf, "type %s struct {\n", undeclaredErrType)
+	fmt.Fprintf(&buf, "\tState %s\n", stateType)
+	fmt.Fprintf(&buf, "\tEvent %s\n", eventType)
 	buf.WriteString("}\n\n")
-	buf.WriteString("func (e *UndeclaredTransitionError) Error() string {\n")
+	fmt.Fprintf(&buf, "func (e *%s) Error() string {\n", undeclaredErrType)
 	buf.WriteString("\treturn fmt.Sprintf(\"undeclared transition: state=%q event=%q\", e.State, e.Event)\n")
 	buf.WriteString("}\n\n")
-	buf.WriteString("func (e *UndeclaredTransitionError) Unwrap() error {\n")
-	buf.WriteString("\treturn ErrUndeclaredTransition\n")
+	fmt.Fprintf(&buf, "func (e *%s) Unwrap() error {\n", undeclaredErrType)
+	fmt.Fprintf(&buf, "\treturn %s\n", errUndeclared)
 	buf.WriteString("}\n\n")
 
-	buf.WriteString("// TransitionResult describes the transition executed by Step.\n")
-	buf.WriteString("type TransitionResult struct {\n")
-	buf.WriteString("\tFrom   State\n")
-	buf.WriteString("\tEvent  Event\n")
-	buf.WriteString("\tTo     State\n")
+	fmt.Fprintf(&buf, "// %s describes the transition executed by %s.\n", resultType, stepFunc)
+	fmt.Fprintf(&buf, "type %s struct {\n", resultType)
+	fmt.Fprintf(&buf, "\tFrom   %s\n", stateType)
+	fmt.Fprintf(&buf, "\tEvent  %s\n", eventType)
+	fmt.Fprintf(&buf, "\tTo     %s\n", stateType)
 	buf.WriteString("\tGuard  string\n")
 	buf.WriteString("\tEffect string\n")
 	buf.WriteString("\tActor  string\n")
@@ -197,14 +214,14 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	buf.WriteString("}\n\n")
 
 	// Handlers interface.
-	buf.WriteString("// Handlers binds compile-time-checked guard predicates and transition effects.\n")
-	buf.WriteString("type Handlers interface {\n")
+	fmt.Fprintf(&buf, "// %s binds compile-time-checked guard predicates and transition effects.\n", handlersType)
+	fmt.Fprintf(&buf, "type %s interface {\n", handlersType)
 	for _, g := range guards {
-		fmt.Fprintf(&buf, "\t%s(ctx context.Context, in %sInput) (bool, error)\n", pascalCase(g.Name), pascalCase(g.EventName))
+		fmt.Fprintf(&buf, "\t%s(ctx context.Context, in %s%sInput) (bool, error)\n", pascalCase(g.Name), prefix, pascalCase(g.EventName))
 	}
 	for _, ef := range effects {
 		evP := pascalCase(ef.EventName)
-		fmt.Fprintf(&buf, "\t%s(ctx context.Context, in %sInput) (%sOutput, error)\n", pascalCase(ef.Name), evP, evP)
+		fmt.Fprintf(&buf, "\t%s(ctx context.Context, in %s%sInput) (%s%sOutput, error)\n", pascalCase(ef.Name), prefix, evP, prefix, evP)
 	}
 	buf.WriteString("}\n\n")
 
@@ -214,15 +231,16 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 			continue
 		}
 		evP := pascalCase(ev.Name)
-		fmt.Fprintf(&buf, "func as%sInput(input any) (%sInput, error) {\n", evP, evP)
+		inType := prefix + evP + "Input"
+		fmt.Fprintf(&buf, "func as%s(input any) (%s, error) {\n", inType, inType)
 		buf.WriteString("\tif input == nil {\n")
-		fmt.Fprintf(&buf, "\t\treturn %sInput{}, nil\n", evP)
+		fmt.Fprintf(&buf, "\t\treturn %s{}, nil\n", inType)
 		buf.WriteString("\t}\n")
 		buf.WriteString("\tswitch v := input.(type) {\n")
-		fmt.Fprintf(&buf, "\tcase %sInput:\n\t\treturn v, nil\n", evP)
-		fmt.Fprintf(&buf, "\tcase *%sInput:\n\t\tif v == nil {\n\t\t\treturn %sInput{}, nil\n\t\t}\n\t\treturn *v, nil\n", evP, evP)
+		fmt.Fprintf(&buf, "\tcase %s:\n\t\treturn v, nil\n", inType)
+		fmt.Fprintf(&buf, "\tcase *%s:\n\t\tif v == nil {\n\t\t\treturn %s{}, nil\n\t\t}\n\t\treturn *v, nil\n", inType, inType)
 		buf.WriteString("\tdefault:\n")
-		fmt.Fprintf(&buf, "\t\treturn %sInput{}, fmt.Errorf(\"event %%q expects %sInput, got %%T\", Event%s, input)\n", evP, evP, evP)
+		fmt.Fprintf(&buf, "\t\treturn %s{}, fmt.Errorf(\"event %%q expects %s, got %%T\", %s%s, input)\n", inType, inType, eventType, evP)
 		buf.WriteString("\t}\n}\n\n")
 	}
 
@@ -245,10 +263,10 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	}
 
 	// Step router.
-	buf.WriteString("// Step evaluates declared guards and executes the matching transition for (state, event).\n")
-	buf.WriteString("func Step(ctx context.Context, state State, event Event, input any, h Handlers) (TransitionResult, error) {\n")
+	fmt.Fprintf(&buf, "// %s evaluates declared guards and executes the matching transition for (state, event).\n", stepFunc)
+	fmt.Fprintf(&buf, "func %s(ctx context.Context, state %s, event %s, input any, h %s) (%s, error) {\n", stepFunc, stateType, eventType, handlersType, resultType)
 	if len(guards) > 0 || len(effects) > 0 {
-		buf.WriteString("\tif h == nil {\n\t\treturn TransitionResult{}, errors.New(\"statemap: nil Handlers\")\n\t}\n")
+		fmt.Fprintf(&buf, "\tif h == nil {\n\t\treturn %s{}, errors.New(\"statemap: nil %s\")\n\t}\n", resultType, handlersType)
 	}
 	buf.WriteString("\tswitch state {\n")
 	for _, st := range m.States {
@@ -256,12 +274,13 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		if len(evNames) == 0 {
 			continue
 		}
-		fmt.Fprintf(&buf, "\tcase State%s:\n", pascalCase(st.Name))
+		fmt.Fprintf(&buf, "\tcase %s%s:\n", stateType, pascalCase(st.Name))
 		buf.WriteString("\t\tswitch event {\n")
 		for _, evName := range evNames {
 			evP := pascalCase(evName)
+			inHelper := "as" + prefix + evP + "Input"
 			trs := transitionsByPair[stateEventKey{state: st.Name, event: evName}]
-			fmt.Fprintf(&buf, "\t\tcase Event%s:\n", evP)
+			fmt.Fprintf(&buf, "\t\tcase %s%s:\n", eventType, evP)
 
 			usesInput := false
 			for _, tr := range trs {
@@ -271,28 +290,28 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 				}
 			}
 			if usesInput {
-				fmt.Fprintf(&buf, "\t\t\tin, err := as%sInput(input)\n", evP)
-				buf.WriteString("\t\t\tif err != nil {\n\t\t\t\treturn TransitionResult{}, err\n\t\t\t}\n")
+				fmt.Fprintf(&buf, "\t\t\tin, err := %s(input)\n", inHelper)
+				fmt.Fprintf(&buf, "\t\t\tif err != nil {\n\t\t\t\treturn %s{}, err\n\t\t\t}\n", resultType)
 			} else {
-				fmt.Fprintf(&buf, "\t\t\tif _, err := as%sInput(input); err != nil {\n\t\t\t\treturn TransitionResult{}, err\n\t\t\t}\n", evP)
+				fmt.Fprintf(&buf, "\t\t\tif _, err := %s(input); err != nil {\n\t\t\t\treturn %s{}, err\n\t\t\t}\n", inHelper, resultType)
 			}
 
 			for _, tr := range trs {
 				if tr.Guard != "" {
 					fmt.Fprintf(&buf, "\t\t\tif ok, err := h.%s(ctx, in); err != nil {\n", pascalCase(tr.Guard))
-					buf.WriteString("\t\t\t\treturn TransitionResult{}, err\n")
+					fmt.Fprintf(&buf, "\t\t\t\treturn %s{}, err\n", resultType)
 					buf.WriteString("\t\t\t} else if ok {\n")
-					writeTransitionBody(&buf, tr, "\t\t\t\t")
+					writeTransitionBody(&buf, tr, "\t\t\t\t", resultType, stateType)
 					buf.WriteString("\t\t\t}\n")
 				} else {
-					writeTransitionBody(&buf, tr, "\t\t\t")
+					writeTransitionBody(&buf, tr, "\t\t\t", resultType, stateType)
 				}
 			}
 		}
 		buf.WriteString("\t\t}\n")
 	}
 	buf.WriteString("\t}\n")
-	buf.WriteString("\treturn TransitionResult{}, &UndeclaredTransitionError{State: state, Event: event}\n")
+	fmt.Fprintf(&buf, "\treturn %s{}, &%s{State: state, Event: event}\n", resultType, undeclaredErrType)
 	buf.WriteString("}\n")
 
 	formatted, err := format.Source(buf.Bytes())
@@ -302,15 +321,15 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	return formatted, nil
 }
 
-func writeTransitionBody(buf *bytes.Buffer, tr spec.Transition, indent string) {
+func writeTransitionBody(buf *bytes.Buffer, tr spec.Transition, indent, resultType, stateType string) {
 	if tr.Effect != "" {
 		fmt.Fprintf(buf, "%sout, err := h.%s(ctx, in)\n", indent, pascalCase(tr.Effect))
-		fmt.Fprintf(buf, "%sif err != nil {\n%s\treturn TransitionResult{}, err\n%s}\n", indent, indent, indent)
-		fmt.Fprintf(buf, "%sreturn TransitionResult{From: state, Event: event, To: State%s, Guard: %q, Effect: %q, Actor: %q, Output: out}, nil\n",
-			indent, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
+		fmt.Fprintf(buf, "%sif err != nil {\n%s\treturn %s{}, err\n%s}\n", indent, indent, resultType, indent)
+		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q, Output: out}, nil\n",
+			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
 	} else {
-		fmt.Fprintf(buf, "%sreturn TransitionResult{From: state, Event: event, To: State%s, Guard: %q, Effect: %q, Actor: %q}, nil\n",
-			indent, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
+		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q}, nil\n",
+			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
 	}
 }
 
@@ -338,6 +357,37 @@ func CheckDrift(outPath string, generated []byte) error {
 		}
 	}
 	return fmt.Errorf("drift detected in %s: line count differs (have %d, want %d)", outPath, len(aLines), len(eLines))
+}
+
+func normalizePrefix(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	first := trimmed[0]
+	if !((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z')) {
+		return "", fmt.Errorf("invalid prefix %q: must start with an ASCII letter", raw)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		isDigit := c >= '0' && c <= '9'
+		isSep := c == '_' || c == '-'
+		if !isLetter && !isDigit && !isSep {
+			return "", fmt.Errorf("invalid prefix %q: must contain only ASCII letters, digits, '_', or '-'", raw)
+		}
+	}
+	norm := pascalCase(trimmed)
+	if norm == "" || !(norm[0] >= 'A' && norm[0] <= 'Z') {
+		return "", fmt.Errorf("invalid prefix %q: normalized identifier %q is not a valid exported Go identifier", raw, norm)
+	}
+	for i := 0; i < len(norm); i++ {
+		c := norm[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return "", fmt.Errorf("invalid prefix %q: normalized identifier %q is not a valid exported Go identifier", raw, norm)
+		}
+	}
+	return norm, nil
 }
 
 func pascalCase(s string) string {

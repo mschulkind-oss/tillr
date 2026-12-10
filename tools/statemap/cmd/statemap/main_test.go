@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/check"
+	"github.com/mschulkind-oss/tillr/tools/statemap/export"
 	"github.com/mschulkind-oss/tillr/tools/statemap/verify"
 )
 
@@ -351,5 +352,99 @@ subsystem checkout
 	}
 	if _, stderr, code := runInProject("verify", "--root", "."); code != 1 || !strings.Contains(stderr, "internal/order/order_transitions.go") {
 		t.Fatalf("expected verify exit 1 naming internal/order/order_transitions.go, got code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestCLIGenPrefixAndExportJSON(t *testing.T) {
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "alert.sm")
+	if err := os.WriteFile(specPath, []byte(cliValidSpec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. statemap gen --go --prefix Lead --out + --check (matching & drifted).
+	goPath := filepath.Join(dir, "zz_lead_transitions.go")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"gen", "--go", "--prefix", "Lead", specPath, "--pkg", "charter", "--out", goPath}, &out, &errOut); code != 0 {
+		t.Fatalf("gen --go --prefix exited %d: %s", code, errOut.String())
+	}
+	goBytes, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(goBytes), "func LeadStep(") || !strings.Contains(string(goBytes), "type LeadState string") {
+		t.Fatalf("prefixed Go output missing Lead symbols:\n%s", string(goBytes))
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"gen", "--go", "--prefix", "Lead", specPath, "--pkg", "charter", "--out", goPath, "--check"}, &out, &errOut); code != 0 {
+		t.Fatalf("gen --go --prefix --check exited %d: %s", code, errOut.String())
+	}
+	if err := os.WriteFile(goPath, []byte("// drifted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"gen", "--go", "--prefix", "Lead", specPath, "--pkg", "charter", "--out", goPath, "--check"}, &out, &errOut); code != 1 {
+		t.Fatalf("gen --go --prefix --check on drifted file exited %d, want 1", code)
+	}
+
+	// 2. statemap gen --sql --prefix Lead exits 2.
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"gen", "--sql", "--prefix", "Lead", specPath}, &out, &errOut); code != 2 {
+		t.Fatalf("gen --sql --prefix exited %d, want 2 (stderr=%q)", code, errOut.String())
+	}
+
+	// 3. statemap export --json to stdout, --out, and --check (matching & drifted).
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"export", "--json", specPath}, &out, &errOut); code != 0 {
+		t.Fatalf("export --json stdout exited %d: %s", code, errOut.String())
+	}
+	var doc export.JSONMachine
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("invalid JSON from export --json: %v\n%s", err, out.String())
+	}
+	if doc.SchemaVersion != 1 || doc.Name != "alert_triage" || len(doc.States) != 4 {
+		t.Fatalf("unexpected exported JSON AST: %+v", doc)
+	}
+
+	jsonPath := filepath.Join(dir, "alert.ast.json")
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"export", "--json", specPath, "--out", jsonPath}, &out, &errOut); code != 0 {
+		t.Fatalf("export --json --out exited %d: %s", code, errOut.String())
+	}
+	if code := run([]string{"export", "--json", specPath, "--out", jsonPath, "--check"}, &out, &errOut); code != 0 {
+		t.Fatalf("export --json --check exited %d: %s", code, errOut.String())
+	}
+	if err := os.WriteFile(jsonPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if code := run([]string{"export", "--json", specPath, "--out", jsonPath, "--check"}, &out, &errOut); code != 1 {
+		t.Fatalf("export --json --check on drifted file exited %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "drift detected") {
+		t.Fatalf("expected drift message, got %q", errOut.String())
+	}
+
+	// 4. Flag error cases for export.
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"both md and json", []string{"export", "--md", "--json", specPath}},
+		{"neither md nor json", []string{"export", specPath}},
+		{"json with template", []string{"export", "--json", "--template", "foo.tmpl", specPath}},
+		{"json check without out", []string{"export", "--json", "--check", specPath}},
+	}
+	for _, tc := range cases {
+		out.Reset()
+		errOut.Reset()
+		if code := run(tc.args, &out, &errOut); code != 2 {
+			t.Errorf("%s: exited %d, want 2 (stderr=%q)", tc.name, code, errOut.String())
+		}
 	}
 }

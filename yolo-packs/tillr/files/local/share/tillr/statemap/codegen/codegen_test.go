@@ -1,6 +1,9 @@
 package codegen
 
 import (
+	"bytes"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -258,5 +261,255 @@ from captured on reject -> rejected
 		if !strings.Contains(sqlSrc, want) {
 			t.Fatalf("generated SQL missing %q:\n%s", want, sqlSrc)
 		}
+	}
+}
+
+const multiKindLeadSpec = `
+machine lead
+  package charter
+
+struct AuditMeta { Actor string }
+
+state open initial
+state closed terminal
+
+event review
+  input  { Note string }
+  output { Accepted bool }
+
+subsystem triage
+  from open on review -> open
+    guard   NeedsMoreInfo
+    witness revision_count
+    effect  RecordReview
+    actor   reviewer
+
+  from open on review -> closed
+    guard   IsApproved
+    effect  CloseLead
+    actor   owner
+`
+
+const multiKindBugSpec = `
+machine bug
+  package charter
+
+struct AuditMeta { Ticket string }
+
+state open initial
+state closed terminal
+
+event review
+  input  { Severity string }
+  output { Fixed bool }
+
+subsystem triage
+  from open on review -> closed
+    guard   IsResolved
+    effect  CloseBug
+    actor   owner
+`
+
+func TestGenerateGoPrefixNormalizationAndSymbols(t *testing.T) {
+	m, err := spec.ParseString("lead.sm", multiKindLeadSpec)
+	if err != nil {
+		t.Fatalf("ParseString: %v", err)
+	}
+
+	unprefixed, err := GenerateGo(m, Options{Package: "charter"})
+	if err != nil {
+		t.Fatalf("GenerateGo unprefixed: %v", err)
+	}
+	whitespacePrefix, err := GenerateGo(m, Options{Package: "charter", Prefix: "   "})
+	if err != nil {
+		t.Fatalf("GenerateGo whitespace prefix: %v", err)
+	}
+	if !bytes.Equal(unprefixed, whitespacePrefix) {
+		t.Fatal("whitespace-only prefix should produce byte-identical unprefixed output")
+	}
+
+	prefixedUpper, err := GenerateGo(m, Options{Package: "charter", Prefix: "Lead"})
+	if err != nil {
+		t.Fatalf("GenerateGo Lead: %v", err)
+	}
+	prefixedLower, err := GenerateGo(m, Options{Package: "charter", Prefix: "lead"})
+	if err != nil {
+		t.Fatalf("GenerateGo lead: %v", err)
+	}
+	if !bytes.Equal(prefixedUpper, prefixedLower) {
+		t.Fatal("Prefix \"lead\" and \"Lead\" should produce byte-identical output")
+	}
+
+	src := string(prefixedUpper)
+	for _, want := range []string{
+		"type LeadState string",
+		`LeadStateOpen   LeadState = "open"`,
+		`LeadStateClosed LeadState = "closed"`,
+		"type LeadEvent string",
+		`LeadEventReview LeadEvent = "review"`,
+		"type LeadAuditMeta struct",
+		"type LeadReviewInput struct",
+		"type LeadReviewOutput struct",
+		"var ErrLeadUndeclaredTransition = errors.New(\"undeclared transition\")",
+		"type LeadUndeclaredTransitionError struct",
+		"type LeadTransitionResult struct",
+		"type LeadHandlers interface",
+		"NeedsMoreInfo(ctx context.Context, in LeadReviewInput) (bool, error)",
+		"RecordReview(ctx context.Context, in LeadReviewInput) (LeadReviewOutput, error)",
+		"func asLeadReviewInput(input any) (LeadReviewInput, error)",
+		`fmt.Errorf("event %q expects LeadReviewInput, got %T", LeadEventReview, input)`,
+		"func LeadStep(ctx context.Context, state LeadState, event LeadEvent, input any, h LeadHandlers) (LeadTransitionResult, error)",
+		`errors.New("statemap: nil LeadHandlers")`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("prefixed generated Go missing %q:\n%s", want, src)
+		}
+	}
+}
+
+func TestGenerateGoTwoPrefixedMachinesInSamePackage(t *testing.T) {
+	leadMachine, err := spec.ParseString("lead.sm", multiKindLeadSpec)
+	if err != nil {
+		t.Fatalf("ParseString lead: %v", err)
+	}
+	bugMachine, err := spec.ParseString("bug.sm", multiKindBugSpec)
+	if err != nil {
+		t.Fatalf("ParseString bug: %v", err)
+	}
+
+	leadGo, err := GenerateGo(leadMachine, Options{Package: "charter", Prefix: "Lead"})
+	if err != nil {
+		t.Fatalf("GenerateGo lead: %v", err)
+	}
+	bugGo, err := GenerateGo(bugMachine, Options{Package: "charter", Prefix: "Bug"})
+	if err != nil {
+		t.Fatalf("GenerateGo bug: %v", err)
+	}
+
+	// Verify both parse cleanly with go/parser.
+	fset := token.NewFileSet()
+	if _, err := parser.ParseFile(fset, "zz_lead.go", leadGo, parser.AllErrors); err != nil {
+		t.Fatalf("go/parser lead: %v", err)
+	}
+	if _, err := parser.ParseFile(fset, "zz_bug.go", bugGo, parser.AllErrors); err != nil {
+		t.Fatalf("go/parser bug: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module example.com/charter\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "zz_lead.go"), leadGo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "zz_bug.go"), bugGo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	testSrc := `package charter
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+type leadMock struct{}
+
+func (leadMock) NeedsMoreInfo(ctx context.Context, in LeadReviewInput) (bool, error) {
+	return false, nil
+}
+func (leadMock) IsApproved(ctx context.Context, in LeadReviewInput) (bool, error) {
+	return true, nil
+}
+func (leadMock) RecordReview(ctx context.Context, in LeadReviewInput) (LeadReviewOutput, error) {
+	return LeadReviewOutput{Accepted: false}, nil
+}
+func (leadMock) CloseLead(ctx context.Context, in LeadReviewInput) (LeadReviewOutput, error) {
+	return LeadReviewOutput{Accepted: true}, nil
+}
+
+type bugMock struct{}
+
+func (bugMock) IsResolved(ctx context.Context, in BugReviewInput) (bool, error) {
+	return true, nil
+}
+func (bugMock) CloseBug(ctx context.Context, in BugReviewInput) (BugReviewOutput, error) {
+	return BugReviewOutput{Fixed: true}, nil
+}
+
+func TestBothMachinesInOnePackage(t *testing.T) {
+	ctx := context.Background()
+
+	lres, err := LeadStep(ctx, LeadStateOpen, LeadEventReview, LeadReviewInput{Note: "lgtm"}, leadMock{})
+	if err != nil {
+		t.Fatalf("LeadStep: %v", err)
+	}
+	if lres.To != LeadStateClosed || !lres.Output.(LeadReviewOutput).Accepted {
+		t.Fatalf("unexpected lead result: %+v", lres)
+	}
+
+	bres, err := BugStep(ctx, BugStateOpen, BugEventReview, BugReviewInput{Severity: "high"}, bugMock{})
+	if err != nil {
+		t.Fatalf("BugStep: %v", err)
+	}
+	if bres.To != BugStateClosed || !bres.Output.(BugReviewOutput).Fixed {
+		t.Fatalf("unexpected bug result: %+v", bres)
+	}
+
+	_, err = LeadStep(ctx, LeadStateClosed, LeadEventReview, LeadReviewInput{}, leadMock{})
+	if !errors.Is(err, ErrLeadUndeclaredTransition) {
+		t.Fatalf("expected ErrLeadUndeclaredTransition, got %v", err)
+	}
+	_, err = BugStep(ctx, BugStateClosed, BugEventReview, BugReviewInput{}, bugMock{})
+	if !errors.Is(err, ErrBugUndeclaredTransition) {
+		t.Fatalf("expected ErrBugUndeclaredTransition, got %v", err)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, "charter_test.go"), []byte(testSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("go", "test", "-v", "./...")
+	cmd.Dir = tmpDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test on two prefixed machines failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestGenerateGoPrefixValidationErrors(t *testing.T) {
+	m, err := spec.ParseString("lead.sm", multiKindLeadSpec)
+	if err != nil {
+		t.Fatalf("ParseString: %v", err)
+	}
+
+	for _, bad := range []string{"123", "_lead", "bad prefix!", "Lead!", "9foo"} {
+		if _, err := GenerateGo(m, Options{Package: "charter", Prefix: bad}); err == nil {
+			t.Errorf("expected error for invalid prefix %q, got nil", bad)
+		}
+	}
+
+	storageSrc := `
+machine candidate
+  package schema
+  storage
+    table candidate_records
+    id_column candidate_id
+    state_column state
+    generation_column generation
+
+state captured initial
+state rejected terminal
+
+event reject
+from captured on reject -> rejected
+`
+	sm, err := spec.ParseString("candidate.sm", storageSrc)
+	if err != nil {
+		t.Fatalf("ParseString storage: %v", err)
+	}
+	if _, err := GenerateGo(sm, Options{Package: "schema", Prefix: "Cand"}); err == nil {
+		t.Fatal("expected error when using --prefix on storage-mode spec")
 	}
 }

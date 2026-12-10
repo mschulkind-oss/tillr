@@ -49,8 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: statemap <check|export|gen|verify> [flags] [<spec>]")
 	fmt.Fprintln(w, "  statemap check <spec> [--json]")
-	fmt.Fprintln(w, "  statemap export --md <spec> [--template <file>] [--out <file>] [--check]")
-	fmt.Fprintln(w, "  statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]")
+	fmt.Fprintln(w, "  statemap export <--md|--json> <spec> [--template <file>] [--out <file>] [--check]")
+	fmt.Fprintln(w, "  statemap gen --go <spec> [--pkg <pkg>] [--prefix <name>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --sql <spec> [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
 }
@@ -104,14 +104,19 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	md := fs.Bool("md", false, "export Markdown + Mermaid diagram")
+	asJSON := fs.Bool("json", false, "export deterministic JSON AST")
 	tmplPath := fs.String("template", "", "optional Go text/template override")
 	outPath := fs.String("out", "", "output file path (default stdout)")
 	checkOnly := fs.Bool("check", false, "verify --out matches generated output")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"md": true, "check": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"md": true, "json": true, "check": true})); err != nil {
 		return 2
 	}
-	if !*md || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: statemap export --md <spec> [--template <file>] [--out <file>] [--check]")
+	if (*md == *asJSON) || fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: statemap export <--md|--json> <spec> [--template <file>] [--out <file>] [--check]")
+		return 2
+	}
+	if *asJSON && *tmplPath != "" {
+		fmt.Fprintln(stderr, "statemap export: --template cannot be used with --json")
 		return 2
 	}
 	if *checkOnly && *outPath == "" {
@@ -124,7 +129,12 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	rendered, err := export.RenderMarkdown(m, export.Options{TemplatePath: *tmplPath})
+	var rendered []byte
+	if *asJSON {
+		rendered, err = export.RenderJSON(m)
+	} else {
+		rendered, err = export.RenderMarkdown(m, export.Options{TemplatePath: *tmplPath})
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -156,13 +166,18 @@ func runGen(args []string, stdout, stderr io.Writer) int {
 	goFlag := fs.Bool("go", false, "generate Go Handlers interface, Step() router, or storage Declaration")
 	sqlFlag := fs.Bool("sql", false, "generate SQLite CHECK and RAISE(ABORT) trigger DDL")
 	pkg := fs.String("pkg", "", "target Go package name")
+	prefix := fs.String("prefix", "", "optional Go symbol prefix (valid only with --go)")
 	outPath := fs.String("out", "", "output file path (default stdout)")
 	checkOnly := fs.Bool("check", false, "verify --out matches generated output")
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"go": true, "sql": true, "check": true})); err != nil {
 		return 2
 	}
 	if (*goFlag == *sqlFlag) || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: statemap gen <--go|--sql> <spec> [--pkg <pkg>] [--out <file>] [--check]")
+		fmt.Fprintln(stderr, "usage: statemap gen <--go|--sql> <spec> [--pkg <pkg>] [--prefix <name>] [--out <file>] [--check]")
+		return 2
+	}
+	if *sqlFlag && *prefix != "" {
+		fmt.Fprintln(stderr, "statemap gen: --prefix is valid only with --go")
 		return 2
 	}
 	if *checkOnly && *outPath == "" {
@@ -179,7 +194,7 @@ func runGen(args []string, stdout, stderr io.Writer) int {
 	if *sqlFlag {
 		generated, err = codegen.GenerateSQL(m)
 	} else {
-		generated, err = codegen.GenerateGo(m, codegen.Options{Package: *pkg})
+		generated, err = codegen.GenerateGo(m, codegen.Options{Package: *pkg, Prefix: *prefix})
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)

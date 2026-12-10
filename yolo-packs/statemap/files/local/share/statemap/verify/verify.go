@@ -36,10 +36,13 @@ type SpecConfig struct {
 	Template string `json:"template,omitempty"`
 	Go       string `json:"go,omitempty"`
 	Pkg      string `json:"pkg,omitempty"`
+	Prefix   string `json:"prefix,omitempty"`
 	SQL      string `json:"sql,omitempty"`
+	JSON     string `json:"json,omitempty"`
 	SkipMD   bool   `json:"skip_md,omitempty"`
 	SkipGo   bool   `json:"skip_go,omitempty"`
 	SkipSQL  bool   `json:"skip_sql,omitempty"`
+	SkipJSON bool   `json:"skip_json,omitempty"`
 }
 
 // Options configures a repository-wide verification run.
@@ -187,7 +190,7 @@ func Run(opts Options) (Result, error) {
 			}
 			_, goStatErr := os.Stat(goAbs)
 			if sc.Go != "" || pkg != "" || goStatErr == nil {
-				generated, err := codegen.GenerateGo(m, codegen.Options{Package: pkg})
+				generated, err := codegen.GenerateGo(m, codegen.Options{Package: pkg, Prefix: sc.Prefix})
 				if err != nil {
 					findings = append(findings, Finding{
 						Spec:    rel,
@@ -251,6 +254,25 @@ func Run(opts Options) (Result, error) {
 						Message: err.Error(),
 					})
 				}
+			}
+		}
+
+		if sc.JSON != "" && !sc.SkipJSON {
+			jsonRel := filepath.ToSlash(filepath.Clean(sc.JSON))
+			jsonAbs := filepath.Join(root, filepath.FromSlash(jsonRel))
+			rendered, err := export.RenderJSON(m)
+			if err != nil {
+				findings = append(findings, Finding{
+					Spec:    rel,
+					Target:  jsonRel,
+					Message: fmt.Sprintf("export --json: %v", err),
+				})
+			} else if err := export.CheckDrift(jsonAbs, rendered); err != nil {
+				findings = append(findings, Finding{
+					Spec:    rel,
+					Target:  jsonRel,
+					Message: err.Error(),
+				})
 			}
 		}
 	}

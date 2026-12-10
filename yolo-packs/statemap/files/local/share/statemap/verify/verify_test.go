@@ -232,3 +232,91 @@ from active on clear -> cleared
 		t.Fatalf("expected OK=true when storage spec omits package, got %+v", res)
 	}
 }
+
+func TestRunWithPrefixAndJSONInManifest(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestFile(t, root, "pkg/order/order.sm", goSampleSpec)
+
+	m, err := spec.ParseFile(filepath.Join(root, "pkg/order/order.sm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goBytes, err := codegen.GenerateGo(m, codegen.Options{Package: "orderflow", Prefix: "Order"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonBytes, err := export.RenderJSON(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pkg/order/zz_order_transitions.go", string(goBytes))
+	writeTestFile(t, root, "pkg/order/order.ast.json", string(jsonBytes))
+
+	manifest := `{
+  "specs": [
+    {
+      "spec": "pkg/order/order.sm",
+      "go": "pkg/order/zz_order_transitions.go",
+      "prefix": "Order",
+      "json": "pkg/order/order.ast.json",
+      "skip_md": true
+    }
+  ]
+}`
+	writeTestFile(t, root, ".statemap.json", manifest)
+
+	res, err := Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true, got %+v", res)
+	}
+
+	// Drift the JSON AST and verify finding targets pkg/order/order.ast.json.
+	writeTestFile(t, root, "pkg/order/order.ast.json", "{}\n")
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run after JSON drift: %v", err)
+	}
+	if res.OK || len(res.Findings) != 1 || res.Findings[0].Target != "pkg/order/order.ast.json" {
+		t.Fatalf("expected JSON drift finding for pkg/order/order.ast.json, got %+v", res)
+	}
+
+	// Enable skip_json and verify JSON drift is ignored.
+	manifestSkip := `{
+  "specs": [
+    {
+      "spec": "pkg/order/order.sm",
+      "go": "pkg/order/zz_order_transitions.go",
+      "prefix": "Order",
+      "json": "pkg/order/order.ast.json",
+      "skip_json": true,
+      "skip_md": true
+    }
+  ]
+}`
+	writeTestFile(t, root, ".statemap.json", manifestSkip)
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run with skip_json: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("expected OK=true with skip_json=true, got %+v", res)
+	}
+
+	// Restore JSON and drift Go file (e.g. unprefixed output) to ensure prefix is enforced.
+	unprefixedGo, err := codegen.GenerateGo(m, codegen.Options{Package: "orderflow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pkg/order/zz_order_transitions.go", string(unprefixedGo))
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatalf("Run after Go prefix drift: %v", err)
+	}
+	if res.OK || len(res.Findings) != 1 || res.Findings[0].Target != "pkg/order/zz_order_transitions.go" {
+		t.Fatalf("expected Go drift finding for pkg/order/zz_order_transitions.go, got %+v", res)
+	}
+}
