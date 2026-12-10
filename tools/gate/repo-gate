@@ -33,14 +33,19 @@ elif [ "${1:-}" = "scratch" ] && [ -f "$script_dir/scratch.go" ] && [ -f "$scrip
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-	sha256() { sha256sum | cut -c1-64; }
-	sha256_16() { sha256sum | cut -c1-16; }
+	sha256() {
+		sum=$(sha256sum)
+		printf '%s\n' "${sum%% *}"
+	}
 else
-	sha256() { shasum -a 256 | cut -c1-64; }
-	sha256_16() { shasum -a 256 | cut -c1-16; }
+	sha256() {
+		sum=$(shasum -a 256)
+		printf '%s\n' "${sum%% *}"
+	}
 fi
 
-current=$cache/current-$bin-$(printf %s "$script_dir" | sha256_16)
+script_sum=$(printf %s "$script_dir" | sha256)
+current=$cache/current-$bin-${script_sum%"${script_sum#????????????????}"}
 
 find_bin=
 if [ -x /usr/bin/find ]; then
@@ -103,10 +108,15 @@ has_newer() {
 		fi
 		set -- "$script_dir"
 		[ -d "$tillr_dir" ] && set -- "$@" "$tillr_dir"
-		hit=$("$find_bin" "$@" \
+		if ! hit=$("$find_bin" "$@" \
 			\( -name node_modules -o -name dist -o -name checks -o -name testdata \) -prune -o \
 			-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
-			-newer "$ref" -print | head -n 1)
+			-newer "$ref" -print -quit 2>/dev/null); then
+			hit=$("$find_bin" "$@" \
+				\( -name node_modules -o -name dist -o -name checks -o -name testdata \) -prune -o \
+				-type f \( -name '*.go' ! -name '*_test.go' -o -name 'go.mod' -o -name 'go.sum' \) \
+				-newer "$ref" -print | head -n 1)
+		fi
 		[ -n "$hit" ]
 		return $?
 	fi

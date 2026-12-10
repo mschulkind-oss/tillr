@@ -1,6 +1,76 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+var (
+	fakeVantageOnce    sync.Once
+	fakeVantageBinData []byte
+	fakeVantageErr     error
+)
+
+func compiledFakeVantageBinary() ([]byte, error) {
+	fakeVantageOnce.Do(func() {
+		srcDir, err := os.MkdirTemp("", "fake-vantage-src-*")
+		if err != nil {
+			fakeVantageErr = err
+			return
+		}
+		defer os.RemoveAll(srcDir)
+		src := `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	prog := filepath.Base(os.Args[0])
+	if logPath := os.Getenv("FAKE_VANTAGE_LOG"); logPath != "" {
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err == nil {
+			fmt.Fprintf(f, "%s %s\n", prog, strings.Join(os.Args[1:], " "))
+			_ = f.Close()
+		}
+	}
+	if prog == "uvx" {
+		fmt.Println(os.Getenv("FAKE_VANTAGE_BIN"))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println("vantage-check 0.12.0")
+		return
+	}
+	if out := os.Getenv("FAKE_VANTAGE_REPORT"); out != "" {
+		fmt.Print(out)
+		return
+	}
+	fmt.Print(` + "`" + `{"version":"0.12.0","findings":[]}` + "`" + `)
+}
+`
+		if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(src), 0o644); err != nil {
+			fakeVantageErr = err
+			return
+		}
+		outBin := filepath.Join(srcDir, "fake-vantage")
+		cmd := exec.Command("go", "build", "-o", outBin, filepath.Join(srcDir, "main.go"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fakeVantageErr = err
+			_ = out
+			return
+		}
+		fakeVantageBinData, fakeVantageErr = os.ReadFile(outBin)
+	})
+	return fakeVantageBinData, fakeVantageErr
+}
 
 func TestVantageCacheFreshOutlivesAnHour(t *testing.T) {
 	now := int64(1_000_000)
@@ -9,5 +79,144 @@ func TestVantageCacheFreshOutlivesAnHour(t *testing.T) {
 	}
 	if vantageCacheFresh(now-vantageCacheTTL, now) {
 		t.Fatal("a record at the TTL should be stale")
+	}
+}
+
+func buildFakeVantageTools(t *testing.T, dir string) (binDir, resolvedDir, logFile string) {
+	t.Helper()
+	binDir = filepath.Join(dir, "pathbin")
+	resolvedDir = filepath.Join(dir, "resolved")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(resolvedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile = filepath.Join(dir, "invocations.log")
+	raw, err := compiledFakeVantageBinary()
+	if err != nil {
+		t.Fatalf("build fake tool: %v", err)
+	}
+	uvxBin := filepath.Join(binDir, "uvx")
+	if err := os.WriteFile(uvxBin, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vantageBin := filepath.Join(resolvedDir, "vantage-check")
+	if err := os.WriteFile(vantageBin, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, resolvedDir, logFile
+}
+
+func TestResolveVantageCommandOptsDefersCacheWriteAndSkipsVersionSubprocess(t *testing.T) {
+	dir := t.TempDir()
+	binDir, resolvedDir, logFile := buildFakeVantageTools(t, dir)
+	vantageBin := filepath.Join(resolvedDir, "vantage-check")
+	cacheHome := filepath.Join(dir, "xdg-cache")
+	uvCache := filepath.Join(dir, "uv-cache")
+	docDir := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "README.md"), []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", binDir)
+	t.Setenv("RENDER_VERSION", "")
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	t.Setenv("HOME", dir)
+	t.Setenv("UV_CACHE_DIR", uvCache)
+	t.Setenv("FAKE_VANTAGE_LOG", logFile)
+	t.Setenv("FAKE_VANTAGE_BIN", vantageBin)
+	t.Setenv("FAKE_VANTAGE_REPORT", `{"version":"0.12.0","findings":[]}`)
+
+	// Cold cache: needVersion=false skips `vantage-check version` and returns a writeCache callback.
+	bin, prefix, version, writeCache := resolveVantageCommandOpts(false)
+	if bin != vantageBin || len(prefix) != 0 || version != "" || writeCache == nil {
+		t.Fatalf("resolveVantageCommandOpts(false) = (%q, %v, %q, %v); want (%q, nil, \"\", non-nil)", bin, prefix, version, writeCache != nil, vantageBin)
+	}
+	logBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logBytes), "vantage-check version") {
+		t.Fatalf("resolveVantageCommandOpts(false) invoked version subprocess:\n%s", logBytes)
+	}
+	matches, _ := filepath.Glob(filepath.Join(cacheHome, "tillr", "repo-gate", "vantage-check-*.json"))
+	if len(matches) != 0 {
+		t.Fatalf("expected no cache file before renderDocuments, got %v", matches)
+	}
+
+	// renderDocuments populates the cache from report.Version without running `vantage-check version`.
+	code, rep, _ := renderDocuments(docDir, []string{"README.md"}, nil, nil)
+	if code != 0 || rep == nil || rep.Version != "0.12.0" {
+		t.Fatalf("renderDocuments = (code=%d, rep=%+v); want code=0 version=0.12.0", code, rep)
+	}
+	logBytes, err = os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logBytes), "vantage-check version") {
+		t.Fatalf("renderDocuments invoked version subprocess:\n%s", logBytes)
+	}
+	matches, _ = filepath.Glob(filepath.Join(cacheHome, "tillr", "repo-gate", "vantage-check-*.json"))
+	if len(matches) != 1 {
+		t.Fatalf("expected 1 cache file after renderDocuments, got %v", matches)
+	}
+
+	// Subsequent resolveVantageCommand hits the populated cache without spawning uvx or vantage-check.
+	if err := os.Truncate(logFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	bin2, prefix2, version2 := resolveVantageCommand()
+	if bin2 != vantageBin || len(prefix2) != 0 || version2 != "0.12.0" {
+		t.Fatalf("warm resolveVantageCommand() = (%q, %v, %q); want (%q, nil, \"0.12.0\")", bin2, prefix2, version2, vantageBin)
+	}
+	logBytes, err = os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.TrimSpace(string(logBytes))) != 0 {
+		t.Fatalf("warm resolveVantageCommand() should not spawn subprocesses, got:\n%s", logBytes)
+	}
+}
+
+func TestRenderDocumentsDoesNotWriteCacheWithoutReportVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		report string
+	}{
+		{name: "empty_version", report: `{"version":"","findings":[]}`},
+		{name: "unreadable_report", report: `not-json`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binDir, resolvedDir, logFile := buildFakeVantageTools(t, dir)
+			vantageBin := filepath.Join(resolvedDir, "vantage-check")
+			cacheHome := filepath.Join(dir, "xdg-cache")
+			docDir := filepath.Join(dir, "repo")
+			if err := os.MkdirAll(docDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(docDir, "README.md"), []byte("# Hello\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			t.Setenv("PATH", binDir)
+			t.Setenv("RENDER_VERSION", "")
+			t.Setenv("XDG_CACHE_HOME", cacheHome)
+			t.Setenv("HOME", dir)
+			t.Setenv("UV_CACHE_DIR", filepath.Join(dir, "uv-cache"))
+			t.Setenv("FAKE_VANTAGE_LOG", logFile)
+			t.Setenv("FAKE_VANTAGE_BIN", vantageBin)
+			t.Setenv("FAKE_VANTAGE_REPORT", tc.report)
+
+			_, _, _ = renderDocuments(docDir, []string{"README.md"}, nil, nil)
+			matches, _ := filepath.Glob(filepath.Join(cacheHome, "tillr", "repo-gate", "vantage-check-*.json"))
+			if len(matches) != 0 {
+				t.Fatalf("expected no cache file for %s, got %v", tc.name, matches)
+			}
+		})
 	}
 }

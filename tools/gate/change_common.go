@@ -622,9 +622,9 @@ func documentKeys(root, head string, documents []string, preloadedEntries map[st
 		}
 	}
 	roadmaps := make(map[string]string)
-	for p := range configs {
+	for p, e := range configs {
 		if path.Base(p) == ".vantage.toml" {
-			content, err := gitRun(root, true, "show", head+":"+p)
+			content, err := gitRun(root, true, "cat-file", "blob", e)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -972,22 +972,27 @@ func parseVersionOutput(out []byte) string {
 }
 
 func resolveVantageCommand() (string, []string, string) {
+	bin, prefix, version, _ := resolveVantageCommandOpts(true)
+	return bin, prefix, version
+}
+
+func resolveVantageCommandOpts(needVersion bool) (string, []string, string, func(string)) {
 	if os.Getenv("RENDER_VERSION") != "" {
-		return "uvx", []string{"vantage-check"}, ""
+		return "uvx", []string{"vantage-check"}, "", nil
 	}
 	if p, err := exec.LookPath("vantage-check"); err == nil {
-		return p, nil, ""
+		return p, nil, "", nil
 	}
 	uvxPath, err := exec.LookPath("uvx")
 	if err != nil {
-		return "uvx", []string{"vantage-check"}, ""
+		return "uvx", []string{"vantage-check"}, "", nil
 	}
 	if isShebangScript(uvxPath) {
-		return uvxPath, []string{"vantage-check"}, ""
+		return uvxPath, []string{"vantage-check"}, "", nil
 	}
 	uvxInfo, err := os.Stat(uvxPath)
 	if err != nil {
-		return uvxPath, []string{"vantage-check"}, ""
+		return uvxPath, []string{"vantage-check"}, "", nil
 	}
 	rkyvMtime := uvVantageRkyvMtime()
 	cacheDir := repoGateCacheDir()
@@ -1008,7 +1013,7 @@ func resolveVantageCommand() (string, []string, string) {
 				if vInfo, err := os.Stat(rec.VantageBin); err == nil &&
 					vInfo.ModTime().UnixNano() == rec.VantageMtimeNS &&
 					vInfo.Size() == rec.VantageSize {
-					return rec.VantageBin, nil, rec.Version
+					return rec.VantageBin, nil, rec.Version, nil
 				}
 			}
 		}
@@ -1029,45 +1034,53 @@ func resolveVantageCommand() (string, []string, string) {
 		}
 	}
 	if vantageBin == "" {
-		return uvxPath, []string{"vantage-check"}, ""
+		return uvxPath, []string{"vantage-check"}, "", nil
 	}
 	vInfo, err := os.Stat(vantageBin)
 	if err != nil {
-		return uvxPath, []string{"vantage-check"}, ""
+		return uvxPath, []string{"vantage-check"}, "", nil
 	}
-	var version string
-	if out, err := exec.Command(vantageBin, "version").Output(); err == nil {
-		version = parseVersionOutput(out)
-	}
-	if cachePath != "" && version != "" {
-		if os.MkdirAll(cacheDir, 0o755) == nil {
-			rec := vantageCheckCacheRecord{
-				UVXPath:        uvxPath,
-				UVXMtimeNS:     uvxInfo.ModTime().UnixNano(),
-				UVXSize:        uvxInfo.Size(),
-				UVCacheMtimeNS: rkyvMtime,
-				VantageBin:     vantageBin,
-				VantageMtimeNS: vInfo.ModTime().UnixNano(),
-				VantageSize:    vInfo.Size(),
-				Version:        version,
-				ResolvedAtUnix: time.Now().Unix(),
-			}
-			if encoded, err := json.Marshal(rec); err == nil {
-				tmp, err := os.CreateTemp(cacheDir, ".vantage-check-*")
-				if err == nil {
-					tmpName := tmp.Name()
-					_, wErr := tmp.Write(encoded)
-					cErr := tmp.Close()
-					if wErr == nil && cErr == nil {
-						_ = os.Rename(tmpName, cachePath)
-					} else {
-						_ = os.Remove(tmpName)
-					}
+	writeCache := func(version string) {
+		if cachePath == "" || version == "" {
+			return
+		}
+		if os.MkdirAll(cacheDir, 0o755) != nil {
+			return
+		}
+		rec := vantageCheckCacheRecord{
+			UVXPath:        uvxPath,
+			UVXMtimeNS:     uvxInfo.ModTime().UnixNano(),
+			UVXSize:        uvxInfo.Size(),
+			UVCacheMtimeNS: rkyvMtime,
+			VantageBin:     vantageBin,
+			VantageMtimeNS: vInfo.ModTime().UnixNano(),
+			VantageSize:    vInfo.Size(),
+			Version:        version,
+			ResolvedAtUnix: time.Now().Unix(),
+		}
+		if encoded, err := json.Marshal(rec); err == nil {
+			tmp, err := os.CreateTemp(cacheDir, ".vantage-check-*")
+			if err == nil {
+				tmpName := tmp.Name()
+				_, wErr := tmp.Write(encoded)
+				cErr := tmp.Close()
+				if wErr == nil && cErr == nil {
+					_ = os.Rename(tmpName, cachePath)
+				} else {
+					_ = os.Remove(tmpName)
 				}
 			}
 		}
 	}
-	return vantageBin, nil, version
+	var version string
+	if needVersion {
+		if out, err := exec.Command(vantageBin, "version").Output(); err == nil {
+			version = parseVersionOutput(out)
+		}
+		writeCache(version)
+		return vantageBin, nil, version, nil
+	}
+	return vantageBin, nil, "", writeCache
 }
 
 func rendererVersion() string {
@@ -1247,13 +1260,21 @@ func isBacklogUnrouted(root string, f vantageFinding, backlog map[string]bool) b
 }
 
 // maxRenderShards bounds how many renderer processes run at once. The renderer
-// costs roughly a second per document, so a change touching several documents
-// is judged in parallel chunks rather than one process after another.
-const maxRenderShards = 4
+// costs roughly a second per process startup, so small batches stay in one
+// process and larger changes are judged in parallel chunks.
+const (
+	maxRenderShards     = 4
+	minRenderShardPaths = 5
+)
 
-// shardRenderPaths deals paths round-robin into at most maxRenderShards chunks.
+// shardRenderPaths deals paths round-robin into at most maxRenderShards chunks,
+// keeping small batches (< minRenderShardPaths) in a single process to avoid
+// paying per-process startup overhead.
 func shardRenderPaths(paths []string) [][]string {
-	n := len(paths)
+	if len(paths) < minRenderShardPaths {
+		return [][]string{paths}
+	}
+	n := len(paths) / 2
 	if n > maxRenderShards {
 		n = maxRenderShards
 	}
@@ -1321,7 +1342,7 @@ func parseVantageReport(out []byte) *vantageReport {
 
 func renderDocuments(root string, paths []string, locations map[string]roadmapLocation, backlog map[string]bool) (int, *vantageReport, int64) {
 	started := time.Now()
-	bin, prefix, _ := resolveVantageCommand()
+	bin, prefix, _, writeCache := resolveVantageCommandOpts(false)
 	chunks := shardRenderPaths(paths)
 	runs := make([]renderRun, len(chunks))
 	var wg sync.WaitGroup
@@ -1351,6 +1372,9 @@ func renderDocuments(root string, paths []string, locations map[string]roadmapLo
 	wg.Wait()
 	durationMS := time.Since(started).Milliseconds()
 	code, outBytes, errBytes, report := mergeRenderRuns(runs)
+	if report != nil && writeCache != nil && report.Version != "" {
+		writeCache(report.Version)
+	}
 	var stdout, stderr bytes.Buffer
 	stdout.Write(outBytes)
 	stderr.Write(errBytes)

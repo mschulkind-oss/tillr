@@ -161,9 +161,9 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 		}
 	}
 	unrouted := false
-	for p := range configs {
+	for p, obj := range configs {
 		if strings.HasSuffix(p, ".toml") {
-			content, err := gitRun(root, true, "show", head+":"+p)
+			content, err := gitRun(root, true, "cat-file", "blob", obj)
 			if err != nil {
 				return nil, nil, nil, err
 			}

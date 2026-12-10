@@ -26,6 +26,9 @@ func TestShardRenderPathsBoundsAndCoversEveryPath(t *testing.T) {
 	if got := shardRenderPaths(paths[:1]); len(got) != 1 || len(got[0]) != 1 {
 		t.Fatalf("one path should be one chunk, got %v", got)
 	}
+	if got := shardRenderPaths(paths[:minRenderShardPaths-1]); len(got) != 1 || len(got[0]) != minRenderShardPaths-1 {
+		t.Fatalf("small batch (%d paths) should stay in one chunk, got %v", minRenderShardPaths-1, got)
+	}
 }
 
 func TestMergeRenderRunsJoinsReportsAndKeepsWorstCode(t *testing.T) {
