@@ -59,6 +59,8 @@ every change to it.
 [the ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
 
 **Reads with:** [Implementation plan](./tillr-separable-parts-plan.md),
+[the toolbox mandate](../reference/tillr-toolbox-mandate.md) (the short list of what tillr builds and
+what a consumer builds),
 [tillr-core-and-git-landing.md](./tillr-core-and-git-landing.md) (the direction
 this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md)
 (two item kinds, decision moves and non-finishing owner handoffs),
