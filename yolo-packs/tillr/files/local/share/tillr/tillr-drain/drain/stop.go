@@ -770,7 +770,8 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 						req := c.work.Decision.RunRequest
 						id := req.RunID
 						var terminal int
-						if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state != ?`, id, run.StateRunning).Scan(&terminal); err != nil {
+						if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND (state != ? OR machine_state IN (?, ?, ?, ?))`,
+							id, run.StateRunning, run.RunMachineSucceeded, run.RunMachineFailed, run.RunMachineInterrupted, run.RunMachineCancelled).Scan(&terminal); err != nil {
 							return err
 						}
 						if terminal == 0 {

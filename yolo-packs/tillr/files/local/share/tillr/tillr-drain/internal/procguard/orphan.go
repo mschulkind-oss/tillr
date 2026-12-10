@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -995,12 +996,16 @@ func isEndedRunState(state string) bool {
 	return state == run.StateExited || state == run.StateFailedToStart || state == run.StateTimedOut
 }
 
+func isTerminalRunMachineState(state string) bool {
+	return slices.Contains(run.DeclaredRunMachine().Terminal, state)
+}
+
 func closeDeadRunningRow(ctx context.Context, tx *store.Tx, runID, itemID, laneFallback, backendFallback, seatFallback, workflowFallback, nodeFallback string, at time.Time) error {
-	var runState, laneID, backend, seat, workflow, node string
+	var runState, machineState, laneID, backend, seat, workflow, node string
 	var startedAtMS int64
-	err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, runID).
-		Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+	err := tx.QueryRow(`SELECT state, COALESCE(machine_state,''), COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, runID).
+		Scan(&runState, &machineState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (runState != run.StateRunning || isTerminalRunMachineState(machineState))) {
 		return nil
 	}
 	if err != nil {
@@ -1063,8 +1068,8 @@ func closeDeadRunningRow(ctx context.Context, tx *store.Tx, runID, itemID, laneF
 func staleRunRowEvidence(r interface {
 	QueryRow(string, ...any) *sql.Row
 }, runID string) (string, bool, error) {
-	var state string
-	err := r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, runID).Scan(&state)
+	var state, machineState string
+	err := r.QueryRow(`SELECT state, COALESCE(machine_state,'') FROM runs WHERE run_id = ?`, runID).Scan(&state, &machineState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "no run row", true, nil
 	}
@@ -1073,6 +1078,9 @@ func staleRunRowEvidence(r interface {
 	}
 	if isEndedRunState(state) {
 		return "ended run row (" + state + ")", true, nil
+	}
+	if isTerminalRunMachineState(machineState) {
+		return "terminal run row (" + machineState + ")", true, nil
 	}
 	return "", false, nil
 }
@@ -1439,7 +1447,8 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			continue
 		}
 		var terminal int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state != ?`, id, run.StateRunning).Scan(&terminal); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND (state != ? OR machine_state IN (?, ?, ?, ?))`,
+			id, run.StateRunning, run.RunMachineSucceeded, run.RunMachineFailed, run.RunMachineInterrupted, run.RunMachineCancelled).Scan(&terminal); err != nil {
 			return err
 		}
 		if terminal > 0 {
@@ -1468,6 +1477,13 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							return err
 						}
 					}
+				}
+				var existingMachineState string
+				if err := tx.QueryRow(`SELECT COALESCE(machine_state,'') FROM runs WHERE run_id = ?`, id).Scan(&existingMachineState); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if existingMachineState == run.RunMachineSucceeded || existingMachineState == run.RunMachineCancelled {
+					continue
 				}
 				prev, err := h.TerminalRecord(tx.Reader(), id)
 				if err != nil {
@@ -1678,15 +1694,16 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		if err != nil {
 			return err
 		}
-		var runState, laneID, backend, seat, workflow, node string
+		var runState, machineState, laneID, backend, seat, workflow, node string
 		var startedAtMS int64
-		err = tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
-			Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+		err = tx.QueryRow(`SELECT state, COALESCE(machine_state,''), COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
+			Scan(&runState, &machineState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		alreadyTerminal := err == nil && isTerminalRunMachineState(machineState)
 		settledAny := false
-		if err == nil && runState == run.StateRunning {
+		if err == nil && runState == run.StateRunning && !alreadyTerminal {
 			if !ev.ReleaseFailed[cand.RunID] && laneID != "" && backend != "" {
 				startedAt := at.UTC()
 				if startedAtMS > 0 {
@@ -1728,7 +1745,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			}
 			settledAny = true
 		}
-		if hasNodeRuns > 0 {
+		if hasNodeRuns > 0 && !alreadyTerminal {
 			res, nErr := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID)
 			if nErr != nil {
 				return nErr
@@ -1791,11 +1808,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		if leased > 0 {
 			continue
 		}
-		var runState, laneID, backend, seat, workflow, node string
+		var runState, machineState, laneID, backend, seat, workflow, node string
 		var startedAtMS int64
-		err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
-			Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+		err := tx.QueryRow(`SELECT state, COALESCE(machine_state,''), COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
+			Scan(&runState, &machineState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (runState != run.StateRunning || isTerminalRunMachineState(machineState))) {
 			continue
 		}
 		if err != nil {
@@ -1864,11 +1881,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		if leased > 0 {
 			continue
 		}
-		var runState, laneID, backend, seat, workflow, node string
+		var runState, machineState, laneID, backend, seat, workflow, node string
 		var startedAtMS int64
-		err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
-			Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+		err := tx.QueryRow(`SELECT state, COALESCE(machine_state,''), COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
+			Scan(&runState, &machineState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (runState != run.StateRunning || isTerminalRunMachineState(machineState))) {
 			continue
 		}
 		if err != nil {
@@ -1937,11 +1954,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			}
 		}
 		for _, cand := range ev.DeadPIDRuns {
-			var runState, laneID string
+			var runState, machineState, laneID string
 			var runnerPID sql.NullInt64
 			var runnerStart sql.NullString
-			err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), runner_pid, runner_start FROM runs WHERE run_id = ?`, cand.RunID).
-				Scan(&runState, &laneID, &runnerPID, &runnerStart)
+			err := tx.QueryRow(`SELECT state, COALESCE(machine_state,''), COALESCE(lane_id,''), runner_pid, runner_start FROM runs WHERE run_id = ?`, cand.RunID).
+				Scan(&runState, &machineState, &laneID, &runnerPID, &runnerStart)
 			if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
 				continue
 			}
@@ -1952,18 +1969,21 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				continue
 			}
 			w, hasWork := worksByRunID[cand.RunID]
-			if !ev.ReleaseFailed[cand.RunID] {
-				if err := closeDeadRunningRow(ctx, tx, cand.RunID, cand.ItemID, cand.LaneID, w.StampedBackend, w.StampedSeat, w.StampedWorkflow, w.StampedNode, at); err != nil {
-					return err
+			alreadyTerminal := isTerminalRunMachineState(machineState)
+			if !alreadyTerminal {
+				if !ev.ReleaseFailed[cand.RunID] {
+					if err := closeDeadRunningRow(ctx, tx, cand.RunID, cand.ItemID, cand.LaneID, w.StampedBackend, w.StampedSeat, w.StampedWorkflow, w.StampedNode, at); err != nil {
+						return err
+					}
+				} else {
+					if err := run.TimeOutLeaseReclaimedRun(tx, cand.RunID, at); err != nil {
+						return err
+					}
 				}
-			} else {
-				if err := run.TimeOutLeaseReclaimedRun(tx, cand.RunID, at); err != nil {
-					return err
-				}
-			}
-			if hasNodeRunsDP > 0 {
-				if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID); err != nil {
-					return err
+				if hasNodeRunsDP > 0 {
+					if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID); err != nil {
+						return err
+					}
 				}
 			}
 			if hasReadOnlyRunsDP > 0 {
@@ -1971,6 +1991,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 					return err
 				}
 			}
+			releasedAnyLane := false
 			if !ev.ReleaseFailed[cand.RunID] {
 				lRows, lErr := tx.Reader().Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ? ORDER BY lane_id`, cand.RunID, run.LaneStateLeased)
 				if lErr != nil {
@@ -1996,6 +2017,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 						return rErr
 					}
 					if released {
+						releasedAnyLane = true
 						if aErr := h.AppendEffect(tx, LaneReleasedKind, cand.RunID, laneReleasedPayload{
 							LaneID:   leasedLane,
 							RunID:    cand.RunID,
@@ -2007,7 +2029,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 					}
 				}
 			}
-			if hasWork && !w.Done && !w.Orphaned {
+			if !alreadyTerminal && hasWork && !w.Done && !w.Orphaned {
 				if err := h.AppendEffect(tx, LoopOrphanedKind, cand.RunID, orphanedRunEffectPayload{}, at); err != nil {
 					return err
 				}
@@ -2021,7 +2043,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			if laneID == "" {
 				laneID = cand.LaneID
 			}
-			if ev.Reclaimed != nil {
+			if ev.Reclaimed != nil && (!alreadyTerminal || releasedAnyLane) {
 				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled dead-PID run %s (pid=%d) on %s: runner process is dead\n", cand.RunID, cand.RunnerPID, laneID))
 			}
 		}

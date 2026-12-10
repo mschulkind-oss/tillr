@@ -541,7 +541,10 @@ func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now 
 func closeRun(ctx context.Context, tx *store.Tx, lane lease, now time.Time) (bool, error) {
 	runID := *lane.runID
 	var existing int
-	if err := tx.QueryRow(`SELECT count(*) FROM runs WHERE run_id = ? AND state != ?`, runID, StateRunning).Scan(&existing); err != nil {
+	if err := tx.QueryRow(
+		`SELECT count(*) FROM runs WHERE run_id = ? AND (state != ? OR machine_state IN (?, ?, ?, ?))`,
+		runID, StateRunning, RunMachineSucceeded, RunMachineFailed, RunMachineInterrupted, RunMachineCancelled,
+	).Scan(&existing); err != nil {
 		return false, Internalf("reading run %q: %v", runID, err)
 	}
 	if existing > 0 {
