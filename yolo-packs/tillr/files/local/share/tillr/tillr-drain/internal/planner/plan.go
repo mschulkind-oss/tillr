@@ -2018,7 +2018,11 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			if !lc.IsFinished(item.State) && loadErr == nil && def.Completes == "landing" {
 				seatExplicit := pre.seatExplicit[item.ItemID]
 				filedBy := pre.filedBy[item.ItemID]
-				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known), boundary.PrincipleZeroMeta{
+				fp := p.evaluateBuildFastPath(item, w, selected, source, known, len(edges[item.ItemID]) > 0, filedBy)
+				if fp.collapseToSingleWorker {
+					w, selected, source = fastPathSingleWorkerWorkflow(w, selected, source)
+				}
+				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known) || fp.skipClassify, boundary.PrincipleZeroMeta{
 					Title:            item.Title,
 					Category:         item.Category,
 					IntakeSource:     item.IntakeSource,

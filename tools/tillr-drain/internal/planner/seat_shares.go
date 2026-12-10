@@ -42,6 +42,9 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 				req.Seat = stage.Seat
 			}
 			req.MaxTurns = ResolveStageMaxTurns(stage, req.MaxTurns)
+			if req.Seat == "classify" && req.TimeoutMS <= 0 {
+				req.ApplyTimeoutMS(DefaultClassifyTimeoutMS)
+			}
 		}
 		if workflow.HasConcurrentWriter(d.Workflow, stage.ID) {
 			req.WorkingDir = "nodes/" + drainmodel.NodeKey(stage.ID) + "/worktree"
@@ -56,6 +59,9 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 		req.Seat = d.Seat
 		if d.Seat == "classify" {
 			req.MaxTurns = ResolveStageMaxTurns(workflow.WorkflowStage{Seat: "classify"}, req.MaxTurns)
+			if req.TimeoutMS <= 0 {
+				req.ApplyTimeoutMS(DefaultClassifyTimeoutMS)
+			}
 		}
 	}
 	if d.Workflow == nil && req.Node == "" {

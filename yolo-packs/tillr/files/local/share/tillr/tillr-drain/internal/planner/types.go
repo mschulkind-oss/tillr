@@ -33,6 +33,10 @@ const (
 	// build, design, and evaluation (verify, review, docs, plan) workflow nodes when no
 	// explicit stage timeout is set.
 	DefaultNodeTimeoutMS = 15 * 60 * 1000
+	// DefaultClassifyTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
+	// classify stages when no stricter stage or policy timeout is set, ensuring classify runs
+	// always hold a finite lease expiry rather than an unbounded lease.
+	DefaultClassifyTimeoutMS = 15 * 60 * 1000
 	// DefaultClassifyMaxTurns caps the classify seat turn budget (45 turns) so
 	// write_paths classification has enough room to inspect multi-package requests
 	// without spinning into unbounded turn loops.
@@ -53,6 +57,9 @@ func IsEvalSeat(seat string) bool {
 // ResolveStageTimeoutMS returns the effective wall timeout in milliseconds for a
 // workflow stage:
 //   - stage.TimeoutMS if positive;
+//   - for the classify seat, a finite ceiling of defaultNodeTimeoutMS (or
+//     DefaultClassifyTimeoutMS when defaultNodeTimeoutMS <= 0) so classify runs never
+//     hold an unbounded lease (while preserving any stricter positive currentTimeoutMS);
 //   - for evaluation seats (verify, review, docs, plan), defaultNodeTimeoutMS acts as
 //     both the default and ceiling over longer policy timeouts (while preserving any
 //     stricter positive currentTimeoutMS);
@@ -60,6 +67,16 @@ func IsEvalSeat(seat string) bool {
 func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defaultNodeTimeoutMS int) int {
 	if stage.TimeoutMS > 0 {
 		return stage.TimeoutMS
+	}
+	if stage.Seat == "classify" {
+		ceiling := defaultNodeTimeoutMS
+		if ceiling <= 0 {
+			ceiling = DefaultClassifyTimeoutMS
+		}
+		if currentTimeoutMS > 0 && currentTimeoutMS < ceiling {
+			return currentTimeoutMS
+		}
+		return ceiling
 	}
 	if IsEvalSeat(stage.Seat) {
 		if defaultNodeTimeoutMS > 0 {
