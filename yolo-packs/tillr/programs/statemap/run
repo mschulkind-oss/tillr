@@ -193,6 +193,29 @@ elif [ -e "$current" ]; then
 	exit 1
 fi
 
+# Opportunistically prune stale per-PID metadata tempfiles left behind by an earlier
+# interrupted or SIGKILL'd invocation whose PID is no longer alive.
+prune_stale_tmps() {
+	[ -d "$cache" ] || return 0
+	set --
+	for _stale in "$current".tree.* "$current".source.* "$current".hash.*; do
+		[ -e "$_stale" ] || continue
+		_pid=${_stale##*.}
+		case $_pid in
+		'' | *[!0-9]*) continue ;;
+		esac
+		if [ "$_pid" != "$$" ] && ! kill -0 "$_pid" 2>/dev/null; then
+			set -- "$@" "$_stale"
+			if [ "$#" -ge 64 ]; then
+				rm -f "$@"
+				set --
+			fi
+		fi
+	done
+	[ "$#" -eq 0 ] || rm -f "$@"
+}
+prune_stale_tmps
+
 # THE FAST PATH. `current` names the binary the last build produced, and any source newer
 # than it means the tree moved on. A warm cache therefore costs one `stat` per source file
 # and no Go command at all; the digest below is only computed when that check says the
@@ -270,7 +293,10 @@ if [ ! -x "$built" ]; then
 	}
 	mkdir -p "$cache"
 	tmp=$built.$$
-	trap 'rm -f "$tmp"' EXIT HUP INT TERM
+	trap 'rm -f "$tmp"' EXIT
+	trap 'rm -f "$tmp"; exit 129' HUP
+	trap 'rm -f "$tmp"; exit 130' INT
+	trap 'rm -f "$tmp"; exit 143' TERM
 	(
 		cd "$root"
 		CGO_ENABLED=0 go build -o "$tmp" ./cmd/statemap
@@ -289,8 +315,16 @@ fi
 # The symlink is what the next invocation's fast path reads. It is written after the
 # binary exists, so a reader never follows it to a half-built file.
 ln -sfn "$built" "$current"
-tree_fingerprint >"$current.tree.$$" && mv -f "$current.tree.$$" "$current.tree"
-printf '%s\n' "$root" >"$current.source.$$" && mv -f "$current.source.$$" "$current.source"
-printf '%s\n' "$digest" >"$current.hash.$$" && mv -f "$current.hash.$$" "$current.hash"
+tree_tmp=$current.tree.$$
+source_tmp=$current.source.$$
+hash_tmp=$current.hash.$$
+trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"' EXIT
+trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 129' HUP
+trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 130' INT
+trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 143' TERM
+tree_fingerprint >"$tree_tmp" && mv -f "$tree_tmp" "$current.tree"
+printf '%s\n' "$root" >"$source_tmp" && mv -f "$source_tmp" "$current.source"
+printf '%s\n' "$digest" >"$hash_tmp" && mv -f "$hash_tmp" "$current.hash"
+trap - EXIT HUP INT TERM
 printf '%s: tree=%s hash=%s %s\n' "$bin" "$root" "$digest" "$build_state" >&2
 exec "$built" "$@"
