@@ -48,11 +48,7 @@ type Hold struct {
 // Read also reads historical boundary convictions. An old store needs no new
 // write before a restart can hold the convicted item or show its evidence.
 func Read(r *store.Reader) (map[string]Hold, error) {
-	byItem := map[string]map[string]Hold{}
-	if err := Fold(r, 0, byItem, nil); err != nil {
-		return nil, err
-	}
-	return Resolve(byItem), nil
+	return readCached(r)
 }
 
 // ReadForItems reads faults and boundary convictions scoped to itemIDs and runIDs via events_by_object

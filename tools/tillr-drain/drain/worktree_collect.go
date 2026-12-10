@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +39,49 @@ const (
 // collectIdleWorktreesScanHook is an optional test hook called during the
 // filesystem/process scan phase of collectIdleWorktrees, outside any ReadTx.
 var collectIdleWorktreesScanHook atomic.Pointer[func()]
+
+// liveChildProcessChecker returns a predicate backed by at most one
+// liveRunWorkers /proc scan for the current sweep.
+func (l *Loop) liveChildProcessChecker() func(dir string) bool {
+	var once sync.Once
+	var marked []*runFaceOwner
+	return func(dir string) bool {
+		if l.cfg.Store == "" || dir == "" {
+			return false
+		}
+		once.Do(func() {
+			here, err := currentLoopOwner()
+			if err != nil {
+				return
+			}
+			m, err := liveRunWorkers(l.cfg.Store, "", here)
+			if err != nil {
+				return
+			}
+			marked = m
+		})
+		return dirHasLiveChildProcessInSnapshot(marked, dir)
+	}
+}
+
+func dirHasLiveChildProcessInSnapshot(marked []*runFaceOwner, dir string) bool {
+	if dir == "" || len(marked) == 0 {
+		return false
+	}
+	for _, p := range marked {
+		if inside, err := processInCheckout(p, dir); err == nil && inside {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Loop) collectNow() time.Time {
+	if l != nil && l.cfg.Now != nil {
+		return l.cfg.Now().UTC()
+	}
+	return time.Now().UTC()
+}
 
 func init() {
 	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind, worktreeBudgetOvershootClearedKind} {
@@ -195,6 +239,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 	var idleMeta map[string]idleWorktreeCandidate
 	var poolScratchMeta []idleWorktreeCandidate
+	hasLiveProcess := l.liveChildProcessChecker()
 	if l.cfg.Store != "" {
 		s, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
@@ -337,20 +382,20 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			if drainmodel.IsPoolLaneName(laneID) {
 				for _, ps := range l.scanPoolScratchEntries(laneID) {
 					runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
-					if l.dirHasLiveChildProcess(runScratchPath) {
+					if hasLiveProcess(runScratchPath) {
 						continue
 					}
 					poolScratchToCheck = append(poolScratchToCheck, ps)
 				}
 				continue
 			}
-			if l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
+			if hasLiveProcess(l.laneDirPath(laneID)) {
 				inUse[laneID] = true
 			}
 			var liveChecked []poolScratchEntry
 			for _, ps := range l.scanItemScratchEntries(laneID) {
 				runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
-				if l.dirHasLiveChildProcess(runScratchPath) {
+				if hasLiveProcess(runScratchPath) {
 					continue
 				}
 				liveChecked = append(liveChecked, ps)
@@ -572,7 +617,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	}
 
 	preservePaths := l.postLandingSettings().Pool.PreservePaths
-	snap, err := worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse, preservePaths...)
+	snap, err := worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
 	if err != nil {
 		return worktreebudget.Snapshot{}, err
 	}
@@ -648,9 +693,11 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return lruCands[i].latestRunID < lruCands[j].latestRunID
 		})
 
+		collectedAny := false
 		// Phase 2: idle items whose wait names the owner or another item — always, at once.
 		for _, c := range waitCands {
-			if l.collectOneIdleWorktree(ctx, c) {
+			if l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+				collectedAny = true
 				if c.hasWorktree {
 					snap.OnDisk--
 					snap.Idle--
@@ -667,7 +714,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				break
 			}
 			c.waitReason = "lru-bound"
-			if l.collectOneIdleWorktree(ctx, c) {
+			if l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+				collectedAny = true
 				if c.hasWorktree {
 					snap.OnDisk--
 					snap.Idle--
@@ -677,13 +725,16 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		}
 
 		// Re-measure after collections so returned snapshot is exact.
-		snap, err = worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse, preservePaths...)
-		if err != nil {
-			return worktreebudget.Snapshot{}, err
+		if collectedAny {
+			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
+			snap, err = worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
+			if err != nil {
+				return worktreebudget.Snapshot{}, err
+			}
+			snap.CountLimit = countLimit
+			snap.DiskBudgetBytes = diskBudgetBytes
+			snap.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
 		}
-		snap.CountLimit = countLimit
-		snap.DiskBudgetBytes = diskBudgetBytes
-		snap.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
 	}
 
 	if diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes {
@@ -763,7 +814,11 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 }
 
 func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (bool, error) {
-	if l.hasLaneCondition(laneID, ReasonLaneChildren) || l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
+	return l.isItemLaneInUseNowWithChecker(ctx, laneID, itemID, l.dirHasLiveChildProcess)
+}
+
+func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID string, hasLiveProcess func(string) bool) (bool, error) {
+	if l.hasLaneCondition(laneID, ReasonLaneChildren) || hasLiveProcess(l.laneDirPath(laneID)) {
 		return true, nil
 	}
 	activeRunIDs := map[string]bool{}
@@ -965,8 +1020,12 @@ func hasPriorCompletedNodeRun(r *store.Reader, itemID string) bool {
 }
 
 func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandidate) bool {
+	return l.collectOneIdleWorktreeWithChecker(ctx, c, l.dirHasLiveChildProcess)
+}
+
+func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWorktreeCandidate, hasLiveProcess func(string) bool) bool {
 	if c.poolSub != "" {
-		return l.collectOnePoolRunScratch(ctx, c)
+		return l.collectOnePoolRunScratchWithChecker(ctx, c, hasLiveProcess)
 	}
 	itemDir := l.laneDirPath(c.laneID)
 	if _, err := os.Stat(itemDir); os.IsNotExist(err) {
@@ -985,7 +1044,7 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 
 	// Re-check liveness after acquiring the stage lock so a run staged or
 	// started after the initial scan is never collected out from under it.
-	if inUse, err := l.isItemLaneInUseNow(ctx, c.laneID, c.itemID); err != nil || inUse {
+	if inUse, err := l.isItemLaneInUseNowWithChecker(ctx, c.laneID, c.itemID, hasLiveProcess); err != nil || inUse {
 		return false
 	}
 	if c.latestRunID != "" {
@@ -1105,6 +1164,10 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 }
 
 func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandidate) bool {
+	return l.collectOnePoolRunScratchWithChecker(ctx, c, l.dirHasLiveChildProcess)
+}
+
+func (l *Loop) collectOnePoolRunScratchWithChecker(ctx context.Context, c idleWorktreeCandidate, hasLiveProcess func(string) bool) bool {
 	runScratchPath := filepath.Join(l.laneDirPath(c.laneID), c.poolSub, c.latestRunID)
 	if _, err := os.Stat(runScratchPath); os.IsNotExist(err) {
 		return false
@@ -1112,7 +1175,7 @@ func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandi
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, err)
 		return false
 	}
-	if l.dirHasLiveChildProcess(runScratchPath) {
+	if hasLiveProcess(runScratchPath) {
 		return false
 	}
 	if c.latestRunID != "" {
@@ -1604,7 +1667,7 @@ func (l *Loop) sweepCompletedLaneScratch(ctx context.Context) {
 		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
 		Now:             l.cfg.Now().UTC(),
 		PreservedFiles:  preservedScratchFiles,
-		HasLiveProcess:  l.dirHasLiveChildProcess,
+		HasLiveProcess:  l.liveChildProcessChecker(),
 		RemoveDir:       l.removeEndedDir,
 	})
 	if err != nil {
@@ -2120,8 +2183,9 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 	}
 	l.mu.Unlock()
 
+	hasLiveProcess := l.liveChildProcessChecker()
 	for _, c := range candidates {
-		if l.hasLaneCondition(c.itemID, ReasonLaneChildren) || l.dirHasLiveChildProcess(c.laneDir) {
+		if l.hasLaneCondition(c.itemID, ReasonLaneChildren) || hasLiveProcess(c.laneDir) {
 			inUse[c.itemID] = true
 		}
 	}

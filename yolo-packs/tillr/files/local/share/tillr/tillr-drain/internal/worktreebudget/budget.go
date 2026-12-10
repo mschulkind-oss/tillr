@@ -118,19 +118,25 @@ func (m skipMatcher) shouldSkip(root, path string, name string) bool {
 // preservePaths via filepath.SkipDir.
 // Missing directories or files that vanish mid-walk do not fail the measurement.
 func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
+	snap, _, err := measureLaneRootWithCounts(laneRoot, inUse, preservePaths)
+	return snap, err
+}
+
+func measureLaneRootWithCounts(laneRoot string, inUse map[string]bool, preservePaths []string) (Snapshot, map[string]int, error) {
 	skip := newSkipMatcher(preservePaths)
 	snap := Snapshot{
 		Items: map[string]ItemUsage{},
 	}
+	worktreeCounts := map[string]int{}
 	if laneRoot == "" {
-		return snap, nil
+		return snap, worktreeCounts, nil
 	}
 	entries, err := os.ReadDir(laneRoot)
 	if os.IsNotExist(err) {
-		return snap, nil
+		return snap, worktreeCounts, nil
 	}
 	if err != nil {
-		return snap, err
+		return snap, nil, err
 	}
 
 	var allWorktrees []DirBytes
@@ -210,6 +216,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...st
 		snap.ScratchBytes += usage.ScratchBytes
 		snap.TotalBytes += usage.TotalBytes
 		if usage.HasWorktree {
+			worktreeCounts[laneID]++
 			snap.OnDisk++
 			if usage.InUse {
 				snap.InUse++
@@ -242,6 +249,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...st
 					if st.ModTime().After(usage.ModTime) {
 						usage.ModTime = st.ModTime()
 					}
+					worktreeCounts[laneID]++
 					snap.OnDisk++
 					if usage.InUse {
 						snap.InUse++
@@ -298,7 +306,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...st
 		allScratch = allScratch[:5]
 	}
 	snap.LargestScratch = allScratch
-	return snap, nil
+	return snap, worktreeCounts, nil
 }
 
 // MeasureRunLogs sums bytes under <root>/.tillr/loop.

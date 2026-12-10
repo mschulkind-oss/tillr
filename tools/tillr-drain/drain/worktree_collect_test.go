@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -948,5 +950,177 @@ func TestWorktreeCollectReclaimsTerminalWithInterruptedRunsAndClearsOvershoot(t 
 	})
 	if clearedCount != 1 {
 		t.Fatalf("overshoot-cleared event count = %d, want 1", clearedCount)
+	}
+}
+
+func TestCollectIdleWorktreesScansLiveRunWorkersAtMostOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024 // 100 MiB
+
+	// Stage 6 item worktrees (each with scratch) and mark 2 blocked-on-owner so
+	// the first sweep both scans all 6 and collects 2.
+	for i := range 6 {
+		itemID := fmt.Sprintf("item-scan-%02d", i)
+		runID := fmt.Sprintf("run-scan-%02d", i)
+		stageFixtureItemDir(t, f, itemID, runID)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, id := range []string{"item-scan-00", "item-scan-01"} {
+			if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":"wait"}' WHERE item_id=?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	var calls atomic.Int64
+	orig := liveRunWorkers
+	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+		calls.Add(1)
+		return nil, nil
+	}
+	t.Cleanup(func() { liveRunWorkers = orig })
+
+	worktreebudget.InvalidateLaneRoot(f.laneRoot)
+	walksBefore := worktreebudget.DefaultCacheWalks()
+
+	snap1, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees sweep 1: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("liveRunWorkers calls in sweep 1 (6 worktrees, 2 collected) = %d, want 1", got)
+	}
+	if snap1.OnDisk != 4 {
+		t.Fatalf("sweep 1 OnDisk = %d, want 4", snap1.OnDisk)
+	}
+	// Sweep 1 walked before collection and re-walked after collection (2 walks).
+	walksAfter1 := worktreebudget.DefaultCacheWalks()
+	if walksAfter1-walksBefore != 2 {
+		t.Fatalf("sweep 1 MeasureLaneRoot walks = %d, want 2 (initial + post-reclaim)", walksAfter1-walksBefore)
+	}
+
+	// Sweep 2 with 4 unchanged idle worktrees must scan LiveRunWorkers at most once
+	// and reuse the cached MeasureLaneRoot snapshot (0 new walks).
+	calls.Store(0)
+	snap2, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees sweep 2: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("liveRunWorkers calls in sweep 2 (4 worktrees, 0 collected) = %d, want 1", got)
+	}
+	if snap2.OnDisk != 4 {
+		t.Fatalf("sweep 2 OnDisk = %d, want 4", snap2.OnDisk)
+	}
+	if got := worktreebudget.DefaultCacheWalks() - walksAfter1; got != 0 {
+		t.Fatalf("sweep 2 MeasureLaneRoot walks = %d, want 0 (cached)", got)
+	}
+}
+
+func TestReadItemFaultsCacheInvalidatesOnHoldAndClear(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+
+	appendFault := func(kind, itemID, reason, detail string) {
+		t.Helper()
+		raw, err := json.Marshal(ItemFault{ItemID: itemID, RunID: "run-1", Reason: reason, Detail: detail})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (1, ?, 'item', ?, ?)`, kind, itemID, string(raw))
+			return err
+		})
+	}
+
+	readFaults := func() map[string]ItemFault {
+		t.Helper()
+		var out map[string]ItemFault
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			out, err = ReadItemFaults(r)
+			return err
+		})
+		return out
+	}
+
+	if got := readFaults(); len(got) != 0 {
+		t.Fatalf("initial ReadItemFaults = %+v, want empty", got)
+	}
+	appendFault(itemFaultKind, "item-a", ReasonSettleFailed, "unsettled")
+	got := readFaults()
+	if len(got) != 1 || got["item-a"].Reason != ReasonSettleFailed {
+		t.Fatalf("after hold ReadItemFaults = %+v, want item-a settle-failed", got)
+	}
+	// Repeat read hits cache and returns identical active fault.
+	got2 := readFaults()
+	if len(got2) != 1 || got2["item-a"].Detail != "unsettled" {
+		t.Fatalf("cached ReadItemFaults = %+v, want item-a unsettled", got2)
+	}
+	// Clearing invalidates/updates cache immediately.
+	appendFault(itemFaultClearedKind, "item-a", ReasonSettleFailed, "")
+	if got3 := readFaults(); len(got3) != 0 {
+		t.Fatalf("after clear ReadItemFaults = %+v, want empty", got3)
+	}
+}
+
+func BenchmarkCollectIdleWorktreesSteadyState(b *testing.B) {
+	ctx := context.Background()
+	tmp := b.TempDir()
+	root := filepath.Join(tmp, "repo")
+	laneRoot := filepath.Join(tmp, "lanes")
+	storePath := filepath.Join(tmp, "state.db")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		b.Fatal(err)
+	}
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+
+	payload := []byte(strings.Repeat("x", 128))
+	for i := range 6 {
+		itemID := fmt.Sprintf("item-bench-%02d", i)
+		wt := filepath.Join(laneRoot, itemID, "worktree", "pkg")
+		sc := filepath.Join(laneRoot, itemID, "scratch", fmt.Sprintf("run-bench-%02d", i))
+		if err := os.MkdirAll(wt, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.MkdirAll(sc, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		for j := range 50 {
+			if err := os.WriteFile(filepath.Join(wt, fmt.Sprintf("f-%02d.go", j)), payload, 0o644); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(sc, "out.log"), payload, 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	l := &Loop{cfg: LoopConfig{
+		Root:                       root,
+		Store:                      storePath,
+		LaneRoot:                   laneRoot,
+		Lanes:                      []string{"lane-1"},
+		ItemWorktrees:              true,
+		WorktreeDiskBudgetOverride: 100 * 1024 * 1024,
+		Now:                        func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	// Warm the MeasureLaneRoot cache once.
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		b.Fatalf("warmup collectIdleWorktrees: %v", err)
+	}
+
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := l.collectIdleWorktrees(ctx); err != nil {
+			b.Fatalf("collectIdleWorktrees: %v", err)
+		}
 	}
 }
