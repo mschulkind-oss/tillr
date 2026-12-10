@@ -4,6 +4,7 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
@@ -185,6 +186,9 @@ type LaneStager struct {
 	// WarmPool optionally supplies durable Tier-2 warm lane worktree slots (slot-0..slot-N)
 	// with selective clean and lockfile-hash-gated dependency sync.
 	WarmPool *lanepool.WarmPool
+	// WarmAcquireTimeout bounds how long ensureWorktree waits for a free warm slot
+	// before falling back to a dedicated worktree. Zero defaults to 30s.
+	WarmAcquireTimeout time.Duration
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
@@ -1469,16 +1473,29 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 			}
 		}
 		if os.IsNotExist(lerr) {
-			slotPath, release, err := s.WarmPool.Acquire(ctx, branch, spec.BaseSHA)
+			warmTimeout := s.WarmAcquireTimeout
+			if warmTimeout <= 0 {
+				warmTimeout = 30 * time.Second
+			}
+			acquireCtx, cancel := context.WithTimeout(ctx, warmTimeout)
+			slotPath, release, err := s.WarmPool.Acquire(acquireCtx, branch, spec.BaseSHA)
+			timedOut := (err != nil) && (errors.Is(err, context.DeadlineExceeded) || errors.Is(acquireCtx.Err(), context.DeadlineExceeded)) && ctx.Err() == nil
+			cancel()
 			if err != nil {
-				return Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)
+				if timedOut {
+					// Warm pool is full or deadlocked; fall back to a dedicated worktree
+					// instead of blocking indefinitely under <worktree>.stage.lock.
+				} else {
+					return Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)
+				}
+			} else {
+				if err := os.Symlink(slotPath, worktree); err != nil {
+					release()
+					return Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
+				}
+				s.WarmPool.NoteLinked(slotPath)
+				return nil
 			}
-			if err := os.Symlink(slotPath, worktree); err != nil {
-				release()
-				return Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
-			}
-			s.WarmPool.NoteLinked(slotPath)
-			return nil
 		}
 	}
 	// The branch is scoped by the lane root, so the holder of it is never a lane in another

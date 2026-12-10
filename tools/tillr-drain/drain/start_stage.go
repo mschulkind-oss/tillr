@@ -296,7 +296,9 @@ func (l *Loop) runCoordinatedStage(ctx context.Context, itemID, runID string, wo
 	}()
 
 	stageCtx, startHandoff := l.beginStartHandoff(ctx, work.Decision)
-	ready, cancelled, err := l.stageAssignedRun(stageCtx, work.Decision, work.BaseSHA, l.cfg.Now().UTC(), result)
+	stageTimeoutCtx, cancelStage := context.WithTimeout(stageCtx, 5*time.Minute)
+	ready, cancelled, err := l.stageAssignedRun(stageTimeoutCtx, work.Decision, work.BaseSHA, l.cfg.Now().UTC(), result)
+	cancelStage()
 	if ready != nil {
 		startHandoff.setDecision(*ready)
 	}

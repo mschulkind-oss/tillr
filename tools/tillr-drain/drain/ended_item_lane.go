@@ -488,6 +488,7 @@ func (l *Loop) warmLanePool() *lanepool.WarmPool {
 		return nil
 	}
 	if stager, ok := l.cfg.Stage.(*LaneStager); ok && stager.WarmPool != nil {
+		stager.WarmPool.SetMaxSlots(ordinaryLaneCount(l.lanes()), int(expressLaneCount(l.lanes())))
 		return stager.WarmPool
 	}
 	if steps, ok := l.cfg.Steps.(*ProcessSteps); ok {
