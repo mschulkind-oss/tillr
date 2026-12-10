@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -1164,6 +1165,9 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 		return in, "", err
 	}
 	in.DiffPath = filepath.Join(dir, "candidate.diff")
+	if abs, err := filepath.Abs(in.DiffPath); err == nil {
+		in.DiffPath = abs
+	}
 	if err := os.WriteFile(in.DiffPath, []byte(diff), 0o644); err != nil {
 		return in, "", err
 	}
@@ -1287,7 +1291,10 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 		return nil, err
 	}
 	verdict := filepath.Join(outputs, postGateVerdictFile)
-	brief := strings.ReplaceAll(s.Brief, postGateVerdictToken, verdict)
+	if abs, err := filepath.Abs(verdict); err == nil {
+		verdict = abs
+	}
+	brief := formatPostGateReaderBrief(s.Brief, verdict)
 	session, err := NewSessionID()
 	if err != nil {
 		return nil, err
@@ -1313,10 +1320,263 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	if err := appendJudgment(ctx, l.cfg.Store, judgeRequestKind, "run", runID, map[string]any{"item_id": c.ItemID, "writer_run_id": c.RunID, "seat": s.Seat, "request": req, "post_gate_reader": s.Reader, "attempt": s.Attempt}, l.cfg.Now()); err != nil {
 		return nil, err
 	}
-	if _, _, err := l.runRestartable(ctx, *req); err != nil {
+	rec, logPath, err := l.runRestartable(ctx, *req)
+	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(verdict)
+	raw, verdictSource, readErr := readPostGateVerdict(verdict, outputs, dir, rec, logPath)
+	if readErr != nil {
+		return nil, readErr
+	}
+	settlePostGateReaderEnding(lane, runID, rec, verdictSource)
+	return raw, nil
+}
+
+// formatPostGateReaderBrief substitutes verdictPath for postGateVerdictToken and adds
+// the footer ending contract ("RESULT: done") required by run.EndingFooter so tillr-run
+// settles post-gate reader runs as submitted rather than missing-output / silent-exit.
+// When the brief carries a byte-counted saved-words suffix, the ending section is
+// inserted immediately above that suffix so preflight_brief's byte count stays exact.
+func formatPostGateReaderBrief(rawBrief, verdictPath string) string {
+	brief := strings.ReplaceAll(rawBrief, postGateVerdictToken, verdictPath)
+	endingSection := fmt.Sprintf(
+		"\n## Verdict output and ending\n\nWrite your JSON verdict object to %s without modifying any files in the worktree.\nAfter writing the verdict file, end your final message with:\n\nRESULT: done\n",
+		verdictPath,
+	)
+	if idx := savedWordsSuffixStart(brief); idx >= 0 {
+		head := brief[:idx]
+		if !strings.HasSuffix(head, "\n") {
+			head += "\n"
+		}
+		return head + endingSection + "\n" + brief[idx:]
+	}
+	if !strings.HasSuffix(brief, "\n") {
+		brief += "\n"
+	}
+	return brief + endingSection
+}
+
+// savedWordsSuffixStart returns the byte offset of a genuine trailing byte-counted
+// "## Saved (idea|request) words (verbatim; N bytes)" heading matching preflight.sh,
+// or -1 when no such suffix is present.
+func savedWordsSuffixStart(brief string) int {
+	pos := 0
+	for pos < len(brief) {
+		nl := strings.IndexByte(brief[pos:], '\n')
+		var line string
+		var next int
+		if nl < 0 {
+			line = brief[pos:]
+			next = len(brief)
+		} else {
+			line = brief[pos : pos+nl]
+			next = pos + nl + 1
+		}
+		if n, ok := parseSavedWordsHeading(line); ok && len(brief)-next == n {
+			return pos
+		}
+		pos = next
+	}
+	return -1
+}
+
+func parseSavedWordsHeading(line string) (int, bool) {
+	var rest string
+	switch {
+	case strings.HasPrefix(line, "## Saved request words (verbatim; "):
+		rest = strings.TrimPrefix(line, "## Saved request words (verbatim; ")
+	case strings.HasPrefix(line, "## Saved idea words (verbatim; "):
+		rest = strings.TrimPrefix(line, "## Saved idea words (verbatim; ")
+	default:
+		return 0, false
+	}
+	if !strings.HasSuffix(rest, " bytes)") {
+		return 0, false
+	}
+	numStr := strings.TrimSuffix(rest, " bytes)")
+	if numStr == "" {
+		return 0, false
+	}
+	for i := 0; i < len(numStr); i++ {
+		if numStr[i] < '0' || numStr[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(numStr)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// readPostGateVerdict returns the raw verdict bytes for a finished post-gate reader run
+// and the ending source label ("verdict-file" or "verdict-fallback"). When verdictPath
+// holds valid JSON (or fenced JSON), it is used directly; when verdictPath is missing or
+// empty, it falls back to outputs/verdict and to the run's extracted report or log,
+// persisting any recovered JSON verdict back to verdictPath.
+func readPostGateVerdict(verdictPath, outputsDir, nodeDir string, rec run.Record, logPath string) ([]byte, string, error) {
+	raw, readErr := os.ReadFile(verdictPath)
+	if readErr == nil && len(bytes.TrimSpace(raw)) > 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if json.Valid(trimmed) {
+			return trimmed, "verdict-file", nil
+		}
+		if extracted, ok := extractPostGateVerdictJSON(raw); ok {
+			_ = os.WriteFile(verdictPath, extracted, 0o644)
+			return extracted, "verdict-file", nil
+		}
+		// Preserve non-empty malformed verdict bytes so the reader validator rejects it
+		// with its specific diagnostic rather than masking it as missing-output.
+		return raw, "", nil
+	}
+
+	// Fallback 1: alternate "verdict" filename without .json in the same outputs directory.
+	altPath := filepath.Join(outputsDir, "verdict")
+	if altRaw, err := os.ReadFile(altPath); err == nil && len(bytes.TrimSpace(altRaw)) > 0 {
+		if extracted, ok := extractPostGateVerdictJSON(altRaw); ok {
+			_ = os.WriteFile(verdictPath, extracted, 0o644)
+			return extracted, "verdict-fallback", nil
+		}
+	}
+
+	// Fallback 2: extract a valid verdict JSON object from the run's report artifact or log.
+	var reportPaths []string
+	for _, ref := range rec.ArtifactRefs {
+		if ref.Kind == "report" && strings.TrimSpace(ref.Ref) != "" {
+			reportPaths = append(reportPaths, ref.Ref)
+		}
+	}
+	if nodeDir != "" {
+		if rec.RunID != "" {
+			reportPaths = append(reportPaths, filepath.Join(nodeDir, rec.RunID+".report.md"))
+		}
+		reportPaths = append(reportPaths, filepath.Join(nodeDir, "report.md"))
+	}
+	if strings.TrimSpace(logPath) != "" {
+		reportPaths = append(reportPaths, logPath)
+	}
+	seen := map[string]bool{}
+	for _, p := range reportPaths {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		body, err := os.ReadFile(p)
+		if err != nil || len(bytes.TrimSpace(body)) == 0 {
+			continue
+		}
+		if extracted, ok := extractPostGateVerdictJSON(body); ok {
+			_ = os.WriteFile(verdictPath, extracted, 0o644)
+			return extracted, "verdict-fallback", nil
+		}
+	}
+
+	if readErr != nil {
+		return nil, "", readErr
+	}
+	return raw, "", nil
+}
+
+// extractPostGateVerdictJSON extracts the last valid JSON verdict object (carrying an
+// "outcome" of pass, objection, or cannot-judge) from raw text, supporting plain JSON,
+// markdown code fences, and inline JSON embedded in a reader's final report.
+func extractPostGateVerdictJSON(raw []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if isPostGateVerdictJSON(trimmed) {
+		return trimmed, true
+	}
+
+	// Scan fenced code blocks first, preferring the last valid verdict object.
+	var last []byte
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		if !strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+			continue
+		}
+		var block strings.Builder
+		for j := i + 1; j < len(lines); j++ {
+			if strings.HasPrefix(strings.TrimSpace(lines[j]), "```") {
+				cand := bytes.TrimSpace([]byte(block.String()))
+				if isPostGateVerdictJSON(cand) {
+					last = cand
+				}
+				i = j
+				break
+			}
+			block.WriteString(lines[j])
+			block.WriteByte('\n')
+		}
+	}
+	if len(last) > 0 {
+		return last, true
+	}
+
+	// Fall back to scanning top-level JSON objects embedded in prose.
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '{' {
+			continue
+		}
+		var cand json.RawMessage
+		dec := json.NewDecoder(bytes.NewReader(raw[i:]))
+		if err := dec.Decode(&cand); err != nil {
+			continue
+		}
+		trimmedCand := bytes.TrimSpace(cand)
+		if isPostGateVerdictJSON(trimmedCand) {
+			last = trimmedCand
+		}
+	}
+	if len(last) > 0 {
+		return last, true
+	}
+	return nil, false
+}
+
+func isPostGateVerdictJSON(b []byte) bool {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] != '{' {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(b, &obj); err != nil || obj == nil {
+		return false
+	}
+	rawOutcome, ok := obj["outcome"]
+	if !ok {
+		return false
+	}
+	var outcome string
+	if err := json.Unmarshal(rawOutcome, &outcome); err != nil {
+		return false
+	}
+	switch strings.TrimSpace(outcome) {
+	case reviewcheck.OutcomePass, reviewcheck.OutcomeObjection, "cannot-judge":
+		return true
+	default:
+		return false
+	}
+}
+
+// settlePostGateReaderEnding upgrades a missing-output (or absent) durable ending.json
+// to submitted when a clean-exit post-gate reader delivered a valid verdict JSON.
+func settlePostGateReaderEnding(laneDir, runID string, rec run.Record, verdictSource string) {
+	if laneDir == "" || runID == "" || verdictSource == "" {
+		return
+	}
+	if rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
+		return
+	}
+	if rec.StatedEnding != nil && rec.StatedEnding.Cause != "" && rec.StatedEnding.Cause != "missing-output" {
+		return
+	}
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		return
+	}
+	_ = run.WriteStatedEnding(durableDir, &run.StatedEnding{
+		Cause:  "submitted",
+		Source: verdictSource,
+	})
 }
 
 func postGateSlug(name string) string {
