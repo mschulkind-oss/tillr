@@ -149,3 +149,56 @@ func TestIsExceptionRunBudgetExhausted(t *testing.T) {
 		t.Fatalf("IsExceptionRun(EndBudgetExhausted) = (%q, %q, %v), want (%q, %q, true)", kind, obs, ok, ExceptionStalled, run.EndBudgetExhausted)
 	}
 }
+
+func TestProviderTimeoutExceptionClassification(t *testing.T) {
+	exit1 := 1
+	timeoutMsgs := []string{
+		"request timeout: response headers timed out",
+		"request body timeout",
+		"request body timeout: modelTimeoutException",
+		"UND_ERR_BODY_TIMEOUT",
+		"Bedrock stream idle timeout",
+		"upstream gateway timeout (504)",
+	}
+	for _, msg := range timeoutMsgs {
+		if !IsProviderTimeoutError(msg) {
+			t.Errorf("IsProviderTimeoutError(%q) = false, want true", msg)
+		}
+		rec := run.Record{
+			State:         run.StateExited,
+			EndCause:      run.EndProviderError,
+			ProviderError: msg,
+			ExitCode:      &exit1,
+		}
+		if detail, ok := IsProviderTimeoutRun(rec); !ok || detail != msg {
+			t.Errorf("IsProviderTimeoutRun(%q) = (%q, %v), want (%q, true)", msg, detail, ok, msg)
+		}
+		kind, obs, ok := IsExceptionRun(rec)
+		if !ok || kind != ExceptionStalled || obs != "provider-timeout: "+msg {
+			t.Errorf("IsExceptionRun(%q) = (%q, %q, %v), want (%q, %q, true)", msg, kind, obs, ok, ExceptionStalled, "provider-timeout: "+msg)
+		}
+		if _, _, hasEnding := FromStructuredInput(StructuredInput{Record: rec}); hasEnding {
+			t.Errorf("FromStructuredInput(%q) returned an ending, want stalled exception", msg)
+		}
+	}
+
+	// Non-timeout provider errors remain backend-closed endings, not stalled exceptions.
+	for _, msg := range []string{"quota", "rate limit", "github-copilot API error (400): invalid_request_body"} {
+		if IsProviderTimeoutError(msg) {
+			t.Errorf("IsProviderTimeoutError(%q) = true, want false", msg)
+		}
+		rec := run.Record{
+			State:         run.StateExited,
+			EndCause:      run.EndProviderError,
+			ProviderError: msg,
+			ExitCode:      &exit1,
+		}
+		if _, _, ok := IsExceptionRun(rec); ok {
+			t.Errorf("IsExceptionRun(%q) = true, want false for non-timeout provider error", msg)
+		}
+		ending, src, ok := FromStructuredInput(StructuredInput{Record: rec})
+		if !ok || ending.Cause != "backend-closed" || src != "adapter:backend-closed" {
+			t.Errorf("FromStructuredInput(%q) = (%+v, %q, %v), want backend-closed", msg, ending, src, ok)
+		}
+	}
+}

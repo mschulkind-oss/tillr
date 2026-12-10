@@ -28,13 +28,17 @@ func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base stri
 	}
 	if rec.EndCause == run.EndProviderError || rec.EndCause == run.EndAdapterFault {
 		if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
-			stage := d.Workflow.Stages[d.NodeIndex]
-			kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
-			ev := strings.TrimSpace(rec.ProviderError)
-			if ev == "" {
-				ev = strings.TrimSpace(rec.AdapterFault)
+			if exKind, exObs, isEx := statedending.IsExceptionRun(rec); isEx {
+				_ = l.recordNodeException(ctx, d, rec, exKind, exObs)
+			} else {
+				stage := d.Workflow.Stages[d.NodeIndex]
+				kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+				ev := strings.TrimSpace(rec.ProviderError)
+				if ev == "" {
+					ev = strings.TrimSpace(rec.AdapterFault)
+				}
+				_ = l.recordNodeEnding(ctx, d, rec.RunID, kind, graphstore.Ending{Cause: "backend-closed", Evidence: ev}, "adapter:backend-closed")
 			}
-			_ = l.recordNodeEnding(ctx, d, rec.RunID, kind, graphstore.Ending{Cause: "backend-closed", Evidence: ev}, "adapter:backend-closed")
 		}
 	}
 	l.countInfrastructureFailure(result, d.ItemID)

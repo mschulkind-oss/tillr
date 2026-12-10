@@ -27,6 +27,37 @@ func init() {
 	}
 }
 
+// IsProviderTimeoutError reports whether a provider error message represents a
+// terminal provider timeout (HTTP header timeout, stream/body idle timeout, or
+// upstream gateway/model timeout).
+func IsProviderTimeoutError(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	return strings.Contains(lower, "request timeout") ||
+		strings.Contains(lower, "body timeout") ||
+		strings.Contains(lower, "und_err_body_timeout") ||
+		strings.Contains(lower, "stream idle timeout") ||
+		strings.Contains(lower, "header timeout") ||
+		strings.Contains(lower, "modeltimeoutexception") ||
+		strings.Contains(lower, "gateway timeout") ||
+		strings.Contains(lower, "request timed out") ||
+		strings.Contains(lower, "response headers timed out")
+}
+
+// IsProviderTimeoutRun reports whether rec ended with a terminal provider
+// timeout or stream-silence stall, returning the structured detail message.
+func IsProviderTimeoutRun(rec run.Record) (string, bool) {
+	if rec.EndCause == run.EndProviderError && IsProviderTimeoutError(rec.ProviderError) {
+		return strings.TrimSpace(rec.ProviderError), true
+	}
+	if rec.EndCause == run.EndStreamSilence {
+		return run.EndStreamSilence, true
+	}
+	return "", false
+}
+
 // IsExceptionRun reports whether rec ended due to a machinery exception (killed,
 // stopped, stalled, or loop-stopped) rather than a participant ending.
 func IsExceptionRun(rec run.Record) (kind, observation string, ok bool) {
@@ -37,6 +68,9 @@ func IsExceptionRun(rec run.Record) (kind, observation string, ok bool) {
 		return ExceptionStopped, fmt.Sprintf("state=%s end_cause=%s", rec.State, rec.EndCause), true
 	case run.StatePaused:
 		return ExceptionStopped, "state=paused", true
+	}
+	if msg, isTimeout := IsProviderTimeoutRun(rec); isTimeout {
+		return ExceptionStalled, "provider-timeout: " + msg, true
 	}
 	switch rec.EndCause {
 	case run.EndLeaseReclaimed:

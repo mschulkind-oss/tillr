@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -23,6 +24,13 @@ func init() {
 	if err := event.Register(infrastructureFailureKind, Utility); err != nil {
 		panic(err)
 	}
+}
+
+func providerTimeoutDetail(rec run.Record, log string) (string, bool) {
+	if _, ok := statedending.IsProviderTimeoutRun(rec); !ok {
+		return "", false
+	}
+	return "stalled (provider-timeout): " + infrastructureDetail(rec, log), true
 }
 
 func infrastructureDetail(rec run.Record, log string) string {
@@ -255,6 +263,14 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 			held = true
 			return l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID}, ReasonInfrastructureRepeat,
 				"adapter fault: "+failure.Detail)
+		}
+		if detail, isTimeout := providerTimeoutDetail(rec, log); isTimeout {
+			// tillr-run already exhausted its provider-timeout retries before exiting with
+			// a terminal provider timeout; hold immediately with an explicit stalled
+			// provider-timeout detail rather than looping or falling into silent run-unjudged.
+			held = true
+			return l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID}, ReasonInfrastructureRepeat,
+				detail)
 		}
 		if prior.RunID == "" || prior.Backend != failure.Backend || prior.Cause != failure.Cause || prior.Words != failure.Words {
 			return nil

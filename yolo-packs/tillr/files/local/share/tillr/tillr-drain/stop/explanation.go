@@ -43,6 +43,14 @@ func Explain(reason, detail, itemID, step string, at time.Time) *Explanation {
 			detail = "no item can be dispatched"
 		}
 		next = "The loop plans the queue again on restart with tillr-drain loop."
+	case "queue-stalled":
+		if recordedStep == "" {
+			step = "plan"
+		}
+		if detail == "" {
+			detail = "all admitted work is held or stalled"
+		}
+		next = "Owner inspects and clears the held/stalled items, then restarts with tillr-drain loop."
 	case "lanes-leased":
 		if recordedStep == "" {
 			step = "plan"

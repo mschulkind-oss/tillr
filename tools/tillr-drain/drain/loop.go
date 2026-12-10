@@ -70,6 +70,10 @@ const (
 	// service finishing — a supervisor that reads it as "done" stops the loop exactly when
 	// it should be idle but alive.
 	StopQueueDrained = "queue-drained"
+	// StopQueueStalled is a negative stop requested via ExitOnStalled: a full tick planned
+	// nothing dispatchable, no run is in flight, and admitted work remains held/stalled
+	// with no timed not-due wakeup pending.
+	StopQueueStalled = "queue-stalled"
 	// StopOperatorStop is a clean stop: the caller asked the loop to stop. That is the only
 	// authority the ruling recognizes for ending the loop while work remains.
 	StopOperatorStop = "operator-stop"
@@ -140,7 +144,7 @@ func StopExitCode(reason string) int {
 	switch reason {
 	case StopQueueDrained, StopOperatorStop:
 		return 0
-	case StopHostBoundaryViolation, StopLanesLeased:
+	case StopHostBoundaryViolation, StopLanesLeased, StopQueueStalled:
 		// A completed negative decision: the loop stopped itself rather than failing,
 		// and the reason names the act a person has to take.
 		return 1
@@ -352,6 +356,10 @@ type LoopConfig struct {
 	Restart *RestartConfig
 	// ExitWhenDrained opts out of the default wait when nothing is dispatchable.
 	ExitWhenDrained bool
+	// ExitOnStalled opts out of the default wait when nothing is dispatchable, no
+	// run is in flight, and admitted work remains held/stalled. When unset, the
+	// loop preserves its default non-exiting daemon behavior.
+	ExitOnStalled bool
 	// Steps is what the loop drives.
 	Steps Steps
 	// Stage prepares each dispatch's lane directory before it runs: the worktree, the
@@ -1195,7 +1203,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 	}()
 	defer func() {
-		if result.Stop == StopQueueDrained && ctx.Err() == nil {
+		if (result.Stop == StopQueueDrained || result.Stop == StopQueueStalled) && ctx.Err() == nil {
 			l.heavyState.WG.Wait()
 		}
 		cancel()
@@ -1459,7 +1467,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		}
 		l.recordLoopPass(ctx, pt)
 		if done != "" {
-			if done == StopQueueDrained && l.actorsActive() && l.cfg.ExitWhenDrained {
+			if ((done == StopQueueDrained && l.cfg.ExitWhenDrained) || (done == StopQueueStalled && l.cfg.ExitOnStalled)) && l.actorsActive() {
 				idleSettlePasses++
 				if idleSettlePasses <= maxIdleSettlePasses {
 					changed, settleErr := l.settleActorsBeforeDrained(ctx, result)
@@ -2045,7 +2053,9 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	if len(leases) == 0 {
 		detail := fmt.Sprintf("a full tick planned nothing dispatchable: %s", held)
 		l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
-		if !l.cfg.ExitWhenDrained || hasNotDueHold(holds) {
+		stalledExit := l.cfg.ExitOnStalled && len(holds) > 0 && !hasNotDueHold(holds)
+		drainedExit := l.cfg.ExitWhenDrained && !hasNotDueHold(holds)
+		if !stalledExit && !drainedExit {
 			if l.idleWait.detail != detail {
 				l.reportf("loop: a full tick planned nothing dispatchable: %s; waiting for a trigger%s\n", waitingHolds(holds), l.profileStatusSuffix())
 			}
@@ -2063,6 +2073,9 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 		}
 		l.reportf("loop: %s\n", detail)
 		result.Detail = detail
+		if stalledExit {
+			return StopQueueStalled, nil
+		}
 		return StopQueueDrained, nil
 	}
 	for _, lease := range leases {
@@ -3875,10 +3888,17 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{err: err}
 		}
 		l.countInfrastructureFailure(result, request.ItemID)
-		if _, err := l.recordInfrastructureFailure(ctx, decision, record, log); err != nil {
+		held, err := l.recordInfrastructureFailure(ctx, decision, record, log)
+		if err != nil {
 			return laneOutcome{err: err}
 		}
-		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "infrastructure failure")}
+		abandonReason := "infrastructure failure"
+		if detail, ok := providerTimeoutDetail(record, log); ok {
+			abandonReason = detail
+		} else if held {
+			abandonReason = ReasonInfrastructureRepeat
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), abandonReason)}
 	}
 	l.mu.Lock()
 	l.infraStreak = 0

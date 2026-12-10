@@ -1262,6 +1262,7 @@ func loopFace(args []string) int {
 	check := fs.Bool("check", false, "validate flags, settings, policies, step programs and any required store migration without committing it or starting a pass")
 	migrateOwner := fs.Bool("migrate-owner-questions", false, "convert existing owner decision reports into gated document questions, print each conversion or skipped report, then exit")
 	exitWhenDrained := fs.Bool("exit-when-drained", false, "exit with queue-drained when nothing is dispatchable and no run is in flight; the loop is a daemon by default")
+	exitOnStalled := fs.Bool("exit-on-stalled", false, "exit with queue-stalled (exit 1) when nothing is dispatchable, no run is in flight, and admitted work remains held/stalled; the loop is a daemon by default")
 	root := fs.String("root", "", "the repository the loop stages lanes from and lands onto")
 	path := fs.String("store", "", "the store to reap and plan from (default <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", 2, "running-agent limit on a fresh start (replaces any saved scale target when set explicitly; express work runs outside the limit)")
@@ -1354,6 +1355,15 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	*exitWhenDrained = exitWhenDrainedVal
+
+	exitOnStalledVal, exitOnStalledSrc, exitOnStalledDetail, err := resolveBoolOption(
+		"exit-on-stalled", explicitSteps, *exitOnStalled,
+		false, false, false, "",
+	)
+	if err != nil {
+		return failStartup(err)
+	}
+	*exitOnStalled = exitOnStalledVal
 
 	defaultStore := filepath.Join(*root, ".tillr", "state.db")
 	tomlStore := ""
@@ -1772,6 +1782,7 @@ func loopFace(args []string) int {
 		fmt.Fprintln(os.Stderr, policyLine)
 	}
 	recordOpt("exit-when-drained", strconv.FormatBool(*exitWhenDrained), exitWhenDrainedSrc, exitWhenDrainedDetail)
+	recordOpt("exit-on-stalled", strconv.FormatBool(*exitOnStalled), exitOnStalledSrc, exitOnStalledDetail)
 	recordOpt("store", *path, storeSrc, storeDetail)
 	recordOpt("lanes", strconv.Itoa(agentLimit), lanesSrc, lanesDetail)
 	recordOpt("worktree-count", strconv.Itoa(*worktreeCount), wtCountSrc, wtCountDetail)
@@ -1835,7 +1846,7 @@ func loopFace(args []string) int {
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy,
-		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained,
+		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,

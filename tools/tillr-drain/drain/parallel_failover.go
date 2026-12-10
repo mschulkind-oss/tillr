@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -21,6 +22,13 @@ func (l *Loop) holdFailedParallelNode(ctx context.Context, node Decision, rec ru
 	}
 	if err := l.recordBackendWindow(ctx, rec); err != nil {
 		return node, false, err
+	}
+	if rec.EndCause == run.EndProviderError || rec.EndCause == run.EndAdapterFault {
+		if node.Workflow != nil && node.NodeIndex >= 0 && node.NodeIndex < len(node.Workflow.Stages) {
+			if exKind, exObs, isEx := statedending.IsExceptionRun(rec); isEx {
+				_ = l.recordNodeException(ctx, node, rec, exKind, exObs)
+			}
+		}
 	}
 	l.countInfrastructureFailure(result, node.ItemID)
 	if held, err := l.recordInfrastructureFailure(ctx, node, rec, log); held || err != nil {

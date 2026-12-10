@@ -49,7 +49,7 @@ func TestStagingFailureRecordsTheItemAndStep(t *testing.T) {
 }
 
 func TestEveryStopWritesItsOwnExplanation(t *testing.T) {
-	for _, reason := range []string{StopQueueDrained, StopOperatorStop, StopHostBoundaryViolation, StopGateHarnessError, StopLanesLeased, StopFault} {
+	for _, reason := range []string{StopQueueDrained, StopQueueStalled, StopOperatorStop, StopHostBoundaryViolation, StopGateHarnessError, StopLanesLeased, StopFault} {
 		t.Run(reason, func(t *testing.T) {
 			root := scratchUnderDurable(t)
 			at := time.Unix(1700000000, 0)
