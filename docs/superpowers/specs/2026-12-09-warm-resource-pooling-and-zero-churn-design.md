@@ -86,6 +86,10 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
    - Relocate `.go-shards-bin-*`, `.go-bin-cache-*`, `.go-link-cache-*`, and `go-shards-*` out of btrfs `durable/` into Tier 1 (`TILLR_EPHEMERAL_DIR`, spilling to Tier 2 if headroom is low).
    - *(Builder-check call)* Reuse warm shard bin/link cache directories **1-to-1 per concurrent gate slot** (bounded by `--max-concurrent-gates`), avoiding cross-gate locking races and binary corruption while keeping Tier-1 RAM bounded.
 
+2b. **Step 2b — Automatic Startup Worktree Self-Cleanup Across All Jails:**
+   - On `tillr-drain loop` startup reconciliation, automatically sweep `<lane-root>/<item>/worktree`: remove all worktrees belonging to terminal items (`landed`, `closed`, `resolved-elsewhere`, or absent from store) and all non-running, git-clean idle worktrees (`in-queue`, `blocked`; dirty ones are `preserve`d to a git ref first, then removed), followed by `git worktree prune`.
+   - Deploying this binary causes every consumer jail to clean up its own accumulated worktrees automatically on its next drain start with zero manual intervention (and doubles as the automatic migration hook into Step 4's warm lane pool).
+
 3. **Step 3 — Unified Warm Detached-Worktree Pool (Tier 1 with Tier-2 Spillover):**
    - Generalize `drain/replay_pool.go` (`f90ed6fe`) into a single shared warm detached-worktree pool used by **every** non-lane checkout: `.replay`, `.rolling` (heavy proof), `.revert`, `.disable`, `fixer_gate`, `fixer_resolve`, `flaky_repair`, `owner_question`, `mechanic-suite`, and read-only/verification workflow nodes (`review`/`verify`/`audit`/`scout`).
    - Slots live in Tier 1 (`tmpfs`) with conservative spillover to Tier 2, are reset in place via `git checkout --detach` + `git reset --hard` + `git clean -ffdx`, and prune cleanly on shutdown.
