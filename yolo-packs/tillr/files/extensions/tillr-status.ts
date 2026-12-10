@@ -16,6 +16,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
 
 export const WIDGET_KEY = "tillr-status";
+export const TILLR_PI_STATUS_HOST_SYMBOL = Symbol.for("tillr.pi-status.v1");
 export const LOWER_PANEL_PRIORITY = 30;
 export const POLL_INTERVAL_MS = 3_000;
 export const EXEC_TIMEOUT_MS = 5_000;
@@ -23,6 +24,21 @@ export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
 export const FAILURE_BACKOFF_CAP_MS = 30_000;
 const EXEC_MAX_BUFFER = 256 * 1024;
+
+/** Compact summary of one active lane emitted by `tillr-view statusline --json`. */
+export interface TillrStatuslineLane {
+	lane: string;
+	item_id: string;
+	title: string;
+	seat?: string;
+	elapsed_ms?: number;
+	elapsed?: string;
+	turns?: number;
+	cost_usd?: number;
+	spent?: string;
+	log_path?: string;
+	state: string;
+}
 
 /** Structured JSON payload emitted by `tillr-view statusline --json`. */
 export interface TillrStatuslinePayload {
@@ -36,6 +52,7 @@ export interface TillrStatuslinePayload {
 	cache_hit_pct: number;
 	time_goodput_pct: number;
 	gate_queue_wait_p50_ms: number;
+	lanes?: TillrStatuslineLane[];
 }
 
 export interface TillrPollHealth {
@@ -43,6 +60,70 @@ export interface TillrPollHealth {
 	consecutiveFailures?: number;
 	lastSuccessAgeMs?: number;
 	error?: string;
+}
+
+export interface TillrPiStatusSnapshot {
+	cwd: string;
+	storePath: string;
+	payload: TillrStatuslinePayload | null;
+	health: TillrPollHealth;
+	enabled: boolean;
+	updatedAtMs: number;
+}
+
+export type TillrStatusListener = (snapshot: TillrPiStatusSnapshot) => void;
+
+export interface TillrFooterRenderContext {
+	snapshot: TillrPiStatusSnapshot;
+	width: number;
+	theme?: ThemeLike;
+	defaultLines: string[];
+}
+
+export interface TillrFooterHook {
+	id: string;
+	priority?: number;
+	/**
+	 * Return lines to render for the statusline widget, `[]` to suppress the default
+	 * widget (e.g. when rendering in a custom footer), or `null`/`undefined` to defer.
+	 */
+	render(ctx: TillrFooterRenderContext): string[] | null | undefined;
+}
+
+export interface TillrInspectorContext {
+	snapshot: TillrPiStatusSnapshot;
+	args?: string;
+	ctx?: ExtensionContext | null;
+}
+
+export interface TillrInspectorHook {
+	id: string;
+	label?: string;
+	priority?: number;
+	open(ctx: TillrInspectorContext): void | Promise<void>;
+}
+
+/**
+ * Generic Pi plugin host exposed on `globalThis[Symbol.for("tillr.pi-status.v1")]`.
+ * Downstream extensions can subscribe to statusline snapshots, query the latest
+ * snapshot, and register footer or inspector hooks without coupling to tillr internals.
+ */
+export interface TillrPiStatusHost {
+	readonly version: 1;
+	getSnapshot(): TillrPiStatusSnapshot | null;
+	subscribe(listener: TillrStatusListener, options?: { immediate?: boolean }): () => void;
+	refresh(): Promise<TillrPiStatusSnapshot | null>;
+	registerFooterHook(hook: TillrFooterHook): () => void;
+	registerInspectorHook(hook: TillrInspectorHook): () => void;
+	openInspector(args?: string): Promise<boolean>;
+	getFooterHooks(): readonly TillrFooterHook[];
+	getInspectorHooks(): readonly TillrInspectorHook[];
+}
+
+export function getTillrPiStatusHost(
+	target: Record<symbol, unknown> = globalThis as unknown as Record<symbol, unknown>,
+): TillrPiStatusHost | undefined {
+	return target[TILLR_PI_STATUS_HOST_SYMBOL] as TillrPiStatusHost | undefined;
 }
 
 export interface FetchStatuslineResult {
@@ -61,6 +142,7 @@ export interface RegisterTillrStatusDeps {
 	intervalMs?: number;
 	now?: () => number;
 	env?: Record<string, string | undefined>;
+	hostTarget?: Record<symbol, unknown>;
 }
 
 export function visibleWidth(text: string): number {
@@ -103,6 +185,40 @@ function asString(value: unknown): string {
 	return typeof value === "string" ? value : "";
 }
 
+function asOptionalNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asOptionalString(value: unknown): string | undefined {
+	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function parseStatuslineLane(raw: unknown): TillrStatuslineLane | null {
+	if (!raw || typeof raw !== "object") return null;
+	const rec = raw as Record<string, unknown>;
+	const lane: TillrStatuslineLane = {
+		lane: asString(rec.lane),
+		item_id: asString(rec.item_id),
+		title: asString(rec.title),
+		state: asString(rec.state) || "running",
+	};
+	const seat = asOptionalString(rec.seat);
+	if (seat !== undefined) lane.seat = seat;
+	const elapsedMs = asOptionalNumber(rec.elapsed_ms);
+	if (elapsedMs !== undefined) lane.elapsed_ms = elapsedMs;
+	const elapsed = asOptionalString(rec.elapsed);
+	if (elapsed !== undefined) lane.elapsed = elapsed;
+	const turns = asOptionalNumber(rec.turns);
+	if (turns !== undefined) lane.turns = turns;
+	const costUsd = asOptionalNumber(rec.cost_usd);
+	if (costUsd !== undefined) lane.cost_usd = costUsd;
+	const spent = asOptionalString(rec.spent);
+	if (spent !== undefined) lane.spent = spent;
+	const logPath = asOptionalString(rec.log_path);
+	if (logPath !== undefined) lane.log_path = logPath;
+	return lane;
+}
+
 /**
  * Parse the last JSON object line emitted by `tillr-view statusline --json`.
  * Returns null on empty or malformed output.
@@ -115,7 +231,7 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 		try {
 			const raw = JSON.parse(trimmed) as Record<string, unknown>;
 			if (typeof raw.text !== "string") continue;
-			return {
+			const payload: TillrStatuslinePayload = {
 				text: raw.text,
 				running_lanes: asNumber(raw.running_lanes),
 				target_lanes: asNumber(raw.target_lanes),
@@ -127,6 +243,12 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 				time_goodput_pct: asNumber(raw.time_goodput_pct),
 				gate_queue_wait_p50_ms: asNumber(raw.gate_queue_wait_p50_ms),
 			};
+			if (Array.isArray(raw.lanes)) {
+				payload.lanes = raw.lanes
+					.map((entry) => parseStatuslineLane(entry))
+					.filter((entry): entry is TillrStatuslineLane => entry !== null);
+			}
+			return payload;
 		} catch {
 			// Skip non-JSON diagnostic lines.
 		}
@@ -260,6 +382,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	const fetch = deps.fetchStatusline ?? fetchStatusline;
 	const intervalMs = deps.intervalMs ?? POLL_INTERVAL_MS;
 	const now = deps.now ?? Date.now;
+	const hostTarget = deps.hostTarget ?? (globalThis as unknown as Record<symbol, unknown>);
 
 	let enabled = true;
 	let disposed = false;
@@ -270,10 +393,15 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	let lastCtx: ExtensionContext | null = null;
 	let widgetTui: { requestRender?: () => void } | null = null;
 	let latestPayload: TillrStatuslinePayload | null = null;
+	let latestSnapshot: TillrPiStatusSnapshot | null = null;
 	let lastSuccessAtMs: number | undefined;
 	let consecutiveFailures = 0;
 	let nextAllowedPollAtMs = 0;
 	let lastPollError: string | undefined;
+
+	const listeners = new Set<TillrStatusListener>();
+	let footerHooks: TillrFooterHook[] = [];
+	let inspectorHooks: TillrInspectorHook[] = [];
 
 	const stopTimer = () => {
 		if (timer) {
@@ -294,6 +422,27 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		return { status: "ok" };
 	};
 
+	const publishSnapshot = (ctx: ExtensionContext | null) => {
+		const cwd = ctx?.cwd ?? latestSnapshot?.cwd ?? "";
+		const storePath = cwd ? join(cwd, ".tillr", "state.db") : "";
+		const snapshot: TillrPiStatusSnapshot = {
+			cwd,
+			storePath,
+			payload: latestPayload,
+			health: currentHealth(),
+			enabled,
+			updatedAtMs: now(),
+		};
+		latestSnapshot = snapshot;
+		for (const listener of [...listeners]) {
+			try {
+				listener(snapshot);
+			} catch {
+				// Isolate downstream subscriber errors.
+			}
+		}
+	};
+
 	const unmountWidget = (ctx: ExtensionContext | null) => {
 		if (!widgetMounted) return;
 		if (ctx?.hasUI) {
@@ -305,6 +454,29 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		}
 		widgetMounted = false;
 		widgetTui = null;
+	};
+
+	const renderLines = (width: number, theme?: ThemeLike): string[] => {
+		if (!enabled || !latestPayload) return [];
+		const defaultLines = formatStatuslineWidget(latestPayload, width, theme, currentHealth());
+		if (footerHooks.length > 0 && latestSnapshot) {
+			for (const hook of footerHooks) {
+				try {
+					const overridden = hook.render({
+						snapshot: latestSnapshot,
+						width,
+						theme,
+						defaultLines,
+					});
+					if (Array.isArray(overridden)) {
+						return overridden;
+					}
+				} catch {
+					// Isolate downstream footer hook errors.
+				}
+			}
+		}
+		return defaultLines;
 	};
 
 	const renderWidget = (ctx: ExtensionContext) => {
@@ -321,10 +493,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			(tui, theme) => {
 				widgetTui = tui as unknown as { requestRender?: () => void };
 				return {
-					render: (width: number) => {
-						if (!enabled || !latestPayload) return [];
-						return formatStatuslineWidget(latestPayload, width, theme, currentHealth());
-					},
+					render: (width: number) => renderLines(width, theme),
 					invalidate: () => {},
 				};
 			},
@@ -336,6 +505,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	const refresh = async (ctx: ExtensionContext, force = false) => {
 		if (disposed || !enabled || !ctx.hasUI || inFlight) return;
 		if (!force && nextAllowedPollAtMs > 0 && now() < nextAllowedPollAtMs) {
+			publishSnapshot(ctx);
 			renderWidget(ctx);
 			return;
 		}
@@ -346,6 +516,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			consecutiveFailures = 0;
 			nextAllowedPollAtMs = 0;
 			lastPollError = undefined;
+			publishSnapshot(ctx);
 			renderWidget(ctx);
 			return;
 		}
@@ -377,6 +548,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 				const backoffMs = Math.min(FAILURE_BACKOFF_CAP_MS, intervalMs * Math.pow(2, consecutiveFailures));
 				nextAllowedPollAtMs = now() + backoffMs;
 			}
+			publishSnapshot(ctx);
 			renderWidget(ctx);
 		} finally {
 			inFlight = false;
@@ -392,6 +564,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		const storePath = join(ctx.cwd, ".tillr", "state.db");
 		if (!checkExists(storePath)) {
 			latestPayload = null;
+			publishSnapshot(ctx);
 			renderWidget(ctx);
 			return;
 		}
@@ -401,6 +574,68 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		}, intervalMs);
 		timer.unref?.();
 	};
+
+	const host: TillrPiStatusHost = {
+		version: 1,
+		getSnapshot() {
+			return latestSnapshot;
+		},
+		subscribe(listener, options) {
+			listeners.add(listener);
+			if (options?.immediate && latestSnapshot) {
+				try {
+					listener(latestSnapshot);
+				} catch {
+					// Isolate downstream subscriber errors.
+				}
+			}
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		async refresh() {
+			if (lastCtx && !disposed) {
+				nextAllowedPollAtMs = 0;
+				await refresh(lastCtx, true);
+			}
+			return latestSnapshot;
+		},
+		registerFooterHook(hook) {
+			footerHooks = [...footerHooks.filter((h) => h.id !== hook.id), hook].sort(
+				(a, b) => (b.priority ?? 0) - (a.priority ?? 0),
+			);
+			if (lastCtx && !disposed) {
+				renderWidget(lastCtx);
+			}
+			return () => {
+				footerHooks = footerHooks.filter((h) => h !== hook);
+				if (lastCtx && !disposed) {
+					renderWidget(lastCtx);
+				}
+			};
+		},
+		registerInspectorHook(hook) {
+			inspectorHooks = [...inspectorHooks.filter((h) => h.id !== hook.id), hook].sort(
+				(a, b) => (b.priority ?? 0) - (a.priority ?? 0),
+			);
+			return () => {
+				inspectorHooks = inspectorHooks.filter((h) => h !== hook);
+			};
+		},
+		async openInspector(args?: string) {
+			const hook = inspectorHooks[0];
+			if (!hook || !latestSnapshot) return false;
+			await hook.open({ snapshot: latestSnapshot, args, ctx: lastCtx });
+			return true;
+		},
+		getFooterHooks() {
+			return [...footerHooks];
+		},
+		getInspectorHooks() {
+			return [...inspectorHooks];
+		},
+	};
+	hostTarget[TILLR_PI_STATUS_HOST_SYMBOL] = host;
 
 	pi.on("session_start", (_event, ctx) => {
 		startPolling(ctx);
@@ -415,18 +650,27 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		generation++;
 		stopTimer();
 		latestPayload = null;
+		latestSnapshot = null;
+		listeners.clear();
+		footerHooks = [];
+		inspectorHooks = [];
+		if (hostTarget[TILLR_PI_STATUS_HOST_SYMBOL] === host) {
+			delete hostTarget[TILLR_PI_STATUS_HOST_SYMBOL];
+		}
 		const ctx = lastCtx;
 		lastCtx = null;
 		unmountWidget(ctx);
 	});
 
 	pi.registerCommand("tillr-status", {
-		description: "Control live tillr statusline widget (on | off | refresh)",
+		description: "Control live tillr statusline widget (on | off | refresh | inspect)",
 		handler: async (args, ctx) => {
-			const arg = (args ?? "").trim().toLowerCase();
+			const trimmed = (args ?? "").trim();
+			const arg = trimmed.toLowerCase();
 			if (arg === "off") {
 				enabled = false;
 				stopTimer();
+				publishSnapshot(ctx);
 				renderWidget(ctx);
 				ctx.ui.notify("tillr status widget hidden", "info");
 				return;
@@ -436,6 +680,17 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 				nextAllowedPollAtMs = 0;
 				startPolling(ctx);
 				ctx.ui.notify("tillr status widget enabled", "info");
+				return;
+			}
+			if (arg === "inspect" || arg.startsWith("inspect ")) {
+				const inspectArgs = trimmed.slice("inspect".length).trim() || undefined;
+				if (!latestSnapshot) {
+					await refresh(ctx, true);
+				}
+				const opened = await host.openInspector(inspectArgs);
+				if (!opened) {
+					ctx.ui.notify("no tillr inspector hook registered", "info");
+				}
 				return;
 			}
 			enabled = true;

@@ -1,7 +1,7 @@
 // statusline is the fast, single-line harbor status face for shell prompts and editor
-// footers (TILLR-100). It opens the store read-only (PRAGMA query_only = ON via
-// store.OpenRead), uses only bounded indexed queries (no full-table scans and no git or
-// log-file I/O), and emits either a compact human statusline or structured JSON.
+// footers (TILLR-100, TILLR-113). It opens the store read-only (PRAGMA query_only = ON via
+// store.OpenRead), uses only bounded indexed queries (no full-table scans), and emits
+// either a compact human statusline or structured JSON with a bounded active-lanes array.
 package main
 
 import (
@@ -22,19 +22,37 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+const defaultStatuslineMaxLanes = 12
+
+// statuslineLane is one active lane's compact summary for `statusline --json`.
+type statuslineLane struct {
+	Lane      string   `json:"lane"`
+	ItemID    string   `json:"item_id"`
+	Title     string   `json:"title"`
+	Seat      string   `json:"seat,omitempty"`
+	ElapsedMS *int64   `json:"elapsed_ms,omitempty"`
+	Elapsed   string   `json:"elapsed,omitempty"`
+	Turns     *int     `json:"turns,omitempty"`
+	CostUSD   *float64 `json:"cost_usd,omitempty"`
+	Spent     string   `json:"spent,omitempty"`
+	LogPath   string   `json:"log_path,omitempty"`
+	State     string   `json:"state"`
+}
+
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
-	Text               string          `json:"text"`
-	RunningLanes       int             `json:"running_lanes"`
-	TargetLanes        int             `json:"target_lanes"`
-	Queued             int             `json:"queued"`
-	Blocked            int             `json:"blocked"`
-	Alarms             int             `json:"alarms"`
-	CongestionState    string          `json:"congestion_state"`
-	CacheHitPct        float64         `json:"cache_hit_pct"`
-	TimeGoodputPct     float64         `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64           `json:"gate_queue_wait_p50_ms"`
-	Profile            *profileSummary `json:"profile,omitempty"`
+	Text               string           `json:"text"`
+	RunningLanes       int              `json:"running_lanes"`
+	TargetLanes        int              `json:"target_lanes"`
+	Queued             int              `json:"queued"`
+	Blocked            int              `json:"blocked"`
+	Alarms             int              `json:"alarms"`
+	CongestionState    string           `json:"congestion_state"`
+	CacheHitPct        float64          `json:"cache_hit_pct"`
+	TimeGoodputPct     float64          `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64            `json:"gate_queue_wait_p50_ms"`
+	Profile            *profileSummary  `json:"profile,omitempty"`
+	Lanes              []statuslineLane `json:"lanes"`
 }
 
 type statuslineTrunk struct {
@@ -45,11 +63,13 @@ type statuslineTrunk struct {
 // statuslineFace is the `tillr-view statusline` CLI face.
 func statuslineFace(args []string, out io.Writer) int {
 	fs := newFlagSet("statusline")
-	storePath := fs.String("store", "", "the store to read (required)")
+	storePath := fs.String("store", "", "the store to read (default: resolved from --cwd)")
+	cwdFlag := fs.String("cwd", "", "directory to resolve .tillr/state.db from when --store is omitted (default: current directory)")
+	maxLanes := fs.Int("max-lanes", defaultStatuslineMaxLanes, "maximum number of active lanes to include in JSON output")
 	asJSON := fs.Bool("json", false, "emit structured JSON instead of the single-line text summary")
 	loopDir := fs.String("loop-dir", "", "the loop's record directory (default: <store dir>/loop)")
 	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
-	root := fs.String("root", "", "repository whose accepted policy is in use (default: derived from --store)")
+	root := fs.String("root", "", "repository whose accepted policy is in use (default: derived from --store or --cwd)")
 	nowFlag := fs.String("now", "", "the observation clock, RFC 3339 (default: now)")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
@@ -57,8 +77,12 @@ func statuslineFace(args []string, out io.Writer) int {
 		}
 		return code
 	}
-	if *storePath == "" {
-		return usagef("statusline needs --store <path>")
+	if *maxLanes < 0 {
+		return usagef("--max-lanes must be >= 0, got %d", *maxLanes)
+	}
+	resolvedStore, resolvedRoot, err := resolveStatuslineStore(*storePath, *cwdFlag)
+	if err != nil {
+		return usagef("%v", err)
 	}
 	now := time.Now().UTC()
 	if *nowFlag != "" {
@@ -69,17 +93,22 @@ func statuslineFace(args []string, out io.Writer) int {
 		now = parsed.UTC()
 	}
 	if *loopDir == "" {
-		*loopDir = filepath.Join(filepath.Dir(*storePath), "loop")
+		*loopDir = filepath.Join(filepath.Dir(resolvedStore), "loop")
 	}
 	if *laneRoot == "" {
-		*laneRoot = defaultLaneRoot(filepath.Dir(*storePath))
+		*laneRoot = defaultLaneRoot(filepath.Dir(resolvedStore))
 	}
 	policyRoot := *root
-	if policyRoot == "" && filepath.Base(filepath.Dir(*storePath)) == ".tillr" {
-		policyRoot = filepath.Dir(filepath.Dir(*storePath))
+	if policyRoot == "" {
+		policyRoot = resolvedRoot
 	}
 
-	payload, err := readStatusline(context.Background(), *storePath, *loopDir, *laneRoot, policyRoot, now)
+	laneLimit := 0
+	if *asJSON {
+		laneLimit = *maxLanes
+	}
+
+	payload, err := readStatusline(context.Background(), resolvedStore, *loopDir, *laneRoot, policyRoot, now, laneLimit)
 	if err != nil {
 		return exitFor(err)
 	}
@@ -99,9 +128,53 @@ func statuslineFace(args []string, out io.Writer) int {
 	return record.ExitOK
 }
 
+// resolveStatuslineStore resolves the store path and policy root from explicit --store or
+// by walking up from --cwd (or os.Getwd() when --cwd is empty) to find .tillr/state.db.
+func resolveStatuslineStore(storeFlag, cwdFlag string) (storePath, policyRoot string, err error) {
+	if storeFlag != "" {
+		if filepath.Base(filepath.Dir(storeFlag)) == ".tillr" {
+			policyRoot = filepath.Dir(filepath.Dir(storeFlag))
+		} else if cwdFlag != "" {
+			policyRoot = cwdFlag
+		}
+		return storeFlag, policyRoot, nil
+	}
+	startDir := cwdFlag
+	if startDir == "" {
+		startDir, err = os.Getwd()
+		if err != nil {
+			return "", "", fmt.Errorf("statusline: resolving current directory: %w", err)
+		}
+	}
+	absDir, err := filepath.Abs(startDir)
+	if err != nil {
+		return "", "", fmt.Errorf("statusline: resolving --cwd %q: %w", startDir, err)
+	}
+	info, err := os.Stat(absDir)
+	if err != nil {
+		return "", "", fmt.Errorf("statusline: --cwd %q: %w", startDir, err)
+	}
+	if !info.IsDir() {
+		return "", "", fmt.Errorf("statusline: --cwd %q is not a directory", startDir)
+	}
+	cur := absDir
+	for {
+		candidate := filepath.Join(cur, ".tillr", "state.db")
+		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+			return candidate, cur, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", "", fmt.Errorf("statusline needs --store <path> (no .tillr/state.db found from %s)", absDir)
+}
+
 // readStatusline gathers all statusline metrics in a single read-only transaction using
 // only bounded indexed queries from running_store.go, running_throughput.go, and alarms.
-func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoot string, now time.Time) (statuslinePayload, error) {
+func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoot string, now time.Time, maxLanes int) (statuslinePayload, error) {
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return statuslinePayload{}, err
@@ -112,11 +185,13 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	stop := obs.newestLoopResult()
 
 	var (
-		out        statuslinePayload
+		out        = statuslinePayload{Lanes: []statuslineLane{}}
 		loopActive bool
 		stopReason string
 		trunk      statuslineTrunk
 		hasThru    bool
+		activeRuns []runningRun
+		runStates  map[string]string
 	)
 
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
@@ -150,6 +225,19 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		}
 
 		out.RunningLanes = len(running.Active)
+		if maxLanes > 0 && len(running.Active) > 0 {
+			n := len(running.Active)
+			if n > maxLanes {
+				n = maxLanes
+			}
+			activeRuns = append([]runningRun(nil), running.Active[:n]...)
+			runStates = make(map[string]string, len(domain.runs))
+			for _, run := range domain.runs {
+				if isLiveRunState(run.State) {
+					runStates[run.RunID] = run.State
+				}
+			}
+		}
 		limit, err := readRunningAgentLimit(r, session)
 		if err != nil {
 			return err
@@ -203,6 +291,37 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 
 	if prof, _, err := readProfileStateForStatusline(loopDir, policyRoot); err == nil && prof != nil {
 		out.Profile = prof
+	}
+
+	if len(activeRuns) > 0 {
+		out.Lanes = make([]statuslineLane, 0, len(activeRuns))
+		for _, run := range activeRuns {
+			state := runStates[run.RunID]
+			if state == "" {
+				state = "running"
+			}
+			lane := statuslineLane{
+				Lane:      run.LaneID,
+				ItemID:    run.ItemID,
+				Title:     run.Title,
+				Seat:      run.Seat,
+				ElapsedMS: run.ElapsedMS,
+				LogPath:   run.LogPath,
+				State:     state,
+			}
+			if run.ElapsedMS != nil {
+				lane.Elapsed = formatCompactAge(time.Duration(*run.ElapsedMS) * time.Millisecond)
+			}
+			if run.LogPath != "" {
+				spend := readLiveSpend(run.LogPath)
+				lane.Turns = spend.Turns
+				lane.CostUSD = spend.CostUSD
+				if spend.CostUSD != nil {
+					lane.Spent = fmt.Sprintf("$%.2f", *spend.CostUSD)
+				}
+			}
+			out.Lanes = append(out.Lanes, lane)
+		}
 	}
 
 	out.Text = formatStatuslineText(out, loopActive, stopReason, trunk, hasThru, now)

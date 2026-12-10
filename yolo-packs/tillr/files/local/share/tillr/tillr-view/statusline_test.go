@@ -133,6 +133,7 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	for _, key := range []string{
 		"text", "running_lanes", "target_lanes", "queued", "blocked", "alarms",
 		"congestion_state", "cache_hit_pct", "time_goodput_pct", "gate_queue_wait_p50_ms",
+		"lanes",
 	} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("JSON output missing required key %q: %s", key, jsonBuf.String())
@@ -270,7 +271,7 @@ func TestStatuslineHelpOutput(t *testing.T) {
 	if code != record.ExitOK {
 		t.Fatalf("tillr-view statusline --help exited %d, want 0", code)
 	}
-	for _, flagName := range []string{"-store", "-json", "-now"} {
+	for _, flagName := range []string{"-store", "-cwd", "-max-lanes", "-json", "-now"} {
 		if !strings.Contains(faceHelp, flagName) {
 			t.Errorf("tillr-view statusline --help missing %q:\n%s", flagName, faceHelp)
 		}
@@ -386,5 +387,246 @@ func TestStatuslineFallbackProfileAndResetRecovery(t *testing.T) {
 	}
 	if strings.Contains(restored.Text, "fallback:") || strings.Contains(restored.Text, "resets ") {
 		t.Errorf("restored statusline text %q should not show fallback or resets", restored.Text)
+	}
+}
+
+func TestStatuslineLanesAndMaxLanes(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Seed two additional active lanes so we have 3 live lanes total.
+	if _, err := db.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES
+		('item-live-2', 'Second live item', 'in-queue', ?),
+		('item-live-3', 'Third live item', 'in-queue', ?)`,
+		h.now.UnixMilli(), h.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE lanes SET state = 'leased', run_id = 'run-live-2', leased_until = ? WHERE lane_id = 'lane-2'`,
+		h.now.Add(2*time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-3', 'leased', 'run-live-3', ?)`,
+		h.now.Add(3*time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	started2 := h.now.Add(-5 * time.Minute)
+	started3 := h.now.Add(-30 * time.Second)
+	h.addEvent(started2, "run.allocate", "run-live-2",
+		`{"run_id":"run-live-2","item_id":"item-live-2","backend":"pi","seat":"coder-high","lane_id":"lane-2","started_at":"`+started2.Format(time.RFC3339)+`"}`)
+	h.addEvent(started3, "run.allocate", "run-live-3",
+		`{"run_id":"run-live-3","item_id":"item-live-3","backend":"pi","seat":"coder-fast","lane_id":"lane-3","started_at":"`+started3.Format(time.RFC3339)+`"}`)
+	if _, err := db.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at, event_seq)
+		VALUES ('run-live-3', 'item-live-3', 'lane-3', 'pi', 'coder-fast', 'staged', ?, 0, 0)`,
+		started3.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a live pi JSONL log for lane-1/run-live so turns, cost_usd, and spent are populated.
+	logPath := runLogPath(h.laneRoot, "lane-1", "run-live")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	liveLog := strings.Join([]string{
+		`{"type":"turn_end","message":{"usage":{"totalTokens":1200,"cost":{"total":0.18}}}}`,
+		`{"type":"turn_end","message":{"usage":{"totalTokens":800,"cost":{"total":0.24}}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(liveLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default --max-lanes (12) returns all 3 active lanes with key fields populated.
+	var jsonBuf bytes.Buffer
+	code := statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --json exited %d, want 0", code)
+	}
+	var got statuslinePayload
+	if err := json.Unmarshal(jsonBuf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal statuslinePayload: %v", err)
+	}
+	if got.RunningLanes != 3 {
+		t.Fatalf("running_lanes = %d, want 3", got.RunningLanes)
+	}
+	if len(got.Lanes) != 3 {
+		t.Fatalf("len(lanes) = %d, want 3: %+v", len(got.Lanes), got.Lanes)
+	}
+
+	byLane := map[string]statuslineLane{}
+	for _, l := range got.Lanes {
+		byLane[l.Lane] = l
+	}
+	l1 := byLane["lane-1"]
+	if l1.ItemID != "item-live" || l1.Title != "live item" || l1.State != "running" {
+		t.Errorf("lane-1 core fields = %+v", l1)
+	}
+	if l1.ElapsedMS == nil || *l1.ElapsedMS != 65_000 || l1.Elapsed != "1m" {
+		t.Errorf("lane-1 elapsed = (%v, %q), want (65000, \"1m\")", l1.ElapsedMS, l1.Elapsed)
+	}
+	if l1.Turns == nil || *l1.Turns != 2 {
+		t.Errorf("lane-1 turns = %v, want 2", l1.Turns)
+	}
+	if l1.CostUSD == nil || math.Abs(*l1.CostUSD-0.42) > 0.001 || l1.Spent != "$0.42" {
+		t.Errorf("lane-1 cost/spent = (%v, %q), want (0.42, \"$0.42\")", l1.CostUSD, l1.Spent)
+	}
+	if l1.LogPath != logPath {
+		t.Errorf("lane-1 log_path = %q, want %q", l1.LogPath, logPath)
+	}
+
+	l2 := byLane["lane-2"]
+	if l2.ItemID != "item-live-2" || l2.Title != "Second live item" || l2.Seat != "coder-high" || l2.Elapsed != "5m" || l2.State != "running" {
+		t.Errorf("lane-2 = %+v", l2)
+	}
+	l3 := byLane["lane-3"]
+	if l3.ItemID != "item-live-3" || l3.Seat != "coder-fast" || l3.Elapsed != "30s" || l3.State != "staged" {
+		t.Errorf("lane-3 = %+v", l3)
+	}
+
+	// --max-lanes 2 caps the lanes array at 2 while running_lanes remains 3.
+	jsonBuf.Reset()
+	code = statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--max-lanes", "2",
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --max-lanes 2 exited %d, want 0", code)
+	}
+	var capped statuslinePayload
+	if err := json.Unmarshal(jsonBuf.Bytes(), &capped); err != nil {
+		t.Fatalf("unmarshal capped: %v", err)
+	}
+	if capped.RunningLanes != 3 {
+		t.Errorf("capped.RunningLanes = %d, want 3", capped.RunningLanes)
+	}
+	if len(capped.Lanes) != 2 {
+		t.Errorf("len(capped.Lanes) = %d, want 2", len(capped.Lanes))
+	}
+
+	// --max-lanes 0 emits an empty JSON array (not null).
+	jsonBuf.Reset()
+	code = statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--max-lanes", "0",
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --max-lanes 0 exited %d, want 0", code)
+	}
+	if !strings.Contains(jsonBuf.String(), `"lanes":[]`) {
+		t.Errorf("expected empty lanes JSON array, got: %s", jsonBuf.String())
+	}
+
+	// Negative --max-lanes is a usage error.
+	jsonBuf.Reset()
+	code = statuslineFace([]string{
+		"--store", h.store,
+		"--max-lanes", "-1",
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitUsage {
+		t.Errorf("statusline --max-lanes -1 exited %d, want %d", code, record.ExitUsage)
+	}
+}
+
+func TestStatuslineCwdResolution(t *testing.T) {
+	repo := t.TempDir()
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	nested := filepath.Join(repo, "tools", "sub", "deep")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+
+	// --cwd pointing at repo root resolves <repo>/.tillr/state.db without --store.
+	var buf bytes.Buffer
+	code := statuslineFace([]string{
+		"--cwd", repo,
+		"--now", now.Format(time.RFC3339),
+		"--json",
+	}, &buf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --cwd <repo> exited %d, want 0", code)
+	}
+	var got statuslinePayload
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Text != "tillr idle" {
+		t.Errorf("got.Text = %q, want %q", got.Text, "tillr idle")
+	}
+
+	// --cwd pointing at nested subdirectory walks up to <repo>/.tillr/state.db.
+	buf.Reset()
+	code = statuslineFace([]string{
+		"--cwd", nested,
+		"--now", now.Format(time.RFC3339),
+		"--json",
+	}, &buf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --cwd <nested> exited %d, want 0", code)
+	}
+	got = statuslinePayload{}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal nested: %v", err)
+	}
+	if got.Text != "tillr idle" {
+		t.Errorf("nested got.Text = %q, want %q", got.Text, "tillr idle")
+	}
+
+	// Omitting both --store and --cwd resolves from the process's current working directory.
+	t.Chdir(nested)
+	buf.Reset()
+	code = statuslineFace([]string{
+		"--now", now.Format(time.RFC3339),
+		"--json",
+	}, &buf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline with default cwd exited %d, want 0", code)
+	}
+	got = statuslinePayload{}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal default cwd: %v", err)
+	}
+	if got.Text != "tillr idle" {
+		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "tillr idle")
+	}
+
+	// --cwd with no ancestor .tillr/state.db exits with usage error.
+	emptyDir := t.TempDir()
+	buf.Reset()
+	code = statuslineFace([]string{
+		"--cwd", emptyDir,
+		"--now", now.Format(time.RFC3339),
+		"--json",
+	}, &buf)
+	if code != record.ExitUsage {
+		t.Errorf("statusline --cwd <empty> exited %d, want %d", code, record.ExitUsage)
 	}
 }

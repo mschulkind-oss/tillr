@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 import {
+	TILLR_PI_STATUS_HOST_SYMBOL,
 	WIDGET_KEY,
 	formatStatuslineWidget,
+	getTillrPiStatusHost,
 	parseStatuslineOutput,
 	registerTillrStatus,
 	truncateToWidth,
@@ -258,6 +260,162 @@ test("/tillr-status command toggles off, on, and refresh", async () => {
 	await cmd.handler("refresh", ctx);
 	assert.equal(calls, 3);
 	assert.equal(ctx.notifications.at(-1).msg, SAMPLE_ACTIVE_PAYLOAD.text);
+
+	pi.handlers.get("session_shutdown")({}, ctx);
+});
+
+test("parseStatuslineOutput parses bounded lanes array when present", () => {
+	const withLanes = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		lanes: [
+			{
+				lane: "lane-1",
+				item_id: "item-1",
+				title: "Implement statusline lanes",
+				seat: "coder-high",
+				elapsed_ms: 95_000,
+				elapsed: "1m",
+				turns: 4,
+				cost_usd: 0.42,
+				spent: "$0.42",
+				log_path: "/repo/.tillr/lanes/lane-1/run-1.log",
+				state: "running",
+			},
+		],
+	};
+	const parsed = parseStatuslineOutput(JSON.stringify(withLanes) + "\n");
+	assert.deepEqual(parsed, withLanes);
+});
+
+test("TillrPiStatusHost exposes generic plugin host on globalThis[Symbol.for('tillr.pi-status.v1')]", async () => {
+	const src = readFileSync(EXTENSION_PATH, "utf8");
+	assert.doesNotMatch(src, /dotfiles/i, "tillr-status.ts must contain zero dotfiles-specific code");
+	assert.equal(TILLR_PI_STATUS_HOST_SYMBOL, Symbol.for("tillr.pi-status.v1"));
+
+	const pi = makeFakePi();
+	let count = 0;
+	registerTillrStatus(pi, {
+		env: {},
+		intervalMs: 60_000,
+		checkExists: () => true,
+		fetchStatusline: async () => {
+			count++;
+			return {
+				payload: {
+					...SAMPLE_ACTIVE_PAYLOAD,
+					running_lanes: count,
+				},
+			};
+		},
+	});
+
+	const host = getTillrPiStatusHost();
+	assert.ok(host, "host should be registered on globalThis[Symbol.for('tillr.pi-status.v1')]");
+	assert.equal(host.version, 1);
+	assert.equal(globalThis[Symbol.for("tillr.pi-status.v1")], host);
+	assert.equal(host.getSnapshot(), null);
+
+	const received = [];
+	const unsub = host.subscribe((snap) => received.push(snap));
+	// Misbehaving listener must not break other subscribers.
+	const unsubBad = host.subscribe(() => {
+		throw new Error("boom");
+	});
+
+	const ctx = makeFakeCtx({ cwd: "/repo" });
+	pi.handlers.get("session_start")({}, ctx);
+	await new Promise((r) => setTimeout(r, 10));
+
+	assert.equal(received.length, 1);
+	assert.equal(received[0].cwd, "/repo");
+	assert.equal(received[0].storePath, "/repo/.tillr/state.db");
+	assert.equal(received[0].payload.running_lanes, 1);
+	assert.equal(host.getSnapshot().payload.running_lanes, 1);
+
+	// Immediate subscription receives the latest snapshot synchronously.
+	const immediate = [];
+	const unsubImm = host.subscribe((snap) => immediate.push(snap), { immediate: true });
+	assert.equal(immediate.length, 1);
+	assert.equal(immediate[0].payload.running_lanes, 1);
+	unsubImm();
+
+	// host.refresh() fetches a fresh snapshot and notifies subscribers.
+	const refreshed = await host.refresh();
+	assert.equal(refreshed.payload.running_lanes, 2);
+	assert.equal(received.length, 2);
+
+	unsub();
+	unsubBad();
+
+	// Shutdown clears host from globalThis.
+	pi.handlers.get("session_shutdown")({}, ctx);
+	assert.equal(getTillrPiStatusHost(), undefined);
+});
+
+test("TillrPiStatusHost footer and inspector hooks compose cleanly", async () => {
+	const hostTarget = {};
+	const pi = makeFakePi();
+	registerTillrStatus(pi, {
+		env: {},
+		hostTarget,
+		intervalMs: 60_000,
+		checkExists: () => true,
+		fetchStatusline: async () => ({ payload: SAMPLE_ACTIVE_PAYLOAD }),
+	});
+	const host = getTillrPiStatusHost(hostTarget);
+	const ctx = makeFakeCtx({ cwd: "/repo" });
+	pi.handlers.get("session_start")({}, ctx);
+	await new Promise((r) => setTimeout(r, 10));
+
+	// Default rendering works before any hooks.
+	assert.match(ctx.renderCurrent(200)[0], /tillr 2\/4 lanes/);
+
+	// Higher-priority footer hook overrides default lines; deferring falls through.
+	const unregLow = host.registerFooterHook({
+		id: "low",
+		priority: 1,
+		render: ({ defaultLines }) => [...defaultLines, "extra-line"],
+	});
+	const unregHigh = host.registerFooterHook({
+		id: "high",
+		priority: 10,
+		render: () => null, // defer
+	});
+	assert.equal(host.getFooterHooks().length, 2);
+	assert.deepEqual(ctx.renderCurrent(200).length, 2);
+	assert.equal(ctx.renderCurrent(200)[1], "extra-line");
+
+	// Suppressing the standalone widget with [] works (e.g. combined footer consumer).
+	const unregSuppress = host.registerFooterHook({
+		id: "suppress",
+		priority: 20,
+		render: () => [],
+	});
+	assert.deepEqual(ctx.renderCurrent(200), []);
+
+	unregSuppress();
+	unregHigh();
+	unregLow();
+	assert.equal(host.getFooterHooks().length, 0);
+	assert.equal(ctx.renderCurrent(200).length, 1);
+
+	// Inspector hook registration & /tillr-status inspect command.
+	const opened = [];
+	const unregInspector = host.registerInspectorHook({
+		id: "lane-drawer",
+		label: "Lane Inspector",
+		priority: 5,
+		open(inspectCtx) {
+			opened.push({ args: inspectCtx.args, lanes: inspectCtx.snapshot.payload.running_lanes });
+		},
+	});
+	assert.equal(host.getInspectorHooks().length, 1);
+	const cmd = pi.commands.get("tillr-status");
+	await cmd.handler("inspect lane-1", ctx);
+	assert.deepEqual(opened, [{ args: "lane-1", lanes: 2 }]);
+
+	unregInspector();
+	assert.equal(await host.openInspector("lane-1"), false);
 
 	pi.handlers.get("session_shutdown")({}, ctx);
 });
