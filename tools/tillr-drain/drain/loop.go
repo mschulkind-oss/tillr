@@ -488,6 +488,11 @@ type LoopResult struct {
 // Dispatch, settlement and judgment each claim their resource before launching an
 // independent worker. Terminal outcomes are read from the store; completion channels
 // are only this process's wake triggers. Each run retains its own boundary bracket.
+type loopTelemetryTrackers struct {
+	asyncProcessCPUTracker
+	systemCPU systemCPUTracker
+}
+
 type Loop struct {
 	liveLanes   atomic.Pointer[[]string]
 	scale       scaleState   // saved express target and the scale-pause gate
@@ -619,7 +624,7 @@ type Loop struct {
 	lastLoopPassAt       time.Time
 	passTimer            *loopPassTimer
 	beforeRecordLoopPass func()
-	processCPUTelemetry  asyncProcessCPUTracker
+	processCPUTelemetry  loopTelemetryTrackers
 	procRoot             string
 	selfPID              int
 	// keepWAL and walKeeper are the store's checkpoint owner, lastCheckpoint is the clock

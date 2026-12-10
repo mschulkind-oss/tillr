@@ -25,7 +25,7 @@ import { durationText } from "../models/now";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { FALLBACK_POLL_MS } from "../models/queries";
 import type { BoardCounts, BoardFilter, BoardView } from "../models/board";
-import type { ApiEnvelope, HostedCiTarget, LaneView, ProfileSummary, PushSummary, RunningWorkSummary, SnapshotData } from "../models/types";
+import type { ApiEnvelope, HostedCiTarget, LaneView, ProfileSummary, PushSummary, RunningWorkSummary, SnapshotData, SystemCPUSummary } from "../models/types";
 import { BackendAlarms } from "./BackendAlarms";
 
 export interface ObservatoryHeaderBarProps {
@@ -163,6 +163,22 @@ function formatUntilUTC(iso: string | null | undefined): string {
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
   return ` until ${hh}:${mm}Z`;
+}
+
+/** Shows overall host CPU busy% and idle gap% from /proc/stat when present. */
+export function SystemCPUPill({ systemCPU }: { systemCPU?: SystemCPUSummary | null }) {
+  if (!systemCPU) return null;
+  const busy = Math.max(0, Math.min(100, Math.round(systemCPU.cpu_busy_pct)));
+  const idle = 100 - busy;
+  return (
+    <span
+      className="chip"
+      data-testid="system-cpu-pill"
+      title={`System CPU busy ${systemCPU.cpu_busy_pct.toFixed(1)}%, idle gap ${systemCPU.idle_gap_pct.toFixed(1)}%`}
+    >
+      CPU {busy}% · idle {idle}%
+    </span>
+  );
 }
 
 /** Shows the active seat profile (and fallback status when a preferred profile is bypassed). */
@@ -909,6 +925,7 @@ export function ObservatoryHeaderBar({
           <LoopBand drain={drain} />
           <ProfilePill profile={drain.profile} />
           <RunningWorkPill runningWork={snapshot.data.running_work} lanes={snapshot.data.lanes} configured={drain.session?.lanes} />
+          <SystemCPUPill systemCPU={snapshot.data.system_cpu} />
           {!nonLanding ? <PushPill push={snapshot.data.push} /> : null}
           <HostedCiPill targets={snapshot.data.hosted_ci} />
           <PauseControl

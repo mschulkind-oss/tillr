@@ -175,10 +175,12 @@ func (s *server) performanceCPUPayload(r *store.Reader, req *http.Request) (any,
 		}
 		return nil, unreadable(err)
 	}
+	sysCPU, _ := readLatestSystemCPU(req.Context(), s.storePath)
 	return struct {
-		Range      performanceRange `json:"range"`
-		Gate       gateCPUSummary   `json:"gate"`
-		Lanes      []laneCPURow     `json:"lanes"`
-		LanesTotal laneCPURow       `json:"lanes_total"`
-	}{bounds, summary.Gate, summary.Lanes, summary.LanesTotal}, nil
+		Range      performanceRange  `json:"range"`
+		Gate       gateCPUSummary    `json:"gate"`
+		Lanes      []laneCPURow      `json:"lanes"`
+		LanesTotal laneCPURow        `json:"lanes_total"`
+		SystemCPU  *systemCPUSummary `json:"system_cpu,omitempty"`
+	}{bounds, summary.Gate, summary.Lanes, summary.LanesTotal, sysCPU}, nil
 }

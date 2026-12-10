@@ -51,6 +51,8 @@ type statuslinePayload struct {
 	CacheHitPct        float64            `json:"cache_hit_pct"`
 	TimeGoodputPct     float64            `json:"time_goodput_pct"`
 	GateQueueWaitP50MS int64              `json:"gate_queue_wait_p50_ms"`
+	CPUBusyPct         *float64           `json:"cpu_busy_pct,omitempty"`
+	IdleGapPct         *float64           `json:"idle_gap_pct,omitempty"`
 	Profile            *profileSummary    `json:"profile,omitempty"`
 	GatePolicy         *gatePolicySummary `json:"gate_policy,omitempty"`
 	Lanes              []statuslineLane   `json:"lanes"`
@@ -296,6 +298,12 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	if gp := readGatePolicySummary(policyRoot, loopDir); gp != nil {
 		out.GatePolicy = gp
 	}
+	if sysCPU, err := readLatestSystemCPU(ctx, storePath); err == nil && sysCPU != nil {
+		busy := sysCPU.CPUBusyPct
+		idle := sysCPU.IdleGapPct
+		out.CPUBusyPct = &busy
+		out.IdleGapPct = &idle
+	}
 
 	if len(activeRuns) > 0 {
 		out.Lanes = make([]statuslineLane, 0, len(activeRuns))
@@ -508,6 +516,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
 			parts = append(parts, seg)
 		}
+		if seg := formatStatuslineSystemCPU(p.CPUBusyPct, p.IdleGapPct); seg != "" {
+			parts = append(parts, seg)
+		}
 		if p.Alarms > 0 {
 			parts = append(parts, formatAlarmBadge(p.Alarms))
 		}
@@ -547,10 +558,27 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
 		parts = append(parts, seg)
 	}
+	if seg := formatStatuslineSystemCPU(p.CPUBusyPct, p.IdleGapPct); seg != "" {
+		parts = append(parts, seg)
+	}
 	if p.Alarms > 0 {
 		parts = append(parts, formatAlarmBadge(p.Alarms))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func formatStatuslineSystemCPU(busyPct, idleGapPct *float64) string {
+	if busyPct == nil || idleGapPct == nil {
+		return ""
+	}
+	busy := int(math.Round(*busyPct))
+	if busy < 0 {
+		busy = 0
+	} else if busy > 100 {
+		busy = 100
+	}
+	idle := 100 - busy
+	return fmt.Sprintf("cpu %d%% (idle %d%%)", busy, idle)
 }
 
 func formatStatuslineProfile(prof *profileSummary) string {

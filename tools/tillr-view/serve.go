@@ -1242,6 +1242,13 @@ func (s *server) snapshotPost(raw any, req *http.Request) (any, *apiFailure) {
 		}
 		wire["hosted_ci"] = cleanHosted
 	}
+	if sysCPU, err := readLatestSystemCPU(req.Context(), s.storePath); err == nil && sysCPU != nil {
+		cleanSysCPU, err := marshalClean(sysCPU)
+		if err != nil {
+			return nil, failure(codeStoreUnreadable, "encoding snapshot system_cpu: %v", err)
+		}
+		wire["system_cpu"] = cleanSysCPU
+	}
 	return precleaned{wire}, nil
 }
 

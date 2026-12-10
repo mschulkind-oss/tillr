@@ -325,10 +325,18 @@ export interface LaneCPUSummary {
   total_ms: number;
 }
 
+export interface SystemCPUSummary {
+  cpu_busy_pct: number;
+  idle_gap_pct: number;
+  window_ms?: number;
+  recorded_at_ms: number;
+}
+
 export interface PerformanceCPU {
   gate: GateCPUSummary;
   lanes: LaneCPUSummary[];
   lanes_total: LaneCPUSummary;
+  system_cpu?: SystemCPUSummary;
 }
 
 export interface CheckExecution extends GateSpan {
@@ -858,6 +866,7 @@ export interface SnapshotData {
   drain_summary: DrainSummary;
   lanes: LaneView[];
   running_work?: RunningWorkSummary;
+  system_cpu?: SystemCPUSummary;
   items: ItemView[];
   recent_runs: RunSummary[];
 }

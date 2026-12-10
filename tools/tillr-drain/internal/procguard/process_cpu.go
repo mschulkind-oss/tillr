@@ -167,6 +167,7 @@ type CPUTrackerParams struct {
 	SessionOptions   []store.OpenOption
 	TelemetryOptions []telemetrydb.Option
 	Reportf          func(format string, args ...any)
+	OnTick           func(ctx context.Context, at time.Time)
 }
 
 func resolveProcRoot(procRoot string) string {
@@ -247,11 +248,17 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		recordCgroupPidsIfDue(ctx, p, &snap, procRoot, selfPID, at)
 		recordTmpUsageIfDue(ctx, p, &snap, at)
 		recordRunScratchProcessesIfDue(ctx, p, &snap, procRoot, selfPID, at)
+		if p.OnTick != nil {
+			p.OnTick(ctx, at)
+		}
 		return
 	}
 	recordCgroupPidsIfDue(ctx, p, &snap, procRoot, selfPID, at)
 	recordTmpUsageIfDue(ctx, p, &snap, at)
 	recordRunScratchProcessesIfDue(ctx, p, &snap, procRoot, selfPID, at)
+	if p.OnTick != nil {
+		p.OnTick(ctx, at)
+	}
 	elapsed := at.Sub(snap.at)
 	if elapsed < processCPUInterval || p.StorePath == "" {
 		return

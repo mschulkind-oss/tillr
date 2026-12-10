@@ -30,6 +30,9 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 	l.procRoot = fakeProc
 	l.selfPID = 1001
 	writeFakeProcEntry(t, fakeProc, 1001, "tillr-drain", "R", 100, 20, 5000, "/usr/local/bin/tillr-drain", "loop")
+	if err := os.WriteFile(filepath.Join(fakeProc, "stat"), []byte("cpu  100 0 50 200 50 0 0 0 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	fakeTmp := filepath.Join(t.TempDir(), "tmp")
 	if err := os.MkdirAll(filepath.Join(fakeTmp, "run-1"), 0o755); err != nil {
@@ -62,9 +65,12 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 	}
 	l.waitProcessCPU()
 
-	// Pass 2 at t0 + 1m: records drain.loop-pass, drain.process-cpu, and drain.tmp-usage.
+	// Pass 2 at t0 + 1m: records drain.loop-pass, drain.process-cpu, drain.system-cpu, and drain.tmp-usage.
 	setNow(now.Add(time.Minute))
 	writeFakeProcEntry(t, fakeProc, 1001, "tillr-drain", "R", 400, 80, 5000, "/usr/local/bin/tillr-drain", "loop")
+	if err := os.WriteFile(filepath.Join(fakeProc, "stat"), []byte("cpu  300 0 100 300 100 0 0 0 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.runPasses(ctx, &LoopResult{}); err != nil {
 		t.Fatalf("second runPasses: %v", err)
 	}
@@ -85,6 +91,10 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 	if err != nil || cpuCount != 1 {
 		t.Fatalf("telemetry.db %s count = (%d, %v), want 1", ProcessCPUKind, cpuCount, err)
 	}
+	sysCPUCount, err := tr.Count(ctx, SystemCPUKind)
+	if err != nil || sysCPUCount != 1 {
+		t.Fatalf("telemetry.db %s count = (%d, %v), want 1", SystemCPUKind, sysCPUCount, err)
+	}
 	tmpCount, err := tr.Count(ctx, TmpUsageKind)
 	if err != nil || tmpCount != 1 {
 		t.Fatalf("telemetry.db %s count = (%d, %v), want 1", TmpUsageKind, tmpCount, err)
@@ -99,8 +109,8 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 	var stateTelemetryRows int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		return r.QueryRow(
-			`SELECT COUNT(*) FROM events WHERE kind IN (?, ?, ?)`,
-			LoopPassKind, ProcessCPUKind, TmpUsageKind,
+			`SELECT COUNT(*) FROM events WHERE kind IN (?, ?, ?, ?)`,
+			LoopPassKind, ProcessCPUKind, SystemCPUKind, TmpUsageKind,
 		).Scan(&stateTelemetryRows)
 	}); err != nil {
 		t.Fatalf("query state.db events: %v", err)

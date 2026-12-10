@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetry"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -30,6 +31,8 @@ type (
 	RunScratchProcessFact   = procguard.RunScratchProcessFact
 	processCPUSnapshot      = procguard.ProcessCPUSnapshot
 	asyncProcessCPUTracker  = procguard.AsyncCPUTracker
+	SystemCPUFact           = telemetry.SystemCPUFact
+	systemCPUTracker        = telemetry.SystemCPUTracker
 	survivingProcess        = procguard.SurvivingProcess
 	survivingProcessesError = procguard.SurvivingProcessesError
 	Worker                  = procguard.Worker
@@ -49,6 +52,7 @@ const (
 	ProcessClassGate       = procguard.ProcessClassGate
 	ProcessClassWorker     = procguard.ProcessClassWorker
 	ProcessCPUKind         = procguard.ProcessCPUKind
+	SystemCPUKind          = telemetry.SystemCPUKind
 	CgroupPidsKind         = procguard.CgroupPidsKind
 	TmpUsageKind           = procguard.TmpUsageKind
 	RunScratchProcessKind  = procguard.RunScratchProcessKind
@@ -127,7 +131,9 @@ func (s *ProcessSteps) applyHeavyPriority(ctx context.Context, cmd *exec.Cmd) er
 }
 
 func (l *Loop) primeProcessCPU() {
-	procguard.PrimeProcessCPU(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.procRoot, l.selfPID, l.cfg.Now())
+	now := l.cfg.Now()
+	procguard.PrimeProcessCPU(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.procRoot, l.selfPID, now)
+	l.processCPUTelemetry.systemCPU.Prime(l.procRoot, now)
 }
 
 func (l *Loop) processCPUSessionInfo() (string, bool) {
@@ -140,13 +146,20 @@ func (l *Loop) sweepStaleTmpDirsIfDue() error {
 	return procguard.SweepStaleTmpDirsIfDue(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.cfg.TmpUsagePath, l.cfg.Now())
 }
 
+func (l *Loop) recordSystemCPUIfDue(ctx context.Context, at time.Time) {
+	id, _ := l.processCPUSessionInfo()
+	l.processCPUTelemetry.systemCPU.RecordIfDue(ctx, telemetry.SystemCPUParams{
+		ProcRoot: l.procRoot, At: at, StorePath: l.cfg.Store, SessionID: id, Reportf: l.reportf,
+	})
+}
+
 func (l *Loop) processCPUParams(at time.Time) procguard.CPUTrackerParams {
 	return procguard.CPUTrackerParams{
 		ProcRoot: l.procRoot, SelfPID: l.selfPID,
 		TmpPath: l.cfg.TmpUsagePath, TmpStatfs: l.cfg.TmpUsageStatfs,
 		LaneRoot: l.cfg.LaneRoot, InFlightRunIDs: l.inFlightRunIDs,
 		Now: l.cfg.Now, At: at, StorePath: l.cfg.Store, SessionInfo: l.processCPUSessionInfo,
-		SessionOptions: l.sessionOptions, Reportf: l.reportf,
+		SessionOptions: l.sessionOptions, Reportf: l.reportf, OnTick: l.recordSystemCPUIfDue,
 	}
 }
 
