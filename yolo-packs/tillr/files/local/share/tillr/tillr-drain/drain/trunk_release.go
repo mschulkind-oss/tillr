@@ -356,19 +356,39 @@ func (l *Loop) candidateCommitAvailable(ctx context.Context, work *pendingWork) 
 		return false
 	}
 	c := *work.Candidate
-	if l.cfg.Root != "" && c.RunID != "" {
-		if err := l.pinnedCandidate(ctx, c); err != nil {
-			return false
-		}
-	}
 	if work.LaneReleased {
 		return l.pinnedCandidate(ctx, c) == nil
+	}
+	if l.cfg.Root != "" && c.RunID != "" {
+		if err := l.pinnedCandidate(ctx, c); err != nil {
+			// preRebaseRepairedTrunk intentionally keeps the pre-rebase head at
+			// refs/tillr/runs/<runID> while advancing worktree HEAD and c.HeadSHA.
+			// When the candidate was pre-rebased and still occupies its worktree,
+			// accept any intact run pin and verify the worktree HEAD below.
+			if c.RebasedFromHead == "" {
+				return false
+			}
+			if _, pinErr := l.revParse(ctx, l.cfg.Root, candidatePinRef(c)+"^{commit}"); pinErr != nil {
+				return false
+			}
+		}
 	}
 	if c.Worktree == "" {
 		return false
 	}
 	head, err := l.revParse(ctx, c.Worktree, "HEAD")
-	return err == nil && head == c.HeadSHA
+	if err != nil {
+		return false
+	}
+	if head == c.HeadSHA {
+		return true
+	}
+	if c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "" {
+		if retired, rerr := l.recoverRetirement(ctx, c); rerr == nil && retired.HeadSHA == head {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseTrunkAcquittals also releases ordinary named item waits before planning.
@@ -453,7 +473,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				}
 				declaredForClose = &declared.Parsed
 			}
-			if !closedState(*declaredForClose, blockerState) && !finishedState(*declaredForClose, blockerState) && blockerState != "done" {
+			if blockerState == StateLanded || (!closedState(*declaredForClose, blockerState) && !finishedState(*declaredForClose, blockerState) && blockerState != "done") {
 				continue
 			}
 			if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {

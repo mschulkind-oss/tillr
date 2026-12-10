@@ -970,3 +970,225 @@ func TestTrunkFixerWaiterUnblocksWhenTrunkGoesGreen(t *testing.T) {
 		return nil
 	})
 }
+
+func acquittedItemWorktreeFixture(t *testing.T, withRetirement bool) (refusalLoopFixture, *Loop, *acquittalRegateSteps, string, string, Candidate) {
+	t.Helper()
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.ItemWorktrees = true
+	l.cfg.Lanes = nil
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	reqID := fileFixtureRequestWith(t, f, "Acquitted item-worktree candidate re-gate test\n", "build", item.SingleWorkerWorkflow, []string{"request.txt"}, false)
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		replays: map[string]ReplayOutcome{
+			base: {Rev: base, Red: []string{"unit"}, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"unit"},
+				SuspectPaths:  []string{"request.txt"},
+				CheckWatches:  map[string][]string{"unit": {"request.txt"}},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	if result.TrunkAcquitted != 1 {
+		t.Fatalf("TrunkAcquitted = %d, want 1", result.TrunkAcquitted)
+	}
+	fixer := TrunkFixerID(base)
+	if got := fixerState(t, f, reqID); got != StateBlocked {
+		t.Fatalf("acquitted item state = %s, want %s", got, StateBlocked)
+	}
+	if len(steps.runIDs) != 1 || len(steps.gateCalls) != 1 {
+		t.Fatalf("runs=%d gates=%d, want 1 and 1", len(steps.runIDs), len(steps.gateCalls))
+	}
+	firstCand := steps.gateCalls[0]
+	if withRetirement {
+		// Simulate prepareCandidate having committed a bound maintenance/retirement commit
+		// on top of the worker head, while ItemWorktrees releaseCandidateMode pinned
+		// WorkerHeadSHA and left LaneReleased=false with worktree HEAD at the retirement commit.
+		workerHead := firstCand.HeadSHA
+		writeForkFile(t, filepath.Join(firstCand.Worktree, "retired-doc.md"), "retired\n")
+		runGit(t, firstCand.Worktree, "add", "retired-doc.md")
+		runGit(t, firstCand.Worktree, "commit", "-qm", "chore: retire landed document block")
+		retireTree := runGit(t, firstCand.Worktree, "rev-parse", "HEAD^{tree}")
+		retiredCand := firstCand
+		retiredCand.HeadSHA = workerHead
+		retiredCand.WorkerHeadSHA = workerHead
+		retiredCand.RetirementTreeSHA = retireTree
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, candidateRetirementKind, firstCand.RunID, retiredCand, l.cfg.Now().UTC())
+		})
+	}
+	return f, l, steps, reqID, fixer, firstCand
+}
+
+// Regression test for TILLR-107: an acquitted item-worktree candidate released by
+// fixer landing, resolved-elsewhere, or trunk-green must re-gate its kept candidate
+// instead of retiring it and allocating a fresh -a2-n1 worker run.
+func TestItemWorktreeAcquittedCandidateReGatesWithoutNewAttempt(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name    string
+		release func(t *testing.T, f refusalLoopFixture, l *Loop, fixer string)
+	}{
+		{
+			name: "fixer-landed-with-retirement",
+			release: func(t *testing.T, f refusalLoopFixture, l *Loop, fixer string) {
+				repaired := ownerCommit(t, f.root, "repair.txt")
+				runGit(t, f.root, "update-ref", GreenRef, repaired)
+				if err := recordTrunkRepair(ctx, f.root, repaired, "fixer landed"); err != nil {
+					t.Fatal(err)
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixer); err != nil {
+						return err
+					}
+					return recordFixtureLanding(tx, fixer, "fixer-run-1", repaired, 1)
+				})
+			},
+		},
+		{
+			name: "fixer-resolved-elsewhere-with-retirement",
+			release: func(t *testing.T, f refusalLoopFixture, l *Loop, fixer string) {
+				repaired := ownerCommit(t, f.root, "repair.txt")
+				runGit(t, f.root, "update-ref", GreenRef, repaired)
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := item.SetStateWithReceipt(ctx, tx, fixer, StateResolvedElsewhere, l.cfg.Now(), item.MoveReceipt{
+						Reason:      "fixed on main",
+						By:          "operator",
+						ResolvesVia: "commit:" + repaired[:12],
+					})
+					return err
+				})
+			},
+		},
+		{
+			name: "trunk-green-with-retirement",
+			release: func(t *testing.T, f refusalLoopFixture, l *Loop, fixer string) {
+				repaired := ownerCommit(t, f.root, "repair.txt")
+				runGit(t, f.root, "update-ref", GreenRef, repaired)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, steps, reqID, fixer, firstCand := acquittedItemWorktreeFixture(t, true)
+			tc.release(t, f, l, fixer)
+
+			steps.mu.Lock()
+			steps.gateFn = func(c Candidate) (GateOutcome, error) {
+				return GateOutcome{Outcome: GatePassed}, nil
+			}
+			steps.mu.Unlock()
+
+			result := &LoopResult{}
+			if _, err := l.pass(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+
+			if len(steps.runIDs) != 1 {
+				t.Fatalf("worker runs = %v, want 1 (no fresh -a2-n1 worker run)", steps.runIDs)
+			}
+			if len(steps.gateCalls) != 2 {
+				t.Fatalf("gate calls = %d, want 2", len(steps.gateCalls))
+			}
+			if steps.gateCalls[1].RunID != firstCand.RunID {
+				t.Fatalf("re-gated run = %s, want same run %s", steps.gateCalls[1].RunID, firstCand.RunID)
+			}
+			if got := fixerState(t, f, reqID); got != StateLanded {
+				t.Fatalf("released item state = %s, want %s", got, StateLanded)
+			}
+		})
+	}
+}
+
+func TestItemWorktreeReleaseTrunkAcquittalsSkipsLandedBlockerAndPreRebasedPin(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("landed blocker already released in item worktree", func(t *testing.T) {
+		f, l, _, reqID, fixer, firstCand := acquittedItemWorktreeFixture(t, false)
+		repaired := ownerCommit(t, f.root, "repair.txt")
+		runGit(t, f.root, "update-ref", GreenRef, repaired)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixer); err != nil {
+				return err
+			}
+			return recordFixtureLanding(tx, fixer, "fixer-run-1", repaired, 1)
+		})
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("first releaseTrunkAcquittals: %v", err)
+		}
+		if got := fixerState(t, f, reqID); got != StateInQueue {
+			t.Fatalf("after first release: state = %s, want %s", got, StateInQueue)
+		}
+
+		// Simulate preRebaseRepairedTrunk moving the item worktree HEAD before candidatePreparedKind is written.
+		ownerCommit(t, firstCand.Worktree, "rebased.txt")
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("second releaseTrunkAcquittals: %v", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			w := works[reqID]
+			if w == nil || w.Done {
+				t.Fatalf("pending work after second release = %+v, want kept (!Done)", w)
+			}
+			return nil
+		})
+	})
+
+	t.Run("pre-rebased candidate with pre-rebase run pin", func(t *testing.T) {
+		f, l, _, reqID, _, firstCand := acquittedItemWorktreeFixture(t, false)
+		origHead := firstCand.HeadSHA
+		rebasedHead := ownerCommit(t, firstCand.Worktree, "rebased.txt")
+		// preRebaseRepairedTrunk intentionally keeps refs/tillr/runs/<runID> at origHead
+		// while recording candidatePreparedKind with HeadSHA=rebasedHead, RebasedFromHead=origHead.
+		runGit(t, f.root, "update-ref", candidatePinRef(firstCand), origHead)
+		rebasedCand := firstCand
+		rebasedCand.HeadSHA = rebasedHead
+		rebasedCand.RebasedFromHead = origHead
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, candidatePreparedKind, firstCand.RunID, rebasedCand, l.cfg.Now().UTC())
+		})
+
+		repaired := ownerCommit(t, f.root, "repair.txt")
+		runGit(t, f.root, "update-ref", GreenRef, repaired)
+		if err := l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatalf("releaseTrunkAcquittals: %v", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			w := works[reqID]
+			if w == nil || w.Done {
+				t.Fatalf("pending work after release = %+v, want kept (!Done)", w)
+			}
+			return nil
+		})
+	})
+}
