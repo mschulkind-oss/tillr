@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -1524,6 +1526,85 @@ func (l *Loop) runWorktreeCollection(ctx context.Context) {
 		} else {
 			l.reportf("loop: idle worktree collection failed: %v\n", err)
 		}
+	}
+	l.runPeriodicDirGC(ctx)
+}
+
+// runPeriodicDirGC runs a bounded .tillr/ retention pass at most once per
+// dirgc.DefaultPeriodicInterval, protecting all in-flight lanes and runs.
+func (l *Loop) runPeriodicDirGC(ctx context.Context) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	if !l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
+		return
+	}
+	activeLanes := map[string]bool{}
+	activeRuns := map[string]bool{}
+	l.mu.Lock()
+	for lane, n := range l.stagingLanes {
+		if n > 0 {
+			activeLanes[lane] = true
+		}
+	}
+	for id := range l.active {
+		activeRuns[id] = true
+	}
+	for id := range l.activeBrackets {
+		activeRuns[id] = true
+	}
+	for itemID, runID := range l.activeItems {
+		if runID != "" {
+			activeLanes[itemID] = true
+			activeRuns[runID] = true
+		}
+	}
+	for id := range l.examiningRuns {
+		activeRuns[id] = true
+	}
+	for id := range l.gateLand.Gate.Runs {
+		activeRuns[id] = true
+	}
+	for id := range l.gateLand.Land.Runs {
+		activeRuns[id] = true
+	}
+	for itemID, n := range l.stageLaunch.Stage.Items {
+		if n > 0 {
+			activeLanes[itemID] = true
+		}
+	}
+	for itemID, n := range l.stageLaunch.Launch.Items {
+		if n > 0 {
+			activeLanes[itemID] = true
+		}
+	}
+	for id := range l.splitClosing.active {
+		activeRuns[id] = true
+		activeLanes[splitclosing.LaneID(id)] = true
+	}
+	for id := range l.splitClosing.results {
+		activeRuns[id] = true
+		activeLanes[splitclosing.LaneID(id)] = true
+	}
+	l.mu.Unlock()
+
+	rep, err := dirgc.Run(ctx, dirgc.Options{
+		Root:            l.cfg.Root,
+		Store:           l.cfg.Store,
+		LaneRoot:        l.cfg.LaneRoot,
+		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
+		Now:             now,
+		ActiveLanes:     activeLanes,
+		ActiveRuns:      activeRuns,
+	})
+	if err != nil {
+		l.reportf("loop: periodic .tillr gc failed: %v\n", err)
+		return
+	}
+	if len(rep.PrunedLanes) > 0 || len(rep.PrunedLoopRuns) > 0 {
+		l.reportf("loop: .tillr gc pruned %d lane(s), %d loop run(s) (freed %s)\n",
+			len(rep.PrunedLanes), len(rep.PrunedLoopRuns), worktreebudget.FormatBytes(rep.FreedBytes))
 	}
 }
 

@@ -1,0 +1,104 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr/record"
+)
+
+// gcFace prunes stale terminal lane directories under .tillr/lanes (and .tillr/items)
+// and expired terminal run log directories under .tillr/loop/run-* without touching
+// active/in-flight lanes, dirty worktrees, or .tillr/state.db.
+func gcFace(args []string) int {
+	fs := newFlagSet("gc")
+	root := fs.String("root", "", "the repository whose .tillr/ directory should be garbage-collected")
+	storePath := fs.String("store", "", "the store (default <root>/.tillr/state.db)")
+	laneRoot := fs.String("lane-root", "", "additional lane root directory to inspect (optional)")
+	retainAgeRaw := fs.String("retain-age", "7d", "retain terminal lane and loop run directories newer than this duration (e.g. 7d, 24h, 0)")
+	maxLoopRuns := fs.Int("max-loop-runs", dirgc.DefaultMaxLoopRuns, "maximum number of terminal .tillr/loop/run-* directories to retain (0 disables count cap)")
+	maxItems := fs.Int("max-items", 0, "maximum number of directories to prune in this pass (0 = unbounded)")
+	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting anything")
+	asJSON := fs.Bool("json", false, "emit the GC report as JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *root == "" {
+		return fail(drain.Usagef("gc needs --root <repository>"))
+	}
+	retainAge, err := dirgc.ParseDuration(*retainAgeRaw)
+	if err != nil {
+		return fail(drain.Usagef("gc --retain-age: %v", err))
+	}
+	if *maxLoopRuns < 0 {
+		return fail(drain.Usagef("gc --max-loop-runs must be >= 0, got %d", *maxLoopRuns))
+	}
+	if *maxItems < 0 {
+		return fail(drain.Usagef("gc --max-items must be >= 0, got %d", *maxItems))
+	}
+	if *storePath == "" {
+		*storePath = filepath.Join(*root, ".tillr", "state.db")
+	}
+	if _, err := os.Stat(*storePath); err != nil {
+		return fail(openFailure(err))
+	}
+
+	rep, err := dirgc.Run(context.Background(), dirgc.Options{
+		Root:            *root,
+		Store:           *storePath,
+		LaneRoot:        *laneRoot,
+		RetainAge:       retainAge,
+		RetainAgeSet:    true,
+		MaxLoopRuns:     *maxLoopRuns,
+		MaxLoopRunsSet:  true,
+		MaxItemsPerPass: *maxItems,
+		DryRun:          *dryRun,
+		Now:             time.Now().UTC(),
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	if *asJSON {
+		raw, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return fail(drain.Internalf("encoding gc report: %v", err))
+		}
+		fmt.Println(string(raw))
+		return record.ExitOK
+	}
+
+	verb := "pruned"
+	if rep.DryRun {
+		verb = "would prune"
+	}
+	fmt.Printf("gc: %s %d lane dir(s), %d loop run dir(s) (%s); kept %d loop run(s), skipped %d",
+		verb,
+		len(rep.PrunedLanes),
+		len(rep.PrunedLoopRuns),
+		worktreebudget.FormatBytes(rep.FreedBytes),
+		rep.KeptLoopRuns,
+		len(rep.Skipped),
+	)
+	if rep.DeferredCount > 0 {
+		fmt.Printf(", deferred %d", rep.DeferredCount)
+	}
+	fmt.Println()
+	for _, e := range rep.PrunedLanes {
+		fmt.Printf("  %s lane %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, e := range rep.PrunedLoopRuns {
+		fmt.Printf("  %s loop-run %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, errMsg := range rep.Errors {
+		fmt.Fprintf(os.Stderr, "tillr-drain gc: %s\n", errMsg)
+	}
+	return record.ExitOK
+}

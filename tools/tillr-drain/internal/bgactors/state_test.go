@@ -106,3 +106,18 @@ func TestDocsWatcherSignalsMarkdownEdit(t *testing.T) {
 		t.Fatal("timed out waiting for docs watcher event")
 	}
 }
+
+func TestShouldRunDirGCThrottle(t *testing.T) {
+	t.Parallel()
+	var s State
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if !s.ShouldRunDirGC(base, time.Hour) {
+		t.Fatal("first ShouldRunDirGC should return true")
+	}
+	if s.ShouldRunDirGC(base.Add(30*time.Minute), time.Hour) {
+		t.Fatal("ShouldRunDirGC within interval should return false")
+	}
+	if !s.ShouldRunDirGC(base.Add(time.Hour), time.Hour) {
+		t.Fatal("ShouldRunDirGC at interval boundary should return true")
+	}
+}

@@ -56,14 +56,15 @@ type State struct {
 	Active   atomic.Bool
 	PassWake chan struct{}
 
-	Sync           Slot
-	TrunkProof     Slot
-	GC             Slot
-	CIWatch        Slot
-	LiveRun        Slot
-	ClosedProbe    Slot
-	BugClassAudit  Slot
-	ReadFaceTiming ReadFaceTimingState
+	Sync              Slot
+	TrunkProof        Slot
+	GC                Slot
+	lastDirGCUnixNano atomic.Int64
+	CIWatch           Slot
+	LiveRun           Slot
+	ClosedProbe       Slot
+	BugClassAudit     Slot
+	ReadFaceTiming    ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
 	ciWatchCancel   context.CancelFunc
@@ -453,4 +454,18 @@ func (s *State) SetCachedDocPrereqs(next DocPrereqsCache) bool {
 func (s *State) CachedVantageQuestions() *vantage.VantageQuestions {
 	snap, _ := s.LastGoodIndex()
 	return snap.Questions
+}
+
+// ShouldRunDirGC reports whether at least interval has elapsed since the last
+// periodic .tillr/ retention pass and, if so, claims the window atomically.
+func (s *State) ShouldRunDirGC(now time.Time, interval time.Duration) bool {
+	if interval <= 0 {
+		return true
+	}
+	nowNano := now.UTC().UnixNano()
+	prev := s.lastDirGCUnixNano.Load()
+	if prev > 0 && nowNano-prev < interval.Nanoseconds() {
+		return false
+	}
+	return s.lastDirGCUnixNano.CompareAndSwap(prev, nowNano)
 }
