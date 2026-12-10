@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/testbin"
 	"io"
 	"math"
@@ -84,7 +85,12 @@ func compileCachedTestBinary(module, pkg, outPath string, baseEnv map[string]str
 		env[k] = v
 	}
 	env["CGO_ENABLED"] = "0"
-	args := []string{"test", "-c", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg}
+	goflags.EnsureTrimpathMap(env)
+	args := []string{"test", "-c"}
+	if goflags.TrimpathEnabled(env) {
+		args = append(args, "-trimpath")
+	}
+	args = append(args, "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = module
 	cmd.Env = EnvMapToSlice(env)

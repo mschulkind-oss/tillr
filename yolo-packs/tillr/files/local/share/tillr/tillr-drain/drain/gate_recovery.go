@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -470,8 +471,15 @@ func (l *Loop) attemptGateRecovery(ctx context.Context, c Candidate, trigger str
 		return GateOutcome{}, false, nil
 	}
 	candidateBin := filepath.Join(recoveryDir, "tillr-gate")
-	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", candidateBin, ".")
+	buildEnv := goflags.EnsureTrimpathSlice(os.Environ())
+	buildArgs := []string{"build"}
+	if goflags.TrimpathEnabledSlice(buildEnv) {
+		buildArgs = append(buildArgs, "-trimpath")
+	}
+	buildArgs = append(buildArgs, "-o", candidateBin, ".")
+	buildCmd := exec.CommandContext(ctx, "go", buildArgs...)
 	buildCmd.Dir = gateSrcDir
+	buildCmd.Env = buildEnv
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return GateOutcome{}, false, ctx.Err()

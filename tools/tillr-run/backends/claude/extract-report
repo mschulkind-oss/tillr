@@ -8,7 +8,7 @@ fi
 if [ -f "$mod/go.mod" ] && [ "$(basename "$(dirname "$mod")")" = "tools" ] && command -v go >/dev/null 2>&1; then
     tmp=$(mktemp "${TMPDIR:-/tmp}/tillr-run-XXXXXX")
     trap 'rm -f "$tmp"' EXIT INT TERM
-    CGO_ENABLED=0 go build -C "$mod" -o "$tmp" .
+    CGO_ENABLED=0 go build -trimpath -C "$mod" -o "$tmp" .
     set +e
     "$tmp" extract-report --dialect claude "$@"
     rc=$?

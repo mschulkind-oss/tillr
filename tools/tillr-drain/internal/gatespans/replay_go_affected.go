@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 const GoAffectedCheckID = "go-affected/affected-tillr-go-test-packages-pass"
@@ -85,7 +86,7 @@ func ReplayChildEnv(cfg ReplayConfig, extra ...string) []string {
 		[2]string{"maintenance.auto", "false"},
 		[2]string{"maintenance.autoDetach", "false"},
 	)
-	return append(env, extra...)
+	return goflags.EnsureTrimpathSlice(append(env, extra...))
 }
 
 func AppendGitConfigEnv(env []string, pairs ...[2]string) []string {

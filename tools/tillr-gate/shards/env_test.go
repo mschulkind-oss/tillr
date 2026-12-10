@@ -491,3 +491,18 @@ func TestRunCachedUsesTmpdirNotDurableDir(t *testing.T) {
 		t.Fatalf("durable dir not empty: entries=%v err=%v", entries, rerr)
 	}
 }
+
+func TestBuildEnvTrimpathAndOptOut(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=mod")
+	t.Setenv("TILLR_GATE_TRIMPATH", "")
+	env := BuildEnv()
+	if env["GOFLAGS"] != "-mod=mod -trimpath" {
+		t.Fatalf("GOFLAGS = %q, want %q", env["GOFLAGS"], "-mod=mod -trimpath")
+	}
+
+	t.Setenv("TILLR_GATE_TRIMPATH", "0")
+	env = BuildEnv()
+	if env["GOFLAGS"] != "-mod=mod" {
+		t.Fatalf("GOFLAGS = %q, want -mod=mod when opted out", env["GOFLAGS"])
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 const (
@@ -166,7 +168,12 @@ func (b *Binary) runBuild(outPath string) error {
 	if b.buildFn != nil {
 		return b.buildFn(b.moduleDir, absOut, b.pkg)
 	}
-	cmd := exec.Command("go", "build", "-C", b.moduleDir, "-ldflags=-s -w", "-o", absOut, b.pkg)
+	args := []string{"build", "-C", b.moduleDir}
+	if goflags.TrimpathEnabledSlice(os.Environ()) {
+		args = append(args, "-trimpath")
+	}
+	args = append(args, "-ldflags=-s -w", "-o", absOut, b.pkg)
+	cmd := exec.Command("go", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build -C %s %s: %w\n%s", b.moduleDir, b.pkg, err, out)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 // SuiteRunLimitPerRun is the hard per-mechanic-run cap on mechanic-suite invocations.
@@ -335,7 +336,7 @@ func suiteSubprocessEnv(base []string, scratchDir string) []string {
 	}
 	out = setEnvValue(out, "GOMAXPROCS", "1")
 	out = setEnvValue(out, "TMPDIR", scratchDir)
-	return out
+	return goflags.EnsureTrimpathSlice(out)
 }
 
 func setEnvValue(env []string, key, val string) []string {

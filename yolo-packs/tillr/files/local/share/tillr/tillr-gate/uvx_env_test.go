@@ -217,3 +217,54 @@ func TestCheckEnvPinsSharedGoCacheWhenUnset(t *testing.T) {
 		t.Fatalf("explicit GOCACHE = %q, want %q", got, shared)
 	}
 }
+
+func TestCheckEnvEnsuresTrimpathInGoFlags(t *testing.T) {
+	t.Run("adds trimpath by default", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "")
+		t.Setenv("TILLR_GATE_TRIMPATH", "")
+		env := shards.EnvSliceToMap(checkEnv(PlanCheck{}))
+		if env["GOFLAGS"] != "-trimpath" {
+			t.Fatalf("GOFLAGS = %q, want -trimpath", env["GOFLAGS"])
+		}
+	})
+
+	t.Run("appends trimpath to existing GOFLAGS without duplication", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "-mod=mod")
+		t.Setenv("TILLR_GATE_TRIMPATH", "")
+		env := shards.EnvSliceToMap(checkEnv(PlanCheck{}))
+		if env["GOFLAGS"] != "-mod=mod -trimpath" {
+			t.Fatalf("GOFLAGS = %q, want %q", env["GOFLAGS"], "-mod=mod -trimpath")
+		}
+		t.Setenv("GOFLAGS", "-mod=mod -trimpath")
+		env = shards.EnvSliceToMap(checkEnv(PlanCheck{}))
+		if env["GOFLAGS"] != "-mod=mod -trimpath" {
+			t.Fatalf("GOFLAGS = %q, want no duplicate -trimpath", env["GOFLAGS"])
+		}
+	})
+
+	t.Run("respects TILLR_GATE_TRIMPATH=0 opt-out", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "-mod=mod")
+		t.Setenv("TILLR_GATE_TRIMPATH", "0")
+		env := shards.EnvSliceToMap(checkEnv(PlanCheck{}))
+		if env["GOFLAGS"] != "-mod=mod" {
+			t.Fatalf("GOFLAGS = %q, want -mod=mod when opted out", env["GOFLAGS"])
+		}
+	})
+
+	t.Run("respects per-check opt-out via check.Env", func(t *testing.T) {
+		t.Setenv("GOFLAGS", "")
+		t.Setenv("TILLR_GATE_TRIMPATH", "")
+		env := shards.EnvSliceToMap(checkEnv(PlanCheck{
+			Env: map[string]string{"TILLR_GATE_TRIMPATH": "0"},
+		}))
+		if strings.Contains(env["GOFLAGS"], "-trimpath") {
+			t.Fatalf("GOFLAGS = %q, want no -trimpath when check opts out", env["GOFLAGS"])
+		}
+		env = shards.EnvSliceToMap(checkEnv(PlanCheck{
+			Env: map[string]string{"GOFLAGS": "-trimpath=false"},
+		}))
+		if env["GOFLAGS"] != "-trimpath=false" {
+			t.Fatalf("GOFLAGS = %q, want -trimpath=false preserved", env["GOFLAGS"])
+		}
+	})
+}

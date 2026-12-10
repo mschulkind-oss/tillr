@@ -21,6 +21,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 // ExcludedPackMirrorPrefix is the pack mirror tree excluded from read-rule matching
@@ -952,18 +953,7 @@ func BuildEnv() []string {
 	for _, k := range strippedOuterEnv {
 		delete(envMap, k)
 	}
-	goflags := strings.Fields(envMap["GOFLAGS"])
-	hasTrimpath := false
-	for _, f := range goflags {
-		if f == "-trimpath" {
-			hasTrimpath = true
-			break
-		}
-	}
-	if !hasTrimpath {
-		goflags = append(goflags, "-trimpath")
-	}
-	envMap["GOFLAGS"] = strings.Join(goflags, " ")
+	goflags.EnsureTrimpathMap(envMap)
 
 	durableScratch := filepath.Join(storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))), ".go-affected-scratch")
 	bypassGitShimEnv(envMap, sharedCacheDir(envMap), durableScratch)

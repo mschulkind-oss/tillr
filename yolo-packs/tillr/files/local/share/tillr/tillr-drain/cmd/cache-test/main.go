@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -59,7 +60,7 @@ func run(runPattern string) error {
 	}
 
 	module := filepath.Join(repo, "tools", "tillr-drain")
-	env := withEnv(os.Environ(), "YOLO_DURABLE_DIR", filepath.Join(temp, "scratch"))
+	env := goflags.EnsureTrimpathSlice(withEnv(os.Environ(), "YOLO_DURABLE_DIR", filepath.Join(temp, "scratch")))
 
 	// -timeout is a hang guard, never a budget: a loaded machine runs the drain
 	// suite for ten minutes or more, and Go's default 10m would kill it with no failing test.

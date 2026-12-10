@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/packmirror"
 )
 
@@ -158,12 +159,17 @@ func runCandidatePackMirrorSync(ctx context.Context, worktree, itemID string, se
 		return drainmodel.Externalf("candidate pack-sync for %s: resolve worktree %s: %v", itemID, worktree, err)
 	}
 	modDir := filepath.Join(absWorktree, "tools", "tillr")
-	args := make([]string, 0, 5+len(selectedModules))
-	args = append(args, "run", "-C", modDir, "./cmd/pack-mirror", "--sync", absWorktree)
+	runEnv := goflags.EnsureTrimpathSlice(BoundaryGitEnv())
+	args := make([]string, 0, 6+len(selectedModules))
+	args = append(args, "run", "-C", modDir)
+	if goflags.TrimpathEnabledSlice(runEnv) {
+		args = append(args, "-trimpath")
+	}
+	args = append(args, "./cmd/pack-mirror", "--sync", absWorktree)
 	args = append(args, selectedModules...)
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = absWorktree
-	cmd.Env = BoundaryGitEnv()
+	cmd.Env = runEnv
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

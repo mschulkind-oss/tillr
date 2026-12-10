@@ -277,6 +277,20 @@ func TestBuildEnvStripsOuterGateVars(t *testing.T) {
 	}
 }
 
+func TestBuildEnvRespectsTrimpathOptOut(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=mod")
+	t.Setenv("TILLR_GATE_TRIMPATH", "0")
+	env := make(map[string]string)
+	for _, kv := range goaffected.BuildEnv() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
+	}
+	if env["GOFLAGS"] != "-mod=mod" {
+		t.Fatalf("GOFLAGS = %q, want -mod=mod when TILLR_GATE_TRIMPATH=0", env["GOFLAGS"])
+	}
+}
+
 func TestBuildEnvStripsLaneShimsAndBashEnv(t *testing.T) {
 	shimBin := filepath.Join(t.TempDir(), "shims", "bin")
 	if err := os.MkdirAll(shimBin, 0o755); err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -974,6 +975,11 @@ func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 		pinned := shards.SharedCacheDir(envMap)
 		setEnvEntry(&env, "GOCACHE", pinned)
 		envMap["GOCACHE"] = pinned
+	}
+	origGoFlags, hadGoFlags := envMap["GOFLAGS"]
+	goflags.EnsureTrimpathMap(envMap)
+	if updated, ok := envMap["GOFLAGS"]; ok && (!hadGoFlags || updated != origGoFlags) {
+		setEnvEntry(&env, "GOFLAGS", updated)
 	}
 	if pathVal, ok := envMap["PATH"]; ok {
 		currentPath := pathVal

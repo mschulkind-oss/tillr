@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/testbin"
 	"io"
 	"math"
@@ -2231,7 +2232,13 @@ func compileGoAffectedTestBinary(modDir, pkg, outPath string, baseEnvMap map[str
 		env[k] = v
 	}
 	env["CGO_ENABLED"] = "0"
-	cmd := exec.Command("go", "test", "-c", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg)
+	goflags.EnsureTrimpathMap(env)
+	args := []string{"test", "-c"}
+	if goflags.TrimpathEnabled(env) {
+		args = append(args, "-trimpath")
+	}
+	args = append(args, "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, pkg)
+	cmd := exec.Command("go", args...)
 	cmd.Dir = modDir
 	cmd.Env = envMapToSlice(env)
 	if out, err := cmd.CombinedOutput(); err != nil {

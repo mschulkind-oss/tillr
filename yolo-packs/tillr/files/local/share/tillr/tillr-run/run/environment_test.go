@@ -536,3 +536,54 @@ YOLO_DURABLE_DIR = "/bad/override"
 		}
 	})
 }
+
+func TestExecRequestEnsuresTrimpath(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		goflags      string
+		trimpathEnv  string
+		wantGoFlags  string
+		wantContains bool
+	}{
+		{"default", "", "", "-trimpath", true},
+		{"preserves-existing", "-mod=mod", "", "-mod=mod -trimpath", true},
+		{"opt-out-env", "-mod=mod", "0", "-mod=mod", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := scratch(t)
+			s, err := store.InitFixture(ctx, filepath.Join(dir, "fixture.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			t.Setenv("GOFLAGS", tc.goflags)
+			t.Setenv("TILLR_GATE_TRIMPATH", tc.trimpathEnv)
+			req := run.Request{
+				RunID:      "run-trimpath-" + tc.name,
+				ItemID:     "item-trimpath",
+				LaneID:     "lane-trimpath",
+				Backend:    "command",
+				WorkingDir: "worktree",
+				Command:    []string{"/bin/sh", "-c", "printf 'GOFLAGS=%s\\n' \"${GOFLAGS:-}\""},
+			}
+			laneRoot := filepath.Join(dir, "lanes")
+			if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(filepath.Join(laneRoot, req.LaneID, req.RunID+".log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, line := range strings.Split(string(body), "\n") {
+				if v, ok := strings.CutPrefix(line, "GOFLAGS="); ok {
+					got = v
+				}
+			}
+			if got != tc.wantGoFlags {
+				t.Fatalf("child GOFLAGS = %q, want %q", got, tc.wantGoFlags)
+			}
+		})
+	}
+}

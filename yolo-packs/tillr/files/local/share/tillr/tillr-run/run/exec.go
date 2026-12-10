@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/siblings"
@@ -687,6 +688,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(env, "TILLR_EVIDENCE_FILE="+evidence)
 	}
 	env = append(withoutEnv(env, "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
+	env = goflags.EnsureTrimpathSlice(env)
 	if req.Seat == triageSeatName {
 		if req.RunID != "" && lookupEnvValue(env, "TILLR_TRACE_DIR") == "" {
 			if traceRepo := triageRepoRoot(root, env); traceRepo != "" {

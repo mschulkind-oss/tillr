@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 const (
@@ -304,18 +305,7 @@ func BuildEnv() map[string]string {
 	for _, key := range StrippedOuterEnv {
 		delete(env, key)
 	}
-	existing := strings.Fields(env["GOFLAGS"])
-	hasTrimpath := false
-	for _, f := range existing {
-		if f == "-trimpath" {
-			hasTrimpath = true
-			break
-		}
-	}
-	if !hasTrimpath {
-		existing = append(existing, "-trimpath")
-	}
-	env["GOFLAGS"] = strings.Join(existing, " ")
+	goflags.EnsureTrimpathMap(env)
 	durable := storage.ResolveEphemeralDir(strings.TrimSpace(env["YOLO_DURABLE_DIR"]))
 	scratchRoot := filepath.Join(durable, ".go-affected-scratch")
 	return BypassGitShimEnv(env, SharedCacheDir(env), scratchRoot)

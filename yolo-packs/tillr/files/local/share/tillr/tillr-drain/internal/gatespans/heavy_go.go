@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 const (
@@ -427,9 +428,9 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 			_ = os.RemoveAll(stepTmp)
 			unlockTmp()
 		}()
-		cmd.Env = withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp)
+		cmd.Env = goflags.EnsureTrimpathSlice(withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp))
 	} else {
-		cmd.Env = cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...)
+		cmd.Env = goflags.EnsureTrimpathSlice(cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...))
 	}
 	if err := cfg.applyPriority(ctx, cmd); err != nil {
 		return nil, err

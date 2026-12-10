@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/goflags"
 )
 
 const (
@@ -996,10 +998,8 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 				for number := range buildCh {
 					pkg := packages[number]
 					binary := filepath.Join(scratch, fmt.Sprintf("package-%d.test", number))
-					buildCmd := exec.Command("go", "test", "-c", "-o", binary, "-ldflags=-s -w", pkg.ImportPath)
-					buildCmd.Dir = module
+					buildEnv := EnvSliceToMap(os.Environ())
 					if slot != nil {
-						buildEnv := EnvSliceToMap(os.Environ())
 						buildEnv["GOTMPDIR"] = slot.GoTmpDir
 						if !hasHostGoCache(buildEnv) {
 							buildEnv["GOCACHE"] = slot.GoCacheDir
@@ -1007,8 +1007,16 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 						if strings.TrimSpace(buildEnv["HOME"]) == "" {
 							buildEnv["HOME"] = slot.HomeDir
 						}
-						buildCmd.Env = EnvMapToSlice(buildEnv)
 					}
+					goflags.EnsureTrimpathMap(buildEnv)
+					buildArgs := []string{"test", "-c"}
+					if goflags.TrimpathEnabled(buildEnv) {
+						buildArgs = append(buildArgs, "-trimpath")
+					}
+					buildArgs = append(buildArgs, "-o", binary, "-ldflags=-s -w", pkg.ImportPath)
+					buildCmd := exec.Command("go", buildArgs...)
+					buildCmd.Dir = module
+					buildCmd.Env = EnvMapToSlice(buildEnv)
 					if bOut, bErr := buildCmd.CombinedOutput(); bErr != nil {
 						pkgErrs[number] = fmt.Errorf("go test -c %s: %w: %s", pkg.ImportPath, bErr, strings.TrimSpace(string(bOut)))
 						continue
