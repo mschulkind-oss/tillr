@@ -462,3 +462,134 @@ func TestReleasePreserveStageFaultsClearsWhenBoundsClearedOrWorktreeRemoved(t *t
 		assertFaultActive(t, f, "item-b", true)
 	})
 }
+
+// TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed verifies that a
+// single-worker@v1 item whose run ended before a lane worktree .git was ever created
+// (timed-out / failed-to-start / interrupted, including with ResumeAfterRestart or an
+// empty worktree dir, and with a pre-existing stale settle-failed "has no .git" hold)
+// settles cleanly as missing-worktree-settled instead of looping on settle-failed.
+func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name               string
+		state              string
+		createEmptyWTDir   bool
+		resumeAfterRestart bool
+		seedSettleFailed   bool
+	}{
+		{
+			name:             "timed-out-no-worktree-dir",
+			state:            run.StateTimedOut,
+			seedSettleFailed: true,
+		},
+		{
+			name:             "failed-to-start-empty-worktree-dir",
+			state:            run.StateFailedToStart,
+			createEmptyWTDir: true,
+		},
+		{
+			name:               "interrupted-resume-after-restart-missing-worktree",
+			state:              run.StateInterrupted,
+			resumeAfterRestart: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, d, rec := savedFixture(t)
+			lane := d.LaneID
+			wt := l.laneTarget(lane)
+
+			// Mark item explicitly on single-worker@v1 and update the terminal run state
+			// to simulate a pre-stage timeout/failure before worktree creation.
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET workflow = 'single-worker@v1' WHERE item_id = ?`, d.ItemID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE runs SET state = ? WHERE run_id = ?`, tc.state, rec.RunID); err != nil {
+					return err
+				}
+				return nil
+			})
+
+			// Remove the lane worktree so no .git exists on disk (as when WarmPool.claimSlot
+			// deadlocked before checkout).
+			runGit(t, f.root, "worktree", "remove", "--force", wt)
+			if tc.createEmptyWTDir {
+				if err := os.MkdirAll(wt, 0o755); err != nil {
+					t.Fatalf("MkdirAll empty worktree dir: %v", err)
+				}
+			}
+
+			if tc.seedSettleFailed {
+				if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: lane}, ReasonSettleFailed, "settle: lane worktree "+wt+" has no .git (stat "+filepath.Join(wt, ".git")+": no such file or directory)"); err != nil {
+					t.Fatalf("holdItemFault: %v", err)
+				}
+				if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+					t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
+				}
+				fixtureRead(t, f, func(r *store.Reader) error {
+					faults, err := ReadItemFaults(r)
+					if err != nil {
+						return err
+					}
+					if fault, held := faults[d.ItemID]; held {
+						t.Fatalf("stale settle-failed hold was not cleared automatically: %+v", fault)
+					}
+					return nil
+				})
+			}
+
+			p := mustPlan(t, l)[0]
+			if p.decision.Action != ActionSettle {
+				t.Fatalf("plan = %+v, want ActionSettle", p.decision)
+			}
+			ok, work, err := l.applyPlan(ctx, p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+			if err != nil || !ok {
+				t.Fatalf("claim examination: ok=%v err=%v", ok, err)
+			}
+			if tc.resumeAfterRestart {
+				work.ResumeAfterRestart = true
+			}
+			l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
+			done := receiveHandoffCompletion(t, l)
+			l.examinations.Wait()
+			if done.outcome.err != nil || done.outcome.stop != "" {
+				t.Fatalf("pre-stage settlement failed: stop=%q err=%v", done.outcome.stop, done.outcome.err)
+			}
+
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				if fault, held := faults[d.ItemID]; held {
+					t.Fatalf("unexpected fault after pre-stage settlement: %+v", fault)
+				}
+				works, err := readPending(r)
+				if err != nil {
+					return err
+				}
+				if w := works[d.ItemID]; w == nil || !w.Done {
+					t.Fatalf("pending work = %+v, want Done=true", w)
+				}
+				return nil
+			})
+
+			settled, ok := readMissingWorktreeSettled(t, f, rec.RunID)
+			if !ok {
+				t.Fatalf("missing %s event for %s", missingWorktreeSettledKind, rec.RunID)
+			}
+			if settled.WorkKept {
+				t.Fatalf("missing-worktree record = %+v, want WorkKept=false", settled)
+			}
+
+			// Item must be immediately dispatchable on the next pass, not wedged.
+			next := mustPlan(t, l)[0].decision
+			if next.Action != ActionDispatch || next.ItemID != d.ItemID {
+				t.Fatalf("next plan = %+v, want ActionDispatch for %s", next, d.ItemID)
+			}
+		})
+	}
+}

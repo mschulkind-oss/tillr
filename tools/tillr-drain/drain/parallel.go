@@ -553,6 +553,22 @@ func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *Lo
 	}
 	nodes := parallelNodes(d)
 	target := l.laneTarget(d.LaneID)
+	if l.laneWorktreeMissing(d.LaneID) {
+		settled, err := l.settleMissingWorktreePreservation(ctx, d.LaneID, d.RunRequest.RunID, "lane worktree missing at settlement")
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		l.reportf("loop: %s lane worktree %s no longer exists (work kept: %t: %s); settling without preservation fault\n", d.RunRequest.RunID, target, settled.WorkKept, settled.Reason)
+		if d.Workflow != nil {
+			if err := l.nodeOutcome(ctx, d, "unjudged"); err != nil {
+				return laneOutcome{err: err}
+			}
+		}
+		if stop := l.abandonFromBase(ctx, d.LaneID, d.RunRequest.RunID, "", l.settleBase(d.LaneID, work.BaseSHA), settled.Reason); stop != "" {
+			return laneOutcome{stop: stop}
+		}
+		return laneOutcome{err: l.markExamined(ctx, d)}
+	}
 	head, err := l.revParse(ctx, target, "HEAD")
 	if err != nil {
 		return laneOutcome{err: err}

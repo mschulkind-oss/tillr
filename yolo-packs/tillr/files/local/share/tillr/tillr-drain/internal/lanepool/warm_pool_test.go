@@ -2,6 +2,7 @@ package lanepool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -508,4 +509,162 @@ func TestLanePoolReuseSlotAndRestartSkipLiveSymlinkedSlots(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(linkA); err != nil || resolved != slot0 {
 		t.Fatalf("EvalSymlinks(%s) = (%q, %v), want %q", linkA, resolved, err, slot0)
 	}
+}
+
+func TestWarmPoolReclaimsLeakedSlotLocksWithMissingWorktrees(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+	tier2 := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:        repo,
+		LaneRoot:        laneRoot,
+		MaxSlots:        2,
+		ReclaimInterval: 20 * time.Millisecond,
+		Getenv: func(key string) string {
+			if key == detachedpool.ScratchDirEnv {
+				return tier2
+			}
+			return os.Getenv(key)
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slot0, _, err := pool.Acquire(ctx, "tillr/test/item-0", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot0: %v", err)
+	}
+	slot1, _, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot1: %v", err)
+	}
+
+	// Simulate leaked .slot-locks with 0 git worktree checkouts on disk (TILLR-117):
+	// neither release() was called, and both worktree directories vanished.
+	if err := os.RemoveAll(slot0); err != nil {
+		t.Fatalf("RemoveAll slot0: %v", err)
+	}
+	if err := os.RemoveAll(slot1); err != nil {
+		t.Fatalf("RemoveAll slot1: %v", err)
+	}
+
+	// Acquire must reclaim the orphaned slots and their .slot-locks instead of
+	// deadlocking in claimSlot.
+	acquireCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	slot2, rel2, err := pool.Acquire(acquireCtx, "tillr/test/item-2", commit1)
+	if err != nil {
+		t.Fatalf("Acquire after leaked missing-worktree slots failed: %v", err)
+	}
+	defer rel2()
+	if _, err := os.Stat(filepath.Join(slot2, ".git")); err != nil {
+		t.Fatalf("reclaimed slot %s missing .git: %v", slot2, err)
+	}
+}
+
+func TestWarmPoolReclaimsOrphanedLinkedSlotAndRespectsContextCancel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("orphaned-symlink-while-waiting", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		laneRoot := t.TempDir()
+
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot:        repo,
+			LaneRoot:        laneRoot,
+			MaxSlots:        1,
+			ReclaimInterval: 20 * time.Millisecond,
+			Getenv:          func(string) string { return "" },
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		slot0, _, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+		if err != nil {
+			t.Fatalf("Acquire slot0: %v", err)
+		}
+		linkA := filepath.Join(laneRoot, "item-a", "worktree")
+		if err := os.MkdirAll(filepath.Dir(linkA), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(slot0, linkA); err != nil {
+			t.Fatal(err)
+		}
+		pool.NoteLinked(slot0)
+
+		// Start a second Acquire that blocks while slot0 is legitimately symlinked.
+		type res struct {
+			slot string
+			err  error
+		}
+		done := make(chan res, 1)
+		go func() {
+			waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			s, rel, err := pool.Acquire(waitCtx, "tillr/test/item-b", commit1)
+			if err == nil {
+				rel()
+			}
+			done <- res{slot: s, err: err}
+		}()
+
+		select {
+		case r := <-done:
+			t.Fatalf("Acquire returned early while symlink was still live: %+v", r)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		// Delete the lane symlink without calling Release (simulating external/dirgc removal).
+		if err := os.Remove(linkA); err != nil {
+			t.Fatalf("Remove symlink: %v", err)
+		}
+
+		select {
+		case r := <-done:
+			if r.err != nil {
+				t.Fatalf("waiting Acquire failed after symlink removal: %v", r.err)
+			}
+			if r.slot != slot0 {
+				t.Fatalf("reclaimed slot = %q, want %q", r.slot, slot0)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for claimSlot to reclaim orphaned linked slot")
+		}
+	})
+
+	t.Run("context-cancel-in-claimSlot", func(t *testing.T) {
+		t.Parallel()
+		repo, commit1 := initTestRepo(t)
+		tier2 := t.TempDir()
+
+		pool := NewWarmPool(WarmPoolConfig{
+			RepoRoot:        repo,
+			MaxSlots:        1,
+			ReclaimInterval: 20 * time.Millisecond,
+			Getenv: func(key string) string {
+				if key == detachedpool.ScratchDirEnv {
+					return tier2
+				}
+				return os.Getenv(key)
+			},
+		})
+		defer pool.DestroyIdle(context.Background())
+
+		ctx := context.Background()
+		_, rel1, err := pool.Acquire(ctx, "tillr/test/item-1", commit1)
+		if err != nil {
+			t.Fatalf("Acquire 1: %v", err)
+		}
+		defer rel1()
+
+		cancelCtx, cancel := context.WithTimeout(ctx, 60*time.Millisecond)
+		defer cancel()
+		_, _, err = pool.Acquire(cancelCtx, "tillr/test/item-2", commit1)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Acquire under full pool err = %v, want context.DeadlineExceeded", err)
+		}
+	})
 }

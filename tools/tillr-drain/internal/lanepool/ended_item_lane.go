@@ -619,6 +619,9 @@ func RemovePoolLaneDir(ctx context.Context, root, lane string, preserved map[str
 		if _, err := hooks.Git(ctx, root, "merge-base", "--is-ancestor", head, hooks.TrunkRef()); err != nil {
 			return "HEAD " + boundary.ShortSHA(head) + " is not on the trunk"
 		}
+	} else if info, lerr := os.Lstat(worktree); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		// Dangling warm-pool symlink: DeleteWorktree removes the link and releases its slot.
+		hasWorktree = true
 	}
 	dir := hooks.LaneDirPath(lane)
 	for _, sub := range []string{"scratch", "durable"} {

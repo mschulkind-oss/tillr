@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
@@ -110,7 +111,7 @@ func (l *Loop) laneWorktreeMissing(lane string) bool {
 		return false
 	}
 	_, err := os.Stat(filepath.Join(target, ".git"))
-	return errors.Is(err, os.ErrNotExist)
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func isRetainedPreservationLease(work *pendingWork, d Decision, leases []LaneLease) bool {
@@ -198,8 +199,14 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 		}
 		var out []ItemFault
 		for _, f := range faults {
-			if !lanepool.IsPreserveHoldReason(f.Reason) {
+			missingGitSettleFault := f.Reason == ReasonSettleFailed && strings.Contains(f.Detail, "has no .git")
+			if !lanepool.IsPreserveHoldReason(f.Reason) && !missingGitSettleFault {
 				continue
+			}
+			if missingGitSettleFault {
+				if w := works[f.ItemID]; w != nil && w.Candidate != nil {
+					continue
+				}
 			}
 			lane := f.LaneID
 			if lane == "" {

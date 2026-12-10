@@ -3659,7 +3659,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 		}
 	}
-	if record.State == run.StatePaused && !evaluatorNode(decision) {
+	if record.State == run.StatePaused && !evaluatorNode(decision) && !l.laneWorktreeMissing(lane) {
 		// Pausing is not settlement: even an already committed tree belongs to
 		// the continuing session until it answers. Keep pending work running.
 		prepared = true
@@ -7081,7 +7081,7 @@ func (l *Loop) resetLaneTo(ctx context.Context, lane, revision string) error {
 func (l *Loop) resetLaneToRegistryLocked(ctx context.Context, lane, revision string) error {
 	path := l.lanePath(lane)
 	if strings.HasPrefix(lane, "desk-") {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if l.laneWorktreeMissing(lane) {
 			return nil
 		}
 		if _, err := l.git(ctx, path, "reset", "--hard", revision); err != nil {
@@ -7091,7 +7091,7 @@ func (l *Loop) resetLaneToRegistryLocked(ctx context.Context, lane, revision str
 		return err
 	}
 	if !isPoolLaneName(lane) {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if l.laneWorktreeMissing(lane) {
 			return nil
 		}
 	}

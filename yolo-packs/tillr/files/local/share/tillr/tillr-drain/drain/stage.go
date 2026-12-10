@@ -1452,8 +1452,18 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 				}
 				return nil
 			} else if os.IsNotExist(rerr) {
+				var danglingTarget string
+				if raw, readErr := os.Readlink(worktree); readErr == nil && raw != "" {
+					if !filepath.IsAbs(raw) {
+						raw = filepath.Join(filepath.Dir(worktree), raw)
+					}
+					danglingTarget = filepath.Clean(raw)
+				}
 				if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
 					return Externalf("removing dangling worktree symlink %s: %v", worktree, rmErr)
+				}
+				if danglingTarget != "" && s.WarmPool.Owns(danglingTarget) {
+					s.WarmPool.Release(ctx, danglingTarget)
 				}
 				lerr = os.ErrNotExist
 			}
@@ -1467,6 +1477,7 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 				release()
 				return Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
 			}
+			s.WarmPool.NoteLinked(slotPath)
 			return nil
 		}
 	}

@@ -4407,7 +4407,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 					if err == nil {
 						err = l.restoreForkDelivery(ctx, d.LaneID, d.RunRequest.RunID)
 					}
-					if err == nil {
+					if err == nil && !l.laneWorktreeMissing(d.LaneID) {
 						err = l.resetLane(ctx, d.LaneID)
 					}
 				}
@@ -4459,7 +4459,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 					completion.outcome.err = err
 				}
 			}
-			if !evaluatorNode(work.Decision) && (rec.State == run.StatePaused || work.ResumeAfterRestart) && !quotaPaused && completion.outcome.err == nil {
+			if !evaluatorNode(work.Decision) && (rec.State == run.StatePaused || work.ResumeAfterRestart) && !quotaPaused && !l.laneWorktreeMissing(d.LaneID) && completion.outcome.err == nil {
 				reason := ""
 				if work.ResumeAfterRestart {
 					reason = work.InterruptedProvenance
