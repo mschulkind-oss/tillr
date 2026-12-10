@@ -178,6 +178,16 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeAnswerRefusesCallNotHeldWhenNoDeferredCallIsHeld",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeCallSuspendsMergesSettingsUnsetsDisableAndHandlesResolvedAndMissingTranscripts",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeFooterRunGetsNoDeliveryServer",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
@@ -191,6 +201,31 @@
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeRefusedReplayRecordsCallNotHeldWithoutMessageFallback",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeResumeDropsAnUnavailableDeferredToolAndContinues",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestClaudeResumeKeepsOtherFailuresAsTheyAre",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecAllocatesALaneWhenTheRequestNamesNone",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecEnforcesTheWallWithoutGNUTimeout",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecFaceRefusesMissingOrInvalidPauseDeclaration",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
     },
     {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecKeepsTheReservedCodesForTheFacesOwnFailures/a_bug_is_5",
@@ -213,14 +248,69 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecMigratesARunsTableThatPredatesTheItemColumn",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRefusesANegativeTimeout",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRefusesARequestThatNeedsEnvRefs",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRefusesARequestWithNoBackend",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRefusesARequestWithNoCommand",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRefusesAnAbsoluteWorkingDir",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecResumeContinuesTheSameRunAndAppendsItsLog",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRunsPlainCommandsStandalone/false-default-dir",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRunsPlainCommandsStandalone/false-shipped-dir",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRunsPlainCommandsStandalone/true-default-dir",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecRunsPlainCommandsStandalone/true-shipped-dir",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestExecUsesTheLaneTheRequestNames",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestHelpIsTheFaceSurface",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
     },
     {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestKeepGoingAnswersAnEndingThatMissesTheGoal",
@@ -263,6 +353,56 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/exit",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/journal",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/missing-tokens",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/no-usage",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/refused",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/success",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactByIDReportsMeasurements/wrong-session",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactBySessionFileAcrossWorktrees/in-flight_compact_failure_preserves_journal",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactBySessionFileAcrossWorktrees/pre-compact_failure_removes_pre-created_journal",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiCompactBySessionFileAcrossWorktrees/session-file_succeeds_from_different_pooled_worktree",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiHelperFacesHelp",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
@@ -273,9 +413,29 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiPauseAtGapAndStraggler",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiRecoveredProviderErrorIsAnOrdinaryExit",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiRunRemovesTmpDirOnNonZeroExit",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPolicyAdapterSourceAndExplicitPaths",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
     },
     {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPureGoShardSkipsTillrRunBinaryBuild",
@@ -288,6 +448,46 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestReleaseRefusesAnUnexpiredLease",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestRequestFaceAttemptFlagAndRefusal",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestRequestFaceRecordsSeatWorkflowAndNode",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestRunAgyUsesStdinInputFormat/probe",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout/agy",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout/claude",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout/muse",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout/pi",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStatusOmitsTheItemIDWhenTheRequestNamesNone",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
@@ -296,6 +496,11 @@
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestStatusReportsInterruptedAfterStandaloneSIGKILL",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestThePiAdapterAcceptsASeatAliasAndItsExtractorReadsTheReport",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
     },
     {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheReadFacesRefuseAMissingStore",
@@ -308,9 +513,44 @@
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRequestFaceRefusesWhatItCannotDerive/a_backend_that_cannot_build_a_request",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRequestFaceRefusesWhatItCannotDerive/a_backend_the_policy_does_not_carry",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRequestFaceRefusesWhatItCannotDerive/a_backend_with_no_timeout_derives_an_unbounded_request",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRequestFaceRefusesWhatItCannotDerive/a_policy_that_is_not_there",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRequestFaceRefusesWhatItCannotDerive/no_backend_named",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheRunBinaryCreatesItsOwnTables",
       "source": "trunk-proof",
       "failed_on": "06fd95fc1d7722382d11921140535c25df2e9256"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestTheSeedMaterializerWritesTheSameRowsAsTheFace",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceEndsTheGroupAndAnswers124",
+      "source": "trunk-proof",
+      "failed_on": "b2acd48343465d5af14cc137b645c56be208b85b"
     },
     {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestWallFaceForwardsTheProgramsStatus/bad_seconds",
