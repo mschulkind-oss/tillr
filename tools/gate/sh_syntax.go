@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -107,6 +108,21 @@ func arithmeticCloses(src string, from int) bool {
 	return true // unterminated: left to dash -n
 }
 
+// hasKnownNonShExtension reports whether path has an extension that is never
+// a POSIX sh script, avoiding unnecessary stat/open syscalls across the repo.
+func hasKnownNonShExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".go", ".md", ".json", ".jsonl", ".tsx", ".ts", ".js", ".jsx", ".mjs", ".cjs",
+		".txt", ".toml", ".mod", ".sum", ".sm", ".sql", ".html", ".css", ".scss",
+		".yml", ".yaml", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
+		".woff", ".woff2", ".ttf", ".eot", ".pdf", ".zip", ".tar", ".gz", ".wasm",
+		".lock", ".csv", ".tsv", ".xml", ".db", ".sqlite", ".log", ".awk",
+		".gitignore", ".gitkeep":
+		return true
+	}
+	return false
+}
+
 // shSyntaxFindings judges every tracked POSIX sh script under root. dash -n is
 // run on each script when dash is installed; the static `$((` rule always runs.
 func shSyntaxFindings(root string) ([]string, error) {
@@ -117,9 +133,14 @@ func shSyntaxFindings(root string) ([]string, error) {
 	dash, _ := exec.LookPath("dash")
 	var paths []string
 	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) > 0 {
-			paths = append(paths, string(raw))
+		if len(raw) == 0 {
+			continue
 		}
+		p := string(raw)
+		if hasKnownNonShExtension(p) {
+			continue
+		}
+		paths = append(paths, p)
 	}
 	workers := runtime.GOMAXPROCS(0)
 	if workers < 1 {
@@ -140,6 +161,8 @@ func shSyntaxFindings(root string) ([]string, error) {
 	var mu sync.Mutex
 	var findings []string
 	var firstErr error
+	var dashMu sync.Mutex
+	dashPassed := make(map[[32]byte]bool)
 
 	var wg sync.WaitGroup
 	for range workers {
@@ -158,8 +181,7 @@ func shSyntaxFindings(root string) ([]string, error) {
 				if err != nil || !info.Mode().IsRegular() {
 					continue
 				}
-				// Only a header is read for files that cannot qualify by name.
-				head, err := readHead(abs, 256)
+				data, ok, err := readScriptIfPOSIX(p, abs)
 				if err != nil {
 					mu.Lock()
 					if firstErr == nil {
@@ -169,25 +191,25 @@ func shSyntaxFindings(root string) ([]string, error) {
 					stop.Store(true)
 					return
 				}
-				if !isPOSIXShScript(p, head) {
+				if !ok {
 					continue
-				}
-				data, err := os.ReadFile(abs)
-				if err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
-					stop.Store(true)
-					return
 				}
 				for _, l := range ambiguousArithmetic(string(data)) {
 					localFindings = append(localFindings, fmt.Sprintf("sh-syntax: %s:%d: `$((` is not arithmetic; write `$( (cmd) 2>&1 )` or `$({ cmd; } 2>&1)`", p, l))
 				}
 				if dash != "" {
-					if o, err := exec.Command(dash, "-n", abs).CombinedOutput(); err != nil {
-						localFindings = append(localFindings, fmt.Sprintf("sh-syntax: %s: dash -n: %s", p, strings.TrimSpace(string(o))))
+					sum := sha256.Sum256(data)
+					dashMu.Lock()
+					cachedOK := dashPassed[sum]
+					dashMu.Unlock()
+					if !cachedOK {
+						if o, err := exec.Command(dash, "-n", abs).CombinedOutput(); err != nil {
+							localFindings = append(localFindings, fmt.Sprintf("sh-syntax: %s: dash -n: %s", p, strings.TrimSpace(string(o))))
+						} else {
+							dashMu.Lock()
+							dashPassed[sum] = true
+							dashMu.Unlock()
+						}
 					}
 				}
 			}
@@ -207,18 +229,40 @@ func shSyntaxFindings(root string) ([]string, error) {
 	return findings, nil
 }
 
-func readHead(path string, n int) ([]byte, error) {
-	f, err := os.Open(path)
+func readScriptIfPOSIX(rel, abs string) ([]byte, bool, error) {
+	if strings.HasPrefix(rel, "tools/tillr-run/backends/") && strings.HasSuffix(rel, ".sh") {
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return nil, false, err
+		}
+		return data, true, nil
+	}
+	f, err := os.Open(abs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
-	buf := make([]byte, n)
+	buf := make([]byte, 256)
 	m, err := io.ReadFull(f, buf)
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		err = nil
+	eof := err == io.EOF || err == io.ErrUnexpectedEOF
+	if err != nil && !eof {
+		return nil, false, err
 	}
-	return buf[:m], err
+	head := buf[:m]
+	if !isPOSIXShScript(rel, head) {
+		return nil, false, nil
+	}
+	if eof {
+		return head, true, nil
+	}
+	rest, err := io.ReadAll(f)
+	if err != nil {
+		return nil, false, err
+	}
+	data := make([]byte, len(head)+len(rest))
+	copy(data, head)
+	copy(data[len(head):], rest)
+	return data, true, nil
 }
 
 func cmdShSyntax(args []string) int {

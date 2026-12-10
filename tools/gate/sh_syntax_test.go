@@ -108,3 +108,53 @@ func TestShSyntaxFindingsManyAndError(t *testing.T) {
 		t.Fatal("expected error for unreadable tracked files, got nil")
 	}
 }
+
+func TestShSyntaxDuplicateBadAndNonShSkipped(t *testing.T) {
+	t.Parallel()
+	if !hasKnownNonShExtension("a/b/c.go") || !hasKnownNonShExtension("README.MD") {
+		t.Fatal("expected .go and .MD to be skipped as non-sh extensions")
+	}
+	if hasKnownNonShExtension("script.sh") || hasKnownNonShExtension("bin/noext") {
+		t.Fatal("expected .sh and extensionless files not to be skipped")
+	}
+
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	bad := "#!/bin/sh\ne=$((printf '%s\\n' foo) 2>&1)\n"
+	for _, name := range []string{"a.sh", "b.sh"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(bad), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		run("add", name)
+	}
+	got, err := shSyntaxFindings(repo)
+	if err != nil {
+		t.Fatalf("shSyntaxFindings: %v", err)
+	}
+	if len(got) < 2 {
+		t.Fatalf("expected at least 2 findings for duplicate bad scripts, got %v", got)
+	}
+	if _, err := exec.LookPath("dash"); err == nil {
+		synBad := "#!/bin/sh\nif true; then\n"
+		for _, name := range []string{"c.sh", "d.sh"} {
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(synBad), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			run("add", name)
+		}
+		got, err = shSyntaxFindings(repo)
+		if err != nil {
+			t.Fatalf("shSyntaxFindings dash: %v", err)
+		}
+		if len(got) < 4 {
+			t.Fatalf("expected findings for duplicate dash-syntax bad scripts too, got %v", got)
+		}
+	}
+}
