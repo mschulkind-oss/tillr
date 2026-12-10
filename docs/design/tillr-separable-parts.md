@@ -128,14 +128,14 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
 
 **A2. A raw `tillr item state` cannot forge or undo a finished item.** Built
 (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go)
-and `State` in [`state.go`](../../tools/tillr-item/item/state.go)): a raw write that would leave a
+and `SetStateWithReceipt` in [`state.go`](../../tools/tillr-item/item/state.go)): a raw write that would leave a
 finished state is rejected unless the charter's transitions list the move with `--reason` (and a
 valid item target when `--resolves-via` names an item); under `git-landing`, a raw move *into*
 `landed` is rejected without every criterion done (`landed-criteria-unmet`) and a landing receipt
 (`landed-receipt-missing`), and a move into `resolved-elsewhere` without `--resolves-via` is
 rejected (`resolved-pointer-missing`); under `completes: "hook"`, `tillr item state --require-verdicts`
 refuses a move into a finished state when any criterion lacks a current verdict (`criteria-unjudged`,
-called by `settleHookCompletion` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)).
+called by `CompleteItem` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)).
 
 - **Promised:** a finished item stays finished against a raw writer, and moves into finished states
   check the charter's terminal evidence.
@@ -145,7 +145,7 @@ called by `settleHookCompletion` in [`hook_completion.go`](../../tools/tillr-dra
 in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)). Every face takes `--store`,
 and a plain command runs as a leased run with an end cause on a store the drain never opened. A
 store has one dispatcher: the drain holds an item whose run it did not dispatch as
-`run-link-missing` (`retryHoldReason` in [`plan.go`](../../tools/tillr-drain/drain/plan.go)).
+`run-link-missing` (`retryHoldReason` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go)).
 
 - **Promised:** a recipe in [`SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md)
   whose every command is checked to answer `--help` and exercised end to end by
@@ -190,7 +190,7 @@ report) for callers passing `--backends-dir`.
 - **B2. Node outputs.** Built: `acceptNodeSettlementWithDelivery`
   ([`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) records name, type, sha256
   and location per accepted output and emits `drain.node-output-accepted` (`a3f0cb26`; Task `s4`),
-  served on the Observatory Item API (`readItemNodes` in
+  served on the Observatory Item API (`readItemGraphIn` in
   [`item_nodes.go`](../../tools/tillr-view/item_nodes.go)) and printed on `tillr item show`
   (`D-FQ3`). **Not promised:** that the drain's table is readable by SQL.
 - **B3. Finishing with no commit.** Built: the `no_commit` exit writes `drain.graph-completed`
@@ -281,7 +281,7 @@ A consumer may rely on these. A change to any of them is announced as
   [`finding-confirmed.json`](../../tools/tillr/examples/recorded-verdict/findings/finding-confirmed.json)
   does with `"utility": "product-qa-example"`).
 - **What `tillr run exec` sets in a run's environment**
-  (`commandEnv` in [`exec.go`](../../tools/tillr-run/run/exec.go)): `TILLR_RUN_ID`, `TILLR_ITEM_ID`,
+  (`Exec` in [`exec.go`](../../tools/tillr-run/run/exec.go)): `TILLR_RUN_ID`, `TILLR_ITEM_ID`,
   `TILLR_NODE_ID`, `TILLR_LANE_ID`, `TILLR_LOOP_STORE` (when unset), `TILLR_BACKEND`,
   `TILLR_ACCESS`, `TILLR_SEAT`, `TILLR_LANE_DIR`, `TILLR_SCRATCH_DIR`, `TILLR_OUTPUTS_DIR`,
   `TILLR_SESSION_MODE`, `TILLR_RESUME_PROMPT_FILE`, `TILLR_PAUSE_REQUEST`, `TILLR_PROGRESS_FILE`,
@@ -585,7 +585,7 @@ result.
 | R2-1. Every table created at `store init` | A reader runs before any drain has | Built |
 | R2-2. A store declared not to land | A finding never makes a commit | Built: the store records its charter, and a store whose charter is not `git-landing` skips Git, item sync and landing. [The worked example](../../tools/tillr/examples/recorded-verdict/) runs it |
 | R2-3. Finished states keep a reason, an actor and a pointer, and leaving one is an event | A repeat points at its original; new evidence reopens it | Built: leaving a finished state without a reason is refused as `transition-reason-missing`, and a pointer to an unknown item as `pointer-unknown` |
-| R2-4. Raw writes into and out of finished states closed | Nothing rewrites what already ran | Built (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go), `State` in [`state.go`](../../tools/tillr-item/item/state.go), and `--require-verdicts` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)): moves out require a declared charter transition and `--reason`; moves into `landed` require all criteria done (`landed-criteria-unmet`) and a landing receipt (`landed-receipt-missing`); moves into `resolved-elsewhere` require `--resolves-via` (`resolved-pointer-missing`); hook completion requires current verdicts (`criteria-unjudged`) |
+| R2-4. Raw writes into and out of finished states closed | Nothing rewrites what already ran | Built (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go), `SetStateWithReceipt` in [`state.go`](../../tools/tillr-item/item/state.go), and `--require-verdicts` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)): moves out require a declared charter transition and `--reason`; moves into `landed` require all criteria done (`landed-criteria-unmet`) and a landing receipt (`landed-receipt-missing`); moves into `resolved-elsewhere` require `--resolves-via` (`resolved-pointer-missing`); hook completion requires current verdicts (`criteria-unjudged`) |
 | R2-5. Command steps in workflows, with the item id passed | Replay and re-judge are commands | Built: a stage's kind is `agent`, `command` or `workflow`, and a run's environment carries `TILLR_ITEM_ID` |
 | R2-6. Runs, verdicts, decisions and state moves on the item page | One person's audit of one item | Built, except that a move between unfinished states shows no actor or reason ([R3-2](#74-further-requests)) |
 | R2-7. A detail panel the charter supplies, resolved from `body_ref` | The item carries one opaque reference; the detail lives in the consumer's store | Partly: the `detail` hook is in the contract, and no page calls it (`rg -n '"detail"' tools/tillr-view tools/tillr-drain -g '*.go'` finds only unrelated fields; [Unit 2](./tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
@@ -607,13 +607,13 @@ a person works the queue by hand, so a request that serves only unattended opera
 | R3-1. Two item kinds in one charter: per-kind states and moves, or a kind field the moves key on | High | Findings and bugs in one store, joined by edges. With one lifecycle a finding can move into a bug's state; with two stores a bug cannot point at its finding | Not built; designed in [Two item kinds, recorded decision moves, and hook handoffs](./tillr-charter-kinds-moves-and-owner-handoff.md) ([`OQ-CK1`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1)): the charter reader refuses any key it does not know, and an item's `kind` field is refused as `unknown-field` |
 | R3-2. A reason and an actor stored on a move between unfinished states that the charter marks as a decision | High | A person's decisions to report, approve or hold a bug are what an audit reads | Not built; designed in [Two item kinds, recorded decision moves, and hook handoffs](./tillr-charter-kinds-moves-and-owner-handoff.md) ([`OQ-CK2`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK2)): `--reason` or `--by` on such a move is refused as `flag-not-stored` ([`finished_receipt.go`](../../tools/tillr-item/item/finished_receipt.go)) |
 | R3-3. A charter's finished states shown as finished | Medium | How many findings are confirmed | Built: `ProjectItemState` in [`serveread.go`](../../tools/tillr-view/serveread.go) checks `item.Finished` (`TestCharterFinishedStateProjectsAsFinishedOnItemPage` in [`non_landing_test.go`](../../tools/tillr-view/non_landing_test.go)) |
-| R3-4. `item show` drops the finished-state reason and pointer once the item leaves that state | Medium | A fixed bug that recurs | Built: `State` in [`state.go`](../../tools/tillr-item/item/state.go) clears `lifecycle_reason`, `lifecycle_by` and `resolves_via` when an item transitions out of a finished state |
+| R3-4. `item show` drops the finished-state reason and pointer once the item leaves that state | Medium | A fixed bug that recurs | Built: `SetStateWithReceipt` in [`state.go`](../../tools/tillr-item/item/state.go) clears `lifecycle_reason`, `lifecycle_by` and `resolves_via` when an item transitions out of a finished state |
 | R3-5. Not-applicable spend kept apart from unreported spend | Medium | A spend audit of a run made only of commands | Built: `SpendTotals.Add` in [`spend.go`](../../tools/tillr-drain/internal/drainmodel/spend.go) and `readUsage` in [`usage.go`](../../tools/tillr-view/usage.go) ignore `spend_status == "not-applicable"` (`TestCommandNotApplicableSpendNotCountedUnrecorded` in [`non_landing_test.go`](../../tools/tillr-view/non_landing_test.go)) |
 | R3-6. `tillr drain workflow check <file>` finds the command registry when given one file | Medium | Checking workflow files before a run | Built: `workflowRoot` in [`workflow.go`](../../tools/tillr-drain/workflow.go) walks upward from `<file>`'s directory for `config/tillr/commands.json` before falling back to Git or the file's directory |
 | R3-7. `tillr view waiting` runs when the planner and the server come from the same launcher build | High | "What needs me" | Built: `checkPlannerBuild` in [`siblings.go`](../../tools/tillr-view/siblings.go) compares the source digests in both executable names (`launcherDigest(self.Executable)` and `launcherDigest(planner.Executable)`), not `planner.Digest` (the drain executable's SHA-256), pinned by `TestCheckPlannerBuild` and `TestLauncherBuildsWithNoRevisionRunWaiting` |
-| R3-8. A hook's refusal told apart from its crash | Medium | A hook is a program that can fail, and many runtimes exit 1 on an uncaught error | Built: `parseHookCompletion` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go) treats only valid JSON `{"complete": false, "reason": "..."}` on stdout (exit `0` or `1`) as a deliberate decline, and raises `complete-item-fault` on any uncaught non-zero exit without that JSON ([the hook contract](../../tools/tillr/definition/README.md#completion-and-detail-hooks)) |
+| R3-8. A hook's refusal told apart from its crash | Medium | A hook is a program that can fail, and many runtimes exit 1 on an uncaught error | Built: `RunCompleteItemHook` and `parseCompleteItemAnswer` in [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go) treat only valid JSON `{"complete": false, "reason": "..."}` on stdout (exit `0` or `1`) as a deliberate decline, and raise `complete-item-fault` on any uncaught non-zero exit without that JSON ([the hook contract](../../tools/tillr/definition/README.md#completion-and-detail-hooks)) |
 | R3-9. No agent backend policy required for a graph of command nodes only | Low | A loop that runs no agent | Built: `CommandOnlyWorkflows` in [`command.go`](../../tools/tillr-drain/drain/command.go) lets `NewLoop` run with `Policy: nil` when every workflow stage is a command (`hook_completion_test.go`) |
-| R3-10. An item's open questions shown by `item show` and on the item page | Low | A finding held on a question for the owner | Built: `ShowWithQuestions` in [`show.go`](../../tools/tillr-item/item/show.go) and `itemPayload` (`GET /api/v1/items/{id}`) in [`serve.go`](../../tools/tillr-view/serve.go) emit `questions`, `questions_source`, and `questions_state` (`questions-ok`, `questions-unknown`, `design-doc-missing`), and `ItemDetailPane` in [`ItemDetailPane.tsx`](../../tools/tillr-view/web/src/components/ItemDetailPane.tsx) renders them |
+| R3-10. An item's open questions shown by `item show` and on the item page | Low | A finding held on a question for the owner | Built: `ShowWithQuestions` in [`show.go`](../../tools/tillr-item/item/show.go) and `itemPost` (`GET /api/v1/items/{id}`) in [`serve.go`](../../tools/tillr-view/serve.go) emit `questions`, `questions_source`, and `questions_state` (`questions-ok`, `questions-unknown`, `design-doc-missing`), and `ItemDetailPane` in [`ItemDetailPane.tsx`](../../tools/tillr-view/web/src/components/ItemDetailPane.tsx) renders them |
 
 ### 7.5 The stable-surface corrections
 
@@ -663,7 +663,7 @@ charter design or is answered in the built tree:
    (`needs you` in [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)), never dropping
    the item silently, and charter-level `max_expanded_nodes` holds as `workflow-size-budget` with
    `owner` as mover ([Unit 3](./tillr-core-and-git-landing.md#85-the-unbuilt-units), `D-CG8`).
-4. **Hook exit 1 (`R3-8`).** Built in `parseHookCompletion`
+4. **Hook exit 1 (`R3-8`).** Built in `RunCompleteItemHook` and `parseCompleteItemAnswer`
    ([`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)): a deliberate decline
    writes `{"complete": false, "reason": "..."}` on stdout, whereas an uncaught exit `1` without
    that JSON object raises `complete-item-fault`.

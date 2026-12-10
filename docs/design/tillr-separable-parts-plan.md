@@ -35,7 +35,7 @@ landed:
 - **Pre-existing baseline (`P1`, `P5`, `R3-3`–`R3-10`):** `P1`
   ([`tools/tillr/examples/recorded-verdict/`](../../tools/tillr/examples/recorded-verdict/)) and
   `P5` (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go),
-  `State` in [`state.go`](../../tools/tillr-item/item/state.go), and `--require-verdicts` in
+  `SetStateWithReceipt` in [`state.go`](../../tools/tillr-item/item/state.go), and `--require-verdicts` in
   [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)) are built, along with
   `R3-3` through `R3-10` and `--root` command-registry lookup (`ResolveCommand` in
   [`workflow.go`](../../tools/tillr-drain/workflow/workflow.go)).
