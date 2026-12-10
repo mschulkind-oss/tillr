@@ -20,6 +20,7 @@ type companionResult struct {
 	closes        []designMirrorTransition
 	unchanged     []string
 	frozen        []SyncNote
+	warnings      []SyncNote
 	findings      []SyncNote
 	skipped       []string
 	ids           []string
@@ -79,7 +80,13 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		out.read++
 		plan := parseCompanionPlan(planDoc, parent, rd.byPath, &index)
 		if len(plan.findings) > 0 {
-			out.findings = append(out.findings, plan.findings...)
+			for _, f := range plan.findings {
+				if f.Rule == ruleTaskInvalid {
+					out.warnings = append(out.warnings, f)
+				} else {
+					out.findings = append(out.findings, f)
+				}
+			}
 			out.skipped = append(out.skipped, planPath)
 			continue
 		}
@@ -98,7 +105,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		for _, t := range plan.tasks {
 			id := t.payload.ItemID
 			if len(owners[id]) > 1 || declared[id] {
-				out.findings = append(out.findings, SyncNote{File: plan.path, Heading: t.heading, Line: t.line, ItemID: id, Rule: ruleTaskInvalid,
+				out.warnings = append(out.warnings, SyncNote{File: plan.path, Heading: t.heading, Line: t.line, ItemID: id, Rule: ruleTaskInvalid,
 					Message: fmt.Sprintf("item %q is declared more than once (%s)", id, strings.Join(owners[id], ", "))})
 				bad[plan.path] = true
 			}
@@ -128,7 +135,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 					if _, ok := held[blocker]; ok {
 						continue
 					}
-					out.findings = append(out.findings, SyncNote{File: plan.path, Heading: t.heading, Line: t.line, ItemID: t.payload.ItemID, Rule: ruleTaskInvalid,
+					out.warnings = append(out.warnings, SyncNote{File: plan.path, Heading: t.heading, Line: t.line, ItemID: t.payload.ItemID, Rule: ruleTaskInvalid,
 						Message: fmt.Sprintf("After names %q, which no plan task declares and the store does not hold", blocker)})
 					bad[plan.path], changed = true, true
 				}

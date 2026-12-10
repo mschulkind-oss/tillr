@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -135,9 +136,10 @@ func graduationCandidates(rd routedDesigns, in SyncInput) []string {
 	}
 	scoped := len(in.Roadmaps) > 0 || in.Partial
 	if !scoped {
+		designDirs := effectiveDesignDirs(in)
 		for _, doc := range in.Documents {
 			p := doc.Path
-			if seen[p] || !strings.HasPrefix(p, "docs/") {
+			if seen[p] || (!strings.HasPrefix(p, "docs/") && !inDesignDir(p, designDirs)) {
 				continue
 			}
 			if isRoadmap(p) || isRoadmap(p, in.Roadmaps) {
@@ -254,22 +256,7 @@ func effectiveDesignDirs(in SyncInput) []string {
 }
 
 func inDesignDir(target string, dirs []string) bool {
-	target = path.Clean(filepath.ToSlash(target))
-	for _, d := range dirs {
-		d = strings.TrimSpace(filepath.ToSlash(d))
-		if d == "" {
-			continue
-		}
-		d = path.Clean(d)
-		if d == "." {
-			continue
-		}
-		prefix := strings.TrimSuffix(d, "/") + "/"
-		if strings.HasPrefix(target, prefix) {
-			return true
-		}
-	}
-	return false
+	return docshare.InDesignDir(target, dirs)
 }
 
 func isPlanningActionsNone(content []byte) bool {
@@ -363,7 +350,7 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 					continue
 				}
 				target := roadmapLink(rm.Path, m[1])
-				if target == "" || !strings.HasPrefix(target, "docs/") {
+				if target == "" || (!strings.HasPrefix(target, "docs/") && !inDesignDir(target, designDirs)) {
 					continue
 				}
 				if isRoadmap(target) || isRoadmap(target, in.Roadmaps) {

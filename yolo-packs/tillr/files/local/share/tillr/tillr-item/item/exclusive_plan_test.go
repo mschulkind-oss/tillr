@@ -64,10 +64,13 @@ func TestCompanionPlanSyncPersistsAndValidatesExclusive(t *testing.T) {
 		t.Fatalf("exclusive after flip = %q, want 0", got)
 	}
 
-	// Invalid Exclusive value is rejected by companion-plan validation.
+	// Invalid Exclusive value emits a non-fatal plan-task-invalid warning and skips the plan.
 	docs[2] = doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", strings.Replace(tasksWithExclusive, "true", "maybe", 1)))
 	bad := syncWithIndex(t, s, idx, syncAt.Add(3*time.Minute), docs...)
-	if len(bad.Findings) == 0 || !strings.Contains(bad.Findings[0].Message, "Exclusive must be true or false") {
-		t.Fatalf("invalid Exclusive findings = %+v, want 'Exclusive must be true or false'", bad.Findings)
+	if len(bad.Findings) != 0 {
+		t.Fatalf("invalid Exclusive findings = %+v, want empty (non-fatal warning)", bad.Findings)
+	}
+	if len(bad.Warnings) == 0 || bad.Warnings[0].Rule != "plan-task-invalid" || !strings.Contains(bad.Warnings[0].Message, "Exclusive must be true or false") {
+		t.Fatalf("invalid Exclusive warnings = %+v, want plan-task-invalid 'Exclusive must be true or false'", bad.Warnings)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -168,8 +169,97 @@ func (e SubdirectoryError) Error() string {
 	return fmt.Sprintf("--root %s is the subdirectory %s of a repository, not its top level", e.Root, e.Prefix)
 }
 
-// TrackedPaths lists tracked Markdown paths without opening their contents.
+// InDesignDir reports whether target (a repo-relative slash path) lives inside
+// any directory or glob pattern in dirs (e.g. "docs/design", "tools/*/docs/design",
+// "tools/**/docs/design").
+func InDesignDir(target string, dirs []string) bool {
+	target = path.Clean(filepath.ToSlash(target))
+	for _, d := range dirs {
+		d = strings.TrimSpace(filepath.ToSlash(d))
+		if d == "" {
+			continue
+		}
+		d = strings.TrimSuffix(path.Clean(d), "/")
+		if d == "" || d == "." || d == "/" {
+			continue
+		}
+		if !strings.ContainsAny(d, "*?[") {
+			if strings.HasPrefix(target, d+"/") {
+				return true
+			}
+			continue
+		}
+		dir := path.Dir(target)
+		for dir != "." && dir != "/" && dir != "" {
+			if matchDirGlob(d, dir) {
+				return true
+			}
+			next := path.Dir(dir)
+			if next == dir {
+				break
+			}
+			dir = next
+		}
+	}
+	return false
+}
+
+func matchDirGlob(pattern, dir string) bool {
+	return matchSegments(strings.Split(pattern, "/"), strings.Split(dir, "/"))
+}
+
+func matchSegments(pat, segs []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			pat = pat[1:]
+			if len(pat) == 0 {
+				return true
+			}
+			for i := 0; i <= len(segs); i++ {
+				if matchSegments(pat, segs[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(segs) == 0 {
+			return false
+		}
+		ok, err := path.Match(pat[0], segs[0])
+		if err != nil || !ok {
+			return false
+		}
+		pat = pat[1:]
+		segs = segs[1:]
+	}
+	return len(segs) == 0
+}
+
+func hasOutsideDocsDir(dirs []string) bool {
+	for _, d := range dirs {
+		d = strings.TrimSpace(filepath.ToSlash(d))
+		if d == "" {
+			continue
+		}
+		d = strings.TrimSuffix(path.Clean(d), "/")
+		if d == "" || d == "." || d == "/" {
+			continue
+		}
+		if d != "docs" && !strings.HasPrefix(d, "docs/") {
+			return true
+		}
+	}
+	return false
+}
+
+// TrackedPaths lists tracked Markdown paths under docs/ without opening their contents.
 func TrackedPaths(root string) ([]string, error) {
+	return TrackedPathsForDirs(root, nil)
+}
+
+// TrackedPathsForDirs lists tracked Markdown paths under docs/ and any configured
+// extraDirs (plain directories or glob patterns such as "tools/*/docs/design").
+func TrackedPathsForDirs(root string, extraDirs []string) ([]string, error) {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		probe := exec.Command("git", "-C", root, "rev-parse", "--show-prefix")
 		var stderr bytes.Buffer
@@ -182,7 +272,13 @@ func TrackedPaths(root string) ([]string, error) {
 			return nil, SubdirectoryError{root, p}
 		}
 	}
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "docs")
+	outside := hasOutsideDocsDir(extraDirs)
+	var cmd *exec.Cmd
+	if outside {
+		cmd = exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.md")
+	} else {
+		cmd = exec.Command("git", "-C", root, "ls-files", "-z", "--", "docs")
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -191,7 +287,10 @@ func TrackedPaths(root string) ([]string, error) {
 	}
 	paths := []string{}
 	for _, name := range strings.Split(string(out), "\x00") {
-		if strings.HasPrefix(name, "docs/") && strings.HasSuffix(name, ".md") {
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		if strings.HasPrefix(name, "docs/") || (outside && InDesignDir(name, extraDirs)) {
 			paths = append(paths, name)
 		}
 	}
@@ -200,12 +299,18 @@ func TrackedPaths(root string) ([]string, error) {
 }
 
 func ReadTracked(root string) ([]Document, error) {
-	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-		if _, derr := os.Stat(filepath.Join(root, "docs")); errors.Is(derr, os.ErrNotExist) {
-			return []Document{}, nil
+	return ReadTrackedForDirs(root, nil)
+}
+
+func ReadTrackedForDirs(root string, extraDirs []string) ([]Document, error) {
+	if !hasOutsideDocsDir(extraDirs) {
+		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+			if _, derr := os.Stat(filepath.Join(root, "docs")); errors.Is(derr, os.ErrNotExist) {
+				return []Document{}, nil
+			}
 		}
 	}
-	paths, err := TrackedPaths(root)
+	paths, err := TrackedPathsForDirs(root, extraDirs)
 	if err != nil {
 		return nil, err
 	}

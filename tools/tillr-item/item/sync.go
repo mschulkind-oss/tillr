@@ -176,12 +176,19 @@ type syncBlock struct {
 	proseParagraph bool
 }
 
-// ReadSyncDocuments answers the Markdown files git tracks under <root>/docs/, read from the
-// working tree. Tracked is the rule because an untracked draft is not a shared document: a
-// block in it would enter one developer's store and no one else's. A tracked file deleted
-// from the working tree is skipped, since there is nothing to read.
+// ReadSyncDocuments answers the Markdown files git tracks under <root>/docs/ and any
+// [sync] design_dirs configured in <root>/.tillr.toml, read from the working tree. Tracked
+// is the rule because an untracked draft is not a shared document: a block in it would enter
+// one developer's store and no one else's. A tracked file deleted from the working tree is
+// skipped, since there is nothing to read.
 func ReadSyncDocuments(root string) ([]SyncDocument, error) {
-	docs, err := docshare.ReadTracked(root)
+	var designDirs []string
+	if root != "" {
+		if cfg, err := settings.Read(root); err == nil {
+			designDirs = cfg.Sync.EffectiveDesignDirs()
+		}
+	}
+	docs, err := docshare.ReadTrackedForDirs(root, designDirs)
 	if err != nil {
 		var subdir docshare.SubdirectoryError
 		if errors.As(err, &subdir) {
@@ -877,6 +884,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			designMirror.unchanged = append(designMirror.unchanged, companion.unchanged...)
 			designMirror.parkedIDs = append(designMirror.parkedIDs, companion.parked...)
 			designMirror.unparkedIDs = append(designMirror.unparkedIDs, companion.unparked...)
+			report.Warnings = append(report.Warnings, companion.warnings...)
 			report.Findings = append(report.Findings, companion.findings...)
 			report.Frozen = append(report.Frozen, companion.frozen...)
 			report.SkippedFiles = append(report.SkippedFiles, companion.skipped...)

@@ -56,6 +56,11 @@ type syncRecord struct {
 			File string `json:"file"`
 			Rule string `json:"rule"`
 		} `json:"findings"`
+		Warnings []struct {
+			File    string `json:"file"`
+			Rule    string `json:"rule"`
+			Message string `json:"message"`
+		} `json:"warnings"`
 		UnsharedOpen   int `json:"unshared_open"`
 		StaleDocBlocks int `json:"stale_doc_blocks"`
 	} `json:"payload"`
@@ -426,5 +431,169 @@ func TestSyncFaceQueuesDisabledTestRepairs(t *testing.T) {
 	rec2 := decodeSync(t, []byte(out2))
 	if len(rec2.Payload.Created) != 0 || rec2.Payload.UnsharedOpen != 0 {
 		t.Fatalf("second sync created=%v unshared_open=%d, want empty and 0", rec2.Payload.Created, rec2.Payload.UnsharedOpen)
+	}
+}
+
+func TestSyncDesignDirsMonorepo(t *testing.T) {
+	t.Run("glob-and-root-design-dirs", func(t *testing.T) {
+		repo := syncRepo(t, map[string]string{
+			".tillr.toml": "[sync]\ndesign_dirs = [\"docs/design\", \"tools/*/docs/design\"]\n",
+			"docs/roadmap.md": "# Roadmap\n" +
+				"- [Root](design/root.md)\n" +
+				"- [Alpha](../tools/alpha/docs/design/alpha.md)\n" +
+				"- [Beta Sub](../tools/beta/docs/design/sub/beta.md)\n",
+			"docs/design/root.md": "# Root Design\n",
+			"tools/alpha/docs/design/alpha.md": "# Alpha Design\n\n" +
+				"### Alpha block\n" +
+				"<!-- tillr: item id=\"item-alpha-block\" paths=\"tools/alpha/\" -->\n\n" +
+				"- **c1:** Alpha works.\n",
+			"tools/beta/docs/design/sub/beta.md": "# Beta Design\n",
+			"tools/alpha/notes.md": "### Unscanned\n" +
+				"<!-- tillr: item id=\"item-unscanned\" paths=\"tools/alpha/\" -->\n\n" +
+				"- **c1:** Should not be scanned.\n",
+		})
+		db := filepath.Join(scratch(t, "sync-design-dirs-glob"), "state.db")
+		code, out := run(t, "sync", "--store", db, "--root", repo, "--json")
+		if code != 0 {
+			t.Fatalf("sync exited %d: %s", code, out)
+		}
+		rec := decodeSync(t, []byte(out))
+		created := map[string]bool{}
+		for _, id := range rec.Payload.Created {
+			created[id] = true
+		}
+		for _, want := range []string{
+			"item-alpha-block",
+			"item-design-design-root",
+			"item-design-tools-beta-docs-design-sub-beta",
+		} {
+			if !created[want] {
+				t.Fatalf("missing expected created item %q in %v", want, rec.Payload.Created)
+			}
+		}
+		if created["item-unscanned"] {
+			t.Fatalf("unconfigured file outside design_dirs was scanned: %v", rec.Payload.Created)
+		}
+	})
+
+	t.Run("explicit-subdir-without-root-docs", func(t *testing.T) {
+		repo := scratch(t, "sync-repo-no-root-docs")
+		gitIn := func(args ...string) {
+			cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		gitIn("init", "-q", "-b", "main")
+		files := map[string]string{
+			".tillr.toml": "[sync]\ndesign_dirs = [\"tools/alpha/docs/design\"]\n",
+			"tools/alpha/docs/design/only.md": "### Only block\n" +
+				"<!-- tillr: item id=\"item-only-tool\" paths=\"tools/alpha/\" -->\n\n" +
+				"- **c1:** Works without root docs/.\n",
+			"tools/beta/docs/design/other.md": "### Other block\n" +
+				"<!-- tillr: item id=\"item-other-tool\" paths=\"tools/beta/\" -->\n\n" +
+				"- **c1:** Not in configured design_dirs.\n",
+		}
+		for name, content := range files {
+			full := filepath.Join(repo, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gitIn("add", ".")
+		gitIn("commit", "-q", "-m", "fixture")
+		db := filepath.Join(scratch(t, "sync-design-dirs-no-root"), "state.db")
+		code, out := run(t, "sync", "--store", db, "--root", repo, "--json")
+		if code != 0 {
+			t.Fatalf("sync exited %d: %s", code, out)
+		}
+		rec := decodeSync(t, []byte(out))
+		if len(rec.Payload.Created) != 1 || rec.Payload.Created[0] != "item-only-tool" {
+			t.Fatalf("created = %v, want [item-only-tool]", rec.Payload.Created)
+		}
+	})
+
+	t.Run("default-unset-preserves-docs-only-scanning", func(t *testing.T) {
+		repo := syncRepo(t, map[string]string{
+			"docs/design/root.md": "### Root block\n" +
+				"<!-- tillr: item id=\"item-root-only\" paths=\"docs/\" -->\n\n" +
+				"- **c1:** Root works.\n",
+			"tools/alpha/docs/design/alpha.md": "### Alpha block\n" +
+				"<!-- tillr: item id=\"item-alpha-ignored\" paths=\"tools/alpha/\" -->\n\n" +
+				"- **c1:** Should be ignored when design_dirs is unset.\n",
+		})
+		db := filepath.Join(scratch(t, "sync-design-dirs-default"), "state.db")
+		code, out := run(t, "sync", "--store", db, "--root", repo, "--json")
+		if code != 0 {
+			t.Fatalf("sync exited %d: %s", code, out)
+		}
+		rec := decodeSync(t, []byte(out))
+		if len(rec.Payload.Created) != 1 || rec.Payload.Created[0] != "item-root-only" {
+			t.Fatalf("created = %v, want [item-root-only]", rec.Payload.Created)
+		}
+	})
+}
+
+func TestSyncLegacyPlanTaskInvalidWarningContinues(t *testing.T) {
+	repo := syncRepo(t, map[string]string{
+		"docs/roadmap.md": "# Roadmap\n" +
+			"- [Legacy](design/legacy.md)\n" +
+			"- [Good](design/good.md)\n",
+		"docs/design/legacy.md": "---\ntitle: Legacy\nstage: DECIDED\n---\n# Legacy\n",
+		// Legacy plan missing planning-actions: none and missing criteria -> plan-task-invalid.
+		"docs/design/legacy-plan.md": "---\ntitle: Legacy Plan\nstage: DECIDED\ndepends-on:\n  - legacy.md\n---\n# Legacy Plan\n\n## Tasks\n\n### Task t1: Broken legacy task\n- **After:** none\n- **Seat:** build\n",
+		"docs/design/good.md":        "---\ntitle: Good\nstage: DECIDED\n---\n# Good\n",
+		"docs/design/good-plan.md":   "---\ntitle: Good Plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - good.md\n---\n# Good Plan\n\n## Tasks\n\n### Task t1: Valid task\n- **After:** none\n- **Seat:** build\n- **Criteria:**\n  - **c1:** Valid task works.\n",
+		"docs/other.md": "### Valid inline block\n" +
+			"<!-- tillr: item id=\"item-valid-inline\" paths=\"docs/\" -->\n\n" +
+			"- **c1:** Inline block syncs despite legacy plan warning.\n",
+	})
+
+	db := filepath.Join(scratch(t, "sync-legacy-plan-warning"), "state.db")
+	code, out := run(t, "sync", "--store", db, "--root", repo, "--json")
+	if code != 0 {
+		t.Fatalf("sync with legacy plan-task-invalid exited %d, want 0:\n%s", code, out)
+	}
+	rec := decodeSync(t, []byte(out))
+	if len(rec.Payload.Findings) != 0 {
+		t.Fatalf("findings = %+v, want empty (plan-task-invalid must be non-fatal warning)", rec.Payload.Findings)
+	}
+	hasWarning := false
+	for _, w := range rec.Payload.Warnings {
+		if w.Rule == "plan-task-invalid" && w.File == "docs/design/legacy-plan.md" {
+			hasWarning = true
+		}
+	}
+	if !hasWarning {
+		t.Fatalf("warnings = %+v, want structured plan-task-invalid warning for docs/design/legacy-plan.md", rec.Payload.Warnings)
+	}
+	created := map[string]bool{}
+	for _, id := range rec.Payload.Created {
+		created[id] = true
+	}
+	if !created["item-good-t1"] || !created["item-valid-inline"] {
+		t.Fatalf("valid files were not synced: created = %v", rec.Payload.Created)
+	}
+	if created["item-legacy-t1"] {
+		t.Fatalf("invalid legacy plan task should be skipped, but created = %v", rec.Payload.Created)
+	}
+
+	// Text mode also exits 0 and prints the structured warning line.
+	codeText, textOut := run(t, "sync", "--store", db, "--root", repo)
+	if codeText != 0 {
+		t.Fatalf("text sync exited %d, want 0:\n%s", codeText, textOut)
+	}
+	if !strings.Contains(string(textOut), "warning: docs/design/legacy-plan.md:") || !strings.Contains(string(textOut), "plan-task-invalid:") {
+		t.Fatalf("text output missing structured plan-task-invalid warning:\n%s", textOut)
+	}
+
+	// Genuine I/O / git failure still exits non-zero (ExitExternal = 4).
+	notARepo := t.TempDir()
+	codeErr, errOut := run(t, "sync", "--store", db, "--root", notARepo)
+	if codeErr != 4 {
+		t.Fatalf("non-git root exited %d, want 4:\n%s", codeErr, errOut)
 	}
 }

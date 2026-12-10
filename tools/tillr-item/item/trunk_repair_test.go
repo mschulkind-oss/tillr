@@ -155,7 +155,10 @@ func TestCompanionPlanSyncPersistsAndValidatesTrunkRepair(t *testing.T) {
 
 	docs[2] = doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", strings.Replace(tasksWithRepair, "true", "maybe", 1)))
 	bad := syncWithIndex(t, s, idx, syncAt.Add(2*time.Minute), docs...)
-	if len(bad.Findings) == 0 || !strings.Contains(bad.Findings[0].Message, "TrunkRepair must be true or false") {
-		t.Fatalf("invalid TrunkRepair findings = %+v, want 'TrunkRepair must be true or false'", bad.Findings)
+	if len(bad.Findings) != 0 {
+		t.Fatalf("invalid TrunkRepair findings = %+v, want empty (non-fatal warning)", bad.Findings)
+	}
+	if len(bad.Warnings) == 0 || bad.Warnings[0].Rule != "plan-task-invalid" || !strings.Contains(bad.Warnings[0].Message, "TrunkRepair must be true or false") {
+		t.Fatalf("invalid TrunkRepair warnings = %+v, want plan-task-invalid 'TrunkRepair must be true or false'", bad.Warnings)
 	}
 }

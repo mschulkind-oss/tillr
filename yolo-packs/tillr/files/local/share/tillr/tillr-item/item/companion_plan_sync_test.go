@@ -192,25 +192,40 @@ func TestCompanionPlanSyncRefusesInvalidPlans(t *testing.T) {
 			}
 			s := syncStore(t)
 			report := syncWithIndex(t, s, idx, syncAt, docs...)
-			found := false
-			for _, f := range report.Findings {
-				if f.Rule == c.rule && f.File == "docs/design/foo-plan.md" {
-					found = true
+			if c.rule == "plan-task-invalid" {
+				if len(report.Findings) != 0 {
+					t.Fatalf("plan-task-invalid must be non-fatal warning, got findings %+v", report.Findings)
 				}
-			}
-			if !found {
-				t.Fatalf("want a %s finding, got %+v", c.rule, report.Findings)
+				found := false
+				for _, w := range report.Warnings {
+					if w.Rule == c.rule && w.File == "docs/design/foo-plan.md" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("want a %s warning, got %+v", c.rule, report.Warnings)
+				}
+			} else {
+				found := false
+				for _, f := range report.Findings {
+					if f.Rule == c.rule && f.File == "docs/design/foo-plan.md" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("want a %s finding, got %+v", c.rule, report.Findings)
+				}
 			}
 			if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-foo-%'`); n != 0 {
 				t.Fatalf("invalid plan wrote %d pieces", n)
 			}
-			// A dry run reports the same finding and writes nothing.
+			// A dry run reports the same findings/warnings and writes nothing.
 			dry, err := item.Sync(context.Background(), nil, nil, item.SyncInput{Documents: docs, Index: idx, At: syncAt})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !dry.DryRun || len(dry.Findings) != len(report.Findings) {
-				t.Fatalf("dry run findings = %+v, want %+v", dry.Findings, report.Findings)
+			if !dry.DryRun || len(dry.Findings) != len(report.Findings) || len(dry.Warnings) != len(report.Warnings) {
+				t.Fatalf("dry run findings=%+v warnings=%+v, want findings=%+v warnings=%+v", dry.Findings, dry.Warnings, report.Findings, report.Warnings)
 			}
 		})
 	}

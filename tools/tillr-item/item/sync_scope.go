@@ -23,18 +23,25 @@ import (
 // docs/**/*.md files when scoped so out-of-scope blocks can be reported as skipped.
 // Paths are repository-relative; explicit roadmaps need not be named roadmap.md.
 func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []string, error) {
-	if len(roadmaps) == 0 && root != "" {
+	var designDirs []string
+	if root != "" {
 		cfg, err := settings.Read(root)
 		if err != nil {
-			return nil, nil, Usagef("%s", err)
+			if len(roadmaps) == 0 {
+				return nil, nil, Usagef("%s", err)
+			}
+		} else {
+			designDirs = cfg.Sync.EffectiveDesignDirs()
+			if len(roadmaps) == 0 {
+				roadmaps = cfg.Sync.Roadmaps
+			}
 		}
-		roadmaps = cfg.Sync.Roadmaps
 	}
 	if len(roadmaps) == 0 {
 		docs, err := ReadSyncDocuments(root)
 		return docs, nil, err
 	}
-	paths, err := docshare.TrackedPaths(root)
+	paths, err := docshare.TrackedPathsForDirs(root, designDirs)
 	if err != nil {
 		var subdir docshare.SubdirectoryError
 		if errors.As(err, &subdir) {
@@ -53,10 +60,10 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 		if filepath.IsAbs(given) || p == "." || p == ".." || strings.HasPrefix(p, "../") || !strings.HasSuffix(p, ".md") {
 			return nil, nil, Usagef("--roadmap %q must name a tracked Markdown file", given)
 		}
-		if strings.HasPrefix(p, "docs/") {
-			if !tracked[p] {
-				return nil, nil, Usagef("--roadmap %q must name a tracked Markdown file", given)
-			}
+		if tracked[p] {
+			// Already verified as tracked in docs/ or configured design_dirs.
+		} else if strings.HasPrefix(p, "docs/") {
+			return nil, nil, Usagef("--roadmap %q must name a tracked Markdown file", given)
 		} else {
 			ok, err := isTrackedFile(root, p)
 			if err != nil {
@@ -132,7 +139,7 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 		docs = append(docs, SyncDocument{Path: p, Content: content})
 	}
 	for _, p := range selected {
-		if !strings.HasPrefix(p, "docs/") {
+		if !tracked[p] {
 			docs = append(docs, SyncDocument{Path: p, Content: readByPath[p]})
 		}
 	}

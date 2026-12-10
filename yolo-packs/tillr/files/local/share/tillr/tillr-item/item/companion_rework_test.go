@@ -159,12 +159,15 @@ func TestCompanionPlanRefusesCancelledMarkerWithoutReference(t *testing.T) {
 			idx := companionIndex(map[string]string{"docs/design/foo.md": "DESIGN", "docs/design/foo-plan.md": "DECIDED"})
 			plan := strings.Replace(reconcileBeforeTasks, "- **Criteria:**\n  - **c1:** The hook exists.", marker+"- **Criteria:**\n  - **c1:** The hook exists.", 1)
 			report := syncWithIndex(t, s, idx, syncAt, doc("docs/roadmap.md", companionRoadmap), doc("docs/design/foo.md", companionDesign), doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", plan)))
+			if len(report.Findings) != 0 {
+				t.Fatalf("expected non-fatal warning, got findings: %+v", report.Findings)
+			}
 			found := false
-			for _, f := range report.Findings {
-				found = found || f.Rule == "plan-task-invalid" && strings.Contains(f.Message, "Cancelled by ruling")
+			for _, w := range report.Warnings {
+				found = found || w.Rule == "plan-task-invalid" && strings.Contains(w.Message, "Cancelled by ruling")
 			}
 			if !found {
-				t.Fatalf("findings: %+v", report.Findings)
+				t.Fatalf("warnings: %+v", report.Warnings)
 			}
 			if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-foo-%'`); n != 0 {
 				t.Fatalf("invalid plan wrote %d pieces", n)
