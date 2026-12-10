@@ -1115,3 +1115,132 @@ func TestWarmPoolCrossPoolInstanceExclusivity(t *testing.T) {
 		t.Fatalf("slot lock metadata = %q, want pid=%d", string(meta), os.Getpid())
 	}
 }
+
+func TestWarmPoolMissingGitNeverMutatesPrimaryRepo(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	commit2 := commitLockfileChange(t, repo, `{"lockfileVersion":3,"v":2}`)
+
+	untrackedPath := filepath.Join(repo, "untracked-primary.txt")
+	const untrackedBody = "primary repo untracked file must survive\n"
+	if err := os.WriteFile(untrackedPath, []byte(untrackedBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	itemsRoot := filepath.Join(repo, ".tillr", "items")
+	if err := os.MkdirAll(itemsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:      repo,
+		LaneRoot:      itemsRoot,
+		MaxSlots:      2,
+		PreservePaths: []string{"node_modules"},
+		Getenv:        func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	slot0 := filepath.Join(pool.Tier2Root(), "slot-0")
+	if !strings.HasPrefix(canonicalSlotPath(slot0), canonicalSlotPath(repo)+string(filepath.Separator)) {
+		t.Fatalf("slot0 %q must be nested inside primary repo %q", slot0, repo)
+	}
+
+	assertPrimaryIntact := func(t *testing.T, phase string) {
+		t.Helper()
+		headOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: rev-parse HEAD: %v\n%s", phase, err, headOut)
+		}
+		if got := strings.TrimSpace(string(headOut)); got != commit2 {
+			t.Fatalf("%s: primary repo HEAD changed to %s, want %s", phase, got, commit2)
+		}
+		branchOut, err := exec.Command("git", "-C", repo, "symbolic-ref", "--short", "HEAD").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: symbolic-ref HEAD: %v\n%s", phase, err, branchOut)
+		}
+		if got := strings.TrimSpace(string(branchOut)); got != "main" {
+			t.Fatalf("%s: primary repo branch changed to %q, want %q", phase, got, "main")
+		}
+		gotUntracked, err := os.ReadFile(untrackedPath)
+		if err != nil {
+			t.Fatalf("%s: primary repo untracked file lost: %v", phase, err)
+		}
+		if string(gotUntracked) != untrackedBody {
+			t.Fatalf("%s: primary repo untracked file = %q, want %q", phase, string(gotUntracked), untrackedBody)
+		}
+	}
+
+	ctx := context.Background()
+
+	// 1. Broken slot directory nested inside primary repo with no .git file.
+	if err := os.MkdirAll(slot0, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.slotGitOutput(ctx, slot0, "rev-parse", "--show-toplevel"); err == nil {
+		t.Fatalf("slotGitOutput on missing-.git slot unexpectedly succeeded (GIT_CEILING_DIRECTORIES failed to stop ascent)")
+	}
+	if err := pool.resetSlotInPlace(ctx, slot0, "tillr/test/reset-broken", commit1); err == nil {
+		t.Fatalf("resetSlotInPlace on missing-.git slot unexpectedly succeeded")
+	}
+	assertPrimaryIntact(t, "after resetSlotInPlace on missing .git")
+
+	if err := SelectiveClean(ctx, slot0, []string{"node_modules"}, nil); err == nil {
+		t.Fatalf("SelectiveClean on missing-.git slot unexpectedly succeeded")
+	}
+	assertPrimaryIntact(t, "after SelectiveClean on missing .git")
+
+	// 2. Crafted .git file pointing directly at the primary repository's .git dir.
+	if err := os.WriteFile(filepath.Join(slot0, ".git"), []byte("gitdir: "+filepath.Join(repo, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.resetSlotInPlace(ctx, slot0, "tillr/test/reset-crafted", commit1); err == nil {
+		t.Fatalf("resetSlotInPlace on primary-pointing .git file unexpectedly succeeded")
+	}
+	assertPrimaryIntact(t, "after resetSlotInPlace on primary-pointing .git")
+
+	if err := SelectiveClean(ctx, slot0, []string{"node_modules"}, nil); err == nil {
+		t.Fatalf("SelectiveClean on primary-pointing .git file unexpectedly succeeded")
+	}
+	assertPrimaryIntact(t, "after SelectiveClean on primary-pointing .git")
+
+	// 3. Primary repo root itself must also be refused by SelectiveClean.
+	if err := SelectiveClean(ctx, repo, []string{"node_modules"}, nil); err == nil {
+		t.Fatalf("SelectiveClean on primary repo root unexpectedly succeeded")
+	}
+	assertPrimaryIntact(t, "after SelectiveClean on primary repo root")
+
+	// 4. Acquire on the broken slot (no .git file) must cleanly recreate it
+	// without mutating the primary repo.
+	if err := os.Remove(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	acquiredSlot, release, err := pool.Acquire(ctx, "tillr/test/recover-acquire", commit1)
+	if err != nil {
+		t.Fatalf("Acquire over broken slot: %v", err)
+	}
+	assertPrimaryIntact(t, "after Acquire over broken slot")
+	if _, err := verifyLinkedWorktree(ctx, acquiredSlot, repo, nil); err != nil {
+		t.Fatalf("acquired slot %q failed linked worktree verification: %v", acquiredSlot, err)
+	}
+
+	// 5. Removing .git while leased and calling ReuseSlot must cleanly recreate
+	// the slot without touching the primary repo.
+	if err := os.Remove(filepath.Join(acquiredSlot, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.ReuseSlot(ctx, acquiredSlot, "tillr/test/recover-reuse", commit1); err != nil {
+		t.Fatalf("ReuseSlot over broken slot: %v", err)
+	}
+	assertPrimaryIntact(t, "after ReuseSlot over broken slot")
+	if _, err := verifyLinkedWorktree(ctx, acquiredSlot, repo, nil); err != nil {
+		t.Fatalf("reused slot %q failed linked worktree verification: %v", acquiredSlot, err)
+	}
+
+	// 6. Removing .git before Release must not detach or mutate the primary repo.
+	if err := os.Remove(filepath.Join(acquiredSlot, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	assertPrimaryIntact(t, "after Release on missing .git")
+}
