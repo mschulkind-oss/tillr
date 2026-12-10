@@ -84,7 +84,7 @@ func run(args []string) int {
 		return usagef("a face is required: %s", faceList)
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-store: %s\nRun `tillr-store <face> --help` for one face's flags.\n", faceList)
+		fmt.Print(mainHelp)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -664,8 +664,36 @@ func newID() string {
 }
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
-// so the refusal, the unknown-face line and `--help` cannot disagree.
+// so the refusal and the unknown-face line cannot disagree.
 const faceList = "init, definition, seed, check, recover, checkpoint, compact, adjudicate, inventory, events or trials"
+
+const mainHelp = `tillr-store — create, verify, and inspect a tillr SQLite store
+
+Usage:
+  tillr-store <face> [flags]
+  tillr-store --version
+
+Daily commands (in task order):
+  init        create a store and initialize its schema
+  seed        import a record bundle into a fixture store
+  check       verify store invariants and report counts and WAL size
+  inventory   summarize store files, tables, and refs read-only
+  checkpoint  flush the SQLite WAL into the database file
+  events      export raw event envelopes from a cursor
+
+All faces:
+  init, definition, seed, check, recover, checkpoint, compact, adjudicate,
+  inventory, events, trials
+
+Examples:
+  tillr-store init --store .tillr/state.db
+  tillr-store check --store .tillr/state.db
+  tillr-store events --store .tillr/state.db --since 0 --output events.json
+
+More help:
+  Run ` + "`tillr-store <face> --help`" + ` for one face's flags.
+  See tools/tillr-store/README.md for state invariants and detailed behavior.
+`
 
 // helpExit is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

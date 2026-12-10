@@ -486,16 +486,41 @@ func TestEventsRefusesToWriteOverItsOwnStore(t *testing.T) {
 // on stdout and both exit 0. A prosa flag table is what this surface exists to replace, so
 // `--help` returning a usage error would make the documents cite a page that is not there.
 func TestHelpIsTheFaceSurface(t *testing.T) {
-	code, out := run(t, "--help")
-	if code != 0 {
-		t.Fatalf("--help exited %d, want 0: %s", code, out)
-	}
-	for _, face := range []string{"init", "seed", "check", "events", "checkpoint"} {
-		if !strings.Contains(string(out), face) {
-			t.Errorf("--help does not name the face %q: %s", face, out)
+	for _, flag := range []string{"-h", "--help"} {
+		dir := t.TempDir()
+		home := t.TempDir()
+		cmd := exec.Command(storeBin.Path(t), flag)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "BOARD_DB=", "HOME="+home, "XDG_STATE_HOME="+home, "NO_COLOR=1")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s failed: %v", flag, err)
+		}
+		help := string(out)
+		if strings.Contains(help, "\x1b[") {
+			t.Errorf("%s emitted ANSI escape sequences: %q", flag, help)
+		}
+		for _, section := range []string{"Usage:", "Daily commands", "Examples:", "tillr-store <face> --help", "tools/tillr-store/README.md"} {
+			if !strings.Contains(help, section) {
+				t.Errorf("%s output missing %q:\n%s", flag, section, help)
+			}
+		}
+		if strings.Contains(help, "tillr-store docs") {
+			t.Errorf("%s output invented non-existent `tillr-store docs`:\n%s", flag, help)
+		}
+		for _, face := range []string{"init", "definition", "seed", "check", "recover", "checkpoint", "compact", "adjudicate", "inventory", "events", "trials"} {
+			if !strings.Contains(help, face) {
+				t.Errorf("%s does not name the face %q:\n%s", flag, face, help)
+			}
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Errorf("%s wrote files to cwd (%v, %v)", flag, entries, err)
+		}
+		if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+			t.Errorf("%s wrote files to HOME (%v, %v)", flag, entries, err)
 		}
 	}
-	code, out = run(t, "events", "--help")
+	code, out := run(t, "events", "--help")
 	if code != 0 {
 		t.Fatalf("events --help exited %d, want 0: %s", code, out)
 	}
