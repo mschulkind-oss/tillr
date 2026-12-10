@@ -134,13 +134,8 @@ var (
 )
 
 func viewBuildDir() (string, error) {
-	parent := os.Getenv("YOLO_DURABLE_DIR")
-	if parent != "" {
-		if info, err := os.Stat(parent); err != nil || !info.IsDir() {
-			parent = ""
-		}
-	}
-	return os.MkdirTemp(parent, "view-built-")
+	// TestMain makes this root and removes it when the run ends.
+	return os.MkdirTemp(os.Getenv("TILLR_VIEW_TEST_BUILD_ROOT"), "view-built-")
 }
 
 // unstampedView is a view with no build stamp: it compares nothing with its planner,

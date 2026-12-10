@@ -28,7 +28,7 @@ var (
 func seedNoObsLauncherCache(t *testing.T, home string) {
 	t.Helper()
 	sharedNoObsOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "launcher-no-obs-")
+		dir, err := os.MkdirTemp(os.Getenv("TILLR_VIEW_TEST_SHARED_ROOT"), "launcher-no-obs-")
 		if err != nil {
 			sharedNoObsErr = err
 			return

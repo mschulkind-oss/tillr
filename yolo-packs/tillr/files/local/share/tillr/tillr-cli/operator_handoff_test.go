@@ -24,7 +24,7 @@ var (
 func buildHandoffBins(t *testing.T) string {
 	t.Helper()
 	handoffBinsOnce.Do(func() {
-		binDir, err := os.MkdirTemp("", "tillr-handoff-bins-*")
+		binDir, err := os.MkdirTemp(os.Getenv("TILLR_CLI_TEST_SHARED_ROOT"), "tillr-handoff-bins-*")
 		if err != nil {
 			handoffBinsErr = err
 			return

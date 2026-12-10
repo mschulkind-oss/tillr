@@ -60,6 +60,7 @@ func ensureOfferCheckBins(t *testing.T) string {
 			offerCheckBinsErr = err
 			return
 		}
+		registerSharedTempDir(dir)
 		offerCheckBinsDir = dir
 		specs := []struct {
 			name   string

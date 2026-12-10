@@ -20,6 +20,16 @@ var (
 	statemapBinErr  error
 )
 
+var statemapBinDir string
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if statemapBinDir != "" {
+		_ = os.RemoveAll(statemapBinDir)
+	}
+	os.Exit(code)
+}
+
 func buildStatemapBinary(t *testing.T) string {
 	t.Helper()
 	statemapBinOnce.Do(func() {
@@ -28,6 +38,7 @@ func buildStatemapBinary(t *testing.T) string {
 			statemapBinErr = err
 			return
 		}
+		statemapBinDir = dir
 		binPath := filepath.Join(dir, "statemap")
 		cmd := exec.Command("go", "build", "-o", binPath, ".")
 		if out, err := cmd.CombinedOutput(); err != nil {

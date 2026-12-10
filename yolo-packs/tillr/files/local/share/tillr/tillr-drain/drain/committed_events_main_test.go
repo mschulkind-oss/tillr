@@ -130,6 +130,7 @@ func TestMain(m *testing.M) {
 		defer runTestCleanups()
 		return m.Run()
 	}()
+	removeSharedTempDirs()
 	os.Exit(code)
 }
 

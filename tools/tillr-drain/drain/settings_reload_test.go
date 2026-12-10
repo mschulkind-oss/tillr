@@ -441,6 +441,7 @@ func settingsReloadDrainBin(t *testing.T) string {
 			settingsReloadDrainBinErr = err
 			return
 		}
+		registerSharedTempDir(dir)
 		bin := filepath.Join(dir, "tillr-drain")
 		out, err := exec.Command("go", "build", "-o", bin, "..").CombinedOutput()
 		if err != nil {

@@ -28,6 +28,21 @@ func viewBinPath(t testing.TB) string {
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		defer viewBinary.Cleanup()
+		// Shared builds made by tests in this package live under roots the run removes: the
+		// first under the durable directory when one exists (as viewBuildDir chose), the second
+		// under the default temporary directory.
+		parent := os.Getenv("YOLO_DURABLE_DIR")
+		if info, err := os.Stat(parent); err != nil || !info.IsDir() {
+			parent = ""
+		}
+		if root, err := os.MkdirTemp(parent, "view-test-built-"); err == nil {
+			defer os.RemoveAll(root)
+			os.Setenv("TILLR_VIEW_TEST_BUILD_ROOT", root)
+		}
+		if root, err := os.MkdirTemp("", "view-test-shared-"); err == nil {
+			defer os.RemoveAll(root)
+			os.Setenv("TILLR_VIEW_TEST_SHARED_ROOT", root)
+		}
 		return m.Run()
 	}())
 }

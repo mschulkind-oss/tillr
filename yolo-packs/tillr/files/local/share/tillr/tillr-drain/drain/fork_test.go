@@ -286,6 +286,28 @@ func writeForkFile(t *testing.T, path, body string) {
 	}
 }
 
+// sharedTempDirs holds the directories shared test binaries are built into, so the
+// package's TestMain can remove them when the run ends.
+var (
+	sharedTempDirsMu sync.Mutex
+	sharedTempDirs   []string
+)
+
+func registerSharedTempDir(dir string) {
+	sharedTempDirsMu.Lock()
+	defer sharedTempDirsMu.Unlock()
+	sharedTempDirs = append(sharedTempDirs, dir)
+}
+
+func removeSharedTempDirs() {
+	sharedTempDirsMu.Lock()
+	defer sharedTempDirsMu.Unlock()
+	for _, dir := range sharedTempDirs {
+		_ = os.RemoveAll(dir)
+	}
+	sharedTempDirs = nil
+}
+
 var (
 	forkTestLandBinOnce sync.Once
 	forkTestLandBinPath string
@@ -301,6 +323,7 @@ func forkTestLandBin(t *testing.T) string {
 			forkTestLandBinErr = err
 			return
 		}
+		registerSharedTempDir(dir)
 		bin := filepath.Join(dir, "tillr-land")
 		build := exec.Command("go", "build", "-o", bin, ".")
 		build.Dir = filepath.Join("..", "..", "tillr-land")

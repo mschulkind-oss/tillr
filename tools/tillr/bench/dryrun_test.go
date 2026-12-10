@@ -427,6 +427,16 @@ var (
 
 // storeBin builds tillr-store once per test process: the replay root's store is made by
 // that binary, the one writer of a store's definition.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if storeDir != "" {
+		_ = os.RemoveAll(storeDir)
+	}
+	os.Exit(code)
+}
+
+var storeDir string
+
 func storeBin(t *testing.T) string {
 	t.Helper()
 	storeOnce.Do(func() {
@@ -435,6 +445,7 @@ func storeBin(t *testing.T) string {
 			storeErr = err
 			return
 		}
+		storeDir = dir
 		storePath = filepath.Join(dir, "tillr-store")
 		if out, err := exec.Command("go", "-C", filepath.Join("..", "..", "tillr-store"), "build", "-o", storePath, ".").CombinedOutput(); err != nil {
 			storeErr = fmt.Errorf("building tillr-store: %v\n%s", err, out)

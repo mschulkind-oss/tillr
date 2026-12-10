@@ -17,6 +17,11 @@ var wrapperBin = testbin.New("tillr", ".", ".")
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		defer wrapperBin.Cleanup()
+		// Shared binaries built by tests in this package live under one root the run removes.
+		if root, err := os.MkdirTemp("", "tillr-cli-test-"); err == nil {
+			defer os.RemoveAll(root)
+			os.Setenv("TILLR_CLI_TEST_SHARED_ROOT", root)
+		}
 		return m.Run()
 	}())
 }
