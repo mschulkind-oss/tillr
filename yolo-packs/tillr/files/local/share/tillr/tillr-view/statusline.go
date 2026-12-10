@@ -41,18 +41,19 @@ type statuslineLane struct {
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
-	Text               string           `json:"text"`
-	RunningLanes       int              `json:"running_lanes"`
-	TargetLanes        int              `json:"target_lanes"`
-	Queued             int              `json:"queued"`
-	Blocked            int              `json:"blocked"`
-	Alarms             int              `json:"alarms"`
-	CongestionState    string           `json:"congestion_state"`
-	CacheHitPct        float64          `json:"cache_hit_pct"`
-	TimeGoodputPct     float64          `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64            `json:"gate_queue_wait_p50_ms"`
-	Profile            *profileSummary  `json:"profile,omitempty"`
-	Lanes              []statuslineLane `json:"lanes"`
+	Text               string             `json:"text"`
+	RunningLanes       int                `json:"running_lanes"`
+	TargetLanes        int                `json:"target_lanes"`
+	Queued             int                `json:"queued"`
+	Blocked            int                `json:"blocked"`
+	Alarms             int                `json:"alarms"`
+	CongestionState    string             `json:"congestion_state"`
+	CacheHitPct        float64            `json:"cache_hit_pct"`
+	TimeGoodputPct     float64            `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64              `json:"gate_queue_wait_p50_ms"`
+	Profile            *profileSummary    `json:"profile,omitempty"`
+	GatePolicy         *gatePolicySummary `json:"gate_policy,omitempty"`
+	Lanes              []statuslineLane   `json:"lanes"`
 }
 
 type statuslineTrunk struct {
@@ -292,6 +293,9 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	if prof, _, err := readProfileStateForStatusline(loopDir, policyRoot); err == nil && prof != nil {
 		out.Profile = prof
 	}
+	if gp := readGatePolicySummary(policyRoot, loopDir); gp != nil {
+		out.GatePolicy = gp
+	}
 
 	if len(activeRuns) > 0 {
 		out.Lanes = make([]statuslineLane, 0, len(activeRuns))
@@ -501,6 +505,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		if seg := formatStatuslineProfile(p.Profile); seg != "" {
 			parts = append(parts, seg)
 		}
+		if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
+			parts = append(parts, seg)
+		}
 		if p.Alarms > 0 {
 			parts = append(parts, formatAlarmBadge(p.Alarms))
 		}
@@ -535,6 +542,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		}
 	}
 	if seg := formatStatuslineProfile(p.Profile); seg != "" {
+		parts = append(parts, seg)
+	}
+	if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
 		parts = append(parts, seg)
 	}
 	if p.Alarms > 0 {

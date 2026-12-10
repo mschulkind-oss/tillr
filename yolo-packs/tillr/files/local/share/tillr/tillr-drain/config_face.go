@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +41,30 @@ type configPolicyState struct {
 	Source  string `json:"source,omitempty"`
 	Hash    string `json:"hash,omitempty"`
 	Refusal string `json:"refusal,omitempty"`
+}
+
+type configHeavyCadence struct {
+	Enabled         bool  `json:"enabled"`
+	IntervalMinutes int64 `json:"interval_minutes"`
+	CommitThreshold int64 `json:"commit_threshold"`
+	DecoupleTrunk   bool  `json:"decouple_trunk"`
+}
+
+type configGatePolicy struct {
+	Mode                    string             `json:"mode"`
+	LandingStrategy         string             `json:"landing_strategy"`
+	AutoRevert              bool               `json:"auto_revert"`
+	BudgetMS                int64              `json:"budget_ms"`
+	LaneBase                string             `json:"lane_base"`
+	PreGateBudgetMS         int64              `json:"pre_gate_budget_ms,omitempty"`
+	HeavyCadence            configHeavyCadence `json:"heavy_cadence"`
+	ConcurrentGateCap       int                `json:"concurrent_gate_cap"`
+	ConcurrentGateCapSource string             `json:"concurrent_gate_cap_source"`
+	Source                  string             `json:"source"`
+	Path                    string             `json:"path,omitempty"`
+	Hash                    string             `json:"hash,omitempty"`
+	ChecksDir               string             `json:"checks_dir"`
+	ChecksDirSource         string             `json:"checks_dir_source"`
 }
 
 const configSourceOperator = "operator"
@@ -101,8 +126,12 @@ func configFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	var polState *configPolicyState
+	var (
+		polState    *configPolicyState
+		rawPolState *policy.PolicyState
+	)
 	if state, stateErr := drain.ReadPolicyState(*root); stateErr == nil {
+		rawPolState = &state
 		polState = &configPolicyState{
 			Profile: state.Profile,
 			Path:    state.Ref,
@@ -111,11 +140,16 @@ func configFace(args []string) int {
 			Refusal: state.Refusal,
 		}
 	}
+	gatePol, err := collectGatePolicy(ctx, *root, *path, rawPolState)
+	if err != nil {
+		return fail(err)
+	}
 	if *asJSON {
 		out := struct {
-			Settings []configSetting    `json:"settings"`
-			Policy   *configPolicyState `json:"policy,omitempty"`
-		}{Settings: rows, Policy: polState}
+			Settings   []configSetting    `json:"settings"`
+			Policy     *configPolicyState `json:"policy,omitempty"`
+			GatePolicy *configGatePolicy  `json:"gate_policy,omitempty"`
+		}{Settings: rows, Policy: polState, GatePolicy: gatePol}
 		raw, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
 			return fail(err)
@@ -123,7 +157,7 @@ func configFace(args []string) int {
 		fmt.Println(string(raw))
 		return record.ExitOK
 	}
-	printConfigSettings(rows, polState)
+	printConfigSettings(rows, polState, gatePol)
 	return record.ExitOK
 }
 
@@ -251,7 +285,107 @@ func laneStatus(ctx context.Context, storePath string, live bool, target int) st
 	return fmt.Sprintf("%d active of target %d", active, target)
 }
 
-func printConfigSettings(rows []configSetting, pol *configPolicyState) {
+func collectGatePolicy(ctx context.Context, root, storePath string, polState *policy.PolicyState) (*configGatePolicy, error) {
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return nil, err
+	}
+	gp, absent, err := drain.ReadGatePolicy(root)
+	if err != nil {
+		return nil, err
+	}
+	mode := "pre-gate"
+	if gp.LandingStrategy == "after-merge" {
+		mode = "post-gate"
+	}
+	source := "config/tillr/gate-policy.json"
+	policyPath := filepath.Join(root, "config", "tillr", "gate-policy.json")
+	var hash string
+	if absent {
+		source = sourceBuiltinDefault
+		policyPath = ""
+	} else if raw, readErr := os.ReadFile(policyPath); readErr == nil {
+		hash = fmt.Sprintf("sha256:%.8x…", sha256.Sum256(raw))
+	}
+
+	capVal, capSrc, capDetail, err := resolveNonnegIntOption(
+		"max-concurrent-gates", map[string]bool{}, 0,
+		false, 0, drain.DefaultMaxConcurrentGates, "",
+	)
+	if err != nil {
+		return nil, err
+	}
+	capSource := capSrc
+	if capDetail != "" {
+		capSource += " (" + capDetail + ")"
+	}
+	live, _ := drain.HasLiveLoop(ctx, storePath, time.Now().UTC())
+	if live && polState != nil {
+		for _, opt := range polState.StartOptions {
+			if opt.Name != "max-concurrent-gates" {
+				continue
+			}
+			if parsed, parseErr := strconv.Atoi(strings.TrimSpace(opt.Value)); parseErr == nil && parsed >= 0 {
+				capVal = parsed
+				capSource = opt.Source
+				if opt.Detail != "" {
+					capSource += " (" + opt.Detail + ")"
+				}
+			}
+			break
+		}
+	}
+
+	checksDir := cfg.ChecksDir()
+	checksDirSource := sourceBuiltinDefault
+	if cfg.Gate.ChecksDir != "" {
+		checksDirSource = sourceSettings + " ([gate] checks_dir)"
+	}
+
+	var preGateBudgetMS int64
+	if gp.TestBudgets.PreGateBudgetMS != nil {
+		preGateBudgetMS = *gp.TestBudgets.PreGateBudgetMS
+	}
+
+	return &configGatePolicy{
+		Mode:            mode,
+		LandingStrategy: gp.LandingStrategy,
+		AutoRevert:      gp.AutoRevert,
+		BudgetMS:        gp.BudgetMS,
+		LaneBase:        gp.LaneBase,
+		PreGateBudgetMS: preGateBudgetMS,
+		HeavyCadence: configHeavyCadence{
+			Enabled:         gp.HeavyCadence.Enabled(),
+			IntervalMinutes: gp.HeavyCadence.IntervalMinutes,
+			CommitThreshold: gp.HeavyCadence.CommitThreshold,
+			DecoupleTrunk:   gp.HeavyCadence.DecoupleTrunk,
+		},
+		ConcurrentGateCap:       capVal,
+		ConcurrentGateCapSource: capSource,
+		Source:                  source,
+		Path:                    policyPath,
+		Hash:                    hash,
+		ChecksDir:               checksDir,
+		ChecksDirSource:         checksDirSource,
+	}, nil
+}
+
+func formatHeavyCadence(hc configHeavyCadence) string {
+	if !hc.Enabled {
+		return "disabled"
+	}
+	var parts []string
+	if hc.IntervalMinutes > 0 {
+		parts = append(parts, fmt.Sprintf("interval=%dm", hc.IntervalMinutes))
+	}
+	if hc.CommitThreshold > 0 {
+		parts = append(parts, fmt.Sprintf("commits=%d", hc.CommitThreshold))
+	}
+	parts = append(parts, fmt.Sprintf("decouple_trunk=%t", hc.DecoupleTrunk))
+	return strings.Join(parts, ", ")
+}
+
+func printConfigSettings(rows []configSetting, pol *configPolicyState, gp *configGatePolicy) {
 	for _, r := range rows {
 		value := fmt.Sprint(r.Value)
 		if r.Key == runtimeconfig.SeatProfile {
@@ -299,6 +433,18 @@ func printConfigSettings(rows []configSetting, pol *configPolicyState) {
 		if pol.Refusal != "" {
 			fmt.Printf("%-15s refusal: %s\n", "", pol.Refusal)
 		}
+	}
+	if gp != nil {
+		fmt.Printf("%-15s %s (%s, auto_revert=%t, lane_base=%s, budget_ms=%d)\n",
+			"gate_policy", gp.Mode, gp.LandingStrategy, gp.AutoRevert, gp.LaneBase, gp.BudgetMS)
+		fmt.Printf("%-15s heavy_cadence: %s\n", "", formatHeavyCadence(gp.HeavyCadence))
+		fmt.Printf("%-15s concurrent_gate_cap: %d (%s)\n", "", gp.ConcurrentGateCap, gp.ConcurrentGateCapSource)
+		policySource := gp.Source
+		if gp.Hash != "" {
+			policySource += " (" + gp.Hash + ")"
+		}
+		fmt.Printf("%-15s checks_policy: %s\n", "", policySource)
+		fmt.Printf("%-15s checks_dir: %s (%s)\n", "", gp.ChecksDir, gp.ChecksDirSource)
 	}
 }
 

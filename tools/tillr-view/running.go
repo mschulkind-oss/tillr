@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -53,6 +54,7 @@ type runningPayload struct {
 	Lanes       runningLanes       `json:"lanes"`
 	Loop        runningLoop        `json:"loop"`
 	Profile     *profileSummary    `json:"profile,omitempty"`
+	GatePolicy  *gatePolicySummary `json:"gate_policy,omitempty"`
 	Active      []runningRun       `json:"active"`
 	Orphaned    []runningRun       `json:"orphaned"`
 	Finished    []finishedRun      `json:"finished"`
@@ -174,7 +176,12 @@ func runningFace(args []string) (record.Envelope, int) {
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
-	_ = root
+	rootExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "root" {
+			rootExplicit = true
+		}
+	})
 	if *storePath == "" {
 		return record.Envelope{}, usagef("running needs --store <path>")
 	}
@@ -205,6 +212,9 @@ func runningFace(args []string) (record.Envelope, int) {
 				}), record.ExitIncompatible
 			}
 			return record.Envelope{}, exitFor(err)
+		}
+		if rootExplicit {
+			payload.GatePolicy = readGatePolicySummary(*root, *loopDir)
 		}
 		return envelope("view.running", payload), record.ExitOK
 	}
@@ -345,6 +355,9 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 	}
 	if prof, _, err := readProfileStateFromLoopDir(loopDir); err == nil && prof != nil {
 		out.Profile = prof
+	}
+	if policyRoot := derivePolicyRootFromStore(storePath); policyRoot != "" {
+		out.GatePolicy = readGatePolicySummary(policyRoot, loopDir)
 	}
 	// The live runs' spend and in-run loop recoveries are in their logs, read after the store's transaction.
 	for i := range out.Active {
@@ -681,6 +694,9 @@ func renderRunning(w io.Writer, p runningPayload) {
 	}
 	fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", p.Lanes.Leased, laneTotal, loopLine(p))
 	if line := profileLine(p.Profile); line != "" {
+		fmt.Fprintf(w, "%s\n", line)
+	}
+	if line := gatePolicyLine(p.GatePolicy); line != "" {
 		fmt.Fprintf(w, "%s\n", line)
 	}
 	if p.Loop.Stale {

@@ -325,6 +325,111 @@ func TestConfigFaceCommentsMaxRunningFollowsOrdinaryLanesAndExplicitToml(t *test
 	}
 }
 
+func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
+	root, storePath := configFixture(t)
+
+	readDoc := func() (configGatePolicy, string) {
+		t.Helper()
+		code, jsonOut := runConfigFace(t, "--root", root, "--store", storePath, "--json")
+		if code != 0 {
+			t.Fatalf("config --json exit %d: %s", code, jsonOut)
+		}
+		var doc struct {
+			GatePolicy *configGatePolicy `json:"gate_policy"`
+		}
+		if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil {
+			t.Fatalf("unmarshal config --json: %v\n%s", err, jsonOut)
+		}
+		if doc.GatePolicy == nil {
+			t.Fatalf("config --json omitted gate_policy:\n%s", jsonOut)
+		}
+		code, textOut := runConfigFace(t, "--root", root, "--store", storePath)
+		if code != 0 {
+			t.Fatalf("config text exit %d: %s", code, textOut)
+		}
+		return *doc.GatePolicy, textOut
+	}
+
+	// 1. Absent gate-policy.json reports built-in defaults (pre-gate, disabled cadence, cap=4).
+	gp, textOut := readDoc()
+	if gp.Mode != "pre-gate" || gp.LandingStrategy != "before-merge" || gp.AutoRevert || gp.LaneBase != "green" || gp.BudgetMS != 10000 {
+		t.Fatalf("default gate_policy = %+v", gp)
+	}
+	if gp.HeavyCadence.Enabled || gp.HeavyCadence.IntervalMinutes != 0 || gp.HeavyCadence.CommitThreshold != 0 {
+		t.Fatalf("default heavy_cadence = %+v, want disabled", gp.HeavyCadence)
+	}
+	if gp.ConcurrentGateCap != drain.DefaultMaxConcurrentGates || gp.ConcurrentGateCapSource != sourceBuiltinDefault {
+		t.Fatalf("default concurrent_gate_cap = %d (%q), want %d (%q)", gp.ConcurrentGateCap, gp.ConcurrentGateCapSource, drain.DefaultMaxConcurrentGates, sourceBuiltinDefault)
+	}
+	if gp.Source != sourceBuiltinDefault || gp.ChecksDir != "tools/gate/checks" || gp.ChecksDirSource != sourceBuiltinDefault {
+		t.Fatalf("default policy/checks sources = %+v", gp)
+	}
+	for _, want := range []string{
+		"gate_policy",
+		"pre-gate (before-merge, auto_revert=false, lane_base=green, budget_ms=10000)",
+		"heavy_cadence: disabled",
+		"concurrent_gate_cap: 4 (built-in default)",
+		"checks_policy: built-in default",
+		"checks_dir: tools/gate/checks (built-in default)",
+	} {
+		if !containsStr(textOut, want) {
+			t.Errorf("default text output missing %q:\n%s", want, textOut)
+		}
+	}
+
+	// 2. Configured gate-policy.json (post-gate + heavy_cadence), .tillr.toml checks_dir, and env concurrent gate cap.
+	policyDir := filepath.Join(root, "config", "tillr")
+	if err := os.MkdirAll(policyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	policyJSON := `{
+  "landing_strategy": "after-merge",
+  "auto_revert": true,
+  "budget_ms": 15000,
+  "lane_base": "tip",
+  "heavy_cadence": {
+    "interval_minutes": 120,
+    "commit_threshold": 30,
+    "decouple_trunk": true
+  },
+  "test_budgets": {
+    "pre_gate_budget_ms": 120000
+  }
+}`
+	if err := os.WriteFile(filepath.Join(policyDir, "gate-policy.json"), []byte(policyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[gate]\nchecks_dir = \"custom/checks\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_DRAIN_MAX_CONCURRENT_GATES", "6")
+
+	gp, textOut = readDoc()
+	if gp.Mode != "post-gate" || gp.LandingStrategy != "after-merge" || !gp.AutoRevert || gp.LaneBase != "tip" || gp.BudgetMS != 15000 || gp.PreGateBudgetMS != 120000 {
+		t.Fatalf("configured gate_policy = %+v", gp)
+	}
+	if !gp.HeavyCadence.Enabled || gp.HeavyCadence.IntervalMinutes != 120 || gp.HeavyCadence.CommitThreshold != 30 || !gp.HeavyCadence.DecoupleTrunk {
+		t.Fatalf("configured heavy_cadence = %+v", gp.HeavyCadence)
+	}
+	if gp.ConcurrentGateCap != 6 || gp.ConcurrentGateCapSource != "environment variable (TILLR_DRAIN_MAX_CONCURRENT_GATES)" {
+		t.Fatalf("env concurrent_gate_cap = %d (%q)", gp.ConcurrentGateCap, gp.ConcurrentGateCapSource)
+	}
+	if gp.Source != "config/tillr/gate-policy.json" || gp.Hash == "" || gp.ChecksDir != "custom/checks" || gp.ChecksDirSource != ".tillr.toml ([gate] checks_dir)" {
+		t.Fatalf("configured policy/checks sources = %+v", gp)
+	}
+	for _, want := range []string{
+		"post-gate (after-merge, auto_revert=true, lane_base=tip, budget_ms=15000)",
+		"heavy_cadence: interval=120m, commits=30, decouple_trunk=true",
+		"concurrent_gate_cap: 6 (environment variable (TILLR_DRAIN_MAX_CONCURRENT_GATES))",
+		"checks_policy: config/tillr/gate-policy.json (sha256:",
+		"checks_dir: custom/checks (.tillr.toml ([gate] checks_dir))",
+	} {
+		if !containsStr(textOut, want) {
+			t.Errorf("configured text output missing %q:\n%s", want, textOut)
+		}
+	}
+}
+
 func containsStr(haystack, needle string) bool {
 	return len(needle) == 0 || (len(haystack) >= len(needle) && (func() bool {
 		for i := 0; i+len(needle) <= len(haystack); i++ {
