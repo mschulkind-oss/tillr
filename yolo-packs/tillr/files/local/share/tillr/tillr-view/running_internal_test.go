@@ -1059,3 +1059,120 @@ func TestRunningFallbackProfileAndResetRecovery(t *testing.T) {
 		t.Errorf("restored renderRunning should not show fallback or resets:\n%s", restoredText)
 	}
 }
+
+func TestRunningHeaderShowsActiveVsConfiguredLanes(t *testing.T) {
+	t.Run("configured ordinary_lanes overrides historical lane row count", func(t *testing.T) {
+		h := newRunningHarness(t)
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		// Seed 2 additional leased lanes (3 leased total) and 20 historical idle lane rows
+		// so total lane rows = 24 while configured ordinary_lanes = 10.
+		for _, id := range []string{"item-a", "item-b"} {
+			runID := "run-" + id
+			if _, err := db.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1000)`, id, id); err != nil {
+				t.Fatal(err)
+			}
+			alloc, _ := json.Marshal(map[string]any{
+				"run_id": runID, "item_id": id, "backend": "pi", "lane_id": id,
+				"started_at": h.now.Add(-30 * time.Second).Format(time.RFC3339),
+			})
+			h.addEvent(h.now.Add(-30*time.Second), "run.allocate", runID, string(alloc))
+			if _, err := db.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, ?)`,
+				id, runID, h.now.Add(60*time.Second).UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 0; i < 20; i++ {
+			if _, err := db.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, 'idle', NULL, NULL)`,
+				fmt.Sprintf("item-hist-%02d", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT OR REPLACE INTO drain_runtime_config (key, value_json, source, updated_at, updated_by) VALUES ('ordinary_lanes', '10', 'operator', ?, 'owner')`, h.now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+
+		payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+		if err != nil {
+			t.Fatalf("readRunning: %v", err)
+		}
+		if payload.Lanes.Leased != 3 {
+			t.Fatalf("lanes.leased = %d, want 3", payload.Lanes.Leased)
+		}
+		if payload.Lanes.Total != 24 {
+			t.Fatalf("lanes.total = %d, want 24", payload.Lanes.Total)
+		}
+		if payload.Lanes.Configured == nil || *payload.Lanes.Configured != 10 {
+			t.Fatalf("lanes.configured = %v, want 10", payload.Lanes.Configured)
+		}
+
+		var out bytes.Buffer
+		renderRunning(&out, payload)
+		text := out.String()
+		if !strings.Contains(text, "lanes leased: 3/10 ·") {
+			t.Fatalf("running header did not show active vs configured lanes (3/10):\n%s", text)
+		}
+		if strings.Contains(text, "lanes leased: 3/24") {
+			t.Fatalf("running header leaked historical lane row count (3/24):\n%s", text)
+		}
+	})
+
+	t.Run("session configured lanes used when runtime config is absent", func(t *testing.T) {
+		h := newRunningHarness(t)
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		for i := 0; i < 8; i++ {
+			if _, err := db.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, 'idle', NULL, NULL)`,
+				fmt.Sprintf("item-hist-%02d", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		nowMS := h.now.UnixMilli()
+		if _, err := db.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at, lanes, ended_at) VALUES ('sess-1', ?, ?, ?, '["lane-1","lane-2","lane-3","express-1"]', NULL)`,
+			nowMS-10_000, nowMS-500, nowMS+10_000); err != nil {
+			t.Fatal(err)
+		}
+
+		payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+		if err != nil {
+			t.Fatalf("readRunning: %v", err)
+		}
+		if payload.Lanes.Configured == nil || *payload.Lanes.Configured != 3 {
+			t.Fatalf("lanes.configured = %v, want 3", payload.Lanes.Configured)
+		}
+
+		var out bytes.Buffer
+		renderRunning(&out, payload)
+		if !strings.Contains(out.String(), "lanes leased: 1/3 ·") {
+			t.Fatalf("running header did not show session configured lanes (1/3):\n%s", out.String())
+		}
+	})
+
+	t.Run("falls back to store lane total when neither runtime config nor session exists", func(t *testing.T) {
+		h := newRunningHarness(t)
+		payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+		if err != nil {
+			t.Fatalf("readRunning: %v", err)
+		}
+		if payload.Lanes.Configured != nil {
+			t.Fatalf("lanes.configured = %v, want nil", payload.Lanes.Configured)
+		}
+
+		var out bytes.Buffer
+		renderRunning(&out, payload)
+		if !strings.Contains(out.String(), "lanes leased: 1/2 ·") {
+			t.Fatalf("running header did not fall back to store lane total (1/2):\n%s", out.String())
+		}
+	})
+}

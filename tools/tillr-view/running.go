@@ -60,12 +60,14 @@ type runningPayload struct {
 }
 
 // runningLanes is the header's lane arithmetic: how many lanes hold a lease, out of how
-// many the store knows, and which ones are idle. The idle list is what makes "0 live
-// runs" an answer rather than a blank.
+// many are configured (or known in the store when no configured limit is recorded), and
+// which ones are idle. The idle list is what makes "0 live runs" an answer rather than a
+// blank.
 type runningLanes struct {
-	Leased int      `json:"leased"`
-	Total  int      `json:"total"`
-	Idle   []string `json:"idle"`
+	Leased     int      `json:"leased"`
+	Total      int      `json:"total"`
+	Configured *int     `json:"configured,omitempty"`
+	Idle       []string `json:"idle"`
 }
 
 // runningLoop prefers the recorded live session over historical stop evidence.
@@ -323,6 +325,11 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		if err := reconcileRunningOrphans(&out, domain, storePath); err != nil {
 			return err
 		}
+		configuredLanes, err := readRunningAgentLimit(r, session)
+		if err != nil {
+			return err
+		}
+		out.Lanes.Configured = configuredLanes
 		if err := readFinishedEndings(r, domain, out.Finished); err != nil {
 			return err
 		}
@@ -668,7 +675,11 @@ func readGateVerdicts(r *store.Reader) (map[string]gateVerdict, error) {
 // operator reads first; the stale sentence is beside it because a stop record that is no
 // longer the newest record is the failure this view exists to make visible.
 func renderRunning(w io.Writer, p runningPayload) {
-	fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", p.Lanes.Leased, p.Lanes.Total, loopLine(p))
+	laneTotal := p.Lanes.Total
+	if p.Lanes.Configured != nil {
+		laneTotal = *p.Lanes.Configured
+	}
+	fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", p.Lanes.Leased, laneTotal, loopLine(p))
 	if line := profileLine(p.Profile); line != "" {
 		fmt.Fprintf(w, "%s\n", line)
 	}
