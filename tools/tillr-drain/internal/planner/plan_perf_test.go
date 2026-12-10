@@ -1,0 +1,326 @@
+package planner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
+	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func setupPerfStore(tb testing.TB, queuedCount, blockedCount, landedCount int) (*store.Store, *policyPkg.Policy, string, time.Time) {
+	tb.Helper()
+	ctx := context.Background()
+	root := tb.TempDir()
+	storePath := filepath.Join(root, "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { _ = st.Close() })
+
+	adapterPath := filepath.Join(root, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	docPath := filepath.Join(root, "docs", "design", "perf.md")
+	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.WriteFile(docPath, []byte("# Perf Design\n\nNo open questions.\n"), 0o644); err != nil {
+		tb.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, lane := range []string{"lane-1", "lane-2", "lane-3", "lane-4"} {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < landedCount; i++ {
+			id := fmt.Sprintf("item-landed-%04d", i)
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, design_doc, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 'docs/design/perf.md', 1)`,
+				id, id, fmt.Sprintf("a-%05d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+			runID := fmt.Sprintf("run-%s-1", id)
+			if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, ?, 'lane-1', 'pi', 'landed', 1, 2)`,
+				runID, id); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < queuedCount; i++ {
+			id := fmt.Sprintf("item-queued-%04d", i)
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, design_doc, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 'docs/design/perf.md', 1)`,
+				id, id, fmt.Sprintf("r-%05d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO item_criteria (item_id, criterion_id, text, state) VALUES (?, 'c1', 'passes tests', 'open')`, id); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+			if i%2 == 0 {
+				runID := fmt.Sprintf("run-%s-1", id)
+				if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, ?, 'lane-1', 'pi', 'failed', 1, 2)`,
+					runID, id); err != nil {
+					return err
+				}
+			}
+		}
+		for i := 0; i < blockedCount; i++ {
+			id := fmt.Sprintf("item-blocked-%04d", i)
+			waitJSON := `{"waiter":"owner","reason":"waiting on owner review"}`
+			if i%3 == 0 && i < queuedCount {
+				waitJSON = fmt.Sprintf(`{"waiter":"item:item-queued-%04d","reason":"depends on queued item"}`, i%queuedCount)
+			}
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, design_doc, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 'docs/design/perf.md', 1)`,
+				id, id, fmt.Sprintf("z-%05d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'blocked', waiting_on = ? WHERE item_id = ?`, waitJSON, id); err != nil {
+				return err
+			}
+			if i < queuedCount {
+				blocker := fmt.Sprintf("item-queued-%04d", i%queuedCount)
+				if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES (?, ?, 'blocked_by')`, id, blocker); err != nil {
+					return err
+				}
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "blocked"}, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		tb.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root:     root,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
+		Seats:    map[string]string{"build": "pi", "design": "pi", "plan": "pi"},
+	}
+	return st, pol, root, now
+}
+
+type staticPerfQuestions struct{}
+
+func (staticPerfQuestions) Document(path string) (docintake.DocumentQuestions, error) {
+	return docintake.DocumentQuestions{Present: true}, nil
+}
+
+func (staticPerfQuestions) DocumentPresence(path string) (docintake.DocumentQuestions, error) {
+	return docintake.DocumentQuestions{Present: true}, nil
+}
+
+func TestPlanPerformance600Items(t *testing.T) {
+	_ = event.Register(item.AddKind, "tillr-item")
+	st, pol, root, now := setupPerfStore(t, 250, 350, 200)
+	ctx := context.Background()
+
+	var def definition.Definition
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		d, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		def = d.Parsed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readTxCount := 0
+	readTx := func(fn func(*store.Reader) error) error {
+		readTxCount++
+		return st.ReadTx(ctx, fn)
+	}
+	tick := Pass{
+		Now:  now.Format(time.RFC3339Nano),
+		Root: root,
+	}
+
+	start := time.Now()
+	envs, err := planDefinitionWith(readTx, nil, tick, pol, staticPerfQuestions{}, def)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("planDefinitionWith: %v", err)
+	}
+	t.Logf("planDefinitionWith over 800 items (250 queued, 350 blocked, 200 landed): elapsed=%v, readTxCount=%d, decisions=%d", elapsed, readTxCount, len(envs))
+
+	if len(envs) != 800 {
+		t.Fatalf("decisions = %d, want 800", len(envs))
+	}
+	if readTxCount > 25 {
+		t.Fatalf("readTxCount = %d, want <= 25 (no per-item SQLite transaction fanout)", readTxCount)
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("plan pass took %v, want < 500ms", elapsed)
+	}
+
+	// Verify exact dispatch/hold semantics across queued, blocked, and landed items.
+	var dispatches, queuedAgentLimit, queuedPriorHold, blockedWaits, landedNotReady int
+	for _, env := range envs {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case d.Action == drainmodel.ActionDispatch:
+			dispatches++
+		case d.Action == drainmodel.ActionHold && d.From == "landed" && d.Reason == drainmodel.ReasonNotReady:
+			landedNotReady++
+		case d.Action == drainmodel.ActionHold && d.Reason == drainmodel.ReasonAgentLimit:
+			queuedAgentLimit++
+		case d.Action == drainmodel.ActionHold && len(d.ItemID) >= len("item-queued-") && d.ItemID[:len("item-queued-")] == "item-queued-":
+			queuedPriorHold++
+		case d.Action == drainmodel.ActionHold && len(d.ItemID) >= len("item-blocked-") && d.ItemID[:len("item-blocked-")] == "item-blocked-":
+			blockedWaits++
+		default:
+			t.Fatalf("unexpected decision for %s: action=%q from=%q reason=%q", d.ItemID, d.Action, d.From, d.Reason)
+		}
+	}
+	if dispatches != 4 {
+		t.Fatalf("dispatches = %d, want 4 (one per free lane)", dispatches)
+	}
+	if queuedAgentLimit+queuedPriorHold != 246 {
+		t.Fatalf("queued holds = %d (agent-limit=%d, prior=%d), want 246", queuedAgentLimit+queuedPriorHold, queuedAgentLimit, queuedPriorHold)
+	}
+	if landedNotReady != 200 {
+		t.Fatalf("landed not-ready holds = %d, want 200", landedNotReady)
+	}
+	if blockedWaits != 350 {
+		t.Fatalf("blocked wait holds = %d, want 350", blockedWaits)
+	}
+	// Verify batch helpers match single-item readers identically.
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		sampleIDs := []string{"item-queued-0000", "item-queued-0001", "item-blocked-0000", "item-blocked-0001"}
+		batchWaits, err := readBlockedWaitingOnForItems(r, sampleIDs)
+		if err != nil {
+			return err
+		}
+		for _, id := range sampleIDs {
+			w, _, err := item.ReadWaitingOn(r, id)
+			if err != nil {
+				return err
+			}
+			bw, ok := batchWaits[id]
+			if (w != nil) != ok || (w != nil && !reflect.DeepEqual(*w, bw)) {
+				return fmt.Errorf("waiting_on mismatch for %s: single=%+v batch=%+v (%v)", id, w, bw, ok)
+			}
+		}
+
+		batchFields, err := readStoredBlockFieldsForItems(r, sampleIDs[:2])
+		if err != nil {
+			return err
+		}
+		build := ReadBuildStamp()
+		buildHash, err := build.Hash()
+		if err != nil {
+			return err
+		}
+		rows := []ItemRow{
+			{ItemID: "item-queued-0000", Seat: "build", DesignDoc: "docs/design/perf.md"},
+			{ItemID: "item-queued-0001", Seat: "build", DesignDoc: "docs/design/perf.md"},
+		}
+		batchInputs, err := computeRunInputsBatch(ctx, rows, batchFields, pol, root, buildHash)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			singleFields, err := runhistory.ReadStoredBlockFields(r, row.ItemID)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(singleFields, batchFields[row.ItemID]) {
+				return fmt.Errorf("stored block fields mismatch for %s: single=%+v batch=%+v", row.ItemID, singleFields, batchFields[row.ItemID])
+			}
+			singleIn, err := CurrentRunInputsFromStored(ctx, row, singleFields, pol, root, build)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(singleIn, batchInputs[row.ItemID]) {
+				return fmt.Errorf("run inputs mismatch for %s: single=%+v batch=%+v", row.ItemID, singleIn, batchInputs[row.ItemID])
+			}
+		}
+
+		batchSE, batchFiler, err := readRequestMetaForItems(r, sampleIDs)
+		if err != nil {
+			return err
+		}
+		for _, id := range sampleIDs {
+			se, err := requestmeta.SeatExplicit(r, id)
+			if err != nil {
+				return err
+			}
+			fb, err := requestmeta.Filer(r, id)
+			if err != nil {
+				return err
+			}
+			if batchSE[id] != se || batchFiler[id] != fb {
+				return fmt.Errorf("requestmeta mismatch for %s: single=(%v,%q) batch=(%v,%q)", id, se, fb, batchSE[id], batchFiler[id])
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkPlan600Items(b *testing.B) {
+	_ = event.Register(item.AddKind, "tillr-item")
+	st, pol, root, now := setupPerfStore(b, 250, 350, 200)
+	ctx := context.Background()
+
+	var def definition.Definition
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		d, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		def = d.Parsed
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	readTx := func(fn func(*store.Reader) error) error {
+		return st.ReadTx(ctx, fn)
+	}
+	tick := Pass{
+		Now:  now.Format(time.RFC3339Nano),
+		Root: root,
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		envs, err := planDefinitionWith(readTx, nil, tick, pol, staticPerfQuestions{}, def)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(envs) != 800 {
+			b.Fatalf("decisions = %d, want 800", len(envs))
+		}
+	}
+}

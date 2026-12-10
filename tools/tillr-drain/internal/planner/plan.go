@@ -48,7 +48,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -150,6 +149,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var works, designHistory map[string]*PendingWork
 	var edges map[string][]itemEdge
 	var lanes map[string]bool
+	var blockedWaits map[string]item.WaitingOn
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		shut, err = ReadQuotaShutBackends(r, at, policy)
@@ -215,20 +215,40 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	if err := readTx(func(r *store.Reader) error {
 		var err error
+		designerByDoc := map[string]*desk.LastDesigner{}
+		designersByDoc := map[string][]*desk.LastDesigner{}
+		var blockedIDs []string
 		for i := range items {
+			if items[i].State == lifecycleFor(def, items[i].Kind).Blocked {
+				blockedIDs = append(blockedIDs, items[i].ItemID)
+			}
 			if !tick.PlansItem(items[i].ItemID, works[items[i].ItemID]) {
 				continue
 			}
 			if doc := deskDocument(items[i], tick.Comments); doc != "" {
-				items[i].Designer, err = desk.ReadDesigner(r, doc)
-				if err != nil {
-					return storelog.ReadFailure(err)
+				d, ok := designerByDoc[doc]
+				if !ok {
+					d, err = desk.ReadDesigner(r, doc)
+					if err != nil {
+						return storelog.ReadFailure(err)
+					}
+					designerByDoc[doc] = d
 				}
-				items[i].Designers, err = desk.ReadDesignersFor(r, doc)
-				if err != nil {
-					return storelog.ReadFailure(err)
+				items[i].Designer = d
+				ds, ok := designersByDoc[doc]
+				if !ok {
+					ds, err = desk.ReadDesignersFor(r, doc)
+					if err != nil {
+						return storelog.ReadFailure(err)
+					}
+					designersByDoc[doc] = ds
 				}
+				items[i].Designers = ds
 			}
+		}
+		blockedWaits, err = readBlockedWaitingOnForItems(r, blockedIDs)
+		if err != nil {
+			return err
 		}
 		if details != nil && details.Edges != nil {
 			edges = details.Edges
@@ -240,7 +260,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if details == nil || details.Items == nil {
 			// A caller that supplies its items has ordered them already.
-			items, err = promoteBlockersWithWorks(r, items, edges, works, def)
+			items, err = promoteBlockersWithWorksAndWaits(r, items, edges, works, def, blockedWaits)
 			if err != nil {
 				return err
 			}
@@ -345,28 +365,24 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	storedFields := make(map[string]runhistory.StoredBlockFields, len(readyRows))
 	if len(readyRows) > 0 {
+		readyIDs := make([]string, len(readyRows))
+		for i, row := range readyRows {
+			readyIDs[i] = row.ItemID
+		}
 		if err := readTx(func(r *store.Reader) error {
-			for _, row := range readyRows {
-				fields, fErr := runhistory.ReadStoredBlockFields(r, row.ItemID)
-				if fErr != nil {
-					return storelog.ReadFailure(fErr)
-				}
-				storedFields[row.ItemID] = fields
-			}
-			return nil
+			var fErr error
+			storedFields, fErr = readStoredBlockFieldsForItems(r, readyIDs)
+			return fErr
 		}); err != nil {
 			return nil, err
 		}
 	}
-	inputs := map[string]*runhistory.RunInputs{}
-	for _, row := range readyRows {
-		inputs[row.ItemID], err = CurrentRunInputsFromStored(planCtx, row, storedFields[row.ItemID], policy, root, build)
-		if err != nil {
-			if runhistory.IsGatherMiss(err) {
-				return nil, err
-			}
-			return nil, storelog.ReadFailure(err)
+	inputs, err := computeRunInputsBatch(planCtx, readyRows, storedFields, policy, root, buildHash)
+	if err != nil {
+		if runhistory.IsGatherMiss(err) {
+			return nil, err
 		}
+		return nil, storelog.ReadFailure(err)
 	}
 
 	states := make(map[string]string, len(items))
@@ -601,7 +617,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if details != nil && details.pendingLeftUndone != nil {
 			pendingLeftUndone = details.pendingLeftUndone
 		} else {
-			pendingLeftUndone, err = amendment.ReadPendingLeftUndoneForItems(r, openItemIDs)
+			pendingLeftUndone, err = readPendingLeftUndoneForItems(r, openItemIDs)
 			if err != nil {
 				return storelog.ReadFailure(err)
 			}
@@ -664,9 +680,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if row.State != lifecycleFor(def, row.Kind).Blocked {
 				continue
 			}
-			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
-			if err != nil {
-				return storelog.ReadFailure(err)
+			var waiting *item.WaitingOn
+			if w, ok := blockedWaits[row.ItemID]; ok {
+				wCopy := w
+				waiting = &wCopy
 			}
 			if conflicts[row.ItemID].HasIndependentWait(waiting) {
 				waits[row.ItemID] = *waiting
@@ -930,6 +947,108 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			conditionConfigs = cfg.Conditions
 		}
 	}
+	known, err := boundary.DeliveryCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	iceboxDocs, err := docintake.ReadIceboxDesignDocs(root, tick.SyncRoadmaps)
+	if err != nil {
+		return nil, err
+	}
+	var diagBaseTip string
+	if tick.StartRefs != nil {
+		diagBaseTip = tick.StartRefs.Tip
+	} else if root != "" {
+		if sha, ok := boundary.RevParseLooseFast(root, trunkBranchFor(root)); ok {
+			diagBaseTip = sha
+		}
+	}
+	preloaded := passPreloaded{
+		known:       known,
+		iceboxDocs:  iceboxDocs,
+		diagBaseTip: diagBaseTip,
+	}
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		preloaded.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		if len(iceboxDocs) > 0 {
+			preloaded.iceboxSchema, err = docintake.ReadVersionSchema(r)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
+			if docintake.HoldEnabled(def, docintake.ReasonIcebox) && len(readyRows) > 0 {
+				preloaded.iceboxHolds = make(map[string]string, len(readyRows))
+				for _, row := range readyRows {
+					lc := lifecycleFor(def, row.Kind)
+					reason, iErr := docintake.CheckIceboxHold(r, row.ItemID, row.State, row.DesignDoc, root, lc.Ready, true, iceboxDocs, preloaded.iceboxSchema)
+					if iErr != nil {
+						return storelog.ReadFailure(iErr)
+					}
+					if reason != "" {
+						preloaded.iceboxHolds[row.ItemID] = reason
+					}
+				}
+			}
+		}
+		preloaded.diagState, err = diagnosis.Load(r, tick.SessionID)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		if len(openRunIDs) > 0 {
+			if err := readInputDecisionsForRuns(r, openRunIDs, inputDecisions, inputDecisionsLoaded); err != nil {
+				return err
+			}
+		}
+		if def.Completes == "landing" && len(openItemIDs) > 0 {
+			preloaded.seatExplicit, preloaded.filedBy, err = readRequestMetaForItems(r, openItemIDs)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
+		}
+		if hasNodes && commandNodeHoldFn != nil && len(openItemIDs) > 0 {
+			candidates, cErr := readCommandNodeHoldCandidates(r, openItemIDs)
+			if cErr != nil {
+				return cErr
+			}
+			if len(candidates) > 0 {
+				preloaded.commandNodeHolds = make(map[string]string, len(candidates))
+				for _, id := range candidates {
+					hold, hErr := commandNodeHold(r, id)
+					if hErr != nil {
+						return storelog.ReadFailure(hErr)
+					}
+					if hold != "" {
+						preloaded.commandNodeHolds[id] = hold
+					}
+				}
+			}
+		}
+		if selectWorkflowFn != nil {
+			preloaded.workflows = make(map[string]preloadedWorkflow, len(openItemIDs))
+			for _, row := range items {
+				lc := lifecycleFor(def, row.Kind)
+				if lc.IsFinished(row.State) || !tick.PlansItem(row.ItemID, works[row.ItemID]) {
+					continue
+				}
+				if _, waiting := waits[row.ItemID]; waiting {
+					continue
+				}
+				_, hasSplit := splitCalls[row.ItemID]
+				_, hasRewrite := rewriteCalls[row.ItemID]
+				if (hasSplit || hasRewrite) && def.Completes == "landing" && row.State == lc.Ready {
+					continue
+				}
+				w, sel, src, lErr := selectWorkflow(r, root, row, tick.WorkflowDefaults, policy)
+				preloaded.workflows[row.ItemID] = preloadedWorkflow{w: w, selected: sel, source: src, err: lErr}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	cycleBreaks := 0
 	for {
 		clear(maskedWorkers)
@@ -979,6 +1098,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			admittedByDispatchScope: admittedByDispatchScope,
 			DesignHistory:           designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
+			depgraphEvalCache: map[string]depgraph.Result{},
+			backendHoldCache:  map[string]cachedBackendHold{},
 		}
 		if details != nil {
 			p.RetryLaneWait = make(map[string]bool)
@@ -1058,7 +1179,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				p.borrowExpressSlot(lane)
 			}
 		}
-		decisions, claimed, err := p.planItems(items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at)
+		decisions, claimed, err := p.planItems(items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at, &preloaded)
 		if err != nil {
 			return nil, err
 		}
@@ -1337,7 +1458,7 @@ func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEd
 
 // planItems decides every item in order with the planner's lane state, and answers the
 // decisions and, for each lane a dispatch or retry took, the item that took it.
-func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults map[string]runhistory.ItemFault, works map[string]*PendingWork, inputs map[string]*runhistory.RunInputs, retries map[string]runhistory.RetryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *policyPkg.Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time) ([]record.Envelope, map[string]string, error) {
+func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults map[string]runhistory.ItemFault, works map[string]*PendingWork, inputs map[string]*runhistory.RunInputs, retries map[string]runhistory.RetryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *policyPkg.Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time, pre *passPreloaded) ([]record.Envelope, map[string]string, error) {
 	if hook := planItemsHook.Load(); hook != nil {
 		(*hook)()
 	}
@@ -1380,53 +1501,18 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		}
 	}
 	p.Items = items
-	if err := p.withReader(func(r *store.Reader) error {
-		var err error
-		p.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
-		return err
-	}); err != nil {
-		return nil, nil, storelog.ReadFailure(err)
-	}
+	var err error
+	p.dispatchStop = pre.dispatchStop
 	p.seedLivePaths(items, works, faults, root)
 	p.seedActiveFixers(items, works, faults)
-	known, err := boundary.DeliveryCatalog(root)
-	if err != nil {
-		return nil, nil, err
-	}
-	iceboxDocs, err := docintake.ReadIceboxDesignDocs(root, tick.SyncRoadmaps)
-	if err != nil {
-		return nil, nil, err
-	}
+	known := pre.known
+	iceboxDocs := pre.iceboxDocs
 	p.IceboxDocs = iceboxDocs
-	var iceboxSchema docintake.VersionSchema
-	if len(iceboxDocs) > 0 {
-		if err := p.withReader(func(r *store.Reader) error {
-			var err error
-			iceboxSchema, err = docintake.ReadVersionSchema(r)
-			return err
-		}); err != nil {
-			return nil, nil, storelog.ReadFailure(err)
-		}
-	}
-	p.iceboxSchema = iceboxSchema
+	p.iceboxSchema = pre.iceboxSchema
 	// Ticket-referenced admission (D-FD1, D-FD2): an item whose last run failed, and any
 	// lane under a T3-suspended inputs_hash, is held by its fingerprint's ticket.
-	var diagState diagnosis.State
-	if err := p.withReader(func(r *store.Reader) error {
-		var err error
-		diagState, err = diagnosis.Load(r, p.Tick.SessionID)
-		return err
-	}); err != nil {
-		return nil, nil, storelog.ReadFailure(err)
-	}
-	var diagBaseTip string
-	if p.Tick.StartRefs != nil {
-		diagBaseTip = p.Tick.StartRefs.Tip
-	} else if root != "" {
-		if sha, ok := boundary.RevParseLooseFast(root, trunkBranchFor(root)); ok {
-			diagBaseTip = sha
-		}
-	}
+	diagState := pre.diagState
+	diagBaseTip := pre.diagBaseTip
 	p.diagBaseTip, p.diagBuildHash = diagBaseTip, buildHash
 	probeCache := tick.DiagnosisProbeCache
 	if probeCache == nil {
@@ -1892,25 +1978,14 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		} else if rewriteHolds[item.ItemID] != "" && !desk.ItemIsComment(item.ItemID) && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: docintake.ReasonAwaitsRewrite, DeferredBy: rewriteHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if iceboxReason, iceboxErr := func() (string, error) {
-			var reason string
-			if err := p.withReader(func(r *store.Reader) error {
-				var iErr error
-				reason, iErr = docintake.CheckIceboxHold(r, item.ItemID, item.State, item.DesignDoc, root, lc.Ready, docintake.HoldEnabled(def, docintake.ReasonIcebox), iceboxDocs, iceboxSchema)
-				return iErr
-			}); err != nil {
-				return "", err
-			}
-			return reason, nil
-		}(); iceboxErr != nil {
-			return nil, nil, storelog.ReadFailure(iceboxErr)
-		} else if iceboxReason != "" {
+		} else if iceboxReason := pre.iceboxHolds[item.ItemID]; iceboxReason != "" && item.State == lc.Ready {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: iceboxReason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if unshared[item.ItemID] && !desk.ItemIsComment(item.ItemID) && !lc.IsFinished(item.State) {
 			// Only an open item needs triage. A cached unshared set (DocPrereqsCache) can
 			// predate the landing that retired the item's block, so it is re-read against
 			// the item's state here rather than trusted.
+			var err error
 			if err := p.withReader(func(r *store.Reader) error {
 				decision, err = p.triageDecision(r, item)
 				return err
@@ -1930,20 +2005,19 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				loadErr          error
 			)
 			_, hasSplit = p.splitCalls[item.ItemID]
-			if (!hasSplit && !hasRewrite) || !p.lands() || item.State != lc.Ready {
-				_ = p.withReader(func(r *store.Reader) error {
-					w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
-					return nil
-				})
+			if !lc.IsFinished(item.State) && ((!hasSplit && !hasRewrite) || !p.lands() || item.State != lc.Ready) {
+				if cached, ok := pre.workflows[item.ItemID]; ok {
+					w, selected, source, loadErr = cached.w, cached.selected, cached.source, cached.err
+				} else if selectWorkflowFn != nil {
+					_ = p.withReader(func(r *store.Reader) error {
+						w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
+						return nil
+					})
+				}
 			}
-			if loadErr == nil && def.Completes == "landing" {
-				var seatExplicit bool
-				var filedBy string
-				_ = p.withReader(func(r *store.Reader) error {
-					seatExplicit, _ = requestmeta.SeatExplicit(r, item.ItemID)
-					filedBy, _ = requestmeta.Filer(r, item.ItemID)
-					return nil
-				})
+			if !lc.IsFinished(item.State) && loadErr == nil && def.Completes == "landing" {
+				seatExplicit := pre.seatExplicit[item.ItemID]
+				filedBy := pre.filedBy[item.ItemID]
 				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known), boundary.PrincipleZeroMeta{
 					Title:            item.Title,
 					Category:         item.Category,
@@ -2176,12 +2250,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			missingWorktreeReleased := p.Latest[item.ItemID] != "" && p.History.missingWorktreeSettled[p.Latest[item.ItemID]]
 			workflowReleased := p.Latest[item.ItemID] != "" && p.History.workflowReleased[p.Latest[item.ItemID]]
 			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !workflowReleased && !p.waitReleased(item.ItemID) {
-				if err := p.withReader(func(r *store.Reader) error {
-					hold, err = commandNodeHold(r, item.ItemID)
-					return err
-				}); err != nil {
-					return nil, nil, storelog.ReadFailure(err)
-				}
+				hold = pre.commandNodeHolds[item.ItemID]
 			}
 			if loadErr == nil && w != nil {
 				if scopeErr := w.CheckScopes(nil); scopeErr != nil {
@@ -2336,26 +2405,58 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				return nil, nil, err
 			}
 		}
-		if err := p.withReader(func(r *store.Reader) error {
-			if err := DescribeBackendHoldWithClosed(r, &decision, policy, at, p.Shut, p.infrastructureClosed); err != nil {
-				return err
+		needDescribeBackend := decision.Action == drainmodel.ActionHold && decision.Reason == drainmodel.ReasonBackendWindow && policy != nil
+		needCheckRepeatDigest := (decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry) && work != nil && work.Candidate != nil && work.Candidate.HeadSHA != ""
+		var backendCacheKey string
+		if needDescribeBackend && len(decision.Parallel) == 0 {
+			start := policy.FirstBackend(decision.ItemID, decision.Seat)
+			if decision.RunRequest != nil {
+				start = decision.RunRequest.Backend
 			}
-			if (decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry) && work != nil && work.Candidate != nil && work.Candidate.HeadSHA != "" {
-				if cause, refErr := checkHoldRepeatDigest(r, item.ItemID, work.Candidate.HeadSHA); refErr != nil {
-					decision.Action = drainmodel.ActionHold
-					decision.RunRequest = nil
-					if cause == conflictOwnerHoldCause {
-						// The same conflict at the same digest is already held for the owner:
-						// keep that hold as it is rather than fault the item.
-						decision.Reason = drainmodel.ReasonConflictOwner
-					} else {
-						decision.Reason = runhistory.ReasonSettleFailed + ": " + refErr.Error()
+			if decision.DeferredBy != "" {
+				start = decision.DeferredBy
+			}
+			backendCacheKey = start
+			if cached, ok := p.backendHoldCache[start]; ok {
+				decision.DeferredBy = start
+				decision.Reason = cached.reason
+				decision.BackendHoldCause = cached.cause
+				decision.BackendHoldMover = cached.mover
+				identifyDecision(&decision)
+				needDescribeBackend = false
+			}
+		}
+		if needDescribeBackend || needCheckRepeatDigest {
+			if err := p.withReader(func(r *store.Reader) error {
+				if needDescribeBackend {
+					if err := DescribeBackendHoldWithClosed(r, &decision, policy, at, p.Shut, p.infrastructureClosed); err != nil {
+						return err
+					}
+					if len(decision.Parallel) == 0 && p.backendHoldCache != nil {
+						p.backendHoldCache[backendCacheKey] = cachedBackendHold{
+							reason: decision.Reason,
+							cause:  decision.BackendHoldCause,
+							mover:  decision.BackendHoldMover,
+						}
 					}
 				}
+				if needCheckRepeatDigest {
+					if cause, refErr := checkHoldRepeatDigest(r, item.ItemID, work.Candidate.HeadSHA); refErr != nil {
+						decision.Action = drainmodel.ActionHold
+						decision.RunRequest = nil
+						if cause == conflictOwnerHoldCause {
+							// The same conflict at the same digest is already held for the owner:
+							// keep that hold as it is rather than fault the item.
+							decision.Reason = drainmodel.ReasonConflictOwner
+						} else {
+							decision.Reason = runhistory.ReasonSettleFailed + ": " + refErr.Error()
+						}
+					}
+				}
+				return nil
+			}); err != nil {
+				return nil, nil, err
 			}
-			return nil
-		}); err != nil {
-			return nil, nil, err
 		}
 		if def.Completes != "landing" && decision.RunRequest != nil && decision.RunRequest.WorkingDir == stager.WorktreeDir {
 			request := *decision.RunRequest
@@ -2395,9 +2496,38 @@ func plannerDocumentKey(root, doc string) string {
 	return filepath.Clean(doc)
 }
 
+type preloadedWorkflow struct {
+	w        *flowgraph.Workflow
+	selected string
+	source   string
+	err      error
+}
+
+type passPreloaded struct {
+	dispatchStop     *unrelatedstop.Stop
+	known            map[string]bool
+	iceboxDocs       map[string]docintake.IceboxEntry
+	iceboxSchema     docintake.VersionSchema
+	iceboxHolds      map[string]string
+	diagState        diagnosis.State
+	diagBaseTip      string
+	seatExplicit     map[string]bool
+	filedBy          map[string]string
+	workflows        map[string]preloadedWorkflow
+	commandNodeHolds map[string]string
+}
+
+type cachedBackendHold struct {
+	reason string
+	cause  string
+	mover  string
+}
+
 type planner = Planner
 
 type Planner struct {
+	depgraphEvalCache map[string]depgraph.Result
+	backendHoldCache  map[string]cachedBackendHold
 	// diagBaseTip and diagBuildHash are the trunk tip and build the lane's diagnosis
 	// inputs hash is computed from (set by planItems).
 	diagBaseTip, diagBuildHash string
@@ -3531,6 +3661,21 @@ func isQuestionHoldReason(reason string) bool {
 	}
 }
 
+func (p *planner) evaluateDocumentCached(doc string, published []string) (depgraph.Result, error) {
+	if len(published) == 0 && p.depgraphEvalCache != nil {
+		if res, ok := p.depgraphEvalCache[doc]; ok {
+			return res, nil
+		}
+		res, err := p.depgraphResolver().EvaluateDocument(doc, published)
+		if err != nil {
+			return depgraph.Result{}, err
+		}
+		p.depgraphEvalCache[doc] = res
+		return res, nil
+	}
+	return p.depgraphResolver().EvaluateDocument(doc, published)
+}
+
 func (p *planner) depgraphResolver() *depgraph.Resolver {
 	return depgraph.NewResolver(p.DocumentRoot, depgraph.SourceFromQuestionSource(p.Questions))
 }
@@ -3632,7 +3777,7 @@ func (p *planner) questionState(item ItemRow) questionState {
 				return questionState{Reason: drainmodel.ReasonQuestionsUnknown}
 			}
 		}
-		res, err := p.depgraphResolver().EvaluateDocument(item.DesignDoc, p.publishedForOthers(item))
+		res, err := p.evaluateDocumentCached(item.DesignDoc, p.publishedForOthers(item))
 		if err != nil {
 			return questionState{Reason: drainmodel.ReasonQuestionsUnknown}
 		}
@@ -3658,7 +3803,7 @@ func (p *planner) questionState(item ItemRow) questionState {
 		}
 	}
 	if checkQuestions {
-		res, err := p.depgraphResolver().EvaluateDocument(item.DesignDoc, p.publishedForOthers(item))
+		res, err := p.evaluateDocumentCached(item.DesignDoc, p.publishedForOthers(item))
 		if err != nil {
 			return questionState{Reason: drainmodel.ReasonQuestionsUnknown}
 		}
@@ -6223,18 +6368,39 @@ func promoteBlockers(r *store.Reader, items []ItemRow, edges map[string][]itemEd
 }
 
 func promoteBlockersWithWorks(r *store.Reader, items []ItemRow, edges map[string][]itemEdge, works map[string]*PendingWork, def definition.Definition) ([]ItemRow, error) {
+	return promoteBlockersWithWorksAndWaits(r, items, edges, works, def, nil)
+}
+
+func promoteBlockersWithWorksAndWaits(r *store.Reader, items []ItemRow, edges map[string][]itemEdge, works map[string]*PendingWork, def definition.Definition, blockedWaits map[string]item.WaitingOn) ([]ItemRow, error) {
+	var conflictCandidateIDs []string
+	var blockedIDs []string
+	if r != nil {
+		for _, row := range items {
+			lc := lifecycleFor(def, row.Kind)
+			if !lc.IsFinished(row.State) && !row.Express {
+				conflictCandidateIDs = append(conflictCandidateIDs, row.ItemID)
+			}
+			if blockedWaits == nil && row.State == lc.Blocked {
+				blockedIDs = append(blockedIDs, row.ItemID)
+			}
+		}
+	}
+	conflictEvidence, err := readConflictReturnEvidenceForItems(r, conflictCandidateIDs)
+	if err != nil {
+		return nil, err
+	}
+	if blockedWaits == nil {
+		blockedWaits, err = readBlockedWaitingOnForItems(r, blockedIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	in := make([]dispatchorder.Item, len(items))
 	waits := map[string][]string{}
 	for i, row := range items {
-		finished := lifecycleFor(def, row.Kind).IsFinished(row.State)
-		conflictReturn := false
-		if !finished && !row.Express && r != nil {
-			var err error
-			conflictReturn, err = hasConflictReturnEvidence(r, row.ItemID)
-			if err != nil {
-				return nil, storelog.ReadFailure(err)
-			}
-		}
+		lc := lifecycleFor(def, row.Kind)
+		finished := lc.IsFinished(row.State)
+		conflictReturn := conflictEvidence[row.ItemID]
 		var work *PendingWork
 		if works != nil {
 			work = works[row.ItemID]
@@ -6245,12 +6411,8 @@ func promoteBlockersWithWorks(r *store.Reader, items []ItemRow, edges map[string
 				waits[row.ItemID] = append(waits[row.ItemID], e.Target)
 			}
 		}
-		if row.State == lifecycleFor(def, row.Kind).Blocked {
-			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
-			if err != nil {
-				return nil, storelog.ReadFailure(err)
-			}
-			if waiting != nil {
+		if row.State == lc.Blocked {
+			if waiting, ok := blockedWaits[row.ItemID]; ok {
 				if dep, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok {
 					waits[row.ItemID] = append(waits[row.ItemID], dep)
 				}
