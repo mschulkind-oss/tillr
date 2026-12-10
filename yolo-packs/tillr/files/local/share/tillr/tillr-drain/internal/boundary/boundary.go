@@ -467,9 +467,75 @@ func compareRunRefs(before, after *Boundary) []Violation {
 	excused := excusedRefs(before, after)
 	landed := landedDuring(before, after)
 	places := loopPlacesOf(before, after)
+	targetBranches := targetBranchSet(before, after)
 	return refViolations(before, after, func(name string) bool {
-		return excused[name] || RunRefExcused(name, before) || places.deskBranch(name) || places.nodeBranch(name) || landedPatchMove(name, after, landed)
+		return excused[name] ||
+			RunRefExcused(name, before) ||
+			places.deskBranch(name) ||
+			places.nodeBranch(name) ||
+			(!targetBranches[name] && siblingManagedLaneBranch(name)) ||
+			landedPatchMove(name, after, landed)
 	})
+}
+
+func targetBranchSet(before, after *Boundary) map[string]bool {
+	branches := map[string]bool{}
+	for _, snap := range []*Boundary{before, after} {
+		if snap == nil {
+			continue
+		}
+		for _, wt := range snap.Worktrees {
+			if wt.Branch != "" && IsTarget(before.Targets, wt.Path) {
+				branches[wt.Branch] = true
+			}
+		}
+	}
+	return branches
+}
+
+func isManagedLaneScope(scope string) bool {
+	var suffix string
+	switch {
+	case strings.HasPrefix(scope, "items-"):
+		suffix = strings.TrimPrefix(scope, "items-")
+	case strings.HasPrefix(scope, "lanes-"):
+		suffix = strings.TrimPrefix(scope, "lanes-")
+	default:
+		return false
+	}
+	if len(suffix) != 8 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// siblingManagedLaneBranch answers whether ref is a tillr-managed sibling item or lane
+// branch (`refs/heads/tillr/items-<8hex>/<item>`, `refs/heads/tillr/lanes-<8hex>/<lane>`,
+// or their `-nodes/<item>/<node>` counterparts). Concurrent lanes stage and retire these
+// branches while other runs are in flight; target branches are excluded by the caller.
+func siblingManagedLaneBranch(ref string) bool {
+	rest, ok := strings.CutPrefix(ref, "refs/heads/tillr/")
+	if !ok {
+		return false
+	}
+	scope, tail, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash || tail == "" {
+		return false
+	}
+	if baseScope, isNodes := strings.CutSuffix(scope, "-nodes"); isNodes {
+		if !isManagedLaneScope(baseScope) {
+			return false
+		}
+		itemKey, nodeKey, ok := strings.Cut(tail, "/")
+		return ok && itemKey != "" && nodeKey != "" && !strings.Contains(nodeKey, "/")
+	}
+	return isManagedLaneScope(scope) && !strings.Contains(tail, "/")
 }
 
 // loopPlaces is the lane root a bracket names, its lane-branch scope, and its pooled
@@ -636,7 +702,7 @@ func (p loopPlaces) worktree(wt Worktree) bool {
 		return wt.Branch == ""
 	case dir == filepath.Join(root, detachedpool.FallbackLanePoolSubdir) && strings.HasPrefix(base, "slot-"):
 		return wt.Branch == "" || (p.scope != "" && strings.HasPrefix(wt.Branch, "refs/heads/tillr/"+p.scope+"/"))
-	case base == run.WorktreeDir && filepath.Dir(dir) == root && strings.HasPrefix(filepath.Base(dir), "desk-"):
+	case base == run.WorktreeDir && filepath.Dir(dir) == root && (strings.HasPrefix(filepath.Base(dir), "desk-") || isManagedLaneScope(p.scope)):
 		return p.scope != "" && wt.Branch == "refs/heads/tillr/"+p.scope+"/"+filepath.Base(dir)
 	case p.nodeWorktree(wt, root):
 		return true

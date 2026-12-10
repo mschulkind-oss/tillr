@@ -3676,9 +3676,16 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		if err != nil {
 			return "", err
 		}
+		seenSkips := make(map[string]bool, len(skipped))
 		for _, line := range skipped {
-			l.reportf("loop: end terminal item run: %s\n", line)
+			seenSkips[line] = true
+			if !l.passReports.terminalEndSkips[line] {
+				l.reportf("loop: end terminal item run: %s\n", line)
+			}
 		}
+		l.passReports.terminalEndSkips = seenSkips
+	} else {
+		l.passReports.terminalEndSkips = nil
 	}
 	answers, counts, err := passAnswers(plans)
 	if err != nil {

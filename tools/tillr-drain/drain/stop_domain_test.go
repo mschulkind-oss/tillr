@@ -314,3 +314,82 @@ func TestDeadPriorDomainRunningRowWithoutLeaseReapedAndDispatchesNextItem(t *tes
 		t.Fatalf("dead prior-domain runs row = (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
 	}
 }
+
+// A same-boot container relaunch after an unclean exit can leave a drain_sessions row
+// with ended_at IS NULL, a stale heartbeat past SessionGrace, and no .present file.
+// endRuns must still reclaim a closed item's dead-domain run instead of spinning with
+// "its loop process domain is not this one".
+func TestEndRunsReclaimsStaleForeignSessionWithoutPresenceFile(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	p := mustPlan(t, l)[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+	owner := relaunchedJailClaim(t, f, l, p)
+	// Insert an un-ended foreign session whose heartbeat expired well before now,
+	// with no .present file on disk.
+	insertSession(t, f, "stale-relaunch-session", owner, time.Now().UTC().Add(-time.Hour))
+	runStreams(t, f, runID)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, 'item-a', ?, 'codex', 'running', ?, 0)`,
+			runID, laneID, l.cfg.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
+		return err
+	})
+
+	locate := streamSteps{&recordingSteps{}, f.root}.runOutputFiles
+	skipped, err := endRunsWithLocator(context.Background(), f.storePath, map[string]bool{"item-a": true}, locate)
+	if err != nil {
+		t.Fatalf("endRunsWithLocator failed: %v", err)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("endRunsWithLocator skipped stale foreign-session terminal run: %q", skipped)
+	}
+	if !orphanedRuns(t, f)[runID] {
+		t.Fatalf("stale foreign-session run %s was not marked orphaned", runID)
+	}
+	if holder := laneHolder(t, f, laneID); holder != "" {
+		t.Fatalf("lane %s still leased to %s after stale-session reclaim", laneID, holder)
+	}
+
+	// Second call must be a clean no-op with no skip lines.
+	skipped2, err := endRunsWithLocator(context.Background(), f.storePath, map[string]bool{"item-a": true}, locate)
+	if err != nil {
+		t.Fatalf("second endRunsWithLocator failed: %v", err)
+	}
+	if len(skipped2) != 0 {
+		t.Fatalf("second endRunsWithLocator unexpectedly skipped: %q", skipped2)
+	}
+}
+
+// Once a foreign-domain run on a terminal item is already orphaned with no running row
+// in runs and no active lane lease, endRuns must treat it as settled and never spin
+// reporting "its loop process domain is not this one".
+func TestEndRunsSkipsAlreadyOrphanedSettledForeignRunWithoutSpinning(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	p := mustPlan(t, l)[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+	_ = relaunchedJailClaim(t, f, l, p)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, loopOrphanedKind, runID, struct{}{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, laneID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
+		return err
+	})
+
+	skipped, err := endRunsWithLocator(context.Background(), f.storePath, map[string]bool{"item-a": true}, nil)
+	if err != nil {
+		t.Fatalf("endRunsWithLocator failed: %v", err)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("already-orphaned settled foreign run was reported as skipped: %q", skipped)
+	}
+}

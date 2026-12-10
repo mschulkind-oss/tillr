@@ -482,10 +482,13 @@ type LoopResult struct {
 // independent worker. Terminal outcomes are read from the store; completion channels
 // are only this process's wake triggers. Each run retains its own boundary bracket.
 type Loop struct {
-	liveLanes                            atomic.Pointer[[]string]
-	scale                                scaleState   // saved express target and the scale-pause gate
-	laneOfferMu                          sync.RWMutex // orders target publication against claims
-	reportedAlarms                       []string     // Previous pass's display, not an availability input.
+	liveLanes   atomic.Pointer[[]string]
+	scale       scaleState   // saved express target and the scale-pause gate
+	laneOfferMu sync.RWMutex // orders target publication against claims
+	passReports struct {
+		alarms           []string        // Previous pass's display, not an availability input.
+		terminalEndSkips map[string]bool // Already-reported endRuns skip lines on terminal items.
+	}
 	actors                               bgactors.State
 	endingCapabilities                   map[string]string
 	rollAction, piRollAction, pushAction landingAction

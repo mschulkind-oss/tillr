@@ -544,11 +544,13 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 		type candidate struct {
 			work        *pendingWork
 			rec         *run.Record
+			settled     bool
 			control     string
 			closedState string
 		}
 		var candidates []candidate
 		var endedSessions map[LoopOwner]bool
+		var staleForeignSessions map[LoopOwner]bool
 		hasForeign := false
 		if err := db.ReadTx(ctx, func(r *store.Reader) error {
 			works, err := readPending(r)
@@ -584,20 +586,39 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 					hasForeign = true
 				}
 				for _, node := range parallelNodes(work.Decision) {
-					rec, err := terminalRecord(r, node.RunRequest.RunID)
+					id := node.RunRequest.RunID
+					rec, err := terminalRecord(r, id)
 					if err != nil {
 						return err
 					}
 					if rec != nil && rec.Resumed {
 						continue
 					}
+					settled := false
+					if rec == nil && work.Orphaned {
+						var runningCount, leasedCount int
+						if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state = ?`, id, run.StateRunning).Scan(&runningCount); err != nil {
+							return err
+						}
+						if runningCount == 0 {
+							if err := r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE state = ? AND run_id IN (?, ?, ?)`,
+								run.LaneStateLeased, id, work.Decision.RunRequest.RunID, node.RunRequest.ReadOnlyGroup).Scan(&leasedCount); err != nil {
+								return err
+							}
+							settled = leasedCount == 0
+						}
+					}
 					copy := *work
 					copy.Decision = node
-					candidates = append(candidates, candidate{&copy, rec, work.Decision.RunRequest.RunID, closedStateName})
+					candidates = append(candidates, candidate{&copy, rec, settled, work.Decision.RunRequest.RunID, closedStateName})
 				}
 			}
 			if hasForeign {
 				endedSessions, err = endedSessionOwners(r)
+				if err != nil {
+					return err
+				}
+				staleForeignSessions, err = staleForeignSessionOwners(r, time.Now().UTC())
 				if err != nil {
 					return err
 				}
@@ -639,12 +660,13 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 				return fmt.Errorf("locating run face %s: %w", id, err)
 			}
 			continuation := false
-			if c.rec != nil {
+			if c.rec != nil || c.settled {
 				for _, face := range faces {
 					continuation = continuation || face.Resume
 				}
-				// A face can still be exiting after writing its terminal record. Only
-				// a continuation whose terminal segment is not recorded is in flight.
+				// A face can still be exiting after writing its terminal record, or the
+				// run was already orphaned and has no running row or lane lease. Only a
+				// continuation whose terminal segment is not recorded is in flight.
 				if !continuation {
 					continue
 				}
@@ -655,10 +677,17 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 			ownerless := work.Owner == nil && !continuation
 			foreign := work.Owner != nil && (work.Owner.Domain != here.Domain || work.Owner.UID != here.UID)
 			deadForeign := false
-			if foreign && fromOtherDomain(work.Owner, here) &&
-				foreignOwnerGone(identity, *work.Owner, *here, endedSessions) &&
-				!procguard.ForeignRunLive(locate, id, work.Owner.Domain, here.Domain) {
-				deadForeign = true
+			if foreign && fromOtherDomain(work.Owner, here) {
+				ownerGone := foreignOwnerGone(identity, *work.Owner, *here, endedSessions)
+				if !ownerGone && staleForeignSessions[*work.Owner] {
+					state, sErr := procguard.OpenForWriting(loopPresencePath(identity, *work.Owner))
+					if sErr == nil && state != procguard.StreamWritten {
+						ownerGone = true
+					}
+				}
+				if ownerGone && !procguard.ForeignRunLive(locate, id, work.Owner.Domain, here.Domain) {
+					deadForeign = true
+				}
 			}
 			if ownerless || (foreign && !deadForeign) {
 				// Another live domain's run, or one with no owner to prove otherwise, is
@@ -931,4 +960,34 @@ func endRunsWithLocator(ctx context.Context, path string, finishItems map[string
 		return nil
 	})
 	return skipped, err
+}
+
+// staleForeignSessionOwners answers, for each loop owner recorded in drain_sessions,
+// whether its latest session is un-ended and its heartbeat has expired past SessionGrace.
+func staleForeignSessionOwners(r *store.Reader, at time.Time) (map[LoopOwner]bool, error) {
+	rows, err := r.Query(`SELECT loop_owner, ended_at IS NOT NULL, COALESCE(next_pass_at, 0) FROM drain_sessions WHERE loop_owner IS NOT NULL ORDER BY started_at ASC, rowid ASC`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") || strings.Contains(err.Error(), "no such column") {
+			return map[LoopOwner]bool{}, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	stale := map[LoopOwner]bool{}
+	cutoff := at.UnixMilli()
+	graceMS := SessionGrace.Milliseconds()
+	for rows.Next() {
+		var raw []byte
+		var done bool
+		var nextPassAt int64
+		if err := rows.Scan(&raw, &done, &nextPassAt); err != nil {
+			return nil, err
+		}
+		var owner LoopOwner
+		if err := json.Unmarshal(raw, &owner); err != nil {
+			return nil, err
+		}
+		stale[owner] = !done && nextPassAt > 0 && cutoff > nextPassAt+graceMS
+	}
+	return stale, rows.Err()
 }
