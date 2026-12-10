@@ -174,6 +174,7 @@ fi
 # interrupted or SIGKILL'd invocation whose PID is no longer alive.
 prune_stale_tmps() {
 	[ -d "$cache" ] || return 0
+	_now=$(date +%s 2>/dev/null || printf '0')
 	set --
 	for _stale in "$current".tree.* "$current".source.* "$current".hash.*; do
 		[ -e "$_stale" ] || continue
@@ -182,6 +183,8 @@ prune_stale_tmps() {
 		'' | *[!0-9]*) continue ;;
 		esac
 		if [ "$_pid" != "$$" ] && ! kill -0 "$_pid" 2>/dev/null; then
+			_mtime=$(stat -c %Y "$_stale" 2>/dev/null || stat -f %m "$_stale" 2>/dev/null || printf '%s' "$_now")
+			[ $((_now - _mtime)) -ge 60 ] || continue
 			set -- "$@" "$_stale"
 			if [ "$#" -ge 64 ]; then
 				rm -f "$@"
@@ -415,9 +418,9 @@ trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"' EXIT
 trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 129' HUP
 trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 130' INT
 trap 'rm -f "$tree_tmp" "$source_tmp" "$hash_tmp"; exit 143' TERM
-tree_fingerprint >"$tree_tmp" && mv -f "$tree_tmp" "$current.tree"
-printf '%s\n' "$root" >"$source_tmp" && mv -f "$source_tmp" "$current.source"
-printf '%s\n' "$digest" >"$hash_tmp" && mv -f "$hash_tmp" "$current.hash"
+tree_fingerprint >"$tree_tmp" && mv -f "$tree_tmp" "$current.tree" 2>/dev/null || true
+printf '%s\n' "$root" >"$source_tmp" && mv -f "$source_tmp" "$current.source" 2>/dev/null || true
+printf '%s\n' "$digest" >"$hash_tmp" && mv -f "$hash_tmp" "$current.hash" 2>/dev/null || true
 trap - EXIT HUP INT TERM
 if [ "$mod" = tillr-view ]; then
 	if [ -e "$obs_marker" ]; then
