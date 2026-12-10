@@ -810,6 +810,8 @@ func (e Evaluator) deriveRules(rd *store.Reader, rules []Rule, git gitSnapshot, 
 			return nil, nil, err
 		}
 	}
+	maxLookback := maxRuleLookbackWindow(rules)
+	neededSeedSeqs := map[int64]bool{}
 	facts := ts.readFacts(rd)
 	activeSubjects := func(ruleID string, n int) (map[string][]string, []string, error) {
 		if activeSnap != nil && activeSnap.loaded {
@@ -896,7 +898,12 @@ func (e Evaluator) deriveRules(rd *store.Reader, rules []Rule, git gitSnapshot, 
 		var subjects map[string]*condition
 		var n int
 		if cache != nil {
-			subjects, n, err = deriveCached(r, now, rf, cache, firstLoadedSeq, activeSubjects)
+			winLo := boundedWindowStartMillis(r.When, now, maxLookback)
+			activeSeeds, seedErr := ts.loadActiveSeedEvents(rd, r, activeSnap, cache, firstLoadedSeq, winLo, neededSeedSeqs)
+			if seedErr != nil {
+				return nil, nil, fmt.Errorf("rule %s: %w", r.ID, seedErr)
+			}
+			subjects, n, err = deriveCached(r, now, rf, cache, firstLoadedSeq, activeSubjects, maxLookback, activeSeeds)
 		} else {
 			subjects, n, err = ts.deriveRule(rd, r, now, rf, firstLoadedSeq)
 		}
@@ -912,6 +919,13 @@ func (e Evaluator) deriveRules(rd *store.Reader, rules []Rule, git gitSnapshot, 
 			return nil, nil, fmt.Errorf("rule %s: %w", r.ID, err)
 		}
 		result.Skipped, derived[i] = n, subjects
+	}
+	if cache != nil {
+		for seq := range cache.activeSeedEvents {
+			if !neededSeedSeqs[seq] {
+				delete(cache.activeSeedEvents, seq)
+			}
+		}
 	}
 	return results, derived, nil
 }
@@ -1062,6 +1076,7 @@ func (e Evaluator) deriveSourceRules(ctx context.Context, src ObservationSource,
 type episode struct {
 	id, state, severity  string
 	opened, last         int64
+	lastObservedAt       int64
 	conditionFingerprint string
 	silenceUntil         sql.NullInt64
 	silenceOn            sql.NullString
@@ -1266,7 +1281,7 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 			cache.hasAlertSettlementCols = true
 		}
 	}
-	cols := "rule_id,subject_key,episode_num,alert_id,severity,opened_seq,last_observed_seq,condition_fingerprint,state,silence_until_ms,silence_on_fingerprint"
+	cols := "rule_id,subject_key,episode_num,alert_id,severity,opened_seq,last_observed_seq,last_observed_at,condition_fingerprint,state,silence_until_ms,silence_on_fingerprint"
 	if hasTracking {
 		cols += ",tracking_item_id"
 	}
@@ -1315,7 +1330,7 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 		var row activeEpisodeRow
 		row.ep.hasAckCols = hasAckCols
 		row.ep.hasSettlementCols = hasSettlementCols
-		dest := []any{&row.ruleID, &row.subject, &row.epNum, &row.ep.id, &row.ep.severity, &row.ep.opened, &row.ep.last, &row.ep.conditionFingerprint, &row.ep.state, &row.ep.silenceUntil, &row.ep.silenceOn}
+		dest := []any{&row.ruleID, &row.subject, &row.epNum, &row.ep.id, &row.ep.severity, &row.ep.opened, &row.ep.last, &row.ep.lastObservedAt, &row.ep.conditionFingerprint, &row.ep.state, &row.ep.silenceUntil, &row.ep.silenceOn}
 		if hasTracking {
 			dest = append(dest, &row.ep.trackingItem)
 		}

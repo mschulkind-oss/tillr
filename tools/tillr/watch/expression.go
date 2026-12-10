@@ -22,6 +22,7 @@ type Expression struct {
 	usesNotIn        bool
 	usesEvent        bool
 	projections      []projectionOperand
+	eventFields      []string
 	eventComparisons []eventComparison
 	thresholds       []string
 	boundThresholds  map[string]int64
@@ -104,7 +105,7 @@ func ParseExpression(text string) (*Expression, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	return &Expression{source: text, root: root, unsupported: p.unsupported, usesAge: p.usesAge, usesNotIn: p.usesNotIn, usesEvent: p.usesEvent, projections: p.projections, eventComparisons: p.eventComparisons, thresholds: p.thresholds, integerLiterals: p.integerLiterals}, nil
+	return &Expression{source: text, root: root, unsupported: p.unsupported, usesAge: p.usesAge, usesNotIn: p.usesNotIn, usesEvent: p.usesEvent, projections: p.projections, eventFields: p.eventFields, eventComparisons: p.eventComparisons, thresholds: p.thresholds, integerLiterals: p.integerLiterals}, nil
 }
 
 type token struct {
@@ -122,6 +123,7 @@ type parser struct {
 	usesNotIn        bool
 	usesEvent        bool
 	projections      []projectionOperand
+	eventFields      []string
 	eventComparisons []eventComparison
 	thresholds       []string
 	integerLiterals  []int64
@@ -440,6 +442,7 @@ func (p *parser) value() (operand, termMeta) {
 		}
 		if field, ok := strings.CutPrefix(name, "event."); ok {
 			p.usesEvent = true
+			p.eventFields = append(p.eventFields, field)
 			return func(v expressionValues) any { return v.event(field) }, termMeta{kind: "event", eventField: field}
 		}
 		if name == "process.alive" || name == "process.pid" {

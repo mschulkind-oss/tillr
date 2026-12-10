@@ -18,7 +18,12 @@ type daemonWake interface {
 
 func newDaemonWake(e watch.Evaluator, statePath string, ticks <-chan time.Time) (daemonWake, error) {
 	if e.Store != nil {
-		return watchStore(e.Store, ticks)
+		w, err := watchStore(e.Store, ticks)
+		if err != nil {
+			return nil, err
+		}
+		w.minWALInterval = defaultMinNotifyInterval
+		return w, nil
 	}
 	poll := 60 * time.Second
 	if sp := sourcePoll(e.Source); sp > 0 && sp < poll {

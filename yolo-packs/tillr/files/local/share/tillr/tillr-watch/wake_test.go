@@ -2248,3 +2248,106 @@ func TestWatchWaitIdleCPUWithUnsettledRemindersUnderCommits(t *testing.T) {
 			coreFraction*100, cpuSeconds, wall.Seconds(), commits)
 	}
 }
+
+func TestWatchWaitCoalescesRapidBurstWakesWithoutLosingAlert(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	s, rules := fixture(t, false)
+	startExternalRelay(t, s.Path())
+	if err := event.Register("watch-bench.burst-noise", "watch-test"); err != nil && !strings.Contains(err.Error(), "already") {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	var initOut, initErr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &initOut, &initErr); code != 0 || initErr.Len() != 0 {
+		t.Fatalf("init eval: code=%d out=%q err=%q", code, &initOut, &initErr)
+	}
+
+	var evalCount atomic.Int64
+	var coalesceCount atomic.Int64
+	idle := make(chan struct{}, 8)
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+
+	hooks := &waitTestHooks{
+		onEvaluate: func() error {
+			evalCount.Add(1)
+			return nil
+		},
+		onCoalesce: func() func() {
+			coalesceCount.Add(1)
+			return nil
+		},
+		onIdle: func(bool) {
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		},
+	}
+
+	var waitCode int
+	var waitOut, waitErr bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		waitCode = runWithWaitHooks(waitCtx, []string{
+			"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules",
+		}, &waitOut, &waitErr, make(chan time.Time), hooks)
+	}()
+
+	select {
+	case <-idle:
+	case <-done:
+		t.Fatalf("wait exited before idle: code=%d out=%q err=%q", waitCode, waitOut.String(), waitErr.String())
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not reach idle")
+	}
+
+	evalsBefore := evalCount.Load()
+	const burstCommits = 20
+	for i := 0; i < burstCommits; i++ {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			ev := event.Event{
+				Kind:       "watch-bench.burst-noise",
+				ObjectType: "run",
+				At:         time.Now().UTC(),
+				Payload:    []byte(`{}`),
+			}
+			if i >= burstCommits-2 {
+				ev = event.Event{
+					Kind:       "drain.refusal",
+					ObjectType: "item",
+					At:         time.Now().UTC(),
+					Payload:    []byte(`{"item_id":"item-burst"}`),
+				}
+			}
+			_, err := tx.Append(ev)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = notify.PublishContext(ctx, s.Path(), notify.Frame{Topic: notify.TopicQueueChanged})
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not deliver burst alert")
+	}
+
+	if waitCode != 0 {
+		t.Fatalf("wait code = %d, want 0; out=%q err=%q", waitCode, waitOut.String(), waitErr.String())
+	}
+	if !strings.Contains(waitOut.String(), "item-burst has 2 refusals") {
+		t.Fatalf("burst alert missing from wait output:\n%s", waitOut.String())
+	}
+	evalsDuring := evalCount.Load() - evalsBefore
+	if coalesces := coalesceCount.Load(); coalesces < 1 {
+		t.Fatalf("coalesceCount = %d during %d-commit burst, want >= 1", coalesces, burstCommits)
+	}
+	if evalsDuring > 4 {
+		t.Fatalf("evalCount during %d-commit burst = %d, want <= 4 (burst wakes must coalesce)", burstCommits, evalsDuring)
+	}
+}

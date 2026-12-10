@@ -755,24 +755,64 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 }
 
 func scanTillrObservation(rows *sql.Rows) (Observation, error) {
+	return scanTillrObservationFiltered(rows, nil)
+}
+
+func scanTillrObservationFiltered(rows *sql.Rows, allowedKeys map[string]struct{}) (Observation, error) {
 	var (
-		obs     Observation
-		seat    sql.NullString
-		typ     sql.NullString
-		id      sql.NullString
-		rev     sql.NullInt64
-		raw     []byte
-		payload any
+		obs  Observation
+		seat sql.NullString
+		typ  sql.NullString
+		id   sql.NullString
+		rev  sql.NullInt64
+		raw  []byte
 	)
 	if err := rows.Scan(&obs.Seq, &obs.TS, &obs.Kind, &seat, &typ, &id, &rev, &raw); err != nil {
 		return Observation{}, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	if err := decodeTillrObservationPayload(&obs, seat, typ, id, rev, raw, allowedKeys); err != nil {
 		return Observation{}, err
 	}
-	fields, _ := payload.(map[string]any)
+	return obs, nil
+}
+
+func decodeTillrObservationPayload(obs *Observation, seat, typ, id sql.NullString, rev sql.NullInt64, raw []byte, allowedKeys map[string]struct{}) error {
+	var fields map[string]any
+	if allowedKeys != nil {
+		var rawMap map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &rawMap); err == nil {
+			for k, v := range rawMap {
+				if _, keep := allowedKeys[k]; !keep {
+					continue
+				}
+				var val any
+				dec := json.NewDecoder(bytes.NewReader(v))
+				dec.UseNumber()
+				if err := dec.Decode(&val); err != nil {
+					return err
+				}
+				if fields == nil {
+					fields = make(map[string]any, min(len(rawMap), len(allowedKeys)))
+				}
+				fields[k] = val
+			}
+		} else {
+			var payload any
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.UseNumber()
+			if err := dec.Decode(&payload); err != nil {
+				return err
+			}
+		}
+	} else {
+		var payload any
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&payload); err != nil {
+			return err
+		}
+		fields, _ = payload.(map[string]any)
+	}
 	if seat.Valid || typ.Valid || id.Valid || rev.Valid {
 		if fields == nil {
 			fields = make(map[string]any, 4)
@@ -796,17 +836,21 @@ func scanTillrObservation(rows *sql.Rows) (Observation, error) {
 		}
 	}
 	obs.Fields = fields
-	return obs, nil
+	return nil
 }
 
 func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rule, now time.Time, baselines map[string]ruleBaseline, defaultHead int64, onQuery func(kind string, sinceSeq int64, rows int)) error {
+	maxLookback := maxRuleLookbackWindow(rules)
 	kindWindowStart := map[string]int64{}
 	kindMinSeq := map[string]int64{}
+	kindAllowedKeys := map[string]map[string]struct{}{}
+	activeRuleIDs := make(map[string]bool, len(rules))
 	for _, r := range rules {
 		if !r.Enabled || r.evaluatorReason() != "" || (r.When.Pattern == LagBehind && r.When.ReopenWhen == nil) {
 			continue
 		}
-		ws := windowStartMillis(r.When, now)
+		activeRuleIDs[r.ID] = true
+		ws := boundedWindowStartMillis(r.When, now, maxLookback)
 		fls := effectiveFirstLoadedSeq(r, baselines, defaultHead)
 		for _, k := range r.Reads.Events {
 			if prev, ok := kindWindowStart[k]; !ok || ws < prev {
@@ -815,6 +859,22 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			if prev, ok := kindMinSeq[k]; !ok || fls < prev {
 				kindMinSeq[k] = fls
 			}
+			keys := kindAllowedKeys[k]
+			if keys == nil {
+				keys = map[string]struct{}{}
+				kindAllowedKeys[k] = keys
+			}
+			addRuleEventTopKeys(r, keys)
+		}
+	}
+	for k := range c.kinds {
+		if _, needed := kindWindowStart[k]; !needed {
+			delete(c.kinds, k)
+		}
+	}
+	for id := range c.rules {
+		if !activeRuleIDs[id] {
+			delete(c.rules, id)
 		}
 	}
 	if len(kindWindowStart) == 0 {
@@ -831,7 +891,7 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 		windowStart := kindWindowStart[kind]
 		minSeq := kindMinSeq[kind]
 		kc := c.kinds[kind]
-		if kc != nil && snapHead >= kc.lastSeq && windowStart >= kc.loadedFromTS && minSeq >= kc.loadedFromSeq {
+		if kc != nil && snapHead >= kc.lastSeq && windowStart >= kc.loadedFromTS && minSeq >= kc.loadedFromSeq && keysSubset(kindAllowedKeys[kind], kc.retainedKeys) {
 			since := max(kc.lastSeq, minSeq)
 			if snapHead > since {
 				if len(batchKinds) == 0 || since < minBatchSince {
@@ -858,8 +918,15 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 		scanned := 0
 		for rows.Next() {
 			scanned++
-			ev, err := scanTillrObservation(rows)
-			if err != nil {
+			var (
+				ev   Observation
+				seat sql.NullString
+				typ  sql.NullString
+				id   sql.NullString
+				rev  sql.NullInt64
+				raw  []byte
+			)
+			if err := rows.Scan(&ev.Seq, &ev.TS, &ev.Kind, &seat, &typ, &id, &rev, &raw); err != nil {
 				rows.Close()
 				return err
 			}
@@ -868,6 +935,10 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			ms := kindMinSeq[ev.Kind]
 			since := max(kc.lastSeq, ms)
 			if ev.Seq > since && ev.TS >= ws && ev.Seq > ms {
+				if err := decodeTillrObservationPayload(&ev, seat, typ, id, rev, raw, kc.retainedKeys); err != nil {
+					rows.Close()
+					return err
+				}
 				kc.events = append(kc.events, ev)
 				addedByKind[ev.Kind] = true
 			}
@@ -891,8 +962,9 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 	for _, kind := range sortedKinds {
 		windowStart := kindWindowStart[kind]
 		minSeq := kindMinSeq[kind]
+		allowedKeys := kindAllowedKeys[kind]
 		kc := c.kinds[kind]
-		if kc != nil && snapHead >= kc.lastSeq && windowStart >= kc.loadedFromTS && minSeq >= kc.loadedFromSeq {
+		if kc != nil && snapHead >= kc.lastSeq && windowStart >= kc.loadedFromTS && minSeq >= kc.loadedFromSeq && keysSubset(allowedKeys, kc.retainedKeys) {
 			if !batched[kind] && snapHead > kc.lastSeq {
 				since := max(kc.lastSeq, minSeq)
 				added := false
@@ -905,7 +977,7 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 					scanned := 0
 					for rows.Next() {
 						scanned++
-						ev, err := scanTillrObservation(rows)
+						ev, err := scanTillrObservationFiltered(rows, kc.retainedKeys)
 						if err != nil {
 							rows.Close()
 							return err
@@ -938,7 +1010,13 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 						}
 					}
 					clear(kc.events[len(kept):])
-					kc.events = kept
+					if len(kept) == 0 {
+						kc.events = nil
+					} else if cap(kept) > 1024 && len(kept)*4 < cap(kept) {
+						kc.events = slices.Clone(kept)
+					} else {
+						kc.events = kept
+					}
 				}
 				kc.loadedFromTS = windowStart
 				kc.loadedFromSeq = minSeq
@@ -950,7 +1028,7 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			nextGen = kc.gen + 1
 		}
 		if snapHead == 0 {
-			c.kinds[kind] = &kindCache{loadedFromTS: windowStart, loadedFromSeq: minSeq, lastSeq: 0, gen: nextGen}
+			c.kinds[kind] = &kindCache{loadedFromTS: windowStart, loadedFromSeq: minSeq, lastSeq: 0, gen: nextGen, retainedKeys: allowedKeys}
 			continue
 		}
 		rows, err := rd.Query(`SELECT seq,ts,kind,seat,object_type,object_id,revision,payload FROM events
@@ -960,7 +1038,7 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 		}
 		var events []Observation
 		for rows.Next() {
-			ev, err := scanTillrObservation(rows)
+			ev, err := scanTillrObservationFiltered(rows, allowedKeys)
 			if err != nil {
 				rows.Close()
 				return err
@@ -980,10 +1058,75 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			loadedFromSeq: minSeq,
 			lastSeq:       snapHead,
 			gen:           nextGen,
+			retainedKeys:  allowedKeys,
 			events:        events,
 		}
 	}
 	return nil
+}
+
+func (s *TillrStoreSource) loadActiveSeedEvents(rd *store.Reader, r Rule, activeSnap *activeSnapshot, cache *evalCache, firstLoadedSeq, winLo int64, neededSeqs map[int64]bool) ([]Observation, error) {
+	if activeSnap == nil || !activeSnap.loaded || r.When.Pattern != PredicateMatch || r.When.ClearWhen == nil || r.When.Window != 0 {
+		return nil, nil
+	}
+	eps := activeSnap.forRule(r.ID)
+	if len(eps) == 0 {
+		return nil, nil
+	}
+	allowedKeys := map[string]struct{}{}
+	addRuleEventTopKeys(r, allowedKeys)
+	var seqs []int64
+	seen := map[int64]bool{}
+	for _, ep := range eps {
+		if ep.last <= firstLoadedSeq || ep.lastObservedAt >= winLo || seen[ep.last] {
+			continue
+		}
+		seen[ep.last] = true
+		seqs = append(seqs, ep.last)
+	}
+	if len(seqs) == 0 {
+		return nil, nil
+	}
+	slices.Sort(seqs)
+	seeds := make([]Observation, 0, len(seqs))
+	for _, seq := range seqs {
+		neededSeqs[seq] = true
+		if cache != nil {
+			if entry, ok := cache.activeSeedEvents[seq]; ok && keysSubset(allowedKeys, entry.retainedKeys) {
+				if slices.Contains(r.Reads.Events, entry.obs.Kind) {
+					seeds = append(seeds, entry.obs)
+				}
+				continue
+			}
+		}
+		rows, err := rd.Query(`SELECT seq,ts,kind,seat,object_type,object_id,revision,payload FROM events WHERE seq = ?`, seq)
+		if err != nil {
+			return nil, err
+		}
+		var obs Observation
+		found := false
+		if rows.Next() {
+			obs, err = scanTillrObservationFiltered(rows, allowedKeys)
+			found = err == nil
+		}
+		if closeErr := rows.Err(); err == nil {
+			err = closeErr
+		}
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		if cache != nil {
+			cache.activeSeedEvents[seq] = activeSeedEntry{obs: obs, retainedKeys: allowedKeys}
+		}
+		if slices.Contains(r.Reads.Events, obs.Kind) {
+			seeds = append(seeds, obs)
+		}
+	}
+	return seeds, nil
 }
 
 func (s *TillrStoreSource) activeCompositeSubjects(rd *store.Reader, ruleID string, n int) (map[string][]string, []string, error) {

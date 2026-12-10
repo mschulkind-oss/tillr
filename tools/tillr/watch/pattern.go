@@ -358,7 +358,13 @@ type kindCache struct {
 	loadedFromSeq int64
 	lastSeq       int64
 	gen           uint64
+	retainedKeys  map[string]struct{}
 	events        []Observation
+}
+
+type activeSeedEntry struct {
+	obs          Observation
+	retainedKeys map[string]struct{}
 }
 
 type ruleCacheEntry struct {
@@ -366,6 +372,7 @@ type ruleCacheEntry struct {
 	firstLoadedSeq   int64
 	kindGens         []uint64
 	activeKeys       []string
+	seedSeqs         []int64
 	minIncludedTS    int64
 	maxIncludedTS    int64
 	maxExcludedOldTS int64
@@ -383,6 +390,7 @@ type evalCache struct {
 	sourceKey              any
 	kinds                  map[string]*kindCache
 	rules                  map[string]*ruleCacheEntry
+	activeSeedEvents       map[int64]activeSeedEntry
 	defHashes              map[string]defHashEntry
 	schema                 *schemaCache
 	git                    gitCache
@@ -398,11 +406,12 @@ type evalCache struct {
 
 func newEvalCache(sourceKey any) *evalCache {
 	return &evalCache{
-		sourceKey: sourceKey,
-		kinds:     map[string]*kindCache{},
-		rules:     map[string]*ruleCacheEntry{},
-		defHashes: map[string]defHashEntry{},
-		schema:    newSchemaCache(),
+		sourceKey:        sourceKey,
+		kinds:            map[string]*kindCache{},
+		rules:            map[string]*ruleCacheEntry{},
+		activeSeedEvents: map[int64]activeSeedEntry{},
+		defHashes:        map[string]defHashEntry{},
+		schema:           newSchemaCache(),
 	}
 }
 
@@ -418,12 +427,143 @@ func (c *evalCache) definitionHash(r Rule) string {
 	return h
 }
 
+// defaultWindowlessLookback bounds initial and incremental event loading for
+// rules without an explicit window (predicate_match with clear_when, or
+// lag_behind with reopen_when). Active alert subjects opened before this
+// lookback are preserved separately via primary-key lookups by last_observed_seq.
+const defaultWindowlessLookback = 168 * time.Hour
+
+func maxRuleLookbackWindow(rules []Rule) time.Duration {
+	var maxWin time.Duration
+	for _, r := range rules {
+		if !r.Enabled || r.evaluatorReason() != "" {
+			continue
+		}
+		if r.When.Window > maxWin {
+			maxWin = r.When.Window
+		}
+	}
+	if maxWin < defaultWindowlessLookback {
+		return defaultWindowlessLookback
+	}
+	return maxWin
+}
+
+func boundedWindowStartMillis(w When, now time.Time, maxLookback time.Duration) int64 {
+	if (w.Pattern == PredicateMatch && w.ClearWhen != nil && w.Window == 0) ||
+		(w.Pattern == LagBehind && w.ReopenWhen != nil) {
+		if maxLookback <= 0 {
+			maxLookback = defaultWindowlessLookback
+		}
+		return now.Add(-maxLookback).UnixMilli()
+	}
+	return now.Add(-w.Window).UnixMilli()
+}
+
 func windowStartMillis(w When, now time.Time) int64 {
 	if (w.Pattern == PredicateMatch && w.ClearWhen != nil && w.Window == 0) ||
 		(w.Pattern == LagBehind && w.ReopenWhen != nil) {
 		return math.MinInt64
 	}
 	return now.Add(-w.Window).UnixMilli()
+}
+
+func topLevelEventKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	if dot := strings.IndexByte(path, '.'); dot >= 0 {
+		path = path[:dot]
+	}
+	switch path {
+	case "", "seq", "ts", "kind":
+		return ""
+	default:
+		return path
+	}
+}
+
+func addGuidanceEventTopKeys(text string, out map[string]struct{}) {
+	pos := 0
+	for {
+		rel := strings.Index(text[pos:], "{{")
+		if rel < 0 {
+			return
+		}
+		start := pos + rel
+		endRel := strings.Index(text[start+2:], "}}")
+		if endRel < 0 {
+			return
+		}
+		end := start + 2 + endRel
+		token := text[start+2 : end]
+		if name, ok := strings.CutPrefix(token, "event."); ok {
+			if key := topLevelEventKey(name); key != "" {
+				out[key] = struct{}{}
+			}
+		}
+		pos = end + 2
+	}
+}
+
+func addRuleEventTopKeys(r Rule, out map[string]struct{}) {
+	add := func(path string) {
+		if key := topLevelEventKey(path); key != "" {
+			out[key] = struct{}{}
+		}
+	}
+	for _, k := range []string{"item_id", "seat", "object_type", "object_id", "revision"} {
+		out[k] = struct{}{}
+	}
+	if r.When.GroupBy != "" && r.When.GroupBy != "global" {
+		add(r.When.GroupBy)
+	}
+	for _, p := range r.When.GroupByList {
+		add(p)
+	}
+	for _, p := range r.When.GroupByAny {
+		add(p)
+	}
+	add(r.When.Field)
+	add(r.When.DistinctBy)
+	for _, p := range r.When.DistinctByList {
+		add(p)
+	}
+	add(r.When.ForEach)
+	for _, p := range r.When.Fingerprint {
+		add(p)
+	}
+	for _, p := range r.Variables {
+		add(p)
+	}
+	for _, expr := range r.expressions() {
+		if expr == nil {
+			continue
+		}
+		for _, f := range expr.eventFields {
+			add(f)
+		}
+	}
+	addGuidanceEventTopKeys(r.Guidance.Summary, out)
+	addGuidanceEventTopKeys(r.Guidance.ReopenSummary, out)
+	for _, line := range r.Guidance.Check {
+		addGuidanceEventTopKeys(line, out)
+	}
+	for _, line := range r.Guidance.Do {
+		addGuidanceEventTopKeys(line, out)
+	}
+}
+
+func keysSubset(need, have map[string]struct{}) bool {
+	if have == nil {
+		return false
+	}
+	for k := range need {
+		if _, ok := have[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func ruleCacheable(r Rule) bool {
@@ -894,7 +1034,7 @@ func lookupSubjectFacts(facts subjectFacts, subject string, eventLookup func(str
 	return facts.forSubject(subject)
 }
 
-func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, firstLoadedSeq int64, activeSubjects activeCompositeFunc) (map[string]*condition, int, error) {
+func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, firstLoadedSeq int64, activeSubjects activeCompositeFunc, maxLookback time.Duration, activeSeeds []Observation) (map[string]*condition, int, error) {
 	kinds := r.Reads.Events
 	if len(kinds) == 0 {
 		return nil, 0, nil
@@ -911,7 +1051,14 @@ func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, f
 			return nil, 0, err
 		}
 	}
-	winLo := windowStartMillis(r.When, now)
+	var seedSeqs []int64
+	if len(activeSeeds) > 0 {
+		seedSeqs = make([]int64, len(activeSeeds))
+		for i, s := range activeSeeds {
+			seedSeqs[i] = s.Seq
+		}
+	}
+	winLo := boundedWindowStartMillis(r.When, now, maxLookback)
 	winHi := now.UnixMilli()
 	cacheable := ruleCacheable(r)
 	if cacheable {
@@ -920,6 +1067,7 @@ func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, f
 			ruleEqual(entry.rule, r) &&
 			cache.gensMatch(entry.kindGens, kinds) &&
 			slices.Equal(entry.activeKeys, activeKeys) &&
+			slices.Equal(entry.seedSeqs, seedSeqs) &&
 			(winLo == math.MinInt64 || (winLo <= entry.minIncludedTS && winLo > entry.maxExcludedOldTS)) &&
 			winHi < entry.minFutureTS &&
 			winHi >= entry.maxIncludedTS {
@@ -935,6 +1083,14 @@ func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, f
 		}
 	}
 	skipped := 0
+	for _, seed := range activeSeeds {
+		if seed.Seq <= firstLoadedSeq || seed.TS > winHi {
+			continue
+		}
+		if err := observeRecord(r, names, seed, facts, winHi, subjects, subjectTuples, &skipped); err != nil {
+			return nil, 0, err
+		}
+	}
 	var (
 		minIncludedTS    int64 = math.MaxInt64
 		maxIncludedTS    int64 = math.MinInt64
@@ -974,6 +1130,7 @@ func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, f
 			firstLoadedSeq:   firstLoadedSeq,
 			kindGens:         cache.kindGens(kinds),
 			activeKeys:       activeKeys,
+			seedSeqs:         seedSeqs,
 			minIncludedTS:    minIncludedTS,
 			maxIncludedTS:    maxIncludedTS,
 			maxExcludedOldTS: maxExcludedOldTS,

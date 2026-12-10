@@ -469,9 +469,10 @@ receiver = "foreground"
 	if len(queries) == 0 || slices.Contains(queries, int64(0)) {
 		t.Fatalf("expected incremental tail queries only, got sinceSeqs=%v", queries)
 	}
-	// Future event at +1h is now in the past (30d > 1h), so skipped becomes 4 (not 5 for the prefix clear).
-	if res2[0].Skipped != 4 {
-		t.Fatalf("pass 2 skipped = %d, want 4 (prefix clear must not increment skipped)", res2[0].Skipped)
+	// The 30d-old malformed events were evicted outside the bounded lookback window,
+	// and the in-window prefix clear must not increment skipped.
+	if res2[0].Skipped != 0 {
+		t.Fatalf("pass 2 skipped = %d, want 0 (evicted old malformed events dropped; prefix clear must not increment skipped)", res2[0].Skipped)
 	}
 
 	// Both a%2Fb episodes must resolve at seqClear; lane-2 must remain open.
