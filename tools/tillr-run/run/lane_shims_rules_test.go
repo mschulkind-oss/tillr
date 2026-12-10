@@ -1269,6 +1269,7 @@ func TestLaneShimAllowsTillrRunLaneRebase(t *testing.T) {
 
 func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
 	r := newLaneRig(t)
+	extDir := t.TempDir()
 	cases := []struct {
 		name   string
 		script string
@@ -1276,10 +1277,25 @@ func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
 	}{
 		{"live worktree -c core.hooksPath", `git -c core.hooksPath=/dev/null status`, true},
 		{"live worktree commit --no-verify", `git commit -q --allow-empty --no-verify -m x`, true},
+		{"live worktree config core.hooksPath", `git config core.hooksPath /dev/null`, true},
 		{"live trunk via -C", `git -C ` + r.root + ` -c core.hooksPath=/dev/null status`, true},
+		{"live trunk via cwd", `cd ` + r.root + ` && git -c core.hooksPath=/dev/null status`, true},
+		{"live repo via GIT_DIR from temp cwd", `cd ` + extDir + ` && GIT_DIR=` + filepath.Join(r.root, ".git") + ` git -c core.hooksPath=/dev/null rev-parse --git-dir`, true},
+		{"live worktree git init -c from temp cwd", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null init -q ` + filepath.Join(r.lane1, "nested-init"), true},
+		{"live worktree git clone -c into worktree", `git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone"), true},
+		{"live worktree git clone -c implicit cwd", `git -c core.hooksPath=/dev/null clone -q ` + r.root, true},
+		{"live worktree git clone -c from temp cwd into worktree", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone-ext"), true},
 		{"temp repo via -C", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" -c core.hooksPath=/dev/null status`, false},
 		{"temp repo commit --no-verify", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty --no-verify -m x`, false},
 		{"temp repo git init -c", `git -c core.hooksPath=/dev/null init -q "$TMPDIR/fx2"`, false},
+		{"temp repo git init -C relative", `mkdir -p ` + filepath.Join(extDir, "init-base") + ` && git -C ` + filepath.Join(extDir, "init-base") + ` -c core.hooksPath=/dev/null init -q sub`, false},
+		{"temp repo git init via GIT_DIR", `GIT_DIR=` + filepath.Join(extDir, "bare-init.git") + ` git -c core.hooksPath=/dev/null init -q --bare`, false},
+		{"temp repo via GIT_DIR", `git init -q ` + filepath.Join(extDir, "gd-repo") + ` && GIT_DIR=` + filepath.Join(extDir, "gd-repo", ".git") + ` git -c core.hooksPath=/dev/null rev-parse --git-dir`, false},
+		{"temp repo via cwd", `git init -q ` + filepath.Join(extDir, "cwd-repo") + ` && cd ` + filepath.Join(extDir, "cwd-repo") + ` && git -c core.hooksPath=/dev/null status`, false},
+		{"temp repo git clone -c into t.TempDir", `git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(extDir, "cloned-1"), false},
+		{"temp repo git clone -c bare with options", `git -c core.hooksPath=/dev/null clone -q --bare -b main -- ` + r.root + ` ` + filepath.Join(extDir, "cloned-bare.git"), false},
+		{"temp repo git clone -c via -C implicit dest", `mkdir -p ` + filepath.Join(extDir, "clone-c") + ` && git -C ` + filepath.Join(extDir, "clone-c") + ` -c core.hooksPath=/dev/null clone -q ` + r.root, false},
+		{"temp repo git clone -c via -C relative dest", `mkdir -p ` + filepath.Join(extDir, "clone-rel") + ` && git -C ` + filepath.Join(extDir, "clone-rel") + ` -c core.hooksPath=/dev/null clone -q ` + r.root + ` sub`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

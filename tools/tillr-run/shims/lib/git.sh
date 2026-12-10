@@ -534,24 +534,154 @@ shim__git_judge_read_only() {
     esac
 }
 
-shim__git_init_outside() {
-    __gi_dir= __gi_skip=0
+shim__git_path_live() {
+    shim_within "$1" "${TILLR_TARGET_DIR:-}" ||
+        shim_within "$1" "${TILLR_REPO_ROOT:-}" ||
+        shim_within "$1" "${TILLR_REPO_COMMON_DIR:-}"
+}
+
+shim__git_effective_cwd() {
+    __ge_dir=$(pwd -P)
+    eval "set -- $__gq"
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -C)
+                [ $# -ge 2 ] || break
+                case $2 in
+                    /*) __ge_dir=$(shim_phys "$2" 1) ;;
+                    *) __ge_dir=$(shim_phys "$__ge_dir/$2" 1) ;;
+                esac
+                shift 2
+                ;;
+            -C*)
+                __ge_v=${1#-C}
+                case $__ge_v in
+                    /*) __ge_dir=$(shim_phys "$__ge_v" 1) ;;
+                    *) __ge_dir=$(shim_phys "$__ge_dir/$__ge_v" 1) ;;
+                esac
+                shift
+                ;;
+            -c | --git-dir | --work-tree | --namespace | --super-prefix | --config-env)
+                [ $# -ge 2 ] && shift 2 || break
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+    printf '%s\n' "$__ge_dir"
+}
+
+shim__git_explicit_git_dir() {
+    __ggd_val=
+    eval "set -- $__gq"
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --git-dir)
+                [ $# -ge 2 ] || break
+                __ggd_val=$2
+                shift 2
+                ;;
+            --git-dir=*)
+                __ggd_val=${1#--git-dir=}
+                shift
+                ;;
+            -C | -c | --work-tree | --namespace | --super-prefix | --config-env)
+                [ $# -ge 2 ] && shift 2 || break
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+    if [ -n "$__ggd_val" ]; then
+        printf '%s\n' "$__ggd_val"
+    elif [ -n "${GIT_DIR:-}" ]; then
+        printf '%s\n' "$GIT_DIR"
+    fi
+}
+
+shim__git_resolve_target() {
+    if [ -z "${2:-}" ]; then
+        printf '%s\n' "$1"
+        return 0
+    fi
+    case $2 in
+        /*) shim_phys "$2" 1 ;;
+        *) shim_phys "$1/$2" 1 ;;
+    esac
+}
+
+shim__git_init_target() {
+    __gi_dir= __gi_skip=0 __gi_end=0
     for __gi_a in "$@"; do
         if [ "$__gi_skip" = 1 ]; then
             __gi_skip=0
             continue
         fi
-        case $__gi_a in
-            -b | --initial-branch | --template | --separate-git-dir | --object-format | --ref-format)
-                __gi_skip=1
-                ;;
-            -*) ;;
-            *) __gi_dir=$__gi_a ;;
-        esac
+        if [ "$__gi_end" = 0 ]; then
+            case $__gi_a in
+                --)
+                    __gi_end=1
+                    continue
+                    ;;
+                -b | --initial-branch | --template | --separate-git-dir | --object-format | --ref-format)
+                    __gi_skip=1
+                    continue
+                    ;;
+                -*)
+                    continue
+                    ;;
+            esac
+        fi
+        __gi_dir=$__gi_a
     done
-    [ -n "$__gi_dir" ] || return 1
-    __gi_phys=$(shim_phys "$__gi_dir")
-    ! shim_within "$__gi_phys" "${TILLR_TARGET_DIR:-}" && ! shim_within "$__gi_phys" "${TILLR_REPO_ROOT:-}"
+    __gi_base=$(shim__git_effective_cwd)
+    if [ -z "$__gi_dir" ]; then
+        __gi_gd=$(shim__git_explicit_git_dir)
+        [ -n "$__gi_gd" ] && __gi_dir=$__gi_gd
+    fi
+    shim__git_resolve_target "$__gi_base" "$__gi_dir"
+}
+
+shim__git_clone_target() {
+    __gcl_pos=0 __gcl_dir= __gcl_skip=0 __gcl_end=0
+    for __gcl_a in "$@"; do
+        if [ "$__gcl_skip" = 1 ]; then
+            __gcl_skip=0
+            continue
+        fi
+        if [ "$__gcl_end" = 0 ]; then
+            case $__gcl_a in
+                --)
+                    __gcl_end=1
+                    continue
+                    ;;
+                -j | --jobs | --template | --reference | --reference-if-able | \
+                    -o | --origin | -b | --branch | --revision | -u | --upload-pack | \
+                    --depth | --shallow-since | --shallow-exclude | --separate-git-dir | \
+                    --ref-format | -c | --config | --server-option | --filter | --bundle-uri)
+                    __gcl_skip=1
+                    continue
+                    ;;
+                -*)
+                    continue
+                    ;;
+            esac
+        fi
+        __gcl_pos=$((__gcl_pos + 1))
+        if [ "$__gcl_pos" = 2 ]; then
+            __gcl_dir=$__gcl_a
+            break
+        fi
+    done
+    __gcl_base=$(shim__git_effective_cwd)
+    shim__git_resolve_target "$__gcl_base" "$__gcl_dir"
+}
+
+shim__git_init_outside() {
+    __gi_phys=$(shim__git_init_target "$@")
+    ! shim__git_path_live "$__gi_phys"
 }
 
 shim__git_check_hooks() {
@@ -692,9 +822,18 @@ shim__git_hooks_scope() {
     [ "$__ghs_hit" = 1 ] || return 1
     shim__git_scan "$@"
     __greal=$(shim_resolve git) || return 0
-    if [ "$__gsub" = init ] && eval "shim__git_init_outside $__grest"; then
-        return 1
-    fi
+    case $__gsub in
+        init)
+            __ghs_target=$(eval "shim__git_init_target $__grest")
+            shim__git_path_live "$__ghs_target"
+            return $?
+            ;;
+        clone)
+            __ghs_target=$(eval "shim__git_clone_target $__grest")
+            shim__git_path_live "$__ghs_target"
+            return $?
+            ;;
+    esac
     __gcommon=$(shim__git_common_of "") || __gcommon=
     [ -n "$__gcommon" ] && [ "$__gcommon" = "$TILLR_REPO_COMMON_DIR" ] && return 0
     if [ "$__gsub" = push ] || [ "$__gsub" = receive-pack ]; then
