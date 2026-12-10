@@ -289,30 +289,44 @@ func (l *Loop) observeRunCommitted(ctx context.Context) error {
 		return nil
 	}
 	at := l.cfg.Now().UTC()
+	var snap holdalert.CommittedSnapshot
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		snap, err = holdalert.ReadCommittedSnapshot(r)
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(snap.Live) == 0 && len(snap.Open) == 0 {
+		return nil
+	}
 	inspectLane := func(laneID string) (holdalert.LaneCommitState, error) {
 		wt := filepath.Join(l.cfg.LaneRoot, laneID, "worktree")
 		base := strings.TrimSpace(l.laneFile(laneID, BaseSHAFile))
 		if base == "" {
 			return holdalert.LaneCommitState{}, nil
 		}
-		headOut, err := exec.CommandContext(ctx, "git", "-C", wt, "rev-parse", "--verify", "HEAD").Output()
+		metaOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", wt, "show", "-s", "--format=%H%n%ct", "HEAD").Output()
 		if err != nil {
 			return holdalert.LaneCommitState{}, err
 		}
-		head := strings.TrimSpace(string(headOut))
-		statusOut, err := exec.CommandContext(ctx, "git", "-C", wt, "status", "--porcelain=v1", "--untracked-files=all").Output()
+		parts := strings.Split(strings.TrimSpace(string(metaOut)), "\n")
+		if len(parts) < 2 {
+			return holdalert.LaneCommitState{}, nil
+		}
+		head := strings.TrimSpace(parts[0])
+		if head == "" || head == base {
+			return holdalert.LaneCommitState{BaseSHA: base, HeadSHA: head}, nil
+		}
+		sec, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		if err != nil {
+			return holdalert.LaneCommitState{}, err
+		}
+		statusOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", wt, "status", "--porcelain=v1", "--untracked-files=normal").Output()
 		if err != nil {
 			return holdalert.LaneCommitState{}, err
 		}
 		clean := strings.TrimSpace(string(statusOut)) == ""
-		tsOut, err := exec.CommandContext(ctx, "git", "-C", wt, "show", "-s", "--format=%ct", "HEAD").Output()
-		if err != nil {
-			return holdalert.LaneCommitState{}, err
-		}
-		sec, err := strconv.ParseInt(strings.TrimSpace(string(tsOut)), 10, 64)
-		if err != nil {
-			return holdalert.LaneCommitState{}, err
-		}
 		return holdalert.LaneCommitState{
 			BaseSHA:  base,
 			HeadSHA:  head,
@@ -320,13 +334,9 @@ func (l *Loop) observeRunCommitted(ctx context.Context) error {
 			CommitAt: time.Unix(sec, 0).UTC(),
 		}, nil
 	}
-	var changes []holdalert.CommittedChange
-	if err := l.readStore(ctx, func(r *store.Reader) error {
-		var err error
-		changes, err = holdalert.PlanCommitted(r, inspectLane, at)
-		return err
-	}); err != nil || len(changes) == 0 {
-		return err
+	changes := holdalert.PlanCommittedSnapshot(snap, inspectLane, at)
+	if len(changes) == 0 {
+		return nil
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {

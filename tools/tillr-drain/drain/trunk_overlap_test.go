@@ -270,3 +270,160 @@ func TestBetweenNodeRebaseTrunkOverlapCapsToGreenRef(t *testing.T) {
 		t.Fatalf("second BaseSHAFile = %s, want unchanged %s", got, headAtGreen)
 	}
 }
+
+func TestObserveRunCommittedTracksCleanCommitAndSkipsBase(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, _, base, _ := ordinaryCandidateFixture(t)
+
+	setupRunningLane := func(lane, item, runID string, makeCommit, makeDirty bool) string {
+		t.Helper()
+		laneDir := l.laneDirPath(lane)
+		wt := filepath.Join(laneDir, WorktreeDir)
+		if _, err := os.Stat(wt); os.IsNotExist(err) {
+			runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(base+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		head := base
+		if makeCommit {
+			writeForkFile(t, filepath.Join(wt, "work.txt"), "done\n")
+			runGit(t, wt, "add", "work.txt")
+			runGit(t, wt, "commit", "-qm", "lane work")
+			head = runGit(t, wt, "rev-parse", "HEAD")
+		}
+		if makeDirty {
+			writeForkFile(t, filepath.Join(wt, "untracked.txt"), "wip\n")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO runs(run_id, item_id, lane_id, backend, seat, state, started_at, finished_at) VALUES(?,?,?,?,?,?,?,?)`,
+				runID, item, lane, "fixture", "build", "running", l.cfg.Now().UnixMilli(), 0); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, retention_state, run_id) VALUES(?,?,'leased',?)`,
+				lane, LaneStateLeased, runID); err != nil {
+				return err
+			}
+			return nil
+		})
+		return head
+	}
+
+	setupRunningLane("lane-at-base", "item-base", "run-base", false, true)
+	committedHead := setupRunningLane("lane-committed", "item-committed", "run-committed", true, false)
+
+	if err := l.observeRunCommitted(ctx); err != nil {
+		t.Fatalf("observeRunCommitted: %v", err)
+	}
+
+	countEvents := func(runID, kind string) int {
+		t.Helper()
+		var n int
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ?`, runID, kind).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	if got := countEvents("run-base", "drain.run-committed"); got != 0 {
+		t.Fatalf("run-base emitted %d drain.run-committed events, want 0", got)
+	}
+	if got := countEvents("run-committed", "drain.run-committed"); got != 1 {
+		t.Fatalf("run-committed emitted %d drain.run-committed events, want 1 (head %s)", got, committedHead)
+	}
+
+	// Dirtying the committed lane clears the open alert on the next pass.
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-committed"), WorktreeDir, "dirty.txt"), "more wip\n")
+	if err := l.observeRunCommitted(ctx); err != nil {
+		t.Fatalf("second observeRunCommitted: %v", err)
+	}
+	if got := countEvents("run-committed", "drain.run-committed-cleared"); got != 1 {
+		t.Fatalf("run-committed emitted %d cleared events after dirtying, want 1", got)
+	}
+}
+
+func TestRefreshLanesTrunkGreenBatchedOverlap(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, _, base, _ := ordinaryCandidateFixture(t)
+
+	// Advance trunk by 2 commits touching shared.txt and extra.txt.
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "trunk v1\n")
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "land 1")
+	tip1 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	writeForkFile(t, filepath.Join(f.root, "extra.txt"), "trunk v2\n")
+	runGit(t, f.root, "add", "extra.txt")
+	runGit(t, f.root, "commit", "-qm", "land 2")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	setupLane := func(lane, item, runID, laneBase, editFile string) {
+		t.Helper()
+		laneDir := l.laneDirPath(lane)
+		wt := filepath.Join(laneDir, WorktreeDir)
+		if _, err := os.Stat(wt); os.IsNotExist(err) {
+			runGit(t, f.root, "worktree", "add", "--detach", wt, laneBase)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(laneBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(laneBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if editFile != "" {
+			writeForkFile(t, filepath.Join(wt, editFile), "lane edit\n")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO runs(run_id, item_id, lane_id, backend, seat, state, started_at, finished_at) VALUES(?,?,?,?,?,?,?,?)`,
+				runID, item, lane, "fixture", "build", "running", "2026-12-02T00:00:00Z", ""); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, retention_state, run_id) VALUES(?,?,'leased',?)`,
+				lane, LaneStateLeased, runID); err != nil {
+				return err
+			}
+			return nil
+		})
+	}
+
+	setupLane("lane-behind", "item-behind", "run-behind", base, "shared.txt")
+	setupLane("lane-at-tip", "item-at-tip", "run-at-tip", tip2, "shared.txt")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, "land.landing", "item", "item-landed-1", map[string]any{
+			"item_id":       "item-landed-1",
+			"result":        "landed",
+			"base_ref":      TrunkRef,
+			"trunk_before":  base,
+			"trunk_after":   tip1,
+			"changed_paths": []string{"shared.txt"},
+		}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "land.landing", "item", "item-landed-2", map[string]any{
+			"item_id":       "item-landed-2",
+			"result":        "landed",
+			"base_ref":      TrunkRef,
+			"trunk_before":  tip1,
+			"trunk_after":   tip2,
+			"changed_paths": []string{"extra.txt"},
+		}, l.cfg.Now().Add(time.Second))
+	})
+
+	if err := l.refreshLanesTrunkGreen(ctx, tip2); err != nil {
+		t.Fatalf("refreshLanesTrunkGreen: %v", err)
+	}
+
+	st, ok, err := trunkgreen.ReadOverlap(l.laneDirPath("lane-behind"))
+	if err != nil || !ok {
+		t.Fatalf("lane-behind ReadOverlap: ok=%v err=%v", ok, err)
+	}
+	if st.TargetSHA != tip1 || !slices.Equal(st.OverlappingPaths, []string{"shared.txt"}) {
+		t.Fatalf("lane-behind overlap = %+v, want target=%s paths=[shared.txt]", st, tip1)
+	}
+	if _, ok, err := trunkgreen.ReadOverlap(l.laneDirPath("lane-at-tip")); err != nil || ok {
+		t.Fatalf("lane-at-tip should have no overlap notice: ok=%v err=%v", ok, err)
+	}
+}

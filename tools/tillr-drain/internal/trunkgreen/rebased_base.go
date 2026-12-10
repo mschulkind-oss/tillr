@@ -228,7 +228,7 @@ func isAncestor(ctx context.Context, root, ancestor, descendant string) bool {
 	if _, err, handled := heavy.RevParseFast(root, "merge-base", "--is-ancestor", ancestor, descendant); handled {
 		return err == nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant)
 	return cmd.Run() == nil
 }
 

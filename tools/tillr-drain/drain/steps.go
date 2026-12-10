@@ -837,15 +837,45 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 	}
 
+	root := s.Root
+	if root != "" {
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving root %s: %v", root, err)
+		}
+		root = absRoot
+	}
+	storePath := s.Store
+	if storePath != "" {
+		absStore, err := filepath.Abs(storePath)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving store %s: %v", storePath, err)
+		}
+		storePath = absStore
+	}
+	worktree := candidate.Worktree
+	if worktree != "" {
+		absWorktree, err := filepath.Abs(worktree)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving worktree %s: %v", worktree, err)
+		}
+		worktree = absWorktree
+	}
+	absGateDir, err := filepath.Abs(gateDir)
+	if err != nil {
+		return detachedGateHandle{}, Externalf("resolving gate directory %s: %v", gateDir, err)
+	}
+	gateDir = absGateDir
+
 	env := append(s.forkRootEnv(), "PYTHONDONTWRITEBYTECODE=1")
-	if s.Root != "" {
+	if root != "" {
 		for _, name := range []string{GateSpansFile, GateFastVerdictFile, GateChecksFile, filepath.Join("change-logs", GateChecksFile)} {
-			if err := os.Remove(filepath.Join(RunDir(s.Root, candidate.RunID), name)); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(filepath.Join(RunDir(root, candidate.RunID), name)); err != nil && !os.IsNotExist(err) {
 				return detachedGateHandle{}, Externalf("clearing preceding gate measurements: %v", err)
 			}
 		}
-		env = append(env, "TILLR_GATE_SPANS_OUT="+filepath.Join(RunDir(s.Root, candidate.RunID), GateSpansFile),
-			"TILLR_FAST_VERDICT_OUT="+filepath.Join(RunDir(s.Root, candidate.RunID), GateFastVerdictFile))
+		env = append(env, "TILLR_GATE_SPANS_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateSpansFile),
+			"TILLR_FAST_VERDICT_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateFastVerdictFile))
 	}
 	program := s.GateProgram
 	fork := strings.TrimPrefix(candidate.BaseRef, "refs/heads/patch/")
@@ -895,7 +925,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if err != nil {
 		return detachedGateHandle{}, Externalf("reading loop process identity: %v", err)
 	}
-	observation, err := pipelineStart(s.Root, candidate.RunID, "gate")
+	observation, err := pipelineStart(root, candidate.RunID, "gate")
 	if err != nil {
 		return detachedGateHandle{}, err
 	}
@@ -907,10 +937,10 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		LaneID:              candidate.LaneID,
 		BaseSHA:             candidate.BaseSHA,
 		HeadSHA:             candidate.HeadSHA,
-		Store:               s.Store,
+		Store:               storePath,
 		Argv:                childArgv,
 		Env:                 childEnv,
-		Cwd:                 candidate.Worktree,
+		Cwd:                 worktree,
 		StdinFile:           stdinFile,
 		StdoutFile:          filepath.Join(gateDir, "gate.stdout"),
 		StderrFile:          filepath.Join(gateDir, "gate.stderr"),
@@ -938,7 +968,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		return detachedGateHandle{}, Externalf("creating gate supervisor readiness pipe: %v", err)
 	}
 	cmd := exec.Command(self, "--tillr-gate-supervisor", specPath)
-	cmd.Dir = candidate.Worktree
+	cmd.Dir = worktree
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if s.priority.Mechanism() == "cgroup" {
 		if err := s.priority.ApplyToCmd(cmd, gateClass, s.selfExe); err != nil {

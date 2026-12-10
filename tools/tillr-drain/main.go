@@ -1341,6 +1341,11 @@ func loopFace(args []string) int {
 		// Nowhere to write the record: the root is what names it.
 		return fail(drain.Usagef("loop needs --root <repository>"))
 	}
+	absRoot, err := filepath.Abs(*root)
+	if err != nil {
+		return fail(drain.Usagef("resolving --root %q: %v", *root, err))
+	}
+	*root = absRoot
 	if !*check {
 		if err := drain.AuthorizeCheckoutRoot(*root); err != nil {
 			return fail(err)
@@ -1402,6 +1407,11 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	*path = storeVal
+	absStore, err := filepath.Abs(*path)
+	if err != nil {
+		return failStartup(drain.Usagef("resolving --store %q: %v", *path, err))
+	}
+	*path = absStore
 
 	agentLimit, explicitLimit, lanesSrc, lanesDetail, err := resolveLaneLimitOptions(explicitSteps, *maxAgents, *laneCount, repositorySettings)
 	if err != nil {
@@ -1476,6 +1486,13 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	*laneRoot = laneRootVal
+	if *laneRoot != "" {
+		absLaneRoot, err := filepath.Abs(*laneRoot)
+		if err != nil {
+			return failStartup(drain.Usagef("resolving --lane-root %q: %v", *laneRoot, err))
+		}
+		*laneRoot = absLaneRoot
+	}
 
 	backoffVal, backoffSrc, backoffDetail, err := resolveDurationOption(
 		"backoff-base", explicitSteps, *backoffBase,

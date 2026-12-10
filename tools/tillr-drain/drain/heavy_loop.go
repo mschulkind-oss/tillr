@@ -896,12 +896,33 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 	if err != nil {
 		return detachedHeavyHandle{}, false, Externalf("reading loop process identity: %v", err)
 	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return detachedHeavyHandle{}, false, Externalf("resolving heavy proof dir %s: %v", dir, err)
+	}
+	dir = absDir
+	absRoot, err := filepath.Abs(l.cfg.Root)
+	if err != nil {
+		return detachedHeavyHandle{}, false, Externalf("resolving root %s: %v", l.cfg.Root, err)
+	}
+	absStore := l.cfg.Store
+	if absStore != "" {
+		if p, err := filepath.Abs(absStore); err == nil {
+			absStore = p
+		}
+	}
+	absLaneRoot := l.cfg.LaneRoot
+	if absLaneRoot != "" {
+		if p, err := filepath.Abs(absLaneRoot); err == nil {
+			absLaneRoot = p
+		}
+	}
 	spec := heavyrun.HeavyProofSpec{
-		Root:                     l.cfg.Root,
-		Work:                     filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"),
+		Root:                     absRoot,
+		Work:                     filepath.Join(absLaneRoot, ".rolling", "worktree"),
 		Trunk:                    l.trunkRef(),
-		Store:                    l.cfg.Store,
-		LaneRoot:                 l.cfg.LaneRoot,
+		Store:                    absStore,
+		LaneRoot:                 absLaneRoot,
 		RequestedTip:             requested,
 		ReuseRed:                 l.heavyState.ReuseRed,
 		NoSupersedeOrdinary:      l.decoupleHeavyFailures(ctx),
@@ -935,7 +956,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		return detachedHeavyHandle{}, false, Externalf("creating heavy proof readiness pipe: %v", err)
 	}
 	cmd := exec.Command(self, "--tillr-heavy-proof", specPath)
-	cmd.Dir = l.cfg.Root
+	cmd.Dir = absRoot
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if procSteps.priority.Mechanism() == "cgroup" {
 		if err := procSteps.priority.ApplyToCmd(cmd, ProcessClassProof, procSteps.selfExe); err != nil {

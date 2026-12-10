@@ -388,3 +388,54 @@ func TestTrunkGreenMonotonicCoalescingAndRewrite(t *testing.T) {
 		t.Fatalf("advance across trunk_rewrites: wrote=%v st=%+v err=%v", wrote, stRew, err)
 	}
 }
+
+func TestEvaluateLanePrecomputedInputsAndFastPath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := initGitRepo(t)
+	laneDir := filepath.Join(t.TempDir(), "lane-1")
+
+	// Already proved lane returns immediately without touching git even with an invalid GreenSHA.
+	if _, wrote, err := WriteMonotonic(ctx, root, laneDir, Status{
+		State:         StateBaseProved,
+		StagedBaseSHA: base,
+		TargetSHA:     base,
+		GreenSHA:      base,
+	}); err != nil || !wrote {
+		t.Fatalf("seed StateBaseProved: wrote=%v err=%v", wrote, err)
+	}
+	if _, wrote, err := EvaluateLane(ctx, EvaluateInput{
+		Root:     root,
+		LaneDir:  laneDir,
+		MainSHA:  base,
+		GreenSHA: "not-a-valid-ref-at-all",
+		BaseSHA:  base,
+	}); err != nil || wrote {
+		t.Fatalf("already-proved fast path: wrote=%v err=%v (want false, nil)", wrote, err)
+	}
+
+	// Precomputed BaseInGreen + RepairedSHA + StoreRedChecksLoaded avoids opening StorePath.
+	laneDir2 := filepath.Join(t.TempDir(), "lane-2")
+	repair := commitFile(t, root, "fix.txt", "fix\n", "repair")
+	baseInGreen := false
+	repairedSHA := repair
+	st, wrote, err := EvaluateLane(ctx, EvaluateInput{
+		Root:                 root,
+		LaneDir:              laneDir2,
+		MainSHA:              repair,
+		GreenSHA:             "",
+		BaseSHA:              base,
+		StorePath:            filepath.Join(t.TempDir(), "does-not-exist", "state.db"),
+		BaseInGreen:          &baseInGreen,
+		RepairedSHA:          &repairedSHA,
+		StoreRedChecksLoaded: true,
+		StoreRedChecks:       []string{"unit-test"},
+		Now:                  time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil || !wrote {
+		t.Fatalf("EvaluateLane with precomputed inputs: wrote=%v err=%v", wrote, err)
+	}
+	if st.State != StateCheckRepairedOnTip || st.TargetSHA != repair || len(st.RepairedChecks) != 1 || st.RepairedChecks[0] != "unit-test" {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+}

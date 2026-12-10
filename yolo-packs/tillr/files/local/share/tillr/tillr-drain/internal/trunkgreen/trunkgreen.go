@@ -233,6 +233,40 @@ type EvaluateInput struct {
 	BaseSHA   string
 	StorePath string
 	Now       time.Time
+
+	// Optional precomputed per-pass values to avoid repeated git/SQLite calls across lanes.
+	BaseInGreen          *bool
+	RepairedSHA          *string
+	StoreRedChecksLoaded bool
+	StoreRedChecks       []string
+}
+
+// ReadStoreRedChecks reads open trunk-fixer check IDs from an already-open store reader.
+func ReadStoreRedChecks(r *store.Reader) ([]string, error) {
+	rows, err := r.Query(`SELECT COALESCE(c.text, '') FROM items i LEFT JOIN item_criteria c ON i.item_id = c.item_id AND c.criterion_id = 'trunk-green' WHERE i.item_id LIKE 'fixer-main-%' AND i.state NOT IN ('done', 'dropped', 'resolved-elsewhere', 'superseded')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var checks []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			if after, ok := strings.CutPrefix(line, "check:"); ok {
+				if id := strings.TrimSpace(after); id != "" {
+					checks = append(checks, id)
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return normalizeChecks(checks), nil
 }
 
 // EvaluateLane evaluates whether an active non-excluded lane's <lane>/trunk-green.json
@@ -246,10 +280,18 @@ func EvaluateLane(ctx context.Context, in EvaluateInput) (Status, bool, error) {
 	if readErr != nil {
 		hasExisting = false
 	}
+
+	// Fast path: a lane that already reached a proved green state stays untouched
+	// without spawning any git subprocesses.
+	if hasExisting && (existing.State == StateGreenAdvanced || existing.State == StateBaseProved) {
+		return Status{}, false, nil
+	}
 	hasMarker := HasUnprovedMarker(in.LaneDir)
 
 	baseInGreen := false
-	if in.GreenSHA != "" {
+	if in.BaseInGreen != nil {
+		baseInGreen = *in.BaseInGreen
+	} else if in.GreenSHA != "" {
 		var err error
 		baseInGreen, err = lanepool.ContainsCommit(ctx, in.Root, in.BaseSHA, in.GreenSHA)
 		if err != nil {
@@ -258,11 +300,7 @@ func EvaluateLane(ctx context.Context, in EvaluateInput) (Status, bool, error) {
 	}
 
 	// Fast path: a lane whose base was already proved green when staged (no marker,
-	// no prior trunk-green.json) or that already reached a proved green state stays
-	// untouched so unrelated sibling landings never churn it.
-	if hasExisting && (existing.State == StateGreenAdvanced || existing.State == StateBaseProved) {
-		return Status{}, false, nil
-	}
+	// no prior trunk-green.json) stays untouched so unrelated sibling landings never churn it.
 	if baseInGreen && !hasMarker && !hasExisting {
 		return Status{}, false, nil
 	}
@@ -273,9 +311,15 @@ func EvaluateLane(ctx context.Context, in EvaluateInput) (Status, bool, error) {
 	}
 	stamp := now.UTC().Format(time.RFC3339)
 
-	repairedSHA, err := fixer.RecordedTrunkRepair(ctx, in.Root, in.MainSHA)
-	if err != nil {
-		return Status{}, false, err
+	var repairedSHA string
+	if in.RepairedSHA != nil {
+		repairedSHA = *in.RepairedSHA
+	} else {
+		var err error
+		repairedSHA, err = fixer.RecordedTrunkRepair(ctx, in.Root, in.MainSHA)
+		if err != nil {
+			return Status{}, false, err
+		}
 	}
 	hasRepairPastBase := false
 	if repairedSHA != "" && repairedSHA != in.BaseSHA {
@@ -286,7 +330,7 @@ func EvaluateLane(ctx context.Context, in EvaluateInput) (Status, bool, error) {
 		hasRepairPastBase = ok
 	}
 
-	redChecks := collectRedChecks(ctx, in.Root, in.StorePath, in.BaseSHA)
+	redChecks := collectRedChecks(ctx, in.Root, in.StorePath, in.BaseSHA, in.StoreRedChecksLoaded, in.StoreRedChecks)
 	if hasExisting {
 		redChecks = normalizeChecks(append(redChecks, existing.RepairedChecks...))
 	}
@@ -372,7 +416,7 @@ func shortSHA(sha string) string {
 	return sha
 }
 
-func collectRedChecks(ctx context.Context, root, storePath, baseSHA string) []string {
+func collectRedChecks(ctx context.Context, root, storePath, baseSHA string, storeLoaded bool, preloadedStoreChecks []string) []string {
 	var checks []string
 	if dir, err := heavy.Directory(ctx, root); err == nil {
 		if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
@@ -389,29 +433,18 @@ func collectRedChecks(ctx context.Context, root, storePath, baseSHA string) []st
 			}
 		}
 	}
-	if storePath != "" {
+	if storeLoaded {
+		checks = append(checks, preloadedStoreChecks...)
+	} else if storePath != "" {
 		if r, err := store.OpenRead(ctx, storePath); err == nil {
 			defer r.Close()
 			_ = r.ReadTx(ctx, func(reader *store.Reader) error {
-				rows, err := reader.Query(`SELECT COALESCE(c.text, '') FROM items i LEFT JOIN item_criteria c ON i.item_id = c.item_id AND c.criterion_id = 'trunk-green' WHERE i.item_id LIKE 'fixer-main-%' AND i.state NOT IN ('done', 'dropped', 'resolved-elsewhere', 'superseded')`)
+				sc, err := ReadStoreRedChecks(reader)
 				if err != nil {
 					return err
 				}
-				defer rows.Close()
-				for rows.Next() {
-					var text string
-					if rows.Scan(&text) == nil {
-						for _, line := range strings.Split(text, "\n") {
-							line = strings.TrimSpace(line)
-							if after, ok := strings.CutPrefix(line, "check:"); ok {
-								if id := strings.TrimSpace(after); id != "" {
-									checks = append(checks, id)
-								}
-							}
-						}
-					}
-				}
-				return rows.Err()
+				checks = append(checks, sc...)
+				return nil
 			})
 		}
 	}
@@ -479,6 +512,6 @@ func findRemovedChecks(ctx context.Context, root, baseSHA, mainSHA string, redCh
 }
 
 func gitObjectExists(ctx context.Context, root, spec string) bool {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-e", spec)
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "cat-file", "-e", spec)
 	return cmd.Run() == nil
 }

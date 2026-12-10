@@ -341,6 +341,48 @@ profile = "tomlprof"
 			t.Fatalf("PolicyState = %+v, want ref=%q source=.tillr.toml", state, wantRef)
 		}
 	})
+
+	// 6. Relative --root and --store are normalized to absolute paths so detached supervisors
+	// running inside lane worktrees resolve their spec and store paths cleanly (TILLR-8).
+	t.Run("relative_root_and_store_normalized_to_abs", func(t *testing.T) {
+		root, storePath, tmpl, runBin, itemBin, passStub, _, _ := setupLoopOptionTestRepo(t)
+		relStore, err := filepath.Rel(root, storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Build the binary before changing working directory to the temp repo.
+		_ = drainBin(t)
+		t.Chdir(root)
+		code, out := invoke(t,
+			"loop",
+			"--root", ".",
+			"--store", relStore,
+			"--run-bin", runBin,
+			"--item-bin", itemBin,
+			"--brief-template", tmpl,
+			"--gate", passStub,
+			"--land", passStub,
+			"--verdict", passStub,
+			"--replay", "",
+			"--rolling", "",
+			"--fixer-gate", passStub,
+			"--no-notify",
+			"--fallback-poll", "50ms",
+			"--exit-when-drained",
+		)
+		if code != 0 {
+			t.Fatalf("loop with relative --root/--store exited %d:\n%s", code, out)
+		}
+		_, pJSON := invoke(t, "policy", "--root", root, "--json")
+		var state drain.PolicyState
+		if err := json.Unmarshal(pJSON, &state); err != nil {
+			t.Fatal(err)
+		}
+		storeOpt, ok := findStartOption(state.StartOptions, "store")
+		if !ok || !filepath.IsAbs(storeOpt.Value) || storeOpt.Value != storePath {
+			t.Fatalf("store StartOption = %+v, want absolute path %q", storeOpt, storePath)
+		}
+	})
 }
 
 func TestLoopInvalidEnvOrSettingsRefusesStartup(t *testing.T) {

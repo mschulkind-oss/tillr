@@ -3,6 +3,7 @@ package holdalert
 import (
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -21,7 +22,7 @@ const (
 	// before tillr-watch alerts and tillr drain why reports run-committed-not-ended.
 	CommittedGrace = 15 * time.Minute
 
-	runsOpenCommittedQuery = `SELECT object_id FROM events e WHERE object_type = 'run' AND kind = ?1 AND seq =
+	runsOpenCommittedQuery = `SELECT object_id, COALESCE(json_extract(payload, '$.commit_sha'), '') FROM events e WHERE object_type = 'run' AND kind = ?1 AND seq =
 (SELECT max(seq) FROM events WHERE object_type = 'run' AND object_id = e.object_id AND kind IN (?1, ?2))`
 )
 
@@ -68,65 +69,97 @@ type committedPayload struct {
 	Since     string `json:"since,omitempty"`
 }
 
-// PlanCommitted inspects live runs' lane worktrees and answers the drain.run-committed
-// and drain.run-committed-cleared events to record.
-func PlanCommitted(r *store.Reader, inspectLane func(laneID string) (LaneCommitState, error), at time.Time) ([]CommittedChange, error) {
+// LiveCommittedRun is one running run eligible for run-committed observation.
+type LiveCommittedRun struct {
+	RunID     string
+	ItemID    string
+	LaneID    string
+	Title     string
+	StartedMS int64
+}
+
+// CommittedSnapshot holds the store state needed to plan run-committed changes
+// outside any open SQLite transaction.
+type CommittedSnapshot struct {
+	Live []LiveCommittedRun
+	Open map[string]string
+}
+
+// ReadCommittedSnapshot reads live committing runs and currently open
+// drain.run-committed alerts in a single short read transaction so callers can
+// run git worktree probes after closing the SQLite read handle.
+func ReadCommittedSnapshot(r *store.Reader) (CommittedSnapshot, error) {
 	rows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id, ''), COALESCE(r.lane_id, ''), COALESCE(i.title, r.item_id, ''), COALESCE(r.started_at, 0), COALESCE(r.seat, '')
 FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'`)
 	if err != nil {
-		return nil, err
+		return CommittedSnapshot{}, err
 	}
-	type liveRow struct {
-		runID, itemID, laneID, title string
-		seat                         string
-		startedMS                    int64
-	}
-	var live []liveRow
+	var live []LiveCommittedRun
 	for rows.Next() {
-		var x liveRow
-		if err := rows.Scan(&x.runID, &x.itemID, &x.laneID, &x.title, &x.startedMS, &x.seat); err != nil {
+		var x LiveCommittedRun
+		var seat string
+		if err := rows.Scan(&x.RunID, &x.ItemID, &x.LaneID, &x.Title, &x.StartedMS, &seat); err != nil {
 			rows.Close()
-			return nil, err
+			return CommittedSnapshot{}, err
+		}
+		if x.RunID == "" || x.LaneID == "" || nonCommittingSeats[seat] {
+			continue
 		}
 		live = append(live, x)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, err
+		return CommittedSnapshot{}, err
 	}
 
+	open := map[string]string{}
+	openRows, err := r.Query(runsOpenCommittedQuery, RunCommittedKind, RunCommittedClearedKind)
+	if err != nil {
+		return CommittedSnapshot{}, err
+	}
+	defer openRows.Close()
+	for openRows.Next() {
+		var runID, sha string
+		if err := openRows.Scan(&runID, &sha); err != nil {
+			return CommittedSnapshot{}, err
+		}
+		open[runID] = sha
+	}
+	if err := openRows.Err(); err != nil {
+		return CommittedSnapshot{}, err
+	}
+	return CommittedSnapshot{Live: live, Open: open}, nil
+}
+
+// PlanCommittedSnapshot inspects live runs' lane worktrees against a previously
+// read CommittedSnapshot without holding any SQLite transaction open.
+func PlanCommittedSnapshot(snap CommittedSnapshot, inspectLane func(laneID string) (LaneCommitState, error), at time.Time) []CommittedChange {
 	var changes []CommittedChange
 	active := map[string]bool{}
-	for _, x := range live {
-		if x.runID == "" || x.laneID == "" || nonCommittingSeats[x.seat] {
-			continue
-		}
-		st, err := inspectLane(x.laneID)
+	for _, x := range snap.Live {
+		st, err := inspectLane(x.LaneID)
 		if err != nil {
 			continue
 		}
 		if st.HeadSHA != "" && st.BaseSHA != "" && st.HeadSHA != st.BaseSHA && st.Clean && !st.CommitAt.IsZero() {
-			active[x.runID] = true
-			open, openSHA, err := openCommitted(r, x.runID)
-			if err != nil {
-				return nil, err
-			}
+			active[x.RunID] = true
+			openSHA, open := snap.Open[x.RunID]
 			if !open || openSHA != st.HeadSHA {
 				// A commit left by an earlier run is not this run's idle time: the
 				// clock starts no earlier than the run itself (a1's hour-old commit
 				// opened an alert 40 seconds into a2).
 				since := st.CommitAt.UTC()
-				if x.startedMS > 0 {
-					if started := time.UnixMilli(x.startedMS).UTC(); started.After(since) {
+				if x.StartedMS > 0 {
+					if started := time.UnixMilli(x.StartedMS).UTC(); started.After(since) {
 						since = started
 					}
 				}
 				changes = append(changes, CommittedChange{
-					RunID:     x.runID,
-					ItemID:    x.itemID,
-					ItemTitle: x.title,
-					LaneID:    x.laneID,
+					RunID:     x.RunID,
+					ItemID:    x.ItemID,
+					ItemTitle: x.Title,
+					LaneID:    x.LaneID,
 					CommitSHA: st.HeadSHA,
 					Since:     since,
 				})
@@ -134,21 +167,27 @@ FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'
 		}
 	}
 
-	openRows, err := r.Query(runsOpenCommittedQuery, RunCommittedKind, RunCommittedClearedKind)
+	var toClear []string
+	for runID := range snap.Open {
+		if !active[runID] {
+			toClear = append(toClear, runID)
+		}
+	}
+	slices.Sort(toClear)
+	for _, runID := range toClear {
+		changes = append(changes, CommittedChange{RunID: runID, Clear: true})
+	}
+	return changes
+}
+
+// PlanCommitted inspects live runs' lane worktrees and answers the drain.run-committed
+// and drain.run-committed-cleared events to record.
+func PlanCommitted(r *store.Reader, inspectLane func(laneID string) (LaneCommitState, error), at time.Time) ([]CommittedChange, error) {
+	snap, err := ReadCommittedSnapshot(r)
 	if err != nil {
 		return nil, err
 	}
-	defer openRows.Close()
-	for openRows.Next() {
-		var runID string
-		if err := openRows.Scan(&runID); err != nil {
-			return nil, err
-		}
-		if !active[runID] {
-			changes = append(changes, CommittedChange{RunID: runID, Clear: true})
-		}
-	}
-	return changes, openRows.Err()
+	return PlanCommittedSnapshot(snap, inspectLane, at), nil
 }
 
 // ApplyCommitted records committed changes inside one write, skipping any whose state moved since PlanCommitted.

@@ -140,9 +140,9 @@ func CommitChangedPaths(ctx context.Context, root, baseSHA, headSHA string) ([]s
 	}
 	var args []string
 	if baseSHA != "" {
-		args = []string{"-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", baseSHA, headSHA}
+		args = []string{"--no-optional-locks", "-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", baseSHA, headSHA}
 	} else {
-		args = []string{"-C", root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", headSHA}
+		args = []string{"--no-optional-locks", "-C", root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", headSHA}
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	out, err := cmd.Output()
@@ -158,7 +158,7 @@ func WorktreeTouchedPaths(ctx context.Context, worktree, baseSHA string) ([]stri
 	if worktree == "" {
 		return nil, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -184,7 +184,7 @@ func WorktreeTouchedPaths(ctx context.Context, worktree, baseSHA string) ([]stri
 	}
 	baseSHA = strings.TrimSpace(baseSHA)
 	if baseSHA != "" {
-		diffCmd := exec.CommandContext(ctx, "git", "-C", worktree, "diff", "--name-only", baseSHA, "HEAD")
+		diffCmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", worktree, "diff", "--name-only", baseSHA, "HEAD")
 		if diffOut, diffErr := diffCmd.Output(); diffErr == nil {
 			paths = append(paths, strings.Split(string(diffOut), "\n")...)
 		} else if ctx.Err() != nil {

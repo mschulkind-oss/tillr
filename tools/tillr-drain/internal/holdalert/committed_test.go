@@ -201,3 +201,85 @@ func TestPlanCommittedSkipsSeatsThatDoNotCommit(t *testing.T) {
 		t.Fatalf("got %+v, want only the build run", got)
 	}
 }
+
+func TestReadCommittedSnapshotAndPlanOutsideTx(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER, seat TEXT)`,
+			`INSERT INTO items (item_id, title) VALUES ('item-1', 'Item One')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-1', 'item-1', 'lane-1', 'running', 'build')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-verify', 'item-1', 'lane-2', 'running', 'verify')`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var snap CommittedSnapshot
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		snap, err = ReadCommittedSnapshot(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Live) != 1 || snap.Live[0].RunID != "run-1" {
+		t.Fatalf("snap.Live = %+v, want only run-1", snap.Live)
+	}
+
+	commitAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := commitAt.Add(time.Minute)
+	// PlanCommittedSnapshot runs with NO open ReadTx: verify a WriteTx succeeds inside inspectLane.
+	changes := PlanCommittedSnapshot(snap, func(laneID string) (LaneCommitState, error) {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET title = 'Updated While Inspecting' WHERE item_id = 'item-1'`)
+			return err
+		}); err != nil {
+			t.Errorf("WriteTx during inspectLane failed (read tx still open?): %v", err)
+		}
+		return LaneCommitState{BaseSHA: "base111", HeadSHA: "head222", Clean: true, CommitAt: commitAt}, nil
+	}, now)
+	if len(changes) != 1 || changes[0].Clear || changes[0].RunID != "run-1" || changes[0].CommitSHA != "head222" {
+		t.Fatalf("changes = %+v, want 1 run-committed change for run-1", changes)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ApplyCommitted(tx, changes, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second snapshot sees run-1 open at head222; same commit emits nothing, dirty clears it.
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		snap, err = ReadCommittedSnapshot(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Open["run-1"] != "head222" {
+		t.Fatalf("snap.Open = %+v, want run-1=head222", snap.Open)
+	}
+	if got := PlanCommittedSnapshot(snap, func(string) (LaneCommitState, error) {
+		return LaneCommitState{BaseSHA: "base111", HeadSHA: "head222", Clean: true, CommitAt: commitAt}, nil
+	}, now); len(got) != 0 {
+		t.Fatalf("idempotent plan = %+v, want empty", got)
+	}
+	if got := PlanCommittedSnapshot(snap, func(string) (LaneCommitState, error) {
+		return LaneCommitState{BaseSHA: "base111", HeadSHA: "head222", Clean: false, CommitAt: commitAt}, nil
+	}, now); len(got) != 1 || !got[0].Clear || got[0].RunID != "run-1" {
+		t.Fatalf("dirty clear plan = %+v, want clear for run-1", got)
+	}
+}

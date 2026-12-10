@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,131 +66,44 @@ func recordedTrunkRepair(ctx context.Context, root, mainSHA string) (string, err
 	return sha, wrapFixerError(err)
 }
 
-func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error {
-	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
-		return nil
-	}
+type trunkRefreshLane struct {
+	laneID   string
+	runID    string
+	itemID   string
+	runState string
+	seat     string
+	isRO     bool
+}
+
+type trunkOverlapLandedEntry struct {
+	seq          int64
+	itemID       string
+	trunkBefore  string
+	trunkAfter   string
+	changedPaths []string
+}
+
+type trunkOverlapWritingLane struct {
+	laneID   string
+	runID    string
+	itemID   string
+	laneDir  string
+	worktree string
+	baseSHA  string
+}
+
+func (l *Loop) readTrunkRefreshSnapshot(ctx context.Context, includeStoreRedChecks bool) ([]trunkRefreshLane, []string, []trunkOverlapLandedEntry, error) {
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	type leasedLane struct {
-		laneID string
-		itemID string
-	}
-	var lanes []leasedLane
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT l.lane_id, COALESCE(r.item_id, '') FROM lanes l LEFT JOIN runs r ON l.run_id = r.run_id WHERE l.state = ? ORDER BY l.lane_id`, LaneStateLeased)
-		if err != nil {
-			return readFailure(err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var row leasedLane
-			if err := rows.Scan(&row.laneID, &row.itemID); err != nil {
-				return readFailure(err)
-			}
-			lanes = append(lanes, row)
-		}
-		if err := rows.Err(); err != nil {
-			return readFailure(err)
-		}
-		return nil
-	})
-	s.Close()
-	if err != nil {
-		return err
-	}
-	if len(lanes) == 0 {
-		return nil
-	}
-	greenSHA, _ := heavyGreen(ctx, l.cfg.Root)
-	now := time.Now().UTC()
-	if l.cfg.Now != nil {
-		now = l.cfg.Now().UTC()
-	}
-	for _, row := range lanes {
-		if row.itemID == "" || row.laneID == "" {
-			continue
-		}
-		if IsTrunkFixer(row.itemID) || IsRemoteSyncItem(row.itemID) {
-			continue
-		}
-		if l.laneForkTarget(row.laneID) != "" {
-			continue
-		}
-		laneDir := l.laneDirPath(row.laneID)
-		if _, err := os.Stat(filepath.Join(laneDir, TargetFile)); err == nil {
-			continue
-		}
-		baseSHA := l.laneFile(row.laneID, ItemBaseSHAFile)
-		if baseSHA == "" {
-			baseSHA = l.laneFile(row.laneID, BaseSHAFile)
-		}
-		if baseSHA == "" {
-			continue
-		}
-		if _, _, err := trunkgreen.EvaluateLane(ctx, trunkgreen.EvaluateInput{
-			Root:      l.cfg.Root,
-			LaneDir:   laneDir,
-			MainSHA:   mainSHA,
-			GreenSHA:  greenSHA,
-			BaseSHA:   baseSHA,
-			StorePath: l.cfg.Store,
-			Now:       now,
-		}); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			l.reportf("loop: trunk-green evaluation for %s (%s): %v\n", row.laneID, row.itemID, err)
-		}
-	}
-	return l.refreshLanesTrunkOverlap(ctx, mainSHA)
-}
+	defer s.Close()
 
-func isReadOnlyOverlapSeat(seat string) bool {
-	switch strings.TrimSpace(seat) {
-	case "scout", "review", "classify", "compliance", "triage", "test-run":
-		return true
-	default:
-		return false
-	}
-}
-
-func normalizeTrunkBranchRef(ref string) string {
-	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.HasPrefix(ref, "refs/") {
-		return ref
-	}
-	return "refs/heads/" + ref
-}
-
-func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) error {
-	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
-		return nil
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return err
-	}
-	type writingLane struct {
-		laneID   string
-		runID    string
-		itemID   string
-		laneDir  string
-		worktree string
-		baseSHA  string
-	}
-	type landedEntry struct {
-		seq          int64
-		itemID       string
-		trunkBefore  string
-		trunkAfter   string
-		changedPaths []string
-	}
-	var lanes []writingLane
-	var landings []landedEntry
+	var lanes []trunkRefreshLane
+	var storeRedChecks []string
+	var landings []trunkOverlapLandedEntry
 	trunkRefNorm := normalizeTrunkBranchRef(l.trunkRef())
+
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(`
 			SELECT l.lane_id, COALESCE(l.run_id, ''), COALESCE(r.item_id, ''), COALESCE(r.state, ''), COALESCE(r.seat, ''),
@@ -203,57 +117,26 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var laneID, runID, itemID, runState, seat string
+			var row trunkRefreshLane
 			var isRO int
-			if err := rows.Scan(&laneID, &runID, &itemID, &runState, &seat, &isRO); err != nil {
+			if err := rows.Scan(&row.laneID, &row.runID, &row.itemID, &row.runState, &row.seat, &isRO); err != nil {
 				return readFailure(err)
 			}
-			if laneID == "" || itemID == "" || isRO != 0 || isReadOnlyOverlapSeat(seat) {
-				continue
-			}
-			if runState != "" && runState != "running" {
-				continue
-			}
-			if IsTrunkFixer(itemID) || IsRemoteSyncItem(itemID) {
-				continue
-			}
-			if l.laneForkTarget(laneID) != "" {
-				continue
-			}
-			laneDir := l.laneDirPath(laneID)
-			if _, statErr := os.Stat(filepath.Join(laneDir, TargetFile)); statErr == nil {
-				continue
-			}
-			worktree := l.laneTarget(laneID)
-			if info, statErr := os.Stat(worktree); statErr != nil || !info.IsDir() {
-				continue
-			}
-			baseSHA := l.laneFile(laneID, ItemBaseSHAFile)
-			if baseSHA == "" {
-				baseSHA = l.laneFile(laneID, BaseSHAFile)
-			}
-			if runID != "" {
-				if rb, ok, rbErr := trunkgreen.ReadRebasedBase(run.DurableDir(laneDir, runID)); rbErr == nil && ok && strings.TrimSpace(rb.EffectiveBaseSHA) != "" {
-					baseSHA = strings.TrimSpace(rb.EffectiveBaseSHA)
-				}
-			}
-			if baseSHA == "" {
-				continue
-			}
-			lanes = append(lanes, writingLane{
-				laneID:   laneID,
-				runID:    runID,
-				itemID:   itemID,
-				laneDir:  laneDir,
-				worktree: worktree,
-				baseSHA:  baseSHA,
-			})
+			row.isRO = isRO != 0
+			lanes = append(lanes, row)
 		}
 		if err := rows.Err(); err != nil {
 			return readFailure(err)
 		}
 		if len(lanes) == 0 {
 			return nil
+		}
+		if includeStoreRedChecks {
+			sc, err := trunkgreen.ReadStoreRedChecks(r)
+			if err != nil {
+				return readFailure(err)
+			}
+			storeRedChecks = sc
 		}
 		evRows, err := r.Query(`
 			SELECT seq, payload
@@ -290,7 +173,7 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 			if payload.BaseRef != "" && normalizeTrunkBranchRef(payload.BaseRef) != trunkRefNorm {
 				continue
 			}
-			landings = append(landings, landedEntry{
+			landings = append(landings, trunkOverlapLandedEntry{
 				seq:          seq,
 				itemID:       strings.TrimSpace(payload.ItemID),
 				trunkBefore:  strings.TrimSpace(payload.TrunkBefore),
@@ -303,9 +186,211 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 		}
 		return nil
 	})
-	s.Close()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return lanes, storeRedChecks, landings, nil
+}
+
+func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
+		return nil
+	}
+	lanes, storeRedChecks, landings, err := l.readTrunkRefreshSnapshot(ctx, true)
 	if err != nil {
 		return err
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	greenSHA, _ := heavyGreen(ctx, l.cfg.Root)
+	now := time.Now().UTC()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now().UTC()
+	}
+
+	type evalCandidate struct {
+		row     trunkRefreshLane
+		laneDir string
+		baseSHA string
+	}
+	var candidates []evalCandidate
+	var baseSHAs []string
+	for _, row := range lanes {
+		if row.itemID == "" || row.laneID == "" {
+			continue
+		}
+		if IsTrunkFixer(row.itemID) || IsRemoteSyncItem(row.itemID) {
+			continue
+		}
+		if l.laneForkTarget(row.laneID) != "" {
+			continue
+		}
+		laneDir := l.laneDirPath(row.laneID)
+		if _, err := os.Stat(filepath.Join(laneDir, TargetFile)); err == nil {
+			continue
+		}
+		baseSHA := l.laneFile(row.laneID, ItemBaseSHAFile)
+		if baseSHA == "" {
+			baseSHA = l.laneFile(row.laneID, BaseSHAFile)
+		}
+		if baseSHA == "" {
+			continue
+		}
+		candidates = append(candidates, evalCandidate{row: row, laneDir: laneDir, baseSHA: baseSHA})
+		baseSHAs = append(baseSHAs, baseSHA)
+	}
+
+	var baseInGreenMap map[string]bool
+	if greenSHA != "" && len(baseSHAs) > 0 {
+		if m, err := lanepool.ContainsCommits(ctx, l.cfg.Root, baseSHAs, greenSHA); err == nil {
+			baseInGreenMap = m
+		}
+	}
+
+	var repairedSHA string
+	var repairedLoaded bool
+	for _, c := range candidates {
+		in := trunkgreen.EvaluateInput{
+			Root:                 l.cfg.Root,
+			LaneDir:              c.laneDir,
+			MainSHA:              mainSHA,
+			GreenSHA:             greenSHA,
+			BaseSHA:              c.baseSHA,
+			StorePath:            l.cfg.Store,
+			Now:                  now,
+			StoreRedChecksLoaded: true,
+			StoreRedChecks:       storeRedChecks,
+		}
+		if baseInGreenMap != nil {
+			v := baseInGreenMap[c.baseSHA]
+			in.BaseInGreen = &v
+		}
+		// Only fetch RecordedTrunkRepair once per pass, and only if this lane
+		// isn't going to hit the fast path.
+		needsRepairLookup := true
+		if existing, hasExisting, readErr := trunkgreen.Read(c.laneDir); readErr == nil && hasExisting &&
+			(existing.State == trunkgreen.StateGreenAdvanced || existing.State == trunkgreen.StateBaseProved) {
+			needsRepairLookup = false
+		} else if in.BaseInGreen != nil && *in.BaseInGreen && !trunkgreen.HasUnprovedMarker(c.laneDir) && !hasExisting {
+			needsRepairLookup = false
+		}
+		if needsRepairLookup {
+			if !repairedLoaded {
+				if sha, err := fixer.RecordedTrunkRepair(ctx, l.cfg.Root, mainSHA); err == nil {
+					repairedSHA = sha
+					repairedLoaded = true
+				}
+			}
+			if repairedLoaded {
+				in.RepairedSHA = &repairedSHA
+			}
+		}
+		if _, _, err := trunkgreen.EvaluateLane(ctx, in); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			l.reportf("loop: trunk-green evaluation for %s (%s): %v\n", c.row.laneID, c.row.itemID, err)
+		}
+	}
+	return l.refreshLanesTrunkOverlapWithData(ctx, mainSHA, greenSHA, true, lanes, landings)
+}
+
+func isReadOnlyOverlapSeat(seat string) bool {
+	switch strings.TrimSpace(seat) {
+	case "scout", "review", "classify", "compliance", "triage", "test-run":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeTrunkBranchRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "refs/") {
+		return ref
+	}
+	return "refs/heads/" + ref
+}
+
+func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) error {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
+		return nil
+	}
+	lanes, _, landings, err := l.readTrunkRefreshSnapshot(ctx, false)
+	if err != nil {
+		return err
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	return l.refreshLanesTrunkOverlapWithData(ctx, mainSHA, "", false, lanes, landings)
+}
+
+func ancestryRangeCommits(ctx context.Context, root, baseSHA, ceilingSHA string) (map[string]bool, bool) {
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "rev-list", "--ancestry-path", baseSHA+".."+ceilingSHA)
+	out, err := cmd.Output()
+	if err != nil {
+		ta, tt, terr := fixer.RewriteTranslate(ctx, root, baseSHA, ceilingSHA)
+		if terr != nil || (ta == baseSHA && tt == ceilingSHA) {
+			return nil, false
+		}
+		cmd = exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "rev-list", "--ancestry-path", ta+".."+tt)
+		out, err = cmd.Output()
+		if err != nil {
+			return nil, false
+		}
+	}
+	set := make(map[string]bool)
+	for _, sha := range strings.Fields(string(out)) {
+		set[sha] = true
+	}
+	return set, true
+}
+
+func (l *Loop) refreshLanesTrunkOverlapWithData(ctx context.Context, mainSHA, greenSHA string, hasGreen bool, rawLanes []trunkRefreshLane, landings []trunkOverlapLandedEntry) error {
+	var lanes []trunkOverlapWritingLane
+	for _, row := range rawLanes {
+		if row.laneID == "" || row.itemID == "" || row.isRO || isReadOnlyOverlapSeat(row.seat) {
+			continue
+		}
+		if row.runState != "" && row.runState != "running" {
+			continue
+		}
+		if IsTrunkFixer(row.itemID) || IsRemoteSyncItem(row.itemID) {
+			continue
+		}
+		if l.laneForkTarget(row.laneID) != "" {
+			continue
+		}
+		laneDir := l.laneDirPath(row.laneID)
+		if _, statErr := os.Stat(filepath.Join(laneDir, TargetFile)); statErr == nil {
+			continue
+		}
+		worktree := l.laneTarget(row.laneID)
+		if info, statErr := os.Stat(worktree); statErr != nil || !info.IsDir() {
+			continue
+		}
+		baseSHA := l.laneFile(row.laneID, ItemBaseSHAFile)
+		if baseSHA == "" {
+			baseSHA = l.laneFile(row.laneID, BaseSHAFile)
+		}
+		if row.runID != "" {
+			if rb, ok, rbErr := trunkgreen.ReadRebasedBase(run.DurableDir(laneDir, row.runID)); rbErr == nil && ok && strings.TrimSpace(rb.EffectiveBaseSHA) != "" {
+				baseSHA = strings.TrimSpace(rb.EffectiveBaseSHA)
+			}
+		}
+		if baseSHA == "" {
+			continue
+		}
+		lanes = append(lanes, trunkOverlapWritingLane{
+			laneID:   row.laneID,
+			runID:    row.runID,
+			itemID:   row.itemID,
+			laneDir:  laneDir,
+			worktree: worktree,
+			baseSHA:  baseSHA,
+		})
 	}
 	if len(lanes) == 0 {
 		return nil
@@ -321,7 +406,7 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 	if len(landings) == 0 {
 		return nil
 	}
-	overlapCeiling, ok, err := l.trunkOverlapCeiling(ctx, mainSHA)
+	overlapCeiling, ok, err := l.trunkOverlapCeilingWithGreen(ctx, mainSHA, greenSHA, hasGreen)
 	if err != nil {
 		return err
 	}
@@ -335,16 +420,22 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 	}
 	nowStr := now.UTC().Format(time.RFC3339)
 
-	var onTrunkLandings []landedEntry
+	// Batch-check all landing commits against overlapCeiling in one git process
+	// instead of up to 50 sequential merge-base subprocesses.
+	landingSHAs := make([]string, 0, len(landings))
 	for _, ld := range landings {
-		onTrunk, err := lanepool.ContainsCommit(ctx, l.cfg.Root, ld.trunkAfter, overlapCeiling)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			continue
+		landingSHAs = append(landingSHAs, ld.trunkAfter)
+	}
+	onTrunkMap, err := lanepool.ContainsCommits(ctx, l.cfg.Root, landingSHAs, overlapCeiling)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if onTrunk {
+		return nil
+	}
+	var onTrunkLandings []trunkOverlapLandedEntry
+	for _, ld := range landings {
+		if onTrunkMap[ld.trunkAfter] {
 			onTrunkLandings = append(onTrunkLandings, ld)
 		}
 	}
@@ -352,7 +443,38 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 		return nil
 	}
 
+	// Batch-check all lane bases against overlapCeiling in one git process.
+	// A lane whose base is at or not contained in overlapCeiling cannot be
+	// strictly behind any landing in onTrunkLandings.
+	laneBaseSHAs := make([]string, 0, len(lanes))
 	for _, lane := range lanes {
+		if lane.baseSHA != overlapCeiling {
+			laneBaseSHAs = append(laneBaseSHAs, lane.baseSHA)
+		}
+	}
+	var laneBaseInCeiling map[string]bool
+	if len(laneBaseSHAs) > 0 {
+		laneBaseInCeiling, err = lanepool.ContainsCommits(ctx, l.cfg.Root, laneBaseSHAs, overlapCeiling)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return nil
+		}
+	}
+
+	ancestryByBase := make(map[string]map[string]bool, len(laneBaseSHAs))
+	for _, lane := range lanes {
+		if lane.baseSHA == overlapCeiling || !laneBaseInCeiling[lane.baseSHA] {
+			continue
+		}
+		ancestrySet, cached := ancestryByBase[lane.baseSHA]
+		if !cached {
+			if s, ok := ancestryRangeCommits(ctx, l.cfg.Root, lane.baseSHA, overlapCeiling); ok {
+				ancestrySet = s
+			}
+			ancestryByBase[lane.baseSHA] = ancestrySet
+		}
 		var touched []string
 		touchedLoaded := false
 		for i := range onTrunkLandings {
@@ -363,12 +485,17 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 			if lane.baseSHA == ld.trunkAfter {
 				continue
 			}
-			ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, lane.baseSHA, ld.trunkAfter)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
+			var ahead bool
+			if len(ancestrySet) > 0 {
+				ahead = ancestrySet[ld.trunkAfter]
+			} else {
+				ahead, err = lanepool.ContainsCommit(ctx, l.cfg.Root, lane.baseSHA, ld.trunkAfter)
+				if err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					continue
 				}
-				continue
 			}
 			if !ahead {
 				continue
@@ -422,12 +549,19 @@ func (l *Loop) refreshLanesTrunkOverlap(ctx context.Context, mainSHA string) err
 // rebases onto a red or unproved trunk tip ahead of refs/tillr/green. When
 // refs/tillr/green is absent (bootstrap), mainSHA is used.
 func (l *Loop) trunkOverlapCeiling(ctx context.Context, mainSHA string) (string, bool, error) {
+	return l.trunkOverlapCeilingWithGreen(ctx, mainSHA, "", false)
+}
+
+func (l *Loop) trunkOverlapCeilingWithGreen(ctx context.Context, mainSHA, greenSHA string, hasGreen bool) (string, bool, error) {
 	if l.cfg.Root == "" || mainSHA == "" {
 		return "", false, nil
 	}
-	greenSHA, err := heavyGreen(ctx, l.cfg.Root)
-	if err != nil {
-		return "", false, err
+	if !hasGreen {
+		var err error
+		greenSHA, err = heavyGreen(ctx, l.cfg.Root)
+		if err != nil {
+			return "", false, err
+		}
 	}
 	if greenSHA != "" {
 		greenOnMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, greenSHA, mainSHA)
