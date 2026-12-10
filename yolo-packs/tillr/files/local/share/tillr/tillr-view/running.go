@@ -315,7 +315,7 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		out.Loop.Active = active
 		out.Loop.SessionState = sessionState
 		out.Loop.SessionNote = note
-		out.Loop.RepeatedStop = repeated
+		out.Loop.RepeatedStop = repeatedStopIfUnrecovered(repeated, active, session, now)
 		if !active && !out.Loop.Stale && out.Loop.StopReason == "fault" && (out.Loop.SessionState == sessionStateStopped || out.Loop.SessionState == sessionStateNone) {
 			out.Loop.SessionState = sessionStateFault
 		}

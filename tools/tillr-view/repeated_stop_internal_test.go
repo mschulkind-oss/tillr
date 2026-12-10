@@ -309,3 +309,81 @@ func TestWaitingAndSnapshotSurfaceRepeatedStopAndRunProcessesLive(t *testing.T) 
 		t.Fatalf("active snapshot lost repeated_stop: %s", activeRaw)
 	}
 }
+
+func TestStuckDrainBannerClearsAfterRecoveryWindow(t *testing.T) {
+	base := time.Date(2026, 11, 19, 20, 15, 0, 0, time.UTC)
+	h := newRunningHarness(t)
+	writeRepeatedLoopRecord(t, h.loopDir, "drain-1-1.json", "fault", "transient crash", "item-seed-01", "land", base)
+	writeRepeatedLoopRecord(t, h.loopDir, "drain-2-2.json", "fault", "transient crash", "item-seed-01", "land", base.Add(2*time.Minute))
+
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions(session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER)`); err != nil {
+		t.Fatalf("create drain_sessions: %v", err)
+	}
+
+	// Just before the 5-minute recovery window: banner still shown.
+	restartAt := base.Add(3 * time.Minute)
+	beforeRecovery := restartAt.Add(repeatedStopRecoveryWindow - time.Second)
+	if _, err := db.Exec(`DELETE FROM drain_sessions; INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, ended_at) VALUES('sess-recovering', ?, ?, ?, NULL)`,
+		restartAt.UnixMilli(), beforeRecovery.UnixMilli(), beforeRecovery.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatalf("insert recovering session: %v", err)
+	}
+	pBefore, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, beforeRecovery)
+	if err != nil {
+		t.Fatalf("readRunning before recovery: %v", err)
+	}
+	if !pBefore.Loop.Active || pBefore.Loop.RepeatedStop == nil {
+		t.Fatalf("expected active session before recovery window to retain repeated_stop, got %+v", pBefore.Loop)
+	}
+	var out bytes.Buffer
+	renderRunning(&out, pBefore)
+	if !strings.Contains(out.String(), "stuck drain (restarted after repeated exits)") {
+		t.Fatalf("expected stuck drain banner before recovery window, got:\n%s", out.String())
+	}
+
+	// At/past the recovery window (e.g. 2 hours later): banner clears.
+	afterRecovery := restartAt.Add(2 * time.Hour)
+	if _, err := db.Exec(`UPDATE drain_sessions SET refreshed_at = ?, next_pass_at = ? WHERE session_id = 'sess-recovering'`,
+		afterRecovery.UnixMilli(), afterRecovery.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatalf("update recovered session: %v", err)
+	}
+	pAfter, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, afterRecovery)
+	if err != nil {
+		t.Fatalf("readRunning after recovery: %v", err)
+	}
+	if !pAfter.Loop.Active {
+		t.Fatalf("expected active loop after recovery, got %+v", pAfter.Loop)
+	}
+	if pAfter.Loop.RepeatedStop != nil {
+		t.Fatalf("expected stale repeated_stop to clear after recovery, got %+v", pAfter.Loop.RepeatedStop)
+	}
+	out.Reset()
+	renderRunning(&out, pAfter)
+	if strings.Contains(out.String(), "stuck drain") {
+		t.Fatalf("stale stuck drain banner still rendered after recovery:\n%s", out.String())
+	}
+	rawJSON, err := json.Marshal(pAfter)
+	if err != nil {
+		t.Fatalf("marshal recovered running payload: %v", err)
+	}
+	if strings.Contains(string(rawJSON), `"repeated_stop"`) {
+		t.Fatalf("recovered running JSON still includes repeated_stop: %s", rawJSON)
+	}
+
+	// If the session later ends without a clean stop, the trailing abnormal streak still surfaces when inactive.
+	endedAt := afterRecovery.Add(time.Minute)
+	if _, err := db.Exec(`UPDATE drain_sessions SET ended_at = ? WHERE session_id = 'sess-recovering'`, endedAt.UnixMilli()); err != nil {
+		t.Fatalf("end session: %v", err)
+	}
+	pInactive, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, endedAt.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("readRunning inactive: %v", err)
+	}
+	if pInactive.Loop.Active || pInactive.Loop.RepeatedStop == nil {
+		t.Fatalf("expected inactive loop to still surface repeated_stop, got %+v", pInactive.Loop)
+	}
+}

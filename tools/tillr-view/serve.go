@@ -1105,7 +1105,8 @@ func (s *server) snapshotRead(r *store.Reader, req *http.Request) (any, *apiFail
 	if session != nil {
 		sessionLanes = session.Lanes
 	}
-	key := fmt.Sprintf("active=%t state=%q note=%q lanes=%s", active, sessionState, sessionNote, strings.Join(sessionLanes, ","))
+	recovered := active && session != nil && session.EndedAtMS == nil && now.UnixMilli()-session.StartedAtMS >= repeatedStopRecoveryWindow.Milliseconds()
+	key := fmt.Sprintf("active=%t state=%q note=%q recovered=%t lanes=%s", active, sessionState, sessionNote, recovered, strings.Join(sessionLanes, ","))
 	answer, fail := s.snapshotShare.get(req.Context(), r, key, func() string { return loopResultsStamp(s.obs.loopDir) }, func() shareBuild {
 		built, fail := s.snapshotBuild(r, req, session, active, sessionState, sessionNote)
 		if fail != nil {
@@ -1552,7 +1553,15 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// records; a loop that has not written one answers an absence with a note, never a
 	// guessed reason.
 	loopResult := s.obs.newestLoopResult()
-	repeatedStop := s.obs.repeatedLoopStop()
+	snapNow := s.clock().UTC()
+	if req != nil && req.URL != nil {
+		if rawNow := req.URL.Query().Get("now"); rawNow != "" {
+			if parsed, err := time.Parse(time.RFC3339, rawNow); err == nil {
+				snapNow = parsed.UTC()
+			}
+		}
+	}
+	repeatedStop := repeatedStopIfUnrecovered(s.obs.repeatedLoopStop(), active, session, snapNow)
 	stopReason, stopNote, loopBuild, buildNote := loopResult.Stop, loopResult.Note, loopResult.Build, loopResult.BuildNote
 	stop := loopResult.Explanation
 	tickCount, _ := countTicks(r)

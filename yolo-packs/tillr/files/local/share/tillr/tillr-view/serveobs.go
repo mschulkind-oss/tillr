@@ -517,6 +517,25 @@ func (obs *observations) repeatedLoopStop() *repeatedStop {
 	}
 }
 
+// repeatedStopRecoveryWindow matches the keeper's 5-minute stability threshold
+// (tools/tillr-drain/keep/keep.go: RestartDelay). Once an active loop session
+// has run cleanly past this window after the last repeated exit, the prior
+// repeated-exit streak has recovered and is cleared from view.
+const repeatedStopRecoveryWindow = 5 * time.Minute
+
+func repeatedStopIfUnrecovered(rs *repeatedStop, active bool, session *loopSession, now time.Time) *repeatedStop {
+	if rs == nil {
+		return nil
+	}
+	if active && session != nil && session.EndedAtMS == nil {
+		uptimeMS := now.UnixMilli() - session.StartedAtMS
+		if uptimeMS >= repeatedStopRecoveryWindow.Milliseconds() && session.RefreshedAtMS >= rs.LastAtMS {
+			return nil
+		}
+	}
+	return rs
+}
+
 // observations is the on-disk evidence beside the store: where a run's record files and
 // preserved staging inputs are, and the reader of each run's recorded streams.
 type observations struct {

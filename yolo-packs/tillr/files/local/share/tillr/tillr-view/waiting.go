@@ -237,9 +237,6 @@ func waitingFace(args []string) (record.Envelope, int) {
 	if err == nil {
 		rows, err = heavyWaitingRows(ctx, *root, *path, rows)
 	}
-	if err == nil {
-		rows = appendRepeatedStopWaiting(waitingLoopDir(*path, *root), rows)
-	}
 	if err != nil {
 		var mismatch schemaMismatch
 		if errors.As(err, &mismatch) {
@@ -263,6 +260,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return err
 				}
 			}
+			loopSession, loopActive, _, _, loopErr := readLoopSessionState(r, now)
+			if loopErr != nil {
+				return loopErr
+			}
+			rows = appendRepeatedStopWaiting(waitingLoopDir(*path, *root), loopActive, loopSession, now, rows)
 			quietState = readWaitingQuietState(r, questions, !hasActiveOrOwnerRows(rows))
 			return nil
 		})
@@ -332,9 +334,12 @@ func readWaitingAt(ctx context.Context, path string, questions vantage.QuestionS
 }
 
 type waitingTxState struct {
-	rows    []waitingRow
-	active  []alarms.Alarm
-	loopDir string
+	rows        []waitingRow
+	active      []alarms.Alarm
+	loopDir     string
+	loopActive  bool
+	loopSession *loopSession
+	now         time.Time
 }
 
 // waitingRead reads SQLite-backed waiting rows and alarms inside ReadTx without
@@ -380,7 +385,18 @@ func (s *server) waitingRead(r *store.Reader, req *http.Request) (any, *apiFailu
 		if err != nil {
 			return shareBuild{failure: unreadable(err)}
 		}
-		return shareBuild{value: &waitingTxState{rows: rows, active: active, loopDir: loopDir}}
+		loopSession, loopActive, _, _, err := readLoopSessionState(r, now)
+		if err != nil {
+			return shareBuild{failure: unreadable(err)}
+		}
+		return shareBuild{value: &waitingTxState{
+			rows:        rows,
+			active:      active,
+			loopDir:     loopDir,
+			loopActive:  loopActive,
+			loopSession: loopSession,
+			now:         now,
+		}}
 	})
 }
 
@@ -395,7 +411,7 @@ func (s *server) waitingPost(raw any, req *http.Request) (any, *apiFailure) {
 		rows, err = heavyWaitingRows(req.Context(), s.root, s.storePath, rows)
 	}
 	if err == nil {
-		rows = appendRepeatedStopWaiting(st.loopDir, rows)
+		rows = appendRepeatedStopWaiting(st.loopDir, st.loopActive, st.loopSession, st.now, rows)
 	}
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "waiting could not read the store: %v", err)
@@ -418,8 +434,8 @@ func waitingLoopDir(storePath, root string) string {
 	return beside
 }
 
-func appendRepeatedStopWaiting(loopDir string, rows []waitingRow) []waitingRow {
-	rs := (&observations{loopDir: loopDir}).repeatedLoopStop()
+func appendRepeatedStopWaiting(loopDir string, active bool, session *loopSession, now time.Time, rows []waitingRow) []waitingRow {
+	rs := repeatedStopIfUnrecovered((&observations{loopDir: loopDir}).repeatedLoopStop(), active, session, now)
 	if rs == nil {
 		return rows
 	}

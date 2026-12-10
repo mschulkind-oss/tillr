@@ -32,6 +32,8 @@ func TestMain(m *testing.M) {
 	case "drain-stub":
 		runDrainStubHelper()
 		os.Exit(0)
+	case "exit2":
+		os.Exit(2)
 	case "exit4":
 		os.Exit(4)
 	case "impostor":
@@ -367,6 +369,73 @@ func TestThreeStubExitsWait60_120_240(t *testing.T) {
 	}
 	if !reflect.DeepEqual(waits, []int{60, 120, 240}) {
 		t.Fatalf("got waits %v, want [60 120 240]", waits)
+	}
+}
+
+func TestKeepFailsFastOnExit2(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var waits []int
+	launches := 0
+	var out bytes.Buffer
+
+	launch := func() (*LoopChild, error) {
+		launches++
+		cmd := exec.Command(self)
+		cmd.Env = append(os.Environ(), "TILLR_KEEP_TEST_HELPER=exit2")
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return NewOwnedChild(cmd), nil
+	}
+	observe := func(child *LoopChild) bool {
+		return ObserveLoop(stop, child, &out)
+	}
+	wait := func(delay int) bool {
+		waits = append(waits, delay)
+		return true
+	}
+
+	err = Keep(stop, func() (*LoopChild, error) { return nil, nil }, launch, observe, wait, func() float64 { return 0 }, &out)
+	if err == nil {
+		t.Fatal("Keep returned nil error on exit 2, want non-nil fail-fast error")
+	}
+	if launches != 1 {
+		t.Fatalf("launches = %d, want 1", launches)
+	}
+	if len(waits) != 0 {
+		t.Fatalf("waits = %v, want none (must not enter restart backoff on exit 2)", waits)
+	}
+	if !strings.Contains(out.String(), "status 2") || !strings.Contains(out.String(), "not restarting") {
+		t.Fatalf("expected fail-fast log in stdout, got:\n%s", out.String())
+	}
+}
+
+func TestKeepRunFailsFastOnInvalidLoopFlag(t *testing.T) {
+	bin := buildDrainBinary(t)
+	root := t.TempDir()
+	t.Setenv("TILLR_LAUNCHER", bin)
+	t.Setenv("YOLO_DURABLE_DIR", "")
+
+	var stdout, stderr bytes.Buffer
+	start := time.Now()
+	code := Run([]string{"--root", root, "--", "--definitely-not-a-valid-loop-flag"}, &stdout, &stderr)
+	elapsed := time.Since(start)
+
+	if code != 2 {
+		t.Fatalf("keep.Run exited %d, want 2 (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
+	}
+	if elapsed > 10*time.Second {
+		t.Fatalf("keep.Run took %v on invalid loop flag, expected immediate fail-fast", elapsed)
+	}
+	if strings.Contains(stdout.String(), "restart in") {
+		t.Fatalf("keep.Run entered restart backoff on invalid loop flag:\n%s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "status 2") || !strings.Contains(stderr.String(), "not restarting") {
+		t.Fatalf("keep.Run stderr missing fail-fast message:\n%s", stderr.String())
 	}
 }
 

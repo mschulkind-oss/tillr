@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -244,5 +245,36 @@ func TestStateMovesALegacyInProgressRowOut(t *testing.T) {
 	}
 	if got := stateRow(t, db, "item_042"); got != "in-queue" {
 		t.Fatalf("the legacy row moved to %q, want in-queue", got)
+	}
+}
+
+func TestStateDefaultsNowToWallClock(t *testing.T) {
+	db := filepath.Join(scratch(t, "state-default-now"), "board.sqlite3")
+	seeded := base("item_042", "the item state face without --now")
+	if code, out := apply(t, db, envelope(t, "item.record", "rec-1", seeded)); code != 0 {
+		t.Fatalf("apply exited %d: %s", code, out)
+	}
+
+	before := time.Now().UTC().Truncate(time.Second)
+	code, out := run(t, "state", "--store", db, "--item", "item_042", "--state", "in-queue")
+	after := time.Now().UTC().Add(time.Second)
+	if code != 0 {
+		t.Fatalf("state without --now exited %d: %s", code, out)
+	}
+	got := decode(t, out)
+	if got.Payload.State != "in-queue" {
+		t.Fatalf("state = %q, want in-queue", got.Payload.State)
+	}
+	updatedAt, err := time.Parse(time.RFC3339, got.Payload.UpdatedAt)
+	if err != nil {
+		t.Fatalf("updated_at %q is not RFC 3339: %v", got.Payload.UpdatedAt, err)
+	}
+	if updatedAt.Before(before) || updatedAt.After(after) {
+		t.Fatalf("updated_at = %s, want within [%s, %s]", updatedAt, before, after)
+	}
+
+	// Explicit invalid --now is still refused with exit 2.
+	if badCode, badOut := run(t, "state", "--store", db, "--item", "item_042", "--state", "not-started", "--now", "not-a-timestamp"); badCode != 2 {
+		t.Fatalf("state with invalid --now exited %d, want 2: %s", badCode, badOut)
 	}
 }

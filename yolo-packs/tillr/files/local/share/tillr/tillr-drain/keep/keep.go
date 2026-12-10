@@ -540,6 +540,11 @@ func Keep(
 			return nil
 		default:
 		}
+		if child != nil && child.ExitCode() == 2 {
+			err := errors.New("loop exited with status 2 (usage/configuration error); not restarting")
+			fmt.Fprintf(out, "keeper: %v\n", err)
+			return err
+		}
 		elapsed := int(clock() - started)
 		seconds, nextDelay := RestartDelay(delay, elapsed)
 		delay = nextDelay

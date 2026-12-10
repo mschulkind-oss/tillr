@@ -627,7 +627,7 @@ func stateFace(args []string) (record.Envelope, int) {
 	requireVerdicts := fs.Bool("require-verdicts", false, "refuse the move unless every stored criterion has a recorded verdict")
 	finishExistingLanding := fs.Bool("finish-existing-landing", false, "finish as landed using an unreverted landing; requires --reason, --by and --resolves-via item:<id> or commit:<sha>; incompatible with --require-verdicts")
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
-	now := fs.String("now", "", "the injected clock, RFC 3339")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
@@ -635,12 +635,16 @@ func stateFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(item.Usagef("--hand-action: %v", err))
 	}
-	if *path == "" || *id == "" || *state == "" || *now == "" {
-		return record.Envelope{}, fail(item.Usagef("state needs --store <path>, --item <id>, --state <state> and --now <RFC3339>"))
+	if *path == "" || *id == "" || *state == "" {
+		return record.Envelope{}, fail(item.Usagef("state needs --store <path>, --item <id> and --state <state>"))
 	}
-	at, err := time.Parse(time.RFC3339, *now)
-	if err != nil {
-		return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
 	}
 	var flags []string
 	fs.Visit(func(f *flag.Flag) {
