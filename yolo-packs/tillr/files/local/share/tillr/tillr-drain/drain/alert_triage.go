@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/alertroute"
 	"github.com/mschulkind-oss/tillr-drain/internal/alertrouting"
@@ -25,13 +26,43 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-const defaultMaxConcurrentTriage = 2
+const (
+	defaultMaxConcurrentTriage = 2
+	// DefaultTriageMaxTurns bounds worker turns for watch-triage runs so routine
+	// alert investigations never burn 35-60 turns.
+	DefaultTriageMaxTurns = 15
+	// DefaultTriageCooldown debounces repeat watch-triage dispatch for an alert,
+	// rule/subject, or item that was recently triaged.
+	DefaultTriageCooldown = 10 * time.Minute
+)
 
 func (l *Loop) maxConcurrentTriage() int {
 	if l.cfg.MaxConcurrentTriage > 0 {
 		return l.cfg.MaxConcurrentTriage
 	}
 	return defaultMaxConcurrentTriage
+}
+
+func (l *Loop) triageMaxTurns() int {
+	if l.cfg.TriageMaxTurns > 0 {
+		return l.cfg.TriageMaxTurns
+	}
+	return DefaultTriageMaxTurns
+}
+
+func (l *Loop) resolveTriageMaxTurns(currentMaxTurns int) int {
+	capTurns := l.triageMaxTurns()
+	if currentMaxTurns > 0 && currentMaxTurns < capTurns {
+		return currentMaxTurns
+	}
+	return capTurns
+}
+
+func (l *Loop) triageCooldown() time.Duration {
+	if l.cfg.TriageCooldown > 0 {
+		return l.cfg.TriageCooldown
+	}
+	return DefaultTriageCooldown
 }
 
 func (l *Loop) activeTriageCount() int {
@@ -123,10 +154,287 @@ func (l *Loop) hasTriageSeat() bool {
 }
 
 // triageRuntime is the triage state Loop keeps outside its maps: the run
-// counter and the held receiver lease, grouped to stay under Loop's field ceiling.
+// counter, the held receiver lease, and recent triage cooldown timestamps,
+// grouped to stay under Loop's field ceiling.
 type triageRuntime struct {
-	seq   atomic.Int64
-	lease atomic.Pointer[watch.ReceiverLease]
+	seq    atomic.Int64
+	lease  atomic.Pointer[watch.ReceiverLease]
+	recent map[string]time.Time // protected by l.triageMu; debounce key -> last triage timestamp
+}
+
+type recentTriagedEpisode struct {
+	alertID        string
+	ruleID         string
+	subjectKey     string
+	trackingItemID string
+	variablesJSON  string
+}
+
+func triageEpisodeItemIDs(trackingItemID, subjectKey, variablesJSON string) []string {
+	var out []string
+	add := func(raw string) {
+		v := strings.TrimSpace(raw)
+		if v == "" || slices.Contains(out, v) {
+			return
+		}
+		out = append(out, v)
+	}
+	add(trackingItemID)
+	add(subjectKey)
+	if strings.TrimSpace(variablesJSON) != "" && variablesJSON != "{}" {
+		var vars map[string]string
+		if json.Unmarshal([]byte(variablesJSON), &vars) == nil {
+			add(vars["item_id"])
+			add(vars["tracking_item_id"])
+			add(vars["subject"])
+		}
+	}
+	return out
+}
+
+func triageEpisodeDebounceKeys(alertID, ruleID, subjectKey, trackingItemID, variablesJSON string, knownItems map[string]bool) []string {
+	var out []string
+	add := func(k string) {
+		if k == "" || slices.Contains(out, k) {
+			return
+		}
+		out = append(out, k)
+	}
+	if id := strings.TrimSpace(alertID); id != "" {
+		add("alert:" + id)
+	}
+	if r, s := strings.TrimSpace(ruleID), strings.TrimSpace(subjectKey); r != "" && s != "" {
+		add("rule-subject:" + r + "\x00" + s)
+	}
+	if trk := strings.TrimSpace(trackingItemID); trk != "" {
+		add("item:" + trk)
+	}
+	if subj := strings.TrimSpace(subjectKey); subj != "" && (knownItems[subj] || strings.HasPrefix(subj, "item-")) {
+		add("item:" + subj)
+	}
+	if strings.TrimSpace(variablesJSON) != "" && variablesJSON != "{}" {
+		var vars map[string]string
+		if json.Unmarshal([]byte(variablesJSON), &vars) == nil {
+			if id := strings.TrimSpace(vars["item_id"]); id != "" {
+				add("item:" + id)
+			}
+			if id := strings.TrimSpace(vars["tracking_item_id"]); id != "" {
+				add("item:" + id)
+			}
+		}
+	}
+	return out
+}
+
+func (l *Loop) isRecentlyTriagedInMemory(keys []string, now time.Time, cooldown time.Duration) bool {
+	if cooldown <= 0 || len(keys) == 0 {
+		return false
+	}
+	l.triageMu.Lock()
+	defer l.triageMu.Unlock()
+	if len(l.triageRT.recent) == 0 {
+		return false
+	}
+	for _, k := range keys {
+		if ts, ok := l.triageRT.recent[k]; ok && !ts.After(now) && now.Sub(ts) < cooldown {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Loop) recordTriageCooldown(keys []string, at time.Time, cooldown time.Duration) {
+	if len(keys) == 0 {
+		return
+	}
+	l.triageMu.Lock()
+	defer l.triageMu.Unlock()
+	if l.triageRT.recent == nil {
+		l.triageRT.recent = map[string]time.Time{}
+	}
+	for _, k := range keys {
+		l.triageRT.recent[k] = at
+	}
+	if len(l.triageRT.recent) > 256 && cooldown > 0 {
+		for k, ts := range l.triageRT.recent {
+			if !ts.After(at) && at.Sub(ts) >= cooldown {
+				delete(l.triageRT.recent, k)
+			}
+		}
+	}
+}
+
+func readActiveRunningLaneItems(rd *store.Reader, now time.Time) (map[string]bool, error) {
+	active := map[string]bool{}
+	var hasLanes bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='lanes')`).Scan(&hasLanes); err != nil {
+		return nil, err
+	}
+	if !hasLanes {
+		return active, nil
+	}
+	nowMS := now.UnixMilli()
+	var hasRuns bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs')`).Scan(&hasRuns); err != nil {
+		return nil, err
+	}
+	if hasRuns {
+		rows, err := rd.Query(`SELECT l.lane_id, COALESCE(r.item_id, '')
+			FROM lanes l
+			LEFT JOIN runs r ON r.run_id = l.run_id
+			WHERE l.state = ? AND (l.leased_until IS NULL OR l.leased_until > ?)`,
+			run.LaneStateLeased, nowMS)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var laneID, runItemID string
+			if err := rows.Scan(&laneID, &runItemID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if laneID = strings.TrimSpace(laneID); laneID != "" {
+				active[laneID] = true
+			}
+			if runItemID = strings.TrimSpace(runItemID); runItemID != "" {
+				active[runItemID] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	} else {
+		rows, err := rd.Query(`SELECT lane_id FROM lanes WHERE state = ? AND (leased_until IS NULL OR leased_until > ?)`,
+			run.LaneStateLeased, nowMS)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var laneID string
+			if err := rows.Scan(&laneID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if laneID = strings.TrimSpace(laneID); laneID != "" {
+				active[laneID] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	var hasReadOnly bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='read_only_runs')`).Scan(&hasReadOnly); err != nil {
+		return nil, err
+	}
+	if hasReadOnly {
+		rows, err := rd.Query(`SELECT m.item_id
+			FROM lanes l
+			JOIN read_only_runs m ON m.group_id = l.run_id AND m.lane_id = l.lane_id
+			WHERE l.state = ? AND (l.leased_until IS NULL OR l.leased_until > ?)
+			  AND m.settled = 0 AND COALESCE(m.item_id, '') != ''`,
+			run.LaneStateLeased, nowMS)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var itemID string
+			if err := rows.Scan(&itemID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if itemID = strings.TrimSpace(itemID); itemID != "" {
+				active[itemID] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return active, nil
+}
+
+func readRecentTriagedEpisodes(q watch.StateQuerier, now time.Time, cooldown time.Duration) ([]recentTriagedEpisode, error) {
+	if cooldown <= 0 {
+		return nil, nil
+	}
+	var hasTable bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&hasTable); err != nil || !hasTable {
+		return nil, err
+	}
+	var hasTriagedAt bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('alert_episodes') WHERE name='triaged_at')`).Scan(&hasTriagedAt); err != nil || !hasTriagedAt {
+		return nil, err
+	}
+	var hasTracking, hasVars bool
+	_ = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('alert_episodes') WHERE name='tracking_item_id')`).Scan(&hasTracking)
+	_ = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('alert_episodes') WHERE name='variables_json')`).Scan(&hasVars)
+	trackingExpr := "''"
+	if hasTracking {
+		trackingExpr = "COALESCE(tracking_item_id, '')"
+	}
+	varsExpr := "'{}'"
+	if hasVars {
+		varsExpr = "COALESCE(NULLIF(variables_json, ''), '{}')"
+	}
+	cutoffMS := now.Add(-cooldown).UnixMilli()
+	nowMS := now.UnixMilli()
+	rows, err := q.Query(`SELECT alert_id, rule_id, subject_key, `+trackingExpr+`, `+varsExpr+`
+		FROM alert_episodes
+		WHERE triaged_at IS NOT NULL AND triaged_at > ? AND triaged_at <= ?`,
+		cutoffMS, nowMS)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []recentTriagedEpisode
+	for rows.Next() {
+		var r recentTriagedEpisode
+		if err := rows.Scan(&r.alertID, &r.ruleID, &r.subjectKey, &r.trackingItemID, &r.variablesJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func readKnownItemSubjects(rd *store.Reader, subjects []string) map[string]bool {
+	out := map[string]bool{}
+	if len(subjects) == 0 {
+		return out
+	}
+	var hasItems bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='items')`).Scan(&hasItems); err != nil || !hasItems {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, s := range subjects {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		var exists bool
+		if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE item_id = ?)`, s).Scan(&exists); err == nil && exists {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+func (l *Loop) hasActiveRunningLaneForEpisode(ep watch.EligibleTriageEpisode, storeActive map[string]bool) bool {
+	for _, id := range triageEpisodeItemIDs(ep.TrackingItemID, ep.SubjectKey, ep.VariablesJSON) {
+		if storeActive[id] || l.activeItems[id] != "" || l.stageLaunch.HasItem(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasRunnableTriageSeat is whether dispatchAlertTriage can start a run under
@@ -490,16 +798,24 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		return
 	}
 	var eligible []watch.EligibleTriageEpisode
+	var recentStoreRows []recentTriagedEpisode
+	var activeLaneItems map[string]bool
+	var knownItems map[string]bool
 	var dispatchSources []string
 	var dispatchUnpaused []string
 	var shut map[string]bool
 	var closedPlans map[string]pol.ClosedBackendAlertPlan
 	now := l.cfg.Now().UTC()
+	cooldown := l.triageCooldown()
 	var sidecarErr error
 	if watch.HasSidecar(l.cfg.Store) {
 		sidecarErr = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
 			var qErr error
 			eligible, qErr = watch.ReadEligibleTriageEpisodes(q, ruleIDs)
+			if qErr != nil || len(eligible) == 0 {
+				return qErr
+			}
+			recentStoreRows, qErr = readRecentTriagedEpisodes(q, now, cooldown)
 			return qErr
 		})
 	}
@@ -511,6 +827,12 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				eligible, qErr = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
 				if qErr != nil {
 					return qErr
+				}
+				if len(eligible) > 0 {
+					recentStoreRows, qErr = readRecentTriagedEpisodes(rd, now, cooldown)
+					if qErr != nil {
+						return qErr
+					}
 				}
 			}
 			if len(eligible) > 0 {
@@ -538,6 +860,18 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				if len(eligible) == 0 {
 					return nil
 				}
+				activeLaneItems, qErr = readActiveRunningLaneItems(rd, now)
+				if qErr != nil {
+					return qErr
+				}
+				subjects := make([]string, 0, len(eligible)+len(recentStoreRows))
+				for _, ep := range eligible {
+					subjects = append(subjects, ep.SubjectKey)
+				}
+				for _, r := range recentStoreRows {
+					subjects = append(subjects, r.subjectKey)
+				}
+				knownItems = readKnownItemSubjects(rd, subjects)
 				shut, qErr = readQuotaShutBackends(rd, now, policy)
 				if qErr != nil {
 					return qErr
@@ -578,9 +912,32 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	eval, closeDispatchEval := l.watchEvaluator(ctx, wStore)
 	defer closeDispatchEval()
 
+	recentStoreKeys := map[string]bool{}
+	for _, r := range recentStoreRows {
+		for _, k := range triageEpisodeDebounceKeys(r.alertID, r.ruleID, r.subjectKey, r.trackingItemID, r.variablesJSON, knownItems) {
+			recentStoreKeys[k] = true
+		}
+	}
+
 	for _, ep := range eligible {
 		if ctx.Err() != nil {
 			return
+		}
+		if l.hasActiveRunningLaneForEpisode(ep, activeLaneItems) {
+			continue
+		}
+		debounceKeys := triageEpisodeDebounceKeys(ep.AlertID, ep.RuleID, ep.SubjectKey, ep.TrackingItemID, ep.VariablesJSON, knownItems)
+		debounced := l.isRecentlyTriagedInMemory(debounceKeys, now, cooldown)
+		if !debounced {
+			for _, k := range debounceKeys {
+				if recentStoreKeys[k] {
+					debounced = true
+					break
+				}
+			}
+		}
+		if debounced {
+			continue
 		}
 		if ep.RuleID == "drain-backend-closed" {
 			if plan, ok := closedPlans[ep.AlertID]; ok {
@@ -651,6 +1008,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		req := *policy.Request(ep.AlertID, slot, runID, backendName)
 		req.Seat = item.SeatTriage
 		req.WorkingDir = "work"
+		req.MaxTurns = l.resolveTriageMaxTurns(req.MaxTurns)
 
 		if err := l.stageTriageBrief(ctx, wStore, ep, slot, runID, backendName, req.TimeoutMS, policy); err != nil {
 			l.releaseAdHocCapSlot(runID)
@@ -673,6 +1031,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			continue
 		}
 
+		l.recordTriageCooldown(debounceKeys, now, cooldown)
 		l.registerActiveTriage(runID, slot)
 		l.triageWG.Add(1)
 		go func(ep watch.EligibleTriageEpisode, slot, runID string, req run.Request) {
@@ -886,6 +1245,14 @@ func (l *Loop) finishAlertTriage(
 	if readErr != nil {
 		l.reportf("loop: alert triage finish could not read episode %s: %v\n", ep.AlertID, readErr)
 		return
+	}
+
+	if found {
+		finishKeys := triageEpisodeDebounceKeys(ep.AlertID, ep.RuleID, ep.SubjectKey, st.TrackingItemID, st.VariablesJSON, nil)
+		if ep.TrackingItemID != "" {
+			finishKeys = append(finishKeys, "item:"+ep.TrackingItemID)
+		}
+		l.recordTriageCooldown(finishKeys, l.cfg.Now().UTC(), l.triageCooldown())
 	}
 
 	eval, closeFinishEval := l.watchEvaluator(ctx, wStore)
@@ -1114,6 +1481,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		req := *policy.Request(sourceID, slot, runID, backendName)
 		req.Seat = item.SeatTriage
 		req.WorkingDir = "work"
+		req.MaxTurns = l.resolveTriageMaxTurns(req.MaxTurns)
 		laneDir := filepath.Join(l.cfg.LaneRoot, slot)
 		if err := stageOutsideWorkTriageBrief(ctx, l.cfg.Store, l.cfg.Root, laneDir, runID, sourceID, backendName, req.TimeoutMS, seatLines(policy), now, claimed); err != nil {
 			l.releaseTriageSlot(slot)

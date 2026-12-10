@@ -277,6 +277,13 @@ type LoopConfig struct {
 	// MaxConcurrentTriage (max_concurrent_triage) caps concurrent alert triage runs
 	// dispatched outside build lanes. Zero uses defaultMaxConcurrentTriage (2).
 	MaxConcurrentTriage int
+	// TriageMaxTurns caps worker turns for watch-triage runs. Zero uses
+	// DefaultTriageMaxTurns (15).
+	TriageMaxTurns int
+	// TriageCooldown debounces watch-triage dispatch for alerts, rule/subject
+	// pairs, or items recently triaged within the window. Zero uses
+	// DefaultTriageCooldown (10m).
+	TriageCooldown time.Duration
 	// MaxConcurrentGates (--max-concurrent-gates) caps concurrent ordinary heavy
 	// candidate gates. Zero uses DefaultMaxConcurrentGates (4). Fast/docs-only
 	// gates use a dedicated fast pool, and express/trunk-repair gates also have
@@ -814,6 +821,12 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	}
 	if cfg.MaxConcurrentTriage < 0 {
 		return nil, Usagef("the loop needs a non-negative max_concurrent_triage")
+	}
+	if cfg.TriageMaxTurns < 0 {
+		return nil, Usagef("the loop needs a non-negative triage_max_turns")
+	}
+	if cfg.TriageCooldown < 0 {
+		return nil, Usagef("the loop needs a non-negative triage_cooldown")
 	}
 	if cfg.MaxConcurrentGates < 0 {
 		return nil, Usagef("the loop needs a non-negative --max-concurrent-gates")

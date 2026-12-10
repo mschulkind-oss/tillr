@@ -346,6 +346,7 @@ func TestAlertTriageNoDispatchWhenNoneAndNoRepeatOnSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(3*time.Minute))
+	l.cfg.Now = func() time.Time { return triageTestBaseNow.Add(DefaultTriageCooldown + 4*time.Minute) }
 	l.dispatchAlertTriage(context.Background())
 	l.triageWG.Wait()
 	if runs.Load() != 2 {
@@ -866,4 +867,312 @@ func TestAlertTriageSettledNotHijackedOnTeardownFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAlertTriageMaxTurnsCap(t *testing.T) {
+	if DefaultTriageMaxTurns != 15 {
+		t.Fatalf("DefaultTriageMaxTurns = %d, want 15", DefaultTriageMaxTurns)
+	}
+
+	cases := []struct {
+		name           string
+		cfgMaxTurns    int
+		policyMaxTurns int
+		wantMaxTurns   int
+	}{
+		{name: "default cap when policy unbounded", cfgMaxTurns: 0, policyMaxTurns: 0, wantMaxTurns: 15},
+		{name: "default cap clamps high policy budget", cfgMaxTurns: 0, policyMaxTurns: 60, wantMaxTurns: 15},
+		{name: "configurable cap overrides default", cfgMaxTurns: 25, policyMaxTurns: 60, wantMaxTurns: 25},
+		{name: "stricter policy cap preserved", cfgMaxTurns: 0, policyMaxTurns: 8, wantMaxTurns: 8},
+	}
+
+	rules := triageTestRules()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-1")
+			emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-"+strings.ReplaceAll(tc.name, " ", "-"), triageTestBaseNow.Add(time.Second))
+
+			s := openWritableFixture(t, f.storePath)
+			defer s.Close()
+			eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+
+			steps := &triageSteps{
+				onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+					_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+						RunID:       req.RunID,
+						Outcome:     "linked",
+						OutcomeKind: "fix-fault",
+						ItemID:      "item-1",
+						Finding:     "bounded",
+					})
+					code := 0
+					return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+				},
+			}
+
+			l := setupTriageLoop(t, f, steps, rules)
+			l.cfg.TriageMaxTurns = tc.cfgMaxTurns
+			b := l.cfg.Policy.Backends["pi-scout"]
+			b.MaxTurns = tc.policyMaxTurns
+			l.cfg.Policy.Backends["pi-scout"] = b
+
+			l.dispatchAlertTriage(context.Background())
+			l.triageWG.Wait()
+
+			steps.mu.Lock()
+			defer steps.mu.Unlock()
+			if len(steps.reqs) != 1 {
+				t.Fatalf("dispatched %d triage runs, want 1", len(steps.reqs))
+			}
+			if steps.reqs[0].MaxTurns != tc.wantMaxTurns {
+				t.Fatalf("triage req.MaxTurns = %d, want %d", steps.reqs[0].MaxTurns, tc.wantMaxTurns)
+			}
+		})
+	}
+
+	t.Run("negative loop config rejected", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-1")
+		if _, err := NewLoop(LoopConfig{
+			Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+			TriageMaxTurns: -1,
+		}); err == nil {
+			t.Fatal("expected error for negative TriageMaxTurns")
+		}
+		if _, err := NewLoop(LoopConfig{
+			Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+			TriageCooldown: -time.Second,
+		}); err == nil {
+			t.Fatal("expected error for negative TriageCooldown")
+		}
+	})
+}
+
+func TestAlertTriageDebounceActiveRunningLane(t *testing.T) {
+	rules := triageTestRules()
+
+	t.Run("in-memory active item debounces until cleared", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-active-1")
+		emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "item-active-1", triageTestBaseNow.Add(time.Second))
+
+		s := openWritableFixture(t, f.storePath)
+		defer s.Close()
+		eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+
+		var runs atomic.Int32
+		steps := &triageSteps{
+			onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+				runs.Add(1)
+				_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+					RunID:       req.RunID,
+					Outcome:     "linked",
+					OutcomeKind: "fix-fault",
+					ItemID:      "item-active-1",
+					Finding:     "triaged after active lane cleared",
+				})
+				code := 0
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+			},
+		}
+
+		l := setupTriageLoop(t, f, steps, rules)
+		l.activeItems = map[string]string{"item-active-1": "run-build-1"}
+
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 0 {
+			t.Fatalf("expected 0 triage runs while item has active in-memory lane, got %d", runs.Load())
+		}
+
+		delete(l.activeItems, "item-active-1")
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 1 {
+			t.Fatalf("expected 1 triage run after active lane cleared, got %d", runs.Load())
+		}
+	})
+
+	t.Run("store leased lane debounces until released", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-leased-1", "item-leased-2")
+		emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "item-leased-1", triageTestBaseNow.Add(time.Second))
+		emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "item-leased-2", triageTestBaseNow.Add(2*time.Second))
+
+		// item-leased-1: item-worktree leased lane (lane_id == item_id).
+		// item-leased-2: classic lane-1 leased by a run whose item_id is item-leased-2.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('item-leased-1', ?, 'run-iw-1', NULL)
+				ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state, run_id=excluded.run_id, leased_until=NULL`, run.LaneStateLeased); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', ?, 'run-classic-2', NULL)
+				ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state, run_id=excluded.run_id, leased_until=NULL`, run.LaneStateLeased); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES('run-classic-2', 'item-leased-2', 'lane-1', 'fixture', 'running', ?, 0)`,
+				triageTestBaseNow.UnixMilli())
+			return err
+		})
+
+		s := openWritableFixture(t, f.storePath)
+		defer s.Close()
+		eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+
+		var runs atomic.Int32
+		steps := &triageSteps{
+			onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+				runs.Add(1)
+				_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+					RunID:       req.RunID,
+					Outcome:     "linked",
+					OutcomeKind: "fix-fault",
+					ItemID:      "item-leased-1",
+					Finding:     "triaged after lease release",
+				})
+				code := 0
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+			},
+		}
+
+		l := setupTriageLoop(t, f, steps, rules)
+		l.cfg.Now = func() time.Time { return triageTestBaseNow.Add(5 * time.Second) }
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 0 {
+			t.Fatalf("expected 0 triage runs while items have leased lanes, got %d", runs.Load())
+		}
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL WHERE lane_id IN ('item-leased-1', 'lane-1')`)
+			return err
+		})
+
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 2 {
+			t.Fatalf("expected 2 triage runs after lanes released, got %d", runs.Load())
+		}
+	})
+}
+
+func TestAlertTriageDebounceCooldownWindow(t *testing.T) {
+	expr, err := watch.ParseExpression(`event.kind == "` + triageTestClearKind + `"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondKind := "watch-triage-test.fact2"
+	_ = event.Register(secondKind, "test")
+	rules := append(triageTestRules(), watch.Rule{
+		ID:       "triage-test-rule-2",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    watch.Reads{Events: []string{secondKind, triageTestClearKind}},
+		When: watch.When{
+			Pattern:   watch.PredicateMatch,
+			GroupBy:   "subject",
+			Threshold: 1,
+			Window:    time.Hour,
+			ClearWhen: expr,
+		},
+		Delivery: watch.Delivery{Receiver: "triage"},
+	})
+
+	t.Run("cross-rule item cooldown debounces until window expires", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-cool-1")
+		curNow := triageTestBaseNow.Add(time.Second)
+		emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "item-cool-1", curNow)
+
+		s := openWritableFixture(t, f.storePath)
+		defer s.Close()
+
+		var runs atomic.Int32
+		steps := &triageSteps{
+			onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+				runs.Add(1)
+				eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return curNow }}
+				_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+					RunID:       req.RunID,
+					Outcome:     "linked",
+					OutcomeKind: "fix-fault",
+					ItemID:      "item-cool-1",
+					Finding:     "triaged",
+				})
+				code := 0
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+			},
+		}
+
+		l := setupTriageLoop(t, f, steps, rules)
+		l.cfg.TriageCooldown = 5 * time.Minute
+		l.cfg.Now = func() time.Time { return curNow }
+
+		// First alert for item-cool-1 dispatches.
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 1 {
+			t.Fatalf("expected 1 triage run for first alert, got %d", runs.Load())
+		}
+
+		// Second rule fires for the same item 2m later (inside 5m cooldown) -> debounced.
+		curNow = curNow.Add(2 * time.Minute)
+		emitTriageFactAndEvaluate(t, f, rules, secondKind, "item-cool-1", curNow)
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 1 {
+			t.Fatalf("expected second alert within cooldown to be debounced (still 1 run), got %d", runs.Load())
+		}
+
+		// Fresh Loop (simulating restart) still respects store triaged_at within cooldown.
+		lRestart := setupTriageLoop(t, f, steps, rules)
+		lRestart.cfg.TriageCooldown = 5 * time.Minute
+		lRestart.cfg.Now = func() time.Time { return curNow }
+		lRestart.dispatchAlertTriage(context.Background())
+		lRestart.triageWG.Wait()
+		if runs.Load() != 1 {
+			t.Fatalf("expected restarted loop within cooldown to debounce via store triaged_at, got %d", runs.Load())
+		}
+
+		// Once clock advances past 5m cooldown, the pending second alert dispatches.
+		curNow = curNow.Add(4 * time.Minute)
+		lRestart.dispatchAlertTriage(context.Background())
+		lRestart.triageWG.Wait()
+		if runs.Load() != 2 {
+			t.Fatalf("expected 2 triage runs after cooldown expired, got %d", runs.Load())
+		}
+	})
+
+	t.Run("non-item global subject does not debounce unrelated rule", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-1")
+		curNow := triageTestBaseNow.Add(time.Second)
+		emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "global", curNow)
+		emitTriageFactAndEvaluate(t, f, rules, secondKind, "global", curNow.Add(time.Second))
+
+		s := openWritableFixture(t, f.storePath)
+		defer s.Close()
+		var runs atomic.Int32
+		steps := &triageSteps{
+			onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+				runs.Add(1)
+				eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return curNow }}
+				_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+					RunID:       req.RunID,
+					Outcome:     "filed",
+					OutcomeKind: "fix-fault",
+					ItemID:      "item-1",
+					Finding:     "global alert",
+				})
+				code := 0
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+			},
+		}
+
+		l := setupTriageLoop(t, f, steps, rules)
+		l.cfg.TriageCooldown = 5 * time.Minute
+		l.cfg.Now = func() time.Time { return curNow }
+
+		l.dispatchAlertTriage(context.Background())
+		l.triageWG.Wait()
+		if runs.Load() != 2 {
+			t.Fatalf("expected 2 triage runs for distinct rules with non-item subject 'global', got %d", runs.Load())
+		}
+	})
 }
