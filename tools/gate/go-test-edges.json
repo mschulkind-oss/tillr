@@ -1453,10 +1453,14 @@
         "TestExecSetsTillrRunBinFromContentHashedBinary",
         "TestLaneConfinementShippedAdaptersWriteLaneFiles",
         "TestResolveTillrRunBinPackCache"
+      ],
+      "github.com/mschulkind-oss/tillr-watch": [
+        "TestTriageExecRecordTriageWritesToRelativeStore"
       ]
     },
     "builds": [
-      "github.com/mschulkind-oss/tillr-run"
+      "github.com/mschulkind-oss/tillr-run",
+      "github.com/mschulkind-oss/tillr-watch"
     ],
     "read_tests": {
       "tools/tillr-run/backends/": [
