@@ -979,6 +979,21 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			return err
 		}
 	}
+	if !isFork {
+		if actualHead, hErr := s.git(ctx, worktree, "rev-parse", "HEAD"); hErr == nil {
+			actualHead = strings.TrimSpace(actualHead)
+			if actualHead != "" && (actualHead != baseSHA || actualHead != itemBaseSHA) {
+				trunkRef := s.trunkRef()
+				if !strings.HasPrefix(trunkRef, "refs/") {
+					trunkRef = "refs/heads/" + trunkRef
+				}
+				if onTrunk, tErr := containsCommit(ctx, worktree, actualHead, trunkRef); tErr == nil && onTrunk {
+					baseSHA = actualHead
+					itemBaseSHA = actualHead
+				}
+			}
+		}
+	}
 	fence := fenceText(recorded.AllowedPaths)
 	var depNoticeIDs []string
 	if classifyOnly {

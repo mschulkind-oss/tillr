@@ -6466,19 +6466,31 @@ func (l *Loop) fenceDiffBase(ctx context.Context, c Candidate) (string, error) {
 	if same, ok := l.sharesRepository(ctx, c.Worktree); !ok || !same {
 		return c.BaseSHA, nil
 	}
-	out, err := l.git(ctx, c.Worktree, "merge-base", "--all", c.HeadSHA, "refs/heads/"+l.trunkRef())
+	trunkRef := l.trunkRef()
+	if !strings.HasPrefix(trunkRef, "refs/") {
+		trunkRef = "refs/heads/" + trunkRef
+	}
+	out, err := l.git(ctx, c.Worktree, "merge-base", "--all", c.HeadSHA, trunkRef)
 	if err != nil {
 		return "", err
 	}
 	shared := strings.TrimSpace(out)
-	if shared == c.BaseSHA || strings.Contains(shared, "\n") {
+	if shared == "" || shared == c.BaseSHA || strings.Contains(shared, "\n") {
 		return c.BaseSHA, nil
 	}
-	prior, err := l.git(ctx, c.Worktree, "merge-base", c.BaseSHA, shared)
-	if err != nil {
-		return "", err
+	// If HEAD itself is already on trunk, there are no unlanded commits in the
+	// candidate; never sweep trunk commits between a stale base_sha and HEAD.
+	if headOnTrunk, ancErr := containsCommit(ctx, c.Worktree, c.HeadSHA, trunkRef); ancErr == nil && headOnTrunk {
+		return shared, nil
 	}
-	if strings.TrimSpace(prior) == c.BaseSHA {
+	if baseOnShared, ancErr := containsCommit(ctx, c.Worktree, c.BaseSHA, shared); ancErr == nil && baseOnShared {
+		return shared, nil
+	}
+	// If base_sha is not an ancestor of HEAD (for example, a stale unlanded or
+	// rewritten base while the worktree moved onto trunk), diff from the trunk
+	// merge-base so already-landed trunk commits are excluded while any real
+	// lane commit on top of trunk is still checked.
+	if baseOnHead, ancErr := containsCommit(ctx, c.Worktree, c.BaseSHA, c.HeadSHA); ancErr == nil && !baseOnHead {
 		return shared, nil
 	}
 	return c.BaseSHA, nil
