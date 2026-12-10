@@ -176,6 +176,20 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return false, Internalf("creating triage work dir %q: %v", workDir, err)
 	}
+	if storeDir != "" && !filepath.IsAbs(storeDir) {
+		abs, err := filepath.Abs(storeDir)
+		if err != nil {
+			return false, Internalf("resolving triage store dir %q: %v", storeDir, err)
+		}
+		storeDir = abs
+	}
+	if traceDir != "" && !filepath.IsAbs(traceDir) {
+		abs, err := filepath.Abs(traceDir)
+		if err != nil {
+			return false, Internalf("resolving triage trace dir %q: %v", traceDir, err)
+		}
+		traceDir = abs
+	}
 	if traceDir != "" {
 		if err := os.MkdirAll(traceDir, 0o755); err != nil {
 			return false, Internalf("creating triage trace dir %q: %v", traceDir, err)

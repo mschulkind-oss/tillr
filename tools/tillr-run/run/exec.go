@@ -808,9 +808,19 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Seat == triageSeatName {
 		repoRoot := triageRepoRoot(root, env)
 		traceDir := lookupEnvValue(env, "TILLR_TRACE_DIR")
+		if traceDir != "" && !filepath.IsAbs(traceDir) {
+			if absTrace, err := filepath.Abs(traceDir); err == nil {
+				traceDir = absTrace
+			}
+		}
 		storeDir := ""
 		if s != nil && s.Path() != "" {
-			storeDir = filepath.Dir(s.Path())
+			absStore, err := filepath.Abs(s.Path())
+			if err != nil {
+				logFile.Close()
+				return record.Envelope{}, Internalf("resolving triage store path %q: %v", s.Path(), err)
+			}
+			storeDir = filepath.Dir(absStore)
 		}
 		if _, err := prepareTriageExecCmd(cmd, adapterPath, cmdArgs[1:], repoRoot, root, laneDir, workDir, durableDir, traceDir, storeDir); err != nil {
 			logFile.Close()

@@ -666,6 +666,59 @@ func TestAlertTriageBriefRendersAndPassesPreflight(t *testing.T) {
 	}
 }
 
+func TestStageTriageBriefResolvesRelativeStoreAndRoot(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1")
+	rules := triageTestRules()
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-rel-brief", triageTestBaseNow.Add(time.Second))
+
+	l := setupTriageLoop(t, f, &triageSteps{}, rules)
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+	var ep watch.EligibleTriageEpisode
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		eps, err := watch.ReadEligibleTriageEpisodes(rd, map[string]bool{"triage-test-rule": true})
+		if err != nil {
+			return err
+		}
+		if len(eps) != 1 {
+			return fmt.Errorf("expected 1 eligible episode, got %d", len(eps))
+		}
+		ep = eps[0]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	absTemplate, err := filepath.Abs(l.cfg.TriageTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.TriageTemplate = absTemplate
+	t.Chdir(f.root)
+	l.cfg.Root = "."
+	l.cfg.Store = filepath.Join(".tillr", "state.db")
+
+	if err := l.stageTriageBrief(context.Background(), s, ep, "triage-rel", "run-rel-brief-1", "pi-scout", 30000, l.cfg.Policy); err != nil {
+		t.Fatalf("stageTriageBrief: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.laneRoot, "triage-rel", "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	absRoot, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStore := "- **Store:** " + filepath.Join(absRoot, ".tillr", "state.db")
+	wantRepo := "- **Repository:** " + absRoot
+	if !strings.Contains(string(raw), wantStore) {
+		t.Fatalf("triage brief missing absolute store line %q:\n%s", wantStore, string(raw))
+	}
+	if !strings.Contains(string(raw), wantRepo) {
+		t.Fatalf("triage brief missing absolute repo line %q:\n%s", wantRepo, string(raw))
+	}
+}
+
 // The loop holds the triage receiver lease exactly while it can dispatch a
 // triage run, so a watcher can tell a triage-routed alert with a taker from one
 // with none.

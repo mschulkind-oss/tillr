@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 func setupTriageGuardFixture(t *testing.T) (durableDir, repoDir, tmpDir string, env []string) {
@@ -476,5 +477,128 @@ func TestTriageRepoRootRecognizesItemsAndLanes(t *testing.T) {
 	explicit := filepath.Join(root, "explicit-repo")
 	if got := triageRepoRoot(filepath.Join(root, ".tillr", "items"), []string{"TILLR_REPO_ROOT=" + explicit}); got != explicit {
 		t.Fatalf("triageRepoRoot(TILLR_REPO_ROOT) = %q, want %q", got, explicit)
+	}
+}
+
+func TestTriageExecRecordTriageWritesToRelativeStore(t *testing.T) {
+	if !CanUseReadOnlyMountNS() {
+		t.Skip("unprivileged CLONE_NEWNS read-only mounts not permitted in this environment")
+	}
+	ctx := context.Background()
+	base := t.TempDir()
+	binDir := filepath.Join(base, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	watchBin := filepath.Join(binDir, "tillr-watch")
+	if out, err := exec.Command("go", "build", "-C", filepath.Join("..", "..", "tillr-watch"), "-o", watchBin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("building tillr-watch: %v\n%s", err, string(out))
+	}
+
+	repoRoot := filepath.Join(base, "repo")
+	laneRoot := filepath.Join(repoRoot, ".tillr", "items")
+	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoRoot, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open the store via a relative path from repoRoot, matching how
+	// `tillr-drain loop` invokes `tillr-run exec --store .tillr/state.db`.
+	t.Chdir(repoRoot)
+	relStorePath := filepath.Join(".tillr", "state.db")
+	s, err := store.InitFixture(ctx, relStorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	const (
+		alertID = "alert-triage-rw-1"
+		runID   = "run-triage-rw-1"
+	)
+	now := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes
+			(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json)
+			VALUES (?, 'r-triage', 's-1', 1, 'open', 'warning', 'fp-1', 1, ?, 1, ?, '{}')`,
+			alertID, now.UnixMilli(), now.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatalf("seeding alert episode: %v", err)
+	}
+	if err := (watch.Evaluator{Store: s, Clock: func() time.Time { return now }}).ClaimTriage(ctx, alertID, runID); err != nil {
+		t.Fatalf("ClaimTriage: %v", err)
+	}
+
+	absStorePath := filepath.Join(repoRoot, ".tillr", "state.db")
+	adapterPath := filepath.Join(base, "triage-record-adapter.sh")
+	adapterScript := `#!/bin/sh
+set -e
+# Source tree remains read-only.
+if touch should-fail.txt 2>/dev/null; then
+    echo "unexpected write in work dir succeeded" >&2
+    exit 1
+fi
+# Recording triage outcome via tillr-watch must succeed against state.db.
+tillr-watch record-triage ` + alertID + ` \
+    --run ` + runID + ` \
+    --outcome escalated \
+    --escalate-to operator-session \
+    --finding "confirmed writable state.db from triage seat" \
+    --action-needed "none" \
+    --store ` + absStorePath + `
+printf 'RESULT: done\n'
+`
+	if err := os.WriteFile(adapterPath, []byte(adapterScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	req := Request{
+		ItemID:     alertID,
+		RunID:      runID,
+		LaneID:     "triage-1",
+		Seat:       "triage",
+		Backend:    "pi-scout",
+		WorkingDir: "work",
+		Command:    []string{adapterPath},
+		TimeoutMS:  15000,
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Join(laneRoot, "triage-1", "work"), 0o755)
+	})
+	env, err := Exec(ctx, s, req, ExecOptions{
+		LaneRoot: laneRoot,
+		Now:      now,
+	})
+	if err != nil {
+		t.Fatalf("Exec(triage): %v", err)
+	}
+	var payload struct {
+		ExitCode *int `json:"exit_code"`
+	}
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ExitCode == nil || *payload.ExitCode != 0 {
+		logBytes, _ := os.ReadFile(filepath.Join(laneRoot, "triage-1", runID+".log"))
+		got := -1
+		if payload.ExitCode != nil {
+			got = *payload.ExitCode
+		}
+		t.Fatalf("Exec(triage) exit_code = %d, want 0; log:\n%s", got, string(logBytes))
+	}
+
+	var triageState, triageOutcome, finding string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COALESCE(triage_state,''), COALESCE(triage_outcome,''), COALESCE(triage_finding,'') FROM alert_episodes WHERE alert_id = ?`, alertID).
+			Scan(&triageState, &triageOutcome, &finding)
+	}); err != nil {
+		t.Fatalf("reading triaged episode: %v", err)
+	}
+	if triageState != "escalated" || triageOutcome != "escalated" || finding != "confirmed writable state.db from triage seat" {
+		t.Fatalf("alert triage row = (%q, %q, %q), want (escalated, escalated, confirmed writable state.db from triage seat)", triageState, triageOutcome, finding)
 	}
 }

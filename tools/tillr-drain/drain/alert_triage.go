@@ -728,6 +728,19 @@ func (l *Loop) stageTriageBrief(
 		}
 	}
 
+	storePath := l.cfg.Store
+	if storePath != "" && !filepath.IsAbs(storePath) {
+		if abs, err := filepath.Abs(storePath); err == nil {
+			storePath = abs
+		}
+	}
+	repoRoot := l.cfg.Root
+	if repoRoot != "" && !filepath.IsAbs(repoRoot) {
+		if abs, err := filepath.Abs(repoRoot); err == nil {
+			repoRoot = abs
+		}
+	}
+
 	corrCtx := "(none)"
 	if watch.HasSidecar(s.Path()) {
 		_ = watch.ReadSidecarOrStore(ctx, s.Path(), nil, func(q watch.StateQuerier) error {
@@ -745,7 +758,7 @@ func (l *Loop) stageTriageBrief(
 		}
 		if ep.RuleID == "drain-backend-closed" {
 			if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, nil, l.cfg.Now().UTC()); pErr == nil {
-				pktCtx := plan.Packet.FormatForTriage(ep.AlertID, l.cfg.Store, runID)
+				pktCtx := plan.Packet.FormatForTriage(ep.AlertID, storePath, runID)
 				if corrCtx == "(none)" {
 					corrCtx = pktCtx
 				} else {
@@ -753,7 +766,7 @@ func (l *Loop) stageTriageBrief(
 				}
 			}
 		}
-		if ciCtx := hostedCITriageContext(rd, l.ciSettings(), ep.RuleID, ep.SubjectKey, ep.AlertID, l.cfg.Store); ciCtx != "" {
+		if ciCtx := hostedCITriageContext(rd, l.ciSettings(), ep.RuleID, ep.SubjectKey, ep.AlertID, storePath); ciCtx != "" {
 			if corrCtx == "(none)" {
 				corrCtx = ciCtx
 			} else {
@@ -762,7 +775,7 @@ func (l *Loop) stageTriageBrief(
 		}
 		return nil
 	})
-	corrCtx = appendLaneEnvFacts(l.cfg.Root, durableDir, corrCtx)
+	corrCtx = appendLaneEnvFacts(repoRoot, durableDir, corrCtx)
 
 	epMeta := fmt.Sprintf(
 		"- **alert_id:** %s\n- **rule_id:** %s\n- **subject_key:** %s\n- **state:** %s\n- **severity:** %s\n- **condition_fingerprint:** %s\n- **repeat_count:** %d\n- **reopen_count_for_item:** %d\n- **tracking_item_id:** %s\n- **variables:** `%s`",
@@ -777,8 +790,8 @@ func (l *Loop) stageTriageBrief(
 		"{{RULE_ID}}", ep.RuleID,
 		"{{RUN_ID}}", runID,
 		"{{BACKEND}}", backendName,
-		"{{STORE_PATH}}", l.cfg.Store,
-		"{{REPO_ROOT}}", l.cfg.Root,
+		"{{STORE_PATH}}", storePath,
+		"{{REPO_ROOT}}", repoRoot,
 		"{{TARGET}}", targetDir,
 		"{{DURABLE_DIR}}", durableDir,
 		"{{DATE}}", l.cfg.Now().UTC().Format("2006-01-02"),
