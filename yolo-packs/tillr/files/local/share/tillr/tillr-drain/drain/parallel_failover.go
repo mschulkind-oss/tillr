@@ -194,15 +194,7 @@ func (l *Loop) stageParallelReplacement(ctx context.Context, nodes []Decision, i
 	}
 	node.NodeStartRunID = node.RunRequest.RunID
 	if node.Workflow.Stages[node.NodeIndex].Kind == "agent" {
-		argv := []string{}
-		for i := 0; i < len(node.RunRequest.Command); i++ {
-			if node.RunRequest.Command[i] == "--brief" && i+1 < len(node.RunRequest.Command) {
-				i++
-				continue
-			}
-			argv = append(argv, node.RunRequest.Command[i])
-		}
-		node.RunRequest.Command = append(argv, "--brief", filepath.Join(run.NodeDir(l.laneDirPath(node.LaneID), node.RunRequest.RunID), BriefFile))
+		node.RunRequest.Command = setRequestBrief(node.RunRequest.Command, filepath.Join(run.NodeDir(l.laneDirPath(node.LaneID), node.RunRequest.RunID), BriefFile))
 	}
 	nodes[index] = node
 	d := nodes[0]

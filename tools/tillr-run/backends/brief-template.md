@@ -116,7 +116,7 @@ passing `-timeout` to every `go test`), and leave whole repository suites to the
 gate. When a failure is handed to you (a red check, a gate log, a triage packet), it
 already names the failing test: run that test, not the whole suite it came from.
 
-When your base is unproved or red, inspect `../trunk-green.json` if present: if a newer
+When your base is unproved or red, inspect `$TILLR_LANE_ROOT/$TILLR_LANE_ID/trunk-green.json` if present: if a newer
 `target_sha` clears base failures (`green-advanced` or `check-repaired-on-tip`), run
 `tillr-run lane-rebase` (or call `rebase_trunk` when available) instead of raw
 `git rebase main` so your recorded base advances cleanly.

@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -297,5 +298,111 @@ func TestRenderStagedRequestAtomicUnderConcurrentReads(t *testing.T) {
 		if strings.HasSuffix(entry.Name(), ".tmp") {
 			t.Fatalf("leftover temp file in requests dir: %s", entry.Name())
 		}
+	}
+}
+
+func TestRenderStagedRequestUsesAbsoluteBriefPathForSymlinkedPoolWorktree(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-pool")
+	l := f.loop(t, &recordingSteps{}, stagerFunc(func(context.Context, StageSpec) error { return nil }))
+
+	laneDir := filepath.Join(f.laneRoot, "item-pool")
+	tier2 := t.TempDir()
+	poolSlot := filepath.Join(tier2, ".pool-lanes", "slot-0")
+	for _, d := range []string{laneDir, poolSlot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(poolSlot, filepath.Join(laneDir, WorktreeDir)); err != nil {
+		t.Fatalf("symlink worktree: %v", err)
+	}
+	wantBrief := filepath.Join(laneDir, BriefFile)
+	if err := os.WriteFile(wantBrief, []byte("# pooled brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		command []string
+		wantEnd []string
+	}{
+		{
+			name:    "implicit-brief-added",
+			command: []string{"/bin/run-pi", "--backend", "pi-scout", "--model", "m", "--effort", "low"},
+		},
+		{
+			name:    "relative-dotdot-replaced",
+			command: []string{"/bin/run-pi", "--backend", "pi-scout", "--model", "m", "--brief", "../brief.md"},
+		},
+		{
+			name:    "inserted-before-harness-args-separator",
+			command: []string{"/bin/run-claude", "--backend", "claude", "--model", "m", "--", "--allowedTools", "Read"},
+			wantEnd: []string{"--", "--allowedTools", "Read"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Decision{
+				ItemID: "item-pool",
+				LaneID: "item-pool",
+				RunRequest: &run.Request{
+					RunID:      "run-pool-" + tc.name,
+					ItemID:     "item-pool",
+					LaneID:     "item-pool",
+					Backend:    "pi-scout",
+					WorkingDir: WorktreeDir,
+					Command:    tc.command,
+				},
+			}
+			reqPath, err := l.renderStagedRequest(d, l.cfg.Now().UTC())
+			if err != nil {
+				t.Fatalf("renderStagedRequest: %v", err)
+			}
+			raw, err := os.ReadFile(reqPath)
+			if err != nil {
+				t.Fatalf("read request: %v", err)
+			}
+			env, err := record.Decode(raw)
+			if err != nil {
+				t.Fatalf("decode envelope: %v", err)
+			}
+			var got run.Request
+			if err := json.Unmarshal(env.Payload, &got); err != nil {
+				t.Fatalf("decode payload: %v", err)
+			}
+			gotBrief := ""
+			dashDash := len(got.Command)
+			for i := 1; i < len(got.Command); i++ {
+				if got.Command[i] == "--" {
+					dashDash = i
+					break
+				}
+				if got.Command[i] == "--brief" && i+1 < len(got.Command) {
+					gotBrief = got.Command[i+1]
+				}
+			}
+			if !filepath.IsAbs(gotBrief) || gotBrief != wantBrief {
+				t.Fatalf("rendered --brief = %q, want absolute %q (cmd=%v)", gotBrief, wantBrief, got.Command)
+			}
+			if len(tc.wantEnd) > 0 {
+				tail := got.Command[dashDash:]
+				if len(tail) != len(tc.wantEnd) {
+					t.Fatalf("harness tail = %v, want %v (cmd=%v)", tail, tc.wantEnd, got.Command)
+				}
+				for i := range tc.wantEnd {
+					if tail[i] != tc.wantEnd[i] {
+						t.Fatalf("harness tail[%d] = %q, want %q", i, tail[i], tc.wantEnd[i])
+					}
+				}
+			}
+			// Verify the brief is readable at the absolute path while .pool-lanes/brief.md does not exist.
+			body, err := os.ReadFile(gotBrief)
+			if err != nil || string(body) != "# pooled brief\n" {
+				t.Fatalf("read brief at %q: body=%q err=%v", gotBrief, string(body), err)
+			}
+			if _, err := os.Stat(filepath.Join(tier2, ".pool-lanes", BriefFile)); !os.IsNotExist(err) {
+				t.Fatalf("expected no .pool-lanes/brief.md, stat err=%v", err)
+			}
+		})
 	}
 }

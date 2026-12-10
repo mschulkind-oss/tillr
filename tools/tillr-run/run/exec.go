@@ -543,7 +543,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			hasPiBuilds = true
 		}
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_BRIEF_PATH", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
 		env = withoutEnv(env, key)
 	}
 	if ownRunTmpDir {
@@ -640,8 +640,10 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+resolved)
 		}
 	}
+	cmdArgs, briefPath := resolveCommandBrief(artifactDir, workDir, req.Command)
 	env = append(env,
 		"TILLR_SESSION_MODE="+mode,
+		"TILLR_BRIEF_PATH="+briefPath,
 		"TILLR_RESUME_PROMPT_FILE="+prompt,
 		"TILLR_PAUSE_REQUEST="+pausePath,
 		"TILLR_HARNESS_RECORD_FILE="+harnessPath,
@@ -764,7 +766,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, Internalf("clearing a prior adapter fault: %v", err)
 	}
-	errPath := streamErrPath(artifactDir, workDir, req.Command)
+	errPath := filepath.Join(filepath.Dir(briefPath), "stream.err")
 	if err := os.Remove(errPath); err != nil && !os.IsNotExist(err) {
 		logFile.Close()
 		return record.Envelope{}, Internalf("clearing prior stream.err: %v", err)
@@ -795,7 +797,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		runCtx, cancel = withTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
 	}
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, adapterPath, req.Command[1:]...)
+	cmd := exec.CommandContext(runCtx, adapterPath, cmdArgs[1:]...)
 	cmd.Dir = workDir
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -810,7 +812,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		if s != nil && s.Path() != "" {
 			storeDir = filepath.Dir(s.Path())
 		}
-		if _, err := prepareTriageExecCmd(cmd, adapterPath, req.Command[1:], repoRoot, root, laneDir, workDir, durableDir, traceDir, storeDir); err != nil {
+		if _, err := prepareTriageExecCmd(cmd, adapterPath, cmdArgs[1:], repoRoot, root, laneDir, workDir, durableDir, traceDir, storeDir); err != nil {
 			logFile.Close()
 			return record.Envelope{}, err
 		}
@@ -1588,27 +1590,53 @@ func writeTerminal(ctx context.Context, s *store.Store, payload Record, at time.
 	return stored, nil
 }
 
+// resolveCommandBrief resolves any relative `--brief` argument in command against
+// workDir lexically (so `../brief.md` resolves to `<laneDir>/brief.md` even when
+// workDir is a symlink to a warm-pool slot) and returns the effective command argv
+// together with the absolute brief path. When command carries no `--brief`, the
+// brief path defaults to `<artifactDir>/brief.md`.
+func resolveCommandBrief(artifactDir, workDir string, command []string) ([]string, string) {
+	for i := 1; i < len(command); i++ {
+		arg := command[i]
+		if arg == "--" {
+			break
+		}
+		switch {
+		case arg == "--brief" && i+1 < len(command):
+			brief := command[i+1]
+			if brief == "" {
+				continue
+			}
+			if !filepath.IsAbs(brief) {
+				brief = filepath.Join(workDir, brief)
+				resolved := append([]string(nil), command...)
+				resolved[i+1] = brief
+				return resolved, brief
+			}
+			return command, brief
+		case strings.HasPrefix(arg, "--brief="):
+			brief := strings.TrimPrefix(arg, "--brief=")
+			if brief == "" {
+				continue
+			}
+			if !filepath.IsAbs(brief) {
+				brief = filepath.Join(workDir, brief)
+				resolved := append([]string(nil), command...)
+				resolved[i] = "--brief=" + brief
+				return resolved, brief
+			}
+			return command, brief
+		}
+	}
+	return command, filepath.Join(artifactDir, "brief.md")
+}
+
 // streamErrPath answers where the adapter writes its harness's stderr (`stream.err`
 // beside the brief). When the command passes `--brief`, that brief's directory owns
 // `stream.err`; otherwise it sits in artifactDir.
 func streamErrPath(artifactDir, workDir string, command []string) string {
-	for i := 1; i < len(command); i++ {
-		arg := command[i]
-		var brief string
-		switch {
-		case arg == "--brief" && i+1 < len(command):
-			brief = command[i+1]
-		case strings.HasPrefix(arg, "--brief="):
-			brief = strings.TrimPrefix(arg, "--brief=")
-		}
-		if brief != "" {
-			if !filepath.IsAbs(brief) {
-				brief = filepath.Join(workDir, brief)
-			}
-			return filepath.Join(filepath.Dir(brief), "stream.err")
-		}
-	}
-	return filepath.Join(artifactDir, "stream.err")
+	_, brief := resolveCommandBrief(artifactDir, workDir, command)
+	return filepath.Join(filepath.Dir(brief), "stream.err")
 }
 
 // readStderrTail returns the last StderrTailBytes of path, trimmed to whole lines when

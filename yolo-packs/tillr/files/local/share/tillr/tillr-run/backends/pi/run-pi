@@ -26,7 +26,7 @@ PI_HARNESS_SOURCED=1
 backend=
 model=
 effort=
-brief=../brief.md
+brief=${TILLR_BRIEF_PATH:-../brief.md}
 target=
 # No wall unless staging passes one: a total-run bound is a budget, not a fault detector,
 # and the 1800s default killed runs that had already committed (design D-RW1,

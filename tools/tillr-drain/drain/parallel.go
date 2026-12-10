@@ -357,19 +357,11 @@ func (l *Loop) stageParallel(ctx context.Context, d Decision, base string) (Deci
 	d.Parallel = nodes[1:]
 	for _, node := range parallelNodes(d) {
 		if node.Workflow.Stages[node.NodeIndex].Kind == "agent" {
-			argv := []string{}
-			for i := 0; i < len(node.RunRequest.Command); i++ {
-				if node.RunRequest.Command[i] == "--brief" && i+1 < len(node.RunRequest.Command) {
-					i++
-					continue
-				}
-				argv = append(argv, node.RunRequest.Command[i])
-			}
 			briefPath := filepath.Join(run.NodeDir(lane, node.RunRequest.RunID), BriefFile)
 			if isParallelWriterDecision(node) {
 				briefPath = filepath.Join(l.nodeMetaDir(node), BriefFile)
 			}
-			node.RunRequest.Command = append(argv, "--brief", briefPath)
+			node.RunRequest.Command = setRequestBrief(node.RunRequest.Command, briefPath)
 		}
 	}
 	return d, l.recordStagedNode(ctx, d)

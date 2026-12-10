@@ -695,7 +695,11 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	model := fs.String("model", "", "the model id from staging")
 	effort := fs.String("effort", "", "the reasoning effort tier")
 	account := fs.String("account", "", "optional provider account slug")
-	brief := fs.String("brief", "../brief.md", "path to the staged brief")
+	defaultBrief := "../brief.md"
+	if v := strings.TrimSpace(os.Getenv("TILLR_BRIEF_PATH")); v != "" {
+		defaultBrief = v
+	}
+	brief := fs.String("brief", defaultBrief, "path to the staged brief")
 	target := fs.String("target", "", "target working directory")
 	sessionID := fs.String("session-id", "", "stager-minted session UUID")
 	timeoutSec := fs.String("timeout", "", "optional run wall in seconds (enforced by tillr-run exec)")

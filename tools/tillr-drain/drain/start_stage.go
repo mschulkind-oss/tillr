@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -487,12 +489,96 @@ func (l *Loop) cancelStagingIfNotReplaced(ctx context.Context, d Decision) error
 	return retractErr
 }
 
+// setRequestBrief sets or replaces --brief on an adapter argv, inserting before
+// any "--" harness-arguments separator so the adapter (not the harness) reads it.
+func setRequestBrief(command []string, briefPath string) []string {
+	if len(command) == 0 || briefPath == "" {
+		return command
+	}
+	if abs, err := filepath.Abs(briefPath); err == nil {
+		briefPath = abs
+	}
+	argv := make([]string, 0, len(command)+2)
+	argv = append(argv, command[0])
+	dashDash := -1
+	for i := 1; i < len(command); i++ {
+		if command[i] == "--" {
+			dashDash = i
+			break
+		}
+		if command[i] == "--brief" && i+1 < len(command) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(command[i], "--brief=") {
+			continue
+		}
+		argv = append(argv, command[i])
+	}
+	argv = append(argv, "--brief", briefPath)
+	if dashDash >= 0 {
+		argv = append(argv, command[dashDash:]...)
+	}
+	return argv
+}
+
+// ensureRequestBrief ensures a non-command request carries an absolute --brief
+// path rooted at the item's lane directory (or node directory), replacing any
+// relative --brief path that would break when worktree is a symlink to a warm
+// pool slot.
+func ensureRequestBrief(laneRoot string, req *run.Request) {
+	if req == nil || req.Backend == "command" || len(req.Command) == 0 || laneRoot == "" {
+		return
+	}
+	absLaneRoot := laneRoot
+	if abs, err := filepath.Abs(laneRoot); err == nil {
+		absLaneRoot = abs
+	}
+	laneID := req.LaneID
+	if laneID == "" {
+		laneID = "lane_" + req.RunID
+	}
+	laneDir := filepath.Join(absLaneRoot, laneID)
+	workDir := filepath.Join(laneDir, req.WorkingDir)
+	artifactDir := laneDir
+	if strings.HasPrefix(req.WorkingDir, "nodes/") {
+		artifactDir = filepath.Dir(workDir)
+	} else if req.ReadOnlyGroup != "" {
+		artifactDir = run.NodeDir(laneDir, req.RunID)
+	}
+	for i := 1; i < len(req.Command); i++ {
+		arg := req.Command[i]
+		if arg == "--" {
+			break
+		}
+		var brief string
+		switch {
+		case arg == "--brief" && i+1 < len(req.Command):
+			brief = req.Command[i+1]
+		case strings.HasPrefix(arg, "--brief="):
+			brief = strings.TrimPrefix(arg, "--brief=")
+		default:
+			continue
+		}
+		if brief == "" {
+			continue
+		}
+		if filepath.IsAbs(brief) {
+			return
+		}
+		req.Command = setRequestBrief(req.Command, filepath.Join(workDir, brief))
+		return
+	}
+	req.Command = setRequestBrief(req.Command, filepath.Join(artifactDir, BriefFile))
+}
+
 func (l *Loop) renderStagedRequest(d Decision, at time.Time) (string, error) {
 	if l.cfg.LaneRoot == "" || d.RunRequest == nil || d.RunRequest.RunID == "" || d.RunRequest.Backend == "" || len(d.RunRequest.Command) == 0 {
 		return "", nil
 	}
 	req := *d.RunRequest
 	stampDecisionRequest(d, &req)
+	ensureRequestBrief(l.cfg.LaneRoot, &req)
 	env, err := requestEnvelope(Decision{ItemID: d.ItemID, RunRequest: &req}, at.UTC())
 	if err != nil {
 		return "", err

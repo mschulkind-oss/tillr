@@ -1304,15 +1304,7 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 			return nil, err
 		}
 	}
-	argv := []string{}
-	for i := 0; i < len(req.Command); i++ {
-		if req.Command[i] == "--brief" && i+1 < len(req.Command) {
-			i++
-			continue
-		}
-		argv = append(argv, req.Command[i])
-	}
-	req.Command = append(argv, "--brief", filepath.Join(dir, BriefFile))
+	req.Command = setRequestBrief(req.Command, filepath.Join(dir, BriefFile))
 	if err := appendJudgment(ctx, l.cfg.Store, judgeRequestKind, "run", runID, map[string]any{"item_id": c.ItemID, "writer_run_id": c.RunID, "seat": s.Seat, "request": req, "post_gate_reader": s.Reader, "attempt": s.Attempt}, l.cfg.Now()); err != nil {
 		return nil, err
 	}

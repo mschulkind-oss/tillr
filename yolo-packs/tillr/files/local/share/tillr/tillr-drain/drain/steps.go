@@ -359,6 +359,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 			req.Command = append([]string{resolved}, req.Command[1:]...)
 		}
 	}
+	ensureRequestBrief(s.LaneRoot, &req)
 	env, err := requestEnvelope(Decision{ItemID: req.ItemID, RunRequest: &req}, s.Now().UTC())
 	if err != nil {
 		return run.Record{}, "", err

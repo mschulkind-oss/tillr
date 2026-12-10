@@ -1680,15 +1680,7 @@ Never change the worker's candidate.
 	if err := os.WriteFile(filepath.Join(artifactDir, SessionIDFile), []byte(session+"\n"), 0644); err != nil {
 		return err
 	}
-	argv := make([]string, 0, len(receipt.Request.Command)+2)
-	for i := 0; i < len(receipt.Request.Command); i++ {
-		if receipt.Request.Command[i] == "--brief" && i+1 < len(receipt.Request.Command) {
-			i++
-			continue
-		}
-		argv = append(argv, receipt.Request.Command[i])
-	}
-	receipt.Request.Command = append(argv, "--brief", filepath.Join(artifactDir, BriefFile))
+	receipt.Request.Command = setRequestBrief(receipt.Request.Command, filepath.Join(artifactDir, BriefFile))
 	return nil
 }
 
