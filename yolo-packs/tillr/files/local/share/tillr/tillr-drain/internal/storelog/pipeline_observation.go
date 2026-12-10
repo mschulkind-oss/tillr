@@ -17,6 +17,8 @@ type PipelineObservation struct {
 	Step         string `json:"step"`
 	StartedAtMS  int64  `json:"started_at_ms"`
 	FinishedAtMS *int64 `json:"finished_at_ms"`
+	Outcome      string `json:"outcome,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // PipelineStart appends a started PipelineObservation for step to pipeline.jsonl.
@@ -47,24 +49,55 @@ func PipelineFinish(root, runID string, observation PipelineObservation) error {
 	return drainmodel.AppendRunLine(root, runID, "pipeline.jsonl", observation)
 }
 
+// PipelineFinishWithOutcome stamps FinishedAtMS, Outcome, and Error on observation
+// and appends it to pipeline.jsonl.
+func PipelineFinishWithOutcome(root, runID string, observation PipelineObservation, outcome, errMsg string) error {
+	observation.Outcome = outcome
+	observation.Error = errMsg
+	return PipelineFinish(root, runID, observation)
+}
+
+// LastOpenPipelineStep returns the last observation for step in pipeline.jsonl
+// when it has not yet recorded FinishedAtMS.
+func LastOpenPipelineStep(root, runID, step string) (PipelineObservation, bool, error) {
+	if root == "" || runID == "" || step == "" {
+		return PipelineObservation{}, false, nil
+	}
+	observation, err := lastStepObservation(root, runID, step)
+	if err != nil {
+		return PipelineObservation{}, false, err
+	}
+	if observation.Step != step || observation.FinishedAtMS != nil {
+		return PipelineObservation{}, false, nil
+	}
+	return observation, true, nil
+}
+
+// PipelineCloseStep idempotently finishes an open observation for step with
+// optional structured outcome and error detail.
+func PipelineCloseStep(root, runID, step, outcome, errMsg string) error {
+	if root == "" {
+		return nil
+	}
+	observation, open, err := LastOpenPipelineStep(root, runID, step)
+	if err != nil || !open {
+		return err
+	}
+	return PipelineFinishWithOutcome(root, runID, observation, outcome, errMsg)
+}
+
 // PipelineCloseGraph idempotently finishes an open "graph" observation if none has finished.
 // Closing is idempotent: replacement settlement supplies the missing finish, but
 // a recorded finish remains the original command clock.
 func PipelineCloseGraph(root, runID string) error {
-	if root == "" {
-		return nil
-	}
-	observation, err := lastGraphObservation(root, runID)
-	if err != nil {
-		return err
-	}
-	if observation.Step == "" || observation.FinishedAtMS != nil {
-		return nil
-	}
-	return PipelineFinish(root, runID, observation)
+	return PipelineCloseStep(root, runID, "graph", "", "")
 }
 
 func lastGraphObservation(root, runID string) (PipelineObservation, error) {
+	return lastStepObservation(root, runID, "graph")
+}
+
+func lastStepObservation(root, runID, step string) (PipelineObservation, error) {
 	raw, err := os.ReadFile(filepath.Join(drainmodel.RunDir(root, runID), "pipeline.jsonl"))
 	if os.IsNotExist(err) {
 		return PipelineObservation{}, nil
@@ -82,7 +115,7 @@ func lastGraphObservation(root, runID string) (PipelineObservation, error) {
 		if err := json.Unmarshal(line, &observation); err != nil {
 			return last, err
 		}
-		if observation.Step == "graph" {
+		if observation.Step == step {
 			last = observation
 		}
 	}

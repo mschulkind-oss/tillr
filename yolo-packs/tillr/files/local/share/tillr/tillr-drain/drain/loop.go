@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
@@ -321,6 +322,9 @@ type LoopConfig struct {
 	// BaseReplayTimeout bounds the wall time of one base-replay flight. Zero selects
 	// DefaultBaseReplayTimeout.
 	BaseReplayTimeout time.Duration
+	// StageTimeout bounds the wall time of one lane stage operation. Zero selects
+	// DefaultStageTimeout.
+	StageTimeout time.Duration
 	// Policy is the backend policy a dispatch's run.request is built from.
 	Policy *Policy
 	// PolicyRef enables content-checked reloads at the start of each pass.
@@ -2472,8 +2476,48 @@ func (l *Loop) prepareContinuedLane(ctx context.Context, decision Decision, item
 //   - Anything else (a template that will not render, a git that will not answer) is the
 //     machinery's fault. Nothing about the item was learned, so it is infrastructure-class:
 //     it feeds the backoff and leaves the item in the plan for the next tick.
+//
+// DefaultStageTimeout is the default wall-time bound for a single lane stage
+// operation so a wedged git/worktree/flock call cannot hang a lane indefinitely.
+const DefaultStageTimeout = selfheal.DefaultStageTimeout
+
+func (l *Loop) stageTimeout() time.Duration {
+	if l.cfg.StageTimeout > 0 {
+		return l.cfg.StageTimeout
+	}
+	return DefaultStageTimeout
+}
+
+type stageTimeoutError struct {
+	timeout time.Duration
+	err     error
+}
+
+func (e *stageTimeoutError) Error() string {
+	if e.err != nil {
+		return fmt.Sprintf("stage timed out after %s: %v", e.timeout, e.err)
+	}
+	return fmt.Sprintf("stage timed out after %s", e.timeout)
+}
+
+func (e *stageTimeoutError) Unwrap() error {
+	if e.err != nil {
+		return e.err
+	}
+	return context.DeadlineExceeded
+}
+
+func (e *stageTimeoutError) Is(target error) bool {
+	return target == context.DeadlineExceeded
+}
+
+func isStageTimeout(err error) bool {
+	var target *stageTimeoutError
+	return errors.As(err, &target)
+}
+
 func isPerItemStageFailure(spec StageSpec, err error) bool {
-	if err == nil || store.IsBusy(err) {
+	if err == nil || store.IsBusy(err) || isStageTimeout(err) {
 		return false
 	}
 	var forkErr *forkCheckoutUnretainedError
@@ -2532,10 +2576,17 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 			})
 		}
 	}()
+	timeout := l.stageTimeout()
+	stageCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	_ = l.warmLanePool()
-	return stagelaunch.RetryGitConfigLock(ctx, waitFor, func() error {
-		return l.cfg.Stage.Stage(ctx, spec)
+	err := stagelaunch.RetryGitConfigLock(stageCtx, waitFor, func() error {
+		return l.cfg.Stage.Stage(stageCtx, spec)
 	})
+	if err != nil && ctx.Err() == nil && errors.Is(stageCtx.Err(), context.DeadlineExceeded) {
+		return &stageTimeoutError{timeout: timeout, err: err}
+	}
+	return err
 }
 
 func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSHA string, result *LoopResult) ([]Decision, error) {
@@ -3168,7 +3219,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			continue
 		}
 		err := l.stageLane(ctx, spec)
-		if finishErr := pipelineFinish(l.cfg.Root, spec.RunID, observation); finishErr != nil && err == nil {
+		var finishErr error
+		switch {
+		case err == nil:
+			finishErr = pipelineFinish(l.cfg.Root, spec.RunID, observation)
+		case isStageTimeout(err):
+			finishErr = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "timed_out", err.Error())
+		default:
+			finishErr = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "failed", err.Error())
+		}
+		if finishErr != nil && err == nil {
 			endStageLane()
 			if holdErr := failStage("finish stage pipeline", finishErr); holdErr != nil {
 				return nil, holdErr

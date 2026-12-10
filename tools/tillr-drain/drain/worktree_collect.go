@@ -1748,6 +1748,8 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	var reapedSingle []*pendingWork
 	var releaseFailed map[string]bool
 	var reapedOrphans []string
+	var reapedStages []selfheal.WedgedStageRun[*pendingWork]
+	var unlaunchedReaped []selfheal.WedgedStageRun[*pendingWork]
 	reapedAny := false
 	// The process-table evidence is gathered with no transaction open. The run-start
 	// lock spans it and the write, so no run face starts between the scan and the reap.
@@ -1757,6 +1759,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			return err
 		}
 		deadOrphans, err := l.gatherDeadOrphanedRuns(ctx, s, ev)
+		if err != nil {
+			return err
+		}
+		wedgedStages, err := l.gatherWedgedStageRuns(ctx, s, at, ev)
 		if err != nil {
 			return err
 		}
@@ -1782,6 +1788,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err != nil {
 				return err
 			}
+			reapedStages, err = l.reapWedgedStageRunsTx(ctx, tx, at, wedgedStages)
+			if err != nil {
+				return err
+			}
 			released, err := reapAllowedExpiredLeases(ctx, tx, at, ev.ReleaseFailed)
 			if err != nil {
 				return err
@@ -1789,7 +1799,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err := tx.QueryRow("SELECT COALESCE(MAX(seq), 0) FROM events").Scan(&after); err != nil {
 				return err
 			}
-			reapedAny = len(released) > 0 || reapedOrphanRows > 0 || after != before
+			reapedAny = len(released) > 0 || reapedOrphanRows > 0 || len(reapedStages) > 0 || after != before
 			if reapedAny && nextGeneration == "" {
 				nextGeneration, err = allocateGeneration(tx)
 			}
@@ -1807,12 +1817,25 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		if err == nil && ev.ReapedOrphans != nil {
 			reapedOrphans = *ev.ReapedOrphans
 		}
+		if err == nil {
+			for _, cand := range wedgedStages {
+				if ev.Unlaunched[cand.RunID] {
+					unlaunchedReaped = append(unlaunchedReaped, cand)
+				}
+			}
+		}
 		return err
 	}); err != nil {
 		return false, err
 	}
 	if generation != nil {
 		*generation = nextGeneration
+	}
+	if err := selfheal.CloseReapedStagePipelines(l.cfg.Root, reapedStages); err != nil {
+		return reapedAny, err
+	}
+	if err := selfheal.CloseReapedStagePipelines(l.cfg.Root, unlaunchedReaped); err != nil {
+		return reapedAny, err
 	}
 	for _, id := range reapedOrphans {
 		if releaseFailed[id] {
@@ -1823,6 +1846,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		if err := pipelineCloseGraph(l.cfg.Root, id); err != nil {
 			return reapedAny, err
 		}
+		if err := pipelineCloseStep(l.cfg.Root, id, "stage", "timed_out", "orphaned during step=stage"); err != nil {
+			return reapedAny, err
+		}
 	}
 	for _, work := range reapedSingle {
 		d := work.Decision
@@ -1831,6 +1857,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			continue
 		}
 		if err := pipelineCloseGraph(l.cfg.Root, id); err != nil {
+			return reapedAny, err
+		}
+		if err := pipelineCloseStep(l.cfg.Root, id, "stage", "timed_out", "orphaned during step=stage"); err != nil {
 			return reapedAny, err
 		}
 		if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
@@ -1906,6 +1935,23 @@ func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev re
 
 func (l *Loop) reapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, cands []selfheal.DeadOrphanedRun) (int, error) {
 	return selfheal.ReapDeadOrphanedRunsTx(ctx, tx, at, cands, l.reportf)
+}
+
+func (l *Loop) gatherWedgedStageRuns(ctx context.Context, s *store.Store, at time.Time, ev reapEvidence) ([]selfheal.WedgedStageRun[*pendingWork], error) {
+	return selfheal.GatherWedgedStageRuns(ctx, s, at, ev, selfheal.StageReapHost[*pendingWork]{
+		Root:              l.cfg.Root,
+		StorePath:         l.cfg.Store,
+		StageTimeout:      l.stageTimeout(),
+		ReadPendingViews:  readPendingViews,
+		IsActive:          l.isActive,
+		IsTriageRunActive: l.isTriageRunActive,
+	})
+}
+
+func (l *Loop) reapWedgedStageRunsTx(ctx context.Context, tx *store.Tx, at time.Time, cands []selfheal.WedgedStageRun[*pendingWork]) ([]selfheal.WedgedStageRun[*pendingWork], error) {
+	return selfheal.ReapWedgedStageRunsTx(ctx, tx, at, cands, func(tx *store.Tx, w *pendingWork, at time.Time) error {
+		return retractClaim(tx, w.Decision, at, true)
+	}, l.reportf)
 }
 
 func (l *Loop) releaseReapedRuns(ctx context.Context, s *store.Store, at time.Time, ev *reapEvidence) error {

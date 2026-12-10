@@ -274,7 +274,13 @@ func pipelineStart(root, runID, step string) (pipelineObservation, error) {
 func pipelineFinish(root, runID string, observation pipelineObservation) error {
 	return storelog.PipelineFinish(root, runID, observation)
 }
+func pipelineFinishWithOutcome(root, runID string, observation pipelineObservation, outcome, errMsg string) error {
+	return storelog.PipelineFinishWithOutcome(root, runID, observation, outcome, errMsg)
+}
 func pipelineCloseGraph(root, runID string) error { return storelog.PipelineCloseGraph(root, runID) }
+func pipelineCloseStep(root, runID, step, outcome, errMsg string) error {
+	return storelog.PipelineCloseStep(root, runID, step, outcome, errMsg)
+}
 
 // Forwarding wrappers for events.go, dispatches.go, and handoff_timing.go.
 func (l *Loop) recordItemRefusal(ctx context.Context, itemID, reason, detail string) error {
