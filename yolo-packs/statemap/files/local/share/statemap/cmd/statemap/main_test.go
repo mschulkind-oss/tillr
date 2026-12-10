@@ -213,7 +213,12 @@ func TestEndToEndExternalProjectOutsideWorkspace(t *testing.T) {
 
 	projectDir := t.TempDir()
 	if strings.HasPrefix(projectDir, "/workspace") {
-		t.Fatalf("expected temporary project directory outside /workspace, got %s", projectDir)
+		dir, err := os.MkdirTemp("/tmp", "statemap-external-*")
+		if err != nil {
+			t.Fatalf("expected temporary project directory outside /workspace, got %s (fallback /tmp failed: %v)", projectDir, err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		projectDir = dir
 	}
 
 	runInProject := func(args ...string) (string, string, int) {
