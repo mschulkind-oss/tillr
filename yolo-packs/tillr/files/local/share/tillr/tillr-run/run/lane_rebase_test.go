@@ -587,3 +587,47 @@ func TestLaneRebaseConfiguredTrunkBranch(t *testing.T) {
 		t.Fatalf("expected non-trunk refusal naming refs/heads/MS/dev, got %v", err)
 	}
 }
+
+func TestCreateScratchPostRewriteHookUsesTier1EphemeralDir(t *testing.T) {
+	t.Run("honors TILLR_EPHEMERAL_DIR", func(t *testing.T) {
+		ephemeral := t.TempDir()
+		t.Setenv("TILLR_EPHEMERAL_DIR", ephemeral)
+
+		hooksDir, mapPath, err := createScratchPostRewriteHook()
+		if err != nil {
+			t.Fatalf("createScratchPostRewriteHook: %v", err)
+		}
+		defer os.RemoveAll(hooksDir)
+
+		if filepath.Dir(hooksDir) != ephemeral {
+			t.Fatalf("hooksDir = %q, want parent %q", hooksDir, ephemeral)
+		}
+		if !strings.HasPrefix(filepath.Base(hooksDir), "lane-rebase-hooks-") {
+			t.Fatalf("hooksDir base = %q, want lane-rebase-hooks-*", filepath.Base(hooksDir))
+		}
+		if filepath.Dir(mapPath) != hooksDir {
+			t.Fatalf("mapPath = %q, want under %q", mapPath, hooksDir)
+		}
+		info, err := os.Stat(filepath.Join(hooksDir, "post-rewrite"))
+		if err != nil {
+			t.Fatalf("post-rewrite hook missing: %v", err)
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Fatalf("post-rewrite hook mode = %v, want executable", info.Mode().Perm())
+		}
+	})
+
+	t.Run("falls back to os.TempDir when TILLR_EPHEMERAL_DIR is unset", func(t *testing.T) {
+		t.Setenv("TILLR_EPHEMERAL_DIR", "")
+
+		hooksDir, _, err := createScratchPostRewriteHook()
+		if err != nil {
+			t.Fatalf("createScratchPostRewriteHook: %v", err)
+		}
+		defer os.RemoveAll(hooksDir)
+
+		if filepath.Clean(filepath.Dir(hooksDir)) != filepath.Clean(os.TempDir()) {
+			t.Fatalf("hooksDir = %q, want parent %q", hooksDir, os.TempDir())
+		}
+	})
+}

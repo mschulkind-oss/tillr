@@ -215,7 +215,7 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	var rewriteMapPath string
 	if multiNode && !nodeBaseAlreadyInTarget {
 		var hooksDir string
-		hooksDir, rewriteMapPath, err = createScratchPostRewriteHook(durableDir)
+		hooksDir, rewriteMapPath, err = createScratchPostRewriteHook()
 		if err != nil {
 			return LaneRebaseResult{}, Externalf("creating scratch post-rewrite hook: %v", err)
 		}
@@ -463,11 +463,19 @@ func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableD
 	return worktree, laneDir, durableDir, stagedBase, stagedNodeBase, nil
 }
 
-func createScratchPostRewriteHook(durableDir string) (hooksDir, mapPath string, err error) {
-	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+func resolveRebaseHooksBaseDir() string {
+	if dir := strings.TrimSpace(os.Getenv("TILLR_EPHEMERAL_DIR")); dir != "" {
+		return dir
+	}
+	return os.TempDir()
+}
+
+func createScratchPostRewriteHook() (hooksDir, mapPath string, err error) {
+	baseDir := resolveRebaseHooksBaseDir()
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		return "", "", err
 	}
-	hooksDir, err = os.MkdirTemp(durableDir, "lane-rebase-hooks-*")
+	hooksDir, err = os.MkdirTemp(baseDir, "lane-rebase-hooks-*")
 	if err != nil {
 		return "", "", err
 	}

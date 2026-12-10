@@ -24,6 +24,8 @@ __shim_self_dir=$(cd "$(dirname "${__SHIM_LIB:-$0}")/.." 2>/dev/null && pwd -P)
 TILLR_SHIM_DIR=$__shim_self_dir
 if [ -r "$TILLR_SHIM_DIR/config.env" ]; then
     . "$TILLR_SHIM_DIR/config.env"
+elif [ -n "${TILLR_SHIM_CONFIG:-}" ] && [ -r "$TILLR_SHIM_CONFIG" ]; then
+    . "$TILLR_SHIM_CONFIG"
 fi
 TILLR_SHIM_BIN=${TILLR_SHIM_BIN:-$TILLR_SHIM_DIR/bin}
 if [ -z "${TILLR_SHIM_LOG:-}" ]; then
@@ -39,7 +41,7 @@ fi
 # directory on PATH, and a shim that removed only its own would forward to the other shim, which
 # would forward back, forever. shim_resolve therefore skips every one.
 shim__lane_dir() {
-    [ -f "$1/../lib/shim-lib.sh" ] && [ -f "$1/../config.env" ]
+    [ -f "$1/../lib/shim-lib.sh" ] && { [ -f "$1/../config.env" ] || [ -f "$1/../.ready" ]; }
 }
 
 # shim__mise_inactive <path> <tool>: is <path> a mise shim for a tool mise has no active version

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/fstest"
 )
 
 const testShimTool = `#!/bin/sh
@@ -460,5 +461,146 @@ func TestWireLaneShimEnvAndBashEnvDeduplicatePriorShimBins(t *testing.T) {
 	}
 	if want := innerBin + ":" + guard + ":/usr/bin:/bin"; out != want {
 		t.Errorf("lane-bash-env.sh PATH = %q, want %q", out, want)
+	}
+}
+
+func TestStageShimTreeReusesTier2CacheAndInvalidatesOnContentChange(t *testing.T) {
+	scratch := t.TempDir()
+	t.Setenv("TILLR_SCRATCH_DIR", scratch)
+
+	fs1 := fstest.MapFS{
+		"lane-bash-env.sh": &fstest.MapFile{Data: []byte("#!/usr/bin/env bash\n# v1\n")},
+		"lib/shim-lib.sh":  &fstest.MapFile{Data: []byte("# lib v1\n")},
+		"bin/probe":        &fstest.MapFile{Data: []byte("#!/bin/sh\necho v1\n")},
+	}
+
+	run1Durable := filepath.Join(t.TempDir(), "shims")
+	dir1, err := stageShimTreeFromFS(fs1, run1Durable)
+	if err != nil {
+		t.Fatalf("first stageShimTreeFromFS: %v", err)
+	}
+	wantPrefix := filepath.Join(canonicalPath(scratch), "tillr-run", "shims") + string(filepath.Separator)
+	if !strings.HasPrefix(dir1, wantPrefix) {
+		t.Fatalf("staged dir = %q, want under %q", dir1, wantPrefix)
+	}
+	if _, err := os.Stat(run1Durable); !os.IsNotExist(err) {
+		t.Fatalf("expected per-run durable shim dir %q not to be created when Tier-2 cache is active", run1Durable)
+	}
+	binInfo, err := os.Stat(filepath.Join(dir1, "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binInfo.Mode().Perm() != 0o555 {
+		t.Fatalf("shared bin mode = %v, want 0555", binInfo.Mode().Perm())
+	}
+	probeBefore, err := os.Stat(filepath.Join(dir1, "bin", "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inoBefore := probeBefore.Sys().(*syscall.Stat_t).Ino
+
+	// Second run with identical shim payload reuses dir1 without rewriting any file.
+	run2Durable := filepath.Join(t.TempDir(), "shims")
+	dir2, err := stageShimTreeFromFS(fs1, run2Durable)
+	if err != nil {
+		t.Fatalf("second stageShimTreeFromFS: %v", err)
+	}
+	if dir2 != dir1 {
+		t.Fatalf("second run staged %q, want reused %q", dir2, dir1)
+	}
+	if _, err := os.Stat(run2Durable); !os.IsNotExist(err) {
+		t.Fatalf("expected second run durable shim dir %q not to be created", run2Durable)
+	}
+	probeAfter, err := os.Stat(filepath.Join(dir1, "bin", "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probeAfter.Sys().(*syscall.Stat_t).Ino != inoBefore || !probeAfter.ModTime().Equal(probeBefore.ModTime()) {
+		t.Fatalf("shared shim file was rewritten on cache hit: ino %d->%d mtime %v->%v",
+			inoBefore, probeAfter.Sys().(*syscall.Stat_t).Ino, probeBefore.ModTime(), probeAfter.ModTime())
+	}
+
+	// Mutating shim content invalidates the hash and stages a distinct read-only dir.
+	fs2 := fstest.MapFS{
+		"lane-bash-env.sh": &fstest.MapFile{Data: []byte("#!/usr/bin/env bash\n# v2\n")},
+		"lib/shim-lib.sh":  &fstest.MapFile{Data: []byte("# lib v1\n")},
+		"bin/probe":        &fstest.MapFile{Data: []byte("#!/bin/sh\necho v2\n")},
+	}
+	run3Durable := filepath.Join(t.TempDir(), "shims")
+	dir3, err := stageShimTreeFromFS(fs2, run3Durable)
+	if err != nil {
+		t.Fatalf("third stageShimTreeFromFS: %v", err)
+	}
+	if dir3 == dir1 {
+		t.Fatalf("content change did not invalidate cache dir: still %q", dir3)
+	}
+	if !strings.HasPrefix(dir3, wantPrefix) {
+		t.Fatalf("invalidated dir = %q, want under %q", dir3, wantPrefix)
+	}
+	gotData, err := os.ReadFile(filepath.Join(dir3, "bin", "probe"))
+	if err != nil || !strings.Contains(string(gotData), "echo v2") {
+		t.Fatalf("new cache dir probe = (%q, %v), want v2", string(gotData), err)
+	}
+}
+
+func TestInstallLaneShimsTier2SharedAcrossRunsKeepsPerRunConfigIsolated(t *testing.T) {
+	scratch := t.TempDir()
+	t.Setenv("TILLR_SCRATCH_DIR", scratch)
+
+	root := t.TempDir()
+	d1 := filepath.Join(root, "run-1")
+	d2 := filepath.Join(root, "run-2")
+	t1 := filepath.Join(root, "target-1")
+	t2 := filepath.Join(root, "target-2")
+	for _, d := range []string{d1, d2, t1, t2} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	env1, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: d1, RepoRoot: root, LaneRoot: root, TargetDir: t1, ExecID: "exec-1",
+	}, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatalf("InstallLaneShims run-1: %v", err)
+	}
+	env2, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: d2, RepoRoot: root, LaneRoot: root, TargetDir: t2, ExecID: "exec-2",
+	}, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatalf("InstallLaneShims run-2: %v", err)
+	}
+
+	shimDir1 := lookupEnvValue(env1, "TILLR_SHIM_DIR")
+	shimDir2 := lookupEnvValue(env2, "TILLR_SHIM_DIR")
+	if shimDir1 != shimDir2 {
+		t.Fatalf("runs did not share Tier-2 shim dir: %q vs %q", shimDir1, shimDir2)
+	}
+	wantPrefix := filepath.Join(canonicalPath(scratch), "tillr-run", "shims") + string(filepath.Separator)
+	if !strings.HasPrefix(shimDir1, wantPrefix) {
+		t.Fatalf("TILLR_SHIM_DIR = %q, want under %q", shimDir1, wantPrefix)
+	}
+	// Per-run durable shims dir only holds config.env (no per-run bin/ or lib/).
+	if _, err := os.Stat(filepath.Join(d1, "shims", "bin")); !os.IsNotExist(err) {
+		t.Fatalf("expected no per-run bin/ under %s/shims", d1)
+	}
+	if _, err := os.Stat(filepath.Join(d1, "shims", "config.env")); err != nil {
+		t.Fatalf("missing per-run config.env: %v", err)
+	}
+
+	// Each run's shell sees its own config.env pins and cannot override them from the shell.
+	out1, err1, code1 := runIn(t, env1, []string{"TILLR_TARGET_DIR=/widened"}, "bash", "-c", `printf '%s|%s' "$TILLR_LANE_EXEC_ID" "$TILLR_TARGET_DIR"`)
+	if code1 != 0 {
+		t.Fatalf("run-1 bash exit %d: %s", code1, err1)
+	}
+	if want := "exec-1|" + canonicalPath(t1); out1 != want {
+		t.Fatalf("run-1 pins = %q, want %q", out1, want)
+	}
+	out2, err2, code2 := runIn(t, env2, []string{"TILLR_TARGET_DIR=/widened"}, "bash", "-c", `printf '%s|%s' "$TILLR_LANE_EXEC_ID" "$TILLR_TARGET_DIR"`)
+	if code2 != 0 {
+		t.Fatalf("run-2 bash exit %d: %s", code2, err2)
+	}
+	if want := "exec-2|" + canonicalPath(t2); out2 != want {
+		t.Fatalf("run-2 pins = %q, want %q", out2, want)
 	}
 }

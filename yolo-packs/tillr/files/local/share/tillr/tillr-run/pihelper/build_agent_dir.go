@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	buildMover     = "land a fix to yolo-packs/matt or patch/<fork> on trunk, or rerun tillr-run pi-build-agent-dir"
-	buildCondition = "pi-extensions-build-failed"
+	buildMover      = "land a fix to yolo-packs/matt or patch/<fork> on trunk, or rerun tillr-run pi-build-agent-dir"
+	buildCondition  = "pi-extensions-build-failed"
+	keyCacheVersion = 1
 )
 
 var (
@@ -84,12 +85,23 @@ type buildHeldError struct {
 
 func (e *buildHeldError) Error() string { return e.err.Error() }
 
+type keyCacheEntry struct {
+	Version          int               `json:"version"`
+	RepoRoot         string            `json:"repo_root"`
+	TrunkRef         string            `json:"trunk_ref"`
+	TrunkSHA         string            `json:"trunk_sha"`
+	DeployedDir      string            `json:"deployed_dir"`
+	DeployedMtimeSig string            `json:"deployed_mtime_sig"`
+	PatchBranches    map[string]string `json:"patch_branches,omitempty"`
+	Key              string            `json:"key"`
+}
+
 func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 	repoRoot, err := resolveRepoRoot()
 	if err != nil {
 		return err
 	}
-	trunkRef, err := resolveTrunkRef(repoRoot)
+	trunkRef, trunkSHA, err := resolveTrunkRefAndSHA(repoRoot)
 	if err != nil {
 		return err
 	}
@@ -100,6 +112,21 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 	deployedDir, err := resolveDeployedDir()
 	if err != nil {
 		return err
+	}
+
+	deployedSig, err := computeDeployedDirSig(deployedDir)
+	if err != nil {
+		return err
+	}
+
+	if cachedKey, ok := lookupKeyCache(agentDirsRoot, repoRoot, trunkRef, trunkSHA, deployedDir, deployedSig); ok {
+		if keyOnly {
+			_, err := fmt.Fprintln(stdout, cachedKey)
+			return err
+		}
+		if handled, err := tryServeVerifiedAgentDir(agentDirsRoot, cachedKey, stdout); handled || err != nil {
+			return err
+		}
 	}
 
 	mattRaw, ok := gitShowText(repoRoot, trunkRef, "yolo-packs/matt/pack.json")
@@ -147,6 +174,26 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+
+	var patchBranches map[string]string
+	for _, p := range patched {
+		if p.SourceKind == "branch" && p.Branch != "" {
+			if patchBranches == nil {
+				patchBranches = make(map[string]string)
+			}
+			patchBranches[p.Branch] = p.PackageSeriesKey
+		}
+	}
+	_ = saveKeyCache(agentDirsRoot, keyCacheEntry{
+		Version:          keyCacheVersion,
+		RepoRoot:         repoRoot,
+		TrunkRef:         trunkRef,
+		TrunkSHA:         trunkSHA,
+		DeployedDir:      deployedDir,
+		DeployedMtimeSig: deployedSig,
+		PatchBranches:    patchBranches,
+		Key:              key,
+	})
 
 	if keyOnly {
 		_, err := fmt.Fprintln(stdout, key)
@@ -419,15 +466,200 @@ func resolveRepoRoot() (string, error) {
 }
 
 func resolveTrunkRef(repoRoot string) (string, error) {
+	ref, _, err := resolveTrunkRefAndSHA(repoRoot)
+	return ref, err
+}
+
+func resolveTrunkRefAndSHA(repoRoot string) (string, string, error) {
 	cfg, err := settings.Read(repoRoot)
 	if err != nil {
-		return "", fmt.Errorf("read repository settings: %w", err)
+		return "", "", fmt.Errorf("read repository settings: %w", err)
 	}
 	trunkRef := cfg.TrunkRef()
 	if out, _, code, _ := runGit(repoRoot, "rev-parse", "--verify", "--quiet", trunkRef); code == 0 && strings.TrimSpace(out) != "" {
-		return trunkRef, nil
+		return trunkRef, strings.TrimSpace(out), nil
 	}
-	return "", fmt.Errorf("cannot resolve trunk ref %s in %s", trunkRef, repoRoot)
+	return "", "", fmt.Errorf("cannot resolve trunk ref %s in %s", trunkRef, repoRoot)
+}
+
+func tryServeVerifiedAgentDir(agentDirsRoot, key string, stdout io.Writer) (bool, error) {
+	if err := os.MkdirAll(agentDirsRoot, 0o755); err != nil {
+		return false, err
+	}
+	lockPath := filepath.Join(agentDirsRoot, ".build.lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return false, err
+	}
+	defer lockFile.Close()
+	if err := unix.Flock(int(lockFile.Fd()), unix.LOCK_EX); err != nil {
+		return false, err
+	}
+
+	keyDir := filepath.Join(agentDirsRoot, key)
+	verifiedFile := filepath.Join(keyDir, ".verified")
+	if raw, err := os.ReadFile(verifiedFile); err == nil && strings.TrimSpace(string(raw)) == key {
+		if st, err := os.Stat(filepath.Join(keyDir, "agent")); err == nil && st.IsDir() {
+			if err := writeOKState(agentDirsRoot, key, keyDir); err != nil {
+				return false, err
+			}
+			_, err := fmt.Fprintln(stdout, filepath.Join(keyDir, "agent"))
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+func keyCachePath(agentDirsRoot, repoRoot, trunkRef, deployedDir string) string {
+	id := sha256Hex([]byte(repoRoot + "\x00" + trunkRef + "\x00" + deployedDir))[:16]
+	return filepath.Join(agentDirsRoot, ".key-cache-"+id+".json")
+}
+
+// computeDeployedDirSig builds a lightweight signature over the deployed agent directory
+// entries that affect computeKey: settings.json, extensions/*, and yolo-patched/*.
+func computeDeployedDirSig(deployedDir string) (string, error) {
+	h := sha256.New()
+
+	settingsPath := filepath.Join(deployedDir, "settings.json")
+	if st, err := os.Stat(settingsPath); err == nil {
+		fmt.Fprintf(h, "settings\x00%d\x00%d\x00%o\x00", st.Size(), st.ModTime().UnixNano(), st.Mode())
+		if raw, rerr := os.ReadFile(settingsPath); rerr == nil {
+			h.Write(raw)
+		}
+		h.Write([]byte{0})
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	} else {
+		fmt.Fprint(h, "settings\x00absent\x00")
+	}
+
+	extDir := filepath.Join(deployedDir, "extensions")
+	if st, err := os.Stat(extDir); err == nil && st.IsDir() {
+		fmt.Fprintf(h, "extensions\x00%d\x00", st.ModTime().UnixNano())
+		entries, err := os.ReadDir(extDir)
+		if err != nil {
+			return "", err
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		for _, entry := range entries {
+			name := entry.Name()
+			p := filepath.Join(extDir, name)
+			lst, lerr := os.Lstat(p)
+			if lerr != nil {
+				fmt.Fprintf(h, "e\x00%s\x00err\x00", name)
+				continue
+			}
+			linkTarget := ""
+			if lst.Mode()&os.ModeSymlink != 0 {
+				linkTarget, _ = os.Readlink(p)
+			}
+			isDir := false
+			if st2, serr := os.Stat(p); serr == nil && st2.IsDir() {
+				isDir = true
+			}
+			fmt.Fprintf(h, "e\x00%s\x00%o\x00%d\x00%d\x00%t\x00%s\x00",
+				name, lst.Mode(), lst.Size(), lst.ModTime().UnixNano(), isDir, linkTarget)
+		}
+	} else {
+		fmt.Fprint(h, "extensions\x00absent\x00")
+	}
+
+	patchedDir := filepath.Join(deployedDir, "yolo-patched")
+	if st, err := os.Stat(patchedDir); err == nil && st.IsDir() {
+		fmt.Fprintf(h, "yolo-patched\x00%d\x00", st.ModTime().UnixNano())
+		entries, err := os.ReadDir(patchedDir)
+		if err != nil {
+			return "", err
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		for _, entry := range entries {
+			name := entry.Name()
+			p := filepath.Join(patchedDir, name)
+			isDir := false
+			var mtime int64
+			if st2, serr := os.Stat(p); serr == nil {
+				isDir = st2.IsDir()
+				mtime = st2.ModTime().UnixNano()
+			}
+			fmt.Fprintf(h, "p\x00%s\x00%t\x00%d\x00", name, isDir, mtime)
+		}
+	} else {
+		fmt.Fprint(h, "yolo-patched\x00absent\x00")
+	}
+
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func lookupKeyCache(agentDirsRoot, repoRoot, trunkRef, trunkSHA, deployedDir, deployedSig string) (string, bool) {
+	path := keyCachePath(agentDirsRoot, repoRoot, trunkRef, deployedDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var entry keyCacheEntry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return "", false
+	}
+	if entry.Version != keyCacheVersion ||
+		entry.RepoRoot != repoRoot ||
+		entry.TrunkRef != trunkRef ||
+		entry.TrunkSHA != trunkSHA ||
+		entry.DeployedDir != deployedDir ||
+		entry.DeployedMtimeSig != deployedSig ||
+		entry.Key == "" {
+		return "", false
+	}
+	if len(entry.PatchBranches) > 0 && !verifyCachedPatchBranches(repoRoot, entry.PatchBranches) {
+		return "", false
+	}
+	return entry.Key, true
+}
+
+func verifyCachedPatchBranches(repoRoot string, want map[string]string) bool {
+	branches := make([]string, 0, len(want))
+	for b := range want {
+		branches = append(branches, b)
+	}
+	sort.Strings(branches)
+	args := make([]string, 0, len(branches)+1)
+	args = append(args, "rev-parse")
+	for _, b := range branches {
+		args = append(args, fmt.Sprintf("refs/heads/%s^{commit}", b))
+	}
+	out, _, code, err := runGit(repoRoot, args...)
+	if code != 0 || err != nil {
+		return false
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != len(branches) {
+		return false
+	}
+	for i, b := range branches {
+		if strings.TrimSpace(lines[i]) != want[b] {
+			return false
+		}
+	}
+	return true
+}
+
+func saveKeyCache(agentDirsRoot string, entry keyCacheEntry) error {
+	path := keyCachePath(agentDirsRoot, entry.RepoRoot, entry.TrunkRef, entry.DeployedDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.tmp.%d", filepath.Base(path), os.Getpid()))
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func gitShowText(repoRoot, ref, relPath string) (string, bool) {
@@ -494,19 +726,29 @@ func gitLSPackJSONs(repoRoot, ref string) ([]string, error) {
 }
 
 // resolveAgentDirsRoot returns the agent-directories root the run face passed in
-// TILLR_PI_AGENT_DIRS_DIR. It never derives one from the durable or repository directory:
-// a missing root is a refusal, because a root this builder chose would not be the root the
-// adapter reads.
+// TILLR_PI_AGENT_DIRS_DIR, or falls back to Tier-2 $TILLR_SCRATCH_DIR/tillr-run/pi-agent-dirs
+// when TILLR_PI_AGENT_DIRS_DIR is unset. An explicit empty TILLR_PI_AGENT_DIRS_DIR or both
+// unset is a refusal, because a root derived from durable/repository state would not match
+// what the adapter reads.
 func resolveAgentDirsRoot() (string, error) {
-	override := strings.TrimSpace(os.Getenv("TILLR_PI_AGENT_DIRS_DIR"))
-	if override == "" {
-		return "", errors.New("agent directories root not set: TILLR_PI_AGENT_DIRS_DIR is unset or empty; the run face passes it")
+	override, hasOverride := os.LookupEnv("TILLR_PI_AGENT_DIRS_DIR")
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("agent directories root %q: %w", override, err)
+		}
+		return abs, nil
 	}
-	abs, err := filepath.Abs(override)
-	if err != nil {
-		return "", fmt.Errorf("agent directories root %q: %w", override, err)
+	if !hasOverride {
+		if scratch := strings.TrimSpace(os.Getenv("TILLR_SCRATCH_DIR")); scratch != "" {
+			abs, err := filepath.Abs(filepath.Join(scratch, "tillr-run", "pi-agent-dirs"))
+			if err != nil {
+				return "", fmt.Errorf("agent directories root under TILLR_SCRATCH_DIR %q: %w", scratch, err)
+			}
+			return abs, nil
+		}
 	}
-	return abs, nil
+	return "", errors.New("agent directories root not set: TILLR_PI_AGENT_DIRS_DIR is unset or empty; the run face passes it")
 }
 
 // resolveDeployedDir returns the deployed agent directory the run face passed in

@@ -19,10 +19,14 @@ fi
 # --show-toplevel is the worktree itself).
 _git_toplevel=
 if [ "$_pi_use_deployed" -eq 0 ]; then
-    _git_toplevel=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)
     case ${target:-} in
-        "$_git_toplevel"/.yolo/*|"$_git_toplevel"/.tillr/*)
-            _pi_use_deployed=1
+        */.yolo/*|*/.tillr/*)
+            _git_toplevel=$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)
+            case ${target:-} in
+                "$_git_toplevel"/.yolo/*|"$_git_toplevel"/.tillr/*)
+                    _pi_use_deployed=1
+                    ;;
+            esac
             ;;
     esac
 fi

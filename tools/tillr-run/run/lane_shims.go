@@ -2,6 +2,9 @@ package run
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -17,6 +20,7 @@ const (
 	laneShimsDirName   = "shims"
 	laneShimsBinName   = "bin"
 	laneShimsConfig    = "config.env"
+	laneShimsReadyName = ".ready"
 	laneBashEnvName    = "lane-bash-env.sh"
 	shimRefusalLogName = "shim-refusals.jsonl"
 )
@@ -42,20 +46,24 @@ type LaneShimSpec struct {
 	Seat           string   // seat name for refusal diagnostics
 }
 
-// InstallLaneShims stages <DurableDir>/shims (bin 0555, lane-bash-env.sh, lib, and a
-// read-only config.env) and answers env with PATH, TILLR_SEAT_BASH_ENV and BASH_ENV wired
-// to it. It runs after the triage and git guards so it can sit between them on PATH.
+// InstallLaneShims stages the read-only shim tree (reusing a content-hashed Tier-2 cache
+// under $TILLR_SCRATCH_DIR/tillr-run/shims/<hash> when TILLR_SCRATCH_DIR is set, or falling
+// back to <DurableDir>/shims when unset), writes the per-run read-only config.env under
+// <DurableDir>/shims/config.env, and answers env with PATH, TILLR_SEAT_BASH_ENV and BASH_ENV
+// wired to it. It runs after the triage and git guards so it can sit between them on PATH.
 func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	durable, err := filepath.Abs(spec.DurableDir)
 	if err != nil {
 		return nil, Internalf("resolving the shim scratch directory %q: %v", spec.DurableDir, err)
 	}
 	durable = canonicalPath(durable)
-	shimDir := filepath.Join(durable, laneShimsDirName)
-	binDir := filepath.Join(shimDir, laneShimsBinName)
-	if err := stageShimTree(shimDir); err != nil {
+	cfgDir := filepath.Join(durable, laneShimsDirName)
+	shimDir, err := stageShimTree(cfgDir)
+	if err != nil {
 		return nil, err
 	}
+	binDir := filepath.Join(shimDir, laneShimsBinName)
+	cfgPath := filepath.Join(cfgDir, laneShimsConfig)
 
 	traceDir := spec.TraceDir
 	if traceDir == "" {
@@ -94,6 +102,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	pins := []struct{ key, val string }{
 		{"TILLR_SHIM_DIR", shimDir},
 		{"TILLR_SHIM_BIN", binDir},
+		{"TILLR_SHIM_CONFIG", cfgPath},
 		{"TILLR_REPO_COMMON_DIR", commonDir},
 		{"TILLR_REPO_ROOT", canonicalPath(spec.RepoRoot)},
 		{"TILLR_LANE_ROOT", canonicalPath(spec.LaneRoot)},
@@ -126,12 +135,14 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		}
 		cfg.WriteString("export " + p.key + "=" + shellQuote(p.val) + "\n")
 	}
-	cfgPath := filepath.Join(shimDir, laneShimsConfig)
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		return nil, Internalf("creating the shim config directory %q: %v", cfgDir, err)
+	}
 	if err := writeReadOnly(cfgPath, cfg.Bytes(), 0o444); err != nil {
 		return nil, err
 	}
 	for _, p := range pins {
-		if p.key == "TILLR_LANE_EXEC_ID" || p.key == "TILLR_SHIM_BIN" || p.key == "TILLR_SHIM_LOG" || p.key == "TILLR_SHIM_DIR" {
+		if p.key == "TILLR_LANE_EXEC_ID" || p.key == "TILLR_SHIM_BIN" || p.key == "TILLR_SHIM_LOG" || p.key == "TILLR_SHIM_DIR" || p.key == "TILLR_SHIM_CONFIG" {
 			env = withoutEnv(env, p.key)
 			env = append(env, p.key+"="+p.val)
 		}
@@ -140,15 +151,22 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 }
 
 // WireLaneShimEnv points PATH, TILLR_SEAT_BASH_ENV and BASH_ENV at an already staged shim
-// tree under durableDir; it answers env unchanged when none is staged. native/bash.go calls it
+// tree for durableDir; it answers env unchanged when none is staged. native/bash.go calls it
 // per tool call because the git and triage guards re-prepend themselves to PATH.
 func WireLaneShimEnv(durableDir string, env []string) []string {
 	durable := canonicalPath(durableDir)
-	shimDir := filepath.Join(durable, laneShimsDirName)
+	cfgDir := filepath.Join(durable, laneShimsDirName)
+	cfgPath := filepath.Join(cfgDir, laneShimsConfig)
+	if _, err := os.Stat(cfgPath); err != nil {
+		return env
+	}
+	shimDir := resolveWiredShimDir(cfgDir, cfgPath, env)
 	binDir := filepath.Join(shimDir, laneShimsBinName)
 	laneEnv := filepath.Join(shimDir, laneBashEnvName)
-	if _, err := os.Stat(filepath.Join(shimDir, laneShimsConfig)); err != nil {
-		return env
+	if shimDir != cfgDir {
+		env = append(withoutEnv(env, "TILLR_SHIM_CONFIG"), "TILLR_SHIM_CONFIG="+cfgPath)
+		env = append(withoutEnv(env, "TILLR_SHIM_DIR"), "TILLR_SHIM_DIR="+shimDir)
+		env = append(withoutEnv(env, "TILLR_SHIM_BIN"), "TILLR_SHIM_BIN="+binDir)
 	}
 
 	triageBin := canonicalPath(filepath.Join(durable, triageBinDirName))
@@ -191,15 +209,141 @@ func WireLaneShimEnv(durableDir string, env []string) []string {
 	return env
 }
 
-func stageShimTree(shimDir string) error {
+func resolveWiredShimDir(cfgDir, cfgPath string, env []string) string {
+	if candidate := strings.TrimSpace(lookupEnvValue(env, "TILLR_SHIM_DIR")); candidate != "" {
+		cand := canonicalPath(candidate)
+		if _, err := os.Stat(filepath.Join(cand, laneBashEnvName)); err == nil {
+			return cand
+		}
+	}
+	if candidate := readShimDirFromConfig(cfgPath); candidate != "" {
+		cand := canonicalPath(candidate)
+		if _, err := os.Stat(filepath.Join(cand, laneBashEnvName)); err == nil {
+			return cand
+		}
+	}
+	return cfgDir
+}
+
+func readShimDirFromConfig(cfgPath string) string {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return ""
+	}
+	const prefix = "export TILLR_SHIM_DIR="
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
+			val = strings.ReplaceAll(val[1:len(val)-1], `'\''`, `'`)
+		}
+		return val
+	}
+	return ""
+}
+
+func stageShimTree(durableShimDir string) (string, error) {
+	return stageShimTreeFromFS(shims.FS, durableShimDir)
+}
+
+func shimPayloadHash(fsys fs.FS) (string, error) {
+	var names []string
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			names = append(names, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", Internalf("reading the embedded shims: %v", err)
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, name := range names {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return "", Internalf("reading embedded shim %q: %v", name, err)
+		}
+		mode := "0444"
+		if path.Dir(name) == laneShimsBinName {
+			mode = "0555"
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%d\x00", name, mode, len(data))
+		h.Write(data)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+func shimTreeReady(dir, hash string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, laneShimsReadyName))
+	if err != nil || strings.TrimSpace(string(raw)) != hash {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, laneShimsBinName))
+	return err == nil && st.IsDir()
+}
+
+func stageShimTreeFromFS(fsys fs.FS, durableShimDir string) (string, error) {
+	hash, err := shimPayloadHash(fsys)
+	if err != nil {
+		return "", err
+	}
+	if scratchDir := strings.TrimSpace(os.Getenv("TILLR_SCRATCH_DIR")); scratchDir != "" {
+		sharedBase := filepath.Join(canonicalPath(scratchDir), "tillr-run", "shims")
+		sharedDir := filepath.Join(sharedBase, hash)
+		if shimTreeReady(sharedDir, hash) {
+			return sharedDir, nil
+		}
+		if err := os.MkdirAll(sharedBase, 0o755); err != nil {
+			return "", Internalf("creating the shared shim cache directory %q: %v", sharedBase, err)
+		}
+		stagingDir, err := os.MkdirTemp(sharedBase, ".staging-"+hash+"-*")
+		if err != nil {
+			return "", Internalf("creating staging shim directory under %q: %v", sharedBase, err)
+		}
+		cleanupStaging := func() {
+			_ = os.Chmod(stagingDir, 0o755)
+			_ = os.Chmod(filepath.Join(stagingDir, laneShimsBinName), 0o755)
+			_ = os.RemoveAll(stagingDir)
+		}
+		if err := writeShimTreeFiles(fsys, stagingDir, hash); err != nil {
+			cleanupStaging()
+			return "", err
+		}
+		if err := os.Rename(stagingDir, sharedDir); err != nil {
+			cleanupStaging()
+			if shimTreeReady(sharedDir, hash) {
+				return sharedDir, nil
+			}
+			return "", Internalf("installing shared shim directory %q: %v", sharedDir, err)
+		}
+		return sharedDir, nil
+	}
+
+	if shimTreeReady(durableShimDir, hash) {
+		return durableShimDir, nil
+	}
 	// A previous staging of the same run left read-only entries; make them replaceable.
-	_ = os.Chmod(shimDir, 0o755)
-	_ = os.Chmod(filepath.Join(shimDir, laneShimsBinName), 0o755)
+	_ = os.Chmod(durableShimDir, 0o755)
+	_ = os.Chmod(filepath.Join(durableShimDir, laneShimsBinName), 0o755)
+	if err := writeShimTreeFiles(fsys, durableShimDir, hash); err != nil {
+		return "", err
+	}
+	return durableShimDir, nil
+}
+
+func writeShimTreeFiles(fsys fs.FS, shimDir, hash string) error {
 	if err := os.MkdirAll(filepath.Join(shimDir, laneShimsBinName), 0o755); err != nil {
 		return Internalf("creating the shim directory %q: %v", shimDir, err)
 	}
 	var names []string
-	err := fs.WalkDir(shims.FS, ".", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -213,7 +357,7 @@ func stageShimTree(shimDir string) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		data, err := shims.FS.ReadFile(name)
+		data, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			return Internalf("reading embedded shim %q: %v", name, err)
 		}
@@ -228,6 +372,9 @@ func stageShimTree(shimDir string) error {
 		if err := writeReadOnly(dst, data, mode); err != nil {
 			return err
 		}
+	}
+	if err := writeReadOnly(filepath.Join(shimDir, laneShimsReadyName), []byte(hash+"\n"), 0o444); err != nil {
+		return err
 	}
 	return os.Chmod(filepath.Join(shimDir, laneShimsBinName), 0o555)
 }

@@ -30,6 +30,8 @@ fi
 
 if [ -n "$__tillr_lane_dir" ] && [ -r "$__tillr_lane_dir/config.env" ]; then
     . "$__tillr_lane_dir/config.env"
+elif [ -n "${TILLR_SHIM_CONFIG:-}" ] && [ -r "$TILLR_SHIM_CONFIG" ]; then
+    . "$TILLR_SHIM_CONFIG"
 fi
 
 if [ -n "${TILLR_SHIM_BIN:-}" ]; then
@@ -49,7 +51,7 @@ if [ -n "${TILLR_SHIM_BIN:-}" ]; then
                 continue
                 ;;
         esac
-        if [ -f "$__tillr_d/../lib/shim-lib.sh" ] && [ -f "$__tillr_d/../config.env" ]; then
+        if [ -f "$__tillr_d/../lib/shim-lib.sh" ] && { [ -f "$__tillr_d/../config.env" ] || [ -f "$__tillr_d/../.ready" ]; }; then
             continue
         fi
         __tillr_new_path=${__tillr_new_path:+$__tillr_new_path:}$__tillr_d

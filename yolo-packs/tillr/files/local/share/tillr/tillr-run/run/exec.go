@@ -563,7 +563,10 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	agentDirsDir, hasAgentDirsDir := os.LookupEnv("TILLR_PI_AGENT_DIRS_DIR")
 	if !hasAgentDirsDir {
-		if callerDurable := os.Getenv("YOLO_DURABLE_DIR"); callerDurable != "" {
+		if scratchDir := strings.TrimSpace(os.Getenv("TILLR_SCRATCH_DIR")); scratchDir != "" {
+			agentDirsDir = filepath.Join(scratchDir, "tillr-run", "pi-agent-dirs")
+			hasAgentDirsDir = true
+		} else if callerDurable := os.Getenv("YOLO_DURABLE_DIR"); callerDurable != "" {
 			agentDirsDir = filepath.Join(callerDurable, "pi-agent-dirs")
 			hasAgentDirsDir = true
 		}
