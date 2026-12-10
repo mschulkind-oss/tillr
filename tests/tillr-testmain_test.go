@@ -251,6 +251,57 @@ func testbinVars(file *ast.File) []string {
 	return names
 }
 
+func isExternalImportPath(importPath string) bool {
+	firstSeg := importPath
+	if idx := strings.IndexByte(firstSeg, '/'); idx >= 0 {
+		firstSeg = firstSeg[:idx]
+	}
+	return strings.ContainsRune(firstSeg, '.')
+}
+
+func envGuardName(expr ast.Expr) string {
+	bin, ok := expr.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.EQL {
+		return ""
+	}
+	checkPair := func(callExpr, litExpr ast.Expr) string {
+		lit, ok := litExpr.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING || lit.Value != `"1"` {
+			return ""
+		}
+		call, ok := callExpr.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 || !osCall(call, "Getenv") {
+			return ""
+		}
+		arg, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || arg.Kind != token.STRING {
+			return ""
+		}
+		return strings.Trim(arg.Value, `"`)
+	}
+	if name := checkPair(bin.X, bin.Y); name != "" {
+		return name
+	}
+	return checkPair(bin.Y, bin.X)
+}
+
+func blockUsesExternal(block *ast.BlockStmt, externalLocals map[string]bool) bool {
+	used := false
+	ast.Inspect(block, func(n ast.Node) bool {
+		if used {
+			return false
+		}
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && externalLocals[id.Name] {
+				used = true
+				return false
+			}
+		}
+		return true
+	})
+	return used
+}
+
 // buildProbeSource extracts the setup functions into a compilable package. The fake go
 // command replaces only the child binary build; the real Go compiler builds this probe.
 // suite.Run models successful/failed tests and a panic on the setup goroutine. An
@@ -265,6 +316,60 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 			continue
 		}
 		extracted = append(extracted, fn)
+	}
+
+	externalLocals := map[string]bool{}
+	for _, imp := range file.Imports {
+		importPath := strings.Trim(imp.Path.Value, `"`)
+		if isExternalImportPath(importPath) {
+			local := importLocalName(imp)
+			if local != "_" && local != "." {
+				externalLocals[local] = true
+			}
+		}
+	}
+
+	// Elide helper-process dispatch branches (`if os.Getenv("...") == "1" { ... }`)
+	// that reference external packages and are never enabled by runProbeCases, so
+	// compiling the probe does not pull in heavy external dependency trees (e.g. sqlite).
+	type savedBody struct {
+		stmt *ast.IfStmt
+		body *ast.BlockStmt
+	}
+	var saved []savedBody
+	defer func() {
+		for _, s := range saved {
+			s.stmt.Body = s.body
+		}
+	}()
+	for _, fn := range extracted {
+		ast.Inspect(fn, func(n ast.Node) bool {
+			ifStmt, ok := n.(*ast.IfStmt)
+			if !ok || ifStmt.Init != nil || ifStmt.Else != nil {
+				return true
+			}
+			name := envGuardName(ifStmt.Cond)
+			if name == "" || name == "RUN_OUTPUT_HELPER" || name == "TILLR_HELPER_KILL" {
+				return true
+			}
+			if !blockUsesExternal(ifStmt.Body, externalLocals) {
+				return true
+			}
+			saved = append(saved, savedBody{stmt: ifStmt, body: ifStmt.Body})
+			ifStmt.Body = &ast.BlockStmt{
+				List: []ast.Stmt{
+					&ast.ExprStmt{
+						X: &ast.CallExpr{
+							Fun: ast.NewIdent("panic"),
+							Args: []ast.Expr{
+								&ast.BasicLit{Kind: token.STRING, Value: `"unexpected helper env"`},
+							},
+						},
+					},
+				},
+			}
+			return false
+		})
 	}
 
 	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities, usesCleanupTemplates, usesSiblingBinaries bool
@@ -313,11 +418,7 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 		if importPath == "os/exec" {
 			usesExec = true
 		}
-		firstSeg := importPath
-		if idx := strings.IndexByte(firstSeg, '/'); idx >= 0 {
-			firstSeg = firstSeg[:idx]
-		}
-		if strings.ContainsRune(firstSeg, '.') {
+		if isExternalImportPath(importPath) {
 			hasExternalImport = true
 		}
 		if imp.Name != nil {
