@@ -33,8 +33,8 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 			if d.Action != ActionDispatch || d.Seat != "classify" || d.Workflow == nil || d.Workflow.Stages[d.NodeIndex].ID != "classify" {
 				t.Fatalf("expected classify dispatch, got action=%s seat=%s workflow=%+v", d.Action, d.Seat, d.Workflow)
 			}
-			if d.RunRequest == nil || d.RunRequest.MaxTurns != 20 {
-				t.Fatalf("classify dispatch MaxTurns = %v, want 20", d.RunRequest)
+			if d.RunRequest == nil || d.RunRequest.MaxTurns != 45 {
+				t.Fatalf("classify dispatch MaxTurns = %v, want 45", d.RunRequest)
 			}
 			node := d.Workflow.Stages[d.NodeIndex]
 			s := &LaneStager{

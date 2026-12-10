@@ -61,11 +61,17 @@ func TestResolveStageMaxTurns(t *testing.T) {
 	buildStage := workflow.WorkflowStage{ID: "work", Seat: "build"}
 	planStage := workflow.WorkflowStage{ID: "plan", Seat: "plan"}
 
-	if got := planner.ResolveStageMaxTurns(classifyStage, 0); got != planner.DefaultClassifyMaxTurns {
-		t.Fatalf("classify unbounded max turns = %d, want %d", got, planner.DefaultClassifyMaxTurns)
+	if planner.DefaultClassifyMaxTurns != 45 {
+		t.Fatalf("DefaultClassifyMaxTurns = %d, want 45", planner.DefaultClassifyMaxTurns)
 	}
-	if got := planner.ResolveStageMaxTurns(classifyStage, 100); got != planner.DefaultClassifyMaxTurns {
-		t.Fatalf("classify 100 max turns = %d, want capped %d", got, planner.DefaultClassifyMaxTurns)
+	if got := planner.ResolveStageMaxTurns(classifyStage, 0); got != 45 {
+		t.Fatalf("classify unbounded max turns = %d, want 45", got)
+	}
+	if got := planner.ResolveStageMaxTurns(classifyStage, 100); got != 45 {
+		t.Fatalf("classify 100 max turns = %d, want capped 45", got)
+	}
+	if got := planner.ResolveStageMaxTurns(classifyStage, 30); got != 30 {
+		t.Fatalf("classify stricter 30 max turns = %d, want 30", got)
 	}
 	if got := planner.ResolveStageMaxTurns(classifyStage, 12); got != 12 {
 		t.Fatalf("classify stricter 12 max turns = %d, want 12", got)

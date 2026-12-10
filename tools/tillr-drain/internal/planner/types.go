@@ -33,9 +33,10 @@ const (
 	// build, design, and evaluation (verify, review, docs, plan) workflow nodes when no
 	// explicit stage timeout is set.
 	DefaultNodeTimeoutMS = 15 * 60 * 1000
-	// DefaultClassifyMaxTurns caps the classify seat turn budget so write_paths
-	// classification cannot spin into unbounded turn loops.
-	DefaultClassifyMaxTurns = 20
+	// DefaultClassifyMaxTurns caps the classify seat turn budget (45 turns) so
+	// write_paths classification has enough room to inspect multi-package requests
+	// without spinning into unbounded turn loops.
+	DefaultClassifyMaxTurns = 45
 )
 
 // IsEvalSeat reports whether seat is an evaluation/planning seat subject to the
