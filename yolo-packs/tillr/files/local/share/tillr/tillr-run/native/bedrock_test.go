@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -709,4 +710,438 @@ func TestRunCLIMissingBedrockCredentialsExitsRefused(t *testing.T) {
 		t.Fatalf("expected 'run-native: refused:' in stderr, got:\n%s", stderr.String())
 	}
 	_ = fmt.Sprintf("verified")
+}
+
+func TestResolveBedrockTimeoutsDefaultsAndOverrides(t *testing.T) {
+	t.Run("nil and empty env use backward-compatible defaults", func(t *testing.T) {
+		for _, getter := range []func(string) string{nil, func(string) string { return "" }} {
+			got, err := native.ResolveBedrockTimeouts(getter)
+			if err != nil {
+				t.Fatalf("ResolveBedrockTimeouts: %v", err)
+			}
+			if got.HeaderTimeout != native.DefaultBedrockHeaderTimeout || native.DefaultBedrockHeaderTimeout != 60*time.Second {
+				t.Fatalf("HeaderTimeout = %v, want 60s (%v)", got.HeaderTimeout, native.DefaultBedrockHeaderTimeout)
+			}
+			if got.StreamIdleTimeout != native.DefaultBedrockStreamIdleTimeout || native.DefaultBedrockStreamIdleTimeout != 90*time.Second {
+				t.Fatalf("StreamIdleTimeout = %v, want 90s (%v)", got.StreamIdleTimeout, native.DefaultBedrockStreamIdleTimeout)
+			}
+			if got.TimeoutRetries != native.DefaultModelTimeoutRetries || native.DefaultModelTimeoutRetries != 2 {
+				t.Fatalf("TimeoutRetries = %d, want 2 (%d)", got.TimeoutRetries, native.DefaultModelTimeoutRetries)
+			}
+		}
+	})
+
+	t.Run("custom duration and integer overrides parse cleanly", func(t *testing.T) {
+		env := map[string]string{
+			native.EnvBedrockHeaderTimeout:     "45s",
+			native.EnvBedrockStreamIdleTimeout: "2m",
+			native.EnvBedrockTimeoutRetries:    "4",
+		}
+		got, err := native.ResolveBedrockTimeouts(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatalf("ResolveBedrockTimeouts: %v", err)
+		}
+		if got.HeaderTimeout != 45*time.Second {
+			t.Fatalf("HeaderTimeout = %v, want 45s", got.HeaderTimeout)
+		}
+		if got.StreamIdleTimeout != 2*time.Minute {
+			t.Fatalf("StreamIdleTimeout = %v, want 2m", got.StreamIdleTimeout)
+		}
+		if got.TimeoutRetries != 4 {
+			t.Fatalf("TimeoutRetries = %d, want 4", got.TimeoutRetries)
+		}
+
+		// Plain positive integer seconds and zero retries are also supported.
+		env2 := map[string]string{
+			native.EnvBedrockHeaderTimeout:     "30",
+			native.EnvBedrockStreamIdleTimeout: "120",
+			native.EnvBedrockTimeoutRetries:    "0",
+		}
+		got2, err := native.ResolveBedrockTimeouts(func(k string) string { return env2[k] })
+		if err != nil {
+			t.Fatalf("ResolveBedrockTimeouts integer seconds: %v", err)
+		}
+		if got2.HeaderTimeout != 30*time.Second {
+			t.Fatalf("HeaderTimeout = %v, want 30s", got2.HeaderTimeout)
+		}
+		if got2.StreamIdleTimeout != 120*time.Second {
+			t.Fatalf("StreamIdleTimeout = %v, want 120s", got2.StreamIdleTimeout)
+		}
+		if got2.TimeoutRetries != 0 {
+			t.Fatalf("TimeoutRetries = %d, want 0", got2.TimeoutRetries)
+		}
+	})
+
+	t.Run("invalid values return errors", func(t *testing.T) {
+		cases := []struct {
+			name string
+			env  map[string]string
+		}{
+			{"zero header timeout", map[string]string{native.EnvBedrockHeaderTimeout: "0"}},
+			{"negative header timeout", map[string]string{native.EnvBedrockHeaderTimeout: "-5s"}},
+			{"non-duration header timeout", map[string]string{native.EnvBedrockHeaderTimeout: "bogus"}},
+			{"zero stream idle timeout", map[string]string{native.EnvBedrockStreamIdleTimeout: "0s"}},
+			{"negative stream idle timeout", map[string]string{native.EnvBedrockStreamIdleTimeout: "-10"}},
+			{"non-duration stream idle timeout", map[string]string{native.EnvBedrockStreamIdleTimeout: "nope"}},
+			{"negative timeout retries", map[string]string{native.EnvBedrockTimeoutRetries: "-1"}},
+			{"non-int timeout retries", map[string]string{native.EnvBedrockTimeoutRetries: "abc"}},
+			{"float timeout retries", map[string]string{native.EnvBedrockTimeoutRetries: "1.5"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := native.ResolveBedrockTimeouts(func(k string) string { return tc.env[k] }); err == nil {
+					t.Fatalf("expected error for %s (%v), got nil", tc.name, tc.env)
+				}
+			})
+		}
+	})
+
+	t.Run("NewBedrockProvider exposes defaults and overrides", func(t *testing.T) {
+		def, err := native.NewBedrockProvider(native.BedrockConfig{
+			Auth: native.BedrockAuth{BearerToken: "tok"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if def.HeaderTimeout() != native.DefaultBedrockHeaderTimeout {
+			t.Fatalf("default HeaderTimeout = %v, want %v", def.HeaderTimeout(), native.DefaultBedrockHeaderTimeout)
+		}
+		if def.StreamIdleTimeout() != native.DefaultBedrockStreamIdleTimeout {
+			t.Fatalf("default StreamIdleTimeout = %v, want %v", def.StreamIdleTimeout(), native.DefaultBedrockStreamIdleTimeout)
+		}
+
+		custom, err := native.NewBedrockProvider(native.BedrockConfig{
+			Auth:              native.BedrockAuth{BearerToken: "tok"},
+			HeaderTimeout:     12 * time.Second,
+			StreamIdleTimeout: 34 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if custom.HeaderTimeout() != 12*time.Second {
+			t.Fatalf("custom HeaderTimeout = %v, want 12s", custom.HeaderTimeout())
+		}
+		if custom.StreamIdleTimeout() != 34*time.Second {
+			t.Fatalf("custom StreamIdleTimeout = %v, want 34s", custom.StreamIdleTimeout())
+		}
+	})
+}
+
+func TestBedrockProviderHeaderAndServerTimeoutsClassifyCleanly(t *testing.T) {
+	t.Run("response header timeout returns TimeoutError", func(t *testing.T) {
+		done := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-done:
+			case <-r.Context().Done():
+			}
+		}))
+		defer srv.Close()
+		defer close(done)
+
+		provider, err := native.NewBedrockProvider(native.BedrockConfig{
+			Region:        "us-east-1",
+			BaseURL:       srv.URL,
+			HTTPClient:    srv.Client(),
+			HeaderTimeout: 40 * time.Millisecond,
+			Auth:          native.BedrockAuth{BearerToken: "tok"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = provider.StreamTurn(context.Background(), native.TurnRequest{
+			Model:    "amazon-bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			Messages: []native.Message{{Role: native.RoleUser, Content: []native.ContentBlock{{Type: native.BlockText, Text: "hi"}}}},
+		}, nil)
+		var te *native.TimeoutError
+		if !errors.As(err, &te) {
+			t.Fatalf("expected *TimeoutError, got %v", err)
+		}
+		if !strings.Contains(strings.ToLower(te.Error()), "request timeout") {
+			t.Fatalf("TimeoutError = %q, want substring 'request timeout'", te.Error())
+		}
+	})
+
+	t.Run("HTTP 408/504 and ModelTimeoutException classify as TimeoutError", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			status  int
+			errType string
+			body    string
+		}{
+			{"HTTP 408", http.StatusRequestTimeout, "ModelTimeoutException", `{"message":"model timed out"}`},
+			{"HTTP 504", http.StatusGatewayTimeout, "", `{"message":"gateway timeout"}`},
+			{"ModelTimeoutException", http.StatusInternalServerError, "ModelTimeoutException", `{"message":"upstream timeout"}`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if tc.errType != "" {
+						w.Header().Set("x-amzn-errortype", tc.errType)
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer srv.Close()
+
+				provider, err := native.NewBedrockProvider(native.BedrockConfig{
+					Region:     "us-east-1",
+					BaseURL:    srv.URL,
+					HTTPClient: srv.Client(),
+					Auth:       native.BedrockAuth{BearerToken: "tok"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = provider.StreamTurn(context.Background(), native.TurnRequest{
+					Model:    "amazon-bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+					Messages: []native.Message{{Role: native.RoleUser, Content: []native.ContentBlock{{Type: native.BlockText, Text: "hi"}}}},
+				}, nil)
+				var te *native.TimeoutError
+				if !errors.As(err, &te) {
+					t.Fatalf("expected *TimeoutError, got %v", err)
+				}
+				if !strings.Contains(strings.ToLower(te.Error()), "request timeout") {
+					t.Fatalf("TimeoutError = %q, want substring 'request timeout'", te.Error())
+				}
+			})
+		}
+	})
+
+	t.Run("eventstream modelTimeoutException classifies as TimeoutError", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(mustExceptionFrame(t, "modelTimeoutException", "Model timed out mid-stream"))
+		}))
+		defer srv.Close()
+
+		provider, err := native.NewBedrockProvider(native.BedrockConfig{
+			Region:     "us-east-1",
+			BaseURL:    srv.URL,
+			HTTPClient: srv.Client(),
+			Auth:       native.BedrockAuth{BearerToken: "tok"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.StreamTurn(context.Background(), native.TurnRequest{
+			Model:    "amazon-bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			Messages: []native.Message{{Role: native.RoleUser, Content: []native.ContentBlock{{Type: native.BlockText, Text: "hi"}}}},
+		}, nil)
+		var te *native.TimeoutError
+		if !errors.As(err, &te) {
+			t.Fatalf("expected *TimeoutError, got %v", err)
+		}
+		if !strings.Contains(strings.ToLower(te.Error()), "body timeout") {
+			t.Fatalf("TimeoutError = %q, want substring 'body timeout'", te.Error())
+		}
+	})
+}
+
+func writeSimpleBedrockSuccessStream(t *testing.T, w http.ResponseWriter, text string) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(mustEventFrame(t, "messageStart", map[string]any{"role": "assistant"}))
+	_, _ = w.Write(mustEventFrame(t, "contentBlockDelta", map[string]any{
+		"contentBlockIndex": 0,
+		"delta":             map[string]any{"text": text},
+	}))
+	_, _ = w.Write(mustEventFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
+	_, _ = w.Write(mustEventFrame(t, "metadata", map[string]any{
+		"usage": map[string]any{"inputTokens": 5, "outputTokens": 2, "totalTokens": 7},
+	}))
+}
+
+func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
+	t.Run("honors zero retries and fails after first timeout", func(t *testing.T) {
+		var attempts atomic.Int32
+		done := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			select {
+			case <-done:
+			case <-r.Context().Done():
+			}
+		}))
+		defer srv.Close()
+		defer close(done)
+
+		provider, err := native.NewBedrockProvider(native.BedrockConfig{
+			Region:        "us-east-1",
+			BaseURL:       srv.URL,
+			HTTPClient:    srv.Client(),
+			HeaderTimeout: 30 * time.Millisecond,
+			Auth:          native.BedrockAuth{BearerToken: "tok"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dir := t.TempDir()
+		briefPath := filepath.Join(dir, "brief.md")
+		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
+		zero := 0
+		var out bytes.Buffer
+		code := native.Run(context.Background(), native.Config{
+			Backend:           "native",
+			Model:             "amazon-bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			SessionID:         "55555555-5555-4555-8555-555555555555",
+			ArtifactDir:       dir,
+			BriefPath:         briefPath,
+			NonLanding:        true,
+			RetryBackoffBase:  5 * time.Millisecond,
+			MaxTimeoutRetries: &zero,
+		}, provider, nil, &out)
+		if code != native.ExitFailed {
+			t.Fatalf("Run exited %d, want ExitFailed (%d)", code, native.ExitFailed)
+		}
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("attempts = %d, want 1 (0 retries)", got)
+		}
+	})
+
+	t.Run("honors custom retry count with backoff and recovers on final attempt", func(t *testing.T) {
+		var attempts atomic.Int32
+		var tsMu sync.Mutex
+		var timestamps []time.Time
+		done := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			tsMu.Lock()
+			timestamps = append(timestamps, time.Now())
+			tsMu.Unlock()
+			if n <= 3 {
+				// Simulate header timeout on first 3 attempts.
+				select {
+				case <-done:
+				case <-r.Context().Done():
+				}
+				return
+			}
+			writeSimpleBedrockSuccessStream(t, w, "recovered")
+		}))
+		defer srv.Close()
+		defer close(done)
+
+		provider, err := native.NewBedrockProvider(native.BedrockConfig{
+			Region:        "us-east-1",
+			BaseURL:       srv.URL,
+			HTTPClient:    srv.Client(),
+			HeaderTimeout: 30 * time.Millisecond,
+			Auth:          native.BedrockAuth{BearerToken: "tok"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dir := t.TempDir()
+		briefPath := filepath.Join(dir, "brief.md")
+		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
+		retries := 3
+		backoff := 20 * time.Millisecond
+		var out bytes.Buffer
+		code := native.Run(context.Background(), native.Config{
+			Backend:           "native",
+			Model:             "amazon-bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			SessionID:         "66666666-6666-4666-8666-666666666666",
+			ArtifactDir:       dir,
+			BriefPath:         briefPath,
+			NonLanding:        true,
+			RetryBackoffBase:  backoff,
+			MaxTimeoutRetries: &retries,
+		}, provider, nil, &out)
+		if code != native.ExitOK {
+			t.Fatalf("Run exited %d, want ExitOK (%d); output:\n%s", code, native.ExitOK, out.String())
+		}
+		if got := attempts.Load(); got != 4 {
+			t.Fatalf("attempts = %d, want 4 (1 initial + 3 retries)", got)
+		}
+		if !strings.Contains(out.String(), `"text":"recovered"`) {
+			t.Fatalf("expected recovered text in output, got:\n%s", out.String())
+		}
+		// Total elapsed across 3 timeouts (3*30ms) + linear backoff (20ms+40ms+60ms = 120ms)
+		// must exceed the sum of the 3 header timeouts alone.
+		tsMu.Lock()
+		totalSpan := timestamps[len(timestamps)-1].Sub(timestamps[0])
+		tsMu.Unlock()
+		if totalSpan < 150*time.Millisecond {
+			t.Fatalf("expected backoff delay across retries, got total span %v", totalSpan)
+		}
+	})
+
+	t.Run("RunCLI wires env overrides for header timeout and retry count", func(t *testing.T) {
+		var attempts atomic.Int32
+		done := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			if n == 1 {
+				select {
+				case <-done:
+				case <-r.Context().Done():
+				}
+				return
+			}
+			writeSimpleBedrockSuccessStream(t, w, "cli-ok")
+		}))
+		defer srv.Close()
+		defer close(done)
+
+		dir := t.TempDir()
+		briefPath := filepath.Join(dir, "brief.md")
+		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
+		sid := "77777777-7777-4777-8777-777777777777"
+		_ = os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600)
+
+		t.Setenv("TILLR_NATIVE_MOCK_URL", "")
+		t.Setenv("TILLR_BEDROCK_MOCK_URL", srv.URL)
+		t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "test-tok")
+		t.Setenv("TILLR_NON_LANDING", "1")
+		t.Setenv(native.EnvBedrockHeaderTimeout, "40ms")
+		t.Setenv(native.EnvBedrockStreamIdleTimeout, "80ms")
+		t.Setenv(native.EnvBedrockTimeoutRetries, "1")
+
+		var stdout, stderr bytes.Buffer
+		code := native.RunCLI([]string{
+			"--backend", "native",
+			"--model", "amazon-bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0",
+			"--brief", briefPath,
+		}, &stdout, &stderr)
+		if code != native.ExitOK {
+			t.Fatalf("RunCLI exited %d, want ExitOK; stderr:\n%s\nstdout:\n%s", code, stderr.String(), stdout.String())
+		}
+		if got := attempts.Load(); got != 2 {
+			t.Fatalf("attempts = %d, want 2 (1 initial + 1 retry)", got)
+		}
+		if !strings.Contains(stdout.String(), `"text":"cli-ok"`) {
+			t.Fatalf("expected cli-ok in stdout, got:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("RunCLI refuses invalid timeout env vars", func(t *testing.T) {
+		dir := t.TempDir()
+		briefPath := filepath.Join(dir, "brief.md")
+		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
+		sid := "88888888-8888-4888-8888-888888888888"
+		_ = os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600)
+
+		t.Setenv("TILLR_NATIVE_MOCK_URL", "")
+		t.Setenv("TILLR_BEDROCK_MOCK_URL", "")
+		t.Setenv(native.EnvBedrockHeaderTimeout, "not-a-duration")
+
+		var stdout, stderr bytes.Buffer
+		code := native.RunCLI([]string{
+			"--backend", "native",
+			"--model", "amazon-bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0",
+			"--brief", briefPath,
+		}, &stdout, &stderr)
+		if code != native.ExitRefused {
+			t.Fatalf("RunCLI exited %d, want ExitRefused (%d); stderr:\n%s", code, native.ExitRefused, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), native.EnvBedrockHeaderTimeout) {
+			t.Fatalf("expected %s in stderr, got:\n%s", native.EnvBedrockHeaderTimeout, stderr.String())
+		}
+	})
 }

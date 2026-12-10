@@ -23,11 +23,11 @@ const (
 	ExitFailed  = 1
 	ExitRefused = 2
 
-	defaultMaxTurns         = 100
-	maxBurstRateLimitRetry  = 3
-	maxBurstRetryAfter      = 30 * time.Second
-	maxModelTimeoutRetry    = 2
-	defaultRetryBackoffBase = 250 * time.Millisecond
+	defaultMaxTurns            = 100
+	maxBurstRateLimitRetry     = 3
+	maxBurstRetryAfter         = 30 * time.Second
+	DefaultModelTimeoutRetries = 2
+	defaultRetryBackoffBase    = 250 * time.Millisecond
 )
 
 // ToolExecutor runs tool calls requested by the model. Slice 1 ships no
@@ -67,6 +67,7 @@ type Config struct {
 	RepeatWarnThreshold int
 	RepeatHardCap       int
 	RetryBackoffBase    time.Duration
+	MaxTimeoutRetries   *int
 }
 
 func writeHarnessRecord(path, version string) error {
@@ -573,6 +574,14 @@ func runProviderTurn(
 ) (TurnResponse, int, bool) {
 	burstRetries := 0
 	timeoutRetries := 0
+	maxTimeoutRetries := DefaultModelTimeoutRetries
+	if cfg.MaxTimeoutRetries != nil {
+		if *cfg.MaxTimeoutRetries < 0 {
+			maxTimeoutRetries = 0
+		} else {
+			maxTimeoutRetries = *cfg.MaxTimeoutRetries
+		}
+	}
 	for {
 		if pauseRequested(cfg.PauseRequestPath) {
 			return TurnResponse{}, ExitOK, true
@@ -658,7 +667,7 @@ func runProviderTurn(
 					"errorMessage": te.Error(),
 				},
 			})
-			if timeoutRetries < maxModelTimeoutRetry {
+			if timeoutRetries < maxTimeoutRetries {
 				timeoutRetries++
 				if !sleepOrStop(ctx, backoffBase*time.Duration(timeoutRetries), cfg.PauseRequestPath) {
 					if pauseRequested(cfg.PauseRequestPath) {
@@ -774,6 +783,11 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 
 	var provider Provider
 	var err error
+	timeouts, err := ResolveBedrockTimeouts(os.Getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: refused: %v\n", prog, err)
+		return ExitRefused
+	}
 	mockURL := strings.TrimSpace(os.Getenv("TILLR_NATIVE_MOCK_URL"))
 	bedrockMock := strings.TrimSpace(os.Getenv("TILLR_BEDROCK_MOCK_URL"))
 	if bedrockMock != "" {
@@ -802,9 +816,11 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		}
 		region := ResolveBedrockRegion(modelID, *account, os.Getenv)
 		provider, err = NewBedrockProvider(BedrockConfig{
-			Region:  region,
-			Auth:    auth,
-			BaseURL: bedrockMock,
+			Region:            region,
+			Auth:              auth,
+			BaseURL:           bedrockMock,
+			HeaderTimeout:     timeouts.HeaderTimeout,
+			StreamIdleTimeout: timeouts.StreamIdleTimeout,
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "run-native: refused: %v\n", err)
@@ -843,6 +859,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 			maxTurns = n
 		}
 	}
+	timeoutRetries := timeouts.TimeoutRetries
 	cfg := Config{
 		Backend:           *backend,
 		Model:             *model,
@@ -862,6 +879,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		PauseRequestPath:  os.Getenv("TILLR_PAUSE_REQUEST"),
 		HarnessRecordPath: os.Getenv("TILLR_HARNESS_RECORD_FILE"),
 		MaxTurns:          maxTurns,
+		MaxTimeoutRetries: &timeoutRetries,
 		Probe:             *probe,
 	}
 	runCtx := context.Background()

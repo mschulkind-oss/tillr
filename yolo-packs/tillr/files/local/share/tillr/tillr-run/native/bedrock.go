@@ -18,10 +18,84 @@ import (
 )
 
 const (
-	defaultBedrockHeaderTimeout     = 60 * time.Second
-	defaultBedrockStreamIdleTimeout = 90 * time.Second
+	DefaultBedrockHeaderTimeout     = 60 * time.Second
+	DefaultBedrockStreamIdleTimeout = 90 * time.Second
 	maxBedrockErrorBodyBytes        = 64 * 1024
+
+	EnvBedrockHeaderTimeout     = "TILLR_BEDROCK_HEADER_TIMEOUT"
+	EnvBedrockStreamIdleTimeout = "TILLR_BEDROCK_STREAM_IDLE_TIMEOUT"
+	EnvBedrockTimeoutRetries    = "TILLR_BEDROCK_TIMEOUT_RETRIES"
 )
+
+// BedrockTimeouts holds the resolved Bedrock header timeout, stream idle
+// timeout, and model timeout retry count.
+type BedrockTimeouts struct {
+	HeaderTimeout     time.Duration
+	StreamIdleTimeout time.Duration
+	TimeoutRetries    int
+}
+
+// ResolveBedrockTimeouts resolves Bedrock header timeout, stream idle timeout,
+// and timeout retry count from getenv, falling back to backward-compatible
+// defaults when unset. Invalid or out-of-range values return an error.
+func ResolveBedrockTimeouts(getenv func(string) string) (BedrockTimeouts, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	headerTimeout, err := parsePositiveDurationEnv(EnvBedrockHeaderTimeout, getenv(EnvBedrockHeaderTimeout), DefaultBedrockHeaderTimeout)
+	if err != nil {
+		return BedrockTimeouts{}, err
+	}
+	streamIdleTimeout, err := parsePositiveDurationEnv(EnvBedrockStreamIdleTimeout, getenv(EnvBedrockStreamIdleTimeout), DefaultBedrockStreamIdleTimeout)
+	if err != nil {
+		return BedrockTimeouts{}, err
+	}
+	timeoutRetries, err := parseNonNegativeIntEnv(EnvBedrockTimeoutRetries, getenv(EnvBedrockTimeoutRetries), DefaultModelTimeoutRetries)
+	if err != nil {
+		return BedrockTimeouts{}, err
+	}
+	return BedrockTimeouts{
+		HeaderTimeout:     headerTimeout,
+		StreamIdleTimeout: streamIdleTimeout,
+		TimeoutRetries:    timeoutRetries,
+	}, nil
+}
+
+func parsePositiveDurationEnv(name, raw string, fallback time.Duration) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback, nil
+	}
+	if secs, err := strconv.Atoi(trimmed); err == nil {
+		if secs <= 0 {
+			return 0, fmt.Errorf("%s must be positive, got %q", name, trimmed)
+		}
+		return time.Duration(secs) * time.Second, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", name, trimmed, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s must be positive, got %q", name, trimmed)
+	}
+	return d, nil
+}
+
+func parseNonNegativeIntEnv(name, raw string, fallback int) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: must be a non-negative integer", name, trimmed)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("%s must be non-negative, got %q", name, trimmed)
+	}
+	return n, nil
+}
 
 // BedrockConfig configures a BedrockProvider.
 type BedrockConfig struct {
@@ -61,11 +135,11 @@ func NewBedrockProvider(cfg BedrockConfig) (*BedrockProvider, error) {
 	}
 	headerTimeout := cfg.HeaderTimeout
 	if headerTimeout <= 0 {
-		headerTimeout = defaultBedrockHeaderTimeout
+		headerTimeout = DefaultBedrockHeaderTimeout
 	}
 	idleTimeout := cfg.StreamIdleTimeout
 	if idleTimeout <= 0 {
-		idleTimeout = defaultBedrockStreamIdleTimeout
+		idleTimeout = DefaultBedrockStreamIdleTimeout
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
@@ -80,6 +154,16 @@ func NewBedrockProvider(cfg BedrockConfig) (*BedrockProvider, error) {
 		streamIdleTimeout: idleTimeout,
 		now:               nowFn,
 	}, nil
+}
+
+// HeaderTimeout returns the effective HTTP response header timeout.
+func (p *BedrockProvider) HeaderTimeout() time.Duration {
+	return p.headerTimeout
+}
+
+// StreamIdleTimeout returns the effective EventStream body idle timeout.
+func (p *BedrockProvider) StreamIdleTimeout() time.Duration {
+	return p.streamIdleTimeout
 }
 
 // StreamTurn sends req to Bedrock ConverseStream and decodes the binary
@@ -129,27 +213,36 @@ func (p *BedrockProvider) StreamTurn(ctx context.Context, req TurnRequest, onDel
 	}
 
 	started := p.now()
+	var headerDone bool
 	var headerTimedOut bool
 	var timeoutMu sync.Mutex
 	headerTimer := time.AfterFunc(p.headerTimeout, func() {
 		timeoutMu.Lock()
+		if headerDone {
+			timeoutMu.Unlock()
+			return
+		}
 		headerTimedOut = true
 		timeoutMu.Unlock()
 		cancelReq()
 	})
 
 	resp, err := p.client.Do(httpReq)
+	timeoutMu.Lock()
+	headerDone = true
+	timedOut := headerTimedOut
+	timeoutMu.Unlock()
 	headerTimer.Stop()
 	if err != nil {
-		timeoutMu.Lock()
-		timedOut := headerTimedOut
-		timeoutMu.Unlock()
 		if timedOut || isTimeoutErr(err) {
-			return TurnResponse{}, &TimeoutError{Message: "request body timeout"}
+			return TurnResponse{}, &TimeoutError{Message: "request timeout: response headers timed out"}
 		}
 		return TurnResponse{}, err
 	}
 	defer resp.Body.Close()
+	if timedOut {
+		return TurnResponse{}, &TimeoutError{Message: "request timeout: response headers timed out"}
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		return TurnResponse{}, p.handleHTTPError(resp)
@@ -204,6 +297,12 @@ func (p *BedrockProvider) handleHTTPError(resp *http.Response) error {
 
 	if resp.StatusCode == http.StatusTooManyRequests || isThrottlingType(errType) || isQuotaType(errType) {
 		return classifyBedrockRateLimit(errType, msg, retryAfter, p.now())
+	}
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout || isTimeoutType(errType) {
+		if msg != "" {
+			return &TimeoutError{Message: "request timeout: " + msg}
+		}
+		return &TimeoutError{Message: "request timeout"}
 	}
 	if msg != "" {
 		return fmt.Errorf("bedrock HTTP %d (%s): %s", resp.StatusCode, errType, msg)
@@ -272,6 +371,10 @@ func isThrottlingType(errType string) bool {
 func isQuotaType(errType string) bool {
 	lower := strings.ToLower(errType)
 	return strings.Contains(lower, "servicequotaexceeded") || strings.Contains(lower, "quotaexceeded")
+}
+
+func isTimeoutType(errType string) bool {
+	return strings.Contains(strings.ToLower(errType), "timeout")
 }
 
 func parseRetryAfter(val string, now time.Time) time.Duration {
@@ -440,6 +543,12 @@ func (p *BedrockProvider) readEventStream(
 			if isThrottlingType(excType) || isQuotaType(excType) {
 				retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), p.now())
 				return TurnResponse{}, classifyBedrockRateLimit(excType, errMsg, retryAfter, p.now())
+			}
+			if isTimeoutType(excType) {
+				if errMsg != "" {
+					return TurnResponse{}, &TimeoutError{Message: "request body timeout: " + errMsg}
+				}
+				return TurnResponse{}, &TimeoutError{Message: "request body timeout"}
 			}
 			return TurnResponse{}, fmt.Errorf("bedrock stream exception (%s): %s", excType, errMsg)
 		}
