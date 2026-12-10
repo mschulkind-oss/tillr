@@ -307,9 +307,10 @@ A consumer may rely on these. A change to any of them is announced as
 ### 2.2 What is internal, and may change daily
 
 - **Go packages.** Most module packages remain exported across siblings resolved by relative
-  `replace` directives (`tools/tillr-drain/internal/` and `tools/tillr-gate/internal/` are module
-  internals, and none of the `github.com/mschulkind-oss/tillr*` modules is published for standalone
-  `go get`), and no Go package is a supported consumer interface.
+  `replace` directives (`tools/tillr-drain/internal/`, `tools/tillr-gate/internal/`,
+  `tools/tillr-item/internal/`, `tools/tillr-view/internal/`, and `tools/tillr-watch/internal/` are
+  module internals, and none of the `github.com/mschulkind-oss/tillr*` modules is published for
+  standalone `go get`), and no Go package is a supported consumer interface.
 - **The store's schema:** table names, columns and migrations. Read through a face, never SQL.
 - **Hold reason names, view text, and file layout** under the drain's root.
 - **Anything a module README's "Known Gaps" callout names.**
@@ -704,7 +705,9 @@ tillr run exec --store $S --input <run.request> \
   (absolute working_dir)                                      refused: must be relative to the lane
 tillr-item apply (producer.system not "tillr")                exit 2: record from another system
 tillr-view status --format json                               exit 2: flag provided but not defined: -format
-fd -t d internal tools/                                       tools/tillr-drain/internal/, tools/tillr-gate/internal/
+fd -t d internal tools/                                       tools/tillr-drain/internal/, tools/tillr-gate/internal/,
+                                                              tools/tillr-item/internal/, tools/tillr-view/internal/,
+                                                              tools/tillr-watch/internal/
 go -C tools/tillr test ./tillrdocs \
   -run 'TestExplicitStore|TestConsumerContract'               ok (explicit-store recipe + consumer-contract check)
 ```
@@ -806,6 +809,6 @@ have landed on `HEAD`.
 
 | ID | What happened | Date | Now lives in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Counting them in the views is not built. | 2026-11-18 | [The direction](./tillr-core-and-git-landing.md) | ✅ |
+| OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Per-finished-state counts in the views are built (`finished_by_state` in [`status.go`](../../tools/tillr-view/status.go) and [`serve.go`](../../tools/tillr-view/serve.go), tested in [`non_landing_test.go`](../../tools/tillr-view/non_landing_test.go)). | 2026-11-18 | [The direction](./tillr-core-and-git-landing.md) | ✅ |
 | OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](../reference/board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
 | OQ-FQ5 | "Does tillr hold a design round on an artifact recorded and judged as a second way an item completes?" Superseded: a definition may complete its items on a hook's recorded verdict, with no landing. Anything wider is not asked until a second definition shows a case the hook cannot express. | 2026-11-18 | [Section 1.3](#13-what-tillr-will-not-change) | ✅ |
