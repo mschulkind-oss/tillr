@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 var (
@@ -263,5 +264,50 @@ func TestPrepareRoadmapSectionsSplitsWithUnroutedConfig(t *testing.T) {
 	}
 	if len(paths) < 2 || len(locations) < 2 {
 		t.Fatalf("expected roadmap to split into sections despite unrouted config, got paths=%v locations=%v", paths, locations)
+	}
+}
+
+// A warm record survives a rewrite of uv's package index: another uvx run
+// touches that file without changing the resolved renderer, and the old
+// rule paid a cold uvx resolution for it.
+func TestResolveVantageCommandWarmCacheSurvivesUVIndexTouch(t *testing.T) {
+	dir := t.TempDir()
+	binDir, resolvedDir, logFile := buildFakeVantageTools(t, dir)
+	vantageBin := filepath.Join(resolvedDir, "vantage-check")
+	uvCache := filepath.Join(dir, "uv-cache")
+	index := filepath.Join(uvCache, "simple-v28", "pypi", "vantage-check.rkyv")
+	if err := os.MkdirAll(filepath.Dir(index), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("RENDER_VERSION", "")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "xdg-cache"))
+	t.Setenv("HOME", dir)
+	t.Setenv("UV_CACHE_DIR", uvCache)
+	t.Setenv("FAKE_VANTAGE_LOG", logFile)
+	t.Setenv("FAKE_VANTAGE_BIN", vantageBin)
+
+	if bin, _, version := resolveVantageCommand(); bin != vantageBin || version != "0.12.0" {
+		t.Fatalf("cold resolveVantageCommand() = (%q, %q); want (%q, 0.12.0)", bin, version, vantageBin)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(index, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(logFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	if bin, _, version := resolveVantageCommand(); bin != vantageBin || version != "0.12.0" {
+		t.Fatalf("warm resolveVantageCommand() = (%q, %q); want (%q, 0.12.0)", bin, version, vantageBin)
+	}
+	logBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.TrimSpace(string(logBytes))) != 0 {
+		t.Fatalf("a touched uv index must not force a cold resolution, got:\n%s", logBytes)
 	}
 }

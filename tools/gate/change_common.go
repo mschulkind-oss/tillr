@@ -1053,7 +1053,6 @@ func resolveVantageCommandOpts(needVersion bool) (string, []string, string, func
 				rec.UVXPath == uvxPath &&
 				rec.UVXMtimeNS == uvxInfo.ModTime().UnixNano() &&
 				rec.UVXSize == uvxInfo.Size() &&
-				rec.UVCacheMtimeNS == rkyvMtime &&
 				rec.VantageBin != "" &&
 				rec.Version != "" &&
 				vantageCacheFresh(rec.ResolvedAtUnix, time.Now().Unix()) {
@@ -2240,8 +2239,9 @@ func runDocumentsChangeCheck(root, base, head string, failJudge func(error) int)
 }
 
 // vantageCacheTTL bounds how long a resolved renderer stays trusted. The record
-// is already invalidated by the mtime and size of uvx, the uv cache index and the
-// renderer binary, so the age limit is only a backstop; a short one made roughly
+// is already invalidated by the mtime and size of uvx and of the renderer binary,
+// so the age limit is the only bound on a newer release going unnoticed; the uv
+// index is not part of the key because any other uvx run rewrites it; a short one made roughly
 // one run in ten pay the several uvx launches of a cold resolution.
 const vantageCacheTTL = 24 * 3600
 
