@@ -1,0 +1,444 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// TestOrphanReapTransitionsNoPIDOrphanedRunningRowOutOfRunning verifies TILLR-115 c4:
+// an orphaned run still marked state='running' with no runner_pid (and no live process
+// or active loop worker) is transitioned cleanly out of running on reap, releasing its
+// lane lease and interrupting its node_runs so the item is not wedged in run-live.
+func TestOrphanReapTransitionsNoPIDOrphanedRunningRowOutOfRunning(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
+
+	plans := mustPlan(t, l)
+	if len(plans) == 0 || plans[0].decision.Action != ActionDispatch {
+		t.Fatalf("initial plan = %+v, want dispatch for item-a", plans)
+	}
+	p := plans[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+
+	// Seed a state='running' row with NULL runner_pid/runner_start (missed by
+	// procguard's DeadPIDRun query) plus drain.orphaned and a running node_runs row.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at)
+			 VALUES(?, ?, ?, 'codex', 'running', ?, 0)`,
+			runID, p.decision.ItemID, laneID, l.cfg.Now().UnixMilli(),
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome)
+			 VALUES(?, 1, 'build', ?, 'running')
+			 ON CONFLICT(run_id) DO UPDATE SET outcome = 'running'`,
+			p.decision.ItemID, runID,
+		); err != nil {
+			return err
+		}
+		return appendEffect(tx, loopOrphanedKind, runID, struct{}{}, l.cfg.Now())
+	})
+
+	reaped, err := l.reapDeadAndExpired(ctx, l.cfg.Now().Add(time.Second), nil)
+	if err != nil {
+		t.Fatalf("reapDeadAndExpired: %v", err)
+	}
+	if !reaped {
+		t.Fatalf("expected reapDeadAndExpired to reap no-PID orphaned run %s", runID)
+	}
+
+	var runState, endCause, machineState, nodeOutcome string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(
+			`SELECT state, COALESCE(end_cause,''), COALESCE(machine_state,'') FROM runs WHERE run_id = ?`,
+			runID,
+		).Scan(&runState, &endCause, &machineState); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id = ?`, runID).Scan(&nodeOutcome)
+	})
+	if runState != run.StateTimedOut || endCause != run.EndLeaseReclaimed {
+		t.Fatalf("runs row = (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
+	}
+	if machineState != "interrupted" {
+		t.Fatalf("runs.machine_state = %q, want %q", machineState, "interrupted")
+	}
+	if nodeOutcome != "interrupted" {
+		t.Fatalf("node_runs.outcome = %q, want %q", nodeOutcome, "interrupted")
+	}
+	if holder := laneHolder(t, f, laneID); holder != "" {
+		t.Fatalf("lane %s still leased to %q after orphan reap", laneID, holder)
+	}
+}
+
+// TestOrphanReapLeavesLivePIDAndActiveWorkerUntouched ensures orphan reaping never
+// transitions a genuinely live worker PID or an in-memory active loop worker.
+func TestOrphanReapLeavesLivePIDAndActiveWorkerUntouched(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-live", "item-active")
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
+
+	selfPID := os.Getpid()
+	selfStart, err := run.ProcessStart(selfPID)
+	if err != nil || selfStart == "" {
+		t.Fatalf("ProcessStart(%d) = %q, %v", selfPID, selfStart, err)
+	}
+	l.mu.Lock()
+	if l.active == nil {
+		l.active = map[string]bool{}
+	}
+	l.active["run-active-mem"] = true
+	l.mu.Unlock()
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start)
+			 VALUES('run-live-pid', 'item-live', 'lane-1', 'codex', 'running', ?, 0, ?, ?)`,
+			l.cfg.Now().UnixMilli(), selfPID, selfStart,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at)
+			 VALUES('run-active-mem', 'item-active', 'lane-2', 'codex', 'running', ?, 0)`,
+			l.cfg.Now().UnixMilli(),
+		)
+		return err
+	})
+
+	reaped, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil)
+	if err != nil {
+		t.Fatalf("reapDeadAndExpired: %v", err)
+	}
+	if reaped {
+		t.Fatal("reapDeadAndExpired unexpectedly reaped live/active runs")
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		for _, id := range []string{"run-live-pid", "run-active-mem"} {
+			var state string
+			if err := r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, id).Scan(&state); err != nil {
+				return err
+			}
+			if state != run.StateRunning {
+				t.Fatalf("run %s state = %q, want %q", id, state, run.StateRunning)
+			}
+		}
+		return nil
+	})
+}
+
+// TestSettleRebasedBaseIgnoresAndRemovesStaleNonAncestorFile verifies item-request-83b3f41b75:
+// a stale rebased-base.json whose effective_base_sha is not an ancestor of the candidate/current
+// run's worktree HEAD is ignored and removed instead of re-faulting with settle-failed.
+func TestSettleRebasedBaseIgnoresAndRemovesStaleNonAncestorFile(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+
+	// Create an unrelated commit on a side branch that is NOT an ancestor of worktree HEAD.
+	runGit(t, f.root, "checkout", "-q", "-b", "side-stale", base)
+	writeForkFile(t, filepath.Join(f.root, "side.txt"), "side\n")
+	runGit(t, f.root, "add", "side.txt")
+	runGit(t, f.root, "commit", "-qm", "unrelated side commit")
+	staleSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+
+	runID := "run-item-a-a1"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: staleSHA,
+		RebasedFromHead:  base,
+		RebasedToHead:    staleSHA,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rebasedFrom, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC())
+	if err != nil {
+		t.Fatalf("settleRebasedBase returned error on stale non-ancestor file: %v", err)
+	}
+	if rebasedFrom != "" {
+		t.Fatalf("rebasedFrom = %q, want empty", rebasedFrom)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected stale %s to be removed, stat err = %v", rbPath, statErr)
+	}
+	if gotBase := l.laneFile("lane-1", BaseSHAFile); gotBase != base {
+		t.Fatalf("base_sha = %q, want unchanged %q", gotBase, base)
+	}
+
+	// Pre-existing settle-failed hold from a stale non-ancestor effective_base_sha is also cleared.
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed,
+		"settle: rebased-base.json effective_base_sha "+staleSHA+" is not an ancestor of HEAD"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, held := faults["item-a"]; held {
+			t.Fatalf("stale rebased-base settle-failed hold still active: %+v", f)
+		}
+		return nil
+	})
+}
+
+// TestSettleRebasedBaseScopedToCurrentRun verifies settleRebasedBase only consults
+// the current run's durable directory and ignores stale receipts in other runs' dirs.
+func TestSettleRebasedBaseScopedToCurrentRun(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+
+	oldDurable := run.DurableDir(laneDir, "run-item-a-old")
+	if err := os.MkdirAll(oldDurable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(oldDurable, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(oldPath, []byte(`{"staged_base_sha":"deadbeef","effective_base_sha":"deadbeef"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", "run-item-a-current", base, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBase for current run failed due to old run's file: %v", err)
+	}
+	if _, statErr := os.Stat(oldPath); statErr != nil {
+		t.Fatalf("old run's rebased-base.json was unexpectedly touched: %v", statErr)
+	}
+}
+
+// TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker verifies that an
+// interrupted run-unjudged run is automatically retried under the attempt circuit
+// breaker, while a wall-cut-short run stays held and repeated self-heals stop at
+// the circuit breaker ceiling.
+func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-interrupted", "item-walled")
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+
+	now := l.cfg.Now().UTC()
+	seedRun := func(itemID, runID, endCause string, at time.Time) {
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return applyTerminal(tx, run.Record{
+				RunID:        runID,
+				ItemID:       itemID,
+				LaneID:       "lane-1",
+				Backend:      "fixture",
+				State:        run.StateTimedOut,
+				EndCause:     endCause,
+				StartedAt:    at.Format(time.RFC3339),
+				FinishedAt:   at.Add(time.Second).Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{},
+			})
+		})
+	}
+
+	seedRun("item-interrupted", "run-int-1", run.EndLeaseReclaimed, now)
+	seedRun("item-walled", "run-wall-1", run.EndTimeLimit, now)
+
+	// Run a housekeeping planning pass: item-interrupted must self-heal into ActionRetry,
+	// while item-walled (cut short by a time wall, not interrupted) remains held run-unjudged.
+	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true)
+	if err != nil {
+		t.Fatalf("passPlansModeWithHousekeeping: %v", err)
+	}
+	byItem := map[string]Decision{}
+	for _, p := range plans {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem["item-interrupted"]; d.Action != ActionRetry {
+		t.Fatalf("item-interrupted decision = %+v, want ActionRetry", d)
+	}
+	if d := byItem["item-walled"]; d.Action != ActionHold || d.Reason != ReasonRunUnjudged {
+		t.Fatalf("item-walled decision = %+v, want hold/%s", d, ReasonRunUnjudged)
+	}
+
+	// Exhaust the remaining self-heal budget up to DefaultCircuitBreakerMaxFailedAttempts.
+	for i := 2; i <= runhistory.DefaultCircuitBreakerMaxFailedAttempts; i++ {
+		ts := now.Add(time.Duration(i*10) * time.Second)
+		seedRun("item-interrupted", "run-int-"+string(rune('0'+i)), run.EndLeaseReclaimed, ts)
+		plans, _, err = l.passPlansModeWithHousekeeping(ctx, ts.Add(2*time.Second), nil, true)
+		if err != nil {
+			t.Fatalf("pass %d: %v", i, err)
+		}
+		var got Decision
+		for _, p := range plans {
+			if p.decision.ItemID == "item-interrupted" {
+				got = p.decision
+			}
+		}
+		if got.Action != ActionRetry {
+			t.Fatalf("attempt %d decision = %+v, want ActionRetry within circuit breaker", i, got)
+		}
+	}
+
+	// Next interrupted run exceeds the circuit breaker ceiling and must NOT auto-retry.
+	overTS := now.Add(100 * time.Second)
+	seedRun("item-interrupted", "run-int-over", run.EndLeaseReclaimed, overTS)
+	plans, _, err = l.passPlansModeWithHousekeeping(ctx, overTS.Add(2*time.Second), nil, true)
+	if err != nil {
+		t.Fatalf("over-ceiling pass: %v", err)
+	}
+	var overDec Decision
+	for _, p := range plans {
+		if p.decision.ItemID == "item-interrupted" {
+			overDec = p.decision
+		}
+	}
+	if overDec.Action != ActionHold {
+		t.Fatalf("over-ceiling decision = %+v, want ActionHold (circuit breaker enforced)", overDec)
+	}
+}
+
+// TestSelfHealInterruptedRunLinkMissingAndRespectsCircuitBreaker verifies that an
+// interrupted run-link-missing run (failed-to-start or orphaned exited run with no
+// refusal/landing/verdict) is automatically retried, while a normal unlinked exit
+// stays held.
+func TestSelfHealInterruptedRunLinkMissingAndRespectsCircuitBreaker(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-fts", "item-normal")
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+
+	now := l.cfg.Now().UTC()
+	zero := 0
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID:        "run-fts-1",
+			ItemID:       "item-fts",
+			LaneID:       "lane-1",
+			Backend:      "fixture",
+			State:        run.StateFailedToStart,
+			EndCause:     run.EndFailedToStart,
+			StartedAt:    now.Format(time.RFC3339),
+			FinishedAt:   now.Add(time.Second).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		return applyTerminal(tx, run.Record{
+			RunID:        "run-normal-1",
+			ItemID:       "item-normal",
+			LaneID:       "lane-2",
+			Backend:      "fixture",
+			State:        run.StateExited,
+			ExitCode:     &zero,
+			EndCause:     run.EndNormalExit,
+			StartedAt:    now.Format(time.RFC3339),
+			FinishedAt:   now.Add(time.Second).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		})
+	})
+
+	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true)
+	if err != nil {
+		t.Fatalf("passPlansModeWithHousekeeping: %v", err)
+	}
+	byItem := map[string]Decision{}
+	for _, p := range plans {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem["item-fts"]; d.Action != ActionRetry {
+		t.Fatalf("item-fts decision = %+v, want ActionRetry", d)
+	}
+	if d := byItem["item-normal"]; d.Action != ActionHold || d.Reason == "" {
+		t.Fatalf("item-normal decision = %+v, want ActionHold (run-link-missing)", d)
+	}
+}
+
+// TestSelfHealClearsPreUpgradeInfraSettleFailedOnBuildHashChange verifies that infra
+// settle-failed faults stay held under the same binary build hash, are cleared
+// automatically when the tillr-drain binary build hash changes, and non-infra
+// boundary-violation settle-failed faults are preserved across upgrades.
+func TestSelfHealClearsPreUpgradeInfraSettleFailedOnBuildHashChange(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-infra", "item-boundary")
+	l.build = BuildStamp{Revision: "rev-old", Digest: "digest-old"}
+
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-infra", RunID: "run-1", LaneID: "lane-1"}, ReasonSettleFailed, "settle: transient infra failure"); err != nil {
+		t.Fatalf("holdItemFault infra: %v", err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-boundary", RunID: "run-2", LaneID: "lane-2"}, ReasonSettleFailed, "node verify violated its read_only worktree boundary twice"); err != nil {
+		t.Fatalf("holdItemFault boundary: %v", err)
+	}
+
+	// Same build hash: neither fault is cleared.
+	if err := l.releasePreUpgradeSettleFaults(ctx); err != nil {
+		t.Fatalf("releasePreUpgradeSettleFaults same build: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-infra"]; !ok {
+			t.Fatal("item-infra settle-failed fault was unexpectedly cleared on the same build hash")
+		}
+		if _, ok := faults["item-boundary"]; !ok {
+			t.Fatal("item-boundary settle-failed fault was unexpectedly cleared on the same build hash")
+		}
+		return nil
+	})
+
+	// Upgraded binary build hash: infra settle-failed is cleared, non-infra stays held.
+	l.build = BuildStamp{Revision: "rev-new", Digest: "digest-new"}
+	if err := l.releasePreUpgradeSettleFaults(ctx); err != nil {
+		t.Fatalf("releasePreUpgradeSettleFaults upgraded build: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-infra"]; ok {
+			t.Fatalf("item-infra pre-upgrade settle-failed fault was not cleared: %+v", f)
+		}
+		if _, ok := faults["item-boundary"]; !ok {
+			t.Fatal("item-boundary non-infra settle-failed fault was unexpectedly cleared on upgrade")
+		}
+		return nil
+	})
+}

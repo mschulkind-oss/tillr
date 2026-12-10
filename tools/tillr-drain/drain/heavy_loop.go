@@ -1520,6 +1520,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
 			return err
 		}
+		if err := l.releasePreUpgradeSettleFaults(ctx); err != nil {
+			return err
+		}
 		if err := l.releaseCallAlreadyAnsweredSettleFaults(ctx); err != nil {
 			return err
 		}

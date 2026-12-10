@@ -1692,6 +1692,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		if err != nil {
 			return err
 		}
+		deadOrphans, err := l.gatherDeadOrphanedRuns(ctx, s, ev)
+		if err != nil {
+			return err
+		}
 		defer func() {
 			for _, line := range *ev.Reclaimed {
 				l.reportf("%s", line)
@@ -1710,6 +1714,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err := l.reapDeadLoopRuns(ctx, tx, at, ev); err != nil {
 				return err
 			}
+			reapedOrphanRows, err := l.reapDeadOrphanedRunsTx(ctx, tx, at, deadOrphans)
+			if err != nil {
+				return err
+			}
 			released, err := reapAllowedExpiredLeases(ctx, tx, at, ev.ReleaseFailed)
 			if err != nil {
 				return err
@@ -1717,7 +1725,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err := tx.QueryRow("SELECT COALESCE(MAX(seq), 0) FROM events").Scan(&after); err != nil {
 				return err
 			}
-			reapedAny = len(released) > 0 || after != before
+			reapedAny = len(released) > 0 || reapedOrphanRows > 0 || after != before
 			if reapedAny && nextGeneration == "" {
 				nextGeneration, err = allocateGeneration(tx)
 			}

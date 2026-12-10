@@ -377,7 +377,10 @@ func (l *Loop) refreshLanesTrunkOverlapWithData(ctx context.Context, mainSHA, gr
 		}
 		if row.runID != "" {
 			if rb, ok, rbErr := trunkgreen.ReadRebasedBase(run.DurableDir(laneDir, row.runID)); rbErr == nil && ok && strings.TrimSpace(rb.EffectiveBaseSHA) != "" {
-				baseSHA = strings.TrimSpace(rb.EffectiveBaseSHA)
+				eff := strings.TrimSpace(rb.EffectiveBaseSHA)
+				if l.isCommitAncestor(ctx, worktree, eff, "HEAD") {
+					baseSHA = eff
+				}
 			}
 		}
 		if baseSHA == "" {
@@ -586,9 +589,22 @@ type baseAdvancedEvent struct {
 	Reconciled       bool   `json:"reconciled,omitempty"`
 }
 
+func (l *Loop) isCommitAncestor(ctx context.Context, dir, ancestor, descendant string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(ancestor) == "" || strings.TrimSpace(descendant) == "" {
+		return false
+	}
+	_, err := l.git(ctx, dir, "merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil
+}
+
 // settleRebasedBase verifies <durableDir>/rebased-base.json against <lane>/trunk-green.json
 // and refs/heads/main, advances BaseSHAFile and ItemBaseSHAFile, and appends a
 // drain.base-advanced event when the base moved.
+//
+// Lookup is scoped to runID's durable directory. A stale rebased-base.json whose
+// effective_base_sha (or effective_node_base_sha) is not an ancestor of the
+// candidate/current run's worktree HEAD is ignored and removed instead of failing
+// settlement with settle-failed across clear-fault.
 func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
@@ -599,6 +615,23 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 	runDir := ""
 	if l.cfg.Root != "" {
 		runDir = RunDir(l.cfg.Root, runID)
+	}
+	if rb, ok, err := trunkgreen.ReadRebasedBase(durableDir); err == nil && ok {
+		if _, statErr := os.Stat(worktree); statErr == nil {
+			eff := strings.TrimSpace(rb.EffectiveBaseSHA)
+			nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
+			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
+			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if staleEff || staleNodeEff {
+				_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
+				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): effective_base_sha %s is not an ancestor of HEAD\n",
+					trunkgreen.RebasedBaseFile, itemID, runID, lane, eff)
+				return "", nil
+			}
+		}
 	}
 	res, err := trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
 	if err != nil {

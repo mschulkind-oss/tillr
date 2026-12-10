@@ -1162,6 +1162,12 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if err := l.releaseCountedVerifyHolds(ctx, s); err != nil {
 			return nil, nil, err
 		}
+		if err := l.releasePreUpgradeSettleFaults(ctx); err != nil {
+			return nil, nil, err
+		}
+		if _, err := l.selfHealInterruptedRuns(ctx, s, at); err != nil {
+			return nil, nil, err
+		}
 	}
 	if !l.isRestartReplaced() {
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {

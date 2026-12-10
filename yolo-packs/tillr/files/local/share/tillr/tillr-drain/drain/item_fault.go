@@ -121,7 +121,7 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 			return seq, nil
 		}
 	}
-	body, err := json.Marshal(f)
+	body, err := l.marshalItemFaultPayload(f)
 	if err != nil {
 		return 0, err
 	}

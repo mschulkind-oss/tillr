@@ -507,8 +507,13 @@ func deliveryAlreadyRecordedDetail(f ItemFault) bool {
 }
 
 func rebasedBaseStagedAncestorDetail(detail string) bool {
-	return strings.Contains(detail, trunkgreen.RebasedBaseFile+" staged_base_sha ") &&
-		strings.Contains(detail, " is not an ancestor of effective_base_sha ")
+	if strings.Contains(detail, trunkgreen.RebasedBaseFile+" staged_base_sha ") &&
+		strings.Contains(detail, " is not an ancestor of effective_base_sha ") {
+		return true
+	}
+	return (strings.Contains(detail, trunkgreen.RebasedBaseFile+" effective_base_sha ") ||
+		strings.Contains(detail, trunkgreen.RebasedBaseFile+" effective_node_base_sha ")) &&
+		(strings.Contains(detail, " is not an ancestor of HEAD") || strings.Contains(detail, " is not a valid commit"))
 }
 
 func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
