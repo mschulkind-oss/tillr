@@ -500,3 +500,136 @@ func TestRepoGateLauncherRetriesExecOnTransientETXTBSY(t *testing.T) {
 		t.Fatalf("fifo wait: %v", closeErr)
 	}
 }
+
+func TestRepoGateLauncherDocumentsFastPath(t *testing.T) {
+	t.Parallel()
+	root, _ := loadTestContext(t)
+	script, err := os.ReadFile(filepath.Join(root, "tools", "gate", "repo-gate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	gateDir := filepath.Join(repo, "tools", "gate")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(gateDir, "repo-gate")
+	marker := filepath.Join(dir, "invoked.txt")
+	mainSrc := `package main
+
+import (
+	"os"
+	"strings"
+)
+
+func main() {
+	if p := os.Getenv("TEST_MARKER"); p != "" {
+		_ = os.WriteFile(p, []byte(strings.Join(os.Args[1:], " ")), 0o644)
+	}
+}
+`
+	for path, body := range map[string]string{
+		launcher:                          string(script),
+		filepath.Join(gateDir, "go.mod"):  "module fixture\n\ngo 1.21\n",
+		filepath.Join(gateDir, "main.go"): mainSrc,
+		filepath.Join(repo, "init.txt"):   "init\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gitRun := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitRun("init", "-q")
+	gitRun("config", "user.name", "Fixture")
+	gitRun("config", "user.email", "fixture@example.invalid")
+	gitRun("add", ".")
+	gitRun("commit", "-qm", "init")
+	base := gitRun("rev-parse", "HEAD")
+
+	cache := filepath.Join(dir, "cache")
+	goCache := os.Getenv("GOCACHE")
+	if goCache == "" {
+		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+			goCache = strings.TrimSpace(string(out))
+		}
+	}
+	runLauncher := func(args ...string) bool {
+		t.Helper()
+		_ = os.Remove(marker)
+		cmd := exec.Command(launcher, args...)
+		cmd.Dir = repo
+		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir, "TEST_MARKER="+marker)
+		if goCache != "" {
+			env = append(env, "GOCACHE="+goCache)
+		}
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("launcher %v: %v\n%s", args, err, out)
+		}
+		_, statErr := os.Stat(marker)
+		return statErr == nil
+	}
+
+	// Non-doc change: short-circuits without invoking the Go binary.
+	if err := os.WriteFile(filepath.Join(repo, "code.txt"), []byte("code\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "code.txt")
+	gitRun("commit", "-qm", "non-doc")
+	nonDocHead := gitRun("rev-parse", "HEAD")
+	if runLauncher("documents", base, nonDocHead) {
+		t.Fatal("non-doc change invoked Go binary; expected fast-path exit 0")
+	}
+
+	// Root-level Markdown change: must invoke the Go binary.
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Agents\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "AGENTS.md")
+	gitRun("commit", "-qm", "root-md")
+	rootMDHead := gitRun("rev-parse", "HEAD")
+	if !runLauncher("documents", nonDocHead, rootMDHead) {
+		t.Fatal("root-level .md change bypassed Go binary")
+	}
+
+	// Nested Markdown change: must invoke the Go binary.
+	if err := os.MkdirAll(filepath.Join(repo, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "design", "note.md"), []byte("# Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "docs/design/note.md")
+	gitRun("commit", "-qm", "nested-md")
+	nestedMDHead := gitRun("rev-parse", "HEAD")
+	if !runLauncher("documents", rootMDHead, nestedMDHead) {
+		t.Fatal("nested .md change bypassed Go binary")
+	}
+
+	// Backlog change: must invoke the Go binary.
+	if err := os.WriteFile(filepath.Join(gateDir, "unrouted-questions-backlog.json"), []byte("[]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "tools/gate/unrouted-questions-backlog.json")
+	gitRun("commit", "-qm", "backlog")
+	backlogHead := gitRun("rev-parse", "HEAD")
+	if !runLauncher("documents", nestedMDHead, backlogHead) {
+		t.Fatal("backlog change bypassed Go binary")
+	}
+
+	// Non-ancestor range: must fall through to the Go binary.
+	if !runLauncher("documents", backlogHead, base) {
+		t.Fatal("non-ancestor range bypassed Go binary")
+	}
+}

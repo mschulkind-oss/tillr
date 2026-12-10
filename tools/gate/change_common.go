@@ -584,14 +584,39 @@ func namedInputs(text, docPath string, entries map[string]treeEntry) (map[string
 	return named, absent
 }
 
+func matchesWantedPath(wanted map[string]bool, p string) bool {
+	if wanted[p] || wanted["."] || wanted[""] {
+		return true
+	}
+	for d := path.Dir(p); d != "." && d != ""; d = path.Dir(d) {
+		if wanted[d] {
+			return true
+		}
+	}
+	return false
+}
+
 func trackedChanges(root string, paths []string) (map[string]bool, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	sort.Strings(paths)
-	args := []string{"status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all", "--"}
-	for _, p := range paths {
-		args = append(args, ":(literal)"+p)
+	args := []string{"status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all"}
+	var wanted map[string]bool
+	if len(paths) <= 8 {
+		sort.Strings(paths)
+		args = append(args, "--")
+		for _, p := range paths {
+			args = append(args, ":(literal)"+p)
+		}
+	} else {
+		wanted = make(map[string]bool, len(paths))
+		for _, p := range paths {
+			trimmed := strings.TrimRight(p, "/")
+			if trimmed == "" {
+				trimmed = "."
+			}
+			wanted[trimmed] = true
+		}
 	}
 	status, err := gitRun(root, true, args...)
 	if err != nil {
@@ -600,7 +625,10 @@ func trackedChanges(root string, paths []string) (map[string]bool, error) {
 	changed := make(map[string]bool)
 	for _, entry := range strings.Split(status, "\x00") {
 		if len(entry) > 3 {
-			changed[entry[3:]] = true
+			p := entry[3:]
+			if wanted == nil || matchesWantedPath(wanted, p) {
+				changed[p] = true
+			}
 		}
 	}
 	return changed, nil

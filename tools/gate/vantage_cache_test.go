@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -218,5 +219,49 @@ func TestRenderDocumentsDoesNotWriteCacheWithoutReportVersion(t *testing.T) {
 				t.Fatalf("expected no cache file for %s, got %v", tc.name, matches)
 			}
 		})
+	}
+}
+
+func TestTrackedChangesLargeWatchSet(t *testing.T) {
+	t.Parallel()
+	f := newChangeFixture(t, false)
+	var watched []string
+	for i := range 12 {
+		rel := filepath.ToSlash(filepath.Join("docs", "design", "doc-"+strconv.Itoa(i)+".md"))
+		writeFixtureFile(t, f.repo, rel, "# Doc\n")
+		watched = append(watched, rel)
+	}
+	writeFixtureFile(t, f.repo, "watched-dir/sub/file.go", "package sub\n")
+	watched = append(watched, "watched-dir")
+	writeFixtureFile(t, f.repo, "unrelated.txt", "clean\n")
+	f.commit()
+
+	// Modify one watched file, one file under a watched directory, and one unwatched file on disk.
+	writeFixtureFile(t, f.repo, watched[3], "# Modified\n")
+	writeFixtureFile(t, f.repo, "watched-dir/sub/file.go", "package sub // dirty\n")
+	writeFixtureFile(t, f.repo, "unrelated.txt", "dirty\n")
+
+	changed, err := trackedChanges(f.repo, watched)
+	if err != nil {
+		t.Fatalf("trackedChanges: %v", err)
+	}
+	if len(changed) != 2 || !changed[watched[3]] || !changed["watched-dir/sub/file.go"] {
+		t.Fatalf("trackedChanges = %v, want %s and watched-dir/sub/file.go", changed, watched[3])
+	}
+}
+
+func TestPrepareRoadmapSectionsSplitsWithUnroutedConfig(t *testing.T) {
+	t.Parallel()
+	f := newChangeFixture(t, false)
+	writeFixtureFile(t, f.repo, ".vantage.toml", "[check.rules]\n\"planning/unrouted\" = \"error\"\n")
+	f.roadmap("---\ntitle: \"Roadmap\"\n---\n\n# Roadmap\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n")
+
+	paths, locations, temporary, err := prepareRoadmapSections(f.repo, "HEAD", []string{roadmapPath}, map[string]string{}, map[string][]string{}, nil)
+	defer cleanupRoadmapSections(temporary)
+	if err != nil {
+		t.Fatalf("prepareRoadmapSections: %v", err)
+	}
+	if len(paths) < 2 || len(locations) < 2 {
+		t.Fatalf("expected roadmap to split into sections despite unrouted config, got paths=%v locations=%v", paths, locations)
 	}
 }

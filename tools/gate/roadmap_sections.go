@@ -145,6 +145,10 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 	}
 	text := string(rawText)
 	header, sections, ok := splitRoadmapSections(text)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "documents: roadmap uses cross-section markup or unrouted planning; checking the full file")
+		return paths, locations, temporary, nil
+	}
 
 	entries := preloadedEntries
 	if entries == nil {
@@ -159,23 +163,6 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 		if documentConfigNames[path.Base(p)] {
 			configs[p] = e.obj
 		}
-	}
-	unrouted := false
-	for p, obj := range configs {
-		if strings.HasSuffix(p, ".toml") {
-			content, err := gitRun(root, true, "cat-file", "blob", obj)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if strings.Contains(content, "unrouted") {
-				unrouted = true
-				break
-			}
-		}
-	}
-	if !ok || unrouted {
-		fmt.Fprintln(os.Stderr, "documents: roadmap uses cross-section markup or unrouted planning; checking the full file")
-		return paths, locations, temporary, nil
 	}
 
 	code := make(map[string]string, len(documentCheckFiles))
