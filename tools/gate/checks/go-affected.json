@@ -4,7 +4,7 @@
   "command": [
     "sh",
     "-c",
-    "exec go run -C tools/tillr-gate . go-affected --root \"$PWD\" --base \"$1\" --head \"$2\" --shared-verdicts --landlock",
+    "if command -v tillr-gate >/dev/null 2>&1; then exec tillr-gate go-affected --root \"$PWD\" --base \"$1\" --head \"$2\" --shared-verdicts --landlock; else exec go run -C tools/tillr-gate . go-affected --root \"$PWD\" --base \"$1\" --head \"$2\" --shared-verdicts --landlock; fi",
     "go-affected"
   ],
   "scope": "change",

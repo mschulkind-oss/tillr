@@ -1024,8 +1024,6 @@ func drainTestsIn(t *testing.T, root string, files ...string) []string {
 }
 
 func TestOverBudgetPackageRunsTargetedTestsPreMerge(t *testing.T) {
-	root := repoRoot(t)
-	graph := getRootGraph(t)
 	byImportPath := func(sel *goaffected.Selection) map[string]goaffected.SelectedPackage {
 		m := make(map[string]goaffected.SelectedPackage, len(sel.Selected))
 		for _, sp := range sel.Selected {
@@ -1033,6 +1031,83 @@ func TestOverBudgetPackageRunsTargetedTestsPreMerge(t *testing.T) {
 		}
 		return m
 	}
+
+	// Synthetic repo with an over-budget (non-post-merge) package verifies targeted
+	// pre-merge test selection on changed files and paired <stem>_test.go files.
+	synRoot := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(synRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("config/tillr/gate-policy.json", `{
+  "test_budgets": {
+    "pre_gate_budget_ms": 120000,
+    "post_merge_packages": []
+  }
+}`)
+	writeFile("tools/go-test-durations.json", `{
+  "example.com/tillr-heavy/heavy": {"TestLoopA": 80.0, "TestLoopB": 60.0, "TestBlocked": 50.0}
+}`)
+	writeFile("tools/gate/go-test-edges.json", `{}`)
+	writeFile("tools/tillr-heavy/go.mod", "module example.com/tillr-heavy\n\ngo 1.24\n")
+	writeFile("tools/tillr-heavy/heavy/loop.go", "package heavy\n")
+	writeFile("tools/tillr-heavy/heavy/loop_test.go", "package heavy\nimport \"testing\"\nfunc TestLoopA(t *testing.T) {}\nfunc TestLoopB(t *testing.T) {}\n")
+	writeFile("tools/tillr-heavy/heavy/blocked_test.go", "package heavy\nimport \"testing\"\nfunc TestBlocked(t *testing.T) {}\n")
+	writeFile("tools/tillr-heavy/heavy/unpaired.go", "package heavy\n")
+	writeFile("tools/tillr-other/go.mod", "module example.com/tillr-other\n\ngo 1.24\n")
+	writeFile("tools/tillr-other/other.go", "package other\n")
+
+	const heavyPkg = "example.com/tillr-heavy/heavy"
+	wantSyn := []string{"TestLoopA", "TestLoopB"}
+	selSyn := func(changed ...string) *goaffected.Selection {
+		t.Helper()
+		s, err := goaffected.SelectAffectedPackages(synRoot, changed, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("SelectAffectedPackages(%v): %v", changed, err)
+		}
+		return s
+	}
+
+	// A changed test file selects only its own tests.
+	got, ok := byImportPath(selSyn("tools/tillr-heavy/heavy/loop_test.go"))[heavyPkg]
+	if !ok || !sameStringSet(got.SelectedTests, wantSyn) {
+		t.Fatalf("changed loop_test.go: got %+v, want %v", got, wantSyn)
+	}
+
+	// A changed source selects the tests of its paired <stem>_test.go only.
+	got, ok = byImportPath(selSyn("tools/tillr-heavy/heavy/loop.go"))[heavyPkg]
+	if !ok || !sameStringSet(got.SelectedTests, wantSyn) {
+		t.Fatalf("changed loop.go: got %+v, want %v", got, wantSyn)
+	}
+	if slices.Contains(got.SelectedTests, "TestBlocked") {
+		t.Fatalf("unrelated test TestBlocked selected pre-merge")
+	}
+
+	// A changed source with no paired test file stays deferred to post-merge.
+	sSyn := selSyn("tools/tillr-heavy/heavy/unpaired.go")
+	if sp, ok := byImportPath(sSyn)[heavyPkg]; ok {
+		t.Fatalf("unpaired.go has no paired tests; expected heavy deferred, got %+v", sp)
+	}
+	if !slices.Contains(sSyn.DeferredOverBudget, heavyPkg) {
+		t.Fatalf("expected %s in DeferredOverBudget, got %v", heavyPkg, sSyn.DeferredOverBudget)
+	}
+
+	// An unchanged over-budget package stays skipped.
+	sSyn = selSyn("tools/tillr-other/other.go")
+	if sp, ok := byImportPath(sSyn)[heavyPkg]; ok {
+		t.Fatalf("heavy selected though unchanged: %+v", sp)
+	}
+
+	// In the actual repository, tillr-drain/drain is explicitly listed in post_merge_packages
+	// so even direct edits stay deferred to post-merge proofs.
+	root := repoRoot(t)
+	graph := getRootGraph(t)
 	sel := func(changed ...string) *goaffected.Selection {
 		t.Helper()
 		s, err := goaffected.SelectAffectedPackages(root, changed, nil, graph, nil)
@@ -1041,39 +1116,22 @@ func TestOverBudgetPackageRunsTargetedTestsPreMerge(t *testing.T) {
 		}
 		return s
 	}
-	want := drainTestsIn(t, root, "loop_test.go")
-	if len(want) == 0 {
-		t.Fatal("fixture: loop_test.go declares no tests")
-	}
-
-	// A changed test file selects only its own tests.
-	got, ok := byImportPath(sel("tools/tillr-drain/drain/loop_test.go"))[drainPkg]
-	if !ok || !sameStringSet(got.SelectedTests, want) {
-		t.Fatalf("changed loop_test.go: got %+v, want exactly %d tests of loop_test.go", got, len(want))
-	}
-
-	// A changed source selects the tests of its paired <stem>_test.go only.
-	got, ok = byImportPath(sel("tools/tillr-drain/drain/loop.go"))[drainPkg]
-	if !ok || !sameStringSet(got.SelectedTests, want) {
-		t.Fatalf("changed loop.go: got %+v, want exactly the tests of loop_test.go", got)
-	}
-	for _, name := range drainTestsIn(t, root, "blocked_test.go") {
-		if slices.Contains(got.SelectedTests, name) && !slices.Contains(want, name) {
-			t.Fatalf("unrelated test %s selected pre-merge", name)
+	for _, changed := range []string{
+		"tools/tillr-drain/drain/loop_test.go",
+		"tools/tillr-drain/drain/loop.go",
+		"tools/tillr-drain/drain/already_on_trunk.go",
+	} {
+		s := sel(changed)
+		if sp, ok := byImportPath(s)[drainPkg]; ok {
+			t.Fatalf("%s: expected post-merge drain deferred, got %+v", changed, sp)
+		}
+		if !slices.Contains(s.DeferredPostMerge, drainPkg) {
+			t.Fatalf("%s: expected %s in DeferredPostMerge, got %v", changed, drainPkg, s.DeferredPostMerge)
 		}
 	}
 
-	// A changed source with no paired test file stays deferred to post-merge.
-	s := sel("tools/tillr-drain/drain/already_on_trunk.go")
-	if sp, ok := byImportPath(s)[drainPkg]; ok {
-		t.Fatalf("already_on_trunk.go has no paired tests; expected drain deferred, got %+v", sp)
-	}
-	if !slices.Contains(s.DeferredOverBudget, drainPkg) {
-		t.Fatalf("expected %s in DeferredOverBudget, got %v", drainPkg, s.DeferredOverBudget)
-	}
-
 	// An unchanged deferred package stays skipped.
-	s = sel("tools/tillr-gate/goaffected/select.go")
+	s := sel("tools/tillr-gate/goaffected/select.go")
 	if _, ok := byImportPath(s)[drainPkg]; ok {
 		t.Fatalf("drain selected though unchanged: %+v", byImportPath(s)[drainPkg])
 	}
@@ -1592,9 +1650,12 @@ func TestCheckDeclarationsCoverSelectionInputs(t *testing.T) {
 	if len(decl.Command) < 3 || decl.Command[0] != "sh" || decl.Command[1] != "-c" {
 		t.Fatalf("unexpected command: %v", decl.Command)
 	}
+	prefersPrebuilt := strings.Contains(decl.Command[2], "command -v tillr-gate") &&
+		strings.Contains(decl.Command[2], "exec tillr-gate go-affected")
 	isGoRun := strings.Contains(decl.Command[2], "go run -C tools/tillr-gate . go-affected") &&
 		strings.Contains(decl.Command[2], `--root "$PWD"`)
-	if !isGoRun ||
+	if !prefersPrebuilt ||
+		!isGoRun ||
 		!strings.Contains(decl.Command[2], `--base "$1"`) ||
 		!strings.Contains(decl.Command[2], `--head "$2"`) ||
 		strings.Contains(decl.Command[2], "--drop-module") {

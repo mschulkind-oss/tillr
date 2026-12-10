@@ -15,6 +15,7 @@
   "test_budgets": {
     "pre_gate_budget_ms": 120000,
     "post_merge_packages": [
+      "github.com/mschulkind-oss/tillr-drain/drain",
       "github.com/mschulkind-oss/tillr/scenario"
     ],
     "top_slowest_tests": 10,

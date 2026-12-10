@@ -54,8 +54,8 @@ func TestResolveDeferredPackagesPreGateBudgetAndRepo(t *testing.T) {
 	if !repoDef["github.com/mschulkind-oss/tillr/scenario"] || !repoPost["github.com/mschulkind-oss/tillr/scenario"] {
 		t.Fatalf("repo scenario should be post-merge: def=%v post=%v", repoDef, repoPost)
 	}
-	if !repoDef["github.com/mschulkind-oss/tillr-drain/drain"] || !repoOver["github.com/mschulkind-oss/tillr-drain/drain"] {
-		t.Fatalf("repo tillr-drain/drain should be over-budget: def=%v over=%v", repoDef, repoOver)
+	if !repoDef["github.com/mschulkind-oss/tillr-drain/drain"] || !repoPost["github.com/mschulkind-oss/tillr-drain/drain"] || repoOver["github.com/mschulkind-oss/tillr-drain/drain"] {
+		t.Fatalf("repo tillr-drain/drain should be post-merge: def=%v post=%v over=%v", repoDef, repoPost, repoOver)
 	}
 	for _, wantPreMerge := range []string{
 		"github.com/mschulkind-oss/tillr-gate",
