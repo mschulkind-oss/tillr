@@ -169,6 +169,9 @@ func conflictReturnRecorded(t *testing.T, l *Loop, itemID string) bool {
 // squash no longer applies has its gate stopped immediately and goes to conflict
 // repair, while a disjoint sibling's gate keeps running and lands.
 func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	items := []string{"item-winner", "item-loser", "item-disjoint"}
 	lanes := []string{"lane-1", "lane-2", "lane-3"}

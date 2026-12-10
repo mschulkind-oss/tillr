@@ -28,6 +28,9 @@ func fixtureRead(t *testing.T, f refusalLoopFixture, read func(*store.Reader) er
 }
 
 func TestAutomaticCommentsOff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	f, l, _ := commentFixture(t, "")
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

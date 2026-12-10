@@ -11,6 +11,9 @@ import (
 )
 
 func TestJudgeMalformedBlockerDoesNotChangeDisposition(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, payload := range []string{"", "null", `"owner"`, `{}`, `{"waiter":"nobody"}`, `{"waiter":"item:missing"}`} {
 		t.Run(payload, func(t *testing.T) {
 			f, l, s := judgeRouteFixture(t, "pass")

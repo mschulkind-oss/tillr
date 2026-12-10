@@ -564,6 +564,9 @@ func TestCommentBriefCarriesWholeThread(t *testing.T) {
 }
 
 func TestCommentRefusedAndAnswerOnly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, mode := range []string{"refused", "answered", "missing", "foreign", "failed", "no-round", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, steps := commentFixture(t, mode)

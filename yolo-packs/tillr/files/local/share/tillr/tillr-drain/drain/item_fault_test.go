@@ -45,6 +45,9 @@ func (s *faultSteps) Sync(context.Context) (SyncOutcome, error) {
 // Every fault has a sibling that reaches a landing in the same loop, not merely
 // another hold in a pure plan. Candidates are persisted before restart.
 func TestItemFaultHoldsOnlyItsItem(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, fault := range []string{"gate", "boundary", "candidate", "sync", "mirror", "internal", "delivery"} {
 		t.Run(fault, func(t *testing.T) {
 			f, l := passFixture(t, "item-a", "item-b")

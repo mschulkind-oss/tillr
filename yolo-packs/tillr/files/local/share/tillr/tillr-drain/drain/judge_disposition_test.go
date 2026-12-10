@@ -88,6 +88,9 @@ func TestJudgeDefectiveRefusals(t *testing.T) {
 }
 
 func TestJudgeFailingDispositions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	cases := []struct {
 		name     string

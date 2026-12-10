@@ -283,6 +283,9 @@ func (s *proposalSteps) Run(ctx context.Context, req run.Request) (run.Record, s
 }
 
 func TestProposalLoopOrderCompletedOutputsAndRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, mode := range []string{"accepted", "none", "refused", "not allowed"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, base := workflowLoopFixture(t, "")

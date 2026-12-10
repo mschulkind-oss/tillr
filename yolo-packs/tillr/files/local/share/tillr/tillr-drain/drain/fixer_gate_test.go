@@ -150,6 +150,9 @@ func fixerGateToolsDir(t *testing.T, repo string) string {
 }
 
 func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	ctx := context.Background()
 	repo, _ := repositoryFile(t, "tools/tillr-loop/go.mod")

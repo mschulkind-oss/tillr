@@ -246,6 +246,9 @@ func storeCount(t *testing.T, f refusalLoopFixture, query string, args ...any) i
 // graph and for one the planner expanded into pieces, and for a build session that resumes
 // and one that starts fresh on the candidate.
 func TestVerifyNotDoneRepairedByBuildStep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, tc := range []struct {
 		name             string
 		expanded, resume bool
@@ -437,6 +440,9 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 
 // A finding that says the plan was wrong starts the plan step again, as today.
 func TestVerifyPlanWrongFindingRunsPlanAgain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, reason := range []string{"plan-wrong: the pieces cannot cover c2", "  PLAN-Wrong: shout"} {
 		t.Run(strings.TrimSpace(reason)[:10], func(t *testing.T) {
 			l, s, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {

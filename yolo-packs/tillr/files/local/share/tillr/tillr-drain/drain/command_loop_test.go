@@ -122,6 +122,9 @@ exit 0
 }
 
 func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	// An exit-2 "fault" mode is not repeated here: the unopted exit-77 case below asserts the
 	// same command-fault hold, and "missing" and "wall" cover the two other fault causes.

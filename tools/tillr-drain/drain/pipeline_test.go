@@ -293,6 +293,9 @@ STREAM
 // claims: every step's input is a record a fixture can supply, every step's output is a
 // record the next face consumes, and the drain's dispatch is the link that starts it.
 func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	const now = "2026-11-10T00:00:00Z"
 	storePath := filepath.Join(scratch(t, "store"), "board.sqlite3")

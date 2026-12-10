@@ -272,6 +272,9 @@ func assertHookReceipt(t *testing.T, f loopFixture) {
 }
 
 func TestHookCompletionHoldsAndNegativeAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, tc := range []struct {
 		name, answer, want string
 		declined           bool

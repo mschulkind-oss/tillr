@@ -22,6 +22,9 @@ import (
 // cannot wait on the old loop's child, and must not report its own lease as a
 // shortage of lanes or launch a second worker in that lane.
 func TestWhyAfterRestartOverLiveResumedRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	dir := scratch(t, "resumed-report")
 	hold := filepath.Join(dir, "hold")
 	writeFile(t, hold, "hold\n")

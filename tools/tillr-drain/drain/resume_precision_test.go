@@ -54,6 +54,9 @@ func useContinuationProcess(steps *continuationSteps, bin string) {
 }
 
 func TestResumeDistinctSameSecondSegments(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	bin := continuationRunBin(t)
 	for _, mode := range []struct {
 		name    string
@@ -149,6 +152,9 @@ func assertContinuationAttempts(t *testing.T, f refusalLoopFixture, want int) {
 }
 
 func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	bin := continuationRunBin(t)
 	for _, mode := range []string{"current", "current-and-prior", "owner", "prior-still-orphaned"} {
 		t.Run(mode, func(t *testing.T) {

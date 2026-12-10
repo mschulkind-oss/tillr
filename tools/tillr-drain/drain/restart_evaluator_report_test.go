@@ -18,6 +18,9 @@ import (
 )
 
 func TestWhyAfterRestartOverLiveEvaluator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Run("first segment", func(t *testing.T) { whyAfterRestartOverLiveEvaluator(t, false) })
 	t.Run("resumed segment", func(t *testing.T) { whyAfterRestartOverLiveEvaluator(t, true) })
 }

@@ -131,6 +131,9 @@ func (s *outputSteps) Run(ctx context.Context, req run.Request) (run.Record, str
 	return rec, report, err
 }
 func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	for _, mode := range []string{"valid", "missing", "invalid", "duplicate", "nested-duplicate", "trailing", "directory", "symlink"} {
 		t.Run(mode, func(t *testing.T) {

@@ -460,6 +460,9 @@ depends-on:
 }
 
 func TestZeroOQTransitionEndToEndStandalone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	f := newRefusalLoopFixture(t, "item-req-standalone")
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
 		t.Fatal(err)

@@ -17,10 +17,16 @@ import (
 )
 
 func TestTenLanesLandWithoutWaitingOnEachOther(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	testLanesLandWithoutWaitingOnEachOther(t, 10)
 }
 
 func TestTwentyLanesLandWithoutWaitingOnEachOther(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	testLanesLandWithoutWaitingOnEachOther(t, 20)
 }
 

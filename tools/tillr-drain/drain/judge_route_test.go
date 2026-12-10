@@ -320,6 +320,9 @@ func checkQuotaRefusedJudge(t *testing.T, evaluator bool) {
 }
 
 func TestJudgeRouteBeforeGate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	for _, mode := range []string{"pass", "preflight", "not-done", "missing", "invalid", "dirty", "commit", "gate-fail", "land-fail", "mechanical"} {
 		t.Run(mode, func(t *testing.T) {

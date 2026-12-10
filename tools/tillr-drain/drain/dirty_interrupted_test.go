@@ -97,6 +97,9 @@ func (s *dirtyWorkflowContinuationSteps) Run(ctx context.Context, req run.Reques
 }
 
 func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Run("repeating_call", func(t *testing.T) {
 		f, l, restart := restartGraphFixture(t)
 		fixtureWrite(t, f, func(tx *store.Tx) error {

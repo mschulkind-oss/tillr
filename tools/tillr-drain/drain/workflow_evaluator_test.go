@@ -137,6 +137,9 @@ func TestWorkflowEvaluatorJudgeClassesValidation(t *testing.T) {
 }
 
 func TestWorkflowEvaluatorJudgeRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, mode := range []string{"pass", "mechanical", "not-done", "defective-mismatch"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, s := judgeRouteFixture(t, mode)
@@ -280,6 +283,9 @@ func TestWorkflowEvaluatorRefusesWriterRun(t *testing.T) {
 }
 
 func TestWorkflowEvaluatorBranchesAndAuthority(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, mode := range []string{"skipped", "expired", "writerless", "later-reader", "nested"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, s := judgeRouteFixture(t, "mechanical")

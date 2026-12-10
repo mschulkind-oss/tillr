@@ -25,6 +25,9 @@ import (
 )
 
 func TestLandingRollRecoversLostWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	for _, mode := range []string{"redispatch", "stop"} {
 		t.Run(mode, func(t *testing.T) {
 			testLandingRollLostWorker(t, mode)
@@ -37,10 +40,16 @@ func TestLandingRollKeepsLiveWorkerAndDispatchesFreeLane(t *testing.T) {
 }
 
 func TestLandingRollMigratesSchemaAndKeepsLiveWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	testLandingRollLostWorker(t, "schema")
 }
 
 func TestLandingRollWithFailedStoreMigrationAlarmsAndKeepsOldBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Run("store event", func(t *testing.T) { testLandingRollLostWorker(t, "schema-blocked") })
 	t.Run("store cannot log alarm", func(t *testing.T) { testLandingRollLostWorker(t, "schema-unlogged") })
 }

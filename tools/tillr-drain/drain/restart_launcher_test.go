@@ -70,6 +70,9 @@ func loopReadyForRestart(path string) bool {
 }
 
 func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlreadyCurrent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	home, env := renderedPack(t)
 	launcher := launcherPath(t, "tillr-drain")
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))

@@ -85,6 +85,9 @@ func loopFiles(t *testing.T, root string) map[string]string {
 const emptyPassRepeats = 10
 
 func TestRepeatedEmptyPassesWriteNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	f, l := passFixture(t, "item-a")
 	l.cfg.Steps = &recordingSteps{}
 	fixtureWrite(t, f, func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked); return err })

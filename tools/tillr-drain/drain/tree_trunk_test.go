@@ -74,6 +74,9 @@ func TestTreeCheckAcquittalHoldsOnTheFixerWithoutAConflict(t *testing.T) {
 }
 
 func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
 	t.Parallel()
 	// "landed" and "closed" take one release path, so each is paired with one check
 	// kind; the open fixer ("in-queue") keeps both.
