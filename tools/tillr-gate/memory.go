@@ -352,6 +352,7 @@ func openResultStore(root string) (resultStore, error) {
 		return resultStore{}, err
 	}
 	base := storage.ResolveGateCacheRoot(strings.TrimSpace(string(common)))
+	_, _ = storage.MaybePruneGateCache(base)
 	return resultStore{dir: filepath.Join(base, "results"), evidence: filepath.Join(base, "evidence")}, nil
 }
 func (store resultStore) read(key string) (*storedResult, *storedResult, error) {

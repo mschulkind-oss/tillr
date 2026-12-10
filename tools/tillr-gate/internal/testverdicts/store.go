@@ -68,7 +68,9 @@ func Open(root string) (*Store, error) {
 	if common == "" {
 		return nil, fmt.Errorf("empty git-common-dir for %s", root)
 	}
-	return &Store{dir: filepath.Join(storage.ResolveGateCacheRoot(common), "test-verdicts")}, nil
+	base := storage.ResolveGateCacheRoot(common)
+	_, _ = storage.MaybePruneGateCache(base)
+	return &Store{dir: filepath.Join(base, "test-verdicts")}, nil
 }
 
 // OpenDir returns a Store rooted at dir.
