@@ -445,8 +445,8 @@ func TestDocumentsRoadmapRemembersUnchangedSectionsButNotChangedHeadings(t *test
 	if code, out, errOut := f.check("documents", "", ""); code != 0 {
 		t.Fatalf("third: code=%d out=%s err=%s", code, out, errOut)
 	}
-	if got := len(f.renders()); got != 7 {
-		t.Fatalf("expected 7 renders, got %d", got)
+	if got := len(f.renders()); got != 5 {
+		t.Fatalf("expected 5 renders, got %d", got)
 	}
 	matches, _ := filepath.Glob(filepath.Join(f.repo, "docs", "tillr", ".gate-roadmap-*"))
 	if len(matches) != 0 {

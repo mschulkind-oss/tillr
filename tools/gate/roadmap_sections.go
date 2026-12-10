@@ -11,21 +11,23 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 const roadmapPath = "docs/tillr/roadmap.md"
 
 var (
-	nonCanonicalATXRe = regexp.MustCompile(`(?m)^ {1,3}#{1,6}(?:[ \t]|$)|^#{1,6}\t`)
-	h2HeadingRe       = regexp.MustCompile(`(?m)^## `)
-	setextRuleRe      = regexp.MustCompile(`^\s*-{3,}\s*$`)
-	htmlAnchorExactRe = regexp.MustCompile(`^<a id="[^"]+"></a>$`)
-	tillrCommentRe    = regexp.MustCompile(`^<!-- tillr:.* -->$`)
-	roadmapAnchorRe   = regexp.MustCompile(`(?m)^#{1,6} .*$|<a id="[^"]+"></a>`)
-	selfLineLinkRe    = regexp.MustCompile(`#L\d`)
-	fragmentLinkRe    = regexp.MustCompile(`(\]\(\s*<?)#`)
-	refDefRe          = regexp.MustCompile(`^\s*\[[^\]]+\]:`)
-	equalsRuleRe      = regexp.MustCompile(`^\s*={3,}\s*$`)
+	nonCanonicalATXRe    = regexp.MustCompile(`(?m)^ {1,3}#{1,6}(?:[ \t]|$)|^#{1,6}\t`)
+	h2HeadingRe          = regexp.MustCompile(`(?m)^## `)
+	setextRuleRe         = regexp.MustCompile(`^\s*-{3,}\s*$`)
+	htmlAnchorExactRe    = regexp.MustCompile(`^<a id="[^"]+"></a>$`)
+	tillrCommentRe       = regexp.MustCompile(`^<!-- tillr:.* -->$`)
+	roadmapAnchorRe      = regexp.MustCompile(`(?m)^#{1,6} .*$|<a id="[^"]+"></a>`)
+	selfLineLinkRe       = regexp.MustCompile(`#L\d`)
+	fragmentLinkRe       = regexp.MustCompile(`(\]\(\s*<?)#`)
+	selfFragmentTargetRe = regexp.MustCompile(`\]\(\s*<?(?:(?:[./]+)?roadmap\.md)?#([^\s)>]+)`)
+	refDefRe             = regexp.MustCompile(`^\s*\[[^\]]+\]:`)
+	equalsRuleRe         = regexp.MustCompile(`^\s*={3,}\s*$`)
 )
 
 type roadmapSection struct {
@@ -177,6 +179,7 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 	if anchors == nil {
 		anchors = []string{}
 	}
+	anchorIndex := buildRoadmapAnchorIndex(anchors)
 	var siblings []string
 	roadmapDir := path.Dir(roadmapPath)
 	for p := range entries {
@@ -209,13 +212,15 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 			"path":     roadmapPath,
 			"mode":     entries[roadmapPath].mode,
 			"header":   header,
-			"anchors":  anchors,
 			"configs":  configs,
 			"code":     code,
 			"siblings": siblings,
 			"body":     sec.body,
 			"named":    named,
 			"absent":   absentList,
+		}
+		if anchorKey, anchorVal := roadmapSectionAnchorScope(header+sec.body, anchors, anchorIndex); anchorKey != "" {
+			identity[anchorKey] = anchorVal
 		}
 		if selfLineLinkRe.MatchString(header + sec.body) {
 			identity["line_count"] = len(splitLines(text))
@@ -269,4 +274,65 @@ func cleanupRoadmapSections(temporary []string) {
 	for _, f := range temporary {
 		_ = os.Remove(f)
 	}
+}
+
+func githubHeadingSlug(heading string) string {
+	var b strings.Builder
+	b.Grow(len(heading))
+	for _, r := range strings.ToLower(heading) {
+		switch {
+		case unicode.IsLetter(r), unicode.IsNumber(r), r == '_', r == '-':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func buildRoadmapAnchorIndex(anchors []string) map[string][]string {
+	index := make(map[string][]string, len(anchors))
+	seen := make(map[string]int, len(anchors))
+	for _, a := range anchors {
+		if strings.HasPrefix(a, `<a id="`) && strings.HasSuffix(a, `"></a>`) {
+			id := strings.ToLower(a[len(`<a id="`) : len(a)-len(`"></a>`)])
+			if id != "" {
+				index[id] = append(index[id], a)
+			}
+			continue
+		}
+		heading := strings.TrimSpace(strings.TrimLeft(a, "#"))
+		slug := githubHeadingSlug(heading)
+		if slug == "" {
+			continue
+		}
+		if n := seen[slug]; n > 0 {
+			numbered := fmt.Sprintf("%s-%d", slug, n)
+			index[numbered] = append(index[numbered], a)
+		} else {
+			index[slug] = append(index[slug], a)
+		}
+		seen[slug]++
+	}
+	return index
+}
+
+func roadmapSectionAnchorScope(combined string, anchors []string, anchorIndex map[string][]string) (string, any) {
+	if strings.Contains(combined, "§") {
+		return "anchors", anchors
+	}
+	matches := selfFragmentTargetRe.FindAllStringSubmatch(combined, -1)
+	if len(matches) == 0 {
+		return "", nil
+	}
+	targets := make(map[string][]string, len(matches))
+	for _, m := range matches {
+		target := strings.ToLower(m[1])
+		matched := anchorIndex[target]
+		if len(matched) == 0 {
+			return "anchors", anchors
+		}
+		targets[target] = matched
+	}
+	return "anchor_targets", targets
 }
