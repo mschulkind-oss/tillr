@@ -23,11 +23,17 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
-// restartPoll is how often the server looks for a request. A request is a store fact, so
-// the poll is the whole of the wake-up.
+// restartPoll is how often `tillr-view restart --wait` polls for an answer.
 const restartPoll = 250 * time.Millisecond
+
+// restartWatchPoll is how often a running server checks for a new restart request.
+// Checks reuse the server's read-only store handle with an O(1) indexed MAX(seq) probe
+// so an idle server with zero clients never opens fresh SQLite connections or scans the
+// event log four times a second.
+const restartWatchPoll = 2 * time.Second
 
 // restartFace files one request for the observatory server and prints its id; with --wait
 // it prints the answer too.
@@ -99,10 +105,12 @@ type serving struct {
 	mu    sync.Mutex
 	http  *http.Server
 	fatal chan error
-	// handler, exec, and args are seams: the routes, syscall.Exec, and os.Args in production.
-	handler func() http.Handler
-	exec    func(string, []string, []string) error
-	args    []string
+	// handler, exec, args, and watchPoll are seams: the routes, syscall.Exec, os.Args, and
+	// restart watch cadence in production.
+	handler   func() http.Handler
+	exec      func(string, []string, []string) error
+	args      []string
+	watchPoll time.Duration
 	// reqMu guards reqs, the finite requests being served by any generation of the HTTP
 	// server: a refused restart reopens a new server, and the old one's requests still count.
 	reqMu sync.Mutex
@@ -187,7 +195,9 @@ func (sv *serving) reopen() error {
 func (sv *serving) run(ctx context.Context, listener net.Listener) int {
 	sv.fatal = make(chan error, 4)
 	sv.start(listener)
-	go sv.watch(ctx)
+	watchCtx, watchCancel := context.WithCancel(ctx)
+	defer watchCancel()
+	go sv.watch(watchCtx)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	select {
@@ -241,10 +251,20 @@ func (sv *serving) watch(ctx context.Context) {
 	if err := restart.PublishBuild(ctx, srv.storePath, restart.BuildFact{Role: restart.RoleView, Revision: build.Revision, Time: build.Time, Modified: build.Modified, Digest: build.Digest, Executable: build.Executable, PID: os.Getpid()}); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-view serve: publishing the running build: %v\n", err)
 	}
-	ticker := time.NewTicker(restartPoll)
+	pollInterval := sv.watchPoll
+	if pollInterval <= 0 {
+		pollInterval = restartWatchPoll
+	}
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-	for range ticker.C {
-		pending, err := rs.Pending(ctx)
+	lastReqSeq := int64(-1)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pending, err := srv.hasPendingRestart(ctx, rs, &lastReqSeq)
 		if err != nil || !pending {
 			continue
 		}
@@ -263,6 +283,42 @@ func (sv *serving) watch(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// hasPendingRestart checks whether a new restart request has arrived for this server using
+// the server's existing read-only store pool and an O(1) indexed MAX(seq) probe on
+// `drain.restart-requested`, avoiding repeated fresh SQLite opens and full restart-event
+// scans while idle. It falls back to rs.Pending only when the server has no open store handle.
+func (s *server) hasPendingRestart(ctx context.Context, rs *restart.Restarter, lastReqSeq *int64) (bool, error) {
+	st := s.currentStore()
+	if st == nil {
+		if rs == nil {
+			return false, nil
+		}
+		return rs.Pending(ctx)
+	}
+	var pending bool
+	err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var maxReqSeq int64
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind = ?`, restart.RequestKind).Scan(&maxReqSeq); err != nil {
+			return err
+		}
+		if *lastReqSeq >= 0 && maxReqSeq == *lastReqSeq {
+			return nil
+		}
+		s.restartWatchScans.Add(1)
+		state, err := restart.ReadState(r, restart.RoleView)
+		if err != nil {
+			return err
+		}
+		if len(state.Pending) == 0 {
+			*lastReqSeq = maxReqSeq
+			return nil
+		}
+		pending = true
+		return nil
+	})
+	return pending, err
 }
 
 // replace stops accepting, closes the live channel (browsers reconnect), waits for every

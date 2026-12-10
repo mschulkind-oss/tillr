@@ -144,18 +144,20 @@ type server struct {
 	// costs a second or more, and the push summary's git reads beside the snapshot's.
 	snapshotShare, controlRoomShare, waitingShare, roadmapShare, lanesShare, lanesStoreShare, passesShare, pushShare sharedAnswers
 	// Notification wake-hint subscription and fallback reconciliation (servews.go; D-SN5, D-SN6).
-	fallbackPoll     time.Duration
-	disconnectedPoll time.Duration
-	reconnectInitial time.Duration
-	reconnectMax     time.Duration
-	noNotify         bool
-	autoSpawnNotify  bool
-	notifyIdleExit   time.Duration
-	tillrFlag        string
-	notifySpawnMu    sync.Mutex
-	newWSTicker      func(time.Duration) wsTicker
-	wsSubscribed     atomic.Int32
-	wsPolls          atomic.Int64
+	fallbackPoll      time.Duration
+	disconnectedPoll  time.Duration
+	reconnectInitial  time.Duration
+	reconnectMax      time.Duration
+	noNotify          bool
+	autoSpawnNotify   bool
+	notifyIdleExit    time.Duration
+	tillrFlag         string
+	notifySpawnMu     sync.Mutex
+	newWSTicker       func(time.Duration) wsTicker
+	wsClients         atomic.Int32
+	wsSubscribed      atomic.Int32
+	wsPolls           atomic.Int64
+	restartWatchScans atomic.Int64
 	// now is the clock request handlers read; it defaults to time.Now and tests pin it
 	// so seeded sessions and deadlines do not age out when the host is slow.
 	now func() time.Time
@@ -422,6 +424,13 @@ func (s *server) openStore(ctx context.Context) {
 		return
 	}
 	s.store, s.schema, s.problem = r, version, nil
+}
+
+func (s *server) currentStore() *store.Store {
+	s.openMu.Lock()
+	st := s.store
+	s.openMu.Unlock()
+	return st
 }
 
 func (s *server) close() {
@@ -1284,11 +1293,28 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if allocErr == nil {
 		runs = append(runs, liveRuns(laneRows, runs, allocations)...)
 	}
-	dispatchedSeats, seatsErr := dispatchSeats(r)
-	if seatsErr == nil {
-		for i := range runs {
-			if runs[i].Seat == "" {
-				runs[i].Seat = dispatchedSeats[runs[i].RunID]
+	var missingSeatRunIDs []string
+	seenMissingSeat := map[string]bool{}
+	for i := range runs {
+		if runs[i].Seat == "" && runs[i].RunID != "" && !seenMissingSeat[runs[i].RunID] {
+			seenMissingSeat[runs[i].RunID] = true
+			missingSeatRunIDs = append(missingSeatRunIDs, runs[i].RunID)
+		}
+	}
+	for id, a := range allocations {
+		if a.Seat == "" && id != "" && !seenMissingSeat[id] {
+			seenMissingSeat[id] = true
+			missingSeatRunIDs = append(missingSeatRunIDs, id)
+		}
+	}
+	dispatchedSeats := map[string]string{}
+	if len(missingSeatRunIDs) > 0 {
+		if fetchedSeats, seatsErr := dispatchSeatsFor(r, missingSeatRunIDs); seatsErr == nil {
+			dispatchedSeats = fetchedSeats
+			for i := range runs {
+				if runs[i].Seat == "" {
+					runs[i].Seat = dispatchedSeats[runs[i].RunID]
+				}
 			}
 		}
 	}

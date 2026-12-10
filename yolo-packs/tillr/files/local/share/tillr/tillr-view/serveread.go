@@ -1506,7 +1506,7 @@ func readRunOrLiveIn(r *store.Reader, runID, loopDir string) (storeRun, bool, er
 	if err != nil {
 		return storeRun{}, false, nil
 	}
-	allocations, err := readAllocations(r)
+	allocations, err := readAllocationsFor(r, []string{runID})
 	if err != nil {
 		return storeRun{}, false, nil
 	}

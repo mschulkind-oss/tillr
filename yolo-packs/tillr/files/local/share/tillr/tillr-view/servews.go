@@ -53,6 +53,10 @@ const (
 	// wsWriteTimeout bounds one frame's write, so a client that stopped reading cannot
 	// pin this connection's goroutine for the life of the process.
 	wsWriteTimeout = 5 * time.Second
+	// wsMaxIncrementalEvents bounds how many new events one WebSocket poll reads into
+	// memory to enumerate per-entity cache keys. Beyond this delta, poll() still emits
+	// resourceSnapshot (since eventHead advanced) without holding a long ReadTx open.
+	wsMaxIncrementalEvents = 2000
 )
 
 // The resource names a frame's `changed` list carries. They are the client's cache key
@@ -586,7 +590,10 @@ func (d *changeDetector) probe(ctx context.Context) (storeProbe, error) {
 			return err
 		}
 		p.eventHead = head
-		if head > d.eventHead {
+		// Only read incremental events after prime() has recorded the baseline cursor,
+		// and bound large bursts so a WebSocket connect or long pause never scans the
+		// entire events table or holds a long ReadTx that pins state.db-wal.
+		if d.primed && head > d.eventHead && head-d.eventHead <= wsMaxIncrementalEvents {
 			events, err := r.Events(d.eventHead)
 			if err != nil {
 				return err
@@ -842,13 +849,23 @@ func (s *server) trackSocket(conn *websocket.Conn) {
 	if s.sockets == nil {
 		s.sockets = map[*websocket.Conn]struct{}{}
 	}
-	s.sockets[conn] = struct{}{}
+	if _, exists := s.sockets[conn]; !exists {
+		s.sockets[conn] = struct{}{}
+		s.wsClients.Add(1)
+	}
 }
 
 func (s *server) untrackSocket(conn *websocket.Conn) {
 	s.socketMu.Lock()
 	defer s.socketMu.Unlock()
-	delete(s.sockets, conn)
+	if _, exists := s.sockets[conn]; exists {
+		delete(s.sockets, conn)
+		s.wsClients.Add(-1)
+	}
+}
+
+func (s *server) activeSockets() int {
+	return int(s.wsClients.Load())
 }
 
 // beginUpgrade admits one WebSocket upgrade unless a restart is draining. Every admitted
