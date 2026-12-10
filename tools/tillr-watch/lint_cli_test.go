@@ -243,3 +243,15 @@ func TestWatchLintPolicyAdapterRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestHelpHasUsageAndExamples(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run(t.Context(), []string{"--help"}, &out, &errb); code != 0 || errb.Len() != 0 {
+		t.Fatalf("code=%d stderr=%q", code, &errb)
+	}
+	for _, want := range []string{"Usage:\n  tillr-watch <command>", "Daily commands", "\nExamples:\n  tillr-watch status", "tools/tillr-watch/README.md"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("help missing %q", want)
+		}
+	}
+}

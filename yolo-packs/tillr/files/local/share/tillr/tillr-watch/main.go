@@ -23,6 +23,25 @@ import (
 )
 
 const help = `Usage:
+  tillr-watch <command> [flags]
+
+Daily commands, in task order:
+  eval      evaluate the rules once against a store or state file
+  status    show current alerts (--unsettled for the ones awaiting action)
+  wait      block until a notice arrives, then print it
+  ack       acknowledge an alert
+  settle    close an alert with an outcome
+  silence   mute a rule or alert for a while
+
+Examples:
+  tillr-watch status --store .tillr/state.db --unsettled
+  tillr-watch wait --store .tillr/state.db --timeout 10m
+  tillr-watch ack ALERT_ID --store .tillr/state.db --by whale --note "looking"
+
+Run tillr-watch <command> --help for one command's flags; see tools/tillr-watch/README.md
+for recipes.
+
+All command forms:
   tillr watch eval --once (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled [--include-resolved]] [--recent DUR] [--json]
   tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
