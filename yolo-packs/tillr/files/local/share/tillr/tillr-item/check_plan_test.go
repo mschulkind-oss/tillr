@@ -125,7 +125,8 @@ depends-on:
 		t.Fatalf("BUILT plan exit = %d, want 0:\n%s", code, out)
 	}
 
-	// plan-task-missing-path exits non-zero with structured finding including Path.
+	// Companion plans referencing uncreated or missing paths (without - **Creates:**)
+	// are accepted cleanly: companion plans are general advice, not a path-existence fence.
 	if err := os.WriteFile(filepath.Join(designDir, "missing-path.md"), []byte("---\ntitle: Missing Path\nstage: DECIDED\n---\n# Missing Path\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -145,12 +146,11 @@ depends-on:
   - **c1:** Edit `+"`tools/does/not/exist.go`"+`.
 `)
 	code, out = run(t, "sync", "--root", dir, "--check-plan", missingPathPlan, "--json")
-	if code == 0 {
-		t.Fatalf("plan-task-missing-path exited 0, want non-zero:\n%s", out)
+	if code != 0 {
+		t.Fatalf("plan referencing uncreated path exited %d, want 0:\n%s", code, out)
 	}
-	findings = decodeFindings(out)
-	if len(findings) != 1 || findings[0].Rule != "plan-task-missing-path" || findings[0].Path != "tools/does/not/exist.go" || findings[0].ItemID != "item-missing-path-s1" {
-		t.Fatalf("findings = %+v, want 1 plan-task-missing-path finding for tools/does/not/exist.go", findings)
+	if findings = decodeFindings(out); len(findings) != 0 {
+		t.Fatalf("findings = %+v, want 0 findings", findings)
 	}
 }
 
@@ -206,8 +206,8 @@ depends-on:
 
 	git("checkout", "candidate")
 	code, out := run(t, "sync", "--root", dir, "--check-plan", planRel, "--trunk", "main", "--json")
-	if code == 0 {
-		t.Fatalf("expected non-zero exit with --trunk main, got 0:\n%s", out)
+	if code != 0 {
+		t.Fatalf("expected 0 exit with --trunk main (no missing-path fence), got %d:\n%s", code, out)
 	}
 	var env struct {
 		Payload item.SyncReport `json:"payload"`
@@ -215,8 +215,8 @@ depends-on:
 	if err := json.Unmarshal(out, &env); err != nil {
 		t.Fatalf("decode sync envelope: %v\n%s", err, out)
 	}
-	if len(env.Payload.Findings) != 1 || env.Payload.Findings[0].Rule != "plan-task-missing-path" || env.Payload.Findings[0].Path != "tools/target.go" {
-		t.Fatalf("findings = %+v, want 1 plan-task-missing-path for tools/target.go", env.Payload.Findings)
+	if len(env.Payload.Findings) != 0 {
+		t.Fatalf("findings = %+v, want 0 findings", env.Payload.Findings)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".tillr", "state.db")); !os.IsNotExist(err) {
 		t.Fatalf(".tillr/state.db should not be created or opened by --check-plan --trunk (err=%v)", err)

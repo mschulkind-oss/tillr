@@ -362,7 +362,7 @@ func syncFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: the wall clock)")
 	dryRun := fs.Bool("dry-run", false, "read and report, write nothing")
 	checkPlan := fs.String("check-plan", "", "validate one companion *-plan.md against its parent design without opening the store")
-	trunkRef := fs.String("trunk", "", "git tree/commit ref to check companion plan paths against (used with --check-plan)")
+	trunkRef := fs.String("trunk", "", "deprecated no-op retained for compatibility with --check-plan callers")
 	asJSON := fs.Bool("json", false, "print the item.sync record instead of the text report")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
 	var roadmaps []string

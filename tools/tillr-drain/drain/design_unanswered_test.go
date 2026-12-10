@@ -690,7 +690,7 @@ func TestAFenceRefusedDesignRunIncludesRefusalDetailInReraisedConflict(t *testin
 		EndCause:     run.EndNormalExit,
 		ArtifactRefs: []run.ArtifactRef{},
 	}
-	detail := "plan-task-missing-path: tools/missing.go does not exist"
+	detail := "plan-task-invalid: missing criteria"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
@@ -699,7 +699,7 @@ func TestAFenceRefusedDesignRunIncludesRefusalDetailInReraisedConflict(t *testin
 			Step:     RefusalFence,
 			ItemID:   d.ItemID,
 			LaneID:   d.LaneID,
-			Evidence: "fence:plan-task-missing-path",
+			Evidence: "fence:plan-task-invalid",
 			Detail:   detail,
 		}, l.cfg.Now())
 	})

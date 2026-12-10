@@ -10,7 +10,7 @@ import (
 
 func TestDesignReraiseTextRefusalDetail(t *testing.T) {
 	t.Run("fence refusal with feedback", func(t *testing.T) {
-		detail := "plan-task-missing-path: tools/missing.go"
+		detail := "plan-task-invalid: missing criteria"
 		for _, feedback := range []string{"\n\n" + detail, detail} {
 			got := DesignReraiseText(DesignFinding{
 				RunID:    "run-design-1",

@@ -2,26 +2,19 @@ package designsettle
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr/definition"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 // ValidateCompanionPlans validates any companion plan (*-plan.md) created at
 // DECIDED, promoted to DECIDED, or with modified ## Tasks at DECIDED between
-// baseSHA and headSHA using item.CheckCompanionPlanWithOptions. When trunkTip is
-// non-empty (such as in landCandidate), path existence is checked against
-// trunkTip overlaid with paths added in baseSHA..headSHA. Tasks already in a
-// finished state in storePath and Design-stamped-at-only refreshes are skipped.
-func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA, trunkTip, storePath string, git GitRunner) (string, error) {
+// baseSHA and headSHA using item.CheckCompanionPlan. Design-stamped-at-only
+// refreshes are skipped.
+func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA string, git GitRunner) (string, error) {
 	if worktree == "" || baseSHA == "" || headSHA == "" || baseSHA == headSHA || git == nil {
 		return "", nil
 	}
@@ -61,22 +54,9 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA, tru
 		return "", nil
 	}
 
-	addedPaths, err := candidateAddedPaths(ctx, worktree, baseSHA, headSHA, git)
-	if err != nil {
-		return "", err
-	}
-	finishedIDs, err := readFinishedItemIDs(ctx, storePath)
-	if err != nil {
-		return "", err
-	}
-
 	var findings []string
 	for _, p := range plansToCheck {
-		report, err := item.CheckCompanionPlanWithOptions(worktree, p, item.CheckPlanOptions{
-			TrunkRef:    trunkTip,
-			AddedPaths:  addedPaths,
-			FinishedIDs: finishedIDs,
-		})
+		report, err := item.CheckCompanionPlan(worktree, p)
 		if err != nil {
 			return "", err
 		}
@@ -120,65 +100,6 @@ func shouldValidateCompanionPlan(ctx context.Context, worktree, baseSHA, headSHA
 		return true, nil
 	}
 	return extractTasksSection(baseContent) != extractTasksSection(headContent), nil
-}
-
-func candidateAddedPaths(ctx context.Context, worktree, baseSHA, headSHA string, git GitRunner) ([]string, error) {
-	out, err := git(ctx, worktree, "diff", "--name-only", "--diff-filter=ACR", "-z", baseSHA+".."+headSHA)
-	if err != nil {
-		return nil, err
-	}
-	var added []string
-	seen := map[string]bool{}
-	for _, raw := range strings.Split(out, "\x00") {
-		p := filepath.ToSlash(strings.TrimSpace(raw))
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		added = append(added, p)
-	}
-	return added, nil
-}
-
-func readFinishedItemIDs(ctx context.Context, storePath string) (map[string]bool, error) {
-	if storePath == "" {
-		return nil, nil
-	}
-	if _, err := os.Stat(storePath); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	s, err := store.OpenRead(ctx, storePath)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-
-	finished := map[string]bool{}
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rec, err := definition.ForReader(r)
-		if err != nil {
-			return err
-		}
-		rows, err := r.Query(`SELECT item_id, state FROM items`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, state string
-			if err := rows.Scan(&id, &state); err != nil {
-				return err
-			}
-			if slices.Contains(rec.Parsed.Finished, state) {
-				finished[id] = true
-			}
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return finished, nil
 }
 
 func isDesignStampOnlyRefresh(baseContent, headContent string) bool {
