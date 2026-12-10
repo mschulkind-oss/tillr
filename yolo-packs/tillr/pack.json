@@ -15,6 +15,13 @@
       "from": "files/local/share/tillr",
       "into": ".local/share/tillr"
     },
+    // Pi interactive status widget, wired exclusively to `tillr-view statusline --json`
+    // (never touching `.tillr/state.db` directly). Pi auto-loads ~/.pi/agent/extensions/*.ts.
+    {
+      "kind": "files",
+      "from": "files/extensions/tillr-status.ts",
+      "into": ".pi/agent/extensions/tillr-status.ts"
+    },
     // The eleven names on PATH. yolo owns a name on PATH by declaration and refuses a
     // `files` entry into ~/.local/bin, so each is a program whose run file is the
     // launcher. Eleven declarations rather than one `tillr` dispatcher: the dispatcher

@@ -61,7 +61,13 @@ func exportedOf(t *testing.T, dir string) map[string]bool {
 // TestRunContractReaderSymbols: every symbol the contract lists for a package the drain
 // links is an exported declaration of that package.
 func TestRunContractReaderSymbols(t *testing.T) {
-	for pkg, dir := range map[string]string{"run": ".", "extract": "../extract", "testseed": "../testseed"} {
+	for pkg, dir := range map[string]string{
+		"run":      ".",
+		"extract":  "../extract",
+		"claude":   "../claude",
+		"pihelper": "../pihelper",
+		"testseed": "../testseed",
+	} {
 		declared := exportedOf(t, dir)
 		for _, symbol := range contractNames(t, "readers/"+pkg+".txt") {
 			if !declared[symbol] {

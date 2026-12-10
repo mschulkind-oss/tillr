@@ -35,6 +35,8 @@ table tillr-item holds
 table tillr-item idea_intake
 package tillr-run run
 package tillr-run extract
+package tillr-run claude
+package tillr-run pihelper
 table tillr-run runs
 table tillr-run lanes
 table tillr-run read_only_runs
