@@ -310,3 +310,43 @@ triage queue.
 *Enforced by:* [The escalation ladder](../design/escalation-ladder.md),
 [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
 and `tools/tillr-drain/contract/holds/hold-rules.json`.
+
+### 3.7 Direct-execution parity (zero unnecessary ceremony)
+*Settled 2026-12-09.* **Work done inside `tillr` must look no different in speed and directness
+than work done directly by an isolated subagent.** Keep tracking, verification, and real
+efficiencies; strip ceremony that only adds latency without raising quality:
+
+- Skip redundant pre-worker `filing-read` scout passes when an item already names concrete file or
+  symbol targets or links a settled spec; go straight to `build`.
+- Auto-release `tooling-defect` item blocks as soon as trunk advances and the previously failing
+  check passes on `HEAD`.
+- Cancel or supersede stale-base gate supervisors once trunk moves past a broken base instead of
+  letting them burn gate slots and trigger base-replay acquittals.
+- Keep pre-merge gating tight and package-targeted (seconds, not minutes), pushing slow/broad
+  checks post-merge.
+
+*Enforced by:* [Proportionate ceremony and drain velocity](../design/proportionate-ceremony-and-drain-velocity.md)
+and the drain direct-execution parity work on `docs/tillr/roadmap.md`.
+
+### 3.8 Time Goodput, decentralized AIMD lane control, and warm-cache pre-pause compaction
+*Settled 2026-12-09.* Optimize lane concurrency for **Time Goodput** alongside Spend Goodput,
+accounting for 100% of lane wall time across productive landed work, queue/contention wait,
+5-minute prompt-cache TTL expiry, and rework:
+
+- **Decentralized multi-jail AIMD controller:** Multiple independent `tillr` jails share one host
+  with zero cross-jail coordination. Each jail regulates its own lane target with local
+  delay-based AIMD (additive increase `+1` when `wall/cpu` stretch, cgroup PSI, and gate queue
+  wait are low with safe 5-minute cache-TTL margin; multiplicative decrease `x0.75` when stretch,
+  PSI, or cache-TTL pressure rises). Host cgroup `cpu.weight` sets inter-jail priority and each
+  jail converges naturally to its weighted fair share.
+- **Cache-TTL-aware gate priority:** In the gate semaphore, boost waiting lanes whose last LLM
+  turn is approaching the 5-minute prompt-cache TTL (`>3m` elapsed) so local queueing does not
+  push warm sessions over the cold-cache cliff.
+- **Warm-cache pre-pause compaction / resume brief:** Whenever a lane is about to pause longer
+  than the 5-minute prompt-cache TTL (waiting on an owner question, prerequisite, long gate, or
+  AIMD step-down), spend one cheap warm-cache turn while the cache is still hot to compact or
+  emit a concise structured resume brief (~2k tokens) so resuming later avoids a 100k+ token
+  cold cache-write.
+
+*Enforced by:* `tools/tillr-drain` gate semaphore and adaptive lane controller, `tillr-view`
+Time Goodput telemetry (coordinated with `dotfiles` footer on `DOTFILES-16`).
