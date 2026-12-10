@@ -5145,6 +5145,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			var accepted bool
 			fixerPhase1, accepted, err = l.runFixerPhase1(gateCtx, &candidate, result, nil)
 			if active != nil {
+				if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
+					return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
+				}
 				if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 					l.reportf("loop: %s no longer applies to trunk %s during fixer phase 1 (%s); stopping gate and sending to conflict repair\n",
 						candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
@@ -5169,6 +5172,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		if semErr != nil {
 			endGate()
 			l.unregisterActiveGate(active)
+			if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
+				return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
+			}
 			if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 				l.reportf("loop: %s no longer applies to trunk %s while waiting for gate slot (%s); sending to conflict repair\n",
 					candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
@@ -5230,7 +5236,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 					procSteps.stopDetachedGate(handle)
 					reason := "aborted"
 					if active != nil {
-						if conflicts, _ := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
+						if active.staleBase() != "" && ctx.Err() == nil {
+							reason = "stale-base"
+						} else if conflicts, _ := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 							reason = "conflict"
 						}
 					}
@@ -5278,6 +5286,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	gatePermit.Release()
 	l.unregisterActiveGate(active)
+	if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
+		return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
+	}
 	if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 		l.reportf("loop: %s no longer applies to trunk %s during gate (%s); stopping gate and sending to conflict repair\n",
 			candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))

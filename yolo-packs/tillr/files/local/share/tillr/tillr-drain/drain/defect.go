@@ -239,9 +239,18 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 // holdBehindDefect records the tooling refusal and holds the item blocked on its defect
 // item, with the tooling as mover.
 func (l *Loop) holdBehindDefect(ctx context.Context, c Candidate, defectID, command string) error {
+	trunkTip := ""
+	if l.cfg.Root != "" {
+		trunkTip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	}
+	baseSHA := c.BaseSHA
+	if baseSHA == "" {
+		baseSHA = trunkTip
+	}
 	payload := refusalPayload{
 		Step: RefusalToolingDefect, ItemID: c.ItemID, LaneID: c.LaneID, TickID: c.TickID,
 		DefectItem: defectID, Detail: "tooling defect: " + command,
+		BaseSHA: baseSHA, TrunkBefore: trunkTip,
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
 	l.attachRepairedChecks(ctx, &payload)

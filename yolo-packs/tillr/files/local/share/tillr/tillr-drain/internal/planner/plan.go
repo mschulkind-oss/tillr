@@ -516,6 +516,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var answeredRewriteRuns map[string]bool
 	var filingReads map[string]item.FilingRead
 	var filedRequests map[string]bool
+	var filedRequestWords map[string]string
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]VerifyRepeatedUnfixed
 	var circuitBreakers map[string]runhistory.CircuitBreakerState
@@ -586,6 +587,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		filedRequests, err = item.ReadFiledRequestsForItems(r, openItemIDs)
 		if err != nil {
 			return storelog.ReadFailure(err)
+		}
+		if len(filedRequests) > 0 {
+			filedRequestWords, err = readFiledRequestWordsForItems(r, openItemIDs)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
 		}
 		if details != nil && details.pendingLeftUndone != nil {
 			pendingLeftUndone = details.pendingLeftUndone
@@ -940,6 +947,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			answeredRewriteRuns: answeredRewriteRuns,
 			FilingReads:         filingReads,
 			FiledRequests:       filedRequests,
+			FiledRequestWords:   filedRequestWords,
 			WorkflowHasPlan:     map[string]bool{},
 			pendingLeftUndone:   pendingLeftUndone,
 			repeatedUnfixed:     repeatedUnfixed,
@@ -2431,6 +2439,7 @@ type Planner struct {
 	answeredRewriteRuns  map[string]bool
 	FilingReads          map[string]item.FilingRead
 	FiledRequests        map[string]bool
+	FiledRequestWords    map[string]string
 	WorkflowHasPlan      map[string]bool
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	repeatedUnfixed      map[string]VerifyRepeatedUnfixed
@@ -5791,6 +5800,49 @@ func readRequestIDsForItems(r *store.Reader, itemIDs []string) (map[string]bool,
 				return nil, err
 			}
 			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+func readFiledRequestWordsForItems(r *store.Reader, itemIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	var present int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='request_words'`).Scan(&present); err != nil || present == 0 {
+		return out, err
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id, words FROM request_words WHERE item_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var raw []byte
+			if err := rows.Scan(&id, &raw); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = string(raw)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()

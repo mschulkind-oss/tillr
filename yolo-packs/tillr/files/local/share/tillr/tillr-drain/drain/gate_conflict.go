@@ -2,28 +2,60 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // activeGate tracks one running candidate gate so a trunk landing can test
 // whether the candidate still squashes onto the moved tip and stop the gate
-// immediately when it no longer applies.
+// immediately when it no longer applies or when trunk moves past a broken base.
 type activeGate struct {
-	candidate   Candidate
-	cancel      context.CancelFunc
-	checkedTip  string // guarded by Loop.activeGatesMu
-	mu          sync.Mutex
-	conflicts   []string
-	conflictTip string
+	candidate    Candidate
+	cancel       context.CancelFunc
+	checkedTip   string // guarded by Loop.activeGatesMu
+	mu           sync.Mutex
+	conflicts    []string
+	conflictTip  string
+	staleBaseTip string
 }
 
 func (g *activeGate) hasConflict() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.conflicts) > 0
+}
+
+func (g *activeGate) hasStaleBase() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.staleBaseTip != ""
+}
+
+func (g *activeGate) staleBase() string {
+	if g == nil {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.staleBaseTip
+}
+
+func (g *activeGate) setStaleBase(tip string) {
+	g.mu.Lock()
+	if g.staleBaseTip == "" {
+		g.staleBaseTip = tip
+	}
+	cancel := g.cancel
+	g.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (g *activeGate) conflict() ([]string, string) {
@@ -171,10 +203,104 @@ func (l *Loop) unregisterActiveGate(g *activeGate) {
 	l.activeGatesMu.Unlock()
 }
 
+// markBrokenBase records that sha is a known-broken trunk commit so in-flight gates
+// running against sha can be canceled immediately once trunk advances past it.
+func (l *Loop) markBrokenBase(sha string) {
+	l.trunkState.MarkBrokenBase(strings.TrimSpace(sha))
+}
+
+// clearBrokenBase removes sha from the in-memory broken-base set once proved green.
+func (l *Loop) clearBrokenBase(sha string) {
+	l.trunkState.ClearBrokenBase(strings.TrimSpace(sha))
+}
+
+// isKnownBrokenBase reports whether sha is a known-broken trunk commit (either recorded
+// in memory, failed in trunk_proofs, linked to a trunk fixer item, or named as red_sha
+// on a trunk-already-red refusal).
+func (l *Loop) isKnownBrokenBase(ctx context.Context, sha string) bool {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return false
+	}
+	if l.trunkState.IsBrokenBase(sha) {
+		return true
+	}
+	if l.cfg.Store == "" {
+		return false
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	broken := false
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		if st, _, ok, err := trunkproof.ReadTip(r, sha); err == nil && ok {
+			if st == trunkproof.StateProved {
+				return nil
+			}
+			if st == trunkproof.StateFailed {
+				broken = true
+				return nil
+			}
+		}
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id = ?`, TrunkFixerID(sha)).Scan(&n); err == nil && n > 0 {
+			broken = true
+			return nil
+		}
+		if err := r.QueryRow(
+			`SELECT count(*) FROM events WHERE kind = ? AND json_extract(payload, '$.step') = ? AND json_extract(payload, '$.red_sha') = ?`,
+			RefusalKind, RefusalTrunkAlreadyRed, sha,
+		).Scan(&n); err == nil && n > 0 {
+			broken = true
+		}
+		return nil
+	})
+	return broken
+}
+
+// handleStaleBaseGate rebases a candidate whose in-flight gate was canceled because
+// trunk advanced past its known-broken base, and signals verifyStep to re-gate on the
+// repaired tip without triggering a base-replay acquittal.
+func (l *Loop) handleStaleBaseGate(ctx context.Context, candidate *Candidate, staleTip string, result *LoopResult, timing *PassTiming, rebasedRepaired bool) (string, bool, error) {
+	oldBase := candidate.BaseSHA
+	l.reportf("loop: %s base %s was broken and trunk moved to %s; canceling stale-base gate and rebasing onto %s\n",
+		candidate.ItemID, shortSHA(oldBase), shortSHA(staleTip), shortSHA(staleTip))
+	if candidate.LaneReleasedForReplay() {
+		candidate.RestartOnTip = true
+		return "", false, errCandidateLaneReleased
+	}
+	if l.cfg.Root != "" && candidate.Worktree != "" && l.laneBasedOnTrunk(candidate.LaneID) {
+		rebased, err := l.rebaseCandidateOntoTip(ctx, *candidate, staleTip)
+		if err != nil {
+			var conflict *candidateRebaseConflict
+			if errors.As(err, &conflict) {
+				l.reportf("loop: %s no longer applies to trunk %s after stale-base cancel (%s); sending to conflict repair\n",
+					candidate.ItemID, shortSHA(conflict.Tip), strings.Join(conflictPaths(conflict.Reports), ", "))
+				endConflict := timeHandoffPhase(ctx, "conflict_fix")
+				defer endConflict()
+				return l.conflictFix(ctx, *candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports}, result, timing)
+			}
+			return "", false, err
+		}
+		*candidate = rebased
+	}
+	if !rebasedRepaired {
+		candidate.RefusalDetail = ""
+		candidate.InheritedDrift = nil
+		candidate.ReplayCheckLogs = nil
+		return "", false, errGateRebasedRepaired
+	}
+	return "", false, nil
+}
+
 // checkActiveGatesOnTrunkMove runs one `git merge-tree --write-tree` process
-// per running candidate gate against the new trunk tip. Any candidate that no
-// longer applies has its gate context canceled at once so it stops and moves
-// to conflict repair without waiting for the gate to finish.
+// per running candidate gate against the new trunk tip, and cancels any
+// in-flight gate running against a known-broken base SHA that trunk has moved
+// past (Operating Ruling 3.7). Any candidate that no longer applies has its
+// gate context canceled at once so it stops and moves to conflict repair or
+// stale-base rebase without waiting for the gate to finish.
 func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 	if tip == "" || l.cfg.Root == "" {
 		return
@@ -183,7 +309,7 @@ func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 	l.trunkState.SetLastLandedTip(tip)
 	var toCheck []*activeGate
 	for g := range l.activeGates {
-		if g.checkedTip != tip && !g.hasConflict() {
+		if g.checkedTip != tip && !g.hasConflict() && !g.hasStaleBase() {
 			g.checkedTip = tip
 			toCheck = append(toCheck, g)
 		}
@@ -192,11 +318,18 @@ func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 	if len(toCheck) == 0 {
 		return
 	}
+	tipBroken := l.isKnownBrokenBase(ctx, tip)
 	var wg sync.WaitGroup
 	for _, g := range toCheck {
 		wg.Add(1)
 		go func(g *activeGate) {
 			defer wg.Done()
+			if !tipBroken && !IsTrunkFixer(g.candidate.ItemID) && g.candidate.BaseSHA != "" && g.candidate.BaseSHA != tip && l.isKnownBrokenBase(ctx, g.candidate.BaseSHA) {
+				if ok, err := trunkAncestor(ctx, l.cfg.Root, g.candidate.BaseSHA, tip); err == nil && ok {
+					g.setStaleBase(tip)
+					return
+				}
+			}
 			conflicts, err := l.checkTrunkSquashConflict(ctx, tip, g.candidate)
 			if err != nil || len(conflicts) == 0 {
 				return

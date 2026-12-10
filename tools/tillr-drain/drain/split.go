@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -1536,6 +1537,88 @@ func workflowHasPlanStage(w *Workflow) bool {
 	return false
 }
 
+var (
+	// concreteRepoPathRe matches concrete repository file paths (e.g. tools/foo/bar.go,
+	// docs/design/spec.md, src/app.ts) while rejecting URLs.
+	concreteRepoPathRe = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])(?:\./)?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:go|ts|tsx|js|jsx|mjs|cjs|py|md|json|toml|ya?ml|sh|sql|sm|txt|rs|c|h|cc|cpp|rb|java|kt|css|html|tmpl)\b`)
+	// concreteSourceFileRe matches standalone source filenames with code extensions
+	// (e.g. split.go, handler.ts, schema.sql).
+	concreteSourceFileRe = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])[A-Za-z0-9._-]+\.(?:go|ts|tsx|js|jsx|py|rs|sql|sm|sh|toml)\b`)
+	// concreteDesignLinkRe matches links or references to design/spec/plan documents.
+	concreteDesignLinkRe = regexp.MustCompile(`(?i)(?:docs/(?:design|reference|plans?|specs?|tillr)/[^\s` + "`" + `"')>\]]+|\]\([^)\s]+\.md(?:#[^)\s]*)?\))`)
+	// explicitScopeOrPlanRe matches explicit scope/plan headings or structured field markers.
+	explicitScopeOrPlanRe = regexp.MustCompile(`(?im)^(?:#{1,6}\s+(?:scope|plan|implementation\s+plan|requirements|target\s+files)\b|[-*]\s+\*\*(?:paths|scope|plan|files|targets):\*\*|\*\*(?:paths|scope|plan|files|targets):\*\*)`)
+	// concreteSymbolTargetRe matches backtick-quoted Go/TS receiver or qualified symbol targets.
+	concreteSymbolTargetRe = regexp.MustCompile("`(?:\\(\\*?[A-Z][A-Za-z0-9_]*\\)\\.[A-Za-z_][A-Za-z0-9_]*|[a-z][A-Za-z0-9_]*\\.[A-Z][A-Za-z0-9_]*)`")
+)
+
+var concreteFileExts = map[string]bool{
+	".go": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+	".py": true, ".md": true, ".json": true, ".toml": true, ".yaml": true, ".yml": true,
+	".sh": true, ".sql": true, ".sm": true, ".txt": true, ".rs": true, ".c": true, ".h": true,
+	".cc": true, ".cpp": true, ".rb": true, ".java": true, ".kt": true, ".css": true, ".html": true,
+}
+
+func isConcreteRepoFilePath(p string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.HasSuffix(p, "/") || strings.ContainsAny(p, "*?") {
+		return false
+	}
+	base := filepath.Base(p)
+	switch strings.ToLower(base) {
+	case "makefile", "justfile", "dockerfile", "go.mod", "go.sum", "package.json", "pyproject.toml", "cargo.toml":
+		return true
+	}
+	return concreteFileExts[strings.ToLower(filepath.Ext(base))]
+}
+
+func textHasConcreteTarget(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	// Strip http(s) URLs before matching repo-relative paths so URLs do not count as file paths.
+	cleaned := stripURLs(text)
+	return concreteRepoPathRe.MatchString(cleaned) ||
+		concreteSourceFileRe.MatchString(cleaned) ||
+		concreteDesignLinkRe.MatchString(cleaned) ||
+		explicitScopeOrPlanRe.MatchString(cleaned) ||
+		concreteSymbolTargetRe.MatchString(cleaned)
+}
+
+func stripURLs(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if strings.HasPrefix(s[i:], "http://") || strings.HasPrefix(s[i:], "https://") {
+			for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != ')' && s[i] != ']' && s[i] != '>' && s[i] != '"' && s[i] != '\'' && s[i] != '`' {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+// filingReadAlreadyScoped reports whether an item already names concrete file/symbol
+// targets, links a design/spec document, or carries an explicit scope/plan — in which
+// case the pre-worker filing-read scout pass is redundant (Operating Ruling 3.7).
+func filingReadAlreadyScoped(row itemRow, words string) bool {
+	if strings.TrimSpace(row.DesignDoc) != "" || strings.TrimSpace(row.BodyRef) != "" {
+		return true
+	}
+	for _, p := range row.Allowed {
+		if isConcreteRepoFilePath(p) {
+			return true
+		}
+	}
+	return textHasConcreteTarget(words) || textHasConcreteTarget(row.Title)
+}
+
 func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool) bool {
 	if p.Tick.DisableFilingRead || !p.Lands() || row.State != readyState || depBlocked {
 		return false
@@ -1550,6 +1633,9 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 		return false
 	}
 	if p.WorkflowHasPlan[row.ItemID] {
+		return false
+	}
+	if filingReadAlreadyScoped(row, p.FiledRequestWords[row.ItemID]) {
 		return false
 	}
 	return p.Policy != nil && len(p.Policy.SeatList(item.SeatScout)) > 0

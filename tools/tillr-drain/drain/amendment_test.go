@@ -1241,7 +1241,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 	t.Run("single-worker clean filing read proceeds to build and surfaces being read", func(t *testing.T) {
 		f, l := generatedFixture(t)
 		l.cfg.Policy.Seats["scout"] = "fixture"
-		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
 		d := planFor(t, l, id)
 		if d.Action != ActionDispatch || d.Seat != item.SeatScout || d.Reason != ReasonFilingRead || !d.FilingRead || d.RunRequest == nil || d.RunRequest.NodeID != ReasonFilingRead {
@@ -1281,7 +1281,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(briefBytes), "filing-read.json") || !strings.Contains(string(briefBytes), "Update docs/notes.md cleanly.") {
+		if !strings.Contains(string(briefBytes), "filing-read.json") || !strings.Contains(string(briefBytes), "Update the notes cleanly.") {
 			t.Fatalf("unexpected filing-read brief:\n%s", briefBytes)
 		}
 		accessBytes, err := os.ReadFile(filepath.Join(f.laneRoot, d.LaneID, AccessFile))
@@ -1349,7 +1349,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 		f, l := generatedFixture(t)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		l.cfg.DisableFilingRead = true
-		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
 		d := planFor(t, l, id)
 		if d.Action != ActionDispatch || d.Seat != "build" || d.FilingRead || d.Reason == ReasonFilingRead {
@@ -1360,7 +1360,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 	t.Run("failed filing read without row retries filing read", func(t *testing.T) {
 		f, l := generatedFixture(t)
 		l.cfg.Policy.Seats["scout"] = "fixture"
-		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
 		d := planFor(t, l, id)
 		if d.Action != ActionDispatch || !d.FilingRead || d.Reason != ReasonFilingRead {
@@ -1382,7 +1382,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 		// Once the backend is open again (or after a non-closing failure), filing-read dispatches again rather than leaking into build.
 		f2, l2 := generatedFixture(t)
 		l2.cfg.Policy.Seats["scout"] = "fixture"
-		id2 := fileFixtureRequestWith(t, f2, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		id2 := fileFixtureRequestWith(t, f2, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 		d2 := planFor(t, l2, id2)
 		if d2.Action != ActionDispatch || !d2.FilingRead {
 			t.Fatalf("expected initial filing-read dispatch, got %+v", d2)
@@ -1704,7 +1704,7 @@ func TestFilingReadPreservesNodeIDAndStagesReadOnly(t *testing.T) {
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		l.cfg.Policy.Seats["classify"] = "fixture"
 		l.cfg.Policy.ReadOnlySeats = []string{"scout", "classify", "verify", "review", "test-run"}
-		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
 		d := planFor(t, l, id)
 		if d.Action != ActionDispatch || !d.FilingRead || d.Workflow != nil || d.RunRequest == nil || d.RunRequest.NodeID != ReasonFilingRead {

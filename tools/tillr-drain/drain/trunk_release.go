@@ -135,7 +135,21 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		if finishedState(declared.Parsed, state) {
 			return underlying, nil
 		}
+		// Operating Ruling 3.7: auto-release sticky tooling-defect item blocks once
+		// trunk HEAD advances past the SHA where the tooling defect was recorded.
+		if advanced, err := l.toolingDefectTrunkAdvanced(ctx, r, id, fixer); err != nil {
+			return "", err
+		} else if advanced {
+			return underlying, nil
+		}
 		return "", nil
+	}
+	if defect && state == StateLanded {
+		if advanced, err := l.toolingDefectTrunkAdvanced(ctx, r, id, fixer); err != nil {
+			return "", err
+		} else if advanced {
+			return underlying, nil
+		}
 	}
 	green, err := provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 	if err != nil {
@@ -196,6 +210,41 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		return "", err
 	}
 	return underlying, nil
+}
+
+// toolingDefectTrunkAdvanced reports whether trunk HEAD has strictly advanced past the
+// commit recorded when id was held behind a tooling-defect waiter.
+func (l *Loop) toolingDefectTrunkAdvanced(ctx context.Context, r *store.Reader, itemID, defectID string) (bool, error) {
+	if l.cfg.Root == "" || itemID == "" {
+		return false, nil
+	}
+	var recordedSHA string
+	err := r.QueryRow(
+		`SELECT COALESCE(NULLIF(json_extract(payload, '$.trunk_before'), ''), NULLIF(json_extract(payload, '$.base_sha'), ''), '')
+		 FROM events
+		 WHERE kind = ?
+		   AND json_extract(payload, '$.step') = ?
+		   AND json_extract(payload, '$.item_id') = ?
+		   AND COALESCE(json_extract(payload, '$.defect_item'), '') IN (?, '')
+		 ORDER BY seq DESC
+		 LIMIT 1`,
+		RefusalKind, RefusalToolingDefect, itemID, defectID,
+	).Scan(&recordedSHA)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	recordedSHA = strings.TrimSpace(recordedSHA)
+	if recordedSHA == "" {
+		return false, nil
+	}
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tip == "" || tip == recordedSHA {
+		return false, nil
+	}
+	return trunkAncestor(ctx, l.cfg.Root, recordedSHA, tip)
 }
 
 func (l *Loop) closedBlockerLandedFix(ctx context.Context, r *store.Reader, blockerID string) (string, bool, error) {

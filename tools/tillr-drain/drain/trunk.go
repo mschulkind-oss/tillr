@@ -1645,6 +1645,7 @@ func (l *Loop) fileTrunkFixerNoted(ctx context.Context, redSHA string, failing [
 }
 
 func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
+	l.markBrokenBase(redSHA)
 	if len(failing) == 0 {
 		id := TrunkFixerID(redSHA)
 		return l.fileSingleScopedFixer(ctx, id, "", redSHA, nil, nil, gate, note, waitingCandidate)

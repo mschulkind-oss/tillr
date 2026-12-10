@@ -1452,6 +1452,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.settleResolvedFixerRuns(ctx); err != nil {
 			return err
 		}
+		if mainSHA != "" && mainSHA != l.trunkState.LastLandedTip() {
+			l.checkActiveGatesOnTrunkMove(ctx, mainSHA)
+		}
 		if err := l.releaseTrunkAcquittals(ctx); err != nil {
 			return err
 		}
@@ -1583,6 +1586,14 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 }
 
 func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) {
+	if tipSHA != "" {
+		switch state {
+		case trunkproof.StateFailed:
+			l.markBrokenBase(tipSHA)
+		case trunkproof.StateProved:
+			l.clearBrokenBase(tipSHA)
+		}
+	}
 	if l.cfg.Store == "" || tipSHA == "" {
 		return
 	}
@@ -1605,6 +1616,9 @@ func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) 
 		}
 		return nil
 	})
+	if state == trunkproof.StateProved {
+		l.checkActiveGatesOnTrunkMove(ctx, tipSHA)
+	}
 }
 
 func (l *Loop) acknowledgeDependencyNotices(ctx context.Context, d Decision, runID string, at time.Time) error {

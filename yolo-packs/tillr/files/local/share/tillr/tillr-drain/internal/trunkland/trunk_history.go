@@ -14,6 +14,7 @@ type HistoryState struct {
 	pinned         bool
 	rewriteChecked map[string]string
 	lastLandedTip  string
+	brokenBases    map[string]bool
 }
 
 // Pinned reports whether this process has initialized object retention, after which an
@@ -61,4 +62,37 @@ func (h *HistoryState) SetLastLandedTip(tip string) {
 	h.mu.Lock()
 	h.lastLandedTip = tip
 	h.mu.Unlock()
+}
+
+// MarkBrokenBase records that sha is a known-broken trunk commit.
+func (h *HistoryState) MarkBrokenBase(sha string) {
+	if sha == "" {
+		return
+	}
+	h.mu.Lock()
+	if h.brokenBases == nil {
+		h.brokenBases = map[string]bool{}
+	}
+	h.brokenBases[sha] = true
+	h.mu.Unlock()
+}
+
+// ClearBrokenBase removes sha from the known-broken trunk set.
+func (h *HistoryState) ClearBrokenBase(sha string) {
+	if sha == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.brokenBases, sha)
+	h.mu.Unlock()
+}
+
+// IsBrokenBase reports whether sha was recorded as a known-broken trunk commit.
+func (h *HistoryState) IsBrokenBase(sha string) bool {
+	if sha == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.brokenBases[sha]
 }
