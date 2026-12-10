@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -211,5 +213,111 @@ func TestWorkflowBetweenNodesShowsCurrentNode(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkflowRestartMissingGitWorktreeRestagesFresh(t *testing.T) {
+	for _, mode := range []string{"dangling-pool-symlink", "dir-without-git"} {
+		for _, index := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s/node%d", mode, index), func(t *testing.T) {
+				f, l, steps := restartGraphFixture(t)
+				var pool *lanepool.WarmPool
+				if mode == "dangling-pool-symlink" {
+					writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[pool]\nenabled = true\n")
+					runGit(t, f.root, "add", ".tillr.toml")
+					runGit(t, f.root, "commit", "-qm", "enable warm pool")
+					tier2 := t.TempDir()
+					pool = lanepool.NewWarmPool(lanepool.WarmPoolConfig{
+						RepoRoot: f.root,
+						LaneRoot: f.laneRoot,
+						MaxSlots: lanepool.DefaultMaxSlots(1, 0),
+						Getenv: func(key string) string {
+							if key == detachedpool.ScratchDirEnv {
+								return tier2
+							}
+							return os.Getenv(key)
+						},
+					})
+					t.Cleanup(func() { pool.DestroyIdle(context.Background()) })
+					l.cfg.Stage.(*LaneStager).WarmPool = pool
+				}
+
+				result := &LoopResult{}
+				for i := 0; i < index*2; i++ {
+					graphPass(t, l, result)
+				}
+				p := mustPlan(t, l)[0]
+				deadOwnerClaim(t, f, l, p)
+				work := pendingForTest(t, f, "item-a")
+				staged, err := l.stageDispatches(context.Background(), []Decision{work.Decision}, work.BaseSHA, result)
+				if err != nil || len(staged) != 1 {
+					t.Fatalf("stage %v %v", staged, err)
+				}
+				target := l.laneTarget("lane-1")
+				wantHead := runGit(t, target, "rev-parse", "HEAD")
+
+				// Simulate the lane worktree losing its .git after a timeout or relaunch:
+				// either a reclaimed/dangling .pool-lanes symlink or a directory without .git.
+				if mode == "dangling-pool-symlink" {
+					slot, err := filepath.EvalSymlinks(target)
+					if err != nil {
+						t.Fatalf("EvalSymlinks(%s): %v", target, err)
+					}
+					runGit(t, f.root, "worktree", "remove", "--force", slot)
+					if err := os.RemoveAll(slot); err != nil {
+						t.Fatalf("remove slot %s: %v", slot, err)
+					}
+					if _, err := os.Stat(filepath.Join(target, ".git")); !os.IsNotExist(err) {
+						t.Fatalf("expected dangling symlink without .git, got %v", err)
+					}
+				} else {
+					runGit(t, f.root, "worktree", "remove", "--force", target)
+					if err := os.MkdirAll(target, 0o755); err != nil {
+						t.Fatalf("mkdir %s: %v", target, err)
+					}
+					if _, err := os.Stat(filepath.Join(target, ".git")); !os.IsNotExist(err) {
+						t.Fatalf("expected directory without .git, got %v", err)
+					}
+				}
+
+				next := replaceGraphLoop(t, f, l, steps)
+				graphPass(t, next, result)
+
+				// Must not hold the item with stage-failed.
+				fixtureRead(t, f, func(r *store.Reader) error {
+					faults, err := ReadItemFaults(r)
+					if err != nil {
+						return err
+					}
+					if fault, held := faults["item-a"]; held {
+						t.Fatalf("unexpected item fault on restart recovery: %+v", fault)
+					}
+					return nil
+				})
+
+				if len(steps.runs) != index+1 {
+					t.Fatalf("restarted node did not run: %+v", steps.runs)
+				}
+				got := steps.runs[index]
+				if got.RunID == p.decision.RunRequest.RunID || !strings.HasPrefix(got.RunID, p.decision.RunRequest.RunID) || got.LaneID != "lane-1" {
+					t.Fatalf("unexpected restart run: %+v (prior %s)", got, p.decision.RunRequest.RunID)
+				}
+				if steps.heads[index] != wantHead {
+					t.Fatalf("restarted head = %s, want %s", steps.heads[index], wantHead)
+				}
+				if _, err := os.Stat(filepath.Join(target, ".git")); err != nil {
+					t.Fatalf("re-staged worktree missing .git: %v", err)
+				}
+				if mode == "dangling-pool-symlink" {
+					info, err := os.Lstat(target)
+					if err != nil {
+						t.Fatalf("Lstat(%s): %v", target, err)
+					}
+					if info.Mode()&os.ModeSymlink == 0 {
+						t.Fatalf("expected warm-pool symlink after recovery, got mode %v", info.Mode())
+					}
+				}
+			})
+		}
 	}
 }

@@ -1429,14 +1429,21 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	poolCfg, _ := settings.ReadPool(s.Root)
 	branch := LaneBranch(s.LaneRoot, spec.LaneID)
 	if s.WarmPool != nil && poolCfg.EffectiveEnabled() {
-		if linfo, lerr := os.Lstat(worktree); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		linfo, lerr := os.Lstat(worktree)
+		if lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 			if target, rerr := filepath.EvalSymlinks(worktree); rerr == nil && s.WarmPool.Owns(target) {
 				if err := s.WarmPool.ReuseSlot(ctx, target, branch, spec.BaseSHA); err != nil {
 					return Externalf("reusing warm lane slot %s: %v", target, err)
 				}
 				return nil
+			} else if os.IsNotExist(rerr) {
+				if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
+					return Externalf("removing dangling worktree symlink %s: %v", worktree, rmErr)
+				}
+				lerr = os.ErrNotExist
 			}
-		} else if os.IsNotExist(lerr) {
+		}
+		if os.IsNotExist(lerr) {
 			slotPath, release, err := s.WarmPool.Acquire(ctx, branch, spec.BaseSHA)
 			if err != nil {
 				return Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)

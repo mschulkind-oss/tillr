@@ -2846,64 +2846,104 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						nodeBase = l.laneBase(decision.LaneID)
 					}
 					forkTarget := l.laneForkTarget(decision.LaneID)
-					var rebase string
-					if forkTarget != "" {
-						var err error
-						rebase, err = l.forkRebaseDir(ctx, forkTarget)
-						if err != nil {
-							if holdErr := failStage("inspect fork rebase", err); holdErr != nil {
-								return nil, holdErr
+					_, gitStatErr := os.Stat(filepath.Join(target, ".git"))
+					if forkTarget == "" && (os.IsNotExist(gitStatErr) || errors.Is(gitStatErr, syscall.ENOTDIR)) {
+						// No salvageable worktree exists (missing directory, dangling pool
+						// symlink, or directory without .git). Remove any stale symlink and
+						// fall back to re-staging a fresh worktree from the pool or repo.
+						if linfo, lerr := os.Lstat(target); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+							if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
+								if holdErr := failStage("remove broken restart worktree symlink", rmErr); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
 							}
-							continue
 						}
-					}
-					if previous != "" && restartWriter(decision) && rebase == "" {
-						itemBase, scopeBase, err := l.committedRestartBases(ctx, decision.LaneID, nodeBase)
-						if err != nil {
-							if holdErr := failStage("inspect restart lane", err); holdErr != nil {
-								return nil, holdErr
+						if decision.NodeIndex > 0 && nodeBase != "" && spec.KeptHeadSHA == "" {
+							if _, revErr := l.revParse(ctx, l.cfg.Root, nodeBase+"^{commit}"); revErr == nil {
+								itemBase := nodeBase
+								if l.cfg.Store != "" {
+									if base, baseErr := l.pendingItemBase(ctx, request.ItemID); baseErr == nil && base != "" {
+										itemBase = base
+									}
+								}
+								if itemBase == nodeBase {
+									if laneItemBase := l.laneFile(decision.LaneID, ItemBaseSHAFile); laneItemBase != "" {
+										itemBase = laneItemBase
+									}
+								}
+								spec.KeptHeadSHA = nodeBase
+								spec.KeptItemBaseSHA = itemBase
 							}
-							continue
 						}
-						if itemBase != "" {
-							resumeCommitted = true
-							spec.KeptItemBaseSHA = itemBase
-							nodeBase, decision.NodeBaseSHA = scopeBase, scopeBase
-						}
-					}
-					preserveReason := "orphaned workflow restarted"
-					if decision.UnreadFooter != "" {
-						preserveReason = unreadFooterReason(decision.UnreadFooter)
-					}
-					if err := l.preserveWorkFromBase(ctx, decision.LaneID, previous, nodeBase, preserveReason); err != nil {
-						if holdErr := failStage("preserve workflow lane", err); holdErr != nil {
-							return nil, holdErr
-						}
-						continue
-					}
-					resetTo := nodeBase
-					if resumeCommitted {
-						resetTo = "HEAD"
-					}
-					if forkTarget != "" {
-						if err := l.resetForkWork(ctx, forkTarget, previous, resetTo); err != nil {
-							if holdErr := failStage("reset workflow fork", err); holdErr != nil {
-								return nil, holdErr
+						if spec.BaseSHA == "" {
+							if nodeBase != "" {
+								spec.BaseSHA = nodeBase
+							} else {
+								spec.BaseSHA = baseSHA
 							}
-							continue
 						}
+						spec.Continue = false
 					} else {
-						if _, err := l.git(ctx, target, "reset", "--hard", resetTo); err != nil {
-							if holdErr := failStage("reset workflow lane", err); holdErr != nil {
+						var rebase string
+						if forkTarget != "" {
+							var err error
+							rebase, err = l.forkRebaseDir(ctx, forkTarget)
+							if err != nil {
+								if holdErr := failStage("inspect fork rebase", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+						}
+						if previous != "" && restartWriter(decision) && rebase == "" {
+							itemBase, scopeBase, err := l.committedRestartBases(ctx, decision.LaneID, nodeBase)
+							if err != nil {
+								if holdErr := failStage("inspect restart lane", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+							if itemBase != "" {
+								resumeCommitted = true
+								spec.KeptItemBaseSHA = itemBase
+								nodeBase, decision.NodeBaseSHA = scopeBase, scopeBase
+							}
+						}
+						preserveReason := "orphaned workflow restarted"
+						if decision.UnreadFooter != "" {
+							preserveReason = unreadFooterReason(decision.UnreadFooter)
+						}
+						if err := l.preserveWorkFromBase(ctx, decision.LaneID, previous, nodeBase, preserveReason); err != nil {
+							if holdErr := failStage("preserve workflow lane", err); holdErr != nil {
 								return nil, holdErr
 							}
 							continue
 						}
-						if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
-							if holdErr := failStage("clean workflow lane", err); holdErr != nil {
-								return nil, holdErr
+						resetTo := nodeBase
+						if resumeCommitted {
+							resetTo = "HEAD"
+						}
+						if forkTarget != "" {
+							if err := l.resetForkWork(ctx, forkTarget, previous, resetTo); err != nil {
+								if holdErr := failStage("reset workflow fork", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
 							}
-							continue
+						} else {
+							if _, err := l.git(ctx, target, "reset", "--hard", resetTo); err != nil {
+								if holdErr := failStage("reset workflow lane", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+							if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
+								if holdErr := failStage("clean workflow lane", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
 						}
 					}
 				}
