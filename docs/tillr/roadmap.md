@@ -48,6 +48,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
 | Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and cache-warmth stickiness on quota reopen (vs. [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)) (`D-AMR1`–`D-AMR5` settled 2026-12-09) | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
+| Whether `external-fix` alert settlements stay single-instance, gain a bounded `--until` window, or suppress only autonomous LLM triage re-dispatch on reopen | [`OQ-TWEFR1`](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | External-fix settlement behavior across new-instance reopens ([§8](#8-watching-and-alerts)) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -1022,6 +1023,13 @@ Eighth: these report what sections 3 and 4 repair.
   `drain-resolved-elsewhere-after-run.toml` so completed split parents whose required split parts
   all landed do not fire false-positive warnings when closed as `resolved-elsewhere` while
   incomplete split parents and ordinary items still alert (`t1`, zero open-question waits).
+
+- [External-fix settlement behavior across new-instance reopens](../design/tillr-watch/external-fix-reopen.md):
+  draft design raising [`OQ-TWEFR1`](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) on
+  whether `--outcome external-fix` keeps single-instance reopen under
+  [`R-AW4`](../reference/tillr-watch-alert-workflow.md#R-AW4)/[`R-AW5`](../reference/tillr-watch-alert-workflow.md#R-AW5)/[`OQ-AW1`](../reference/tillr-watch-alert-workflow.md#OQ-AW1),
+  adds a bounded `--until` window, or keeps watch reopening intact while suppressing only
+  autonomous LLM triage re-dispatch.
 
 64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).
