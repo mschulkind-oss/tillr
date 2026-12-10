@@ -213,6 +213,14 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    decisions in the [Decision Ledger](../design/tiered-storage-and-event-compaction.md#decision-ledger);
    ready for the `plan` seat).
 
+9. [Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json`](../design/tillr-run-watch-build-edge.md)
+   ([build plan](../design/tillr-run-watch-build-edge-plan.md)): adds
+   `github.com/mschulkind-oss/tillr-watch` to `builds` and `build_tests` (scoped to
+   `TestTriageExecRecordTriageWritesToRelativeStore`) under `github.com/mschulkind-oss/tillr-run/run`
+   in `tools/gate/go-test-edges.json` plus a Landlock policy regression subtest so `go-edges` parity
+   passes on trunk and narrowed Landlock runs grant read access to `tools/tillr-watch` (`rwbe1`,
+   zero open-question waits).
+
 ## Milestone: `statemap` Core Drain Migrations
 
 Ordered immediately after `sm7` in [tillr state machines](../design/tillr-state-machines.md)
