@@ -530,6 +530,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var forks []plannedFork
 	var deskOwners map[string]string
 	var conflicts map[string]item.Conflict
+	var rawConflicts map[string]item.Conflict
+	var supersededPostGate map[string]bool
 	var splitCalls, noSplitCalls map[string]item.SplitCall
 	var amendedSplitCalls map[string]amendment.AmendedSplitCall
 	var rewriteCalls map[string]item.RewriteCall
@@ -567,6 +569,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if err != nil {
 				return storelog.ReadFailure(err)
 			}
+		}
+		rawConflicts = conflicts
+		conflicts, supersededPostGate, err = filterSupersededPostGateConflicts(r, conflicts)
+		if err != nil {
+			return storelog.ReadFailure(err)
 		}
 		if details != nil && details.PendingSplitCalls != nil && details.NoSplitCalls != nil {
 			splitCalls, noSplitCalls = details.PendingSplitCalls, details.NoSplitCalls
@@ -676,8 +683,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var nodeMaxByItem map[string]int
 	var landedAttempts map[string]int
 	if err := readTx(func(r *store.Reader) error {
-		for _, row := range items {
-			if row.State != lifecycleFor(def, row.Kind).Blocked {
+		for i := range items {
+			row := items[i]
+			lc := lifecycleFor(def, row.Kind)
+			if row.State != lc.Blocked {
 				continue
 			}
 			var waiting *item.WaitingOn
@@ -685,8 +694,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				wCopy := w
 				waiting = &wCopy
 			}
-			if conflicts[row.ItemID].HasIndependentWait(waiting) {
+			if rawConflicts[row.ItemID].HasIndependentWait(waiting) {
 				waits[row.ItemID] = *waiting
+			} else if supersededPostGate[row.ItemID] {
+				items[i].State = lc.Ready
 			}
 		}
 		if tick.AvailableLanes == nil {

@@ -5852,6 +5852,9 @@ func (l *Loop) durableLandedRun(ctx context.Context, candidate Candidate) (strin
 }
 
 func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (string, bool, error) {
+	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, trunkAfter, true); err != nil {
+		return "", false, err
+	}
 	if partial, err := l.settlePartialDelivery(ctx, candidate, trunkAfter); err != nil || partial {
 		return "", partial, err
 	}
@@ -5916,6 +5919,9 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 		}); err != nil {
 			return "", false, err
 		}
+		if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, trunkAfter, false); err != nil {
+			return "", false, err
+		}
 		l.mu.Lock()
 		result.Landed++
 		l.mu.Unlock()
@@ -5933,6 +5939,10 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 			}
 			return l.endItemUnfinishedRuns(txCtx, candidate.ItemID, candidate.RunID)
 		}); err != nil {
+			return "", false, err
+		}
+	} else {
+		if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, trunkAfter, false); err != nil {
 			return "", false, err
 		}
 	}
@@ -6214,6 +6224,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		l.actors.NoteTrunkLanding(landed.TrunkAfter)
 		l.actors.SignalBugClassAudit()
 	}
+	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, landed.TrunkAfter, true); err != nil {
+		return "", false, err
+	}
 	if partial, err := l.settlePartialDelivery(ctx, candidate, landed.TrunkAfter); err != nil || partial {
 		return "", partial, err
 	}
@@ -6267,6 +6280,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		}
 		return l.completeItem(txCtx, candidate)
 	}); err != nil {
+		return "", false, err
+	}
+	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, landed.TrunkAfter, false); err != nil {
 		return "", false, err
 	}
 	if IsTrunkFixer(candidate.ItemID) && l.cfg.Root != "" {

@@ -40,7 +40,13 @@ func (l *Loop) settleAlreadyOnTrunk(ctx context.Context, candidate Candidate) er
 	}
 	l.reportf("loop: %s is already on the trunk (%s): resolving it elsewhere\n", candidate.ItemID, candidate.HeadSHA)
 	if candidate.BlockConflict != nil {
-		return l.answerBlock(ctx, candidate)
+		if err := l.answerBlock(ctx, candidate); err != nil {
+			return err
+		}
+		return l.clearSupersededPostGateConflictForCandidate(ctx, candidate, "", false)
+	}
+	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, "", false); err != nil {
+		return err
 	}
 	if err := l.cfg.Steps.Verdict(ctx, candidate, VerdictPassed); err != nil {
 		return err

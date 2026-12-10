@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -354,7 +355,19 @@ func conflictRaisedForDesign(r *store.Reader, itemID string) (bool, error) {
 		return false, err
 	}
 	c, ok := conflicts[itemID]
-	return ok && c.Status == "raised" && c.WaitingOn == "design" && c.TriageVersion == "", nil
+	if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.TriageVersion != "" {
+		return false, nil
+	}
+	if internalplanner.IsOpenPostGateConflict(c) {
+		superseded, err := internalplanner.PostGateConflictSuperseded(r, c)
+		if err != nil {
+			return false, err
+		}
+		if superseded {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // repeatConflictOpen answers whether the item has an open conflict that the identical-repeat

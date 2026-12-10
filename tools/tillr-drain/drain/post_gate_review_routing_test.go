@@ -917,3 +917,139 @@ func TestPostGateReviewRouting(t *testing.T) {
 		})
 	})
 }
+
+func TestPostGateSupersededConflictClearedOnLanding(t *testing.T) {
+	ctx := context.Background()
+	const itemID = "item-request-534cee3641"
+	const a3Run = "run-item-request-534cee3641-a3-n2"
+	const a4Run = "run-item-request-534cee3641-a4"
+
+	t.Run("landing a4 clears stale post-gate-* conflict from a3 so next attempt advances to build", func(t *testing.T) {
+		p := newPGFixture(t, itemID)
+
+		// 1. Attempt a3 raises a post-gate-run-... conflict via designer objection.
+		headA3 := p.commit(t, "a3 guide without title", map[string]string{"docs/guide.md": "no title here\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{
+			"compliance": pgDocObjection,
+			"landing":    pgLandingPass("docs/guide.md"),
+		}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate(itemID, a3Run, p.base, headA3), &LoopResult{}); err != nil || advance {
+			t.Fatalf("a3 postGateReview = (%v, %v), want (false, nil)", advance, err)
+		}
+
+		var raised item.Conflict
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			all, err := item.ReadConflicts(r)
+			raised = all[itemID]
+			return err
+		})
+		if !strings.HasPrefix(raised.ConflictID, "post-gate-"+a3Run+"-") || raised.Status != "raised" || raised.WaitingOn != "design" {
+			t.Fatalf("a3 conflict = %+v, want raised post-gate-%s-* waiting on design", raised, a3Run)
+		}
+
+		// 2. Attempt a4 lands the repair/design commit on main (early-cut landing without BlockConflict,
+		// reproducing the exact path that previously skipped answerBlock and left the conflict open).
+		headA4 := p.commit(t, "a4 repair doc title", map[string]string{"docs/guide.md": "# Guide\n\nRepaired.\n"})
+		candA4 := p.candidate(itemID, a4Run, p.base, headA4)
+		candA4.LandingKind = "early"
+		if _, landed, err := p.l.landCandidate(ctx, candA4, &LoopResult{}, nil); err != nil || !landed {
+			t.Fatalf("a4 landCandidate = (%v, %v), want (true, nil)", landed, err)
+		}
+
+		// 3. Verify the stale post-gate-* conflict from a3 is cleared and item is back in-queue.
+		var after item.Conflict
+		var state string
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			all, err := item.ReadConflicts(r)
+			if err != nil {
+				return err
+			}
+			after = all[itemID]
+			return r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+		})
+		if after.ConflictID != raised.ConflictID || after.Status != "closed" || after.WaitingOn != "build" {
+			t.Fatalf("conflict after a4 landing = %+v, want status=closed waiting_on=build", after)
+		}
+		if state != StateInQueue {
+			t.Fatalf("item state after a4 landing = %q, want %q", state, StateInQueue)
+		}
+
+		// 4. Next planning pass must dispatch build (NOT loop in design with the stale conflict).
+		next := decisionFor(t, p.l, itemID).decision
+		if next.Action != ActionDispatch || next.Seat != "build" || next.BlockConflict != nil || next.ConflictID != "" {
+			t.Fatalf("next plan = %+v, want ActionDispatch on build with no BlockConflict or stale ConflictID", next)
+		}
+	})
+
+	t.Run("planner ignores pre-existing stale open post-gate-* conflict superseded by later landing", func(t *testing.T) {
+		p := newPGFixture(t, itemID)
+		staleConflictID := "post-gate-" + a3Run + "-07592d235dd8"
+		fixtureWrite(t, p.f, func(tx *store.Tx) error {
+			if err := item.RecordConflict(tx, item.Conflict{
+				ConflictID:      staleConflictID,
+				ItemID:          itemID,
+				RunID:           a3Run,
+				Text:            "Post-gate review objections the designer repairs before the worker is returned",
+				BlockedCriteria: []string{},
+				WaitingOn:       "design",
+				Status:          "raised",
+			}, p.l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+			_, err := tx.Exec(
+				`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq)
+				 VALUES('land-a4', ?, ?, 'v-a4', 'landed', ?, ?, ?, ?, 999)`,
+				itemID, a4Run, p.base, p.base, p.base, p.base,
+			)
+			return err
+		})
+
+		// conflictRaisedForDesign must also treat the superseded post-gate-* conflict as inactive.
+		var raisedForDesign bool
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			var err error
+			raisedForDesign, err = conflictRaisedForDesign(r, itemID)
+			return err
+		})
+		if raisedForDesign {
+			t.Fatalf("conflictRaisedForDesign = true, want false for superseded post-gate-* conflict")
+		}
+
+		// Even though the store still has state='blocked' and status='raised' for the stale
+		// post-gate-* conflict, the planner must skip it and advance the item to build.
+		next := decisionFor(t, p.l, itemID).decision
+		if next.Action != ActionDispatch || next.Seat != "build" || next.BlockConflict != nil || next.ConflictID != "" {
+			t.Fatalf("next plan = %+v, want ActionDispatch on build with no BlockConflict or stale ConflictID", next)
+		}
+	})
+
+	t.Run("clean post-gate review on a4 clears open post-gate-* conflict from a3", func(t *testing.T) {
+		p := newPGFixture(t, itemID)
+		headA3 := p.commit(t, "a3 guide without title", map[string]string{"docs/guide.md": "no title here\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{
+			"compliance": pgDocObjection,
+			"landing":    pgLandingPass("docs/guide.md"),
+		}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate(itemID, a3Run, p.base, headA3), &LoopResult{}); err != nil || advance {
+			t.Fatalf("a3 postGateReview = (%v, %v), want (false, nil)", advance, err)
+		}
+
+		headA4 := p.commit(t, "a4 fixed guide", map[string]string{"docs/guide.md": "# Guide\n\nFixed.\n"})
+		ln.verdicts["compliance"] = pgCompliancePass
+		if advance, err := p.l.postGateReview(ctx, p.candidate(itemID, a4Run, p.base, headA4), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("a4 postGateReview = (%v, %v), want (true, nil)", advance, err)
+		}
+
+		var after item.Conflict
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			all, err := item.ReadConflicts(r)
+			after = all[itemID]
+			return err
+		})
+		if after.Status != "closed" || after.WaitingOn != "build" {
+			t.Fatalf("conflict after clean a4 post-gate review = %+v, want status=closed waiting_on=build", after)
+		}
+	})
+}

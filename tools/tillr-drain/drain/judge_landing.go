@@ -22,8 +22,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/reviewcheck"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -781,7 +783,15 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	route := postGateRoute{ItemID: c.ItemID, RunID: c.RunID, HeadSHA: c.HeadSHA, Stage: stage, Skipped: cls.Skipped}
 	if !postgatereview.NeedsReaders(cls) {
 		route.Action = postgatereview.ActionAdvance
-		return true, l.recordPostGate(ctx, c, route, nil)
+		if err := l.recordPostGate(ctx, c, route, nil); err != nil {
+			return false, err
+		}
+		if c.BlockConflict == nil || !internalplanner.IsPostGateConflict(*c.BlockConflict) {
+			if err := l.clearSupersededPostGateConflict(ctx, c.ItemID, c.RunID, c.HeadSHA, "cleared by clean post-gate review"); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	}
 	readers, err := l.postGateReaders(ctx, c, cls, cand)
 	if err != nil {
@@ -885,6 +895,11 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 	switch decided.Action {
 	case postgatereview.ActionAdvance:
+		if c.BlockConflict == nil || !internalplanner.IsPostGateConflict(*c.BlockConflict) {
+			if err := l.clearSupersededPostGateConflict(ctx, c.ItemID, c.RunID, c.HeadSHA, "cleared by clean post-gate review"); err != nil {
+				return false, err
+			}
+		}
 		return true, nil
 	case postgatereview.ActionUnreadable:
 		detail := "post-gate reader unreadable after a retry in a fresh session: " + strings.Join(decided.Unreadable, ", ")
@@ -1680,6 +1695,90 @@ func (l *Loop) stagePostGateDesignerRepair(ctx context.Context, c Candidate, rou
 	l.mu.Unlock()
 	l.reportf("loop: %s post-gate designer objections go to the design seat before the worker's return\n", c.ItemID)
 	return nil
+}
+
+// clearSupersededPostGateConflict resolves any open post-gate-* conflict for itemID
+// when a subsequent run's commit lands on trunk or passes post-gate review cleanly, so
+// stale post-gate-* conflicts cannot be re-injected into later attempts (TILLR-134 c3).
+func (l *Loop) clearSupersededPostGateConflict(ctx context.Context, itemID, runID, headSHA, detail string) error {
+	if l.cfg.Store == "" || itemID == "" {
+		return nil
+	}
+	var openConflict item.Conflict
+	var hasOpen bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		cs, err := item.ReadConflictsForItems(r, []string{itemID})
+		if err != nil {
+			return err
+		}
+		if c, ok := cs[itemID]; ok && internalplanner.IsOpenPostGateConflict(c) {
+			openConflict = c
+			hasOpen = true
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !hasOpen {
+		return nil
+	}
+	if runID != "" && openConflict.RunID != "" && runID != openConflict.RunID {
+		cAttempt := drainmodel.AttemptFromRunID(itemID, openConflict.RunID)
+		rAttempt := drainmodel.AttemptFromRunID(itemID, runID)
+		if cAttempt > 0 && rAttempt > 0 && rAttempt < cAttempt {
+			return nil
+		}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), itemID, "clear-post-gate-conflict"); err != nil {
+			return nil
+		}
+		cs, err := item.ReadConflictsForItems(tx.Reader(), []string{itemID})
+		if err != nil {
+			return err
+		}
+		c, ok := cs[itemID]
+		if !ok || !internalplanner.IsOpenPostGateConflict(c) {
+			return nil
+		}
+		if runID != "" && c.RunID != "" && runID != c.RunID {
+			cAttempt := drainmodel.AttemptFromRunID(itemID, c.RunID)
+			rAttempt := drainmodel.AttemptFromRunID(itemID, runID)
+			if cAttempt > 0 && rAttempt > 0 && rAttempt < cAttempt {
+				return nil
+			}
+		}
+		c.Status = "closed"
+		c.WaitingOn = "build"
+		c.Mover = ""
+		if runID != "" && c.DesignRunID == "" {
+			c.DesignRunID = runID
+		}
+		if headSHA != "" {
+			c.AnswerHead = headSHA
+		}
+		if detail != "" {
+			c.AnswerDetail = detail
+		}
+		return item.RecordConflict(tx, c, at)
+	})
+}
+
+func (l *Loop) clearSupersededPostGateConflictForCandidate(ctx context.Context, candidate Candidate, trunkAfter string, skipOwnPostGateBlock bool) error {
+	if skipOwnPostGateBlock && candidate.BlockConflict != nil && internalplanner.IsPostGateConflict(*candidate.BlockConflict) {
+		return nil
+	}
+	head := trunkAfter
+	if head == "" {
+		head = candidate.HeadSHA
+	}
+	return l.clearSupersededPostGateConflict(ctx, candidate.ItemID, candidate.RunID, head, "cleared by landed commit")
 }
 
 // returnPostGateObjections sends first or changed objections back to the writer as one
