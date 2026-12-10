@@ -3763,7 +3763,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "orphaned by a loop stop")}
 	}
 	if decision.Workflow != nil && !(decision.WorkflowSource == "implicit" && ClassifyAttempt(record, log) == AttemptUnjudged && !l.nonLanding && l.headOf(ctx, lane) != l.settleBase(lane, mainSHA)) {
-		if ClassifyAttempt(record, log) == AttemptUnjudged && !offered && !commandStage(decision) && !evaluatorNode(decision) {
+		if ClassifyAttempt(record, log) == AttemptUnjudged && !offered && !commandStage(decision) && !evaluatorNode(decision) && !l.completedReadOnlyArtifacts(decision, record, log) {
 			if exKind, exObs, ok := statedending.IsExceptionRun(record); ok {
 				_ = l.recordNodeException(ctx, decision, record, exKind, exObs)
 			} else {

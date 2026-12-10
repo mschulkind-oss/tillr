@@ -738,7 +738,8 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 			log = formatObstacleReport(obs)
 		}
 	}
-	if stage.Kind == "agent" && (ClassifyAttempt(rec, log) == AttemptUnjudged || rec.State == run.StatePaused) {
+	artifactsCompleted := l.completedReadOnlyArtifacts(node, rec, log)
+	if stage.Kind == "agent" && ((ClassifyAttempt(rec, log) == AttemptUnjudged && !artifactsCompleted) || rec.State == run.StatePaused) {
 		resumed, resumedLog, stop, e := l.resumeAfterWall(ctx, node.LaneID, *node.RunRequest, l.lanePath(node.LaneID), rec, timing.TickID, l.cfg.Now(), result, watched)
 		if e != nil || stop != "" {
 			return node, rec, log, "", laneOutcome{err: e, stop: stop}
@@ -748,13 +749,14 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 			// continued segment. The group is still pending, not unjudged.
 			return node, rec, log, "", laneOutcome{}
 		}
-		if resumed.RunID == "" || ClassifyAttempt(resumed, resumedLog) == AttemptUnjudged {
+		if resumed.RunID == "" || (ClassifyAttempt(resumed, resumedLog) == AttemptUnjudged && !l.completedReadOnlyArtifacts(node, resumed, resumedLog)) {
 			if err = l.nodeOutcome(ctx, node, "unjudged"); err != nil {
 				return node, rec, log, "", laneOutcome{err: err}
 			}
 			return node, rec, log, "unjudged", laneOutcome{}
 		}
 		rec, log = resumed, resumedLog
+		artifactsCompleted = l.completedReadOnlyArtifacts(node, rec, log)
 	}
 	dir := RunDir(l.cfg.Root, rec.RunID)
 	if err = os.MkdirAll(dir, 0755); err != nil {
@@ -785,6 +787,10 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 			}
 			class = fault
 		}
+		footer := reportFooter(log)
+		if artifactsCompleted && !readableFooter(footer) {
+			footer = "done"
+		}
 		switch {
 		case class == AttemptInterrupted:
 			updated, ok, e := l.parallelInterrupted(node, rec)
@@ -810,7 +816,7 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 				return updated, rec, log, "workflow-node-restart", laneOutcome{}
 			}
 			outcome = "fault"
-		case !readableFooter(reportFooter(log)):
+		case !readableFooter(footer):
 			// No footer, or one naming no ending, is no answer: this reader alone runs
 			// again and its finished siblings are kept, without counting a normal exit
 			// as an infrastructure failure.
@@ -830,7 +836,7 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 				}
 				break
 			}
-			updated, ok, e := l.restartUnreadParallelNode(node, rec, reportFooter(log))
+			updated, ok, e := l.restartUnreadParallelNode(node, rec, footer)
 			if e != nil {
 				return node, rec, log, "", laneOutcome{err: e}
 			}
@@ -838,12 +844,12 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 				return updated, rec, log, "workflow-node-restart", laneOutcome{}
 			}
 			outcome = "fault"
-		case reportFooter(log) == "failed":
+		case footer == "failed":
 			outcome = "failed"
 			workFailure = true
-		case reportFooter(log) != "done":
+		case footer != "done":
 			outcome = "blocked"
-			if reportFooter(log) == "blocked" {
+			if footer == "blocked" {
 				if writer, _ := missingCandidateFinding(node, work.BaseSHA, head, "", log); writer >= 0 {
 					outcome = missingCandidateOutcome
 				} else if err = l.reportedBlock(ctx, node, log); err != nil {

@@ -756,6 +756,41 @@ func (l *Loop) settleQuickWayRefused(ctx context.Context, d Decision, size candi
 	})
 }
 
+// completedReadOnlyArtifacts reports whether d is a read-only, artifact-producing
+// agent workflow node whose declared outputs are present and valid after an exit-0
+// or budget-exhausted run. Such nodes produce no git commit, so a valid artifact
+// (for example classify's artifacts/delivery) completes the node and must not enter
+// the uncommitted-work wall continuation or be held as run-unjudged.
+func (l *Loop) completedReadOnlyArtifacts(d Decision, rec run.Record, log string) bool {
+	if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) || d.RunRequest == nil {
+		return false
+	}
+	stage := d.Workflow.Stages[d.NodeIndex]
+	if stage.Kind != "agent" || stage.Access != "read_only" || len(stage.Outputs) == 0 {
+		return false
+	}
+	footer := reportFooter(log)
+	if footer == "blocked" || footer == "failed" {
+		return false
+	}
+	exitedOK := rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
+		rec.EndCause != run.EndProviderError && rec.EndCause != run.EndAdapterFault && rec.EndCause != run.EndRepeatingCall
+	budgetExhausted := rec.EndCause == run.EndBudgetExhausted && (rec.State == run.StateExited || rec.State == run.StateTimedOut)
+	if !exitedOK && !budgetExhausted {
+		return false
+	}
+	arts, err := checkNodeOutputs(l.cfg.Root, d)
+	if err != nil || len(arts) == 0 {
+		return false
+	}
+	if classificationNode(stage) {
+		if _, err := classifyDelivery(l.cfg.Root, arts, false); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *Loop) settleNode(ctx context.Context, d Decision, rec run.Record, log, base string, result *LoopResult, offered bool) (bool, error) {
 	return l.settleNodeFormat(ctx, d, rec, log, base, result, offered, nil)
 }
@@ -1003,18 +1038,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return true, l.markExamined(ctx, d)
 	}
 	noChangeAllowed := footer == "no_change" && l.allowsNoChangeDecision(d)
-	classificationValid := false
-	if stage.Kind == "agent" && !offered && classificationNode(stage) && !readableFooter(footer) && !noChangeAllowed &&
-		rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
-		rec.EndCause != run.EndRepeatingCall && classifyDecisionAttempt(d, rec, log) == AttemptAnswered {
-		if arts, outErr := checkNodeOutputs(l.cfg.Root, d); outErr == nil {
-			if _, delErr := classifyDelivery(l.cfg.Root, arts, quickWay); delErr == nil {
-				classificationValid = true
-				footer = "done"
-			}
-		}
+	artifactsCompleted := !offered && !noChangeAllowed && l.completedReadOnlyArtifacts(d, rec, log)
+	if artifactsCompleted && !readableFooter(footer) {
+		footer = "done"
 	}
-	if stage.Kind == "agent" && !offered && !classificationValid && footer != "blocked" && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
+	if stage.Kind == "agent" && !offered && !artifactsCompleted && footer != "blocked" && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
 		// An exit-zero agent run with no report is a refusal to its builder, never a read
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
@@ -1022,7 +1050,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if stage.Kind == "agent" {
-		if ClassifyAttempt(rec, log) == AttemptUnjudged {
+		if ClassifyAttempt(rec, log) == AttemptUnjudged && !artifactsCompleted {
 			if offered {
 				return true, l.restartInterruptedNode(ctx, d, base, rec)
 			}
