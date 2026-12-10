@@ -910,3 +910,89 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 		})
 	})
 }
+
+func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+	f := newRefusalLoopFixture(t, "held-idle-1")
+	startInProcessRelay(t, f.storePath)
+
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
+	l.cfg.ExitWhenDrained = false
+	l.cfg.NoNotify = false
+	// Short real fallback timer (triggerTimer == nil) to exercise production fallback ticks.
+	l.cfg.StorePollInterval = 25 * time.Millisecond
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
+		return err
+	})
+
+	sig := &idleWaitSignal{waiting: make(chan struct{})}
+	l.cfg.Report = sig
+
+	var planCalls atomic.Int64
+	planDefinitionCalls.Store(&planCalls)
+	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.Run(ctx)
+		done <- err
+	}()
+
+	select {
+	case <-sig.waiting:
+	case err := <-done:
+		t.Fatalf("loop exited before reaching idle wait: %v", err)
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for loop to enter idle wait")
+	}
+
+	// Wait until idleWait.active is published and initial actor scans settle.
+	waitUntil(t, func() bool { return l.idleWait.active.Load() })
+	time.Sleep(60 * time.Millisecond)
+
+	settledSync := l.actors.Sync.Runs.Load()
+	settledTrunk := l.actors.TrunkProof.Runs.Load()
+	settledGC := l.actors.GC.Runs.Load()
+	settledPlans := planCalls.Load()
+
+	// Let ~6 fallback poll intervals elapse while completely idle.
+	time.Sleep(160 * time.Millisecond)
+
+	if got := l.actors.TrunkProof.Runs.Load(); got != settledTrunk {
+		t.Fatalf("idle fallback ran %d extra TrunkProof scans (got=%d, settled=%d)", got-settledTrunk, got, settledTrunk)
+	}
+	if got := l.actors.GC.Runs.Load(); got != settledGC {
+		t.Fatalf("idle fallback ran %d extra GC scans (got=%d, settled=%d)", got-settledGC, got, settledGC)
+	}
+	if got := l.actors.Sync.Runs.Load(); got != settledSync {
+		t.Fatalf("idle fallback ran %d extra Sync scans (got=%d, settled=%d)", got-settledSync, got, settledSync)
+	}
+	if got := planCalls.Load(); got != settledPlans {
+		t.Fatalf("idle fallback ran %d extra full plans (got=%d, settled=%d)", got-settledPlans, got, settledPlans)
+	}
+
+	// A real store mutation must wake the loop promptly.
+	wakeStart := time.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, "held-idle-1")
+		return err
+	})
+	waitUntil(t, func() bool { return planCalls.Load() > settledPlans })
+	if elapsed := time.Since(wakeStart); elapsed > 2*time.Second {
+		t.Fatalf("idle loop wake took %s, expected prompt wake", elapsed)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Loop.Run returned error on cancel: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for Loop.Run to stop")
+	}
+}

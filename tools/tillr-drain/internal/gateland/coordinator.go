@@ -125,7 +125,20 @@ func RunLoop(
 	wakeFn func() <-chan struct{},
 	scan func(),
 ) {
-	scan()
+	RunLoopWithSource(ctx, wait, timerFn, wakeFn, func(bool) { scan() })
+}
+
+// RunLoopWithSource executes scan(false) immediately, then repeats scan(false)
+// when wakeFn's channel fires and scan(true) when the fallback timer elapses,
+// until ctx is canceled.
+func RunLoopWithSource(
+	ctx context.Context,
+	wait time.Duration,
+	timerFn func(time.Duration) (<-chan time.Time, func()),
+	wakeFn func() <-chan struct{},
+	scan func(fromFallback bool),
+) {
+	scan(false)
 	for ctx.Err() == nil {
 		var timerC <-chan time.Time
 		var stopTimer func()
@@ -147,10 +160,10 @@ func RunLoop(
 			return
 		case <-wake:
 			stopTimer()
-			scan()
+			scan(false)
 		case <-timerC:
 			stopTimer()
-			scan()
+			scan(true)
 		}
 	}
 }

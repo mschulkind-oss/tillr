@@ -1369,10 +1369,13 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 		if wait <= 0 {
 			wait = DefaultFallbackPollInterval
 		}
-		gateland.RunLoop(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
+		gateland.RunLoopWithSource(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
 			return l.actors.GCWakeChan()
-		}, func() {
+		}, func(fromFallback bool) {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if fromFallback && l.idleFallbackUnchanged(actorCtx, false) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

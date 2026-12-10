@@ -340,10 +340,13 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 		if wait <= 0 {
 			wait = DefaultFallbackPollInterval
 		}
-		gateland.RunLoop(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
+		gateland.RunLoopWithSource(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
 			return l.actors.SyncWakeChan()
-		}, func() {
+		}, func(fromFallback bool) {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if fromFallback && watcher != nil && l.idleFallbackUnchanged(actorCtx, true) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

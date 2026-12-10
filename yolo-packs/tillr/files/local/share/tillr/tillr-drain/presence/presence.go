@@ -2,6 +2,7 @@ package presence
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -284,6 +285,107 @@ func HoldLoopPresence(storePath string) error {
 	}
 	heldPresence.files[identity] = f
 	return nil
+}
+
+const stalePresenceMalformedGrace = 5 * time.Minute
+
+// SweepStaleLoopPresence removes stale *.present files in <store>.loops that
+// are no longer held open for writing and no longer needed to prove a
+// foreign-domain crash.
+//
+// Files currently held open for writing (StreamWritten) and this process's own
+// presence file are never removed. When ended is non-nil (from
+// EndedSessionOwners), same-boot foreign-domain presence files whose latest
+// session is un-ended are preserved so ForeignOwnerGone / SessionOwnerGone can
+// still observe StreamUnwritten.
+func SweepStaleLoopPresence(storePath string, ended map[Owner]bool, now time.Time) (int, error) {
+	if storePath == "" {
+		return 0, nil
+	}
+	identity, err := StoreIdentity(storePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	here, err := CurrentOwner()
+	if err != nil {
+		return 0, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	selfPath := LoopPresencePath(identity, *here)
+	loopsDir := identity + ".loops"
+	entries, err := os.ReadDir(loopsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".present") {
+			continue
+		}
+		path := filepath.Join(loopsDir, entry.Name())
+		if path == selfPath {
+			continue
+		}
+		state, err := OpenForWriting(path)
+		if err != nil || state != StreamUnwritten {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var owner Owner
+		stale := false
+		if uErr := json.Unmarshal(bytes.TrimSpace(raw), &owner); uErr != nil || owner.Domain == "" {
+			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) >= stalePresenceMalformedGrace {
+				stale = true
+			}
+		} else if !SameBoot(owner.Domain, here.Domain) {
+			stale = true
+		} else if owner.Domain == here.Domain && owner.UID == here.UID {
+			if dead, deadErr := OwnerDead(&owner, here); deadErr == nil && dead {
+				stale = true
+			}
+		} else if ended != nil {
+			if isEnded, known := ended[owner]; !known || isEnded {
+				stale = true
+			}
+		}
+		if !stale {
+			continue
+		}
+		if err := os.Remove(path); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+// SweepStaleLoopPresenceWithStore opens storePath read-only to read ended
+// session owners, then sweeps stale *.present files beside storePath.
+func SweepStaleLoopPresenceWithStore(ctx context.Context, storePath string, now time.Time) (int, error) {
+	if storePath == "" {
+		return 0, nil
+	}
+	var ended map[Owner]bool
+	if s, err := store.OpenRead(ctx, storePath); err == nil {
+		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+			if got, rErr := EndedSessionOwners(r); rErr == nil {
+				ended = got
+			}
+			return nil
+		})
+		_ = s.Close()
+	}
+	return SweepStaleLoopPresence(storePath, ended, now)
 }
 
 // FromOtherDomain answers whether owner is this user's loop from another process domain.

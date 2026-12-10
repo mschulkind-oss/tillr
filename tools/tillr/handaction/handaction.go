@@ -139,14 +139,34 @@ func DayBounds(now time.Time) (time.Time, time.Time) {
 	return start, start.AddDate(0, 0, 1)
 }
 
+// EventKinds lists every event kind whose payload can carry a hand_action field.
+// Scoping CountDay to these kinds lets SQLite use events_by_kind instead of
+// scanning the entire events table (which is dominated by run.child-session and
+// periodic telemetry rows).
+var EventKinds = []string{
+	"item.add",
+	"item.update",
+	"drain.item-fault-cleared",
+	"drain.verify-triage.reset",
+	"drain.candidate-regate",
+}
+
+// CountDayQuery is the indexed SQL query used by CountDay.
+const CountDayQuery = `SELECT CAST(json_extract(payload, '$.hand_action') AS INTEGER), count(*)
+		   FROM events
+		  WHERE kind IN (?, ?, ?, ?, ?)
+		    AND ts >= ? AND ts < ?
+		    AND json_type(payload, '$.hand_action') = 'integer'
+		  GROUP BY 1`
+
 // CountDay counts the hand actions recorded in the UTC day containing now.
 func CountDay(r *store.Reader, now time.Time) (Counts, error) {
 	start, end := DayBounds(now)
 	rows, err := r.Query(
-		`SELECT CAST(json_extract(payload, '$.hand_action') AS INTEGER), count(*)
-		   FROM events
-		  WHERE ts >= ? AND ts < ? AND json_type(payload, '$.hand_action') = 'integer'
-		  GROUP BY 1`, start.UnixMilli(), end.UnixMilli())
+		CountDayQuery,
+		EventKinds[0], EventKinds[1], EventKinds[2], EventKinds[3], EventKinds[4],
+		start.UnixMilli(), end.UnixMilli(),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("counting hand actions: %w", err)
 	}

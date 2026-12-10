@@ -3467,6 +3467,25 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
 		return "", err
 	}
+	if l.idleState != nil {
+		if err := l.timePassPhase("refresh_lane_count", func() error { return l.refreshLaneCount(ctx, false) }); err != nil {
+			return "", err
+		}
+		endDrain := l.startPassPhase("drain_completions")
+		drained, stop, err := l.drainCompletionsCount(ctx, result)
+		endDrain()
+		if stop != "" || err != nil {
+			return stop, err
+		}
+		if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
+			return "", err
+		}
+		if drained == 0 && l.idleUnchanged(ctx, l.cfg.Now().UTC()) {
+			return l.waitForTrigger(ctx, nil, l.cfg.Now().UTC(), result)
+		}
+		l.setIdleState(nil)
+		l.idleWait.nextExpiry = time.Time{}
+	}
 	if err := l.timePassPhase("reconcile_landed_items", func() error { return l.reconcileLandedItems(ctx, l.cfg.Now().UTC()) }); err != nil {
 		return "", err
 	}
@@ -3500,25 +3519,6 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		l.reportf("loop: run-committed check failed: %v\n", err)
 	}
 	purePass := l.actorsActive()
-	if l.idleState != nil {
-		if err := l.timePassPhase("refresh_lane_count", func() error { return l.refreshLaneCount(ctx, false) }); err != nil {
-			return "", err
-		}
-		endDrain := l.startPassPhase("drain_completions")
-		drained, stop, err := l.drainCompletionsCount(ctx, result)
-		endDrain()
-		if stop != "" || err != nil {
-			return stop, err
-		}
-		if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
-			return "", err
-		}
-		if drained == 0 && l.idleUnchanged(ctx, l.cfg.Now().UTC()) {
-			return l.waitForTrigger(ctx, nil, l.cfg.Now().UTC(), result)
-		}
-		l.idleState = nil
-		l.idleWait.nextExpiry = time.Time{}
-	}
 	var mainSHA string
 	var splitClosingWorked bool
 	var maintenanceDrained int

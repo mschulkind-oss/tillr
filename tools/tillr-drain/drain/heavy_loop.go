@@ -1357,10 +1357,13 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 		if wait <= 0 {
 			wait = DefaultFallbackPollInterval
 		}
-		gateland.RunLoop(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
+		gateland.RunLoopWithSource(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
 			return l.actors.TrunkProofWakeChan()
-		}, func() {
+		}, func(fromFallback bool) {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if fromFallback && l.idleFallbackUnchanged(actorCtx, true) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

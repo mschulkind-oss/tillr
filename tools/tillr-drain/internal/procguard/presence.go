@@ -13,14 +13,16 @@ const (
 )
 
 var (
-	OpenForWriting     = presence.OpenForWriting
-	LoopPresencePath   = presence.LoopPresencePath
-	OpenLoopPresence   = presence.OpenLoopPresence
-	HoldLoopPresence   = presence.HoldLoopPresence
-	FromOtherDomain    = presence.FromOtherDomain
-	EndedSessionOwners = presence.EndedSessionOwners
-	ForeignOwnerGone   = presence.ForeignOwnerGone
-	SessionOwnerGone   = presence.SessionOwnerGone
+	OpenForWriting                  = presence.OpenForWriting
+	LoopPresencePath                = presence.LoopPresencePath
+	OpenLoopPresence                = presence.OpenLoopPresence
+	HoldLoopPresence                = presence.HoldLoopPresence
+	SweepStaleLoopPresence          = presence.SweepStaleLoopPresence
+	SweepStaleLoopPresenceWithStore = presence.SweepStaleLoopPresenceWithStore
+	FromOtherDomain                 = presence.FromOtherDomain
+	EndedSessionOwners              = presence.EndedSessionOwners
+	ForeignOwnerGone                = presence.ForeignOwnerGone
+	SessionOwnerGone                = presence.SessionOwnerGone
 )
 
 // ForeignRunLive answers whether a run started from another process domain may still be

@@ -3,6 +3,7 @@ package presence
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -384,5 +385,107 @@ func TestDeadRunsIncludesUnleasedDeadRunningRow(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSweepStaleLoopPresence(t *testing.T) {
+	path, s := openPresenceTestStore(t)
+	identity, err := StoreIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, err := CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, ns, _ := cutDomain(here.Domain)
+
+	// 1. Dead same-domain PID (closed, unwritten) -> must be swept.
+	deadSameDomain := *here
+	deadSameDomain.PID = 999998
+	deadSameDomain.Start = "1"
+	f, err := OpenLoopPresence(identity, deadSameDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	deadSamePath := LoopPresencePath(identity, deadSameDomain)
+
+	// 2. Prior-boot owner (closed, unwritten) -> must be swept.
+	priorBoot := *here
+	priorBoot.Domain = "prior-boot-id:" + ns
+	priorBoot.PID = 42
+	f, err = OpenLoopPresence(identity, priorBoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	priorBootPath := LoopPresencePath(identity, priorBoot)
+
+	// 3. Live open-for-writing presence file -> must NOT be swept.
+	liveOwner := *here
+	liveOwner.PID = 999997
+	liveOwner.Start = "2"
+	liveFile, err := OpenLoopPresence(identity, liveOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveFile.Close()
+	livePath := LoopPresencePath(identity, liveOwner)
+
+	// 4. Same-boot foreign-domain owner with un-ended session -> must NOT be swept.
+	foreignUnended := *here
+	foreignUnended.Domain = boot + ":" + ns + "-other-live"
+	foreignUnended.PID = 101
+	f, err = OpenLoopPresence(identity, foreignUnended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	foreignUnendedPath := LoopPresencePath(identity, foreignUnended)
+
+	// 5. Same-boot foreign-domain owner with ended session -> must be swept.
+	foreignEnded := *here
+	foreignEnded.Domain = boot + ":" + ns + "-other-ended"
+	foreignEnded.PID = 102
+	f, err = OpenLoopPresence(identity, foreignEnded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	foreignEndedPath := LoopPresencePath(identity, foreignEnded)
+
+	// Record sessions in drain_sessions for #4 (un-ended) and #5 (ended).
+	now := time.Now().UTC()
+	unendedRaw, _ := json.Marshal(foreignUnended)
+	endedRaw, _ := json.Marshal(foreignEnded)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, ended_at) VALUES('sess-unended', ?, ?, ?, ?, NULL)`,
+			now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), string(unendedRaw)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, ended_at) VALUES('sess-ended', ?, ?, ?, ?, ?)`,
+			now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), string(endedRaw), now.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := SweepStaleLoopPresenceWithStore(context.Background(), path, now)
+	if err != nil {
+		t.Fatalf("SweepStaleLoopPresenceWithStore: %v", err)
+	}
+	if removed != 3 {
+		t.Fatalf("removed = %d, want 3 (deadSameDomain, priorBoot, foreignEnded)", removed)
+	}
+	for _, gone := range []string{deadSamePath, priorBootPath, foreignEndedPath} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected stale presence file %s to be removed, stat err = %v", gone, err)
+		}
+	}
+	for _, kept := range []string{livePath, foreignUnendedPath} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected active/needed presence file %s to remain, stat err = %v", kept, err)
+		}
 	}
 }

@@ -296,6 +296,7 @@ func AppendTiming(ctx context.Context, storePath string, p Payload, at time.Time
 	defer s.Close()
 
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		headSeq, err := tx.Reader().EventHeadSeq()
 		if err != nil {
 			return err

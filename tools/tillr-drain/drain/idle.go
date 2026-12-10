@@ -43,7 +43,8 @@ type idlePlanState struct {
 
 func isIdleTelemetryEvent(kind, objectType string) bool {
 	switch kind {
-	case CheckpointNotRestartedKind, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind:
+	case CheckpointNotRestartedKind, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind,
+		RunScratchProcessKind, SlotIdleKind, SlotIdleClearedKind:
 		return objectType == "session"
 	case CgroupPidsKind:
 		return objectType == "cgroup"
@@ -456,5 +457,77 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 		return false
 	}
 	idle.eventSeq = latestSeq
+	l.idleWait.snapMu.Lock()
+	if l.idleWait.snap == idle {
+		l.idleWait.snap.eventSeq = latestSeq
+	}
+	l.idleWait.snapMu.Unlock()
+	return true
+}
+
+func (l *Loop) setIdleState(state *idlePlanState) {
+	l.idleState = state
+	l.idleWait.snapMu.Lock()
+	l.idleWait.snap = state
+	l.idleWait.snapMu.Unlock()
+	l.idleWait.active.Store(state != nil)
+}
+
+// idleFallbackUnchanged reports whether a background actor's periodic fallback
+// tick can safely skip its full scan because the loop is idle and no store,
+// ref, or timer-expiry change has occurred since idleState was captured.
+// Explicit wake-channel notifications bypass this check and always scan.
+func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
+	if !l.idleWait.active.Load() {
+		return false
+	}
+	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
+		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() ||
+		l.heavyInFlight() || l.infrastructureStreak() > 0 || l.hasStageFaults() ||
+		l.completions.Len() > 0 {
+		return false
+	}
+	l.idleWait.snapMu.RLock()
+	snap := l.idleWait.snap
+	if snap == nil {
+		l.idleWait.snapMu.RUnlock()
+		return false
+	}
+	eventSeq := snap.eventSeq
+	itemStates := snap.itemStates
+	leasedLanes := snap.leasedLanes
+	runCount := snap.runCount
+	maxFinishedAt := snap.maxFinishedAt
+	trunkSHA := snap.trunkSHA
+	greenSHA := snap.greenSHA
+	nextExpiry := snap.nextExpiry
+	l.idleWait.snapMu.RUnlock()
+
+	at := l.cfg.Now().UTC()
+	if !nextExpiry.IsZero() && !at.Before(nextExpiry) {
+		return false
+	}
+	if checkRefs {
+		if curTrunk, curGreen, ok := l.readIdleRefs(ctx); !ok || curTrunk != trunkSHA || curGreen != greenSHA {
+			return false
+		}
+	}
+	latestSeq, nonTelemetry, states, curLeased, curRuns, curMaxFin, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
+	if err != nil || nonTelemetry {
+		return false
+	}
+	if curLeased != leasedLanes || curRuns != runCount || curMaxFin != maxFinishedAt {
+		return false
+	}
+	if !slices.Equal(states, itemStates) {
+		return false
+	}
+	if latestSeq > eventSeq {
+		l.idleWait.snapMu.Lock()
+		if l.idleWait.snap == snap && latestSeq > l.idleWait.snap.eventSeq {
+			l.idleWait.snap.eventSeq = latestSeq
+		}
+		l.idleWait.snapMu.Unlock()
+	}
 	return true
 }

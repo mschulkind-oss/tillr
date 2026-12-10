@@ -288,6 +288,7 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 						if sweepErr := l.sweepStaleTmpDirsIfDue(); sweepErr != nil {
 							l.reportf("loop: tmp sweep: %v\n", sweepErr)
 						}
+						l.sweepStaleLoopPresenceIfDue(ctx)
 					}
 				}
 				if err != nil {
@@ -303,6 +304,40 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 		}
 	}()
 	return func() error { close(stop); return <-done }
+}
+
+const loopPresenceSweepInterval = 10 * time.Minute
+
+func (l *Loop) sweepStaleLoopPresence(ctx context.Context) {
+	if l.cfg.Store == "" {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	l.mu.Lock()
+	l.idleWait.lastPresenceSweepAt = now
+	l.mu.Unlock()
+	if _, err := sweepStaleLoopPresenceWithStore(ctx, l.cfg.Store, now); err != nil && ctx.Err() == nil {
+		l.reportf("loop: presence sweep: %v\n", err)
+	}
+}
+
+func (l *Loop) sweepStaleLoopPresenceIfDue(ctx context.Context) {
+	if l.cfg.Store == "" {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	l.mu.Lock()
+	due := l.idleWait.lastPresenceSweepAt.IsZero() || now.Sub(l.idleWait.lastPresenceSweepAt) >= loopPresenceSweepInterval
+	if due {
+		l.idleWait.lastPresenceSweepAt = now
+	}
+	l.mu.Unlock()
+	if !due {
+		return
+	}
+	if _, err := sweepStaleLoopPresenceWithStore(ctx, l.cfg.Store, now); err != nil && ctx.Err() == nil {
+		l.reportf("loop: presence sweep: %v\n", err)
+	}
 }
 
 func (l *Loop) endSession() {

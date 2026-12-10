@@ -236,7 +236,7 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 		if wait <= 0 {
 			wait = DefaultFallbackPollInterval
 		}
-		gateland.RunLoop(
+		gateland.RunLoopWithSource(
 			coordCtx,
 			wait,
 			l.coordinatorFallbackTimer(l.gateLand.Land.Timer),
@@ -246,7 +246,12 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 				l.mu.Unlock()
 				return ch
 			},
-			func() { l.scanAndLand(coordCtx, result) },
+			func(fromFallback bool) {
+				if fromFallback && l.idleFallbackUnchanged(coordCtx, true) {
+					return
+				}
+				l.scanAndLand(coordCtx, result)
+			},
 		)
 	}()
 

@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -411,5 +412,74 @@ func TestClonePendingHistoryForDeltaPreservesByParent(t *testing.T) {
 	}
 	if !base.Works[childItemID].Examining {
 		t.Fatalf("delta examination-released mutated base snapshot")
+	}
+}
+
+// TestWhyForItemUsesQueryOnlyAndIndexedHandActionScan pins that the read-only
+// handle used by `tillr-drain why` enforces PRAGMA query_only = 1 and that
+// WhyForItem + handaction.CountDay avoid full-table scans over unrelated events.
+func TestWhyForItemUsesQueryOnlyAndIndexedHandActionScan(t *testing.T) {
+	f, _ := passFixture(t, "item-a")
+	workerRecordFlood(t, f, 400)
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var queryOnly int
+		if err := r.QueryRow(`PRAGMA query_only`).Scan(&queryOnly); err != nil {
+			return err
+		}
+		if queryOnly != 1 {
+			t.Fatalf("PRAGMA query_only = %d, want 1", queryOnly)
+		}
+
+		start, end := handaction.DayBounds(time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC))
+		rows, err := r.Query(
+			"EXPLAIN QUERY PLAN "+handaction.CountDayQuery,
+			handaction.EventKinds[0], handaction.EventKinds[1], handaction.EventKinds[2],
+			handaction.EventKinds[3], handaction.EventKinds[4],
+			start.UnixMilli(), end.UnixMilli(),
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var plan []string
+		for rows.Next() {
+			var id, parent, notUsed int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+				return err
+			}
+			plan = append(plan, detail)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		joined := strings.Join(plan, "; ")
+		if strings.Contains(joined, "SCAN events") {
+			t.Fatalf("handaction.CountDay scanned events table: %s", joined)
+		}
+
+		lanes := []string{"lane-1"}
+		ans, err := WhyForItem(r, Pass{
+			Now:            "2026-11-24T00:00:00Z",
+			StorePath:      f.storePath,
+			AvailableLanes: &lanes,
+		}, nil, nil, "item-a")
+		if err != nil {
+			return err
+		}
+		if len(ans.Rows) != 1 || ans.Rows[0].ItemID != "item-a" {
+			t.Fatalf("WhyForItem rows = %+v, want single item-a row", ans.Rows)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

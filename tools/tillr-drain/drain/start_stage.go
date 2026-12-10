@@ -153,12 +153,15 @@ func (l *Loop) runStageCoordinator(ctx context.Context, result *LoopResult) {
 	if wait <= 0 {
 		wait = DefaultFallbackPollInterval
 	}
-	gateland.RunLoop(ctx, wait, l.coordinatorFallbackTimer(l.stageLaunch.Stage.Timer), func() <-chan struct{} {
+	gateland.RunLoopWithSource(ctx, wait, l.coordinatorFallbackTimer(l.stageLaunch.Stage.Timer), func() <-chan struct{} {
 		l.mu.Lock()
 		ch := l.stageLaunch.Stage.Wake
 		l.mu.Unlock()
 		return ch
-	}, func() {
+	}, func(fromFallback bool) {
+		if fromFallback && l.idleFallbackUnchanged(ctx, false) {
+			return
+		}
 		l.scanAndStage(ctx, result)
 	})
 }

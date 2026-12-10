@@ -477,7 +477,9 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-timerC:
-			l.signalAllCoordinatorFallbackWakes()
+			if l.triggerTimer != nil {
+				l.signalAllCoordinatorFallbackWakes()
+			}
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"

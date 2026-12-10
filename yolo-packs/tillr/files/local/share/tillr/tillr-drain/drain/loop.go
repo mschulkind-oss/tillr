@@ -642,9 +642,13 @@ type Loop struct {
 	// idleWait.planRows is the idle fingerprint's item, lane and run rows as the
 	// latest full plan read them, guarded by mu.
 	idleWait struct {
-		detail     string
-		planRows   *idleStoreRows
-		nextExpiry time.Time
+		detail              string
+		planRows            *idleStoreRows
+		nextExpiry          time.Time
+		active              atomic.Bool
+		snapMu              sync.RWMutex
+		snap                *idlePlanState
+		lastPresenceSweepAt time.Time
 	}
 	idleState                *idlePlanState
 	hasAnswers               bool
@@ -1259,6 +1263,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			l.reportf("loop: tmp sweep: %v\n", err)
 		}
 	}
+	l.sweepStaleLoopPresence(ctx)
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item
@@ -1392,6 +1397,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		if err := l.sweepStaleTmpDirsIfDue(); err != nil {
 			l.reportf("loop: tmp sweep: %v\n", err)
 		}
+		l.sweepStaleLoopPresenceIfDue(ctx)
 		l.mu.Lock()
 		dispatched := result.Dispatched
 		l.mu.Unlock()
@@ -2024,7 +2030,7 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 			}
 			l.idleWait.detail = detail
 			result.Detail = detail
-			l.idleState = l.captureIdleState(ctx, holds, at)
+			l.setIdleState(l.captureIdleState(ctx, holds, at))
 			if l.idleState == nil && l.trunkMovedSinceSync(ctx) {
 				if l.actorsActive() {
 					l.signalSyncWake()
