@@ -52,6 +52,7 @@ type runningPayload struct {
 	Snapshot    snapshot           `json:"snapshot"`
 	Lanes       runningLanes       `json:"lanes"`
 	Loop        runningLoop        `json:"loop"`
+	Profile     *profileSummary    `json:"profile,omitempty"`
 	Active      []runningRun       `json:"active"`
 	Orphaned    []runningRun       `json:"orphaned"`
 	Finished    []finishedRun      `json:"finished"`
@@ -334,6 +335,9 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 	})
 	if err != nil {
 		return runningPayload{}, err
+	}
+	if prof, _, err := readProfileStateFromLoopDir(loopDir); err == nil && prof != nil {
+		out.Profile = prof
 	}
 	// The live runs' spend and in-run loop recoveries are in their logs, read after the store's transaction.
 	for i := range out.Active {
@@ -665,6 +669,9 @@ func readGateVerdicts(r *store.Reader) (map[string]gateVerdict, error) {
 // longer the newest record is the failure this view exists to make visible.
 func renderRunning(w io.Writer, p runningPayload) {
 	fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", p.Lanes.Leased, p.Lanes.Total, loopLine(p))
+	if line := profileLine(p.Profile); line != "" {
+		fmt.Fprintf(w, "%s\n", line)
+	}
 	if p.Loop.Stale {
 		fmt.Fprintf(w, "%s\n", p.Loop.StaleNote)
 	}
@@ -716,6 +723,39 @@ func renderRunning(w io.Writer, p runningPayload) {
 			spanText(run.DurationMS), costText(run.CostUSD))
 	}
 	tw.Flush()
+}
+
+func profileLine(prof *profileSummary) string {
+	if prof == nil {
+		return ""
+	}
+	var parts []string
+	if active := prof.activeName(); active != "" {
+		parts = append(parts, active)
+	}
+	if len(prof.Profiles) > 0 {
+		parts = append(parts, fmt.Sprintf("(%d/%d of [%s])", prof.ProfileIndex+1, len(prof.Profiles), strings.Join(prof.Profiles, ", ")))
+	}
+	if prof.isFallback() {
+		if preferred := prof.preferredName(); preferred != "" {
+			parts = append(parts, "fallback from "+preferred)
+		} else {
+			parts = append(parts, "fallback")
+		}
+		if resetAt := prof.primaryResetAt(); resetAt != nil {
+			parts = append(parts, "resets "+resetAt.UTC().Format(time.RFC3339))
+		}
+	}
+	if prof.Source != "" {
+		parts = append(parts, "source="+prof.Source)
+	}
+	if prof.Refusal != "" {
+		parts = append(parts, "[reload refused]")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "profile: " + strings.Join(parts, " ")
 }
 
 func loopRecoveryText(r *loopRecoveryView) string {

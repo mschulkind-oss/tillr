@@ -24,16 +24,17 @@ import (
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
-	Text               string  `json:"text"`
-	RunningLanes       int     `json:"running_lanes"`
-	TargetLanes        int     `json:"target_lanes"`
-	Queued             int     `json:"queued"`
-	Blocked            int     `json:"blocked"`
-	Alarms             int     `json:"alarms"`
-	CongestionState    string  `json:"congestion_state"`
-	CacheHitPct        float64 `json:"cache_hit_pct"`
-	TimeGoodputPct     float64 `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64   `json:"gate_queue_wait_p50_ms"`
+	Text               string          `json:"text"`
+	RunningLanes       int             `json:"running_lanes"`
+	TargetLanes        int             `json:"target_lanes"`
+	Queued             int             `json:"queued"`
+	Blocked            int             `json:"blocked"`
+	Alarms             int             `json:"alarms"`
+	CongestionState    string          `json:"congestion_state"`
+	CacheHitPct        float64         `json:"cache_hit_pct"`
+	TimeGoodputPct     float64         `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64           `json:"gate_queue_wait_p50_ms"`
+	Profile            *profileSummary `json:"profile,omitempty"`
 }
 
 type statuslineTrunk struct {
@@ -200,8 +201,22 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		return statuslinePayload{}, err
 	}
 
+	if prof, _, err := readProfileStateForStatusline(loopDir, policyRoot); err == nil && prof != nil {
+		out.Profile = prof
+	}
+
 	out.Text = formatStatuslineText(out, loopActive, stopReason, trunk, hasThru, now)
 	return out, nil
+}
+
+func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary, map[string]bool, error) {
+	if prof, backends, err := readProfileStateFromLoopDir(loopDir); err != nil || prof != nil {
+		return prof, backends, err
+	}
+	if policyRoot != "" {
+		return readProfileState(policyRoot)
+	}
+	return nil, nil, nil
 }
 
 // countStatuslineQueue classifies open items already loaded by readRunningDomain into
@@ -364,6 +379,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		if p.Blocked > 0 {
 			parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
 		}
+		if seg := formatStatuslineProfile(p.Profile); seg != "" {
+			parts = append(parts, seg)
+		}
 		if p.Alarms > 0 {
 			parts = append(parts, formatAlarmBadge(p.Alarms))
 		}
@@ -397,10 +415,31 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 			parts = append(parts, p.CongestionState)
 		}
 	}
+	if seg := formatStatuslineProfile(p.Profile); seg != "" {
+		parts = append(parts, seg)
+	}
 	if p.Alarms > 0 {
 		parts = append(parts, formatAlarmBadge(p.Alarms))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func formatStatuslineProfile(prof *profileSummary) string {
+	if prof == nil {
+		return ""
+	}
+	active := prof.activeName()
+	if active == "" {
+		return ""
+	}
+	if prof.isFallback() {
+		seg := "fallback: " + active
+		if resetAt := prof.primaryResetAt(); resetAt != nil {
+			seg += fmt.Sprintf(" (resets %s)", resetAt.UTC().Format(time.RFC3339))
+		}
+		return seg
+	}
+	return "profile: " + active
 }
 
 func formatAlarmBadge(n int) string {

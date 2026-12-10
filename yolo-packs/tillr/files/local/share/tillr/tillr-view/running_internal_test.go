@@ -953,3 +953,109 @@ func TestRunningSeparatesOrphanedDBWorkersFromActive(t *testing.T) {
 		}
 	})
 }
+
+func TestRunningFallbackProfileAndResetRecovery(t *testing.T) {
+	h := newRunningHarness(t)
+	writePolicyState := func(state map[string]any) {
+		t.Helper()
+		if err := os.MkdirAll(h.loopDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.loopDir, "backend-policy.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resetAt := time.Date(2026, 11, 13, 8, 30, 0, 0, time.UTC)
+	switchedAt := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
+	writePolicyState(map[string]any{
+		"profile":       "copilot-gemini",
+		"profiles":      []string{"claude-sub", "copilot-gemini"},
+		"profile_index": 1,
+		"source":        "toml",
+		"switched_from": "claude-sub",
+		"switched_at":   switchedAt.Format(time.RFC3339),
+		"skipped_profiles": []map[string]any{
+			{
+				"profile":  "claude-sub",
+				"backend":  "claude-sonnet",
+				"reserve":  0.2,
+				"reset_at": resetAt.Format(time.RFC3339),
+			},
+		},
+	})
+
+	env, code := runningFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	})
+	if code != record.ExitOK {
+		t.Fatalf("runningFace --json exited %d, want 0", code)
+	}
+	var payload runningPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("unmarshal runningPayload: %v", err)
+	}
+	if payload.Profile == nil || payload.Profile.Profile != "copilot-gemini" || payload.Profile.ProfileIndex != 1 ||
+		payload.Profile.SwitchedFrom != "claude-sub" || len(payload.Profile.SkippedProfiles) != 1 ||
+		payload.Profile.SkippedProfiles[0].ResetAt == nil || !payload.Profile.SkippedProfiles[0].ResetAt.Equal(resetAt) {
+		t.Fatalf("runningPayload.Profile = %+v", payload.Profile)
+	}
+
+	var textBuf bytes.Buffer
+	renderRunning(&textBuf, payload)
+	text := textBuf.String()
+	for _, want := range []string{
+		"profile: copilot-gemini (2/2 of [claude-sub, copilot-gemini]) fallback from claude-sub resets 2026-11-13T08:30:00Z source=toml",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("fallback renderRunning missing %q:\n%s", want, text)
+		}
+	}
+
+	// Primary profile restored after reset.
+	writePolicyState(map[string]any{
+		"profile":       "claude-sub",
+		"profiles":      []string{"claude-sub", "copilot-gemini"},
+		"profile_index": 0,
+		"source":        "toml",
+		"switched_from": "copilot-gemini",
+		"switched_at":   resetAt.Add(time.Minute).Format(time.RFC3339),
+	})
+
+	env, code = runningFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", resetAt.Add(2 * time.Minute).Format(time.RFC3339),
+		"--json",
+	})
+	if code != record.ExitOK {
+		t.Fatalf("restored runningFace --json exited %d, want 0", code)
+	}
+	var restored runningPayload
+	if err := json.Unmarshal(env.Payload, &restored); err != nil {
+		t.Fatalf("unmarshal restored runningPayload: %v", err)
+	}
+	if restored.Profile == nil || restored.Profile.Profile != "claude-sub" || restored.Profile.ProfileIndex != 0 ||
+		len(restored.Profile.SkippedProfiles) != 0 {
+		t.Fatalf("restored runningPayload.Profile = %+v", restored.Profile)
+	}
+
+	textBuf.Reset()
+	renderRunning(&textBuf, restored)
+	restoredText := textBuf.String()
+	if !strings.Contains(restoredText, "profile: claude-sub (1/2 of [claude-sub, copilot-gemini]) source=toml") {
+		t.Errorf("restored renderRunning missing primary profile line:\n%s", restoredText)
+	}
+	if strings.Contains(restoredText, "fallback") || strings.Contains(restoredText, "resets ") {
+		t.Errorf("restored renderRunning should not show fallback or resets:\n%s", restoredText)
+	}
+}

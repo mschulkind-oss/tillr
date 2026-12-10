@@ -276,3 +276,115 @@ func TestStatuslineHelpOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestStatuslineFallbackProfileAndResetRecovery(t *testing.T) {
+	h := newRunningHarness(t)
+	writePolicyState := func(state map[string]any) {
+		t.Helper()
+		if err := os.MkdirAll(h.loopDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.loopDir, "backend-policy.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resetAt := time.Date(2026, 11, 13, 8, 30, 0, 0, time.UTC)
+	switchedAt := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
+	writePolicyState(map[string]any{
+		"profile":       "copilot-gemini",
+		"profiles":      []string{"claude-sub", "copilot-gemini"},
+		"profile_index": 1,
+		"source":        "toml",
+		"switched_from": "claude-sub",
+		"switched_at":   switchedAt.Format(time.RFC3339),
+		"skipped_profiles": []map[string]any{
+			{
+				"profile":  "claude-sub",
+				"backend":  "claude-sonnet",
+				"reserve":  0.2,
+				"reset_at": resetAt.Format(time.RFC3339),
+			},
+		},
+	})
+
+	var jsonBuf bytes.Buffer
+	code := statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --json exited %d, want 0", code)
+	}
+	var got statuslinePayload
+	if err := json.Unmarshal(jsonBuf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal statuslinePayload: %v", err)
+	}
+	if got.Profile == nil || got.Profile.Profile != "copilot-gemini" || got.Profile.ProfileIndex != 1 ||
+		got.Profile.SwitchedFrom != "claude-sub" || len(got.Profile.SkippedProfiles) != 1 ||
+		got.Profile.SkippedProfiles[0].ResetAt == nil || !got.Profile.SkippedProfiles[0].ResetAt.Equal(resetAt) {
+		t.Fatalf("statusline fallback Profile = %+v", got.Profile)
+	}
+	for _, want := range []string{"fallback: copilot-gemini", "resets 2026-11-13T08:30:00Z"} {
+		if !strings.Contains(got.Text, want) {
+			t.Errorf("fallback statusline text %q missing %q", got.Text, want)
+		}
+	}
+
+	var textBuf bytes.Buffer
+	code = statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+	}, &textBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline text exited %d, want 0", code)
+	}
+	if strings.TrimSpace(textBuf.String()) != got.Text {
+		t.Fatalf("text mode %q != json.text %q", strings.TrimSpace(textBuf.String()), got.Text)
+	}
+
+	// Primary profile restored after reset.
+	writePolicyState(map[string]any{
+		"profile":       "claude-sub",
+		"profiles":      []string{"claude-sub", "copilot-gemini"},
+		"profile_index": 0,
+		"source":        "toml",
+		"switched_from": "copilot-gemini",
+		"switched_at":   resetAt.Add(time.Minute).Format(time.RFC3339),
+	})
+
+	jsonBuf.Reset()
+	code = statuslineFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", resetAt.Add(2 * time.Minute).Format(time.RFC3339),
+		"--json",
+	}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("restored statusline --json exited %d, want 0", code)
+	}
+	var restored statuslinePayload
+	if err := json.Unmarshal(jsonBuf.Bytes(), &restored); err != nil {
+		t.Fatalf("unmarshal restored statuslinePayload: %v", err)
+	}
+	if restored.Profile == nil || restored.Profile.Profile != "claude-sub" || restored.Profile.ProfileIndex != 0 ||
+		len(restored.Profile.SkippedProfiles) != 0 {
+		t.Fatalf("restored statusline Profile = %+v", restored.Profile)
+	}
+	if !strings.Contains(restored.Text, "profile: claude-sub") {
+		t.Errorf("restored statusline text %q missing %q", restored.Text, "profile: claude-sub")
+	}
+	if strings.Contains(restored.Text, "fallback:") || strings.Contains(restored.Text, "resets ") {
+		t.Errorf("restored statusline text %q should not show fallback or resets", restored.Text)
+	}
+}

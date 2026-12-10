@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -32,11 +33,74 @@ type profileSummary struct {
 	Refusal         string                `json:"refusal,omitempty"`
 }
 
+func (p *profileSummary) activeName() string {
+	if p == nil {
+		return ""
+	}
+	if p.Profile != "" {
+		return p.Profile
+	}
+	if p.ProfileIndex >= 0 && p.ProfileIndex < len(p.Profiles) && p.Profiles[p.ProfileIndex] != "" {
+		return p.Profiles[p.ProfileIndex]
+	}
+	if len(p.Profiles) > 0 && p.Profiles[0] != "" {
+		return p.Profiles[0]
+	}
+	if p.Ref != "" {
+		return fmt.Sprintf("custom (%s)", p.Ref)
+	}
+	return ""
+}
+
+func (p *profileSummary) isFallback() bool {
+	return p != nil && p.ProfileIndex > 0
+}
+
+func (p *profileSummary) preferredName() string {
+	if p == nil {
+		return ""
+	}
+	if len(p.Profiles) > 0 && p.Profiles[0] != "" {
+		return p.Profiles[0]
+	}
+	return p.SwitchedFrom
+}
+
+func (p *profileSummary) primaryResetAt() *time.Time {
+	if p == nil || len(p.SkippedProfiles) == 0 {
+		return nil
+	}
+	preferred := p.preferredName()
+	if preferred != "" {
+		for _, sp := range p.SkippedProfiles {
+			if sp.Profile == preferred && sp.ResetAt != nil {
+				return sp.ResetAt
+			}
+		}
+	}
+	for _, sp := range p.SkippedProfiles {
+		if sp.ResetAt != nil {
+			return sp.ResetAt
+		}
+	}
+	return nil
+}
+
 func readProfileState(root string) (*profileSummary, map[string]bool, error) {
 	if root == "" {
 		return nil, nil, nil
 	}
-	path := filepath.Join(root, ".tillr", "loop", "backend-policy.json")
+	return readProfileStateFile(filepath.Join(root, ".tillr", "loop", "backend-policy.json"))
+}
+
+func readProfileStateFromLoopDir(loopDir string) (*profileSummary, map[string]bool, error) {
+	if loopDir == "" {
+		return nil, nil, nil
+	}
+	return readProfileStateFile(filepath.Join(loopDir, "backend-policy.json"))
+}
+
+func readProfileStateFile(path string) (*profileSummary, map[string]bool, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil, nil
