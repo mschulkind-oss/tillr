@@ -10,21 +10,28 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mschulkind-oss/tillr/testbin"
+	"github.com/mschulkind-oss/tillr-loop/loop"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
-var loopBinary = testbin.New("tillr-loop", ".", ".")
-
 func TestMain(m *testing.M) {
-	os.Exit(func() int {
-		defer loopBinary.Cleanup()
-		return m.Run()
-	}())
+	if os.Getenv("TILLR_LOOP_TEST_MAIN_HELPER") == "1" {
+		defer store.FlushSQLiteTraceAtExit()
+		code := loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+		store.FlushSQLiteTraceAtExit()
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
 }
 
 func buildTillrLoopBin(t *testing.T) string {
 	t.Helper()
-	return loopBinary.Path(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	t.Setenv("TILLR_LOOP_TEST_MAIN_HELPER", "1")
+	return exe
 }
 
 func resolveSymlinks(t *testing.T, p string) string {

@@ -1058,9 +1058,6 @@
         "TestVerdictSkipsLiveRunCriteria",
         "TestWorktreeRootAgreementAndNoRootRefusal"
       ],
-      "github.com/mschulkind-oss/tillr-item": [
-        "TestVerdictReadsStoredCriteriaWhenLandedCommitDeletedDesignDoc"
-      ],
       "github.com/mschulkind-oss/tillr-loop": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
@@ -1088,7 +1085,6 @@
       "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory",
       "github.com/mschulkind-oss/tillr-drain/internal/testinputs",
       "github.com/mschulkind-oss/tillr-gate",
-      "github.com/mschulkind-oss/tillr-item",
       "github.com/mschulkind-oss/tillr-loop",
       "github.com/mschulkind-oss/tillr-roll/roll",
       "github.com/mschulkind-oss/tillr-run/claude",

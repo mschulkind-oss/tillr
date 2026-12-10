@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -15,15 +16,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/docquestions"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
-	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 var (
-	itemBinary = testbin.New("tillr-item", filepath.Join("..", "..", "tillr-item"), ".")
-
 	templateRepoOnce sync.Once
 	templateRepoDir  string
 	templateBaseSHA  string
@@ -35,8 +37,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("TILLR_LOOP_TEST_CLASSIFY_HELPER") == "1" {
 		os.Exit(runClassifyHelper(os.Stdin, os.Stdout, os.Stderr))
 	}
+	if os.Getenv("TILLR_LOOP_TEST_ITEM_HELPER") == "1" {
+		os.Exit(runItemHelper(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	code := m.Run()
-	itemBinary.Cleanup()
 	if templateRepoDir != "" {
 		_ = os.RemoveAll(templateRepoDir)
 	}
@@ -60,9 +64,155 @@ func runClassifyHelper(stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runItemHelper(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "tillr-item helper: missing face")
+		return 2
+	}
+	ctx := context.Background()
+	switch args[0] {
+	case "sync":
+		fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+		storePath := fs.String("store", "", "")
+		root := fs.String("root", ".", "")
+		nowStr := fs.String("now", "", "")
+		if err := fs.Parse(args[1:]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		at, err := time.Parse(time.RFC3339, *nowStr)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		docs, selected, err := item.ReadRoadmapDocuments(*root, nil)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		s, err := store.Open(ctx, *storePath, true)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer s.Close()
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, nil, tx, item.SyncInput{
+				Root:      *root,
+				Documents: docs,
+				At:        at.UTC(),
+				Partial:   len(selected) > 0,
+				Roadmaps:  selected,
+			})
+			return err
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	case "show":
+		fs := flag.NewFlagSet("show", flag.ContinueOnError)
+		storePath := fs.String("store", "", "")
+		id := fs.String("item", "", "")
+		root := fs.String("root", ".", "")
+		allowMissing := fs.Bool("allow-missing-design-doc", false, "")
+		if err := fs.Parse(args[1:]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		s, err := store.OpenRead(ctx, *storePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer s.Close()
+		var stored record.Envelope
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			qSrc := docquestions.NewTreeQuestions(*root)
+			if *allowMissing {
+				stored, err = item.ShowWithQuestionsAllowMissingDesignDoc(r, *id, *root, qSrc)
+			} else {
+				stored, err = item.ShowWithQuestions(r, *id, *root, qSrc)
+			}
+			return err
+		})
+		if err != nil {
+			if rej, ok := item.RejectionOf(err); ok {
+				raw, _ := record.Encode(item.RejectionEnvelope(rej, time.Now().UTC()))
+				fmt.Fprintln(stdout, string(raw))
+				return 1
+			}
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		raw, err := record.Encode(stored)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(raw))
+		return 0
+	case "verdict":
+		if len(args) < 2 || args[1] != "record" {
+			fmt.Fprintln(stderr, "tillr-item helper: verdict needs record")
+			return 2
+		}
+		fs := flag.NewFlagSet("verdict record", flag.ContinueOnError)
+		storePath := fs.String("store", "", "")
+		input := fs.String("input", "", "")
+		nowStr := fs.String("now", "", "")
+		if err := fs.Parse(args[2:]); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		_ = nowStr
+		rawIn, err := os.ReadFile(*input)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		env, err := record.Decode(rawIn)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		s, err := store.Open(ctx, *storePath, true)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer s.Close()
+		var outEnv record.Envelope
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			outEnv, err = item.RecordVerdict(ctx, tx, env)
+			return err
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		rawOut, _ := record.Encode(outEnv)
+		fmt.Fprintln(stdout, string(rawOut))
+		return 0
+	default:
+		fmt.Fprintf(stderr, "tillr-item helper: unknown face %q\n", args[0])
+		return 2
+	}
+}
+
 func buildItemBinary(t *testing.T) string {
 	t.Helper()
-	return itemBinary.Path(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	script := "#!/bin/sh\nTILLR_LOOP_TEST_ITEM_HELPER=1 exec " + shellQuote(exe) + " \"$@\"\n"
+	path := filepath.Join(t.TempDir(), "tillr-item")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 const stubTillrGateTemplate = `#!/bin/sh
