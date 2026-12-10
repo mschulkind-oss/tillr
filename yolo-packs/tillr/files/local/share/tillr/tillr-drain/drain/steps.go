@@ -134,6 +134,7 @@ type ProcessSteps struct {
 	FixerGateProgram string
 	priority         *ProcessPriority
 	selfExe          string
+	replayPool       replayWorktreePool
 }
 
 // childEnvValue reads one variable as this step set's children see it: the last ChildEnv
@@ -2377,28 +2378,6 @@ func (s *ProcessSteps) clearAbandonedReplays(ctx context.Context, parent string)
 	if len(dirs) > 0 {
 		_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
 	}
-}
-
-// replayWorktree checks one revision out into a unique detached scratch worktree under
-// the lane root's .replay directory, and answers its path and the cleanup that removes it.
-// Each replay gets its own directory so concurrent replays of the same commit never share
-// or remove each other's tree.
-func (s *ProcessSteps) replayWorktree(ctx context.Context, rev string) (string, func(), error) {
-	if s.LaneRoot == "" {
-		return "", func() {}, Usagef("the loop cannot replay %s: it was given no lane root", shortSHA(rev))
-	}
-	parent := filepath.Join(s.LaneRoot, ".replay")
-	return s.detachedWorktreeAt(ctx, rev, func() (string, error) {
-		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return "", Externalf("creating the worktree directory %s: %v", parent, err)
-		}
-		s.clearAbandonedReplays(ctx, parent)
-		dir, err := os.MkdirTemp(parent, shortSHA(rev)+"-")
-		if err != nil {
-			return "", Externalf("creating a replay worktree directory under %s: %v", parent, err)
-		}
-		return dir, nil
-	})
 }
 
 // fixerGate answers the full gate program a fixer runs, with its range since the last

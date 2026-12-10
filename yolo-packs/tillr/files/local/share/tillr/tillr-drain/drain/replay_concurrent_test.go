@@ -66,11 +66,14 @@ if pathlib.Path("value").read_text() != "good":
     sys.exit(1)
 PY`)
 
+	ephemeralDir := t.TempDir()
 	steps := &ProcessSteps{
 		Root:          root,
 		LaneRoot:      laneRoot,
 		ReplayProgram: program + " {only}",
+		ChildEnv:      []string{EphemeralDirEnv + "=" + ephemeralDir},
 	}
+	t.Cleanup(steps.CloseReplayPool)
 
 	type replayResult struct {
 		id  string
@@ -96,7 +99,7 @@ PY`)
 		}
 	}
 
-	replayRoot := filepath.Join(laneRoot, ".replay")
+	replayRoot := steps.ReplayWorktreeRoot()
 	for _, c := range calls {
 		if filepath.Dir(c.cwd) != replayRoot {
 			releaseAll()
@@ -127,11 +130,12 @@ PY`)
 		t.Fatalf("replay %s failed after peer cleanup: out=%+v err=%v", secondDone.id, secondDone.out, secondDone.err)
 	}
 
+	steps.CloseReplayPool()
 	entries, err := os.ReadDir(replayRoot)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		t.Fatalf("concurrent replays left worktrees behind: %v", entries)
+		t.Fatalf("CloseReplayPool left worktrees behind: %v", entries)
 	}
 }

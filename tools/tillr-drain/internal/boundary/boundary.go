@@ -113,11 +113,12 @@ type Boundary struct {
 	// bracket's run of a worktree that appeared or went away inside one of them.
 	SiblingDirs []string `json:"sibling_dirs,omitempty"`
 	// LaneRoot is the loop's lane root, canonical, and LaneScope is the component its lane
-	// branches carry (LaneBranch). Together they name the places only the loop writes: see
-	// loopPlaces.
-	LaneRoot  string            `json:"lane_root,omitempty"`
-	LaneScope string            `json:"lane_scope,omitempty"`
-	Store     *StoreState       `json:"store,omitempty"`
+	// branches carry (LaneBranch). ReplayRoot is the canonical ephemeral replay worktree
+	// directory for Repo. Together they name the places only the loop writes: see loopPlaces.
+	LaneRoot   string            `json:"lane_root,omitempty"`
+	LaneScope  string            `json:"lane_scope,omitempty"`
+	ReplayRoot string            `json:"replay_root,omitempty"`
+	Store      *StoreState       `json:"store,omitempty"`
 	Refs      map[string]string `json:"refs"`
 	Worktrees []Worktree        `json:"worktrees"`
 	Plain     *PlainBoundary    `json:"plain,omitempty"`
@@ -289,6 +290,7 @@ func TakeBoundary(ctx context.Context, spec BoundarySpec) (*Boundary, error) {
 		SiblingDirs: siblingDirs,
 		LaneRoot:    laneRoot,
 		LaneScope:   laneScope,
+		ReplayRoot:  EphemeralReplayRoot(repo, os.Getenv(EphemeralDirEnv)),
 		Refs:        refs,
 		Worktrees:   worktrees,
 	}
@@ -459,19 +461,27 @@ func compareRunRefs(before, after *Boundary) []Violation {
 	})
 }
 
-// loopPlaces is the lane root a bracket names and its lane-branch scope: the places only the
-// loop itself writes (worktree, deskBranch).
+// loopPlaces is the lane root a bracket names, its lane-branch scope, and its ephemeral
+// replay worktree directory: the places only the loop itself writes (worktree, deskBranch).
 type loopPlaces struct {
-	root, scope string
-	targets     []string
+	root, scope, replayRoot string
+	targets                 []string
 }
 
-// loopPlacesOf answers the bracket's lane root: either side's, since sameSpan admits a
-// side that names none only beside one that does.
+// loopPlacesOf answers the bracket's lane root and replay root: either side's, since
+// sameSpan admits a side that names none only beside one that does.
 func loopPlacesOf(before, after *Boundary) loopPlaces {
-	places := loopPlaces{root: before.LaneRoot, scope: before.LaneScope, targets: before.Targets}
+	places := loopPlaces{
+		root:       before.LaneRoot,
+		scope:      before.LaneScope,
+		replayRoot: before.ReplayRoot,
+		targets:    before.Targets,
+	}
 	if places.root == "" {
 		places.root, places.scope = after.LaneRoot, after.LaneScope
+	}
+	if places.replayRoot == "" {
+		places.replayRoot = after.ReplayRoot
 	}
 	return places
 }
@@ -580,12 +590,18 @@ func CompareRunWorktrees(before, after *Boundary) (lanes, observed []Violation) 
 // at a path the loop's next rolling run or replay removes before it adds its own, and a
 // branch at a desk path is excused only when it is that desk's lane branch.
 func (p loopPlaces) worktree(wt Worktree) bool {
-	if p.root == "" || IsTarget(p.targets, wt.Path) {
+	if IsTarget(p.targets, wt.Path) {
 		// A run's own worktree is never excused: its going away is the run's to answer for.
 		return false
 	}
-	root := strings.TrimSuffix(p.root, "/")
 	dir, base := filepath.Dir(wt.Path), filepath.Base(wt.Path)
+	if p.replayRoot != "" && dir == strings.TrimSuffix(p.replayRoot, "/") {
+		return wt.Branch == ""
+	}
+	if p.root == "" {
+		return false
+	}
+	root := strings.TrimSuffix(p.root, "/")
 	switch {
 	case wt.Path == filepath.Join(root, ".rolling", "worktree"):
 		return wt.Branch == ""
@@ -1080,6 +1096,42 @@ func dedupe(names []string) []string {
 		out = append(out, name)
 	}
 	return out
+}
+
+// EphemeralDirEnv overrides the base directory for ephemeral replay worktrees.
+// When unset or empty, EphemeralReplayRoot defaults to a per-repo directory
+// under os.TempDir().
+const EphemeralDirEnv = "TILLR_EPHEMERAL_DIR"
+
+// EphemeralReplayRoot returns the per-repo directory for ephemeral replay
+// worktrees. Using a directory under os.TempDir() (or TILLR_EPHEMERAL_DIR)
+// keeps high-churn replay checkouts off the workspace filesystem.
+func EphemeralReplayRoot(repoRoot, envVal string) string {
+	base := strings.TrimSpace(envVal)
+	if base == "" {
+		base = filepath.Join(os.TempDir(), "tillr-ephemeral")
+	}
+	base = canonicalBasePath(base)
+	key := repoRoot
+	if key != "" {
+		key = canonicalBasePath(key)
+	}
+	sum := sha256.Sum256([]byte(key))
+	scope := sanitizeRefComponent(filepath.Base(key)) + "-" + hex.EncodeToString(sum[:8])
+	return filepath.Join(base, scope, "replay")
+}
+
+func canonicalBasePath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		return filepath.Join(parent, filepath.Base(path))
+	}
+	return filepath.Clean(path)
 }
 
 func laneRootScope(laneRoot string) string {

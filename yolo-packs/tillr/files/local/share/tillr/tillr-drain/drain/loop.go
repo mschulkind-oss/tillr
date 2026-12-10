@@ -1055,6 +1055,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	}()
 	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 		ps.priority = l.priority
+		defer ps.CloseReplayPool()
 	}
 	l.reportf("%s\n", l.priority.LogLine())
 	// Persist the spend accumulated during execution; never rescan history on exit.

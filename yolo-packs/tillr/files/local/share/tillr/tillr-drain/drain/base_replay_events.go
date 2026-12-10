@@ -318,7 +318,9 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 	sessionID := l.currentSessionID()
 	repoRoot := l.cfg.Root
 	laneRoot := l.cfg.LaneRoot
-	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+	var ps *ProcessSteps
+	if steps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+		ps = steps
 		if repoRoot == "" {
 			repoRoot = ps.Root
 		}
@@ -326,8 +328,29 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 			laneRoot = ps.LaneRoot
 		}
 	}
+	parents := make([]string, 0, 2)
+	seen := map[string]bool{}
+	addParent := func(p string) {
+		if p == "" {
+			return
+		}
+		clean := filepath.Clean(p)
+		if seen[clean] {
+			return
+		}
+		seen[clean] = true
+		parents = append(parents, clean)
+	}
+	if ps != nil && (ps.Root != "" || ps.LaneRoot != "") {
+		addParent(ps.ReplayWorktreeRoot())
+	} else if repoRoot != "" {
+		addParent(EphemeralReplayRoot(repoRoot, l.getenv(EphemeralDirEnv)))
+	}
 	if laneRoot != "" {
-		l.cleanupOrphanedReplayWorktrees(ctx, repoRoot, laneRoot, sessionID)
+		addParent(filepath.Join(laneRoot, ".replay"))
+	}
+	for _, parent := range parents {
+		l.cleanupOrphanedReplayWorktrees(ctx, repoRoot, parent, sessionID, ps)
 	}
 	l.baseReplayMu.Lock()
 	active := l.activeBaseReplays
@@ -343,8 +366,7 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 	)
 }
 
-func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, laneRoot, sessionID string) {
-	replayParent := filepath.Join(laneRoot, ".replay")
+func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, replayParent, sessionID string, ps *ProcessSteps) {
 	entries, err := os.ReadDir(replayParent)
 	if err != nil {
 		return
@@ -408,7 +430,7 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, lan
 		}
 		wt = filepath.Clean(wt)
 		handledDirs[wt] = true
-		if (sessionID != "" && meta.SessionID == sessionID) || isActiveReplayWorktree(l, wt) {
+		if (sessionID != "" && meta.SessionID == sessionID) || isActiveReplayWorktree(l, wt) || ps.ownsReplayWorktree(wt) {
 			continue
 		}
 		if meta.PGID > 0 && meta.PGID != selfPID && meta.PGID != selfPGID {
@@ -425,7 +447,7 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, lan
 			continue
 		}
 		wt := filepath.Clean(filepath.Join(replayParent, entry.Name()))
-		if handledDirs[wt] || isActiveReplayWorktree(l, wt) {
+		if handledDirs[wt] || isActiveReplayWorktree(l, wt) || ps.ownsReplayWorktree(wt) {
 			continue
 		}
 		killHolders(wt)

@@ -555,9 +555,14 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 
 	modules := IndexReplayGoModules(dir)
 
-	parent := cfg.LaneRoot
-	if parent == "" {
-		parent = filepath.Dir(dir)
+	parent := filepath.Dir(dir)
+	if parent == "" || parent == "." {
+		parent = cfg.LaneRoot
+	}
+	if parent != "" {
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return false, "", err
+		}
 	}
 	scratch, err := os.MkdirTemp(parent, "go-replay-")
 	if err != nil {

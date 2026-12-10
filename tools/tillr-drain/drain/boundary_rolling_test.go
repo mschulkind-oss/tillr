@@ -162,14 +162,16 @@ func TestTheLoopsReplayAndDeskWorktreesNeverConvict(t *testing.T) {
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	desk := Worktree{Path: "/lanes/desk-doc/worktree", Head: "bbb", Branch: "refs/heads/tillr/x/desk-doc"}
+	replayRoot := "/tmp/tillr-ephemeral/repo-deadbeef/replay"
 	for _, wt := range []Worktree{
 		{Path: "/lanes/.rolling/worktree", Head: "aaa"},
 		{Path: "/lanes/.replay/0123456789ab", Head: "aaa"},
 		{Path: "/lanes/.replay/0123456789ab-123456", Head: "aaa"},
+		{Path: replayRoot + "/slot-123456", Head: "aaa"},
 		desk,
 	} {
 		snap := func(refs map[string]string, worktrees ...Worktree) *Boundary {
-			return &Boundary{Repo: "/repo", Targets: []string{own.Path}, LaneRoot: "/lanes", LaneScope: "x",
+			return &Boundary{Repo: "/repo", Targets: []string{own.Path}, LaneRoot: "/lanes", LaneScope: "x", ReplayRoot: replayRoot,
 				Refs: refs, Worktrees: worktrees}
 		}
 		refs := map[string]string{}
@@ -353,7 +355,9 @@ signal.pause()
 		}
 	}
 	laneRoot := filepath.Join(root, ".tillr", "lanes")
+	childEnv = append(childEnv, EphemeralDirEnv+"="+t.TempDir())
 	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program, ReplayProgram: program, ChildEnv: childEnv}
+	t.Cleanup(steps.CloseReplayPool)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -391,7 +395,7 @@ signal.pause()
 		t.Fatalf("checks were not ended before worktree cleanup: %q, %v", body, err)
 	}
 	if replay {
-		entries, err := os.ReadDir(filepath.Join(laneRoot, ".replay"))
+		entries, err := os.ReadDir(steps.ReplayWorktreeRoot())
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}

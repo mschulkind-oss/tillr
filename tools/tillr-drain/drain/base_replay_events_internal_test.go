@@ -566,7 +566,9 @@ func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
 		Root:          root,
 		LaneRoot:      laneRoot,
 		ReplayProgram: scriptPath,
+		ChildEnv:      []string{EphemeralDirEnv + "=" + t.TempDir()},
 	}
+	t.Cleanup(steps.CloseReplayPool)
 	loop := &Loop{
 		cfg: LoopConfig{
 			Root:              root,
@@ -629,11 +631,11 @@ func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
 		t.Fatalf("ended event count = %d, want 1", endedCount)
 	}
 
-	replayEntries, err := os.ReadDir(filepath.Join(laneRoot, ".replay"))
+	replayEntries, err := os.ReadDir(steps.ReplayWorktreeRoot())
 	if err != nil && !os.IsNotExist(err) {
-		t.Fatalf("ReadDir .replay: %v", err)
+		t.Fatalf("ReadDir ephemeral replay root: %v", err)
 	}
 	if len(replayEntries) != 0 {
-		t.Fatalf("leftover .replay entries after timeout: %v", replayEntries)
+		t.Fatalf("leftover ephemeral replay entries after timeout: %v", replayEntries)
 	}
 }

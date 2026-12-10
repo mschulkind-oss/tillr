@@ -184,10 +184,12 @@ func TestStartingLoopEndsDeadLoopsDefaultBaseReplayAndRecordsEndEvent(t *testing
 exec sleep 60
 `, pidFile))
 
+	ephemeralDir := filepath.Join(tmp, "ephemeral")
 	runID := "run-orphan-default"
 	itemID := "item-orphan-default"
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOrphanedBaseReplaySubprocessHelper$")
 	cmd.Env = append(os.Environ(),
+		EphemeralDirEnv+"="+ephemeralDir,
 		"TILLR_ORPHAN_REPLAY_HELPER=1",
 		"TILLR_ORPHAN_MODE=default",
 		"TILLR_ORPHAN_ROOT="+root,
@@ -216,10 +218,10 @@ exec sleep 60
 	if !orphanProcessAlive(childPID) {
 		t.Fatalf("expected orphaned replay child %d to remain alive after SIGKILL of first loop", childPID)
 	}
-	replayDir := filepath.Join(laneRoot, ".replay")
+	replayDir := EphemeralReplayRoot(root, ephemeralDir)
 	entries, err := os.ReadDir(replayDir)
 	if err != nil || len(entries) == 0 {
-		t.Fatalf("expected .replay entries after SIGKILL of first loop, got %v, err=%v", entries, err)
+		t.Fatalf("expected ephemeral replay entries after SIGKILL of first loop, got %v, err=%v", entries, err)
 	}
 
 	qCmd := executable(t, "")
@@ -231,7 +233,7 @@ exec sleep 60
 		LaneRoot:        laneRoot,
 		Lanes:           []string{"lane-1"},
 		Policy:          minimalDrainPolicy(),
-		Steps:           &ProcessSteps{Root: root, LaneRoot: laneRoot, ItemBin: itemBin},
+		Steps:           &ProcessSteps{Root: root, LaneRoot: laneRoot, ItemBin: itemBin, ChildEnv: []string{EphemeralDirEnv + "=" + ephemeralDir}},
 		Stage:           noopStager{},
 		QuestionsCmd:    []string{qCmd},
 		Report:          io.Discard,
@@ -331,11 +333,13 @@ func TestSlowReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ephemeralDir := filepath.Join(tmp, "ephemeral")
 	pidFile := filepath.Join(tmp, "go-replay.pid")
 	runID := "run-orphan-go"
 	itemID := "item-orphan-go"
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOrphanedBaseReplaySubprocessHelper$")
 	cmd.Env = append(os.Environ(),
+		EphemeralDirEnv+"="+ephemeralDir,
 		"TILLR_ORPHAN_REPLAY_HELPER=1",
 		"TILLR_ORPHAN_MODE=go",
 		"TILLR_ORPHAN_ROOT="+root,
@@ -365,10 +369,10 @@ func TestSlowReplay(t *testing.T) {
 	if !orphanProcessAlive(childPID) {
 		t.Fatalf("expected orphaned Go replay child %d to remain alive after SIGKILL of first loop", childPID)
 	}
-	replayDir := filepath.Join(laneRoot, ".replay")
+	replayDir := EphemeralReplayRoot(root, ephemeralDir)
 	entries, err := os.ReadDir(replayDir)
 	if err != nil || len(entries) == 0 {
-		t.Fatalf("expected .replay entries after SIGKILL of first loop, got %v, err=%v", entries, err)
+		t.Fatalf("expected ephemeral replay entries after SIGKILL of first loop, got %v, err=%v", entries, err)
 	}
 
 	qCmd := executable(t, "")
@@ -380,7 +384,7 @@ func TestSlowReplay(t *testing.T) {
 		LaneRoot:        laneRoot,
 		Lanes:           []string{"lane-1"},
 		Policy:          minimalDrainPolicy(),
-		Steps:           &ProcessSteps{Root: root, LaneRoot: laneRoot, ItemBin: itemBin},
+		Steps:           &ProcessSteps{Root: root, LaneRoot: laneRoot, ItemBin: itemBin, ChildEnv: []string{EphemeralDirEnv + "=" + ephemeralDir}},
 		Stage:           noopStager{},
 		QuestionsCmd:    []string{qCmd},
 		Report:          io.Discard,
@@ -445,11 +449,14 @@ func TestStartupDoesNotEndCurrentLoopsRunningBaseReplay(t *testing.T) {
 while [ ! -f %q ]; do sleep 0.05; done
 `, pidFile, releaseFile))
 
+	ephemeralDir := filepath.Join(tmp, "ephemeral")
 	steps := &ProcessSteps{
 		Root:          root,
 		LaneRoot:      laneRoot,
 		ReplayProgram: prog,
+		ChildEnv:      []string{EphemeralDirEnv + "=" + ephemeralDir},
 	}
+	t.Cleanup(steps.CloseReplayPool)
 	loop := &Loop{
 		sessionID: "session-current-live",
 		cfg: LoopConfig{
@@ -479,10 +486,10 @@ while [ ! -f %q ]; do sleep 0.05; done
 	if !orphanProcessAlive(childPID) {
 		t.Fatalf("current loop's running replay process %d was killed by startup step", childPID)
 	}
-	replayDir := filepath.Join(laneRoot, ".replay")
+	replayDir := steps.ReplayWorktreeRoot()
 	entries, err := os.ReadDir(replayDir)
 	if err != nil || len(entries) == 0 {
-		t.Fatalf("current loop's .replay worktree was removed by startup step (entries=%v, err=%v)", entries, err)
+		t.Fatalf("current loop's ephemeral replay worktree was removed by startup step (entries=%v, err=%v)", entries, err)
 	}
 
 	st, err := store.OpenRead(context.Background(), storePath)

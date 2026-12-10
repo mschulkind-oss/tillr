@@ -40,6 +40,7 @@ const (
 	deliveryPrompt       = boundary.DeliveryPrompt
 	staleIndexLockKind   = boundary.StaleIndexLockKind
 	tillrMirrorRoot      = boundary.TillrMirrorRoot
+	EphemeralDirEnv      = boundary.EphemeralDirEnv
 )
 
 var (
@@ -50,6 +51,7 @@ var (
 	CompareRun                 = boundary.CompareRun
 	CompareRunObserved         = boundary.CompareRunObserved
 	AuthorizeCheckoutRoot      = boundary.AuthorizeCheckoutRoot
+	EphemeralReplayRoot        = boundary.EphemeralReplayRoot
 	SnapshotPlainDir           = boundary.SnapshotPlainDir
 	SnapshotPlainDirWithBackup = boundary.SnapshotPlainDirWithBackup
 	RestorePlainDir            = boundary.RestorePlainDir
