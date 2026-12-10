@@ -2097,8 +2097,15 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			stats.KeptActive++
 			continue
 		}
+		unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(c.worktree)
+		if lockErr != nil || !acquired {
+			stats.KeptActive++
+			continue
+		}
 		if terminalItems[c.itemID] {
-			if rmErr := l.removeStartupWorktree(ctx, c.worktree); rmErr != nil {
+			rmErr := l.removeStartupWorktree(ctx, c.worktree)
+			unlockStage()
+			if rmErr != nil {
 				sweepErr = errors.Join(sweepErr, fmt.Errorf("remove terminal worktree %s: %w", c.itemID, rmErr))
 				continue
 			}
@@ -2107,10 +2114,13 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 		}
 		status, statusErr := l.git(ctx, c.worktree, "--no-optional-locks", "status", "--porcelain")
 		if statusErr != nil || strings.TrimSpace(status) != "" {
+			unlockStage()
 			stats.KeptDirty++
 			continue
 		}
-		if rmErr := l.removeStartupWorktree(ctx, c.worktree); rmErr != nil {
+		rmErr := l.removeStartupWorktree(ctx, c.worktree)
+		unlockStage()
+		if rmErr != nil {
 			sweepErr = errors.Join(sweepErr, fmt.Errorf("remove clean idle worktree %s: %w", c.itemID, rmErr))
 			continue
 		}
@@ -2138,6 +2148,24 @@ func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error
 		if err := l.cfg.RemoveEndedDir(worktree); err != nil {
 			return err
 		}
+	}
+	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, _ := filepath.EvalSymlinks(worktree)
+		if target == "" {
+			if raw, rerr := os.Readlink(worktree); rerr == nil && raw != "" {
+				if !filepath.IsAbs(raw) {
+					raw = filepath.Join(filepath.Dir(worktree), raw)
+				}
+				target = filepath.Clean(raw)
+			}
+		}
+		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("removing warm lane symlink %s: %w", worktree, err)
+		}
+		if wp := l.warmLanePool(); wp != nil && target != "" && wp.Owns(target) {
+			wp.Release(ctx, target)
+		}
+		return nil
 	}
 	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
 		if err := releaseAbandonedRegistration(ctx, l.cfg.Root, worktree); err != nil {

@@ -373,3 +373,139 @@ func TestLanePoolBoundedSlotsWaitAndRelease(t *testing.T) {
 		t.Fatal("timed out waiting for second Acquire after release")
 	}
 }
+
+func TestLanePoolPinnedSlotSurvivesReleaseAndShrinkWhileSymlinked(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: laneRoot,
+		MaxSlots: 2,
+		Getenv:   func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slot0, _, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot0: %v", err)
+	}
+	linkA := filepath.Join(laneRoot, "item-a", "worktree")
+	if err := os.MkdirAll(filepath.Dir(linkA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, linkA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Acquire a second slot and shrink MaxSlots so Release would normally delete excess slots.
+	slot1, rel1, err := pool.Acquire(ctx, "tillr/test/item-b", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot1: %v", err)
+	}
+	pool.SetMaxSlots(0, 0) // MaxSlots = 2; keep slot0 pinned by symlink
+
+	// Calling Release while item-a's symlink still points at slot0 MUST keep slot0
+	// intact on disk, on item-a's branch, and pinned as leased.
+	pool.Release(ctx, slot0)
+	if _, err := os.Stat(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatalf("slot0 vanished while symlinked: %v", err)
+	}
+	if !pool.IsLeased(slot0) {
+		t.Fatalf("expected slot0 to remain leased while symlink %s exists", linkA)
+	}
+	if branch, err := pool.gitOutput(ctx, slot0, "symbolic-ref", "--short", "HEAD"); err != nil || branch != "tillr/test/item-a" {
+		t.Fatalf("slot0 branch = %q (err=%v), want tillr/test/item-a", branch, err)
+	}
+
+	// DestroyIdle must also leave the symlinked slot untouched.
+	pool.DestroyIdle(ctx)
+	if _, err := os.Stat(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatalf("DestroyIdle removed symlinked slot0: %v", err)
+	}
+
+	rel1()
+	_ = slot1
+
+	// Once the symlink is removed, Release detaches and returns/reclaims cleanly.
+	if err := os.Remove(linkA); err != nil {
+		t.Fatal(err)
+	}
+	pool.Release(ctx, slot0)
+	if pool.IsLeased(slot0) {
+		t.Fatalf("expected slot0 to be unleased after symlink removal and Release")
+	}
+}
+
+func TestLanePoolReuseSlotAndRestartSkipLiveSymlinkedSlots(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+
+	pool1 := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: laneRoot,
+		MaxSlots: 4,
+		Getenv:   func(string) string { return "" },
+	})
+	ctx := context.Background()
+	slot0, _, err := pool1.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("pool1 Acquire: %v", err)
+	}
+	linkA := filepath.Join(laneRoot, "item-a", "worktree")
+	if err := os.MkdirAll(filepath.Dir(linkA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, linkA); err != nil {
+		t.Fatal(err)
+	}
+	pool1.Close()
+
+	// Fresh pool after drain restart: empty inUse/idle, but item-a/worktree still points to slot0.
+	pool2 := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: laneRoot,
+		MaxSlots: 4,
+		Getenv:   func(string) string { return "" },
+	})
+	defer func() {
+		_ = os.Remove(linkA)
+		pool2.Release(ctx, slot0)
+		pool2.DestroyIdle(ctx)
+	}()
+
+	// Acquire for a different item before ReuseSlot is even called MUST skip slot0.
+	slotB, relB, err := pool2.Acquire(ctx, "tillr/test/item-b", commit1)
+	if err != nil {
+		t.Fatalf("pool2 Acquire item-b: %v", err)
+	}
+	if slotB == slot0 {
+		t.Fatalf("pool2 Acquire stole symlinked slot0 %q for item-b", slot0)
+	}
+	relB()
+
+	// ReuseSlot for item-a pins slot0 in inUse so subsequent Acquire cannot claim it
+	// and shrinking/releasing another slot never deletes slot0.
+	if err := pool2.ReuseSlot(ctx, slot0, "tillr/test/item-a", commit1); err != nil {
+		t.Fatalf("pool2 ReuseSlot: %v", err)
+	}
+	slotC, relC, err := pool2.Acquire(ctx, "tillr/test/item-c", commit1)
+	if err != nil {
+		t.Fatalf("pool2 Acquire item-c: %v", err)
+	}
+	if slotC == slot0 {
+		t.Fatalf("pool2 Acquire stole reused slot0 %q for item-c", slot0)
+	}
+	pool2.SetMaxSlots(0, 0)
+	relC()
+
+	if _, err := os.Stat(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatalf("slot0 vanished after sibling release under shrunk pool: %v", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(linkA); err != nil || resolved != slot0 {
+		t.Fatalf("EvalSymlinks(%s) = (%q, %v), want %q", linkA, resolved, err, slot0)
+	}
+}

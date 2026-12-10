@@ -255,3 +255,35 @@ func TestMeasureLaneRootSkipsHeavyDepDirsAndPreservePaths(t *testing.T) {
 		t.Fatalf("custom WorktreeBytes = %d, want 128 (all dep & preserve dirs skipped)", snapCustom.WorktreeBytes)
 	}
 }
+
+func TestMeasureLaneRootSkipsPoolLanesDir(t *testing.T) {
+	t.Parallel()
+	laneRoot := t.TempDir()
+
+	slot0 := filepath.Join(laneRoot, ".pool-lanes", "slot-0")
+	if err := os.MkdirAll(slot0, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(slot0, "big.bin"), make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	itemDir := filepath.Join(laneRoot, "item-live")
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, filepath.Join(itemDir, "worktree")); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-live": true})
+	if err != nil {
+		t.Fatalf("MeasureLaneRoot: %v", err)
+	}
+	if _, ok := snap.Items[".pool-lanes"]; ok {
+		t.Fatalf(".pool-lanes must never appear in snap.Items")
+	}
+	if snap.TotalBytes >= 8192 {
+		t.Fatalf("TotalBytes = %d, expected .pool-lanes (8192 bytes) to be skipped", snap.TotalBytes)
+	}
+}

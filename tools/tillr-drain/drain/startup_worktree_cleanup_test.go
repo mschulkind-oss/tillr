@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -228,5 +229,140 @@ func TestStartupWorktreeSelfCleanupKeepsDirtyAndActiveWorktrees(t *testing.T) {
 	wantLog := "loop: startup worktree self-cleanup: removed 0 terminal, 0 clean idle (kept 2 active, 2 dirty)"
 	if !strings.Contains(reports.String(), wantLog) {
 		t.Errorf("reports = %q, want substring %q", reports.String(), wantLog)
+	}
+}
+
+func TestStartupWorktreeSelfCleanupAndCollectPreserveLeasedWarmPoolSlot(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	writeCollectFile(t, filepath.Join(f.root, ".tillr.toml"), "[pool]\nenabled = true\n")
+	runGit(t, f.root, "add", ".tillr.toml")
+	runGit(t, f.root, "commit", "-qm", "enable warm pool")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+
+	pool := lanepool.NewWarmPool(lanepool.WarmPoolConfig{
+		RepoRoot: f.root,
+		LaneRoot: f.laneRoot,
+		MaxSlots: 1,
+		Getenv:   func(string) string { return "" },
+	})
+	defer func() {
+		pool.DestroyIdle(ctx)
+	}()
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		LaneRoot: f.laneRoot,
+		WarmPool: pool,
+	}
+
+	// Acquire a warm pool slot under <laneRoot>/.pool-lanes/slot-0 for an active live item.
+	slot0, _, err := pool.Acquire(ctx, LaneBranch(f.laneRoot, "item-live"), base)
+	if err != nil {
+		t.Fatalf("pool.Acquire: %v", err)
+	}
+	liveDir := filepath.Join(f.laneRoot, "item-live")
+	liveWT := filepath.Join(liveDir, WorktreeDir)
+	if err := os.MkdirAll(liveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, liveWT); err != nil {
+		t.Fatal(err)
+	}
+
+	// Plant a terminal item whose stale symlink points at the same slot0.
+	endedDir := filepath.Join(f.laneRoot, "item-ended")
+	endedWT := filepath.Join(endedDir, WorktreeDir)
+	if err := os.MkdirAll(endedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, endedWT); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UnixMilli()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, rec := range []struct {
+			id, state, laneState, runID, runState string
+		}{
+			{"item-live", StateInQueue, run.LaneStateLeased, "run-live-1", run.StateRunning},
+			{"item-ended", "closed", run.LaneStateIdle, "run-ended-1", run.StateExited},
+		} {
+			if _, err := tx.Exec(
+				`INSERT OR IGNORE INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`,
+				rec.id, rec.id, StateInQueue, now, "",
+			); err != nil {
+				return err
+			}
+			if rec.state != StateInQueue {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, rec.state, rec.id); err != nil {
+					return err
+				}
+			}
+			var leaseRun any
+			if rec.laneState == run.LaneStateLeased {
+				leaseRun = rec.runID
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL)
+				 ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state, run_id=excluded.run_id, leased_until=NULL`,
+				rec.id, rec.laneState, leaseRun,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,?,?,?,?,?,?,?)`,
+				rec.runID, rec.id, rec.id, "fixture", rec.runState, now-1000, now, 1,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	l.activeItems = map[string]string{"item-live": "run-live-1"}
+
+	// 1. startupWorktreeSelfCleanup removes item-ended's symlink without touching slot0.
+	stats, err := l.startupWorktreeSelfCleanup(ctx)
+	if err != nil {
+		t.Fatalf("startupWorktreeSelfCleanup: %v", err)
+	}
+	if stats.RemovedTerminal != 1 || stats.KeptActive != 1 {
+		t.Fatalf("stats = %+v, want RemovedTerminal=1 KeptActive=1", stats)
+	}
+	if _, err := os.Lstat(endedWT); !os.IsNotExist(err) {
+		t.Fatalf("expected ended symlink %s to be removed, err=%v", endedWT, err)
+	}
+	if _, err := os.Stat(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatalf("startupWorktreeSelfCleanup deleted leased slot %s: %v", slot0, err)
+	}
+
+	// 2. collectIdleWorktrees under a tiny disk budget must also never delete slot0.
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(slot0, ".git")); err != nil {
+		t.Fatalf("collectIdleWorktrees deleted leased slot %s: %v", slot0, err)
+	}
+
+	// 3. Post-run boundary snapshot sees the leased slot intact before release.
+	resolved, err := filepath.EvalSymlinks(liveWT)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s) before post-run boundary: %v", liveWT, err)
+	}
+	if resolved != slot0 {
+		t.Fatalf("EvalSymlinks(%s) = %q, want %q", liveWT, resolved, slot0)
+	}
+	if _, err := l.snapshot(ctx, []string{liveWT}, nil); err != nil {
+		t.Fatalf("post-run boundary snapshot failed on leased warm slot: %v", err)
+	}
+
+	// 4. After settle completes and item-live's symlink is removed, release returns slot0 cleanly.
+	if err := l.deleteWorktreeAtPath(ctx, liveWT); err != nil {
+		t.Fatalf("deleteWorktreeAtPath(liveWT): %v", err)
+	}
+	if pool.IsLeased(slot0) {
+		t.Fatalf("expected slot0 to be unleased after post-settle deleteWorktreeAtPath")
 	}
 }

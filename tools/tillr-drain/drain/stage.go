@@ -1784,6 +1784,24 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return err
 	}
+	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, _ := filepath.EvalSymlinks(worktree)
+		if target == "" {
+			if raw, rerr := os.Readlink(worktree); rerr == nil && raw != "" {
+				if !filepath.IsAbs(raw) {
+					raw = filepath.Join(filepath.Dir(worktree), raw)
+				}
+				target = filepath.Clean(raw)
+			}
+		}
+		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
+			return Externalf("clearing warm lane symlink %s: %v", worktree, err)
+		}
+		if s.WarmPool != nil && target != "" && s.WarmPool.Owns(target) {
+			s.WarmPool.Release(ctx, target)
+		}
+		return nil
+	}
 	// A `git worktree add` killed mid-checkout leaves its registration locked
 	// "initializing", which neither remove nor prune clears; with no live process holding
 	// it, it is unlocked here. A registration a live process holds, or one locked on

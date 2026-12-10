@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
+	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -507,6 +508,14 @@ func (l *Loop) deleteWorktreeAtPath(ctx context.Context, worktree string) error 
 	}
 	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		target, _ := filepath.EvalSymlinks(worktree)
+		if target == "" {
+			if raw, rerr := os.Readlink(worktree); rerr == nil && raw != "" {
+				if !filepath.IsAbs(raw) {
+					raw = filepath.Join(filepath.Dir(worktree), raw)
+				}
+				target = filepath.Clean(raw)
+			}
+		}
 		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("removing warm lane symlink %s: %w", worktree, err)
 		}
@@ -1189,6 +1198,14 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		}
 	}
 	itemDir := l.laneDirPath(c.lane)
+	unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(c.lane))
+	if lockErr != nil || !acquired {
+		return
+	}
+	defer unlockStage()
+	if inUse, err := l.isItemLaneInUseNow(ctx, c.lane, c.itemID); err != nil || inUse {
+		return
+	}
 	if l.dirHasLiveChildProcess(itemDir) {
 		return
 	}

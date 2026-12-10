@@ -139,6 +139,9 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...st
 		if !entry.IsDir() {
 			continue
 		}
+		if entry.Name() == ".pool-lanes" {
+			continue
+		}
 		if strings.HasPrefix(entry.Name(), ".") {
 			snap.TotalBytes += dirBytesWithSkip(filepath.Join(laneRoot, entry.Name()), skip)
 			continue
