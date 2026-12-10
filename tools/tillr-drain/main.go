@@ -383,47 +383,6 @@ func sweepRefsFace(args []string) int {
 	return record.ExitOK
 }
 
-// clearFaultFace acknowledges one diagnosed fault without erasing its evidence.
-func clearFaultFace(args []string) int {
-	fs := newFlagSet("clear-fault")
-	path := fs.String("store", "", "the store holding the fault")
-	itemID := fs.String("item", "", "the item whose fault was diagnosed")
-	seq := fs.Int64("fault", 0, "the fault event sequence shown by waiting")
-	by := fs.String("by", "operator", "who clears the fault, recorded on the clearing event")
-	if err := parseFlags(fs, args); err != nil {
-		return fail(err)
-	}
-	if *path == "" || *itemID == "" || *seq <= 0 {
-		return fail(drain.Usagef("clear-fault needs --store <path>, --item <id> and --fault <sequence>"))
-	}
-	if strings.TrimSpace(*by) == "" {
-		return fail(drain.Usagef("clear-fault --by needs who clears the fault"))
-	}
-	ctx := context.Background()
-	if _, err := os.Stat(*path); err != nil {
-		return fail(openFailure(err))
-	}
-	s, err := store.Open(ctx, *path, true)
-	if err != nil {
-		return fail(openFailure(err))
-	}
-	defer s.Close()
-	var cleared drain.ItemFault
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		var err error
-		cleared, err = drain.ClearItemFaultHoldBy(tx, *itemID, *seq, time.Now().UTC(), strings.TrimSpace(*by))
-		return err
-	}); err != nil {
-		return fail(err)
-	}
-	if cleared.Reason != "" {
-		fmt.Printf("cleared fault %d (%s) on %s\n", *seq, cleared.Reason, *itemID)
-	} else {
-		fmt.Printf("cleared fault %d on %s\n", *seq, *itemID)
-	}
-	return record.ExitOK
-}
-
 // acceptRewriteFace accepts a trunk rewrite that preserved the content, clearing the
 // trunk-rewritten hold. drain.AcceptRewrite holds the condition; anything else is refused.
 func acceptRewriteFace(args []string) int {

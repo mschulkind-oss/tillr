@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/faultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -479,6 +480,219 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// cancelStaleQueuedFixers automatically cancels queued fixer-main-* items whose target
+// commit has been cleanly passed by refs/tillr/green or by a clean trunk advance (either
+// a recorded landing on the current trunk after the fixer's target commit with no failed
+// trunk proof at the tip, or a proved trunk tip after the target commit). Fixers that are
+// not in StateInQueue or that already have a live run are left untouched.
+func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
+	if l.cfg.Root == "" || l.cfg.Store == "" {
+		return nil
+	}
+	registerRewriteStore(l.cfg.Root, l.cfg.Store)
+	greenSHA, err := resolveCommit(ctx, l.cfg.Root, GreenRef)
+	if err != nil {
+		return err
+	}
+	tipSHA := optionalCommit(ctx, l.cfg.Root, "refs/heads/"+l.trunkRef())
+	if tipSHA == "" {
+		tipSHA, err = resolveCommit(ctx, l.cfg.Root, TrunkRef)
+		if err != nil {
+			return err
+		}
+	}
+	if greenSHA == "" && tipSHA == "" {
+		return nil
+	}
+
+	type queuedFixer struct {
+		id   string
+		text string
+	}
+	var (
+		queued        []queuedFixer
+		lost          string
+		lastLanded    string
+		tipProofState string
+		hasTipProof   bool
+	)
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(
+			`SELECT i.item_id, COALESCE(c.text, '') FROM items i LEFT JOIN item_criteria c ON c.item_id=i.item_id AND c.criterion_id='trunk-green' WHERE i.item_id LIKE 'fixer-main-%' AND i.state=? ORDER BY i.item_id`,
+			StateInQueue,
+		)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var q queuedFixer
+			if err := rows.Scan(&q.id, &q.text); err != nil {
+				rows.Close()
+				return err
+			}
+			queued = append(queued, q)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(queued) == 0 {
+			return nil
+		}
+		kept := queued[:0]
+		for _, q := range queued {
+			keep, err := fixerKeepsLive(r, q.id)
+			if err != nil {
+				return err
+			}
+			if !keep {
+				kept = append(kept, q)
+			}
+		}
+		queued = kept
+		if len(queued) == 0 {
+			return nil
+		}
+		th, err := readTrunkHistory(r)
+		if err != nil {
+			return err
+		}
+		lost = th.Lost
+		if tipSHA != "" {
+			if st, _, ok, tipErr := trunkproof.ReadTip(r, tipSHA); tipErr == nil && ok {
+				tipProofState = st
+				hasTipProof = true
+			}
+			var landed string
+			if err := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE result='landed' AND COALESCE(trunk_after, '') != '' ORDER BY event_seq DESC, rowid DESC LIMIT 1`).Scan(&landed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			lastLanded = landed
+		}
+		return nil
+	}); err != nil || len(queued) == 0 {
+		return err
+	}
+
+	tipFailed := hasTipProof && tipProofState == trunkproof.StateFailed
+	tipProved := hasTipProof && tipProofState == trunkproof.StateProved
+	landedOnTrunk := false
+	if lastLanded != "" && tipSHA != "" && !tipFailed && lost == "" {
+		if lastLanded == tipSHA {
+			landedOnTrunk = true
+		} else if ok, err := containsCommit(ctx, l.cfg.Root, lastLanded, tipSHA); err == nil && ok {
+			landedOnTrunk = true
+		}
+	}
+
+	type staleCancel struct {
+		id     string
+		commit string
+		reason string
+	}
+	var stale []staleCancel
+	for _, q := range queued {
+		short := TrunkFixerSHA(q.id)
+		if short == "" {
+			short = fixer.ExtractShortSHAFromFixer(q.id, q.text)
+		}
+		if short == "" {
+			continue
+		}
+		red, err := resolveCommit(ctx, l.cfg.Root, short)
+		if err != nil {
+			return err
+		}
+		if red == "" {
+			continue
+		}
+		if greenSHA != "" && greenSHA != red {
+			past, err := proofPastRed(ctx, l.cfg.Root, lost, red, greenSHA)
+			if err != nil {
+				return err
+			}
+			if past {
+				stale = append(stale, staleCancel{
+					id:     q.id,
+					commit: greenSHA,
+					reason: fmt.Sprintf("auto-cancelled stale fixer: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red)),
+				})
+				continue
+			}
+		}
+		if tipSHA != "" && tipSHA != red && !tipFailed && lost == "" {
+			if tipProved {
+				past, err := proofPastRed(ctx, l.cfg.Root, lost, red, tipSHA)
+				if err != nil {
+					return err
+				}
+				if past {
+					stale = append(stale, staleCancel{
+						id:     q.id,
+						commit: tipSHA,
+						reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) proved cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
+					})
+					continue
+				}
+			}
+			if landedOnTrunk && lastLanded != red {
+				past, err := proofPastRed(ctx, l.cfg.Root, lost, red, lastLanded)
+				if err != nil {
+					return err
+				}
+				if past {
+					stale = append(stale, staleCancel{
+						id:     q.id,
+						commit: tipSHA,
+						reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) advanced cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
+					})
+					continue
+				}
+			}
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, c := range stale {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, c.id).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if state != StateInQueue {
+				continue
+			}
+			keep, err := fixerKeepsLive(tx.Reader(), c.id)
+			if err != nil {
+				return err
+			}
+			if keep {
+				continue
+			}
+			if _, err := item.SetStateWithReceipt(ctx, tx, c.id, StateResolvedElsewhere, at, item.MoveReceipt{
+				Reason:      c.reason,
+				By:          Utility,
+				ResolvesVia: "commit:" + c.commit,
+			}); err != nil {
+				return err
+			}
+			l.reportf("loop: %s %s\n", c.id, c.reason)
+		}
+		return nil
+	})
 }
 
 // resolveProvedDefects transitions open or blocked tooling defect-* items to
