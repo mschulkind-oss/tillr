@@ -460,6 +460,30 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		rRows.Close()
 	}
 
+	var hasRuns int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
+		return nil, err
+	}
+	if hasRuns > 0 {
+		runRows, err := r.Query(`SELECT run_id FROM runs WHERE state IN ('staged', 'running', 'stopping')`)
+		if err != nil {
+			return nil, err
+		}
+		for runRows.Next() {
+			var id string
+			if err := runRows.Scan(&id); err != nil {
+				runRows.Close()
+				return nil, err
+			}
+			leased[id] = true
+		}
+		if err := runRows.Err(); err != nil {
+			runRows.Close()
+			return nil, err
+		}
+		runRows.Close()
+	}
+
 	dead := map[string]bool{}
 	if len(leased) == 0 {
 		return dead, nil

@@ -337,3 +337,52 @@ func TestDeadRunsTreatsAVerdictUnderEitherNameAsJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeadRunsIncludesUnleasedDeadRunningRow(t *testing.T) {
+	path, s := openPresenceTestStore(t)
+	here, err := CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebooted := *here
+	rebooted.Domain = "old-boot:pid:[1]"
+	rebooted.PID = 4242
+	now := time.Now().UTC()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		payload, _ := json.Marshal(map[string]any{
+			"loop_owner": rebooted,
+			"decision": map[string]any{
+				"item_id": "item-unleased", "lane_id": "lane-1",
+				"run_request": map[string]any{"run_id": "run-unleased-dead", "item_id": "item-unleased", "lane_id": "lane-1", "backend": "fixture"},
+			},
+		})
+		id := "run-unleased-dead"
+		if _, err := tx.Append(event.Event{Kind: "drain.started", ObjectType: "run", ObjectID: &id, Payload: payload, At: now}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, backend TEXT, state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'idle', NULL, NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES('run-unleased-dead', 'item-unleased', 'lane-1', 'fixture', 'running', ?, 0)`, now.UnixMilli()); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		dead, err := DeadRuns(r, path, "")
+		if err != nil {
+			return err
+		}
+		if !dead["run-unleased-dead"] {
+			t.Fatalf("unleased dead running row was not marked dead: %v", dead)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

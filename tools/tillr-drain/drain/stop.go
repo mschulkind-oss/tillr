@@ -3,7 +3,9 @@ package drain
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,10 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	drainstop "github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -500,12 +505,31 @@ func (l *Loop) endRequestedRuns() error {
 // only re-reads the pending work and appends the interruptions. The start lock is
 // held throughout, so no run face can start between the scan and the record.
 func EndRuns(ctx context.Context, path string) ([]string, error) {
-	return endRuns(ctx, path, nil)
+	return endRunsWithLocator(ctx, path, nil, defaultRunOutputFiles(path))
+}
+
+func defaultRunOutputFiles(storePath string) func(string) []string {
+	if storePath == "" {
+		return nil
+	}
+	storeDir := filepath.Dir(storePath)
+	if filepath.Base(storeDir) != ".tillr" {
+		return nil
+	}
+	root := filepath.Dir(storeDir)
+	return func(runID string) []string {
+		dir := RunDir(root, runID)
+		return []string{filepath.Join(dir, RunRecordFile), filepath.Join(dir, RunStderrFile)}
+	}
 }
 
 // A non-nil selection restricts the stop to the items the current plan found
 // closed or explicitly finished. Check the disposition again under the start lock.
 func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]string, error) {
+	return endRunsWithLocator(ctx, path, finishItems, defaultRunOutputFiles(path))
+}
+
+func endRunsWithLocator(ctx context.Context, path string, finishItems map[string]bool, locate func(string) []string) ([]string, error) {
 	var skipped []string
 	err := withRunStartLock(ctx, path, func() error {
 		db, err := store.Open(ctx, path, true)
@@ -524,6 +548,8 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 			closedState string
 		}
 		var candidates []candidate
+		var endedSessions map[LoopOwner]bool
+		hasForeign := false
 		if err := db.ReadTx(ctx, func(r *store.Reader) error {
 			works, err := readPending(r)
 			if err != nil {
@@ -554,6 +580,9 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 						}
 					}
 				}
+				if fromOtherDomain(work.Owner, here) {
+					hasForeign = true
+				}
 				for _, node := range parallelNodes(work.Decision) {
 					rec, err := terminalRecord(r, node.RunRequest.RunID)
 					if err != nil {
@@ -567,9 +596,22 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 					candidates = append(candidates, candidate{&copy, rec, work.Decision.RunRequest.RunID, closedStateName})
 				}
 			}
+			if hasForeign {
+				endedSessions, err = endedSessionOwners(r)
+				if err != nil {
+					return err
+				}
+			}
 			return nil
 		}); err != nil {
 			return err
+		}
+		identity := ""
+		if hasForeign {
+			identity, err = processStoreIdentity(path)
+			if err != nil {
+				return err
+			}
 		}
 		type closedEndMeta struct {
 			itemID string
@@ -579,6 +621,7 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 		var owners []*runFaceOwner
 		var ended []string
 		var releaseIDs []string
+		var reclaimForeign []candidate
 		ending := map[string]bool{}
 		releasing := map[string]bool{}
 		addReleaseID := func(rid string) {
@@ -611,10 +654,38 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 			// identity, is then the evidence that the run belongs to this domain.
 			ownerless := work.Owner == nil && !continuation
 			foreign := work.Owner != nil && (work.Owner.Domain != here.Domain || work.Owner.UID != here.UID)
-			if ownerless || foreign {
-				// Another domain's run, or one with no owner to prove otherwise, is
+			deadForeign := false
+			if foreign && fromOtherDomain(work.Owner, here) &&
+				foreignOwnerGone(identity, *work.Owner, *here, endedSessions) &&
+				!procguard.ForeignRunLive(locate, id, work.Owner.Domain, here.Domain) {
+				deadForeign = true
+			}
+			if ownerless || (foreign && !deadForeign) {
+				// Another live domain's run, or one with no owner to prove otherwise, is
 				// left exactly as it is; the rest are still ended.
 				skipped = append(skipped, fmt.Sprintf("run %s: its loop process domain is not this one", id))
+				continue
+			}
+			if deadForeign {
+				if c.rec == nil {
+					reclaimForeign = append(reclaimForeign, c)
+				}
+				if c.closedState != "" {
+					if _, seen := closedRuns[c.control]; !seen {
+						closedRuns[c.control] = closedEndMeta{
+							itemID: work.Decision.ItemID,
+							laneID: work.Decision.LaneID,
+							state:  c.closedState,
+						}
+					}
+				}
+				if !work.Orphaned && !ending[c.control] {
+					ended = append(ended, c.control)
+					ending[c.control] = true
+				}
+				addReleaseID(id)
+				addReleaseID(c.control)
+				addReleaseID(work.Decision.RunRequest.ReadOnlyGroup)
 				continue
 			}
 			if len(faces) == 0 {
@@ -645,7 +716,7 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 			addReleaseID(c.control)
 			addReleaseID(work.Decision.RunRequest.ReadOnlyGroup)
 		}
-		if len(ended) > 0 {
+		if len(ended) > 0 || len(reclaimForeign) > 0 {
 			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
 				works, err := readPending(tx.Reader())
 				if err != nil {
@@ -658,6 +729,98 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 					}
 				}
 				at := time.Now().UTC()
+				if len(reclaimForeign) > 0 {
+					var hasNodeRuns, hasReadOnlyRuns int
+					if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodeRuns); err != nil {
+						return err
+					}
+					if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='read_only_runs'`).Scan(&hasReadOnlyRuns); err != nil {
+						return err
+					}
+					for _, c := range reclaimForeign {
+						req := c.work.Decision.RunRequest
+						id := req.RunID
+						var terminal int
+						if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state != ?`, id, run.StateRunning).Scan(&terminal); err != nil {
+							return err
+						}
+						if terminal == 0 {
+							var laneID, backend, seat, workflow, node string
+							var startedAtMS int64
+							err := tx.QueryRow(`SELECT COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, id).
+								Scan(&laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+							if err != nil && !errors.Is(err, sql.ErrNoRows) {
+								return err
+							}
+							stamped := *req
+							stampDecisionRequest(c.work.Decision, &stamped)
+							if laneID == "" {
+								laneID = c.work.Decision.LaneID
+							}
+							if backend == "" {
+								backend = stamped.Backend
+							}
+							if seat == "" {
+								seat = stamped.Seat
+							}
+							if workflow == "" {
+								workflow = stamped.Workflow
+							}
+							if node == "" {
+								node = stamped.Node
+							}
+							if laneID != "" && backend != "" {
+								startedAt := at
+								if startedAtMS > 0 {
+									startedAt = time.UnixMilli(startedAtMS).UTC()
+								}
+								rec := run.Record{
+									RunID:        id,
+									ItemID:       c.work.Decision.ItemID,
+									LaneID:       laneID,
+									Backend:      backend,
+									Seat:         seat,
+									Workflow:     workflow,
+									Node:         node,
+									State:        run.StateTimedOut,
+									EndCause:     run.EndLeaseReclaimed,
+									StartedAt:    startedAt.Format(time.RFC3339),
+									FinishedAt:   at.Format(time.RFC3339),
+									ArtifactRefs: []run.ArtifactRef{},
+								}
+								body, mErr := json.Marshal(rec)
+								if mErr != nil {
+									return mErr
+								}
+								if _, aErr := run.Apply(ctx, tx, record.Envelope{
+									RecordVersion: record.SupportedVersion,
+									Kind:          run.RecordKind,
+									ID:            "run-record-" + id + "-reap",
+									Producer:      record.Producer{System: record.System, Utility: drainmodel.Utility, Version: drainmodel.Version},
+									CreatedAt:     at,
+									Subject:       &record.Subject{Kind: "run", ID: id},
+									Payload:       body,
+								}); aErr != nil {
+									return aErr
+								}
+							} else {
+								if uErr := run.TimeOutLeaseReclaimedRun(tx, id, at); uErr != nil {
+									return uErr
+								}
+							}
+						}
+						if hasNodeRuns > 0 {
+							if _, nErr := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, id); nErr != nil {
+								return nErr
+							}
+						}
+						if hasReadOnlyRuns > 0 {
+							if sErr := run.SettleReadOnlyRun(tx, id); sErr != nil {
+								return sErr
+							}
+						}
+					}
+				}
 				for _, id := range ended {
 					// A run examined or already marked since the scan is not
 					// interrupted again.

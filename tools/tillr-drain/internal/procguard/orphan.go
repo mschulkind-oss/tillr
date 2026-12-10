@@ -914,6 +914,71 @@ func isEndedRunState(state string) bool {
 	return state == run.StateExited || state == run.StateFailedToStart || state == run.StateTimedOut
 }
 
+func closeDeadRunningRow(ctx context.Context, tx *store.Tx, runID, itemID, laneFallback, backendFallback, seatFallback, workflowFallback, nodeFallback string, at time.Time) error {
+	var runState, laneID, backend, seat, workflow, node string
+	var startedAtMS int64
+	err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, runID).
+		Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if laneID == "" {
+		laneID = laneFallback
+	}
+	if backend == "" {
+		backend = backendFallback
+	}
+	if seat == "" {
+		seat = seatFallback
+	}
+	if workflow == "" {
+		workflow = workflowFallback
+	}
+	if node == "" {
+		node = nodeFallback
+	}
+	if laneID != "" && backend != "" {
+		startedAt := at.UTC()
+		if startedAtMS > 0 {
+			startedAt = time.UnixMilli(startedAtMS).UTC()
+		}
+		rec := run.Record{
+			RunID:        runID,
+			ItemID:       itemID,
+			LaneID:       laneID,
+			Backend:      backend,
+			Seat:         seat,
+			Workflow:     workflow,
+			Node:         node,
+			State:        run.StateTimedOut,
+			EndCause:     run.EndLeaseReclaimed,
+			StartedAt:    startedAt.Format(time.RFC3339),
+			FinishedAt:   at.UTC().Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}
+		body, mErr := json.Marshal(rec)
+		if mErr != nil {
+			return mErr
+		}
+		if _, aErr := run.Apply(ctx, tx, record.Envelope{
+			RecordVersion: record.SupportedVersion,
+			Kind:          run.RecordKind,
+			ID:            "run-record-" + runID + "-reap",
+			Producer:      record.Producer{System: record.System, Utility: drainmodel.Utility, Version: drainmodel.Version},
+			CreatedAt:     at.UTC(),
+			Subject:       &record.Subject{Kind: "run", ID: runID},
+			Payload:       body,
+		}); aErr != nil {
+			return aErr
+		}
+		return nil
+	}
+	return run.TimeOutLeaseReclaimedRun(tx, runID, at)
+}
+
 func staleRunRowEvidence(r interface {
 	QueryRow(string, ...any) *sql.Row
 }, runID string) (string, bool, error) {
@@ -1450,10 +1515,23 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				return err
 			}
 			if !ok {
-				continue
-			}
-			if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
-				return err
+				// If the lane lease was already released or reassigned while a dead
+				// running row remained in runs, close that row and mark the run
+				// orphaned so it cannot stay phantom-live or starve --lanes N.
+				var runningRow int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state = ?`, id, run.StateRunning).Scan(&runningRow); err != nil {
+					return err
+				}
+				if runningRow == 0 {
+					continue
+				}
+				if err := closeDeadRunningRow(ctx, tx, id, work.ItemID, work.LaneID, work.StampedBackend, work.StampedSeat, work.StampedWorkflow, work.StampedNode, at); err != nil {
+					return err
+				}
+			} else {
+				if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
+					return err
+				}
 			}
 		} else {
 			if err := run.TimeOutLeaseReclaimedRun(tx, id, at); err != nil {

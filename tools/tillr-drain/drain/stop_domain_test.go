@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -180,5 +181,136 @@ func TestEndRunsEndsWhatItCanAndReportsAForeignRun(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(skipped, "\n"), foreignRun) {
 		t.Fatalf("the foreign run was not reported: %q", skipped)
+	}
+}
+
+// A running run from a dead prior process domain on a closed (terminal) item must be
+// reclaimed by endRuns (recording a lease-reclaimed run end, marking drain.orphaned,
+// and releasing its lane lease) instead of being rejected with "its loop process domain
+// is not this one" and spinning every pass.
+func TestEndRunsReclaimsDeadPriorDomainTerminalRun(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rebooted bool
+	}{
+		{name: "same_boot_relaunched_container", rebooted: false},
+		{name: "different_boot_rebooted_host", rebooted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			p := mustPlan(t, l)[0]
+			runID := p.decision.RunRequest.RunID
+			laneID := p.decision.LaneID
+			owner := relaunchedJailClaim(t, f, l, p)
+			if tc.rebooted {
+				owner.Domain = "dead-boot-0000:pid:[1]"
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					works, err := readPending(tx.Reader())
+					if err != nil {
+						return err
+					}
+					w := *works["item-a"]
+					w.Owner = &owner
+					return appendEffect(tx, dispatchStartedKind, runID, w, l.cfg.Now())
+				})
+			} else {
+				recordSession(t, f, owner, true)
+				runStreams(t, f, runID)
+			}
+
+			// Mark the run as running in runs and close the item so endRuns targets it as a
+			// terminal-item run.
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, 'item-a', ?, 'codex', 'running', ?, 0)`,
+					runID, laneID, l.cfg.Now().UnixMilli()); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
+				return err
+			})
+
+			var skipped []string
+			var err error
+			if tc.rebooted {
+				skipped, err = endRuns(context.Background(), f.storePath, map[string]bool{"item-a": true})
+			} else {
+				skipped, err = endRunsWithLocator(context.Background(), f.storePath, map[string]bool{"item-a": true}, streamSteps{&recordingSteps{}, f.root}.runOutputFiles)
+			}
+			if err != nil {
+				t.Fatalf("endRuns failed: %v", err)
+			}
+			if len(skipped) != 0 {
+				t.Fatalf("endRuns skipped dead prior-domain terminal run: %q", skipped)
+			}
+			if !orphanedRuns(t, f)[runID] {
+				t.Fatalf("dead prior-domain run %s was not marked orphaned", runID)
+			}
+			if holder := laneHolder(t, f, laneID); holder != "" {
+				t.Fatalf("lane %s still leased to %s after endRuns reclaim", laneID, holder)
+			}
+			var runState, endCause string
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return tx.QueryRow(`SELECT state, COALESCE(end_cause, '') FROM runs WHERE run_id = ?`, runID).Scan(&runState, &endCause)
+			})
+			if runState != run.StateTimedOut || endCause != run.EndLeaseReclaimed {
+				t.Fatalf("runs row = (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
+			}
+
+			// Second call must be a clean no-op (no spin, no skipped warning).
+			var skipped2 []string
+			if tc.rebooted {
+				skipped2, err = endRuns(context.Background(), f.storePath, map[string]bool{"item-a": true})
+			} else {
+				skipped2, err = endRunsWithLocator(context.Background(), f.storePath, map[string]bool{"item-a": true}, streamSteps{&recordingSteps{}, f.root}.runOutputFiles)
+			}
+			if err != nil {
+				t.Fatalf("second endRuns failed: %v", err)
+			}
+			if len(skipped2) != 0 {
+				t.Fatalf("second endRuns unexpectedly skipped: %q", skipped2)
+			}
+		})
+	}
+}
+
+// A dead prior-domain running row whose lane lease was already released must still be
+// reaped to timed-out/lease-reclaimed on the next loop pass, freeing capacity for dispatch.
+func TestDeadPriorDomainRunningRowWithoutLeaseReapedAndDispatchesNextItem(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	p := mustPlan(t, l)[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+	owner := relaunchedJailClaim(t, f, l, p)
+	recordSession(t, f, owner, true)
+	runStreams(t, f, runID)
+
+	// Simulate a phantom running row left in runs while the lane itself is already idle.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, ?, 'codex', 'running', ?, 0)`,
+			runID, p.decision.ItemID, laneID, l.cfg.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, laneID)
+		return err
+	})
+
+	next := f.loop(t, streamSteps{&recordingSteps{}, f.root}, &itemContentStager{})
+	plans := mustPlan(t, next)
+	var dispatched bool
+	for _, pl := range plans {
+		if pl.decision.Action == ActionDispatch {
+			dispatched = true
+			break
+		}
+	}
+	if !dispatched {
+		t.Fatalf("expected a queued item to be dispatched after reaping dead prior-domain running row, got plans: %+v", plans)
+	}
+	var runState, endCause string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT state, COALESCE(end_cause, '') FROM runs WHERE run_id = ?`, runID).Scan(&runState, &endCause)
+	})
+	if runState != run.StateTimedOut || endCause != run.EndLeaseReclaimed {
+		t.Fatalf("dead prior-domain runs row = (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
 	}
 }

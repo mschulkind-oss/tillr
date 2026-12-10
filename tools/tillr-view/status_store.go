@@ -177,6 +177,17 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 // candidates, the attempts and the blocked_by edges. The snapshot and this face call one
 // function, so the two cannot disagree about a number the header leads with (design
 // §5.6).
+func (d *storeDomain) reconciledRuns() []storeRun {
+	if d == nil || d.deadRuns == nil {
+		return d.runs
+	}
+	dead, err := d.deadRuns()
+	if err != nil || len(dead) == 0 {
+		return d.runs
+	}
+	return reconcileDeadRuns(d.runs, dead)
+}
+
 func (d *storeDomain) boardCounts() boardCounts {
 	if d == nil {
 		return boardCounts{ByState: map[string]int{}}
@@ -185,9 +196,10 @@ func (d *storeDomain) boardCounts() boardCounts {
 	for _, rows := range d.attempts {
 		attempts = append(attempts, rows...)
 	}
-	runs := d.runs
-	if live := liveRuns(d.lanes, d.runs, d.allocations); len(live) > 0 {
-		runs = append(append([]storeRun{}, d.runs...), live...)
+	baseRuns := d.reconciledRuns()
+	runs := baseRuns
+	if live := liveRuns(d.lanes, baseRuns, d.allocations); len(live) > 0 {
+		runs = append(append([]storeRun{}, baseRuns...), live...)
 	}
 	counts := boardCountsOfWithPartition(d.partition, d.items, runs, d.candidates, attempts, d.edges, questionHolds(d.dispatches), d.history)
 	counts.OpenLandingCalls = openLandingCalls(d.calls)
@@ -306,7 +318,7 @@ func (v view) assembleStoreBoard() (boardAssembly, error) {
 	for _, c := range v.domain.candidates {
 		board.candidates = append(board.candidates, v.domain.candidateStatusOf(c))
 	}
-	for _, run := range v.domain.runs {
+	for _, run := range v.domain.reconciledRuns() {
 		board.runs = append(board.runs, runRecordOf(run))
 	}
 	board.items = rankOrdered(board.items)
@@ -341,7 +353,7 @@ func (v view) assembleStoreSubject(itemID string, source vantage.QuestionSource)
 			assembly.candidates = append(assembly.candidates, v.domain.candidateStatusOf(c))
 		}
 	}
-	for _, run := range v.domain.runs {
+	for _, run := range v.domain.reconciledRuns() {
 		if run.ItemID != itemID && !lanes[run.LaneID] {
 			continue
 		}

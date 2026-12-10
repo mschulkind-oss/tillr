@@ -95,6 +95,28 @@ func activeRun(runs []storeRun) *storeRun {
 	return active
 }
 
+// reconcileDeadRuns rewrites any dead live-state run row to "interrupted" in memory so
+// counts.runs_live, counts.by_state.working, snapshot, status, and item views agree with
+// live runs and never inflate working/runs_live from a dead prior-domain run row.
+func reconcileDeadRuns(runs []storeRun, dead map[string]bool) []storeRun {
+	if len(dead) == 0 {
+		return runs
+	}
+	var out []storeRun
+	for i := range runs {
+		if isLiveRunState(runs[i].State) && dead[runs[i].RunID] {
+			if out == nil {
+				out = append([]storeRun(nil), runs...)
+			}
+			out[i].State = "interrupted"
+		}
+	}
+	if out == nil {
+		return runs
+	}
+	return out
+}
+
 // itemStates indexes the store's raw state by item id, which is what a blocker edge
 // resolves against.
 func itemStates(items []storeItem) map[string]string {

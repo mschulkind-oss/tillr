@@ -3658,7 +3658,19 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	}
 	if len(finished) != 0 {
 		endEndRuns := l.startPassPhase("end_terminal_runs")
-		skipped, err := endRuns(ctx, l.cfg.Store, finished)
+		locator, _ := l.cfg.Steps.(runStreamLocator)
+		locate := locatorFunc(locator)
+		if locate == nil {
+			locate = defaultRunOutputFiles(l.cfg.Store)
+		}
+		if locate == nil && l.cfg.Root != "" {
+			root := l.cfg.Root
+			locate = func(runID string) []string {
+				dir := RunDir(root, runID)
+				return []string{filepath.Join(dir, RunRecordFile), filepath.Join(dir, RunStderrFile)}
+			}
+		}
+		skipped, err := endRunsWithLocator(ctx, l.cfg.Store, finished, locate)
 		endEndRuns()
 		if err != nil {
 			return "", err

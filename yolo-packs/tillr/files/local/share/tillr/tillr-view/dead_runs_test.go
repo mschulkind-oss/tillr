@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func foreignOwnerForTest(t *testing.T, rebooted bool) presence.Owner {
@@ -389,5 +390,89 @@ func TestLiveForeignRunWithOpenStreamAndPresenceRemainsLive(t *testing.T) {
 	}
 	if !foundLive {
 		t.Fatalf("item runs missing live run-live-foreign: %v", env["data"].(map[string]any)["runs"])
+	}
+}
+
+func TestDeadPriorDomainRunningRowDoesNotInflateRunsLiveOrWorking(t *testing.T) {
+	for _, laneState := range []string{"leased", "idle"} {
+		t.Run("lane_"+laneState, func(t *testing.T) {
+			h := newServeHarness(t)
+			at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+			h.setNow(at)
+			now := at.UnixMilli()
+			foreign := foreignOwnerForTest(t, true)
+
+			h.exec(`DELETE FROM lanes; DELETE FROM runs;`)
+			if laneState == "leased" {
+				h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'leased', 'run-dead-row', NULL)`)
+			} else {
+				h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'idle', NULL, NULL)`)
+			}
+			h.exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES('run-dead-row', 'item-seed-02', 'lane-1', 'pi', 'running', ?, 0)`, now-5000)
+			seedDeadRunEvents(t, h, "run-dead-row", "item-seed-02", "lane-1", foreign, now-5000, "")
+			seedDeadSession(t, h, "sess-dead-row", foreign, now)
+
+			// 1. /api/v1/snapshot: counts.runs_live == 0 and by_state.working == 0
+			status, env, raw := h.get("/api/v1/snapshot")
+			if status != http.StatusOK {
+				t.Fatalf("snapshot: %d %s", status, raw)
+			}
+			data := env["data"].(map[string]any)
+			counts := data["counts"].(map[string]any)
+			if counts["runs_live"] != float64(0) {
+				t.Fatalf("snapshot counts.runs_live = %v, want 0: %s", counts["runs_live"], raw)
+			}
+			byState := counts["by_state"].(map[string]any)
+			if working, ok := byState["working"]; ok && working != float64(0) {
+				t.Fatalf("snapshot counts.by_state.working = %v, want 0: %s", working, raw)
+			}
+			if data["drain_summary"].(map[string]any)["running_runs"] != float64(0) {
+				t.Fatalf("snapshot drain_summary.running_runs = %v, want 0", data["drain_summary"])
+			}
+
+			// 2. tillr-view status storeDomain.boardCounts(): agrees with snapshot
+			st, err := store.OpenRead(context.Background(), h.store)
+			if err != nil {
+				t.Fatalf("open store: %v", err)
+			}
+			defer st.Close()
+			var bc boardCounts
+			if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+				domain, err := readStoreDomainIn(r, h.loopDir)
+				if err != nil {
+					return err
+				}
+				bc = domain.boardCounts()
+				return nil
+			}); err != nil {
+				t.Fatalf("readStoreDomainIn: %v", err)
+			}
+			if bc.RunsLive != 0 {
+				t.Fatalf("status boardCounts.RunsLive = %d, want 0", bc.RunsLive)
+			}
+			if bc.ByState["working"] != 0 {
+				t.Fatalf("status boardCounts.ByState[working] = %d, want 0", bc.ByState["working"])
+			}
+
+			// 3. tillr-view running: no active runs
+			running, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, time.UnixMilli(now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(running.Active) != 0 {
+				t.Fatalf("running reported dead running row as active: %+v", running.Active)
+			}
+
+			// 4. /api/v1/items/item-seed-02: dead running row is not reported as running
+			status, env, raw = h.get("/api/v1/items/item-seed-02")
+			if status != http.StatusOK {
+				t.Fatalf("item: %d %s", status, raw)
+			}
+			for _, r := range env["data"].(map[string]any)["runs"].([]any) {
+				if r.(map[string]any)["state"] == "running" {
+					t.Fatalf("item run still reported running: %v", r)
+				}
+			}
+		})
 	}
 }

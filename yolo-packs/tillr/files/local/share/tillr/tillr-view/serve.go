@@ -1264,6 +1264,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		laneRows = nil
 	}
 	runs, _ := readRuns(r)
+	runs = reconcileDeadRuns(runs, dead)
 	// The attempt history is the planner's, and it is read from the table rather than from
 	// the leases below: a retry is a second attempt at finished work, so a run a lease
 	// projects is not evidence the item has run before. Scope to queued items so snapshot
@@ -2336,7 +2337,12 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 	if err != nil && !isMissingTable(err) {
 		return nil, unreadable(err)
 	}
-	lanes, err := readLanesIn(r, s.loopDir())
+	dead, deadErr := deadRunsReader(r, s.loopDir())()
+	if deadErr != nil {
+		dead = map[string]bool{}
+	}
+	itemRuns = reconcileDeadRuns(itemRuns, dead)
+	lanes, err := readLanesWith(r, func() (map[string]bool, error) { return dead, nil })
 	if err != nil && !isMissingTable(err) {
 		return nil, unreadable(err)
 	}

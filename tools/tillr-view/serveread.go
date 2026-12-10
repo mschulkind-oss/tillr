@@ -1948,7 +1948,24 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 			}
 			return p
 		case shadowpartition.BucketActive:
-			p.State = "working"
+			if active != nil && isLiveRunState(active.State) {
+				p.State = "working"
+				return p
+			}
+			// A dead prior-domain run row can still look active in the raw SQL
+			// partition until the drain reaps it; do not project "working" when
+			// no live run remains after dead-run reconciliation.
+			if item.Finished {
+				p.State = "finished"
+			} else if len(waitingOn) > 0 {
+				p.State = "blocked"
+				p.Underlying = "waiting on " + strings.Join(waitingOn, ", ")
+				p.WaitingOn = waitingOn
+			} else if item.State == "blocked" {
+				p.State = "blocked"
+			} else {
+				p.State = "in_queue"
+			}
 			return p
 		case shadowpartition.BucketSettling:
 			if active != nil && isLiveRunState(active.State) {
