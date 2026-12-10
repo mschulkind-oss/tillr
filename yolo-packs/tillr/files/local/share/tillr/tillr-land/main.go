@@ -38,7 +38,7 @@ func dispatch(args []string) int {
 		return fail(land.Usagef("a face is required: %s", faceList))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-land: %s\nRun `tillr-land <face> --help` for one face's flags.\n", faceList)
+		fmt.Print(rootHelp)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -242,6 +242,25 @@ func landingProofFace(args []string) int {
 // faceList is this binary's faces, in the order the usage lines print them. One home, so
 // the refusal, the unknown-face line and `--help` cannot disagree.
 const faceList = "pass, one or landing-proof"
+
+const rootHelp = `tillr-land — land judged heads onto a trunk.
+
+Usage:
+  tillr-land <face> [flags]
+  tillr-land --version
+
+Faces:
+  pass           Land a head that already has a passing gate.verdict
+  one            Gate and land a branch in one command
+  landing-proof  Print the gated and landed trees for a trunk commit
+
+Examples:
+  tillr-land pass --store .tillr/state.db --repo . --item item-042 --run run-1 --base <base-sha> --head <head-sha> --verdict gate.verdict.json
+  tillr-land one --store .tillr/state.db --repo . --branch feat/thing --trunk main --gate '<gate command>'
+  tillr-land landing-proof --store .tillr/state.db --trunk-after <sha>
+
+Run ` + "`tillr-land <face> --help`" + ` for one face's flags, or read ` + "`tools/tillr-land/README.md`" + ` for invariants and refusal conditions.
+`
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer and

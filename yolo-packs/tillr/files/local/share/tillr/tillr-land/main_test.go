@@ -1105,23 +1105,56 @@ func TestALandingIsExcludedWhileTheLockIsHeld(t *testing.T) {
 	}
 }
 
-// TestHelpIsTheFaceSurface: the two faces are the whole surface, and the retired queue faces
-// are unknown.
+// TestHelpIsTheFaceSurface: the three faces are the whole surface, --help prints
+// Usage:, Faces:, Examples:, and doc pointers with no ANSI escapes, and the retired
+// queue faces are unknown.
 func TestHelpIsTheFaceSurface(t *testing.T) {
 	t.Parallel()
-	code, out := run(t, "--help")
-	if code != 0 {
-		t.Fatalf("--help exited %d: %s", code, out)
-	}
-	for _, face := range []string{"pass", "one"} {
-		if !strings.Contains(string(out), face) {
-			t.Fatalf("--help does not name %q:\n%s", face, out)
+	for _, flag := range []string{"--help", "-h"} {
+		code, out := run(t, flag)
+		if code != 0 {
+			t.Fatalf("%s exited %d: %s", flag, code, out)
+		}
+		help := string(out)
+		if strings.Contains(help, "\x1b[") {
+			t.Fatalf("%s emitted ANSI escapes:\n%s", flag, help)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"Faces:",
+			"Examples:",
+			"tillr-land <face> --help",
+			"tools/tillr-land/README.md",
+		} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("%s missing %q:\n%s", flag, want, help)
+			}
+		}
+		if strings.Contains(help, "tillr-land docs") {
+			t.Fatalf("%s invented non-existent tillr-land docs:\n%s", flag, help)
+		}
+		lastIdx := -1
+		for _, face := range []string{"pass", "one", "landing-proof"} {
+			idx := strings.Index(help, face)
+			if idx < 0 {
+				t.Fatalf("%s does not name %q:\n%s", flag, face, help)
+			}
+			if idx <= lastIdx {
+				t.Fatalf("%s faces out of task order around %q:\n%s", flag, face, help)
+			}
+			lastIdx = idx
+		}
+		_, afterExamples, ok := strings.Cut(help, "Examples:")
+		if !ok || strings.Count(afterExamples, "tillr-land ") < 2 {
+			t.Fatalf("%s Examples: needs at least 2 concrete invocations:\n%s", flag, help)
+		}
+		for _, retired := range []string{"enqueue", "check", "list", "show", "cancel"} {
+			if strings.Contains(help, retired) {
+				t.Fatalf("%s still names the retired face %q:\n%s", flag, retired, help)
+			}
 		}
 	}
 	for _, retired := range []string{"enqueue", "check", "list", "show", "cancel"} {
-		if strings.Contains(string(out), retired) {
-			t.Fatalf("--help still names the retired face %q:\n%s", retired, out)
-		}
 		if code, _ := run(t, retired, "--help"); code != 2 {
 			t.Fatalf("the retired face %q exited %d, want 2", retired, code)
 		}
