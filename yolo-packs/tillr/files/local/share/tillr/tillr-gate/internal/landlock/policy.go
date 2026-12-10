@@ -106,7 +106,11 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	}
 	if opts.UVCacheDir != "" {
 		uvAbs := cleanAbs(opts.UVCacheDir)
-		if uvAbs != "" && (repoAbs == "" || !isSubpath(uvAbs, repoAbs)) {
+		tillrDir := ""
+		if repoAbs != "" {
+			tillrDir = filepath.Join(repoAbs, ".tillr")
+		}
+		if uvAbs != "" && (repoAbs == "" || !isSubpath(uvAbs, repoAbs) || isSubpath(uvAbs, tillrDir)) {
 			if info, err := os.Stat(uvAbs); err == nil && info.IsDir() {
 				addRW(uvAbs)
 			}

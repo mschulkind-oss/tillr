@@ -196,7 +196,8 @@ func TestPolicyGrantsUVCacheDirOutsideRepoOnly(t *testing.T) {
 	repo := filepath.Join(root, "repo")
 	outsideUV := filepath.Join(root, "uv-cache")
 	insideUV := filepath.Join(repo, "uv-cache")
-	for _, d := range []string{outsideUV, insideUV} {
+	tier2UV := filepath.Join(repo, ".tillr", "lanes", ".caches", "uv")
+	for _, d := range []string{outsideUV, insideUV, tier2UV} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -206,6 +207,9 @@ func TestPolicyGrantsUVCacheDirOutsideRepoOnly(t *testing.T) {
 	}
 	if pol := BuildPolicy(PolicyOptions{RepoRoot: repo, UVCacheDir: insideUV}); slices.Contains(pol.ReadWrite, insideUV) {
 		t.Fatalf("policy grants UVCacheDir inside repo %s: %v", insideUV, pol.ReadWrite)
+	}
+	if pol := BuildPolicy(PolicyOptions{RepoRoot: repo, UVCacheDir: tier2UV}); !slices.Contains(pol.ReadWrite, tier2UV) {
+		t.Fatalf("policy does not grant Tier-2 .tillr UVCacheDir %s: %v", tier2UV, pol.ReadWrite)
 	}
 }
 

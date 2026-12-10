@@ -83,6 +83,57 @@ func TestLaneMountOpsCarvesOutShimLogDirWhenTraceDirUnset(t *testing.T) {
 	}
 }
 
+func TestLaneMountOpsCarvesOutSharedTier2Caches(t *testing.T) {
+	c, repo := laneFixture(t)
+	laneRoot := filepath.Join(repo, ".tillr", "lanes")
+	cachesRoot := filepath.Join(laneRoot, ".caches")
+	uvCache := filepath.Join(cachesRoot, "uv")
+	pipCache := filepath.Join(cachesRoot, "pip")
+	npmCache := filepath.Join(cachesRoot, "npm")
+	npmLowerCache := filepath.Join(cachesRoot, "npm-lower")
+	pnpmCache := filepath.Join(cachesRoot, "pnpm")
+	cargoHome := filepath.Join(cachesRoot, "cargo")
+	env := []string{
+		"UV_CACHE_DIR=" + uvCache,
+		"PIP_CACHE_DIR=" + pipCache,
+		"NPM_CONFIG_CACHE=" + npmCache,
+		"npm_config_cache=" + npmLowerCache,
+		"PNPM_STORE_DIR=" + pnpmCache,
+		"CARGO_HOME=" + cargoHome,
+	}
+	c.CacheDirs = sharedCacheDirs(laneRoot, env)
+	ops := laneMountOps(c)
+	idx := func(dst string, ro bool) int {
+		for i, m := range ops {
+			if m.Dst == dst && m.ReadOnly == ro {
+				return i
+			}
+		}
+		t.Fatalf("missing mount %s ro=%v in %+v", dst, ro, ops)
+		return -1
+	}
+	tillr := idx(filepath.Join(repo, ".tillr"), true)
+	for _, dir := range []string{cachesRoot, uvCache, pipCache, npmCache, npmLowerCache, pnpmCache, cargoHome} {
+		if idx(dir, false) < tillr {
+			t.Fatalf("writable cache dir %s precedes the read-only .tillr mount", dir)
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Fatalf("expected cache dir %s to be created before sandbox setup: %v", dir, err)
+		}
+	}
+
+	// Read-only lane runs must never mount a cache dir inside TargetDir writable.
+	c.ReadOnly = true
+	insideTarget := filepath.Join(c.TargetDir, "evil-uv-cache")
+	c.CacheDirs = append(c.CacheDirs, insideTarget)
+	roOps := laneMountOps(c)
+	for _, m := range roOps {
+		if m.Dst == insideTarget && !m.ReadOnly {
+			t.Fatalf("read-only lane mounted cache dir inside TargetDir writable: %+v", m)
+		}
+	}
+}
+
 func TestConfinementFallbackDiagnosticIsStructured(t *testing.T) {
 	dir := t.TempDir()
 	if err := recordConfinementFallback(dir, "run-9", "CLONE_NEWPID|CLONE_NEWNS unavailable: operation not permitted"); err != nil {

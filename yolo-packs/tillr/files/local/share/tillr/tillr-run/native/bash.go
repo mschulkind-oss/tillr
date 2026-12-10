@@ -519,7 +519,21 @@ func buildReadOnlyMounts(repoRoot, workDir, durableDir, artifactsDir, traceDir s
 		}
 		addRWUnderRepo(getEnvKey(env, "TMPDIR"))
 		addRWUnderRepo("/tmp")
-		addRWUnderRepo(getEnvKey(env, "GOCACHE"))
+		for _, key := range []string{
+			"GOCACHE",
+			"GOMODCACHE",
+			"UV_CACHE_DIR",
+			"PIP_CACHE_DIR",
+			"NPM_CONFIG_CACHE",
+			"npm_config_cache",
+			"PNPM_STORE_DIR",
+			"CARGO_HOME",
+		} {
+			addRWUnderRepo(getEnvKey(env, key))
+		}
+		if laneRoot := strings.TrimSpace(getEnvKey(env, "TILLR_LANE_ROOT")); laneRoot != "" {
+			addRWUnderRepo(filepath.Join(laneRoot, ".caches"))
+		}
 		addRWUnderRepo(durableDir)
 		addRWUnderRepo(artifactsDir)
 		addRWUnderRepo(traceDir)

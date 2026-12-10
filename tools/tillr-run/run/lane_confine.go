@@ -7,8 +7,80 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
+
+// sharedCacheEnvVars lists language/package-manager cache environment variables
+// whose directories must remain writable inside a confined lane namespace even
+// when they live under <repo>/.tillr (for example <laneRoot>/.caches/uv).
+var sharedCacheEnvVars = []string{
+	"UV_CACHE_DIR",
+	"PIP_CACHE_DIR",
+	"NPM_CONFIG_CACHE",
+	"npm_config_cache",
+	"PNPM_STORE_DIR",
+	"CARGO_HOME",
+	"GOCACHE",
+	"GOMODCACHE",
+}
+
+// sharedCacheDirs collects the shared Tier-2 language cache root (<laneRoot>/.caches)
+// and any explicit language cache directories configured in env.
+func sharedCacheDirs(laneRoot string, env []string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		clean := filepath.Clean(d)
+		if seen[clean] {
+			return
+		}
+		seen[clean] = true
+		dirs = append(dirs, clean)
+	}
+	if root := strings.TrimSpace(laneRoot); root != "" {
+		add(filepath.Join(root, ".caches"))
+	}
+	for _, key := range sharedCacheEnvVars {
+		add(lookupEnvValue(env, key))
+	}
+	return dirs
+}
+
+// canonicalPathWithMissing resolves symlinks on the longest existing ancestor of p
+// and rejoins any not-yet-created tail, so isUnder checks work before os.MkdirAll.
+func canonicalPathWithMissing(p string) string {
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+	}
+}
 
 // confinementDiagnosticName is the structured record a run leaves when it cannot be put in a
 // private PID and mount namespace (design OQ-LS3): the shims still apply, the kernel layer
@@ -26,6 +98,7 @@ type LaneConfinement struct {
 	OutputDir   string
 	TraceDir    string
 	ShimLogDir  string
+	CacheDirs   []string
 	ReadOnly    bool
 }
 
@@ -63,6 +136,21 @@ func laneMountOps(c LaneConfinement) []MountOp {
 		_ = os.MkdirAll(dir, 0o755)
 		ro := c.ReadOnly && dir == targetCanon && targetCanon != artifactCanon
 		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: ro})
+	}
+	for _, dir := range c.CacheDirs {
+		if dir == "" {
+			continue
+		}
+		dir = canonicalPathWithMissing(dir)
+		if seen[dir] || !isUnder(dir, tillrDir) {
+			continue
+		}
+		if c.ReadOnly && targetCanon != "" && (dir == targetCanon || isUnder(dir, targetCanon)) {
+			continue
+		}
+		seen[dir] = true
+		_ = os.MkdirAll(dir, 0o755)
+		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: false})
 	}
 	if c.ReadOnly && targetCanon != "" && targetCanon != artifactCanon && !seen[targetCanon] {
 		if exists(targetCanon) {
@@ -157,6 +245,7 @@ func confineLaneRun(cmd *exec.Cmd, laneRoot, artifactDir, briefDir, workDir, dur
 		OutputDir:   lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
 		TraceDir:    lookupEnvValue(env, "TILLR_TRACE_DIR"),
 		ShimLogDir:  shimLogDir,
+		CacheDirs:   sharedCacheDirs(laneRoot, env),
 		ReadOnly:    lookupEnvValue(env, "TILLR_ACCESS") == AccessReadOnly,
 	}
 	reason, err := prepareLaneConfinementCmd(cmd, c)

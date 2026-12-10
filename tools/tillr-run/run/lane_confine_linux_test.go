@@ -77,6 +77,58 @@ func TestLaneNamespaceConfinesProcessesAndWrites(t *testing.T) {
 	}
 }
 
+func TestLaneNamespaceAllowsWritesToSharedTier2Caches(t *testing.T) {
+	if laneNSUnavailable() != nil {
+		t.Skipf("namespaces unavailable here: %v", laneNSUnavailable())
+	}
+	c, repo := laneFixture(t)
+	if err := os.WriteFile(filepath.Join(repo, ".tillr", "state.db"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	laneRoot := filepath.Join(repo, ".tillr", "lanes")
+	sibling := filepath.Join(laneRoot, "item-b")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	uvCache := filepath.Join(laneRoot, ".caches", "uv")
+	pipCache := filepath.Join(laneRoot, ".caches", "pip")
+	npmCache := filepath.Join(laneRoot, ".caches", "npm")
+	cargoHome := filepath.Join(laneRoot, ".caches", "cargo")
+	env := append(os.Environ(),
+		"UV_CACHE_DIR="+uvCache,
+		"PIP_CACHE_DIR="+pipCache,
+		"NPM_CONFIG_CACHE="+npmCache,
+		"CARGO_HOME="+cargoHome,
+	)
+	c.CacheDirs = sharedCacheDirs(laneRoot, env)
+	script := strings.Join([]string{
+		": > " + filepath.Join(uvCache, "ok") + " && echo wrote-uv",
+		": > " + filepath.Join(pipCache, "ok") + " && echo wrote-pip",
+		": > " + filepath.Join(npmCache, "ok") + " && echo wrote-npm",
+		": > " + filepath.Join(cargoHome, "ok") + " && echo wrote-cargo",
+		"for p in " + filepath.Join(repo, ".tillr/state.db") + " " + filepath.Join(sibling, "x") + "; do (: > \"$p\") 2>&1 | sed 's/^/denied:/'; done",
+	}, "\n")
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Dir = c.TargetDir
+	cmd.Env = env
+	if reason, err := prepareLaneConfinementCmd(cmd, c); reason != nil || err != nil {
+		t.Fatalf("prepare: %v %v", reason, err)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	got := string(out)
+	for _, marker := range []string{"wrote-uv", "wrote-pip", "wrote-npm", "wrote-cargo"} {
+		if !strings.Contains(got, marker) {
+			t.Fatalf("missing %s in output:\n%s", marker, got)
+		}
+	}
+	if n := strings.Count(got, "denied:"); n != 2 || !strings.Contains(got, "Read-only file system") {
+		t.Fatalf("want 2 EROFS denials for protected paths, got %d:\n%s", n, got)
+	}
+}
+
 // A pid a confined child writes about itself is a number in the child's private PID namespace.
 // The outer side must translate it before acting on it: this test pins that the translation
 // names the child itself, and that the translated pid, not the raw one, is the test's own.

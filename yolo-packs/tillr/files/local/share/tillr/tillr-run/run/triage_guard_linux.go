@@ -117,8 +117,12 @@ func prepareNSCmd(cmd *exec.Cmd, cfg ReadOnlyMountConfig) (bool, error) {
 	return true, nil
 }
 
-func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string) []MountOp {
+func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string, cacheDirs ...string) []MountOp {
 	var mounts []MountOp
+	activeLaneRoot := laneRoot
+	if activeLaneRoot == "" && laneDir != "" {
+		activeLaneRoot = filepath.Dir(laneDir)
+	}
 	if root != "" {
 		mounts = append(mounts, MountOp{Src: root, Dst: root, ReadOnly: true})
 		if storeDir != "" {
@@ -135,10 +139,6 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 			}
 			seenRO[clean] = true
 			mounts = append(mounts, MountOp{Src: clean, Dst: clean, ReadOnly: true})
-		}
-		activeLaneRoot := laneRoot
-		if activeLaneRoot == "" && laneDir != "" {
-			activeLaneRoot = filepath.Dir(laneDir)
 		}
 		addRO(activeLaneRoot)
 		for _, candidate := range []string{
@@ -159,6 +159,29 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 	}
 	if traceDir != "" {
 		mounts = append(mounts, MountOp{Src: traceDir, Dst: traceDir, ReadOnly: false})
+	}
+	rootCanon := canonicalPath(root)
+	laneRootCanon := canonicalPath(activeLaneRoot)
+	workCanon := canonicalPathWithMissing(workDir)
+	seenCache := map[string]bool{}
+	for _, dir := range cacheDirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		clean := canonicalPathWithMissing(dir)
+		if seenCache[clean] {
+			continue
+		}
+		underRO := (rootCanon != "" && isUnder(clean, rootCanon)) || (laneRootCanon != "" && isUnder(clean, laneRootCanon))
+		if !underRO {
+			continue
+		}
+		if workCanon != "" && (clean == workCanon || isUnder(clean, workCanon)) {
+			continue
+		}
+		seenCache[clean] = true
+		_ = os.MkdirAll(clean, 0o755)
+		mounts = append(mounts, MountOp{Src: clean, Dst: clean, ReadOnly: false})
 	}
 	if root != "" && workDir != "" {
 		mounts = append(mounts, MountOp{Src: root, Dst: workDir, ReadOnly: true})
@@ -195,7 +218,11 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 			return false, Internalf("creating triage trace dir %q: %v", traceDir, err)
 		}
 	}
-	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir)
+	activeLaneRoot := laneRoot
+	if activeLaneRoot == "" && laneDir != "" {
+		activeLaneRoot = filepath.Dir(laneDir)
+	}
+	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir, sharedCacheDirs(activeLaneRoot, cmd.Env)...)
 	return PrepareReadOnlyMountCmd(cmd, ReadOnlyMountConfig{
 		TargetPath: adapterPath,
 		TargetArgs: reqArgs,

@@ -74,10 +74,13 @@ shim_phys() {
     printf '%s\n' "$__ph_out"
 }
 
-# shim__in_allowed <phys>: the run's own scratch, output and (inside a writable lane) target directories.
+# shim__in_allowed <phys>: the run's own scratch, output, shared Tier-2 caches and (inside a writable lane) target directories.
 shim__in_allowed() {
     shim_within "$1" "${TILLR_SCRATCH_DIR:-}" && return 0
     shim_within "$1" "${TILLR_OUTPUT_DIR:-}" && return 0
+    if [ -n "${TILLR_LANE_ROOT:-}" ]; then
+        shim_within "$1" "$TILLR_LANE_ROOT/.caches" && return 0
+    fi
     if [ "${TILLR_ACCESS:-}" != read_only ] && [ -n "${TILLR_TARGET_DIR:-}" ] && [ "${TILLR_TARGET_DIR}" != "${TILLR_REPO_ROOT:-}" ]; then
         shim_within "$1" "$TILLR_TARGET_DIR" && return 0
     fi
