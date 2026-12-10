@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
+	"github.com/mschulkind-oss/tillr-drain/internal/prepausecompact"
 )
 
 func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
@@ -32,6 +33,8 @@ func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
 		capacity.ReasonTrunkRepairLock: true, capacity.ReasonPathFence: true, capacity.ReasonDependencyWait: true,
 		capacity.ReasonOwnerWait: true, capacity.ReasonBackendAlarm: true, capacity.ReasonNoEligibleWork: true,
 		capacity.ReasonOther: true,
+		// prepausecompact's compaction-trigger reasons ride drain.prepause-compact events, not holds.
+		prepausecompact.ReasonGateWait: true, prepausecompact.ReasonQuotaPause: true, prepausecompact.ReasonScalePause: true,
 	}
 	isActionHold := func(expr ast.Expr) bool {
 		switch e := expr.(type) {

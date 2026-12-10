@@ -19,15 +19,36 @@ func runDefaultLaneRootLoopTest(t *testing.T, withLegacyLanes bool, explicit boo
 		}
 	}
 
+	wantRoot := filepath.Join(root, ".tillr", "items")
+	wantReason := "default"
+	if withLegacyLanes {
+		wantRoot = filepath.Join(root, ".tillr", "lanes")
+		wantReason = fmt.Sprintf("%s already exists", wantRoot)
+	}
+	if explicit {
+		wantRoot = explicitRoot
+		wantReason = "--lane-root given explicitly"
+	}
+	wantWorktree := filepath.Join(wantRoot, itemID, "worktree")
+
 	scripts := scratch(t, "scripts")
 	observed := filepath.Join(scripts, "observed.txt")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
-printf 'PWD=%%s\n' "$(pwd)" > %q
+wt_real=""
+if [ -d %q ]; then
+  wt_real=$(cd %q && pwd -P)
+fi
+pwd_real=$(pwd -P)
+match=0
+if [ -n "$wt_real" ] && [ "$pwd_real" = "$wt_real" ]; then
+  match=1
+fi
+printf 'PWD=%%s\nWT_REAL=%%s\nWT_MATCH=%%s\n' "$pwd_real" "$wt_real" "$match" > %q
 printf 'work\n' > change.txt
 git add change.txt
 git commit -q -m "work for %s"
 printf 'RESULT: done\n'
-`, observed, itemID))
+`, wantWorktree, wantWorktree, observed, itemID))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
@@ -53,16 +74,8 @@ printf 'RESULT: done\n'
 		"--fallback-poll", "50ms",
 		"--exit-when-drained",
 	}
-	wantRoot := filepath.Join(root, ".tillr", "items")
-	wantReason := "default"
-	if withLegacyLanes {
-		wantRoot = filepath.Join(root, ".tillr", "lanes")
-		wantReason = fmt.Sprintf("%s already exists", wantRoot)
-	}
 	if explicit {
 		args = append(args, "--lane-root", explicitRoot)
-		wantRoot = explicitRoot
-		wantReason = "--lane-root given explicitly"
 	}
 
 	code, outBytes := invoke(t, args...)
@@ -80,9 +93,8 @@ printf 'RESULT: done\n'
 	if err != nil {
 		t.Fatalf("reading adapter observation: %v\nloop output:\n%s", err, out)
 	}
-	wantWorktree := filepath.Join(wantRoot, itemID, "worktree")
-	if !strings.Contains(string(raw), "PWD="+wantWorktree+"\n") {
-		t.Fatalf("adapter ran in %q, want PWD=%s", string(raw), wantWorktree)
+	if !strings.Contains(string(raw), "WT_MATCH=1\n") {
+		t.Fatalf("adapter ran in %q, want PWD matching resolved %s", string(raw), wantWorktree)
 	}
 }
 

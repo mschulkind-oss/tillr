@@ -233,13 +233,23 @@ func TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes(t *testing.T) {
 
 	scripts := scratch(t, "scripts")
 	observed := filepath.Join(scripts, "observed.txt")
+	wantWorktree := filepath.Join(laneRoot, itemID, "worktree")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
-printf 'PWD=%%s\nLANE=%%s\nSCRATCH=%%s\n' "$(pwd)" "${TILLR_LANE_ID:-}" "${YOLO_DURABLE_DIR:-}" > %q
+wt_real=""
+if [ -d %q ]; then
+  wt_real=$(cd %q && pwd -P)
+fi
+pwd_real=$(pwd -P)
+match=0
+if [ -n "$wt_real" ] && [ "$pwd_real" = "$wt_real" ]; then
+  match=1
+fi
+printf 'PWD=%%s\nWT_REAL=%%s\nWT_MATCH=%%s\nLANE=%%s\nSCRATCH=%%s\n' "$pwd_real" "$wt_real" "$match" "${TILLR_LANE_ID:-}" "${YOLO_DURABLE_DIR:-}" > %q
 printf 'work\n' > change.txt
 git add change.txt
 git commit -q -m "work for %s"
 printf 'RESULT: done\n'
-`, observed, itemID))
+`, wantWorktree, wantWorktree, observed, itemID))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 
@@ -274,9 +284,8 @@ printf 'RESULT: done\n'
 	if err != nil {
 		t.Fatalf("reading adapter observation: %v\nloop output:\n%s", err, out)
 	}
-	wantWorktree := filepath.Join(laneRoot, itemID, "worktree")
-	if !strings.Contains(string(raw), "PWD="+wantWorktree+"\n") {
-		t.Fatalf("adapter ran in %q, want PWD=%s", string(raw), wantWorktree)
+	if !strings.Contains(string(raw), "WT_MATCH=1\n") {
+		t.Fatalf("adapter ran in %q, want PWD matching resolved %s", string(raw), wantWorktree)
 	}
 	if !strings.Contains(string(raw), "LANE="+itemID+"\n") {
 		t.Fatalf("adapter TILLR_LANE_ID mismatch: %q, want LANE=%s", string(raw), itemID)
@@ -324,13 +333,22 @@ func TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir(t *testing.T) {
 
 	scripts := scratch(t, "scripts")
 	observed := filepath.Join(scripts, "observed.txt")
+	wantExpWT := filepath.Join(laneRoot, expID, "worktree")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
-printf 'PWD=%%s\nLANE=%%s\n' "$(pwd)" "${TILLR_LANE_ID:-}" >> %q
+pwd_real=$(pwd -P)
+wt_match=0
+if [ "${TILLR_LANE_ID:-}" = %q ] && [ -d %q ]; then
+  wt_real=$(cd %q && pwd -P)
+  if [ -n "$wt_real" ] && [ "$pwd_real" = "$wt_real" ]; then
+    wt_match=1
+  fi
+fi
+printf 'PWD=%%s\nLANE=%%s\nEXP_WT_MATCH=%%s\n' "$pwd_real" "${TILLR_LANE_ID:-}" "$wt_match" >> %q
 printf 'express work\n' > exp.txt
 git add exp.txt
 git commit -q -m "express work"
 printf 'RESULT: done\n'
-`, observed))
+`, expID, wantExpWT, wantExpWT, observed))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
@@ -417,9 +435,8 @@ printf 'RESULT: done\n'
 	if err != nil {
 		t.Fatalf("reading express observation: %v\nloop output:\n%s", err, loopOut)
 	}
-	wantExpWT := filepath.Join(laneRoot, expID, "worktree")
-	if !strings.Contains(string(raw), "PWD="+wantExpWT+"\n") {
-		t.Fatalf("express item ran in %q, want PWD=%s", string(raw), wantExpWT)
+	if !strings.Contains(string(raw), "EXP_WT_MATCH=1\n") {
+		t.Fatalf("express item ran in %q, want PWD matching resolved %s", string(raw), wantExpWT)
 	}
 	for _, pool := range []string{"express-1", "express-2", "lane-1"} {
 		if _, err := os.Stat(filepath.Join(laneRoot, pool)); !os.IsNotExist(err) {

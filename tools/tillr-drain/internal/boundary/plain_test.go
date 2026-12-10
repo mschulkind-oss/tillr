@@ -351,3 +351,45 @@ func TestTakePlainBoundaryNonExcludedExceedsMaxBytesFailsClosed(t *testing.T) {
 		t.Fatalf("expected byte limit error for non-excluded file, got %v", err)
 	}
 }
+
+func TestTakePlainBoundaryExcludesLoopManagedLaneRootDirs(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	laneRoot := filepath.Join(tmp, "items")
+	targetLane := filepath.Join(laneRoot, "item-1")
+	if err := os.MkdirAll(filepath.Join(targetLane, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := PlainBoundarySpec{
+		LaneRoot: laneRoot,
+		Targets:  []string{targetLane},
+	}
+	before, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(before): %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(laneRoot, ".caches", "uv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(laneRoot, ".pool-lanes", "slot-0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(after): %v", err)
+	}
+	if violations, err := ComparePlain(before, after); err != nil || len(violations) != 0 {
+		t.Fatalf("ComparePlain(.caches/.pool-lanes) = (%v, %v), want no violations", violations, err)
+	}
+	// An unexpected top-level directory under laneRoot is still caught.
+	if err := os.MkdirAll(filepath.Join(laneRoot, "rogue-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	afterRogue, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(afterRogue): %v", err)
+	}
+	if violations, err := ComparePlain(before, afterRogue); err != nil || len(violations) != 1 {
+		t.Fatalf("ComparePlain(rogue-dir) = (%v, %v), want 1 violation", violations, err)
+	}
+}

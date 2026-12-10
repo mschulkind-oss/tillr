@@ -161,14 +161,17 @@ func TestReadSplitsForItems(t *testing.T) {
 			t.Fatalf("byParent read %d rows, want 1", got)
 		}
 
-		// Part ID whose parent is not in itemIDs falls back to ReadAllSplits.
+		// Part ID whose parent is not in itemIDs falls back to ReadAllSplits and filters to the matching parent.
 		part2ID := SplitPartID("item-parent-2", "b")
 		byPart, err := ReadSplitsForItems(r, []string{part2ID})
 		if err != nil {
 			return err
 		}
-		if len(byPart) != 2 || len(byPart["item-parent-2"].Parts) != 1 || byPart["item-parent-2"].Parts[0].Label != "b" {
-			t.Fatalf("byPart = %+v, want fallback with item-parent-2", byPart)
+		if len(byPart) != 1 || len(byPart["item-parent-2"].Parts) != 1 || byPart["item-parent-2"].Parts[0].Label != "b" {
+			t.Fatalf("byPart = %+v, want scoped fallback with only item-parent-2", byPart)
+		}
+		if _, ok := byPart["item-parent-1"]; ok {
+			t.Fatalf("byPart unexpectedly included unrelated parent item-parent-1: %+v", byPart)
 		}
 		return nil
 	}); err != nil {

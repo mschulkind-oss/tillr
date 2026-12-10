@@ -177,6 +177,7 @@
         "drain.plan-quick-refused",
         "drain.post-landing-action",
         "drain.prepared-candidate",
+        "drain.prepause-compact",
         "drain.process-cpu",
         "drain.profile-switched",
         "drain.quota-updated",

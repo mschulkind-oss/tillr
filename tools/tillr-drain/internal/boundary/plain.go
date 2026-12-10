@@ -40,6 +40,15 @@ var defaultPlainRootExcludeDirs = map[string]bool{
 	".tillr":       true,
 }
 
+// defaultPlainLaneRootExcludeDirs lists loop-managed Tier-2 directories under
+// <lane-root> that the loop itself may create lazily while launching a step
+// (shared language caches and warm lane pool slots), so their appearance during
+// a bracket is not a run's host-boundary violation.
+var defaultPlainLaneRootExcludeDirs = map[string]bool{
+	".caches":     true,
+	".pool-lanes": true,
+}
+
 // PlainBoundarySpec describes the directory trees a Git-free plain boundary
 // snapshot covers.
 type PlainBoundarySpec struct {
@@ -198,7 +207,8 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 			return nil, err
 		}
 
-		// Record top-level entries under <lane-root> (excluding active sibling dirs).
+		// Record top-level entries under <lane-root> (excluding active sibling dirs and
+		// loop-managed Tier-2 internal directories such as .caches and .pool-lanes).
 		topEntries, err := os.ReadDir(absLaneRoot)
 		if err != nil {
 			return nil, fmt.Errorf("reading lane root %s: %w", absLaneRoot, err)
@@ -207,6 +217,9 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 		for _, de := range topEntries {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if de.IsDir() && defaultPlainLaneRootExcludeDirs[de.Name()] {
+				continue
 			}
 			full := filepath.Join(absLaneRoot, de.Name())
 			if siblingSet[full] {
