@@ -221,6 +221,17 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    passes on trunk and narrowed Landlock runs grant read access to `tools/tillr-watch` (`rwbe1`,
    zero open-question waits).
 
+10. [Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC (TILLR-86)](../design/tiered-scratch-placement-and-worktree-gc.md)
+    ([build plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)): adds `.tillr.toml`
+    `[storage]` (`scratch_dir`, `ephemeral_dir`) in `tools/tillr/settings`, wires `env > [storage] >
+    default` precedence and one-way `Tier 1 -> Tier 2` spillover (`max(25%, 2 GiB)`) into
+    `tools/tillr-gate` and `tools/tillr-drain`, places `telemetry.db`, warm lane pools, and run logs
+    (`LoopDir`) under `<tier2-root>/<repo-scope>/` when configured (keeping `.tillr/` defaults when
+    unset), and updates `dirgc` to prune clean settled terminal lane git worktrees inside
+    `RetainAge` and run `git worktree prune` on every non-dry-run pass (`tsp1`–`tsp3`, zero
+    open-question waits under designer's decisions
+    [`D-TSP1`](../design/tiered-scratch-placement-and-worktree-gc.md#D-TSP1)–[`D-TSP5`](../design/tiered-scratch-placement-and-worktree-gc.md#D-TSP5)).
+
 ## Milestone: `statemap` Core Drain Migrations
 
 Ordered immediately after `sm7` in [tillr state machines](../design/tillr-state-machines.md)
