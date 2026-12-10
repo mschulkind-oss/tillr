@@ -47,7 +47,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
-| Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), cache-warmth stickiness on quota reopen, and cross-family critique policy checks | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR4`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR4) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
+| Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and cache-warmth stickiness on quota reopen (vs. [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)) (`D-AMR1`–`D-AMR5` settled 2026-12-09) | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
 | Run-efficiency audit trigger cadence, unattended self-filing authority, pluggable external-finding sink configuration, and unification with `bug-class-audit` | [`OQ-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA1) to [`OQ-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA4) | Periodic run-efficiency and bug-cluster audits (Milestone: Operational Audits on `composable-audit-loops`) |
 
 ## Urgent: Drain quota-burn and scope controls
@@ -303,13 +303,15 @@ and judgment:
    `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
    and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
 
-8. [Adaptive model routing and prompt-cache preservation without upfront LLM judges](../design/adaptive-model-routing-and-cache-preservation.md):
+8. [Adaptive model routing and prompt-cache preservation without upfront LLM judges](../design/adaptive-model-routing-and-cache-preservation.md)
+   ([plan seed](../design/adaptive-model-routing-and-cache-preservation-plan.md)):
    preserves warm prompt caches across retries and revisions with `tillr-trace` cold-prefix
    telemetry, adds opt-in attempt-based builder cascade and cross-family critique on `standard` and
    `design` tiers, evolves whole-profile failover into per-seat degradation with rule-firing logs,
    and mines `state.db` wheel-spin for hand-written rule tuning; waits on owner rulings
    [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) through
-   [`OQ-AMR4`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR4).
+   [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3)
+   (`D-AMR1`–`D-AMR5` settled 2026-12-09).
 
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 

@@ -5,7 +5,7 @@ stage: DESIGN
 updated: 2026-12-09
 tags: [design, drain, routing, prompt-cache, backend-policy, telemetry, cost]
 summary: "Grounds tillr's next routing evolution in GitHub Copilot Fusion, Project HydraFusion, Devin Fusion, and academic routing work, proposing six concrete improvements: prompt-cache preservation and cold-prefix telemetry, attempt-based cascade without upfront LLM judges, cross-family critique with warm-root revision, unified per-seat quota and health degradation, trace-driven rule tuning, and an optional local/cheap mechanical lane."
-next: "Rule OQ-AMR1 through OQ-AMR4 (attempt-based cascade vs. OQ-JL5, health-aware degradation vs. D-JL24, cache-warmth stickiness on reopen, and cross-family critique policy enforcement) so this design can move to DECIDED."
+next: "Rule OQ-AMR1 through OQ-AMR3 (attempt-based cascade vs. OQ-JL5, health-aware degradation vs. D-JL24, and cache-warmth stickiness on reopen vs. OQ-QPS2) so this design can move to DECIDED."
 depends-on:
   - ./proportionate-ceremony-and-drain-velocity.md
   - ./tillr-seat-profiles.md
@@ -13,11 +13,17 @@ depends-on:
   - ../reference/tillr-quota-profile-switching.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "33983d872f6a346d8c58e9e065b8913fd138f222c967d1ceb52000618c2d301d"
+  open-oqs:
+    - OQ-AMR1
+    - OQ-AMR2
+    - OQ-AMR3
 ---
 
 # Adaptive model routing and prompt-cache preservation without upfront LLM judges
 
-**Status:** 2026-12-09. Nothing built. Codebase claims verified against commit `fe9e33b7`.
+**Status:** 2026-12-09. Nothing built. Codebase claims verified against commit `30037513`.
 
 > **In short.** Fixed per-seat model assignments and whole-profile quota swaps force `tillr` to either overpay on routine turns or lose warm prompt caches across all fifteen seats at once. `tillr` can capture the cost, latency, and quality gains of modern multi-model harnesses without adding an upfront LLM router by combining warm root-model ownership, mechanical attempt-based cascade, cross-family critique, unified per-seat failover, and trace-driven rule tuning.
 
@@ -29,9 +35,9 @@ vantage:
 
 **Start at:** [Section 2](#2-external-survey-multi-model-routing-and-what-applies-to-tillr) for the external evidence, then [Section 3](#3-concrete-proposals-for-tillr) for the six `tillr` proposals.
 
-**Needs your ruling:** [`OQ-AMR1`](#OQ-AMR1), [`OQ-AMR2`](#OQ-AMR2), [`OQ-AMR3`](#OQ-AMR3), [`OQ-AMR4`](#OQ-AMR4).
+**Needs your ruling:** [`OQ-AMR1`](#OQ-AMR1), [`OQ-AMR2`](#OQ-AMR2), [`OQ-AMR3`](#OQ-AMR3) (each narrows or amends a standing ruling: [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5), [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27), and [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)). Five engineering defaults ([`D-AMR1`](#D-AMR1)–[`D-AMR5`](#D-AMR5), including [`D-AMR4`](#D-AMR4) compacted from [`OQ-AMR4`](#OQ-AMR4)) are settled by the designer under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and remain overturnable by the owner in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Proportionate ceremony and drain velocity](./proportionate-ceremony-and-drain-velocity.md) (ceremony tiers and zero-upfront-judge rule), [Drain seat profiles](./tillr-seat-profiles.md) (per-user profile storage and `tillr drain profile`), [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (in-session `scout`/`worker`/`oracle` subagent tiering), [Automatic seat-profile switching](../reference/tillr-quota-profile-switching.md) (existing `--profiles` quota switching), [Drain quota-burn and scope controls](./drain-quota-burn-and-scope-controls.md) (incident evidence and spend caps), and [the roadmap](../tillr/roadmap.md) (priority placement).
+**Reads with:** [`adaptive-model-routing-and-cache-preservation-plan.md`](./adaptive-model-routing-and-cache-preservation-plan.md) (the implementation plan seed, waiting on [`OQ-AMR1`](#OQ-AMR1)–[`OQ-AMR3`](#OQ-AMR3)), [Proportionate ceremony and drain velocity](./proportionate-ceremony-and-drain-velocity.md) (ceremony tiers and zero-upfront-judge rule), [Drain seat profiles](./tillr-seat-profiles.md) (per-user profile storage and `tillr drain profile`), [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (in-session `scout`/`worker`/`oracle` subagent tiering), [Automatic seat-profile switching](../reference/tillr-quota-profile-switching.md) (existing `--profiles` quota switching), [Drain quota-burn and scope controls](./drain-quota-burn-and-scope-controls.md) (incident evidence and spend caps), and [the roadmap](../tillr/roadmap.md) (priority placement).
 
 ---
 
@@ -39,7 +45,7 @@ vantage:
 
 Today `tillr-drain` maps each of its fifteen workflow seats (`design`, `plan`, `build`, `review`, `verify`, `scout`, `classify`, and peers) to a fixed backend row in a named **seat profile** (a complete per-user backend policy file; defined in [Drain seat profiles](./tillr-seat-profiles.md#2-boundary-and-vocabulary-what-a-seat-profile-is-and-is-not)). Automatic quota switching ([Automatic seat-profile switching](../reference/tillr-quota-profile-switching.md)) lets a loop fail over across an ordered profile list such as `--profiles claude-mix,gemini`, and in-session subagent tiering ([Plan step and seat selection](./tillr-plan-step-and-seat-selection.md#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3)) lets a `build` run delegate searches and mechanical edits to cheaper `scout` and `worker` children.
 
-Four structural gaps remain on `fe9e33b7`:
+Four structural gaps remain on `30037513`:
 
 1. **Every `build` attempt pays the same tier upfront.** Whether a task is a ten-line bug fix or a subtle concurrency repair, attempt 1 starts on the `build` seat's single configured model. If that seat is set to a frontier model, routine work overpays; if it is set to a cheaper model, harder tasks spin across repeated gate or verifier refusals without escalating.
 2. **Whole-profile swaps over-invalidate unaffected seats and warm caches.** In `SelectProfile` (`tools/tillr-drain/internal/policy/profile_select.go`), a quota closure on one active backend in profile `P_0` moves all fifteen seats to `P_1`. Any returned worker session whose `(backend, route)` no longer matches answers `seat-changed` in `workerSessionReason` (`tools/tillr-drain/drain/worker_session.go`) and starts a cold session, re-billing the entire accumulated prompt prefix at full input price instead of roughly one-tenth the price for a **prompt-cache hit** (reusing provider-cached KV state for an unchanged conversation prefix).
@@ -85,7 +91,7 @@ Copilot Fusion's production telemetry surfaced three empirical lessons that map 
 | **Holding unrolled-back drafts in memory** | **No (already solved better).** | Project HydraFusion had to hide intermediate drafts because it operated on a shared user workspace. `tillr` already isolates every item in its own lane worktree (`<lane-root>/<item-id>/worktree`) and squashes onto trunk only after `gate.verdict` binds `(base_sha, head_sha^{tree})`. |
 | **Root-model ownership & keep-by-default** | **Yes.** | Directly eliminates prefix re-billing across gate refusals, verifier returns, wall-clock continuations, and critique revisions. |
 | **Attempt-based Cascade (escalate on mechanical failure)** | **Yes (subject to [`OQ-AMR1`](#OQ-AMR1)).** | Captures Cascade's cost win without an upfront judge: start cheap on attempt 1, escalate only after a real gate or verifier refusal. |
-| **Cross-family Critique with warm-root revision** | **Yes (subject to [`OQ-AMR4`](#OQ-AMR4)).** | `tillr`'s `postGateReview` (`tools/tillr-drain/drain/judge_landing.go`) already runs isolated, read-only reviewers outside the builder's context; pairing a different model family for `review`/`verify` while returning revisions to the warm builder session gives Fusion's Critique pattern with zero architectural churn. |
+| **Cross-family Critique with warm-root revision** | **Yes ([`D-AMR4`](#D-AMR4)).** | `tillr`'s `postGateReview` (`tools/tillr-drain/drain/judge_landing.go`) already runs isolated, read-only reviewers outside the builder's context; pairing a different model family for `review`/`verify` while returning revisions to the warm builder session gives Fusion's Critique pattern with zero architectural churn. |
 | **Versioned policy-as-data + rule-firing telemetry + per-seat graceful degradation** | **Yes (subject to [`OQ-AMR2`](#OQ-AMR2)).** | Extends `tillr`'s existing startup-validated profile loader (`Policy.Check`) so one quota closure degrades only affected seats rather than evicting all fifteen seats, while logging every rule firing and fallback. |
 | **Mining wheel-spin to tune rules** | **Yes.** | Replaces opaque online ML training with a deterministic, inspectable `tillr-trace` report showing exactly which item classes spin for `>= 3` attempts. |
 
@@ -123,7 +129,7 @@ Read-only reviewers (`postGateReview` readers, `verify`, `compliance`, and one-s
 **Cache-aware switching threshold.** Before switching an active returned session to a different `(backend, route)` (for example when a preferred profile reopens after a quota reset, or when a seat's share draw would pick a different sibling backend), the pure dispatch planner evaluates a deterministic **cache-stickiness check** *(coined here: a pure predicate comparing the returned session's last recorded `cache_read + cache_write` prefix size and elapsed idle time against a configured threshold before breaking session affinity)*:
 
 - If the returned session's last recorded prompt prefix is at least `cache_sticky_min_tokens` (default `25000` tokens), the time since its last assistant turn is within `cache_ttl_seconds` (default `300` seconds, matching typical 5-minute provider prompt-cache TTLs), and the current backend is still quota-open and healthy, the planner keeps the current `(backend, route)` for that revision turn and records `cache_decision: "kept-warm"` rather than forcing a `seat-changed` cold restart.
-- If the backend is quota-closed, infrastructure-closed, or the session is past `cache_ttl_seconds`, switching incurs no extra cache loss and proceeds normally (`cache_decision: "cold-switch"`). Whether preferred-profile reopen overrides warmth stickiness is ruled by [`OQ-AMR3`](#OQ-AMR3).
+- If the backend is quota-closed, infrastructure-closed, or the session is past `cache_ttl_seconds`, switching incurs no extra cache loss and proceeds normally (`cache_decision: "cold-switch"`). Cache-stickiness applies only to same-tier revision turns (such as preferred-profile reopen under [`OQ-AMR3`](#OQ-AMR3) or sibling share draws); an intentional `seat_cascades` escalation onto a stronger model rung (under [`OQ-AMR1`](#OQ-AMR1)) is never blocked by cache-stickiness. Whether preferred-profile reopen overrides warmth stickiness is ruled by [`OQ-AMR3`](#OQ-AMR3). ([`D-AMR1`](#D-AMR1))
 
 **Telemetry in `tillr-trace` and `run.record.json`.** `tillr-trace` (`tools/tillr-trace/parse.go`) already parses `cache_read` and `cache_write` tokens. Extend `tillr-trace` read-only summaries (no persistent index, preserving `tools/tillr-trace/README.md`) and `drain.started` event payloads with four derived metrics:
 
@@ -171,7 +177,7 @@ Copilot Fusion's Critique pattern pairs a drafting model with independent read-o
 1. **Optional `family` tag on `run.Backend`:** Each backend row in a personal profile may declare an optional `family` string (for example `"claude"`, `"gemini"`, `"gpt"`, `"local"`), keeping `tillr` core vendor-neutral (the core compares opaque strings and never hardcodes vendor names).
 2. **Scope bound by ceremony tier:** Cross-family critique applies only to `standard` and `design` items (and `fast` items that breached the diff envelope and mechanically upgraded to `standard`). Bounded `fast` items follow [Proportionate ceremony](./proportionate-ceremony-and-drain-velocity.md#2-the-three-ceremony-tiers) and never pay for multi-reader critique fanout.
 3. **Warm-root revision guarantee:** When a cross-family `review` or `verify` reader requests changes, the drain routes the structured findings back to the root `build` session (`workerSessionReason == "resumed-worker"`) rather than letting the critic model edit files or taking over the conversation.
-4. **Policy check:** Under [`OQ-AMR4`](#OQ-AMR4), `Policy.Check` can optionally verify or warn when `review`/`verify` shares the same `family` as `build` in profiles that opt into cross-family critique.
+4. **Policy check ([`D-AMR4`](#D-AMR4)):** Under designer's decision [`D-AMR4`](#D-AMR4) (overturnable by the owner), `Policy.Check` enforces distinct `family` values between `build` and `review`/`verify` only when the profile explicitly sets `require_distinct_review_family: true` (default `false`); when unset, `tillr drain profile show` emits a non-blocking advisory note when `build` and `review`/`verify` share a declared `family`, and single-provider profiles continue loading unchanged.
 
 ### 3.4 Quota-aware and health-aware unified policy degradation
 
@@ -190,6 +196,7 @@ Today, operators manage quota exhaustion either by manually switching profiles (
 
 - **Per-seat blast radius on verified quota closure:** When `claude-sonnet`'s quota pool closes (`w.Fraction >= 1 - reserve` or unexpired `backend_windows`), only seats whose primary backend belongs to that exhausted pool degrade to their next quota-open entry in `seat_fallbacks`. Seats already on `gemini-pro` or unaffected pools keep running with zero cache disruption.
 - **Timer-free reopen:** Reuses the exact timer-free reopen contract of `SelectProfile` (`tools/tillr-drain/internal/policy/profile_select.go`): as soon as a fresh post-reset reading clears reserve with `q.Error == ""`, new dispatches return to the primary seat backend (subject to [`OQ-AMR3`](#OQ-AMR3) for warm returned sessions).
+- **Precedence with `seat_cascades` ([`D-AMR2`](#D-AMR2)):** When a seat declares both `seat_cascades` (if approved under [`OQ-AMR1`](#OQ-AMR1)) and `seat_fallbacks`, `ResolveSeatRoute` selects the cascade rung for `attempt` first, and then walks `seat_fallbacks` only if that rung's backend is quota-closed (or unhealthy under [`OQ-AMR2`](#OQ-AMR2) Option B).
 - **Backward compatibility with `--profiles`:** Ordered profile lists remain supported unchanged; `seat_fallbacks` simply removes the need to duplicate all fifteen seat entries across multiple profile files when only two or three seats need quota failover.
 - **Health-aware degradation (requires [`OQ-AMR2`](#OQ-AMR2)):** Copilot Fusion checks live endpoint availability and error rates before issuing a plan and logs every skipped model. In `tillr`, [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) deliberately holds infrastructure errors as alarms so bugs are fixed rather than hidden. [`OQ-AMR2`](#OQ-AMR2) asks the owner whether `seat_fallbacks` should stay strictly quota-only (preserving `D-JL24`) or allow opt-in fallback on verified provider 5xx / capacity errors (for example, `>= 3` consecutive provider errors within `10` minutes) **only** while keeping the `backend-closed` alarm visible and logging every fallback.
 - **Observable fallbacks:** Every dispatch that skips a primary backend emits a structured `drain.route-fallback` event recording `seat`, `primary_backend`, `selected_backend`, `reason` (`quota-closed` or, if approved, `provider-unhealthy`), and `routing_rule`. `tillr view status` and `tillr-trace cost` surface fallback counts so degradations are never silent.
@@ -216,9 +223,9 @@ Some drain steps are read-only or bounded by deterministic verification and do n
 - `test-run` (running commands and summarizing test output), and
 - narrow mechanical `docs` or formatting fixes gated by `tillr-gate` and `vantage-check`.
 
-Because `tillr` backends are adapter-neutral (`run-pi`, `run-claude`, `run-agy`, `run-muse`, or any custom adapter honoring the `tillr-run` contract), operators can bind these seats (and `seat_subagents` roles) to a local model endpoint or a low-cost hosted model inside their personal seat profile with zero core changes beyond two guardrails:
+Because `tillr` backends are adapter-neutral (`run-pi`, `run-claude`, `run-agy`, `run-muse`, or any custom adapter honoring the `tillr-run` contract), operators can bind these seats (and planned `seat_subagents` roles under [`D-PSS7`](./tillr-plan-step-and-seat-selection.md#D-PSS7)) to a local model endpoint or a low-cost hosted model inside their personal seat profile with zero core changes beyond two guardrails ([`D-AMR5`](#D-AMR5)):
 
-1. **Mechanical-lane scope boundary:** A backend marked `"tier": "mechanical"` in policy may only be assigned to `read_only_seats`, `seat_subagents` read-only roles (`scout`), or attempt-1 rungs of a `seat_cascades` entry (never as the sole backend for `design`, `plan`, or `review`). `Policy.Check` enforces this at startup.
+1. **Mechanical-lane scope boundary:** A backend marked `"tier": "mechanical"` in policy may only be assigned to `read_only_seats`, planned `seat_subagents` read-only roles (`scout`, wired once `subagent-policy-and-enforcement` lands under [`D-PSS7`](./tillr-plan-step-and-seat-selection.md#D-PSS7)), or attempt-1 rungs of a `seat_cascades` entry (never as the sole backend for `design`, `plan`, or `review`). `Policy.Check` enforces this at startup.
 2. **Same failure and quota contract:** A local endpoint is subject to the exact same timeout, liveness, and `AttemptInfrastructure` rules as a cloud provider; it never bypasses `tillr-gate` or `postGateReview`.
 
 ---
@@ -245,7 +252,7 @@ Because `tillr` backends are adapter-neutral (`run-pi`, `run-claude`, `run-agy`,
 
 ### Degenerate inputs and backward compatibility
 
-- **Existing profiles without new fields:** A policy file that omits `seat_cascades`, `seat_fallbacks`, `family`, and `cache_policy` loads with identical behavior to `fe9e33b7` (single backend per seat, whole-profile switching only).
+- **Existing profiles without new fields:** A policy file that omits `seat_cascades`, `seat_fallbacks`, `family`, `require_distinct_review_family`, and `cache_policy` loads with identical behavior to `30037513` (single backend per seat, whole-profile switching only).
 - **Zero-token or unrecorded runs:** Runs whose logs lack `cache_read`/`cache_write` counters report `cache_hit_rate: null` and `cold_rebill_tokens: null` in `tillr-trace` rather than `0` (distinguishing unrecorded telemetry from a `0%` hit rate).
 - **Empty or single-element cascade/fallback lists:** `Policy.Check` rejects an empty `seat_cascades.<seat>` or `seat_fallbacks.<seat>` array (use omission instead) and rejects duplicate backends or non-monotonic `from_attempt` values.
 - **All fallbacks exhausted:** When every entry in `seat_fallbacks.<seat>` is quota-closed (or unhealthy if [`OQ-AMR2`](#OQ-AMR2) allows health fallback), the seat holds on its primary backend and raises the existing `backend-window` or `backend-closed` alarm.
@@ -330,27 +337,17 @@ Because `tillr` backends are adapter-neutral (`run-pi`, `run-claude`, `run-agy`,
    **Answer:**
    > _(empty, fill in when decided)_
 
-4. 💬 **OQ-AMR4: How should `Policy.Check` handle cross-family Critique pairing between `build` and `review`/`verify`?**
-
-   Cross-family review catches blind spots that a same-family reviewer misses, while keeping revisions on the warm root builder avoids cache thrashing. Profiles may optionally declare a vendor-neutral `family` string on each backend row.
-
-   - **Option A (opt-in policy flag `require_distinct_review_family`):** `Policy.Check` enforces distinct `family` values between `build` and `review`/`verify` only when the profile sets `require_distinct_review_family: true`, and otherwise emits an advisory note in `tillr drain profile show`.
-   - **Option B (convention only):** Record `family` for telemetry and `tillr-trace tuning` comparisons, with no `Policy.Check` enforcement.
-
-   <!-- vantage: question id=OQ-AMR4 leaning="Option A: an opt-in profile flag lets multi-provider setups enforce cross-family critique mechanically without breaking single-provider profiles." -->
-
-   _Leaning:_ Option A: an opt-in profile flag lets multi-provider setups enforce cross-family critique mechanically without breaking single-provider profiles.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
 ---
 
 ## Decision Ledger
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="D-AMR1"></a>`D-AMR1` | **Designer's decision; the owner may overturn this.** Preserve warm prompt caches via root-model ownership across gate/verifier/conflict/continuation returns, isolated read-only critics/reviewers, default `cache_policy` thresholds (`sticky_min_tokens: 25000`, `ttl_seconds: 300`; applied only to same-tier revisions and never blocking `seat_cascades` escalations), and read-only `tillr-trace` cache hit rate, cold-prefix re-bill (`null` when unrecorded), and `routing_rule` attribution. **Rejected:** letting critics take over the root conversation or storing a persistent trace index. | 2026-12-09, designer | [Section 3.1](#31-prompt-cache-preservation-and-telemetry), [Section 5](#5-operational-invariants-defaults-failure-modes-and-done-state) | Unbuilt |
+| <a id="D-AMR2"></a>`D-AMR2` | **Designer's decision; the owner may overturn this.** Add optional per-seat `seat_fallbacks` evaluated in pure `ResolveSeatRoute` (after `seat_cascades` rung selection when both exist) so verified quota closures degrade only affected seats while preserving `--profiles` compatibility, timer-free reopen, hold-with-alarm when all fallbacks are exhausted, and structured `drain.route-fallback` observability. Health-aware extension remains gated by [`OQ-AMR2`](#OQ-AMR2). **Rejected:** duplicating all 15 seats across profile files for single-seat quota failover or hiding fallbacks without events. | 2026-12-09, designer | [Section 3.4](#34-quota-aware-and-health-aware-unified-policy-degradation), [Section 5](#5-operational-invariants-defaults-failure-modes-and-done-state) | Unbuilt |
+| <a id="D-AMR3"></a>`D-AMR3` | **Designer's decision; the owner may overturn this.** Add read-only `tillr-trace tuning` (`mode=ro` over `.tillr/state.db` and run artifacts, default last `200` terminal items or `--since`, minimum bucket size `5`) mining wheel-spin (`>= 3` build attempts) and cache efficiency by category, ceremony, seat, backend, rule, diff shape, and refusal cause, with zero store writes and zero auto-edits to personal profile files. **Rejected:** online learned routers or automatic policy mutation. | 2026-12-09, designer | [Section 3.5](#35-data-driven-rule-tuning-from-statedb-and-tillr-trace), [Section 5](#5-operational-invariants-defaults-failure-modes-and-done-state) | Unbuilt |
+| <a id="D-AMR4"></a><a id="OQ-AMR4"></a>`D-AMR4` | **Designer's decision (compacted from [`OQ-AMR4`](#OQ-AMR4) under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Add optional opaque vendor-neutral `family` string on `run.Backend` plus opt-in `require_distinct_review_family` boolean (default `false`) enforced by `Policy.Check` (emitting a non-blocking advisory note in `tillr drain profile show` when unset), bounding cross-family critique to `standard`/`design` (and envelope-upgraded `fast`) items with warm-root revision returns (`resumed-worker`). **Rejected:** hardcoding vendor names in `tillr` core or breaking single-provider profiles by default. | 2026-12-09, designer | [Section 3.3](#33-cross-family-critique-with-warm-root-revision) | Unbuilt |
+| <a id="D-AMR5"></a>`D-AMR5` | **Designer's decision; the owner may overturn this.** Enforce startup mechanical-lane scope boundaries in `Policy.Check`: a backend marked `"tier": "mechanical"` may only bind to `read_only_seats`, planned `seat_subagents` read-only roles (`scout`, [`D-PSS7`](./tillr-plan-step-and-seat-selection.md#D-PSS7)), or attempt-1 rungs of `seat_cascades` (never as the sole backend for `design`, `plan`, or `review`), under the same timeout, liveness, `AttemptInfrastructure`, and gate contract. **Rejected:** exempting local/cheap lanes from `tillr-gate` or `postGateReview`. | 2026-12-09, designer | [Section 3.6](#36-optional-local-or-cheap-model-lane-for-mechanical-steps) | Unbuilt |
 | [`OQ-AMR1`](#OQ-AMR1) | **Open (awaits owner decision).** Whether to allow opt-in, bounded attempt-based cascade on verification refusals (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)) or keep one fixed model per seat. | Open | [Section 3.2](#32-attempt-based-cascade-escalate-on-failure-not-upfront) | Unbuilt |
 | [`OQ-AMR2`](#OQ-AMR2) | **Open (awaits owner decision).** Whether per-seat `seat_fallbacks` stay strictly quota-only (preserving [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)) or allow opt-in health-aware fallback on verified provider outages with mandatory alarm. | Open | [Section 3.4](#34-quota-aware-and-health-aware-unified-policy-degradation) | Unbuilt |
 | [`OQ-AMR3`](#OQ-AMR3) | **Open (awaits owner decision).** Whether warm returned worker sessions finish their revision turn on quota reopen or switch back immediately under [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#3-quota-only-switching-and-timer-free-switch-back). | Open | [Section 3.1](#31-prompt-cache-preservation-and-telemetry) | Unbuilt |
-| [`OQ-AMR4`](#OQ-AMR4) | **Open (awaits owner decision).** Whether `Policy.Check` offers an opt-in `require_distinct_review_family` check for cross-family critique or leaves family pairing purely to telemetry and convention. | Open | [Section 3.3](#33-cross-family-critique-with-warm-root-revision) | Unbuilt |
