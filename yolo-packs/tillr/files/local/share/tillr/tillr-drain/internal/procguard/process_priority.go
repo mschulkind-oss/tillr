@@ -9,13 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 	"golang.org/x/sys/unix"
 )
@@ -23,6 +23,16 @@ import (
 const (
 	defaultCgroupMountRoot    = "/sys/fs/cgroup"
 	defaultProcSelfCgroupPath = "/proc/self/cgroup"
+
+	// DrainNiceEnv overrides the base POSIX nice floor for drain worker and
+	// gate subprocesses (or "off"/"none" to disable nice wrapping). Falls back
+	// to procgroup.SubprocessNiceEnv when unset.
+	DrainNiceEnv = "TILLR_DRAIN_NICE"
+
+	// DrainIONiceEnv overrides best-effort I/O priority for drain worker and
+	// gate subprocesses (default best-effort lowest, class 2 level 7). Falls
+	// back to procgroup.SubprocessIONiceEnv when unset.
+	DrainIONiceEnv = "TILLR_DRAIN_IONICE"
 )
 
 // ProcessClass identifies one of tillr's four processor-share classes.
@@ -68,9 +78,10 @@ type ProcessPrioritySummary struct {
 // ProcessPriority holds the loop's startup-selected priority mechanism
 // (either cgroup v2 cpu.weight subgroup descriptors or POSIX nice targets).
 type ProcessPriority struct {
-	summary     ProcessPrioritySummary
-	cgroupFDs   map[ProcessClass]*os.File
-	niceTargets map[ProcessClass]int
+	summary      ProcessPrioritySummary
+	cgroupFDs    map[ProcessClass]*os.File
+	niceTargets  map[ProcessClass]int
+	niceDisabled bool
 }
 
 func init() {
@@ -92,10 +103,11 @@ func execWithNice(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-exec-nice: invalid nice %q: %v\n", args[0], err)
 		return 2
 	}
-	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, target); err != nil {
+	if err := procgroup.ApplyNiceBestEffort(0, target); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-exec-nice: setpriority(%d): %v\n", target, err)
 		return 4
 	}
+	ApplyDrainIONiceToPID(0)
 	argv := args[2:]
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
@@ -126,21 +138,48 @@ func InitProcessPriority(storePath, cgroupMount, procSelfCgroup string) *Process
 	return NewNicePriority(fmt.Sprintf("%s: %v", failPath, failErr))
 }
 
+// ApplyDrainIONiceToPID applies the configured best-effort I/O priority
+// (TILLR_DRAIN_IONICE / TILLR_SUBPROCESS_IONICE, default class 2 level 7) to
+// pid (0 = current process), degrading gracefully with zero error when
+// unavailable or refused.
+func ApplyDrainIONiceToPID(pid int) {
+	pol := procgroup.ResolvePriorityPolicy(0, nil, []string{DrainIONiceEnv})
+	if pol.IONiceClass != procgroup.IONiceClassOff {
+		_ = procgroup.ApplyIONiceBestEffort(pid, pol.IONiceClass, pol.IONiceLevel)
+	}
+}
+
 func currentProcessNice() int {
-	raw, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
-	if err != nil {
-		return 0
-	}
-	if runtime.GOOS == "linux" {
-		// Linux sys_getpriority returns 20 - nice (1..40 for nice 19..-20);
-		// golang.org/x/sys/unix returns that raw kernel value without conversion.
-		return 20 - raw
-	}
-	return raw
+	return procgroup.CurrentProcessNice()
 }
 
 func NewNicePriority(unavailableReason string) *ProcessPriority {
-	return NewNicePriorityWithBase(currentProcessNice(), unavailableReason)
+	base := currentProcessNice()
+	raw := strings.TrimSpace(os.Getenv(DrainNiceEnv))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(procgroup.SubprocessNiceEnv))
+	}
+	if raw != "" {
+		override, disabled := procgroup.ParseNiceSetting(raw, base)
+		if disabled {
+			classes := make(map[string]int, len(ProcessClassOrder))
+			for _, class := range ProcessClassOrder {
+				classes[string(class)] = base
+			}
+			return &ProcessPriority{
+				summary: ProcessPrioritySummary{
+					Mechanism:         "nice",
+					UnavailableReason: unavailableReason,
+					Classes:           classes,
+				},
+				niceDisabled: true,
+			}
+		}
+		if override > base {
+			base = override
+		}
+	}
+	return NewNicePriorityWithBase(base, unavailableReason)
 }
 
 func NewNicePriorityWithBase(base int, unavailableReason string) *ProcessPriority {
@@ -450,7 +489,7 @@ func (p *ProcessPriority) DropCgroupFDForTest(class ProcessClass) {
 
 // NiceTarget returns the target niceness for class when nice is in force.
 func (p *ProcessPriority) NiceTarget(class ProcessClass) (int, bool) {
-	if p == nil || p.summary.Mechanism != "nice" {
+	if p == nil || p.summary.Mechanism != "nice" || p.niceDisabled {
 		return 0, false
 	}
 	target, ok := p.niceTargets[class]
@@ -481,6 +520,11 @@ func (p *ProcessPriority) ApplyToCmd(cmd *exec.Cmd, class ProcessClass, selfExe 
 	case "nice":
 		target, ok := p.NiceTarget(class)
 		if !ok {
+			if p.niceDisabled {
+				pol := procgroup.ResolvePriorityPolicy(0, nil, []string{DrainIONiceEnv})
+				pol.NiceDisabled = true
+				procgroup.WrapCmdPriority(cmd, pol)
+			}
 			return nil
 		}
 		if selfExe == "" {

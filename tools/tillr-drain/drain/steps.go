@@ -31,7 +31,6 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -479,6 +478,11 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	stdout.Close()
 	stderr.Close()
 	if cmd.Process != nil {
+		// Apply best-effort I/O priority to the started worker process so it
+		// also takes effect under cgroup v2 mode (where --tillr-exec-nice is
+		// not used). Degrades gracefully with zero error when unavailable.
+		ioPol := procgroup.ResolvePriorityPolicy(0, nil, []string{"TILLR_DRAIN_IONICE"})
+		_ = procgroup.ApplyIONiceBestEffort(cmd.Process.Pid, ioPol.IONiceClass, ioPol.IONiceLevel)
 		// Start can succeed before the admission transaction reports cancellation.
 		// A started face always has a waiter, regardless of the transaction result.
 		finished := make(chan error, 1)
@@ -1445,7 +1449,7 @@ func superviseDetachedGate(args []string) int {
 	}
 
 	if spec.NiceTarget != nil {
-		if err := unix.Setpriority(unix.PRIO_PROCESS, 0, *spec.NiceTarget); err != nil {
+		if err := procgroup.ApplyNiceBestEffort(0, *spec.NiceTarget); err != nil {
 			_ = stdoutFile.Close()
 			_ = stderrFile.Close()
 			if stdinFile != nil {
@@ -1459,6 +1463,8 @@ func superviseDetachedGate(args []string) int {
 			return 0
 		}
 	}
+	ioPol := procgroup.ResolvePriorityPolicy(0, nil, []string{"TILLR_DRAIN_IONICE"})
+	_ = procgroup.ApplyIONiceBestEffort(0, ioPol.IONiceClass, ioPol.IONiceLevel)
 
 	startedCh := make(chan int, 1)
 	stopReaping := reapWhileSupervising(startedCh)

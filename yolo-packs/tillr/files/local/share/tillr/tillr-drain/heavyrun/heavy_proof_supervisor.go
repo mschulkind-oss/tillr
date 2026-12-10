@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"golang.org/x/sys/unix"
 )
 
@@ -226,7 +227,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		return 4
 	}
 	if spec.NiceTarget != nil {
-		if err := unix.Setpriority(unix.PRIO_PROCESS, 0, *spec.NiceTarget); err != nil {
+		if err := procgroup.ApplyNiceBestEffort(0, *spec.NiceTarget); err != nil {
 			_ = ready.Close()
 			_ = FinishHeavyTree()
 			_ = PublishHeavyJSON(spec.Dir, HeavyAttemptDoneFile, HeavyProofDone{
@@ -236,6 +237,8 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 			return 0
 		}
 	}
+	ioPol := procgroup.ResolvePriorityPolicy(0, nil, []string{"TILLR_DRAIN_IONICE"})
+	_ = procgroup.ApplyIONiceBestEffort(0, ioPol.IONiceClass, ioPol.IONiceLevel)
 	pid, startTicks, err := HeavySupervisorIdentity()
 	if err != nil {
 		_ = ready.Close()

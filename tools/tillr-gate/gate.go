@@ -173,6 +173,9 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 			strings.Join(program.Command, " "), err, triagePath)
 		return out
 	}
+	if cmd.Process != nil {
+		applyGateSubprocessPriority(cmd.Process.Pid)
+	}
 	waitErr, state := watchCommand(cmd, whole, sources)
 	elapsed := sources.Now().Sub(started)
 	out.check.DurationMS = elapsed.Milliseconds()

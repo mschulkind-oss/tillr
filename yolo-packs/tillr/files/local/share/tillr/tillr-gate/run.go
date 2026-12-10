@@ -628,6 +628,9 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		fmt.Fprintf(logFile, "check %q could not start: %v\n", check.CheckID, err)
 		return outcome
 	}
+	if cmd.Process != nil {
+		applyGateSubprocessPriority(cmd.Process.Pid)
+	}
 	if options.measureLanding {
 		outcome.Execution = executionRan
 		appendCheckTiming(logDir, check.CheckID, started.UnixMilli(), nil)

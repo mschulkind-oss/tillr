@@ -20,7 +20,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
-	"golang.org/x/sys/unix"
 )
 
 const HeavyNiceEnv = "TILLR_HEAVY_NICE"
@@ -470,6 +469,9 @@ func runHeavySupervisorGroupContext(ctx context.Context, cmd *exec.Cmd) error {
 }
 
 func applyHeavySupervisorNice() error {
+	ioPol := procgroup.ResolvePriorityPolicy(0, nil, []string{"TILLR_DRAIN_IONICE"})
+	_ = procgroup.ApplyIONiceBestEffort(0, ioPol.IONiceClass, ioPol.IONiceLevel)
+
 	raw := strings.TrimSpace(os.Getenv(HeavyNiceEnv))
 	if raw == "" {
 		return nil
@@ -478,7 +480,7 @@ func applyHeavySupervisorNice() error {
 	if err != nil {
 		return fmt.Errorf("invalid %s=%q: %w", HeavyNiceEnv, raw, err)
 	}
-	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, target); err != nil {
+	if err := procgroup.ApplyNiceBestEffort(0, target); err != nil {
 		return fmt.Errorf("setpriority(%d): %w", target, err)
 	}
 	return nil

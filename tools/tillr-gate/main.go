@@ -30,6 +30,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && shouldLowerGateProcessPriority(os.Args[1]) {
+		applyGateSubprocessPriority(0)
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
