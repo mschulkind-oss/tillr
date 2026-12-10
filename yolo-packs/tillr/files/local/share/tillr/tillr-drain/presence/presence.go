@@ -566,28 +566,61 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		rRows.Close()
 	}
 
+	type runnerProc struct {
+		pid   int
+		start string
+	}
+	runnerProcs := map[string]runnerProc{}
 	var hasRuns int
 	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
 		return nil, err
 	}
 	if hasRuns > 0 {
-		runRows, err := r.Query(`SELECT run_id FROM runs WHERE state IN ('staged', 'running', 'stopping')`)
-		if err != nil {
+		var hasRunnerPIDCols int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name IN ('runner_pid', 'runner_start')`).Scan(&hasRunnerPIDCols); err != nil {
 			return nil, err
 		}
-		for runRows.Next() {
-			var id string
-			if err := runRows.Scan(&id); err != nil {
+		if hasRunnerPIDCols == 2 {
+			runRows, err := r.Query(`SELECT run_id, COALESCE(runner_pid, 0), COALESCE(runner_start, '') FROM runs WHERE state IN ('staged', 'running', 'stopping')`)
+			if err != nil {
+				return nil, err
+			}
+			for runRows.Next() {
+				var id, start string
+				var pid int
+				if err := runRows.Scan(&id, &pid, &start); err != nil {
+					runRows.Close()
+					return nil, err
+				}
+				leased[id] = true
+				if pid > 0 && start != "" {
+					runnerProcs[id] = runnerProc{pid: pid, start: start}
+				}
+			}
+			if err := runRows.Err(); err != nil {
 				runRows.Close()
 				return nil, err
 			}
-			leased[id] = true
-		}
-		if err := runRows.Err(); err != nil {
 			runRows.Close()
-			return nil, err
+		} else {
+			runRows, err := r.Query(`SELECT run_id FROM runs WHERE state IN ('staged', 'running', 'stopping')`)
+			if err != nil {
+				return nil, err
+			}
+			for runRows.Next() {
+				var id string
+				if err := runRows.Scan(&id); err != nil {
+					runRows.Close()
+					return nil, err
+				}
+				leased[id] = true
+			}
+			if err := runRows.Err(); err != nil {
+				runRows.Close()
+				return nil, err
+			}
+			runRows.Close()
 		}
-		runRows.Close()
 	}
 
 	dead := map[string]bool{}
@@ -804,9 +837,46 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		return liveMap[id], nil
 	}
 
+	deadByRunnerPID := func(id string, work *replayWork) (bool, error) {
+		proc, ok := runnerProcs[id]
+		if !ok {
+			return false, nil
+		}
+		if work != nil && (FromOtherDomain(work.Owner, here) || FromOtherDomain(work.Examiner, here)) {
+			return false, nil
+		}
+		curStart, err := ProcessStart(proc.pid)
+		if err == nil && curStart == proc.start {
+			return false, nil
+		}
+		if err != nil && !ProcessGone(err) {
+			return false, err
+		}
+		isLive, err := runIsLive(id, "")
+		if err != nil || isLive {
+			return false, err
+		}
+		if loopDir != "" {
+			for _, p := range []string{
+				filepath.Join(loopDir, id, "run.record.json"),
+				filepath.Join(loopDir, id, "run.stderr"),
+			} {
+				if state, err := OpenForWriting(p); err != nil || state == StreamWritten {
+					return false, nil
+				}
+			}
+		}
+		return true, nil
+	}
+
 	for id := range leased {
 		work := byRun[id]
 		if work == nil {
+			if isDead, err := deadByRunnerPID(id, nil); err != nil {
+				return nil, err
+			} else if isDead {
+				dead[id] = true
+			}
 			continue
 		}
 		if work.Orphaned {
@@ -836,26 +906,32 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 			}
 			continue
 		}
-		if work.Owner == nil && work.Examiner == nil {
-			continue
-		}
-		if work.Owner != nil {
+		ownerAlive := work.Owner == nil && work.Examiner == nil
+		if !ownerAlive && work.Owner != nil {
 			d, err := ownerIsDead(work.Owner)
 			if err != nil {
 				return nil, err
 			}
 			if !d {
-				continue
+				ownerAlive = true
 			}
 		}
-		if work.Examiner != nil {
+		if !ownerAlive && work.Examiner != nil {
 			d, err := ownerIsDead(work.Examiner)
 			if err != nil {
 				return nil, err
 			}
 			if !d {
-				continue
+				ownerAlive = true
 			}
+		}
+		if ownerAlive {
+			if isDead, err := deadByRunnerPID(id, work); err != nil {
+				return nil, err
+			} else if isDead {
+				dead[id] = true
+			}
+			continue
 		}
 		ownerDomain := ""
 		if work.Owner != nil {

@@ -79,6 +79,20 @@ type OrphanedReadOnlyRun struct {
 	GroupID string
 }
 
+// DeadPIDRun describes a runs.state='running' row in the current domain whose recorded
+// runner_pid/runner_start OS process is dead (or recycled), with no live process in
+// /proc and no open output streams. Reaping it closes the dead row, releases any lane
+// lease it still holds, and marks any matching unfinished drain claim orphaned so it
+// cannot inflate runs_live or starve --lanes N dispatch capacity.
+type DeadPIDRun struct {
+	RunID       string
+	ItemID      string
+	LaneID      string
+	NodeID      string
+	RunnerPID   int
+	RunnerStart string
+}
+
 type orphanedRunEffectPayload struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
 	// Provenance records why an orphaned run is continuing in its recorded session.
@@ -286,6 +300,7 @@ type ReapEvidence[W any] struct {
 	BlockedDeadRuns      []DeadBlockedRun
 	OrphanedTriageRuns   []OrphanedTriageRun
 	OrphanedReadOnlyRuns []OrphanedReadOnlyRun
+	DeadPIDRuns          []DeadPIDRun
 	Reclaimed            *[]string
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
@@ -401,6 +416,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 	var blockedRunningCandidates []DeadBlockedRun
 	var orphanedTriageCandidates []OrphanedTriageRun
 	var orphanedReadOnlyCandidates []OrphanedReadOnlyRun
+	var deadPIDCandidates []DeadPIDRun
 	blockedSeen := map[string]bool{}
 	here, err := CurrentLoopOwner()
 	if err != nil {
@@ -752,6 +768,57 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 			}
 			roRows.Close()
 		}
+		if hasRuns > 0 {
+			var hasRunnerPIDCols int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name IN ('runner_pid', 'runner_start')`).Scan(&hasRunnerPIDCols); err != nil {
+				return err
+			}
+			if hasRunnerPIDCols == 2 {
+				worksByRunID := map[string]PendingWorkView[W]{}
+				for _, w := range works {
+					if w.RunID != "" {
+						worksByRunID[w.RunID] = w
+					}
+					for _, pid := range w.ParallelRunIDs {
+						if pid != "" {
+							worksByRunID[pid] = w
+						}
+					}
+				}
+				dpRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,''), r.runner_pid, r.runner_start
+					FROM runs r
+					WHERE r.state = ?
+					  AND r.runner_pid IS NOT NULL AND r.runner_pid > 0
+					  AND r.runner_start IS NOT NULL AND r.runner_start != ''`, run.StateRunning)
+				if err != nil {
+					return err
+				}
+				for dpRows.Next() {
+					var cand DeadPIDRun
+					if err := dpRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID, &cand.NodeID, &cand.RunnerPID, &cand.RunnerStart); err != nil {
+						dpRows.Close()
+						return err
+					}
+					if cand.RunID == "" || h.IsActive(cand.RunID) || foreignRuns[cand.RunID] != "" {
+						continue
+					}
+					if w, ok := worksByRunID[cand.RunID]; ok {
+						if w.AwaitsPreservation || w.Examining {
+							continue
+						}
+						if _, exists := detachedCandidates[cand.RunID]; !exists {
+							detachedCandidates[cand.RunID] = w
+						}
+					}
+					deadPIDCandidates = append(deadPIDCandidates, cand)
+				}
+				if err := dpRows.Err(); err != nil {
+					dpRows.Close()
+					return err
+				}
+				dpRows.Close()
+			}
+		}
 		return nil
 	}); err != nil {
 		return ev, err
@@ -784,7 +851,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		ev.Dead[owner] = dead
 		anyDead = anyDead || dead
 	}
-	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 || len(orphanedTriageCandidates) > 0 || len(orphanedReadOnlyCandidates) > 0 {
+	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 || len(orphanedTriageCandidates) > 0 || len(orphanedReadOnlyCandidates) > 0 || len(deadPIDCandidates) > 0 {
 		if ev.Live, ev.Faces, err = liveRunProcessIDs(h.StorePath, h.ProcScans); err != nil {
 			return ev, err
 		}
@@ -905,6 +972,20 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				}
 			}
 			ev.OrphanedReadOnlyRuns = append(ev.OrphanedReadOnlyRuns, cand)
+		}
+		for _, cand := range deadPIDCandidates {
+			if h.IsActive(cand.RunID) || ev.Live[cand.RunID] || ev.Faces[cand.RunID] || ev.DetachedGates[cand.RunID] {
+				continue
+			}
+			if alive, err := run.RunnerProcessLive(cand.RunnerPID, cand.RunnerStart); err != nil || alive {
+				continue
+			}
+			if h.RunOutputFiles != nil {
+				if open, err := streamsOpenForWriting(h.RunOutputFiles, cand.RunID); err != nil || open {
+					continue
+				}
+			}
+			ev.DeadPIDRuns = append(ev.DeadPIDRuns, cand)
 		}
 	}
 	return ev, nil
@@ -1532,6 +1613,9 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
 					return err
 				}
+				if err := closeDeadRunningRow(ctx, tx, id, work.ItemID, work.LaneID, work.StampedBackend, work.StampedSeat, work.StampedWorkflow, work.StampedNode, at); err != nil {
+					return err
+				}
 			}
 		} else {
 			if err := run.TimeOutLeaseReclaimedRun(tx, id, at); err != nil {
@@ -1836,6 +1920,110 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		if ev.Reclaimed != nil {
 			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled orphaned read-only run %s on %s: no live lease or process\n", cand.RunID, laneID))
+		}
+	}
+	if len(ev.DeadPIDRuns) > 0 {
+		var hasNodeRunsDP, hasReadOnlyRunsDP int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodeRunsDP); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='read_only_runs'`).Scan(&hasReadOnlyRunsDP); err != nil {
+			return err
+		}
+		worksByRunID := map[string]PendingWorkView[W]{}
+		for _, w := range works {
+			if w.RunID != "" {
+				worksByRunID[w.RunID] = w
+			}
+		}
+		for _, cand := range ev.DeadPIDRuns {
+			var runState, laneID string
+			var runnerPID sql.NullInt64
+			var runnerStart sql.NullString
+			err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), runner_pid, runner_start FROM runs WHERE run_id = ?`, cand.RunID).
+				Scan(&runState, &laneID, &runnerPID, &runnerStart)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !runnerPID.Valid || int(runnerPID.Int64) != cand.RunnerPID || !runnerStart.Valid || runnerStart.String != cand.RunnerStart {
+				continue
+			}
+			w, hasWork := worksByRunID[cand.RunID]
+			if !ev.ReleaseFailed[cand.RunID] {
+				if err := closeDeadRunningRow(ctx, tx, cand.RunID, cand.ItemID, cand.LaneID, w.StampedBackend, w.StampedSeat, w.StampedWorkflow, w.StampedNode, at); err != nil {
+					return err
+				}
+			} else {
+				if err := run.TimeOutLeaseReclaimedRun(tx, cand.RunID, at); err != nil {
+					return err
+				}
+			}
+			if hasNodeRunsDP > 0 {
+				if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID); err != nil {
+					return err
+				}
+			}
+			if hasReadOnlyRunsDP > 0 {
+				if err := run.SettleReadOnlyRun(tx, cand.RunID); err != nil {
+					return err
+				}
+			}
+			if !ev.ReleaseFailed[cand.RunID] {
+				lRows, lErr := tx.Reader().Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ? ORDER BY lane_id`, cand.RunID, run.LaneStateLeased)
+				if lErr != nil {
+					return lErr
+				}
+				var leasedLanes []string
+				for lRows.Next() {
+					var lID string
+					if sErr := lRows.Scan(&lID); sErr != nil {
+						lRows.Close()
+						return sErr
+					}
+					leasedLanes = append(leasedLanes, lID)
+				}
+				if lErr := lRows.Err(); lErr != nil {
+					lRows.Close()
+					return lErr
+				}
+				lRows.Close()
+				for _, leasedLane := range leasedLanes {
+					released, rErr := run.ReleaseLaneByRun(tx, leasedLane, cand.RunID, false, at)
+					if rErr != nil {
+						return rErr
+					}
+					if released {
+						if aErr := h.AppendEffect(tx, LaneReleasedKind, cand.RunID, laneReleasedPayload{
+							LaneID:   leasedLane,
+							RunID:    cand.RunID,
+							Cause:    LaneReleaseReap,
+							Evidence: fmt.Sprintf("runner process pid=%d is dead", cand.RunnerPID),
+						}, at); aErr != nil {
+							return aErr
+						}
+					}
+				}
+			}
+			if hasWork && !w.Done && !w.Orphaned {
+				if err := h.AppendEffect(tx, LoopOrphanedKind, cand.RunID, orphanedRunEffectPayload{}, at); err != nil {
+					return err
+				}
+				if ev.ReapedOrphans != nil {
+					*ev.ReapedOrphans = append(*ev.ReapedOrphans, cand.RunID)
+				}
+				if ev.ReapedSingle != nil && w.SingleRecoverable {
+					*ev.ReapedSingle = append(*ev.ReapedSingle, h.CloneRaw(w.Raw))
+				}
+			}
+			if laneID == "" {
+				laneID = cand.LaneID
+			}
+			if ev.Reclaimed != nil {
+				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled dead-PID run %s (pid=%d) on %s: runner process is dead\n", cand.RunID, cand.RunnerPID, laneID))
+			}
 		}
 	}
 	return nil

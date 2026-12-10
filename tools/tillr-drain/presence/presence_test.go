@@ -388,6 +388,76 @@ func TestDeadRunsIncludesUnleasedDeadRunningRow(t *testing.T) {
 	}
 }
 
+func TestDeadRunsDetectsDeadPIDInCurrentLiveLoopAndProtectsLivePID(t *testing.T) {
+	path, s := openPresenceTestStore(t)
+	here, err := CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfPID := os.Getpid()
+	selfStart, err := ProcessStart(selfPID)
+	if err != nil || selfStart == "" {
+		t.Fatalf("ProcessStart(%d) = %q, %v", selfPID, selfStart, err)
+	}
+	now := time.Now().UTC()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, backend TEXT, state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0, runner_pid INTEGER, runner_start TEXT)`); err != nil {
+			return err
+		}
+		appendStart := func(runID, itemID, laneID string) error {
+			payload, _ := json.Marshal(map[string]any{
+				"loop_owner": *here,
+				"decision": map[string]any{
+					"item_id": itemID, "lane_id": laneID,
+					"run_request": map[string]any{"run_id": runID, "item_id": itemID, "lane_id": laneID, "backend": "fixture"},
+				},
+			})
+			_, err := tx.Append(event.Event{Kind: "drain.started", ObjectType: "run", ObjectID: &runID, Payload: payload, At: now})
+			return err
+		}
+		if err := appendStart("run-dead-pid", "item-dead-pid", "lane-1"); err != nil {
+			return err
+		}
+		if err := appendStart("run-live-pid", "item-live-pid", "lane-2"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-1', 'leased', 'run-dead-pid', NULL), ('lane-2', 'leased', 'run-live-pid', NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+			('run-dead-pid', 'item-dead-pid', 'lane-1', 'fixture', 'running', ?, 0, ?, '999999999-recycled'),
+			('run-live-pid', 'item-live-pid', 'lane-2', 'fixture', 'running', ?, 0, ?, ?),
+			('run-unowned-dead-pid', 'item-unowned', 'lane-3', 'fixture', 'running', ?, 0, ?, '888888888-recycled')`,
+			now.UnixMilli(), selfPID,
+			now.UnixMilli(), selfPID, selfStart,
+			now.UnixMilli(), selfPID,
+		); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		dead, err := DeadRuns(r, path, "")
+		if err != nil {
+			return err
+		}
+		if !dead["run-dead-pid"] {
+			t.Fatalf("dead-PID running row under live loop was not marked dead: %v", dead)
+		}
+		if !dead["run-unowned-dead-pid"] {
+			t.Fatalf("unowned dead-PID running row was not marked dead: %v", dead)
+		}
+		if dead["run-live-pid"] {
+			t.Fatalf("genuinely live-PID running row was wrongly marked dead: %v", dead)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSweepStaleLoopPresence(t *testing.T) {
 	path, s := openPresenceTestStore(t)
 	identity, err := StoreIdentity(path)

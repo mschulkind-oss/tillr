@@ -476,3 +476,48 @@ func TestDeadPriorDomainRunningRowDoesNotInflateRunsLiveOrWorking(t *testing.T) 
 		})
 	}
 }
+
+func TestDeadPIDRunningRowUnderLiveLoopDoesNotInflateRunsLiveOrWorking(t *testing.T) {
+	h := newServeHarness(t)
+	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	h.setNow(at)
+	now := at.UnixMilli()
+
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfPID := os.Getpid()
+	selfStart, err := presence.ProcessStart(selfPID)
+	if err != nil || selfStart == "" {
+		t.Fatalf("ProcessStart(%d) = %q, %v", selfPID, selfStart, err)
+	}
+
+	h.exec(`DELETE FROM lanes; DELETE FROM runs;`)
+	h.exec(`UPDATE items SET state = 'in-queue' WHERE item_id = 'item-seed-06'`)
+	h.exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES
+		('lane-1', 'leased', 'run-dead-pid-view', NULL),
+		('lane-2', 'leased', 'run-live-pid-view', NULL)`)
+	h.exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+		('run-dead-pid-view', 'item-seed-06', 'lane-1', 'pi', 'running', ?, 0, ?, '999999999-recycled'),
+		('run-live-pid-view', 'item-seed-02', 'lane-2', 'pi', 'running', ?, 0, ?, ?)`,
+		now-5000, selfPID,
+		now-3000, selfPID, selfStart,
+	)
+	seedDeadRunEvents(t, h, "run-dead-pid-view", "item-seed-06", "lane-1", *here, now-5000, "")
+	seedDeadRunEvents(t, h, "run-live-pid-view", "item-seed-02", "lane-2", *here, now-3000, "")
+
+	status, env, raw := h.get("/api/v1/snapshot")
+	if status != http.StatusOK {
+		t.Fatalf("snapshot: %d %s", status, raw)
+	}
+	data := env["data"].(map[string]any)
+	counts := data["counts"].(map[string]any)
+	if counts["runs_live"] != float64(1) {
+		t.Fatalf("snapshot counts.runs_live = %v, want 1 (only live-PID run): %s", counts["runs_live"], raw)
+	}
+	byState := counts["by_state"].(map[string]any)
+	if byState["working"] != float64(1) {
+		t.Fatalf("snapshot counts.by_state.working = %v, want 1: %s", byState["working"], raw)
+	}
+}

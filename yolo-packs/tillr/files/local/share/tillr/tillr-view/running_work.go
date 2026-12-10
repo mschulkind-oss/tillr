@@ -279,6 +279,7 @@ func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, sess
 			return runningWorkPayload{}, nil, err
 		}
 	}
+	runs = reconcileDeadRuns(runs, dead)
 	var allocations map[string]allocation
 	if pre != nil && pre.allocations != nil {
 		allocations = pre.allocations

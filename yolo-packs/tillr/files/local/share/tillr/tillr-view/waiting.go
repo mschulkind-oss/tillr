@@ -535,7 +535,12 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}
-	lanes, err := readLanesIn(r, waitingLoopDir(storePath, ""))
+	dead, deadErr := deadRunsReader(r, waitingLoopDir(storePath, ""))()
+	if deadErr != nil {
+		dead = map[string]bool{}
+	}
+	runs = reconcileDeadRuns(runs, dead)
+	lanes, err := readLanesWith(r, func() (map[string]bool, error) { return dead, nil })
 	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}
