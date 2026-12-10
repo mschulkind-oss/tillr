@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/disabledtests"
@@ -1113,6 +1114,54 @@ func preserveCheckTmpArtifacts(srcDir, destDir string, budget int64) int64 {
 }
 
 var checkTmpSeq atomic.Uint64
+var runGoTmpSeq atomic.Uint64
+
+// makeRunGoTmpDir creates an isolated per-run GOTMPDIR inside the gate's scratch dir
+// (preferring TILLR_RUN_TMPDIR, then TILLR_SCRATCH_DIR, then fallbackDir, then
+// storage.ResolveEphemeralDir(YOLO_DURABLE_DIR)) so concurrent gate runs never contend
+// on shared /tmp. The returned cleanup removes the directory on exit.
+func makeRunGoTmpDir(fallbackDir string) (string, func()) {
+	parent := resolveRunGoTmpParent(fallbackDir)
+	if parent == "" {
+		return "", func() {}
+	}
+	dir := filepath.Join(parent, fmt.Sprintf("gotmp-%d-%d", os.Getpid(), runGoTmpSeq.Add(1)))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", func() {}
+	}
+	return dir, func() {
+		_ = os.RemoveAll(dir)
+	}
+}
+
+func resolveRunGoTmpParent(fallbackDir string) string {
+	for _, candidate := range []string{
+		strings.TrimSpace(os.Getenv("TILLR_RUN_TMPDIR")),
+		strings.TrimSpace(os.Getenv(storage.ScratchDirEnv)),
+		strings.TrimSpace(fallbackDir),
+		storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))),
+	} {
+		if candidate == "" {
+			continue
+		}
+		abs, err := filepath.Abs(candidate)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(abs); err == nil && info.IsDir() {
+			return abs
+		}
+	}
+	return ""
+}
+
+func withEnvVar(env []string, key, value string) []string {
+	prefix := key + "="
+	env = slices.DeleteFunc(env, func(entry string) bool {
+		return strings.HasPrefix(entry, prefix)
+	})
+	return append(env, prefix+value)
+}
 
 // makeCheckTmp creates the private tc-<pid>-<seq> directory one check gets as
 // TMPDIR and GOTMPDIR; it returns "" when it cannot be made. When

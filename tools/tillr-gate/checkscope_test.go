@@ -806,3 +806,135 @@ func TestChecksScopeSkipsGoAffectedOnNonGoDiff(t *testing.T) {
 	runCase("declared-edge-input", "config/watched.json", `{"ok":false}`+"\n", true)
 	runCase("go-source", "tools/tillr-sample/main.go", "package main\nfunc main() { _ = 1 }\n", true)
 }
+
+func TestRepoScopedCheckDeclarationsAndFullRunFallback(t *testing.T) {
+	root := scratch(t, "repo-scoped-decls")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Copy the four real repo declarations (go-build, go-vet, pack-sync, workflows),
+	// replacing only their command with a marker writer so we test their exact reads.
+	repoChecksDir := filepath.Join("..", "gate", "checks")
+	ids := []string{"go-build", "go-vet", "pack-sync", "workflows"}
+	for _, id := range ids {
+		raw, err := os.ReadFile(filepath.Join(repoChecksDir, id+".json"))
+		if err != nil {
+			t.Fatalf("read %s.json: %v", id, err)
+		}
+		var decl map[string]any
+		if err := json.Unmarshal(raw, &decl); err != nil {
+			t.Fatalf("unmarshal %s.json: %v", id, err)
+		}
+		decl["command"] = []string{"sh", "-c", "echo ran > '" + filepath.Join(root, id+".ran") + "'"}
+		decl["tools"] = []string{"sh"}
+		decl["remember"] = false
+		out, err := json.Marshal(decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("checks/"+id+".json", out)
+	}
+
+	git("init", "-q")
+	write("README.md", []byte("# Base\n"))
+	git("add", ".")
+	git("commit", "-qm", "base")
+
+	runCase := func(name, rel string, scoped bool, wantRan map[string]bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			for _, id := range ids {
+				_ = os.Remove(filepath.Join(root, id+".ran"))
+			}
+			write(rel, []byte("// changed "+name+"\n"))
+			git("add", ".")
+			git("commit", "-qm", name)
+
+			args := []string{"checks", "--fast-tree",
+				"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+				"--checks", "checks", "--logs", scratch(t, "logs-"+name)}
+			if scoped {
+				args = append(args, "--scope-to-change")
+			}
+			var stderr bytes.Buffer
+			cmd := exec.Command(gateBinary(t), args...)
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("checks failed: %v\nstderr=%s", err, stderr.String())
+			}
+			got := map[string]string{}
+			for _, check := range decodeVerdict(t, out).Payload.Checks {
+				got[check.CheckID] = check.Result
+			}
+			for _, id := range ids {
+				_, statErr := os.Stat(filepath.Join(root, id+".ran"))
+				if wantRan[id] {
+					if got[id] != "pass" || statErr != nil {
+						t.Errorf("%s: want ran+pass, got result=%q statErr=%v", id, got[id], statErr)
+					}
+				} else {
+					if got[id] != "skipped: no changed path is read" || !os.IsNotExist(statErr) {
+						t.Errorf("%s: want skipped+not-run, got result=%q statErr=%v", id, got[id], statErr)
+					}
+				}
+			}
+		})
+	}
+
+	// Unscoped (full-run / trunk) runs all four checks even on README.md.
+	runCase("unscoped-readme", "README.md", false, map[string]bool{
+		"go-build": true, "go-vet": true, "pack-sync": true, "workflows": true,
+	})
+	// Scoped: pure README / docs skips all four.
+	runCase("scoped-docs", "docs/guide.md", true, map[string]bool{})
+	// Scoped: gate check JSON skips all four.
+	runCase("scoped-gate-check-json", "tools/gate/checks/documents.json", true, map[string]bool{})
+	// Scoped: tools/observatory skips all four.
+	runCase("scoped-observatory", "tools/observatory/run.sh", true, map[string]bool{})
+	// Scoped: top-level tools/*.json skips all four.
+	runCase("scoped-tools-json", "tools/go-test-durations.json", true, map[string]bool{})
+	// Scoped: markdown inside a mirrored Go module runs pack-sync only (not go-build/go-vet/workflows).
+	runCase("scoped-module-md", "tools/tillr-drain/README.md", true, map[string]bool{
+		"pack-sync": true,
+	})
+	// Scoped: non-workflow Go module (tillr-gate) runs go-build, go-vet, pack-sync (not workflows).
+	runCase("scoped-tillr-gate-go", "tools/tillr-gate/run.go", true, map[string]bool{
+		"go-build": true, "go-vet": true, "pack-sync": true,
+	})
+	// Scoped: workflow Go test file skips workflows, runs go-build, go-vet, pack-sync.
+	runCase("scoped-workflow-test", "tools/tillr-watch/main_test.go", true, map[string]bool{
+		"go-build": true, "go-vet": true, "pack-sync": true,
+	})
+	// Scoped: workflow config runs workflows and pack-sync (not go-build/go-vet).
+	runCase("scoped-workflow-config", "config/tillr/workflows/standard.json", true, map[string]bool{
+		"pack-sync": true, "workflows": true,
+	})
+	// Scoped: definition.json runs workflows only.
+	runCase("scoped-definition-json", "definition.json", true, map[string]bool{
+		"workflows": true,
+	})
+	// Scoped: go.work runs go-build only.
+	runCase("scoped-go-work", "go.work", true, map[string]bool{
+		"go-build": true,
+	})
+	// Scoped: yolo-packs/tillr runs pack-sync only.
+	runCase("scoped-pack-file", "yolo-packs/tillr/pack.json", true, map[string]bool{
+		"pack-sync": true,
+	})
+}

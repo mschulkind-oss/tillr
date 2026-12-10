@@ -23,6 +23,8 @@ import (
 
 var workflowExactTriggers = map[string]bool{
 	"definition.json":                  true,
+	"tools/tillr-drain/go.mod":         true,
+	"tools/tillr-drain/go.sum":         true,
 	"tools/gate/checks/workflows.json": true,
 	"tools/gate/workflows.go":          true,
 	"tools/gate/change_common.go":      true,
@@ -33,18 +35,20 @@ var workflowExactTriggers = map[string]bool{
 var workflowPrefixTriggers = []string{
 	"config/tillr/",
 	"config/tillr/workflows/",
-	"tools/tillr-drain/",
+	"tools/tillr-drain/cmd/workflow-check/",
+	"tools/tillr-drain/workflow/",
 	"tools/tillr-watch/",
 	"tools/tillr-watch/rules/",
 	"tools/tillr/",
 	"tools/tillr-item/",
-	"tools/tillr-run/",
-	"tools/tillr-land/",
 }
 
 func isWorkflowSelected(p string) bool {
 	if workflowExactTriggers[p] {
 		return true
+	}
+	if strings.HasPrefix(p, "tools/") && (strings.HasSuffix(strings.ToLower(p), ".md") || strings.HasSuffix(p, "_test.go")) {
+		return false
 	}
 	for _, prefix := range workflowPrefixTriggers {
 		if strings.HasPrefix(p, prefix) {

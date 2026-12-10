@@ -112,13 +112,6 @@ func goBuildNeeded(base, head, checksDir string) bool {
 	if json.Unmarshal(raw, &decl) != nil || len(decl.Reads) == 0 {
 		return true
 	}
-	reads := make([]string, 0, len(decl.Reads))
-	for _, r := range decl.Reads {
-		if r == "" {
-			return true
-		}
-		reads = append(reads, filepath.ToSlash(filepath.Clean(r)))
-	}
 	out, err := exec.Command("git", "diff", "--name-only", "--no-renames", "-z", base, head, "--").Output()
 	if err != nil {
 		return true
@@ -127,21 +120,23 @@ func goBuildNeeded(base, head, checksDir string) bool {
 		if p == "" {
 			continue
 		}
-		for _, r := range reads {
-			if r == "." || p == r || strings.HasPrefix(p, r+"/") {
-				return true
-			}
+		if coversPath(decl.Reads, p) {
+			return true
 		}
 	}
 	return false
 }
 
-func warmTrimmedGoCache(checksDir string) {
+func warmTrimmedGoCache(checksDir, gotmp string) {
 	goBuildCmd := goBuildCommand(checksDir)
 	if len(goBuildCmd) == 0 {
 		return
 	}
-	verOut, err := exec.Command("go", "env", "GOVERSION").Output()
+	verCmd := exec.Command("go", "env", "GOVERSION")
+	if gotmp != "" {
+		verCmd.Env = withEnvVar(os.Environ(), "GOTMPDIR", gotmp)
+	}
+	verOut, err := verCmd.Output()
 	if err != nil {
 		return
 	}
@@ -162,7 +157,11 @@ func warmTrimmedGoCache(checksDir string) {
 	cmd := exec.Command(goBuildCmd[0], goBuildCmd[1:]...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	cmd.Env = checkEnvironment()
+	warmEnv := checkEnvironment()
+	if gotmp != "" {
+		warmEnv = withEnvVar(warmEnv, "GOTMPDIR", gotmp)
+	}
+	cmd.Env = warmEnv
 	warmErr := cmd.Run()
 	code := 0
 	if warmErr != nil {
@@ -226,9 +225,12 @@ func changeGateFace(args []string) int {
 		return failJudge(errors.New("--head is not checked out"))
 	}
 
+	gotmp, cleanupGoTmp := makeRunGoTmpDir(*logs)
+	defer cleanupGoTmp()
+
 	scoped := supportsChangeScope(*runner)
 	if !scoped || goBuildNeeded(*base, *head, checksDir) {
-		warmTrimmedGoCache(checksDir)
+		warmTrimmedGoCache(checksDir, gotmp)
 	}
 
 	checksArgs := []string{"checks", "--fast-tree"}
@@ -252,6 +254,9 @@ func changeGateFace(args []string) int {
 	}
 	env := append(checkEnvironment(), "TILLR_FAST_TREE_TIMING="+timingVal)
 	env = withPriorVerdicts(env)
+	if gotmp != "" {
+		env = withEnvVar(env, "GOTMPDIR", gotmp)
+	}
 
 	cmd := exec.Command(*runner, checksArgs...)
 	var stdout bytes.Buffer

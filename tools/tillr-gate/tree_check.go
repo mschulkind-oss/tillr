@@ -131,12 +131,18 @@ func runTreeCheck(args []string, runRunner treeCheckRunnerFunc) int {
 		"--logs", logsDir,
 	}
 
+	gotmp := filepath.Join(dir, "gotmp")
+	if err := os.Mkdir(gotmp, 0o700); err != nil {
+		return failJudge(err)
+	}
+
 	var code int
 	var stdout, stderr string
 	if runRunner != nil {
 		code, stdout, stderr, err = runRunner(*runner, runnerArgs)
 	} else {
 		cmd := exec.Command(*runner, runnerArgs...)
+		cmd.Env = withEnvVar(os.Environ(), "GOTMPDIR", gotmp)
 		var outBuf, errBuf bytes.Buffer
 		cmd.Stdout = &outBuf
 		cmd.Stderr = &errBuf

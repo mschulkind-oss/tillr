@@ -12,7 +12,26 @@
   "tier": "fast",
   "budget_ms": 500,
   "reads": [
-    "."
+    "config/tillr/workflows/",
+    "tools/gate/main.go",
+    "tools/gate/repo-gate",
+    "tools/gate/tree_common.go",
+    "tools/statemap/",
+    "tools/tillr/",
+    "tools/tillr-cli/",
+    "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-store/",
+    "tools/tillr-trace/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/",
+    "yolo-packs/statemap/",
+    "yolo-packs/tillr/"
   ],
   "tools": [
     "go",

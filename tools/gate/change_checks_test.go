@@ -1529,6 +1529,7 @@ func TestChangeAdapterRecordsCompleteFastInventoryIncludingSkips(t *testing.T) {
 		"change-checks-test": true, "format": true, "gate-adapters-test": true,
 		"gate-budget": true, "go-affected": true, "go-build": true,
 		"go-edges": true, "disabled-tests": true, "sh-syntax": true, "go-module-inventory": true, "testmain-cleanup": true, "go-vet": true, "workflows": true, "provenance": true,
+		"pack-sync": true,
 	}
 	expected := []string{"commit-identity", "citations", "documents", "file-size", "provenance", "test-env-lint", "workflows", "elapsed-time",
 		"gate-budget", "no-python", "scratch", "tracked-tillr", "design-citations", "pack-sync", "statemap", "go-build", "format", "go-affected",

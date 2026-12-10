@@ -149,6 +149,10 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 		return out
 	}
 	cmd.Env = append(os.Environ(), "TILLR_FAST_VERDICT_OUT="+fastPath)
+	if gotmp, cleanupGoTmp := makeRunGoTmpDir(logDir); gotmp != "" {
+		defer cleanupGoTmp()
+		cmd.Env = withEnvVar(cmd.Env, "GOTMPDIR", gotmp)
+	}
 	cmd.Stdout = io.MultiWriter(whole, triage)
 	cmd.Stderr = cmd.Stdout
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -276,3 +276,72 @@ func TestCheckPrivateTmpHoldsFlockWhileRunning(t *testing.T) {
 func bytesTrimSpace(b []byte) string {
 	return strings.TrimSpace(string(b))
 }
+
+func TestRunGoTmpDirIsolatedAndCleanedUp(t *testing.T) {
+	scratchDir := scratch(t, "gotmp-scratch")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("TILLR_SCRATCH_DIR", scratchDir)
+
+	dir1, cleanup1 := makeRunGoTmpDir("")
+	dir2, cleanup2 := makeRunGoTmpDir("")
+	if dir1 == "" || dir2 == "" {
+		t.Fatalf("expected non-empty dirs, got %q and %q", dir1, dir2)
+	}
+	if dir1 == dir2 {
+		t.Fatalf("concurrent calls returned identical GOTMPDIR %q", dir1)
+	}
+	if filepath.Dir(dir1) != scratchDir || filepath.Dir(dir2) != scratchDir {
+		t.Fatalf("GOTMPDIRs %q, %q not inside TILLR_SCRATCH_DIR %q", dir1, dir2, scratchDir)
+	}
+	if err := os.WriteFile(filepath.Join(dir1, "probe"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanup1()
+	cleanup2()
+	for _, d := range []string{dir1, dir2} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatalf("GOTMPDIR %q survived cleanup: %v", d, err)
+		}
+	}
+
+	// TILLR_RUN_TMPDIR takes precedence over TILLR_SCRATCH_DIR.
+	runTmp := scratch(t, "gotmp-runtmp")
+	t.Setenv("TILLR_RUN_TMPDIR", runTmp)
+	dir3, cleanup3 := makeRunGoTmpDir("")
+	if filepath.Dir(dir3) != runTmp {
+		t.Fatalf("GOTMPDIR %q not inside TILLR_RUN_TMPDIR %q", dir3, runTmp)
+	}
+	cleanup3()
+	if _, err := os.Stat(dir3); !os.IsNotExist(err) {
+		t.Fatalf("GOTMPDIR %q survived cleanup: %v", dir3, err)
+	}
+}
+
+func TestRunGateIsolatesAndCleansGoTmpDir(t *testing.T) {
+	scratchDir := scratch(t, "rungate-gotmp-scratch")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("TILLR_SCRATCH_DIR", scratchDir)
+	t.Setenv("GOTMPDIR", "/tmp")
+
+	workDir := scratch(t, "rungate-gotmp-work")
+	logsDir := scratch(t, "rungate-gotmp-logs")
+	probe := filepath.Join(workDir, "gotmp.probe")
+
+	out := runGateProgram(GateProgram{
+		Command: []string{"sh", "-c", `printf '%s\n' "$GOTMPDIR" > ` + probe + `; echo ok > "$GOTMPDIR/item"`},
+	}, workDir, logsDir)
+	if out.check.Result != ResultPass {
+		t.Fatalf("runGateProgram: %+v (err=%v)", out.check, out.failure)
+	}
+	raw, err := os.ReadFile(probe)
+	if err != nil {
+		t.Fatalf("read probe: %v", err)
+	}
+	got := strings.TrimSpace(string(raw))
+	if filepath.Dir(got) != scratchDir || !strings.HasPrefix(filepath.Base(got), "gotmp-") {
+		t.Fatalf("GOTMPDIR = %q, want %s/gotmp-*", got, scratchDir)
+	}
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Fatalf("runGateProgram GOTMPDIR %q survived exit: %v", got, err)
+	}
+}

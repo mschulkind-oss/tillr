@@ -685,3 +685,42 @@ func TestWorkflowToolBinaryCacheReusesWithoutGo(t *testing.T) {
 		t.Fatalf("expected identical cached path %q, got %q", bin1, bin2)
 	}
 }
+
+func TestIsWorkflowSelectedScoping(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"definition.json", true},
+		{"config/tillr/workflows/standard.json", true},
+		{"config/tillr/backend-policy.json", true},
+		{"tools/tillr-drain/workflow/check.go", true},
+		{"tools/tillr-drain/cmd/workflow-check/main.go", true},
+		{"tools/tillr-drain/go.mod", true},
+		{"tools/tillr-watch/main.go", true},
+		{"tools/tillr-watch/rules/core.toml", true},
+		{"tools/tillr/store/store.go", true},
+		{"tools/tillr-item/item/item.go", true},
+		{"tools/gate/checks/workflows.json", true},
+		{"tools/gate/workflows.go", true},
+		// Non-workflow paths must not trigger workflows.
+		{"README.md", false},
+		{"docs/guide.md", false},
+		{"tools/tillr-gate/run.go", false},
+		{"tools/tillr-loop/main.go", false},
+		{"tools/tillr-roll/main.go", false},
+		{"tools/tillr-run/main.go", false},
+		{"tools/tillr-land/main.go", false},
+		{"tools/tillr-drain/drain/loop.go", false},
+		{"tools/tillr-drain/workflow/check_test.go", false},
+		{"tools/tillr-watch/main_test.go", false},
+		{"tools/tillr/README.md", false},
+		{"tools/tillr-item/README.md", false},
+	}
+	for _, tc := range cases {
+		if got := isWorkflowSelected(tc.path); got != tc.want {
+			t.Errorf("isWorkflowSelected(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
