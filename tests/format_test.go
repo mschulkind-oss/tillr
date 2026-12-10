@@ -251,6 +251,7 @@ func (f *formatFixture) installCountingGofmt(tag string) (string, map[string]str
 }
 
 func TestFormatCheckReportsWithoutWritingAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	names := []string{"tools/example/a.go", "tools/example/space name.go", packPrefix + "/tillr/a.go"}
 	for _, name := range names {
@@ -293,6 +294,7 @@ func TestFormatCheckReportsWithoutWritingAndIsIdempotent(t *testing.T) {
 }
 
 func TestFormatExcludedTrackedFilesAndUntrackedUntouched(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	names := []string{
 		"tools/vendor/a.go", "tools/example/vendor/nested/a.go",
@@ -317,6 +319,7 @@ func TestFormatExcludedTrackedFilesAndUntrackedUntouched(t *testing.T) {
 }
 
 func TestFormatSymlinkAncestorCannotReachVendor(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	source := f.plant("tools/example/a.go", badGo, true)
 	protected := f.plant("vendor/a.go", badGo, true)
@@ -339,6 +342,7 @@ func TestFormatSymlinkAncestorCannotReachVendor(t *testing.T) {
 }
 
 func TestFormatEmptySourceSetAndUnknownArg(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	f.runCmd(0, nil, "just", "format")
 	f.runCmd(0, nil, "just", "format", "--check")
@@ -346,6 +350,7 @@ func TestFormatEmptySourceSetAndUnknownArg(t *testing.T) {
 }
 
 func TestFormatGateUsesRecipeAndIsRedUntilFormatted(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	declRaw, err := os.ReadFile(filepath.Join(f.repoRoot, "tools", "gate", "checks", "format.json"))
 	if err != nil {
@@ -381,6 +386,7 @@ func TestFormatGateUsesRecipeAndIsRedUntilFormatted(t *testing.T) {
 }
 
 func TestFormatThenPackSyncKeepsSourceAndCopyIdentical(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	source := f.plant("tools/tillr/example.go", badGo, true)
 	for _, relFile := range []string{"tools/tillr/go.mod", "tools/tillr/go.sum"} {
@@ -418,6 +424,7 @@ func TestFormatThenPackSyncKeepsSourceAndCopyIdentical(t *testing.T) {
 }
 
 func TestFormatListAndComments(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	out, _ := f.runCmd(0, nil, "just", "--list")
 	if !regexp.MustCompile(`format[^\n]*Go`).MatchString(out) {
@@ -432,6 +439,7 @@ func TestFormatListAndComments(t *testing.T) {
 }
 
 func TestFormatDuplicateDigestsAndCache(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	cleanSrc := []byte("package fixture\n")
 	f.plant("tools/tillr/a.go", badGo, true)
@@ -505,6 +513,7 @@ func TestFormatDuplicateDigestsAndCache(t *testing.T) {
 }
 
 func TestFormatDuplicateSyntaxErrorsAndCorruptCache(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	broken := []byte("package fixture\nfunc (\n")
 	f.plant("tools/tillr/broken.go", broken, true)
@@ -539,6 +548,7 @@ func TestFormatDuplicateSyntaxErrorsAndCorruptCache(t *testing.T) {
 }
 
 func TestFormatInactiveMiseShimBypassedUntilConfigured(t *testing.T) {
+	t.Parallel()
 	f := newFormatFixture(t)
 	f.plant("tools/example/a.go", []byte("package fixture\n"), true)
 	shimDir := filepath.Join(f.root, ".git", "shim-bin")
