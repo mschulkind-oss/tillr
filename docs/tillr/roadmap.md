@@ -48,7 +48,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
 | Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and cache-warmth stickiness on quota reopen (vs. [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)) (`D-AMR1`–`D-AMR5` settled 2026-12-09) | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
-| Run-efficiency audit trigger cadence, unattended self-filing authority, pluggable external-finding sink configuration, and unification with `bug-class-audit` | [`OQ-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA1) to [`OQ-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA4) | Periodic run-efficiency and bug-cluster audits (Milestone: Operational Audits on `composable-audit-loops`) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -79,9 +78,10 @@ rather than by operator memory.
    verified `loop.cycle.closed` receipt), a bounded read-only scout loop under
    [`config/tillr/loops/`](../../config/tillr/loops/), autonomous execution via `scheduled-tasks`
    (`st4`), and generic target routing (`scope: "self"` to `tillr-item`; `scope: "external"` through
-   a pluggable external-finding sink with zero Flapboard coupling in `tillr` core). Waits on owner
-   rulings [`OQ-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA1) through
-   [`OQ-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#OQ-PEA4).
+   a pluggable external-finding sink with zero Flapboard coupling in `tillr` core). Zero open-question
+   waits ([`D-PEA1`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#D-PEA1) through
+   [`D-PEA4`](../design/periodic-run-efficiency-and-bug-cluster-audits.md#D-PEA4) settled 2026-12-10
+   as designer's decisions).
 
 2. [Scheduled tasks](../design/scheduled-tasks.md)
    ([build plan](../design/scheduled-tasks-plan.md), `st1` through `st4`, zero open-question

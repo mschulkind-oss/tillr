@@ -1,11 +1,11 @@
 ---
 title: "Periodic run-efficiency and bug-cluster audits: mechanical reminders, cheap scout passes, and target-routed findings"
-status: in-review
-stage: DESIGN
-updated: 2026-12-09
+status: accepted
+stage: DECIDED
+updated: 2026-12-10
 tags: [design, audit, tillr-audit, tillr-watch, scheduled-tasks, efficiency, telemetry]
-summary: "Specifies a built-in periodic Run-Efficiency and Bug-Cluster Audit on composable-audit-loops (tillr-audit), triggered mechanically by tillr-watch (never operator memory) and executable autonomously via scheduled-tasks (st4), using a cheap read-only scout to route self-repo findings to tillr-item and cross-project findings through a pluggable external sink with zero Flapboard coupling in tillr core."
-next: "Rule OQ-PEA1 through OQ-PEA4 (trigger cadence, unattended self-filing authority, external-sink contract, and unification with bug-class-audit) so this design can move to DECIDED."
+summary: "Accepted, unbuilt specification for a periodic Run-Efficiency and Bug-Cluster Audit on composable-audit-loops (tillr-audit), triggered mechanically by tillr-watch (never operator memory) and executable autonomously via scheduled-tasks (st4), using a cheap read-only scout to route self-repo findings to tillr-item and cross-project findings through a pluggable external sink with zero Flapboard coupling in tillr core."
+next: "Plan and build the run-efficiency-audit loop config, audit_run_lag projection and run-efficiency-audit-due watch rule, single-active-cycle StartCycle guard, and optional [audit.external_sink] hook. The owner may overturn any of the four designer's decisions (D-PEA1 through D-PEA4) in the Decision Ledger."
 depends-on:
   - ./composable-audit-loops.md
   - ./scheduled-tasks.md
@@ -15,7 +15,7 @@ vantage:
 
 # Periodic run-efficiency and bug-cluster audits
 
-**Status:** 2026-12-09. Nothing built. Codebase claims verified against commit `30037513`.
+**Status:** 2026-12-10. Accepted, nothing built. Codebase claims verified against commit `dd8b662e` (`config/tillr/loops/run-efficiency-audit.json` and `tools/tillr-watch/rules/run-efficiency-audit-due.toml` do not exist yet).
 
 > **In short.** Periodic audits over the last 100 to 200 runs consistently uncover the largest cost and latency wins in a live drain, yet today they happen only when a person or coordinating session remembers to run them. Pairing a mechanical `tillr-watch` trigger with a bounded read-only scout loop on `tillr-audit`, autonomous recurrence via `scheduled-tasks`, and a pluggable external-finding sink turns ad-hoc retrospective sweeps into a closed-loop operational habit with zero tracker-specific coupling in `tillr` core.
 
@@ -27,7 +27,7 @@ vantage:
 
 **Start at:** [Section 2](#2-mechanical-trigger-never-rely-on-whale-memory) for the watch rule and `scheduled-tasks` duality, then [Section 4](#4-generic-target-routed-findings-with-zero-tracker-coupling) for target routing.
 
-**Needs your ruling:** [`OQ-PEA1`](#OQ-PEA1), [`OQ-PEA2`](#OQ-PEA2), [`OQ-PEA3`](#OQ-PEA3), [`OQ-PEA4`](#OQ-PEA4).
+**Needs your ruling:** None: no question is open in this document. It holds 4 designer's decisions ([`D-PEA1`](#D-PEA1) through [`D-PEA4`](#D-PEA4) in [the Decision Ledger](#decision-ledger)), none of which is an owner ruling, and the owner may overturn any of them.
 
 **Reads with:** [Composable audit and meta-loops](./composable-audit-loops.md) (`tillr-audit` verifier, `audit_cycles` receipts, and `bug-class-audit`), [Scheduled tasks](./scheduled-tasks.md) and [Scheduled tasks plan](./scheduled-tasks-plan.md) (`st4` in-place `--every` recurrence and `no_change` re-arm), [Operating rulings](../reference/operating-rulings.md) (whale optionality and Principle Zero), [Adaptive model routing and cache preservation](./adaptive-model-routing-and-cache-preservation.md) (`tillr-trace` efficiency rollups), and [the roadmap](../tillr/roadmap.md) (priority placement).
 
@@ -73,12 +73,12 @@ A shipped rule at `tools/tillr-watch/rules/run-efficiency-audit-due.toml` tracks
 
 The rule reads a store projection `audit_run_lag:run-efficiency-audit` (computed from `runs` finished after the latest `audit_cycles` row with `loop_id = "run-efficiency-audit"` and `state = "closed"`, or from store start if none exists) alongside `run.finish` and `loop.cycle.closed` events.
 
-The rule fires when **either** condition holds:
+The rule fires when **either** condition holds ([`D-PEA1`](#D-PEA1), all three thresholds configurable in the rule TOML):
 
 1. **Run-volume threshold:** `completed_runs_since_last >= N` (default `150` completed runs).
 2. **Time-with-activity threshold:** `hours_since_last >= T` (default `24` hours) **and** `completed_runs_since_last >= min_runs` (default `20` completed runs).
 
-The `min_runs` floor prevents idle repositories from firing empty reminders overnight or over weekends. When fewer than `20` runs have finished since the last closed audit, the clock threshold stays silent.
+The `min_runs` floor prevents idle repositories from firing empty reminders overnight or over weekends. When fewer than `20` runs have finished since the last closed audit, the clock threshold stays silent. In an existing store with no prior `run-efficiency-audit` cycle, `audit_run_lag:run-efficiency-audit` counts from store start: stores that already have `>= 150` historical completed runs trigger one baseline audit (capped at the trailing `200` runs), and closing that cycle establishes the watermark going forward.
 
 ```toml
 # Sketch of tools/tillr-watch/rules/run-efficiency-audit-due.toml
@@ -141,6 +141,8 @@ When the due time arrives in an unattended drain:
 
 The audit loop is declared at `config/tillr/loops/run-efficiency-audit.json`, following the schema in [Composable audit and meta-loops](./composable-audit-loops.md#2-pluggable-loop-configuration-configtillrloopsjson) with `"charters": ["*"]`.
 
+**Relationship to `bug-class-audit` ([`D-PEA4`](#D-PEA4)).** `run-efficiency-audit` remains a separate loop config rather than merging into `bug-class-audit`. In the current tree, `bug-class-audit` (`config/tillr/loops/bug-class-audit.json`) is a fast, deterministic, zero-token Go clusterer (`loops.RunBugClassAudit`, scheduled in-process by `tools/tillr-drain/internal/auditsched/schedule.go` on `24h` or `50` landings) that emits 1-page Owner Brainstorm Briefs without invoking an LLM or scanning `tillr-trace`. Keeping the two loops separate preserves `bug-class-audit`'s zero-token cadence while allowing `run-efficiency-audit`'s bounded scout to read `bug-class-audit` clusters and open briefs as one of its structured inputs without duplicating work.
+
 ### 3.1 Bounded budget and read-only posture
 
 The audit must pay for itself many times over. To prevent the auditor itself from becoming a spend leak, every cycle enforces hard bounds:
@@ -151,6 +153,8 @@ The audit must pay for itself many times over. To prevent the auditor itself fro
 - **Spend ceiling:** `$0.50` USD default per cycle.
 - **Soft wall-clock budget:** `5m` default.
 - **Window size:** Trailing `N` completed runs (`150` default, clamped to `[100, 200]` when overridden manually).
+
+If the scout hits its turn, spend, or wall-clock ceiling before closing the cycle, the cycle remains `open` without a `closed` receipt — firing `loop-cycle-unverified` and leaving `run-efficiency-audit-due` un-cleared until the cycle is closed or escalated.
 
 ### 3.2 Inputs inspected
 
@@ -191,12 +195,12 @@ A `tillr` audit frequently uncovers two distinct classes of defects: issues insi
 
 | Finding `scope` | Meaning | Default destination | Deduplication |
 | :--- | :--- | :--- | :--- |
-| `"self"` | Defect, slow check, brief, or efficiency win in the current repository | Local store via `tillr-item request` (or staged in audit brief per [`OQ-PEA2`](#OQ-PEA2)) | Searches open items in `.tillr/state.db` and recent `HEAD` commits |
+| `"self"` | Defect, slow check, brief, or efficiency win in the current repository | Auto-files deduplicated `tillr-item request` items (capped at `5` per cycle; overflow recorded in audit brief, [`D-PEA2`](#D-PEA2)). If `tillr-item request` fails, records `status: "filing-failed"` with the diagnostic and degrades to the audit brief. | Searches open items in `.tillr/state.db` and recent `HEAD` commits |
 | `"external"` | Defect or feature request belonging to another project (`target_project`, e.g., `tillr`, `yolo-jail`, `vantage`, `dotfiles`) | Optional **external-finding sink** *(coined here: a workspace- or pack-configured command hook or adapter that consumes a canonical finding JSON payload and returns a routing receipt)*; falls back to durable audit brief and Observatory panel when unconfigured | Delegated to the external sink when configured; otherwise keyed by `dedupe_key` in `audit_evidence` |
 
 ### 4.1 Pluggable external-finding sink contract
 
-A workspace or pack opts into external routing by declaring a sink command (configuration surface ruled in [`OQ-PEA3`](#OQ-PEA3)). For example, in `.tillr.toml`:
+A workspace or pack opts into external routing by declaring a sink command explicitly in `.tillr.toml` under `[audit.external_sink]` ([`D-PEA3`](#D-PEA3)):
 
 ```toml
 [audit.external_sink]
@@ -253,19 +257,21 @@ Valid `status` values are `"filed"`, `"commented"`, `"already-open"`, or `"skipp
 | **Idle repository (`>= 24h`, `< 20` runs)** | Watch rule stays silent. Autonomous `st4` item exits with `RESULT: no_change` and re-arms `+24h` without invoking the scout model. |
 | **Missing or empty `tillr-trace` directory** | Scout degrades gracefully to `.tillr/state.db` run/attempt/alert metrics, flags `trace_unavailable: true` in `window_metrics`, and notes missing trace telemetry as a `scope: "self"` finding. |
 | **Zero actionable findings** | Scout records `window_metrics` and `findings_packet` with `outcome: "no-change"` and an explicit `no_change_reason`, then closes the cycle so counters reset. |
+| **Existing store with `>= 150` historical runs and no prior cycle** | `audit_run_lag:run-efficiency-audit` counts from store start, so the rule fires once on adoption; the baseline scout analyzes the bounded trailing `200`-run cap and its closed receipt establishes the watermark. |
+| **Scout hits turn, spend, or wall-clock ceiling before closing** | Cycle stays `open` with no `closed` receipt, firing `loop-cycle-unverified` and leaving `run-efficiency-audit-due` active until closed or escalated. |
 | **Large finding burst (`> 5` findings in one cycle)** | Scout ranks findings by estimated token/wall-time savings and caps auto-filed `scope: "self"` items at `5` per cycle (remaining findings are recorded in the brief for the next cycle). |
 
 ### 5.2 Concurrency and single-writer boundaries
 
-- **Single active cycle per `loop_id`:** `tillr-audit start` acquires the store transaction lock and refuses to open a second `open` cycle for `run-efficiency-audit` while one is already `open` (returning `cycle-already-open` with the active `cycle_id`). If both a whale wake and an autonomous `st4` scheduled item trigger at the same instant, the second caller sees the active cycle and yields without duplicating scout spend.
+- **Single active cycle per `loop_id`:** `StartCycle` in `tools/tillr/loops/verifier.go` (which currently inserts without checking for an existing open cycle) must be extended to check under `WriteTx` and refuse to open a second `open` cycle for the same `loop_id` while one is already `open` (returning `cycle-already-open` with the active `cycle_id`). If both a whale wake and an autonomous `st4` scheduled item trigger at the same instant, the second caller sees the active cycle and yields without duplicating scout spend.
 - **One writer per state surface:** Only `tillr-audit` writes `audit_cycles` and `audit_evidence`. Only `tillr-item` writes `items`. Only the configured external sink writes to external trackers. The scout never mutates repository files or SQLite directly.
 
 ### 5.3 Defaults with units
 
 | Knob | Default | Unit | Notes |
 | :--- | :--- | :--- | :--- |
-| `max_runs` | `150` | completed runs | Fires `run-efficiency-audit-due` regardless of elapsed time (subject to [`OQ-PEA1`](#OQ-PEA1)) |
-| `max_hours` | `24` | hours | Fires when elapsed time reaches `24h` and `runs_since_close >= min_runs` (subject to [`OQ-PEA1`](#OQ-PEA1)) |
+| `max_runs` | `150` | completed runs | Fires `run-efficiency-audit-due` regardless of elapsed time ([`D-PEA1`](#D-PEA1), configurable in rule TOML) |
+| `max_hours` | `24` | hours | Fires when elapsed time reaches `24h` and `runs_since_close >= min_runs` ([`D-PEA1`](#D-PEA1), configurable in rule TOML) |
 | `min_runs` | `20` | completed runs | Idle-repo floor preventing empty time-based alerts |
 | `scout.max_turns` | `25` | turns | Hard turn ceiling for the read-only scout |
 | `scout.max_spend_usd` | `0.50` | USD | Hard spend ceiling per audit cycle |
@@ -292,72 +298,13 @@ An operator can verify the built system through four concrete behaviors:
 
 ---
 
-## 6. Open questions
-
-1. 💬 **OQ-PEA1: What should the default trigger thresholds be for `run-efficiency-audit-due`?**
-
-   Firing too often wastes scout tokens on small sample sizes; firing too rarely lets a 30% spend leak run for days before anyone notices.
-
-   - **Option A (`150` runs or `24h` with `>= 20` runs):** Matches the 100 to 200 run window where recent audits had high signal while guaranteeing a daily sweep on active repos and silence on idle ones.
-   - **Option B (`100` runs or `12h` with `>= 15` runs):** Faster detection during heavy drains at roughly 1.5x to 2x scout spend.
-   - **Option C (`250` runs or `48h` with `>= 30` runs):** Lowest audit overhead, but leaves regressions running up to two days.
-
-   <!-- vantage: question id=OQ-PEA1 leaning="Option A: 150 runs or 24h with a 20-run activity floor matches the proven 100 to 200 run signal window while keeping idle repositories silent." -->
-
-   _Leaning:_ Option A: 150 runs or 24h with a 20-run activity floor matches the proven 100 to 200 run signal window while keeping idle repositories silent.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-2. 💬 **OQ-PEA2: During unattended runs, should `scope: "self"` findings auto-file `tillr-item request` items or stage in an audit brief first?**
-
-   When a whale is present, it can review scout findings before filing. When a drain runs unattended via `st4`, the scout must either file deduplicated items directly or wait for human review.
-
-   - **Option A (auto-file deduplicated `request` items, capped at 5 per cycle):** Turns efficiency wins into immediate queue work with zero human bottleneck; cap and dedupe prevent queue floods.
-   - **Option B (stage in Observatory audit brief until whale or owner approves):** Zero risk of low-value items entering the queue, but efficiency fixes wait until someone checks the brief.
-
-   <!-- vantage: question id=OQ-PEA2 leaning="Option A: auto-filing deduplicated request items capped at 5 per cycle lets unattended drains close the loop on efficiency regressions without waiting for a human." -->
-
-   _Leaning:_ Option A: auto-filing deduplicated request items capped at 5 per cycle lets unattended drains close the loop on efficiency regressions without waiting for a human.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-3. 💬 **OQ-PEA3: How should workspaces configure the pluggable external-finding sink?**
-
-   `tillr` core stays tracker-agnostic, so workspaces need one clean way to attach an adapter such as Flapboard or GitHub Issues without coupling Go core to any tracker.
-
-   - **Option A (stdin/stdout JSON command hook in `.tillr.toml` under `[audit.external_sink]`):** Matches existing `tillr` hook conventions, works with any script or pack binary, and needs zero plugin discovery magic.
-   - **Option B (pack-discovered executable on `PATH` named `tillr-finding-sink-<name>`):** Zero per-repo config once a pack is installed, but adds implicit `PATH` coupling.
-
-   <!-- vantage: question id=OQ-PEA3 leaning="Option A: declaring the external sink command explicitly in .tillr.toml keeps routing inspectable, hermetic, and consistent with existing tillr hooks." -->
-
-   _Leaning:_ Option A: declaring the external sink command explicitly in .tillr.toml keeps routing inspectable, hermetic, and consistent with existing tillr hooks.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-4. 💬 **OQ-PEA4: Should `run-efficiency-audit` merge with `bug-class-audit` into one combined periodic scout loop or stay a separate loop?**
-
-   Both loops inspect the same trailing window of runs, alerts, and failure shapes. Keeping them separate allows independent cadences; merging them halves scout context-loading cost and produces one unified audit receipt.
-
-   - **Option A (unify into one periodic scout loop that emits both efficiency findings and Owner Brainstorm Briefs):** One trigger, one scout pass, one receipt, and zero duplicate trace scanning.
-   - **Option B (keep `run-efficiency-audit` and `bug-class-audit` as two separate loops):** Cleaner separation between tactical cost findings and owner-level structural briefs, at the cost of two triggers and two scans.
-
-   <!-- vantage: question id=OQ-PEA4 leaning="Option A: unifying both checks into one periodic scout pass avoids scanning the same 150 runs twice while still routing tactical findings and Owner Brainstorm Briefs to their respective outputs." -->
-
-   _Leaning:_ Option A: unifying both checks into one periodic scout pass avoids scanning the same 150 runs twice while still routing tactical findings and Owner Brainstorm Briefs to their respective outputs.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
----
-
 ## Decision Ledger
+
+All entries below are **designer's decisions** (settled under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) with zero open questions blocking planning or build), which the owner may overturn. The prior open questions ([`OQ-PEA1`](#OQ-PEA1) through [`OQ-PEA4`](#OQ-PEA4)) are withdrawn in favor of these designer's decisions.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| [`OQ-PEA1`](#OQ-PEA1) | **Open (awaits owner decision).** Default `run-efficiency-audit-due` trigger thresholds (`150` runs or `24h` with `>= 20` runs vs. tighter or looser cadence). | Open | [Section 2.1](#21-tillr-watch-rule-run-efficiency-audit-due) | Unbuilt |
-| [`OQ-PEA2`](#OQ-PEA2) | **Open (awaits owner decision).** Whether unattended `scope: "self"` findings auto-file deduplicated `tillr-item request` items (capped at 5 per cycle) or stage in an audit brief for approval. | Open | [Section 4](#4-generic-target-routed-findings-with-zero-tracker-coupling) | Unbuilt |
-| [`OQ-PEA3`](#OQ-PEA3) | **Open (awaits owner decision).** External-finding sink configuration surface (`.tillr.toml` `[audit.external_sink]` command hook vs. `PATH`-discovered pack binary). | Open | [Section 4.1](#41-pluggable-external-finding-sink-contract) | Unbuilt |
-| [`OQ-PEA4`](#OQ-PEA4) | **Open (awaits owner decision).** Whether to unify `run-efficiency-audit` and `bug-class-audit` into one combined periodic scout loop or keep two separate loops. | Open | [Section 3](#3-cheap-read-only-scout-audit) | Unbuilt |
+| <a id="D-PEA1"></a><a id="OQ-PEA1"></a>`D-PEA1` ([`OQ-PEA1`](#OQ-PEA1)) | **Designer's decision (withdrawn under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Default trigger thresholds: `150` completed runs or `24h` with `>= 20` runs (`min_runs` floor), all configurable in the rule TOML. Matches the proven 100 to 200 run signal window while guaranteeing a daily sweep on active repos and silence on idle ones. **Rejected:** tighter (`100` runs / `12h`, higher scout spend on smaller samples) or looser (`250` runs / `48h`, leaves regressions running up to two days). | 2026-12-10, designer's decision | [Section 2.1](#21-tillr-watch-rule-run-efficiency-audit-due) | Unbuilt |
+| <a id="D-PEA2"></a><a id="OQ-PEA2"></a>`D-PEA2` ([`OQ-PEA2`](#OQ-PEA2)) | **Designer's decision (withdrawn under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Unattended `scope: "self"` findings auto-file deduplicated `tillr-item request` items, capped at `5` per cycle (overflow recorded in the audit brief). Follows [Operating rulings Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional--abolish-operator_next) (whale optionality) and [Authority, not approval](../reference/authority-not-approval.md) so unattended drains close the loop on efficiency regressions without waiting for human approval; dedupe and the 5-item cap prevent queue floods. **Rejected:** staging all `scope: "self"` findings in an audit brief until whale or owner approval. | 2026-12-10, designer's decision | [Section 4](#4-generic-target-routed-findings-with-zero-tracker-coupling) | Unbuilt |
+| <a id="D-PEA3"></a><a id="OQ-PEA3"></a>`D-PEA3` ([`OQ-PEA3`](#OQ-PEA3)) | **Designer's decision (withdrawn under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Configure the optional external-finding sink explicitly in `.tillr.toml` under `[audit.external_sink]` (`command` + `timeout`, stdin/stdout JSON). Matches existing `.tillr.toml` hook conventions (`[roll] command`), stays strictly tracker-agnostic ([Operating rulings Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light)), and avoids implicit `PATH` coupling. **Rejected:** `PATH`-discovered `tillr-finding-sink-<name>` executables. | 2026-12-10, designer's decision | [Section 4.1](#41-pluggable-external-finding-sink-contract) | Unbuilt |
+| <a id="D-PEA4"></a><a id="OQ-PEA4"></a>`D-PEA4` ([`OQ-PEA4`](#OQ-PEA4)) | **Designer's decision (withdrawn under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Keep `run-efficiency-audit` as a separate loop config from `bug-class-audit`, reading `bug-class-audit` clusters/briefs as input. In the live tree, `bug-class-audit` (`loops.RunBugClassAudit` / `tools/tillr-drain/internal/auditsched/schedule.go`) is a fast, deterministic, zero-token Go clusterer that does not scan `tillr-trace`; keeping `run-efficiency-audit` separate preserves `bug-class-audit`'s zero-token cadence while focusing the bounded scout budget on `tillr-trace` and cross-run efficiency synthesis. **Rejected:** merging the LLM scout loop into `bug-class-audit`. | 2026-12-10, designer's decision | [Section 3](#3-cheap-read-only-scout-audit) | Unbuilt |
