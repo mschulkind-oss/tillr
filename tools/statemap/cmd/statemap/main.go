@@ -36,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runGen(rest, stdout, stderr)
 	case "verify":
 		return runVerify(rest, stdout, stderr)
+	case "docs":
+		return runDocs(rest, stdout, stderr)
 	case "__schema":
 		return runSchema(rest, stdout, stderr)
 	case "-h", "--help", "help":
