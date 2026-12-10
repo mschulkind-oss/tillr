@@ -1257,7 +1257,8 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		// A lane a lane-owned staging refusal took out of rotation is offered to no item
 		// until a re-check puts it back (lane_rotation.go).
-		available := l.rotationLanes()
+		l.evaluateAIMD(r, at)
+		available := l.effectiveRotationLanes()
 		// The loop's own holds go to the planner, so it holds those items before it offers
 		// lanes rather than having a lane it gave one overridden below and left unused.
 		loopHolds := map[string]string{}
@@ -2395,7 +2396,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 							if err != nil {
 								return err
 							}
-							if needed > 0 && len(ordinary)+needed > ordinaryLaneCount(l.rotationLanes()) {
+							if needed > 0 && len(ordinary)+needed > l.effectiveOrdinaryLaneLimit(l.rotationLanes()) {
 								waitingOn := activeOrdinaryAgentSummary(ordinary)
 								if waitingOn == "" {
 									waitingOn = "a running ordinary agent to finish"
@@ -2426,7 +2427,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 									if err != nil {
 										return err
 									}
-									ordinaryLimit := ordinaryLaneCount(l.rotationLanes())
+									ordinaryLimit := l.effectiveOrdinaryLaneLimit(l.rotationLanes())
 									if len(ordinary)+len(expressActive)+needed <= ordinaryLimit+expressLimit {
 										exceeded = false
 									}

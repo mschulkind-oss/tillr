@@ -96,6 +96,8 @@ type StepSpan struct {
 	// Category is the rough activity category for this step: agent, build, pre-gate,
 	// post-gate, or staging/git.
 	Category string `json:"category,omitempty"`
+	// QueueWaitMS is the time spent waiting in the gate semaphore before the step started.
+	QueueWaitMS *int64 `json:"queue_wait_ms,omitempty"`
 }
 
 // appendStepSpan adds one span to a run's step file. It appends because one run's steps are

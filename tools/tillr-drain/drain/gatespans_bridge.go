@@ -172,6 +172,9 @@ func readRemainingGateSpans(path string) (gateSpansFile, string) {
 func readFastGateSpans(path string) ([]gateSpan, string) { return gatespans.ReadFastGateSpans(path) }
 
 func (s *ProcessSteps) recordGateTiming(ctx context.Context, c Candidate, span StepSpan) {
+	if span.QueueWaitMS == nil && c.GateQueueWaitMS != nil {
+		span.QueueWaitMS = c.GateQueueWaitMS
+	}
 	gatespans.RecordGateTiming(ctx, s.Root, s.Store, c.ItemID, c.RunID, span)
 }
 func appendFastGateTiming(ctx context.Context, path string, p fastGateTimingPayload, at time.Time) error {

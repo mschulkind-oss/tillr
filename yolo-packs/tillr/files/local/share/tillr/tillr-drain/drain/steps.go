@@ -1092,6 +1092,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		stopReason = "not-started"
 		span := stepSpan("gate", done.Argv, &exec.Cmd{Dir: done.Cwd}, done.StartedAtMS, done.StderrTail)
 		span.FinishedAtMS = done.FinishedAtMS
+		span.QueueWaitMS = candidate.GateQueueWaitMS
 		if err := s.recordStep(candidate.RunID, span); err != nil {
 			return GateOutcome{}, err
 		}
@@ -1116,6 +1117,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		CPUTimeMS:    done.CPUTimeMS,
 		CPUSource:    done.CPUSource,
 		Category:     CPUCategoryPreGate,
+		QueueWaitMS:  candidate.GateQueueWaitMS,
 	}
 	if err := s.recordStep(candidate.RunID, span); err != nil {
 		return GateOutcome{}, err

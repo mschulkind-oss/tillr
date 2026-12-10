@@ -3,6 +3,7 @@ package judgesettle
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -118,6 +119,8 @@ type Candidate struct {
 	TrunkFixer            *TrunkFixerHold           `json:"-"` // runtime-only: trunk fixer hold recorded for kept-candidate attribution
 	MirrorRepairCount     int                       `json:"-"` // runtime-only: bounds mechanical mirror-only conflict repairs in one pass
 	MechanicalRebaseCount int                       `json:"-"` // runtime-only: bounds mechanical conflict/pre-gate rebases in one pass
+	LastLLMTurnAt         time.Time                 `json:"-"` // runtime-only: most recent LLM turn timestamp for gate keep-warm priority
+	GateQueueWaitMS       *int64                    `json:"-"` // runtime-only: time spent waiting in the gate semaphore (ms)
 	RedHeavyPassed        []string                  `json:"red_heavy_passed,omitempty"`
 	RedHeavyFixers        map[string][]string       `json:"red_heavy_fixers,omitempty"`
 }

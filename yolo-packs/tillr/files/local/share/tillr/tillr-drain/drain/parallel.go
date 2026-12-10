@@ -98,7 +98,7 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		if d.Workflow.Stages[d.NodeIndex].Kind != "command" && (d.RunRequest == nil || active[d.RunRequest.RunID] == "") {
 			used++
 		}
-		agentBudget = max(0, ordinaryLaneCount(l.rotationLanes())-used)
+		agentBudget = max(0, l.effectiveOrdinaryLaneLimit(l.rotationLanes())-used)
 	}
 	indices := []int{d.NodeIndex}
 	candidates := []int{}

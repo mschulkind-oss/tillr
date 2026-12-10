@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/reopenramp"
@@ -156,6 +157,200 @@ type scaleState struct {
 	acked              map[string]int
 	reopenRamp         reopenramp.Tracker
 	extraRuns          map[string]internalplanner.ActiveRun
+	aimd               *aimd.Controller
+	aimdLastEval       time.Time
+	aimdReadPSI        func() aimd.PSIReadings
+}
+
+const (
+	aimdSampleInterval      = 15 * time.Second
+	aimdTelemetryWindow     = 15 * time.Minute
+	aimdTelemetryEventLimit = 50
+	aimdPromptCacheTTLGapMS = 270_000
+)
+
+func (l *Loop) effectiveOrdinaryLaneLimit(baseLanes []string) int {
+	ceiling := ordinaryLaneCount(baseLanes)
+	if ceiling <= 0 {
+		return 0
+	}
+	l.scale.mu.Lock()
+	ctrl := l.scale.aimd
+	l.scale.mu.Unlock()
+	if ctrl == nil {
+		return ceiling
+	}
+	target := ctrl.Target()
+	if target <= 0 || target > ceiling {
+		return ceiling
+	}
+	return target
+}
+
+func (l *Loop) effectiveRotationLanes() []string {
+	lanes := l.rotationLanes()
+	ceiling := ordinaryLaneCount(lanes)
+	limit := l.effectiveOrdinaryLaneLimit(lanes)
+	if limit >= ceiling {
+		return lanes
+	}
+	out := make([]string, 0, len(lanes))
+	ordinaryKept := 0
+	for _, lane := range lanes {
+		if strings.HasPrefix(lane, "express-") || documentDesk(lane) {
+			out = append(out, lane)
+			continue
+		}
+		if ordinaryKept < limit {
+			out = append(out, lane)
+			ordinaryKept++
+		}
+	}
+	return out
+}
+
+func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
+	l.scale.mu.Lock()
+	if l.scale.aimd == nil {
+		l.scale.aimd = aimd.NewController(aimd.DefaultConfig())
+	}
+	if l.scale.aimdLastEval.IsZero() {
+		l.scale.aimdLastEval = at
+		l.scale.mu.Unlock()
+		return
+	}
+	if at.Sub(l.scale.aimdLastEval) < aimdSampleInterval {
+		l.scale.mu.Unlock()
+		return
+	}
+	l.scale.aimdLastEval = at
+	ctrl := l.scale.aimd
+	readPSI := l.scale.aimdReadPSI
+	l.scale.mu.Unlock()
+
+	ceiling := ordinaryLaneCount(l.rotationLanes())
+	var psi aimd.PSIReadings
+	if readPSI != nil {
+		psi = readPSI()
+	} else {
+		psi = aimd.ReadHostPSI()
+	}
+
+	var queueWaitMS int64
+	if l.gateLand.GateSem != nil {
+		queueWaitMS = l.gateLand.GateSem.Stats().QueueWaitP50MS
+	}
+	var stretch float64
+	var ttlMisses int
+	if r != nil {
+		cutoffMS := at.Add(-aimdTelemetryWindow).UnixMilli()
+		evWaitMS, evStretch := readAIMDGateSignals(r, cutoffMS)
+		if evWaitMS > queueWaitMS {
+			queueWaitMS = evWaitMS
+		}
+		stretch = evStretch
+		ttlMisses = readAIMDTTLMisses(r, cutoffMS)
+	}
+
+	dec := ctrl.Update(at, ceiling, aimd.Signals{
+		CPUPSIAvg60:          psi.CPUAvg60,
+		IOPSIAvg60:           psi.IOAvg60,
+		WallCPUStretch:       stretch,
+		GateQueueWaitP50:     time.Duration(queueWaitMS) * time.Millisecond,
+		PromptCacheTTLMisses: ttlMisses,
+	})
+	if dec.Changed || dec.StateChanged {
+		l.reportf("loop: aimd %s -> %s (ordinary lanes %d -> %d, ceiling %d; %s)\n",
+			dec.PrevState, dec.State, dec.PrevTarget, dec.Target, dec.MaxLanes, dec.Reason)
+	}
+}
+
+func readAIMDGateSignals(r *store.Reader, cutoffMS int64) (queueWaitP50MS int64, stretchP50 float64) {
+	rows, err := r.Query(
+		`SELECT payload FROM events WHERE kind = ? AND ts >= ? ORDER BY ts DESC LIMIT ?`,
+		FastGateTimingKind, cutoffMS, aimdTelemetryEventLimit,
+	)
+	if err != nil {
+		return 0, 0
+	}
+	defer rows.Close()
+	var waits []int64
+	var stretches []float64
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			break
+		}
+		var p struct {
+			WallMS      *int64 `json:"wall_ms"`
+			TotalCPUMS  *int64 `json:"total_cpu_ms"`
+			QueueWaitMS *int64 `json:"queue_wait_ms"`
+		}
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		if p.QueueWaitMS != nil && *p.QueueWaitMS >= 0 {
+			waits = append(waits, *p.QueueWaitMS)
+		}
+		if p.WallMS != nil && *p.WallMS > 0 && p.TotalCPUMS != nil && *p.TotalCPUMS > 0 {
+			stretches = append(stretches, float64(*p.WallMS)/float64(*p.TotalCPUMS))
+		}
+	}
+	if len(waits) > 0 {
+		slices.Sort(waits)
+		queueWaitP50MS = waits[len(waits)/2]
+	}
+	if len(stretches) > 0 {
+		slices.Sort(stretches)
+		stretchP50 = stretches[len(stretches)/2]
+	}
+	return queueWaitP50MS, stretchP50
+}
+
+func readAIMDTTLMisses(r *store.Reader, cutoffMS int64) int {
+	rows, err := r.Query(
+		`SELECT payload FROM events WHERE kind = 'run.finish' AND ts >= ? ORDER BY ts DESC LIMIT ?`,
+		cutoffMS, aimdTelemetryEventLimit,
+	)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	misses := 0
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			break
+		}
+		var finish struct {
+			Usage *struct {
+				Details *struct {
+					Turns []struct {
+						StartedMS  *float64 `json:"started_at_ms"`
+						FinishedMS *float64 `json:"finished_at_ms"`
+					} `json:"turns"`
+				} `json:"details"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal([]byte(raw), &finish) != nil || finish.Usage == nil || finish.Usage.Details == nil {
+			continue
+		}
+		turns := finish.Usage.Details.Turns
+		for i := 1; i < len(turns); i++ {
+			prevEnd := turns[i-1].FinishedMS
+			if prevEnd == nil {
+				prevEnd = turns[i-1].StartedMS
+			}
+			curStart := turns[i].StartedMS
+			if curStart == nil {
+				curStart = turns[i].FinishedMS
+			}
+			if prevEnd != nil && curStart != nil && (*curStart-*prevEnd) > aimdPromptCacheTTLGapMS {
+				misses++
+			}
+		}
+	}
+	return misses
 }
 
 // extraActiveRuns returns live agent runs tracked in-memory outside lane leases

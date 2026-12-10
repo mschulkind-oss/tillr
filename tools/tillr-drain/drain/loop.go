@@ -5185,6 +5185,8 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, semErr
 		}
 		defer gatePermit.Release()
+		waitMS := gatePermit.QueueWait.Milliseconds()
+		candidate.GateQueueWaitMS = &waitMS
 	}
 	l.mu.Lock()
 	l.gatesInFlight++
@@ -7451,24 +7453,33 @@ func (l *Loop) checkBuildMetadata(ctx context.Context) {
 }
 
 func (l *Loop) gatePriority(ctx context.Context, c Candidate, forceTrunkRepair, allowFast bool) GatePriority {
-	pri := GatePriority{Tier: GateTierOrdinary}
+	pri := GatePriority{Tier: GateTierOrdinary, LastLLMTurnAt: c.LastLLMTurnAt}
 	if forceTrunkRepair || IsTrunkFixer(c.ItemID) || IsRevertItem(c.ItemID) || IsDisableItem(c.ItemID) {
 		pri.Tier = GateTierTrunkRepair
 	} else {
 		var rank string
 		var express int
-		if l.cfg.Store != "" && c.ItemID != "" {
+		if l.cfg.Store != "" && (c.ItemID != "" || (c.RunID != "" && pri.LastLLMTurnAt.IsZero())) {
 			_ = l.readStore(ctx, func(r *store.Reader) error {
-				return r.QueryRow(
-					`SELECT COALESCE(rank, ''), COALESCE(express, 0) FROM items WHERE item_id = ?`,
-					c.ItemID,
-				).Scan(&rank, &express)
+				if c.ItemID != "" {
+					_ = r.QueryRow(
+						`SELECT COALESCE(rank, ''), COALESCE(express, 0) FROM items WHERE item_id = ?`,
+						c.ItemID,
+					).Scan(&rank, &express)
+				}
+				if c.RunID != "" && pri.LastLLMTurnAt.IsZero() {
+					pri.LastLLMTurnAt = lastLLMTurnAtFromStore(r, c.RunID)
+				}
+				return nil
 			})
 		}
 		pri.Rank = rank
 		if express != 0 || isExpressLane(c.LaneID) {
 			pri.Tier = GateTierExpress
 		}
+	}
+	if pri.LastLLMTurnAt.IsZero() && c.RunID != "" && l.cfg.Root != "" {
+		pri.LastLLMTurnAt = lastLLMTurnAtFromRunDir(l.cfg.Root, c.RunID)
 	}
 	if allowFast && pri.Tier != GateTierTrunkRepair {
 		paths := c.CandidateChangedPaths
@@ -7480,6 +7491,64 @@ func (l *Loop) gatePriority(ctx context.Context, c Candidate, forceTrunkRepair, 
 		}
 	}
 	return pri
+}
+
+func lastLLMTurnAtFromStore(r *store.Reader, runID string) time.Time {
+	var raw string
+	if err := r.QueryRow(
+		`SELECT payload FROM events WHERE object_id = ? AND kind = 'run.finish' ORDER BY seq DESC LIMIT 1`,
+		runID,
+	).Scan(&raw); err == nil && raw != "" {
+		var finish struct {
+			Usage *struct {
+				Details *struct {
+					Turns []struct {
+						StartedMS  *float64 `json:"started_at_ms"`
+						FinishedMS *float64 `json:"finished_at_ms"`
+					} `json:"turns"`
+				} `json:"details"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal([]byte(raw), &finish) == nil && finish.Usage != nil && finish.Usage.Details != nil {
+			var maxMS float64
+			for _, turn := range finish.Usage.Details.Turns {
+				ts := turn.FinishedMS
+				if ts == nil {
+					ts = turn.StartedMS
+				}
+				if ts != nil && *ts > maxMS {
+					maxMS = *ts
+				}
+			}
+			if maxMS > 0 {
+				return time.UnixMilli(int64(maxMS)).UTC()
+			}
+		}
+	}
+	var finishedAt, startedAt int64
+	if err := r.QueryRow(
+		`SELECT COALESCE(finished_at, 0), COALESCE(started_at, 0) FROM runs WHERE run_id = ?`,
+		runID,
+	).Scan(&finishedAt, &startedAt); err == nil {
+		if finishedAt > 0 {
+			return time.UnixMilli(finishedAt).UTC()
+		}
+		if startedAt > 0 {
+			return time.UnixMilli(startedAt).UTC()
+		}
+	}
+	return time.Time{}
+}
+
+func lastLLMTurnAtFromRunDir(root, runID string) time.Time {
+	dir := RunDir(root, runID)
+	var latest time.Time
+	for _, name := range []string{"events.jsonl", "stdout.log"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.ModTime().After(latest) {
+			latest = info.ModTime().UTC()
+		}
+	}
+	return latest
 }
 
 func (l *Loop) acquireGateSlot(ctx context.Context, c Candidate, allowFast bool) (GatePermit, error) {
@@ -7509,5 +7578,7 @@ func (l *Loop) runStepsGate(ctx context.Context, c Candidate) (GateOutcome, erro
 		return GateOutcome{}, err
 	}
 	defer permit.Release()
+	waitMS := permit.QueueWait.Milliseconds()
+	c.GateQueueWaitMS = &waitMS
 	return l.cfg.Steps.Gate(ctx, c)
 }

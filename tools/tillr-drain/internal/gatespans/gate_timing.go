@@ -54,6 +54,7 @@ type FastGateTimingPayload struct {
 	SlowestCPUCheck string `json:"slowest_cpu_check,omitempty"`
 	SlowestCPUMS    *int64 `json:"slowest_cpu_ms,omitempty"`
 	Median20WallMS  *int64 `json:"median20_wall_ms,omitempty"`
+	QueueWaitMS     *int64 `json:"queue_wait_ms,omitempty"`
 }
 
 func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string, span drainmodel.StepSpan) {
@@ -92,9 +93,10 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 		ExecutionID string                          `json:"gate_execution_id"`
 		WallMS      *int64                          `json:"wall_ms,omitempty"`
 		TotalCPUMS  *int64                          `json:"total_cpu_ms,omitempty"`
+		QueueWaitMS *int64                          `json:"queue_wait_ms,omitempty"`
 		ExitCode    int                             `json:"exit_code"`
 		Checks      map[string]GateCheckMeasurement `json:"checks"`
-	}{RunID: runID, ExecutionID: rand.Text(), ExitCode: *span.ExitCode, Checks: checks}
+	}{RunID: runID, ExecutionID: rand.Text(), QueueWaitMS: span.QueueWaitMS, ExitCode: *span.ExitCode, Checks: checks}
 	if ms := span.FinishedAtMS - span.StartedAtMS; ms >= 0 {
 		observation.WallMS = &ms
 	}
@@ -112,6 +114,7 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 		ItemID: itemID, RunID: runID, WallMS: *observation.WallMS, ExitCode: observation.ExitCode,
 		SlowestCheck: slowestCheck, SlowestCheckMS: slowestCheckMS,
 		TotalCPUMS: observation.TotalCPUMS, SlowestCPUCheck: slowestCPUCheck, SlowestCPUMS: slowestCPUMS,
+		QueueWaitMS: span.QueueWaitMS,
 	}
 	if err := AppendFastGateTiming(ctx, storePath, p, time.UnixMilli(span.FinishedAtMS)); err != nil {
 		// A measurement is not a judgment: keep the file and the gate outcome.
