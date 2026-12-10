@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/mschulkind-oss/tillr/record"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -445,5 +446,143 @@ func TestWatchWaitAcceptsSeenThroughAboveShownSeq(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "--seen-through ") {
 		t.Fatalf("timeout re-arm missing --seen-through:\n%s", out.String())
+	}
+}
+
+func TestWatchWaitDeduplicatesUnsettledAlertsAcrossRestarts(t *testing.T) {
+	s, rules := fixture(t, false)
+	ctx := t.Context()
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 {
+		t.Fatalf("baseline eval: %d %s", code, &stderr)
+	}
+	fact(t, s, `{"item_id":"item-a"}`)
+	fact(t, s, `{"item_id":"item-a"}`)
+
+	now := time.Now().UTC().Add(time.Second)
+	clockNow := now
+	hooks := &waitTestHooks{clock: func() time.Time { return clockNow }}
+
+	// Initial wait delivers the unconfirmed Pending notice and records last_reminder_batch_at.
+	out.Reset()
+	stderr.Reset()
+	code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("initial wait: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	var through int64
+	if _, err := fmt.Sscanf(out.String(), "TILLR_WATCH_NOTICE 1 pending, through_seq %d", &through); err != nil {
+		t.Fatalf("expected TILLR_WATCH_NOTICE: %s", &out)
+	}
+
+	// D-GW6/D-TW14: restarting without --seen-through re-delivers unconfirmed Pending notices.
+	clockNow = now.Add(2 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "TILLR_WATCH_NOTICE 1 pending") {
+		t.Fatalf("unconfirmed restart should re-deliver Pending notice: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	// Confirm via --seen-through at t+5m; within 30m window, wait times out quietly.
+	clockNow = now.Add(5 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--seen-through", fmt.Sprint(through), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "TILLR_WATCH_NOTICE") {
+		t.Fatalf("confirmed restart at 5m should time out quietly: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	// Subsequent restart at t+20m (still within 30m of t+2m) does not re-emit, even without --seen-through.
+	clockNow = now.Add(20 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "TILLR_WATCH_NOTICE") {
+		t.Fatalf("restart at 20m within 30m window should not re-emit: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	// At t+33m (past 30m since t+2m), wait emits the unsettled reminder once.
+	clockNow = now.Add(33 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "TILLR_WATCH_UNSETTLED 1 unsettled reminder(s)") {
+		t.Fatalf("restart at 33m should emit unsettled reminder: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	// Repeated restarts within 30m of the t+33m reminder do not re-emit it.
+	for _, offset := range []time.Duration{34 * time.Minute, 50 * time.Minute} {
+		clockNow = now.Add(offset)
+		out.Reset()
+		stderr.Reset()
+		code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--unsettled-remind-after", "30m", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+		if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "TILLR_WATCH_NOTICE") {
+			t.Fatalf("restart at %v within 30m of reminder should not re-emit: code=%d stderr=%q out=%q", offset, code, &stderr, &out)
+		}
+	}
+}
+
+func TestWatchWaitStateDeduplicatesUnsettledAlertsAcrossRestarts(t *testing.T) {
+	src := useStateSource(t)
+	dir := t.TempDir()
+	rules := stateRules(t, dir)
+	state := filepath.Join(dir, "watch.db")
+	ctx := t.Context()
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--state", state, "--rules", rules}, &out, &stderr); code != 0 {
+		t.Fatalf("baseline state eval: code=%d stderr=%q", code, &stderr)
+	}
+	src.add("test.failed", "pkg-a")
+
+	now := time.Now().UTC().Add(time.Second)
+	clockNow := now
+	hooks := &waitTestHooks{clock: func() time.Time { return clockNow }}
+
+	out.Reset()
+	stderr.Reset()
+	code := runWithWaitHooks(ctx, []string{"wait", "--state", state, "--rules", rules, "--unsettled-remind-after", "30m", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("initial state wait: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+	var through int64
+	if _, err := fmt.Sscanf(out.String(), "WATCH_NOTICE 1 pending, through_seq %d", &through); err != nil {
+		t.Fatalf("expected WATCH_NOTICE: %s", &out)
+	}
+
+	// Confirm and restart within 30m: quiet timeout, no re-emission.
+	clockNow = now.Add(5 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--state", state, "--rules", rules, "--unsettled-remind-after", "30m", "--seen-through", fmt.Sprint(through), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "WATCH_NOTICE") {
+		t.Fatalf("state restart at 5m should time out quietly: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	clockNow = now.Add(20 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--state", state, "--rules", rules, "--unsettled-remind-after", "30m", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "WATCH_NOTICE") {
+		t.Fatalf("state restart at 20m within 30m should not re-emit: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	// Past 30m: emits WATCH_UNSETTLED once, then suppresses subsequent restarts within 30m.
+	clockNow = now.Add(31 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--state", state, "--rules", rules, "--unsettled-remind-after", "30m", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "WATCH_UNSETTLED 1 unsettled reminder(s)") {
+		t.Fatalf("state restart at 31m should emit unsettled reminder: code=%d stderr=%q out=%q", code, &stderr, &out)
+	}
+
+	clockNow = now.Add(35 * time.Minute)
+	out.Reset()
+	stderr.Reset()
+	code = runWithWaitHooks(ctx, []string{"wait", "--state", state, "--rules", rules, "--unsettled-remind-after", "30m", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || stderr.Len() != 0 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "WATCH_NOTICE") {
+		t.Fatalf("state restart at 35m within 30m of reminder should not re-emit: code=%d stderr=%q out=%q", code, &stderr, &out)
 	}
 }
