@@ -9,10 +9,8 @@ set -eu
 if [ "${1:-}" = "documents" ] && [ "$#" -eq 3 ]; then
 	doc_base=$2
 	doc_head=$3
-	if git rev-parse --verify "${doc_base}^{commit}" >/dev/null 2>&1 &&
-		git rev-parse --verify "${doc_head}^{commit}" >/dev/null 2>&1 &&
-		git merge-base --is-ancestor "$doc_base" "$doc_head" >/dev/null 2>&1 &&
-		doc_hits=$(git diff --name-only --no-renames "$doc_base" "$doc_head" -- ':(top,glob)**/*.md' ':(top)tools/gate/unrouted-questions-backlog.json' 2>/dev/null) &&
+	if git merge-base --is-ancestor "${doc_base}^{commit}" "${doc_head}^{commit}" >/dev/null 2>&1 &&
+		doc_hits=$(git diff-tree -r --name-only --no-renames "$doc_base" "$doc_head" -- ':(top,glob)**/*.md' ':(top)tools/gate/unrouted-questions-backlog.json' 2>/dev/null) &&
 		[ -z "$doc_hits" ]; then
 		exit 0
 	fi

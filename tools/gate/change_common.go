@@ -148,7 +148,7 @@ func validateBaseHeadSHAs(root, base, head string) (string, string, error) {
 }
 
 func addedMarkdownLines(root, base, head string, paths []string) (map[string][]int, error) {
-	args := append([]string{"diff", "--unified=0", "--no-renames", "--no-color", base, head, "--"}, paths...)
+	args := append([]string{"diff-tree", "-r", "-p", "--unified=0", "--no-renames", "--no-color", base, head, "--"}, paths...)
 	diff, err := gitRun(root, true, args...)
 	if err != nil {
 		return nil, err
@@ -635,6 +635,10 @@ func trackedChanges(root string, paths []string) (map[string]bool, error) {
 }
 
 func documentKeys(root, head string, documents []string, preloadedEntries map[string]treeEntry, preloadedTexts map[string]string) (map[string]string, map[string][]string, error) {
+	return documentKeysWithStatus(root, head, documents, preloadedEntries, preloadedTexts, nil)
+}
+
+func documentKeysWithStatus(root, head string, documents []string, preloadedEntries map[string]treeEntry, preloadedTexts map[string]string, preloadedChanged map[string]bool) (map[string]string, map[string][]string, error) {
 	entries := preloadedEntries
 	if entries == nil {
 		var err error
@@ -652,9 +656,18 @@ func documentKeys(root, head string, documents []string, preloadedEntries map[st
 	roadmaps := make(map[string]string)
 	for p, e := range configs {
 		if path.Base(p) == ".vantage.toml" {
-			content, err := gitRun(root, true, "cat-file", "blob", e)
-			if err != nil {
-				return nil, nil, err
+			var content string
+			if preloadedChanged != nil && !preloadedChanged[p] {
+				if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+					content = string(raw)
+				}
+			}
+			if content == "" {
+				var err error
+				content, err = gitRun(root, true, "cat-file", "blob", e)
+				if err != nil {
+					return nil, nil, err
+				}
 			}
 			if strings.Contains(content, "unrouted") {
 				for rp, re := range entries {
@@ -809,13 +822,19 @@ func documentKeys(root, head string, documents []string, preloadedEntries map[st
 		}
 	}
 
-	allWatchedSlice := make([]string, 0, len(allWatched))
-	for p := range allWatched {
-		allWatchedSlice = append(allWatchedSlice, p)
-	}
-	changed, err := trackedChanges(root, allWatchedSlice)
-	if err != nil {
-		return nil, nil, err
+	var changed map[string]bool
+	if preloadedChanged != nil {
+		changed = preloadedChanged
+	} else {
+		allWatchedSlice := make([]string, 0, len(allWatched))
+		for p := range allWatched {
+			allWatchedSlice = append(allWatchedSlice, p)
+		}
+		var err error
+		changed, err = trackedChanges(root, allWatchedSlice)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, docPath := range documents {
 		var differ []string
@@ -1453,22 +1472,40 @@ func renderDocuments(root string, paths []string, locations map[string]roadmapLo
 }
 
 func judgeDocuments(root, base, head string, documents []string, backlogChanged bool, preloadedTexts map[string]string) (int, error) {
-	entries, err := treeEntries(root, head)
-	if err != nil {
-		return 4, err
+	return judgeDocumentsWithPreloaded(root, base, head, documents, backlogChanged, preloadedTexts, nil, nil, "", "")
+}
+
+func judgeDocumentsWithPreloaded(root, base, head string, documents []string, backlogChanged bool, preloadedTexts map[string]string, preloadedEntries map[string]treeEntry, preloadedChanged map[string]bool, preloadedStore, preloadedTree string) (int, error) {
+	entries := preloadedEntries
+	if entries == nil {
+		var err error
+		entries, err = treeEntries(root, head)
+		if err != nil {
+			return 4, err
+		}
 	}
 	var backlog map[string]bool
 	if backlogChanged {
+		var err error
 		backlog, err = loadUnroutedBacklog(root, base, head, entries)
 		if err != nil {
 			return 4, err
 		}
 	} else if e, ok := entries[unroutedBacklogPath]; ok {
-		out, err := gitRun(root, true, "cat-file", "blob", e.obj)
-		if err != nil {
-			return 4, err
+		var raw []byte
+		var err error
+		if preloadedChanged != nil && !preloadedChanged[unroutedBacklogPath] {
+			raw, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(unroutedBacklogPath)))
 		}
-		list, err := parseUnroutedBacklog([]byte(out))
+		if raw == nil || err != nil {
+			var out string
+			out, err = gitRun(root, true, "cat-file", "blob", e.obj)
+			if err != nil {
+				return 4, err
+			}
+			raw = []byte(out)
+		}
+		list, err := parseUnroutedBacklog(raw)
 		if err != nil {
 			return 4, fmt.Errorf("%s: %w", unroutedBacklogPath, err)
 		}
@@ -1477,7 +1514,7 @@ func judgeDocuments(root, base, head string, documents []string, backlogChanged 
 			backlog[entry] = true
 		}
 	}
-	keys, unsettled, err := documentKeys(root, head, documents, entries, preloadedTexts)
+	keys, unsettled, err := documentKeysWithStatus(root, head, documents, entries, preloadedTexts, preloadedChanged)
 	if err != nil {
 		return 4, err
 	}
@@ -1486,20 +1523,27 @@ func judgeDocuments(root, base, head string, documents []string, backlogChanged 
 		return 4, err
 	}
 	defer cleanupRoadmapSections(temporary)
-	return judgeDocumentSet(root, head, paths, keys, unsettled, locations, backlog)
+	return judgeDocumentSetWithStore(root, head, paths, keys, unsettled, locations, backlog, preloadedStore, preloadedTree)
 }
 
 func judgeDocumentSet(root, head string, documents []string, keys map[string]string, unsettled map[string][]string, locations map[string]roadmapLocation, backlog map[string]bool) (int, error) {
-	revOut, err := gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", head+"^{tree}")
-	if err != nil {
-		return 4, err
+	return judgeDocumentSetWithStore(root, head, documents, keys, unsettled, locations, backlog, "", "")
+}
+
+func judgeDocumentSetWithStore(root, head string, documents []string, keys map[string]string, unsettled map[string][]string, locations map[string]roadmapLocation, backlog map[string]bool, preloadedStore, preloadedTree string) (int, error) {
+	store, tree := preloadedStore, preloadedTree
+	if store == "" || tree == "" {
+		revOut, err := gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", head+"^{tree}")
+		if err != nil {
+			return 4, err
+		}
+		revLines := strings.Split(strings.TrimSpace(revOut), "\n")
+		if len(revLines) != 2 {
+			return 4, errors.New("git could not resolve result store and tree")
+		}
+		store = filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
+		tree = strings.TrimSpace(revLines[1])
 	}
-	revLines := strings.Split(strings.TrimSpace(revOut), "\n")
-	if len(revLines) != 2 {
-		return 4, errors.New("git could not resolve result store and tree")
-	}
-	store := filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
-	tree := strings.TrimSpace(revLines[1])
 
 	remembered := make(map[string]*storedResultRecord)
 	for _, p := range documents {
@@ -1956,7 +2000,7 @@ func runChangeCheck(kind string, args []string) int {
 		return 0
 	}
 
-	changedOut, err := gitRun(root, true, "diff", "--name-status", "--no-renames", "-z", base, head)
+	changedOut, err := gitRun(root, true, "diff-tree", "-r", "--name-status", "--no-renames", "-z", base, head)
 	if err != nil {
 		return failJudge(err)
 	}
@@ -2042,22 +2086,63 @@ func runChangeCheck(kind string, args []string) int {
 		if len(documents) == 0 {
 			return 0
 		}
-		if head != "HEAD" {
-			headRev, err := gitRun(root, true, "rev-parse", "HEAD")
+		var (
+			revOut     string
+			revErr     error
+			changed    map[string]bool
+			statusErr  error
+			entries    map[string]treeEntry
+			entriesErr error
+			wg         sync.WaitGroup
+		)
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			revOut, revErr = gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", "HEAD", head+"^{tree}")
+		}()
+		go func() {
+			defer wg.Done()
+			statusOut, err := gitRun(root, true, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all")
 			if err != nil {
-				return failJudge(err)
+				statusErr = err
+				return
 			}
-			if strings.TrimSpace(headRev) != namedRev {
-				return failJudge(errors.New("documents require the named head to be checked out"))
+			changed = make(map[string]bool)
+			for _, entry := range strings.Split(statusOut, "\x00") {
+				if len(entry) > 3 {
+					changed[entry[3:]] = true
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			entries, entriesErr = treeEntries(root, head)
+		}()
+		wg.Wait()
+
+		if revErr != nil {
+			return failJudge(revErr)
+		}
+		revLines := strings.Split(strings.TrimSpace(revOut), "\n")
+		if len(revLines) != 3 {
+			return failJudge(errors.New("git could not resolve result store and tree"))
+		}
+		store := filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
+		headRev := strings.TrimSpace(revLines[1])
+		tree := strings.TrimSpace(revLines[2])
+		if head != "HEAD" && headRev != namedRev {
+			return failJudge(errors.New("documents require the named head to be checked out"))
+		}
+		if statusErr != nil {
+			return failJudge(statusErr)
+		}
+		for _, p := range documents {
+			if changed[p] {
+				return failJudge(errors.New("changed Markdown files are dirty"))
 			}
 		}
-		dirtyArgs := append([]string{"status", "--porcelain", "--"}, documents...)
-		dirtyOut, err := gitRun(root, true, dirtyArgs...)
-		if err != nil {
-			return failJudge(err)
-		}
-		if strings.TrimSpace(dirtyOut) != "" {
-			return failJudge(errors.New("changed Markdown files are dirty"))
+		if entriesErr != nil {
+			return failJudge(entriesErr)
 		}
 		docTexts := make(map[string]string, len(documents))
 		for _, p := range documents {
@@ -2081,7 +2166,7 @@ func runChangeCheck(kind string, args []string) int {
 			fmt.Println(strings.Join(proseFindings, "\n"))
 			return 1
 		}
-		code, err := judgeDocuments(root, base, head, documents, backlogChanged, docTexts)
+		code, err := judgeDocumentsWithPreloaded(root, base, head, documents, backlogChanged, docTexts, entries, changed, store, tree)
 		if err != nil {
 			return failJudge(err)
 		}
