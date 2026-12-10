@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -148,5 +149,86 @@ func TestUnitKeyWithBinarySensitivity(t *testing.T) {
 	}
 	if k1 != k3 {
 		t.Fatalf("identical inputs produced different keys %q vs %q", k1, k3)
+	}
+}
+
+func TestOpenRelocatesToTier2ScratchDirAndPublishesAtomically(t *testing.T) {
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	initRepo := func(name string) string {
+		repo := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		run(repo, "init", "-q")
+		run(repo, "config", "user.name", "Test")
+		run(repo, "config", "user.email", "test@example.com")
+		if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run(repo, "add", "a.txt")
+		run(repo, "commit", "-qm", "init")
+		return repo
+	}
+
+	repoA := initRepo("repo-a")
+	wtA := filepath.Join(t.TempDir(), "wt-a")
+	run(repoA, "worktree", "add", "-q", "-b", "wt-a", wtA)
+	repoB := initRepo("repo-b")
+
+	scratch := t.TempDir()
+	t.Setenv("TILLR_SCRATCH_DIR", scratch)
+
+	sA1, err := Open(repoA)
+	if err != nil {
+		t.Fatalf("Open(repoA): %v", err)
+	}
+	sA2, err := Open(wtA)
+	if err != nil {
+		t.Fatalf("Open(wtA): %v", err)
+	}
+	sB, err := Open(repoB)
+	if err != nil {
+		t.Fatalf("Open(repoB): %v", err)
+	}
+
+	if sA1.Dir() != sA2.Dir() {
+		t.Fatalf("worktree store dirs differ: %q vs %q", sA1.Dir(), sA2.Dir())
+	}
+	if sA1.Dir() == sB.Dir() {
+		t.Fatalf("distinct repos collided on store dir %q", sA1.Dir())
+	}
+	if !strings.HasPrefix(sA1.Dir(), scratch+string(filepath.Separator)) {
+		t.Fatalf("store dir %q not under TILLR_SCRATCH_DIR %q", sA1.Dir(), scratch)
+	}
+	if strings.Contains(sA1.Dir(), filepath.Join(repoA, ".git")) {
+		t.Fatalf("store dir %q still points into Tier-3 .git", sA1.Dir())
+	}
+
+	key := UnitKey("tier2-atomic-test", "")
+	if err := sA1.RecordPass(key, Verdict{
+		Package:  "example.com/pkg",
+		Landlock: true,
+	}); err != nil {
+		t.Fatalf("RecordPass: %v", err)
+	}
+	ok, got, err := sA2.HasReusablePass(key)
+	if err != nil || !ok || got == nil || got.Package != "example.com/pkg" {
+		t.Fatalf("HasReusablePass from sibling worktree = (%v, %+v, %v), want true", ok, got, err)
+	}
+	entries, err := os.ReadDir(sA1.Dir())
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), ".verdict-") {
+			t.Fatalf("leftover temp file after atomic publish: %s", ent.Name())
+		}
 	}
 }

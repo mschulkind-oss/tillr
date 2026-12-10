@@ -60,10 +60,7 @@ func publishStoreJSON(path string, value any) error {
 		file.Close()
 		return err
 	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
+	// Rebuildable cache entry: rely on atomic rename rather than per-file fsync.
 	if err := file.Close(); err != nil {
 		return err
 	}

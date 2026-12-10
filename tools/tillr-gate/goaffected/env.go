@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"os"
 	"os/exec"
@@ -81,7 +82,11 @@ func ClearDirectoryContents(dir string) {
 // concurrent runs acquire distinct numbered slots (slot-0, slot-1, ...).
 func AcquireInvocationScratch(durable, scratchKey string) (scratchDir, outDir string, release func(), err error) {
 	if durable == "" {
-		tmp, err := os.MkdirTemp("", "go-affected-scratch-")
+		base := storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")))
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return "", "", nil, err
+		}
+		tmp, err := os.MkdirTemp(base, "go-affected-scratch-")
 		if err != nil {
 			return "", "", nil, err
 		}

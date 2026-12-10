@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
 
@@ -331,7 +332,7 @@ func openResultStore(root string) (resultStore, error) {
 	if err != nil {
 		return resultStore{}, err
 	}
-	base := filepath.Join(strings.TrimSpace(string(common)), "tillr-gate")
+	base := storage.ResolveGateCacheRoot(strings.TrimSpace(string(common)))
 	return resultStore{dir: filepath.Join(base, "results"), evidence: filepath.Join(base, "evidence")}, nil
 }
 func (store resultStore) read(key string) (*storedResult, *storedResult, error) {
@@ -423,10 +424,8 @@ func (store resultStore) publish(key string, result storedResult) error {
 		file.Close()
 		return err
 	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
+	// Rebuildable cache entry: rely on atomic rename rather than per-file fsync
+	// to avoid btrfs tree-log lock storms under concurrent gates.
 	if err := file.Close(); err != nil {
 		return err
 	}

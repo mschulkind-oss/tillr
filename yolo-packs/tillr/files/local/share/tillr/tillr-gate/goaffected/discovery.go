@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 )
 
 // ExcludedPackMirrorPrefix is the pack mirror tree excluded from read-rule matching
@@ -964,12 +965,7 @@ func BuildEnv() []string {
 	}
 	envMap["GOFLAGS"] = strings.Join(goflags, " ")
 
-	var durableScratch string
-	if d := envMap["TMPDIR"]; d != "" {
-		durableScratch = filepath.Join(d, ".go-affected-scratch")
-	} else {
-		durableScratch = filepath.Join(os.TempDir(), ".go-affected-scratch")
-	}
+	durableScratch := filepath.Join(storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))), ".go-affected-scratch")
 	bypassGitShimEnv(envMap, sharedCacheDir(envMap), durableScratch)
 	envMap["PATH"] = pathenv.StripExecutableFromPath(envMap["PATH"], "uvx", sharedCacheDir(envMap), durableScratch, os.TempDir())
 

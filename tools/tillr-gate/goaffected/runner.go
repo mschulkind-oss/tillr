@@ -8,6 +8,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/linkcache"
 	"github.com/mschulkind-oss/tillr-gate/internal/profile"
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -894,10 +895,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	if err != nil {
 		return 1, "", initialEvidence, err
 	}
-	durable := baseEnvMap["TMPDIR"]
-	if durable == "" {
-		durable = os.TempDir()
-	}
+	durable := storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")))
 
 	type invocation struct {
 		module         string

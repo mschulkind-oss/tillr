@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
 
@@ -67,7 +68,7 @@ func Open(root string) (*Store, error) {
 	if common == "" {
 		return nil, fmt.Errorf("empty git-common-dir for %s", root)
 	}
-	return &Store{dir: filepath.Join(common, "tillr-gate", "test-verdicts")}, nil
+	return &Store{dir: filepath.Join(storage.ResolveGateCacheRoot(common), "test-verdicts")}, nil
 }
 
 // OpenDir returns a Store rooted at dir.
@@ -328,10 +329,8 @@ func publishAtomicJSON(dst string, value any) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
+	// Rebuildable cache entry: rely on atomic rename rather than per-file fsync
+	// to avoid btrfs tree-log lock storms under concurrent gates.
 	if err := tmp.Close(); err != nil {
 		return err
 	}

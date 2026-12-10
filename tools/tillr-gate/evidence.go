@@ -174,10 +174,7 @@ func (store resultStore) archiveLog(key, runID, src string) (string, string, err
 		tmp.Close()
 		return "", "", err
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return "", "", err
-	}
+	// Rebuildable cache artifact: rely on atomic rename rather than per-file fsync.
 	if err := tmp.Close(); err != nil {
 		return "", "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 )
@@ -85,8 +86,9 @@ func runTreeCheck(args []string, runRunner treeCheckRunnerFunc) int {
 		return failJudge(fmt.Errorf("expected one fast tree declaration for %s, found %d", *only, len(matches)))
 	}
 
-	scratch := os.Getenv("YOLO_DURABLE_DIR")
-	if scratch == "" {
+	fallback := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))
+	scratch, spilled := storage.ResolveEphemeralDirWithStatus(fallback)
+	if spilled && strings.TrimSpace(os.Getenv(storage.ScratchDirEnv)) == "" && fallback == "" {
 		commonOut, err := exec.Command("git", "rev-parse", "--git-common-dir").Output()
 		if err != nil {
 			return failJudge(err)
