@@ -527,6 +527,9 @@ func main() {
 	if p := os.Getenv("TEST_MARKER"); p != "" {
 		_ = os.WriteFile(p, []byte(strings.Join(os.Args[1:], " ")), 0o644)
 	}
+	if p := os.Getenv("TEST_ANCESTOR_MARKER"); p != "" {
+		_ = os.WriteFile(p, []byte(os.Getenv("TILLR_REPO_GATE_DOC_ANCESTOR")), 0o644)
+	}
 }
 `
 	for path, body := range map[string]string{
@@ -564,21 +567,25 @@ func main() {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
-	runLauncher := func(args ...string) bool {
+	ancestorMarker := filepath.Join(dir, "ancestor-marker")
+	runLauncher := func(extraEnv []string, args ...string) (bool, string) {
 		t.Helper()
 		_ = os.Remove(marker)
+		_ = os.Remove(ancestorMarker)
 		cmd := exec.Command(launcher, args...)
 		cmd.Dir = repo
-		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir, "TEST_MARKER="+marker)
+		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir, "TEST_MARKER="+marker, "TEST_ANCESTOR_MARKER="+ancestorMarker)
 		if goCache != "" {
 			env = append(env, "GOCACHE="+goCache)
 		}
+		env = append(env, extraEnv...)
 		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("launcher %v: %v\n%s", args, err, out)
 		}
 		_, statErr := os.Stat(marker)
-		return statErr == nil
+		ancestorVal, _ := os.ReadFile(ancestorMarker)
+		return statErr == nil, string(ancestorVal)
 	}
 
 	// Non-doc change: short-circuits without invoking the Go binary.
@@ -588,19 +595,21 @@ func main() {
 	gitRun("add", "code.txt")
 	gitRun("commit", "-qm", "non-doc")
 	nonDocHead := gitRun("rev-parse", "HEAD")
-	if runLauncher("documents", base, nonDocHead) {
+	if invoked, _ := runLauncher(nil, "documents", base, nonDocHead); invoked {
 		t.Fatal("non-doc change invoked Go binary; expected fast-path exit 0")
 	}
 
-	// Root-level Markdown change: must invoke the Go binary.
+	// Root-level Markdown change: must invoke the Go binary and export TILLR_REPO_GATE_DOC_ANCESTOR.
 	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Agents\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitRun("add", "AGENTS.md")
 	gitRun("commit", "-qm", "root-md")
 	rootMDHead := gitRun("rev-parse", "HEAD")
-	if !runLauncher("documents", nonDocHead, rootMDHead) {
+	if invoked, anc := runLauncher(nil, "documents", nonDocHead, rootMDHead); !invoked {
 		t.Fatal("root-level .md change bypassed Go binary")
+	} else if want := nonDocHead + ":" + rootMDHead; anc != want {
+		t.Fatalf("TILLR_REPO_GATE_DOC_ANCESTOR = %q, want %q", anc, want)
 	}
 
 	// Nested Markdown change: must invoke the Go binary.
@@ -613,7 +622,7 @@ func main() {
 	gitRun("add", "docs/design/note.md")
 	gitRun("commit", "-qm", "nested-md")
 	nestedMDHead := gitRun("rev-parse", "HEAD")
-	if !runLauncher("documents", rootMDHead, nestedMDHead) {
+	if invoked, _ := runLauncher(nil, "documents", rootMDHead, nestedMDHead); !invoked {
 		t.Fatal("nested .md change bypassed Go binary")
 	}
 
@@ -624,12 +633,14 @@ func main() {
 	gitRun("add", "tools/gate/unrouted-questions-backlog.json")
 	gitRun("commit", "-qm", "backlog")
 	backlogHead := gitRun("rev-parse", "HEAD")
-	if !runLauncher("documents", nestedMDHead, backlogHead) {
+	if invoked, _ := runLauncher(nil, "documents", nestedMDHead, backlogHead); !invoked {
 		t.Fatal("backlog change bypassed Go binary")
 	}
 
-	// Non-ancestor range: must fall through to the Go binary.
-	if !runLauncher("documents", backlogHead, base) {
+	// Non-ancestor range: must fall through to the Go binary and clear any pre-existing TILLR_REPO_GATE_DOC_ANCESTOR.
+	if invoked, anc := runLauncher([]string{"TILLR_REPO_GATE_DOC_ANCESTOR=" + backlogHead + ":" + base}, "documents", backlogHead, base); !invoked {
 		t.Fatal("non-ancestor range bypassed Go binary")
+	} else if anc != "" {
+		t.Fatalf("non-ancestor range leaked pre-existing TILLR_REPO_GATE_DOC_ANCESTOR=%q", anc)
 	}
 }

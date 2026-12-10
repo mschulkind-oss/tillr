@@ -2998,3 +2998,52 @@ func TestChangeFixtureTemplateDisablesBackgroundMaintenance(t *testing.T) {
 		t.Fatalf("copyDirRecursive: %v", err)
 	}
 }
+
+func TestDocumentsRunChangeCheckAncestorAndValidation(t *testing.T) {
+	f := newChangeFixture(t, false)
+	base := f.git("rev-parse", "HEAD")
+	writeFixtureFile(t, f.repo, "code.txt", "hello\n")
+	head := f.commit()
+
+	var judgeErr error
+	failJudge := func(err error) int {
+		judgeErr = err
+		return 4
+	}
+
+	// Validation errors.
+	if code := runDocumentsChangeCheck(f.repo, "", head, failJudge); code != 4 || judgeErr == nil {
+		t.Fatalf("empty base: code=%d err=%v", code, judgeErr)
+	}
+	if code := runDocumentsChangeCheck(f.repo, base, "", failJudge); code != 4 || judgeErr == nil {
+		t.Fatalf("empty head: code=%d err=%v", code, judgeErr)
+	}
+	if code := runDocumentsChangeCheck(f.repo, "-bad", head, failJudge); code != 4 || judgeErr == nil {
+		t.Fatalf("dash base: code=%d err=%v", code, judgeErr)
+	}
+
+	// Valid ancestor range with non-doc diff passes.
+	judgeErr = nil
+	t.Setenv("TILLR_REPO_GATE_DOC_ANCESTOR", "")
+	if code := runDocumentsChangeCheck(f.repo, base, head, failJudge); code != 0 || judgeErr != nil {
+		t.Fatalf("valid non-doc range: code=%d err=%v", code, judgeErr)
+	}
+
+	// Non-ancestor range fails when env var is unset or mismatched.
+	judgeErr = nil
+	if code := runDocumentsChangeCheck(f.repo, head, base, failJudge); code != 4 || judgeErr == nil || !strings.Contains(judgeErr.Error(), "not an ancestor") {
+		t.Fatalf("non-ancestor without env: code=%d err=%v", code, judgeErr)
+	}
+	judgeErr = nil
+	t.Setenv("TILLR_REPO_GATE_DOC_ANCESTOR", base+":"+head)
+	if code := runDocumentsChangeCheck(f.repo, head, base, failJudge); code != 4 || judgeErr == nil || !strings.Contains(judgeErr.Error(), "not an ancestor") {
+		t.Fatalf("non-ancestor with mismatched env: code=%d err=%v", code, judgeErr)
+	}
+
+	// Matching TILLR_REPO_GATE_DOC_ANCESTOR skips the redundant merge-base check.
+	judgeErr = nil
+	t.Setenv("TILLR_REPO_GATE_DOC_ANCESTOR", head+":"+base)
+	if code := runDocumentsChangeCheck(f.repo, head, base, failJudge); code != 0 || judgeErr != nil {
+		t.Fatalf("matching TILLR_REPO_GATE_DOC_ANCESTOR should skip merge-base: code=%d err=%v", code, judgeErr)
+	}
+}

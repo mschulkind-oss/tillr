@@ -1311,7 +1311,7 @@ func isBacklogUnrouted(root string, f vantageFinding, backlog map[string]bool) b
 // process and larger changes are judged in parallel chunks.
 const (
 	maxRenderShards     = 4
-	minRenderShardPaths = 5
+	minRenderShardPaths = 3
 )
 
 // shardRenderPaths deals paths round-robin into at most maxRenderShards chunks,
@@ -1321,7 +1321,7 @@ func shardRenderPaths(paths []string) [][]string {
 	if len(paths) < minRenderShardPaths {
 		return [][]string{paths}
 	}
-	n := len(paths) / 2
+	n := (len(paths) + 1) / 2
 	if n > maxRenderShards {
 		n = maxRenderShards
 	}
@@ -1984,8 +1984,10 @@ func runChangeCheck(kind string, args []string) int {
 	if err != nil {
 		return failJudge(err)
 	}
-	_, namedRev, err := validateBaseHeadSHAs(root, base, head)
-	if err != nil {
+	if kind == "documents" {
+		return runDocumentsChangeCheck(root, base, head, failJudge)
+	}
+	if err := validateBaseHead(root, base, head); err != nil {
 		return failJudge(err)
 	}
 	if kind == "commit-identity" {
@@ -2004,18 +2006,12 @@ func runChangeCheck(kind string, args []string) int {
 	if err != nil {
 		return failJudge(err)
 	}
-	var diffEntries []diffNameStatusEntry
 	var documents []string
-	backlogChanged := false
 	fields := strings.Split(changedOut, "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, p := fields[i], fields[i+1]
 		if status == "" || p == "" {
 			continue
-		}
-		diffEntries = append(diffEntries, diffNameStatusEntry{status: status, path: p})
-		if p == unroutedBacklogPath {
-			backlogChanged = true
 		}
 		if status == "D" || !strings.HasSuffix(p, ".md") {
 			continue
@@ -2074,106 +2070,173 @@ func runChangeCheck(kind string, args []string) int {
 			return 1
 		}
 		return 0
-	case "documents":
-		backlogFindings, err := unroutedBacklogGrowthFindings(root, base, head, backlogChanged)
-		if err != nil {
-			return failJudge(err)
-		}
-		if len(backlogFindings) > 0 {
-			fmt.Println(strings.Join(backlogFindings, "\n"))
-			return 1
-		}
-		if len(documents) == 0 {
-			return 0
-		}
-		var (
-			revOut     string
-			revErr     error
-			changed    map[string]bool
-			statusErr  error
-			entries    map[string]treeEntry
-			entriesErr error
-			wg         sync.WaitGroup
-		)
-		wg.Add(3)
-		go func() {
-			defer wg.Done()
-			revOut, revErr = gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", "HEAD", head+"^{tree}")
-		}()
-		go func() {
-			defer wg.Done()
-			statusOut, err := gitRun(root, true, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all")
-			if err != nil {
-				statusErr = err
-				return
-			}
-			changed = make(map[string]bool)
-			for _, entry := range strings.Split(statusOut, "\x00") {
-				if len(entry) > 3 {
-					changed[entry[3:]] = true
-				}
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			entries, entriesErr = treeEntries(root, head)
-		}()
-		wg.Wait()
-
-		if revErr != nil {
-			return failJudge(revErr)
-		}
-		revLines := strings.Split(strings.TrimSpace(revOut), "\n")
-		if len(revLines) != 3 {
-			return failJudge(errors.New("git could not resolve result store and tree"))
-		}
-		store := filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
-		headRev := strings.TrimSpace(revLines[1])
-		tree := strings.TrimSpace(revLines[2])
-		if head != "HEAD" && headRev != namedRev {
-			return failJudge(errors.New("documents require the named head to be checked out"))
-		}
-		if statusErr != nil {
-			return failJudge(statusErr)
-		}
-		for _, p := range documents {
-			if changed[p] {
-				return failJudge(errors.New("changed Markdown files are dirty"))
-			}
-		}
-		if entriesErr != nil {
-			return failJudge(entriesErr)
-		}
-		docTexts := make(map[string]string, len(documents))
-		for _, p := range documents {
-			if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); err == nil {
-				docTexts[p] = string(raw)
-			}
-		}
-		findings, err := watchDecisionRecordFindings(root, base, head, diffEntries)
-		if err != nil {
-			return failJudge(err)
-		}
-		if len(findings) > 0 {
-			fmt.Println(strings.Join(findings, "\n"))
-			return 1
-		}
-		proseFindings, err := proseHoldFindings(root, base, head, documents, docTexts)
-		if err != nil {
-			return failJudge(err)
-		}
-		if len(proseFindings) > 0 {
-			fmt.Println(strings.Join(proseFindings, "\n"))
-			return 1
-		}
-		code, err := judgeDocumentsWithPreloaded(root, base, head, documents, backlogChanged, docTexts, entries, changed, store, tree)
-		if err != nil {
-			return failJudge(err)
-		}
-		return code
 	default:
 		return failJudge(fmt.Errorf("unknown change check %s", kind))
 	}
+}
+
+func runDocumentsChangeCheck(root, base, head string, failJudge func(error) int) int {
+	if base == "" {
+		return failJudge(errors.New("missing base argument"))
+	}
+	if head == "" {
+		return failJudge(errors.New("missing head argument"))
+	}
+	if strings.HasPrefix(base, "-") || strings.HasPrefix(head, "-") {
+		return failJudge(errors.New("invalid base or head revision"))
+	}
+
+	ancestorVerified := os.Getenv("TILLR_REPO_GATE_DOC_ANCESTOR") == base+":"+head
+	var (
+		revOut      string
+		revErr      error
+		ancestorErr error
+		changedOut  string
+		diffErr     error
+		changed     map[string]bool
+		statusErr   error
+		entries     map[string]treeEntry
+		entriesErr  error
+		wg          sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		revOut, revErr = gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", base+"^{commit}", head+"^{commit}", "HEAD", head+"^{tree}")
+	}()
+	if !ancestorVerified {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := exec.Command(gitExecutable(), "-C", root, "merge-base", "--is-ancestor", base, head).Run(); err != nil {
+				ancestorErr = errors.New("base is not an ancestor of head")
+			}
+		}()
+	}
+	go func() {
+		defer wg.Done()
+		changedOut, diffErr = gitRun(root, true, "diff-tree", "-r", "--name-status", "--no-renames", "-z", base, head, "--", ":(top,glob)**/*.md", ":(top)"+unroutedBacklogPath)
+	}()
+	go func() {
+		defer wg.Done()
+		statusOut, err := gitRun(root, true, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all")
+		if err != nil {
+			statusErr = err
+			return
+		}
+		changed = make(map[string]bool)
+		for _, entry := range strings.Split(statusOut, "\x00") {
+			if len(entry) > 3 {
+				changed[entry[3:]] = true
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		entries, entriesErr = treeEntries(root, head)
+	}()
+	wg.Wait()
+
+	if revErr != nil {
+		return failJudge(revErr)
+	}
+	if ancestorErr != nil {
+		return failJudge(ancestorErr)
+	}
+	if diffErr != nil {
+		return failJudge(diffErr)
+	}
+
+	revLines := strings.Split(strings.TrimSpace(revOut), "\n")
+	if len(revLines) != 5 {
+		return failJudge(errors.New("git could not resolve result store and tree"))
+	}
+	store := filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
+	namedRev := strings.TrimSpace(revLines[2])
+	headRev := strings.TrimSpace(revLines[3])
+	tree := strings.TrimSpace(revLines[4])
+
+	var diffEntries []diffNameStatusEntry
+	var documents []string
+	backlogChanged := false
+	fields := strings.Split(changedOut, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, p := fields[i], fields[i+1]
+		if status == "" || p == "" {
+			continue
+		}
+		diffEntries = append(diffEntries, diffNameStatusEntry{status: status, path: p})
+		if p == unroutedBacklogPath {
+			backlogChanged = true
+		}
+		if status == "D" || !strings.HasSuffix(p, ".md") {
+			continue
+		}
+		excluded := false
+		for _, part := range strings.Split(p, "/") {
+			if part == ".forks" || part == "node_modules" || part == ".yolo" {
+				excluded = true
+				break
+			}
+		}
+		if excluded {
+			continue
+		}
+		documents = append(documents, p)
+	}
+
+	backlogFindings, err := unroutedBacklogGrowthFindings(root, base, head, backlogChanged)
+	if err != nil {
+		return failJudge(err)
+	}
+	if len(backlogFindings) > 0 {
+		fmt.Println(strings.Join(backlogFindings, "\n"))
+		return 1
+	}
+	if len(documents) == 0 {
+		return 0
+	}
+	if head != "HEAD" && headRev != namedRev {
+		return failJudge(errors.New("documents require the named head to be checked out"))
+	}
+	if statusErr != nil {
+		return failJudge(statusErr)
+	}
+	for _, p := range documents {
+		if changed[p] {
+			return failJudge(errors.New("changed Markdown files are dirty"))
+		}
+	}
+	if entriesErr != nil {
+		return failJudge(entriesErr)
+	}
+	docTexts := make(map[string]string, len(documents))
+	for _, p := range documents {
+		if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+			docTexts[p] = string(raw)
+		}
+	}
+	findings, err := watchDecisionRecordFindings(root, base, head, diffEntries)
+	if err != nil {
+		return failJudge(err)
+	}
+	if len(findings) > 0 {
+		fmt.Println(strings.Join(findings, "\n"))
+		return 1
+	}
+	proseFindings, err := proseHoldFindings(root, base, head, documents, docTexts)
+	if err != nil {
+		return failJudge(err)
+	}
+	if len(proseFindings) > 0 {
+		fmt.Println(strings.Join(proseFindings, "\n"))
+		return 1
+	}
+	code, err := judgeDocumentsWithPreloaded(root, base, head, documents, backlogChanged, docTexts, entries, changed, store, tree)
+	if err != nil {
+		return failJudge(err)
+	}
+	return code
 }
 
 // vantageCacheTTL bounds how long a resolved renderer stays trusted. The record

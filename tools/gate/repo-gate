@@ -7,12 +7,14 @@
 set -eu
 
 if [ "${1:-}" = "documents" ] && [ "$#" -eq 3 ]; then
+	unset TILLR_REPO_GATE_DOC_ANCESTOR
 	doc_base=$2
 	doc_head=$3
-	if git merge-base --is-ancestor "${doc_base}^{commit}" "${doc_head}^{commit}" >/dev/null 2>&1 &&
-		doc_hits=$(git diff-tree -r --name-only --no-renames "$doc_base" "$doc_head" -- ':(top,glob)**/*.md' ':(top)tools/gate/unrouted-questions-backlog.json' 2>/dev/null) &&
-		[ -z "$doc_hits" ]; then
-		exit 0
+	if git merge-base --is-ancestor "${doc_base}^{commit}" "${doc_head}^{commit}" >/dev/null 2>&1; then
+		export TILLR_REPO_GATE_DOC_ANCESTOR="$doc_base:$doc_head"
+		if git diff-tree --quiet -r --no-renames "$doc_base" "$doc_head" -- ':(top,glob)**/*.md' ':(top)tools/gate/unrouted-questions-backlog.json' 2>/dev/null; then
+			exit 0
+		fi
 	fi
 fi
 
