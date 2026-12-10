@@ -39,7 +39,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind, PrePauseCompactKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}

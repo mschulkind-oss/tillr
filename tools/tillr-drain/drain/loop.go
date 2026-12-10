@@ -7613,7 +7613,31 @@ func (l *Loop) acquireGateSlot(ctx context.Context, c Candidate, allowFast bool)
 	if l == nil || l.gateLand.GateSem == nil {
 		return GatePermit{}, nil
 	}
-	return l.gateLand.GateSem.Acquire(ctx, l.gatePriority(ctx, c, false, allowFast))
+	pri := l.gatePriority(ctx, c, false, allowFast)
+	if expectedWait := l.estimatedGateQueueWait(c); expectedWait >= PrePauseMinDuration && !pri.LastLLMTurnAt.IsZero() {
+		var cmd []string
+		if c.Request != nil {
+			cmd = c.Request.Command
+		}
+		var sessionID string
+		if c.LaneID != "" && l.cfg.LaneRoot != "" {
+			if id, err := run.ReadSessionID(l.lanePath(c.LaneID)); err == nil {
+				sessionID = id
+			}
+		}
+		l.maybePrePauseCompact(ctx, PrePauseCompactRequest{
+			RunID:         c.RunID,
+			ItemID:        c.ItemID,
+			LaneID:        c.LaneID,
+			SessionID:     sessionID,
+			Reason:        PrePauseReasonGateWait,
+			LastLLMTurnAt: pri.LastLLMTurnAt,
+			ExpectedPause: expectedWait,
+			WorkDir:       c.Worktree,
+			Command:       cmd,
+		})
+	}
+	return l.gateLand.GateSem.Acquire(ctx, pri)
 }
 
 func (l *Loop) acquireFixerGateSlot(ctx context.Context, c Candidate) (GatePermit, error) {

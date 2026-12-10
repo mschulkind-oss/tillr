@@ -72,6 +72,7 @@ func (l *Loop) resumeQuotaRun(ctx context.Context, d Decision, rec run.Record, t
 		if err := l.holdQuotaRun(ctx, d, rec.Backend); err != nil {
 			return run.Record{}, "", "", "", err
 		}
+		l.maybePrePauseCompactForDecision(ctx, d, PrePauseReasonQuota, l.expectedQuotaPause(ctx, rec.Backend, at))
 		return run.Record{}, "", "", rec.Backend, nil
 	}
 	if move != nil {
@@ -83,6 +84,7 @@ func (l *Loop) resumeQuotaRun(ctx context.Context, d Decision, rec run.Record, t
 			if err := l.holdQuotaRun(ctx, d, rec.Backend); err != nil {
 				return run.Record{}, "", "", "", err
 			}
+			l.maybePrePauseCompactForDecision(ctx, d, PrePauseReasonQuota, l.expectedQuotaPause(ctx, target, at))
 			return run.Record{}, "", "", target, nil
 		}
 		fresh, rebuilt := refreshRestartRequestForBackend(pol, d, &req, target)
@@ -115,6 +117,7 @@ func (l *Loop) resumeQuotaRun(ctx context.Context, d Decision, rec run.Record, t
 		return run.Record{}, "", "", "", err
 	}
 	if !openOld {
+		l.maybePrePauseCompactForDecision(ctx, d, PrePauseReasonQuota, l.expectedQuotaPause(ctx, rec.Backend, at))
 		return run.Record{}, "", "", rec.Backend, nil
 	}
 	req.Resume = true
@@ -125,4 +128,20 @@ func (l *Loop) resumeQuotaRun(ctx context.Context, d Decision, rec run.Record, t
 		err = Externalf("quota-paused run %s cannot continue: its lane needs the staged brief and session-id", rec.RunID)
 	}
 	return resumed, log, stop, rec.Backend, err
+}
+
+func (l *Loop) expectedQuotaPause(ctx context.Context, backend string, at time.Time) time.Duration {
+	if l != nil && l.cfg.Store != "" && backend != "" {
+		var windows map[string]time.Time
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var re error
+			windows, re = readBackendWindows(r, at)
+			return re
+		}); err == nil {
+			if until, ok := windows[backend]; ok && until.After(at) {
+				return until.Sub(at)
+			}
+		}
+	}
+	return PrePauseMinDuration
 }

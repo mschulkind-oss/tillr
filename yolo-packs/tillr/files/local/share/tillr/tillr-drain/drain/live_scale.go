@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/prepausecompact"
 	"github.com/mschulkind-oss/tillr-drain/internal/reopenramp"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
@@ -160,6 +161,7 @@ type scaleState struct {
 	aimd               *aimd.Controller
 	aimdLastEval       time.Time
 	aimdReadPSI        func() aimd.PSIReadings
+	prePauseCompactor  *prepausecompact.Compactor
 }
 
 const (
@@ -1211,7 +1213,7 @@ func (l *Loop) applyScalePauses(ctx context.Context) error {
 	defer s.Close()
 	now := l.cfg.Now()
 	timeout := l.pauseTimeoutSeconds()
-	var paused []string
+	var paused []Decision
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		paused = nil
 		if err := scalepause.EnsureSchema(tx); err != nil {
@@ -1260,7 +1262,7 @@ func (l *Loop) applyScalePauses(ctx context.Context) error {
 					if err := scalepause.Record(tx, w, pool, now); err != nil {
 						return err
 					}
-					paused = append(paused, w.RunID)
+					paused = append(paused, d)
 				}
 			}
 			if err := scalepause.ClearIntent(tx, pool); err != nil {
@@ -1272,8 +1274,9 @@ func (l *Loop) applyScalePauses(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range paused {
-		l.reportf("loop: scale pause requested for run %s\n", id)
+	for _, d := range paused {
+		l.reportf("loop: scale pause requested for run %s\n", d.RunRequest.RunID)
+		l.maybePrePauseCompactForDecision(ctx, d, PrePauseReasonScale, PrePauseMinDuration)
 	}
 	return nil
 }
@@ -1298,12 +1301,11 @@ func (l *Loop) scaleHold(ctx context.Context, d Decision, runID string) (bool, e
 		return false, err
 	}
 	l.scale.mu.Lock()
-	defer l.scale.mu.Unlock()
 	s, err := store.Open(ctx, l.cfg.Store, false)
 	if err != nil {
+		l.scale.mu.Unlock()
 		return false, err
 	}
-	defer s.Close()
 	held := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		target, bounded := l.scaleTarget(hold.Pool)
@@ -1317,9 +1319,12 @@ func (l *Loop) scaleHold(ctx context.Context, d Decision, runID string) (bool, e
 		}
 		return scalepause.Release(tx, runID)
 	})
+	s.Close()
+	l.scale.mu.Unlock()
 	if err != nil || !held {
 		return false, err
 	}
+	l.maybePrePauseCompactForDecision(ctx, d, PrePauseReasonScale, PrePauseMinDuration)
 	backend := ""
 	if d.RunRequest != nil {
 		backend = d.RunRequest.Backend
