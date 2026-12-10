@@ -1855,3 +1855,298 @@ func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, r
 	}
 	return releases, nil
 }
+
+type startupWorktreeCleanupStats struct {
+	RemovedTerminal  int
+	RemovedCleanIdle int
+	KeptActive       int
+	KeptDirty        int
+}
+
+// startupWorktreeSelfCleanup runs during loop startup reconciliation (after
+// dead-run reclamation so active/live runs are known). It sweeps
+// <lane-root>/<item>/worktree (skipping dot-prefixed directories such as
+// .rolling, .replay, .revert, .disable, .live, pool/desk lanes, and any
+// currently active/running item):
+//   - Terminal items (landed, closed, resolved-elsewhere, superseded, or absent
+//     from the store): removed via `git worktree remove --force` (fallback
+//     os.RemoveAll if already unregistered).
+//   - Non-active idle items (in-queue, blocked, etc.): checked with
+//     `git status --porcelain`; if git-clean, removed via `git worktree remove
+//     --force` (preserving branch refs / commit pins in .git). Dirty worktrees
+//     (or worktrees whose status cannot be checked) are left untouched so zero
+//     uncommitted WIP is lost.
+//   - Runs `git worktree prune` once at the end if any worktree was removed.
+func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeCleanupStats, error) {
+	var stats startupWorktreeCleanupStats
+	if l.nonLanding || l.cfg.LaneRoot == "" || l.cfg.Root == "" || l.cfg.Store == "" {
+		return stats, nil
+	}
+
+	l.endedLaneMu.Lock()
+	defer l.endedLaneMu.Unlock()
+
+	entries, err := os.ReadDir(l.cfg.LaneRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return stats, nil
+		}
+		return stats, err
+	}
+
+	type candidate struct {
+		itemID   string
+		worktree string
+	}
+	var candidates []candidate
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || drainmodel.IsPoolLaneName(entry.Name()) {
+			continue
+		}
+		wt := l.lanePath(entry.Name())
+		if info, statErr := os.Stat(wt); statErr != nil || !info.IsDir() {
+			continue
+		}
+		candidates = append(candidates, candidate{itemID: entry.Name(), worktree: wt})
+	}
+	if len(candidates) == 0 {
+		return stats, nil
+	}
+
+	inUse := map[string]bool{}
+	activeRunIDs := map[string]bool{}
+	l.mu.Lock()
+	for lane, n := range l.stagingLanes {
+		if n > 0 {
+			inUse[lane] = true
+		}
+	}
+	for id := range l.active {
+		activeRunIDs[id] = true
+	}
+	for id := range l.activeBrackets {
+		activeRunIDs[id] = true
+	}
+	for itemID, runID := range l.activeItems {
+		if runID != "" {
+			inUse[itemID] = true
+			activeRunIDs[runID] = true
+		}
+	}
+	for itemID, n := range l.stageLaunch.Stage.Items {
+		if n > 0 {
+			inUse[itemID] = true
+		}
+	}
+	for itemID, n := range l.stageLaunch.Launch.Items {
+		if n > 0 {
+			inUse[itemID] = true
+		}
+	}
+	for id := range l.stageLaunch.Stage.Runs {
+		activeRunIDs[id] = true
+	}
+	for id := range l.stageLaunch.Launch.Runs {
+		activeRunIDs[id] = true
+	}
+	for id := range l.examiningRuns {
+		activeRunIDs[id] = true
+	}
+	for itemID, n := range l.examiningItems {
+		if n > 0 {
+			inUse[itemID] = true
+		}
+	}
+	for id := range l.gateLand.Gate.Runs {
+		activeRunIDs[id] = true
+	}
+	for itemID, n := range l.gateLand.Gate.Items {
+		if n > 0 {
+			inUse[itemID] = true
+		}
+	}
+	for id := range l.gateLand.Land.Runs {
+		activeRunIDs[id] = true
+	}
+	for itemID, n := range l.gateLand.Land.Items {
+		if n > 0 {
+			inUse[itemID] = true
+		}
+	}
+	l.mu.Unlock()
+
+	for _, c := range candidates {
+		if l.hasLaneCondition(c.itemID, ReasonLaneChildren) || l.dirHasLiveChildProcess(l.laneDirPath(c.itemID)) {
+			inUse[c.itemID] = true
+		}
+	}
+
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return stats, err
+	}
+	terminalItems := map[string]bool{}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		leasedRunIDs := map[string]bool{}
+		rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var lane, runID string
+			if err := rows.Scan(&lane, &runID); err != nil {
+				rows.Close()
+				return err
+			}
+			inUse[lane] = true
+			if runID != "" {
+				leasedRunIDs[runID] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		for _, w := range works {
+			if !w.Done && !w.LaneReleased && w.Decision.LaneID != "" {
+				inUse[w.Decision.LaneID] = true
+			}
+			if !w.Done && w.Decision.ItemID != "" {
+				inUse[w.Decision.ItemID] = true
+			}
+			if !w.Done && w.Decision.RunRequest.RunID != "" {
+				activeRunIDs[w.Decision.RunRequest.RunID] = true
+			}
+		}
+
+		roRows, err := l.queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
+		if err != nil {
+			return err
+		}
+		for roRows.Next() {
+			var id, runID string
+			if err := roRows.Scan(&id, &runID); err != nil {
+				roRows.Close()
+				return err
+			}
+			inUse[id] = true
+			if runID != "" {
+				activeRunIDs[runID] = true
+			}
+		}
+		if err := roRows.Err(); err != nil {
+			roRows.Close()
+			return err
+		}
+		roRows.Close()
+
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		hasKind, _ := hasItemsKindColumn(r)
+
+		for _, c := range candidates {
+			if !inUse[c.itemID] {
+				live, liveErr := itemHasLiveOrInterruptedNode(r, c.itemID, leasedRunIDs, activeRunIDs)
+				if liveErr != nil {
+					return liveErr
+				}
+				if live {
+					inUse[c.itemID] = true
+				}
+			}
+			var state, kind string
+			var itemErr error
+			if hasKind {
+				itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, c.itemID).Scan(&state, &kind)
+			} else {
+				itemErr = l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, c.itemID).Scan(&state)
+			}
+			if errors.Is(itemErr, sql.ErrNoRows) {
+				terminalItems[c.itemID] = true
+				continue
+			}
+			if itemErr != nil {
+				return itemErr
+			}
+			if isTerminalItemState(declared.Parsed, kind, state) || isStaticTerminalState(state) {
+				terminalItems[c.itemID] = true
+			}
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		return stats, err
+	}
+
+	var sweepErr error
+	for _, c := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		if inUse[c.itemID] {
+			stats.KeptActive++
+			continue
+		}
+		if terminalItems[c.itemID] {
+			if rmErr := l.removeStartupWorktree(ctx, c.worktree); rmErr != nil {
+				sweepErr = errors.Join(sweepErr, fmt.Errorf("remove terminal worktree %s: %w", c.itemID, rmErr))
+				continue
+			}
+			stats.RemovedTerminal++
+			continue
+		}
+		status, statusErr := l.git(ctx, c.worktree, "--no-optional-locks", "status", "--porcelain")
+		if statusErr != nil || strings.TrimSpace(status) != "" {
+			stats.KeptDirty++
+			continue
+		}
+		if rmErr := l.removeStartupWorktree(ctx, c.worktree); rmErr != nil {
+			sweepErr = errors.Join(sweepErr, fmt.Errorf("remove clean idle worktree %s: %w", c.itemID, rmErr))
+			continue
+		}
+		stats.RemovedCleanIdle++
+	}
+
+	if stats.RemovedTerminal > 0 || stats.RemovedCleanIdle > 0 {
+		if pruneErr := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+			_, err := l.git(ctx, l.cfg.Root, "worktree", "prune")
+			return err
+		}); pruneErr != nil {
+			sweepErr = errors.Join(sweepErr, fmt.Errorf("git worktree prune: %w", pruneErr))
+		}
+	}
+
+	if l.cfg.Report != nil && (stats.RemovedTerminal > 0 || stats.RemovedCleanIdle > 0 || stats.KeptActive > 0 || stats.KeptDirty > 0) {
+		l.reportf("loop: startup worktree self-cleanup: removed %d terminal, %d clean idle (kept %d active, %d dirty)\n",
+			stats.RemovedTerminal, stats.RemovedCleanIdle, stats.KeptActive, stats.KeptDirty)
+	}
+	return stats, sweepErr
+}
+
+func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error {
+	if l.cfg.RemoveEndedDir != nil {
+		if err := l.cfg.RemoveEndedDir(worktree); err != nil {
+			return err
+		}
+	}
+	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+		if err := releaseAbandonedRegistration(ctx, l.cfg.Root, worktree); err != nil {
+			return err
+		}
+		if _, err := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); err != nil {
+			if rmErr := os.RemoveAll(worktree); rmErr != nil {
+				return fmt.Errorf("git worktree remove: %v; remove dir: %w", err, rmErr)
+			}
+		}
+		return nil
+	})
+}

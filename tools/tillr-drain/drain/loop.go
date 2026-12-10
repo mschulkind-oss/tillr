@@ -1250,6 +1250,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			}
 			_ = db.Close()
 		}
+		if _, sweepErr := l.startupWorktreeSelfCleanup(ctx); sweepErr != nil {
+			l.reportf("loop: startup worktree self-cleanup failed: %v\n", sweepErr)
+		}
 	}
 	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") {
 		if err := sweepStaleTmpDirs("/tmp"); err != nil {
