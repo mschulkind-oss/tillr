@@ -77,7 +77,7 @@ options:
   --durations DURATIONS
   --record RECORD       write measured top-level durations after success
   --events EVENTS       write Go test JSON events, including failed shards
-  --scratch SCRATCH     parent of private scratch; defaults to TMPDIR or YOLO_DURABLE_DIR
+  --scratch SCRATCH     parent of private scratch; defaults to Tier 1 (TILLR_EPHEMERAL_DIR / TMPDIR / /tmp, spilling to TILLR_SCRATCH_DIR)
   --timeout TIMEOUT     explicit Go test timeout; default disables Go's own deadline
   --shard-timeout SECONDS
                         maximum seconds without top-level test progress per shard (default 480)
@@ -362,43 +362,26 @@ func RunCLI(args []string) int {
 		}
 	}
 
-	parent := ""
-	if cfg.hasScratch {
-		parent = cfg.scratch
-	} else if v := os.Getenv("TMPDIR"); v != "" {
-		parent = v
-	} else if v := os.Getenv("YOLO_DURABLE_DIR"); v != "" {
-		parent = v
-	}
-	if parent == "" {
-		return usageError("set TMPDIR or YOLO_DURABLE_DIR, or pass --scratch (never defaults to /tmp)")
-	}
-
 	durations, err := LoadDurations(cfg.durations)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", err)
 		return 1
 	}
 
-	parentAbs, err := filepath.Abs(parent)
-	if err != nil {
-		parentAbs = parent
+	explicitRoot := ""
+	if cfg.hasScratch {
+		explicitRoot = cfg.scratch
 	}
-	if real, err := filepath.EvalSymlinks(parentAbs); err == nil {
-		parentAbs = real
-	}
-	if err := os.MkdirAll(parentAbs, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", err)
-		return 1
-	}
-	temporary, err := os.MkdirTemp(parentAbs, "go-shards-")
+	slot, err := AcquireShardSlot(explicitRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", err)
 		return 1
 	}
-	defer func() { _ = os.RemoveAll(temporary) }()
+	defer slot.Release()
+	temporary := slot.RunDir
 
 	var opts RunOptions
+	opts.slot = slot
 	if cfg.hasShardTimeout {
 		opts.ShardTimeout = cfg.shardTimeout
 	}

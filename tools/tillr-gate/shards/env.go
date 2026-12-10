@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 )
 
@@ -221,6 +222,9 @@ func SharedCacheDir(env map[string]string) string {
 	}
 	home, _ := os.UserHomeDir()
 	if runtime.GOOS == "darwin" {
+		if home == "" {
+			return ""
+		}
 		p := filepath.Join(home, "Library", "Caches", "go-build")
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
@@ -230,6 +234,9 @@ func SharedCacheDir(env map[string]string) string {
 	xdg := strings.TrimSpace(env["XDG_CACHE_HOME"])
 	base := xdg
 	if base == "" {
+		if home == "" {
+			return ""
+		}
 		base = filepath.Join(home, ".cache")
 	}
 	p := filepath.Join(base, "go-build")
@@ -257,10 +264,7 @@ func GlobalGitConfig(env map[string]string) ([][2]string, error) {
 	if env == nil {
 		env = EnvSliceToMap(os.Environ())
 	}
-	fallback := env["TMPDIR"]
-	if fallback == "" {
-		fallback = env["YOLO_DURABLE_DIR"]
-	}
+	fallback := storage.ResolveEphemeralDir(strings.TrimSpace(env["YOLO_DURABLE_DIR"]))
 	var fallbackAbs string
 	if fallback != "" {
 		if abs, err := filepath.Abs(fallback); err == nil {

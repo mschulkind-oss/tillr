@@ -22,6 +22,8 @@ import (
 	"sync"
 	"syscall"
 	"unicode"
+
+	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 )
 
 const (
@@ -314,10 +316,7 @@ func BuildEnv() map[string]string {
 		existing = append(existing, "-trimpath")
 	}
 	env["GOFLAGS"] = strings.Join(existing, " ")
-	durable := env["TMPDIR"]
-	if durable == "" {
-		durable = os.TempDir()
-	}
+	durable := storage.ResolveEphemeralDir(strings.TrimSpace(env["YOLO_DURABLE_DIR"]))
 	scratchRoot := filepath.Join(durable, ".go-affected-scratch")
 	return BypassGitShimEnv(env, SharedCacheDir(env), scratchRoot)
 }
@@ -1001,6 +1000,9 @@ func clearDirectoryContents(path string) {
 // AcquireInvocationScratch acquires an exclusive per-invocation scratch directory
 // using a locked slot pool so non-concurrent runs reuse slot-0 for Go test cache hits.
 func AcquireInvocationScratch(durable, scratchKey string) (string, func(), error) {
+	if durable == "" {
+		durable = storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")))
+	}
 	if durable == "" {
 		tmp, err := os.MkdirTemp("", "go-affected-scratch-")
 		if err != nil {

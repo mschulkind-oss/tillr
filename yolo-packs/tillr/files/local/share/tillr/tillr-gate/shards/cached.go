@@ -397,6 +397,24 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	rawEnvSnap := EnvSliceToMap(os.Environ())
 	baseEnv := BuildEnv()
 
+	slot := opts.slot
+	if slot == nil {
+		var serr error
+		slot, serr = AcquireShardSlot(opts.DurableDir)
+		if serr != nil {
+			return nil, serr
+		}
+		defer slot.Release()
+		opts.slot = slot
+	}
+	if !hasHostGoCache(baseEnv) {
+		baseEnv["GOCACHE"] = slot.GoCacheDir
+	}
+	baseEnv["GOTMPDIR"] = slot.GoTmpDir
+	if strings.TrimSpace(baseEnv["HOME"]) == "" {
+		baseEnv["HOME"] = slot.HomeDir
+	}
+
 	cmd := exec.Command("go", "list", "-json", "./...")
 	cmd.Dir = module
 	cmd.Env = EnvMapToSlice(baseEnv)
@@ -445,16 +463,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	if err != nil {
 		return nil, err
 	}
-	durable := opts.DurableDir
-	if durable == "" {
-		if v := rawEnvSnap["TMPDIR"]; v != "" {
-			durable = v
-		} else if scratch != "" {
-			durable = scratch
-		} else {
-			durable = os.TempDir()
-		}
-	}
+	durable := slot.Root
 
 	repoRoot := LocateRepoRoot(module, false, true)
 	var edges map[string]Edge
@@ -760,10 +769,8 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 		sort.Strings(shardedIPs)
 		if len(shardedIPs) > 0 {
-			binCacheRoot, bcErr := os.MkdirTemp(durable, ".go-shards-bin-*")
-			if bcErr == nil {
-				defer os.RemoveAll(binCacheRoot)
-			}
+			binCacheRoot := slot.BinDir
+			bcErr := os.MkdirAll(binCacheRoot, 0o755)
 			compileWorkers := maxWorkers
 			if len(shardedIPs) < compileWorkers {
 				compileWorkers = len(shardedIPs)
@@ -817,28 +824,18 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 	var binCacheDir string
 	if len(jobs) > 0 {
-		if dir, berr := os.MkdirTemp(durable, ".go-bin-cache-*"); berr == nil {
-			binCacheDir = dir
-			defer os.RemoveAll(binCacheDir)
+		if os.MkdirAll(slot.BinCacheDir, 0o755) == nil {
+			binCacheDir = slot.BinCacheDir
 		}
 	}
-	linkCacheRoot, lcErr := os.MkdirTemp(durable, ".go-link-cache-*")
-	if lcErr == nil {
-		defer os.RemoveAll(linkCacheRoot)
-	}
 	pkgLinkCacheDirs := make(map[string]string)
-	if lcErr == nil {
-		pkgSeq := 0
-		for ip, n := range plannedGroups {
-			if n > 1 {
-				if _, precompiled := compiledPkgs[ip]; precompiled {
-					continue
-				}
-				dir := filepath.Join(linkCacheRoot, fmt.Sprintf("pkg-%d", pkgSeq))
-				pkgSeq++
-				if os.MkdirAll(dir, 0o755) == nil {
-					pkgLinkCacheDirs[ip] = dir
-				}
+	for ip, n := range plannedGroups {
+		if n > 1 {
+			if _, precompiled := compiledPkgs[ip]; precompiled {
+				continue
+			}
+			if dir, lerr := slot.PackageLinkCacheDir(ip); lerr == nil {
+				pkgLinkCacheDirs[ip] = dir
 			}
 		}
 	}

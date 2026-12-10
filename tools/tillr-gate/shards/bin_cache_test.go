@@ -51,6 +51,9 @@ func TestRunCachedSharesAndCleansBinCacheDir(t *testing.T) {
 		if !info.IsDir() {
 			return nil, "", fmt.Errorf("opts.binCacheDir %s is not a directory", opts.binCacheDir)
 		}
+		if err := os.WriteFile(filepath.Join(opts.binCacheDir, "marker-"+filepath.Base(pkg)), []byte("ok"), 0o644); err != nil {
+			return nil, "", fmt.Errorf("write marker in opts.binCacheDir: %w", err)
+		}
 		mu.Lock()
 		seen = append(seen, opts.binCacheDir)
 		mu.Unlock()
@@ -70,11 +73,11 @@ func TestRunCachedSharesAndCleansBinCacheDir(t *testing.T) {
 	if seen[0] != seen[1] {
 		t.Fatalf("expected shared binCacheDir across jobs, got %q and %q", seen[0], seen[1])
 	}
-	if filepath.Dir(seen[0]) != durable || !strings.HasPrefix(filepath.Base(seen[0]), ".go-bin-cache-") {
+	if !strings.HasPrefix(seen[0], durable+string(filepath.Separator)) || filepath.Base(seen[0]) != "go-bin-cache" {
 		t.Fatalf("unexpected binCacheDir path %q under durable %q", seen[0], durable)
 	}
-	if _, err := os.Stat(seen[0]); !os.IsNotExist(err) {
-		t.Fatalf("expected binCacheDir %q to be cleaned up after RunCached, stat err=%v", seen[0], err)
+	if entries, err := os.ReadDir(seen[0]); err != nil || len(entries) != 0 {
+		t.Fatalf("expected binCacheDir %q contents to be cleaned up after RunCached, entries=%v err=%v", seen[0], entries, err)
 	}
 }
 

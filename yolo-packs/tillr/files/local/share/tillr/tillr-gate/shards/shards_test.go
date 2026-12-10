@@ -171,16 +171,34 @@ func TestParseArgsFlagsBeforeAndAfterModule(t *testing.T) {
 	}
 }
 
-func TestRunCLIRefusesMissingScratch(t *testing.T) {
+func TestRunCLIUsesTier1ScratchWhenUnset(t *testing.T) {
+	root := t.TempDir()
+	tier1 := filepath.Join(root, "tier1")
+	mod := filepath.Join(root, "mod")
+	if err := os.MkdirAll(tier1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/t1unset\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte("package t1unset\nimport \"testing\"\nfunc TestOne(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("TMPDIR", "")
 	t.Setenv("YOLO_DURABLE_DIR", "")
-	durPath := filepath.Join(t.TempDir(), "durations.json")
+	t.Setenv("TILLR_EPHEMERAL_DIR", tier1)
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+	durPath := filepath.Join(root, "durations.json")
 	if err := os.WriteFile(durPath, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code := RunCLI([]string{"--durations", durPath, "tools/tillr"})
-	if code != 2 {
-		t.Fatalf("expected exit 2, got %d", code)
+	code := RunCLI([]string{"--durations", durPath, mod})
+	if code != 0 {
+		t.Fatalf("expected exit 0 with Tier-1 default scratch, got %d", code)
 	}
 }
 
@@ -339,20 +357,38 @@ func TestComputeEdgeDigestReadTests(t *testing.T) {
 	}
 }
 
-func TestRunCLIRefusesMissingScratchCode2AndMessage(t *testing.T) {
-	durPath := filepath.Join(t.TempDir(), "durations.json")
+func TestRunCLIDefaultsToTier1WithoutTmpdirOrDurableDir(t *testing.T) {
+	root := t.TempDir()
+	mod := filepath.Join(root, "mod")
+	tier1 := filepath.Join(root, "tier1")
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(tier1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/tier1cli\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte("package tier1cli\nimport \"testing\"\nfunc TestOne(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	durPath := filepath.Join(root, "durations.json")
 	if err := os.WriteFile(durPath, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, stderr := runCLIInSubprocess(t, []string{"--durations", durPath, "tools/tillr"}, map[string]string{
-		"TMPDIR":           "",
-		"YOLO_DURABLE_DIR": "",
+	code, stdout, stderr := runCLIInSubprocess(t, []string{"--durations", durPath, mod}, map[string]string{
+		"TMPDIR":                     "",
+		"YOLO_DURABLE_DIR":           "",
+		"TILLR_EPHEMERAL_DIR":        tier1,
+		"TILLR_TIER1_MIN_FREE_BYTES": "1",
+		"TILLR_TIER1_MIN_FREE_PCT":   "0",
 	}, "")
-	if code != 2 {
-		t.Fatalf("expected exit 2, got %d (stderr=%s)", code, stderr)
+	if code != 0 {
+		t.Fatalf("expected exit 0 using Tier 1 without TMPDIR/YOLO_DURABLE_DIR, got %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stderr, "never defaults to /tmp") {
-		t.Fatalf("expected missing scratch refusal message, got %q", stderr)
+	if _, err := os.Stat(filepath.Join(tier1, shardSlotsDirName, "slot-0")); err != nil {
+		t.Fatalf("expected Tier-1 slot-0 to be created under %s: %v", tier1, err)
 	}
 }
 

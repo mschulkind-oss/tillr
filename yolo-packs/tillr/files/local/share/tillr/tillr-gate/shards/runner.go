@@ -391,6 +391,7 @@ type RunOptions struct {
 	PollInterval     time.Duration
 	linkCacheDir     string
 	binCacheDir      string
+	slot             *ShardSlot
 	cancelCh         <-chan struct{}
 	onMaybePublish   func(*ProgressTracker)
 	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
@@ -873,6 +874,19 @@ type evidencePackage struct {
 // RunUncached compiles each test package once, discovers tests, and runs shards concurrently.
 func RunUncached(module string, count int, durations map[string]map[string]float64, scratch, timeout string, opts RunOptions) ([]TestEvent, error) {
 	opts = opts.normalized()
+	slot := opts.slot
+	if scratch == "" {
+		if slot == nil {
+			var serr error
+			slot, serr = AcquireShardSlot(opts.DurableDir)
+			if serr != nil {
+				return nil, serr
+			}
+			defer slot.Release()
+			opts.slot = slot
+		}
+		scratch = slot.RunDir
+	}
 	var progress *ProgressTracker
 	if opts.ProgressFile != "" {
 		if math.IsNaN(opts.ProgressInterval) || math.IsInf(opts.ProgressInterval, 0) || opts.ProgressInterval <= 0 {
@@ -984,6 +998,17 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 					binary := filepath.Join(scratch, fmt.Sprintf("package-%d.test", number))
 					buildCmd := exec.Command("go", "test", "-c", "-o", binary, "-ldflags=-s -w", pkg.ImportPath)
 					buildCmd.Dir = module
+					if slot != nil {
+						buildEnv := EnvSliceToMap(os.Environ())
+						buildEnv["GOTMPDIR"] = slot.GoTmpDir
+						if !hasHostGoCache(buildEnv) {
+							buildEnv["GOCACHE"] = slot.GoCacheDir
+						}
+						if strings.TrimSpace(buildEnv["HOME"]) == "" {
+							buildEnv["HOME"] = slot.HomeDir
+						}
+						buildCmd.Env = EnvMapToSlice(buildEnv)
+					}
 					if bOut, bErr := buildCmd.CombinedOutput(); bErr != nil {
 						pkgErrs[number] = fmt.Errorf("go test -c %s: %w: %s", pkg.ImportPath, bErr, strings.TrimSpace(string(bOut)))
 						continue
