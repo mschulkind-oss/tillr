@@ -156,6 +156,11 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 				} else if absorb, err = l.proveRewrite(ctx, h.Lost, tip); err != nil {
 					return h, err
 				}
+				if !absorb.Proved() {
+					if _, err := l.absorbRoutineDivergence(ctx, s, h.Lost, tip, absorb); err != nil {
+						return h, err
+					}
+				}
 				acceptedTip := h.Lost
 				if !absorb.Proved() && known != nil {
 					// The tip may have advanced since the replay released land.lock.
@@ -275,22 +280,59 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 }
 
 func (l *Loop) holdRewrite(ctx context.Context, c Candidate, h trunkHistory) error {
+	// Check in a read transaction first so repeated identical trunk-rewritten
+	// holds do not open a writer transaction or flood WAL/logs.
+	sr, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var alreadyHeld bool
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		if err := refuseTerminalItem(r, c.ItemID, "trunk-rewritten"); err != nil {
+			return err
+		}
+		same, _, err := latestHoldMatches(r, c.ItemID, rewriteReason(r, h))
+		if err != nil {
+			return err
+		}
+		alreadyHeld = same
+		return nil
+	})
+	sr.Close()
+	if err != nil {
+		return err
+	}
+	if alreadyHeld {
+		return errTrunkRewritten
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
+	wrote := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "trunk-rewritten"); err != nil {
 			return err
 		}
-		d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: rewriteReason(tx.Reader(), h), PassID: c.TickID}
+		reason := rewriteReason(tx.Reader(), h)
+		same, _, err := latestHoldMatches(tx.Reader(), c.ItemID, reason)
+		if err != nil {
+			return err
+		}
+		if same {
+			return nil
+		}
+		d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: reason, PassID: c.TickID}
 		identifyDecision(&d)
+		wrote = true
 		return recordDirtyDecision(tx, d, l.cfg.Now().UTC())
 	})
 	if err != nil {
 		return err
 	}
-	l.reportf("loop: holding %s (%s); restore the trunk's history\n", c.ItemID, h.Reason())
+	if wrote {
+		l.reportf("loop: holding %s (%s); restore the trunk's history\n", c.ItemID, h.Reason())
+	}
 	return errTrunkRewritten
 }

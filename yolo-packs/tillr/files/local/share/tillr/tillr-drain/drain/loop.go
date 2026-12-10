@@ -2033,6 +2033,13 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	for _, d := range holds {
 		if strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") || strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") || strings.HasPrefix(d.Reason, ReasonRedCap+": ") {
 			result.Detail = held
+			if strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") && len(leases) == 0 {
+				if l.idleWait.detail != held {
+					l.reportf("loop: holding for trunk rewrite: %s; waiting for trunk or store change%s\n", held, l.profileStatusSuffix())
+				}
+				l.idleWait.detail = held
+				l.setIdleState(l.captureIdleState(ctx, holds, at))
+			}
 			return l.waitForTrigger(ctx, leases, at, result)
 		}
 	}

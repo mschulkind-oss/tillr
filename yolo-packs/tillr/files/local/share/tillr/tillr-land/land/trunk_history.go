@@ -1,6 +1,7 @@
 package land
 
 import (
+	"bufio"
 	"database/sql"
 	"errors"
 	"os/exec"
@@ -21,6 +22,81 @@ type historySnapshot struct {
 	history    trunkHistory
 }
 
+// landedHistory holds the landed commit SHAs and recorded rewrite aliases read
+// during preparation, used to distinguish routine trunk divergence (where no
+// landed candidate is lost) from a genuine rewrite that dropped a landing.
+type landedHistory struct {
+	landed   map[string]bool
+	rewrites map[string]string
+}
+
+func readLandedHistory(r *store.Reader) (landedHistory, error) {
+	lh := landedHistory{
+		landed:   map[string]bool{},
+		rewrites: map[string]string{},
+	}
+	var hasLandings bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&hasLandings); err != nil {
+		return lh, Internalf("checking landings schema: %v", err)
+	}
+	if hasLandings {
+		rows, err := r.Query(`SELECT trunk_after FROM landings WHERE result = ? AND trunk_after != ''`, ResultLanded)
+		if err != nil {
+			return lh, Internalf("reading landed trunk tips: %v", err)
+		}
+		for rows.Next() {
+			var sha string
+			if err := rows.Scan(&sha); err != nil {
+				rows.Close()
+				return lh, Internalf("scanning landed trunk tip: %v", err)
+			}
+			lh.landed[sha] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return lh, Internalf("iterating landed trunk tips: %v", err)
+		}
+		rows.Close()
+	}
+	hasRewrites, err := hasTrunkRewrites(r)
+	if err != nil {
+		return lh, err
+	}
+	if hasRewrites {
+		rows, err := r.Query(`SELECT old_sha, new_sha FROM trunk_rewrites`)
+		if err != nil {
+			return lh, Internalf("reading trunk rewrites: %v", err)
+		}
+		for rows.Next() {
+			var oldSHA, newSHA string
+			if err := rows.Scan(&oldSHA, &newSHA); err != nil {
+				rows.Close()
+				return lh, Internalf("scanning trunk rewrite: %v", err)
+			}
+			lh.rewrites[oldSHA] = newSHA
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return lh, Internalf("iterating trunk rewrites: %v", err)
+		}
+		rows.Close()
+	}
+	return lh, nil
+}
+
+func (lh landedHistory) resolveRewrite(sha string) string {
+	seen := map[string]bool{}
+	cur := sha
+	for {
+		next, ok := lh.rewrites[cur]
+		if !ok || next == "" || next == cur || seen[next] {
+			return cur
+		}
+		seen[cur] = true
+		cur = next
+	}
+}
+
 func readHistory(r rowQueryer) (historySnapshot, error) {
 	snapshot := historySnapshot{}
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='trunk_history')`).Scan(&snapshot.table); err != nil {
@@ -36,26 +112,36 @@ func readHistory(r rowQueryer) (historySnapshot, error) {
 	return snapshot, nil
 }
 
-func (t *Trunk) prepareHistory(snapshot historySnapshot, expected, tip string) (*trunkHistory, bool, error) {
+func (t *Trunk) prepareHistory(snapshot historySnapshot, expected, baseSHA, tip string, lh landedHistory) (*trunkHistory, bool, error) {
 	h := snapshot.history
+	checkTip := func(old string, stored bool) (bool, error) {
+		if old == "" {
+			return true, nil
+		}
+		if stored {
+			if err := t.storedTipExists(old, "observed"); err != nil {
+				return false, err
+			}
+		} else if err := t.HasCommit(old); err != nil {
+			return false, err
+		}
+		ancestor, err := t.historyAncestor(old, tip)
+		if err != nil || ancestor {
+			return ancestor, err
+		}
+		return t.cleanDivergence(old, tip, lh)
+	}
 	if h.lost == "" {
-		for _, old := range []string{h.observed, expected} {
-			if old == "" {
-				continue
-			}
-			if old == h.observed {
-				if err := t.storedTipExists(old, "observed"); err != nil {
-					return nil, false, err
-				}
-			} else if err := t.HasCommit(old); err != nil {
-				return nil, false, err
-			}
-			ancestor, err := t.historyAncestor(old, tip)
+		for _, item := range []struct {
+			sha    string
+			stored bool
+		}{{h.observed, true}, {expected, false}} {
+			ok, err := checkTip(item.sha, item.stored)
 			if err != nil {
 				return nil, false, err
 			}
-			if !ancestor {
-				h.lost = old
+			if !ok {
+				h.lost = item.sha
 				break
 			}
 		}
@@ -70,17 +156,49 @@ func (t *Trunk) prepareHistory(snapshot historySnapshot, expected, tip string) (
 		}
 		if ancestor {
 			h.lost = ""
+		} else {
+			clean, err := t.cleanDivergence(h.lost, tip, lh)
+			if err != nil {
+				return nil, false, err
+			}
+			if clean {
+				h.lost = ""
+			}
 		}
 	}
 	// Restoring an older durable hold does not waive this request's later
 	// observation. A waiter may have seen more history than the held row.
 	if h.lost == "" && expected != "" {
-		ancestor, err := t.historyAncestor(expected, tip)
+		ok, err := checkTip(expected, false)
 		if err != nil {
 			return nil, false, err
 		}
-		if !ancestor {
+		if !ok {
 			h.lost = expected
+		}
+	}
+	// Never block a brand-new candidate whose base_sha is already an ancestor of
+	// current HEAD on a diverged lineage (not an ancestor of the stale tip) when
+	// no landed candidate was lost.
+	if h.lost != "" && baseSHA != "" && (expected == "" || expected != h.lost) {
+		baseOnTip, err := t.historyAncestor(baseSHA, tip)
+		if err != nil {
+			return nil, false, err
+		}
+		if baseOnTip {
+			baseOnLost, err := t.historyAncestor(baseSHA, h.lost)
+			if err != nil {
+				return nil, false, err
+			}
+			if !baseOnLost {
+				lostLanded, err := t.hasLostLanding(h.lost, tip, lh)
+				if err != nil {
+					return nil, false, err
+				}
+				if !lostLanded {
+					h.lost = ""
+				}
+			}
 		}
 	}
 	h.observed = tip
@@ -89,6 +207,153 @@ func (t *Trunk) prepareHistory(snapshot historySnapshot, expected, tip string) (
 		return nil, rewritten, nil
 	}
 	return &h, rewritten, nil
+}
+
+// cleanDivergence reports whether old -> tip is a routine trunk divergence
+// (such as git pull --rebase or CI [skip ci] commits) where no landed candidate
+// is lost. Strict rewinds (where tip is an ancestor of old) and unrelated
+// histories return false.
+func (t *Trunk) cleanDivergence(old, tip string, lh landedHistory) (bool, error) {
+	if _, same, err := t.IdentityRewrite(old, tip); err != nil {
+		return false, err
+	} else if same {
+		return true, nil
+	}
+	base, ok, err := t.historyMergeBase(old, tip)
+	if err != nil || !ok || base == "" {
+		return false, err
+	}
+	// Strict rewind (git reset --hard <earlier>): tip did not advance past base.
+	if base == tip {
+		return false, nil
+	}
+	lostLanded, err := t.hasLostLandingInSpan(base, old, tip, lh)
+	if err != nil {
+		return false, err
+	}
+	return !lostLanded, nil
+}
+
+func (t *Trunk) hasLostLanding(old, tip string, lh landedHistory) (bool, error) {
+	base, ok, err := t.historyMergeBase(old, tip)
+	if err != nil {
+		return true, err
+	}
+	if !ok || base == "" {
+		return len(lh.landed) > 0, nil
+	}
+	return t.hasLostLandingInSpan(base, old, tip, lh)
+}
+
+func (t *Trunk) hasLostLandingInSpan(base, old, tip string, lh landedHistory) (bool, error) {
+	if len(lh.landed) == 0 {
+		return false, nil
+	}
+	listed, err := t.git("rev-list", "--reverse", base+".."+old)
+	if err != nil {
+		return true, err
+	}
+	var landedInSpan []string
+	for _, sha := range strings.Fields(listed) {
+		if lh.landed[sha] {
+			landedInSpan = append(landedInSpan, sha)
+		}
+	}
+	if len(landedInSpan) == 0 {
+		return false, nil
+	}
+	var unmatched []string
+	for _, sha := range landedInSpan {
+		if resolved := lh.resolveRewrite(sha); resolved != sha {
+			onTip, err := t.historyAncestor(resolved, tip)
+			if err != nil {
+				return true, err
+			}
+			if onTip {
+				continue
+			}
+		}
+		unmatched = append(unmatched, sha)
+	}
+	if len(unmatched) == 0 {
+		return false, nil
+	}
+	_, oldIDs, err := t.spanPatchIDs(base + ".." + old)
+	if err != nil {
+		return true, err
+	}
+	newCommits, newIDs, err := t.spanPatchIDs(base + ".." + tip)
+	if err != nil {
+		return true, err
+	}
+	used := map[string]bool{}
+	for _, sha := range unmatched {
+		id := oldIDs[sha]
+		if id == "" {
+			return true, nil
+		}
+		matched := false
+		for _, c := range newCommits {
+			if !used[c] && newIDs[c] == id {
+				used[c] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *Trunk) historyMergeBase(a, b string) (string, bool, error) {
+	out, stderr, err := t.runGit(nil, "merge-base", a, b)
+	if t.ctx != nil && t.ctx.Err() != nil {
+		return "", false, t.ctx.Err()
+	}
+	if err == nil {
+		return strings.TrimSpace(out), true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", false, nil
+	}
+	return "", false, Externalf("finding trunk merge-base: %s", failureText(stderr, err))
+}
+
+func (t *Trunk) spanPatchIDs(span string) ([]string, map[string]string, error) {
+	listed, err := t.git("rev-list", "--reverse", span)
+	if err != nil {
+		return nil, nil, err
+	}
+	commits := strings.Fields(listed)
+	if len(commits) == 0 {
+		return nil, map[string]string{}, nil
+	}
+	patches, stderr, err := t.runGit(nil, "log", "-p", "--reverse", "--format=%H", span)
+	if t.ctx != nil && t.ctx.Err() != nil {
+		return nil, nil, t.ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, Externalf("reading patches for %s: %s", span, failureText(stderr, err))
+	}
+	out, stderr, err := t.runGitStdin(t.repo, []byte(patches), nil, "patch-id", "--stable")
+	if t.ctx != nil && t.ctx.Err() != nil {
+		return nil, nil, t.ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, Externalf("computing patch-ids for %s: %s", span, failureText(stderr, err))
+	}
+	byCommit := make(map[string]string, len(commits))
+	scanner := bufio.NewScanner(strings.NewReader(out))
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) >= 2 {
+			byCommit[fields[1]] = fields[0]
+		}
+	}
+	return commits, byCommit, nil
 }
 
 // storedTipExists refuses a trunk tip the store recorded and the repository no longer has.

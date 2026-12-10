@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -328,5 +329,128 @@ func TestForkDeliveryTrunkRewrittenHoldsFaultWithoutObservingMainTrunkHistory(t 
 
 	if err := exec.Command("git", "-C", f.root, "show-ref", "--verify", "--quiet", lostTrunkRef).Run(); err == nil {
 		t.Fatalf("%s was pinned for fork-delivery ReasonTrunkRewritten", lostTrunkRef)
+	}
+}
+
+func TestObservedTipAutoReanchorsOnCISkipDivergence(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='blocked'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+
+	// Land a candidate and then add a CI [skip ci] commit on top.
+	landed := ownerCommit(t, f.root, "landed.txt")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return recordFixtureLanding(tx, "item-landed", "run-landed", landed, 1)
+	})
+	writeForkFile(t, filepath.Join(f.root, "ci-meta.txt"), "ci run 1\n")
+	runGit(t, f.root, "add", "ci-meta.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: update metadata [skip ci]")
+	if _, err := l.observeTrunk(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Main diverges cleanly: upstream commit + landed commit rebased, while the
+	// non-landed [skip ci] commit is replaced/dropped.
+	runGit(t, f.root, "reset", "-q", "--hard", base)
+	ownerCommit(t, f.root, "upstream.txt")
+	runGit(t, f.root, "cherry-pick", landed)
+	newTip := runGit(t, f.root, "rev-parse", "HEAD")
+
+	h, err := l.observeTrunk(context.Background(), "")
+	if err != nil {
+		t.Fatalf("observeTrunk after CI [skip ci] divergence: %v", err)
+	}
+	if h.Lost != "" || h.Observed != newTip {
+		t.Fatalf("trunk_history = %+v, want Observed=%s Lost=\"\"", h, newTip)
+	}
+}
+
+type countingStageWrapper struct {
+	inner Stager
+	calls int
+}
+
+func (c *countingStageWrapper) Stage(ctx context.Context, spec StageSpec) error {
+	c.calls++
+	return c.inner.Stage(ctx, spec)
+}
+
+func TestTrunkRewrittenPreStageHoldPreventsStagingAndDeduplicatesEvents(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	stager := &countingStageWrapper{inner: &itemContentStager{}}
+	l.cfg.Stage = stager
+	l.cfg.ExitWhenDrained = false
+	l.cfg.StorePollInterval = time.Millisecond
+
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	lost := ownerCommit(t, f.root, "owner.txt")
+	if _, err := l.observeTrunk(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Genuine rewind: drop lost commit while item-a is in-queue (not yet staged).
+	runGit(t, f.root, "reset", "-q", "--hard", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='in-queue',allowed_paths='["candidate.txt"]' WHERE item_id='item-a'`)
+		return err
+	})
+
+	// Run multiple passes while trunk is rewritten.
+	var result LoopResult
+	for i := 0; i < 3; i++ {
+		if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
+			t.Fatalf("pass %d: stop=%q err=%v", i+1, stop, err)
+		}
+	}
+
+	// Pre-stage check: zero worktrees staged and zero workers dispatched.
+	if stager.calls != 0 || result.Dispatched != 0 {
+		t.Fatalf("pre-stage trunk-rewritten did not prevent staging: stageCalls=%d dispatched=%d", stager.calls, result.Dispatched)
+	}
+
+	// Anti-spin: loop entered idleState so subsequent passes do not spin.
+	if l.idleState == nil {
+		t.Fatal("loop did not enter idleState while held on trunk-rewritten")
+	}
+
+	// Deduplication: exactly 1 hold row in dispatches and 1 dispatch event in events.
+	r := openFixture(t, f.storePath)
+	defer r.Close()
+	if err := r.ReadTx(context.Background(), func(tx *store.Reader) error {
+		var dispatchCount int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM dispatches WHERE item_id='item-a' AND action=?`, ActionHold).Scan(&dispatchCount); err != nil {
+			return err
+		}
+		if dispatchCount != 1 {
+			t.Fatalf("dispatches hold rows = %d, want 1", dispatchCount)
+		}
+		var reason string
+		if err := tx.QueryRow(`SELECT reason FROM dispatches WHERE item_id='item-a' ORDER BY dispatched_at DESC LIMIT 1`).Scan(&reason); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(reason, ReasonTrunkRewritten+": "+lost+" -> "+base) {
+			t.Fatalf("hold reason = %q, want prefix %q", reason, ReasonTrunkRewritten+": "+lost+" -> "+base)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restoring trunk wakes idleState and allows staging/dispatch.
+	runGit(t, f.root, "reset", "-q", "--hard", lost)
+	if l.idleUnchanged(context.Background(), l.cfg.Now().UTC()) {
+		t.Fatal("idleUnchanged stayed true after trunk was restored")
+	}
+	if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
+		t.Fatalf("pass after restore: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+	if stager.calls != 1 || result.Dispatched != 1 {
+		t.Fatalf("after trunk restore: stageCalls=%d dispatched=%d, want 1/1", stager.calls, result.Dispatched)
 	}
 }

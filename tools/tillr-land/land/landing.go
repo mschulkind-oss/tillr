@@ -641,6 +641,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 	}
 	notLandable, markerRecorded := false, false
 	var blast statepartition.BlastRadius
+	var lh landedHistory
 	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
 		if notLandable, err = itemNotLandable(r, req.ItemID); err != nil {
@@ -661,6 +662,10 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 		if req.ObservedTrunk != "" && !isPatchRef {
 			p.historyBefore, err = readHistory(r)
+			if err != nil {
+				return err
+			}
+			lh, err = readLandedHistory(r)
 			if err != nil {
 				return err
 			}
@@ -739,7 +744,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		} else {
 			p.observationRef, p.observationTip = req.BaseRef, trunkBefore
 			var rewritten bool
-			p.history, rewritten, err = t.prepareHistory(p.historyBefore, req.ObservedTrunk, p.observationTip)
+			p.history, rewritten, err = t.prepareHistory(p.historyBefore, req.ObservedTrunk, req.BaseSHA, p.observationTip, lh)
 			if err != nil {
 				return p, err
 			}

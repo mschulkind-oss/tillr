@@ -1662,38 +1662,119 @@ func persistentHold(d Decision) bool {
 		d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed
 }
 
+type holdWrite struct {
+	itemID   string
+	reason   string
+	checkDup bool
+	write    func(*store.Tx) error
+}
+
 // holdWriter returns nil for report-only holds. Persistent holds recheck their
 // definition and input version at the write, just as a single hold would.
-func holdWriter(p plannedApplication, at time.Time) func(*store.Tx) error {
+func holdWriter(p plannedApplication, at time.Time) *holdWrite {
 	d := p.decision
 	if !persistentHold(d) {
 		return nil
 	}
-	return func(tx *store.Tx) error {
-		current, err := currentDefinition(tx.Reader(), p)
-		if err != nil || !current {
-			return err
-		}
-		if d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed {
-			declared, err := definition.ForReader(tx.Reader())
-			if err != nil || !holdEnabled(declared.Parsed, d.Reason) {
+	return &holdWrite{
+		itemID:   d.ItemID,
+		reason:   d.Reason,
+		checkDup: !writesOwnerConflict(d),
+		write: func(tx *store.Tx) error {
+			current, err := currentDefinition(tx.Reader(), p)
+			if err != nil || !current {
 				return err
 			}
-		}
-		version, err := inputVersion(tx.Reader(), d)
-		if err != nil || version != p.version {
-			return err
-		}
-		if writesOwnerConflict(d) {
-			return item.RecordConflict(tx, *d.BlockConflict, at)
-		}
-		return recordDirtyDecision(tx, d, at)
+			if d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed {
+				declared, err := definition.ForReader(tx.Reader())
+				if err != nil || !holdEnabled(declared.Parsed, d.Reason) {
+					return err
+				}
+			}
+			version, err := inputVersion(tx.Reader(), d)
+			if err != nil || version != p.version {
+				return err
+			}
+			if writesOwnerConflict(d) {
+				return item.RecordConflict(tx, *d.BlockConflict, at)
+			}
+			return recordDirtyDecision(tx, d, at)
+		},
+	}
+}
+
+// preStageTrunkRewriteHoldWrite persists a pre-stage trunk-rewritten hold
+// without comparing against the original dispatch inputVersion (which hashes
+// different columns for ActionDispatch vs ActionHold).
+func preStageTrunkRewriteHoldWrite(p plannedApplication, at time.Time) *holdWrite {
+	d := p.decision
+	return &holdWrite{
+		itemID:   d.ItemID,
+		reason:   d.Reason,
+		checkDup: true,
+		write: func(tx *store.Tx) error {
+			current, err := currentDefinition(tx.Reader(), p)
+			if err != nil || !current {
+				return err
+			}
+			if err := refuseTerminalItem(tx.Reader(), d.ItemID, ReasonTrunkRewritten); err != nil {
+				if asItemTerminal(err) != nil {
+					return nil
+				}
+				return err
+			}
+			return recordDirtyDecision(tx, d, at)
+		},
 	}
 }
 
 // writeHolds commits a pass's persistent holds together, or none on error.
-func (l *Loop) writeHolds(ctx context.Context, writes []func(*store.Tx) error) error {
+// Identical holds already recorded as the latest dispatch for their item are
+// filtered out in a read transaction first so held passes do not open a SQLite
+// writer or flood WAL events.
+func (l *Loop) writeHolds(ctx context.Context, writes []*holdWrite) error {
 	if len(writes) == 0 {
+		return nil
+	}
+	pending := writes
+	hasDupCheck := false
+	for _, w := range writes {
+		if w != nil && w.checkDup {
+			hasDupCheck = true
+			break
+		}
+	}
+	if hasDupCheck && l.cfg.Store != "" {
+		sr, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return err
+		}
+		filtered := make([]*holdWrite, 0, len(writes))
+		err = sr.ReadTx(ctx, func(r *store.Reader) error {
+			for _, w := range writes {
+				if w == nil {
+					continue
+				}
+				if w.checkDup {
+					same, _, err := latestHoldMatches(r, w.itemID, w.reason)
+					if err != nil {
+						return err
+					}
+					if same {
+						continue
+					}
+				}
+				filtered = append(filtered, w)
+			}
+			return nil
+		})
+		sr.Close()
+		if err != nil {
+			return err
+		}
+		pending = filtered
+	}
+	if len(pending) == 0 {
 		return nil
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
@@ -1702,8 +1783,11 @@ func (l *Loop) writeHolds(ctx context.Context, writes []func(*store.Tx) error) e
 	}
 	defer s.Close()
 	return l.writeTx(ctx, s, func(tx *store.Tx) error {
-		for _, write := range writes {
-			if err := write(tx); err != nil {
+		for _, w := range pending {
+			if w == nil {
+				continue
+			}
+			if err := w.write(tx); err != nil {
 				return err
 			}
 		}
@@ -1938,7 +2022,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	}
 	if p.decision.Action == ActionHold {
 		if write := holdWriter(p, at); write != nil {
-			if err := l.writeHolds(ctx, []func(*store.Tx) error{write}); err != nil {
+			if err := l.writeHolds(ctx, []*holdWrite{write}); err != nil {
 				return false, nil, err
 			}
 		}
@@ -3713,7 +3797,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		}
 	}()
 	var holds []Decision
-	var holdWrites []func(*store.Tx) error
+	var holdWrites []*holdWrite
 	// Watch currently idle offered lanes when staging/launching inline.
 	watched := []string{}
 	if !purePass {
@@ -3766,6 +3850,50 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
+	// Pre-stage trunk-rewritten check (a-00250): detect genuine trunk-rewritten
+	// faults before staging worktrees or spawning workers so zero tokens are
+	// burned on unwinnable landings.
+	var trunkRewriteHoldReason string
+	if !l.nonLanding && l.cfg.Root != "" && l.cfg.Store != "" {
+		hasDispatch := false
+		for _, p := range plans {
+			if p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry {
+				hasDispatch = true
+				break
+			}
+		}
+		if hasDispatch {
+			h, err := l.observeTrunk(ctx, "")
+			if err != nil {
+				return "", err
+			}
+			if h.Lost != "" {
+				sr, err := store.OpenRead(ctx, l.cfg.Store)
+				if err != nil {
+					return "", err
+				}
+				var enabled bool
+				err = sr.ReadTx(ctx, func(r *store.Reader) error {
+					declared, derr := definition.ForReader(r)
+					if derr != nil {
+						return derr
+					}
+					enabled = holdEnabled(declared.Parsed, ReasonTrunkRewritten)
+					if enabled {
+						trunkRewriteHoldReason = rewriteReason(r, h)
+					}
+					return nil
+				})
+				sr.Close()
+				if err != nil {
+					return "", err
+				}
+				if !enabled {
+					trunkRewriteHoldReason = ""
+				}
+			}
+		}
+	}
 	var busySkipped int
 	var lastBusyErr error
 plans:
@@ -3797,6 +3925,20 @@ plans:
 			if write := holdWriter(p, at); write != nil {
 				holdWrites = append(holdWrites, write)
 			}
+			continue
+		}
+		if (d.Action == ActionDispatch || d.Action == ActionRetry) && trunkRewriteHoldReason != "" && (d.LaneID == "" || l.lanePatchRef(d.LaneID) == "") {
+			d.Action = ActionHold
+			d.Reason = trunkRewriteHoldReason
+			d.From = "held"
+			d.To = ""
+			d.LaneID = ""
+			d.RunRequest = nil
+			d.Parallel = nil
+			identifyDecision(&d)
+			plans[i].decision = d
+			holds = append(holds, d)
+			holdWrites = append(holdWrites, preStageTrunkRewriteHoldWrite(plans[i], at))
 			continue
 		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && blast.HasFaults() && !blast.AllowsItem(d.ItemID) {

@@ -36,6 +36,21 @@ func (l *Loop) holdDirty(ctx context.Context, c Candidate, paths []string) error
 	return errDirtyHeld
 }
 
+// latestHoldMatches reports whether the latest dispatch for itemID is already an
+// ActionHold with the exact same reason, along with its dispatched_at timestamp.
+func latestHoldMatches(r *store.Reader, itemID, reason string) (bool, int64, error) {
+	var action, prevReason string
+	var latest int64
+	err := r.QueryRow(`SELECT action,reason,dispatched_at FROM dispatches WHERE item_id=? ORDER BY dispatched_at DESC,decision_id DESC LIMIT 1`, itemID).Scan(&action, &prevReason, &latest)
+	if err == sql.ErrNoRows {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	return action == ActionHold && prevReason == reason, latest, nil
+}
+
 // Store a new decision only when the wait changes, including a return to a
 // previously seen path set. Ordinary stable decision IDs would deduplicate that
 // return and leave the face showing the intervening wait forever.
@@ -43,13 +58,11 @@ func recordDirtyDecision(tx *store.Tx, d Decision, at time.Time) error {
 	if err := requireHold(tx.Reader(), d.Reason); err != nil {
 		return err
 	}
-	var action, reason string
-	var latest int64
-	err := tx.QueryRow(`SELECT action,reason,dispatched_at FROM dispatches WHERE item_id=? ORDER BY dispatched_at DESC,decision_id DESC LIMIT 1`, d.ItemID).Scan(&action, &reason, &latest)
-	if err != nil && err != sql.ErrNoRows {
+	same, latest, err := latestHoldMatches(tx.Reader(), d.ItemID, d.Reason)
+	if err != nil {
 		return err
 	}
-	if err == nil && action == ActionHold && reason == d.Reason {
+	if same {
 		return nil
 	}
 	var count int

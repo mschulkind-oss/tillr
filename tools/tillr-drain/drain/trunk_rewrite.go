@@ -105,6 +105,82 @@ func (l *Loop) proveRewrite(ctx context.Context, lost, tip string) (*rewriteAbso
 	return a, nil
 }
 
+// absorbRoutineDivergence checks whether the unmatched commits in a diverged
+// trunk (not a strict rewind) are all non-landed routine commits (CI [skip ci]
+// / [ci skip] commits, merge commits, or empty commits) so no landed candidate
+// is lost. When true, it clears a.Unmatched so observeTrunkLocked re-anchors
+// observed_tip to tip without raising a false trunk-rewritten hold.
+func (l *Loop) absorbRoutineDivergence(ctx context.Context, s *store.Store, lost, tip string, a *rewriteAbsorption) (bool, error) {
+	if a == nil || a.Proved() || len(a.Unmatched) == 0 {
+		return false, nil
+	}
+	base, ok, err := tryMergeBase(ctx, l.cfg.Root, lost, tip)
+	if err != nil || !ok || base == "" || base == tip {
+		return false, err
+	}
+	landed := map[string]bool{}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var hasLandings bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&hasLandings); err != nil {
+			return err
+		}
+		if !hasLandings {
+			return nil
+		}
+		rows, err := r.Query(`SELECT trunk_after FROM landings WHERE result = 'landed' AND trunk_after != ''`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var sha string
+			if err := rows.Scan(&sha); err != nil {
+				return err
+			}
+			landed[sha] = true
+		}
+		return rows.Err()
+	}); err != nil {
+		return false, err
+	}
+	for _, sha := range a.Unmatched {
+		if landed[sha] {
+			return false, nil
+		}
+		routine, err := l.isRoutineNonLandedCommit(ctx, sha)
+		if err != nil || !routine {
+			return false, err
+		}
+	}
+	skipped := len(a.Unmatched)
+	a.Unmatched = nil
+	a.Evidence += "; skipped " + strconv.Itoa(skipped) + " non-landed routine commit(s)"
+	return true, nil
+}
+
+func (l *Loop) isRoutineNonLandedCommit(ctx context.Context, sha string) (bool, error) {
+	parentsOut, err := rawGit(ctx, l.cfg.Root, nil, "log", "-1", "--format=%P", sha)
+	if err != nil {
+		return false, err
+	}
+	if len(strings.Fields(parentsOut)) > 1 {
+		return true, nil
+	}
+	msgOut, err := rawGit(ctx, l.cfg.Root, nil, "log", "-1", "--format=%B", sha)
+	if err != nil {
+		return false, err
+	}
+	lower := strings.ToLower(msgOut)
+	if strings.Contains(lower, "[skip ci]") || strings.Contains(lower, "[ci skip]") {
+		return true, nil
+	}
+	pid, err := singleCommitPatchID(ctx, l.cfg.Root, sha)
+	if err != nil {
+		return false, err
+	}
+	return pid == "", nil
+}
+
 func singleCommitPatchID(ctx context.Context, root, sha string) (string, error) {
 	id, err := fixer.SingleCommitPatchID(ctx, root, sha)
 	return id, wrapFixerError(err)
