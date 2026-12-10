@@ -104,6 +104,7 @@ symbol restart PublishBuild
 symbol restart ReadBuild
 symbol restart ReadState
 symbol restart Request
+symbol restart RequestKind
 symbol restart Restarter
 symbol restart RoleDrain
 symbol restart RoleView
@@ -166,6 +167,7 @@ item-symbol itemmeta StateBlocked
 item-symbol itemmeta StateClosed
 item-symbol itemmeta StateInQueue
 item-symbol itemmeta StateLanded
+item-symbol itemmeta StateNotStarted
 item-symbol itemmeta StateResolvedElsewhere
 item-symbol requestmeta Filer
 item-symbol requestmeta Words

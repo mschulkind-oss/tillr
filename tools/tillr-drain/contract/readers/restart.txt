@@ -13,6 +13,7 @@ PublishBuild
 ReadBuild
 ReadState
 Request
+RequestKind
 Restarter
 RoleDrain
 RoleView
