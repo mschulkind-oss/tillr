@@ -11,7 +11,7 @@ require (
 	github.com/mschulkind-oss/tillr-roll v0.0.0
 	github.com/mschulkind-oss/tillr-run v0.0.0
 	github.com/pelletier/go-toml/v2 v2.2.3
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.61.0
 )
 
