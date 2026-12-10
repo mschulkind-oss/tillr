@@ -2,7 +2,9 @@
 package alarms
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -257,18 +259,40 @@ func infrastructure(r *store.Reader) ([]Alarm, error) {
 		c := newestByBackend[name]
 		var superseded bool
 		if err := r.QueryRow(`SELECT EXISTS (
-  SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
-  WHERE e.kind='run.finish' AND e.seq>? AND o.class<>'interrupted'
-    AND json_extract(e.payload,'$.backend')=?
-) OR EXISTS (
   SELECT 1 FROM events p
   WHERE p.kind='drain.backend-probe' AND p.object_id=? AND p.seq>?
     AND json_extract(p.payload,'$.success')=1
-) OR EXISTS (
+)`, name, c.seq).Scan(&superseded); err != nil {
+			return nil, err
+		}
+		if !superseded && c.runID != "" {
+			if err := r.QueryRow(`SELECT EXISTS (
+  SELECT 1 FROM events p
+  WHERE p.kind='call.offered' AND json_valid(p.payload)
+    AND json_extract(p.payload,'$.run_id')=?
+    AND json_extract(p.payload,'$.terminal_seq')=?
+)`, c.runID, c.seq).Scan(&superseded); err != nil {
+				return nil, err
+			}
+		} else if !superseded {
+			if err := r.QueryRow(`SELECT EXISTS (
   SELECT 1 FROM events p
   WHERE p.kind='call.offered' AND json_extract(p.payload,'$.terminal_seq')=?
-)`, c.seq, name, name, c.seq, c.seq).Scan(&superseded); err != nil {
-			return nil, err
+)`, c.seq).Scan(&superseded); err != nil {
+				return nil, err
+			}
+		}
+		if !superseded {
+			var one int
+			err := r.QueryRow(`SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
+  WHERE e.kind='run.finish' AND e.seq>? AND o.class<>'interrupted'
+    AND json_extract(e.payload,'$.backend')=?
+  ORDER BY e.seq ASC LIMIT 1`, c.seq, name).Scan(&one)
+			if err == nil {
+				superseded = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
 		}
 		if superseded {
 			continue

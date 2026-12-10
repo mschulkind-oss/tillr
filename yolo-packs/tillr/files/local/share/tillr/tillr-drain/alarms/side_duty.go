@@ -30,34 +30,62 @@ func init() {
 }
 
 func sideDutyAlarms(r *store.Reader) ([]Alarm, error) {
-	rows, err := r.Query(`SELECT coalesce(e.object_id, ''), e.ts,
- coalesce(json_extract(e.payload, '$.detail'), '')
-FROM events e
-WHERE e.kind IN (?, ?)
- AND e.seq > COALESCE((
-   SELECT MAX(c.seq) FROM events c
-   WHERE c.kind IN (?, ?) AND coalesce(c.object_id, '') = coalesce(e.object_id, '')
- ), 0)
-ORDER BY e.seq DESC`, SideDutyFailedKind, runSideDutyFailedKind, SideDutyClearedKind, runSideDutyClearedKind)
+	clearedSeq := map[string]int64{}
+	cRows, err := r.Query(`SELECT coalesce(object_id, ''), MAX(seq) FROM events WHERE kind IN (?, ?) GROUP BY coalesce(object_id, '')`, SideDutyClearedKind, runSideDutyClearedKind)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	seen := map[string]bool{}
-	var out []Alarm
-	for rows.Next() {
-		var duty, detail string
-		var at int64
-		if err := rows.Scan(&duty, &at, &detail); err != nil {
+	for cRows.Next() {
+		var duty string
+		var seq int64
+		if err := cRows.Scan(&duty, &seq); err != nil {
+			cRows.Close()
 			return nil, err
 		}
+		clearedSeq[duty] = seq
+	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return nil, err
+	}
+	cRows.Close()
+
+	rows, err := r.Query(`SELECT coalesce(object_id, ''), MAX(seq) FROM events WHERE kind IN (?, ?) GROUP BY coalesce(object_id, '') ORDER BY MAX(seq) DESC`, SideDutyFailedKind, runSideDutyFailedKind)
+	if err != nil {
+		return nil, err
+	}
+	type candidate struct {
+		duty string
+		seq  int64
+	}
+	var active []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.duty, &c.seq); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if c.seq > clearedSeq[c.duty] {
+			active = append(active, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	var out []Alarm
+	for _, c := range active {
+		var at int64
+		var detail string
+		if err := r.QueryRow(`SELECT ts, coalesce(json_extract(payload, '$.detail'), '') FROM events WHERE seq = ?`, c.seq).Scan(&at, &detail); err != nil {
+			return nil, err
+		}
+		duty := c.duty
 		if duty == "" {
 			duty = "side-duty"
 		}
-		if seen[duty] {
-			continue
-		}
-		seen[duty] = true
 		if detail == "" {
 			detail = fmt.Sprintf("side duty %s failed", duty)
 		}
@@ -70,7 +98,7 @@ ORDER BY e.seq DESC`, SideDutyFailedKind, runSideDutyFailedKind, SideDutyCleared
 			Command: fmt.Sprintf("inspect and repair the %s side-duty failure", duty),
 		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type sideDutyFallbackRecord struct {

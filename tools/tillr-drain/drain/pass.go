@@ -4637,14 +4637,16 @@ func liveForksForItems(r *store.Reader, at time.Time, works map[string]*pendingW
 				end = len(heldRunIDs)
 			}
 			batch := heldRunIDs[start:end]
-			args := make([]any, 0, 1+len(batch))
-			args = append(args, run.AllocateKind)
-			for _, id := range batch {
-				args = append(args, id)
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
 			}
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
 			rows, err := r.Query(
-				`SELECT payload FROM events WHERE kind = ? AND json_valid(payload) AND json_extract(payload, '$.run_id') IN (`+placeholders+`) ORDER BY seq ASC`,
+				`WITH want(id) AS (VALUES `+values+`)
+				SELECT e.payload FROM want
+				CROSS JOIN events e ON e.kind = 'run.allocate' AND json_valid(e.payload) AND json_extract(e.payload, '$.run_id') = want.id
+				ORDER BY e.seq ASC`,
 				args...,
 			)
 			if err != nil {

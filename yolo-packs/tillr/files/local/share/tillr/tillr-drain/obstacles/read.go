@@ -3,6 +3,7 @@ package obstacles
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -383,8 +384,41 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, m
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
 	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs,
-		HeldKind,
+	heldEvents, err := r.EventsForObjects(0, objectIDs, HeldKind)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(heldEvents) == 0 {
+		return map[string]Hold{}, map[string]string{}, nil
+	}
+	minSeq := heldEvents[0].Seq
+	heldItems := make([]string, 0, len(heldEvents))
+	seenItem := make(map[string]struct{}, len(heldEvents))
+	addItem := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seenItem[id]; ok {
+			return
+		}
+		seenItem[id] = struct{}{}
+		heldItems = append(heldItems, id)
+	}
+	for _, e := range heldEvents {
+		if e.ObjectID != nil {
+			addItem(*e.ObjectID)
+		}
+		var h struct {
+			ItemID string `json:"item_id"`
+		}
+		if json.Unmarshal(e.Payload, &h) == nil && h.ItemID != "" {
+			addItem(h.ItemID)
+		}
+	}
+	followObjects := make([]string, 0, len(heldItems)+len(runIDs))
+	followObjects = append(followObjects, heldItems...)
+	followObjects = append(followObjects, runIDs...)
+	followEvents, err := r.EventsForObjects(minSeq, followObjects,
 		ClearedKind,
 		"item.update",
 		"run.allocate",
@@ -393,6 +427,10 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, m
 	if err != nil {
 		return nil, nil, err
 	}
+	events := make([]event.Event, 0, len(heldEvents)+len(followEvents))
+	events = append(events, heldEvents...)
+	events = append(events, followEvents...)
+	sort.Slice(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
 	return foldObstacleEvents(r, events)
 }
 

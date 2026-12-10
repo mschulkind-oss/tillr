@@ -183,27 +183,33 @@ func rollingRedUnfiledAlarm(r *store.Reader) (*Alarm, error) {
 }
 
 func heavyFaultAlarm(r *store.Reader) (*Alarm, error) {
-	var at int64
+	var faultSeq, at int64
 	var tip, detail string
-	err := r.QueryRow(`SELECT ts,
+	err := r.QueryRow(`SELECT seq, ts,
  coalesce(json_extract(payload,'$.tip'), ''),
  coalesce(json_extract(payload,'$.error'), '')
 FROM events
 WHERE kind = 'drain.heavy-fault'
- AND seq > COALESCE((
-   SELECT seq FROM events
-   WHERE kind = ?
-      OR (kind = 'drain.heavy-progress'
-          AND json_extract(payload,'$.phase') = 'run'
-          AND json_extract(payload,'$.outcome') IN ('green', 'red'))
-   ORDER BY seq DESC LIMIT 1
- ), 0)
-ORDER BY seq DESC LIMIT 1`, HeavyFaultClearedKind).Scan(&at, &tip, &detail)
+ORDER BY seq DESC LIMIT 1`).Scan(&faultSeq, &at, &tip, &detail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	var cleared bool
+	if err := r.QueryRow(`SELECT EXISTS (
+  SELECT 1 FROM events WHERE kind = ? AND seq > ?
+) OR EXISTS (
+  SELECT 1 FROM events
+  WHERE kind = 'drain.heavy-progress' AND seq > ?
+    AND json_extract(payload,'$.phase') = 'run'
+    AND json_extract(payload,'$.outcome') IN ('green', 'red')
+)`, HeavyFaultClearedKind, faultSeq, faultSeq).Scan(&cleared); err != nil {
+		return nil, err
+	}
+	if cleared {
+		return nil, nil
 	}
 	cause := detail
 	if cause == "" {

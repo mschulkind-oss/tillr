@@ -330,18 +330,18 @@ func (r *Reader) EventsForObjects(since int64, objectIDs []string, kinds ...stri
 		batch := unique[start:end]
 		args := make([]any, 0, 1+len(batch)+len(kinds))
 		query := `SELECT seq, ts, kind, object_type, object_id, revision, payload
-		   FROM events WHERE object_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",") + `) AND seq > ?`
+		   FROM events WHERE object_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",") + `)`
 		for _, id := range batch {
 			args = append(args, id)
 		}
-		args = append(args, since)
 		if len(kinds) > 0 {
-			query += ` AND +kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+			query += ` AND kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
 			for _, k := range kinds {
 				args = append(args, k)
 			}
 		}
-		query += ` ORDER BY seq`
+		query += ` AND seq > ? ORDER BY seq`
+		args = append(args, since)
 		part, err := queryEvents(r.ctx, r.q, query, args...)
 		if err != nil {
 			return nil, err

@@ -44,12 +44,238 @@ func Why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource) (
 }
 
 // WhyForItem includes a named landed item without adding landed history to the
-// queue-wide report. The plan still considers the full queue for lane placement.
+// queue-wide report. When itemID is non-empty, it scopes event reads to the
+// named item, its dependencies/split family, and active lanes, falling back to
+// the full queue only when a runnable named item could lose a lane to an
+// unscoped higher-priority item.
 func WhyForItem(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, itemID string) (WhyAnswer, error) {
-	return why(r, tick, policy, questions, itemID)
+	return whyInternal(r, tick, policy, questions, itemID, itemID != "")
 }
 
 func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string) (WhyAnswer, error) {
+	return whyInternal(r, tick, policy, questions, namedItem, namedItem != "")
+}
+
+func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem string, policy *Policy) ([]itemRow, map[string]int, int, error) {
+	allFinished := def.AllFinished()
+	var placeArgs []any
+	placeQuery := `SELECT item_id, rank, state FROM items`
+	if len(allFinished) > 0 {
+		placeQuery += ` WHERE state NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(allFinished)), ",") + `)`
+		for _, s := range allFinished {
+			placeArgs = append(placeArgs, s)
+		}
+	}
+	placeQuery += ` ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END, rank, item_id`
+	placeRows, err := r.Query(placeQuery, placeArgs...)
+	if err != nil {
+		return nil, nil, 0, readFailure(err)
+	}
+	places := map[string]int{}
+	totalOpen := 0
+	for placeRows.Next() {
+		var id, rank, state string
+		if err := placeRows.Scan(&id, &rank, &state); err != nil {
+			placeRows.Close()
+			return nil, nil, 0, readFailure(err)
+		}
+		totalOpen++
+		if item.InOrder(state) {
+			places[id] = len(places) + 1
+		}
+	}
+	if err := placeRows.Err(); err != nil {
+		placeRows.Close()
+		return nil, nil, 0, readFailure(err)
+	}
+	placeRows.Close()
+
+	seen := map[string]bool{}
+	var scopeIDs []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			scopeIDs = append(scopeIDs, id)
+		}
+	}
+	add(namedItem)
+	for _, id := range overrideIDs(policy) {
+		add(id)
+	}
+
+	// Design-item roll-up: if namedItem is a design item, include all items sharing its design_doc.
+	var namedDesignDoc, namedKind string
+	if dErr := r.QueryRow(`SELECT COALESCE(design_doc, ''), COALESCE(kind, '') FROM items WHERE item_id = ?`, namedItem).Scan(&namedDesignDoc, &namedKind); dErr == nil && namedDesignDoc != "" && (namedKind == "design" || strings.HasPrefix(namedItem, "item-design-")) {
+		if dRows, qErr := r.Query(`SELECT item_id FROM items WHERE design_doc = ?`, namedDesignDoc); qErr == nil {
+			for dRows.Next() {
+				var id string
+				if err := dRows.Scan(&id); err != nil {
+					dRows.Close()
+					return nil, nil, 0, readFailure(err)
+				}
+				add(id)
+			}
+			if err := dRows.Err(); err != nil {
+				dRows.Close()
+				return nil, nil, 0, readFailure(err)
+			}
+			dRows.Close()
+		}
+	}
+
+	// Deferred follow-up items linked to namedItem.
+	if defSummaries, dErr := readDeferralSummaries(r, []string{namedItem}); dErr == nil {
+		if sum := defSummaries[namedItem]; sum != nil {
+			for _, c := range sum.Cases {
+				add(c.FollowupID)
+			}
+		}
+	}
+
+	// Direct edges touching namedItem (blockers, dependents, split links).
+	edgeRows, err := r.Query(`SELECT item_id, blocked_by FROM item_edges WHERE item_id = ? OR blocked_by = ?`, namedItem, namedItem)
+	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") {
+		return nil, nil, 0, readFailure(err)
+	}
+	if err == nil {
+		for edgeRows.Next() {
+			var fromID, toID string
+			if err := edgeRows.Scan(&fromID, &toID); err != nil {
+				edgeRows.Close()
+				return nil, nil, 0, readFailure(err)
+			}
+			add(fromID)
+			add(toID)
+		}
+		if err := edgeRows.Err(); err != nil {
+			edgeRows.Close()
+			return nil, nil, 0, readFailure(err)
+		}
+		edgeRows.Close()
+	}
+
+	// Split family: if namedItem is a split parent or part, include parent + all parts.
+	if splits, err := item.ReadSplitsForItems(r, scopeIDs); err == nil {
+		for parentID, st := range splits {
+			add(parentID)
+			for _, p := range st.Parts {
+				add(item.SplitPartID(parentID, p.Label))
+			}
+		}
+	}
+	if strings.HasPrefix(namedItem, "item-part-") {
+		allSplits, err := item.ReadAllSplits(r)
+		if err == nil {
+			for parentID, st := range allSplits {
+				matched := false
+				for _, p := range st.Parts {
+					if item.SplitPartID(parentID, p.Label) == namedItem {
+						matched = true
+						break
+					}
+				}
+				if matched {
+					add(parentID)
+					for _, p := range st.Parts {
+						add(item.SplitPartID(parentID, p.Label))
+					}
+				}
+			}
+		}
+	}
+
+	// Active leased lanes and unsettled read-only runs so lane occupancy and holds stay exact.
+	laneRows, err := r.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+	if err != nil && !strings.Contains(err.Error(), "no such table: lanes") {
+		return nil, nil, 0, readFailure(err)
+	}
+	var leasedRunIDs []string
+	if err == nil {
+		for laneRows.Next() {
+			var laneID, runID string
+			if err := laneRows.Scan(&laneID, &runID); err != nil {
+				laneRows.Close()
+				return nil, nil, 0, readFailure(err)
+			}
+			if runID != "" {
+				leasedRunIDs = append(leasedRunIDs, runID)
+			}
+			if laneID != "" && !strings.HasPrefix(laneID, "lane-") && !strings.HasPrefix(laneID, "express-") && !strings.HasPrefix(laneID, "desk-") {
+				add(laneID)
+			}
+		}
+		if err := laneRows.Err(); err != nil {
+			laneRows.Close()
+			return nil, nil, 0, readFailure(err)
+		}
+		laneRows.Close()
+	}
+	if len(leasedRunIDs) > 0 {
+		const chunk = 400
+		for start := 0; start < len(leasedRunIDs); start += chunk {
+			end := start + chunk
+			if end > len(leasedRunIDs) {
+				end = len(leasedRunIDs)
+			}
+			batch := leasedRunIDs[start:end]
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			rRows, rErr := r.Query(`SELECT DISTINCT item_id FROM runs WHERE run_id IN (`+ph+`)`, args...)
+			if rErr != nil && !strings.Contains(rErr.Error(), "no such table: runs") {
+				return nil, nil, 0, readFailure(rErr)
+			}
+			if rErr == nil {
+				for rRows.Next() {
+					var id string
+					if err := rRows.Scan(&id); err != nil {
+						rRows.Close()
+						return nil, nil, 0, readFailure(err)
+					}
+					add(id)
+				}
+				if err := rRows.Err(); err != nil {
+					rRows.Close()
+					return nil, nil, 0, readFailure(err)
+				}
+				rRows.Close()
+			}
+		}
+	}
+	if roByLease, err := runhistory.ReadUnsettledReadOnlyRuns(r); err == nil {
+		for _, members := range roByLease {
+			for _, m := range members {
+				add(m.ItemID)
+			}
+		}
+	}
+
+	// Condition-wait siblings sharing a condition key with namedItem.
+	if condWaits, err := readConditionWaits(r); err == nil && len(condWaits[namedItem]) > 0 {
+		keys := map[string]bool{}
+		for _, cw := range condWaits[namedItem] {
+			keys[cw.ConditionKey] = true
+		}
+		for itemID, waits := range condWaits {
+			for _, cw := range waits {
+				if keys[cw.ConditionKey] {
+					add(itemID)
+					break
+				}
+			}
+		}
+	}
+
+	items, err := readItemsByIDs(r, def, scopeIDs...)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return items, places, totalOpen, nil
+}
+
+func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
 	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
 	head, err := r.EventHeadSeq()
 	if err != nil {
@@ -69,13 +295,23 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	}
 	answer.Definition = declared.Name
 	def := declared.Parsed
-	extraIDs := overrideIDs(policy)
-	if namedItem != "" {
-		extraIDs = append(extraIDs, namedItem)
-	}
-	items, err := readOpenItems(r, def, extraIDs...)
-	if err != nil {
-		return answer, err
+	var items []itemRow
+	var precomputedPlaces map[string]int
+	var totalOpen int
+	if scoped && namedItem != "" {
+		items, precomputedPlaces, totalOpen, err = readScopedItemsForWhy(r, def, namedItem, policy)
+		if err != nil {
+			return answer, err
+		}
+	} else {
+		extraIDs := overrideIDs(policy)
+		if namedItem != "" {
+			extraIDs = append(extraIDs, namedItem)
+		}
+		items, err = readOpenItems(r, def, extraIDs...)
+		if err != nil {
+			return answer, err
+		}
 	}
 	openItemIDs := make([]string, len(items))
 	for i, it := range items {
@@ -340,6 +576,25 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, err
 	}
+	if scoped && namedItem != "" && totalOpen > len(items) {
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err == nil && d.ItemID == namedItem {
+				if d.Action == ActionDispatch {
+					freeLanes := 0
+					for _, lane := range offered {
+						if !busy[lane] {
+							freeLanes++
+						}
+					}
+					if freeLanes <= totalOpen-len(items) {
+						return whyInternal(r, tick, policy, questions, namedItem, false)
+					}
+				}
+				break
+			}
+		}
+	}
 	conditionWaits, err := readConditionWaits(r)
 	if err != nil {
 		return answer, readFailure(err)
@@ -401,23 +656,26 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			answer.Summary.LanesReserved++
 		}
 	}
-	// The planner promotes repair work independently of the owner's order.
-	// Places describe keys, not that dispatch preference.
-	ordered := append([]itemRow(nil), items...)
-	sort.Slice(ordered, func(i, j int) bool {
-		a, b := ordered[i], ordered[j]
-		if (a.Rank == "") != (b.Rank == "") {
-			return b.Rank == ""
-		}
-		if a.Rank != b.Rank {
-			return a.Rank < b.Rank
-		}
-		return a.ItemID < b.ItemID
-	})
-	places := map[string]int{}
-	for _, it := range ordered {
-		if item.InOrder(it.State) {
-			places[it.ItemID] = len(places) + 1
+	places := precomputedPlaces
+	if places == nil {
+		// The planner promotes repair work independently of the owner's order.
+		// Places describe keys, not that dispatch preference.
+		ordered := append([]itemRow(nil), items...)
+		sort.Slice(ordered, func(i, j int) bool {
+			a, b := ordered[i], ordered[j]
+			if (a.Rank == "") != (b.Rank == "") {
+				return b.Rank == ""
+			}
+			if a.Rank != b.Rank {
+				return a.Rank < b.Rank
+			}
+			return a.ItemID < b.ItemID
+		})
+		places = map[string]int{}
+		for _, it := range ordered {
+			if item.InOrder(it.State) {
+				places[it.ItemID] = len(places) + 1
+			}
 		}
 	}
 	itemFaults := details.Faults

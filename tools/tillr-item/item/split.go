@@ -1305,10 +1305,34 @@ func ReadSplitsForItems(r *store.Reader, itemIDs []string) (map[string]SplitStat
 		rows.Close()
 	}
 	partIdx := SplitPartIndex(out)
+	needAll := false
 	for _, id := range itemIDs {
 		if strings.HasPrefix(id, "item-part-") {
 			if _, ok := partIdx[id]; !ok {
-				return ReadAllSplits(r)
+				needAll = true
+				break
+			}
+		}
+	}
+	if needAll {
+		all, err := ReadAllSplits(r)
+		if err != nil {
+			return nil, err
+		}
+		want := make(map[string]bool, len(itemIDs))
+		for _, id := range itemIDs {
+			want[id] = true
+		}
+		for parentID, st := range all {
+			if want[parentID] {
+				out[parentID] = st
+				continue
+			}
+			for _, p := range st.Parts {
+				if want[SplitPartID(parentID, p.Label)] {
+					out[parentID] = st
+					break
+				}
 			}
 		}
 	}

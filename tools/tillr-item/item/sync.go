@@ -85,6 +85,9 @@ type SyncInput struct {
 	// DesignDirs overrides [sync] design_dirs from .tillr.toml when non-nil;
 	// nil reads .tillr.toml at Root (defaulting to ["docs/design/"]).
 	DesignDirs []string
+	// SkipPlacements skips previewPlacements during dry-run Sync when the caller
+	// does not read SyncReport.Placed.
+	SkipPlacements bool
 }
 
 // SyncNote is one finding, warning or frozen definition, located where an author has to look:
@@ -251,9 +254,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	}
 	if tx == nil {
 		plan.report.DryRun = true
-		plan.report.Placed, err = previewPlacements(r, plan)
-		if err != nil {
-			return SyncReport{}, err
+		if !in.SkipPlacements {
+			plan.report.Placed, err = previewPlacements(r, plan)
+			if err != nil {
+				return SyncReport{}, err
+			}
 		}
 		return finishReport(plan.report), nil
 	}
@@ -1375,6 +1380,74 @@ func CheckDocumentSharing(s SyncStoreState, root string, docs []SyncDocument) (b
 	finished := func(state string) bool { return s.def.IsFinished(state) || frozenStates[state] }
 	fed, unsharedIDs, _ := unsharedOpenFromDocs(docs, s.held, finished)
 	return fed, unsharedIDs, ProseRewriteFindings(report), nil
+}
+
+// UnsharedOpenIDsForItems reports whether the repository is document-fed and which
+// of itemIDs are open, non-store-declared items absent from docs and their companion plans.
+func UnsharedOpenIDsForItems(r *store.Reader, docs []SyncDocument, itemIDs []string) (bool, []string, error) {
+	if len(itemIDs) == 0 || r == nil {
+		return false, nil, nil
+	}
+	declaredDef, err := definition.ForReader(r)
+	if err != nil {
+		return false, nil, err
+	}
+	finished := func(state string) bool { return declaredDef.Parsed.IsFinished(state) }
+	var hasArgs, hasKind, hasRequests bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'workflow_args')`).Scan(&hasArgs); err != nil {
+		return false, nil, Internalf("checking workflow arguments: %v", err)
+	}
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return false, nil, Internalf("checking item kind: %v", err)
+	}
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'request_words')`).Scan(&hasRequests); err != nil {
+		return false, nil, Internalf("checking request words: %v", err)
+	}
+	kindColumn := "''"
+	if hasKind {
+		kindColumn = "COALESCE(kind, '')"
+	}
+	argsColumn := "0"
+	if hasArgs {
+		argsColumn = "COALESCE(workflow_args, '') != ''"
+	}
+	if hasRequests {
+		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
+	}
+	held := map[string]storedState{}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, `+argsColumn+` FROM items WHERE item_id IN (`+ph+`)`, args...)
+		if err != nil {
+			return false, nil, Internalf("reading stored items for sharing check: %v", err)
+		}
+		for rows.Next() {
+			var id string
+			var st storedState
+			if err := rows.Scan(&id, &st.kind, &st.state, &st.storeDeclared); err != nil {
+				rows.Close()
+				return false, nil, Internalf("reading stored item for sharing check: %v", err)
+			}
+			held[id] = st
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return false, nil, Internalf("reading stored items for sharing check: %v", err)
+		}
+		rows.Close()
+	}
+	fed, unsharedIDs, _ := unsharedOpenFromDocs(docs, held, finished)
+	return fed, unsharedIDs, nil
 }
 
 func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, finished func(string) bool) (bool, []string, string) {

@@ -317,7 +317,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		} else {
 			if err := readTx(func(r *store.Reader) error {
-				unshared, rewriteHolds, rewriteOwnerHolds, err = docintake.DocumentPrerequisites(r, root, tick.ProseRewrite, questions, triage.IsGeneratedItem)
+				if details != nil && len(details.ItemIDs) > 0 {
+					unshared, rewriteHolds, rewriteOwnerHolds, err = docintake.DocumentPrerequisitesForItems(r, root, tick.ProseRewrite, questions, triage.IsGeneratedItem, details.ItemIDs)
+				} else {
+					unshared, rewriteHolds, rewriteOwnerHolds, err = docintake.DocumentPrerequisites(r, root, tick.ProseRewrite, questions, triage.IsGeneratedItem)
+				}
 				return err
 			}); err != nil {
 				return nil, err
@@ -5533,11 +5537,11 @@ func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 				dRows.Close()
 			}
 
-			for _, evKind := range []string{runhistory.DispatchStartedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind} {
-				sArgs := make([]any, 0, 1+len(batch))
-				sArgs = append(sArgs, evKind)
-				sArgs = append(sArgs, args...)
-				sRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.decision.item_id') IN (`+placeholders+`)`, sArgs...)
+			values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+			for _, kindLiteral := range []string{`'drain.started'`, `'drain.node-advanced'`, `'drain.graph-changed'`} {
+				sRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+					SELECT e.object_id FROM want
+					CROSS JOIN events e ON e.kind=`+kindLiteral+` AND json_valid(e.payload) AND json_extract(e.payload,'$.decision.item_id') = want.id`, args...)
 				if err != nil {
 					return nil, err
 				}
@@ -5560,30 +5564,51 @@ func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 
 			// Judge refusals and judge requests are recorded on the judge run's object_id,
 			// which may not appear in runs, dispatches, or dispatch.started.
-			for _, evKind := range []string{storelog.RefusalKind, judgeRequestKind} {
-				jArgs := make([]any, 0, 1+len(batch))
-				jArgs = append(jArgs, evKind)
-				jArgs = append(jArgs, args...)
-				jRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.item_id') IN (`+placeholders+`)`, jArgs...)
-				if err != nil {
+			jRefRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+				SELECT e.object_id FROM want
+				CROSS JOIN events e ON e.kind='drain.refusal' AND json_valid(e.payload) AND json_extract(e.payload,'$.item_id') = want.id
+				WHERE e.object_type='run'`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for jRefRows.Next() {
+				var id sql.NullString
+				if err := jRefRows.Scan(&id); err != nil {
+					jRefRows.Close()
 					return nil, err
 				}
-				for jRows.Next() {
-					var id sql.NullString
-					if err := jRows.Scan(&id); err != nil {
-						jRows.Close()
-						return nil, err
-					}
-					if id.Valid {
-						add(id.String)
-					}
+				if id.Valid {
+					add(id.String)
 				}
-				if err := jRows.Err(); err != nil {
+			}
+			if err := jRefRows.Err(); err != nil {
+				jRefRows.Close()
+				return nil, err
+			}
+			jRefRows.Close()
+
+			jArgs := make([]any, 0, 1+len(batch))
+			jArgs = append(jArgs, judgeRequestKind)
+			jArgs = append(jArgs, args...)
+			jRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.item_id') IN (`+placeholders+`)`, jArgs...)
+			if err != nil {
+				return nil, err
+			}
+			for jRows.Next() {
+				var id sql.NullString
+				if err := jRows.Scan(&id); err != nil {
 					jRows.Close()
 					return nil, err
 				}
-				jRows.Close()
+				if id.Valid {
+					add(id.String)
+				}
 			}
+			if err := jRows.Err(); err != nil {
+				jRows.Close()
+				return nil, err
+			}
+			jRows.Close()
 		}
 	}
 	lRows, err := r.Query(`SELECT run_id FROM lanes WHERE run_id IS NOT NULL AND run_id != ''`)
@@ -5615,32 +5640,57 @@ func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 			}
 			batch := baseRunIDs[start:end]
 			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-			for _, evKind := range []string{storelog.RefusalKind, judgeRequestKind} {
-				wArgs := make([]any, 0, 1+len(batch))
-				wArgs = append(wArgs, evKind)
-				for _, id := range batch {
-					wArgs = append(wArgs, id)
-				}
-				wRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.writer_run_id') IN (`+placeholders+`)`, wArgs...)
-				if err != nil {
+			wBatchArgs := make([]any, len(batch))
+			for i, id := range batch {
+				wBatchArgs[i] = id
+			}
+			// Refusals with item_id were already matched above via events_drain_refusal_item.
+			// Probe only item_id-less refusals (NULL or '') via the same partial index.
+			wRefRows, err := r.Query(`WITH want(v) AS (VALUES (NULL), (''))
+				SELECT e.object_id FROM want
+				CROSS JOIN events e ON e.kind='drain.refusal' AND json_valid(e.payload) AND json_extract(e.payload,'$.item_id') IS want.v
+				WHERE e.object_type='run' AND json_extract(e.payload,'$.writer_run_id') IN (`+placeholders+`)`, wBatchArgs...)
+			if err != nil {
+				return nil, err
+			}
+			for wRefRows.Next() {
+				var id sql.NullString
+				if err := wRefRows.Scan(&id); err != nil {
+					wRefRows.Close()
 					return nil, err
 				}
-				for wRows.Next() {
-					var id sql.NullString
-					if err := wRows.Scan(&id); err != nil {
-						wRows.Close()
-						return nil, err
-					}
-					if id.Valid {
-						add(id.String)
-					}
+				if id.Valid {
+					add(id.String)
 				}
-				if err := wRows.Err(); err != nil {
+			}
+			if err := wRefRows.Err(); err != nil {
+				wRefRows.Close()
+				return nil, err
+			}
+			wRefRows.Close()
+
+			wArgs := make([]any, 0, 1+len(batch))
+			wArgs = append(wArgs, judgeRequestKind)
+			wArgs = append(wArgs, wBatchArgs...)
+			wRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.writer_run_id') IN (`+placeholders+`)`, wArgs...)
+			if err != nil {
+				return nil, err
+			}
+			for wRows.Next() {
+				var id sql.NullString
+				if err := wRows.Scan(&id); err != nil {
 					wRows.Close()
 					return nil, err
 				}
-				wRows.Close()
+				if id.Valid {
+					add(id.String)
+				}
 			}
+			if err := wRows.Err(); err != nil {
+				wRows.Close()
+				return nil, err
+			}
+			wRows.Close()
 		}
 	}
 	return out, nil
@@ -6308,6 +6358,79 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 	if err := rows.Err(); err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
+	return hydrateItemRows(r, items, itemIDs)
+}
+
+func readItemsByIDs(r *store.Reader, def definition.Definition, ids ...string) ([]ItemRow, error) {
+	seen := make(map[string]bool, len(ids))
+	clean := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	if len(clean) == 0 {
+		return []ItemRow{}, nil
+	}
+	query, err := itemSelect(r)
+	if err != nil {
+		return nil, err
+	}
+	declaredDef, err := definition.ForReader(r)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	items := make([]ItemRow, 0, len(clean))
+	itemIDs := make([]string, 0, len(clean))
+	const chunk = 400
+	for start := 0; start < len(clean); start += chunk {
+		end := start + chunk
+		if end > len(clean) {
+			end = len(clean)
+		}
+		batch := clean[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		whereSQL := `WHERE item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",") + `) `
+		rows, err := r.Query(query+whereSQL+queueOrderSQL, args...)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for rows.Next() {
+			row, err := scanItemRow(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			applyKindDefaults(&row, declaredDef.Parsed)
+			items = append(items, row)
+			itemIDs = append(itemIDs, row.ItemID)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		rows.Close()
+	}
+	if len(clean) > chunk {
+		sort.Slice(items, func(i, j int) bool {
+			a, b := items[i], items[j]
+			if (a.Rank == "") != (b.Rank == "") {
+				return b.Rank == ""
+			}
+			if a.Rank != b.Rank {
+				return a.Rank < b.Rank
+			}
+			return a.ItemID < b.ItemID
+		})
+	}
+	return hydrateItemRows(r, items, itemIDs)
+}
+
+func hydrateItemRows(r *store.Reader, items []ItemRow, itemIDs []string) ([]ItemRow, error) {
 	if len(itemIDs) == 0 {
 		return items, nil
 	}
@@ -6788,13 +6911,16 @@ func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHisto
 				end = len(runIDs)
 			}
 			batch := runIDs[start:end]
-			args := make([]any, 0, len(batch)+1)
-			args = append(args, callOfferedKind)
-			for _, id := range batch {
-				args = append(args, id)
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
 			}
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-			rows, err := r.Query(`SELECT seq, ts, kind, object_type, object_id, revision, payload FROM events WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.run_id') IN (`+placeholders+`) ORDER BY seq`, args...)
+			values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+			rows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+				SELECT e.seq, e.ts, e.kind, e.object_type, e.object_id, e.revision, e.payload
+				FROM want
+				CROSS JOIN events e ON e.kind='call.offered' AND json_valid(e.payload) AND json_extract(e.payload,'$.run_id') = want.id
+				ORDER BY e.seq`, args...)
 			if err != nil {
 				return runHistory{}, storelog.ReadFailure(err)
 			}
@@ -7182,6 +7308,7 @@ func readItemStateHistoryForItems(r *store.Reader, itemIDs []string, history *ru
  MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN seq ELSE 0 END)
  FROM events
  WHERE object_id IN (`+placeholders+`)
+  AND kind IN ('item.add', 'item.update')
   AND object_type = 'item'
   AND json_valid(payload)
   AND json_type(payload, '$.state') = 'text'

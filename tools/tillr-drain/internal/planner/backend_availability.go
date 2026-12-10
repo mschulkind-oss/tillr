@@ -163,18 +163,40 @@ func ReadInfrastructureClosedFrom(r *store.Reader, byRun map[string]*PendingWork
 		}
 		var superseded bool
 		if err := r.QueryRow(`SELECT EXISTS (
-  SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
-  WHERE e.kind=? AND e.seq>? AND o.class<>'interrupted'
-    AND json_extract(e.payload,'$.backend')=?
-) OR EXISTS (
   SELECT 1 FROM events p
   WHERE p.kind='drain.backend-probe' AND p.object_id=? AND p.seq>?
     AND json_extract(p.payload,'$.success')=1
-) OR EXISTS (
+)`, backend, cand.Seq).Scan(&superseded); err != nil {
+			return nil, err
+		}
+		if !superseded && cand.Rec.RunID != "" {
+			if err := r.QueryRow(`SELECT EXISTS (
+  SELECT 1 FROM events p
+  WHERE p.kind='call.offered' AND json_valid(p.payload)
+    AND json_extract(p.payload,'$.run_id')=?
+    AND json_extract(p.payload,'$.terminal_seq')=?
+)`, cand.Rec.RunID, cand.Seq).Scan(&superseded); err != nil {
+				return nil, err
+			}
+		} else if !superseded {
+			if err := r.QueryRow(`SELECT EXISTS (
   SELECT 1 FROM events p
   WHERE p.kind='call.offered' AND json_extract(p.payload,'$.terminal_seq')=?
-)`, run.FinishKind, cand.Seq, backend, backend, cand.Seq, cand.Seq).Scan(&superseded); err != nil {
-			return nil, err
+)`, cand.Seq).Scan(&superseded); err != nil {
+				return nil, err
+			}
+		}
+		if !superseded {
+			var one int
+			err := r.QueryRow(`SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
+  WHERE e.kind='run.finish' AND e.seq>? AND o.class<>'interrupted'
+    AND json_extract(e.payload,'$.backend')=?
+  ORDER BY e.seq ASC LIMIT 1`, cand.Seq, backend).Scan(&one)
+			if err == nil {
+				superseded = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
 		}
 		if !superseded {
 			closed[backend] = cand

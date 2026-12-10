@@ -398,6 +398,9 @@ func readMissingItemStatesAndFindings(r *store.Reader, states map[string]string,
 func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...string) ([]itemRow, error) {
 	return internalplanner.ReadOpenItems(r, def, extraIDs...)
 }
+func readItemsByIDs(r *store.Reader, def definition.Definition, ids ...string) ([]itemRow, error) {
+	return internalplanner.ReadItemsByIDs(r, def, ids...)
+}
 func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 	return internalplanner.ReadOpenRunIDs(r, itemIDs)
 }

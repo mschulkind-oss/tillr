@@ -246,22 +246,18 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	}
 	stmtHash := item.CriterionHash(string(rawStmt))
 	st := State{StatementHash: stmtHash}
-	rows, err := r.Query(
-		`SELECT kind, payload FROM events WHERE object_type='item' AND object_id=? AND kind IN (?,?,?,?) ORDER BY seq ASC`,
-		parent, StartedKind, FindingKind, RefusedKind, HeldKind,
-	)
+	events, err := r.EventsForObjects(0, []string{parent}, StartedKind, FindingKind, RefusedKind, HeldKind)
 	if err != nil {
 		return State{}, err
 	}
-	defer rows.Close()
 	var latestStarted *StartedPayload
 	settledRuns := map[string]bool{}
-	for rows.Next() {
-		var kind string
-		var raw []byte
-		if err := rows.Scan(&kind, &raw); err != nil {
-			return State{}, err
+	for _, ev := range events {
+		if ev.ObjectType != "item" {
+			continue
 		}
+		kind := ev.Kind
+		raw := []byte(ev.Payload)
 		switch kind {
 		case StartedKind:
 			var p StartedPayload
@@ -299,9 +295,6 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				}
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return State{}, err
 	}
 	if latestStarted != nil && !settledRuns[latestStarted.RunID] {
 		st.Started = latestStarted

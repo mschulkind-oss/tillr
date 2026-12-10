@@ -34,6 +34,86 @@ func NeedsDesignIndex(r *store.Reader, root string, proseRewrite *bool) (bool, e
 	return item.NeedsDesignIndex(r, item.SyncInput{Root: root, Documents: docs, ProseRewrite: proseRewrite})
 }
 
+// DocumentPrerequisitesForItems computes DocumentPrerequisites scoped to itemIDs,
+// avoiding a full item.Sync when none of itemIDs has an active rewrite item.
+func DocumentPrerequisitesForItems(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource, isGenerated func(string) bool, itemIDs []string) (map[string]bool, map[string]string, map[string]string, error) {
+	missing := map[string]bool{}
+	rewrites := map[string]string{}
+	owners := map[string]string{}
+	if root == "" || len(itemIDs) == 0 {
+		return missing, rewrites, owners, nil
+	}
+	// If any scoped item is a prose rewrite item or has an unlanded rewrite sibling,
+	// run the full DocumentPrerequisites check so prose rewrite findings stay exact.
+	needFull := false
+	rewriteIDs := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if item.ProseRewriteOriginal(id) != "" {
+			needFull = true
+			break
+		}
+		if !item.IsCommentItem(id) {
+			rewriteIDs = append(rewriteIDs, "rewrite-"+id)
+		}
+	}
+	if !needFull && len(rewriteIDs) > 0 {
+		const chunk = 400
+		for start := 0; start < len(rewriteIDs) && !needFull; start += chunk {
+			end := start + chunk
+			if end > len(rewriteIDs) {
+				end = len(rewriteIDs)
+			}
+			batch := rewriteIDs[start:end]
+			args := make([]any, 0, len(batch)+1)
+			for _, id := range batch {
+				args = append(args, id)
+			}
+			args = append(args, drainmodel.StateLanded)
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			var exists bool
+			if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM items WHERE item_id IN (`+ph+`) AND state != ?)`, args...).Scan(&exists); err != nil {
+				return nil, nil, nil, err
+			}
+			if exists {
+				needFull = true
+			}
+		}
+	}
+	if needFull {
+		return DocumentPrerequisites(r, root, proseRewrite, questions, isGenerated)
+	}
+	candidates := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if isGenerated(id) || strings.HasPrefix(id, "item-design-") || item.IsCommentItem(id) {
+			continue
+		}
+		candidates = append(candidates, id)
+	}
+	if len(candidates) == 0 {
+		return missing, rewrites, owners, nil
+	}
+	docs, err := docshare.ReadQueue(root)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fed, unsharedIDs, err := item.UnsharedOpenIDsForItems(r, docs, candidates)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if fed {
+		for _, id := range unsharedIDs {
+			intake, err := ReadIdeaIntake(r, id)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if intake == nil {
+				missing[id] = true
+			}
+		}
+	}
+	return missing, rewrites, owners, nil
+}
+
 func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource, isGenerated func(string) bool) (map[string]bool, map[string]string, map[string]string, error) {
 	missing := map[string]bool{}
 	rewrites := map[string]string{}
@@ -45,7 +125,7 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	in := item.SyncInput{Root: root, Documents: docs, ProseRewrite: proseRewrite}
+	in := item.SyncInput{Root: root, Documents: docs, ProseRewrite: proseRewrite, SkipPlacements: true}
 	switch source := questions.(type) {
 	case *VantageQuestions:
 		if source != nil {

@@ -185,7 +185,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 
 	// A planner-recorded settle-failed hold (no runhistory.ItemFault record) has no live
 	// agent to wait on either.
-	settleHeld, err := ReadPlannerSettleFailedHolds(r)
+	settleHeld, err := ReadPlannerSettleFailedHoldsForItems(r, faultItemIDs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -452,24 +452,75 @@ func ReadSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, err
 	return out, nil
 }
 
+// ReadPlannerSettleFailedHoldsForItems returns the subset of itemIDs whose latest
+// dispatch decision is a hold with reason settle-failed, bare or followed by ": detail".
+func ReadPlannerSettleFailedHoldsForItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch)+3)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, drainmodel.ActionHold, runhistory.ReasonSettleFailed, runhistory.ReasonSettleFailed+": %")
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT d.item_id FROM dispatches d
+			WHERE d.item_id IN (`+ph+`)
+			  AND d.action = ? AND (d.reason = ? OR d.reason LIKE ?)
+			  AND d.decision_id = (SELECT d2.decision_id FROM dispatches d2 WHERE d2.item_id = d.item_id ORDER BY d2.dispatched_at DESC, d2.decision_id DESC LIMIT 1)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 // readPlannerSettleFailedHolds returns items whose latest dispatch decision is
 // a hold with reason settle-failed, bare or followed by ": detail".
 func ReadPlannerSettleFailedHolds(r *store.Reader) (map[string]bool, error) {
-	rows, err := r.Query(`SELECT d.item_id, d.action, d.reason FROM dispatches d
-		WHERE d.decision_id = (SELECT d2.decision_id FROM dispatches d2 WHERE d2.item_id = d.item_id ORDER BY d2.dispatched_at DESC, d2.decision_id DESC LIMIT 1)`)
+	rows, err := r.Query(`SELECT d.item_id FROM (
+		SELECT DISTINCT item_id FROM dispatches
+		WHERE action = ? AND (reason = ? OR reason LIKE ?)
+	) c
+	JOIN dispatches d ON d.decision_id = (
+		SELECT d2.decision_id FROM dispatches d2 WHERE d2.item_id = c.item_id ORDER BY d2.dispatched_at DESC, d2.decision_id DESC LIMIT 1
+	)
+	WHERE d.action = ? AND (d.reason = ? OR d.reason LIKE ?)`,
+		drainmodel.ActionHold, runhistory.ReasonSettleFailed, runhistory.ReasonSettleFailed+": %",
+		drainmodel.ActionHold, runhistory.ReasonSettleFailed, runhistory.ReasonSettleFailed+": %",
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]bool{}
 	for rows.Next() {
-		var id, action, reason string
-		if err := rows.Scan(&id, &action, &reason); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		if action == drainmodel.ActionHold && (reason == runhistory.ReasonSettleFailed || strings.HasPrefix(reason, runhistory.ReasonSettleFailed+": ")) {
-			out[id] = true
-		}
+		out[id] = true
 	}
 	return out, rows.Err()
 }

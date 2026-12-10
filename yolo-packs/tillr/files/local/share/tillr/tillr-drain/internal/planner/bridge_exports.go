@@ -89,6 +89,9 @@ func ReadMissingItemStatesAndFindings(r *store.Reader, states map[string]string,
 func ReadOpenItems(r *store.Reader, def definition.Definition, extraIDs ...string) ([]ItemRow, error) {
 	return readOpenItems(r, def, extraIDs...)
 }
+func ReadItemsByIDs(r *store.Reader, def definition.Definition, ids ...string) ([]ItemRow, error) {
+	return readItemsByIDs(r, def, ids...)
+}
 func ReadOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 	return readOpenRunIDs(r, itemIDs)
 }

@@ -3,10 +3,12 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -476,6 +478,211 @@ func TestWhyForItemUsesQueryOnlyAndIndexedHandActionScan(t *testing.T) {
 		}
 		if len(ans.Rows) != 1 || ans.Rows[0].ItemID != "item-a" {
 			t.Fatalf("WhyForItem rows = %+v, want single item-a row", ans.Rows)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWhyForItemIndexedAndFastUnderUnrelatedHistory pins TILLR-76: WhyForItem
+// for a single item must stay O(1) in unrelated items and events, use indexed
+// lookups (no full-table events scans), keep PRAGMA query_only = 1, and
+// complete in <50ms even with thousands of unrelated events across other items.
+func TestWhyForItemIndexedAndFastUnderUnrelatedHistory(t *testing.T) {
+	ids := make([]string, 0, 51)
+	ids = append(ids, "item-target")
+	for i := 0; i < 50; i++ {
+		ids = append(ids, fmt.Sprintf("item-other-%02d", i))
+	}
+	f, l := passFixture(t, ids...)
+	at := l.cfg.Now()
+
+	// Seed ~5,000 unrelated events spanning item.update, drain.started,
+	// call.offered, drain.refusal, and drain.heavy-progress across the 50
+	// unrelated open items, plus a settle-failed hold on item-target.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		targetID := "item-target"
+		faultPayload, _ := json.Marshal(ItemFault{
+			ItemID: targetID,
+			Reason: ReasonSettleFailed,
+			Detail: "fixture settle failure",
+		})
+		if _, err := tx.Append(event.Event{
+			Kind:       faults.HeldKind,
+			ObjectType: "item",
+			ObjectID:   &targetID,
+			Payload:    faultPayload,
+			At:         at,
+		}); err != nil {
+			return err
+		}
+
+		for i := 0; i < 1000; i++ {
+			otherID := fmt.Sprintf("item-other-%02d", i%50)
+			runID := fmt.Sprintf("run-other-%04d", i)
+			callID := fmt.Sprintf("call-other-%04d", i)
+			ts := at.Add(time.Duration(i) * time.Millisecond)
+
+			if _, err := tx.Append(event.Event{
+				Kind:       "item.update",
+				ObjectType: "item",
+				ObjectID:   &otherID,
+				Payload:    []byte(`{"state":"in-queue"}`),
+				At:         ts,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       dispatchStartedKind,
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    []byte(fmt.Sprintf(`{"decision":{"item_id":%q,"lane_id":"lane-1","run_request":{"run_id":%q,"item_id":%q}}}`, otherID, runID, otherID)),
+				At:         ts,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       callOffered,
+				ObjectType: "call",
+				ObjectID:   &callID,
+				Payload:    []byte(fmt.Sprintf(`{"run_id":%q,"tool":"obstacle"}`, runID)),
+				At:         ts,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       RefusalKind,
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    []byte(fmt.Sprintf(`{"item_id":%q,"step":"eval-failed"}`, otherID)),
+				At:         ts,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       "drain.heavy-progress",
+				ObjectType: "trunk",
+				Payload:    []byte(`{"phase":"check","outcome":"running"}`),
+				At:         ts,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	explainPlan := func(r *store.Reader, query string, args ...any) string {
+		rows, err := r.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN failed: %v\nquery: %s", err, query)
+		}
+		defer rows.Close()
+		var details []string
+		for rows.Next() {
+			var id, parent, notUsed int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+				t.Fatal(err)
+			}
+			details = append(details, detail)
+		}
+		return strings.Join(details, " | ")
+	}
+
+	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var queryOnly int
+		if err := r.QueryRow(`PRAGMA query_only`).Scan(&queryOnly); err != nil {
+			return err
+		}
+		if queryOnly != 1 {
+			t.Fatalf("PRAGMA query_only = %d, want 1", queryOnly)
+		}
+
+		// Verify key item-scoped queries use indexes rather than scanning events.
+		plans := []struct {
+			name      string
+			query     string
+			args      []any
+			wantIndex string
+		}{
+			{
+				name:      "EventsForObjects",
+				query:     `SELECT seq, ts, kind, object_type, object_id, revision, payload FROM events WHERE object_id IN (?,?) AND kind IN (?,?) AND seq > ? ORDER BY seq`,
+				args:      []any{"item-target", "item-other-00", obstacles.HeldKind, obstacles.ClearedKind, 0},
+				wantIndex: "idx_events_object_kind_seq",
+			},
+			{
+				name:      "readOpenRunIDs(drain.started)",
+				query:     `WITH want(id) AS (VALUES (?)) SELECT e.object_id FROM want CROSS JOIN events e ON e.kind='drain.started' AND json_valid(e.payload) AND json_extract(e.payload,'$.decision.item_id') = want.id`,
+				args:      []any{"item-target"},
+				wantIndex: "events_drain_started_item",
+			},
+			{
+				name:      "readOpenRunIDs(drain.refusal)",
+				query:     `WITH want(id) AS (VALUES (?)) SELECT e.object_id FROM want CROSS JOIN events e ON e.kind='drain.refusal' AND json_valid(e.payload) AND json_extract(e.payload,'$.item_id') = want.id WHERE e.object_type='run'`,
+				args:      []any{"item-target"},
+				wantIndex: "events_drain_refusal_item",
+			},
+			{
+				name:      "liveForksForItems(run.allocate)",
+				query:     `WITH want(id) AS (VALUES (?)) SELECT e.payload FROM want CROSS JOIN events e ON e.kind='run.allocate' AND json_valid(e.payload) AND json_extract(e.payload,'$.run_id') = want.id ORDER BY e.seq ASC`,
+				args:      []any{"run-target-1"},
+				wantIndex: "events_run_allocate_run",
+			},
+		}
+		for _, tc := range plans {
+			plan := explainPlan(r, tc.query, tc.args...)
+			if strings.Contains(plan, "SCAN events") || !strings.Contains(plan, tc.wantIndex) {
+				t.Fatalf("%s query plan = %q, want index %s without SCAN events", tc.name, plan, tc.wantIndex)
+			}
+		}
+
+		// Warm once (e.g. build stamp), then measure WhyForItem.
+		lanes := []string{"lane-1"}
+		pass := Pass{
+			Now:            "2026-11-24T00:00:00Z",
+			StorePath:      f.storePath,
+			AvailableLanes: &lanes,
+		}
+		if _, err := WhyForItem(r, pass, nil, nil, "item-target"); err != nil {
+			return err
+		}
+
+		evBefore := store.EventRowsRead()
+		start := time.Now()
+		ans, err := WhyForItem(r, pass, nil, nil, "item-target")
+		elapsed := time.Since(start)
+		evRead := store.EventRowsRead() - evBefore
+		if err != nil {
+			return err
+		}
+
+		var found *WhyRow
+		for i := range ans.Rows {
+			if ans.Rows[i].ItemID == "item-target" {
+				found = &ans.Rows[i]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("WhyForItem did not return item-target row: %+v", ans.Rows)
+		}
+		if found.Reason != ReasonSettleFailed {
+			t.Fatalf("item-target reason = %q, want %q", found.Reason, ReasonSettleFailed)
+		}
+		if evRead > 50 {
+			t.Fatalf("WhyForItem read %d event rows across 5,000+ unrelated events, want <= 50", evRead)
+		}
+		if elapsed > 50*time.Millisecond {
+			t.Fatalf("WhyForItem took %v on 5,000+ unrelated events, want < 50ms", elapsed)
 		}
 		return nil
 	})
