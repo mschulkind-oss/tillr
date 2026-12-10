@@ -64,7 +64,7 @@ func run(args []string) int {
 		return record.ExitUsage
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-gate: %s\nRun `tillr-gate <face> --help` for one face's flags.\n", faceNames())
+		fmt.Print(helpText())
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -515,4 +515,34 @@ func landlockExecFace(args []string) int {
 		return code
 	}
 	return landlock.Exec(*policyPath, flags.Args())
+}
+
+// helpText is the top-level --help: a conventional Usage line, the daily faces in task
+// order, runnable examples and where to read more. It is plain text with no escape
+// sequences and reading it touches nothing.
+func helpText() string {
+	return "tillr-gate: the verdict about a candidate.\n" +
+		"\n" +
+		"Usage:\n" +
+		"  tillr-gate <face> [flags]\n" +
+		"  tillr-gate --help | --version\n" +
+		"\n" +
+		"Daily commands, in task order:\n" +
+		"  change       Read a candidate's diff into a gate.change record.\n" +
+		"  plan         Choose the checks a gate.change needs, as a gate.plan.\n" +
+		"  run          Judge a gate.plan in a worktree and answer with its verdict.\n" +
+		"  shadow       Measure what a tier change would do, without judging.\n" +
+		"  go-affected  Name the Go packages a change reaches.\n" +
+		"\n" +
+		"All faces: " + faceNames() + "\n" +
+		"\n" +
+		"Examples:\n" +
+		"  tillr-gate change --base main --head HEAD --run r1 --worktree . --output change.json\n" +
+		"  tillr-gate plan --input change.json --registry tools/gate/checks --output plan.json\n" +
+		"  tillr-gate run --input plan.json --worktree .\n" +
+		"  tillr-gate go-affected --help\n" +
+		"\n" +
+		"More:\n" +
+		"  tillr-gate <face> --help   one face's flags\n" +
+		"  tools/tillr-gate/README.md the module reference\n"
 }
