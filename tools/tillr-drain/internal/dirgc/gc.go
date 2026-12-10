@@ -26,6 +26,9 @@ const (
 	// DefaultMaxLoopRuns is the default upper bound on retained terminal
 	// .tillr/loop/run-* directories.
 	DefaultMaxLoopRuns = 200
+	// DefaultMaxLoopBytes is the default total byte cap on retained terminal
+	// .tillr/loop/run-* directories (512 MiB).
+	DefaultMaxLoopBytes int64 = 512 << 20
 	// DefaultPeriodicInterval is how often the background drain GC actor runs
 	// a bounded .tillr/ retention pass.
 	DefaultPeriodicInterval = time.Hour
@@ -38,23 +41,35 @@ const (
 
 // Options configures one retention/GC pass over a repository's .tillr/ tree.
 type Options struct {
-	Root                  string
-	Store                 string
-	LaneRoot              string
-	RetainAge             time.Duration
-	RetainAgeSet          bool
-	MaxLoopRuns           int
-	MaxLoopRunsSet        bool
-	MaxLaneScratchRuns    int
-	MaxLaneScratchRunsSet bool
-	MaxScratchBytes       int64
-	MaxScratchBytesSet    bool
-	MaxItemsPerPass       int
-	DryRun                bool
-	Now                   time.Time
-	ActiveLanes           map[string]bool
-	ActiveRuns            map[string]bool
-	GitEnv                []string
+	Root                     string
+	Store                    string
+	LaneRoot                 string
+	RetainAge                time.Duration
+	RetainAgeSet             bool
+	MaxLoopRuns              int
+	MaxLoopRunsSet           bool
+	MaxLoopBytes             int64
+	MaxLoopBytesSet          bool
+	MaxLaneScratchRuns       int
+	MaxLaneScratchRunsSet    bool
+	MaxScratchBytes          int64
+	MaxScratchBytesSet       bool
+	CacheDirs                []CacheDirBudget
+	CacheHome                string
+	IncludeDefaultCacheDirs  bool
+	ShardScanRoots           []string
+	IncludeDefaultShardRoots bool
+	ShardMaxAge              time.Duration
+	ShardMaxAgeSet           bool
+	ShardMaxBytes            int64
+	ShardMaxBytesSet         bool
+	MaxItemsPerPass          int
+	DryRun                   bool
+	Now                      time.Time
+	ActiveLanes              map[string]bool
+	ActiveRuns               map[string]bool
+	HasLiveProcess           func(path string) bool
+	GitEnv                   []string
 }
 
 // Entry records one inspected directory that was pruned (or would be pruned in
@@ -73,13 +88,17 @@ type Report struct {
 	DryRun          bool      `json:"dry_run"`
 	RetainAge       string    `json:"retain_age"`
 	MaxLoopRuns     int       `json:"max_loop_runs"`
+	MaxLoopBytes    int64     `json:"max_loop_bytes,omitempty"`
 	CutoffAt        time.Time `json:"cutoff_at"`
 	PrunedLanes     []Entry   `json:"pruned_lanes,omitempty"`
 	PrunedWorktrees []Entry   `json:"pruned_worktrees,omitempty"`
 	PrunedScratch   []Entry   `json:"pruned_scratch,omitempty"`
 	PrunedLoopRuns  []Entry   `json:"pruned_loop_runs,omitempty"`
+	PrunedCache     []Entry   `json:"pruned_cache,omitempty"`
+	PrunedShards    []Entry   `json:"pruned_shards,omitempty"`
 	Skipped         []Entry   `json:"skipped,omitempty"`
 	KeptLoopRuns    int       `json:"kept_loop_runs"`
+	KeptLoopBytes   int64     `json:"kept_loop_bytes,omitempty"`
 	DeferredCount   int       `json:"deferred_count,omitempty"`
 	FreedBytes      int64     `json:"freed_bytes"`
 	Errors          []string  `json:"errors,omitempty"`
@@ -150,6 +169,14 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, fmt.Errorf("dirgc: max loop runs must be >= 0, got %d", maxLoopRuns)
 	}
 
+	maxLoopBytes := opts.MaxLoopBytes
+	if !opts.MaxLoopBytesSet && maxLoopBytes <= 0 {
+		maxLoopBytes = DefaultMaxLoopBytes
+	}
+	if maxLoopBytes < 0 {
+		return Report{}, fmt.Errorf("dirgc: max loop bytes must be >= 0, got %d", maxLoopBytes)
+	}
+
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -164,10 +191,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	}
 
 	rep := Report{
-		DryRun:      opts.DryRun,
-		RetainAge:   retainAge.String(),
-		MaxLoopRuns: maxLoopRuns,
-		CutoffAt:    cutoff,
+		DryRun:       opts.DryRun,
+		RetainAge:    retainAge.String(),
+		MaxLoopRuns:  maxLoopRuns,
+		MaxLoopBytes: maxLoopBytes,
+		CutoffAt:     cutoff,
 	}
 
 	prunedTotal := 0
@@ -241,12 +269,90 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		rep.Errors = append(rep.Errors, scratchRep.Errors...)
 	}
 
-	// 3. Prune expired terminal .tillr/loop/run-* directories.
+	// 3. Prune expired or over-budget terminal .tillr/loop/run-* directories.
 	if ctx.Err() != nil {
 		return rep, ctx.Err()
 	}
-	if err := gcLoopRuns(ctx, root, cutoff, maxLoopRuns, snap, opts, &rep, &prunedTotal, withinBudget); err != nil {
+	if err := gcLoopRuns(ctx, root, cutoff, maxLoopRuns, maxLoopBytes, snap, opts, &rep, &prunedTotal, withinBudget); err != nil {
 		rep.Errors = append(rep.Errors, err.Error())
+	}
+
+	// 4. Prune expired or over-budget entries in configured cache directories
+	// (such as cache/tillr/bin and cache/tillr/repo-gate).
+	if len(opts.CacheDirs) > 0 || strings.TrimSpace(opts.CacheHome) != "" || opts.IncludeDefaultCacheDirs {
+		if ctx.Err() != nil {
+			return rep, ctx.Err()
+		}
+		cacheOpts := CacheSweepOptions{
+			Dirs:            opts.CacheDirs,
+			CacheHome:       opts.CacheHome,
+			IncludeDefaults: opts.IncludeDefaultCacheDirs,
+			DryRun:          opts.DryRun,
+			Now:             now,
+			HasLiveProcess:  opts.HasLiveProcess,
+		}
+		cacheBudgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
+		if opts.MaxItemsPerPass > 0 && !cacheBudgetExhausted {
+			cacheOpts.MaxItemsPerPass = opts.MaxItemsPerPass - prunedTotal
+		}
+		if cacheBudgetExhausted {
+			cacheOpts.DryRun = true
+		}
+		cacheRep, err := SweepCacheDirs(ctx, cacheOpts)
+		if err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+		} else if cacheBudgetExhausted {
+			rep.DeferredCount += len(cacheRep.Pruned) + cacheRep.DeferredCount
+		} else {
+			prunedTotal += len(cacheRep.Pruned)
+			rep.PrunedCache = append(rep.PrunedCache, cacheRep.Pruned...)
+			rep.Skipped = append(rep.Skipped, cacheRep.Skipped...)
+			rep.FreedBytes += cacheRep.FreedBytes
+			rep.DeferredCount += cacheRep.DeferredCount
+			rep.Errors = append(rep.Errors, cacheRep.Errors...)
+		}
+	}
+
+	// 5. Prune stale sibling-cache and go-shards temporary directories under
+	// <root>/.tillr/tmp and any configured shard scan roots.
+	if ctx.Err() != nil {
+		return rep, ctx.Err()
+	}
+	shardRoots := make([]string, 0, len(opts.ShardScanRoots)+3)
+	shardRoots = append(shardRoots, filepath.Join(root, ".tillr", "tmp"))
+	shardRoots = append(shardRoots, opts.ShardScanRoots...)
+	if opts.IncludeDefaultShardRoots {
+		shardRoots = append(shardRoots, DefaultShardScanRoots(root)...)
+	}
+	shardOpts := ShardSweepOptions{
+		Roots:          shardRoots,
+		MaxAge:         opts.ShardMaxAge,
+		MaxAgeSet:      opts.ShardMaxAgeSet,
+		MaxBytes:       opts.ShardMaxBytes,
+		MaxBytesSet:    opts.ShardMaxBytesSet,
+		DryRun:         opts.DryRun,
+		Now:            now,
+		HasLiveProcess: opts.HasLiveProcess,
+	}
+	shardBudgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
+	if opts.MaxItemsPerPass > 0 && !shardBudgetExhausted {
+		shardOpts.MaxItemsPerPass = opts.MaxItemsPerPass - prunedTotal
+	}
+	if shardBudgetExhausted {
+		shardOpts.DryRun = true
+	}
+	shardRep, err := SweepStaleShardDirs(ctx, shardOpts)
+	if err != nil {
+		rep.Errors = append(rep.Errors, err.Error())
+	} else if shardBudgetExhausted {
+		rep.DeferredCount += len(shardRep.Pruned) + shardRep.DeferredCount
+	} else {
+		prunedTotal += len(shardRep.Pruned)
+		rep.PrunedShards = append(rep.PrunedShards, shardRep.Pruned...)
+		rep.Skipped = append(rep.Skipped, shardRep.Skipped...)
+		rep.FreedBytes += shardRep.FreedBytes
+		rep.DeferredCount += shardRep.DeferredCount
+		rep.Errors = append(rep.Errors, shardRep.Errors...)
 	}
 
 	return rep, nil
@@ -753,6 +859,7 @@ func gcLoopRuns(
 	root string,
 	cutoff time.Time,
 	maxLoopRuns int,
+	maxLoopBytes int64,
 	snap *storeSnapshot,
 	opts Options,
 	rep *Report,
@@ -780,6 +887,7 @@ func gcLoopRuns(
 		runID   string
 		path    string
 		modTime time.Time
+		bytes   int64
 	}
 	var terminalRuns []runCandidate
 
@@ -812,6 +920,7 @@ func gcLoopRuns(
 			runID:   name,
 			path:    fullPath,
 			modTime: modTime,
+			bytes:   dirBytes(fullPath),
 		})
 	}
 
@@ -828,11 +937,12 @@ func gcLoopRuns(
 		reason string
 	}
 	var expired []expiredRun
+	var kept []runCandidate
 	for i, c := range terminalRuns {
 		expiredByAge := !c.modTime.After(cutoff)
 		expiredByCount := maxLoopRuns > 0 && i >= maxLoopRuns
 		if !expiredByAge && !expiredByCount {
-			rep.KeptLoopRuns++
+			kept = append(kept, c)
 			continue
 		}
 		reason := "expired-age"
@@ -842,17 +952,46 @@ func gcLoopRuns(
 		expired = append(expired, expiredRun{runCandidate: c, reason: reason})
 	}
 
+	// Enforce total byte cap on kept terminal loop run directories, evicting
+	// oldest runs first.
+	var totalKeptBytes int64
+	for _, c := range kept {
+		totalKeptBytes += c.bytes
+	}
+	if maxLoopBytes > 0 && totalKeptBytes > maxLoopBytes {
+		sort.Slice(kept, func(i, j int) bool {
+			if !kept[i].modTime.Equal(kept[j].modTime) {
+				return kept[i].modTime.Before(kept[j].modTime)
+			}
+			return kept[i].runID < kept[j].runID
+		})
+		evictIdx := 0
+		for evictIdx < len(kept) && totalKeptBytes > maxLoopBytes {
+			c := kept[evictIdx]
+			totalKeptBytes -= c.bytes
+			expired = append(expired, expiredRun{runCandidate: c, reason: "exceeds-byte-cap"})
+			evictIdx++
+		}
+		kept = kept[evictIdx:]
+	}
+	rep.KeptLoopRuns = len(kept)
+	rep.KeptLoopBytes = totalKeptBytes
+
 	// Prune oldest expired runs first so bounded passes reclaim the oldest history first.
-	for i := len(expired) - 1; i >= 0; i-- {
+	sort.Slice(expired, func(i, j int) bool {
+		if !expired[i].modTime.Equal(expired[j].modTime) {
+			return expired[i].modTime.Before(expired[j].modTime)
+		}
+		return expired[i].runID < expired[j].runID
+	})
+	for _, c := range expired {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		c := expired[i]
 		if !withinBudget() {
 			rep.DeferredCount++
 			continue
 		}
-		bytes := dirBytes(c.path)
 		if !opts.DryRun {
 			if err := os.RemoveAll(c.path); err != nil {
 				rep.Errors = append(rep.Errors, fmt.Sprintf("removing loop run %s: %v", c.path, err))
@@ -860,13 +999,13 @@ func gcLoopRuns(
 			}
 		}
 		*prunedTotal++
-		rep.FreedBytes += bytes
+		rep.FreedBytes += c.bytes
 		rep.PrunedLoopRuns = append(rep.PrunedLoopRuns, Entry{
 			Kind:    "loop-run",
 			Name:    c.runID,
 			Path:    c.path,
 			Reason:  c.reason,
-			Bytes:   bytes,
+			Bytes:   c.bytes,
 			ModTime: c.modTime,
 		})
 	}
