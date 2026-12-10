@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1243,4 +1244,109 @@ func TestWarmPoolMissingGitNeverMutatesPrimaryRepo(t *testing.T) {
 	}
 	release()
 	assertPrimaryIntact(t, "after Release on missing .git")
+}
+
+func assertSlotFlockState(t *testing.T, tier2Root, slotPath string, wantLocked bool) {
+	t.Helper()
+	lockPath := slotLockFilePath(tier2Root, filepath.Base(slotPath))
+	f, err := os.OpenFile(lockPath, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file %s: %v", lockPath, err)
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if wantLocked {
+		if err == nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			t.Fatalf("expected %s to be flock-held, but LOCK_EX|LOCK_NB succeeded", lockPath)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("expected %s to be unlocked, but LOCK_EX|LOCK_NB failed: %v", lockPath, err)
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
+func TestWarmPoolSlotFlockReleasedOnReclaimAndReuse(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: laneRoot,
+		MaxSlots: 2,
+		Getenv:   func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	tier2Root := pool.Tier2Root()
+
+	// 1. Acquire + symlink + ReuseSlot + unlink + Release must unlock flock.
+	slot0, _, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot0: %v", err)
+	}
+	assertSlotFlockState(t, tier2Root, slot0, true)
+	if pool.HeldCount() != 1 {
+		t.Fatalf("HeldCount = %d, want 1", pool.HeldCount())
+	}
+
+	linkA := filepath.Join(laneRoot, "item-a", "worktree")
+	if err := os.MkdirAll(filepath.Dir(linkA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, linkA); err != nil {
+		t.Fatal(err)
+	}
+	pool.NoteLinked(slot0)
+
+	refs := pool.HeldSlotReferrers()
+	if len(refs[slot0]) != 1 {
+		t.Fatalf("HeldSlotReferrers[%s] = %v, want 1 referrer", slot0, refs[slot0])
+	}
+
+	if err := pool.ReuseSlot(ctx, slot0, "tillr/test/item-a", commit1); err != nil {
+		t.Fatalf("ReuseSlot slot0: %v", err)
+	}
+	assertSlotFlockState(t, tier2Root, slot0, true)
+
+	if err := os.Remove(linkA); err != nil {
+		t.Fatal(err)
+	}
+	pool.Release(ctx, slot0)
+	// Idempotent double-release must be safe.
+	pool.Release(ctx, slot0)
+	assertSlotFlockState(t, tier2Root, slot0, false)
+	if pool.HeldCount() != 0 {
+		t.Fatalf("HeldCount after Release = %d, want 0", pool.HeldCount())
+	}
+
+	// 2. Acquire + symlink + unlink without Release must be immediately reclaimed by ReclaimOrphaned.
+	slot1, _, err := pool.Acquire(ctx, "tillr/test/item-b", commit1)
+	if err != nil {
+		t.Fatalf("Acquire slot1: %v", err)
+	}
+	linkB := filepath.Join(laneRoot, "item-b", "worktree")
+	if err := os.MkdirAll(filepath.Dir(linkB), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot1, linkB); err != nil {
+		t.Fatal(err)
+	}
+	pool.NoteLinked(slot1)
+	assertSlotFlockState(t, tier2Root, slot1, true)
+
+	if err := os.Remove(linkB); err != nil {
+		t.Fatal(err)
+	}
+	if n := pool.ReclaimOrphaned(); n != 1 {
+		t.Fatalf("ReclaimOrphaned() = %d, want 1", n)
+	}
+	assertSlotFlockState(t, tier2Root, slot1, false)
+	if pool.HeldCount() != 0 {
+		t.Fatalf("HeldCount after ReclaimOrphaned = %d, want 0", pool.HeldCount())
+	}
 }

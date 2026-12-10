@@ -1584,6 +1584,7 @@ func (l *Loop) runWorktreeCollection(ctx context.Context) {
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		l.reportf("loop: ended-item lane cleanup failed: %v\n", err)
 	}
+	l.reconcileWarmLaneSlots(ctx)
 	if l.cfg.ItemWorktrees {
 		if snap, err := l.collectIdleWorktrees(ctx); err == nil {
 			l.actors.SetCachedWorktreeSnapshot(snap)
@@ -1917,6 +1918,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 				return reapedAny, err
 			}
 		}
+	}
+	if reapedAny {
+		l.reconcileWarmLaneSlots(ctx)
 	}
 	return reapedAny, nil
 }

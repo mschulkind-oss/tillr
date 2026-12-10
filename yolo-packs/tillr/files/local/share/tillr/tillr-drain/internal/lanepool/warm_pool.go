@@ -635,12 +635,90 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 	}
 }
 
+// ReclaimOrphaned immediately reclaims any in-process held slots or advisory
+// locks that have no live lane symlink or git worktree checkout on disk,
+// returning the number of reclaimed entries.
+func (p *WarmPool) ReclaimOrphaned() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	referrers, scanOK := p.slotReferrers()
+	for dir, refs := range referrers {
+		if len(refs) > 0 {
+			p.linked[dir] = true
+		}
+	}
+	return p.reclaimOrphanedSlotsLocked(referrers, scanOK)
+}
+
+// HeldCount returns the number of slots currently tracked in inUse or holding
+// an in-process advisory flock.
+func (p *WarmPool) HeldCount() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.slotLocks) == 0 {
+		return len(p.inUse)
+	}
+	seen := make(map[string]struct{}, len(p.inUse)+len(p.slotLocks))
+	for dir := range p.inUse {
+		seen[dir] = struct{}{}
+	}
+	for dir := range p.slotLocks {
+		seen[dir] = struct{}{}
+	}
+	return len(seen)
+}
+
+// HeldSlotReferrers returns a map from canonical slot path to its sorted live
+// worktree symlink paths for every slot currently held in inUse or slotLocks
+// that is not mid-prepare, mid-detach, or mid-remove.
+func (p *WarmPool) HeldSlotReferrers() map[string][]string {
+	out := map[string][]string{}
+	if p == nil {
+		return out
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.inUse) == 0 && len(p.slotLocks) == 0 {
+		return out
+	}
+	referrers, scanOK := p.slotReferrers()
+	if !scanOK {
+		return out
+	}
+	addSlot := func(dir string) {
+		if p.preparing[dir] || p.detaching[dir] || p.removing[dir] {
+			return
+		}
+		if _, exists := out[dir]; exists {
+			return
+		}
+		if refs := referrers[dir]; len(refs) > 0 {
+			out[dir] = append([]string(nil), refs...)
+		} else {
+			out[dir] = nil
+		}
+	}
+	for dir := range p.inUse {
+		addSlot(dir)
+	}
+	for dir := range p.slotLocks {
+		addSlot(dir)
+	}
+	return out
+}
+
 // reclaimOrphanedSlotsLocked detects and reclaims leaked inUse slots and
 // orphaned advisory locks that have no live owner or git worktree checkout.
 // When scanOK is false (a lane root could not be read), no inUse slots are
 // reclaimed so a transient I/O error can never cause a live slot collision.
-func (p *WarmPool) reclaimOrphanedSlotsLocked(referrers map[string][]string, scanOK bool) bool {
-	reclaimed := false
+func (p *WarmPool) reclaimOrphanedSlotsLocked(referrers map[string][]string, scanOK bool) int {
+	reclaimed := 0
 	if scanOK {
 		for dir := range p.inUse {
 			if p.preparing[dir] || p.removing[dir] || p.detaching[dir] || len(referrers[dir]) > 0 {
@@ -658,7 +736,7 @@ func (p *WarmPool) reclaimOrphanedSlotsLocked(referrers map[string][]string, sca
 			if !missingGit && !slices.Contains(p.idle, dir) {
 				p.idle = append(p.idle, dir)
 			}
-			reclaimed = true
+			reclaimed++
 		}
 	}
 	for dir := range p.slotLocks {
@@ -666,9 +744,9 @@ func (p *WarmPool) reclaimOrphanedSlotsLocked(referrers map[string][]string, sca
 			continue
 		}
 		p.unlockSlotLocked(dir)
-		reclaimed = true
+		reclaimed++
 	}
-	if reclaimed {
+	if reclaimed > 0 {
 		p.broadcastWaiterLocked()
 	}
 	return reclaimed
@@ -899,11 +977,15 @@ func (p *WarmPool) acquireSlotFlockLocked(tier2Root, cleanSlot string) (bool, er
 	if tier2Root == "" {
 		return true, nil
 	}
+	// Defensive invariant: never overwrite an already-open slot lock descriptor.
+	if p.slotLocks[cleanSlot] != nil {
+		p.unlockSlotLocked(cleanSlot)
+	}
 	lockPath := slotLockFilePath(tier2Root, filepath.Base(cleanSlot))
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return false, fmt.Errorf("creating slot lock dir %s: %w", filepath.Dir(lockPath), err)
 	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return false, fmt.Errorf("opening slot lock %s: %w", lockPath, err)
 	}

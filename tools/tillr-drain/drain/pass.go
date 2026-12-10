@@ -3126,6 +3126,7 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 		return appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseEnded}, l.cfg.Now().UTC())
 	})
 	if err == nil && releasedLane {
+		l.releaseWarmLaneSlot(ctx, d.LaneID, d.ItemID, d.RunRequest.RunID)
 		l.signalPassWake()
 	}
 	if err == nil && len(strays) > 0 {
@@ -3227,6 +3228,13 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 		return recordSecondFailure(tx, routed, at)
 	})
 	if err == nil {
+		if !releaseFailed && d.LaneID != "" {
+			runID := ""
+			if d.RunRequest != nil {
+				runID = d.RunRequest.RunID
+			}
+			l.releaseWarmLaneSlot(ctx, d.LaneID, d.ItemID, runID)
+		}
 		l.actors.PassSignals.Add(1)
 		l.signalPassWake()
 	}
@@ -4104,6 +4112,7 @@ plans:
 	if err := l.timePassPhase("observe_slot_idle", func() error { return l.observeSlotIdle(ctx, plans, at) }); err != nil {
 		l.reportf("loop: slot-idle check failed: %v\n", err)
 	}
+	l.reconcileWarmLaneSlots(ctx)
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
 		l.runWorktreeCollection(ctx)

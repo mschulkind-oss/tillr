@@ -1455,3 +1455,356 @@ func (l *Loop) removePoolLaneDir(ctx context.Context, lane string, preserved map
 		ScratchFiles: preservedScratchFiles,
 	})
 }
+
+func resolveWarmSymlinkTarget(worktree string) string {
+	if target, err := filepath.EvalSymlinks(worktree); err == nil && target != "" {
+		return filepath.Clean(target)
+	}
+	raw, err := os.Readlink(worktree)
+	if err != nil || raw == "" {
+		return ""
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(filepath.Dir(worktree), raw)
+	}
+	return filepath.Clean(raw)
+}
+
+// releaseWarmLaneSlot releases lane's Tier-2 warm-pool symlink back to WarmPool
+// after a run/examination/landing/reap finishes and the lane is idle. It pins
+// HEAD via writeItemPin before unlinking so future continuations or retries can
+// restore onto a fresh warm slot, and it never unlinks an unpreserved dirty
+// worktree or a preserve-held lane. Non-WarmPool worktrees are untouched.
+func (l *Loop) releaseWarmLaneSlot(ctx context.Context, lane, itemID, excludeRunID string) {
+	wp := l.warmLanePool()
+	if wp == nil || lane == "" || l.cfg.LaneRoot == "" {
+		return
+	}
+	worktree := l.laneTarget(lane)
+	info, err := os.Lstat(worktree)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target := resolveWarmSymlinkTarget(worktree)
+	if target == "" || !wp.Owns(target) {
+		return
+	}
+	if itemID == "" && !drainmodel.IsPoolLaneName(lane) {
+		itemID = lane
+	}
+
+	unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(lane))
+	if lockErr != nil || !acquired {
+		return
+	}
+	defer unlockStage()
+
+	// Re-check the symlink under the stage lock in case a concurrent stage or
+	// release replaced or removed it.
+	info, err = os.Lstat(worktree)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target = resolveWarmSymlinkTarget(worktree)
+	if target == "" || !wp.Owns(target) {
+		return
+	}
+
+	busy, err := l.isWarmLaneSlotBusy(ctx, lane, itemID, excludeRunID)
+	if err != nil || busy {
+		return
+	}
+
+	// Dangling symlink: target directory is already gone; unlink and release.
+	if _, statErr := os.Stat(worktree); os.IsNotExist(statErr) {
+		if rmErr := os.Remove(worktree); rmErr == nil || os.IsNotExist(rmErr) {
+			wp.Release(ctx, target)
+		}
+		return
+	} else if statErr != nil {
+		return
+	}
+
+	if l.cfg.Root != "" {
+		status, stErr := l.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+		if stErr != nil {
+			return
+		}
+		if strings.TrimSpace(status) != "" {
+			covered, covErr := l.lanepoolHost().PreservedLaneDirtyCovered(ctx, lane, worktree)
+			if covErr != nil || !covered {
+				return
+			}
+		}
+		if itemID != "" && !drainmodel.IsPoolLaneName(lane) {
+			head, headErr := l.revParse(ctx, worktree, "HEAD")
+			if headErr != nil || head == "" {
+				return
+			}
+			if pinErr := writeItemPin(ctx, l.git, l.lanePinRepository(lane), itemID, head); pinErr != nil {
+				return
+			}
+		}
+	}
+
+	if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
+		return
+	}
+	wp.Release(ctx, target)
+}
+
+func (l *Loop) isWarmLaneSlotBusy(ctx context.Context, laneID, itemID, excludeRunID string) (bool, error) {
+	if l.hasLaneCondition(laneID, ReasonLaneChildren) || l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
+		return true, nil
+	}
+	activeRunIDs := map[string]bool{}
+	l.mu.Lock()
+	inUse := l.stagingLanes[laneID] > 0
+	if !inUse && itemID != "" {
+		if activeRun := l.activeItems[itemID]; activeRun != "" && activeRun != excludeRunID {
+			inUse = true
+		}
+		if !inUse && l.stageLaunch.HasItem(itemID) {
+			inUse = true
+		}
+		if !inUse && l.examiningItems[itemID] > 0 {
+			if excludeRunID == "" || !l.examiningRuns[excludeRunID] || l.examiningItems[itemID] > 1 {
+				inUse = true
+			}
+		}
+		if !inUse && l.gateLand.Gate.Items[itemID] > 0 {
+			if excludeRunID == "" || !l.gateLand.Gate.Runs[excludeRunID] || l.gateLand.Gate.Items[itemID] > 1 {
+				inUse = true
+			}
+		}
+		if !inUse && l.gateLand.Land.Items[itemID] > 0 {
+			if excludeRunID == "" || !l.gateLand.Land.Runs[excludeRunID] || l.gateLand.Land.Items[itemID] > 1 {
+				inUse = true
+			}
+		}
+	}
+	if !inUse {
+		for id := range l.splitClosing.active {
+			if splitclosing.LaneID(id) == laneID {
+				inUse = true
+				break
+			}
+		}
+	}
+	if !inUse {
+		for id := range l.splitClosing.results {
+			if splitclosing.LaneID(id) == laneID {
+				inUse = true
+				break
+			}
+		}
+	}
+	if !inUse {
+		for id := range l.active {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.activeBrackets {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.stageLaunch.Stage.Runs {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.stageLaunch.Launch.Runs {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.examiningRuns {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.gateLand.Gate.Runs {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+		for id := range l.gateLand.Land.Runs {
+			if id != excludeRunID {
+				activeRunIDs[id] = true
+			}
+		}
+	}
+	l.mu.Unlock()
+	if inUse || l.cfg.Store == "" {
+		return inUse, nil
+	}
+
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		leasedRunIDs := map[string]bool{}
+		rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var lane, runID string
+			if err := rows.Scan(&lane, &runID); err != nil {
+				rows.Close()
+				return err
+			}
+			if lane == laneID {
+				inUse = true
+			}
+			if runID != "" {
+				leasedRunIDs[runID] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if inUse {
+			return nil
+		}
+
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		for _, w := range works {
+			if !w.Done && ((itemID != "" && w.Decision.ItemID == itemID) || (!w.LaneReleased && w.Decision.LaneID == laneID)) {
+				inUse = true
+				return nil
+			}
+		}
+
+		faults, fErr := ReadItemFaults(r)
+		if fErr != nil {
+			return fErr
+		}
+		for fItemID, f := range faults {
+			if !lanepool.IsPreserveHoldReason(f.Reason) {
+				continue
+			}
+			if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {
+				inUse = true
+				return nil
+			}
+		}
+		if itemID == "" {
+			return nil
+		}
+
+		var count int
+		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM read_only_runs WHERE settled = 0 AND item_id = ?`, itemID).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			inUse = true
+			return nil
+		}
+
+		live, err := itemHasLiveOrInterruptedNode(r, itemID, leasedRunIDs, activeRunIDs)
+		if err != nil {
+			return err
+		}
+		inUse = live
+		return nil
+	})
+	return inUse, err
+}
+
+// reconcileWarmLaneSlots performs a lightweight sweep over WarmPool slots
+// currently held by this process, reclaiming any orphaned locks and releasing
+// any held slot whose owning lane is no longer active.
+func (l *Loop) reconcileWarmLaneSlots(ctx context.Context) {
+	wp := l.warmLanePool()
+	if wp == nil {
+		return
+	}
+	wp.ReclaimOrphaned()
+	if wp.HeldCount() == 0 {
+		return
+	}
+	heldRefs := wp.HeldSlotReferrers()
+	if len(heldRefs) == 0 {
+		return
+	}
+
+	inMemActive := map[string]bool{}
+	l.mu.Lock()
+	for lane, n := range l.stagingLanes {
+		if n > 0 {
+			inMemActive[lane] = true
+		}
+	}
+	for itemID, runID := range l.activeItems {
+		if runID != "" {
+			inMemActive[itemID] = true
+		}
+	}
+	for itemID, n := range l.stageLaunch.Stage.Items {
+		if n > 0 {
+			inMemActive[itemID] = true
+		}
+	}
+	for itemID, n := range l.stageLaunch.Launch.Items {
+		if n > 0 {
+			inMemActive[itemID] = true
+		}
+	}
+	for itemID, n := range l.examiningItems {
+		if n > 0 {
+			inMemActive[itemID] = true
+		}
+	}
+	for itemID, n := range l.gateLand.Gate.Items {
+		if n > 0 {
+			inMemActive[itemID] = true
+		}
+	}
+	for itemID, n := range l.gateLand.Land.Items {
+		if n > 0 {
+			inMemActive[itemID] = true
+		}
+	}
+	for id := range l.splitClosing.active {
+		inMemActive[splitclosing.LaneID(id)] = true
+	}
+	for id := range l.splitClosing.results {
+		inMemActive[splitclosing.LaneID(id)] = true
+	}
+	l.mu.Unlock()
+
+	seenLanes := map[string]bool{}
+	for _, links := range heldRefs {
+		for _, linkPath := range links {
+			if filepath.Base(linkPath) != WorktreeDir {
+				continue
+			}
+			laneDir := filepath.Dir(linkPath)
+			parent := filepath.Dir(laneDir)
+			lane := filepath.Base(laneDir)
+			if lane == "" || strings.HasPrefix(lane, ".") || seenLanes[lane] {
+				continue
+			}
+			if l.cfg.LaneRoot != "" && !samePath(parent, l.cfg.LaneRoot) {
+				continue
+			}
+			seenLanes[lane] = true
+			if inMemActive[lane] {
+				continue
+			}
+			l.releaseWarmLaneSlot(ctx, lane, "", "")
+		}
+	}
+	wp.ReclaimOrphaned()
+}
