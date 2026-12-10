@@ -66,21 +66,25 @@ func TestReadPSIFromFallbackAndParsing(t *testing.T) {
 	dir := t.TempDir()
 	cpuPath := filepath.Join(dir, "cpu")
 	ioPath := filepath.Join(dir, "io")
+	memPath := filepath.Join(dir, "memory")
 	if err := os.WriteFile(cpuPath, []byte("some avg10=10.00 avg60=42.50 avg300=12.00 total=100\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(ioPath, []byte("some avg10=1.00 avg60=7.25 avg300=3.00 total=200\nfull avg10=0.00 avg60=0.50 avg300=0.10 total=10\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(memPath, []byte("some avg10=0.50 avg60=3.50 avg300=1.00 total=50\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	got := ReadPSIFrom(cpuPath, ioPath)
-	if got.CPUAvg60 != 42.50 || got.IOAvg60 != 7.25 {
-		t.Fatalf("ReadPSIFrom = %+v, want {CPUAvg60:42.5 IOAvg60:7.25}", got)
+	got := ReadPSIFrom(cpuPath, ioPath, memPath)
+	if got.CPUAvg60 != 42.50 || got.IOAvg60 != 7.25 || got.MemAvg60 != 3.50 {
+		t.Fatalf("ReadPSIFrom = %+v, want {CPUAvg60:42.5 IOAvg60:7.25 MemAvg60:3.5}", got)
 	}
 
 	// Missing files gracefully fall back to zero.
-	missing := ReadPSIFrom(filepath.Join(dir, "nope-cpu"), filepath.Join(dir, "nope-io"))
-	if missing.CPUAvg60 != 0 || missing.IOAvg60 != 0 {
+	missing := ReadPSIFrom(filepath.Join(dir, "nope-cpu"), filepath.Join(dir, "nope-io"), filepath.Join(dir, "nope-mem"))
+	if missing.CPUAvg60 != 0 || missing.IOAvg60 != 0 || missing.MemAvg60 != 0 {
 		t.Fatalf("ReadPSIFrom(missing) = %+v, want zeros", missing)
 	}
 }
@@ -91,7 +95,7 @@ func TestControllerMultiplicativeDecreaseAndFloor(t *testing.T) {
 	c := NewController(cfg)
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
-	congested := Signals{CPUPSIAvg60: 60.0}
+	congested := Signals{CPUPSIAvg60: 95.0}
 
 	// 8 -> floor(8 * 0.75) = 6
 	d := c.Update(base, 8, congested)
@@ -175,6 +179,35 @@ func TestControllerAdditiveIncreaseAndCeiling(t *testing.T) {
 	}
 }
 
+func TestControllerCPUOversubscriptionClimbsWithoutBackoff(t *testing.T) {
+	cfg := DefaultConfig()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	oversub := Signals{
+		CPUPSIAvg60: 65.0,
+		MemPSIAvg60: 0.0,
+		IOPSIAvg60:  0.0,
+	}
+
+	// At ceiling (12 lanes), moderate CPU PSI (65%) with healthy mem/io PSI
+	// stays in headroom and never backs off.
+	atCeiling := NewController(cfg)
+	for step := 0; step < 5; step++ {
+		d := atCeiling.Update(base.Add(time.Duration(step)*cfg.Cooldown), 12, oversub)
+		if d.State != StateHeadroom || d.Target != 12 || d.Changed {
+			t.Fatalf("step %d at ceiling = %+v, want State=headroom Target=12 Changed=false", step, d)
+		}
+	}
+
+	// Below ceiling (2 -> 12), the same signal climbs +1 per cooldown to ceiling.
+	climbing := NewControllerWithTarget(cfg, 2, 12)
+	for want := 3; want <= 12; want++ {
+		d := climbing.Update(base.Add(time.Duration(want-3)*cfg.Cooldown), 12, oversub)
+		if d.State != StateHeadroom || d.Target != want || !d.Changed {
+			t.Fatalf("climb to %d = %+v, want State=headroom Target=%d Changed=true", want, d, want)
+		}
+	}
+}
+
 func TestControllerHysteresisHold(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Cooldown = 60 * time.Second
@@ -182,7 +215,8 @@ func TestControllerHysteresisHold(t *testing.T) {
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	holdSignals := []Signals{
-		{CPUPSIAvg60: 35.0},                  // between 25% and 50%
+		{CPUPSIAvg60: 88.0},                  // between 85% and 92%
+		{MemPSIAvg60: 10.0},                  // between 5% and 15%
 		{IOPSIAvg60: 10.0},                   // between 5% and 15%
 		{GateQueueWaitP50: 30 * time.Second}, // between 15s and 60s
 		{WallCPUStretch: 2.0},                // between 1.5 and 3.0
@@ -206,7 +240,8 @@ func TestControllerCongestionTriggers(t *testing.T) {
 		name string
 		sig  Signals
 	}{
-		{"cpu psi", Signals{CPUPSIAvg60: 50.0}},
+		{"cpu psi", Signals{CPUPSIAvg60: 92.0}},
+		{"mem psi", Signals{MemPSIAvg60: 15.0}},
 		{"io psi", Signals{IOPSIAvg60: 15.0}},
 		{"gate queue wait", Signals{GateQueueWaitP50: 60 * time.Second}},
 		{"wall cpu stretch", Signals{WallCPUStretch: 3.0}},
@@ -227,7 +262,7 @@ func TestControllerBoundsWhenCeilingBelowMinLanes(t *testing.T) {
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	// Ceiling of 1: never exceeds 1, even though MinLanes is 2.
-	d := c.Update(base, 1, Signals{CPUPSIAvg60: 80.0})
+	d := c.Update(base, 1, Signals{CPUPSIAvg60: 95.0})
 	if d.Target != 1 {
 		t.Fatalf("ceiling=1 Target = %d, want 1", d.Target)
 	}

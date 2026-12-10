@@ -216,7 +216,7 @@ func TestLoopGatePriorityLastLLMTurnAtAndQueueWaitPropagation(t *testing.T) {
 func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 	t.Parallel()
 	var logBuf bytes.Buffer
-	psi := aimd.PSIReadings{CPUAvg60: 65.0}
+	psi := aimd.PSIReadings{CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
 
 	l := &Loop{
 		cfg: LoopConfig{
@@ -234,10 +234,20 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 		t.Fatalf("initial effectiveOrdinaryLaneLimit = %d, want 4", got)
 	}
 
-	// After sample interval under CPU PSI >= 50%, AIMD steps 4 -> 3 and keeps express-1 intact.
-	l.evaluateAIMD(nil, base.Add(aimdSampleInterval))
+	// Moderate CPU oversubscription (cpu_psi=65%, mem_psi=0%, io_psi=0%) stays in
+	// headroom and does NOT throttle ordinary lanes down.
+	t1 := base.Add(aimdSampleInterval)
+	l.evaluateAIMD(nil, t1)
+	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 4 {
+		t.Fatalf("cpu_psi=65%% effectiveOrdinaryLaneLimit = %d, want 4", got)
+	}
+
+	// Extreme CPU PSI (>= 92%) steps 4 -> 3 and keeps express-1 intact.
+	psi = aimd.PSIReadings{CPUAvg60: 95.0}
+	t2 := t1.Add(aimdSampleInterval)
+	l.evaluateAIMD(nil, t2)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 3 {
-		t.Fatalf("congested effectiveOrdinaryLaneLimit = %d, want 3", got)
+		t.Fatalf("cpu_psi=95%% effectiveOrdinaryLaneLimit = %d, want 3", got)
 	}
 	eff := l.effectiveRotationLanes()
 	if ordinaryLaneCount(eff) != 3 {
@@ -247,10 +257,28 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 		t.Fatalf("expected AIMD transition log, got %q", logBuf.String())
 	}
 
-	// After cooldown under headroom, AIMD steps back 3 -> 4 (never exceeding ceiling).
-	psi = aimd.PSIReadings{CPUAvg60: 10.0, IOAvg60: 1.0}
-	l.evaluateAIMD(nil, base.Add(aimdSampleInterval+aimd.DefaultCooldown))
+	// After cooldown under moderate CPU PSI (65%) with healthy mem/io PSI,
+	// AIMD climbs back 3 -> 4 (never exceeding ceiling).
+	psi = aimd.PSIReadings{CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
+	t3 := t2.Add(aimd.DefaultCooldown)
+	l.evaluateAIMD(nil, t3)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 4 {
 		t.Fatalf("recovered effectiveOrdinaryLaneLimit = %d, want 4", got)
+	}
+
+	// High memory PSI (>= 15%) backs off cleanly even when CPU PSI is low.
+	psi = aimd.PSIReadings{CPUAvg60: 20.0, MemAvg60: 20.0, IOAvg60: 0.0}
+	t4 := t3.Add(aimd.DefaultCooldown)
+	l.evaluateAIMD(nil, t4)
+	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 3 {
+		t.Fatalf("mem_psi=20%% effectiveOrdinaryLaneLimit = %d, want 3", got)
+	}
+
+	// High I/O PSI (>= 15%) continues backing off 3 -> 2 even when CPU and memory PSI are low.
+	psi = aimd.PSIReadings{CPUAvg60: 20.0, MemAvg60: 0.0, IOAvg60: 20.0}
+	t5 := t4.Add(aimd.DefaultCooldown)
+	l.evaluateAIMD(nil, t5)
+	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 2 {
+		t.Fatalf("io_psi=20%% effectiveOrdinaryLaneLimit = %d, want 2", got)
 	}
 }

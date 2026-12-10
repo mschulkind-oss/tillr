@@ -256,6 +256,7 @@ func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
 
 	dec := ctrl.Update(at, ceiling, aimd.Signals{
 		CPUPSIAvg60:          psi.CPUAvg60,
+		MemPSIAvg60:          psi.MemAvg60,
 		IOPSIAvg60:           psi.IOAvg60,
 		WallCPUStretch:       stretch,
 		GateQueueWaitP50:     time.Duration(queueWaitMS) * time.Millisecond,

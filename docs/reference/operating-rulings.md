@@ -335,10 +335,14 @@ accounting for 100% of lane wall time across productive landed work, queue/conte
 
 - **Decentralized multi-jail AIMD controller:** Multiple independent `tillr` jails share one host
   with zero cross-jail coordination. Each jail regulates its own lane target with local
-  delay-based AIMD (additive increase `+1` when `wall/cpu` stretch, cgroup PSI, and gate queue
-  wait are low with safe 5-minute cache-TTL margin; multiplicative decrease `x0.75` when stretch,
-  PSI, or cache-TTL pressure rises). Host cgroup `cpu.weight` sets inter-jail priority and each
-  jail converges naturally to its weighted fair share.
+  delay-based AIMD (additive increase `+1` per 30s cooldown when headroom holds; multiplicative
+  decrease `x0.75` when real contention rises). Err strongly on the side of CPU oversubscription:
+  2x to 10x CPU oversubscription affects individual task latency, not aggregate throughput, and
+  individual task latency does not matter here. Keep memory PSI (`<5%` headroom, `>=15%`
+  congested) and I/O PSI (`<5%` headroom, `>=15%` congested) rails protective against thrashing,
+  while keeping CPU PSI permissive (`<85%` headroom, `>=92%` congested) so moderate CPU pressure
+  does not collapse ordinary lanes while memory and I/O are healthy. Host cgroup `cpu.weight`
+  sets inter-jail priority and each jail converges naturally to its weighted fair share.
 - **Cache-TTL-aware gate priority:** In the gate semaphore, boost waiting lanes whose last LLM
   turn is approaching the 5-minute prompt-cache TTL (`>3m` elapsed) so local queueing does not
   push warm sessions over the cold-cache cliff.

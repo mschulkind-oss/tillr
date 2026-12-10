@@ -9,28 +9,31 @@ import (
 const (
 	defaultCPUPSIPath = "/proc/pressure/cpu"
 	defaultIOPSIPath  = "/proc/pressure/io"
+	defaultMemPSIPath = "/proc/pressure/memory"
 )
 
 // PSIReadings holds the Linux Pressure Stall Information some avg60 percentages
-// (0..100) for CPU and IO.
+// (0..100) for CPU, IO, and memory.
 type PSIReadings struct {
 	CPUAvg60 float64
 	IOAvg60  float64
+	MemAvg60 float64
 }
 
-// ReadHostPSI reads CPU and IO some avg60 percentages from /proc/pressure/cpu
-// and /proc/pressure/io. Unreadable or unparseable files gracefully fall back
-// to zero.
+// ReadHostPSI reads CPU, IO, and memory some avg60 percentages from
+// /proc/pressure/{cpu,io,memory}. Unreadable or unparseable files gracefully
+// fall back to zero.
 func ReadHostPSI() PSIReadings {
-	return ReadPSIFrom(defaultCPUPSIPath, defaultIOPSIPath)
+	return ReadPSIFrom(defaultCPUPSIPath, defaultIOPSIPath, defaultMemPSIPath)
 }
 
-// ReadPSIFrom reads CPU and IO some avg60 percentages from the given paths,
-// falling back to zero when a file is missing, unreadable, or unparseable.
-func ReadPSIFrom(cpuPath, ioPath string) PSIReadings {
+// ReadPSIFrom reads CPU, IO, and memory some avg60 percentages from the given
+// paths, falling back to zero when a file is missing, unreadable, or unparseable.
+func ReadPSIFrom(cpuPath, ioPath, memPath string) PSIReadings {
 	return PSIReadings{
 		CPUAvg60: ReadPSIFile(cpuPath),
 		IOAvg60:  ReadPSIFile(ioPath),
+		MemAvg60: ReadPSIFile(memPath),
 	}
 }
 
@@ -51,8 +54,8 @@ func ReadPSIFile(path string) float64 {
 	return v
 }
 
-// ParsePSISomeAvg60 parses a Linux /proc/pressure/{cpu,io} document and returns
-// the `avg60` value from the `some` line.
+// ParsePSISomeAvg60 parses a Linux /proc/pressure/{cpu,io,memory} document and
+// returns the `avg60` value from the `some` line.
 func ParsePSISomeAvg60(content string) (float64, bool) {
 	for _, line := range strings.Split(content, "\n") {
 		fields := strings.Fields(line)

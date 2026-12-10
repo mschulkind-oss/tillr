@@ -20,14 +20,19 @@ const (
 const (
 	DefaultMinLanes       = 2
 	DefaultDecreaseFactor = 0.75
-	DefaultCooldown       = 60 * time.Second
+	DefaultCooldown       = 30 * time.Second
 
-	DefaultHeadroomCPUPSI    = 25.0
+	// CPU oversubscription (2x-10x) affects individual task latency, not aggregate
+	// throughput, so CPU PSI thresholds stay permissive while memory and I/O PSI
+	// rails stay protective against thrashing (Operating Ruling 3.8).
+	DefaultHeadroomCPUPSI    = 85.0
+	DefaultHeadroomMemPSI    = 5.0
 	DefaultHeadroomIOPSI     = 5.0
 	DefaultHeadroomQueueWait = 15 * time.Second
 	DefaultHeadroomStretch   = 1.5
 
-	DefaultCongestedCPUPSI    = 50.0
+	DefaultCongestedCPUPSI    = 92.0
+	DefaultCongestedMemPSI    = 15.0
 	DefaultCongestedIOPSI     = 15.0
 	DefaultCongestedQueueWait = 60 * time.Second
 	DefaultCongestedStretch   = 3.0
@@ -42,11 +47,13 @@ type Config struct {
 	Cooldown       time.Duration
 
 	HeadroomCPUPSI    float64
+	HeadroomMemPSI    float64
 	HeadroomIOPSI     float64
 	HeadroomQueueWait time.Duration
 	HeadroomStretch   float64
 
 	CongestedCPUPSI    float64
+	CongestedMemPSI    float64
 	CongestedIOPSI     float64
 	CongestedQueueWait time.Duration
 	CongestedStretch   float64
@@ -60,10 +67,12 @@ func DefaultConfig() Config {
 		DecreaseFactor:     DefaultDecreaseFactor,
 		Cooldown:           DefaultCooldown,
 		HeadroomCPUPSI:     DefaultHeadroomCPUPSI,
+		HeadroomMemPSI:     DefaultHeadroomMemPSI,
 		HeadroomIOPSI:      DefaultHeadroomIOPSI,
 		HeadroomQueueWait:  DefaultHeadroomQueueWait,
 		HeadroomStretch:    DefaultHeadroomStretch,
 		CongestedCPUPSI:    DefaultCongestedCPUPSI,
+		CongestedMemPSI:    DefaultCongestedMemPSI,
 		CongestedIOPSI:     DefaultCongestedIOPSI,
 		CongestedQueueWait: DefaultCongestedQueueWait,
 		CongestedStretch:   DefaultCongestedStretch,
@@ -85,6 +94,9 @@ func (c Config) withDefaults() Config {
 	if c.HeadroomCPUPSI <= 0 {
 		c.HeadroomCPUPSI = def.HeadroomCPUPSI
 	}
+	if c.HeadroomMemPSI <= 0 {
+		c.HeadroomMemPSI = def.HeadroomMemPSI
+	}
 	if c.HeadroomIOPSI <= 0 {
 		c.HeadroomIOPSI = def.HeadroomIOPSI
 	}
@@ -96,6 +108,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CongestedCPUPSI <= 0 {
 		c.CongestedCPUPSI = def.CongestedCPUPSI
+	}
+	if c.CongestedMemPSI <= 0 {
+		c.CongestedMemPSI = def.CongestedMemPSI
 	}
 	if c.CongestedIOPSI <= 0 {
 		c.CongestedIOPSI = def.CongestedIOPSI
@@ -115,6 +130,7 @@ func (c Config) withDefaults() Config {
 // Signals are the local host and queue measurements fed into each AIMD update.
 type Signals struct {
 	CPUPSIAvg60          float64
+	MemPSIAvg60          float64
 	IOPSIAvg60           float64
 	WallCPUStretch       float64
 	GateQueueWaitP50     time.Duration
@@ -198,6 +214,9 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 	if sig.CPUPSIAvg60 >= cfg.CongestedCPUPSI {
 		congested = append(congested, fmt.Sprintf("cpu_psi=%.1f%%>=%.0f%%", sig.CPUPSIAvg60, cfg.CongestedCPUPSI))
 	}
+	if sig.MemPSIAvg60 >= cfg.CongestedMemPSI {
+		congested = append(congested, fmt.Sprintf("mem_psi=%.1f%%>=%.0f%%", sig.MemPSIAvg60, cfg.CongestedMemPSI))
+	}
 	if sig.IOPSIAvg60 >= cfg.CongestedIOPSI {
 		congested = append(congested, fmt.Sprintf("io_psi=%.1f%%>=%.0f%%", sig.IOPSIAvg60, cfg.CongestedIOPSI))
 	}
@@ -218,6 +237,9 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 	if sig.CPUPSIAvg60 >= cfg.HeadroomCPUPSI {
 		hold = append(hold, fmt.Sprintf("cpu_psi=%.1f%%", sig.CPUPSIAvg60))
 	}
+	if sig.MemPSIAvg60 >= cfg.HeadroomMemPSI {
+		hold = append(hold, fmt.Sprintf("mem_psi=%.1f%%", sig.MemPSIAvg60))
+	}
 	if sig.IOPSIAvg60 >= cfg.HeadroomIOPSI {
 		hold = append(hold, fmt.Sprintf("io_psi=%.1f%%", sig.IOPSIAvg60))
 	}
@@ -234,8 +256,8 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 		return StateHold, strings.Join(hold, ", ")
 	}
 
-	return StateHeadroom, fmt.Sprintf("cpu_psi=%.1f%% io_psi=%.1f%% gate_wait=%s stretch=%.2fx ttl_misses=0",
-		sig.CPUPSIAvg60, sig.IOPSIAvg60, sig.GateQueueWaitP50.Round(time.Second), sig.WallCPUStretch)
+	return StateHeadroom, fmt.Sprintf("cpu_psi=%.1f%% mem_psi=%.1f%% io_psi=%.1f%% gate_wait=%s stretch=%.2fx ttl_misses=0",
+		sig.CPUPSIAvg60, sig.MemPSIAvg60, sig.IOPSIAvg60, sig.GateQueueWaitP50.Round(time.Second), sig.WallCPUStretch)
 }
 
 // Update evaluates sig at timestamp now against the configured ceiling maxLanes
