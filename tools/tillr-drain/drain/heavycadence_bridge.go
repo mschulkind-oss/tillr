@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"os/user"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -75,6 +78,126 @@ func (l *Loop) isReleaseMode(ctx context.Context) bool {
 	}
 	st, err := heavycadence.ReadReleaseMode(ctx, l.cfg.Store)
 	return err == nil && st.Enabled
+}
+
+func heavyWatermarkUnjudgedWithoutFailures(status HeavyStatus) bool {
+	return status.Result == "unjudged" && len(status.FailingChecks) == 0
+}
+
+func (l *Loop) heavyWatermarkUnjudged(ctx context.Context) bool {
+	if l == nil || l.cfg.Root == "" {
+		return false
+	}
+	status, err := ReadHeavyStatusForBranch(ctx, l.cfg.Root, l.cfg.Store, l.trunkRef())
+	if err != nil {
+		return false
+	}
+	return heavyWatermarkUnjudgedWithoutFailures(status)
+}
+
+func (l *Loop) unjudgedReleaseNeedsProof(ctx context.Context, tip string) bool {
+	if l == nil || l.cfg.Root == "" || !l.isReleaseMode(ctx) {
+		return false
+	}
+	status, err := ReadHeavyStatusForBranch(ctx, l.cfg.Root, l.cfg.Store, l.trunkRef())
+	if err != nil || !heavyWatermarkUnjudgedWithoutFailures(status) {
+		return false
+	}
+	if tip != "" {
+		return status.GreenCommit != tip
+	}
+	return status.GreenCommit == "" || status.GreenCommit != status.TipCommit
+}
+
+func (l *Loop) resetAttemptedForUnjudgedReleaseMode(tip string) {
+	if l == nil {
+		return
+	}
+	l.heavyState.Mu.Lock()
+	if !l.heavyState.Running && (tip == "" || l.heavyState.Attempted == tip) {
+		l.heavyState.Attempted = ""
+	}
+	l.heavyState.Mu.Unlock()
+}
+
+func isRequestOrInterruptLanding(itemID, intakeSource string, express bool) bool {
+	if express {
+		return true
+	}
+	if strings.HasPrefix(itemID, "item-request-") || strings.HasPrefix(itemID, "item-interrupt-") {
+		return true
+	}
+	return slices.Contains(runtimeconfig.InterruptIntakeSources, intakeSource)
+}
+
+func readItemReleaseLandingMeta(r *store.Reader, itemID, fallbackIntakeSource string) (string, bool) {
+	intakeSource := fallbackIntakeSource
+	if r == nil || itemID == "" {
+		return intakeSource, false
+	}
+	var expressInt int
+	var hasIntakeSource bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err == nil && hasIntakeSource {
+		var dbSource string
+		if err := r.QueryRow(`SELECT COALESCE(intake_source, ''), COALESCE(express, 0) FROM items WHERE item_id = ?`, itemID).Scan(&dbSource, &expressInt); err == nil {
+			if dbSource != "" {
+				intakeSource = dbSource
+			}
+		}
+		return intakeSource, expressInt != 0
+	}
+	_ = r.QueryRow(`SELECT COALESCE(express, 0) FROM items WHERE item_id = ?`, itemID).Scan(&expressInt)
+	return intakeSource, expressInt != 0
+}
+
+func workCandidateIntakeSource(work *pendingWork) string {
+	if work == nil {
+		return ""
+	}
+	if work.Candidate != nil && work.Candidate.IntakeSource != "" {
+		return work.Candidate.IntakeSource
+	}
+	return work.Decision.IntakeSource
+}
+
+func (l *Loop) releaseModeHoldsItemWithStatus(r *store.Reader, itemID, intakeSource string, releaseUnjudged bool) bool {
+	if IsReleaseStabilizationItem(itemID) {
+		return false
+	}
+	if releaseUnjudged {
+		src, express := readItemReleaseLandingMeta(r, itemID, intakeSource)
+		if isRequestOrInterruptLanding(itemID, src, express) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *Loop) releaseModeHoldsLanding(ctx context.Context, r *store.Reader, itemID, intakeSource string) bool {
+	if IsReleaseStabilizationItem(itemID) {
+		return false
+	}
+	if !l.isReleaseMode(ctx) {
+		return false
+	}
+	if !l.heavyWatermarkUnjudged(ctx) {
+		return true
+	}
+	if r != nil {
+		return l.releaseModeHoldsItemWithStatus(r, itemID, intakeSource, true)
+	}
+	if l.cfg.Store != "" {
+		if s, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
+			defer s.Close()
+			held := true
+			_ = s.ReadTx(ctx, func(rd *store.Reader) error {
+				held = l.releaseModeHoldsItemWithStatus(rd, itemID, intakeSource, true)
+				return nil
+			})
+			return held
+		}
+	}
+	return !isRequestOrInterruptLanding(itemID, intakeSource, false)
 }
 
 func (l *Loop) clearReleaseModeOnGreen(ctx context.Context, tip string) {

@@ -5913,7 +5913,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		finishPreLand()
 		return l.settleDurableLandedRun(ctx, candidate, landedTrunk, result)
 	}
-	if !IsReleaseStabilizationItem(candidate.ItemID) && l.isReleaseMode(ctx) {
+	if l.releaseModeHoldsLanding(ctx, nil, candidate.ItemID, candidate.IntakeSource) {
 		return "", false, l.holdReleaseMode(ctx, candidate)
 	}
 	if handled, err := l.gateAgainstDesignComment(ctx, candidate, result); handled || err != nil {

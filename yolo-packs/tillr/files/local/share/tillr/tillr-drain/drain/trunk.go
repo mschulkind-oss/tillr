@@ -2190,6 +2190,13 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 			l.reportf("loop: %s\n", line)
 			l.heavyState.LastStatus = line
 		}
+		if l.isReleaseMode(ctx) && heavyWatermarkUnjudgedWithoutFailures(status) {
+			if status.GreenCommit != "" && status.GreenCommit == mainSHA {
+				l.clearReleaseModeOnGreen(ctx, mainSHA)
+				return nil
+			}
+			l.resetAttemptedForUnjudgedReleaseMode(mainSHA)
+		}
 		return l.startHeavy(ctx, mainSHA)
 	}
 	if pending, err := l.buildRestartPending(ctx); pending || err != nil {

@@ -349,12 +349,13 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 		busy := l.busyRunIDsLocked()
 		l.mu.Unlock()
 		releaseMode := l.isReleaseMode(ctx)
+		releaseUnjudged := releaseMode && l.heavyWatermarkUnjudged(ctx)
 
 		for itemID, work := range works {
 			if !isCandidateLandEligible(work, "") {
 				continue
 			}
-			if releaseMode && !IsReleaseStabilizationItem(itemID) {
+			if releaseMode && l.releaseModeHoldsItemWithStatus(r, itemID, workCandidateIntakeSource(work), releaseUnjudged) {
 				continue
 			}
 			runID := work.Decision.RunRequest.RunID
@@ -432,6 +433,9 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 	}
 	defer s.Close()
 
+	releaseMode := l.isReleaseMode(claimCtx)
+	releaseUnjudged := releaseMode && l.heavyWatermarkUnjudged(claimCtx)
+
 	out.claimStart = time.Now()
 	err = s.WriteTx(claimCtx, func(tx *store.Tx) error {
 		r := tx.Reader()
@@ -443,7 +447,7 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		if !isCandidateLandEligible(work, runID) {
 			return nil
 		}
-		if l.isReleaseMode(claimCtx) && !IsReleaseStabilizationItem(itemID) {
+		if releaseMode && l.releaseModeHoldsItemWithStatus(r, itemID, workCandidateIntakeSource(work), releaseUnjudged) {
 			return nil
 		}
 		if work.RedCapHold != nil {

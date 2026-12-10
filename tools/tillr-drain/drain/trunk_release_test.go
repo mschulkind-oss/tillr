@@ -2,12 +2,14 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1191,4 +1193,145 @@ func TestItemWorktreeReleaseTrunkAcquittalsSkipsLandedBlockerAndPreRebasedPin(t 
 			return nil
 		})
 	})
+}
+
+func TestTrunkBrokenHoldAutoClearsWhenLandedFixerCheckIsGreenAtTip(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write func(t *testing.T, dir, base, tip string, at time.Time)
+	}{
+		{
+			name: "heavy-progress-green-at-tip",
+			write: func(t *testing.T, dir, _, tip string, at time.Time) {
+				t.Helper()
+				raw, err := json.Marshal(heavyProgress{
+					TipSHA: tip,
+					Checks: map[string]HeavyCheck{
+						"go-tool-unit": {CheckID: "go-tool-unit", Result: "pass"},
+					},
+					PassedAt: map[string]time.Time{
+						"go-tool-unit": at,
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "heavy-progress.json"), raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "heavy-json-check-green-while-other-check-red",
+			write: func(t *testing.T, dir, base, tip string, _ time.Time) {
+				t.Helper()
+				raw, err := json.Marshal(HeavyRun{
+					BaseSHA: base,
+					TipSHA:  tip,
+					Result:  "red",
+					Checks: []HeavyCheck{
+						{CheckID: "go-tool-unit", Result: "pass"},
+						{CheckID: "unrelated-e2e", Result: "fail"},
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "heavy.json"), raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "heavy-watermarks-check-green-at-tip",
+			write: func(t *testing.T, dir, _, tip string, at time.Time) {
+				t.Helper()
+				raw, err := json.Marshal(heavy.CheckWatermarks{
+					Version: heavy.CheckWatermarksVersion,
+					Checks: map[string]heavy.CheckWatermark{
+						"go-tool-unit": {
+							CheckID:     "go-tool-unit",
+							Status:      "green",
+							GreenCommit: tip,
+							ProvedAt:    at,
+						},
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, heavy.CheckWatermarksFile), raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fixerID := TrunkFixerID("abcdef123456")
+			f, l := passFixture(t, "item-held", fixerID)
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "update-ref", GreenRef, base)
+			runGit(t, f.root, "commit", "--allow-empty", "-qm", "fixer landed")
+			repaired := runGit(t, f.root, "rev-parse", TrunkRef)
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT OR REPLACE INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'trunk-green', 'the full gate is green at abcdef123456 (red: go-tool-unit)', 'not-done')`, fixerID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixerID); err != nil {
+					return err
+				}
+				if err := recordFixtureLanding(tx, fixerID, "fixture-run", repaired, 1); err != nil {
+					return err
+				}
+				_, err := item.SetState(ctx, tx, "item-held", StateBlocked, l.cfg.Now(), item.WaitingOn{
+					Waiter: "item:" + fixerID,
+					Reason: RefusalTrunkAlreadyRed + ": go-tool-unit on " + base[:12],
+				})
+				return err
+			})
+
+			assertHeld := func(wantState string, wantWaiting bool) {
+				t.Helper()
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var state string
+					if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-held'`).Scan(&state); err != nil {
+						return err
+					}
+					waiting, _, err := item.ReadWaitingOn(r, "item-held")
+					if err != nil {
+						return err
+					}
+					if state != wantState || (waiting != nil) != wantWaiting {
+						t.Fatalf("item-held state=%s waiting=%+v; want %s waiting=%t", state, waiting, wantState, wantWaiting)
+					}
+					return nil
+				})
+			}
+
+			// Before the fixer's check is green at tip (and with refs/tillr/green still at base),
+			// the trunk-broken hold stays in place.
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatalf("releaseTrunkAcquittals before tip proof: %v", err)
+			}
+			assertHeld(StateBlocked, true)
+
+			// Once the fixer's check is green at tip, releaseTrunkAcquittals clears the stale
+			// trunk-broken hold even though refs/tillr/green is still at base.
+			dir, err := heavyDirectory(ctx, f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.write(t, dir, base, repaired, l.cfg.Now().UTC().Add(time.Minute))
+
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatalf("releaseTrunkAcquittals after tip proof: %v", err)
+			}
+			assertHeld(StateInQueue, false)
+		})
+	}
 }

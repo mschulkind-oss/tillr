@@ -124,10 +124,21 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 	}
 	l.heavyState.Mu.Lock()
-	defer l.heavyState.Mu.Unlock()
 	if tip != "" {
 		l.heavyState.Wanted = tip
 	}
+	if !l.heavyState.Running && tip != "" && l.heavyState.Attempted == tip {
+		l.heavyState.Mu.Unlock()
+		if l.unjudgedReleaseNeedsProof(ctx, tip) {
+			l.heavyState.Mu.Lock()
+			if !l.heavyState.Running && l.heavyState.Attempted == tip {
+				l.heavyState.Attempted = ""
+			}
+		} else {
+			l.heavyState.Mu.Lock()
+		}
+	}
+	defer l.heavyState.Mu.Unlock()
 	if l.heavyState.Running || (tip != "" && l.heavyState.Attempted == tip) || exclusiveActive {
 		return nil
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -975,5 +976,211 @@ func TestReleaseModeHoldsGatedOrdinaryCandidatesInPlannerAndWhyAndClearsOnGreen(
 		if row.ItemID == "item-ordinary-gated" && row.Decision.Action != ActionJudge {
 			t.Fatalf("item-ordinary-gated after green = %s (%s), want judge", row.Decision.Action, row.Reason)
 		}
+	}
+}
+
+func TestReleaseModeUnjudgedHeavyWatermarkTriggersProofAndAllowsRequestAndInterruptLandings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-ordinary-1", "item-request-2049d4f40f", "item-interrupt-urgent", "item-express-1", "item-comment-src", "fixer-main-abc123", "heavy-repair-e2e")
+	base := commitBlock(t, f.root, "item-ordinary-1", "- **c1:** base")
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	tip := heavyCommit(t, f.root, "unjudged-tip")
+
+	if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 120,
+			"commit_threshold": 30
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gp, _, err := ReadGatePolicy(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var heavyCalls atomic.Int32
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			heavyCalls.Add(1)
+			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
+		},
+	}
+	l := f.loop(t, steps, &itemContentStager{})
+	l.gatePolicy = gp
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7"}
+
+	now := l.cfg.Now().UTC()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET express = 1 WHERE item_id = 'item-express-1'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = 'item-comment-src'`, item.IntakeSourceComment); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = 'item-request-2049d4f40f'`, item.IntakeSourceRequest); err != nil {
+			return err
+		}
+		type spec struct {
+			itemID, runID, laneID, source string
+		}
+		specs := []spec{
+			{"item-ordinary-1", "run-ord-1", "lane-1", ""},
+			{"item-request-2049d4f40f", "run-req-1", "lane-2", item.IntakeSourceRequest},
+			{"item-interrupt-urgent", "run-int-1", "lane-3", ""},
+			{"item-express-1", "run-exp-1", "lane-4", ""},
+			{"item-comment-src", "run-cmt-1", "lane-5", item.IntakeSourceComment},
+			{"fixer-main-abc123", "run-fix-1", "lane-6", ""},
+			{"heavy-repair-e2e", "run-rep-1", "lane-7", ""},
+		}
+		for _, tc := range specs {
+			c := Candidate{
+				ItemID:       tc.itemID,
+				IntakeSource: tc.source,
+				RunID:        tc.runID,
+				LaneID:       tc.laneID,
+				BaseSHA:      base,
+				HeadSHA:      base,
+				Request: &run.Request{
+					RunID:   tc.runID,
+					ItemID:  tc.itemID,
+					LaneID:  tc.laneID,
+					Backend: "fixture",
+				},
+			}
+			work := pendingWork{
+				Decision: Decision{
+					Action:       ActionDispatch,
+					ItemID:       tc.itemID,
+					IntakeSource: tc.source,
+					LaneID:       tc.laneID,
+					RunRequest:   c.Request,
+				},
+				BaseSHA:   base,
+				Candidate: &c,
+			}
+			if err := appendEffect(tx, dispatchStartedKind, tc.runID, work, now); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, candidateGatedKind, tc.runID, c, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
+		t.Fatalf("SetReleaseMode(true): %v", err)
+	}
+
+	status, err := ReadHeavyStatusForBranch(ctx, f.root, f.storePath, l.trunkRef())
+	if err != nil {
+		t.Fatalf("ReadHeavyStatusForBranch: %v", err)
+	}
+	if status.Result != "unjudged" || len(status.FailingChecks) != 0 {
+		t.Fatalf("heavy status = %+v, want result=unjudged with 0 failing checks", status)
+	}
+
+	// Under unjudged heavy watermark with zero failing checks, stabilization, request, and
+	// interrupt candidates are eligible to land, while ordinary candidates remain held.
+	eligible, err := l.findLandableCandidates(ctx)
+	if err != nil {
+		t.Fatalf("findLandableCandidates: %v", err)
+	}
+	gotEligible := map[string]bool{}
+	for _, c := range eligible {
+		gotEligible[c.ItemID] = true
+	}
+	for _, want := range []string{"item-request-2049d4f40f", "item-interrupt-urgent", "item-express-1", "item-comment-src", "fixer-main-abc123", "heavy-repair-e2e"} {
+		if !gotEligible[want] {
+			t.Fatalf("expected %s to be eligible for landing while heavy watermark is unjudged with 0 failures; eligible=%v", want, gotEligible)
+		}
+	}
+	if gotEligible["item-ordinary-1"] {
+		t.Fatalf("ordinary item must remain held by release-mode; eligible=%v", gotEligible)
+	}
+
+	// landCandidate also holds ordinary items, while not holding request/interrupt items on release-mode.
+	_, _, ordErr := l.landCandidate(ctx, Candidate{ItemID: "item-ordinary-1", RunID: "run-ord-1"}, &LoopResult{}, nil)
+	if ordErr == nil || !strings.Contains(ordErr.Error(), "release stabilization mode") {
+		t.Fatalf("ordinary landCandidate err = %v, want release stabilization mode hold", ordErr)
+	}
+	if l.releaseModeHoldsLanding(ctx, nil, "item-request-2049d4f40f", item.IntakeSourceRequest) {
+		t.Fatalf("request item must not be held by release-mode when heavy watermark is unjudged with 0 failures")
+	}
+	if l.releaseModeHoldsLanding(ctx, nil, "item-interrupt-urgent", "") {
+		t.Fatalf("interrupt item must not be held by release-mode when heavy watermark is unjudged with 0 failures")
+	}
+
+	// When heavy.json reports a failing check (red), request/interrupt items ARE held by release-mode.
+	dir, err := heavyDirectory(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	redRaw, _ := json.Marshal(HeavyRun{
+		BaseSHA: base,
+		TipSHA:  tip,
+		Result:  "red",
+		Checks:  []HeavyCheck{{CheckID: "e2e", Result: "fail"}},
+	})
+	if err := os.WriteFile(filepath.Join(dir, "heavy.json"), redRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !l.releaseModeHoldsLanding(ctx, nil, "item-request-2049d4f40f", item.IntakeSourceRequest) {
+		t.Fatalf("request item must be held by release-mode when heavy check is red")
+	}
+	if !l.releaseModeHoldsLanding(ctx, nil, "item-interrupt-urgent", "") {
+		t.Fatalf("interrupt item must be held by release-mode when heavy check is red")
+	}
+	if l.releaseModeHoldsLanding(ctx, nil, "fixer-main-abc123", "") {
+		t.Fatalf("stabilization fixer must still be allowed when heavy check is red")
+	}
+	if err := os.Remove(filepath.Join(dir, "heavy.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even if heavyState.Attempted already equals tip, maybeRolling immediately triggers
+	// the missing heavy proof when release-mode is enabled and heavy.result == "unjudged".
+	l.heavyState.Attempted = tip
+	if err := l.maybeRolling(ctx, tip, false, &LoopResult{}); err != nil {
+		t.Fatalf("maybeRolling in release-mode with unjudged watermark: %v", err)
+	}
+	l.heavyState.WG.Wait()
+	if got := heavyCalls.Load(); got != 1 {
+		t.Fatalf("heavyCalls = %d, want 1 (missing heavy proof immediately scheduled)", got)
+	}
+	stAfter, err := ReadReleaseMode(ctx, f.storePath)
+	if err != nil {
+		t.Fatalf("ReadReleaseMode after proof: %v", err)
+	}
+	if stAfter.Enabled {
+		t.Fatalf("release_mode still enabled after scheduled heavy proof passed")
+	}
+
+	// If refs/tillr/green is already at tip while heavy.json is absent (unjudged, 0 failures),
+	// maybeRolling clears release-mode instead of stalling indefinitely.
+	if err := os.Remove(filepath.Join(dir, "heavy.json")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
+		t.Fatalf("SetReleaseMode(true) at green tip: %v", err)
+	}
+	if err := l.maybeRolling(ctx, tip, false, &LoopResult{}); err != nil {
+		t.Fatalf("maybeRolling at green tip with unjudged heavy.json: %v", err)
+	}
+	stGreenTip, err := ReadReleaseMode(ctx, f.storePath)
+	if err != nil {
+		t.Fatalf("ReadReleaseMode at green tip: %v", err)
+	}
+	if stGreenTip.Enabled {
+		t.Fatalf("release_mode still enabled at already-green tip with unjudged heavy.json")
 	}
 }

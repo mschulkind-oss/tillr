@@ -3,13 +3,19 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -214,10 +220,150 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 	// start from a green pointer that still excludes the repair.
 	waits, err := unprovedBlockers(ctx, r, l.cfg.Root, green, "",
 		map[string]string{fixer: StateLanded}, map[string][]itemEdge{id: {{Target: fixer, Kind: item.EdgeKindBlockedBy}}})
-	if err != nil || waits[id] != "" {
+	if err != nil {
 		return "", err
 	}
-	return underlying, nil
+	if waits[id] == "" {
+		return underlying, nil
+	}
+	if !defect {
+		greenAtTip, err := l.landedFixerChecksGreenAtTip(ctx, r, fixer)
+		if err != nil {
+			return "", err
+		}
+		if greenAtTip {
+			return underlying, nil
+		}
+	}
+	return "", nil
+}
+
+// landedFixerChecksGreenAtTip reports whether a landed fixer-main-* item's named check(s)
+// are already proved green at the current trunk tip (via check proofs, heavy.json, or
+// per-check heavy watermarks), even when the global refs/tillr/green pointer has not yet
+// advanced past the fixer's landed commit.
+func (l *Loop) landedFixerChecksGreenAtTip(ctx context.Context, r *store.Reader, fixerID string) (bool, error) {
+	if l.cfg.Root == "" || !IsTrunkFixer(fixerID) {
+		return false, nil
+	}
+	tipSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tipSHA == "" {
+		return false, nil
+	}
+	landedSHA, err := landedBlockerSHA(r, fixerID)
+	if err != nil {
+		return false, err
+	}
+	if landedSHA != "" {
+		onTrunk, err := trunkAncestor(ctx, l.cfg.Root, landedSHA, tipSHA)
+		if err != nil || !onTrunk {
+			return false, nil
+		}
+	}
+	var criteriaText string
+	if err := r.QueryRow(`SELECT COALESCE(text, '') FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&criteriaText); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	checks := provableChecks(fixerChecks(criteriaText))
+	var seen sql.NullInt64
+	if err := r.QueryRow(`SELECT MAX(ts) FROM events WHERE object_id=? AND kind IN (?, ?)`, fixerID, item.AddKind, FixerAttachedKind).Scan(&seen); err != nil {
+		return false, err
+	}
+	args := append([]string{fixerID, tipSHA, landedSHA, strconv.FormatInt(seen.Int64, 10)}, checks...)
+	out, err := gather(ctx, gitKey("landed-fixer-green-at-tip", l.cfg.Root, args), func(ctx context.Context) (string, error) {
+		ok, err := l.checkFixerGreenAtTip(ctx, tipSHA, landedSHA, checks, seen.Int64)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return "yes", nil
+		}
+		return "no", nil
+	})
+	return out == "yes", err
+}
+
+func (l *Loop) checkFixerGreenAtTip(ctx context.Context, tipSHA, landedSHA string, checks []string, seen int64) (bool, error) {
+	proofs, err := readCheckProofs(ctx, l.cfg.Root)
+	if err != nil {
+		return false, err
+	}
+	for _, proof := range proofs {
+		if proof.Commit == tipSHA && proof.Passed(checks, seen) {
+			return true, nil
+		}
+	}
+	dir, err := heavyDirectory(ctx, l.cfg.Root)
+	if err != nil || dir == "" {
+		return false, nil
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
+		var run HeavyRun
+		if json.Unmarshal(raw, &run) == nil && run.TipSHA == tipSHA {
+			if run.Result == "green" || run.Result == "passed" {
+				return true, nil
+			}
+			if len(checks) > 0 {
+				passed := make(map[string]bool, len(run.Checks))
+				for _, c := range run.Checks {
+					if classifyCheckFromContext(ctx, checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result}).Outcome == checkresult.Pass {
+						passed[c.CheckID] = true
+					}
+				}
+				if allChecksInSet(checks, passed) {
+					return true, nil
+				}
+			}
+		}
+	}
+	if len(checks) > 0 {
+		if raw, err := os.ReadFile(filepath.Join(dir, heavy.CheckWatermarksFile)); err == nil {
+			var wm heavy.CheckWatermarks
+			if json.Unmarshal(raw, &wm) == nil && len(wm.Checks) > 0 {
+				passed := make(map[string]bool, len(wm.Checks))
+				for id, c := range wm.Checks {
+					if c.RedSinceCommit != "" || c.GreenCommit == "" {
+						continue
+					}
+					if c.GreenCommit == tipSHA || (landedSHA != "" && c.GreenCommit == landedSHA) {
+						passed[id] = true
+						continue
+					}
+					if landedSHA != "" {
+						if past, ancErr := trunkAncestor(ctx, l.cfg.Root, landedSHA, c.GreenCommit); ancErr == nil && past {
+							passed[id] = true
+						}
+					}
+				}
+				if allChecksInSet(checks, passed) {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func allChecksInSet(checks []string, passed map[string]bool) bool {
+	if len(checks) == 0 {
+		return false
+	}
+	for _, check := range checks {
+		if passed[check] {
+			continue
+		}
+		matched := false
+		for _, suite := range fixer.GoSuiteProofIDs(check) {
+			if passed[suite] {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 // trunkGreenForFixer reports whether refs/tillr/green proves the trunk is green
