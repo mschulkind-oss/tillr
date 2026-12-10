@@ -3240,3 +3240,76 @@ func TestEdgeDigestCacheMatchesUncached(t *testing.T) {
 		t.Fatalf("EdgeDigestCache collided across roots: %q", digRepo)
 	}
 }
+
+func TestHasAffectedInputsSkipsNonGoDiffs(t *testing.T) {
+	synRoot := t.TempDir()
+	writeFile := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(synRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("tools/tillr-sample/go.mod", "module github.com/mschulkind-oss/tillr-sample\n\ngo 1.24\n")
+	writeFile("tools/tillr-sample/main.go", "package main\nfunc main() {}\n")
+	writeFile("tools/tillr-sample/README.md", "# Sample\n")
+	writeFile("tools/tillr-sample/docs/watched.md", "# Watched\n")
+	writeFile("tools/gate/go-test-edges.json", `{
+  "github.com/mschulkind-oss/tillr-sample": {
+    "reads": [
+      "config/watched.json",
+      "tools/tillr-sample/docs/watched.md"
+    ]
+  }
+}`)
+
+	for _, tc := range []struct {
+		name    string
+		changed []string
+		want    bool
+	}{
+		{"empty", nil, false},
+		{"root_markdown", []string{"README.md"}, false},
+		{"docs_outside_edges", []string{"docs/guide.md"}, false},
+		{"module_markdown_not_in_edges", []string{"tools/tillr-sample/README.md"}, false},
+		{"gate_decl_not_in_edges", []string{"tools/gate/checks/documents.json"}, false},
+		{"declared_edge_input", []string{"config/watched.json"}, true},
+		{"module_markdown_in_edges", []string{"tools/tillr-sample/docs/watched.md"}, true},
+		{"go_source", []string{"tools/tillr-sample/main.go"}, true},
+		{"go_mod", []string{"tools/tillr-sample/go.mod"}, true},
+		{"mixed_non_go_and_go", []string{"README.md", "tools/tillr-sample/main.go"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := goaffected.HasAffectedInputs(synRoot, tc.changed)
+			if err != nil {
+				t.Fatalf("HasAffectedInputs(%v): %v", tc.changed, err)
+			}
+			if got != tc.want {
+				t.Fatalf("HasAffectedInputs(%v) = %v, want %v", tc.changed, got, tc.want)
+			}
+		})
+	}
+
+	// Also verify against the real repository that non-Go paths outside declared edges
+	// are not affected, while declared edge inputs and Go files are.
+	root := repoRoot(t)
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"observatory/web/src/App.tsx", false},
+		{"tools/tillr-drain/README.md", true},
+		{"tools/tillr-gate/checks.go", true},
+	} {
+		got, err := goaffected.HasAffectedInputs(root, []string{tc.path})
+		if err != nil {
+			t.Fatalf("HasAffectedInputs(%s): %v", tc.path, err)
+		}
+		if got != tc.want {
+			t.Fatalf("repo HasAffectedInputs(%s) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}

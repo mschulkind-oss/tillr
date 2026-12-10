@@ -137,6 +137,78 @@ func SelectAffectedPackagesWithDrop(
 	})
 }
 
+func normalizeChangedPaths(changed []string) []string {
+	norm := make([]string, 0, len(changed))
+	for _, p := range changed {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		cleaned := path.Clean(filepath.ToSlash(p))
+		cleaned = strings.TrimLeft(cleaned, "./")
+		norm = append(norm, cleaned)
+	}
+	return norm
+}
+
+func isNonGoDocPath(p string) bool {
+	return strings.HasSuffix(strings.ToLower(p), ".md")
+}
+
+func relevantChangedPaths(modules []string, edges map[string]EdgeSpec, dropPkgSet map[string]bool, normChanged []string) []string {
+	var allReads []string
+	for ip, e := range edges {
+		if dropPkgSet[ip] {
+			continue
+		}
+		allReads = append(allReads, e.Reads...)
+	}
+
+	var relevant []string
+	for _, p := range normChanged {
+		isMod := false
+		for _, m := range modules {
+			if p == m || strings.HasPrefix(p, m+"/") {
+				isMod = true
+				break
+			}
+		}
+		if isMod && !isNonGoDocPath(p) {
+			relevant = append(relevant, p)
+			continue
+		}
+		for _, r := range allReads {
+			if PathMatchesRead(p, r) {
+				relevant = append(relevant, p)
+				break
+			}
+		}
+	}
+	return relevant
+}
+
+// HasAffectedInputs reports whether any changed path affects a tillr Go module
+// or matches a declared non-deferred Go test input in tools/gate/go-test-edges.json.
+// Non-Go documentation files (*.md) inside a Go module only count when matched
+// by a declared test edge.
+func HasAffectedInputs(root string, changed []string) (bool, error) {
+	normChanged := normalizeChangedPaths(changed)
+	if len(normChanged) == 0 {
+		return false, nil
+	}
+	resolvedRoot := resolvePath(root)
+	modules, err := DiscoverTillrModules(resolvedRoot)
+	if err != nil {
+		return false, err
+	}
+	edges, err := LoadEdges(resolvedRoot)
+	if err != nil {
+		return false, err
+	}
+	dropPkgSet, _, _ := ResolveDeferredPackages(resolvedRoot)
+	relevant := relevantChangedPaths(modules, edges, dropPkgSet, normChanged)
+	return len(relevant) > 0, nil
+}
+
 // SelectAffectedPackagesWithOptions computes which Go test packages are affected by changed paths.
 func SelectAffectedPackagesWithOptions(
 	root string,
@@ -180,44 +252,8 @@ func SelectAffectedPackagesWithOptions(
 		dropPkgSet, postMergeSet, overBudgetSet = ResolveDeferredPackages(resolvedRoot)
 	}
 
-	normChanged := make([]string, 0, len(changed))
-	for _, p := range changed {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
-		cleaned := path.Clean(filepath.ToSlash(p))
-		cleaned = strings.TrimLeft(cleaned, "./")
-		normChanged = append(normChanged, cleaned)
-	}
-
-	var allReads []string
-	for ip, e := range edges {
-		if dropPkgSet[ip] {
-			continue
-		}
-		allReads = append(allReads, e.Reads...)
-	}
-
-	var relevant []string
-	for _, p := range normChanged {
-		isMod := false
-		for _, m := range modules {
-			if p == m || strings.HasPrefix(p, m+"/") {
-				isMod = true
-				break
-			}
-		}
-		if isMod {
-			relevant = append(relevant, p)
-			continue
-		}
-		for _, r := range allReads {
-			if PathMatchesRead(p, r) {
-				relevant = append(relevant, p)
-				break
-			}
-		}
-	}
+	normChanged := normalizeChangedPaths(changed)
+	relevant := relevantChangedPaths(modules, edges, dropPkgSet, normChanged)
 
 	if len(relevant) == 0 {
 		return &Selection{

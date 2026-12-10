@@ -703,3 +703,106 @@ func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestChecksScopeSkipsGoAffectedOnNonGoDiff(t *testing.T) {
+	root := scratch(t, "skip-go-affected-non-go")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("tools/tillr-sample/go.mod", "module github.com/mschulkind-oss/tillr-sample\n\ngo 1.24\n")
+	write("tools/tillr-sample/main.go", "package main\nfunc main() {}\n")
+	write("tools/tillr-sample/README.md", "# Sample\n")
+	write("docs/guide.md", "# Guide\n")
+	write("config/watched.json", `{"ok":true}`+"\n")
+	write("tools/gate/go-test-edges.json", `{
+  "github.com/mschulkind-oss/tillr-sample": {
+    "reads": [
+      "config/watched.json"
+    ]
+  }
+}`)
+	write("checks/go-affected.json", `{
+  "id": "go-affected",
+  "label": "go-affected",
+  "scope": "change",
+  "tier": "heavy",
+  "timeout_ms": 5000,
+  "reads": ["tools/tillr-sample/", "tools/gate/", "docs/", "config/"],
+  "remember": false,
+  "command": ["sh", "-c", "touch go-affected.ran"]
+}`)
+	write("checks/fast-ok.json", `{
+  "id": "fast-ok",
+  "label": "fast-ok",
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 5000,
+  "reads": ["."],
+  "remember": false,
+  "command": ["true"]
+}`)
+	git("add", ".")
+	git("commit", "-qm", "base")
+
+	runCase := func(name, rel, content string, wantGoAffected bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(filepath.Join(root, "go-affected.ran"))
+			write(rel, content)
+			git("commit", "-qam", name)
+
+			var stderr bytes.Buffer
+			cmd := exec.Command(gateBinary(t), "checks", "--fast-tree", "--scope-to-change",
+				"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+				"--checks", "checks", "--logs", scratch(t, "logs-"+name))
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("checks failed: %v\nstderr=%s", err, stderr.String())
+			}
+			got := map[string]string{}
+			for _, check := range decodeVerdict(t, out).Payload.Checks {
+				got[check.CheckID] = check.Result
+			}
+			if got["fast-ok"] != "pass" {
+				t.Fatalf("fast-ok = %q, want pass (checks=%v)", got["fast-ok"], got)
+			}
+			_, ran := os.Stat(filepath.Join(root, "go-affected.ran"))
+			if wantGoAffected {
+				if got["go-affected"] != "pass" {
+					t.Fatalf("go-affected = %q, want pass (checks=%v)", got["go-affected"], got)
+				}
+				if ran != nil {
+					t.Fatalf("expected go-affected.ran to exist: %v", ran)
+				}
+			} else {
+				if got["go-affected"] != "skipped: no changed path is read" {
+					t.Fatalf("go-affected = %q, want skipped (checks=%v)", got["go-affected"], got)
+				}
+				if !os.IsNotExist(ran) {
+					t.Fatalf("expected go-affected.ran to not exist, got stat err=%v", ran)
+				}
+			}
+		})
+	}
+
+	runCase("docs-only", "docs/guide.md", "# Updated guide\n", false)
+	runCase("module-readme-only", "tools/tillr-sample/README.md", "# Updated sample\n", false)
+	runCase("declared-edge-input", "config/watched.json", `{"ok":false}`+"\n", true)
+	runCase("go-source", "tools/tillr-sample/main.go", "package main\nfunc main() { _ = 1 }\n", true)
+}

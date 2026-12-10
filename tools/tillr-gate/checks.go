@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -263,6 +264,13 @@ func checksFace(args []string) int {
 						if err != nil {
 							fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
 							return record.ExitExternal
+						}
+						if changed && check.ID == "go-affected" {
+							changed, err = goaffected.HasAffectedInputs(*root, change.ChangedPaths)
+							if err != nil {
+								fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
+								return record.ExitExternal
+							}
 						}
 						if !changed {
 							skipped = append(skipped, check.ID)
