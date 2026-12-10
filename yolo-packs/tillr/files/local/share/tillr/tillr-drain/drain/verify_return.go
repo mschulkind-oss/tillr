@@ -48,6 +48,9 @@ func (l *Loop) recordMissingVerify(ctx context.Context, c Candidate, runID strin
 		if err := json.Unmarshal(raw, &work); err != nil {
 			return err
 		}
+		if err := hydrateDecision(r, &work.Decision); err != nil {
+			return err
+		}
 		decision = work.Decision
 		return nil
 	})
@@ -95,6 +98,9 @@ func (l *Loop) verifyBuildSession(ctx context.Context, c Candidate) (*WorkerSess
 		}
 		var w pendingWork
 		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		if err := hydrateDecision(r, &w.Decision); err != nil {
 			return err
 		}
 		decision, found = w.Decision, w.Decision.Workflow != nil

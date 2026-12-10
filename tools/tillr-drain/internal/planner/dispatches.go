@@ -106,7 +106,11 @@ func RecordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	if inputs != nil && decision.RunRequest != nil && (decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry) {
 		for _, node := range ParallelNodes(decision) {
 			node.Inputs = inputs
-			if err := runhistory.AppendEffect(tx, runhistory.InputRecordedKind, node.RunRequest.RunID, node, at); err != nil {
+			compactNode, err := CompactDecisionForStore(tx, node)
+			if err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffect(tx, runhistory.InputRecordedKind, node.RunRequest.RunID, compactNode, at); err != nil {
 				return err
 			}
 		}

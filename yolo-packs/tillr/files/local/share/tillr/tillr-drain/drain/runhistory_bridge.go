@@ -2,9 +2,10 @@ package drain
 
 import (
 	"context"
-	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -177,7 +178,11 @@ func (l *Loop) awaitBuildReader(ctx context.Context, id string) error {
 }
 
 func appendEffect(tx *store.Tx, kind, id string, value any, at time.Time) error {
-	return runhistory.AppendEffect(tx, kind, id, value, at)
+	return internalplanner.AppendEffect(tx, kind, id, value, at)
+}
+
+func hydrateDecision(r *store.Reader, d *Decision) error {
+	return internalplanner.HydrateDecision(r, d)
 }
 
 func appendEffectOn(tx *store.Tx, kind, objectType, id string, value any, at time.Time) error {

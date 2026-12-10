@@ -43,6 +43,7 @@ CREATE INDEX IF NOT EXISTS events_by_kind ON events(kind, seq);
 CREATE INDEX IF NOT EXISTS idx_events_object_kind_seq ON events(object_id, kind, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_events_kind_seq ON events(kind, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_events_payload_run_id ON events(json_extract(payload, '$.run_id')) WHERE json_extract(payload, '$.run_id') IS NOT NULL;
 `
 
 // Event is one append-only event row. At is the injected clock: fixture and test

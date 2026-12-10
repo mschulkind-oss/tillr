@@ -5720,20 +5720,23 @@ func (p *planner) inputDecision(runID string) Decision {
 	}
 	p.InputDecisionsLoaded[runID] = true
 	var payload []byte
+	var d Decision
 	if err := p.withReader(func(r *store.Reader) error {
-		return r.QueryRow(`SELECT payload FROM events WHERE object_id = ? AND +kind = ? ORDER BY seq DESC LIMIT 1`, runID, runhistory.InputRecordedKind).Scan(&payload)
+		if err := r.QueryRow(`SELECT payload FROM events WHERE object_id = ? AND +kind = ? ORDER BY seq DESC LIMIT 1`, runID, runhistory.InputRecordedKind).Scan(&payload); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(payload, &d); err != nil {
+			return err
+		}
+		return HydrateDecision(r, &d)
 	}); err != nil {
 		return Decision{}
 	}
-	var d Decision
-	if json.Unmarshal(payload, &d) == nil {
-		if p.InputDecisions == nil {
-			p.InputDecisions = map[string]Decision{}
-		}
-		p.InputDecisions[runID] = d
-		return d
+	if p.InputDecisions == nil {
+		p.InputDecisions = map[string]Decision{}
 	}
-	return Decision{}
+	p.InputDecisions[runID] = d
+	return d
 }
 
 // readRunIDs answers every run id the store holds for one item.

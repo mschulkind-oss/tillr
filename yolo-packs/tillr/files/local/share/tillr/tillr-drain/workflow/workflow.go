@@ -133,6 +133,7 @@ type WorkflowStage struct {
 	Args           map[string]any        `json:"args,omitempty"`
 	Repeat         string                `json:"repeat,omitempty"`
 	Prompt         string                `json:"prompt,omitempty"`
+	PromptSHA256   string                `json:"prompt_sha256,omitempty"`
 	WriteScope     WorkflowScope         `json:"write_scope,omitempty"`
 	Workflow       string                `json:"workflow,omitempty"`
 	Kind           string                `json:"kind"`
@@ -166,6 +167,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		Args         map[string]any             `json:"args,omitempty"`
 		Repeat       string                     `json:"repeat,omitempty"`
 		Prompt       string                     `json:"prompt,omitempty"`
+		PromptSHA256 string                     `json:"prompt_sha256,omitempty"`
 		WriteScope   WorkflowScope              `json:"write_scope,omitempty"`
 		Workflow     string                     `json:"workflow,omitempty"`
 		Kind         string                     `json:"kind"`
@@ -196,6 +198,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		Args:         raw.Args,
 		Repeat:       raw.Repeat,
 		Prompt:       raw.Prompt,
+		PromptSHA256: raw.PromptSHA256,
 		WriteScope:   raw.WriteScope,
 		Workflow:     raw.Workflow,
 		Kind:         raw.Kind,
@@ -254,6 +257,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		Args         map[string]any        `json:"args,omitempty"`
 		Repeat       string                `json:"repeat,omitempty"`
 		Prompt       string                `json:"prompt,omitempty"`
+		PromptSHA256 string                `json:"prompt_sha256,omitempty"`
 		WriteScope   *WorkflowScope        `json:"write_scope,omitempty"`
 		Workflow     string                `json:"workflow,omitempty"`
 		Kind         string                `json:"kind"`
@@ -293,6 +297,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		Args:         s.Args,
 		Repeat:       s.Repeat,
 		Prompt:       s.Prompt,
+		PromptSHA256: s.PromptSHA256,
 		WriteScope:   writeScope,
 		Workflow:     s.Workflow,
 		Kind:         s.Kind,

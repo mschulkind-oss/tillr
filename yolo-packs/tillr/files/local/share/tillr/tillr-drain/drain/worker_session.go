@@ -96,6 +96,9 @@ func readStartedWorkForRun(r *store.Reader, runID string) (int64, Decision, pend
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return 0, Decision{}, pendingWork{}, false, err
 	}
+	if err := hydrateDecision(r, &w.Decision); err != nil {
+		return 0, Decision{}, pendingWork{}, false, err
+	}
 	if w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == runID {
 		return seq, w.Decision, w, true, nil
 	}

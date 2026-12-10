@@ -366,6 +366,10 @@ CREATE TABLE IF NOT EXISTS workflow_selections (
  judge_graph TEXT NOT NULL DEFAULT '',
  judge_attempt INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS workflow_prompt_blobs (
+ sha256 TEXT PRIMARY KEY,
+ prompt TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS node_runs (
  item_id TEXT NOT NULL,
  attempt INTEGER NOT NULL,

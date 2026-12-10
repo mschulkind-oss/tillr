@@ -40,6 +40,9 @@ func ReadInputDecisions(r *store.Reader) (map[string]Decision, error) {
 		if err := json.Unmarshal(payload, &d); err != nil {
 			return nil, err
 		}
+		if err := HydrateDecision(r, &d); err != nil {
+			return nil, err
+		}
 		out[id] = d
 	}
 	return out, nil

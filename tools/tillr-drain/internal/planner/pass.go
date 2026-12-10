@@ -274,6 +274,9 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			if err := json.Unmarshal(e.Payload, &work); err != nil {
 				return err
 			}
+			if err := HydrateDecision(r, &work.Decision); err != nil {
+				return err
+			}
 			if work.Candidate != nil {
 				work.Candidate.Request, work.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
 			}
@@ -653,6 +656,9 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			if work := byRun[*e.ObjectID]; work != nil {
 				var staged DispatchStaged
 				if err := json.Unmarshal(e.Payload, &staged); err != nil {
+					return err
+				}
+				if err := HydrateDecision(r, &staged.Decision); err != nil {
 					return err
 				}
 				work.Staged = true

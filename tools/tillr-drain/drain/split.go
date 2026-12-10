@@ -341,6 +341,9 @@ func reconstructSplitCallWorkflow(r *store.Reader, call item.SplitCall) (*Workfl
 	if err := json.Unmarshal(raw, &w); err != nil || w.Decision.Workflow == nil {
 		return nil, "", ""
 	}
+	if err := hydrateDecision(r, &w.Decision); err != nil {
+		return nil, "", ""
+	}
 	return w.Decision.Workflow, w.Decision.LaneID, w.BaseSHA
 }
 
