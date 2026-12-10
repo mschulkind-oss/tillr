@@ -144,3 +144,93 @@ func TestLivePIDRunningRowUnderCurrentLiveLoopIsNeverEvicted(t *testing.T) {
 		t.Fatalf("live-PID runs row state = %q, want %q", runState, run.StateRunning)
 	}
 }
+
+// Reaping a dead single-worker run whose lane worktree is absent (so headOf returns
+// empty) must settle and mark the run examined instead of looping on settle-failed
+// ("cannot pin lane ...: head SHA is empty").
+func TestReapDeadSingleRunWithEmptyHeadSettlesWithoutSettleFailed(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
+
+	plans := mustPlan(t, l)
+	if len(plans) == 0 || plans[0].decision.Action != ActionDispatch {
+		t.Fatalf("initial plan = %+v, want dispatch for item-a", plans)
+	}
+	p := plans[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	runStreams(t, f, runID)
+	// Remove the lane worktree so headOf(ctx, laneID) returns "".
+	if err := os.RemoveAll(l.laneTarget(laneID)); err != nil {
+		t.Fatalf("RemoveAll lane worktree: %v", err)
+	}
+	if head := l.headOf(ctx, laneID); head != "" {
+		t.Fatalf("headOf(%s) = %q, want empty", laneID, head)
+	}
+
+	selfPID := os.Getpid()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start)
+			 VALUES(?, ?, ?, 'codex', 'running', ?, 0, ?, ?)`,
+			runID, p.decision.ItemID, laneID, l.cfg.Now().UnixMilli(), selfPID, "999999999-recycled",
+		)
+		return err
+	})
+
+	reaped, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil)
+	if err != nil {
+		t.Fatalf("reapDeadAndExpired: %v", err)
+	}
+	if !reaped {
+		t.Fatalf("expected reapDeadAndExpired to reconcile dead-PID run %s", runID)
+	}
+
+	// Must not record a settle-failed fault, and must mark the run examined so
+	// subsequent passes do not repeat settlement.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, held := faults[p.decision.ItemID]; held {
+			t.Fatalf("unexpected fault for %s after reap: %+v", p.decision.ItemID, fault)
+		}
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		if w := works[p.decision.ItemID]; w != nil && !w.Done {
+			t.Fatalf("pending work for %s still not done after reap: %+v", p.decision.ItemID, w)
+		}
+		return nil
+	})
+
+	// A second reap pass must be a no-op with no fault recorded.
+	if _, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); err != nil {
+		t.Fatalf("second reapDeadAndExpired: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, held := faults[p.decision.ItemID]; held {
+			t.Fatalf("unexpected fault on second reap for %s: %+v", p.decision.ItemID, fault)
+		}
+		return nil
+	})
+
+	// Item is immediately eligible for dispatch again rather than wedged on settle-failed.
+	afterPlans := mustPlan(t, l)
+	if len(afterPlans) == 0 || afterPlans[0].decision.Action != ActionDispatch || afterPlans[0].decision.ItemID != "item-a" {
+		t.Fatalf("plan after reap = %+v, want ActionDispatch for item-a", afterPlans)
+	}
+}

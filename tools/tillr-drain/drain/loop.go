@@ -4351,8 +4351,14 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if stop != "" {
 		// A stop is still a non-landing outcome: the head is pinned before this lane lets
 		// go, so an operator can inspect what the gate or the harness saw.
-		if err := l.pinLane(ctx, lane, candidate.ItemID, request.RunID, candidate.HeadSHA); err != nil {
-			return laneOutcome{err: err}
+		head := candidate.HeadSHA
+		if head == "" {
+			head = l.headOf(ctx, lane)
+		}
+		if head != "" {
+			if err := l.pinLane(ctx, lane, candidate.ItemID, request.RunID, head); err != nil {
+				return laneOutcome{err: err}
+			}
 		}
 		return laneOutcome{stop: stop}
 	}

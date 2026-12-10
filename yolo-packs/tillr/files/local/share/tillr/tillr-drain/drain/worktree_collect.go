@@ -1668,14 +1668,18 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 				l.retainUnpreserved(ctx, d.LaneID, id, l.headOf(ctx, d.LaneID), err)
 				continue
 			}
-			if err := l.pinLane(ctx, d.LaneID, d.ItemID, id, l.headOf(ctx, d.LaneID)); err != nil {
-				if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: id, LaneID: d.LaneID}, ReasonSettleFailed, err.Error()); holdErr != nil && asItemTerminal(holdErr) == nil {
-					return reapedAny, holdErr
+			if head := l.headOf(ctx, d.LaneID); head != "" {
+				if err := l.pinLane(ctx, d.LaneID, d.ItemID, id, head); err != nil {
+					if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: id, LaneID: d.LaneID}, ReasonSettleFailed, err.Error()); holdErr != nil && asItemTerminal(holdErr) == nil {
+						return reapedAny, holdErr
+					}
+					continue
 				}
-				continue
 			}
-			if err := l.resetLane(ctx, d.LaneID); err != nil {
-				return reapedAny, err
+			if !l.laneWorktreeMissing(d.LaneID) {
+				if err := l.resetLane(ctx, d.LaneID); err != nil {
+					return reapedAny, err
+				}
 			}
 		}
 		if err := l.markExamined(ctx, d); err != nil {
