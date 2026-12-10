@@ -51,11 +51,16 @@ func TestResolveDeferredPackagesPreGateBudgetAndRepo(t *testing.T) {
 	// Verify against the actual repository root.
 	rootRepo := repoRoot(t)
 	repoDef, repoPost, repoOver := goaffected.ResolveDeferredPackages(rootRepo)
-	if !repoDef["github.com/mschulkind-oss/tillr/scenario"] || !repoPost["github.com/mschulkind-oss/tillr/scenario"] {
-		t.Fatalf("repo scenario should be post-merge: def=%v post=%v", repoDef, repoPost)
-	}
-	if !repoDef["github.com/mschulkind-oss/tillr-drain/drain"] || !repoPost["github.com/mschulkind-oss/tillr-drain/drain"] || repoOver["github.com/mschulkind-oss/tillr-drain/drain"] {
-		t.Fatalf("repo tillr-drain/drain should be post-merge: def=%v post=%v over=%v", repoDef, repoPost, repoOver)
+	for _, wantPostMerge := range []string{
+		"github.com/mschulkind-oss/tillr/scenario",
+		"github.com/mschulkind-oss/tillr-drain/drain",
+		"github.com/mschulkind-oss/tillr-gate/goaffected",
+		"github.com/mschulkind-oss/tillr-gate/shards",
+		"github.com/mschulkind-oss/tillr-item/item",
+	} {
+		if !repoDef[wantPostMerge] || !repoPost[wantPostMerge] || repoOver[wantPostMerge] {
+			t.Fatalf("repo %s should be post-merge: def=%v post=%v over=%v", wantPostMerge, repoDef, repoPost, repoOver)
+		}
 	}
 	for _, wantPreMerge := range []string{
 		"github.com/mschulkind-oss/tillr-gate",

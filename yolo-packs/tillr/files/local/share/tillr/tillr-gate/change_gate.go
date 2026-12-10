@@ -55,7 +55,27 @@ func checkEnvironment() []string {
 	return env
 }
 
+func isSelfRunner(runner string) bool {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return false
+	}
+	rAbs, err := filepath.Abs(runner)
+	if err != nil {
+		return false
+	}
+	if rAbs == exe {
+		return true
+	}
+	eReal, err1 := filepath.EvalSymlinks(exe)
+	rReal, err2 := filepath.EvalSymlinks(rAbs)
+	return err1 == nil && err2 == nil && eReal == rReal
+}
+
 func supportsChangeScope(runner string) bool {
+	if isSelfRunner(runner) {
+		return true
+	}
 	cmd := exec.Command(runner, "checks", "--help")
 	cmd.Env = checkEnvironment()
 	var stdout, stderr bytes.Buffer

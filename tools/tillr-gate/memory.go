@@ -40,7 +40,16 @@ func memoryGitOutput(root string, args ...string) ([]byte, error) {
 }
 
 func readTreeInputs(root, tree string) ([]treeInput, error) {
-	raw, err := memoryGitOutput(root, "ls-tree", "-r", "-z", tree)
+	return readTreeInputsScoped(root, tree, nil)
+}
+
+func readTreeInputsScoped(root, tree string, pathspecs []string) ([]treeInput, error) {
+	args := []string{"ls-tree", "-r", "-z", tree}
+	if len(pathspecs) > 0 {
+		args = append(args, "--")
+		args = append(args, pathspecs...)
+	}
+	raw, err := memoryGitOutput(root, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -246,13 +255,23 @@ type bindingState struct {
 	Paths         []string
 }
 
-func readBinding(root, tree string) (bindingState, error) {
+func readBinding(root, tree string, pathspecs []string) (bindingState, error) {
 	head, err := memoryGitOutput(root, "rev-parse", "HEAD^{tree}")
 	if err != nil {
 		return bindingState{}, err
 	}
 	state := bindingState{DifferentHEAD: strings.TrimSpace(string(head)) != tree}
-	raw, err := memoryGitOutput(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if state.DifferentHEAD {
+		// unboundPath always reports "HEAD" when HEAD^{tree} != tree, so scanning
+		// the working tree for dirty or untracked files cannot change the result.
+		return state, nil
+	}
+	statusArgs := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	if len(pathspecs) > 0 {
+		statusArgs = append(statusArgs, "--")
+		statusArgs = append(statusArgs, pathspecs...)
+	}
+	raw, err := memoryGitOutput(root, statusArgs...)
 	if err != nil {
 		return bindingState{}, err
 	}
@@ -433,11 +452,12 @@ func (store resultStore) publish(key string, result storedResult) error {
 }
 
 type treeMemory struct {
-	tree    string
-	inputs  []treeInput
-	mu      sync.Mutex
-	binding bindingState
-	store   resultStore
+	tree      string
+	inputs    []treeInput
+	pathspecs []string
+	mu        sync.Mutex
+	binding   bindingState
+	store     resultStore
 }
 
 func (memory *treeMemory) currentBinding() bindingState {
@@ -447,7 +467,7 @@ func (memory *treeMemory) currentBinding() bindingState {
 }
 
 func (memory *treeMemory) refreshBinding(root string) (bindingState, error) {
-	state, err := readBinding(root, memory.tree)
+	state, err := readBinding(root, memory.tree, memory.pathspecs)
 	if err != nil {
 		return bindingState{}, err
 	}
@@ -457,9 +477,49 @@ func (memory *treeMemory) refreshBinding(root string) (bindingState, error) {
 	return state, nil
 }
 
-func prepareTreeMemory(plan PlanPayload, root string) (*treeMemory, error) {
+// concreteReadPathspecs returns deduplicated git pathspecs covering every active
+// rememberable tree check's declared Reads, or nil when any such check reads the
+// whole tree or uses glob patterns.
+func concreteReadPathspecs(checks []PlanCheck, disabled map[string]bool) []string {
+	seen := map[string]bool{}
+	var specs []string
+	for _, check := range checks {
+		if disabled[check.CheckID] {
+			continue
+		}
+		if check.Scope != "tree" || (check.Remember != nil && !*check.Remember) {
+			continue
+		}
+		if len(check.Reads) == 0 {
+			return nil
+		}
+		for _, raw := range check.Reads {
+			pattern, exclude, _ := parseReadRule(raw)
+			if exclude {
+				continue
+			}
+			if pattern == "" || pattern == "." || strings.ContainsAny(pattern, "*?[") {
+				return nil
+			}
+			if !seen[pattern] {
+				seen[pattern] = true
+				specs = append(specs, pattern)
+			}
+		}
+	}
+	if len(specs) == 0 {
+		return nil
+	}
+	sort.Strings(specs)
+	return specs
+}
+
+func prepareTreeMemory(plan PlanPayload, root string, disabled map[string]bool) (*treeMemory, error) {
 	needed := false
 	for _, check := range plan.Checks {
+		if disabled[check.CheckID] {
+			continue
+		}
 		if check.Scope == "tree" && (check.Remember == nil || *check.Remember) {
 			needed = true
 			break
@@ -474,11 +534,12 @@ func prepareTreeMemory(plan PlanPayload, root string) (*treeMemory, error) {
 		return nil, err
 	}
 	tree := strings.TrimSpace(string(treeRaw))
-	inputs, err := readTreeInputs(root, tree)
+	pathspecs := concreteReadPathspecs(plan.Checks, disabled)
+	inputs, err := readTreeInputsScoped(root, tree, pathspecs)
 	if err != nil {
 		return nil, err
 	}
-	binding, err := readBinding(root, tree)
+	binding, err := readBinding(root, tree, pathspecs)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +547,7 @@ func prepareTreeMemory(plan PlanPayload, root string) (*treeMemory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &treeMemory{tree: tree, inputs: inputs, binding: binding, store: store}, nil
+	return &treeMemory{tree: tree, inputs: inputs, pathspecs: pathspecs, binding: binding, store: store}, nil
 }
 
 func annotateMemory(outcome *VerdictCheck, pass, fail *storedResult, remembered bool) {

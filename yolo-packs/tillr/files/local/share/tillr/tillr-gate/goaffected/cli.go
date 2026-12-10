@@ -282,10 +282,14 @@ func Run(args []string) int {
 		}
 	}
 
-	disabled, err := LoadDisabledTests(root, proveDisabled, os.Stderr)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "go-affected: %v\n", err)
-		return 1
+	var disabled *DisabledTests
+	if len(selection.Selected) > 0 {
+		var err error
+		disabled, err = LoadDisabledTests(root, proveDisabled, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "go-affected: %v\n", err)
+			return 1
+		}
 	}
 
 	evPath := evidenceOut

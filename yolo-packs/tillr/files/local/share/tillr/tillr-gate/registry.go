@@ -180,6 +180,9 @@ type Check struct {
 // compute the same argv. `root` is the worktree the change is against, which a pattern that
 // requires a file to still exist reads.
 func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
+	if len(r.Declarations) == 0 {
+		return []Check{}, nil
+	}
 	var policy testbudgets.Policy
 	if root != "" {
 		var err error

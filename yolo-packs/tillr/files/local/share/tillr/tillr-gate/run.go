@@ -175,8 +175,21 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 			len(plan.InProcess), inProcessNames(plan.InProcess))
 	}
 
+	if len(plan.Checks) == 0 {
+		// Nothing to run: skip log directory creation, disabled-test config loading,
+		// tree memory (git ls-tree + git status), and worker scheduling.
+		if options.measureLanding {
+			verdict.WallMS = wallMS(started)
+		}
+		envelope, err := encodeVerdict(verdict, planRecord)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		return envelope, nil
+	}
+
 	// The log directory is made only once something will write to it: a plan this face
-	// refuses leaves no directory behind.
+	// refuses or that has zero checks leaves no directory behind.
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		return record.Envelope{}, internalf("creating the log directory %q: %v", logs, err)
 	}
@@ -198,7 +211,7 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 			options.disabledChecks[id] = true
 		}
 	}
-	memory, err := prepareTreeMemory(plan, root)
+	memory, err := prepareTreeMemory(plan, root, options.disabledChecks)
 	if err != nil {
 		return record.Envelope{}, externalf("preparing tree result memory: %v", err)
 	}

@@ -85,10 +85,14 @@ func TestCheckExceedsPreGateBudgetRepoPolicy(t *testing.T) {
 	if err != nil || absent || !policy.Present {
 		t.Fatalf("ReadTestBudgetsPolicy: policy=%+v absent=%v err=%v", policy, absent, err)
 	}
-	if !checkExceedsPreGateBudget(policy, "go-test-tillr") {
-		t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", "go-test-tillr")
-	}
-	if !checkExceedsPreGateBudget(policy, "go-test-tillr-drain") {
-		t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", "go-test-tillr-drain")
+	for _, overBudgetCheck := range []string{
+		"go-test-tillr",
+		"go-test-tillr-drain",
+		"go-test-tillr-gate",
+		"go-test-tillr-item",
+	} {
+		if !checkExceedsPreGateBudget(policy, overBudgetCheck) {
+			t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", overBudgetCheck)
+		}
 	}
 }

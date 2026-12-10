@@ -778,16 +778,15 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 	WriteEvidenceAtomic(opts.EvidencePath, initialEvidence)
 
-	llAvail := opts.LandlockAvailable
-	if llAvail == nil {
-		llAvail = landlock.Available
-	}
-	landlockActive := opts.Landlock && llAvail()
-	sharedVerdictsActive := opts.SharedVerdicts && landlockActive
-	canWriteShared := sharedVerdictsActive && ShouldWriteSharedVerdicts(landlockActive)
-	verdictsWritable := opts.VerdictsOut != "" && (!opts.Landlock || landlockActive)
-
 	if len(selected) == 0 {
+		verdictsWritable := opts.VerdictsOut != ""
+		if verdictsWritable && opts.Landlock {
+			llAvail := opts.LandlockAvailable
+			if llAvail == nil {
+				llAvail = landlock.Available
+			}
+			verdictsWritable = llAvail()
+		}
 		if verdictsWritable {
 			_ = SavePackageVerdictsAtomic(opts.VerdictsOut, &PackageVerdicts{
 				Schema:   1,
@@ -803,6 +802,15 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 		return 0, "go-affected: no affected tillr Go test packages\n", initialEvidence, nil
 	}
+
+	llAvail := opts.LandlockAvailable
+	if llAvail == nil {
+		llAvail = landlock.Available
+	}
+	landlockActive := opts.Landlock && llAvail()
+	sharedVerdictsActive := opts.SharedVerdicts && landlockActive
+	canWriteShared := sharedVerdictsActive && ShouldWriteSharedVerdicts(landlockActive)
+	verdictsWritable := opts.VerdictsOut != "" && (!opts.Landlock || landlockActive)
 
 	durations := LoadDurations(resolvedRoot)
 	edges, err := LoadEdges(resolvedRoot)

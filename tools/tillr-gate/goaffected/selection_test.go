@@ -373,18 +373,29 @@ func TestSelectionRules(t *testing.T) {
 		t.Fatalf("expected changed for drain with dropPackages={}, got %+v", byImportPath(selAll))
 	}
 
-	// 4. Item package change selects item packages and tillr-view (via import or builds edge).
+	// 4. Item package change: tillr-item/item is post-merge deferred, while pre-merge still
+	// selects fast consumers (tillr-item and tillr-view); dropPackages={} includes tillr-item/item.
 	sel, err = goaffected.SelectAffectedPackages(root, []string{"tools/tillr-item/item/doc_triage.go"}, nil, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(doc_triage.go): %v", err)
 	}
 	byPkg = byImportPath(sel)
-	if byPkg["github.com/mschulkind-oss/tillr-item/item"].Reason != "changed" {
-		t.Fatalf("expected changed for tillr-item/item, got %+v", byPkg)
+	if _, ok := byPkg["github.com/mschulkind-oss/tillr-item/item"]; ok {
+		t.Fatalf("deferred tillr-item/item should not be selected pre-merge, got %+v", byPkg)
+	}
+	if !slices.Contains(sel.DeferredPostMerge, "github.com/mschulkind-oss/tillr-item/item") {
+		t.Fatalf("expected tillr-item/item in DeferredPostMerge, got %v", sel.DeferredPostMerge)
 	}
 	viewItem, ok = byPkg["github.com/mschulkind-oss/tillr-view"]
 	if !ok || (viewItem.Reason != "import" && viewItem.Reason != "edge") {
 		t.Fatalf("expected tillr-view with import/edge, got %+v", byPkg)
+	}
+	selItemAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{"tools/tillr-item/item/doc_triage.go"}, nil, map[string]bool{}, rootGraph, nil)
+	if err != nil {
+		t.Fatalf("SelectAffectedPackagesWithDrop(doc_triage.go): %v", err)
+	}
+	if byImportPath(selItemAll)["github.com/mschulkind-oss/tillr-item/item"].Reason != "changed" {
+		t.Fatalf("expected changed for tillr-item/item with dropPackages={}, got %+v", byImportPath(selItemAll))
 	}
 
 	// 5. Unplaceable go.mod change triggers floor for module and replacing modules.
@@ -939,21 +950,24 @@ func TestSelectionRules(t *testing.T) {
 		if _, ok := byPkg["github.com/mschulkind-oss/tillr-drain/drain"]; ok {
 			t.Fatalf("%s: deferred tillr-drain/drain should not be selected pre-merge", p)
 		}
-		for _, want := range []string{
-			"github.com/mschulkind-oss/tillr-item",
-			"github.com/mschulkind-oss/tillr-item/item",
-		} {
-			if _, ok := byPkg[want]; !ok {
-				t.Fatalf("%s: missing %s", p, want)
-			}
+		if _, ok := byPkg["github.com/mschulkind-oss/tillr-item/item"]; ok {
+			t.Fatalf("%s: deferred tillr-item/item should not be selected pre-merge", p)
+		}
+		if _, ok := byPkg["github.com/mschulkind-oss/tillr-item"]; !ok {
+			t.Fatalf("%s: missing github.com/mschulkind-oss/tillr-item", p)
 		}
 		selWfAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{p}, nil, map[string]bool{}, rootGraph, nil)
 		if err != nil {
 			t.Fatalf("SelectAffectedPackagesWithDrop(%s): %v", p, err)
 		}
 		byAll := byImportPath(selWfAll)
-		if _, ok := byAll["github.com/mschulkind-oss/tillr-drain/drain"]; !ok {
-			t.Fatalf("%s (dropPackages={}): missing tillr-drain/drain", p)
+		for _, want := range []string{
+			"github.com/mschulkind-oss/tillr-drain/drain",
+			"github.com/mschulkind-oss/tillr-item/item",
+		} {
+			if _, ok := byAll[want]; !ok {
+				t.Fatalf("%s (dropPackages={}): missing %s", p, want)
+			}
 		}
 	}
 
@@ -967,7 +981,7 @@ func TestSelectionRules(t *testing.T) {
 	// selects exactly those pre-merge (their scoped tests) and drain after merge.
 	for p, want := range map[string][]string{
 		"config/tillr/deny-list.json":   {"github.com/mschulkind-oss/tillr-drain/internal/boundary"},
-		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate", "github.com/mschulkind-oss/tillr-gate/goaffected"},
+		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate"},
 	} {
 		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, rootGraph, nil)
 		if err != nil {

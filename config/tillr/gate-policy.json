@@ -16,6 +16,9 @@
     "pre_gate_budget_ms": 120000,
     "post_merge_packages": [
       "github.com/mschulkind-oss/tillr-drain/drain",
+      "github.com/mschulkind-oss/tillr-gate/goaffected",
+      "github.com/mschulkind-oss/tillr-gate/shards",
+      "github.com/mschulkind-oss/tillr-item/item",
       "github.com/mschulkind-oss/tillr/scenario"
     ],
     "top_slowest_tests": 10,
@@ -117,12 +120,12 @@
         "wall_target_ms": 900000
       },
       "go-test-tillr-gate": {
-        "cpu_budget_ms": 30000,
-        "wall_target_ms": 20000
+        "cpu_budget_ms": 600000,
+        "wall_target_ms": 240000
       },
       "go-test-tillr-item": {
-        "cpu_budget_ms": 35000,
-        "wall_target_ms": 20000
+        "cpu_budget_ms": 150000,
+        "wall_target_ms": 90000
       },
       "go-test-tillr-land": {
         "cpu_budget_ms": 60000,
