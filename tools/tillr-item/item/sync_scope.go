@@ -13,27 +13,27 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/docshare"
-	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // ReadRoadmapDocuments resolves explicit --roadmap flags or <root>/.tillr.toml's
-// [sync] roadmaps setting, validates every selected roadmap and its direct tracked
-// Markdown links before a caller opens a writer, and reads all tracked regular
-// docs/**/*.md files when scoped so out-of-scope blocks can be reported as skipped.
+// (and optional <root>/.tillr/local.toml's) [sync] roadmaps setting, validates
+// every selected roadmap and its direct tracked Markdown links before a caller
+// opens a writer, and reads all tracked regular docs/**/*.md files when scoped
+// so out-of-scope blocks can be reported as skipped.
 // Paths are repository-relative; explicit roadmaps need not be named roadmap.md.
 func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []string, error) {
 	var designDirs []string
 	if root != "" {
-		cfg, err := settings.Read(root)
+		syncCfg, err := ReadSyncSettings(root)
 		if err != nil {
 			if len(roadmaps) == 0 {
 				return nil, nil, Usagef("%s", err)
 			}
 		} else {
-			designDirs = cfg.Sync.EffectiveDesignDirs()
+			designDirs = syncCfg.EffectiveDesignDirs()
 			if len(roadmaps) == 0 {
-				roadmaps = cfg.Sync.Roadmaps
+				roadmaps = syncCfg.Roadmaps
 			}
 		}
 	}

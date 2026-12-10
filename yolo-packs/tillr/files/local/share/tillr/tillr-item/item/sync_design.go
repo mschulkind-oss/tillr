@@ -248,8 +248,8 @@ func effectiveDesignDirs(in SyncInput) []string {
 		return in.DesignDirs
 	}
 	if in.Root != "" {
-		if cfg, err := settings.Read(in.Root); err == nil {
-			return cfg.Sync.EffectiveDesignDirs()
+		if syncCfg, err := ReadSyncSettings(in.Root); err == nil {
+			return syncCfg.EffectiveDesignDirs()
 		}
 	}
 	return settings.DefaultDesignDirs

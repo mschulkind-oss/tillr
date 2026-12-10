@@ -177,16 +177,18 @@ type syncBlock struct {
 }
 
 // ReadSyncDocuments answers the Markdown files git tracks under <root>/docs/ and any
-// [sync] design_dirs configured in <root>/.tillr.toml, read from the working tree. Tracked
-// is the rule because an untracked draft is not a shared document: a block in it would enter
-// one developer's store and no one else's. A tracked file deleted from the working tree is
-// skipped, since there is nothing to read.
+// [sync] design_dirs configured in <root>/.tillr.toml (with optional <root>/.tillr/local.toml
+// overrides), read from the working tree. Tracked is the rule because an untracked draft is
+// not a shared document: a block in it would enter one developer's store and no one else's.
+// A tracked file deleted from the working tree is skipped, since there is nothing to read.
 func ReadSyncDocuments(root string) ([]SyncDocument, error) {
 	var designDirs []string
 	if root != "" {
-		if cfg, err := settings.Read(root); err == nil {
-			designDirs = cfg.Sync.EffectiveDesignDirs()
+		syncCfg, err := ReadSyncSettings(root)
+		if err != nil {
+			return nil, Usagef("%s", err)
 		}
+		designDirs = syncCfg.EffectiveDesignDirs()
 	}
 	docs, err := docshare.ReadTrackedForDirs(root, designDirs)
 	if err != nil {
