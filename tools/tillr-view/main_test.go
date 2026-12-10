@@ -531,16 +531,32 @@ func TestStatusRefusesAnUnsupportedRecordVersion(t *testing.T) {
 // "Documentation split"): `--help` names the faces and a face's `--help` names that face's flags, both
 // on stdout and both exit 0.
 func TestHelpIsTheFaceSurface(t *testing.T) {
-	code, out := runView(t, "--help")
-	if code != 0 {
-		t.Fatalf("--help exited %d, want 0: %s", code, out)
-	}
-	for _, face := range []string{"status", "events", "serve"} {
-		if !strings.Contains(string(out), face) {
-			t.Errorf("--help does not name the face %q: %s", face, out)
+	for _, flag := range []string{"--help", "-h"} {
+		code, out := runView(t, flag)
+		if code != 0 {
+			t.Fatalf("%s exited %d, want 0: %s", flag, code, out)
+		}
+		helpText := string(out)
+		for _, want := range []string{
+			"Usage:\n  tillr-view <face> [flags]",
+			"Daily commands, in task order:",
+			"Examples:\n  tillr-view status ",
+			"tillr-view <face> --help",
+			"tools/tillr-view/README.md",
+			"status", "waiting", "running", "events", "run", "serve",
+		} {
+			if !strings.Contains(helpText, want) {
+				t.Errorf("%s missing %q:\n%s", flag, want, helpText)
+			}
+		}
+		if strings.Contains(helpText, "\x1b[") {
+			t.Errorf("%s emitted ANSI escape sequences:\n%s", flag, helpText)
+		}
+		if strings.Contains(helpText, "tillr-view docs") {
+			t.Errorf("%s invented non-existent tillr-view docs subcommand:\n%s", flag, helpText)
 		}
 	}
-	code, out = runView(t, "status", "--help")
+	code, out := runView(t, "status", "--help")
 	if code != 0 {
 		t.Fatalf("status --help exited %d, want 0: %s", code, out)
 	}

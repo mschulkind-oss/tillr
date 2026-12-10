@@ -59,7 +59,7 @@ func run(args []string) int {
 		return usagef("a face is required: %s", faceList)
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-view: %s\nRun `tillr-view <face> --help` for one face's flags.\n", faceList)
+		fmt.Print(rootHelp)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -432,6 +432,31 @@ func newID() string {
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
 const faceList = "status, statusline, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart or perf-log"
+
+const rootHelp = `tillr-view: inspect a tillr board, its runs, and its event log.
+
+Usage:
+  tillr-view <face> [flags]
+  tillr-view --help | --version
+
+Daily commands, in task order:
+  status    report where the board or one item stands now
+  waiting   explain why unlanded items are not moving
+  running   show what is currently in flight
+  events    follow store or record events in order after --since
+  run       inspect one run's wall-time split and scheduling decisions
+  serve     serve the observatory HTTP API and web UI
+
+All faces: ` + faceList + `
+
+Examples:
+  tillr-view status --store .tillr/state.db --text
+  tillr-view waiting --store .tillr/state.db
+  tillr-view running --store .tillr/state.db --json
+  tillr-view serve --store .tillr/state.db --root .
+
+Run ` + "`tillr-view <face> --help`" + ` for one face's flags, or read ` + "`tools/tillr-view/README.md`" + ` for reference.
+`
 
 // helpExit is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer
