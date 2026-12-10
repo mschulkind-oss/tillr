@@ -15,7 +15,7 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
 1. **Stage & Run (per-item btrfs churn):**
    - `tools/tillr-drain/drain/stage.go` creates a brand-new `git worktree add` on btrfs per item (`.tillr/lanes/<item-id>/worktree`, plus per-node worktrees) and `drain/ended_item_lane.go` deletes them via `git worktree remove --force` + `rm -rf`.
    - Because `--worktree-count` was deprecated and `--worktree-disk-budget` defaults to `4 GiB * --lanes` (80 GiB at 20 lanes), 464 lane worktrees piled up (218 already terminal, 241 idle).
-   - `pi-subagents` also left finished worktrees under `.yolo/durable/worktrees/pi-subagents/`.
+   - `pi-subagents` also left finished worktrees under the jail's durable worktree directory.
 2. **Gate & Test Shards (btrfs + tmpfs churn):**
    - `tools/tillr-gate/shards/cached.go` and `cli.go` create and delete `.go-shards-bin-*`, `.go-bin-cache-*`, `.go-link-cache-*`, and `go-shards-*` under `durable/` (on btrfs) on every sharded gate.
    - `tools/tillr-drain/drain/replay_pool.go` was already fixed in `f90ed6fe` (Phase 1 of `TILLR-86`) to pool warm replay worktrees in `/tmp/tillr-ephemeral`.
@@ -49,7 +49,7 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
 | Tier | Backing medium | Survives restart? | Backed up? | What lives here |
 |---|---|---|---|---|
 | **Tier 1 (Ephemeral RAM)** | `tmpfs` (`/tmp` or `TILLR_EPHEMERAL_DIR`) | No | No | Throwaway detached checkouts (`.replay`, `.rolling`, `.revert`, `.disable`, `fixer_gate`, `fixer_resolve`, `flaky_repair`, `owner_question`, `mechanic-suite`) and `tillr-gate/shards` temp dirs (`.go-shards-bin-*`, `.go-bin-cache-*`, `.go-link-cache-*`, `go-shards-*`). |
-| **Tier 2 (Local Fast Scratch)** | Local scratch disk (`TILLR_SCRATCH_DIR`, defaulting to `$YOLO_DURABLE_DIR/tillr-scratch` or `<root>/.tillr/scratch`; ready for a dedicated XFS `/work` mount) | Yes | No | Warm lane worktree pool (`slot-0..slot-N`) with preserved dependency trees (`node_modules`, `.venv`, `target`), shared language/package caches (`GOCACHE`, `GOMODCACHE`, `UV_CACHE_DIR`, `NPM_CONFIG_CACHE`, `PNPM_STORE_DIR`, `CARGO_HOME`), run logs, and split `telemetry.db`. |
+| **Tier 2 (Local Fast Scratch)** | Local scratch disk (`TILLR_SCRATCH_DIR`, defaulting to a local durable scratch subdirectory or `<root>/.tillr/scratch`; ready for a dedicated XFS `/work` mount) | Yes | No | Warm lane worktree pool (`slot-0..slot-N`) with preserved dependency trees (`node_modules`, `.venv`, `target`), shared language/package caches (`GOCACHE`, `GOMODCACHE`, `UV_CACHE_DIR`, `NPM_CONFIG_CACHE`, `PNPM_STORE_DIR`, `CARGO_HOME`), run logs, and split `telemetry.db`. |
 | **Tier 3 (Durable State)** | Primary workspace volume | Yes | Yes (`restic`) | Primary checkout, `.git` object store, `.tillr/state.db`, `profiles/`, `intake/`. |
 
 ### Tier Ordering and Conservative Spillover
