@@ -165,6 +165,9 @@ func Resume(ctx context.Context, cfg ResumeConfig, spec ResumeSpec) (ResumeResul
 			return ResumeResult{}, err
 		}
 	}
+	if err := reconcileStagedLandingAnswerForResume(ctx, cfg.Store, run.DurableDir(laneDir, spec.RunID), RunDir(cfg.Root, spec.RunID), spec.RunID, sessionID); err != nil {
+		return ResumeResult{}, err
+	}
 	rec, log, runErr := cfg.Steps.Run(ctx, *request)
 	// The bracket is closed on the state the resume left, whatever the run answered: a run
 	// that failed still wrote, and a bracket left open is a bracket nobody compared.

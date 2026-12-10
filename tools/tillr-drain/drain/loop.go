@@ -4598,6 +4598,10 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 		if err := clearStaleLandingSessionArtifacts(run.DurableDir(l.laneDirPath(lane), request.RunID), RunDir(l.cfg.Root, request.RunID)); err != nil {
 			return run.Record{}, "", "", err
 		}
+	} else if !resumed.FreshSession {
+		if err := reconcileStagedLandingAnswerForResume(ctx, l.cfg.Store, run.DurableDir(l.laneDirPath(lane), request.RunID), RunDir(l.cfg.Root, request.RunID), request.RunID, sessionID); err != nil {
+			return run.Record{}, "", "", err
+		}
 	}
 	record, log, err := l.runRestartable(ctx, resumed)
 	if err != nil {

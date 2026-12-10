@@ -1656,3 +1656,268 @@ echo 'RESULT: done'
 		}
 	})
 }
+
+// TILLR-78: run.resume after lease-expired must not deliver a stale already-answered
+// land call ID (which fails with call-not-held). It selects the latest still-held call
+// ID (filtering out already-delivered/already-answered calls) or clears the stale answer
+// when no held call remains.
+func TestResumeReconcilesStaleAnsweredLandingCall(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	writePiTranscript := func(t *testing.T, dir string, lines ...string) string {
+		t.Helper()
+		p := filepath.Join(dir, "session.jsonl")
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("returnedLandingAnswer skips delivered and closed calls", func(t *testing.T) {
+		f, l, _ := workflowLoopFixture(t, "")
+		now := l.cfg.Now().UTC()
+		runID := "run-item-a-a1-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-delivered", landingCall{
+				landingOffer: landingOffer{CallID: "call-delivered", Tool: "land", Commit: "c1", Base: "b0"},
+				ItemID:       "item-a",
+				RunID:        runID,
+				Tool:         "land",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callAnswered, "call-delivered", landingAnswer{
+				CallID: "call-delivered",
+				Kind:   "refused",
+				Text:   "older refusal",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callDelivered, "call-delivered", landingCallDelivery{
+				Form:  "tool-result",
+				RunID: runID,
+			}, now)
+		})
+
+		call, ans, err := l.returnedLandingAnswer(ctx, Decision{
+			ItemID:   "item-a",
+			Returned: &ReturnedEnding{RunID: runID},
+		})
+		if err != nil {
+			t.Fatalf("returnedLandingAnswer: %v", err)
+		}
+		if call.CallID != "" || ans.CallID != "" {
+			t.Fatalf("returnedLandingAnswer = (%q, %q), want empty for already-delivered call", call.CallID, ans.CallID)
+		}
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-held", landingCall{
+				landingOffer: landingOffer{CallID: "call-held", Tool: "land", Commit: "c2", Base: "b0"},
+				ItemID:       "item-a",
+				RunID:        runID,
+				Tool:         "land",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callAnswered, "call-held", landingAnswer{
+				CallID: "call-held",
+				Kind:   "refused",
+				Text:   "latest refusal",
+			}, now)
+		})
+
+		call, ans, err = l.returnedLandingAnswer(ctx, Decision{
+			ItemID:   "item-a",
+			Returned: &ReturnedEnding{RunID: runID},
+		})
+		if err != nil {
+			t.Fatalf("returnedLandingAnswer: %v", err)
+		}
+		if call.CallID != "call-held" || ans.CallID != "call-held" {
+			t.Fatalf("returnedLandingAnswer = (%q, %q), want call-held", call.CallID, ans.CallID)
+		}
+	})
+
+	t.Run("runContinuation replaces stale answered land call with latest held call", func(t *testing.T) {
+		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		// Pi transcript where call-old was already answered (and assistant continued),
+		// while call-new is the latest unanswered held toolCall.
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-old","name":"land"}]}}`,
+			`{"type":"message","id":"m2","parentId":"m1","message":{"role":"toolResult","toolCallId":"call-old","toolName":"land"}}`,
+			`{"type":"message","id":"m3","parentId":"m2","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-new","name":"land"}]}}`,
+		)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-old", landingCall{
+				landingOffer: landingOffer{CallID: "call-old", Tool: "land", Commit: "c1", Base: "b0", Transcript: transcript},
+				ItemID:       req.ItemID,
+				RunID:        req.RunID,
+				SessionID:    sessionID,
+				Tool:         "land",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callAnswered, "call-old", landingAnswer{
+				CallID: "call-old",
+				Kind:   "refused",
+				Text:   "old refusal",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callOffered, "call-new", landingCall{
+				landingOffer: landingOffer{CallID: "call-new", Tool: "land", Commit: "c2", Base: "b0", Transcript: transcript},
+				ItemID:       req.ItemID,
+				RunID:        req.RunID,
+				SessionID:    sessionID,
+				Tool:         "land",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callAnswered, "call-new", landingAnswer{
+				CallID: "call-new",
+				Kind:   "refused",
+				Text:   "new refusal",
+			}, now)
+		})
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-old",
+			Kind:   "refused",
+			Text:   "old refusal",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-delivery"), "call-not-held\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-call-id"), "call-old\n")
+
+		origSteps := l.cfg.Steps
+		var gotAnswer landingAnswer
+		var sawDeliverySidecar bool
+		l.cfg.Steps = stepFunc{
+			Steps: origSteps,
+			runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+				raw, err := os.ReadFile(filepath.Join(durableDir, landingAnswerFile))
+				if err != nil {
+					t.Errorf("reading landing-answer.json during resume: %v", err)
+				} else if err := json.Unmarshal(raw, &gotAnswer); err != nil {
+					t.Errorf("unmarshaling landing-answer.json: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(durableDir, "landing-delivery")); err == nil {
+					sawDeliverySidecar = true
+				}
+				return run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}, "", nil
+			},
+		}
+
+		_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+		if err != nil || stop != "" {
+			t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+		}
+		if gotAnswer.CallID != "call-new" {
+			t.Fatalf("staged landing-answer.json call_id = %q, want call-new", gotAnswer.CallID)
+		}
+		if sawDeliverySidecar {
+			t.Fatal("stale landing-delivery sidecar was not removed before resume")
+		}
+	})
+
+	t.Run("runContinuation removes stale answered land call when no held call remains", func(t *testing.T) {
+		_, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-old","name":"land"}]}}`,
+			`{"type":"message","id":"m2","parentId":"m1","message":{"role":"toolResult","toolCallId":"call-old","toolName":"land"}}`,
+			`{"type":"message","id":"m3","parentId":"m2","message":{"role":"assistant","content":[{"type":"text","text":"fixing now"}]}}`,
+		)
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-old",
+			Kind:   "refused",
+			Text:   "old refusal",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+
+		origSteps := l.cfg.Steps
+		var answerExists bool
+		l.cfg.Steps = stepFunc{
+			Steps: origSteps,
+			runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+				if _, err := os.Stat(filepath.Join(durableDir, landingAnswerFile)); err == nil {
+					answerExists = true
+				}
+				return run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}, "", nil
+			},
+		}
+
+		_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+		if err != nil || stop != "" {
+			t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+		}
+		if answerExists {
+			t.Fatal("stale landing-answer.json was not removed when no held call remained")
+		}
+	})
+
+	t.Run("runContinuation keeps landing-answer.json when staged call is still held", func(t *testing.T) {
+		_, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-held","name":"land"}]}}`,
+		)
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-held",
+			Kind:   "refused",
+			Text:   "still held",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+
+		origSteps := l.cfg.Steps
+		var gotAnswer landingAnswer
+		l.cfg.Steps = stepFunc{
+			Steps: origSteps,
+			runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+				raw, err := os.ReadFile(filepath.Join(durableDir, landingAnswerFile))
+				if err != nil {
+					t.Errorf("reading landing-answer.json: %v", err)
+				} else if err := json.Unmarshal(raw, &gotAnswer); err != nil {
+					t.Errorf("unmarshaling landing-answer.json: %v", err)
+				}
+				return run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}, "", nil
+			},
+		}
+
+		_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+		if err != nil || stop != "" {
+			t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+		}
+		if gotAnswer.CallID != "call-held" {
+			t.Fatalf("staged landing-answer.json call_id = %q, want call-held", gotAnswer.CallID)
+		}
+	})
+}

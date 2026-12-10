@@ -141,7 +141,7 @@ func RunItem(ctx context.Context, storePath, runID string) (string, error) {
 // AbortInProgress aborts a rebase, merge, cherry-pick or revert left in progress in one
 // checkout, and answers whether one was found.
 func (h RepoHost) AbortInProgress(ctx context.Context, dir string) bool {
-	names := []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"}
+	names := []string{"rebase-merge", "rebase-apply", "REBASE_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"}
 	args := []string{"rev-parse"}
 	for _, name := range names {
 		args = append(args, "--git-path", name)
@@ -151,7 +151,7 @@ func (h RepoHost) AbortInProgress(ctx context.Context, dir string) bool {
 		return false
 	}
 	abort := map[string][]string{
-		"rebase-merge": {"rebase", "--abort"}, "rebase-apply": {"rebase", "--abort"},
+		"rebase-merge": {"rebase", "--abort"}, "rebase-apply": {"rebase", "--abort"}, "REBASE_HEAD": {"rebase", "--abort"},
 		"MERGE_HEAD": {"merge", "--abort"}, "CHERRY_PICK_HEAD": {"cherry-pick", "--abort"}, "REVERT_HEAD": {"revert", "--abort"},
 	}
 	found := false

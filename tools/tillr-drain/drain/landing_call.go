@@ -17,7 +17,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/claude"
 	"github.com/mschulkind-oss/tillr-run/extract"
+	"github.com/mschulkind-oss/tillr-run/pihelper"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1344,7 +1346,11 @@ func (l *Loop) returnedLandingAnswer(ctx context.Context, d Decision) (landingCa
 		err := r.QueryRow(`SELECT o.payload,a.payload FROM events o JOIN events a
    ON a.object_type=o.object_type AND a.object_id=o.object_id AND a.kind=?
    WHERE o.object_type='call' AND o.kind=? AND json_extract(o.payload,'$.run_id')=?
-   ORDER BY o.seq DESC LIMIT 1`, callAnswered, callOffered, callRunID).Scan(&offerRaw, &answerRaw)
+     AND NOT EXISTS (
+       SELECT 1 FROM events e
+       WHERE e.object_type=o.object_type AND e.object_id=o.object_id AND e.kind IN (?,?)
+     )
+   ORDER BY o.seq DESC LIMIT 1`, callAnswered, callOffered, callRunID, callDelivered, callClosed).Scan(&offerRaw, &answerRaw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1622,6 +1628,201 @@ func clearStaleLandingSessionArtifacts(durableDir, runDir string) error {
 	}
 	state["open"] = []any{}
 	return writeLandingArtifact(durableDir, "landing-state.json", state)
+}
+
+var landingAnswerDeliverySidecars = []string{
+	"landing-call-id",
+	"landing-prompt",
+	"landing-delivery",
+	"landing-continue",
+}
+
+// landingCallHeldInTranscript checks whether callID is still held in the harness
+// transcript at transcriptPath. checked is false when the transcript cannot be
+// inspected (absent, unreadable, or native format managed by the native runner).
+func landingCallHeldInTranscript(transcriptPath, callID string) (held bool, checked bool) {
+	if transcriptPath == "" || callID == "" {
+		return false, false
+	}
+	raw, err := os.ReadFile(transcriptPath)
+	if err != nil {
+		return false, false
+	}
+	first, _, _ := strings.Cut(string(raw), "\n")
+	var header struct {
+		Type      string `json:"type"`
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal([]byte(first), &header) == nil && header.Type == "session" {
+		if header.SessionID != "" {
+			return false, false
+		}
+		return pihelper.LandingCallHeld(transcriptPath, callID), true
+	}
+	code := claude.Held(transcriptPath, callID)
+	return code == 0 || code == 3, true
+}
+
+// reconcileStagedLandingAnswerForResume ensures run.resume (e.g. after lease-expired)
+// does not deliver a stale already-answered/delivered landing-answer.json that would
+// fail with call-not-held. When the staged call is no longer held, it replaces it with
+// the latest still-held answered call for the run/session, or removes the stale answer
+// artifacts so the session resumes cleanly (TILLR-78).
+func reconcileStagedLandingAnswerForResume(ctx context.Context, storePath, durableDir, runDir, runID, sessionID string) error {
+	if durableDir == "" {
+		return nil
+	}
+	answerPath := filepath.Join(durableDir, landingAnswerFile)
+	raw, err := os.ReadFile(answerPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var staged landingAnswer
+	if err := json.Unmarshal(raw, &staged); err != nil || strings.TrimSpace(staged.CallID) == "" {
+		return nil
+	}
+	transcriptPath := ""
+	if tRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-transcript")); err == nil {
+		transcriptPath = strings.TrimSpace(string(tRaw))
+	}
+
+	stale := false
+	if storePath != "" {
+		db, err := store.OpenRead(ctx, storePath)
+		if err != nil {
+			return err
+		}
+		err = db.ReadTx(ctx, func(r *store.Reader) error {
+			var finished int
+			if err := r.QueryRow(
+				`SELECT COUNT(*) FROM events WHERE object_type='call' AND object_id=? AND kind IN (?,?)`,
+				staged.CallID, callDelivered, callClosed,
+			).Scan(&finished); err != nil {
+				return err
+			}
+			if finished > 0 {
+				stale = true
+			}
+			if transcriptPath == "" {
+				var offeredTranscript sql.NullString
+				if err := r.QueryRow(
+					`SELECT json_extract(payload,'$.transcript') FROM events WHERE object_type='call' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`,
+					staged.CallID, callOffered,
+				).Scan(&offeredTranscript); err == nil {
+					transcriptPath = strings.TrimSpace(offeredTranscript.String)
+				}
+			}
+			return nil
+		})
+		db.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if !stale && transcriptPath != "" {
+		if held, checked := landingCallHeldInTranscript(transcriptPath, staged.CallID); checked && !held {
+			stale = true
+		}
+	}
+	if !stale {
+		return nil
+	}
+
+	removeSidecars := func(includeAnswer bool) error {
+		files := landingAnswerDeliverySidecars
+		if includeAnswer {
+			files = append([]string{landingAnswerFile}, files...)
+		}
+		for _, dir := range []string{durableDir, runDir} {
+			if dir == "" {
+				continue
+			}
+			for _, name := range files {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	if storePath != "" {
+		db, err := store.OpenRead(ctx, storePath)
+		if err != nil {
+			return err
+		}
+		var replacementCall landingCall
+		var replacementAnswer landingAnswer
+		var found bool
+		err = db.ReadTx(ctx, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT o.payload, a.payload FROM events o JOIN events a
+   ON a.object_type=o.object_type AND a.object_id=o.object_id AND a.kind=?
+   WHERE o.object_type='call' AND o.kind=?
+     AND (json_extract(o.payload,'$.run_id')=? OR (? != '' AND json_extract(o.payload,'$.session_id')=?))
+     AND NOT EXISTS (
+       SELECT 1 FROM events e
+       WHERE e.object_type=o.object_type AND e.object_id=o.object_id AND e.kind IN (?,?)
+     )
+   ORDER BY o.seq DESC`, callAnswered, callOffered, runID, sessionID, sessionID, callDelivered, callClosed)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var offerRaw, answerRaw []byte
+				if err := rows.Scan(&offerRaw, &answerRaw); err != nil {
+					return err
+				}
+				var candCall landingCall
+				var candAnswer landingAnswer
+				if err := json.Unmarshal(offerRaw, &candCall); err != nil {
+					continue
+				}
+				if err := json.Unmarshal(answerRaw, &candAnswer); err != nil {
+					continue
+				}
+				if candCall.CallID == "" || candCall.CallID == staged.CallID || candAnswer.CallID != candCall.CallID || strings.TrimSpace(candAnswer.Text) == "" {
+					continue
+				}
+				candTranscript := strings.TrimSpace(candCall.Transcript)
+				if candTranscript == "" {
+					candTranscript = transcriptPath
+				}
+				if candTranscript != "" {
+					if held, checked := landingCallHeldInTranscript(candTranscript, candCall.CallID); checked && !held {
+						continue
+					}
+				}
+				replacementCall = candCall
+				replacementAnswer = candAnswer
+				found = true
+				break
+			}
+			return rows.Err()
+		})
+		db.Close()
+		if err != nil {
+			return err
+		}
+		if found {
+			if !strings.Contains(replacementAnswer.Text, "\nTurn: ") {
+				replacementAnswer = landingAnswerForTurn(replacementAnswer, runID, durableDir)
+			}
+			if replacementCall.Transcript != "" {
+				if err := os.WriteFile(filepath.Join(durableDir, "landing-transcript"), []byte(replacementCall.Transcript+"\n"), 0600); err != nil {
+					return err
+				}
+			}
+			if err := writeLandingArtifact(durableDir, landingAnswerFile, replacementAnswer); err != nil {
+				return err
+			}
+			return removeSidecars(false)
+		}
+	}
+	return removeSidecars(true)
 }
 
 // Reconcile from the adapter's delivery marker or Pi's persisted transcript.

@@ -325,7 +325,6 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 	if err != nil {
 		return err
 	}
-	base = h.WorkStartBase(ctx, lane, runID, target, base)
 	ref := PreservedPrefix + runID
 	refs, err := h.git(ctx, target, "for-each-ref", "--format=%(refname)", ref)
 	if err != nil {
@@ -356,6 +355,17 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 	if err := h.clearStaleIndexLock(ctx, lane, runID); err != nil {
 		return err
 	}
+	// A timed-out or interrupted worker can leave an in-progress merge, rebase,
+	// cherry-pick, or revert, or unmerged (UU) index entries. Abort any in-progress
+	// operation and reset remaining unmerged index entries (preserving working-tree
+	// files) before snapshotting so preservation never wedges in preserve-incomplete.
+	if !exists {
+		h.AbortInProgress(ctx, target)
+		if err := h.resetUnmergedIndex(ctx, target); err != nil {
+			return err
+		}
+	}
+	base = h.WorkStartBase(ctx, lane, runID, target, base)
 	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return err
@@ -786,13 +796,41 @@ func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapsh
 		}
 	}
 	if len(snapshot.Unmerged) > 0 {
-		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("staged index %s has unmerged paths: %s", indexPath, strings.Join(snapshot.Unmerged, ", "))}
+		if _, err := withIndex(name, append([]string{"--literal-pathspecs", "add", "-A", "--"}, snapshot.Unmerged...)...); err != nil {
+			return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("resolving unmerged paths in staged index %s: %w", indexPath, err)}
+		}
 	}
 	tree, err := withIndex(name, "write-tree")
 	if err != nil {
 		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("writing staged index %s: %w", indexPath, err)}
 	}
 	snapshot.IndexTree = strings.TrimSpace(tree)
+	return nil
+}
+
+// resetUnmergedIndex resets any unmerged index entries to HEAD without modifying
+// working-tree files or other staged entries.
+func (h RepoHost) resetUnmergedIndex(ctx context.Context, target string) error {
+	listed, err := h.git(ctx, target, "ls-files", "-u", "-z")
+	if err != nil {
+		return err
+	}
+	var paths []string
+	seen := map[string]bool{}
+	for _, entry := range strings.Split(listed, "\x00") {
+		if _, path, ok := strings.Cut(entry, "\t"); ok && path != "" && !seen[path] {
+			seen[path] = true
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	args := append([]string{"--literal-pathspecs", "reset", "--"}, paths...)
+	if _, err := h.git(ctx, target, args...); err != nil {
+		return err
+	}
+	h.reportf("loop: reset %d unmerged index path(s) in %s before preserving\n", len(paths), target)
 	return nil
 }
 

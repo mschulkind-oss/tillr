@@ -58,8 +58,10 @@ func preservedRecord(t *testing.T, f refusalLoopFixture) map[string]any {
 	return out
 }
 
-// An unmerged staged index holds preserve-incomplete without resetting the lane.
-func TestPreservationHoldsPreserveIncompleteWhenIndexIsUnmerged(t *testing.T) {
+// An unmerged staged index (UU without MERGE_HEAD/REBASE_HEAD/CHERRY_PICK_HEAD) is
+// reset cleanly in the index while preserving working-tree edits, so the item never
+// wedges in preserve-incomplete (TILLR-79).
+func TestPreservationCleansUnmergedIndexAndPreservesWorkingCopy(t *testing.T) {
 	f, l, lane := preservationFixture(t)
 	runGit(t, lane, "config", "user.name", "Fixture")
 	runGit(t, lane, "config", "user.email", "fixture@example.invalid")
@@ -77,18 +79,109 @@ func TestPreservationHoldsPreserveIncompleteWhenIndexIsUnmerged(t *testing.T) {
 	}
 	runGit(t, lane, "cherry-pick", "--quit")
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "resolved\n")
+	writeForkFile(t, filepath.Join(lane, "staged.txt"), "staged\n")
+	runGit(t, lane, "add", "staged.txt")
 	if unmerged := runGit(t, lane, "ls-files", "-u"); unmerged == "" {
 		t.Fatal("the fixture's index is not unmerged")
 	}
-	if stop := l.abandon(context.Background(), "lane-1", "run-a", head); stop != stopLaneRetained {
-		t.Fatalf("abandon = %q, want %q", stop, stopLaneRetained)
+	if stop := l.abandon(context.Background(), "lane-1", "run-a", head); stop != "" {
+		t.Fatalf("abandon = %q, want empty (unmerged index should be cleaned and preserved)", stop)
 	}
-	fault, ok := faultOf(t, f, "item-a")
-	if !ok || fault.Reason != ReasonPreserveIncomplete || !strings.Contains(fault.Detail, "unmerged") {
-		t.Fatalf("fault = %+v (%v), want preserve-incomplete naming unmerged", fault, ok)
+	if fault, ok := faultOf(t, f, "item-a"); ok {
+		t.Fatalf("unexpected fault = %+v, want none", fault)
 	}
-	if got := runGit(t, lane, "status", "--porcelain"); got == "" {
-		t.Fatal("lane was reset despite preserve-incomplete")
+	if got := runGit(t, f.root, "show", "refs/tillr/preserved/run-a:base.txt"); got != "resolved" {
+		t.Fatalf("preserved base.txt = %q, want resolved", got)
+	}
+	if got := runGit(t, f.root, "show", "refs/tillr/preserved/run-a^2:staged.txt"); got != "staged" {
+		t.Fatalf("preserved staged.txt = %q, want staged", got)
+	}
+	if got := runGit(t, lane, "status", "--porcelain"); got != "" {
+		t.Fatalf("lane was not reset cleanly: %q", got)
+	}
+}
+
+// An in-progress merge, rebase, or cherry-pick with UU unmerged entries left behind by a
+// timed-out worker is aborted cleanly before snapshotting so preservation never wedges
+// the item in preserve-incomplete (TILLR-79).
+func TestPreservationAbortsInProgressGitOperationsAndDoesNotHold(t *testing.T) {
+	cases := []struct {
+		name      string
+		gitMarker string
+		startOp   func(t *testing.T, lane, side string)
+	}{
+		{
+			name:      "merge",
+			gitMarker: "MERGE_HEAD",
+			startOp: func(t *testing.T, lane, side string) {
+				cmd := exec.Command("git", "-C", lane, "merge", "--no-ff", side)
+				if out, err := cmd.CombinedOutput(); err == nil {
+					t.Fatalf("fixture merge did not conflict: %s", out)
+				}
+			},
+		},
+		{
+			name:      "rebase",
+			gitMarker: "REBASE_HEAD",
+			startOp: func(t *testing.T, lane, side string) {
+				cmd := exec.Command("git", "-C", lane, "rebase", side)
+				if out, err := cmd.CombinedOutput(); err == nil {
+					t.Fatalf("fixture rebase did not conflict: %s", out)
+				}
+			},
+		},
+		{
+			name:      "cherry-pick",
+			gitMarker: "CHERRY_PICK_HEAD",
+			startOp: func(t *testing.T, lane, side string) {
+				cmd := exec.Command("git", "-C", lane, "cherry-pick", side)
+				if out, err := cmd.CombinedOutput(); err == nil {
+					t.Fatalf("fixture cherry-pick did not conflict: %s", out)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, lane := preservationFixture(t)
+			runGit(t, lane, "config", "user.name", "Fixture")
+			runGit(t, lane, "config", "user.email", "fixture@example.invalid")
+			base := runGit(t, lane, "rev-parse", "HEAD")
+			runGit(t, lane, "checkout", "-q", "-b", "side")
+			writeForkFile(t, filepath.Join(lane, "base.txt"), "side\n")
+			runGit(t, lane, "commit", "-qam", "side")
+			side := runGit(t, lane, "rev-parse", "HEAD")
+			runGit(t, lane, "checkout", "-q", "--detach", base)
+			writeForkFile(t, filepath.Join(lane, "base.txt"), "ours\n")
+			runGit(t, lane, "commit", "-qam", "ours")
+			ours := runGit(t, lane, "rev-parse", "HEAD")
+
+			tc.startOp(t, lane, side)
+			if unmerged := runGit(t, lane, "ls-files", "-u"); unmerged == "" {
+				t.Fatalf("fixture %s did not leave unmerged index", tc.name)
+			}
+			markerPath := runGit(t, lane, "rev-parse", "--path-format=absolute", "--git-path", tc.gitMarker)
+			if _, err := os.Stat(markerPath); err != nil {
+				t.Fatalf("fixture %s missing %s: %v", tc.name, tc.gitMarker, err)
+			}
+
+			if stop := l.abandonFromBase(context.Background(), "lane-1", "run-a", ours, base, "timed out mid-"+tc.name); stop != "" {
+				t.Fatalf("abandonFromBase = %q, want empty", stop)
+			}
+			if fault, ok := faultOf(t, f, "item-a"); ok {
+				t.Fatalf("unexpected fault = %+v, want none", fault)
+			}
+			if got := runGit(t, f.root, "show", "refs/tillr/preserved/run-a:base.txt"); got != "ours" {
+				t.Fatalf("preserved base.txt = %q, want ours", got)
+			}
+			if got := runGit(t, lane, "status", "--porcelain"); got != "" {
+				t.Fatalf("lane not reset cleanly: %q", got)
+			}
+			if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
+				t.Fatalf("%s still exists after abandon: %v", tc.gitMarker, err)
+			}
+		})
 	}
 }
 
