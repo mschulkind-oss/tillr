@@ -568,7 +568,7 @@ func TestCLIDocDrift(t *testing.T) {
 	}
 	var refused loops.DocDriftRunResult
 	if err := json.Unmarshal(out.Bytes(), &refused); err != nil {
-		t.Fatalf("decoding refused doc-drift JSON: %v (stdout=%s)", err, out.String())
+		t.Fatalf("decoding refused doc-drift JSON: %v (stdout=%s stderr=%s)", err, out.String(), errBuf.String())
 	}
 	if refused.Verify.OK || len(refused.Verify.Failures) == 0 || refused.Verify.Failures[0].ID != "findings-tracked" {
 		t.Fatalf("expected findings-tracked refusal, got %+v", refused.Verify)

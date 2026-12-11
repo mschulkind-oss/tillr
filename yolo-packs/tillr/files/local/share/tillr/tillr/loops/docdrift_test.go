@@ -266,4 +266,48 @@ func TestRunDocDriftAuditEndToEndAndDeduplication(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("sanitizes durable scratch paths in binary commands and outputs", func(t *testing.T) {
+		t.Parallel()
+		s := openTestStore(t)
+		seedDeepDiveItemsTable(t, s)
+		durableBase := filepath.Join(t.TempDir(), ".yolo", "durable", "shard-work")
+		durableRepo := filepath.Join(durableBase, "repo")
+		if err := os.MkdirAll(filepath.Join(durableRepo, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(durableRepo, "README.md"), []byte("# README\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		vantageBin := filepath.Join(durableBase, "bin", "vantage-check")
+		repoGateBin := filepath.Join(durableBase, "bin", "repo-gate")
+
+		runner := func(ctx context.Context, dir, bin string, args ...string) (string, error) {
+			if bin == vantageBin {
+				return `{"tool":"vantage-check","version":"0.12.0","findings":[{"file":"docs/a.md","line":3,"severity":"error","rule":"broken-link","message":"missing target"}],"failures":[]}`, errors.New("exit status 1")
+			}
+			return "ok\n", nil
+		}
+
+		res, err := RunDocDriftAudit(ctx, s, cfg, DocDriftOptions{
+			RepoRoot:         durableRepo,
+			VantageBin:       vantageBin,
+			RepoGatePath:     repoGateBin,
+			CitationBase:     "HEAD",
+			AutoFileFindings: false,
+			RunCmd:           runner,
+		}, "tillr-audit", now.Add(3*time.Minute))
+		var refusal *RefusalError
+		if !errors.As(err, &refusal) {
+			t.Fatalf("expected RefusalError (not scratch-citation rejection), got err=%v", err)
+		}
+		if len(res.Verify.Failures) == 0 || res.Verify.Failures[0].ID != "findings-tracked" {
+			t.Fatalf("expected findings-tracked refusal, got %+v", res.Verify)
+		}
+		for _, chk := range res.Report.ChecksRun {
+			if hasScratchCitation(chk.Command) || hasScratchCitation(chk.Output) {
+				t.Fatalf("unsanitized scratch path leaked into check %q: command=%q output=%q", chk.CheckID, chk.Command, chk.Output)
+			}
+		}
+	})
 }

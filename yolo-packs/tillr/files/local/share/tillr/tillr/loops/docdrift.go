@@ -205,7 +205,7 @@ func ScanDocDrift(ctx context.Context, cfg Config, opts DocDriftOptions, now tim
 				Path:     filepath.ToSlash(t),
 				Rule:     "missing-target",
 				Title:    fmt.Sprintf("Doc target missing: %s", filepath.ToSlash(t)),
-				Summary:  fmt.Sprintf("Configured doc-drift target %q could not be stat'd: %v", t, err),
+				Summary:  sanitizeDocDriftOutput(fmt.Sprintf("Configured doc-drift target %q could not be stat'd: %v", t, err), repoRoot),
 			})
 			report.Findings = append(report.Findings, f)
 			continue
@@ -262,7 +262,7 @@ func runVantageCheck(
 	cmdStr := bin + " " + strings.Join(args, " ")
 
 	out, err := runCmd(ctx, repoRoot, bin, args...)
-	findings := parseVantageOutput(out, err)
+	findings := parseVantageOutput(out, err, repoRoot)
 	status := "ok"
 	if err != nil || len(findings) > 0 {
 		status = "failed"
@@ -270,13 +270,13 @@ func runVantageCheck(
 	return DocDriftCheckResult{
 		CheckID:      "vantage-check",
 		Status:       status,
-		Command:      cmdStr,
+		Command:      sanitizeDocDriftOutput(cmdStr, repoRoot),
 		FindingCount: len(findings),
-		Output:       truncateOutput(sanitizeRepoOutput(out, repoRoot)),
+		Output:       truncateOutput(sanitizeDocDriftOutput(out, repoRoot)),
 	}, findings
 }
 
-func parseVantageOutput(out string, runErr error) []DocDriftFinding {
+func parseVantageOutput(out string, runErr error, repoRoot string) []DocDriftFinding {
 	trimmed := strings.TrimSpace(out)
 	var findings []DocDriftFinding
 	if start := strings.Index(trimmed, "{"); start >= 0 {
@@ -301,7 +301,7 @@ func parseVantageOutput(out string, runErr error) []DocDriftFinding {
 					if path == "" {
 						title = fmt.Sprintf("Doc link/anchor drift (%s)", rule)
 					}
-					summary := strings.TrimSpace(vf.Message)
+					summary := sanitizeDocDriftOutput(strings.TrimSpace(vf.Message), repoRoot)
 					if summary == "" {
 						summary = title
 					}
@@ -314,7 +314,7 @@ func parseVantageOutput(out string, runErr error) []DocDriftFinding {
 						Path:     path,
 						Line:     line,
 						Rule:     rule,
-						Title:    title,
+						Title:    sanitizeDocDriftOutput(title, repoRoot),
 						Summary:  summary,
 					}))
 				}
@@ -334,8 +334,8 @@ func parseVantageOutput(out string, runErr error) []DocDriftFinding {
 						Severity: "error",
 						Path:     path,
 						Rule:     "failure",
-						Title:    title,
-						Summary:  msg,
+						Title:    sanitizeDocDriftOutput(title, repoRoot),
+						Summary:  sanitizeDocDriftOutput(msg, repoRoot),
 					}))
 				}
 				if len(findings) > 0 || runErr == nil {
@@ -345,7 +345,7 @@ func parseVantageOutput(out string, runErr error) []DocDriftFinding {
 		}
 	}
 	if runErr != nil {
-		summary := firstLineOrErr(out, runErr)
+		summary := sanitizeDocDriftOutput(firstLineOrErr(out, runErr), repoRoot)
 		findings = append(findings, normalizeDocDriftFinding(DocDriftFinding{
 			Kind:     "vantage-check",
 			Severity: "error",
@@ -401,14 +401,14 @@ func runGateDocCheck(
 		args = append(args, base, head)
 	}
 
-	cmdStr := repoGatePath + " " + strings.Join(args, " ")
+	cmdStr := sanitizeDocDriftOutput(repoGatePath+" "+strings.Join(args, " "), repoRoot)
 	out, err := runCmd(ctx, repoRoot, gateBin, args...)
 	if err == nil {
 		return DocDriftCheckResult{
 			CheckID: checkID,
 			Status:  "ok",
 			Command: cmdStr,
-			Output:  truncateOutput(sanitizeRepoOutput(out, repoRoot)),
+			Output:  truncateOutput(sanitizeDocDriftOutput(out, repoRoot)),
 		}, nil
 	}
 
@@ -450,7 +450,7 @@ func parseGateDocCheckOutput(checkID, out string, runErr error, repoRoot string)
 			Severity: "error",
 			Rule:     checkID,
 			Title:    fmt.Sprintf("Gate doc check %s failed", checkID),
-			Summary:  firstLineOrErr(sanitized, runErr),
+			Summary:  sanitizeDocDriftOutput(firstLineOrErr(sanitized, runErr), repoRoot),
 		}))
 	}
 	return findings
