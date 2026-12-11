@@ -188,6 +188,11 @@
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/run:TestSilenceWatchdogTerminatesWedgedProcessGroupAndDetachedChild",
+      "source": "trunk-proof",
+      "failed_on": "39f64996843c5d39fc961aab85773dc2e5fe436e"
+    },
+    {
       "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestQueryPlanRunningAndSnapshotStayFastWith50kEvents",
       "source": "trunk-proof",
       "failed_on": "fe24afa4569a9f1b937af3d398a51c1cef67e235"
