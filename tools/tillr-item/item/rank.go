@@ -2,7 +2,6 @@ package item
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -39,7 +38,7 @@ func SetRank(ctx context.Context, tx *store.Tx, itemID, rank string, at time.Tim
 	payload.Rank = rank
 	payload.RankBefore = ""
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the rank update: %v", err)
 	}
@@ -104,7 +103,7 @@ func SetRankBefore(ctx context.Context, tx *store.Tx, itemID, targetID string, a
 	payload.Rank = newRank
 	payload.RankBefore = anchor
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the rank update: %v", err)
 	}

@@ -212,7 +212,7 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 				return err
 			}
 			// OQ-TSM1 (R-VO2): do not widen per-item allowed_paths on existing items.
-			return appendEffect(tx, FixerAttachedKind, id, map[string]any{"item_id": id, "defect_item": id, "reporter": reporter, "allowed_paths": old, "kept_candidate": false}, l.cfg.Now())
+			return appendEffect(tx, FixerAttachedKind, id, map[string]any{"item_id": id, "defect_item": id, "reporter": reporter, "kept_candidate": false}, l.cfg.Now())
 		case errors.Is(scanErr, sql.ErrNoRows):
 			declared, err := definition.ForReader(tx.Reader())
 			if err != nil {
@@ -260,7 +260,7 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 				}
 				// OQ-TSM1 (R-VO2): do not widen per-item allowed_paths on existing items.
 				id = d.itemID
-				return appendEffect(tx, FixerAttachedKind, d.itemID, map[string]any{"item_id": d.itemID, "defect_item": d.itemID, "reporter": reporter, "allowed_paths": old, "kept_candidate": false}, l.cfg.Now())
+				return appendEffect(tx, FixerAttachedKind, d.itemID, map[string]any{"item_id": d.itemID, "defect_item": d.itemID, "reporter": reporter, "kept_candidate": false}, l.cfg.Now())
 			}
 		default:
 			return readFailure(scanErr)

@@ -241,6 +241,16 @@ func TestFixerAttachedAbsentOnOpenTestFixAndDefectAttachmentShape(t *testing.T) 
 	if defectRows[0].Payload["item_id"] != defectID1 || defectRows[0].Payload["kept_candidate"] != false {
 		t.Fatalf("unexpected defect attachment row: %+v", defectRows[0])
 	}
+	if _, hasPaths := defectRows[0].Payload["allowed_paths"]; hasPaths {
+		t.Fatalf("expected defect drain.fixer-attached payload to omit allowed_paths: %+v", defectRows[0].Payload)
+	}
+	var defectAllowedRaw string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT allowed_paths FROM items WHERE item_id = ?`, defectID1).Scan(&defectAllowedRaw)
+	})
+	if defectAllowedRaw != `["tools/gate/done.py"]` {
+		t.Fatalf("items.allowed_paths for %s = %s, want [\"tools/gate/done.py\"]", defectID1, defectAllowedRaw)
+	}
 }
 
 func TestGateJudgmentEpochAdvancesAcrossTrunkRedHolds(t *testing.T) {

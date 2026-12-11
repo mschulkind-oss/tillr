@@ -120,7 +120,7 @@ func SetDepsBy(ctx context.Context, tx *store.Tx, itemID string, add, remove []s
 		return record.Envelope{}, Internalf("updating item %q dependencies: %v", itemID, err)
 	}
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the dep update: %v", err)
 	}

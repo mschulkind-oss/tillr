@@ -692,7 +692,6 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 				"item_id":        id,
 				"defect_item":    id,
 				"reporter":       reporter,
-				"allowed_paths":  old,
 				"kept_candidate": false,
 			}, l.cfg.Now())
 		case errors.Is(scanErr, sql.ErrNoRows):

@@ -1995,7 +1995,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 				}
 			}
 			attachedExisting = true
-			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "allowed_paths": paths, "kept_candidate": false}, l.cfg.Now())
+			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "kept_candidate": false}, l.cfg.Now())
 		}
 		_ = hasMatch
 		var state string

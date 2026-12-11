@@ -3,7 +3,6 @@ package item
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
@@ -405,7 +404,7 @@ func setRoadmapRankAndFile(ctx context.Context, tx *store.Tx, itemID, rank, road
 	payload.Rank = rank
 	payload.RoadmapFile = roadmapFile
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return false, Internalf("encoding roadmap rank update: %v", err)
 	}
@@ -505,7 +504,7 @@ func recomputeAnchoredRanks(ctx context.Context, tx *store.Tx, at time.Time, rep
 		}
 		payload.Rank = newRank
 		payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-		body, err := json.Marshal(payload)
+		body, err := marshalItemUpdatePayload(payload)
 		if err != nil {
 			return Internalf("encoding anchored rank update: %v", err)
 		}

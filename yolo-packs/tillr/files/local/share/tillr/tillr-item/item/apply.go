@@ -619,6 +619,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	kind := AddKind
 	if existing {
 		kind = UpdateKind
+		if body, err = stripAllowedPathsFromUpdateJSON(body); err != nil {
+			return record.Envelope{}, Internalf("compacting the %s event: %v", kind, err)
+		}
 	}
 	seq, err := tx.Append(event.Event{
 		Kind:       kind,
@@ -1283,4 +1286,25 @@ func decodeWorkflowArgs(id, stored string) (map[string]any, error) {
 		return nil, Internalf("reading item %q's workflow_args %q: %v", id, stored, err)
 	}
 	return args, nil
+}
+
+// stripAllowedPathsFromUpdateJSON omits allowed_paths from item.update event payloads;
+// items.allowed_paths in the items table remains authoritative.
+func stripAllowedPathsFromUpdateJSON(raw []byte) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var fields map[string]any
+	if err := dec.Decode(&fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "allowed_paths")
+	return json.Marshal(fields)
+}
+
+func marshalItemUpdatePayload(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return stripAllowedPathsFromUpdateJSON(raw)
 }

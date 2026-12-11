@@ -479,7 +479,7 @@ func recordLifecycle(tx *store.Tx, p itemPayload, at time.Time, action, reason, 
 	p.UpdatedAt = at.UTC().Format(time.RFC3339)
 	// The event preserves the reopen reason and actor without turning them into current
 	// disposition fields. The ordinary item fields remain readable by existing consumers.
-	body, err := json.Marshal(lifecycleEvent(p, action, reason, by))
+	body, err := marshalItemUpdatePayload(lifecycleEvent(p, action, reason, by))
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding lifecycle event: %v", err)
 	}

@@ -232,6 +232,7 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 			// are retired. It is not the idea pipeline's future derived_from edge.
 			fields["placed_from"] = from
 		}
+		delete(fields, "allowed_paths")
 		raw, err = json.Marshal(fields)
 		if err != nil {
 			return err

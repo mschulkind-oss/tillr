@@ -2,7 +2,6 @@ package item
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -59,7 +58,7 @@ func SetSchedule(ctx context.Context, tx *store.Tx, itemID string, update Schedu
 	payload.DueAt = nextDue
 	payload.RecurIntervalMs = nextRecur
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the schedule update: %v", err)
 	}

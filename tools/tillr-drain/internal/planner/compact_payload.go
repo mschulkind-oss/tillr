@@ -5,20 +5,27 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/store"
-	"time"
 )
 
 // promptBlobMinBytes is the minimum stage prompt length deduplicated into
 // workflow_prompt_blobs. Prompts shorter than a SHA-256 hex digest plus key
 // overhead stay inline.
 const promptBlobMinBytes = 128
+
+// maxInlineDetailBytes bounds oversized inline check-log and refusal-detail
+// strings in compacted drain event payloads (drain.started, drain.staged,
+// drain.inputs) so multi-hundred-KiB logs never bloat the events table.
+const maxInlineDetailBytes = 8 * 1024
 
 // promptBlobCache caches content-addressed prompt text by SHA-256 hex digest.
 // Entries are immutable because keys are cryptographic hashes of the values.
@@ -166,9 +173,89 @@ func workflowsEqualForDedup(a, b *flowgraph.Workflow) bool {
 	return a == b || reflect.DeepEqual(a, b)
 }
 
+func boundInlineText(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	if limit < 64 {
+		end := limit
+		for end > 0 && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		return s[:end]
+	}
+	const markerReserve = 48
+	headBudget := (limit - markerReserve) / 2
+	tailBudget := limit - markerReserve - headBudget
+	headEnd := headBudget
+	for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
+		headEnd--
+	}
+	tailStart := len(s) - tailBudget
+	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+		tailStart++
+	}
+	omitted := tailStart - headEnd
+	if omitted <= 0 {
+		return s
+	}
+	marker := fmt.Sprintf("\n... [truncated %d bytes] ...\n", omitted)
+	return s[:headEnd] + marker + s[tailStart:]
+}
+
+func compactEndingChecks(checks []runhistory.EndingCheck) ([]runhistory.EndingCheck, bool) {
+	if len(checks) == 0 {
+		return checks, false
+	}
+	var out []runhistory.EndingCheck
+	for i, chk := range checks {
+		var outFailing []runhistory.FailingCheck
+		for j, fc := range chk.Failing {
+			rep := boundInlineText(fc.Reproduce, maxInlineDetailBytes)
+			var outCases []runhistory.FailingCase
+			for k, cs := range fc.Cases {
+				assertion := boundInlineText(cs.Assertion, maxInlineDetailBytes)
+				where := boundInlineText(cs.Where, maxInlineDetailBytes)
+				caseRep := boundInlineText(cs.Reproduce, maxInlineDetailBytes)
+				if assertion != cs.Assertion || where != cs.Where || caseRep != cs.Reproduce {
+					if outCases == nil {
+						outCases = make([]runhistory.FailingCase, len(fc.Cases))
+						copy(outCases, fc.Cases)
+					}
+					outCases[k].Assertion = assertion
+					outCases[k].Where = where
+					outCases[k].Reproduce = caseRep
+				}
+			}
+			if rep != fc.Reproduce || outCases != nil {
+				if outFailing == nil {
+					outFailing = make([]runhistory.FailingCheck, len(chk.Failing))
+					copy(outFailing, chk.Failing)
+				}
+				outFailing[j].Reproduce = rep
+				if outCases != nil {
+					outFailing[j].Cases = outCases
+				}
+			}
+		}
+		if outFailing != nil {
+			if out == nil {
+				out = make([]runhistory.EndingCheck, len(checks))
+				copy(out, checks)
+			}
+			out[i].Failing = outFailing
+		}
+	}
+	if out == nil {
+		return checks, false
+	}
+	return out, true
+}
+
 // CompactDecisionForStore returns a copy of d with workflow prompts deduplicated
-// into workflow_prompt_blobs and identical parallel-sibling workflows omitted.
-// The caller's d is never mutated.
+// into workflow_prompt_blobs, identical parallel-sibling workflows omitted, and
+// oversized inline check-log/refusal-detail text bounded. The caller's d is never
+// mutated.
 func CompactDecisionForStore(tx *store.Tx, d Decision) (Decision, error) {
 	if tx == nil {
 		return d, nil
@@ -184,23 +271,68 @@ func CompactDecisionForStore(tx *store.Tx, d Decision) (Decision, error) {
 	if d.LeftUndoneWorkflow, err = CompactWorkflowForStore(tx, d.LeftUndoneWorkflow); err != nil {
 		return d, err
 	}
-	if d.Returned != nil && d.Returned.WorkerSession != nil && d.Returned.WorkerSession.Workflow != nil {
+	if d.Returned != nil {
 		retCopy := *d.Returned
-		wsCopy := *d.Returned.WorkerSession
-		if wsCopy.Workflow, err = CompactWorkflowForStore(tx, wsCopy.Workflow); err != nil {
-			return d, err
+		changed := false
+		if retCopy.WorkerSession != nil && retCopy.WorkerSession.Workflow != nil {
+			wsCopy := *retCopy.WorkerSession
+			if wsCopy.Workflow, err = CompactWorkflowForStore(tx, wsCopy.Workflow); err != nil {
+				return d, err
+			}
+			retCopy.WorkerSession = &wsCopy
+			changed = true
 		}
-		retCopy.WorkerSession = &wsCopy
-		d.Returned = &retCopy
+		if bounded := boundInlineText(retCopy.Detail, maxInlineDetailBytes); bounded != retCopy.Detail {
+			retCopy.Detail = bounded
+			changed = true
+		}
+		if compactedChecks, checksChanged := compactEndingChecks(retCopy.Checks); checksChanged {
+			retCopy.Checks = compactedChecks
+			changed = true
+		}
+		if changed {
+			d.Returned = &retCopy
+		}
 	}
-	if d.RetryCandidate != nil && d.RetryCandidate.WorkerSession != nil && d.RetryCandidate.WorkerSession.Workflow != nil {
+	if d.RetryCandidate != nil {
 		rcCopy := *d.RetryCandidate
-		wsCopy := *d.RetryCandidate.WorkerSession
-		if wsCopy.Workflow, err = CompactWorkflowForStore(tx, wsCopy.Workflow); err != nil {
-			return d, err
+		changed := false
+		if rcCopy.WorkerSession != nil && rcCopy.WorkerSession.Workflow != nil {
+			wsCopy := *rcCopy.WorkerSession
+			if wsCopy.Workflow, err = CompactWorkflowForStore(tx, wsCopy.Workflow); err != nil {
+				return d, err
+			}
+			rcCopy.WorkerSession = &wsCopy
+			changed = true
 		}
-		rcCopy.WorkerSession = &wsCopy
-		d.RetryCandidate = &rcCopy
+		if bounded := boundInlineText(rcCopy.Detail, maxInlineDetailBytes); bounded != rcCopy.Detail {
+			rcCopy.Detail = bounded
+			changed = true
+		}
+		if changed {
+			d.RetryCandidate = &rcCopy
+		}
+	}
+	if d.RepeatedUnfixed != nil {
+		if bounded := boundInlineText(d.RepeatedUnfixed.RepeatedFinding, maxInlineDetailBytes); bounded != d.RepeatedUnfixed.RepeatedFinding {
+			ruCopy := *d.RepeatedUnfixed
+			ruCopy.RepeatedFinding = bounded
+			d.RepeatedUnfixed = &ruCopy
+		}
+	}
+	if d.Cause != nil {
+		if bounded := boundInlineText(d.Cause.Error, maxInlineDetailBytes); bounded != d.Cause.Error {
+			causeCopy := *d.Cause
+			causeCopy.Error = bounded
+			d.Cause = &causeCopy
+		}
+	}
+	if d.DiagnosisProbeFailure != nil {
+		if bounded := boundInlineText(d.DiagnosisProbeFailure.QuotedEvidence, maxInlineDetailBytes); bounded != d.DiagnosisProbeFailure.QuotedEvidence {
+			dpCopy := *d.DiagnosisProbeFailure
+			dpCopy.QuotedEvidence = bounded
+			d.DiagnosisProbeFailure = &dpCopy
+		}
 	}
 	if len(d.Parallel) > 0 {
 		parallel := make([]Decision, len(d.Parallel))

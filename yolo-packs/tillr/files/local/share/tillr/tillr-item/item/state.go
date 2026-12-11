@@ -236,7 +236,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		return recordLifecycle(tx, payload, at, "block", receipt.Reason, receipt.By)
 	}
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the %s event: %v", UpdateKind, err)
 	}

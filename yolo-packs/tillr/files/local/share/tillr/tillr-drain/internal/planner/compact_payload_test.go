@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/diagnosis"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -289,5 +291,159 @@ func TestHydrateWorkflowPreservesLegacyInlinePrompts(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("read legacy event: %v", err)
+	}
+}
+
+func TestCompactPayloadsBoundsOversizedInlineDetails(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	hugeHead := "HEAD-MARKER: "
+	hugeTail := " :TAIL-MARKER"
+	hugeBody := strings.Repeat("check failure log line\n", 10000)
+	hugeDetail := hugeHead + hugeBody + hugeTail
+	hugeAssertion := "ASSERT-HEAD: " + strings.Repeat("expected x == y\n", 8000) + " :ASSERT-TAIL"
+	hugeRetry := "RETRY-HEAD: " + strings.Repeat("retry detail line\n", 8000) + " :RETRY-TAIL"
+	hugeCause := "CAUSE-HEAD: " + strings.Repeat("cause error line\n", 8000) + " :CAUSE-TAIL"
+	hugeEvidence := "EVIDENCE-HEAD: " + strings.Repeat("probe evidence line\n", 8000) + " :EVIDENCE-TAIL"
+	hugeFinding := "FINDING-HEAD: " + strings.Repeat("repeated finding line\n", 8000) + " :FINDING-TAIL"
+	smallDetail := "short refusal detail"
+
+	work := PendingWork{
+		Decision: Decision{
+			Action:    "dispatch",
+			Reason:    "ready",
+			ItemID:    "item-bound-1",
+			Attempt:   2,
+			NodeIndex: 0,
+			Seat:      "build",
+			LaneID:    "lane-1",
+			RunRequest: &run.Request{
+				RunID:  "run-bound-1",
+				ItemID: "item-bound-1",
+				LaneID: "lane-1",
+			},
+			Returned: &ReturnedEnding{
+				RunID:  "run-prev-1",
+				Cause:  runhistory.RefusalGate,
+				Detail: hugeDetail,
+				Checks: []runhistory.EndingCheck{
+					{
+						CheckID: "go-test",
+						LogRef:  "/tmp/logs/go-test.log",
+						Digest:  "sha256:abc",
+						Failing: []runhistory.FailingCheck{
+							{
+								ID:        "go-test",
+								Reproduce: "go test ./...",
+								Cases: []runhistory.FailingCase{
+									{
+										Name:      "TestHuge",
+										Assertion: hugeAssertion,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			RetryCandidate: &RetryCandidate{
+				RunID:  "run-prev-1",
+				Cause:  runhistory.RefusalGate,
+				Detail: hugeRetry,
+			},
+			Cause: &holdcause.Statement{
+				Reason: "gate-failed",
+				Stage:  "gate",
+				Error:  hugeCause,
+			},
+			DiagnosisProbeFailure: &diagnosis.ProbeResult{
+				Cause:          "env",
+				QuotedEvidence: hugeEvidence,
+			},
+			RepeatedUnfixed: &VerifyRepeatedUnfixed{
+				ItemID:          "item-bound-1",
+				RunID:           "run-prev-1",
+				RepeatedFinding: hugeFinding,
+			},
+			Parallel: []Decision{
+				{
+					ItemID:     "item-bound-1",
+					RunRequest: &run.Request{RunID: "run-bound-1-sib", ItemID: "item-bound-1", LaneID: "lane-1"},
+					Returned: &ReturnedEnding{
+						RunID:  "run-prev-sib",
+						Cause:  runhistory.RefusalGate,
+						Detail: smallDetail,
+					},
+				},
+			},
+		},
+		BaseSHA: "abc1234",
+	}
+
+	now := time.Now().UTC()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return AppendEffect(tx, runhistory.DispatchStartedKind, "run-bound-1", &work, now)
+	}); err != nil {
+		t.Fatalf("append compacted drain.started: %v", err)
+	}
+
+	// Caller's in-memory structs must not be mutated.
+	if work.Decision.Returned.Detail != hugeDetail {
+		t.Fatal("compaction mutated caller's Returned.Detail")
+	}
+	if work.Decision.Returned.Checks[0].Failing[0].Cases[0].Assertion != hugeAssertion {
+		t.Fatal("compaction mutated caller's FailingCase.Assertion")
+	}
+	if work.Decision.RetryCandidate.Detail != hugeRetry {
+		t.Fatal("compaction mutated caller's RetryCandidate.Detail")
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, runhistory.DispatchStartedKind, "run-bound-1").Scan(&raw); err != nil {
+			return err
+		}
+		if len(raw) >= 64*1024 {
+			t.Fatalf("drain.started payload = %d bytes, want < 64 KiB", len(raw))
+		}
+		works, err := ReadPending(r)
+		if err != nil {
+			return err
+		}
+		got := works["item-bound-1"]
+		if got == nil || got.Decision.Returned == nil {
+			t.Fatalf("ReadPending missing bounded work: %+v", got)
+		}
+		checkBounded := func(name, val, head, tail string) {
+			t.Helper()
+			if len(val) > maxInlineDetailBytes {
+				t.Errorf("%s length = %d, want <= %d", name, len(val), maxInlineDetailBytes)
+			}
+			if !strings.HasPrefix(val, head) || !strings.HasSuffix(val, tail) || !strings.Contains(val, "... [truncated ") {
+				t.Errorf("%s did not preserve head/tail/truncation marker: %q", name, val[:min(len(val), 120)])
+			}
+		}
+		checkBounded("Returned.Detail", got.Decision.Returned.Detail, hugeHead, hugeTail)
+		checkBounded("FailingCase.Assertion", got.Decision.Returned.Checks[0].Failing[0].Cases[0].Assertion, "ASSERT-HEAD:", ":ASSERT-TAIL")
+		checkBounded("RetryCandidate.Detail", got.Decision.RetryCandidate.Detail, "RETRY-HEAD:", ":RETRY-TAIL")
+		checkBounded("Cause.Error", got.Decision.Cause.Error, "CAUSE-HEAD:", ":CAUSE-TAIL")
+		checkBounded("DiagnosisProbeFailure.QuotedEvidence", got.Decision.DiagnosisProbeFailure.QuotedEvidence, "EVIDENCE-HEAD:", ":EVIDENCE-TAIL")
+		checkBounded("RepeatedUnfixed.RepeatedFinding", got.Decision.RepeatedUnfixed.RepeatedFinding, "FINDING-HEAD:", ":FINDING-TAIL")
+
+		if got.Decision.Returned.Checks[0].LogRef != "/tmp/logs/go-test.log" || got.Decision.Returned.Checks[0].Digest != "sha256:abc" {
+			t.Fatalf("check metadata altered: %+v", got.Decision.Returned.Checks[0])
+		}
+		if got.Decision.Parallel[0].Returned.Detail != smallDetail {
+			t.Fatalf("small detail altered: got %q, want %q", got.Decision.Parallel[0].Returned.Detail, smallDetail)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read back bounded drain.started: %v", err)
 	}
 }

@@ -1643,7 +1643,7 @@ func appendExportedItemUpdateEvent(tx *store.Tx, it ExportItem, at time.Time) er
 		return err
 	}
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-	body, err := json.Marshal(payload)
+	body, err := marshalItemUpdatePayload(payload)
 	if err != nil {
 		return Internalf("encoding update event for %s: %v", it.ItemID, err)
 	}
