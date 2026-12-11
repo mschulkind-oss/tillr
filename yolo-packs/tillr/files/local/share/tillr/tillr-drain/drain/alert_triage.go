@@ -591,6 +591,27 @@ func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 	return len(eligible) > 0
 }
 
+// consumerCoreRuleIDs returns the rule IDs a consumer repository must never
+// file local queue items for: tillr core and shipped watch rules not defined in
+// the operated repository's own config/tillr/watch/ (D-OD8). It is nil in the
+// tillr source repository.
+func (l *Loop) consumerCoreRuleIDs(ctx context.Context) map[string]bool {
+	if l.cfg.Root == "" || invariants.IsTillrSourceRepo(l.cfg.Root) {
+		return nil
+	}
+	return alertroute.ConsumerCoreSkipRules(l.effectiveWatchRules(ctx), nil)
+}
+
+// fileTriageDefectForRule is fileTriageDefect with the consumer-repo guard: it
+// files nothing for a shipped tillr rule in a consumer repository and returns
+// "", so the caller's triage failure record escalates to the operator session.
+func (l *Loop) fileTriageDefectForRule(ctx context.Context, s *store.Store, ruleID, alertID, dedupKey, title, words string) string {
+	if l.consumerCoreRuleIDs(ctx)[ruleID] {
+		return ""
+	}
+	return l.fileTriageDefect(ctx, s, alertID, dedupKey, title, words)
+}
+
 // fileTriageDefect files the triage-infrastructure meta-item. It deliberately
 // passes no Alerts: a link would be a governing alert_item_links row and would
 // hijack the subject alert's quiet/wake loop; alertID is diagnostic only.
@@ -753,7 +774,7 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 		title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
 		words := fmt.Sprintf("Alert %s (rule %s, subject %s) had stale active_triage_run_id %s: %s.\n",
 			sc.claim.AlertID, sc.claim.RuleID, sc.claim.SubjectKey, sc.claim.ActiveRunID, sc.reason)
-		itemID := l.fileTriageDefect(ctx, wStore, sc.claim.AlertID, dedupKey, title, words)
+		itemID := l.fileTriageDefectForRule(ctx, wStore, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
 		outcomeKind := ""
 		if itemID != "" {
 			outcomeKind = "fix-fault"
@@ -919,9 +940,22 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		}
 	}
 
+	consumerCore := l.consumerCoreRuleIDs(ctx)
 	for _, ep := range eligible {
 		if ctx.Err() != nil {
 			return
+		}
+		if consumerCore[ep.RuleID] {
+			if err := eval.RecordTriage(ctx, ep.AlertID, watch.RecordTriageOptions{
+				RunID:        "drain-consumer-core-" + ep.AlertID,
+				Outcome:      "escalated",
+				EscalateTo:   "operator-session",
+				Finding:      fmt.Sprintf("%s is a shipped tillr watch rule; a consumer repository files no local queue item for it", ep.RuleID),
+				ActionNeeded: fmt.Sprintf("inspect alert %s (%s) in the operator session; report a tillr-side fault upstream", ep.AlertID, ep.RuleID),
+			}); err != nil {
+				l.reportf("loop: consumer-core alert escalation failed for %s: %v\n", ep.AlertID, err)
+			}
+			continue
 		}
 		if l.hasActiveRunningLaneForEpisode(ep, activeLaneItems) {
 			continue
@@ -1014,7 +1048,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			dedupKey := "triage-stage-failed:" + ep.RuleID
-			itemID := l.fileTriageDefect(ctx, wStore, ep.AlertID, dedupKey,
+			itemID := l.fileTriageDefectForRule(ctx, wStore, ep.RuleID, ep.AlertID, dedupKey,
 				fmt.Sprintf("Fix alert triage brief staging failure for %s", ep.RuleID),
 				fmt.Sprintf("Failed to stage triage brief for alert %s (%s): %v\n", ep.AlertID, ep.RuleID, err))
 			outcomeKind := ""
@@ -1373,7 +1407,7 @@ func (h *alertTriageFinishHandlers) RecordTriageFailureAndDefect(ctx context.Con
 	var defectItemID, outcomeKind string
 	if in.HasRunErr || in.NonZeroExit || in.TimedOut {
 		dedupKey := "triage-run-failed:" + h.ep.RuleID
-		defectItemID = h.loop.fileTriageDefect(ctx, h.wStore, h.ep.AlertID, dedupKey,
+		defectItemID = h.loop.fileTriageDefectForRule(ctx, h.wStore, h.ep.RuleID, h.ep.AlertID, dedupKey,
 			fmt.Sprintf("Fix alert triage failure for rule %s", h.ep.RuleID),
 			fmt.Sprintf("Triage run %s for alert %s (%s) failed: %s\n", h.runID, h.ep.AlertID, h.ep.RuleID, reason))
 		if defectItemID != "" {

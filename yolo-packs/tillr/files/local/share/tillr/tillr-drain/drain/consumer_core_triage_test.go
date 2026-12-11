@@ -1,0 +1,187 @@
+package drain
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
+)
+
+func TestFileTriageDefectForRuleSkipsShippedRulesInConsumerRepo(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	rules := []watch.Rule{{ID: "drain-item-fault", Scope: "core"}}
+	newLoop := func(root string) *Loop {
+		return &Loop{cfg: LoopConfig{
+			Root:       root,
+			Store:      storePath,
+			Report:     io.Discard,
+			WatchRules: rules,
+			Now:        func() time.Time { return time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC) },
+		}}
+	}
+
+	consumer := t.TempDir()
+	if got := newLoop(consumer).fileTriageDefectForRule(ctx, s, "drain-item-fault", "alrt-1", "triage-run-failed:drain-item-fault", "Fix", "words"); got != "" {
+		t.Fatalf("consumer repo filed %q for a shipped rule", got)
+	}
+	if got := newLoop(consumer).fileTriageDefectForRule(ctx, s, "repo-own-rule", "alrt-2", "triage-run-failed:repo-own-rule", "Fix", "words"); got == "" {
+		t.Fatal("consumer repo must still file for a rule it does not ship")
+	}
+
+	source := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "tools", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "tools", "tillr", "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !invariants.IsTillrSourceRepo(source) {
+		t.Skip("source-repo fixture not recognized")
+	}
+	if got := newLoop(source).fileTriageDefectForRule(ctx, s, "drain-item-fault", "alrt-3", "triage-run-failed:drain-item-fault", "Fix", "words"); got == "" {
+		t.Fatal("tillr source repo must still file triage defects for core rules")
+	}
+}
+
+func TestConsumerCoreRuleIDsIsEmptyOutsideConsumerRepos(t *testing.T) {
+	l := &Loop{cfg: LoopConfig{WatchRules: []watch.Rule{{ID: "x", Scope: "core"}}, Report: io.Discard}}
+	if got := l.consumerCoreRuleIDs(context.Background()); got != nil {
+		t.Fatalf("no root: got %v", got)
+	}
+}
+
+func TestDispatchAlertTriageSkipsSeatTriageAndEscalatesShippedRulesInConsumerRepo(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	rules := triageTestRules()
+
+	var runs atomic.Int32
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			runs.Add(1)
+			code := 0
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	// Remove tools/tillr/go.mod so f.root is a consumer repository.
+	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if invariants.IsTillrSourceRepo(f.root) {
+		t.Fatal("expected consumer repo fixture")
+	}
+
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(time.Second))
+
+	l.dispatchAlertTriage(ctx)
+	l.triageWG.Wait()
+
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("expected 0 SeatTriage runs for shipped rule in consumer repo, got %d", got)
+	}
+
+	rdStore, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdStore.Close()
+
+	var alertID, triageState, triageOutcome, escalatedTo, triageRunID, finding, actionNeeded string
+	var eligibleCount int
+	err = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+		if err := rd.QueryRow(`SELECT alert_id, COALESCE(triage_state, ''), COALESCE(triage_outcome, ''), COALESCE(escalated_to, ''), COALESCE(triage_run_id, ''), COALESCE(triage_finding, ''), COALESCE(triage_action_needed, '')
+			FROM alert_episodes WHERE rule_id = ?`, rules[0].ID).
+			Scan(&alertID, &triageState, &triageOutcome, &escalatedTo, &triageRunID, &finding, &actionNeeded); err != nil {
+			return err
+		}
+		eligible, err := watch.ReadEligibleTriageEpisodes(rd, map[string]bool{rules[0].ID: true})
+		if err != nil {
+			return err
+		}
+		eligibleCount = len(eligible)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if triageOutcome != "escalated" || escalatedTo != "operator-session" {
+		t.Fatalf("expected escalated/operator-session, got outcome=%q escalated_to=%q (triage_state=%q)", triageOutcome, escalatedTo, triageState)
+	}
+	if wantRunID := "drain-consumer-core-" + alertID; triageRunID != wantRunID {
+		t.Fatalf("expected triage_run_id %q, got %q", wantRunID, triageRunID)
+	}
+	if !strings.Contains(finding, rules[0].ID) || !strings.Contains(actionNeeded, alertID) {
+		t.Fatalf("expected finding/actionNeeded to reference rule and alert, got finding=%q action=%q", finding, actionNeeded)
+	}
+	if eligibleCount != 0 {
+		t.Fatalf("expected escalated episode to leave eligible triage set, got %d", eligibleCount)
+	}
+
+	// Second pass must not dispatch SeatTriage or fail.
+	l.dispatchAlertTriage(ctx)
+	l.triageWG.Wait()
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("expected still 0 SeatTriage runs on second pass, got %d", got)
+	}
+}
+
+func TestDispatchAlertTriageDispatchesRepoOwnedRuleInConsumerRepo(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	rules := triageTestRules()
+	rules[0].ID = "repo-own-triage-rule"
+	rules[0].Scope = "*"
+
+	var runs atomic.Int32
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			runs.Add(1)
+			s := openWritableFixture(t, f.storePath)
+			defer s.Close()
+			eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+			if err := eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+				RunID:        req.RunID,
+				Outcome:      "escalated",
+				EscalateTo:   "operator-session",
+				Finding:      "repo fault",
+				ActionNeeded: "inspect repo fault",
+			}); err != nil {
+				t.Errorf("RecordTriage: %v", err)
+			}
+			code := 0
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(time.Second))
+
+	l.dispatchAlertTriage(ctx)
+	l.triageWG.Wait()
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("expected 1 SeatTriage run for repo-owned rule in consumer repo, got %d", got)
+	}
+}
