@@ -149,14 +149,16 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 	for _, ref := range refs {
 		if strings.HasPrefix(ref.Ref, "refs/tillr/runs/") ||
 			strings.HasPrefix(ref.Ref, drainmodel.ItemPinPrefix) ||
-			strings.HasPrefix(ref.Ref, drainmodel.ItemPinLongPrefix) {
+			strings.HasPrefix(ref.Ref, drainmodel.ItemPinLongPrefix) ||
+			strings.HasPrefix(ref.Ref, drainmodel.NodePinPrefix) ||
+			strings.HasPrefix(ref.Ref, drainmodel.NodePinLongPrefix) {
 			hasMergeCheckRefs = true
 			break
 		}
 	}
 	if !preservedOnly && hasMergeCheckRefs {
 		merged, err := git(ctx, req.Root, "for-each-ref", "--merged="+trunkRef, "--format=%(refname) %(objectname)",
-			"refs/tillr/runs/", drainmodel.ItemPinPrefix, drainmodel.ItemPinLongPrefix)
+			"refs/tillr/runs/", drainmodel.ItemPinPrefix, drainmodel.ItemPinLongPrefix, drainmodel.NodePinPrefix, drainmodel.NodePinLongPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -709,12 +711,28 @@ func PlanRefSweepWithWorktrees(ctx context.Context, r *store.Reader, refs []RefD
 			default:
 				ref.Reason = "item branch head pin; item active"
 			}
-		case strings.HasPrefix(ref.Ref, drainmodel.NodePinPrefix) || strings.HasPrefix(ref.Ref, drainmodel.NodePinLongPrefix):
-			if !inFlight {
+		case strings.HasPrefix(ref.Ref, drainmodel.NodePinPrefix):
+			id, _, _ := strings.Cut(strings.TrimPrefix(ref.Ref, drainmodel.NodePinPrefix), "/")
+			switch {
+			case !liveItems[id] && (states[id] == "" || docintake.FinishedState(declared.Parsed, states[id])):
 				ref.Remove = true
-				ref.Reason = "item node branch head pin; no live runs"
-			} else {
-				ref.Reason = "item node branch head pin; active"
+				ref.Reason = "item node branch head pin; item finished or removed"
+			case !liveItems[id] && contained[ref.Ref]:
+				ref.Remove = true
+				ref.Reason = "item node branch head pin; already on trunk"
+			default:
+				ref.Reason = "item node branch head pin; item active"
+			}
+		case strings.HasPrefix(ref.Ref, drainmodel.NodePinLongPrefix):
+			switch {
+			case len(activeLongItemPins) == 0:
+				ref.Remove = true
+				ref.Reason = "item node branch head pin; item finished or removed"
+			case len(liveLongItemPins) == 0 && contained[ref.Ref]:
+				ref.Remove = true
+				ref.Reason = "item node branch head pin; already on trunk"
+			default:
+				ref.Reason = "item node branch head pin; item active"
 			}
 		case strings.HasPrefix(ref.Ref, EndedWorkPrefix):
 			PlanEndedRef(ctx, ref, root, endedSaves, disposed, states, func(id string) bool {

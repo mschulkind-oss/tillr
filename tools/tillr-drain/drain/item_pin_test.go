@@ -147,6 +147,51 @@ func TestRefSweepRetainsItemPinRef(t *testing.T) {
 	}
 }
 
+func TestRefSweepRetainsActiveNodePinRefWithoutLiveRuns(t *testing.T) {
+	ctx := context.Background()
+	onTrunkActive := "item-node-on-trunk"
+	f := newRefusalLoopFixture(t, "item-a", onTrunkActive)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+
+	trunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))
+	offTrunk := strings.TrimSpace(runGit(t, f.root, "commit-tree", trunk+"^{tree}", "-p", trunk, "-m", "parallel piece commit"))
+
+	activeNodeRef := nodePinRef("item-a", "work/piece-a")
+	onTrunkNodeRef := nodePinRef(onTrunkActive, "work/piece-b")
+	unknownNodeRef := nodePinRef("item-finished", "work/piece-c")
+	runGit(t, f.root, "update-ref", activeNodeRef, offTrunk)
+	runGit(t, f.root, "update-ref", onTrunkNodeRef, trunk)
+	runGit(t, f.root, "update-ref", unknownNodeRef, offTrunk)
+
+	refs, err := SweepRefs(ctx, RefSweepRequest{Root: f.root, Store: f.storePath, At: l.cfg.Now()})
+	if err != nil {
+		t.Fatalf("SweepRefs: %v", err)
+	}
+	byRef := map[string]RefDisposition{}
+	for _, r := range refs {
+		byRef[r.Ref] = r
+	}
+	gotActive, ok := byRef[activeNodeRef]
+	if !ok {
+		t.Fatalf("SweepRefs did not report %s; got %+v", activeNodeRef, refs)
+	}
+	if gotActive.Remove {
+		t.Errorf("SweepRefs removed active off-trunk node pin %s (%q) before join", activeNodeRef, gotActive.Reason)
+	}
+	if sha := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", activeNodeRef+"^{commit}")); sha != offTrunk {
+		t.Errorf("%s after sweep = %s, want %s", activeNodeRef, sha, offTrunk)
+	}
+	for _, wantRemoved := range []string{onTrunkNodeRef, unknownNodeRef} {
+		got, ok := byRef[wantRemoved]
+		if !ok {
+			t.Fatalf("SweepRefs did not report %s; got %+v", wantRemoved, refs)
+		}
+		if !got.Remove {
+			t.Errorf("SweepRefs kept %s (%q), want removal", wantRemoved, got.Reason)
+		}
+	}
+}
+
 func TestRunBoundaryExcusesItemPinMove(t *testing.T) {
 	t.Parallel()
 	own := Worktree{Path: "/lanes/own", Head: "base"}
