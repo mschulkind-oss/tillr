@@ -205,8 +205,20 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--help exited %d, want 0: %s", code, out)
 	}
-	for _, face := range []string{"plan", "once", "retry", "boundary", "loop"} {
-		if !strings.Contains(string(out), face) {
+	help := string(out)
+	for _, want := range []string{"Usage:", "Examples:", "tillr-drain <face> --help", "tools/tillr-drain/README.md"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("--help missing %q:\n%s", want, help)
+		}
+	}
+	if strings.Contains(help, "tillr-drain docs") {
+		t.Errorf("--help must not invent tillr-drain docs:\n%s", help)
+	}
+	if strings.Contains(help, "\x1b[") {
+		t.Errorf("--help emitted ANSI:\n%q", help)
+	}
+	for _, face := range []string{"plan", "once", "retry", "boundary", "loop", "why"} {
+		if !strings.Contains(help, face) {
 			t.Errorf("--help does not name the face %q: %s", face, out)
 		}
 	}

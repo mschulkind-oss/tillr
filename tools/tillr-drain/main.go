@@ -88,7 +88,7 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return fail(drain.Usagef("a face is required: %s", faceList))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintf(stdout, "tillr-drain: %s\nRun `tillr-drain <face> --help` for one face's flags.\n", faceList)
+		fmt.Fprintf(stdout, helpText, faceList)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -995,6 +995,29 @@ func failLoopStartup(root string, at time.Time, err error) int {
 	}
 	return fail(err)
 }
+
+// helpText is the `--help` page; its one verb is the full face list.
+const helpText = `Usage:
+  tillr-drain <face> [flags]
+
+Daily commands (in task order):
+  plan       Compute one dispatch pass and write drain.decision records (read-only)
+  once       Plan one pass, record dispatches, and hand requests to a runner
+  loop       Run the unattended drain loop that stages, runs, gates, and lands items
+  why        Explain every item's queue position, hold, and mover
+  retry      Authorize re-dispatch of a held or refused run
+  boundary   Snapshot and check the write boundary around a run
+
+Examples:
+  tillr-drain why --store .tillr/state.db
+  tillr-drain plan --store .tillr/state.db --input tick.json --output decisions.json
+  tillr-drain loop --help
+
+All faces: %s
+
+Run ` + "`tillr-drain <face> --help`" + ` for any face's flags (every face answers it).
+See tools/tillr-drain/README.md for standalone invocation notes.
+`
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
