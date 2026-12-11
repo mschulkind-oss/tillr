@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/fakes/contracts"
 	"github.com/mschulkind-oss/tillr/record"
@@ -201,6 +202,13 @@ func CheckWorld(ctx context.Context, dir string) (*CheckResult, error) {
 	return res, nil
 }
 
+// greenCatchUpWait bounds how long checkTrunkExpect waits for refs/tillr/green
+// to reach main after the drain has exited.
+const greenCatchUpWait = 60 * time.Second
+
+// greenPoll pauses between green-ref reads; tests replace it.
+var greenPoll = func() { time.Sleep(250 * time.Millisecond) }
+
 func (w *World) checkTrunkExpect(ctx context.Context, tr *TrunkExpectSpec, res *CheckResult) {
 	if tr.CommitsAdded > 0 {
 		out, err := w.runGitOut(ctx, w.RepoDir, "rev-list", "--count", "main")
@@ -219,6 +227,15 @@ func (w *World) checkTrunkExpect(ctx context.Context, tr *TrunkExpectSpec, res *
 	if tr.GreenMatchesHead {
 		headOut, err1 := w.runGitOut(ctx, w.RepoDir, "rev-parse", "main")
 		greenOut, err2 := w.runGitOut(ctx, w.RepoDir, "rev-parse", "refs/tillr/green")
+		// The heavy supervisor advances the green ref asynchronously after a
+		// landing, so the drain can exit queue-drained first under load. Wait
+		// a bounded time for it to catch up before declaring a mismatch.
+		deadline := time.Now().Add(greenCatchUpWait)
+		for err1 == nil && err2 == nil && strings.TrimSpace(headOut) != strings.TrimSpace(greenOut) &&
+			time.Now().Before(deadline) && ctx.Err() == nil {
+			greenPoll()
+			greenOut, err2 = w.runGitOut(ctx, w.RepoDir, "rev-parse", "refs/tillr/green")
+		}
 		if err1 != nil || err2 != nil {
 			res.Failures = append(res.Failures, fmt.Sprintf("refs/tillr/green check: headErr=%v greenErr=%v", err1, err2))
 		} else if strings.TrimSpace(headOut) != strings.TrimSpace(greenOut) {
