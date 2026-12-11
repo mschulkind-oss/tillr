@@ -24,6 +24,7 @@ export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
 export const FAILURE_BACKOFF_CAP_MS = 30_000;
 export const MAX_VISIBLE_LANES = 6;
+export const TWO_COLUMN_MIN_WIDTH = 140;
 const EXEC_MAX_BUFFER = 256 * 1024;
 
 /** Compact summary of one active lane emitted by `tillr-view statusline --json`. */
@@ -434,13 +435,40 @@ export function formatStatuslineWidget(
 	const lines = [truncateToWidth(segments.join(sep), width)];
 	const lanes = payload.lanes ?? [];
 	if (lanes.length > 0) {
-		const visible = lanes.slice(0, MAX_VISIBLE_LANES);
-		for (const lane of visible) {
-			lines.push(truncateToWidth(formatLaneRow(lane, fg), width));
-		}
-		const overflow = lanes.length - visible.length;
-		if (overflow > 0) {
-			lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
+		if (lanes.length > MAX_VISIBLE_LANES && width >= TWO_COLUMN_MIN_WIDTH) {
+			const visible = lanes.slice(0, MAX_VISIBLE_LANES * 2);
+			const rows = Math.ceil(visible.length / 2);
+			const leftLanes = visible.slice(0, rows);
+			const rightLanes = visible.slice(rows);
+			const leftWidth = Math.floor((width - 3) / 2);
+			const rightWidth = width - 3 - leftWidth;
+			const colSep = fg("dim", " │ ");
+
+			for (let i = 0; i < rows; i++) {
+				const rightLane = rightLanes[i];
+				if (rightLane) {
+					const left = truncateToWidth(formatLaneRow(leftLanes[i], fg), leftWidth);
+					const pad = " ".repeat(Math.max(0, leftWidth - visibleWidth(left)));
+					const right = truncateToWidth(formatLaneRow(rightLane, fg).trimStart(), rightWidth);
+					lines.push(truncateToWidth(`${left}${pad}${colSep}${right}`, width));
+				} else {
+					lines.push(truncateToWidth(formatLaneRow(leftLanes[i], fg), width));
+				}
+			}
+
+			const overflow = lanes.length - visible.length;
+			if (overflow > 0) {
+				lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
+			}
+		} else {
+			const visible = lanes.slice(0, MAX_VISIBLE_LANES);
+			for (const lane of visible) {
+				lines.push(truncateToWidth(formatLaneRow(lane, fg), width));
+			}
+			const overflow = lanes.length - visible.length;
+			if (overflow > 0) {
+				lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
+			}
 		}
 	}
 	return lines;

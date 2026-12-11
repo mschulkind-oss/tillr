@@ -196,11 +196,91 @@ test("formatStatuslineWidget bounds active lane rows and appends overflow line",
 		elapsed: `${idx + 1}m`,
 		state: "running",
 	}));
-	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 200);
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 120);
 	assert.equal(lines.length, 8);
 	assert.match(lines[0], /^tillr 2\/4 lanes/);
 	assert.match(lines[1], /item-1/);
 	assert.match(lines[6], /item-6/);
+	assert.equal(lines[7], "  +2 more");
+});
+
+test("formatStatuslineWidget uses full width for single column when lanes <= 6 on wide terminal", () => {
+	const longTitle = "x".repeat(150);
+	const lanes = Array.from({ length: 3 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-${idx + 1}`,
+		title: longTitle,
+		seat: "build",
+		elapsed: `${idx + 1}m`,
+		state: "running",
+	}));
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 200);
+	assert.equal(lines.length, 4);
+	for (let i = 1; i < lines.length; i++) {
+		assert.ok(!lines[i].includes(" │ "), `expected single column, got: ${lines[i]}`);
+		assert.ok(visibleWidth(lines[i]) > 130, `expected > 130 visible width, got ${visibleWidth(lines[i])}`);
+		assert.ok(visibleWidth(lines[i]) <= 200, `expected <= 200 visible width, got ${visibleWidth(lines[i])}`);
+	}
+});
+
+test("formatStatuslineWidget uses two columns when lanes > 6 on wide terminal", () => {
+	const lanes = Array.from({ length: 8 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-${idx + 1}`,
+		title: `Task number ${idx + 1}`,
+		seat: "build",
+		elapsed: `${idx + 1}m`,
+		state: "running",
+	}));
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 200);
+	assert.equal(lines.length, 5);
+	for (let i = 1; i < lines.length; i++) {
+		assert.ok(lines[i].includes(" │ "), `expected two-column separator on row ${i}: ${lines[i]}`);
+	}
+	const joined = lines.slice(1).join("\n");
+	for (let idx = 1; idx <= 8; idx++) {
+		assert.match(joined, new RegExp(`item-${idx}\\b`));
+	}
+	assert.doesNotMatch(joined, /\+\d+ more/);
+	for (const line of lines) {
+		assert.ok(visibleWidth(line) <= 200, `expected <= 200 visible width, got ${visibleWidth(line)}`);
+	}
+});
+
+test("formatStatuslineWidget caps two-column layout at 12 lanes with overflow", () => {
+	const lanes = Array.from({ length: 14 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-${idx + 1}`,
+		title: `Task number ${idx + 1}`,
+		seat: "build",
+		elapsed: `${idx + 1}m`,
+		state: "running",
+	}));
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 200);
+	assert.equal(lines.length, 8);
+	for (let i = 1; i <= 6; i++) {
+		assert.ok(lines[i].includes(" │ "), `expected two-column separator on row ${i}: ${lines[i]}`);
+	}
+	assert.equal(lines[7], "  +2 more");
+	for (const line of lines) {
+		assert.ok(visibleWidth(line) <= 200, `expected <= 200 visible width, got ${visibleWidth(line)}`);
+	}
+});
+
+test("formatStatuslineWidget stays single column when lanes > 6 on narrow terminal", () => {
+	const lanes = Array.from({ length: 8 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-${idx + 1}`,
+		title: `Task number ${idx + 1}`,
+		seat: "build",
+		elapsed: `${idx + 1}m`,
+		state: "running",
+	}));
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 100);
+	assert.equal(lines.length, 8);
+	for (let i = 1; i <= 6; i++) {
+		assert.ok(!lines[i].includes(" │ "), `expected single column on narrow terminal: ${lines[i]}`);
+	}
 	assert.equal(lines[7], "  +2 more");
 });
 
