@@ -352,8 +352,16 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 
 	// A changed trunk tip or a touched path saved after the prediction invalidates the
 	// preparation. Recompute under the same lock; neither case published the candidate.
+	const (
+		maxIndexBusyRetries    = 6
+		maxTrunkChangedRetries = 20
+		maxOwnerChangedRetries = 10
+	)
 	decided := landing
 	busyPause := 25 * time.Millisecond
+	indexBusyAttempts := 0
+	trunkChangedAttempts := 0
+	ownerChangedAttempts := 0
 	// changedAt is the readings of the prediction whose install answered that the owner changed
 	// a path. The next prediction must read something differently; when it reads the same, the
 	// owner changed nothing and the install itself is at fault, so the landing ends as a failed
@@ -379,16 +387,24 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		// Only an unwrapped signal is retryable: a failed rollback or claim cleanup
 		// remains a harness failure even when a tip change triggered it.
 		if err == errTrunkChanged {
+			trunkChangedAttempts++
 			cleanup := *t
 			cleanup.ctx = context.WithoutCancel(ctx)
 			prepared.dropRecovery(&cleanup)
 			changedAt = ""
+			if trunkChangedAttempts >= maxTrunkChangedRetries {
+				return Landing{}, fmt.Errorf("trunk changed %d times during landing preparation; aborting retry loop", trunkChangedAttempts)
+			}
 			if err := ctx.Err(); err != nil {
 				return Landing{}, err
 			}
 			continue
 		}
 		if errors.Is(err, ErrIndexBusy) {
+			indexBusyAttempts++
+			if indexBusyAttempts >= maxIndexBusyRetries {
+				return t.settleOwner(ctx, s, prepared, req, pub, landing, fmt.Errorf("%w: .git/index.lock remained held after %d attempts (check for a stale .git/index.lock)", err, indexBusyAttempts))
+			}
 			// Ordinary Git work holds the checkout's index lock. That is contention, not a
 			// finding about the owner's content: nothing is held or refused, and the landing
 			// tries again after a short pause that the request's context can end.
@@ -406,6 +422,10 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 			continue
 		}
 		if errors.Is(err, ErrOwnerChanged) {
+			ownerChangedAttempts++
+			if ownerChangedAttempts >= maxOwnerChangedRetries {
+				return t.settleOwner(ctx, s, prepared, req, pub, landing, fmt.Errorf("%w: owner content changed %d times during landing; aborting retry loop", err, ownerChangedAttempts))
+			}
 			landing = decided
 			changedAt = ""
 			if plan := prepared.ownerPlan(); plan != nil {
