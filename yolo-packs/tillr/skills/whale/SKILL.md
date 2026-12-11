@@ -227,7 +227,8 @@ Picture the harbor from both sides — whether you are the whale out in the ship
 Terminal harnesses like Antigravity CLI (`agy`) render indented or fenced ASCII summary boxes as flat, dim monospace blocks, and stretch 2-column `Key | Value` Markdown tables across the full terminal width (leaving a huge empty gap on ultrawide screens). To keep check-ins crisp and scannable everywhere (AGY, Pi, and Claude Code):
 
 - **Skip ASCII summary boxes and wide 2-column tables.** Reserve Markdown tables for compact 3-4+ column grids of short values (such as active lanes).
-- **Lead with an emoji-badged sea-state summary:** Open with `### 🌊 Sea State — 🟢/🟡/🔴 <summary> (<HH:MM> local)`, followed by one short key-value line per surface (`🧭 **Harbor:**`, `🔧 **Berths:**`, `🚢 **Trunk:**`, `🔔 **Watches:**`) so values sit right beside their labels at any window width.
+- **Lead with an emoji-badged sea-state summary:** Open with `### 🌊 Sea State — 🟢/🟡/🔴 <summary> (<HH:MM> local)`, followed by one short key-value line per surface (`🧭 **Harbor:**`, `📈 **Pulse (30m / 2h):**`, `🔧 **Berths:**`, `🚢 **Trunk:**`, `🔔 **Watches:**`) so values sit right beside their labels at any window width.
+- **Always show signs of life (`📈 Pulse`):** Include concrete recent-window numbers (since last check-in / last 30m and last 2h): landings count and time since the last landing, whether active lanes are advancing or spinning, and how many items are held/blocked (call out `0` landings or new holds plainly).
 - **Use native single-codepoint color emojis only** (`🌊`, `🧭`, `🚢`, `🔧`, `🔔`, `🐋`, `🟢`, `🟡`, `🔴`, `✅`, `❌`). Avoid variation-selector (`U+FE0F`) text-presentation emojis such as `🛠️`, `⚙️`, or `⚠️`, which render monochrome and can swallow the following space in terminal fonts.
 - **Use consistent emoji landmarks on section headings:**
   - `### 🌊 Sea State` (1-line summary + compact key-value lines)
