@@ -1,0 +1,130 @@
+package main
+
+import (
+	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/discovery"
+)
+
+func tillrViewSchema() discovery.Schema {
+	return discovery.Schema{
+		SchemaVersion:        discovery.SchemaVersion,
+		Name:                 "tillr-view",
+		Version:              buildstamp.Read().String(),
+		Description:          "Render tillr board status, events, lanes, runs, and observatory UI",
+		ReservedMetaCommands: []string{discovery.MetaSchema},
+		Commands: []discovery.Command{
+			{
+				Name:    "status",
+				Group:   "Board",
+				Short:   "Render board or item status from a store or record stream",
+				Usage:   "tillr-view status --store PATH [--item ID] [--json | --text]",
+				Example: "tillr-view status --store .tillr/state.db --text",
+			},
+			{
+				Name:    "statusline",
+				Group:   "Board",
+				Short:   "Render a compact one-line status summary",
+				Usage:   "tillr-view statusline --store PATH [--json]",
+				Example: "tillr-view statusline --store .tillr/state.db",
+			},
+			{
+				Name:    "events",
+				Group:   "History",
+				Short:   "Stream or list recorded store events",
+				Usage:   "tillr-view events --store PATH [--after SEQ] [--limit N]",
+				Example: "tillr-view events --store .tillr/state.db --limit 20",
+			},
+			{
+				Name:    "heavy-misses",
+				Group:   "History",
+				Short:   "List heavy-gate miss records from the store",
+				Usage:   "tillr-view heavy-misses --store PATH",
+				Example: "tillr-view heavy-misses --store .tillr/state.db",
+			},
+			{
+				Name:    "waiting",
+				Group:   "Board",
+				Short:   "Show items currently waiting and why",
+				Usage:   "tillr-view waiting --store PATH [--json | --text]",
+				Example: "tillr-view waiting --store .tillr/state.db --text",
+			},
+			{
+				Name:    "alarms",
+				Group:   "Board",
+				Short:   "Report active board alarms",
+				Usage:   "tillr-view alarms --store PATH [--json | --text]",
+				Example: "tillr-view alarms --store .tillr/state.db",
+			},
+			{
+				Name:    "alerts",
+				Group:   "Board",
+				Short:   "Show alert episodes from the store",
+				Usage:   "tillr-view alerts --store PATH [--json | --text]",
+				Example: "tillr-view alerts --store .tillr/state.db",
+			},
+			{
+				Name:    "audits",
+				Group:   "History",
+				Short:   "Show recorded audit summaries",
+				Usage:   "tillr-view audits --store PATH",
+				Example: "tillr-view audits --store .tillr/state.db",
+			},
+			{
+				Name:    "passes",
+				Group:   "History",
+				Short:   "Show pass and gate verdict records",
+				Usage:   "tillr-view passes --store PATH [--item ID]",
+				Example: "tillr-view passes --store .tillr/state.db",
+			},
+			{
+				Name:    "lanes",
+				Group:   "Lanes & Runs",
+				Short:   "Show lane leases and active lane state",
+				Usage:   "tillr-view lanes --store PATH",
+				Example: "tillr-view lanes --store .tillr/state.db",
+			},
+			{
+				Name:    "running",
+				Group:   "Lanes & Runs",
+				Short:   "Show currently running dispatches",
+				Usage:   "tillr-view running --store PATH",
+				Example: "tillr-view running --store .tillr/state.db",
+			},
+			{
+				Name:    "run",
+				Group:   "Lanes & Runs",
+				Short:   "Show one run's details",
+				Usage:   "tillr-view run --store PATH --run ID",
+				Example: "tillr-view run --store .tillr/state.db --run run-123",
+			},
+			{
+				Name:    "trace",
+				Group:   "Lanes & Runs",
+				Short:   "Show a run's execution trace",
+				Usage:   "tillr-view trace --store PATH --run ID",
+				Example: "tillr-view trace --store .tillr/state.db --run run-123",
+			},
+			{
+				Name:    "serve",
+				Group:   "Server",
+				Short:   "Serve the observatory HTTP/WebSocket UI",
+				Usage:   "tillr-view serve --store PATH [--listen ADDR] [--write]",
+				Example: "tillr-view serve --store .tillr/state.db --listen 127.0.0.1:8080",
+			},
+			{
+				Name:    "restart",
+				Group:   "Server",
+				Short:   "Request a running tillr-view server to restart",
+				Usage:   "tillr-view restart --store PATH",
+				Example: "tillr-view restart --store .tillr/state.db",
+			},
+			{
+				Name:    "perf-log",
+				Group:   "History",
+				Short:   "Read performance log entries",
+				Usage:   "tillr-view perf-log --store PATH",
+				Example: "tillr-view perf-log --store .tillr/state.db",
+			},
+		},
+	}
+}

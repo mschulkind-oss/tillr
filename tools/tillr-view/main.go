@@ -28,6 +28,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -55,6 +56,12 @@ func main() {
 // and its exit code together, so the exit is fixed where the outcome is known rather
 // than reconstructed here.
 func run(args []string) int {
+	if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
+		return code
+	}
 	if len(args) == 0 {
 		return usagef("a face is required: %s", faceList)
 	}

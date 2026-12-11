@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/pihelper"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -41,6 +42,12 @@ func main() {
 // dispatch runs one face and answers its exit code. It is not named run because the
 // run package is, and one spelling per concept leaves the package the name.
 func dispatch(args []string) int {
+	if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrRunSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrRunSchema()); handled {
+		return code
+	}
 	if len(args) == 0 {
 		return fail(run.Usagef("a face is required: %s", faceList))
 	}

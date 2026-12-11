@@ -17,6 +17,7 @@ import (
 	// Match tillr-store's producer registry. Linking the drain package registers
 	// its event kinds; no drain command or loop runs in this process.
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -113,6 +114,12 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		}
 	}()
 	fail := failer(stderr, scanBackend(args))
+	if handled, code := discovery.HandleSchema(args, out, stderr, tillrWatchSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, out, stderr, tillrWatchSchema()); handled {
+		return code
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprint(out, help)
 		return 0

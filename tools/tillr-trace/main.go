@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/discovery"
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
@@ -79,6 +81,12 @@ func splitFlagEq(arg string) (string, string, bool) {
 }
 
 func runCLI(args []string) int {
+	if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrTraceSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrTraceSchema()); handled {
+		return code
+	}
 	traceRoot := traceRootDefault()
 	storePath := ".tillr/state.db"
 	loopDir := ""
