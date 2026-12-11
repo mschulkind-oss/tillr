@@ -118,6 +118,11 @@ func runCompactExec(piDir, model, effort string, timeoutSec int, sessionID, sess
 	}()
 
 	sessionTarget := sessionID
+	if sessionFile == "" {
+		if discovered := discoverSessionFile(sessionID); discovered != "" {
+			sessionFile = discovered
+		}
+	}
 	if sessionFile != "" {
 		if _, err := os.Stat(sessionFile); err != nil {
 			return fmt.Errorf("session file %s: %w", sessionFile, err)

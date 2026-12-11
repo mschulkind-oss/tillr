@@ -3,6 +3,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,6 +47,69 @@ func (l *Loop) compactDesigner(ctx context.Context, d Decision) error {
 			designerCompaction
 		}{journal.ItemID, d.DesignerSessionID, receipt}, l.cfg.Now().UTC())
 	})
+}
+
+// compactDesignerForStage compacts the previous desk session before launch, or
+// gracefully falls back to a fresh desk session when the previous session or
+// its worktree cannot be opened/compacted non-interactively.
+func (l *Loop) compactDesignerForStage(ctx context.Context, d *Decision) error {
+	if d == nil || d.DesignerReason != "resumed-compacted" {
+		return nil
+	}
+	err := l.compactDesigner(ctx, *d)
+	if err == nil {
+		return nil
+	}
+	var unavailable *compactionUnavailableError
+	if !errors.As(err, &unavailable) {
+		return err
+	}
+	freshSession, sessionErr := sessionIDFor("")
+	if sessionErr != nil {
+		return sessionErr
+	}
+	oldSession := d.DesignerSessionID
+	d.DesignerSessionID = freshSession
+	d.DesignerReason = "resume-failed"
+	if d.RunRequest != nil {
+		req := *d.RunRequest
+		req.Resume = false
+		req.SessionTurn = false
+		req.ResumePrompt = ""
+		d.RunRequest = &req
+	}
+	if d.LaneID != "" && l.cfg.LaneRoot != "" {
+		laneDir := l.laneDirPath(d.LaneID)
+		if _, statErr := os.Stat(laneDir); statErr == nil {
+			if wErr := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(freshSession+"\n"), 0o644); wErr != nil {
+				return wErr
+			}
+		}
+	}
+	if l.cfg.Root != "" && d.RunRequest != nil && d.RunRequest.RunID != "" {
+		runDir := RunDir(l.cfg.Root, d.RunRequest.RunID)
+		if _, statErr := os.Stat(runDir); statErr == nil {
+			if wErr := os.WriteFile(filepath.Join(runDir, SessionIDFile), []byte(freshSession+"\n"), 0o644); wErr != nil {
+				return wErr
+			}
+		}
+	}
+	if item.IsCommentItem(d.ItemID) && l.cfg.Store != "" && d.RunRequest != nil && d.RunRequest.RunID != "" {
+		s, openErr := store.Open(ctx, l.cfg.Store, true)
+		if openErr != nil {
+			return openErr
+		}
+		txErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, execErr := tx.Exec("UPDATE comment_runs SET session_id=?, reason=? WHERE run_id=?", freshSession, d.DesignerReason, d.RunRequest.RunID)
+			return execErr
+		})
+		s.Close()
+		if txErr != nil {
+			return txErr
+		}
+	}
+	l.reportf("loop: compact %s unavailable (%v); starting fresh desk session %s\n", oldSession, err, freshSession)
+	return nil
 }
 
 func failedDesignerResume(d Decision, rec run.Record) (bool, error) {

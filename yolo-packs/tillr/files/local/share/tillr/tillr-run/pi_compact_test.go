@@ -264,4 +264,36 @@ for line in sys.stdin.buffer:
 			t.Fatalf("expected nothing-to-compact no-op to remove journal, stat err=%v", err)
 		}
 	})
+
+	t.Run("discovers session file from PI_CODING_AGENT_DIR when session-file omitted", func(t *testing.T) {
+		slotB, transcript, journal, binDir := makeFixture(t, "ok")
+		agentDir := filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact",
+			"--backend", "pi-designer",
+			"--model", "fixture-model",
+			"--effort", "medium",
+			"--session-id", sid,
+			"--pi-dir", piDir,
+		)
+		cmd.Dir = slotB
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"PI_CODING_AGENT_DIR="+agentDir,
+			"TILLR_COMPACTION_JOURNAL="+journal,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected pi-compact to discover session file and succeed, got err=%v\n%s", err, out)
+		}
+		var receipt struct {
+			Before int `json:"tokens_before"`
+			After  int `json:"tokens_after"`
+		}
+		if err := json.Unmarshal(out, &receipt); err != nil {
+			t.Fatalf("unmarshal receipt %q: %v", out, err)
+		}
+		if receipt.Before != 60000 || receipt.After != 18000 {
+			t.Fatalf("unexpected receipt: %+v", receipt)
+		}
+	})
 }

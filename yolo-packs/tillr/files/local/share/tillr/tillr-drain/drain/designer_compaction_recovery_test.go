@@ -452,4 +452,164 @@ echo '{"tokens_before":50000,"tokens_after":20000,"tokens":1200,"cost_usd":0.12}
 			t.Fatalf("expected second compactDesigner call after no-op to succeed, got: %v", err)
 		}
 	})
+
+	t.Run("missing transcript falls back to fresh desk session without error", func(t *testing.T) {
+		f, l, _ := commentFixture(t, "")
+		number := 1
+		server := stubReview(t, &number)
+		defer server.Close()
+		id := takeFixtureComment(t, f, server.URL)
+
+		dir := t.TempDir()
+		runPi := filepath.Join(dir, "run-pi")
+		writeForkFile(t, runPi, "#!/bin/sh\n")
+		if err := os.Chmod(runPi, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		missingTranscript := filepath.Join(dir, "sessions", "gone", "2026-01-01T00-00-00-000Z_"+session+".jsonl")
+		putDesigner(t, f, lastDesigner{
+			Document:   doc,
+			SessionID:  session,
+			RunID:      "previous-run-missing-transcript",
+			Backend:    "pi-designer",
+			Model:      "fixture-model",
+			Transcript: missingTranscript,
+		})
+
+		runID := "compacting-run-missing-transcript"
+		runDir := RunDir(f.root, runID)
+		if err := os.MkdirAll(runDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		laneDir := l.laneDirPath("desk-example")
+		if err := os.MkdirAll(l.laneTarget("desk-example"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), session+"\n")
+		writeForkFile(t, filepath.Join(runDir, SessionIDFile), session+"\n")
+
+		req := run.Request{
+			RunID:        runID,
+			ItemID:       id,
+			LaneID:       "desk-example",
+			Backend:      "pi-designer",
+			Resume:       true,
+			SessionTurn:  true,
+			ResumePrompt: "continue",
+			Command:      []string{runPi, "--backend", "pi-designer", "--model", "fixture-model"},
+		}
+		decision := Decision{
+			ItemID:            id,
+			LaneID:            req.LaneID,
+			DeskDocument:      doc,
+			DesignerSessionID: session,
+			DesignerReason:    "resumed-compacted",
+			RunRequest:        &req,
+		}
+
+		if err := l.compactDesignerForStage(context.Background(), &decision); err != nil {
+			t.Fatalf("expected missing transcript to fall back cleanly, got: %v", err)
+		}
+		if decision.DesignerSessionID == "" || decision.DesignerSessionID == session {
+			t.Fatalf("expected fresh session id, got %q", decision.DesignerSessionID)
+		}
+		if decision.DesignerReason != "resume-failed" {
+			t.Fatalf("expected DesignerReason=resume-failed, got %q", decision.DesignerReason)
+		}
+		if decision.RunRequest.Resume || decision.RunRequest.SessionTurn || decision.RunRequest.ResumePrompt != "" {
+			t.Fatalf("expected fresh non-resumed RunRequest, got %+v", decision.RunRequest)
+		}
+		if gotLane, err := ReadSessionID(laneDir); err != nil || gotLane != decision.DesignerSessionID {
+			t.Fatalf("lane session-id = %q (%v), want %q", gotLane, err, decision.DesignerSessionID)
+		}
+		if gotRun, err := ReadSessionID(runDir); err != nil || gotRun != decision.DesignerSessionID {
+			t.Fatalf("run session-id = %q (%v), want %q", gotRun, err, decision.DesignerSessionID)
+		}
+	})
+
+	t.Run("pre-compact failure that removes journal falls back to fresh desk session", func(t *testing.T) {
+		f, l, _ := commentFixture(t, "")
+		number := 1
+		server := stubReview(t, &number)
+		defer server.Close()
+		id := takeFixtureComment(t, f, server.URL)
+
+		dir := t.TempDir()
+		runPi := filepath.Join(dir, "run-pi")
+		writeForkFile(t, runPi, "#!/bin/sh\n")
+		if err := os.Chmod(runPi, 0755); err != nil {
+			t.Fatal(err)
+		}
+
+		transcript := filepath.Join(dir, "sessions", "--pool-lanes-slot-1-worktree--", "2026-01-01T00-00-00-000Z_"+session+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, transcript, "{\"type\":\"session\",\"id\":\""+session+"\"}\n")
+		putDesigner(t, f, lastDesigner{
+			Document:   doc,
+			SessionID:  session,
+			RunID:      "previous-run-precompact-abort",
+			Backend:    "pi-designer",
+			Model:      "fixture-model",
+			Transcript: transcript,
+		})
+
+		// Simulate pi-compact aborting before request("compact") (e.g. interactive
+		// cross-worktree prompt) and removing TILLR_COMPACTION_JOURNAL in its defer.
+		runStub := filepath.Join(dir, "tillr-run")
+		writeForkFile(t, runStub, `#!/bin/sh
+rm -f "$TILLR_COMPACTION_JOURNAL"
+echo 'compact: Pi exited before answering get_state' >&2
+exit 1
+`)
+		if err := os.Chmod(runStub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
+
+		runID := "compacting-run-precompact-abort"
+		runDir := RunDir(f.root, runID)
+		if err := os.MkdirAll(runDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		laneDir := l.laneDirPath("desk-example")
+		if err := os.MkdirAll(l.laneTarget("desk-example"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), session+"\n")
+		writeForkFile(t, filepath.Join(runDir, SessionIDFile), session+"\n")
+
+		req := run.Request{
+			RunID:       runID,
+			ItemID:      id,
+			LaneID:      "desk-example",
+			Backend:     "pi-designer",
+			Resume:      true,
+			SessionTurn: true,
+			Command:     []string{runPi, "--backend", "pi-designer", "--model", "fixture-model"},
+		}
+		decision := Decision{
+			ItemID:            id,
+			LaneID:            req.LaneID,
+			DeskDocument:      doc,
+			DesignerSessionID: session,
+			DesignerReason:    "resumed-compacted",
+			RunRequest:        &req,
+		}
+
+		if err := l.compactDesignerForStage(context.Background(), &decision); err != nil {
+			t.Fatalf("expected pre-compact abort to fall back cleanly, got: %v", err)
+		}
+		if decision.DesignerSessionID == "" || decision.DesignerSessionID == session {
+			t.Fatalf("expected fresh session id, got %q", decision.DesignerSessionID)
+		}
+		if decision.DesignerReason != "resume-failed" {
+			t.Fatalf("expected DesignerReason=resume-failed, got %q", decision.DesignerReason)
+		}
+		if decision.RunRequest.Resume || decision.RunRequest.SessionTurn {
+			t.Fatalf("expected fresh non-resumed RunRequest, got %+v", decision.RunRequest)
+		}
+	})
 }

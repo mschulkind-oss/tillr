@@ -3238,7 +3238,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		endStageLane()
 		if err == nil {
 			endRecordStaged := timeHandoffPhase(ctx, "record_staged_node")
-			if compactErr := l.compactDesigner(ctx, decision); compactErr != nil {
+			if compactErr := l.compactDesignerForStage(ctx, &decision); compactErr != nil {
 				endRecordStaged()
 				if holdErr := failStage("compact designer", compactErr); holdErr != nil {
 					return nil, holdErr

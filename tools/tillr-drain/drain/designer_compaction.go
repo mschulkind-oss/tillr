@@ -20,6 +20,16 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// compactionUnavailableError reports that the previous desk session could not
+// be opened or compacted before any paid compaction was dispatched, so the
+// caller may safely fall back to starting a fresh desk session.
+type compactionUnavailableError struct {
+	err error
+}
+
+func (e *compactionUnavailableError) Error() string { return e.err.Error() }
+func (e *compactionUnavailableError) Unwrap() error { return e.err }
+
 func designerCompactionFile(l *Loop, session, checkpoint string) string {
 	return desk.DesignerCompactionFile(l.cfg.LaneRoot, session, checkpoint)
 }
@@ -136,7 +146,7 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 	} else if os.IsNotExist(err) {
 		info, e := os.Stat(previous.Transcript)
 		if e != nil {
-			return nil, e
+			return nil, &compactionUnavailableError{err: e}
 		}
 		j = compactionJournal{SessionID: previous.SessionID, Checkpoint: previous.RunID, Transcript: previous.Transcript, Offset: info.Size(), RunID: d.RunRequest.RunID, ItemID: d.ItemID}
 		if err = writeCompactionJournal(path, j, true); err != nil {
@@ -183,6 +193,9 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		cmd.Stderr = &stderr
 		raw, err = cmd.Output()
 		if err != nil {
+			if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+				return nil, &compactionUnavailableError{err: fmt.Errorf("compact designer %s unavailable before compaction: %w: %s", d.DesignerSessionID, err, stderr.String())}
+			}
 			return nil, fmt.Errorf("compact designer %s (completion may be ambiguous): %w: %s", d.DesignerSessionID, err, stderr.String())
 		}
 		j.Receipt = &designerCompaction{}

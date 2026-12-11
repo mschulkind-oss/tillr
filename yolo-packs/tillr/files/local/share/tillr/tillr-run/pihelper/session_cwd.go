@@ -9,7 +9,37 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
+
+// discoverSessionFile looks up an existing Pi session transcript by sessionID
+// under PI_CODING_AGENT_DIR/sessions or HOME/.pi/agent/sessions so pi-compact
+// can pass the exact file path even when --session-file is omitted.
+func discoverSessionFile(sessionID string) string {
+	if sessionID == "" || strings.ContainsAny(sessionID, "*?[\\/") {
+		return ""
+	}
+	var roots []string
+	if agentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); agentDir != "" {
+		roots = append(roots, filepath.Join(agentDir, "sessions"))
+	}
+	if home := strings.TrimSpace(os.Getenv("HOME")); home != "" {
+		candidate := filepath.Join(home, ".pi", "agent", "sessions")
+		if len(roots) == 0 || roots[0] != candidate {
+			roots = append(roots, candidate)
+		}
+	}
+	for _, root := range roots {
+		matches, err := filepath.Glob(filepath.Join(root, "*", "*_"+sessionID+".jsonl"))
+		if err != nil || len(matches) == 0 {
+			continue
+		}
+		sort.Strings(matches)
+		return matches[len(matches)-1]
+	}
+	return ""
+}
 
 // ensureSessionHeaderCwd checks the JSONL session header on line 1 of
 // sessionFile. When its recorded "cwd" points to a directory that no longer
