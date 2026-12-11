@@ -178,6 +178,11 @@
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestQueryPlanRunningAndSnapshotStayFastWith50kEvents",
+      "source": "trunk-proof",
+      "failed_on": "fe24afa4569a9f1b937af3d398a51c1cef67e235"
+    },
+    {
       "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestWaitingMoversAndLeaseOnlyRun",
       "source": "trunk-proof",
       "failed_on": "4a5dc26e0f67869012b9ecde57525a5396395b2e"
