@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/designsettle"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1009,32 +1010,47 @@ func (l *Loop) settleCommentOutcome2(ctx context.Context, docPath string, out co
 	return err
 }
 
-func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec run.Record) error {
-	if l.cfg.Store == "" || helpItemID == "" {
-		return nil
-	}
-	finding := ""
+func (l *Loop) readRunReport(rec run.Record) string {
 	for _, ref := range rec.ArtifactRefs {
 		if ref.Kind == "report" && ref.Ref != "" {
 			if raw, err := os.ReadFile(ref.Ref); err == nil {
-				finding = strings.TrimSpace(string(raw))
-				break
+				if s := strings.TrimSpace(string(raw)); s != "" {
+					return s
+				}
 			}
 		}
 	}
-	if finding == "" && rec.RunID != "" && rec.LaneID != "" {
+	if rec.RunID != "" && rec.LaneID != "" && l.cfg.Root != "" {
 		reportPath := filepath.Join(run.DurableDir(l.laneDirPath(rec.LaneID), rec.RunID), "report.md")
 		if raw, err := os.ReadFile(reportPath); err == nil {
-			finding = strings.TrimSpace(string(raw))
+			if s := strings.TrimSpace(string(raw)); s != "" {
+				return s
+			}
 		}
 	}
+	return ""
+}
+
+func (l *Loop) persistScoutSlice(itemID, runID, baseSHA, report string) {
+	if l.cfg.Root == "" || strings.TrimSpace(itemID) == "" || strings.TrimSpace(report) == "" {
+		return
+	}
+	slice := contextdag.ExtractScoutSlice(itemID, runID, baseSHA, report)
+	_, _ = contextdag.SaveScoutSlice(contextdag.NewStore(l.cfg.Root), slice)
+}
+
+func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec run.Record) (string, error) {
+	if l.cfg.Store == "" || helpItemID == "" {
+		return "", nil
+	}
+	finding := l.readRunReport(rec)
 	if finding == "" {
 		finding = "completed prerequisite item " + helpItemID
 	}
 
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer s.Close()
 	var designID string
@@ -1071,12 +1087,12 @@ func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec
 		return nil
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if designID != "" {
 		l.signalPassWake()
 	}
-	return nil
+	return designID, nil
 }
 
 func (l *Loop) consumeNeedsHelpItems(ctx context.Context, designItemID string) error {
@@ -1120,8 +1136,19 @@ func (l *Loop) settleReadOnlyScout(ctx context.Context, c Candidate, rec run.Rec
 	if err != nil {
 		return err
 	}
-	if err := l.completeNeedsHelpItem(ctx, c.ItemID, rec); err != nil {
+	designID, err := l.completeNeedsHelpItem(ctx, c.ItemID, rec)
+	if err != nil {
 		return err
+	}
+	if report := l.readRunReport(rec); report != "" {
+		anchorSHA := c.BaseSHA
+		if anchorSHA == "" {
+			anchorSHA = c.HeadSHA
+		}
+		l.persistScoutSlice(c.ItemID, c.RunID, anchorSHA, report)
+		if designID != "" {
+			l.persistScoutSlice(designID, c.RunID, anchorSHA, report)
+		}
 	}
 	l.signalPassWake()
 	return nil

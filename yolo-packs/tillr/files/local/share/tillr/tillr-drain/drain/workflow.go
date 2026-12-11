@@ -1747,6 +1747,16 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if err := os.WriteFile(path, report, 0644); err != nil {
 		return true, err
 	}
+	if stage.Kind == "agent" && stage.Seat == item.SeatScout {
+		anchorSHA := base
+		if anchorSHA == "" {
+			anchorSHA = nodeBase
+		}
+		if anchorSHA == "" {
+			anchorSHA = head
+		}
+		l.persistScoutSlice(d.ItemID, rec.RunID, anchorSHA, string(report))
+	}
 	if !l.nonLanding && d.BlockConflict == nil && stage.Kind == "agent" && stage.Seat == "design" && !isDesignDeliverableWorkflow(d.Workflow) && head != "" && nodeBase != "" && head != nodeBase {
 		if l.itemSeat(ctx, d.ItemID) != "design" {
 			l.queueAsyncEarlyCut(ctx, bgactors.EarlyCutRequest{

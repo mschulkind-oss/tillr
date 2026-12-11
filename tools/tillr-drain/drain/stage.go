@@ -9,6 +9,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
@@ -1034,8 +1035,8 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			return err
 		}
 		brief += guidance
+		seat := stagedSeat(recorded, spec)
 		if isDesignItemStaged(recorded) && recorded.DesignDoc != "" && s.Store != "" {
-			seat := stagedSeat(recorded, spec)
 			if seat == "design" || seat == "plan" {
 				depSection, ids, depErr := depnotice.StageBriefSection(ctx, s.Store, recorded.DesignDoc)
 				if depErr != nil {
@@ -1045,6 +1046,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 					brief += depSection
 					depNoticeIDs = ids
 				}
+			}
+		}
+		if (seat == "design" || seat == "plan") && s.Root != "" {
+			if scoutSlice, _, sErr := contextdag.LoadScoutSliceForBrief(ctx, contextdag.NewStore(s.Root), spec.ItemID, baseSHA); sErr == nil && scoutSlice != "" {
+				brief += "\n" + scoutSlice
 			}
 		}
 		if conflictCheckNode(spec) {

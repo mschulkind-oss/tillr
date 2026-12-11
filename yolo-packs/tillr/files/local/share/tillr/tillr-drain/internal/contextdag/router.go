@@ -627,7 +627,7 @@ func packageWatchPaths(pkgTag string) []string {
 
 func isBuiltInDeterministicLeaf(nodeID string) bool {
 	switch nodeID {
-	case LeafBuildContract, LeafTreeAndPackages, LeafDocsIndex, LeafIntakeRules, LeafOpenDefects:
+	case LeafBuildContract, LeafTreeAndPackages, LeafDocsIndex, LeafRulingsRoadmap, LeafIntakeRules, LeafOpenDefects:
 		return true
 	default:
 		return false

@@ -429,3 +429,47 @@ func TestComplianceRepeatsIgnoresPlaceAndWording(t *testing.T) {
 		t.Fatalf("no prior must not repeat: %q", r)
 	}
 }
+
+func TestBriefsIncludeFactCheckAndRulingsRoadmap(t *testing.T) {
+	fc := "### Deterministic Fact-Check Preflight (`fact_check_report`)\n- Paths checked: 1 (missing: 0)\n"
+	rr := "# docs:rulings-roadmap\n- Ruling A\n"
+
+	compBrief := ComplianceBrief(ComplianceInput{
+		BaseSHA:         "base",
+		HeadSHA:         "head",
+		VerdictPath:     "verdict.json",
+		FactCheckReport: fc,
+		RulingsRoadmap:  rr,
+	})
+	landBrief := LandingBrief(LandingInput{
+		ChangedPaths:    []string{"tools/a.go"},
+		FactCheckReport: fc,
+		RulingsRoadmap:  rr,
+	})
+	planBrief := PlanBrief(PlanInput{
+		PlanPath:        "docs/design/x-plan.md",
+		TopicPath:       "docs/design/x.md",
+		VerdictPath:     "verdict.json",
+		FactCheckReport: fc,
+		RulingsRoadmap:  rr,
+	})
+	auditBrief := AuditBrief(AuditInput{
+		DocPath:         "docs/design/x.md",
+		VerdictPath:     "verdict.json",
+		FactCheckReport: fc,
+		RulingsRoadmap:  rr,
+	})
+
+	for name, brief := range map[string]string{
+		"compliance": compBrief,
+		"landing":    landBrief,
+		"plan":       planBrief,
+		"audit":      auditBrief,
+	} {
+		for _, want := range []string{"## Fact-Check Preflight", "Paths checked: 1", "## Rulings & Roadmap Digest", "Ruling A"} {
+			if !strings.Contains(brief, want) {
+				t.Fatalf("%s brief missing %q:\n%s", name, want, brief)
+			}
+		}
+	}
+}

@@ -609,3 +609,20 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		}
 	})
 }
+
+func TestReadersPropagateFactCheckAndRulingsRoadmap(t *testing.T) {
+	fc := "### Deterministic Fact-Check Preflight (`fact_check_report`)\n- Paths checked: 2 (missing: 0)\n"
+	rr := "# docs:rulings-roadmap\n- Priority 1\n"
+
+	readers := []Reader{
+		ComplianceReader(reviewcheck.ComplianceInput{FactCheckReport: fc, RulingsRoadmap: rr}),
+		LandingReader(reviewcheck.LandingInput{FactCheckReport: fc, RulingsRoadmap: rr}),
+		PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md", FactCheckReport: fc, RulingsRoadmap: rr}),
+		AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md", FactCheckReport: fc, RulingsRoadmap: rr}),
+	}
+	for _, r := range readers {
+		if !strings.Contains(r.Brief, "Paths checked: 2") || !strings.Contains(r.Brief, "Priority 1") {
+			t.Fatalf("reader %s missing injected preflight context:\n%s", r.Name, r.Brief)
+		}
+	}
+}

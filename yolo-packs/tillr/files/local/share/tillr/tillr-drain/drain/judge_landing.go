@@ -21,6 +21,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
@@ -1100,13 +1101,41 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 	}
 	after := map[string]string{}
 	var changed []string
+	var candidateTexts []string
 	for _, f := range cand.Files {
 		changed = append(changed, f.Path)
 		after[f.Path] = f.After
+		if f.After != "" {
+			candidateTexts = append(candidateTexts, f.After)
+		}
 	}
+	var candidateDiff string
+	if c.Worktree != "" && c.BaseSHA != "" && c.HeadSHA != "" {
+		candidateDiff, _ = l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA)
+	}
+	fcRoot := c.Worktree
+	if fcRoot == "" {
+		fcRoot = l.cfg.Root
+	}
+	fcReport, _ := contextdag.BuildFactCheckReport(ctx, contextdag.FactCheckInput{
+		RepoRoot:       fcRoot,
+		CacheRoot:      l.cfg.Root,
+		BaseSHA:        c.BaseSHA,
+		HeadSHA:        c.HeadSHA,
+		ChangedPaths:   changed,
+		CandidateTexts: candidateTexts,
+		CandidateDiff:  candidateDiff,
+	})
 	var readers []postgatereview.Reader
 	if len(cls.Rulebooks) > 0 {
-		in := reviewcheck.ComplianceInput{BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Policies: cls.Rulebooks, VerdictPath: postGateVerdictToken}
+		in := reviewcheck.ComplianceInput{
+			BaseSHA:         c.BaseSHA,
+			HeadSHA:         c.HeadSHA,
+			Policies:        cls.Rulebooks,
+			VerdictPath:     postGateVerdictToken,
+			FactCheckReport: fcReport.Rendered,
+			RulingsRoadmap:  fcReport.RulingsRoadmap,
+		}
 		seen := map[string]bool{}
 		for _, m := range cls.Rulebooks {
 			for _, p := range m.Files {
@@ -1137,6 +1166,8 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			BriefInput:         brief,
 			ProgramChanged:     cls.Landing.ProgramChanged,
 			ChangedPaths:       changed,
+			FactCheckReport:    fcReport.Rendered,
+			RulingsRoadmap:     fcReport.RulingsRoadmap,
 			RequestWordsSuffix: reqSuffix,
 		}))
 	}
@@ -1147,12 +1178,16 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			readers = append(readers, postgatereview.PlanReader(reviewcheck.PlanInput{
 				PlanPath: p, PlanText: after[p], TopicPath: topic, TopicText: topicText,
 				OpenQuestions: openQuestionIDs(topicText), VerdictPath: postGateVerdictToken,
+				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
 			}))
 		}
 	}
 	if cls.DesignAudit.Triggered {
 		for _, p := range cls.DesignAudit.Files {
-			readers = append(readers, postgatereview.AuditReader(reviewcheck.AuditInput{DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken}))
+			readers = append(readers, postgatereview.AuditReader(reviewcheck.AuditInput{
+				DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken,
+				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
+			}))
 		}
 	}
 	return readers, nil

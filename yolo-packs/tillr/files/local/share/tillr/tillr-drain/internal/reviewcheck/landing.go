@@ -23,6 +23,9 @@ type LandingInput struct {
 	// ProgramChanged records that a program or test path changed (D-RJ3).
 	ProgramChanged bool
 	ChangedPaths   []string
+	// FactCheckReport and RulingsRoadmap carry deterministic preflight context.
+	FactCheckReport string
+	RulingsRoadmap  string
 	// RequestWordsSuffix, when non-empty, appends the byte-counted saved request words
 	// section at the very end of the brief.
 	RequestWordsSuffix string
@@ -40,11 +43,15 @@ criterion above asks for a test. The loop discards a missing-test finding on suc
 // LandingBrief builds the in-scope landing-review brief: the diff-review brief plus the
 // explicit D-RJ3 exemption, and any saved request words suffix at the very end.
 func LandingBrief(in LandingInput) string {
-	b := diffreview.Brief(in.BriefInput) + exemptRule + "\n"
+	var b strings.Builder
+	b.WriteString(diffreview.Brief(in.BriefInput))
+	b.WriteString(exemptRule)
+	b.WriteByte('\n')
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
 	if in.RequestWordsSuffix != "" {
-		b += in.RequestWordsSuffix
+		b.WriteString(in.RequestWordsSuffix)
 	}
-	return b
+	return b.String()
 }
 
 var exemptExt = map[string]bool{".md": true, ".toml": true, ".json": true, ".yaml": true, ".yml": true, ".txt": true}

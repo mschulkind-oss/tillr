@@ -32,9 +32,11 @@ type ComplianceFile struct{ Path, Content, Diff string }
 type ComplianceInput struct {
 	BaseSHA, HeadSHA string
 	// Policies are every matched rulebook with the files it covers (one run, many policies).
-	Policies    []reviewrules.RulebookMatch
-	Files       []ComplianceFile
-	VerdictPath string
+	Policies        []reviewrules.RulebookMatch
+	Files           []ComplianceFile
+	VerdictPath     string
+	FactCheckReport string
+	RulingsRoadmap  string
 }
 
 const complianceInstructions = `You are the compliance officer for a change before it lands. You did not write
@@ -81,6 +83,7 @@ func ComplianceBrief(in ComplianceInput) string {
 			fmt.Fprintf(&b, "\n#### %s\n\n%s\n", r.ID, strings.TrimSpace(r.Text))
 		}
 	}
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
 	b.WriteString("\n## Changed files\n")
 	remaining := ComplianceMaxTotalBytes
 	for _, f := range in.Files {
@@ -113,6 +116,19 @@ func ComplianceBrief(in ComplianceInput) string {
 			f.Path, in.HeadSHA, contentShown, in.BaseSHA, in.HeadSHA, diffShown)
 	}
 	return b.String()
+}
+
+func appendContextPreflight(b *strings.Builder, factCheckReport, rulingsRoadmap string) {
+	if s := strings.TrimSpace(factCheckReport); s != "" {
+		b.WriteString("\n## Fact-Check Preflight\n\n")
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
+	if s := strings.TrimSpace(rulingsRoadmap); s != "" {
+		b.WriteString("\n## Rulings & Roadmap Digest (`docs:rulings-roadmap`)\n\n")
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
 }
 
 func truncateComplianceText(s string, maxBytes int) (string, bool) {

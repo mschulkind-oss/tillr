@@ -6322,7 +6322,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			l.reportf("loop: comment settlement for %s: %v\n", candidate.ItemID, err)
 		}
 	}
-	if err := l.completeNeedsHelpItem(ctx, candidate.ItemID, run.Record{RunID: candidate.RunID, LaneID: candidate.LaneID}); err != nil {
+	if _, err := l.completeNeedsHelpItem(ctx, candidate.ItemID, run.Record{RunID: candidate.RunID, LaneID: candidate.LaneID}); err != nil {
 		l.reportf("loop: needs_help completion for %s: %v\n", candidate.ItemID, err)
 	}
 	if isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID) {

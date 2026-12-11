@@ -28,6 +28,7 @@ const (
 	LeafBuildContract   = "repo:build-contract"
 	LeafTreeAndPackages = "repo:tree-and-packages"
 	LeafDocsIndex       = "docs:index"
+	LeafRulingsRoadmap  = "docs:rulings-roadmap"
 	LeafIntakeRules     = "seat:intake-rules"
 	LeafOpenDefects     = "ops:open-defects"
 )
@@ -56,6 +57,7 @@ func DeterministicLeafIDs() []string {
 		LeafBuildContract,
 		LeafTreeAndPackages,
 		LeafDocsIndex,
+		LeafRulingsRoadmap,
 		LeafIntakeRules,
 		LeafOpenDefects,
 	}
@@ -74,6 +76,8 @@ func BuildDeterministicLeaf(ctx context.Context, nodeID string, opts LeafOptions
 		return BuildRepoTreeAndPackages(ctx, opts.RepoRoot, opts.BaseSHA)
 	case LeafDocsIndex:
 		return BuildDocsIndex(ctx, opts.RepoRoot, opts.BaseSHA)
+	case LeafRulingsRoadmap:
+		return BuildDocsRulingsRoadmap(ctx, opts.RepoRoot, opts.BaseSHA)
 	case LeafIntakeRules:
 		return BuildSeatIntakeRules(ctx, opts.RepoRoot, opts.BaseSHA)
 	case LeafOpenDefects:
@@ -654,6 +658,103 @@ func BuildDocsIndex(ctx context.Context, repoRoot, baseSHA string) (Snapshot, er
 	}
 
 	return makeLeafSnapshot(LeafDocsIndex, baseSHA, watchPaths, b.String()), nil
+}
+
+// BuildDocsRulingsRoadmap builds the `docs:rulings-roadmap` deterministic leaf: a compact
+// digest of settled operating rulings, landing principles, and roadmap priority order.
+func BuildDocsRulingsRoadmap(_ context.Context, repoRoot, baseSHA string) (Snapshot, error) {
+	if strings.TrimSpace(repoRoot) == "" {
+		return Snapshot{}, errors.New("contextdag: repo_root is required")
+	}
+	watchPaths := []string{
+		"docs/reference/operating-rulings.md",
+		"docs/design/landing-principles.md",
+		"docs/tillr/roadmap.md",
+		"docs/roadmap.md",
+	}
+
+	var b strings.Builder
+	b.WriteString("# docs:rulings-roadmap\n\n")
+
+	wroteAny := false
+	rulingsPath := filepath.Join(repoRoot, "docs", "reference", "operating-rulings.md")
+	if data, err := os.ReadFile(rulingsPath); err == nil {
+		toc := extractHeadings(string(data), 2, 3)
+		if len(toc) > 0 {
+			wroteAny = true
+			b.WriteString("## Operating Rulings (`docs/reference/operating-rulings.md`)\n")
+			for _, h := range toc {
+				fmt.Fprintf(&b, "- %s\n", h)
+			}
+		}
+	}
+
+	principlesPath := filepath.Join(repoRoot, "docs", "design", "landing-principles.md")
+	if data, err := os.ReadFile(principlesPath); err == nil {
+		toc := extractHeadings(string(data), 2, 2)
+		if len(toc) > 0 {
+			wroteAny = true
+			if b.Len() > len("# docs:rulings-roadmap\n\n") {
+				b.WriteByte('\n')
+			}
+			b.WriteString("## Landing Principles (`docs/design/landing-principles.md`)\n")
+			for _, h := range toc {
+				fmt.Fprintf(&b, "- %s\n", h)
+			}
+		}
+	}
+
+	for _, rel := range []string{"docs/tillr/roadmap.md", "docs/roadmap.md"} {
+		roadmapPath := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		if data, err := os.ReadFile(roadmapPath); err == nil {
+			summary := extractRoadmapPrioritySummary(string(data))
+			toc := extractHeadings(string(data), 2, 2)
+			if len(summary) > 0 || len(toc) > 0 {
+				wroteAny = true
+				if b.Len() > len("# docs:rulings-roadmap\n\n") {
+					b.WriteByte('\n')
+				}
+				fmt.Fprintf(&b, "## Roadmap (`%s`)\n", rel)
+				for _, line := range summary {
+					fmt.Fprintf(&b, "- %s\n", line)
+				}
+				for _, h := range toc {
+					fmt.Fprintf(&b, "- heading: %s\n", h)
+				}
+			}
+			break
+		}
+	}
+
+	if !wroteAny {
+		b.WriteString("- no rulings or roadmap files found\n")
+	}
+
+	return makeLeafSnapshot(LeafRulingsRoadmap, baseSHA, watchPaths, b.String()), nil
+}
+
+// LoadOrBuildRulingsRoadmap returns the `docs:rulings-roadmap` digest, reading from
+// cacheRoot's Tier-2 store when fresh at headSHA and otherwise building from repoRoot.
+func LoadOrBuildRulingsRoadmap(ctx context.Context, cacheRoot, repoRoot, headSHA string) (Snapshot, error) {
+	if strings.TrimSpace(repoRoot) == "" {
+		repoRoot = cacheRoot
+	}
+	if strings.TrimSpace(cacheRoot) != "" && strings.TrimSpace(headSHA) != "" {
+		st := NewStore(cacheRoot)
+		if snap, ok, err := st.Get(LeafRulingsRoadmap, ""); err == nil && ok {
+			if stale, sErr := st.CheckStaleness(ctx, snap, headSHA); sErr == nil && !stale.Stale {
+				return snap, nil
+			}
+		}
+	}
+	snap, err := BuildDocsRulingsRoadmap(ctx, repoRoot, headSHA)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if strings.TrimSpace(cacheRoot) != "" && strings.TrimSpace(headSHA) != "" {
+		_, _ = NewStore(cacheRoot).Put(snap)
+	}
+	return snap, nil
 }
 
 type docMetadata struct {
