@@ -682,6 +682,11 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 			if keep {
 				continue
 			}
+			// The proof event exempts this quiet cancellation from the
+			// resolved-elsewhere-after-run alert, even when an earlier run was allocated.
+			if err := appendEffect(tx, FixerProvedKind, c.id, fixerProof{FixerItem: c.id, Green: c.commit, ProvedAt: at.Format("2006-01-02T15:04:05.000Z")}, at); err != nil {
+				return err
+			}
 			if _, err := item.SetStateWithReceipt(ctx, tx, c.id, StateResolvedElsewhere, at, item.MoveReceipt{
 				Reason:      c.reason,
 				By:          Utility,

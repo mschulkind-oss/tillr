@@ -49,6 +49,14 @@ func TestStaleFixerAutoCancelOnGreenAdvance(t *testing.T) {
 	if got := fixerState(t, f, queuedFixer); got != StateResolvedElsewhere {
 		t.Fatalf("stale queued fixer state = %s, want %s", got, StateResolvedElsewhere)
 	}
+	// The quiet cancellation records the proof event that exempts it from the
+	// resolved-elsewhere-after-run alert.
+	if n := countStoreEvents(t, f.storePath, FixerProvedKind, queuedFixer); n != 1 {
+		t.Fatalf("%s events for cancelled fixer = %d, want 1", FixerProvedKind, n)
+	}
+	if n := countStoreEvents(t, f.storePath, FixerProvedKind, blockedFixer); n != 0 {
+		t.Fatalf("%s events for blocked fixer = %d, want 0", FixerProvedKind, n)
+	}
 	if got := fixerState(t, f, blockedFixer); got != StateBlocked {
 		t.Fatalf("blocked fixer state = %s, want %s (only queued fixers auto-cancel)", got, StateBlocked)
 	}
