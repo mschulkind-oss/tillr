@@ -12,6 +12,7 @@ import (
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -73,6 +74,19 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	if partErr != nil {
 		return Retry{}, readFailure(partErr)
 	}
+	var livePIDs map[string]bool
+	loadLivePIDs := func() (map[string]bool, error) {
+		if livePIDs != nil || req.StorePath == "" {
+			return livePIDs, nil
+		}
+		m, err := liveRunIDs(req.StorePath)
+		if err != nil {
+			return nil, err
+		}
+		livePIDs = m
+		return livePIDs, nil
+	}
+
 	switch part.Of(req.ItemID) {
 	case statepartition.BucketTerminal:
 		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
@@ -95,26 +109,36 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	case statepartition.BucketActive:
 		// Allow retrying a reclaimed/cut-off evaluator run when the operator explicitly
-		// acknowledges unjudged, or a run held on run-release-failed whose release-run
-		// hook just succeeded; reject only when another live run is active.
+		// acknowledges unjudged, a run held on run-release-failed whose release-run
+		// hook just succeeded, or an orphaned run with no live OS worker process;
+		// reject only when a live OS worker process is still running.
 		if req.Acknowledge != RetryAckUnjudged {
 			faults, fErr := ReadItemFaults(tx.Reader())
 			if fErr != nil || faults[req.ItemID].Reason != ReasonRunReleaseFailed {
-				return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+				live, liveErr := itemHasLiveOSWorker(tx.Reader(), req.StorePath, req.ItemID, loadLivePIDs)
+				if liveErr != nil {
+					return Retry{}, readFailure(liveErr)
+				}
+				if live {
+					return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+				}
 			}
 		}
 	}
 
 	var (
-		runItemID sql.NullString
-		rec       run.Record
-		exitCode  sql.NullInt64
-		refs      string
+		runItemID   sql.NullString
+		rec         run.Record
+		exitCode    sql.NullInt64
+		refs        string
+		startedAtMS int64
+		runnerPID   int
+		runnerStart string
 	)
 	if err := tx.QueryRow(
-		`SELECT item_id, run_id, backend, state, COALESCE(end_cause, ''), exit_code, artifact_refs
+		`SELECT item_id, run_id, COALESCE(lane_id, ''), backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, artifact_refs, COALESCE(started_at, 0), COALESCE(runner_pid, 0), COALESCE(runner_start, '')
 		   FROM runs WHERE run_id = ?`, req.RunID,
-	).Scan(&runItemID, &rec.RunID, &rec.Backend, &rec.State, &rec.EndCause, &exitCode, &refs); err != nil {
+	).Scan(&runItemID, &rec.RunID, &rec.LaneID, &rec.Backend, &rec.Seat, &rec.Workflow, &rec.Node, &rec.State, &rec.EndCause, &exitCode, &refs, &startedAtMS, &runnerPID, &runnerStart); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			faults, err := ReadItemFaults(tx.Reader())
 			if err != nil {
@@ -155,8 +179,25 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 		return Retry{}, Usagef("run %q belongs to no item at all, not %q. %s", req.RunID, req.ItemID, latestRunCommand(tx.Reader(), req.ItemID))
 	}
+	orphanedSettled := false
 	if !terminalRunStates[rec.State] {
-		return Retry{}, Usagef("run %q is %q: a retry supersedes a finished run. %s", req.RunID, rec.State, noRetryCommand("the loop moves: the run ends first, and a retry is accepted then"))
+		if rec.State == run.StateRunning && req.StorePath != "" {
+			live, liveErr := runHasLiveOSWorker(req.RunID, runnerPID, runnerStart, loadLivePIDs)
+			if liveErr != nil {
+				return Retry{}, readFailure(liveErr)
+			}
+			if live {
+				return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+			}
+			if err := settleOrphanedRunForRetry(ctx, tx, req.ItemID, rec, startedAtMS, runnerPID, runnerStart, at); err != nil {
+				return Retry{}, Internalf("settling orphaned run %q for %q: %v", req.RunID, req.ItemID, err)
+			}
+			rec.State = run.StateTimedOut
+			rec.EndCause = run.EndLeaseReclaimed
+			orphanedSettled = true
+		} else {
+			return Retry{}, Usagef("run %q is %q: a retry supersedes a finished run. %s", req.RunID, rec.State, noRetryCommand("the loop moves: the run ends first, and a retry is accepted then"))
+		}
 	}
 	faults, err := ReadItemFaults(tx.Reader())
 	if err != nil {
@@ -265,7 +306,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	// once a `gate.verdict` exists the gate's word is the one a retry follows (design
 	// D-RW2). Without the guard both branches demand an acknowledgment and neither accepts
 	// the other's.
-	if !judged && class == AttemptUnjudged && req.Acknowledge != RetryAckUnjudged && triage.Reason != ReasonRunReleaseFailed {
+	if !judged && class == AttemptUnjudged && req.Acknowledge != RetryAckUnjudged && triage.Reason != ReasonRunReleaseFailed && !orphanedSettled {
 		return Retry{}, Usagef("run %q was cut short by a wall: an unjudged run is inspected, not retried. An operator who has inspected the tree acknowledges it: %s", req.RunID, retryCommand(req.ItemID, req.RunID, RetryAckUnjudged))
 	}
 
@@ -314,8 +355,12 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 			return Retry{}, Internalf("recording the retry for %q: %v", req.ItemID, err)
 		}
 	}
-	if req.Acknowledge != "" {
-		body, err := json.Marshal(retryAckPayload{Acknowledge: req.Acknowledge})
+	ack := req.Acknowledge
+	if ack == "" && orphanedSettled && !judged && class == AttemptUnjudged {
+		ack = RetryAckUnjudged
+	}
+	if ack != "" {
+		body, err := json.Marshal(retryAckPayload{Acknowledge: ack})
 		if err != nil {
 			return Retry{}, Internalf("encoding the retry acknowledgment for %q: %v", req.ItemID, err)
 		}
@@ -644,4 +689,118 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		}
 	}
 	return regate, nil
+}
+
+func itemHasLiveOSWorker(r *store.Reader, storePath, itemID string, loadLive func() (map[string]bool, error)) (bool, error) {
+	if storePath == "" {
+		return true, nil
+	}
+	live, err := loadLive()
+	if err != nil {
+		return false, err
+	}
+	rows, err := r.Query(
+		`SELECT run_id, COALESCE(runner_pid, 0), COALESCE(runner_start, '')
+		   FROM runs WHERE item_id = ? AND state NOT IN (?, ?, ?)`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	)
+	if err != nil {
+		return false, err
+	}
+	type activeRun struct {
+		runID       string
+		runnerPID   int
+		runnerStart string
+	}
+	var active []activeRun
+	for rows.Next() {
+		var a activeRun
+		if err := rows.Scan(&a.runID, &a.runnerPID, &a.runnerStart); err != nil {
+			rows.Close()
+			return false, err
+		}
+		active = append(active, a)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+
+	for _, a := range active {
+		ok, err := runHasLiveOSWorker(a.runID, a.runnerPID, a.runnerStart, loadLive)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+
+	var hasNodeRuns int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodeRuns); err != nil {
+		return false, err
+	}
+	if hasNodeRuns > 0 {
+		nRows, err := r.Query(`SELECT run_id FROM node_runs WHERE item_id = ? AND outcome = 'running'`, itemID)
+		if err != nil {
+			return false, err
+		}
+		for nRows.Next() {
+			var runID string
+			if err := nRows.Scan(&runID); err != nil {
+				nRows.Close()
+				return false, err
+			}
+			if live[runID] {
+				nRows.Close()
+				return true, nil
+			}
+		}
+		if err := nRows.Err(); err != nil {
+			nRows.Close()
+			return false, err
+		}
+		nRows.Close()
+	}
+	return false, nil
+}
+
+func runHasLiveOSWorker(runID string, runnerPID int, runnerStart string, loadLive func() (map[string]bool, error)) (bool, error) {
+	live, err := loadLive()
+	if err != nil {
+		return false, err
+	}
+	if live[runID] {
+		return true, nil
+	}
+	if runnerPID > 0 && runnerStart != "" {
+		return run.RunnerProcessLive(runnerPID, runnerStart)
+	}
+	return false, nil
+}
+
+func settleOrphanedRunForRetry(ctx context.Context, tx *store.Tx, itemID string, rec run.Record, startedAtMS int64, runnerPID int, runnerStart string, at time.Time) error {
+	var alreadyOrph bool
+	if err := tx.Reader().QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`,
+		loopOrphanedKind, rec.RunID,
+	).Scan(&alreadyOrph); err != nil {
+		return err
+	}
+	_, err := selfheal.ReapDeadOrphanedRunsTx(ctx, tx, at, []selfheal.DeadOrphanedRun{{
+		RunID:       rec.RunID,
+		ItemID:      itemID,
+		LaneID:      rec.LaneID,
+		Backend:     rec.Backend,
+		Seat:        rec.Seat,
+		Workflow:    rec.Workflow,
+		Node:        rec.Node,
+		StartedAtMS: startedAtMS,
+		RunnerPID:   runnerPID,
+		RunnerStart: runnerStart,
+		Evidence:    "superseded by retry with no live OS worker process",
+		AlreadyOrph: alreadyOrph,
+	}}, nil)
+	return err
 }

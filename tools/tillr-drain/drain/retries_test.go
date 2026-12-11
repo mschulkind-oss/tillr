@@ -2,11 +2,15 @@ package drain
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -121,5 +125,202 @@ func TestAuthorizeRetryBudgetExhaustedRequiresUnjudgedAck(t *testing.T) {
 			At:          l.cfg.Now(),
 		})
 		return err
+	})
+}
+
+func TestAuthorizeRetrySupersedesOrphanedRunWithNoLivePID(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name           string
+		zeroByteRecord bool
+		ack            string
+	}{
+		{name: "zero-byte run.record.json without ack", zeroByteRecord: true},
+		{name: "missing run.record.json with unjudged ack", zeroByteRecord: false, ack: RetryAckUnjudged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, id := provenanceFixture(t, true, "build the thing")
+			runID := "run-orphan-1"
+			laneID := "lane-1"
+			runDir := RunDir(f.root, runID)
+			if err := os.MkdirAll(filepath.Join(runDir, "artifacts"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.zeroByteRecord {
+				if err := os.WriteFile(filepath.Join(runDir, RunRecordFile), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(runDir, "artifacts", "verdict"), []byte(`{"verdict":"pass"}`+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(
+					`INSERT INTO runs(run_id, item_id, lane_id, backend, seat, workflow, node, state, started_at, finished_at, artifact_refs)
+					 VALUES(?, ?, ?, 'fixture', 'build', 'work', 'verify', ?, ?, 0, '[]')`,
+					runID, id, laneID, run.StateRunning, l.cfg.Now().UnixMilli(),
+				); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(
+					`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES(?, ?, ?, ?, NULL)
+					 ON CONFLICT(lane_id) DO UPDATE SET state = excluded.state, retention_state = excluded.retention_state, run_id = excluded.run_id`,
+					laneID, run.LaneStateLeased, run.LaneRetentionLeased, runID,
+				); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(
+					`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome)
+					 VALUES(?, 1, 'verify', ?, 'running')
+					 ON CONFLICT(run_id) DO UPDATE SET outcome = 'running'`,
+					id, runID,
+				); err != nil {
+					return err
+				}
+				return appendEffect(tx, loopOrphanedKind, runID, struct{}{}, l.cfg.Now())
+			})
+
+			var got Retry
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				var err error
+				got, err = AuthorizeRetry(ctx, tx, RetryRequest{
+					StorePath:   f.storePath,
+					ItemID:      id,
+					RunID:       runID,
+					By:          "operator",
+					Why:         "supersede orphaned run",
+					Acknowledge: tc.ack,
+					At:          l.cfg.Now(),
+				})
+				return err
+			})
+			if got.SupersedesRunID != runID {
+				t.Fatalf("SupersedesRunID = %q, want %q", got.SupersedesRunID, runID)
+			}
+
+			var runState, endCause, nodeOutcome, retrySupersedes string
+			var part statepartition.Partition
+			fixtureRead(t, f, func(r *store.Reader) error {
+				if err := r.QueryRow(
+					`SELECT state, COALESCE(end_cause, '') FROM runs WHERE run_id = ?`,
+					runID,
+				).Scan(&runState, &endCause); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id = ?`, runID).Scan(&nodeOutcome); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT supersedes_run_id FROM retries WHERE item_id = ?`, id).Scan(&retrySupersedes); err != nil {
+					return err
+				}
+				var pErr error
+				part, pErr = statepartition.PartitionSnapshotForItems(r, []string{id})
+				return pErr
+			})
+			if runState != run.StateTimedOut || endCause != run.EndLeaseReclaimed {
+				t.Fatalf("runs row = (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
+			}
+			if nodeOutcome != "interrupted" {
+				t.Fatalf("node_runs.outcome = %q, want %q", nodeOutcome, "interrupted")
+			}
+			if retrySupersedes != runID {
+				t.Fatalf("retries.supersedes_run_id = %q, want %q", retrySupersedes, runID)
+			}
+			if holder := laneHolder(t, f, laneID); holder != "" {
+				t.Fatalf("lane %s still leased to %q after retry", laneID, holder)
+			}
+			if b := part.Of(id); b == statepartition.BucketActive {
+				t.Fatalf("item %q partition bucket = %q, want non-active", id, b)
+			}
+		})
+	}
+}
+
+func TestAuthorizeRetryRefusesWhenLiveOSWorkerRunning(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("live runner_pid on runs row", func(t *testing.T) {
+		f, l, id := provenanceFixture(t, true, "build the thing")
+		runID := "run-live-pid"
+		selfPID := os.Getpid()
+		selfStart, err := run.ProcessStart(selfPID)
+		if err != nil || selfStart == "" {
+			t.Fatalf("ProcessStart(%d) = %q, %v", selfPID, selfStart, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start)
+				 VALUES(?, ?, 'lane-1', 'fixture', ?, ?, 0, ?, ?)`,
+				runID, id, run.StateRunning, l.cfg.Now().UnixMilli(), selfPID, selfStart,
+			)
+			return err
+		})
+
+		var retryErr error
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, retryErr = AuthorizeRetry(ctx, tx, RetryRequest{
+				StorePath: f.storePath,
+				ItemID:    id,
+				RunID:     runID,
+				By:        "operator",
+				Why:       "should refuse live pid",
+				At:        l.cfg.Now(),
+			})
+			return nil
+		})
+		want := `has an active running attempt; wait for it to settle before retrying`
+		if retryErr == nil || !strings.Contains(retryErr.Error(), want) {
+			t.Fatalf("AuthorizeRetry err = %v, want %q", retryErr, want)
+		}
+	})
+
+	t.Run("live worker process in proc", func(t *testing.T) {
+		f, l, id := provenanceFixture(t, true, "build the thing")
+		runID := "run-live-proc"
+		resolvedStore, err := processStoreIdentity(f.storePath)
+		if err != nil {
+			t.Fatalf("processStoreIdentity: %v", err)
+		}
+		cmd := exec.Command("sleep", "60")
+		cmd.Env = append(os.Environ(),
+			"TILLR_RUN_ID="+runID,
+			"TILLR_LOOP_STORE="+resolvedStore,
+		)
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start marked process: %v", err)
+		}
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		})
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at)
+				 VALUES(?, ?, 'lane-1', 'fixture', ?, ?, 0)`,
+				runID, id, run.StateRunning, l.cfg.Now().UnixMilli(),
+			)
+			return err
+		})
+
+		var retryErr error
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, retryErr = AuthorizeRetry(ctx, tx, RetryRequest{
+				StorePath: f.storePath,
+				ItemID:    id,
+				RunID:     runID,
+				By:        "operator",
+				Why:       "should refuse live worker",
+				At:        l.cfg.Now(),
+			})
+			return nil
+		})
+		want := `has an active running attempt; wait for it to settle before retrying`
+		if retryErr == nil || !strings.Contains(retryErr.Error(), want) {
+			t.Fatalf("AuthorizeRetry err = %v, want %q", retryErr, want)
+		}
 	})
 }
