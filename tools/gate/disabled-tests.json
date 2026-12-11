@@ -112,6 +112,11 @@
       "failed_on": "2b77036c5aa05814e8ac783dc3fc568343cba865"
     },
     {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestWaitForKeeperPIDFileFailsFastOnImmediateExit/loop_stub_exits_immediately_without_writing_pid",
+      "source": "trunk-proof",
+      "failed_on": "4342da59559d247786eabd964cd28937ad034100"
+    },
+    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain:TestContractNameSets",
       "source": "trunk-proof",
       "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
