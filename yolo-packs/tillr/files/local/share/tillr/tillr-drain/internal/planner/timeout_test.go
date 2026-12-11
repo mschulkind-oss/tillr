@@ -26,19 +26,19 @@ func TestResolveStageTimeoutMS(t *testing.T) {
 	if got := planner.ResolveStageTimeoutMS(buildStage, 300000, planner.DefaultNodeTimeoutMS); got != 300000 {
 		t.Fatalf("explicit policy timeout = %d, want 300000", got)
 	}
-	if got := planner.ResolveStageTimeoutMS(buildStage, 0, planner.DefaultNodeTimeoutMS); got != 900000 {
-		t.Fatalf("build default timeout = %d, want 900000", got)
+	if got := planner.ResolveStageTimeoutMS(buildStage, 0, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("build default timeout = %d, want %d", got, planner.DefaultNodeTimeoutMS)
 	}
-	if got := planner.ResolveStageTimeoutMS(designStage, 0, planner.DefaultNodeTimeoutMS); got != 900000 {
-		t.Fatalf("design default timeout = %d, want 900000", got)
+	if got := planner.ResolveStageTimeoutMS(designStage, 0, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("design default timeout = %d, want %d", got, planner.DefaultNodeTimeoutMS)
 	}
 	for _, seat := range []string{"verify", "review", "docs", "plan"} {
 		evalStage := workflow.WorkflowStage{ID: seat, Seat: seat}
-		if got := planner.ResolveStageTimeoutMS(evalStage, 0, planner.DefaultNodeTimeoutMS); got != 900000 {
-			t.Fatalf("%s default timeout = %d, want 900000", seat, got)
+		if got := planner.ResolveStageTimeoutMS(evalStage, 0, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+			t.Fatalf("%s default timeout = %d, want %d", seat, got, planner.DefaultNodeTimeoutMS)
 		}
-		if got := planner.ResolveStageTimeoutMS(evalStage, 4800000, planner.DefaultNodeTimeoutMS); got != 900000 {
-			t.Fatalf("%s 80m policy timeout = %d, want tightened ceiling 900000", seat, got)
+		if got := planner.ResolveStageTimeoutMS(evalStage, 4800000, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+			t.Fatalf("%s 80m policy timeout = %d, want tightened ceiling %d", seat, got, planner.DefaultNodeTimeoutMS)
 		}
 		if got := planner.ResolveStageTimeoutMS(evalStage, 300000, planner.DefaultNodeTimeoutMS); got != 300000 {
 			t.Fatalf("%s stricter 5m policy timeout = %d, want 300000", seat, got)
@@ -97,14 +97,14 @@ func TestResolveStageTimeoutMSClassifyFiniteDefault(t *testing.T) {
 	if got := planner.ResolveStageTimeoutMS(explicitClassifyStage, 300000, planner.DefaultNodeTimeoutMS); got != 180000 {
 		t.Fatalf("explicit classify stage timeout = %d, want 180000", got)
 	}
-	if got := planner.ResolveStageTimeoutMS(classifyStage, 0, planner.DefaultNodeTimeoutMS); got != 900000 {
-		t.Fatalf("classify default timeout = %d, want 900000", got)
+	if got := planner.ResolveStageTimeoutMS(classifyStage, 0, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("classify default timeout = %d, want %d", got, planner.DefaultNodeTimeoutMS)
 	}
-	if got := planner.ResolveStageTimeoutMS(classifyStage, 0, 0); got != 900000 {
-		t.Fatalf("classify timeout with defaultNodeTimeoutMS=0 = %d, want finite fallback 900000", got)
+	if got := planner.ResolveStageTimeoutMS(classifyStage, 0, 0); got != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("classify timeout with defaultNodeTimeoutMS=0 = %d, want finite fallback %d", got, planner.DefaultNodeTimeoutMS)
 	}
-	if got := planner.ResolveStageTimeoutMS(classifyStage, 4800000, planner.DefaultNodeTimeoutMS); got != 900000 {
-		t.Fatalf("classify 80m policy timeout = %d, want tightened ceiling 900000", got)
+	if got := planner.ResolveStageTimeoutMS(classifyStage, 4800000, planner.DefaultNodeTimeoutMS); got != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("classify 80m policy timeout = %d, want tightened ceiling %d", got, planner.DefaultNodeTimeoutMS)
 	}
 	if got := planner.ResolveStageTimeoutMS(classifyStage, 300000, planner.DefaultNodeTimeoutMS); got != 300000 {
 		t.Fatalf("classify stricter 5m policy timeout = %d, want 300000", got)

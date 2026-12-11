@@ -29,10 +29,10 @@ const (
 	CandidateDiscardedKind = "drain.candidate-discarded"
 	CandidateGatedKind     = "drain.gated"
 	JudgeLandedKind        = "drain.judge.landed"
-	// DefaultNodeTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
+	// DefaultNodeTimeoutMS is the default 45-minute wall timeout (2,700,000 ms) applied to
 	// workflow nodes when no explicit stage or policy timeout is set, ensuring every run
 	// holds a finite lease expiry rather than an unbounded lease.
-	DefaultNodeTimeoutMS = 15 * 60 * 1000
+	DefaultNodeTimeoutMS = 45 * 60 * 1000
 	// DefaultClassifyTimeoutMS is the default 15-minute wall timeout (900,000 ms) applied to
 	// classify stages when no stricter stage or policy timeout is set, ensuring classify runs
 	// always hold a finite lease expiry rather than an unbounded lease.

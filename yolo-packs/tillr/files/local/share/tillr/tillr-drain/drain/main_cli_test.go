@@ -44,12 +44,12 @@ func TestPlanDispatchesAQueuedItemOntoAnAvailableLane(t *testing.T) {
 	}
 	// The command is the policy's backend composed for the adapter: the program, the
 	// backend it must be told to be, the model id staging supplies, the effort, and the
-	// effective stage wall (single-worker@v1 sets a 15-minute / 900s node timeout).
-	wantCommand := []string{"/bin/true", "--backend", "fixture", "--model", "fixture-model", "--effort", "low", "--timeout", "900"}
+	// effective stage wall (single-worker@v1 sets a 45-minute / 2700s node timeout).
+	wantCommand := []string{"/bin/true", "--backend", "fixture", "--model", "fixture-model", "--effort", "low", "--timeout", "2700"}
 	if strings.Join(request.Command, " ") != strings.Join(wantCommand, " ") {
 		t.Fatalf("the request's command is %v, want %v", request.Command, wantCommand)
 	}
-	if request.WorkingDir != drain.WorktreeDir || request.TimeoutMS != 900000 || request.EnvRefs == nil {
+	if request.WorkingDir != drain.WorktreeDir || request.TimeoutMS != drain.DefaultNodeTimeoutMS || request.EnvRefs == nil {
 		t.Fatalf("the request's working_dir %q / timeout_ms %d / env_refs %v are not the defaults",
 			request.WorkingDir, request.TimeoutMS, request.EnvRefs)
 	}
