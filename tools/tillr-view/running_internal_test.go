@@ -1176,3 +1176,131 @@ func TestRunningHeaderShowsActiveVsConfiguredLanes(t *testing.T) {
 		}
 	})
 }
+
+func TestRunningWorkerPIDLivenessAndStageWedge(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawOwner, _ := json.Marshal(here)
+	selfPID := os.Getpid()
+	selfStart, err := presence.ProcessStart(selfPID)
+	if err != nil || selfStart == "" {
+		t.Fatalf("ProcessStart(%d) = %q, %v", selfPID, selfStart, err)
+	}
+
+	nowMS := h.now.UnixMilli()
+	// Keep the loop session active so the open runs remain in Active (the wedged-drain case).
+	if _, err := db.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, ended_at)
+		VALUES ('sess-live', ?, ?, ?, ?, NULL)`,
+		nowMS-30_000, nowMS-500, nowMS+60_000, string(rawOwner)); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a second leased run with a live worker PID and a third with a dead/recycled PID.
+	if _, err := db.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES
+		('lane-3', 'leased', 'run-live-pid', ?),
+		('lane-4', 'leased', 'run-dead-pid', ?)`,
+		nowMS+120_000, nowMS+120_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+		('run-live-pid', 'item-live', 'lane-3', 'pi', 'running', ?, 0, ?, ?),
+		('run-dead-pid', 'item-done', 'lane-4', 'pi', 'running', ?, 0, ?, '999999999-recycled')`,
+		nowMS-20_000, selfPID, selfStart,
+		nowMS-40_000, selfPID); err != nil {
+		t.Fatal(err)
+	}
+	// Mark run-live (which has no runs row / no live PID) as stuck in step=stage in pipeline.jsonl.
+	stageDir := filepath.Join(h.loopDir, "run-live")
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stageDir, "pipeline.jsonl"),
+		[]byte(fmt.Sprintf(`{"step":"stage","started_at_ms":%d,"finished_at_ms":null}`+"\n", nowMS-65_000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Mark run-live-pid as having finished stage (not stuck in step=stage).
+	liveDir := filepath.Join(h.loopDir, "run-live-pid")
+	if err := os.MkdirAll(liveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(liveDir, "pipeline.jsonl"),
+		[]byte(fmt.Sprintf(`{"step":"stage","started_at_ms":%d,"finished_at_ms":%d}`+"\n", nowMS-20_000, nowMS-19_000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, code := runningFace([]string{
+		"--store", h.store,
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	})
+	if code != record.ExitOK {
+		t.Fatalf("running --json exited %d, want 0", code)
+	}
+	var payload runningPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("unmarshal runningPayload: %v", err)
+	}
+	byID := map[string]runningRun{}
+	for _, r := range payload.Active {
+		byID[r.RunID] = r
+	}
+	unspawned, ok := byID["run-live"]
+	if !ok {
+		t.Fatalf("run-live missing from Active: %+v", payload.Active)
+	}
+	if unspawned.WorkerPID != nil || unspawned.WorkerLive {
+		t.Fatalf("run-live worker = (pid=%v, live=%v), want (nil, false)", unspawned.WorkerPID, unspawned.WorkerLive)
+	}
+	if unspawned.Step != "stage" {
+		t.Fatalf("run-live step = %q, want stage", unspawned.Step)
+	}
+
+	liveRun, ok := byID["run-live-pid"]
+	if !ok {
+		t.Fatalf("run-live-pid missing from Active: %+v", payload.Active)
+	}
+	if liveRun.WorkerPID == nil || *liveRun.WorkerPID != selfPID || !liveRun.WorkerLive {
+		t.Fatalf("run-live-pid worker = (pid=%v, live=%v), want (%d, true)", liveRun.WorkerPID, liveRun.WorkerLive, selfPID)
+	}
+	if liveRun.Step != "" {
+		t.Fatalf("run-live-pid step = %q, want empty after stage finished", liveRun.Step)
+	}
+
+	orphanedByID := map[string]runningRun{}
+	for _, r := range payload.Orphaned {
+		orphanedByID[r.RunID] = r
+	}
+	deadRun, ok := orphanedByID["run-dead-pid"]
+	if !ok {
+		t.Fatalf("run-dead-pid missing from Orphaned: %+v", payload.Orphaned)
+	}
+	if deadRun.WorkerPID == nil || *deadRun.WorkerPID != selfPID || deadRun.WorkerLive {
+		t.Fatalf("run-dead-pid worker = (pid=%v, live=%v), want (%d, false)", deadRun.WorkerPID, deadRun.WorkerLive, selfPID)
+	}
+
+	var out bytes.Buffer
+	renderRunning(&out, payload)
+	text := out.String()
+	for _, want := range []string{
+		"WORKER",
+		"STEP",
+		"pid=- dead",
+		"step=stage",
+		fmt.Sprintf("pid=%d live", selfPID),
+		fmt.Sprintf("pid=%d dead", selfPID),
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rendered running output missing %q:\n%s", want, text)
+		}
+	}
+}

@@ -66,6 +66,7 @@ symbol ownercriteria ReadOwnerCriteriaForItems
 symbol patchmoves Pending
 symbol presence DeadRuns
 symbol presence Owner
+symbol presence ProcessStart
 symbol presence SessionOwnerGone
 symbol preserved EndedWorkSaved
 symbol preserved Kind

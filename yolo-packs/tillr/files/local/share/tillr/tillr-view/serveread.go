@@ -166,6 +166,8 @@ type storeRun struct {
 	EventSeq       int64
 	UsageTokens    *int64
 	CostUSD        *float64
+	RunnerPID      *int
+	RunnerStart    string
 }
 
 // storeCandidate is one row of candidates.
@@ -1353,10 +1355,10 @@ func isLiveRunState(state string) bool {
 	return state == "staged" || state == "running" || state == "stopping"
 }
 
-const runsSelectColumns = `run_id, COALESCE(item_id, ''), lane_id, backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, started_at, finished_at, usage_tokens, usage_cost_usd, event_seq`
+const runsSelectColumns = `run_id, COALESCE(item_id, ''), lane_id, backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, started_at, finished_at, usage_tokens, usage_cost_usd, event_seq, runner_pid, COALESCE(runner_start, '')`
 
 // queryRuns runs a `runs` SELECT and projects any absent schema-migration columns
-// (seat, workflow, node, end_cause, usage_tokens, usage_cost_usd) as empty/NULL so read-only opens
+// (seat, workflow, node, end_cause, usage_tokens, usage_cost_usd, runner_pid, runner_start) as empty/NULL so read-only opens
 // against pre-change stores succeed without migrating.
 func queryRuns(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
 	rows, err := r.Query(query, args...)
@@ -1374,6 +1376,10 @@ func queryRuns(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
 			query = strings.Replace(query, "usage_tokens", "NULL", 1)
 		case strings.Contains(err.Error(), "no such column: usage_cost_usd"):
 			query = strings.Replace(query, "usage_cost_usd", "NULL", 1)
+		case strings.Contains(err.Error(), "no such column: runner_pid"):
+			query = strings.Replace(query, "runner_pid", "NULL", 1)
+		case strings.Contains(err.Error(), "no such column: runner_start"):
+			query = strings.Replace(query, "COALESCE(runner_start, '')", "''", 1)
 		default:
 			return nil, err
 		}
@@ -1560,10 +1566,10 @@ type rowScanner interface {
 
 func scanRun(sc rowScanner) (storeRun, error) {
 	var run storeRun
-	var exitCode, tokens sql.NullInt64
+	var exitCode, tokens, runnerPID sql.NullInt64
 	var cost sql.NullFloat64
 	if err := sc.Scan(&run.RunID, &run.ItemID, &run.LaneID, &run.Backend, &run.Seat, &run.Workflow, &run.Node, &run.State, &run.EndCause, &exitCode,
-		&run.StartedAtMS, &run.FinishedAtMS, &tokens, &cost, &run.EventSeq); err != nil {
+		&run.StartedAtMS, &run.FinishedAtMS, &tokens, &cost, &run.EventSeq, &runnerPID, &run.RunnerStart); err != nil {
 		return storeRun{}, err
 	}
 	if exitCode.Valid {
@@ -1577,6 +1583,10 @@ func scanRun(sc rowScanner) (storeRun, error) {
 	if cost.Valid {
 		usd := cost.Float64
 		run.CostUSD = &usd
+	}
+	if runnerPID.Valid && runnerPID.Int64 > 0 {
+		pid := int(runnerPID.Int64)
+		run.RunnerPID = &pid
 	}
 	return run, nil
 }

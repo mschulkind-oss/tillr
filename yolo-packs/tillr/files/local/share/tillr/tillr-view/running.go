@@ -34,6 +34,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -110,6 +111,9 @@ type runningRun struct {
 	LeaseLeftMS   *int64 `json:"lease_left_ms"`
 	LeaseNoExpiry bool   `json:"lease_no_expiry"`
 	LogPath       string `json:"log_path"`
+	WorkerPID     *int   `json:"worker_pid"`
+	WorkerLive    bool   `json:"worker_live"`
+	Step          string `json:"step,omitempty"`
 	// Spend is what the run's own stream reports so far: its finished turns, tokens and
 	// cost (liveSpend). The store holds a run's spend only once it has ended.
 	Spend        liveSpend         `json:"spend"`
@@ -359,9 +363,13 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 	if policyRoot := derivePolicyRootFromStore(storePath); policyRoot != "" {
 		out.GatePolicy = readGatePolicySummary(policyRoot, loopDir)
 	}
-	// The live runs' spend and in-run loop recoveries are in their logs, read after the store's transaction.
+	// The live runs' spend, in-run loop recoveries, and open pipeline step are in their logs/files, read after the store's transaction.
 	for i := range out.Active {
 		out.Active[i].Spend, out.Active[i].LoopRecovery = readLiveRunStream(out.Active[i].LogPath)
+		out.Active[i].Step = openPipelineStep(loopDir, out.Active[i].RunID)
+	}
+	for i := range out.Orphaned {
+		out.Orphaned[i].Step = openPipelineStep(loopDir, out.Orphaned[i].RunID)
 	}
 	return out, nil
 }
@@ -493,6 +501,8 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			Node:        live.Node,
 			StartedAtMS: live.StartedAtMS,
 			LogPath:     runLogPath(laneRoot, live.LaneID, live.RunID),
+			WorkerPID:   live.RunnerPID,
+			WorkerLive:  workerProcessLive(live.RunnerPID, live.RunnerStart),
 		}
 		if live.StartedAtMS > 0 {
 			elapsed := now.UnixMilli() - live.StartedAtMS
@@ -712,14 +722,15 @@ func renderRunning(w io.Writer, p runningPayload) {
 	} else {
 		fmt.Fprintf(w, "LIVE RUNS (%d)\n", len(p.Active))
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "LANE\tITEM\t#\tTITLE\tSEAT\tELAPSED\tTURNS\tSPENT\tRECOVERIES\tLEASE LEFT\tLOG")
+		fmt.Fprintln(tw, "LANE\tITEM\t#\tTITLE\tSEAT\tWORKER\tSTEP\tELAPSED\tTURNS\tSPENT\tRECOVERIES\tLEASE LEFT\tLOG")
 		for _, run := range p.Active {
 			lease := leaseLeftText(run.LeaseLeftMS)
 			if run.LeaseNoExpiry {
 				lease = "lease has no expiry"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat),
+				workerText(run.WorkerPID, run.WorkerLive), stepText(run.Step),
 				elapsedText(run.ElapsedMS), turnsText(run.Spend.Turns), costText(run.Spend.CostUSD), loopRecoveryText(run.LoopRecovery), lease, orDash(run.LogPath))
 		}
 		tw.Flush()
@@ -728,10 +739,11 @@ func renderRunning(w io.Writer, p runningPayload) {
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "ORPHANED (%d)\n", len(p.Orphaned))
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "LANE\tITEM\t#\tTITLE\tSEAT\tLOG")
+		fmt.Fprintln(tw, "LANE\tITEM\t#\tTITLE\tSEAT\tWORKER\tSTEP\tLOG")
 		for _, run := range p.Orphaned {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat), orDash(run.LogPath))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat),
+				workerText(run.WorkerPID, run.WorkerLive), stepText(run.Step), orDash(run.LogPath))
 		}
 		tw.Flush()
 	}
@@ -855,6 +867,58 @@ func orDash(value string) string {
 		return "—"
 	}
 	return value
+}
+
+// processStartOf is presence.ProcessStart, a package-level hook so tests can inspect
+// worker PID liveness deterministically.
+var processStartOf = presence.ProcessStart
+
+func workerProcessLive(pid *int, start string) bool {
+	if pid == nil || *pid <= 0 {
+		return false
+	}
+	cur, err := processStartOf(*pid)
+	if err != nil || cur == "" {
+		return false
+	}
+	if start != "" && cur != start {
+		return false
+	}
+	return true
+}
+
+func openPipelineStep(loopDir, runID string) string {
+	if loopDir == "" || runID == "" {
+		return ""
+	}
+	steps, note := readLanePipelineFile(filepath.Join(loopDir, runID, "pipeline.jsonl"), nil)
+	if note != "" || len(steps) == 0 {
+		return ""
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].FinishedAtMS == nil && steps[i].Step != "" {
+			return steps[i].Step
+		}
+	}
+	return ""
+}
+
+func workerText(pid *int, live bool) string {
+	if pid == nil || *pid <= 0 {
+		return "pid=- dead"
+	}
+	state := "dead"
+	if live {
+		state = "live"
+	}
+	return fmt.Sprintf("pid=%d %s", *pid, state)
+}
+
+func stepText(step string) string {
+	if step == "" {
+		return "—"
+	}
+	return "step=" + step
 }
 
 // elapsedText is the viewer's clock reading for a run that has not finished, or the
@@ -1222,6 +1286,8 @@ func orphanedRunForLane(lane storeLane, allocations map[string]allocation, runsB
 		if row.StartedAtMS == 0 {
 			row.StartedAtMS = run.StartedAtMS
 		}
+		row.WorkerPID = run.RunnerPID
+		row.WorkerLive = workerProcessLive(run.RunnerPID, run.RunnerStart)
 	}
 	item := items[row.ItemID]
 	row.Express = isExpressRun(item, row.LaneID, row.ItemID)
