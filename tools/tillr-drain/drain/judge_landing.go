@@ -439,6 +439,39 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 	releaseMode := l.isReleaseMode(claimCtx)
 	releaseUnjudged := releaseMode && l.heavyWatermarkUnjudged(claimCtx)
 
+	var preDirtyHold *dirtyHold
+	var preEligible bool
+	if err := s.ReadTx(claimCtx, func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		work := works[itemID]
+		if isCandidateLandEligible(work, runID) {
+			preEligible = true
+			preDirtyHold = work.DirtyHold
+		}
+		return nil
+	}); err != nil {
+		unlock()
+		return out, err
+	}
+	if !preEligible {
+		unlock()
+		return out, nil
+	}
+	if preDirtyHold != nil {
+		paths, err := preDirtyHold.Paths(claimCtx)
+		if err != nil {
+			unlock()
+			return out, err
+		}
+		if len(paths) > 0 {
+			unlock()
+			return out, nil
+		}
+	}
+
 	out.claimStart = time.Now()
 	err = s.WriteTx(claimCtx, func(tx *store.Tx) error {
 		r := tx.Reader()
@@ -459,11 +492,8 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 				return err
 			}
 		}
-		if work.DirtyHold != nil {
-			paths, err := work.DirtyHold.Paths(claimCtx)
-			if err != nil || len(paths) > 0 {
-				return err
-			}
+		if work.DirtyHold != nil && preDirtyHold == nil {
+			return nil
 		}
 		d := work.Decision
 		available, err := availableRotationLanes(r, []string{d.LaneID})

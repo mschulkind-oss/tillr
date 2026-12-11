@@ -388,3 +388,71 @@ func TestDirtyWaitReopensWhenTheEditStopsConflictingWhileStillDirty(t *testing.T
 		t.Fatalf("base.txt = %q", got)
 	}
 }
+
+func TestClaimCandidateLandChecksDirtyHoldOutsideWriteTx(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	base := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))
+	lane := l.lanePath("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", base)
+	writeForkFile(t, filepath.Join(lane, "base.txt"), "candidate\n")
+	runGit(t, lane, "add", "base.txt")
+	runGit(t, lane, "commit", "-qm", "candidate")
+	head := strings.TrimSpace(runGit(t, lane, "rev-parse", "HEAD"))
+
+	runID := "run-item-a-a1"
+	work := pendingWork{
+		Decision: Decision{
+			ItemID: "item-a",
+			LaneID: "lane-1",
+			RunRequest: &run.Request{
+				RunID:   runID,
+				ItemID:  "item-a",
+				LaneID:  "lane-1",
+				Backend: "fixture",
+			},
+		},
+		Candidate: &Candidate{
+			ItemID:   "item-a",
+			RunID:    runID,
+			LaneID:   "lane-1",
+			Worktree: lane,
+			BaseRef:  TrunkRef,
+			BaseSHA:  base,
+			HeadSHA:  head,
+		},
+		DirtyHold: &dirtyHold{
+			Root: f.root,
+			Candidate: Candidate{
+				ItemID:  "item-a",
+				RunID:   runID,
+				BaseRef: TrunkRef,
+				BaseSHA: base,
+				HeadSHA: head,
+			},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID:        runID,
+			ItemID:       "item-a",
+			LaneID:       "lane-1",
+			Backend:      "fixture",
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			StartedAt:    l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			FinishedAt:   l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, runID, work, l.cfg.Now())
+	})
+
+	claim, err := l.claimCandidateLand(context.Background(), "item-a", runID, l.cfg.Now())
+	if err != nil {
+		t.Fatalf("claimCandidateLand returned error (want no ErrIOUnderWrite): %v", err)
+	}
+	if !claim.claimed {
+		t.Fatalf("claimCandidateLand did not claim clean candidate with DirtyHold")
+	}
+}
