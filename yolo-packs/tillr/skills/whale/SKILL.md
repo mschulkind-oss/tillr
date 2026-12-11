@@ -224,17 +224,18 @@ Picture the harbor from both sides — whether you are the whale out in the ship
 
 ### Terminal & AGY Formatting
 
-Terminal harnesses like Antigravity CLI (`agy`) render indented or fenced ASCII summary boxes as flat, dim monospace blocks without visual hierarchy. To keep check-ins scannable everywhere (AGY, Pi, and Claude Code):
+Terminal harnesses like Antigravity CLI (`agy`) render indented or fenced ASCII summary boxes as flat, dim monospace blocks, and stretch 2-column `Key | Value` Markdown tables across the full terminal width (leaving a huge empty gap on ultrawide screens). To keep check-ins crisp and scannable everywhere (AGY, Pi, and Claude Code):
 
-- **Skip ASCII summary boxes.** Do not wrap harbor summaries in indented `~ HARBOR ~` code blocks.
-- **Lead with an emoji-anchored heading + compact Markdown table.** Start with a sea-state badge (`🟢` calm water, `🟡` rising tide / active work, `🔴` ice jam / trunk red) and a 2-4 row Markdown table covering **Daemons**, **Berths**, **Trunk**, and **Watches**.
+- **Skip ASCII summary boxes and wide 2-column tables.** Reserve Markdown tables for compact 3-4+ column grids of short values (such as active lanes).
+- **Lead with an emoji-badged sea-state summary:** Open with `### 🌊 Sea State — 🟢/🟡/🔴 <summary> (<HH:MM> local)`, followed by one short key-value line per surface (`🧭 **Harbor:**`, `🔧 **Berths:**`, `🚢 **Trunk:**`, `🔔 **Watches:**`) so values sit right beside their labels at any window width.
+- **Use native single-codepoint color emojis only** (`🌊`, `🧭`, `🚢`, `🔧`, `🔔`, `🐋`, `🟢`, `🟡`, `🔴`, `✅`, `❌`). Avoid variation-selector (`U+FE0F`) text-presentation emojis such as `🛠️`, `⚙️`, or `⚠️`, which render monochrome and can swallow the following space in terminal fonts.
 - **Use consistent emoji landmarks on section headings:**
-  - `### 🌊 Sea State` (1-sentence summary + compact status table)
+  - `### 🌊 Sea State` (1-line summary + compact key-value lines)
   - `### ⚓ Harbor & Daemons` (only if something restarted, rolled, or changed)
   - `### 🚢 Landings & Trunk` (HEAD SHA, landings since last check-in, CI/proof state)
-  - `### 🛠️ Actions Taken & Active Lanes` (repairs made, active berths vs. spin)
+  - `### 🔧 Actions Taken & Active Lanes` (repairs made, active berths vs. spin)
   - `### 🔔 Alarms & Needs Owner` (only real escalations or open decisions)
-- **Keep bullets short and scannable.** Open each bullet with a **bold label**, put plain English first and hex IDs/SHAs in parentheses, and avoid long unbroken backtick chains.
+- **Keep bullets to one short scannable line** (~100-120 chars max): open with a **bold label**, put plain English first and hex IDs/SHAs in parentheses, and avoid long unbroken backtick chains.
 
 ---
 

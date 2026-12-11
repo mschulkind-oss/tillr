@@ -49,19 +49,17 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 
 ### 6. Concise Action-First Report
 
-Format the report using emoji-anchored Markdown headings and a compact status table (avoid indented or fenced ASCII summary boxes, which render flat in terminal harnesses like `agy`):
+Format the report using emoji-anchored Markdown headings and compact key-value lines (avoid indented ASCII boxes and wide 2-column tables, which render flat or overly stretched in terminal harnesses like `agy`; stick to native color emojis like `🔧` and avoid `U+FE0F` monochrome emojis):
 
 ```markdown
 ### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (<HH:MM> local)
 
-| Surface | Status |
-| :--- | :--- |
-| **Harbor** | `tillr-drain` loop + keeper live; Observatory `:4318` |
-| **Berths** | `<busy>/<limit>` ordinary, `<express>` express |
-| **Trunk** | `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`) |
-| **Watches** | `tillr-watch` armed · `flapboard watch` armed · check-in timer armed |
+- 🧭 **Harbor:** `tillr-drain` loop + keeper live; Observatory `:4318`
+- 🔧 **Berths:** `<busy>/<limit>` ordinary, `<express>` express
+- 🚢 **Trunk:** `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`)
+- 🔔 **Watches:** `tillr-watch` armed · `flapboard watch` armed · check-in timer armed
 
-### 🛠️ Actions Taken
+### 🔧 Actions Taken
 - **<Action>**: <plain-English result> (`<item-id>`).
 
 ### 🚢 Landings & Priority Queue
