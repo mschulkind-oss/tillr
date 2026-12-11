@@ -234,20 +234,20 @@ func TestPlanTrivialSingleFileRequestFastPathAndClassifyFiniteTimeout(t *testing
 			wantSeat: "build",
 		},
 		{
-			name:          "multi-file request stays on classify with finite 15m lease timeout",
+			name:          "multi-file request stays on classify with finite 45m lease timeout",
 			title:         "fix: update two files",
 			words:         "Update tools/tillr-drain/internal/planner/types.go and tools/tillr-drain/internal/planner/plan.go.\n",
 			category:      "fix",
 			wantSeat:      "classify",
-			wantTimeoutMS: DefaultClassifyTimeoutMS,
+			wantTimeoutMS: DefaultNodeTimeoutMS,
 		},
 		{
-			name:          "generic unanchored request stays on classify with finite 15m lease timeout",
+			name:          "generic unanchored request stays on classify with finite 45m lease timeout",
 			title:         "fix: investigate planner behavior",
 			words:         "Work request.\n",
 			category:      "fix",
 			wantSeat:      "classify",
-			wantTimeoutMS: DefaultClassifyTimeoutMS,
+			wantTimeoutMS: DefaultNodeTimeoutMS,
 		},
 		{
 			name:          "single-file feature request keeps classify for Principle Zero",
@@ -256,7 +256,7 @@ func TestPlanTrivialSingleFileRequestFastPathAndClassifyFiniteTimeout(t *testing
 			category:      "feature",
 			allowed:       []string{"tools/tillr-drain/internal/planner/types.go"},
 			wantSeat:      "classify",
-			wantTimeoutMS: DefaultClassifyTimeoutMS,
+			wantTimeoutMS: DefaultNodeTimeoutMS,
 		},
 		{
 			name:          "long single-file request keeps classify with finite timeout",
@@ -265,7 +265,7 @@ func TestPlanTrivialSingleFileRequestFastPathAndClassifyFiniteTimeout(t *testing
 			category:      "fix",
 			allowed:       []string{"tools/tillr-drain/internal/planner/types.go"},
 			wantSeat:      "classify",
-			wantTimeoutMS: DefaultClassifyTimeoutMS,
+			wantTimeoutMS: DefaultNodeTimeoutMS,
 		},
 	}
 
