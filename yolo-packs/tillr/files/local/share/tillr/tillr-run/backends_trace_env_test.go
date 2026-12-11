@@ -303,3 +303,79 @@ func TestAgyAndMuseRecordProcExecViaBashEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestRunAdaptersExportBoardDrainMarkers(t *testing.T) {
+	cases := []struct {
+		name, adapter, harness string
+		args                   []string
+		stub                   string
+	}{
+		{"pi", filepath.Join("backends", "pi", "run-pi"), "pi",
+			[]string{"--backend", "pi", "--model", "m", "--effort", "medium"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
+		{"claude", filepath.Join("backends", "claude", "run-claude"), "claude",
+			[]string{"--backend", "claude", "--model", "m", "--effort", "medium"}, "env > \"$STUB_ENV\"\n"},
+		{"agy", filepath.Join("backends", "agy", "run-agy"), "agy",
+			[]string{"--backend", "agy", "--model", "m"}, "cat >/dev/null\nenv > \"$STUB_ENV\"\n"},
+		{"muse", filepath.Join("backends", "muse", "run-muse"), "muse",
+			[]string{"--backend", "muse", "--model", "m", "--effort", "medium"}, "if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter, err := filepath.Abs(tc.adapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := scratch(t, "board-drain-markers-"+tc.name)
+			bin := filepath.Join(base, "bin")
+			envLog := filepath.Join(base, "env.txt")
+			writeExecutable(t, filepath.Join(bin, tc.harness), "#!/bin/sh\n"+tc.stub)
+			laneDir := filepath.Join(base, "lane")
+			worktree := filepath.Join(laneDir, "worktree")
+			if err := os.MkdirAll(worktree, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			briefPath := filepath.Join(laneDir, "brief.md")
+			if err := os.WriteFile(briefPath, []byte(filledBrief(t, worktree)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(adapter, tc.args...)
+			cmd.Dir = worktree
+			cmd.Env = testEnv(
+				[]string{"BOARD_DRAIN_BRIEF", "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_SEAT_BASH_ENV", "TILLR_REPO_ROOT", "BASH_ENV"},
+				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"STUB_ENV="+envLog,
+				"TILLR_RUN_ID=run-markers-"+tc.name,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("adapter %s failed: %v: %s", tc.name, err, out)
+			}
+			raw, err := os.ReadFile(envLog)
+			if err != nil {
+				t.Fatalf("reading stub env: %v", err)
+			}
+			wantBrief, err := filepath.EvalSymlinks(briefPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := string(raw)
+			for _, want := range []string{
+				"BOARD_DRAIN_BRIEF=" + wantBrief,
+				"BOARD_DRAIN_RUN=run-markers-" + tc.name,
+				"BOARD_DRAIN_SESSION=run-markers-" + tc.name,
+			} {
+				if !strings.Contains(env, want) {
+					t.Errorf("adapter %s missing %q in env:\n%s", tc.name, want, env)
+				}
+			}
+		})
+	}
+}

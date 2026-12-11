@@ -130,6 +130,13 @@ if ! muse model-profile show "$model" --effort "$effort" >/dev/null 2>&1; then
     refuse "the model id '$model' at effort '$effort' does not resolve: fix it in the backend policy, one line, and re-dispatch — never fall back to another model"
 fi
 
+# The lane markers, matching run-native, run-pi, and run-claude so hooks and tools inside
+# a pooled or symlinked worktree always see the staged brief's absolute path.
+BOARD_DRAIN_BRIEF=$(cd "$(dirname -- "$brief")" && pwd -P)/$(basename -- "$brief")
+BOARD_DRAIN_RUN=${TILLR_RUN_ID:-tillr-lane}
+BOARD_DRAIN_SESSION=${session:-${TILLR_RUN_ID:-tillr-lane}}
+export BOARD_DRAIN_BRIEF BOARD_DRAIN_RUN BOARD_DRAIN_SESSION
+
 # Wire tillr-trace bash-shim.sh into BASH_ENV when a trace directory is available,
 # matching run-native, run-pi, and run-claude. Never pass through Git trace2 variables.
 unset GIT_TRACE2_EVENT GIT_TRACE2_PARENT_SID GIT_TRACE2 GIT_TRACE2_PERF
