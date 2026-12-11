@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	defaultCPUPSIPath = "/proc/pressure/cpu"
-	defaultIOPSIPath  = "/proc/pressure/io"
-	defaultMemPSIPath = "/proc/pressure/memory"
+	defaultCPUPSIPath      = "/proc/pressure/cpu"
+	defaultIOPSIPath       = "/proc/pressure/io"
+	defaultCgroupIOPSIPath = "/sys/fs/cgroup/io.pressure"
+	defaultMemPSIPath      = "/proc/pressure/memory"
 )
 
 // PSIReadings holds the Linux Pressure Stall Information some avg60 percentages
@@ -21,10 +22,27 @@ type PSIReadings struct {
 }
 
 // ReadHostPSI reads CPU, IO, and memory some avg60 percentages from
-// /proc/pressure/{cpu,io,memory}. Unreadable or unparseable files gracefully
-// fall back to zero.
+// /proc/pressure/{cpu,io,memory}, preferring container-scoped
+// /sys/fs/cgroup/io.pressure for IO when readable and parseable so unrelated
+// host block traffic does not falsely throttle an isolated container.
+// Unreadable or unparseable files gracefully fall back to zero.
 func ReadHostPSI() PSIReadings {
-	return ReadPSIFrom(defaultCPUPSIPath, defaultIOPSIPath, defaultMemPSIPath)
+	return PSIReadings{
+		CPUAvg60: ReadPSIFile(defaultCPUPSIPath),
+		IOAvg60:  readPSIFileWithFallback(defaultCgroupIOPSIPath, defaultIOPSIPath),
+		MemAvg60: ReadPSIFile(defaultMemPSIPath),
+	}
+}
+
+func readPSIFileWithFallback(primary, fallback string) float64 {
+	if primary != "" {
+		if raw, err := os.ReadFile(primary); err == nil {
+			if v, ok := ParsePSISomeAvg60(string(raw)); ok {
+				return v
+			}
+		}
+	}
+	return ReadPSIFile(fallback)
 }
 
 // ReadPSIFrom reads CPU, IO, and memory some avg60 percentages from the given
