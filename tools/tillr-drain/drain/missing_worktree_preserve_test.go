@@ -720,3 +720,33 @@ func TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop(t *testing.T) 
 		}
 	})
 }
+
+// TestMissingWorktreeBoundaryBeforeSettleFaultClears verifies that a settle-failed hold
+// written because a run's opening boundary snapshot found its lane worktree missing
+// clears on its own while the worktree is still absent.
+func TestMissingWorktreeBoundaryBeforeSettleFaultClears(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	plan := mustPlan(t, l)[0]
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("apply: %v / %v", ok, err)
+	}
+	d := plan.decision
+	wt := l.laneTarget(d.LaneID)
+	_ = os.RemoveAll(wt)
+	detail := "run: run boundary before: resolving " + wt + ": lstat " + wt + ": no such file or directory: a boundary snapshot cannot be taken"
+	if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}, ReasonSettleFailed, detail); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if fault, held := faults[d.ItemID]; held {
+			t.Fatalf("boundary-before fault still active: %+v", fault)
+		}
+		return err
+	})
+}

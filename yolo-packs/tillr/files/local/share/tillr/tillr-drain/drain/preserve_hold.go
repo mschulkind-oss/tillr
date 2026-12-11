@@ -184,6 +184,14 @@ func (l *Loop) settleMissingWorktreePreservation(ctx context.Context, lane, runI
 	return l.lanepoolHost().SettleMissingWorktreePreservation(ctx, lane, runID, reason, l.lanePinRepository(lane), pinRef(runID))
 }
 
+// missingWorktreeBoundaryDetail recognizes the settle-failed detail written when the
+// opening boundary snapshot of a run found the lane worktree absent.
+func missingWorktreeBoundaryDetail(detail string) bool {
+	return strings.Contains(detail, "run boundary before:") &&
+		strings.Contains(detail, "no such file or directory") &&
+		strings.Contains(detail, "a boundary snapshot cannot be taken")
+}
+
 func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 	if l.nonLanding || l.cfg.Store == "" {
 		return nil
@@ -199,7 +207,7 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 		}
 		var out []ItemFault
 		for _, f := range faults {
-			missingGitSettleFault := f.Reason == ReasonSettleFailed && strings.Contains(f.Detail, "has no .git")
+			missingGitSettleFault := f.Reason == ReasonSettleFailed && (strings.Contains(f.Detail, "has no .git") || missingWorktreeBoundaryDetail(f.Detail))
 			if !lanepool.IsPreserveHoldReason(f.Reason) && !missingGitSettleFault {
 				continue
 			}
