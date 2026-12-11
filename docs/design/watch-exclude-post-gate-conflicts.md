@@ -13,7 +13,7 @@ tags:
 summary: "Amends D-TW51 (and D-TW-RIC1) backward-only so drain-repeated-item-conflicts excludes routine post-gate review objections (event.conflict_id matches \"^post-gate-\" and event.waiting_on == \"design\") staged by stagePostGateDesignerRepair, preventing a single worker obstacle plus a post-gate review handoff from firing a false repeated-conflicts alert."
 depends-on:
   - tillr-watch.md
-  - tillr-watch/repeated-item-conflicts-distinct-id.md
+  - ../reference/tillr-watch/repeated-item-conflicts-distinct-id.md
 vantage:
   status-chip: true
 ---
@@ -24,7 +24,7 @@ vantage:
 
 > **In short.** `stagePostGateDesignerRepair` in `tools/tillr-drain` routes routine post-gate review objections to the design seat by raising an `item.conflict` event with `conflict_id` prefixed by `post-gate-` and `waiting_on = "design"`. Excluding `event.conflict_id matches "^post-gate-" and event.waiting_on == "design"` in `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` stops a routine post-gate review handoff from combining with a single worker obstacle to fire a false `drain-repeated-item-conflicts` alert, while keeping the append-only conflict log truthful and continuing to alert on genuinely repeated worker obstacles or non-`design` post-gate escalations.
 
-**Why it matters.** `drain-repeated-item-conflicts` ([`D-TW51`](./tillr-watch.md#D-TW51), amended by [`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) exists to catch an item bouncing repeatedly between build obstacles and design answers because its request words are broken. When an item hits one worker obstacle (for example `OBSTACLE: definition` -> `design`), is repaired, passes the gate, and then receives a routine post-gate review objection routed back to `design` (`post-gate-<run_id>-<short_sha>`), the rule currently counts both as distinct raised conflicts and fires a false warning alert even while the drain is already queuing the design seat to repair the review findings.
+**Why it matters.** `drain-repeated-item-conflicts` ([`D-TW51`](./tillr-watch.md#D-TW51), amended by [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) exists to catch an item bouncing repeatedly between build obstacles and design answers because its request words are broken. When an item hits one worker obstacle (for example `OBSTACLE: definition` -> `design`), is repaired, passes the gate, and then receives a routine post-gate review objection routed back to `design` (`post-gate-<run_id>-<short_sha>`), the rule currently counts both as distinct raised conflicts and fires a false warning alert even while the drain is already queuing the design seat to repair the review findings.
 
 **The shape.** Narrow `match` under `[rule.when]` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) by adding `not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design")`, update the rule's header comment, add unit tests in [`tools/tillr-watch/repeated_item_conflicts_rule_test.go`](../../tools/tillr-watch/repeated_item_conflicts_rule_test.go), and sync the [`yolo-packs/tillr/`](../../yolo-packs/tillr/) mirror via `just pack-sync`.
 
@@ -34,7 +34,7 @@ vantage:
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), the filed request and existing `tillr-watch` / `tillr-drain` contracts settle every behavioral boundary; designer's decisions [`D-WPG1`](#D-WPG1)–[`D-WPG3`](#D-WPG3) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./watch-exclude-post-gate-conflicts-plan.md) (`wpg1` implementation slice), [the tillr-watch design](./tillr-watch.md) ([Section 5.8](./tillr-watch.md#58-repeated-itemconflict-events-on-one-item-d-tw51), `D-TW51`), and [Count distinct `conflict_id`s in `drain-repeated-item-conflicts`](./tillr-watch/repeated-item-conflicts-distinct-id.md) (`D-TW-RIC1`).
+**Reads with:** [Companion build plan](./watch-exclude-post-gate-conflicts-plan.md) (`wpg1` implementation slice), [the tillr-watch design](./tillr-watch.md) ([Section 5.8](./tillr-watch.md#58-repeated-itemconflict-events-on-one-item-d-tw51), `D-TW51`), and [Distinct `conflict_id` counting in `drain-repeated-item-conflicts`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md) (`D-TW-RIC1`).
 
 ---
 
@@ -57,7 +57,7 @@ Verified on `8d715a30c7de` on 2026-12-09 across [`tools/tillr-watch/rules/drain-
 
 ### 2.1 Narrow `match` in `drain-repeated-item-conflicts.toml` (`D-WPG1`)
 
-Amend [`D-TW51`](./tillr-watch.md#D-TW51) (and [`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only — with zero edits to [`tillr-watch.md`](./tillr-watch.md) — by updating `match` under `[rule.when]` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) to:
+Amend [`D-TW51`](./tillr-watch.md#D-TW51) (and [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only — with zero edits to [`tillr-watch.md`](./tillr-watch.md) — by updating `match` under `[rule.when]` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) to:
 
 ```toml
 match = 'event.status == "raised" and not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design") and item.state != charter.closed and item.state not in charter.finished'
@@ -72,7 +72,7 @@ All other fields in `drain-repeated-item-conflicts.toml` (`id`, `scope`, `severi
 
 ### 2.2 Keep `stagePostGateDesignerRepair` event recording truthful (`D-WPG2`)
 
-Leave `stagePostGateDesignerRepair` in [`tools/tillr-drain/drain/judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go) unchanged so `item.conflict` continues recording the designer repair handoff truthfully in the store. Filtering in the watch rule matches the store-truthfulness precedent established in [`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1).
+Leave `stagePostGateDesignerRepair` in [`tools/tillr-drain/drain/judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go) unchanged so `item.conflict` continues recording the designer repair handoff truthfully in the store. Filtering in the watch rule matches the store-truthfulness precedent established in [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1).
 
 - **Rejected alternative:** Introducing a separate event kind or suppressing `item.conflict` writes in `stagePostGateDesignerRepair` was rejected because the conflict lifecycle and `conflict-answer@v1` dispatch path depend on the persisted `item.conflict` record, and the alert false positive is purely a watch-rule classification boundary.
 
@@ -96,6 +96,6 @@ All entries below are **designer's decisions** (synthesized from the filed opera
 
 | ID | Decision | Rejected alternative | Provenance | Basis |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-WPG1"></a>`D-WPG1` | **Amend [`D-TW51`](./tillr-watch.md#D-TW51) ([`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only by adding `not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design")` to `[rule.when].match` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml).** | Excluding all `event.conflict_id matches "^post-gate-"` regardless of `waiting_on`. | Designer (from filed operator request), 2026-12-09 | Matches `stagePostGateDesignerRepair` (`ConflictID: "post-gate-..."`, `WaitingOn: "design"`) and prevents false alerts from routine post-gate review handoffs while preserving alerts on non-`design` post-gate escalations. |
-| <a id="D-WPG2"></a>`D-WPG2` | **Keep `stagePostGateDesignerRepair` and `item.conflict` event recording unchanged in `tools/tillr-drain`; perform the exclusion solely in the watch rule.** | Suppressing `item.conflict` emission or inventing a parallel event kind for post-gate designer handoffs. | Designer (from filed operator request), 2026-12-09 | Preserves store truthfulness and `conflict-answer@v1` dispatch mechanics, following [`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1). |
+| <a id="D-WPG1"></a>`D-WPG1` | **Amend [`D-TW51`](./tillr-watch.md#D-TW51) ([`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only by adding `not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design")` to `[rule.when].match` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml).** | Excluding all `event.conflict_id matches "^post-gate-"` regardless of `waiting_on`. | Designer (from filed operator request), 2026-12-09 | Matches `stagePostGateDesignerRepair` (`ConflictID: "post-gate-..."`, `WaitingOn: "design"`) and prevents false alerts from routine post-gate review handoffs while preserving alerts on non-`design` post-gate escalations. |
+| <a id="D-WPG2"></a>`D-WPG2` | **Keep `stagePostGateDesignerRepair` and `item.conflict` event recording unchanged in `tools/tillr-drain`; perform the exclusion solely in the watch rule.** | Suppressing `item.conflict` emission or inventing a parallel event kind for post-gate designer handoffs. | Designer (from filed operator request), 2026-12-09 | Preserves store truthfulness and `conflict-answer@v1` dispatch mechanics, following [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1). |
 | <a id="D-WPG3"></a>`D-WPG3` | **Deliver as one trunk-green slice (`wpg1`) updating `drain-repeated-item-conflicts.toml`, adding regression cases to `tools/tillr-watch/repeated_item_conflicts_rule_test.go`, and syncing `yolo-packs/tillr/` with `just pack-sync`.** | Modifying `tools/tillr/watch` engine code or splitting rule edit and tests across commits. | Designer (from filed operator request), 2026-12-09 | The expression engine already supports `not (...)` and `matches`, so the rule change, unit tests, and pack mirror belong in one atomic commit. |

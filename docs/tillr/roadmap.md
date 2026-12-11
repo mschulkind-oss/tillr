@@ -1069,7 +1069,7 @@ Eighth: these report what sections 3 and 4 repair.
 - [Exclude post-gate review objections from `drain-repeated-item-conflicts`](../design/watch-exclude-post-gate-conflicts.md)
   ([build plan](../design/watch-exclude-post-gate-conflicts-plan.md)): amends
   [`D-TW51`](../design/tillr-watch.md#D-TW51)
-  ([`D-TW-RIC1`](../design/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1))
+  ([`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1))
   backward-only so routine post-gate review objections (`event.conflict_id matches "^post-gate-"`
   with `event.waiting_on == "design"`, staged by `stagePostGateDesignerRepair`) are excluded from
   `drain-repeated-item-conflicts` and do not combine with a single worker obstacle to trigger a
