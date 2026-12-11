@@ -497,22 +497,42 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		}
 	})
 
-	t.Run("repeated design-doc-tradeoffs on attempt >= 2 degrades to advisory and advances", func(t *testing.T) {
+	t.Run("repeated design-doc-tradeoffs stops for the owner at the same or another place", func(t *testing.T) {
 		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
 		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
 		if r1.Action != ActionReturn {
 			t.Fatalf("attempt 1 route = %+v, want ActionReturn", r1)
 		}
-		// Exact same place on attempt 2 degrades to advisory instead of owner-stop or spin.
 		r2Same := DecideWithOptions(verdicts(v1), r1.Keys, "added rejected alternative", DecideOptions{})
-		if r2Same.Action != ActionAdvance || len(r2Same.Advisory) != 1 || len(r2Same.Keys) != 0 {
-			t.Fatalf("attempt 2 (same place) route = %+v, want ActionAdvance with 1 advisory", r2Same)
+		if r2Same.Action != ActionOwnerStop || len(r2Same.Repeats) == 0 || len(r2Same.Advisory) != 0 {
+			t.Fatalf("same place route = %+v, want ActionOwnerStop", r2Same)
 		}
-		// Different section/place on attempt 2 for the same prose rule ALSO degrades to advisory.
 		v2Diff := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 5")
 		r2Diff := DecideWithOptions(verdicts(v2Diff), r1.Keys, "fixed section 3", DecideOptions{})
-		if r2Diff.Action != ActionAdvance || len(r2Diff.Advisory) != 1 || len(r2Diff.Keys) != 0 {
-			t.Fatalf("attempt 2 (different section) route = %+v, want ActionAdvance with 1 advisory", r2Diff)
+		if r2Diff.Action != ActionOwnerStop || len(r2Diff.Repeats) != 1 {
+			t.Fatalf("different place route = %+v, want ActionOwnerStop on one repeat", r2Diff)
+		}
+		// A different file is not a repeat.
+		v2File := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", "docs/design/other.md", "Section 3")
+		if r := DecideWithOptions(verdicts(v2File), r1.Keys, "", DecideOptions{}); r.Action != ActionReturn {
+			t.Fatalf("other file route = %+v, want ActionReturn", r)
+		}
+	})
+
+	t.Run("one repeated finding among changed ones stops without any counter", func(t *testing.T) {
+		f1 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 3"}
+		f2 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-status", File: doc, Place: "Header"}
+		prior := []string{reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{f1, f2})}
+		// f2 was fixed, f1 moved and a new finding appeared: the key set differs entirely.
+		v := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 7")
+		n := proseComplianceVerdict("design-document-style", "design-doc-new", doc, "Section 1")
+		v.Objections = append(v.Objections, n.Objections...)
+		v.Key = reviewcheck.ComplianceKeyFromObjections(v.Objections)
+		for i := 0; i < 3; i++ { // the same input routes the same way every time
+			r := DecideWithOptions(verdicts(v), prior, "fixed", DecideOptions{})
+			if r.Action != ActionOwnerStop || len(r.Repeats) != 1 {
+				t.Fatalf("route %d = %+v, want ActionOwnerStop on one repeat", i, r)
+			}
 		}
 	})
 
@@ -522,18 +542,18 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 
 		v2Prose := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 4")
 		v2Bug := objection("landing", reviewcheck.ReaderReview, reviewcheck.ActorWorker, "landing:bug:pkg/x.go", "pkg/x.go")
+		// The bug alone is a first objection and returns to the worker.
+		rBug := DecideWithOptions(verdicts(v2Bug), r1.Keys, "edited doc", DecideOptions{})
+		if rBug.Action != ActionReturn || rBug.DesignerFirst || len(rBug.Batches) != 1 || rBug.Batches[0].Actor != reviewcheck.ActorWorker {
+			t.Fatalf("bug route = %+v, want worker ActionReturn", rBug)
+		}
+		// Beside a repeated prose finding the same run stops for the owner.
 		r2 := DecideWithOptions(verdicts(v2Prose, v2Bug), r1.Keys, "edited doc", DecideOptions{})
-		if r2.Action != ActionReturn {
-			t.Fatalf("route = %+v, want ActionReturn for functional bug", r2)
-		}
-		if r2.DesignerFirst || len(r2.Batches) != 1 || r2.Batches[0].Actor != reviewcheck.ActorWorker {
-			t.Fatalf("batches = %+v, want only worker batch (prose degraded to advisory)", r2.Batches)
-		}
-		if len(r2.Advisory) != 1 || !reflect.DeepEqual(r2.Keys, []string{"landing:bug:pkg/x.go"}) {
-			t.Fatalf("keys = %v advisory = %v, want only landing key and 1 advisory", r2.Keys, r2.Advisory)
+		if r2.Action != ActionOwnerStop || len(r2.Repeats) != 1 {
+			t.Fatalf("route = %+v, want ActionOwnerStop on the repeated prose finding", r2)
 		}
 
-		// Mixed compliance verdict: repeated prose-only + non-prose compliance rule still blocks on non-prose rule.
+		// Mixed compliance verdict: a repeated prose-only finding stops for the owner.
 		mixed := Verdict{
 			Reader: "compliance",
 			Seat:   reviewcheck.ReaderCompliance,
@@ -555,11 +575,8 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 			},
 		}
 		rMixed := DecideWithOptions(verdicts(mixed), r1.Keys, "edited doc", DecideOptions{})
-		if rMixed.Action != ActionReturn || len(rMixed.Advisory) != 1 || rMixed.DesignerFirst {
-			t.Fatalf("mixed route = %+v, want ActionReturn on worker non-prose rule + 1 advisory", rMixed)
-		}
-		if len(rMixed.Batches) != 1 || len(rMixed.Batches[0].Objections) != 1 || rMixed.Batches[0].Objections[0].Policy != "repo-pack-and-scope-rules" {
-			t.Fatalf("mixed batches = %+v, want only non-prose compliance finding", rMixed.Batches)
+		if rMixed.Action != ActionOwnerStop || len(rMixed.Repeats) != 1 {
+			t.Fatalf("mixed route = %+v, want ActionOwnerStop on the repeated prose finding", rMixed)
 		}
 	})
 

@@ -44,8 +44,8 @@ type Route struct {
 	// Unreadable names the readers behind an unreadable hold.
 	Unreadable []string
 	// Advisory carries prose/style-only compliance objections downgraded to non-blocking
-	// advisory notes (either because the prose rule already had its 1 repair attempt, or
-	// because a build/implementation item touched an already-landed design document).
+	// advisory notes because a build/implementation item touched an already-landed
+	// design document.
 	Advisory []string
 }
 
@@ -61,8 +61,6 @@ type DecideOptions struct {
 	LandedDocs map[string]bool
 }
 
-type proseRule struct{ policy, heading string }
-
 // Decide routes a reader run. prior holds the objection keys already recorded for the
 // item's chain; writerResponse is the writer's answer to the previous objection.
 func Decide(res RunResult, prior []string, writerResponse string) Route {
@@ -70,25 +68,14 @@ func Decide(res RunResult, prior []string, writerResponse string) Route {
 }
 
 // DecideWithOptions routes a reader run with candidate-level context. Prose-only
-// compliance rules are allowed at most one blocking repair attempt; subsequent repeats
-// (whether at the same or a different section) degrade to advisory so prose ping-pong
-// cannot trap an item in a spin loop. In a build/implementation phase, prose-only
-// compliance objections on a design document that is already landed on trunk degrade
-// to advisory immediately. Any functional, correctness, security, or code objection
-// still blocks normally.
+// compliance objections on a design document already landed on trunk degrade to advisory
+// in a build/implementation phase. Otherwise a compliance objection repeating a prior
+// (policy, heading, file), wherever it sits in the file and whatever else changed, is an
+// identical repeat and stops for the owner (OQ-DR2). Nothing counts rounds or attempts
+// (OQ-PT6).
 func DecideWithOptions(res RunResult, prior []string, writerResponse string, opts DecideOptions) Route {
 	if len(res.Unreadable) > 0 {
 		return Route{Action: ActionUnreadable, Unreadable: append([]string(nil), res.Unreadable...)}
-	}
-	priorExact := make(map[string]bool, len(prior))
-	priorProse := map[proseRule]bool{}
-	for _, k := range prior {
-		priorExact[k] = true
-		for _, tup := range reviewcheck.ComplianceKeyTuples(k) {
-			if reviewcheck.IsProseOnlyCompliance(tup[0], tup[1]) {
-				priorProse[proseRule{policy: tup[0], heading: tup[1]}] = true
-			}
-		}
 	}
 	var objs []reviewcheck.Objection
 	var keys, designerKeys, advisory []string
@@ -98,7 +85,7 @@ func DecideWithOptions(res RunResult, prior []string, writerResponse string, opt
 		}
 		var kept []reviewcheck.Objection
 		for _, o := range v.Objections {
-			if isAdvisoryProseObjection(o, v.Key, priorExact, priorProse, opts) {
+			if isAdvisoryProseObjection(o, opts) {
 				advisory = append(advisory, formatAdvisory(o))
 				continue
 			}
@@ -137,7 +124,9 @@ func DecideWithOptions(res RunResult, prior []string, writerResponse string, opt
 		DesignerKeys:  designerKeys,
 		Advisory:      advisory,
 	}
-	if rep := reviewcheck.IdenticalRepeats(prior, keys); len(rep) > 0 {
+	rep := reviewcheck.IdenticalRepeats(prior, keys)
+	rep = append(rep, reviewcheck.ComplianceRepeats(prior, objs)...)
+	if len(rep) > 0 {
 		r.Action = ActionOwnerStop
 		r.Repeats = rep
 		r.Objection = strings.Join(turns, "\n")
@@ -146,21 +135,9 @@ func DecideWithOptions(res RunResult, prior []string, writerResponse string, opt
 	return r
 }
 
-func isAdvisoryProseObjection(o reviewcheck.Objection, verdictKey string, priorExact map[string]bool, priorProse map[proseRule]bool, opts DecideOptions) bool {
+func isAdvisoryProseObjection(o reviewcheck.Objection, opts DecideOptions) bool {
 	isProse := o.ProseOnly || (o.Reader == reviewcheck.ReaderCompliance && reviewcheck.IsProseOnlyCompliance(o.Policy, o.Heading))
-	if !isProse {
-		return false
-	}
-	if opts.IsBuildPhase && o.File != "" && opts.LandedDocs[path.Clean(o.File)] {
-		return true
-	}
-	if (o.Policy != "" || o.Heading != "") && priorProse[proseRule{policy: o.Policy, heading: o.Heading}] {
-		return true
-	}
-	if verdictKey != "" && priorExact[verdictKey] {
-		return true
-	}
-	return false
+	return isProse && opts.IsBuildPhase && o.File != "" && opts.LandedDocs[path.Clean(o.File)]
 }
 
 func formatAdvisory(o reviewcheck.Objection) string {

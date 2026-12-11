@@ -259,6 +259,35 @@ func ComplianceKeyTuples(key string) [][4]string {
 	return out
 }
 
+// ComplianceRepeats returns the (policy, heading, file) triples of objs that a prior
+// recorded compliance key already objected to, as sorted, de-duplicated wording-independent
+// keys. Place is ignored, so an objection that moved within the file, or sits beside a
+// different finding that was fixed, still repeats. A non-empty result is an identical
+// repeat for the owner (OQ-DR2); nothing is counted, so no attempt or round budget
+// exists (OQ-PT6).
+func ComplianceRepeats(prior []string, objs []Objection) []string {
+	seen := map[[3]string]bool{}
+	for _, k := range prior {
+		for _, t := range ComplianceKeyTuples(k) {
+			seen[[3]string{t[0], t[1], t[2]}] = true
+		}
+	}
+	var hits []string
+	for _, o := range objs {
+		if o.Policy != "" && seen[[3]string{o.Policy, o.Heading, o.File}] {
+			hits = append(hits, "compliance-repeat:"+strings.Join([]string{o.Policy, o.Heading, o.File}, "\x1f"))
+		}
+	}
+	sort.Strings(hits)
+	var out []string
+	for i, h := range hits {
+		if i == 0 || h != hits[i-1] {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func strictDecode(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(v); err != nil {

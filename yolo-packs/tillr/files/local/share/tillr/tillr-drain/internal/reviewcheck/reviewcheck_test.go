@@ -408,3 +408,24 @@ func TestProseOnlyComplianceHelpers(t *testing.T) {
 		t.Fatalf("ComplianceKeyFromObjections = %q, want %q", recomputed, want)
 	}
 }
+
+func TestComplianceRepeatsIgnoresPlaceAndWording(t *testing.T) {
+	t.Parallel()
+	prior := []string{ComplianceKey([]ComplianceFinding{
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S1"},
+		{Policy: "p", Heading: "g", File: "a.md", Place: "S2"},
+	})}
+	objs := []Objection{
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S9", Text: "reworded"},
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S10"},
+		{Policy: "p", Heading: "h", File: "b.md"},
+		{Policy: "", Heading: "h", File: "a.md"},
+	}
+	got := ComplianceRepeats(prior, objs)
+	if len(got) != 1 || !strings.Contains(got[0], "p\x1fh\x1fa.md") {
+		t.Fatalf("ComplianceRepeats = %q, want one repeat of (p, h, a.md)", got)
+	}
+	if r := ComplianceRepeats(nil, objs); len(r) != 0 {
+		t.Fatalf("no prior must not repeat: %q", r)
+	}
+}
