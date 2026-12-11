@@ -90,3 +90,49 @@ func TestOperatorRetryOfCollectedLaneRecordsBaseTheLaneDescendsFrom(t *testing.T
 		}
 	}
 }
+
+// A conflict, revert, or live-run return on a collected/cold item lane must cut the worktree
+// at the current trunk tip (spec.BaseSHA), not restore the stale conflicting commit from itemPinRef.
+func TestTrunkReturnOnCollectedLaneStagesAtTrunkTip(t *testing.T) {
+	for _, cause := range []string{RefusalConflict, RefusalReverted, RefusalLiveRun} {
+		t.Run(cause, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			first := runGit(t, f.root, "rev-parse", TrunkRef)
+
+			// Seed an older conflicting commit as the item pin, then advance trunk on the same file.
+			scratch := filepath.Join(f.root, "..", "pin-src-"+cause)
+			runGit(t, f.root, "worktree", "add", "--detach", scratch, first)
+			head := conflictTestCommit(t, scratch, "shared.txt", "candidate edit\n", "conflicting candidate")
+			if err := writeItemPin(ctx, l.git, f.root, "item-a", head); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, f.root, "worktree", "remove", "--force", scratch)
+			tip := conflictTestCommit(t, f.root, "shared.txt", "trunk edit\n", "advance trunk")
+
+			stager := &LaneStager{
+				Root:     f.root,
+				LaneRoot: f.laneRoot,
+				Store:    f.storePath,
+				Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+				Now:      l.cfg.Now,
+			}
+			err := stager.Stage(ctx, StageSpec{
+				ItemID:     "item-a",
+				LaneID:     "item-a",
+				RunID:      "run-item-a-a2",
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				BaseSHA:    tip,
+				Returned:   &ReturnedEnding{RunID: "run-item-a-a1", Cause: cause, Detail: "returned"},
+			})
+			if err != nil {
+				t.Fatalf("Stage(%s): %v", cause, err)
+			}
+			laneHead := runGit(t, l.laneTarget("item-a"), "rev-parse", "HEAD")
+			if laneHead != tip {
+				t.Fatalf("lane HEAD = %s, want trunk tip %s (not stale pin %s)", laneHead, tip, head)
+			}
+		})
+	}
+}
