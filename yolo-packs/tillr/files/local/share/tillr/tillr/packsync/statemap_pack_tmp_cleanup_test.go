@@ -121,8 +121,19 @@ fi
 	}
 
 	dead := []string{currentBase + ".tree.999999", currentBase + ".source.999999", currentBase + ".hash.999999"}
+	freshForeign := currentBase + ".tree.999998"
 	live := currentBase + ".tree." + strconv.Itoa(os.Getpid())
-	for _, f := range append(dead, live) {
+	staleTime := time.Now().Add(-2 * time.Minute)
+	for _, f := range dead {
+		p := filepath.Join(binCacheDir, f)
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{freshForeign, live} {
 		if err := os.WriteFile(filepath.Join(binCacheDir, f), []byte("x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -137,6 +148,9 @@ fi
 		if _, err := os.Stat(filepath.Join(binCacheDir, f)); !os.IsNotExist(err) {
 			t.Fatalf("dead-PID tempfile %s was not pruned", f)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(binCacheDir, freshForeign)); err != nil {
+		t.Fatalf("fresh foreign-PID tempfile %s was removed: %v", freshForeign, err)
 	}
 	if _, err := os.Stat(filepath.Join(binCacheDir, live)); err != nil {
 		t.Fatalf("live-PID tempfile was removed: %v", err)

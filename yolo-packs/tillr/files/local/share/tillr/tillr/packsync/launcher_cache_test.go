@@ -184,19 +184,30 @@ exec %q "$@"
 		t.Fatal(err)
 	}
 
-	// 3. Stale dead-PID tempfiles (e.g. from SIGKILL) are pruned opportunistically on next launch,
-	// while a live-PID tempfile is left intact.
+	// 3. Stale dead-PID tempfiles (e.g. from SIGKILL, older than the 60s mtime guard)
+	// are pruned opportunistically on next launch, while fresh foreign-PID and live-PID
+	// tempfiles are left intact.
 	deadPID := "999999"
+	freshForeignPID := "999998"
 	livePID := strconv.Itoa(os.Getpid())
 	staleFiles := []string{
 		currentBase + ".tree." + deadPID,
 		currentBase + ".source." + deadPID,
 		currentBase + ".hash." + deadPID,
 	}
+	staleTime := time.Now().Add(-2 * time.Minute)
 	for _, f := range staleFiles {
-		if err := os.WriteFile(filepath.Join(binCacheDir, f), []byte("stale\n"), 0o644); err != nil {
+		p := filepath.Join(binCacheDir, f)
+		if err := os.WriteFile(p, []byte("stale\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chtimes(p, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshForeignFile := currentBase + ".tree." + freshForeignPID
+	if err := os.WriteFile(filepath.Join(binCacheDir, freshForeignFile), []byte("fresh-foreign\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	liveFile := currentBase + ".tree." + livePID
 	if err := os.WriteFile(filepath.Join(binCacheDir, liveFile), []byte("live\n"), 0o644); err != nil {
@@ -213,6 +224,9 @@ exec %q "$@"
 		if _, err := os.Stat(filepath.Join(binCacheDir, f)); !os.IsNotExist(err) {
 			t.Fatalf("expected dead-PID stale tempfile %s to be pruned", f)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(binCacheDir, freshForeignFile)); err != nil {
+		t.Fatalf("expected fresh foreign-PID tempfile %s to be preserved, got %v", freshForeignFile, err)
 	}
 	if _, err := os.Stat(filepath.Join(binCacheDir, liveFile)); err != nil {
 		t.Fatalf("expected live-PID tempfile %s to be preserved, got %v", liveFile, err)
