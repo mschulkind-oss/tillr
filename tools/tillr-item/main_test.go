@@ -554,19 +554,44 @@ func TestTheItemBinaryCreatesItsOwnTables(t *testing.T) {
 }
 
 // TestHelpIsTheFaceSurface pins the layer-1 surface (docs/reference/tillr-distribution.md,
-// "Documentation split"): `--help` names the faces, a leaf face's `--help` names its flags, and a noun
-// whose faces are verbs names the verbs. A face that does not exist stays a usage error.
+// "Documentation split"): `--help` presents a Usage: section, curated daily commands in
+// task order, concrete examples, and pointers to face help and README; a leaf face's
+// `--help` names its flags, and a noun whose faces are verbs names the verbs. A face
+// that does not exist stays a usage error.
 func TestHelpIsTheFaceSurface(t *testing.T) {
-	code, out := run(t, "--help")
-	if code != 0 {
-		t.Fatalf("--help exited %d, want 0: %s", code, out)
-	}
-	for _, face := range []string{"apply", "rank", "show", "state", "decision", "mail", "verdict"} {
-		if !strings.Contains(string(out), face) {
-			t.Errorf("--help does not name the face %q: %s", face, out)
+	for _, flag := range []string{"--help", "-h"} {
+		code, out := run(t, flag)
+		if code != 0 {
+			t.Fatalf("%s exited %d, want 0: %s", flag, code, out)
+		}
+		help := string(out)
+		if strings.Contains(help, "\x1b") {
+			t.Errorf("%s emitted ANSI escape sequences: %q", flag, help)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"tillr-item <face> [flags]",
+			"sync",
+			"request",
+			"list",
+			"show",
+			"place",
+			"state",
+			"Examples:",
+			"tillr-item list --store .tillr/state.db",
+			"tillr-item show --store .tillr/state.db --item item-example",
+			"tillr-item <face> --help",
+			"tools/tillr-item/README.md",
+		} {
+			if !strings.Contains(help, want) {
+				t.Errorf("%s output missing %q:\n%s", flag, want, help)
+			}
+		}
+		if strings.Contains(help, "tillr-item docs") {
+			t.Errorf("%s output invented non-existent tillr-item docs subcommand:\n%s", flag, help)
 		}
 	}
-	code, out = run(t, "state", "--help")
+	code, out := run(t, "state", "--help")
 	if code != 0 {
 		t.Fatalf("state --help exited %d, want 0: %s", code, out)
 	}

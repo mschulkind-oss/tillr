@@ -39,7 +39,7 @@ func Run(args []string) int {
 		return fail(item.Usagef("a face is required: %s", faceList))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-item: %s\nRun `tillr-item <face> --help` for one face's flags.\n", faceList)
+		fmt.Print(topHelpText)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
@@ -1626,8 +1626,30 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 	return inputs, nil
 }
 
+const topHelpText = `Usage:
+  tillr-item <face> [flags]
+
+Manage work items and their decision, mail, and verdict ledgers.
+
+Daily commands (in task order):
+  sync      Import item blocks from tracked documents
+  request   File a work request from stdin
+  list      List items in the queue
+  show      Show one item record
+  place     Move an item in the queue order
+  state     Move an item's own state
+
+Examples:
+  tillr-item list --store .tillr/state.db
+  tillr-item show --store .tillr/state.db --item item-example
+  printf 'Fix flaky test\n' | tillr-item request --store .tillr/state.db --root . --title "Fix flaky test"
+
+Run ` + "`tillr-item <face> --help`" + ` for one face's flags, defaults, and arguments.
+See tools/tillr-item/README.md for component behavior, invariants, and all faces.
+`
+
 // faceList is this binary's faces, in the order the usage lines print them. One home,
-// so the refusal, the unknown-face line and `--help` cannot disagree.
+// so the refusal and unknown-face line cannot disagree.
 const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, sync, stamp-audit, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
 
 func competeSelectFace(args []string) int {
