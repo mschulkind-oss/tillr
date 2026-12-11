@@ -372,11 +372,13 @@ func (l *Loop) recordDesigner(ctx context.Context, decision Decision, rec run.Re
 	}
 	// A failed writing run can end before it creates its document. It still
 	// becomes the last designer; an absent blob remains unknown.
-	blob, err := l.git(ctx, l.laneTarget(rec.LaneID), "ls-tree", "--format=%(objectname)", "HEAD", "--", ":(literal)"+doc)
-	if err != nil {
-		return err
+	if !l.laneWorktreeMissing(rec.LaneID) {
+		blob, err := l.git(ctx, l.laneTarget(rec.LaneID), "ls-tree", "--format=%(objectname)", "HEAD", "--", ":(literal)"+doc)
+		if err != nil {
+			return err
+		}
+		d.BlobID = strings.TrimSpace(blob)
 	}
-	d.BlobID = strings.TrimSpace(blob)
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err

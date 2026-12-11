@@ -593,3 +593,130 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 		})
 	}
 }
+
+// TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop verifies that a
+// desk-roadmap item whose run ended (e.g. timed out + restart, or failed designer
+// resume) with no recorded candidate and a worktree without .git settles cleanly
+// instead of looping on settle-failed in recordDesigner or replaceFailedDesigner.
+func TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("timed-out-restart", func(t *testing.T) {
+		f, l := passFixture(t, "item-roadmap")
+		l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+		setDesignFence(t, f, "item-roadmap", "docs/tillr/roadmap.md")
+
+		plan := mustPlan(t, l)[0]
+		if !strings.HasPrefix(plan.decision.LaneID, "desk-roadmap") || plan.decision.DeskDocument != "docs/tillr/roadmap.md" {
+			t.Fatalf("plan = %+v, want desk-roadmap* for docs/tillr/roadmap.md", plan.decision)
+		}
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+			t.Fatalf("apply: %v / %v", ok, err)
+		}
+		d := plan.decision
+		seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
+		rec := run.Record{
+			RunID:        d.RunRequest.RunID,
+			ItemID:       d.ItemID,
+			LaneID:       d.LaneID,
+			Backend:      "fixture",
+			State:        run.StateTimedOut,
+			EndCause:     run.EndTimeLimit,
+			StartedAt:    l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			FinishedAt:   l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			ArtifactRefs: []run.ArtifactRef{},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+		wt := l.laneTarget(d.LaneID)
+		_ = os.RemoveAll(wt)
+
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonSettleFailed, "settle: lane worktree "+wt+" has no .git (stat "+filepath.Join(wt, ".git")+": no such file or directory)"); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+		if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+			t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
+		}
+
+		p := mustPlan(t, l)[0]
+		if p.decision.Action != ActionSettle {
+			t.Fatalf("plan after auto-clear = %+v, want ActionSettle", p.decision)
+		}
+		ok, work, err := l.applyPlan(ctx, p, base, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("claim examination: ok=%v err=%v", ok, err)
+		}
+		work.ResumeAfterRestart = true
+		l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
+		done := receiveHandoffCompletion(t, l)
+		l.examinations.Wait()
+		if done.outcome.err != nil || done.outcome.stop != "" {
+			t.Fatalf("desk-roadmap settlement failed on missing worktree: stop=%q err=%v", done.outcome.stop, done.outcome.err)
+		}
+
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, held := faults[d.ItemID]; held {
+				t.Fatalf("unexpected fault after desk-roadmap settlement: %+v", fault)
+			}
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			if w := works[d.ItemID]; w == nil || !w.Done {
+				t.Fatalf("pending work = %+v, want Done=true", w)
+			}
+			return nil
+		})
+
+		next := mustPlan(t, l)[0].decision
+		if next.Action != ActionDispatch || next.ItemID != d.ItemID {
+			t.Fatalf("next plan = %+v, want ActionDispatch for %s", next, d.ItemID)
+		}
+	})
+
+	t.Run("failed-designer-resume", func(t *testing.T) {
+		f, l := passFixture(t, "item-roadmap")
+		l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+		setDesignFence(t, f, "item-roadmap", "docs/tillr/roadmap.md")
+
+		plan := mustPlan(t, l)[0]
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+			t.Fatalf("apply: %v / %v", ok, err)
+		}
+		d := plan.decision
+		d.DesignerReason = "resumed-desk"
+		d.DesignerSessionID = "sess-1"
+		seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
+		logPath := filepath.Join(t.TempDir(), "run.jsonl")
+		if err := os.WriteFile(logPath, []byte(`{"type":"session","id":"sess-1"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := run.Record{
+			RunID:      d.RunRequest.RunID,
+			ItemID:     d.ItemID,
+			LaneID:     d.LaneID,
+			Backend:    "fixture",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			EndCause:   run.EndNormalExit,
+			StartedAt:  l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			ArtifactRefs: []run.ArtifactRef{
+				{Kind: "log", Ref: logPath},
+			},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		_ = os.RemoveAll(l.laneTarget(d.LaneID))
+
+		out := l.settle(ctx, d, rec, "", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+		if out.err != nil || out.stop != "" {
+			t.Fatalf("settle failed on failed-designer-resume with missing worktree: stop=%q err=%v", out.stop, out.err)
+		}
+	})
+}

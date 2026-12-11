@@ -3777,6 +3777,19 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err := pipelineCloseGraph(l.cfg.Root, record.RunID); err != nil {
 		return laneOutcome{err: err}
 	}
+	if l.laneWorktreeMissing(lane) {
+		settled, err := l.settleMissingWorktreePreservation(ctx, lane, request.RunID, "lane worktree missing at settlement")
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		l.reportf("loop: %s lane worktree %s no longer exists (work kept: %t: %s); settling without preservation fault\n", request.RunID, l.laneTarget(lane), settled.WorkKept, settled.Reason)
+		if decision.Workflow != nil {
+			if err := l.nodeOutcome(ctx, decision, "unjudged"); err != nil {
+				return laneOutcome{err: err}
+			}
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", l.settleBase(lane, mainSHA), settled.Reason)}
+	}
 	if failedResume && !offered {
 		return l.replaceFailedDesigner(ctx, decision, record, mainSHA, tick, at, result, timing, watched, deferJudge)
 	}
@@ -3799,19 +3812,6 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	// A hand landing may have committed while this run was being taken up or continued.
 	if err := l.checkItemTerminal(ctx, request.ItemID, "settle"); err != nil {
 		return laneOutcome{err: err}
-	}
-	if l.laneWorktreeMissing(lane) {
-		settled, err := l.settleMissingWorktreePreservation(ctx, lane, request.RunID, "lane worktree missing at settlement")
-		if err != nil {
-			return laneOutcome{err: err}
-		}
-		l.reportf("loop: %s lane worktree %s no longer exists (work kept: %t: %s); settling without preservation fault\n", request.RunID, l.laneTarget(lane), settled.WorkKept, settled.Reason)
-		if decision.Workflow != nil {
-			if err := l.nodeOutcome(ctx, decision, "unjudged"); err != nil {
-				return laneOutcome{err: err}
-			}
-		}
-		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", l.settleBase(lane, mainSHA), settled.Reason)}
 	}
 	// An interrupted run is evidence about the supervisor, not the item. It is
 	// neither judged nor charged to any attempt budget, even if it left a commit.
