@@ -55,7 +55,7 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 ### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (1:44pm)
 
 - 🧭 **Harbor:** `tillr-drain` loop + keeper live; Observatory `:4318`
-- 📈 **Pulse (30m / 2h):** `<n>` landed in 30m (`<m>` in 2h, last `<dur>` ago) · `<k>` lanes advancing · `<h>` held/blocked
+- 📈 **Pulse (30m / 2h):** `<n>` landed in 30m (`<m>` in 2h, last `<dur>` ago) · `<k>` lanes advancing · holds: `<by-type on open items, e.g. 1 item-fault, 0 owner>` (plus any stale holds on closed items flagged as bugs)
 - 🔧 **Berths:** `<busy>/<limit>` ordinary, `<express>` express
 - 🚢 **Trunk:** `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`)
 - 🔔 **Watches:** `tillr-watch` armed · `flapboard watch` armed · check-in timer armed
@@ -73,7 +73,7 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 
 Ensure the report covers:
 
-1. **Signs of Life / Pulse** (landings in the last 30m / since last check-in and last 2h, time since last landing, whether lanes are advancing or spinning, and new/active holds or blocks).
+1. **Signs of Life / Pulse** (landings in the last 30m / since last check-in and last 2h, time since last landing, whether lanes are advancing or spinning, and active holds broken down by type/cause on open items — never a bare total — with stale holds on closed/resolved items flagged as bugs to clear and fix).
 2. **Actions Taken** (every unblock, retry, fault clear, closure, profile swap, or filed bug with item IDs).
 2. **Landings and Trunk** (`HEAD`, count landed, notable priority landings, `refs/tillr/green`).
 3. **Stratified Metrics and Scaling Verdict** (code-gate CPU `p50`/`p90`/over-budget + per-check breakdown, doc-gate `p50`, throughput, goodput, wheel-spin, contention).
