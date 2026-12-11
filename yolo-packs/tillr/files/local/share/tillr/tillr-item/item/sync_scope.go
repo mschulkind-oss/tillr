@@ -92,6 +92,39 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 		selectedDocs = append(selectedDocs, SyncDocument{Path: p, Content: content})
 	}
 	checkedLinks := map[string]bool{}
+	var linkedOutside []string
+	loadOutsideLink := func(p string) error {
+		if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") || !strings.HasSuffix(p, ".md") {
+			return nil
+		}
+		if tracked[p] || seen[p] || checkedLinks[p] || strings.HasPrefix(p, "docs/") {
+			return nil
+		}
+		checkedLinks[p] = true
+		ok, err := isTrackedFile(root, p)
+		if err != nil {
+			return Externalf("%s", err)
+		}
+		if !ok {
+			return nil
+		}
+		if err := checkSyncFile(root, p); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return Usagef("scoped document %q must be a regular tracked file without symlink traversal: %v", p, err)
+		}
+		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return Externalf("reading %s: %v", p, err)
+		}
+		readByPath[p] = content
+		linkedOutside = append(linkedOutside, p)
+		return nil
+	}
 	for _, doc := range selectedDocs {
 		var linkErr error
 		roadmapLines(doc, func(_ int, text string, _ bool) {
@@ -100,13 +133,29 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 			}
 			for _, m := range linkTarget.FindAllStringSubmatch(text, -1) {
 				p := roadmapLink(doc.Path, m[1])
-				if !tracked[p] || seen[p] || checkedLinks[p] {
+				if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") || !strings.HasSuffix(p, ".md") {
 					continue
 				}
-				checkedLinks[p] = true
-				if err := checkSyncFile(root, p); err != nil && !errors.Is(err, os.ErrNotExist) {
-					linkErr = Usagef("scoped document %q must be a regular tracked file without symlink traversal: %v", p, err)
+				if seen[p] || checkedLinks[p] {
+					continue
+				}
+				if tracked[p] {
+					checkedLinks[p] = true
+					if err := checkSyncFile(root, p); err != nil && !errors.Is(err, os.ErrNotExist) {
+						linkErr = Usagef("scoped document %q must be a regular tracked file without symlink traversal: %v", p, err)
+						return
+					}
+					continue
+				}
+				if err := loadOutsideLink(p); err != nil {
+					linkErr = err
 					return
+				}
+				if _, loaded := readByPath[p]; loaded && !strings.HasSuffix(p, "-plan.md") {
+					if err := loadOutsideLink(companionPlanPath(p)); err != nil {
+						linkErr = err
+						return
+					}
 				}
 			}
 		})
@@ -114,7 +163,7 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 			return nil, nil, linkErr
 		}
 	}
-	docs := make([]SyncDocument, 0, len(paths)+len(selected))
+	docs := make([]SyncDocument, 0, len(paths)+len(selected)+len(linkedOutside))
 	for _, p := range paths {
 		if content, ok := readByPath[p]; ok {
 			docs = append(docs, SyncDocument{Path: p, Content: content})
@@ -143,8 +192,24 @@ func ReadRoadmapDocuments(root string, roadmaps []string) ([]SyncDocument, []str
 			docs = append(docs, SyncDocument{Path: p, Content: readByPath[p]})
 		}
 	}
+	for _, p := range linkedOutside {
+		docs = append(docs, SyncDocument{Path: p, Content: readByPath[p]})
+	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Path < docs[j].Path })
 	return docs, selected, nil
+}
+
+func skippedRoadmapLinkMessage(root, rawLink, target string) string {
+	if target == ".." || strings.HasPrefix(target, "../") {
+		return fmt.Sprintf("linked Markdown %q resolves outside the repository and was skipped", rawLink)
+	}
+	if root != "" {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(target))); err == nil {
+			return fmt.Sprintf("linked Markdown %q was skipped (untracked or outside sync scope)", target)
+		}
+		return fmt.Sprintf("linked Markdown %q was skipped (file does not exist or is not tracked)", target)
+	}
+	return fmt.Sprintf("linked Markdown %q was skipped (not present in tracked sync documents)", target)
 }
 
 func isTrackedFile(root, p string) (bool, error) {

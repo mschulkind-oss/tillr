@@ -259,6 +259,24 @@ func inDesignDir(target string, dirs []string) bool {
 	return docshare.InDesignDir(target, dirs)
 }
 
+// inRoadmapDesignDir reports whether target lives inside dirs either at repo
+// root or relative to rmPath's directory (e.g. wharf/docs/design/foo.md when
+// rmPath is wharf/roadmap.md and dirs is ["docs/design/"]).
+func inRoadmapDesignDir(rmPath, target string, dirs []string) bool {
+	if inDesignDir(target, dirs) {
+		return true
+	}
+	rmDir := path.Dir(filepath.ToSlash(rmPath))
+	if rmDir == "" || rmDir == "." || rmDir == "/" {
+		return false
+	}
+	prefix := rmDir + "/"
+	if !strings.HasPrefix(target, prefix) {
+		return false
+	}
+	return inDesignDir(strings.TrimPrefix(target, prefix), dirs)
+}
+
 func isPlanningActionsNone(content []byte) bool {
 	actions, ok := frontmatterValues(content, "planning-actions")
 	return ok && len(actions) == 1 && strings.EqualFold(strings.TrimSpace(actions[0]), "none")
@@ -350,7 +368,10 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 					continue
 				}
 				target := roadmapLink(rm.Path, m[1])
-				if target == "" || (!strings.HasPrefix(target, "docs/") && !inDesignDir(target, designDirs)) {
+				if target == "" {
+					continue
+				}
+				if len(in.Roadmaps) == 0 && !strings.HasPrefix(target, "docs/") && !inDesignDir(target, designDirs) {
 					continue
 				}
 				if isRoadmap(target) || isRoadmap(target, in.Roadmaps) {
@@ -367,8 +388,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 					continue
 				}
 				// Route only if the document declares a stage: key or lives under a
-				// configured design directory (docs/design/ by default, D-PSH3).
-				if designStage(targetDoc.Content) == "" && !inDesignDir(target, designDirs) {
+				// configured design directory (docs/design/ by default, D-PSH3),
+				// including a design directory relative to a configured roadmap.
+				if designStage(targetDoc.Content) == "" && !inRoadmapDesignDir(rm.Path, target, designDirs) {
 					continue
 				}
 				rd.routed[target] = true

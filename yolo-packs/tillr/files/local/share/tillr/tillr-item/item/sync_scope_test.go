@@ -2,6 +2,8 @@ package item_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -120,4 +122,158 @@ func TestPartialSyncPreviewAndWriteUseTheSameRankAllocation(t *testing.T) {
 			assertFromOrder(t, s, "item-source,item-first,item-second,item-next")
 		})
 	}
+}
+
+func TestReadRoadmapDocumentsOutsideDesignDirs(t *testing.T) {
+	t.Run("follows-direct-links-and-companion-plan-outside-design-dirs", func(t *testing.T) {
+		repo := disabledTestRepo(t, map[string]string{
+			".tillr.toml": "[sync]\nroadmaps = [\"wharf/roadmap.md\"]\n",
+			"wharf/roadmap.md": "# Wharf Roadmap\n\n" +
+				"## Active\n" +
+				"- [Foo design](docs/design/foo.md)\n" +
+				"- [Foo plan](docs/design/foo-plan.md)\n" +
+				"- [Bar design](docs/design/bar.md)\n",
+			"wharf/docs/design/foo.md": "---\ntitle: Foo\nstage: DECIDED\n---\n# Foo\n",
+			"wharf/docs/design/foo-plan.md": "---\ntitle: Foo Plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n# Foo Plan\n\n" +
+				"## Tasks\n\n" +
+				"### Task t1: Build foo\n" +
+				"- **ID:** item-wharf-foo-t1\n" +
+				"- **Paths:** wharf/\n" +
+				"- **Criteria:**\n" +
+				"  - **c1:** foo works\n",
+			// Bar is linked without linking bar-plan.md directly; companion plan should still be discovered.
+			"wharf/docs/design/bar.md": "---\ntitle: Bar\nstage: DECIDED\n---\n# Bar\n",
+			"wharf/docs/design/bar-plan.md": "---\ntitle: Bar Plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - bar.md\n---\n# Bar Plan\n\n" +
+				"## Tasks\n\n" +
+				"### Task t1: Build bar\n" +
+				"- **ID:** item-wharf-bar-t1\n" +
+				"- **Paths:** wharf/\n" +
+				"- **Criteria:**\n" +
+				"  - **c1:** bar works\n",
+			// Unlinked file outside docs/ must NOT be scanned.
+			"wharf/docs/design/unlinked.md": "---\ntitle: Unlinked\nstage: DECIDED\n---\n# Unlinked\n",
+		})
+
+		docs, selected, err := item.ReadRoadmapDocuments(repo, nil)
+		if err != nil {
+			t.Fatalf("ReadRoadmapDocuments failed: %v", err)
+		}
+		if !reflect.DeepEqual(selected, []string{"wharf/roadmap.md"}) {
+			t.Fatalf("selected = %v, want [wharf/roadmap.md]", selected)
+		}
+		gotPaths := make([]string, len(docs))
+		for i, d := range docs {
+			gotPaths[i] = d.Path
+		}
+		wantPaths := []string{
+			"wharf/docs/design/bar-plan.md",
+			"wharf/docs/design/bar.md",
+			"wharf/docs/design/foo-plan.md",
+			"wharf/docs/design/foo.md",
+			"wharf/roadmap.md",
+		}
+		if !reflect.DeepEqual(gotPaths, wantPaths) {
+			t.Fatalf("docs = %v, want %v", gotPaths, wantPaths)
+		}
+
+		s := syncStore(t)
+		idx := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+			map[string]string{
+				"wharf/docs/design/foo.md":      "DECIDED",
+				"wharf/docs/design/foo-plan.md": "DECIDED",
+				"wharf/docs/design/bar.md":      "DECIDED",
+				"wharf/docs/design/bar-plan.md": "DECIDED",
+			},
+		)
+		var report item.SyncReport
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			var err error
+			report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+				Root:      repo,
+				Documents: docs,
+				Roadmaps:  selected,
+				Partial:   true,
+				Index:     idx,
+				At:        syncAt,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync failed: %v", err)
+		}
+		if len(report.Findings) != 0 {
+			t.Fatalf("unexpected findings: %+v", report.Findings)
+		}
+		if len(report.Warnings) != 0 {
+			t.Fatalf("unexpected warnings: %+v", report.Warnings)
+		}
+		if report.CompanionPlansRead != 2 {
+			t.Fatalf("CompanionPlansRead = %d, want 2 (report: %+v)", report.CompanionPlansRead, report)
+		}
+		gotCreated := map[string]bool{}
+		for _, id := range report.Created {
+			gotCreated[id] = true
+		}
+		for _, wantID := range []string{"item-wharf-foo-t1", "item-wharf-bar-t1"} {
+			if !gotCreated[wantID] {
+				t.Fatalf("created = %v, missing %q", report.Created, wantID)
+			}
+		}
+	})
+
+	t.Run("warns-when-configured-roadmap-link-is-skipped", func(t *testing.T) {
+		repo := disabledTestRepo(t, map[string]string{
+			".tillr.toml": "[sync]\nroadmaps = [\"wharf/roadmap.md\"]\n",
+			"wharf/roadmap.md": "# Wharf Roadmap\n\n" +
+				"## Active\n" +
+				"- [Untracked](docs/design/untracked.md)\n" +
+				"- [Missing](docs/design/missing.md)\n" +
+				"- [Escapes](../../outside.md)\n",
+		})
+		// Create untracked file on disk without git add.
+		untrackedPath := filepath.Join(repo, "wharf/docs/design/untracked.md")
+		if err := os.MkdirAll(filepath.Dir(untrackedPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(untrackedPath, []byte("# Untracked\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		docs, selected, err := item.ReadRoadmapDocuments(repo, nil)
+		if err != nil {
+			t.Fatalf("ReadRoadmapDocuments failed: %v", err)
+		}
+		s := syncStore(t)
+		var report item.SyncReport
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			var err error
+			report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+				Root:      repo,
+				Documents: docs,
+				Roadmaps:  selected,
+				Partial:   true,
+				At:        syncAt,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync failed: %v", err)
+		}
+		if len(report.Findings) != 0 {
+			t.Fatalf("unexpected findings: %+v", report.Findings)
+		}
+		if len(report.Warnings) != 3 {
+			t.Fatalf("warnings = %+v, want 3 roadmap-link-skipped warnings", report.Warnings)
+		}
+		wantPaths := []string{
+			"wharf/docs/design/untracked.md",
+			"wharf/docs/design/missing.md",
+			"../outside.md",
+		}
+		for i, wantPath := range wantPaths {
+			w := report.Warnings[i]
+			if w.Rule != "roadmap-link-skipped" || w.File != "wharf/roadmap.md" || w.Path != wantPath || w.Line == 0 || w.Heading != "Active" {
+				t.Fatalf("warning[%d] = %+v, want rule=roadmap-link-skipped file=wharf/roadmap.md heading=Active path=%s", i, w, wantPath)
+			}
+		}
+	})
 }
