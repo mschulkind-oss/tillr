@@ -20,6 +20,8 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/disabledtests"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -348,6 +350,8 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		return err
 	}
 	covered := []provedFixer{}
+	disabledPath := l.disabledTestsPath()
+	disabledCache := map[string]disabledtests.List{}
 	for _, o := range candidates {
 		red, err := resolveCommit(ctx, l.cfg.Root, TrunkFixerSHA(o.id))
 		if err != nil {
@@ -371,6 +375,13 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				return err
 			}
 			if contains {
+				disabled, err := l.fixerStillDisabledAt(ctx, disabledCache, disabledPath, red, TrunkFixerSHA(o.id), proof.Commit)
+				if err != nil {
+					return err
+				}
+				if disabled {
+					continue
+				}
 				covered = append(covered, provedFixer{id: o.id, seen: o.seen, checks: checks, proof: proof, red: red, finished: o.finished, keepLive: o.keepLive})
 				matched = true
 				break
@@ -382,16 +393,22 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				return err
 			}
 			if contains {
-				covered = append(covered, provedFixer{
-					id:              o.id,
-					seen:            o.seen,
-					checks:          checks,
-					proof:           checkProof{Commit: greenSHA, ProvedAt: l.cfg.Now().UTC()},
-					red:             red,
-					greenSuperseded: true,
-					finished:        o.finished,
-					keepLive:        o.keepLive,
-				})
+				disabled, err := l.fixerStillDisabledAt(ctx, disabledCache, disabledPath, red, TrunkFixerSHA(o.id), greenSHA)
+				if err != nil {
+					return err
+				}
+				if !disabled {
+					covered = append(covered, provedFixer{
+						id:              o.id,
+						seen:            o.seen,
+						checks:          checks,
+						proof:           checkProof{Commit: greenSHA, ProvedAt: l.cfg.Now().UTC()},
+						red:             red,
+						greenSuperseded: true,
+						finished:        o.finished,
+						keepLive:        o.keepLive,
+					})
+				}
 			}
 		}
 	}
@@ -485,8 +502,10 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 // cancelStaleQueuedFixers automatically cancels queued fixer-main-* items whose target
 // commit has been cleanly passed by refs/tillr/green or by a clean trunk advance (either
 // a recorded landing on the current trunk after the fixer's target commit with no failed
-// trunk proof at the tip, or a proved trunk tip after the target commit). Fixers that are
-// not in StateInQueue or that already have a live run are left untouched.
+// trunk proof at the tip, or a proved trunk tip after the target commit), unless the
+// disabled-tests list at that commit (or the trunk tip) still disables an entry with
+// failed_on matching the fixer's target commit. Fixers that are not in StateInQueue or
+// that already have a live run are left untouched.
 func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 	if l.cfg.Root == "" || l.cfg.Store == "" {
 		return nil
@@ -593,6 +612,8 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		reason string
 	}
 	var stale []staleCancel
+	disabledPath := l.disabledTestsPath()
+	disabledCache := map[string]disabledtests.List{}
 	for _, q := range queued {
 		short := TrunkFixerSHA(q.id)
 		if short == "" {
@@ -614,12 +635,18 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 				return err
 			}
 			if past {
-				stale = append(stale, staleCancel{
-					id:     q.id,
-					commit: greenSHA,
-					reason: fmt.Sprintf("auto-cancelled stale fixer: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red)),
-				})
-				continue
+				disabled, err := l.fixerStillDisabledAt(ctx, disabledCache, disabledPath, red, short, greenSHA, tipSHA)
+				if err != nil {
+					return err
+				}
+				if !disabled {
+					stale = append(stale, staleCancel{
+						id:     q.id,
+						commit: greenSHA,
+						reason: fmt.Sprintf("auto-cancelled stale fixer: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red)),
+					})
+					continue
+				}
 			}
 		}
 		if tipSHA != "" && tipSHA != red && !tipFailed && lost == "" {
@@ -629,12 +656,18 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 					return err
 				}
 				if past {
-					stale = append(stale, staleCancel{
-						id:     q.id,
-						commit: tipSHA,
-						reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) proved cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
-					})
-					continue
+					disabled, err := l.fixerStillDisabledAt(ctx, disabledCache, disabledPath, red, short, tipSHA)
+					if err != nil {
+						return err
+					}
+					if !disabled {
+						stale = append(stale, staleCancel{
+							id:     q.id,
+							commit: tipSHA,
+							reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) proved cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
+						})
+						continue
+					}
 				}
 			}
 			if landedOnTrunk && lastLanded != red {
@@ -643,12 +676,18 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 					return err
 				}
 				if past {
-					stale = append(stale, staleCancel{
-						id:     q.id,
-						commit: tipSHA,
-						reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) advanced cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
-					})
-					continue
+					disabled, err := l.fixerStillDisabledAt(ctx, disabledCache, disabledPath, red, short, tipSHA)
+					if err != nil {
+						return err
+					}
+					if !disabled {
+						stale = append(stale, staleCancel{
+							id:     q.id,
+							commit: tipSHA,
+							reason: fmt.Sprintf("auto-cancelled stale fixer: trunk (%s) advanced cleanly past target commit %s", shortSHA(tipSHA), shortSHA(red)),
+						})
+						continue
+					}
 				}
 			}
 		}
@@ -698,6 +737,52 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+func (l *Loop) disabledTestsPath() string {
+	path := l.postLandingSettings().DisabledTestsPath()
+	if l.cfg.Root != "" {
+		if cfg, err := settings.Read(l.cfg.Root); err == nil && cfg.Gate.DisabledTests != "" {
+			path = cfg.DisabledTestsPath()
+		}
+	}
+	return filepath.ToSlash(path)
+}
+
+func disabledEntryMatchesSHA(entry disabledtests.Entry, fullSHA, shortSHA string) bool {
+	fo := strings.ToLower(strings.TrimSpace(entry.FailedOn))
+	if fo == "" {
+		return false
+	}
+	full := strings.ToLower(strings.TrimSpace(fullSHA))
+	short := strings.ToLower(strings.TrimSpace(shortSHA))
+	if short != "" && fo == short {
+		return true
+	}
+	return full != "" && len(fo) >= 4 && strings.HasPrefix(full, fo)
+}
+
+func (l *Loop) fixerStillDisabledAt(ctx context.Context, cache map[string]disabledtests.List, disabledPath, red, short string, commits ...string) (bool, error) {
+	for _, commit := range commits {
+		if commit == "" {
+			continue
+		}
+		list, ok := cache[commit]
+		if !ok {
+			var err error
+			list, err = disabledListAt(ctx, l.cfg.Root, commit, disabledPath)
+			if err != nil {
+				return false, err
+			}
+			cache[commit] = list
+		}
+		for _, entry := range list.Disabled {
+			if disabledEntryMatchesSHA(entry, red, short) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // resolveProvedDefects transitions open or blocked tooling defect-* items to

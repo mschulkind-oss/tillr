@@ -2,7 +2,10 @@ package drain
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -135,5 +138,119 @@ func TestStaleFixerAutoCancelSkipsFailedTipAndCurrentTip(t *testing.T) {
 	}
 	if got := fixerState(t, f, tipFixer); got != StateInQueue {
 		t.Fatalf("tipFixer targeting current tip was wrongly cancelled: state=%s", got)
+	}
+}
+
+func TestStaleFixerAutoCancelRefusesWhileDisabledFailedOnMatches(t *testing.T) {
+	ctx := context.Background()
+	f, l, queuedFixer, red := fixerRoutingFixture(t)
+
+	// Disable a suite/test with failed_on matching red in tillr-disabled-tests.json, then
+	// advance trunk cleanly (clean landing, proved tip, and green ref) without re-enabling it.
+	writeForkFile(t, f.root+"/tillr-disabled-tests.json", `{"version":1,"disabled":[{"selector":"go-test","source":"trunk-proof","failed_on":"`+red+`"}]}`+"\n")
+	runGit(t, f.root, "add", "tillr-disabled-tests.json")
+	runGit(t, f.root, "commit", "-qm", "disable failing suite")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := recordFixtureLanding(tx, "item-clean", "run-clean", tip, 1); err != nil {
+			return err
+		}
+		if err := trunkproof.RecordState(tx, tip, trunkproof.StateProving, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		return trunkproof.RecordState(tx, tip, trunkproof.StateProved, l.cfg.Now().UTC())
+	})
+
+	if err := l.cancelStaleQueuedFixers(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedFixers while disabled: %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateInQueue {
+		t.Fatalf("queued fixer cancelled while tillr-disabled-tests.json still disables failed_on=%s: state=%s", red, got)
+	}
+
+	// Re-enable the test (remove the entry) and advance trunk/green cleanly: now the stale
+	// queued fixer may be auto-cancelled.
+	writeForkFile(t, f.root+"/tillr-disabled-tests.json", `{"version":1,"disabled":[]}`+"\n")
+	runGit(t, f.root, "add", "tillr-disabled-tests.json")
+	runGit(t, f.root, "commit", "-qm", "re-enable suite")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip2)
+
+	if err := l.cancelStaleQueuedFixers(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedFixers after re-enable: %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateResolvedElsewhere {
+		t.Fatalf("queued fixer state after re-enable = %s, want %s", got, StateResolvedElsewhere)
+	}
+}
+
+func TestStaleFixerAutoCancelAllowsUnrelatedDisabledEntries(t *testing.T) {
+	ctx := context.Background()
+	f, l, queuedFixer, red := fixerRoutingFixture(t)
+
+	// Configure a custom disabled_tests path with an entry for a different commit.
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate"), 0o755); err != nil {
+		t.Fatalf("mkdir tools/gate: %v", err)
+	}
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[gate]\ndisabled_tests = \"tools/gate/disabled-tests.json\"\n")
+	writeForkFile(t, filepath.Join(f.root, "tools", "gate", "disabled-tests.json"), `{"version":1,"disabled":[{"selector":"go-test","source":"trunk-proof","failed_on":"0000000000000000000000000000000000000000"}]}`+"\n")
+	runGit(t, f.root, "add", ".tillr.toml", "tools/gate/disabled-tests.json")
+	runGit(t, f.root, "commit", "-qm", "unrelated disabled entry")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+
+	if err := l.cancelStaleQueuedFixers(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedFixers with unrelated disabled entry: %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateResolvedElsewhere {
+		t.Fatalf("queued fixer with unrelated disabled entry (red=%s) state = %s, want %s", red, got, StateResolvedElsewhere)
+	}
+}
+
+func TestResolveProvedFixersRefusesWhileDisabledFailedOnMatches(t *testing.T) {
+	ctx := context.Background()
+	f, l, queuedFixer, red := fixerRoutingFixture(t)
+
+	// Disable a suite/test with failed_on matching red in tillr-disabled-tests.json, then
+	// advance trunk and record both refs/tillr/green and a green proof JSON on the later commit.
+	writeForkFile(t, f.root+"/tillr-disabled-tests.json", `{"version":1,"disabled":[{"selector":"go-test","source":"trunk-proof","failed_on":"`+red+`"}]}`+"\n")
+	runGit(t, f.root, "add", "tillr-disabled-tests.json")
+	runGit(t, f.root, "commit", "-qm", "disable failing suite")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+	later := l.cfg.Now().UTC().Add(time.Minute)
+
+	// 1. greenSuperseded path (refs/tillr/green without green proof JSON) must refuse.
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatalf("resolveProvedFixers (greenSuperseded while disabled): %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateInQueue {
+		t.Fatalf("queued fixer resolved via greenSuperseded while tillr-disabled-tests.json still disables failed_on=%s: state=%s", red, got)
+	}
+
+	// 2. Recorded green proof JSON path (proofs loop) must also refuse while disabled.
+	writeGreenProof(t, l, tip, later, []string{"go-tool/unit"})
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatalf("resolveProvedFixers (green proof while disabled): %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateInQueue {
+		t.Fatalf("queued fixer resolved via green proof while tillr-disabled-tests.json still disables failed_on=%s: state=%s", red, got)
+	}
+
+	// 3. Re-enable the test and record a green proof on the new commit: now resolveProvedFixers
+	// transitions the fixer to StateResolvedElsewhere.
+	writeForkFile(t, f.root+"/tillr-disabled-tests.json", `{"version":1,"disabled":[]}`+"\n")
+	runGit(t, f.root, "add", "tillr-disabled-tests.json")
+	runGit(t, f.root, "commit", "-qm", "re-enable suite")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip2)
+	writeGreenProof(t, l, tip2, later.Add(time.Minute), []string{"go-tool/unit"})
+
+	if err := l.resolveProvedFixers(ctx); err != nil {
+		t.Fatalf("resolveProvedFixers after re-enable: %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateResolvedElsewhere {
+		t.Fatalf("queued fixer state after re-enable = %s, want %s", got, StateResolvedElsewhere)
 	}
 }
