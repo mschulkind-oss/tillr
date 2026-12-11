@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"maps"
 	"os"
 	"path/filepath"
@@ -3543,6 +3544,7 @@ func (l *Loop) pass(ctx context.Context, result *LoopResult) (string, error) {
 		l.reportf("loop: probing conditions: %v\n", err)
 	}
 	stop, err := l.passMode(ctx, result)
+	l.pruneLoopState()
 	l.mu.Lock()
 	l.invariantTracker.AdvancePass()
 	l.mu.Unlock()
@@ -5386,3 +5388,16 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	}, at)
 	return err
 }
+
+// pruneLoopState bounds the loop's in-memory maps after each pass: stopped-run marks for
+// runs no longer active go, and the re-derivable caches are capped.
+func (l *Loop) pruneLoopState() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	loopmem.Prune(l.stoppedRuns, func(id string) bool { return l.active[id] })
+	loopmem.Cap(l.staleBaseChecked, loopStateCacheCap)
+	loopmem.Cap(l.infraLines, loopStateCacheCap)
+}
+
+// loopStateCacheCap is the most entries a re-derivable loop cache keeps between passes.
+const loopStateCacheCap = 4096

@@ -35,6 +35,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
+	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-drain/keep"
@@ -1924,6 +1925,7 @@ func loopFace(args []string) int {
 	// the explicit stop --end-runs request is the only drain path that ends them.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	loopmem.Start(ctx.Done(), 0)
 	result, err := loop.Run(ctx)
 	if err != nil {
 		return fail(err)
