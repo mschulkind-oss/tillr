@@ -46,6 +46,18 @@ func TestBudgetDeclarationsPlanAndRunTheirOwnDirectory(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if entry.Name() == "gate-budget-test.json" {
+			// Give the copied fixture generous wall-time headroom under concurrent
+			// gate load (go test compile+run can exceed 10s wall time on <1s CPU).
+			var decl map[string]any
+			if err := json.Unmarshal(raw, &decl); err != nil {
+				t.Fatal(err)
+			}
+			decl["timeout_ms"] = 60000
+			if raw, err = json.MarshalIndent(decl, "", "  "); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := os.WriteFile(filepath.Join(dir, entry.Name()), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
