@@ -1110,21 +1110,6 @@ Eighth: these report what sections 3 and 4 repair.
     (`f8847346`, `46d640fa`); [`OQ-CI1`](../design/tillr-hosted-ci-watch.md#OQ-CI1)–[`OQ-CI3`](../design/tillr-hosted-ci-watch.md#OQ-CI3)
     settled under the open-question gate, unblocking Slices 3–5 (`s3`–`s5`).
 
-- [First-class whale operating model, binary alert remediation, and unified operator briefing](../design/whale-operating-model-and-alert-escalation.md):
-  replaces the external `attended-drain` stopgap with a versioned, language-agnostic whale
-  operating contract (`tillr operator contract`), binary `auto-item` vs. `escalate` watch
-  remediation wired to
-  [`D-TW-AF1`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
-  and [`D-TB6`](../reference/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
-  three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
-  (`tillr operator brief --json`). All three open questions
-  ([`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1)–[`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3))
-  are settled and all six slices are built on `main` (`WO-B1` `1f329dfe`, `WO-B2` `f8a45056` /
-  adjusted `4ab491a9`, `WO-B3` `7bf81cd8`, `WO-B4` `8b63764c`, `WO-B5`
-  `4f08cc4c`/`c033b009`/`585d4c62`, and `WO-B6` `0ad00dc6`); both the design and its
-  [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) are
-  `stage: BUILT`.
-
 - *Observatory Control Room* — promoted to [Tier 0.5](#tier-05-observatory-control-room-orthogonal-1-berth)
   above.
 

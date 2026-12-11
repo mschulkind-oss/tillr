@@ -38,7 +38,7 @@ related:
   - ../../design/tillr-watch/decision-record-files.md
   - ../../design/tillr-watch/windowed-ack-reopen.md
   - ../../design/tillr-watch/settled-fingerprint-reopen.md
-  - ../../design/whale-operating-model-and-alert-escalation.md
+  - ../whale-operating-model-and-alert-escalation.md
 vantage:
   status-chip: true
 ---

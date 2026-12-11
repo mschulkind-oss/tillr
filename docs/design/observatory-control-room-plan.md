@@ -8,7 +8,7 @@ tags: [design, tillr, observatory, view, drain, ux, plan]
 depends-on:
   - observatory-control-room.md
   - ../reference/observatory-redesign.md
-  - ./whale-operating-model-and-alert-escalation.md
+  - ../reference/whale-operating-model-and-alert-escalation.md
   - ./tillr-hosted-ci-watch.md
 planning-actions: none
 summary: "Companion build plan for observatory-control-room.md declaring eight concrete build tasks (ocr1 through ocr8) covering the four upstream tillr contracts and the in-place Human Control Room UI cutover with zero open questions."

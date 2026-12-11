@@ -36,7 +36,7 @@ after which the whale is **only the interlocutor** between the owner and `tillr`
   owner (`owner_waiting`).
 
 *Enforced by:* convention today; being codified by
-[Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
+[Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md),
 [Alert deduplication and reminder lifecycle](./tillr-watch/alert-dedup-and-reminder-lifecycle.md),
 and in-place `tillr-watch wait` re-exec on `tillr-roll`.
 
@@ -273,7 +273,7 @@ Meta-alarms escalate out of band.
 
 *Enforced by:*
 [Alert deduplication and reminder lifecycle](./tillr-watch/alert-dedup-and-reminder-lifecycle.md)
-and [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md).
+and [Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md).
 
 ### 3.4 Lane workers always have an "out"
 *Settled 2026-12-01.* When a lane worker discovers outside work, it has two explicit choices:
@@ -308,7 +308,7 @@ triage queue.
   `drain` mover without a verified executable transition in `tillr-drain loop`.
 
 *Enforced by:* [The escalation ladder](../design/escalation-ladder.md),
-[Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
+[Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md),
 and `tools/tillr-drain/contract/holds/hold-rules.json`.
 
 ### 3.7 Direct-execution parity (zero unnecessary ceremony)

@@ -9,7 +9,7 @@ summary: "Top-down redesign of the tillr observatory around two tiers — a plai
 next: "Complete the remaining companion-plan task (ocr8: Item Story rebuild, Tier 2 drill-down verification, and full web/Go verification) in observatory-control-room-plan.md, then advance both documents to stage: BUILT."
 depends-on:
   - ../reference/observatory-redesign.md
-  - ./whale-operating-model-and-alert-escalation.md
+  - ../reference/whale-operating-model-and-alert-escalation.md
   - ./tillr-hosted-ci-watch.md
 vantage:
   status-chip: true
@@ -29,7 +29,7 @@ vantage:
 
 **Start at** [§3](#3-tier-1-the-default-human-control-room), [§5](#5-upstream-tillr-contracts-required), and [Decision Ledger](#decision-ledger).
 
-**Reads with:** [the current observatory reference](../reference/observatory-redesign.md), [observatory truthfulness and shared primitives](../reference/observatory-design.md), [observatory actions](../reference/observatory-actions.md), [the whale operating model](./whale-operating-model-and-alert-escalation.md), and [hosted CI watching](./tillr-hosted-ci-watch.md).
+**Reads with:** [the current observatory reference](../reference/observatory-redesign.md), [observatory truthfulness and shared primitives](../reference/observatory-design.md), [observatory actions](../reference/observatory-actions.md), [the whale operating model](../reference/whale-operating-model-and-alert-escalation.md), and [hosted CI watching](./tillr-hosted-ci-watch.md).
 
 ---
 
@@ -162,7 +162,7 @@ Today `tillr-drain` records why each *item* held, but not why each *idle lane sl
 
 Today scaling metrics (load-invariant gate CPU median, spend goodput, wheel-spin rate, rebase/rejudge contention) and 24–48h queue-depth trends live in external whale scripts (`lane-metrics.py` and check-in diffs).
 
-- **Contract:** Compute these rollups natively in Go inside `tillr-view` (`tools/tillr-view/control_room.go`, served at `GET /api/v1/control-room`). Extracting that projection out of `package main` into an importable Go package consumed by `tillr-view` CLI subcommands and `tillr operator brief` ([whale operating model](./whale-operating-model-and-alert-escalation.md)) is deferred to a follow-up outside this cutover:
+- **Contract:** Compute these rollups natively in Go inside `tillr-view` (`tools/tillr-view/control_room.go`, served at `GET /api/v1/control-room`). Extracting that projection out of `package main` into an importable Go package consumed by `tillr-view` CLI subcommands and `tillr operator brief` ([whale operating model](../reference/whale-operating-model-and-alert-escalation.md)) is deferred to a follow-up outside this cutover:
   - **Queue-depth trend:** Hourly bucketed counts of `in_queue`, `blocked`, and `landed` over the requested window (`24h`, `48h`, `7d`), reconstructed from `events` (or from lightweight hourly snapshots recorded by `tillr-drain` if event scans prove slow).
   - **Efficiency metrics:** Load-invariant gate CPU median and over-budget rate, spend goodput (% of run tokens/time belonging to items that landed), wheel-spin rate (% of active/recent items with ≥ 3 attempts), and rebase/rejudge contention counts.
 - **Invariant:** Every metric reports its sample size and marks incomplete windows with the `~` partial indicator rather than fabricating `0`.
