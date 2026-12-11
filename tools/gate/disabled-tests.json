@@ -156,12 +156,6 @@
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestListItemsOrderedAndFiltered",
       "source": "trunk-proof",
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
-    },
-    {
-      "selector": "go-test:tools/tillr-land:github.com/mschulkind-oss/tillr-land/land:TestTryAcquireNonBlocking",
-      "source": "trunk-proof",
-      "failed_on": "87688309a781863b7e70918a29d0f952c58b7822",
-      "first_line": "lock_test.go:199: second TryAcquire() after Release = (false, \u003cnil\u003e), want (true, nil)"
     }
   ]
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -194,7 +195,17 @@ func TestTryAcquireNonBlocking(t *testing.T) {
 	}
 
 	first.Release()
-	acquired, err = second.TryAcquire()
+	// A parallel test that forks between the first open and its exec holds a copy of the
+	// descriptor, and with it the flock, until that child execs. Release is then
+	// momentarily not visible, so the retry is bounded rather than a single attempt.
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		acquired, err = second.TryAcquire()
+		if err != nil || acquired || time.Now().After(deadline) {
+			break
+		}
+		runtime.Gosched()
+	}
 	if err != nil || !acquired {
 		t.Fatalf("second TryAcquire() after Release = (%v, %v), want (true, nil)", acquired, err)
 	}
