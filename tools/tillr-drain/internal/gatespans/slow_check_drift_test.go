@@ -520,3 +520,50 @@ func TestStageSlowProfileCopiesProfileIntoScratch(t *testing.T) {
 		t.Fatalf("non-slow item = %q, %v", f, err)
 	}
 }
+
+func TestSlowCheckDriftDocumentsParallelContentionWithinBudget(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	storePath := filepath.Join(root, "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	policy := testbudgets.Policy{
+		Present: true,
+		Checks: map[string]testbudgets.CheckBudget{
+			"documents": {
+				CPUBudgetMS:  int64Ptr(2000),
+				WallTargetMS: int64Ptr(10000),
+			},
+		},
+		Drift: testbudgets.DriftPolicy{
+			FileMaintenanceItem: true,
+			WindowRuns:          10,
+			MinOverTargetRuns:   3,
+		},
+	}
+
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		runID := fmt.Sprintf("run-doc-%d", i+1)
+		recordTestGateRun(t, ctx, root, storePath, runID, now.Add(time.Duration(i)*time.Minute), map[string]GateCheckMeasurement{
+			"documents": {
+				Execution: GateExecutionRan,
+				WallMS:    int64Ptr(6300),
+				CPUTimeMS: int64Ptr(988),
+				CPUSource: "kernel task-clock counter",
+			},
+		}, nil)
+	}
+
+	filed, err := EvaluateSlowCheckDrift(ctx, root, storePath, "run-doc-5", policy, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 0 {
+		t.Fatalf("expected no drift item for documents under parallel contention (cpu=988ms, wall=6300ms); got %v", filed)
+	}
+}

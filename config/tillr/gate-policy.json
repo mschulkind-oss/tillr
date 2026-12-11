@@ -88,7 +88,7 @@
       },
       "documents": {
         "cpu_budget_ms": 2000,
-        "wall_target_ms": 3000
+        "wall_target_ms": 10000
       },
       "elapsed-time": {
         "cpu_budget_ms": 1000,

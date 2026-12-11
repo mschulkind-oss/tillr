@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReadTestBudgetsPolicy(t *testing.T) {
@@ -95,4 +96,40 @@ func TestCheckExceedsPreGateBudgetRepoPolicy(t *testing.T) {
 			t.Fatalf("expected checkExceedsPreGateBudget(policy, %q) to be true", overBudgetCheck)
 		}
 	}
+
+	t.Run("documents_parallel_contention_budget", func(t *testing.T) {
+		docBudget := policy.ResolveCheck("documents")
+		if docBudget.CPUBudgetMS == nil || *docBudget.CPUBudgetMS != 2000 {
+			t.Fatalf("documents cpu_budget_ms = %v, want 2000", docBudget.CPUBudgetMS)
+		}
+		if docBudget.WallTargetMS == nil || *docBudget.WallTargetMS < 6500 {
+			t.Fatalf("documents wall_target_ms = %v, want >= 6500 for parallel lane contention", docBudget.WallTargetMS)
+		}
+		wallMS := int64(6300)
+		profile := BuildSlownessProfile(VerdictPayload{
+			VerdictID: "verdict-docs",
+			Result:    ResultPass,
+			Checks: []VerdictCheck{
+				{
+					CheckID:    "documents",
+					Execution:  executionRan,
+					Result:     ResultPass,
+					WallMS:     &wallMS,
+					DurationMS: wallMS,
+					CPUTimeMS:  988,
+					CPUSource:  "kernel task-clock counter",
+				},
+			},
+		}, "run-docs", policy, nil, time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC))
+		if len(profile.Checks) != 1 {
+			t.Fatalf("len(profile.Checks) = %d, want 1", len(profile.Checks))
+		}
+		b := profile.Checks[0].Budget
+		if b.OverCPUBudgetMS == nil || *b.OverCPUBudgetMS != 0 {
+			t.Fatalf("documents over_cpu_budget_ms = %v, want 0", b.OverCPUBudgetMS)
+		}
+		if b.OverWallTargetMS == nil || *b.OverWallTargetMS != 0 {
+			t.Fatalf("documents over_wall_target_ms = %v, want 0", b.OverWallTargetMS)
+		}
+	})
 }
