@@ -127,14 +127,14 @@ func TestStampDecisionRequestClassifyFiniteTimeout(t *testing.T) {
 	}
 	req := &run.Request{RunID: "run-classify-1", Backend: "pi", Command: []string{"bin/pi"}}
 	planner.StampDecisionRequest(planner.Decision{Workflow: wf, NodeIndex: 0, Seat: "classify"}, req)
-	if req.TimeoutMS != planner.DefaultClassifyTimeoutMS {
-		t.Fatalf("workflow classify TimeoutMS = %d, want %d", req.TimeoutMS, planner.DefaultClassifyTimeoutMS)
+	if req.TimeoutMS != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("workflow classify TimeoutMS = %d, want %d", req.TimeoutMS, planner.DefaultNodeTimeoutMS)
 	}
 
 	nonWFReq := &run.Request{RunID: "run-classify-2", Backend: "pi", Command: []string{"bin/pi"}}
 	planner.StampDecisionRequest(planner.Decision{Seat: "classify"}, nonWFReq)
-	if nonWFReq.TimeoutMS != planner.DefaultClassifyTimeoutMS {
-		t.Fatalf("non-workflow classify TimeoutMS = %d, want %d", nonWFReq.TimeoutMS, planner.DefaultClassifyTimeoutMS)
+	if nonWFReq.TimeoutMS != planner.DefaultNodeTimeoutMS {
+		t.Fatalf("non-workflow classify TimeoutMS = %d, want %d", nonWFReq.TimeoutMS, planner.DefaultNodeTimeoutMS)
 	}
 
 	presetReq := &run.Request{RunID: "run-classify-3", Backend: "pi", Command: []string{"bin/pi"}, TimeoutMS: 300000}
