@@ -44,25 +44,40 @@ shim__lane_dir() {
     [ -f "$1/../lib/shim-lib.sh" ] && { [ -f "$1/../config.env" ] || [ -f "$1/../.ready" ]; }
 }
 
-# shim__mise_inactive <path> <tool>: is <path> a mise shim for a tool mise has no active version
-# of? Such a shim falls back to the next <tool> on PATH, which is the lane shim again, and mise
-# stops with "shim fallback recursion detected"; skipping it reaches the real program instead.
+# shim__mise_inactive <path> <tool>: is <path> a mise shim (directly or through a symlink chain,
+# such as a PATH-filtering shadow directory) for a tool mise has no active version of? Such a shim
+# falls back to the next <tool> on PATH, which is the lane shim again, and mise stops with "shim
+# fallback recursion detected" (or triggers TILLR_SHIM_HANDOFF); skipping it reaches the real
+# program instead.
 shim__mise_inactive() {
     [ -L "$1" ] || return 1
-    __m_link=$(readlink "$1" 2>/dev/null)
+    __m_cur=$1
+    __m_n=0
+    __m_link=
+    while [ -L "$__m_cur" ] && [ "$__m_n" -lt 20 ]; do
+        __m_link=$(readlink "$__m_cur" 2>/dev/null) || return 1
+        case $__m_link in
+            mise | */mise) break ;;
+            /*) __m_cur=$__m_link ;;
+            *) __m_cur=$(dirname "$__m_cur")/$__m_link ;;
+        esac
+        __m_n=$((__m_n + 1))
+    done
     case $__m_link in
         mise | */mise) ;;
         *) return 1 ;;
     esac
-    __m_mise=$(command -v mise 2>/dev/null) || {
-        case $__m_link in
-            /*) [ -x "$__m_link" ] && __m_mise=$__m_link || return 1 ;;
-            *)
-                __m_cand=$(dirname "$1")/$__m_link
-                [ -x "$__m_cand" ] && __m_mise=$__m_cand || return 1
-                ;;
-        esac
-    }
+    __m_mise=
+    case $__m_link in
+        /*) [ -x "$__m_link" ] && __m_mise=$__m_link ;;
+        *)
+            __m_cand=$(dirname "$__m_cur")/$__m_link
+            [ -x "$__m_cand" ] && __m_mise=$__m_cand
+            ;;
+    esac
+    if [ -z "$__m_mise" ]; then
+        __m_mise=$(command -v mise 2>/dev/null) || return 1
+    fi
     "$__m_mise" which "$2" >/dev/null 2>&1 && return 1
     return 0
 }

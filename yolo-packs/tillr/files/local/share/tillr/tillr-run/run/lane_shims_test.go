@@ -258,13 +258,17 @@ func TestShimForwardStripsOnlyShimBin(t *testing.T) {
 }
 
 // A mise shim for a tool mise has no active version of falls back to the next program on PATH,
-// which is the lane shim again; the forward must skip it, and must keep one mise has activated.
+// which is the lane shim again; the forward must skip it (including through a symlink chain such
+// as a PATH-filtering shadow directory), and must keep one mise has activated.
 func TestShimForwardSkipsInactiveMiseShim(t *testing.T) {
 	for _, tc := range []struct {
 		name, whichRC, want string
+		chained             bool
 	}{
-		{"inactive", "1", "real-probe"},
-		{"active", "0", "mise-probe"},
+		{"inactive", "1", "real-probe", false},
+		{"active", "0", "mise-probe", false},
+		{"inactive-chained", "1", "real-probe", true},
+		{"active-chained", "0", "mise-probe", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -279,9 +283,18 @@ func TestShimForwardSkipsInactiveMiseShim(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe\n"), 0o755)
+			pathEntry := shims
+			if tc.chained {
+				shadow := filepath.Join(root, "shadow-bin")
+				os.MkdirAll(shadow, 0o755)
+				if err := os.Symlink(filepath.Join(shims, "probe"), filepath.Join(shadow, "probe")); err != nil {
+					t.Fatal(err)
+				}
+				pathEntry = shadow
+			}
 			shimDir, _, env := stagedShims(t)
 			env = withoutEnv(env, "PATH")
-			env = append(env, "PATH="+filepath.Join(shimDir, "bin")+":"+shims+":"+real+":/usr/bin:/bin")
+			env = append(env, "PATH="+filepath.Join(shimDir, "bin")+":"+pathEntry+":"+real+":/usr/bin:/bin")
 			out, _, code := runIn(t, env, nil, "probe")
 			if code != 0 || strings.TrimSpace(out) != tc.want {
 				t.Errorf("exit %d out %q; want %q", code, out, tc.want)

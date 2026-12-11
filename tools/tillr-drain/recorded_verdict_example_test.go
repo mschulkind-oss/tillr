@@ -214,7 +214,21 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 			whyCmd := exec.Command(drainPath, "why", "--root", root, "--store", db)
 			whyCmd.Env = cmd.Env
 			whyOut, _ := whyCmd.CombinedOutput()
-			t.Fatalf("outcome %s: %s\n--- tillr-drain why ---\n%s\n--- README sequence output ---\n%s", id, raw, whyOut, seqOut)
+			var runLogs strings.Builder
+			for _, p := range []string{
+				filepath.Join(root, ".tillr/items", id, "run-"+id+"-a1-n1.log"),
+				filepath.Join(root, ".tillr/loop", "run-"+id+"-a1-n1", "run.stderr"),
+			} {
+				if data, rerr := os.ReadFile(p); rerr == nil && len(data) > 0 {
+					rel, _ := filepath.Rel(root, p)
+					runLogs.WriteString("=== " + rel + " ===\n")
+					runLogs.Write(data)
+					if data[len(data)-1] != '\n' {
+						runLogs.WriteByte('\n')
+					}
+				}
+			}
+			t.Fatalf("outcome %s: %s\n--- tillr-drain why ---\n%s\n--- run logs ---\n%s\n--- README sequence output ---\n%s", id, raw, whyOut, runLogs.String(), seqOut)
 		}
 		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 			for _, criterion := range shown.Payload.Criteria {
