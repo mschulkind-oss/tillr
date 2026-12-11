@@ -185,3 +185,51 @@ func TestDispatchAlertTriageDispatchesRepoOwnedRuleInConsumerRepo(t *testing.T) 
 		t.Fatalf("expected 1 SeatTriage run for repo-owned rule in consumer repo, got %d", got)
 	}
 }
+
+func TestRecoverStaleTriageClaimsClearsClaimWithoutFilingInConsumerRepo(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	rules := triageTestRules()
+	rules[0].ID = "repo-own-triage-rule"
+	rules[0].Scope = "*"
+
+	l := setupTriageLoop(t, f, &triageSteps{}, rules)
+	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-stale", triageTestBaseNow.Add(time.Second))
+
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE alert_episodes SET active_triage_run_id = 'triage-missing-run', triage_state = 'triaging' WHERE subject_key = 's-stale'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	l.recoverStaleTriageClaims(ctx)
+
+	rd, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	var activeRun, trackingItem string
+	var itemsCount int
+	if err := rd.ReadTx(ctx, func(tx *store.Reader) error {
+		if err := tx.QueryRow(`SELECT COALESCE(active_triage_run_id, ''), COALESCE(tracking_item_id, '') FROM alert_episodes WHERE subject_key = 's-stale'`).Scan(&activeRun, &trackingItem); err != nil {
+			return err
+		}
+		return tx.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&itemsCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if activeRun != "" {
+		t.Fatalf("expected stale active_triage_run_id cleared, got %q", activeRun)
+	}
+	if trackingItem != "" || itemsCount != 0 {
+		t.Fatalf("expected no defect item filed in consumer repo, got trackingItem=%q itemsCount=%d", trackingItem, itemsCount)
+	}
+}
