@@ -163,9 +163,19 @@
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
+      "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchAckSingleInstanceWakeAndItemRefusal",
+      "source": "trunk-proof",
+      "failed_on": "f33e208a8bdc00b5f9cca3f4bee75f0f033a0651"
+    },
+    {
       "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchLintRecordedVerdictExample",
       "source": "trunk-proof",
       "failed_on": "dfb61c50262e592fd82d1c0a33d8e0962eb67c44"
+    },
+    {
+      "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchWaitWakesOnRelayedFrameAndFallback/relayed-frame/symlink",
+      "source": "trunk-proof",
+      "failed_on": "f33e208a8bdc00b5f9cca3f4bee75f0f033a0651"
     }
   ]
 }
