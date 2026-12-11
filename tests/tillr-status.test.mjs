@@ -419,3 +419,9 @@ test("TillrPiStatusHost footer and inspector hooks compose cleanly", async () =>
 
 	pi.handlers.get("session_shutdown")({}, ctx);
 });
+
+test("exports fetchStatusline and formatStatuslineWidget for external agy footer adapter", async () => {
+	const mod = await import("../yolo-packs/tillr/files/extensions/tillr-status.ts");
+	assert.equal(typeof mod.fetchStatusline, "function");
+	assert.equal(typeof mod.formatStatuslineWidget, "function");
+});

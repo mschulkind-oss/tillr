@@ -259,6 +259,9 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 /**
  * Invoke `tillr-view statusline --store <storePath> --json` asynchronously.
  * Never accesses `.tillr/state.db` directly.
+ *
+ * External contract: exported for the external `agy-tillr-status.mjs`
+ * Antigravity footer adapter; keep this export and its signature intact.
  */
 export function fetchStatusline(
 	storePath: string,
@@ -338,6 +341,9 @@ function formatWaitMs(ms: number): string {
 
 /**
  * Format the single-line Pi widget from a `tillr-view statusline --json` payload.
+ *
+ * External contract: exported for the external `agy-tillr-status.mjs`
+ * Antigravity footer adapter; keep this export and its signature intact.
  */
 export function formatStatuslineWidget(
 	payload: TillrStatuslinePayload,
