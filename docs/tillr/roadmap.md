@@ -932,6 +932,18 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   designer's decisions from the `TILLR-39` operator request that the owner may overturn). Build
   slices `so1` through `so4` wait on zero open questions.
 
+- **Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (`TILLR-24`)**
+  ([design](../design/tillr-item-request-body-and-tty-guard.md),
+  [build plan](../design/tillr-item-request-body-and-tty-guard-plan.md)). Adds mutually exclusive
+  `--body` and `--body-file` flags (tracked via `fs.Visit` with `item.MaxIdeaWords+1` bounded
+  reads), a `github.com/mattn/go-isatty` interactive TTY stdin guard (avoiding the Unix `/dev/null`
+  `os.ModeCharDevice` false positive) that fails fast with an actionable hint instead of hanging on
+  stdin, explicit stdin/flag documentation and examples in `--help` and
+  [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request), and unit test
+  coverage ([`D-RBG1`](../design/tillr-item-request-body-and-tty-guard.md#D-RBG1)–[`D-RBG5`](../design/tillr-item-request-body-and-tty-guard.md#D-RBG5),
+  designer's decisions from the `TILLR-24` operator request that the owner may overturn). Build
+  slice `rbg1` waits on zero open questions.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
