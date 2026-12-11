@@ -7,6 +7,7 @@ This playbook is executed by a fresh **alert-triage subagent** spawned by the wh
 - Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` — never open SQLite directly.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Never ignore a repeated-attempt (`drain-item-fifth-attempt`), `item.conflict`, `drain.refusal`, or `drain.item-fault` alert without reading the item's actual run reports and intervening if it is spinning or falsely held.
+- Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every alert, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.
 
 ## Mandatory 3-Step Alert Triage
 
@@ -25,6 +26,7 @@ This playbook is executed by a fresh **alert-triage subagent** spawned by the wh
 - **Already fixed / stale reminder:** Record investigation and settle cleanly (`tillr-watch investigate <alert_id> --by whale --cause ... --evidence ...`, then `tillr-watch settle <alert_id> --by whale --outcome fix-fault --item <item_id>`).
 - **Periodic audit reminder (`run-efficiency-audit-due` / `bug-class-audit`):** Rely on this mechanical trigger rather than operator memory. Spawn a cheap read-only scout over the last 100–200 runs for cost/time/token savings and recurring bug clusters, deduplicate against `HEAD`, `.tillr/state.db`, and any configured external tracker, route own-project findings into this repo's `tillr` store (`tillr-item request`) and cross-project/upstream findings via Flapboard (when available) or the workspace's configured external tracker/sink, and close the verified `tillr-audit` cycle receipt (or explicit `no-change` receipt) to settle the alert.
 - **Noisy or false rule:** If the rule fired on normal operation, failed to deduplicate, or reminded on an already-settled episode, tighten or file a fix for the rule so it stays silent next time.
+- **Standing owner guidelines:** Apply any standing **Whale Check-In Guidelines** non-blockingly alongside local intervention (and report resulting actions under **Actions Taken**).
 
 ### 3. Concise Report
 

@@ -8,6 +8,7 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Measure gate speed strictly in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs so fast doc runs never mask slow code gates.
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
+- Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every tide, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.
 
 ## Mandatory 6-Step Check-In
 
@@ -16,6 +17,7 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 - Run `git fetch origin` (when a remote is configured). If `origin/main` is ahead, fast-forward or rebase cleanly (and roll and restart live binaries immediately in repos that dogfood them), and push local landings when ready.
 - Check `git log` on trunk, `refs/tillr/green`, and any configured consumer feedback/triage queue; file new urgent defects at top priority (`--to first`).
 - Inspect the keeper log and `tillr-view alarms` for backend quota windows (`ALARM backend-window`), closed backends (`ALARM backend-closed`), or standing alarms. Apply the repository's standing profile-failover policy if a backend is rate-limited, or probe and reopen closed backends once the cause is fixed.
+- Apply any standing owner **Whale Check-In Guidelines** non-blockingly (for example, external feedback/advice filings) without delaying local repairs, and include resulting actions in **Actions Taken**.
 
 ### 2. Berth Utilization, Worker Liveness, and Zero-Landing Stall Trigger
 
