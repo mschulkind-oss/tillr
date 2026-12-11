@@ -174,6 +174,7 @@ TILLR_ACCESS              Always: read_only or write, resolved from access, read
 TILLR_SEAT                Only when seat is nonempty: the request's seat; otherwise unset.
 TILLR_OUTPUTS_DIR         When run_id is nonempty: <store parent>/loop/<run_id>/artifacts; otherwise unset.
 TILLR_INPUTS_FILE         When run_id is nonempty and <store parent>/loop/<run_id>/inputs.json exists as a file: that file's path; otherwise unset.
+TILLR_BRIEF_PATH          Always: the resolved absolute brief path (the command's --brief resolved lexically against the worktree, or <lane dir>/brief.md when omitted).
 TILLR_SESSION_MODE        Always: new for fresh/non-resumable sessions, resume for resumable continuations.
 TILLR_RESUME_PROMPT_FILE  Always: the continuation prompt path, empty for a fresh execution.
 TILLR_PAUSE_REQUEST       Always: the request-file path in this run's scratch directory.
