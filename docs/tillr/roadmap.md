@@ -33,7 +33,7 @@ The first rule that separates two entries decides. Document order is priority or
 
 ## Current Priority Sequence (2026-12-10 Owner Direction)
 
-This section records the staged wave order set after auditing live drain telemetry, multi-repo consumer feedback (`TILLR-120` through `TILLR-123`, `TILLR-136`, `TILLR-140` through `TILLR-147`), and our [empirical node-log analysis](../research/node-log-context-analysis.md) (`K=323` transcripts showing `81.0%` non-orchestration discovery overhead). Work advances one wave at a time via staged release cutoffs so foundational fix-ups land before downstream features churn on older machinery.
+This section records the staged wave order set after auditing live drain telemetry, multi-repo consumer feedback, and our [empirical node-log analysis](../research/node-log-context-analysis.md) (`K=323` transcripts showing `81.0%` non-orchestration discovery overhead). Work advances one wave at a time via staged release cutoffs so foundational fix-ups land before downstream features churn on older machinery.
 
 ## Wave 1: Precomputed Context DAG & Turn Caps
 
@@ -54,7 +54,7 @@ This section records the staged wave order set after auditing live drain telemet
    - Automatically requeue `run-unjudged` runs terminated by container relaunch or `SIGTERM`, automatically retry `judge-unreadable` when a `backend-window` quota alarm was active during the judge run, and automatically close `test-fix-open` defects once the named test passes on a newer trunk commit.
    - Eliminate or auto-clear stale `dirty-hold` and dead-end retry circuit-breaker holds rather than leaving items stranded waiting for manual operator intervention.
 
-4. **P3: Consumer blockers, multi-lane built-in defaults, and adoption onboarding (`TILLR-136`, `TILLR-140`–`TILLR-147`, and 2026-12-10 audit).** Resolve remaining consumer regressions (`TILLR-98`, `TILLR-102`, `TILLR-23`, `TILLR-96`, `TILLR-97`, `TILLR-99`, `TILLR-104`) and fix the configuration/operational traps hitting consumer repositories out of the box:
+4. **P3: Consumer blockers, multi-lane built-in defaults, and adoption onboarding.** Resolve remaining consumer regressions (hardcoded 900s timeouts, `workflow_restart` capacity deadlock, alert triage on `agy`, `conflict-answer` pgr-landing loop, `post-gate-audit` stale-built-status deadlock, `run-link-missing` + closed-conflict deadlock, and timed-out runs dropping usage tokens) and fix the configuration/operational traps hitting consumer repositories out of the box:
    - **Faster built-in `gate-policy` defaults and startup/doctor guidance:** Replace the slow multi-lane built-in defaults (`before-merge`, `lane_base: "green"`, `heavy_cadence: off`, `cap: 4`) with `landing_strategy: "after-merge"`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m / 30 commits`, and higher gate concurrency (`cap: 6`), or emit a clear `tillr doctor` and startup warning whenever a multi-lane repository lacks `config/tillr/gate-policy.json`.
    - **Onboarding docs leading with fast multi-lane setup:** Guide adopting repositories straight to `config/tillr/gate-policy.json`, affected-package pre-merge checks, heavy cadence separation, and bulk operator workflows (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`) instead of letting them discover those levers only after hitting `0-1/10` throughput stalls.
    - **`dispatch-scope` request lineage:** Support optional `request` to `sync-plan` lineage propagation in `dispatch-scope` so implementation tasks spawned from an accepted request do not stall silently behind source filters, and document Stage-1 `--stop-after` rank cutoffs as the primary backlog gate.
@@ -62,53 +62,46 @@ This section records the staged wave order set after auditing live drain telemet
 ## Wave 4: Consumer Features & Origin-Commit Lifecycles
 
 5. **P4: Finish remaining Stage-1 Efficiency Wave and open consumer feature tickets.**
-   - Complete the remaining ~10 Stage-1 Efficiency Wave items (`TILLR-120` through `TILLR-123`: express fast-path straight to build, selective reader re-run after objections, pre-stage quota check, and AIMD gate-burst decoupling).
-   - Complete the remaining consumer feature tasks: [Tiered scratch placement (`TILLR-86`)](../design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles (`TILLR-39`)](../design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), [External origin-commit lifecycles and cross-machine landing reconciliation](../design/external-origin-commit-lifecycles.md) (reconcile commits pulled from `origin/main` against open items and fire post-land external-ticket feedback hooks; [`OQ-EOC1`](../design/external-origin-commit-lifecycles.md#decision-ledger)–[`OQ-EOC3`](../design/external-origin-commit-lifecycles.md#decision-ledger) withdrawn and superseded by designer's decisions `D-EOC1`–`D-EOC6`, ready for planning), first-class ad-hoc read-only scout command following the active `scout` seat profile (`TILLR-138`), and [Goldfish CLI Anti-Rot](../design/goldfish-cli-anti-rot.md) (Level-2 anti-rot gate; all 13 binaries already have Goldfish L1 `--help` and L2 `__schema`/`docs` landed).
+   - Complete the remaining ~10 Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run after objections, pre-stage quota check, and AIMD gate-burst decoupling).
+   - Complete the remaining consumer feature tasks: [Tiered scratch placement](../design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), [External origin-commit lifecycles and cross-machine landing reconciliation](../design/external-origin-commit-lifecycles.md) (reconcile commits pulled from `origin/main` against open items and fire post-land external-ticket feedback hooks; [`OQ-EOC1`](../design/external-origin-commit-lifecycles.md#decision-ledger)–[`OQ-EOC3`](../design/external-origin-commit-lifecycles.md#decision-ledger) withdrawn and superseded by designer's decisions `D-EOC1`–`D-EOC6`, ready for planning), first-class ad-hoc read-only scout command following the active `scout` seat profile, and [Goldfish CLI Anti-Rot](../design/goldfish-cli-anti-rot.md) (Level-2 anti-rot gate; all 13 binaries already have Goldfish L1 `--help` and L2 `__schema`/`docs` landed).
 
 ## Wave 5: General Optimization Backlog
 
 6. **P5: Resume general optimization backlog.** Continue remaining performance, token-efficiency, and architecture milestones below once Waves 1 through 4 land.
 
-### External Ticket Handoff Index (Flapboard to Roadmap & Design)
+### Open Consumer Issues & Feature Index
 
-Every open consumer Flapboard ticket is mapped below so an agent picking up this roadmap on another machine has complete context to implement it without opening Flapboard. When landing a fix or feature for any ticket below, include its ticket ID (for example `(TILLR-39)`) in the commit subject so origin-commit reconciliation and the attending whale detect the landing and close the ticket on Flapboard.
+Every open consumer-reported issue and feature is mapped below with its owning design/area and concrete remaining scope.
 
-| Flapboard Ticket | Priority & Status | Owning Design / Plan | Concrete Remaining Scope & Closeout Bar |
+| Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
-| **`TILLR-136-yolo-jail-drain-throughput-setup-advice`** | P3 (`triaged`) | P3 above + `config/tillr/gate-policy.json` | Ship faster built-in multi-lane `gate-policy` defaults (`after-merge`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m/30c`, `cap: 6`) or a startup/`tillr doctor` warning; lead onboarding docs with `gate-policy.json`, affected-package fast checks, and bulk commands (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`); add optional `request` to `sync-plan` lineage propagation in `dispatch-scope`. |
-| **`TILLR-120` / `TILLR-121` / `TILLR-122` / `TILLR-123`** | P0/P4 (`triaged`) | [Precomputed context DAG](../design/precomputed-context-and-incremental-digests.md) ([plan](../design/precomputed-context-and-incremental-digests-plan.md)) + [Proportionate ceremony](../design/proportionate-ceremony-and-drain-velocity.md) | Consumer efficiency audits (`flapboard`, `forms-auto-review`, `yolo-jail`, `forms-auto-qa`) showing 50-85% non-build overhead. Close out once the precomputed Context DAG + turn caps (P0, `pc1`–`pc6`) and remaining Stage-1 Efficiency Wave items (P4: express fast-path straight to build, selective reader re-run, pre-stage quota check, AIMD gate-burst decoupling) land. |
-| **`TILLR-39-monorepo-tool-ownership-partitioning`** | P4 (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) ([plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)) | Design and build plan (`so1`–`so4`) are accepted and landed. Remaining work: implement `[scope] owns`, `[tools.<name>]` profiles (`--tool <name>`), per-item `shared_paths` exceptions enforced in pre-gate + `tillr-land`, and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases. |
-| **`TILLR-86-worktree-reuse-and-storage-tiering`** | P4 (`in_progress`) | [Tiered scratch placement & worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md) ([plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)) | Core `TILLR_SCRATCH_DIR` Tier-2 placement and warm pool fixes landed. Remaining work: complete final build slice routing `telemetry.db`, warm lane pools, and run logs (`LoopDir`) cleanly onto Tier-2 scratch with settled worktree GC. |
-| **`TILLR-138-ad-hoc-scout-via-seat-profile`** | P4 (`triaged`) | [Designer scouts](../design/tillr-designer-scouts.md) + `tools/tillr-run` | Add a first-class ad-hoc read-only scout CLI command (`tillr scout` / `tillr run scout`) accepting a prompt/question, optional `--format markdown\|json`, output path, and parallel fan-out of N independent read-only scouts; dispatch strictly on the configured `scout` seat from `--policy` / `.tillr.toml` with tillr cost/token/quota accounting and zero queue-item or git mutation. |
-| **`TILLR-139-flapboard-ticket-bridge-ship-status`** | P4 (`triaged`) | [External ticket bridge](../design/external-ticket-bridge.md) ([plan](../design/external-ticket-bridge-plan.md), `etb6`) | Core `tools/tillr-bridge/` (`etb1`–`etb5`: contract, intake, outbox, supervisor, doctor) is shipped. Remaining work: build `etb6` (`tools/tillr-bridge/adapters/flapboard` = `tillr-bridge-flapboard` + `just pack-sync` install), surface bridge health in `tillr doctor`, and auto-link existing `[PROJ-N]` request titles on cutover to avoid duplicates. |
-| **`TILLR-140-unblock-ergonomics-one-command-per-hold`** | P2/P3 (`triaged`) | P2 (Holds) + `tools/tillr-drain` | Provide one exact actionable command per hold class (`tillr drain unblock --item <id>` / `why --fix`) covering `lane-holds-unlanded-change`, `answered obstacles`, and `conflict-whale`; enforce the 15M token ceiling mid-run; add `--reset-attempts` and `--raise-token-ceiling` to `tillr drain retry`. |
-| **`TILLR-141-cached-binary-missing-install-root-workflow-invalid`** | P3 (`triaged`) | `tools/tillr-drain/workflow/workflow.go` (`LoadWorkflowWith`) | Distinguish `ResolveInstallRoot()` failure from missing repo workflow file in `LoadWorkflowWith`; surface `"cannot locate tillr installation root; set TILLR_INSTALL_ROOT"` (or probe `~/.local/share/tillr` fallback) instead of reporting bogus `workflow-invalid` holds across all items. |
-| **`TILLR-142-dedicated-judge-slot-and-auto-consume-answers`** | P2/P3 (`triaged`) | P2 (Holds) + `tools/tillr-drain/drain/` | Reserve a dedicated judge slot (or priority bypass above build agent cap) so finished candidates do not starve behind build lanes; auto-schedule judge runs for `run-unjudged` holds; auto-consume recorded answers on `node-answer-unread` holds on the next tick. |
-| **`TILLR-143-heavy-red-attribution-repeat-and-duplicate-fixers`** | P2/P3 (`triaged`) | `tools/tillr-drain/drain/` (heavy-red / revert attribution) | Memoize failed revert attribution per `(tip_sha, candidate_landing)`; deduplicate active/`resolved-elsewhere` `fixer-main-*` items per failing check + trunk range; immediately release `acquitted as trunk-already-red` items when trunk advances past the red commit or the fixer is auto-cancelled. |
-| **`TILLR-144-aimd-wall-cpu-stretch-false-positive-and-wal-stuck`** | P3 (`triaged`) | `tools/tillr-drain/drain/` (AIMD) + `tools/tillr-store` (WAL) | Guard near-zero CPU denominators in AIMD `wall_cpu_stretch` calculation and require PSI corroboration before halving lanes (stops `495x-603x` false positives collapsing lanes 10 to 2); shorten read transactions / tune checkpointing so `tillr-view` and `tillr-drain why` do not starve SQLite WAL restarts. |
-| **`TILLR-145-junk-auto-defects-from-shell-commands`** | P2/P3 (`triaged`) | `tools/tillr-drain/drain/` (auto-defect filing) | Stop auto-filing `defect-*` items for ephemeral git plumbing / inspection one-liners (`git rev-parse`, `git merge-base`, etc.) failing in a lane worktree; add a bulk dismiss/close verb for junk auto-defects and auto-release items held on `tooling-defect` once the referenced defect is closed. |
-| **`TILLR-146-post-relaunch-liveness-and-nff-push-classification`** | P3 (`triaged`) | `tools/tillr-view` + `tools/tillr-drain/drain/` + `tools/tillr-run` | Report explicit dead-keeper PID liveness after container relaunch in `statusline`/`why`/`running`; classify `git push [rejected] (non-fast-forward)` accurately instead of `remote-sync-worktree-dirty`; deduplicate per-tick keeper log noise (`unsettled-watch-alerts`, missing doc block); record cost/pricing on `pi-scout` runs. |
-| **`TILLR-103-fleet-optimization-scouts-with-profiler`** | Discussion (`in_progress`) | [Periodic run-efficiency & bug-cluster audits](../design/periodic-run-efficiency-and-bug-cluster-audits.md) | Fleet-wide discussion tracking profiler-backed optimization scouts across repositories; close once fleet scout findings are absorbed and automated via `tillr-audit`. |
-
-#### Local Flapboard Hub Open Tickets (terrapin)
-
-This machine's Flapboard hub has independent ticket numbering from the external hub above, so every row uses its full `<ID>-<slug>`:
-
-| Flapboard Ticket | Priority & Status | Owning Area | Concrete Remaining Scope & Closeout Bar |
-| :--- | :--- | :--- | :--- |
-| **`TILLR-129-tillr-gate-skips-go-affected-check`** | High (`triaged`) | `tools/tillr-gate/` | Fix `tillr-gate` skipping `go-affected` on Go diffs and avoid saturating CPU with concurrent `lint-ci` + `test-fast`. |
-| **`TILLR-130-consolidate-tillr-pack-programs-and-trim-files`** | Normal (`triaged`) | `yolo-packs/tillr/` | Consolidate the 12 separate `[[program]]` entries and trim non-runtime files from the pack payload. |
-| **`TILLR-131-closed-item-orphaned-run-in-running`** | High (`triaged`) | `tools/tillr-view/` + `tools/tillr-drain/` | Ensure closed items never leave `ORPHANED` runs in `tillr-view running`. |
-| **`TILLR-132-whale-human-level-report-idle-lanes-runway-tickets`** | Normal (`triaged`) | `yolo-packs/tillr/skills/whale/` | Standardize idle-lane reasons, caps, queue runway, and generic linked-ticket status in Whale check-in reports (hook/pulse/hold-types shipped; finish idle-lane/runway/ticket guidance). |
-| **`TILLR-133-request-roadmap-missing-false-refusal-pe1`** | High (`triaged`) | `tools/tillr-item/` | Fix `request-roadmap-missing` false refusal on Principle-Zero-promoted requests when a matching roadmap milestone already exists. |
-| **`TILLR-134-checkin-orphaned-closed-lane-and-express-cap`** | High (`triaged`) | `tools/tillr-drain/` | Release lane leases held by orphaned closed items, prevent `preserve-failed` wedge, and fix `express_lanes=3` cap starving idle ordinary lanes. |
-| **`TILLR-135-tillr-view-statusline-startup-latency-and-ansi-mode`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode (queued as `item-request-218c396835`). |
-| **`TILLR-136-blocked-conflict-design-refuses-retry`** | High (`triaged`) | `tools/tillr-drain/` | Allow `tillr-drain retry` / auto-dispatch for `state=blocked` items with raised `conflict-design`. |
-| **`TILLR-137-sidescope-checkin-bash-shim-nix-timeouts`** | High (`triaged`) | `tools/tillr-run/` + `tools/tillr-shim/` | Fix `bash-shim` `DEBUG` trap in Nix wrappers causing oversized `proc-exec.jsonl` and 900s `agy` timeouts (related to `TILLR-82`). |
-| **`TILLR-138-request-design-no-change-closes-instead-of-build`** | High (`triaged`) | `tools/tillr-drain/` | Advance Principle-Zero-promoted `design` items to `seat=build` when `design` emits `no-change.json` because design/plan already exist on `main`, instead of closing as `closed`. |
-| **`TILLR-139-conflict-answer-stale-fence-refusal`** | High (`triaged`) | `tools/tillr-drain/` | Fix `conflict-answer@v1` `check` node evaluating a stale tree/ref for `plan-task-invalid` and rejecting valid `conflict-answer` runs on path fence. |
-| **`TILLR-140-preserve-failed-ref-missing-refault-loop`** | High (`triaged`) | `tools/tillr-drain/` | Stop `preserve-failed` from re-faulting 4s after `clear-fault` when `refs/tillr/preserved/*` is missing without a retention record (extends `6ba6b94ca`). |
-| **`TILLR-141-relaunch-over-cap-and-side-duty-alarms`** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-run/` | Reconcile post-relaunch `3/1` lane over-cap and persistent `side-duty-failed` alarms. |
+| **Multi-lane `gate-policy` defaults & onboarding** | P3 (`triaged`) | P3 above + `config/tillr/gate-policy.json` | Ship faster built-in multi-lane `gate-policy` defaults (`after-merge`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m/30c`, `cap: 6`) or a startup/`tillr doctor` warning; lead onboarding docs with `gate-policy.json`, affected-package fast checks, and bulk commands (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`); add optional `request` to `sync-plan` lineage propagation in `dispatch-scope`. |
+| **Consumer efficiency wave & Context DAG** | P0/P4 (`triaged`) | [Precomputed context DAG](../design/precomputed-context-and-incremental-digests.md) ([plan](../design/precomputed-context-and-incremental-digests-plan.md)) + [Proportionate ceremony](../design/proportionate-ceremony-and-drain-velocity.md) | Consumer efficiency audits (`flapboard`, `forms-auto-review`, `yolo-jail`, `forms-auto-qa`) showing 50-85% non-build overhead. Close out once the precomputed Context DAG + turn caps (P0, `pc1`–`pc6`) and remaining Stage-1 Efficiency Wave items (P4: express fast-path straight to build, selective reader re-run, pre-stage quota check, AIMD gate-burst decoupling) land. |
+| **Monorepo `[scope] owns` & `[tools.<name>]` partitioning** | P4 (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) ([plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)) | Design and build plan (`so1`–`so4`) are accepted and landed. Remaining work: implement `[scope] owns`, `[tools.<name>]` profiles (`--tool <name>`), per-item `shared_paths` exceptions enforced in pre-gate + `tillr-land`, and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases. |
+| **Tiered scratch placement & worktree GC** | P4 (`in_progress`) | [Tiered scratch placement & worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md) ([plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)) | Core `TILLR_SCRATCH_DIR` Tier-2 placement and warm pool fixes landed. Remaining work: complete final build slice routing `telemetry.db`, warm lane pools, and run logs (`LoopDir`) cleanly onto Tier-2 scratch with settled worktree GC. |
+| **Ad-hoc read-only scout command** | P4 (`triaged`) | [Designer scouts](../design/tillr-designer-scouts.md) + `tools/tillr-run` | Add a first-class ad-hoc read-only scout CLI command (`tillr scout` / `tillr run scout`) accepting a prompt/question, optional `--format markdown\|json`, output path, and parallel fan-out of N independent read-only scouts; dispatch strictly on the configured `scout` seat from `--policy` / `.tillr.toml` with tillr cost/token/quota accounting and zero queue-item or git mutation. |
+| **Flapboard bridge adapter (`etb6`)** | P4 (`triaged`) | [External ticket bridge](../design/external-ticket-bridge.md) ([plan](../design/external-ticket-bridge-plan.md), `etb6`) | Core `tools/tillr-bridge/` (`etb1`–`etb5`: contract, intake, outbox, supervisor, doctor) is shipped. Remaining work: build `etb6` (`tools/tillr-bridge/adapters/flapboard` = `tillr-bridge-flapboard` + `just pack-sync` install), surface bridge health in `tillr doctor`, and auto-link existing `[PROJ-N]` request titles on cutover to avoid duplicates. |
+| **One-command hold unblock ergonomics** | P2/P3 (`triaged`) | P2 (Holds) + `tools/tillr-drain` | Provide one exact actionable command per hold class (`tillr drain unblock --item <id>` / `why --fix`) covering `lane-holds-unlanded-change`, `answered obstacles`, and `conflict-whale`; enforce the 15M token ceiling mid-run; add `--reset-attempts` and `--raise-token-ceiling` to `tillr drain retry`. |
+| **Install-root error vs. `workflow-invalid`** | P3 (`triaged`) | `tools/tillr-drain/workflow/workflow.go` (`LoadWorkflowWith`) | Distinguish `ResolveInstallRoot()` failure from missing repo workflow file in `LoadWorkflowWith`; surface `"cannot locate tillr installation root; set TILLR_INSTALL_ROOT"` (or probe `~/.local/share/tillr` fallback) instead of reporting bogus `workflow-invalid` holds across all items. |
+| **Dedicated judge slot & auto-consume answers** | P2/P3 (`triaged`) | P2 (Holds) + `tools/tillr-drain/drain/` | Reserve a dedicated judge slot (or priority bypass above build agent cap) so finished candidates do not starve behind build lanes; auto-schedule judge runs for `run-unjudged` holds; auto-consume recorded answers on `node-answer-unread` holds on the next tick. |
+| **Heavy-red attribution memoization & duplicate fixers** | P2/P3 (`triaged`) | `tools/tillr-drain/drain/` (heavy-red / revert attribution) | Memoize failed revert attribution per `(tip_sha, candidate_landing)`; deduplicate active/`resolved-elsewhere` `fixer-main-*` items per failing check + trunk range; immediately release `acquitted as trunk-already-red` items when trunk advances past the red commit or the fixer is auto-cancelled. |
+| **AIMD `wall_cpu_stretch` guard & WAL checkpoints** | P3 (`triaged`) | `tools/tillr-drain/drain/` (AIMD) + `tools/tillr-store` (WAL) | Guard near-zero CPU denominators in AIMD `wall_cpu_stretch` calculation and require PSI corroboration before halving lanes (stops `495x-603x` false positives collapsing lanes 10 to 2); shorten read transactions / tune checkpointing so `tillr-view` and `tillr-drain why` do not starve SQLite WAL restarts. |
+| **Stop junk auto-defects from shell plumbing** | P2/P3 (`triaged`) | `tools/tillr-drain/drain/` (auto-defect filing) | Stop auto-filing `defect-*` items for ephemeral git plumbing / inspection one-liners (`git rev-parse`, `git merge-base`, etc.) failing in a lane worktree; add a bulk dismiss/close verb for junk auto-defects and auto-release items held on `tooling-defect` once the referenced defect is closed. |
+| **Post-relaunch dead-keeper liveness & NFF push classification** | P3 (`triaged`) | `tools/tillr-view` + `tools/tillr-drain/drain/` + `tools/tillr-run` | Report explicit dead-keeper PID liveness after container relaunch in `statusline`/`why`/`running`; classify `git push [rejected] (non-fast-forward)` accurately instead of `remote-sync-worktree-dirty`; deduplicate per-tick keeper log noise (`unsettled-watch-alerts`, missing doc block); record cost/pricing on `pi-scout` runs. |
+| **Fleet optimization scouts with profiler** | Discussion (`in_progress`) | [Periodic run-efficiency & bug-cluster audits](../design/periodic-run-efficiency-and-bug-cluster-audits.md) | Fleet-wide discussion tracking profiler-backed optimization scouts across repositories; close once fleet scout findings are absorbed and automated via `tillr-audit`. |
+| **`tillr-gate` skips `go-affected` check** | High (`triaged`) | `tools/tillr-gate/` | Fix `tillr-gate` skipping `go-affected` on Go diffs and avoid saturating CPU with concurrent `lint-ci` + `test-fast`. |
+| **Consolidate `tillr` pack programs & trim payload** | Normal (`triaged`) | `yolo-packs/tillr/` | Consolidate the 12 separate `[[program]]` entries and trim non-runtime files from the pack payload. |
+| **Closed items leaving `ORPHANED` runs** | High (`triaged`) | `tools/tillr-view/` + `tools/tillr-drain/` | Ensure closed items never leave `ORPHANED` runs in `tillr-view running`. |
+| **Whale check-in idle-lane reasons & queue runway** | Normal (`triaged`) | `yolo-packs/tillr/skills/whale/` | Standardize idle-lane reasons, caps, queue runway, and generic linked-ticket status in Whale check-in reports (hook/pulse/hold-types shipped; finish idle-lane/runway/ticket guidance). |
+| **Principle-Zero `request-roadmap-missing` false refusal** | High (`triaged`) | `tools/tillr-item/` | Fix `request-roadmap-missing` false refusal on Principle-Zero-promoted requests when a matching roadmap milestone already exists. |
+| **Orphaned closed lane leases & `express_lanes` cap** | High (`triaged`) | `tools/tillr-drain/` | Release lane leases held by orphaned closed items, prevent `preserve-failed` wedge, and fix `express_lanes=3` cap starving idle ordinary lanes. |
+| **`tillr-view statusline` latency & `--ansi --width`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode. |
+| **`blocked` items with `conflict-design` refuse retry** | High (`triaged`) | `tools/tillr-drain/` | Allow `tillr-drain retry` / auto-dispatch for `state=blocked` items with raised `conflict-design`. |
+| **`bash-shim` `DEBUG` trap in Nix wrappers** | High (`triaged`) | `tools/tillr-run/` + `tools/tillr-shim/` | Fix `bash-shim` `DEBUG` trap in Nix wrappers causing oversized `proc-exec.jsonl` and 900s `agy` timeouts (also affects builtin/variable logging). |
+| **Principle-Zero `design` no-change closes instead of advancing to `build`** | High (`triaged`) | `tools/tillr-drain/` | Advance Principle-Zero-promoted `design` items to `seat=build` when `design` emits `no-change.json` because design/plan already exist on `main`, instead of closing as `closed`. |
+| **`conflict-answer@v1` stale `plan-task-invalid` fence refusal** | High (`triaged`) | `tools/tillr-drain/` | Fix `conflict-answer@v1` `check` node evaluating a stale tree/ref for `plan-task-invalid` and rejecting valid `conflict-answer` runs on path fence. |
+| **`preserve-failed` missing-ref refault loop** | High (`triaged`) | `tools/tillr-drain/` | Stop `preserve-failed` from re-faulting 4s after `clear-fault` when `refs/tillr/preserved/*` is missing without a retention record (extends `6ba6b94ca`). |
+| **Post-relaunch over-cap & `side-duty-failed` alarms** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-run/` | Reconcile post-relaunch `3/1` lane over-cap and persistent `side-duty-failed` alarms. |
 
 ## Open decisions that block entries
 
@@ -136,7 +129,7 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 
 2. [Detect `agy` quota exhaustion and pause on the reset window (Issue 5)](../design/drain-quota-burn-and-scope-controls.md#7-deferred-work-agy-quota-detection-and-window-pausing) — sequenced strictly after Issues 1–4 land and are verified locally; parses `agy`'s `"Individual quota reached … Resets in …"` error envelope in `AgyDialect` so `tillr-drain` records `backend_windows` and `quota_pauses` instead of classifying exit 3 as `infrastructure`.
 
-3. [Proportionate ceremony without upfront judges, and the velocity levers behind it](../design/proportionate-ceremony-and-drain-velocity.md) ([plan seed](../design/proportionate-ceremony-and-drain-velocity-plan.md)): matches workflow and post-gate review ceremony to work size (`fast`, `standard`, `design`) with worker self-escalation and a zero-LLM Go diff-envelope guardrail, paired with mechanical `pack-sync` auto-repair, sub-60s pre-gate enforcement, disjoint-module admission scheduling, and `0001-scale-1` through `0001-scale-3` store scale (`TILLR-24` worktree reclamation already landed in `5ee7a7ee`). Waiting on owner ruling [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09).
+3. [Proportionate ceremony without upfront judges, and the velocity levers behind it](../design/proportionate-ceremony-and-drain-velocity.md) ([plan seed](../design/proportionate-ceremony-and-drain-velocity-plan.md)): matches workflow and post-gate review ceremony to work size (`fast`, `standard`, `design`) with worker self-escalation and a zero-LLM Go diff-envelope guardrail, paired with mechanical `pack-sync` auto-repair, sub-60s pre-gate enforcement, disjoint-module admission scheduling, and `0001-scale-1` through `0001-scale-3` store scale (worktree reclamation already landed in `5ee7a7ee`). Waiting on owner ruling [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09).
 
 4. **Direct-execution parity (zero unnecessary ceremony)** ([operating ruling 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)): make work inside `tillr-drain` run as directly and fast as an isolated subagent worker — skip redundant `filing-read` scout passes on already-scoped items, auto-release sticky `tooling-defect` blocks once trunk recovers, and cancel stale-base gate supervisors when trunk moves past a broken base.
 
@@ -305,7 +298,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    passes on trunk and narrowed Landlock runs grant read access to `tools/tillr-watch` (`rwbe1`,
    zero open-question waits).
 
-10. [Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC (TILLR-86)](../design/tiered-scratch-placement-and-worktree-gc.md)
+10. [Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md)
     ([build plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)): adds `.tillr.toml`
     `[storage]` (`scratch_dir`, `ephemeral_dir`) in `tools/tillr/settings`, wires `env > [storage] >
     default` precedence and one-way `Tier 1 -> Tier 2` spillover (`max(25%, 2 GiB)`) into
@@ -690,7 +683,7 @@ person who did not need to be asked.
   `item-state landed`, leaving mirrored `item-design-*` items immediately dispatchable in
   `state=in-queue`, `seat=plan`.
 
-- [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor (TILLR-8)](../design/detached-gate-abs-paths.md)
+- [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor](../design/detached-gate-abs-paths.md)
   ([build plan](../design/detached-gate-abs-paths-plan.md)): normalizes `--root` and resolved
   `--store` in `loopFace` (`tools/tillr-drain/main.go`) and normalizes `gateDir`, `specPath`,
   non-empty `detachedGateSpec` path fields, and `s.Root`-derived gate output environment paths with
@@ -709,7 +702,7 @@ person who did not need to be asked.
 - [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](../reference/gate-non-ancestor-precondition.md):
   built on `main` (`5f367f4d`, `29c5d590` under designer's decisions
   [`D-GNA1`](../reference/gate-non-ancestor-precondition.md#D-GNA1)–[`D-GNA4`](../reference/gate-non-ancestor-precondition.md#D-GNA4)
-  from Flapboard TILLR-15, which the owner may overturn) and graduated to `CURRENT`. Closes
+  from an operator request that the owner may overturn) and graduated to `CURRENT`. Closes
   pre-gate ancestry bypasses (`nonLanding`, `BaseRef`, `early`, `fixer`/`remote-sync`, and bound
   `WorkerHeadSHA`/fork/reattach guards) and classifies `tillr-gate` exit `4`
   (`--base must resolve to an ancestor of --head`) as a non-retryable `candidate-record-mismatch`
@@ -991,7 +984,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [`D-GCR2`](../design/graduation-criterion-roadmap-path.md#D-GCR2), designer's decisions from an
   operator ticket that the owner may overturn). Build slice `gcr1` waits on zero open questions.
 
-- **Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources` (`TILLR-38`)**
+- **Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources`**
   ([design](../design/local-sync-overlay-and-no-sync-intake.md),
   [build plan](../design/local-sync-overlay-and-no-sync-intake-plan.md)). Adds `[sync] enabled`
   (default `true`), an untracked `[sync]`-only overlay loader (`settings.ReadWithOverlay` layering
@@ -999,10 +992,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   reloads), `--config-overlay` and `--no-sync` on `tillr-drain loop` and `tillr-item sync`, and
   clean no-op `item.sync` handling when sync is disabled or a store charter's `intake_sources`
   omits `sync-*` ([`D-LSO1`](../design/local-sync-overlay-and-no-sync-intake.md#D-LSO1)–[`D-LSO5`](../design/local-sync-overlay-and-no-sync-intake.md#D-LSO5),
-  designer's decisions from the `TILLR-38` operator request that the owner may overturn). Build
+  designer's decisions from the operator request that the owner may overturn). Build
   slices `lso1` and `lso2` wait on zero open questions.
 
-- **Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks (`TILLR-39`)**
+- **Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks**
   ([design](../design/scope-owns-tool-profiles-and-cooperative-locks.md),
   [build plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)). Adds `[scope] owns`
   positive path allow-lists (with opt-in per-item `items.shared_paths` exceptions validated against
@@ -1012,10 +1005,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   JSON lease files under `<git-common-dir>/tillr-scope-locks/` that fail fast when two live sibling
   drains claim overlapping `owns` globs
   ([`D-SO1`](../design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO1)–[`D-SO7`](../design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO7),
-  designer's decisions from the `TILLR-39` operator request that the owner may overturn). Build
+  designer's decisions from the operator request that the owner may overturn). Build
   slices `so1` through `so4` wait on zero open questions.
 
-- **Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (`TILLR-24`)**
+- **Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request`**
   ([design](../design/tillr-item-request-body-and-tty-guard.md),
   [build plan](../design/tillr-item-request-body-and-tty-guard-plan.md)). Adds mutually exclusive
   `--body` and `--body-file` flags (tracked via `fs.Visit` with `item.MaxIdeaWords+1` bounded
@@ -1024,7 +1017,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   stdin, explicit stdin/flag documentation and examples in `--help` and
   [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request), and unit test
   coverage ([`D-RBG1`](../design/tillr-item-request-body-and-tty-guard.md#D-RBG1)–[`D-RBG5`](../design/tillr-item-request-body-and-tty-guard.md#D-RBG5),
-  designer's decisions from the `TILLR-24` operator request that the owner may overturn). Build
+  designer's decisions from the operator request that the owner may overturn). Build
   slice `rbg1` waits on zero open questions.
 
 ## 6. Review before landing
@@ -1110,11 +1103,11 @@ Eighth: these report what sections 3 and 4 repair.
 63. [The alert triage seat](../reference/tillr-alert-triage-seat.md): built; triage runs in a seat
     inside tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
 
-- [Add `--outcome no-change` to `tillr watch settle` (TILLR-13)](../design/tillr-watch-settle-no-change.md)
+- [Add `--outcome no-change` to `tillr watch settle`](../design/tillr-watch-settle-no-change.md)
   ([build plan](../design/tillr-watch-settle-no-change-plan.md)): amends
   [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1)
-  ([`D-TW64`](../design/tillr-watch.md#D-TW64)) per the 2026-12-07 owner ruling on Flapboard
-  `TILLR-13` to allow settling investigated alerts with `--outcome no-change` without `--item`
+  ([`D-TW64`](../design/tillr-watch.md#D-TW64)) per the 2026-12-07 owner ruling
+  to allow settling investigated alerts with `--outcome no-change` without `--item`
   when `--by`, `--cause`, and `--evidence` are all non-empty (`wsnc1`, zero open-question waits).
 
 - [Exclude post-gate review objections from `drain-repeated-item-conflicts`](../design/watch-exclude-post-gate-conflicts.md)
@@ -1126,7 +1119,7 @@ Eighth: these report what sections 3 and 4 repair.
   `drain-repeated-item-conflicts` and do not combine with a single worker obstacle to trigger a
   false alert (`wpg1`, zero open-question waits).
 
-- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` (TILLR-10)](../design/watch-exempt-sync-design-resolved-elsewhere.md)
+- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../design/watch-exempt-sync-design-resolved-elsewhere.md)
   ([build plan](../design/watch-exempt-sync-design-resolved-elsewhere-plan.md)): built on `main`
   (`9bf4e592`, stamped `stage: BUILT`); exposes `item.intake_source` through the source-neutral
   `items` watch projection and narrows `drain-resolved-elsewhere-after-run.toml` so normal
