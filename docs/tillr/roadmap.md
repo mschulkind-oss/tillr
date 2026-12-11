@@ -70,7 +70,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
-| Projection ownership, high-churn telemetry ring tables, `.tillr/lanes/` directory hygiene, Observatory archive pagination, and `100k`-row scale-guard gate placement | [`OQ-CT1`](../design/constant-time-critical-paths.md#OQ-CT1) to [`OQ-CT5`](../design/constant-time-critical-paths.md#OQ-CT5) | Constant-time critical paths (Tier 1–2) |
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
@@ -225,9 +224,14 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    ([plan seed](../design/constant-time-critical-paths-plan.md)): complexity audit and target
    architecture moving every hot SQL query, filesystem walk, `/proc` scan, and Git revision walk
    to `O(1)` or `O(delta)` via materialized projections, cursor readers, covering/partial indexes,
-   bounded telemetry rings, active-set lane indexing, and Principle Zero `EXPLAIN QUERY PLAN` plus
-   `100k`-row scale-invariance guards (waits on [`OQ-CT1`](../design/constant-time-critical-paths.md#OQ-CT1)
-   through [`OQ-CT5`](../design/constant-time-critical-paths.md#OQ-CT5)).
+   Tier-2 telemetry isolation, active-set lane indexing, keyset-paginated Observatory archives, and
+   Principle Zero `EXPLAIN QUERY PLAN` plus `100k`-row scale-invariance guards
+   ([`OQ-CT1`](../design/constant-time-critical-paths.md#OQ-CT1) and
+   [`OQ-CT5`](../design/constant-time-critical-paths.md#OQ-CT5) settled by owner rulings;
+   [`OQ-CT2`](../design/constant-time-critical-paths.md#OQ-CT2) through
+   [`OQ-CT4`](../design/constant-time-critical-paths.md#OQ-CT4) settled as designer's
+   decisions in the [Decision Ledger](../design/constant-time-critical-paths.md#decision-ledger);
+   ready for the `plan` seat).
 
 8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](../design/tiered-storage-and-event-compaction.md)
    ([plan seed](../design/tiered-storage-and-event-compaction-plan.md)): splits the monolithic
