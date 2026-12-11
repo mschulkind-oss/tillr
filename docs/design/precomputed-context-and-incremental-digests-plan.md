@@ -124,3 +124,15 @@ Wire `internal/contextdag` into `review`, `compliance`, and `scout -> design/pla
   - **c1:** `post-gate-*` and `compliance` briefs receive deterministic `fact_check_report` preflight data and `docs:rulings-roadmap` digest.
   - **c2:** `design`/`plan` briefs on an item with a prior `scout` run receive the memoized `scout` file/symbol slice anchored to `base_sha`.
   - **c3:** Unit tests verify `fact_check_report` generation and `scout -> design/plan` slice injection; `just format`, `just pack-sync`, and `TestArchitecture` pass.
+
+### Task pc7: Add reproducible before/after evaluation harness and provenance ledger
+
+- **Seat:** build
+- **Scope:** Add operator-invoked evaluation commands (`eval-mine`, `eval-run`, `eval-diff`) that mine a replayable task corpus from past completed runs in `.tillr/state.db`, replay selected tasks in isolated worktrees across named configurations (baseline vs. Context DAG, briefing, or skill variants), record a complete reproducibility provenance manifest (repo commit SHA, binary hash, model provider/ID, thinking/effort level, backend policy hash, briefing/skill snapshot hashes, Context DAG snapshot SHA, and test-environment snapshot), and emit side-by-side before/after deltas for turns, discovery calls, wall time, tokens, cost, and outcome quality. Keep the harness strictly manual/operator-invoked (never wired into CI fast/heavy gates) and store run artifacts in Tier-2 local scratch.
+- **After:** pc6
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-trace test -v ./... -run 'Eval' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
+- **Criteria:**
+  - **c1:** `eval-mine` extracts a deterministic replayable task corpus (item ID, seat, `base_sha`, prompt/criteria, baseline metrics) from `.tillr/state.db` without mutating the store.
+  - **c2:** `eval-run` replays mined tasks in isolated worktrees under a named configuration and writes a provenance manifest capturing commit SHA, binary hash, model/provider/effort, backend policy hash, briefing/skill hashes, Context DAG snapshot SHA, and environment snapshot.
+  - **c3:** `eval-diff` compares two evaluation manifests and prints per-task and aggregate deltas (turns, search/bash calls, wall time, tokens, cost, outcome) alongside any provenance differences; unit tests, `just format`, and `just pack-sync` pass.

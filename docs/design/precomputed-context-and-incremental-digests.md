@@ -154,7 +154,23 @@ An operator can verify the system without reading source code via:
 
 ---
 
-## 7. Open questions
+## 7. Reproducible before/after evaluation harness (`pc7`, 2026-12-11 owner direction)
+
+Precomputed context, briefing changes, and skill edits must prove positive impact against real repository work rather than relying on intuition or synthetic microbenchmarks. Because running full agent sessions is expensive, this evaluation harness is **operator-invoked** (never a slow CI gate check), built directly as slice `pc7` of this campaign:
+
+1. **Task corpus mined from real history:** A command (`eval-mine`) selects a curated, replayable set of past completed runs from `.tillr/state.db` (covering `build`, `classify`, `triage`, and `review` seats, each anchored to its original `base_sha`, item prompt/criteria, and known landed diff/outcome).
+2. **Controlled before-vs-after replay:** A runner (`eval-run`) replays the corpus in isolated worktrees under two or more named configurations (for example, **baseline** without Context DAG vs. **candidate** with Context DAG, or comparing briefing/skill revisions) and emits a side-by-side summary of turns, search/bash discovery calls, wall time, token usage, cost, and gate/review outcome.
+3. **Full reproducibility provenance:** Every evaluation run writes a structured manifest capturing all variables needed to distinguish real improvements from drift:
+   - exact git commit SHA of the repository and `tillr` binary build hash,
+   - model provider, model ID, thinking/effort level, and backend policy SHA-256,
+   - active briefing files (`AGENTS.md`, brief template) and loaded skill snapshot hashes,
+   - Context DAG snapshot SHA (or `disabled` for baseline) and compaction mode,
+   - test-environment snapshot (Go version, OS/container image, CPU/memory limits, and cache state).
+4. **Comparison and storage:** Manifests and per-task summaries live under Tier-2 local scratch (never polluting `.tillr/state.db` or tracked repo files unless the operator explicitly exports a report) and support `eval-diff <run-a> <run-b>` for crisp before/after deltas.
+
+---
+
+## 8. Open questions
 
 1. <a id="OQ-PC1"></a>✅ **Where should Context DAG node definitions live?**
 
