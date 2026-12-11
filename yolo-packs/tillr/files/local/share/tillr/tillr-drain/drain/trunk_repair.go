@@ -1215,6 +1215,21 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 // when betweenNodeRebaseTrunkGreen did not already run (such as NodeIndex == 0
 // restarts/continuations, WorkflowRestart, or fresh-candidate/retry returns).
 func (l *Loop) advanceStaleWorkflowSpecForLandedBlockers(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult) (bool, error) {
+	return l.advanceStaleSpec(ctx, decision, spec, mainSHA, result, false)
+}
+
+// restageRefusedStaleBase answers a stale-base lane refusal the ordinary advance did
+// not prevent: the same advance or rebase against the current trunk tip, without the guard that skips continuations
+// the ordinary advance leaves alone. It reports whether the spec moved (stage again) or
+// the rebase conflicted and was routed (nothing more to stage).
+func (l *Loop) restageRefusedStaleBase(ctx context.Context, decision *Decision, spec *StageSpec, result *LoopResult) (moved, handled bool, err error) {
+	before := spec.BaseSHA
+	// The pass's trunk tip may predate the landing the lane was refused for: read it again.
+	handled, err = l.advanceStaleSpec(ctx, decision, spec, "", result, true)
+	return spec.BaseSHA != before, handled, err
+}
+
+func (l *Loop) advanceStaleSpec(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult, refused bool) (bool, error) {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || l.cfg.Store == "" || decision == nil || spec == nil || decision.LaneID == "" {
 		return false, nil
 	}
@@ -1227,7 +1242,7 @@ func (l *Loop) advanceStaleWorkflowSpecForLandedBlockers(ctx context.Context, de
 	if decision.RunRequest != nil && strings.HasPrefix(decision.RunRequest.WorkingDir, "nodes/") {
 		return false, nil
 	}
-	if decision.DesignContinuationFrom != "" || len(decision.LeftUndone) > 0 || decision.SplitDonor != nil || decision.FreshNodeStage {
+	if !refused && (decision.DesignContinuationFrom != "" || len(decision.LeftUndone) > 0 || decision.SplitDonor != nil || decision.FreshNodeStage) {
 		return false, nil
 	}
 	if mainSHA == "" {

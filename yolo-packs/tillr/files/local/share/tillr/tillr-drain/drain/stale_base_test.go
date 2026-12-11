@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1357,4 +1358,95 @@ func TestStaleBaseRestageDoesNotRedispatchOnIdenticalStaleGreen(t *testing.T) {
 			t.Fatalf("item-a missing from second pass plans")
 		}
 	})
+}
+
+// A stale-base lane refusal after an advance read an older trunk tip is answered
+// by the drain itself: the spec moves onto the landed dependency and the lane stages in
+// the same pass, instead of leaving the lane out of rotation.
+func TestStageDispatchesRestagesRefusedStaleBaseWithoutOperator(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-blocker", "item-fresh")
+	var report bytes.Buffer
+	l.cfg.Report = &report
+	l.cfg.Stage = &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+	writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+	runGit(t, f.root, "add", "blocker.txt")
+	runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+	blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-fresh','item-blocker','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+			oldBase, blockerSHA, oldBase, blockerSHA)
+		return err
+	})
+	d := Decision{
+		Action: ActionDispatch, ItemID: "item-fresh", LaneID: "item-fresh", FreshNodeStage: true, Attempt: 1,
+		RunRequest: &run.Request{RunID: "run-fresh-1", ItemID: "item-fresh", LaneID: "item-fresh", Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: oldBase}, l.cfg.Now())
+	})
+	staged, err := l.stageDispatches(ctx, []Decision{d}, oldBase, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 1 || l.laneRefusedNow || l.outLanes()["item-fresh"] {
+		t.Fatalf("staged=%d laneRefusedNow=%v out=%v, want the lane restaged and staged\n%s", len(staged), l.laneRefusedNow, l.outLanes(), report.String())
+	}
+	if head := runGit(t, l.laneTarget("item-fresh"), "rev-parse", "HEAD"); head != blockerSHA {
+		t.Fatalf("lane HEAD = %s, want landed dependency %s", head, blockerSHA)
+	}
+}
+
+// When the drain cannot restage a refused stale-base lane (the landed dependency's commit
+// is not on the trunk), it holds the item with one clear-fault command instead of leaving
+// the lane out of rotation with no mover.
+func TestStageDispatchesHoldsRefusedStaleBaseItWithCommandWhenRestageCannotMove(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-blocker", "item-fresh")
+	var report bytes.Buffer
+	l.cfg.Report = &report
+	l.cfg.Stage = &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "checkout", "-q", "-b", "side")
+	writeForkFile(t, filepath.Join(f.root, "side.txt"), "off trunk\n")
+	runGit(t, f.root, "add", "side.txt")
+	runGit(t, f.root, "commit", "-qm", "side commit")
+	sideSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "-")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-fresh','item-blocker','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+			oldBase, sideSHA, oldBase, sideSHA)
+		return err
+	})
+	d := Decision{
+		Action: ActionDispatch, ItemID: "item-fresh", LaneID: "item-fresh", FreshNodeStage: true, Attempt: 1,
+		RunRequest: &run.Request{RunID: "run-fresh-1", ItemID: "item-fresh", LaneID: "item-fresh", Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: oldBase}, l.cfg.Now())
+	})
+	staged, err := l.stageDispatches(ctx, []Decision{d}, oldBase, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 0 {
+		t.Fatalf("staged=%d, want the item held", len(staged))
+	}
+	want := fmt.Sprintf("tillr drain clear-fault --store '%s' --item 'item-fresh' --fault ", f.storePath)
+	if out := report.String(); !strings.Contains(out, "holding item-fresh (stale-base") || !strings.Contains(out, "automatic restage found no landed dependency") || !strings.Contains(out, want) {
+		t.Fatalf("report lacks the hold and its one command %q:\n%s", want, out)
+	}
 }

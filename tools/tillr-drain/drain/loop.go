@@ -3219,6 +3219,36 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			continue
 		}
 		err := l.stageLane(ctx, spec)
+		if refusal := asLaneRefusal(err); refusal != nil && refusal.Reason == ReasonStaleBase {
+			// The lane's base predates a landed dependency and the drain is the mover:
+			// restage it onto that dependency now and stage again. A conflict is routed
+			// by the rebase itself; a failure that remains is held with its clear command.
+			moved, handled, restageErr := l.restageRefusedStaleBase(ctx, &decision, &spec, result)
+			var holdMsg string
+			switch {
+			case restageErr != nil:
+				holdMsg = fmt.Sprintf("%s; automatic restage failed: %v", refusal.Msg, restageErr)
+			case handled:
+				_ = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "failed", refusal.Msg)
+				endStageLane()
+				continue
+			case moved:
+				err = l.stageLane(ctx, spec)
+				if again := asLaneRefusal(err); again != nil && again.Reason == ReasonStaleBase {
+					holdMsg = fmt.Sprintf("%s; automatic restage did not clear it", again.Msg)
+				}
+			default:
+				holdMsg = fmt.Sprintf("%s; automatic restage found no landed dependency on the trunk to restage onto", refusal.Msg)
+			}
+			if holdMsg != "" {
+				_ = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "failed", holdMsg)
+				endStageLane()
+				if holdErr := failStage("restage stale base", &lanepool.PreserveHoldError{Reason: ReasonStaleBase, Err: errors.New(holdMsg)}); holdErr != nil {
+					return nil, holdErr
+				}
+				continue
+			}
+		}
 		var finishErr error
 		switch {
 		case err == nil:

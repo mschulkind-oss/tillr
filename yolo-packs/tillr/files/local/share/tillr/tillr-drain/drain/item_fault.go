@@ -73,7 +73,7 @@ func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail st
 		return retractRefusedRunClaim(tx, f, l.cfg.Now().UTC())
 	})
 	if err == nil {
-		if reason == ReasonPreserveFailed || reason == ReasonDecisionCollision {
+		if reason == ReasonPreserveFailed || reason == ReasonDecisionCollision || reason == ReasonStaleBase {
 			detail = faultClearDetail(f, l.cfg.Store)
 		}
 		l.reportf("loop: holding %s (%s, run %s, lane %s): %s\n", c.ItemID, reason, c.RunID, c.LaneID, detail)
