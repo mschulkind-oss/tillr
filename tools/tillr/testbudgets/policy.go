@@ -18,6 +18,7 @@ type Policy struct {
 	Present           bool
 	PreGateBudgetMS   *int64
 	PostMergePackages []string
+	PostMergeTests    map[string][]string
 	TopSlowestTests   int
 	Checks            map[string]CheckBudget
 	Structural        StructuralPolicy
@@ -110,6 +111,25 @@ func (p Policy) IsPostMergePackage(importPath string) bool {
 		}
 	}
 	return false
+}
+
+// PostMergeTestMap returns a copy of PostMergeTests as package -> test -> true.
+func (p Policy) PostMergeTestMap() map[string]map[string]bool {
+	if len(p.PostMergeTests) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]bool, len(p.PostMergeTests))
+	for pkg, tests := range p.PostMergeTests {
+		if len(tests) == 0 {
+			continue
+		}
+		m := make(map[string]bool, len(tests))
+		for _, t := range tests {
+			m[t] = true
+		}
+		out[pkg] = m
+	}
+	return out
 }
 
 // PackageExceedsPreGateBudget reports whether cpuMS exceeds the configured pre_gate_budget_ms.
@@ -231,6 +251,14 @@ func ParseRaw(raw json.RawMessage, label string) (Policy, error) {
 			return Policy{}, err
 		}
 		p.PostMergePackages = pkgs
+	}
+
+	if v, ok := obj["post_merge_tests"]; ok {
+		pmt, err := parseStringArrayMap(v, label, "test_budgets.post_merge_tests")
+		if err != nil {
+			return Policy{}, err
+		}
+		p.PostMergeTests = pmt
 	}
 
 	if v, ok := obj["top_slowest_tests"]; ok {
@@ -501,6 +529,29 @@ func parseMode(raw json.RawMessage, label, field string) (string, error) {
 	default:
 		return "", fmt.Errorf("gate policy %s: %s=%s; want off, profile, or block", label, field, bytes.TrimSpace(raw))
 	}
+}
+
+func parseStringArrayMap(raw json.RawMessage, label, field string) (map[string][]string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if string(trimmed) == "null" {
+		return nil, fmt.Errorf("gate policy %s: %s=null; want a JSON object", label, field)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("gate policy %s: %s=%s; want a JSON object", label, field, trimmed)
+	}
+	out := make(map[string][]string, len(obj))
+	for k, v := range obj {
+		if strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("gate policy %s: %s contains an empty package key", label, field)
+		}
+		arr, err := parseStringArray(v, label, fmt.Sprintf("%s[%q]", field, k))
+		if err != nil {
+			return nil, err
+		}
+		out[k] = arr
+	}
+	return out, nil
 }
 
 func parseStringArray(raw json.RawMessage, label, field string) ([]string, error) {

@@ -437,7 +437,8 @@ func TestSelectionRules(t *testing.T) {
 	}
 	for _, item := range sel.Selected {
 		if floorMods[item.Module] {
-			if item.Reason != "floor" && !(item.Reason == "edge" && item.HasEdge && len(item.SelectedTests) == 0) {
+			wholeOrPostMergeFiltered := item.Reason == "edge" && item.HasEdge && (len(item.SelectedTests) == 0 || len(sel.DeferredPostMergeTests[item.ImportPath]) > 0)
+			if item.Reason != "floor" && !wholeOrPostMergeFiltered {
 				t.Fatalf("expected floor (or whole-package edge) reason for %s, got %+v", item.Module, item)
 			}
 		} else if item.Reason != "edge" {

@@ -21,6 +21,41 @@
       "github.com/mschulkind-oss/tillr-item/item",
       "github.com/mschulkind-oss/tillr/scenario"
     ],
+    "post_merge_tests": {
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestContractDrainExamples",
+        "TestContractWhyExamples",
+        "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
+        "TestLoopAndExamineRefuseHeldAndExamplePolicies",
+        "TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch",
+        "TestLoopDefaultLaneRootKeepsExistingLanes",
+        "TestLoopDefaultLaneRootUsesItemsOnFreshCheckout",
+        "TestLoopExplicitLaneRootWinsInBothCases",
+        "TestLoopInvalidEnvOrSettingsRefusesStartup",
+        "TestLoopProfileStartLineAndWaitingStatusLine",
+        "TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes",
+        "TestLoopStartOptionsPrecedenceAndReporting",
+        "TestLoopSupportFileAndRevisionVerification",
+        "TestProfileListPrecedenceRefusalsAndValidation",
+        "TestRewriteHistoryFaceJSONSucceedsWhenQuiescent",
+        "TestRewriteHistoryFaceRefusesLiveLoopWorkerAndHeavyLockWithExit1",
+        "TestScaleFaceNeedsATargetAndAcceptsZeroForEitherPool",
+        "TestScaleFaceWaitWithNoLoopReturnsAtOnceAndPauseSaysItHadNothingToPause",
+        "TestShippedBackendClosedRuleWithRealProducers",
+        "TestShippedRestartUnansweredRuleWithRealProducer",
+        "TestShippedRollFailedRule"
+      ],
+      "github.com/mschulkind-oss/tillr-drain/forkgate": [
+        "TestOfflineNpmExecCannotResolveDeclaredRunner",
+        "TestPiSessionSearchOfflineEndToEnd",
+        "TestPiSubagentsOfflineEndToEnd"
+      ],
+      "github.com/mschulkind-oss/tillr-drain/heavyrun": [
+        "TestHeavyOuterSupervisorWaitsForCleanupAcknowledgement",
+        "TestHeavyProofOfNoChecksIsRefusedAndKeepsThePointer",
+        "TestHeavyReusesProofWorktreeInPlaceAndCleansLeftovers"
+      ]
+    },
     "top_slowest_tests": 10,
     "checks": {
       "*": {

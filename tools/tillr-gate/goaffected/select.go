@@ -45,14 +45,15 @@ type SelectedPackage struct {
 
 // Selection is the result of SelectAffectedPackages, matching the JSON schema of --select-only.
 type Selection struct {
-	SelectionMs        int64             `json:"selection_ms"`
-	Modules            []string          `json:"modules"`
-	Selected           []SelectedPackage `json:"selected"`
-	FloorModules       []string          `json:"floor_modules"`
-	DeferredPostMerge  []string          `json:"deferred_post_merge,omitempty"`
-	DeferredOverBudget []string          `json:"deferred_over_budget,omitempty"`
-	Graph              *Graph            `json:"-"`
-	EdgeCache          *EdgeDigestCache  `json:"-"`
+	SelectionMs            int64               `json:"selection_ms"`
+	Modules                []string            `json:"modules"`
+	Selected               []SelectedPackage   `json:"selected"`
+	FloorModules           []string            `json:"floor_modules"`
+	DeferredPostMerge      []string            `json:"deferred_post_merge,omitempty"`
+	DeferredOverBudget     []string            `json:"deferred_over_budget,omitempty"`
+	DeferredPostMergeTests map[string][]string `json:"deferred_post_merge_tests,omitempty"`
+	Graph                  *Graph              `json:"-"`
+	EdgeCache              *EdgeDigestCache    `json:"-"`
 }
 
 // DeferredProofPackages lists packages whose subprocess-heavy integration suites are
@@ -95,6 +96,16 @@ func ResolveDeferredPackages(root string) (deferred, postMerge, overBudget map[s
 		}
 	}
 	return deferred, postMerge, overBudget
+}
+
+// ResolvePostMergeTests returns the per-package map of test names deferred out of
+// pre-merge go-affected via config/tillr/gate-policy.json (test_budgets.post_merge_tests).
+func ResolvePostMergeTests(root string) map[string]map[string]bool {
+	policy, absent, err := testbudgets.ReadRepo(root)
+	if err != nil || absent || !policy.Present {
+		return nil
+	}
+	return policy.PostMergeTestMap()
 }
 
 // SelectAffectedPackages computes which Go test packages are affected by changed paths,
@@ -246,10 +257,12 @@ func SelectAffectedPackagesWithOptions(
 	}
 
 	var dropPkgSet, postMergeSet, overBudgetSet map[string]bool
+	var postMergeTests map[string]map[string]bool
 	if dropPackages != nil {
 		dropPkgSet = dropPackages
 	} else {
 		dropPkgSet, postMergeSet, overBudgetSet = ResolveDeferredPackages(resolvedRoot)
+		postMergeTests = ResolvePostMergeTests(resolvedRoot)
 	}
 
 	normChanged := normalizeChangedPaths(changed)
@@ -491,6 +504,7 @@ func SelectAffectedPackagesWithOptions(
 	selected := []SelectedPackage{}
 	var deferredPostMerge []string
 	var deferredOverBudget []string
+	var deferredPostMergeTests map[string][]string
 	edgeCache := opts.EdgeCache
 	if edgeCache == nil {
 		edgeCache = NewEdgeDigestCache()
@@ -575,6 +589,40 @@ func SelectAffectedPackagesWithOptions(
 			}
 		}
 
+		if excl := postMergeTests[ip]; len(excl) > 0 {
+			candidates := selectedTests
+			if candidates == nil {
+				var err error
+				candidates, err = ScanPackageTests(resolvedRoot, info.DirRel, info.TestFiles)
+				if err != nil {
+					return nil, err
+				}
+			}
+			var kept []string
+			var excluded []string
+			hasRunnable := false
+			for _, t := range candidates {
+				if excl[t] {
+					excluded = append(excluded, t)
+					continue
+				}
+				if t != "TestEdgeInputs" {
+					hasRunnable = true
+				}
+				kept = append(kept, t)
+			}
+			if len(excluded) > 0 {
+				if deferredPostMergeTests == nil {
+					deferredPostMergeTests = make(map[string][]string)
+				}
+				deferredPostMergeTests[ip] = excluded
+				if !hasRunnable {
+					continue
+				}
+				selectedTests = kept
+			}
+		}
+
 		var rb *ResolvedBuilds
 		var digestPtr *string
 		if hasEdge {
@@ -616,14 +664,15 @@ func SelectAffectedPackagesWithOptions(
 	}
 
 	return &Selection{
-		SelectionMs:        time.Since(started).Milliseconds(),
-		Modules:            modules,
-		Selected:           selected,
-		FloorModules:       floorModules,
-		DeferredPostMerge:  deferredPostMerge,
-		DeferredOverBudget: deferredOverBudget,
-		Graph:              graph,
-		EdgeCache:          edgeCache,
+		SelectionMs:            time.Since(started).Milliseconds(),
+		Modules:                modules,
+		Selected:               selected,
+		FloorModules:           floorModules,
+		DeferredPostMerge:      deferredPostMerge,
+		DeferredOverBudget:     deferredOverBudget,
+		DeferredPostMergeTests: deferredPostMergeTests,
+		Graph:                  graph,
+		EdgeCache:              edgeCache,
 	}, nil
 }
 

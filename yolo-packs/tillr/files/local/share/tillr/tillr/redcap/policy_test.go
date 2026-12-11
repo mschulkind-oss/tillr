@@ -34,6 +34,9 @@ func TestReadGatePolicyTestBudgetsAbsentAndValid(t *testing.T) {
 		"test_budgets": {
 			"pre_gate_budget_ms": 120000,
 			"post_merge_packages": ["github.com/mschulkind-oss/tillr/scenario"],
+			"post_merge_tests": {
+				"github.com/mschulkind-oss/tillr-drain": ["TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes"]
+			},
 			"top_slowest_tests": 15,
 			"checks": {
 				"*": {"cpu_budget_ms": 20000, "wall_target_ms": 30000},
@@ -56,6 +59,10 @@ func TestReadGatePolicyTestBudgetsAbsentAndValid(t *testing.T) {
 	}
 	if !p2.TestBudgets.IsPostMergePackage("github.com/mschulkind-oss/tillr/scenario") || p2.TestBudgets.IsPostMergePackage("github.com/mschulkind-oss/tillr-gate") {
 		t.Fatalf("PostMergePackages = %v", p2.TestBudgets.PostMergePackages)
+	}
+	pmt := p2.TestBudgets.PostMergeTestMap()
+	if !pmt["github.com/mschulkind-oss/tillr-drain"]["TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes"] {
+		t.Fatalf("PostMergeTestMap = %v", pmt)
 	}
 	if !p2.TestBudgets.Drift.ThrottleOverBudgetPackages {
 		t.Fatalf("ThrottleOverBudgetPackages = false, want true")
@@ -89,6 +96,8 @@ func TestReadGatePolicyTestBudgetsRejectsInvalid(t *testing.T) {
 		{"cpu_block_multiplier", `{"test_budgets":{"cpu_block_multiplier":1.5}}`, "cpu_block_multiplier"},
 		{"pre_gate_budget_ms zero", `{"test_budgets":{"pre_gate_budget_ms":0}}`, "positive integer"},
 		{"post_merge_packages null", `{"test_budgets":{"post_merge_packages":null}}`, "string array"},
+		{"post_merge_tests null", `{"test_budgets":{"post_merge_tests":null}}`, "JSON object"},
+		{"post_merge_tests bad value", `{"test_budgets":{"post_merge_tests":{"pkg":123}}}`, "string array"},
 		{"throttle non-bool", `{"test_budgets":{"drift":{"throttle_over_budget_packages":"yes"}}}`, "boolean"},
 	}
 	for _, tc := range cases {
