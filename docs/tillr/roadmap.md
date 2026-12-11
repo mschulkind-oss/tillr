@@ -919,6 +919,19 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   designer's decisions from the `TILLR-38` operator request that the owner may overturn). Build
   slices `lso1` and `lso2` wait on zero open questions.
 
+- **Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks (`TILLR-39`)**
+  ([design](../design/scope-owns-tool-profiles-and-cooperative-locks.md),
+  [build plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)). Adds `[scope] owns`
+  positive path allow-lists (with opt-in per-item `items.shared_paths` exceptions validated against
+  `deny-list.json`), named `[tools.<name>]` profiles in `.tillr.toml` selectable via `--tool <name>`
+  on `tillr-drain loop` and `tillr-drain keep` (preserved across `keep --restart` and trunk
+  reloads), pre-gate and `tillr-land` (`ReasonScopeViolation`) enforcement, and cooperative `flock`
+  JSON lease files under `<git-common-dir>/tillr-scope-locks/` that fail fast when two live sibling
+  drains claim overlapping `owns` globs
+  ([`D-SO1`](../design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO1)–[`D-SO7`](../design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO7),
+  designer's decisions from the `TILLR-39` operator request that the owner may overturn). Build
+  slices `so1` through `so4` wait on zero open questions.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind

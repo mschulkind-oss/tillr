@@ -22,7 +22,7 @@ vantage:
 
 # Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks
 
-**Status:** 2026-12-11. Decided; implementation has not started. Tree surveyed at `071d0ce8078b`. [`D-SO1`](#D-SO1) through [`D-SO7`](#D-SO7) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), not owner rulings; the owner may overturn any of them.
+**Status:** 2026-12-11. Decided; implementation has not started. Tree surveyed at `071d0ce8078b`. [`D-SO1`](#D-SO1) through [`D-SO7`](#D-SO7) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), not owner rulings; the owner may overturn any of them. The four implementation tasks (`so1` through `so4`) live in [`scope-owns-tool-profiles-and-cooperative-locks-plan.md`](./scope-owns-tool-profiles-and-cooperative-locks-plan.md).
 
 > **In short.** In monorepos running multiple sibling `tillr` drains (`TILLR-39`), each drain needs a positive path allow-list (`[scope] owns = [...]`) enforced before gating and again at landing (with an explicit opt-in per-item `shared_paths` exception for cross-cutting files), named `[tools.<name>]` profiles in `.tillr.toml` selectable via `--tool <name>` on `tillr-drain loop` and `tillr-drain keep`, and a lightweight cooperative `flock` lease file so two live sibling drains with overlapping `owns` globs fail fast at startup.
 
@@ -36,7 +36,7 @@ vantage:
 
 **Needs your ruling:** None. All seven decisions follow from `TILLR-39`, the standing no-silent-fallback rule, `R-VO2`, and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-SO1`](#D-SO1)–[`D-SO7`](#D-SO7) remain open to owner review and overturn.
 
-**Reads with:** [Per-drain `.tillr/local.toml` sync overlay](./local-sync-overlay-and-no-sync-intake.md) (`TILLR-38` overlay precedence and reload preservation) and [One word per thing](./tillr-vocabulary.md#R-VO2) (`R-VO2` retiring per-item fences).
+**Reads with:** [Companion build plan](./scope-owns-tool-profiles-and-cooperative-locks-plan.md) (`so1`–`so4` implementation slices), [Per-drain `.tillr/local.toml` sync overlay](./local-sync-overlay-and-no-sync-intake.md) (`TILLR-38` overlay precedence and reload preservation), and [One word per thing](./tillr-vocabulary.md#R-VO2) (`R-VO2` retiring per-item fences).
 
 ---
 
