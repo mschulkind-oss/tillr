@@ -97,6 +97,11 @@
       "first_line": "planned_verify_return_test.go:222: refusal run-item-a-a1-n3 {\"worker_session\":{\"run_id\":\"run-item-a-a1-n2\",\"session_id\":\"77405bb1-4185-4945-8811-b824498e6db2\",\"lane_dir\":\"/workspace/.yolo/durable/.go-affected-scratch/44b7c08f5f05/slot-0/gotmp/TestVerifyReturnForkSeriesColdSe-1580791697/001/lanes/lane-1\",\"lane_id\":\"lane-1\",\"base_sha\":\"9a4444b71041f9e03db8724b07ade72b306ec65f\",\"head_sha\":\"e54cc7a0ae7c202fb6737d0510ee50b7f09c713d\",\"backend\":\"fixture\",\"workflow\":{\"max_parallel\":4,\"name\":\"planned-build\",\"version\":1,\"stages\":[{\"may_replace\":{\"work\":[\"build-pieces@v1\"]},\"id\":\"plan\",\"prompt\":\"Read the item and the design documents under docs/ that the change r"
     },
     {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestKeepRunFailsFastOnInvalidLoopFlag",
+      "source": "trunk-proof",
+      "failed_on": "2b77036c5aa05814e8ac783dc3fc568343cba865"
+    },
+    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain:TestContractNameSets",
       "source": "trunk-proof",
       "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
