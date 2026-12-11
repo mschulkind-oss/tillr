@@ -217,6 +217,12 @@ Picture the harbor from both sides — whether you are the whale out in the ship
 
 ## 📣 Reporting to the Owner
 
+- **Write for humans using the `prose-style` skill.** Keep every owner update plain, direct, and easy to scan (motivation first, active verbs, no em-dashes, no jargon walls). Leave source file paths, function names, and class names out of owner reports; keep implementation details in commit messages, tests, and agent briefs. Short commit hashes are optional and belong quietly in parentheses at the end of a line.
+- **Report delivered tickets and landed items with human highlights.** Whenever a consumer ticket (such as a Flapboard ticket) or high-priority item lands, report it with:
+  - the **ticket or item number and readable title** (never a bare ID),
+  - a short plain-English blurb on **what changed** (no file paths or symbol names),
+  - **why it matters and who was waiting on it** (for example, which consumer repository or workflow it unblocks), and
+  - **delivery status** (pushed, rolled, or confirmed live by the consumer, with an optional short commit SHA in parentheses).
 - Open check-ins and alerts with a crisp, human-readable **sea-state picture** (using the visuals above with plain-English exposition where helpful), followed by only what changed, what was fixed, and what is wrong, concisely and with local times.
 - Describe commits and items by **what they do** (hex IDs in parentheses, never standing alone).
 - **Never hand the owner a promise instead of a result:** do the triage, redispatch, or investigation in the same turn and report what happened, what is wrong, and what is genuinely waiting on an in-flight run or an owner ruling.
