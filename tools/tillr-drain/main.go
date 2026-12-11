@@ -1919,6 +1919,9 @@ func loopFace(args []string) int {
 		if line := loop.ProfileStartLine(); line != "" {
 			fmt.Fprintln(os.Stderr, line)
 		}
+		if warn := precommitHookWarning(*root); warn != "" {
+			fmt.Fprintln(os.Stderr, warn)
+		}
 		return record.ExitOK
 	}
 	// Signals stop supervision only. Detached run faces retain their own lifetime;
