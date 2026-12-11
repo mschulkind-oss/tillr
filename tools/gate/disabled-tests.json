@@ -216,6 +216,16 @@
       "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchWaitWakesOnRelayedFrameAndFallback/relayed-frame/symlink",
       "source": "trunk-proof",
       "failed_on": "f33e208a8bdc00b5f9cca3f4bee75f0f033a0651"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/installprefix:TestInstalledPrefixRunsOutsideTheCheckout/support_revision_matches_the_source_and_the_binaries",
+      "source": "trunk-proof",
+      "failed_on": "28b8f0edaefdd5da95830e9280a0d20443534c1d"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/installprefix:TestInstalledPrefixRunsOutsideTheCheckout/symlinked_entrypoints_drive_a_repository_outside_the_checkout",
+      "source": "trunk-proof",
+      "failed_on": "28b8f0edaefdd5da95830e9280a0d20443534c1d"
     }
   ]
 }
