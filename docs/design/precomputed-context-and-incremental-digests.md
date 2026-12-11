@@ -1,7 +1,7 @@
 ---
 title: "Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction"
-status: draft
-stage: DESIGN
+status: accepted
+stage: DECIDED
 stage-since: 2026-12-10
 updated: 2026-12-10
 tags:
@@ -22,7 +22,7 @@ vantage:
 
 # Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction
 
-**Status:** 2026-12-10. Draft / shaping (high priority, routed at P2 on [`docs/tillr/roadmap.md`](../tillr/roadmap.md#current-priority-sequence-2026-12-10-owner-direction)). Tree surveyed at `54e7ba32`.
+**Status:** 2026-12-10. Accepted / `DECIDED` (high priority, routed at P2 on [`docs/tillr/roadmap.md`](../tillr/roadmap.md#current-priority-sequence-2026-12-10-owner-direction)). Tree surveyed at `54e7ba32`.
 
 > **In short.** Decision seats (`classify`, `triage`, `review`, `compliance`) currently start cold on every run and spend 3x more turns running read-only `rg`/`bash` archaeology than `build` spends writing code. Instead of rediscovering the repository on every item, `tillr` should maintain a DAG of parameterized, concrete context questions keyed by topic/epic/tag, serve cached digests plus exact git-commit deltas (`base_sha..head_sha`) on demand, compact deltas incrementally when they cross a threshold, and enforce strict turn caps on decision seats.
 
@@ -38,7 +38,7 @@ vantage:
 
 Together, `classify` and `triage` alone burned **$147.93/24h** (~28% of total spend) and **40 to 88 turns per run** re-reading the same module map, design docs, roadmap headings, and event logs over and over.
 
-**Needs your ruling:** 4 open questions ([`OQ-PC1`](#OQ-PC1), [`OQ-PC2`](#OQ-PC2), [`OQ-PC3`](#OQ-PC3), [`OQ-PC4`](#OQ-PC4)).
+**Settled decisions:** all four open questions ([`OQ-PC1`](#OQ-PC1)–[`OQ-PC4`](#OQ-PC4)) settled on 2026-12-10; ready for companion build plan and implementation.
 
 ---
 
@@ -135,9 +135,9 @@ Precomputed context only saves spend and latency if decision seats actually rely
 
 | Seat | Preloaded Payload | Turn / Tool Policy | Target (vs. 2026-12-10 Baseline) |
 | :--- | :--- | :--- | :--- |
-| **`classify`** | `repo-map` + `design-index` + `roadmap-index` + matched `topic-overview` digests + item text | Tool-free single-shot JSON (or capped at 3-5 read-only turns; see [`OQ-PC3`](#OQ-PC3)) | 40 med turns / 102s -> 1-3 turns / 5-10s |
-| **`triage`** | Deterministic Go **Alert Evidence Bundle** (last 5 subject events, failing log tail, attempt count, recent 5 trunk commits, matching open defects) + matched topic digest | Read-only cap of 5 turns (no open-ended 88-turn shell archaeology) | 43 med (88 p90) turns / 264s -> 1-3 turns / 10-15s |
-| **`review` / `compliance`** | Bounded inline candidate `git diff` (up to `32 KiB`), touched file list, gate summary, and linked design/topic digest | Read-only cap of 3-5 turns; 0 tool calls expected for routine diffs | 10-29 turns -> 1-2 turns |
+| **`classify`** | `repo-map` + `design-index` + `roadmap-index` + matched `topic-overview` digests + item text | Tool-free single-shot JSON first; targeted context-DAG expansion when needed, plus explicit `"no-decision"` bail-out | 40 med turns / 102s -> 1-3 turns / 5-10s |
+| **`triage`** | Deterministic Go **Alert Evidence Bundle** (last 5 subject events, failing log tail, attempt count, recent 5 trunk commits, matching open defects) + matched topic digest | Targeted context/evidence tools (narrow MCP/CLI surface) + explicit `"no-decision"` bail-out (no 88-turn shell archaeology) | 43 med (88 p90) turns / 264s -> 1-3 turns / 10-15s |
+| **`review` / `compliance`** | Bounded inline candidate `git diff` (up to `32 KiB`), touched file list, gate summary, and linked design/topic digest | Targeted context expansion only when diff/digest is insufficient; 0 tool calls expected for routine diffs | 10-29 turns -> 1-2 turns |
 
 **Forbidden behavior:**
 - A decision seat must never trigger a cold full-repo scan synchronously in the critical path of lane dispatch.
@@ -156,51 +156,35 @@ An operator can verify the system without reading source code via:
 
 ## 7. Open questions
 
-1. <a id="OQ-PC1"></a>💬 **Where should Context DAG node definitions live?**
+1. <a id="OQ-PC1"></a>✅ **Where should Context DAG node definitions live?**
 
    - **Option A (repo-tracked `config/tillr/context/*.toml` + built-in deterministic defaults):** Repositories ship their own topic questions and `watch_paths` alongside `config/tillr/gate-policy.json`, while `tillr` provides built-in `repo-map`, `design-index`, `roadmap-index`, and `open-defects` leaves out of the box.
    - **Option B (embedded directly in `.tillr.toml`):** Keeps all configuration in one file, at the cost of making `.tillr.toml` verbose for large monorepos with many topics.
 
-   <!-- vantage: question id=OQ-PC1 leaning="Option A: repo-tracked config/tillr/context/*.toml plus built-in deterministic defaults keeps .tillr.toml small and lets each subsystem own its context questions." -->
-
-   _Leaning:_ Option A (`config/tillr/context/*.toml` + built-in defaults) keeps `.tillr.toml` small and lets each subsystem own its own context questions cleanly.
-
    **Answer:**
-   > _(empty, fill in when decided)_
+   > **Settled (2026-12-10):** Convention over configuration first (`tillr` is optional and must not require committed config that steps on other contributors). Built-in deterministic leaves and emergent topic derivation from existing repo structure, tags, and item declarations must work out of the box with zero repo config; optional shared overrides may live in `config/tillr/context/*.toml`, per-user/operator overrides in local untracked config, and items/agents can dynamically declare or request context topics to expand into.
 
-2. <a id="OQ-PC2"></a>💬 **Where should computed context snapshots be stored?**
+2. <a id="OQ-PC2"></a>✅ **Where should computed context snapshots be stored?**
 
    - **Option A (Tier-2 local cache directory, content-addressed JSON/Markdown files):** Keeps `.tillr/state.db` small and avoids WAL write amplification on large snapshots; trivially rebuildable.
    - **Option B (SQLite table in `.tillr/state.db`):** Transactional with event sequence numbers and queryable alongside items/runs, at the cost of slightly larger DB size (bounded by per-node `max_bytes`).
    - **Option C (git-tracked snapshots in the repo, e.g., `docs/context/`):** Shared across clones and agents immediately, at the cost of noisy automated commits on trunk.
 
-   <!-- vantage: question id=OQ-PC2 leaning="Option B for small bounded digests (<= 4 KiB per node) so one store holds metadata and snapshots atomically, or Option A if snapshots grow larger." -->
-
-   _Leaning:_ Option A or B (slight lean toward Option B for small bounded digests `<= 4 KiB` per node so one store holds both metadata and snapshots atomically, or Option A if snapshots grow larger).
-
    **Answer:**
-   > _(empty, fill in when decided)_
+   > **Settled (2026-12-10):** **Option A** — store computed context snapshots in a Tier-2 local cache directory (content-addressed JSON/Markdown files). Keep snapshot blobs out of `.tillr/state.db` so SQLite/WAL performance is never degraded.
 
-3. <a id="OQ-PC3"></a>💬 **Should `classify` run strictly tool-free by default, or allow a small read-only turn cap?**
+3. <a id="OQ-PC3"></a>✅ **Should `classify` run strictly tool-free by default, or allow a small read-only turn cap?**
 
    - **Option A (tool-free single-shot JSON by default, with explicit `"needs_inspection": true` escalation):** Fastest and cheapest (1 turn, ~5s); if the digest genuinely lacks a detail, `classify` returns `needs_inspection` and a second bounded read-only pass (max 5 turns) runs.
    - **Option B (always allow up to 4 read-only turns):** Simpler single-stage implementation, but models still tend to spend 2-4 turns double-checking files they already have in the digest.
 
-   <!-- vantage: question id=OQ-PC3 leaning="Option A: single-shot tool-free first, bounded read-only escalation only when explicitly requested." -->
-
-   _Leaning:_ Option A (single-shot tool-free first, bounded escalation only when explicitly requested).
-
    **Answer:**
-   > _(empty, fill in when decided)_
+   > **Settled (2026-12-10):** **Tool-free single-shot first** wherever preloaded context suffices; when more context is needed, expose an intelligent targeted context-expansion surface (narrow structured tools / MCP or CLI context queries) rather than a blind 5-turn read-only cap, and always support an explicit `"no-decision"` / `"needs-more-context"` outcome so a seat is never railroaded into guessing under missing context.
 
-4. <a id="OQ-PC4"></a>💬 **What should the default compaction thresholds and trigger mode be?**
+4. <a id="OQ-PC4"></a>✅ **What should the default compaction thresholds and trigger mode be?**
 
    - **Option A (async background compaction when delta > 15 matching commits OR > 400 changed lines OR age > 24h):** Callers never wait for compaction; they always get immediate pass-through (`cached_digest + delta`) while compaction updates the snapshot in the background.
    - **Option B (synchronous compaction on threshold crossing):** Guarantees no caller ever sees a delta larger than the threshold, at the cost of occasional latency spikes on the first seat after a big merge wave.
 
-   <!-- vantage: question id=OQ-PC4 leaning="Option A: async background compaction with immediate pass-through, plus a hard safety cap where deltas > 50 commits truncate to --stat only until compaction finishes." -->
-
-   _Leaning:_ Option A (async background compaction with immediate pass-through, plus a hard safety cap where deltas > 50 commits truncate to `--stat` only until compaction finishes).
-
    **Answer:**
-   > _(empty, fill in when decided)_
+   > **Settled (2026-12-10):** **Option A** as initial instrumented defaults (async background compaction at `> 15` matching commits OR `> 400` changed lines OR age `> 24h`; immediate pass-through `cached_digest + delta`; `--stat`-only truncation above `50` commits), treated explicitly as starting numbers to observe and tune from live system telemetry.
