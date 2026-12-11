@@ -52,7 +52,7 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 Format the report using emoji-anchored Markdown headings and compact key-value lines (avoid indented ASCII boxes and wide 2-column tables, which render flat or overly stretched in terminal harnesses like `agy`; stick to native color emojis like `🔧` and avoid `U+FE0F` monochrome emojis):
 
 ```markdown
-### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (<HH:MM> local)
+### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (1:44pm)
 
 - 🧭 **Harbor:** `tillr-drain` loop + keeper live; Observatory `:4318`
 - 📈 **Pulse (30m / 2h):** `<n>` landed in 30m (`<m>` in 2h, last `<dur>` ago) · `<k>` lanes advancing · `<h>` held/blocked
