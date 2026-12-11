@@ -1658,6 +1658,25 @@ func (l *Loop) inFlightLanesAndRuns() (map[string]bool, map[string]bool) {
 // directories across .tillr/lanes/, .tillr/items/, and l.cfg.LaneRoot after
 // attempt completions under bounded per-lane count and total byte caps.
 func (l *Loop) sweepCompletedLaneScratch(ctx context.Context) {
+	l.sweepLaneScratch(ctx, nil, 0)
+}
+
+// sweepLaneScratchFor sweeps only the named lanes after an attempt completes
+// (maxRuns 0) or an item lands (maxRuns 1 keeps just the newest completed run).
+func (l *Loop) sweepLaneScratchFor(ctx context.Context, maxRuns int, lanes ...string) {
+	set := map[string]bool{}
+	for _, n := range lanes {
+		if n != "" {
+			set[n] = true
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	l.sweepLaneScratch(ctx, set, maxRuns)
+}
+
+func (l *Loop) sweepLaneScratch(ctx context.Context, lanes map[string]bool, maxRuns int) {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
 		return
 	}
@@ -1667,6 +1686,8 @@ func (l *Loop) sweepCompletedLaneScratch(ctx context.Context) {
 		LaneRoot:        l.cfg.LaneRoot,
 		ActiveRuns:      activeRuns,
 		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
+		Lanes:           lanes,
+		MaxRunsPerLane:  maxRuns,
 		Now:             l.cfg.Now().UTC(),
 		PreservedFiles:  preservedScratchFiles,
 		HasLiveProcess:  l.liveChildProcessChecker(),

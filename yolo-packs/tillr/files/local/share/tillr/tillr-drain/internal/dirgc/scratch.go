@@ -20,6 +20,9 @@ const (
 	// across all scanned lane roots (2 GiB) so lane scratch cannot grow
 	// unboundedly to 50+ GiB.
 	DefaultMaxScratchBytes int64 = 2 << 30
+	// DefaultMaxLaneScratchBytes caps the completed scratch bytes retained in
+	// one lane (512 MiB) so a single lane cannot consume the global budget.
+	DefaultMaxLaneScratchBytes int64 = 512 << 20
 )
 
 // DefaultPreservedScratchFiles lists drain-reader files copied beside the run
@@ -43,12 +46,20 @@ type ScratchSweepOptions struct {
 	MaxRunsPerLaneSet bool
 	MaxTotalBytes     int64
 	MaxTotalBytesSet  bool
-	MaxItemsPerPass   int
-	DryRun            bool
-	Now               time.Time
-	PreservedFiles    []string
-	HasLiveProcess    func(path string) bool
-	RemoveDir         func(path string) error
+	// MaxBytesPerLane caps retained completed scratch bytes per lane directory,
+	// evicting the oldest first. Zero uses DefaultMaxLaneScratchBytes unless
+	// MaxBytesPerLaneSet, in which case zero disables the cap.
+	MaxBytesPerLane    int64
+	MaxBytesPerLaneSet bool
+	// Lanes, when non-empty, restricts the sweep to lane directories with
+	// these names.
+	Lanes           map[string]bool
+	MaxItemsPerPass int
+	DryRun          bool
+	Now             time.Time
+	PreservedFiles  []string
+	HasLiveProcess  func(path string) bool
+	RemoveDir       func(path string) error
 }
 
 // ScratchSweepEntry records one inspected per-run scratch directory that was
@@ -141,6 +152,14 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 		return rep, fmt.Errorf("dirgc: max scratch bytes must be >= 0, got %d", maxTotalBytes)
 	}
 
+	maxBytesPerLane := opts.MaxBytesPerLane
+	if !opts.MaxBytesPerLaneSet && maxBytesPerLane <= 0 {
+		maxBytesPerLane = DefaultMaxLaneScratchBytes
+	}
+	if maxBytesPerLane < 0 {
+		return rep, fmt.Errorf("dirgc: max lane scratch bytes must be >= 0, got %d", maxBytesPerLane)
+	}
+
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -187,6 +206,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 			if strings.HasPrefix(laneName, ".") || le.Type()&os.ModeSymlink != 0 || !le.IsDir() {
 				continue
 			}
+			if len(opts.Lanes) > 0 && !opts.Lanes[laneName] {
+				continue
+			}
 			laneDir := filepath.Join(laneRoot, laneName)
 			scanLaneScratchSubdirs(laneDir, laneName, opts, &rep, byLane)
 		}
@@ -208,6 +230,7 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 			return items[i].runID > items[j].runID
 		})
 		keptInLane := 0
+		var laneBytes int64
 		for _, c := range items {
 			if !cutoff.IsZero() && !c.modTime.After(cutoff) {
 				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "expired-age"})
@@ -217,7 +240,12 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "exceeds-lane-cap"})
 				continue
 			}
+			if maxBytesPerLane > 0 && keptInLane > 0 && laneBytes+c.bytes > maxBytesPerLane {
+				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "exceeds-lane-byte-cap"})
+				continue
+			}
 			keptInLane++
+			laneBytes += c.bytes
 			kept = append(kept, c)
 		}
 	}

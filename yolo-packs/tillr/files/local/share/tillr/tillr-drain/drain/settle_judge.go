@@ -185,6 +185,13 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		}
 		endCleanup()
 	}
+	if !c.LaneReleasedForReplay() || landed {
+		runs := 0
+		if landed {
+			runs = 1
+		}
+		l.sweepLaneScratchFor(ctx, runs, c.ItemID, c.LaneID)
+	}
 	return laneOutcome{stop: stop, err: err}
 }
 
