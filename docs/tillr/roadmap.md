@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Reconciled:** 2026-12-07, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
+**Reconciled:** 2026-12-10, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -49,6 +49,33 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
 | Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and cache-warmth stickiness on quota reopen (vs. [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)) (`D-AMR1`–`D-AMR5` settled 2026-12-09) | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
 | Whether `external-fix` alert settlements stay single-instance, gain a bounded `--until` window, or suppress only autonomous LLM triage re-dispatch on reopen | [`OQ-TWEFR1`](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | External-fix settlement behavior across new-instance reopens ([§8](#8-watching-and-alerts)) |
+
+## Current Priority Sequence (2026-12-10 Owner Direction)
+
+This section records the active handoff priority order set on 2026-12-10 after auditing 24 hours of live drain telemetry and multi-repo consumer feedback (`TILLR-120` through `TILLR-123`, `TILLR-136`). Work proceeds in this order:
+
+1. **P0: Critical consumer bugs and live drain unblocks (always express).** Incoming consumer regressions and operational drain blockers preempt ordinary queue work.
+
+2. **P1: Multi-lane built-in defaults, adoption onboarding, and self-healing infra holds (`TILLR-136` and 2026-12-10 audit).** Fix the configuration and operational traps hitting consumer repositories out of the box:
+   - **Faster built-in `gate-policy` defaults and startup/doctor guidance:** Replace the slow multi-lane built-in defaults (`before-merge`, `lane_base: "green"`, `heavy_cadence: off`, `cap: 4`) with `landing_strategy: "after-merge"`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m / 30 commits`, and higher gate concurrency (`cap: 6`), or emit a clear `tillr doctor` and startup warning whenever a multi-lane repository lacks `config/tillr/gate-policy.json`.
+   - **Onboarding docs leading with fast multi-lane setup:** Guide adopting repositories straight to `config/tillr/gate-policy.json`, affected-package pre-merge checks, heavy cadence separation, and bulk operator workflows (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`) instead of letting them discover those levers only after hitting `0-1/10` throughput stalls.
+   - **Self-healing infrastructure holds:** Automatically requeue `run-unjudged` runs terminated by container relaunch or `SIGTERM`, automatically retry `judge-unreadable` when a `backend-window` quota alarm was active during the judge run, and automatically close `test-fix-open` defects once the named test passes on a newer trunk commit.
+   - **`dispatch-scope` request lineage:** Support optional `request` to `sync-plan` lineage propagation in `dispatch-scope` so implementation tasks spawned from an accepted request do not stall silently behind source filters, and document Stage-1 `--stop-after` rank cutoffs as the primary backlog gate.
+
+3. **P2: Precomputed context and strict turn caps for decision seats (2026-12-10 24h audit).** Trailing 24h `run.finish` telemetry on 2026-12-10 showed decision seats spending 3x more turns on repetitive read-only search/bash tool calls than `build` spends writing code (`classify`: 269 runs, 40 median turns, 25.4 avg search/bash calls, 9.1 avg reads, 102s median wall, $73.18/24h; `triage`: 157 runs, 43 median / 88 p90 turns, 40.1 avg search/bash calls, 264s median wall, $74.75/24h; vs. `build`: 455 runs, 14 median turns, $168.49/24h). Together, `classify` and `triage` burned $148/24h rediscovering repo layout and log history from scratch.
+   - **Precomputed Repo Digest for `classify`:** Generate and cache once per `HEAD` commit a compact 2-4 KB Repo Digest (module/package map with 1-line summaries, active `docs/design/` titles and statuses, `docs/tillr/roadmap.md` section headings, and open defect/request titles). Inject the digest plus the item into `classify` and run tool-free (single-shot structured JSON) or capped at 3-5 read-only turns (target: 40 turns / 102s down to 1-3 turns / 5-10s).
+   - **Deterministic Alert Evidence Bundle for `triage`:** Assemble the subject's last 5 events, failing log tail, attempt count, recent 5 trunk commits, and matching open defects in Go before launching the LLM, and cap `triage` at ~5 turns instead of 88 (target: 43 turns / 264s down to 1-3 turns / 10-15s).
+   - **Inline diff and design context for `review` and `compliance`:** Inline bounded candidate `git diff`, touched file list, gate summary, and linked design/plan excerpt directly into the prompt so routine reviews finish in 1-2 turns with zero tool calls (cutting `review` from 10 median turns and `compliance` from 29 p90 turns).
+
+4. **P3: `statemap` wave (liveness, bounded-retry, lock checks, and remaining lifecycle migrations).** Pull up [Milestone: `statemap` Core Drain Migrations](#milestone-statemap-core-drain-migrations) and its companion 25-item wave ahead of general optimizations so stuck-state and orphaned-hold bugs are prevented structurally:
+   - Extend `.sm` AST, parser, static checker, Go router codegen, and SQLite DDL/trigger codegen for liveness, held states, locks, bounded retries, and non-retryable error classes; retrofit all 15 existing `.sm` specs under `tools/`.
+   - Migrate remaining hand-rolled lifecycles onto `tools/statemap`: unified `lanes` and `runs` tables, `tillr-bridge` outbox delivery, `tillr-item` conflict and rewrite-call lifecycles, `tillr-audit` cycle lifecycle, and `tillr-drain` post-gate review router, plus expanded `statemap-drift-audit` switch coverage.
+
+5. **P4: Finish remaining Stage-1 Efficiency Wave and open consumer feature tickets.**
+   - Complete the remaining ~10 Stage-1 Efficiency Wave items (`TILLR-120` through `TILLR-123`: express fast-path straight to build, selective reader re-run after objections, pre-stage quota check, and AIMD gate-burst decoupling).
+   - Complete the remaining consumer feature tasks: [Tiered scratch placement (`TILLR-86`)](../design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles (`TILLR-39`)](../design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), and [Goldfish CLI Anti-Rot](../design/goldfish-cli-anti-rot.md) (Level-2 anti-rot gate; all 13 binaries already have Goldfish L1 `--help` and L2 `__schema`/`docs` landed).
+
+6. **P5: Resume general optimization backlog.** Continue remaining performance, token-efficiency, and architecture milestones below once P1 through P4 land.
 
 ## Urgent: Drain quota-burn and scope controls
 
