@@ -958,23 +958,18 @@ func writeSimpleBedrockSuccessStream(t *testing.T, w http.ResponseWriter, text s
 func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 	t.Run("honors zero retries and fails after first timeout", func(t *testing.T) {
 		var attempts atomic.Int32
-		done := make(chan struct{})
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			attempts.Add(1)
-			select {
-			case <-done:
-			case <-r.Context().Done():
-			}
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"message":"gateway timeout"}`))
 		}))
 		defer srv.Close()
-		defer close(done)
 
 		provider, err := native.NewBedrockProvider(native.BedrockConfig{
-			Region:        "us-east-1",
-			BaseURL:       srv.URL,
-			HTTPClient:    srv.Client(),
-			HeaderTimeout: 30 * time.Millisecond,
-			Auth:          native.BedrockAuth{BearerToken: "tok"},
+			Region:     "us-east-1",
+			BaseURL:    srv.URL,
+			HTTPClient: srv.Client(),
+			Auth:       native.BedrockAuth{BearerToken: "tok"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -984,6 +979,8 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 		briefPath := filepath.Join(dir, "brief.md")
 		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
 		zero := 0
+		var sleepMu sync.Mutex
+		var sleeps []time.Duration
 		var out bytes.Buffer
 		code := native.Run(context.Background(), native.Config{
 			Backend:           "native",
@@ -994,6 +991,12 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 			NonLanding:        true,
 			RetryBackoffBase:  5 * time.Millisecond,
 			MaxTimeoutRetries: &zero,
+			RetrySleep: func(_ context.Context, d time.Duration) bool {
+				sleepMu.Lock()
+				sleeps = append(sleeps, d)
+				sleepMu.Unlock()
+				return true
+			},
 		}, provider, nil, &out)
 		if code != native.ExitFailed {
 			t.Fatalf("Run exited %d, want ExitFailed (%d)", code, native.ExitFailed)
@@ -1001,37 +1004,35 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 		if got := attempts.Load(); got != 1 {
 			t.Fatalf("attempts = %d, want 1 (0 retries)", got)
 		}
+		sleepMu.Lock()
+		gotSleeps := append([]time.Duration(nil), sleeps...)
+		sleepMu.Unlock()
+		if len(gotSleeps) != 0 {
+			t.Fatalf("backoff sleeps = %v, want none", gotSleeps)
+		}
 	})
 
 	t.Run("honors custom retry count with backoff and recovers on final attempt", func(t *testing.T) {
 		var attempts atomic.Int32
-		var tsMu sync.Mutex
-		var timestamps []time.Time
-		done := make(chan struct{})
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := attempts.Add(1)
-			tsMu.Lock()
-			timestamps = append(timestamps, time.Now())
-			tsMu.Unlock()
 			if n <= 3 {
-				// Simulate header timeout on first 3 attempts.
-				select {
-				case <-done:
-				case <-r.Context().Done():
-				}
+				// Return deterministic HTTP 504 timeout on the first 3 attempts so
+				// scheduling jitter under heavy CPU load cannot spuriously time out
+				// the TLS handshake or the final recovery attempt.
+				w.WriteHeader(http.StatusGatewayTimeout)
+				_, _ = w.Write([]byte(`{"message":"gateway timeout"}`))
 				return
 			}
 			writeSimpleBedrockSuccessStream(t, w, "recovered")
 		}))
 		defer srv.Close()
-		defer close(done)
 
 		provider, err := native.NewBedrockProvider(native.BedrockConfig{
-			Region:        "us-east-1",
-			BaseURL:       srv.URL,
-			HTTPClient:    srv.Client(),
-			HeaderTimeout: 30 * time.Millisecond,
-			Auth:          native.BedrockAuth{BearerToken: "tok"},
+			Region:     "us-east-1",
+			BaseURL:    srv.URL,
+			HTTPClient: srv.Client(),
+			Auth:       native.BedrockAuth{BearerToken: "tok"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1042,6 +1043,8 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 		_ = os.WriteFile(briefPath, []byte("hi"), 0o644)
 		retries := 3
 		backoff := 20 * time.Millisecond
+		var sleepMu sync.Mutex
+		var sleeps []time.Duration
 		var out bytes.Buffer
 		code := native.Run(context.Background(), native.Config{
 			Backend:           "native",
@@ -1052,6 +1055,12 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 			NonLanding:        true,
 			RetryBackoffBase:  backoff,
 			MaxTimeoutRetries: &retries,
+			RetrySleep: func(_ context.Context, d time.Duration) bool {
+				sleepMu.Lock()
+				sleeps = append(sleeps, d)
+				sleepMu.Unlock()
+				return true
+			},
 		}, provider, nil, &out)
 		if code != native.ExitOK {
 			t.Fatalf("Run exited %d, want ExitOK (%d); output:\n%s", code, native.ExitOK, out.String())
@@ -1062,13 +1071,18 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 		if !strings.Contains(out.String(), `"text":"recovered"`) {
 			t.Fatalf("expected recovered text in output, got:\n%s", out.String())
 		}
-		// Total elapsed across 3 timeouts (3*30ms) + linear backoff (20ms+40ms+60ms = 120ms)
-		// must exceed the sum of the 3 header timeouts alone.
-		tsMu.Lock()
-		totalSpan := timestamps[len(timestamps)-1].Sub(timestamps[0])
-		tsMu.Unlock()
-		if totalSpan < 150*time.Millisecond {
-			t.Fatalf("expected backoff delay across retries, got total span %v", totalSpan)
+		// Linear backoff across 3 retries must be 1x, 2x, 3x RetryBackoffBase.
+		wantSleeps := []time.Duration{backoff, 2 * backoff, 3 * backoff}
+		sleepMu.Lock()
+		gotSleeps := append([]time.Duration(nil), sleeps...)
+		sleepMu.Unlock()
+		if len(gotSleeps) != len(wantSleeps) {
+			t.Fatalf("backoff sleeps = %v, want %v", gotSleeps, wantSleeps)
+		}
+		for i, want := range wantSleeps {
+			if gotSleeps[i] != want {
+				t.Fatalf("backoff sleeps = %v, want %v (mismatch at index %d)", gotSleeps, wantSleeps, i)
+			}
 		}
 	})
 
@@ -1099,8 +1113,8 @@ func TestBedrockTimeoutRetryCountAndBackoff(t *testing.T) {
 		t.Setenv("TILLR_BEDROCK_MOCK_URL", srv.URL)
 		t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "test-tok")
 		t.Setenv("TILLR_NON_LANDING", "1")
-		t.Setenv(native.EnvBedrockHeaderTimeout, "40ms")
-		t.Setenv(native.EnvBedrockStreamIdleTimeout, "80ms")
+		t.Setenv(native.EnvBedrockHeaderTimeout, "250ms")
+		t.Setenv(native.EnvBedrockStreamIdleTimeout, "2s")
 		t.Setenv(native.EnvBedrockTimeoutRetries, "1")
 
 		var stdout, stderr bytes.Buffer

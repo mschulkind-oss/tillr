@@ -68,6 +68,7 @@ type Config struct {
 	RepeatHardCap       int
 	RetryBackoffBase    time.Duration
 	MaxTimeoutRetries   *int
+	RetrySleep          func(ctx context.Context, d time.Duration) bool
 }
 
 func writeHarnessRecord(path, version string) error {
@@ -110,7 +111,13 @@ func nowMillis() int64 {
 	return time.Now().UTC().UnixMilli()
 }
 
-func sleepOrStop(ctx context.Context, d time.Duration, pausePath string) bool {
+func sleepOrStop(ctx context.Context, d time.Duration, pausePath string, sleep func(context.Context, time.Duration) bool) bool {
+	if sleep != nil {
+		if pauseRequested(pausePath) || ctx.Err() != nil {
+			return false
+		}
+		return sleep(ctx, d) && !pauseRequested(pausePath) && ctx.Err() == nil
+	}
 	if d <= 0 {
 		return !pauseRequested(pausePath) && ctx.Err() == nil
 	}
@@ -624,7 +631,7 @@ func runProviderTurn(
 		if errors.As(err, &rle) {
 			if !rle.Terminal && rle.RetryAfter > 0 && rle.RetryAfter <= maxBurstRetryAfter && burstRetries < maxBurstRateLimitRetry {
 				burstRetries++
-				if !sleepOrStop(ctx, rle.RetryAfter, cfg.PauseRequestPath) {
+				if !sleepOrStop(ctx, rle.RetryAfter, cfg.PauseRequestPath, cfg.RetrySleep) {
 					if pauseRequested(cfg.PauseRequestPath) {
 						return TurnResponse{}, ExitOK, true
 					}
@@ -669,7 +676,7 @@ func runProviderTurn(
 			})
 			if timeoutRetries < maxTimeoutRetries {
 				timeoutRetries++
-				if !sleepOrStop(ctx, backoffBase*time.Duration(timeoutRetries), cfg.PauseRequestPath) {
+				if !sleepOrStop(ctx, backoffBase*time.Duration(timeoutRetries), cfg.PauseRequestPath, cfg.RetrySleep) {
 					if pauseRequested(cfg.PauseRequestPath) {
 						return TurnResponse{}, ExitOK, true
 					}
