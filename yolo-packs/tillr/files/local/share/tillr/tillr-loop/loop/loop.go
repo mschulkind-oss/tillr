@@ -59,6 +59,26 @@ var programString = map[string]string{
 
 const topHelpDoc = `tillr-loop: the Git-landing definition's hook program.
 
+Usage:
+  tillr-loop <step> [flags]
+  tillr-loop <step> --help
+  tillr-loop describe
+
+Daily commands, in task order:
+  gate        judge a candidate: run the registry's checks and record the verdict
+  verdict     record a verdict for a candidate
+  land        land a judged candidate on the trunk
+  replay      re-run one named check on a clean checkout
+  rolling     re-check trunk commits since a sha (or all)
+
+Examples:
+  tillr-loop describe
+  tillr-loop replay --only go-test-tillr-loop
+  tillr-loop rolling --all --check-argv
+
+More: ` + "`tillr-loop <step> --help`" + ` lists one step's flags; tools/tillr-loop/README.md
+is the full reference (steps, exit codes, candidate flags).
+
 One executable answers the definition's hook program contract (see
 ../tillr/definition/README.md). Candidate adapters turn the loop's argv into real
 ` + "`tillr-gate`" + `, ` + "`tillr-land`" + ` and ` + "`tillr item`" + ` invocations and translate their exit codes.

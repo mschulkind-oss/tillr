@@ -59,3 +59,22 @@ func TestDiscoverySchemaAndDocs(t *testing.T) {
 		t.Fatalf("docs json commands = %d, want %d", len(idx.Commands), len(tillrLoopSchema().Commands))
 	}
 }
+
+func TestTopHelpHasUsageDailyCommandsAndExamples(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := Main([]string{"--help"}, nil, &out, &errBuf); code != ExitPass || errBuf.Len() != 0 {
+		t.Fatalf("--help code=%d err=%q", code, errBuf.String())
+	}
+	s := out.String()
+	if strings.Contains(s, "\x1b[") {
+		t.Fatalf("--help emitted ANSI: %q", s)
+	}
+	for _, want := range []string{"Usage:", "Daily commands", "Examples:", "tillr-loop <step> --help", "tools/tillr-loop/README.md"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("--help missing %q", want)
+		}
+	}
+	if strings.Contains(s, "tillr-loop docs") {
+		t.Errorf("--help must not point at a docs subcommand")
+	}
+}
