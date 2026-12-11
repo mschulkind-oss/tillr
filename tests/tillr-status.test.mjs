@@ -144,6 +144,104 @@ test("formatStatuslineWidget formats active, idle, paused, and stale states with
 		consecutiveFailures: 2,
 	});
 	assert.match(staleLines[0], /stale/);
+
+	const emptyLanesLines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes: [] }, 200, theme);
+	assert.equal(emptyLanesLines.length, 1);
+});
+
+test("formatStatuslineWidget renders active lane rows beneath summary line", () => {
+	const theme = makeTheme();
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		lanes: [
+			{
+				lane: "lane-1",
+				item_id: "item-1",
+				title: "Implement statusline lanes",
+				seat: "build",
+				elapsed: "1m",
+				state: "running",
+			},
+			{
+				lane: "lane-2",
+				item_id: "item-2",
+				title: "Verify gate checks",
+				seat: "verify",
+				elapsed_ms: 42_000,
+				state: "gating",
+			},
+		],
+	};
+
+	const lines = formatStatuslineWidget(payload, 200, theme);
+	assert.equal(lines.length, 3);
+	assert.match(lines[0], /<accent>tillr<\/accent> <success>2\/4 lanes<\/success>/);
+	assert.match(lines[1], /^ {2}<accent>item-1<\/accent>/);
+	assert.match(lines[1], /<muted>build<\/muted>/);
+	assert.match(lines[1], /<success>running<\/success>/);
+	assert.match(lines[1], /<dim>1m<\/dim>/);
+	assert.match(lines[1], /Implement statusline lanes/);
+	assert.match(lines[2], /^ {2}<accent>item-2<\/accent>/);
+	assert.match(lines[2], /<muted>verify<\/muted>/);
+	assert.match(lines[2], /<warning>gating<\/warning>/);
+	assert.match(lines[2], /<dim>42s<\/dim>/);
+});
+
+test("formatStatuslineWidget bounds active lane rows and appends overflow line", () => {
+	const lanes = Array.from({ length: 8 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-${idx + 1}`,
+		title: `Task number ${idx + 1}`,
+		seat: "build",
+		elapsed: `${idx + 1}m`,
+		state: "running",
+	}));
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 200);
+	assert.equal(lines.length, 8);
+	assert.match(lines[0], /^tillr 2\/4 lanes/);
+	assert.match(lines[1], /item-1/);
+	assert.match(lines[6], /item-6/);
+	assert.equal(lines[7], "  +2 more");
+});
+
+test("formatStatuslineWidget clamps summary, lane rows, and overflow line to width", () => {
+	const lanes = Array.from({ length: 8 }, (_, idx) => ({
+		lane: `lane-${idx + 1}`,
+		item_id: `item-very-long-${idx + 1}`,
+		title: "A very long lane title that should be truncated cleanly",
+		seat: "build",
+		elapsed: "12m",
+		state: "running",
+	}));
+	const width = 24;
+	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, width);
+	assert.equal(lines.length, 8);
+	for (const line of lines) {
+		assert.ok(visibleWidth(line) <= width, `expected visibleWidth <= ${width}, got ${visibleWidth(line)}: ${line}`);
+	}
+
+	const ansiLines = formatStatuslineWidget(
+		{
+			...SAMPLE_ACTIVE_PAYLOAD,
+			lanes: [
+				{
+					lane: "lane-1",
+					item_id: "item-1",
+					title: "Long title requiring ANSI truncation",
+					seat: "build",
+					elapsed: "3m",
+					state: "running",
+				},
+			],
+		},
+		20,
+		{ fg: (_color, text) => `\x1b[32m${text}\x1b[0m` },
+	);
+	assert.equal(ansiLines.length, 2);
+	for (const line of ansiLines) {
+		assert.ok(visibleWidth(line) <= 20);
+		assert.ok(line.endsWith("\x1b[0m"));
+	}
 });
 
 test("truncateToWidth respects visible terminal width and closes ANSI sequences", () => {

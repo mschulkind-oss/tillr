@@ -23,6 +23,7 @@ export const EXEC_TIMEOUT_MS = 5_000;
 export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
 export const FAILURE_BACKOFF_CAP_MS = 30_000;
+export const MAX_VISIBLE_LANES = 6;
 const EXEC_MAX_BUFFER = 256 * 1024;
 
 /** Compact summary of one active lane emitted by `tillr-view statusline --json`. */
@@ -339,8 +340,62 @@ function formatWaitMs(ms: number): string {
 	return `${Math.round(ms / 1_000)}s`;
 }
 
+function formatCompactElapsed(ms: number): string {
+	const totalSeconds = Math.max(0, Math.floor(ms / 1_000));
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const minutes = Math.floor(totalSeconds / 60);
+	if (minutes < 60) return `${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	const remMinutes = minutes % 60;
+	return remMinutes > 0 ? `${hours}h${remMinutes}m` : `${hours}h`;
+}
+
+function formatLaneState(state: string, fg: (color: string, text: string) => string): string {
+	const normalized = state.trim().toLowerCase();
+	if (normalized === "running" || normalized === "active" || normalized === "green") {
+		return fg("success", state);
+	}
+	if (
+		normalized === "gating" ||
+		normalized === "waiting" ||
+		normalized === "stalled" ||
+		normalized === "paused" ||
+		normalized === "blocked"
+	) {
+		return fg("warning", state);
+	}
+	if (normalized === "failed" || normalized === "error" || normalized === "red") {
+		return fg("error", state);
+	}
+	return fg("muted", state);
+}
+
+function formatLaneRow(lane: TillrStatuslineLane, fg: (color: string, text: string) => string): string {
+	const sep = fg("dim", " · ");
+	const id = lane.item_id.trim() || lane.lane.trim() || "lane";
+	const parts: string[] = [fg("accent", id)];
+	if (lane.seat?.trim()) {
+		parts.push(fg("muted", lane.seat.trim()));
+	}
+	const state = lane.state.trim() || "running";
+	parts.push(formatLaneState(state, fg));
+	const elapsed =
+		lane.elapsed?.trim() ||
+		(typeof lane.elapsed_ms === "number" && Number.isFinite(lane.elapsed_ms)
+			? formatCompactElapsed(lane.elapsed_ms)
+			: "");
+	if (elapsed) {
+		parts.push(fg("dim", elapsed));
+	}
+	if (lane.title?.trim()) {
+		parts.push(fg("dim", lane.title.trim()));
+	}
+	return `  ${parts.join(sep)}`;
+}
+
 /**
- * Format the single-line Pi widget from a `tillr-view statusline --json` payload.
+ * Format the Pi widget lines from a `tillr-view statusline --json` payload:
+ * the summary line followed by bounded compact rows for active lanes.
  *
  * External contract: exported for the external `agy-tillr-status.mjs`
  * Antigravity footer adapter; keep this export and its signature intact.
@@ -376,8 +431,19 @@ export function formatStatuslineWidget(
 		segments.push(fg("warning", "stale"));
 	}
 
-	const line = segments.join(sep);
-	return [truncateToWidth(line, width)];
+	const lines = [truncateToWidth(segments.join(sep), width)];
+	const lanes = payload.lanes ?? [];
+	if (lanes.length > 0) {
+		const visible = lanes.slice(0, MAX_VISIBLE_LANES);
+		for (const lane of visible) {
+			lines.push(truncateToWidth(formatLaneRow(lane, fg), width));
+		}
+		const overflow = lanes.length - visible.length;
+		if (overflow > 0) {
+			lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
+		}
+	}
+	return lines;
 }
 
 export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusDeps = {}): void {
