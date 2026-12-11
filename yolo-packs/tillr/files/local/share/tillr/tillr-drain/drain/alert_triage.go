@@ -770,14 +770,19 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	eval, closeStaleEval := l.watchEvaluator(ctx, wStore)
 	defer closeStaleEval()
 	for _, sc := range stale {
-		dedupKey := "triage-stale-claim:" + sc.claim.RuleID
-		title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
-		words := fmt.Sprintf("Alert %s (rule %s, subject %s) had stale active_triage_run_id %s: %s.\n",
-			sc.claim.AlertID, sc.claim.RuleID, sc.claim.SubjectKey, sc.claim.ActiveRunID, sc.reason)
-		itemID := l.fileTriageDefectForRule(ctx, wStore, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
-		outcomeKind := ""
-		if itemID != "" {
-			outcomeKind = "fix-fault"
+		var itemID string
+		var outcomeKind string
+		// Stale active_triage_run_id claims are tillr-internal store/runtime defects,
+		// so never file them into a consumer repository's work queue.
+		if l.cfg.Root == "" || invariants.IsTillrSourceRepo(l.cfg.Root) {
+			dedupKey := "triage-stale-claim:" + sc.claim.RuleID
+			title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
+			words := fmt.Sprintf("Alert %s (rule %s, subject %s) had stale active_triage_run_id %s: %s.\n",
+				sc.claim.AlertID, sc.claim.RuleID, sc.claim.SubjectKey, sc.claim.ActiveRunID, sc.reason)
+			itemID = l.fileTriageDefectForRule(ctx, wStore, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
+			if itemID != "" {
+				outcomeKind = "fix-fault"
+			}
 		}
 		if err := eval.RecordTriageFailure(ctx, sc.claim.AlertID, watch.TriageFailureOptions{
 			RunID:        sc.claim.ActiveRunID,
