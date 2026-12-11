@@ -267,25 +267,76 @@ func TestMissingBinaryIsAnExternalFailure(t *testing.T) {
 }
 
 // TestHelpNamesTheNouns pins the wrapper's own surface (docs/reference/tillr-distribution.md,
-// "Documentation split", makes `<bin> --help` layer 1): `tillr --help` names the
-// dispatchable nouns and exits 0, and starts none of them. The wrapper still answers nothing that
-// comes after a noun -- TestWrapperReadsNothingAfterTheNoun is the other half of that rule.
+// "Documentation split", makes `<bin> --help` layer 1): `tillr --help` prints Usage:,
+// curated daily nouns in task order, all dispatchable nouns, Examples:, and doc pointers,
+// exits 0 with no ANSI escapes, and starts none of the nouns. The wrapper still answers
+// nothing that comes after a noun -- TestWrapperReadsNothingAfterTheNoun is the other
+// half of that rule.
 func TestHelpNamesTheNouns(t *testing.T) {
 	t.Parallel()
-	dir := stubDir(t, stub{"store", 4}, stub{"gate", 4})
-	code, stdout, stderr := runWrapper(t, dir, "", "--help")
-	if code != 0 {
-		t.Fatalf("--help exited %d, want 0: %s", code, stderr)
-	}
-	for _, noun := range nouns {
-		if !strings.Contains(stdout, noun) {
-			t.Errorf("--help does not name the noun %q: %q", noun, stdout)
-		}
-	}
-	for _, noun := range []string{"store", "gate"} {
-		if ran, _ := recorded(t, dir, noun); ran {
-			t.Errorf("tillr --help ran tillr-%s", noun)
-		}
+	for _, flag := range []string{"--help", "-h"} {
+		flag := flag
+		t.Run(flag, func(t *testing.T) {
+			t.Parallel()
+			dir := stubDir(t, stub{"store", 4}, stub{"gate", 4})
+			code, stdout, stderr := runWrapper(t, dir, "", flag)
+			if code != 0 {
+				t.Fatalf("%s exited %d, want 0: %s", flag, code, stderr)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+			if strings.Contains(stdout, "\x1b") {
+				t.Errorf("%s output contains ANSI escape sequence: %q", flag, stdout)
+			}
+			for _, section := range []string{"Usage:", "Daily nouns", "All nouns:", "Examples:", "tillr <noun> --help", "tools/tillr-cli/README.md"} {
+				if !strings.Contains(stdout, section) {
+					t.Errorf("%s does not contain %q:\n%s", flag, section, stdout)
+				}
+			}
+			if strings.Contains(stdout, "tillr docs") {
+				t.Errorf("%s must not invent `tillr docs`:\n%s", flag, stdout)
+			}
+			daily := []string{"doctor", "item", "drain", "gate", "view", "watch"}
+			dailyIdx := strings.Index(stdout, "Daily nouns")
+			allIdx := strings.Index(stdout, "All nouns:")
+			if dailyIdx < 0 || allIdx <= dailyIdx {
+				t.Fatalf("unexpected section order in:\n%s", stdout)
+			}
+			dailySection := stdout[dailyIdx:allIdx]
+			prev := -1
+			for _, noun := range daily {
+				pos := strings.Index(dailySection, "\n  "+noun+" ")
+				if pos <= prev {
+					t.Errorf("daily noun %q not in task order in:\n%s", noun, dailySection)
+				}
+				prev = pos
+			}
+			examplesIdx := strings.Index(stdout, "Examples:")
+			if examplesIdx < 0 {
+				t.Fatalf("missing Examples: in:\n%s", stdout)
+			}
+			exampleCount := 0
+			for _, line := range strings.Split(stdout[examplesIdx:], "\n") {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "tillr ") {
+					exampleCount++
+				}
+			}
+			if exampleCount < 2 {
+				t.Errorf("Examples: has %d runnable invocations, want >= 2", exampleCount)
+			}
+			for _, noun := range nouns {
+				if !strings.Contains(stdout, noun) {
+					t.Errorf("%s does not name the noun %q: %q", flag, noun, stdout)
+				}
+			}
+			for _, noun := range []string{"store", "gate"} {
+				if ran, _ := recorded(t, dir, noun); ran {
+					t.Errorf("tillr %s ran tillr-%s", flag, noun)
+				}
+			}
+		})
 	}
 }
 

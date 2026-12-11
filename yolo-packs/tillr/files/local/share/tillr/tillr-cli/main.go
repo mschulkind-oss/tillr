@@ -44,7 +44,7 @@ func run(args []string) int {
 	// layer-1 surface for all eight binaries). Everything after a noun is still handed
 	// over untouched, which is what keeps this from becoming a second interface.
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Printf("tillr: %s\nRun `tillr <noun> --help` for one noun's faces.\n", nounList())
+		fmt.Print(helpText())
 		return record.ExitOK
 	}
 	if len(args) == 1 && args[0] == "--version" {
@@ -131,6 +131,36 @@ func nounList() string {
 		list += noun
 	}
 	return list
+}
+
+func helpText() string {
+	return fmt.Sprintf(`tillr — control surface for the tillr dispatch and verification tools
+
+Usage:
+  tillr <noun> [args...]
+  tillr --help | --version
+
+Daily nouns (in task order):
+  doctor    check repository setup, policy, and gate declarations
+  item      file and inspect work items
+  drain     run the dispatch and landing loop
+  gate      run or inspect verification checks
+  view      inspect loop status, runs, and the observatory
+  watch     monitor events and alert episodes
+
+All nouns:
+  %s
+
+Examples:
+  tillr doctor
+  tillr gate plan
+  tillr item --help
+  tillr view --help
+
+Docs:
+  Run `+"`tillr <noun> --help`"+` for one noun's faces and flags.
+  See `+"`tools/tillr-cli/README.md`"+` for component details and invariants.
+`, nounList())
 }
 
 // exitError is a refusal that already knows the code it answers with, so the code and the
