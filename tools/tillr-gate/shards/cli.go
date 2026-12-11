@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 )
 
@@ -378,6 +380,8 @@ func RunCLI(args []string) int {
 		return 1
 	}
 	defer slot.Release()
+	// Pre-slot-pool runs leaked per-run temp dirs under the scratch root; sweep them.
+	_ = scratchclean.SweepStaleDirs(slot.Root, []string{"go-shards-", ".go-shards-bin-", ".go-bin-cache-", ".go-link-cache-"}, time.Now(), scratchclean.DefaultStaleGrace, shardSlotsDirName)
 	temporary := slot.RunDir
 
 	var opts RunOptions

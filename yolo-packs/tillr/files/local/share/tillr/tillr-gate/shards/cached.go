@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
+	"github.com/mschulkind-oss/tillr-gate/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"github.com/mschulkind-oss/tillr/goflags"
@@ -999,7 +1000,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		remainingByPkg[res.ip]--
 		if remainingByPkg[res.ip] == 0 {
 			if dir := pkgLinkCacheDirs[res.ip]; dir != "" {
-				_ = os.RemoveAll(dir)
+				_ = scratchclean.RemoveAllForce(dir)
 			}
 			delete(remainingByPkg, res.ip)
 		}

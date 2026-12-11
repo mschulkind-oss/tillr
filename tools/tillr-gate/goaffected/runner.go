@@ -8,6 +8,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/linkcache"
 	"github.com/mschulkind-oss/tillr-gate/internal/profile"
+	"github.com/mschulkind-oss/tillr-gate/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
@@ -905,6 +906,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		return 1, "", initialEvidence, err
 	}
 	durable := storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")))
+	_ = scratchclean.SweepStaleDirs(durable, []string{"go-affected-bincache-", "go-affected-linkcache-", "go-affected-sharded-bin-"}, time.Now(), scratchclean.DefaultStaleGrace)
 
 	type invocation struct {
 		module         string
@@ -1223,10 +1225,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 
 	var binCacheDir string
 	if len(invocations) > 0 {
-		_ = os.MkdirAll(durable, 0o755)
-		if dir, berr := os.MkdirTemp(durable, "go-affected-bincache-*"); berr == nil {
+		if dir, binCacheCleanup, berr := scratchclean.MkdirTempLocked(durable, "go-affected-bincache-*"); berr == nil {
 			binCacheDir = dir
-			defer os.RemoveAll(binCacheDir)
+			defer binCacheCleanup()
 		}
 	}
 
@@ -1259,10 +1260,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	pkgLinkCacheDirs := make(map[string]string)
 	linkRemaining := make(map[string]int)
 	if linkCacheExe != "" {
-		_ = os.MkdirAll(durable, 0o755)
-		if rootDir, lcErr := os.MkdirTemp(durable, "go-affected-linkcache-*"); lcErr == nil {
+		if rootDir, linkCacheCleanup, lcErr := scratchclean.MkdirTempLocked(durable, "go-affected-linkcache-*"); lcErr == nil {
 			linkCacheRoot = rootDir
-			defer os.RemoveAll(linkCacheRoot)
+			defer linkCacheCleanup()
 			pkgSeq := 0
 			for ip, n := range pkgInvCount {
 				if n > 1 {
@@ -1289,7 +1289,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			if dir := pkgLinkCacheDirs[ip]; dir != "" {
 				linkRemaining[ip]--
 				if linkRemaining[ip] == 0 {
-					_ = os.RemoveAll(dir)
+					_ = scratchclean.RemoveAllForce(dir)
 					delete(linkRemaining, ip)
 				}
 			}
@@ -1339,10 +1339,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				err    error
 			}
 			compiledMap := make(map[string]compiledPkg, len(shardedTargets))
-			_ = os.MkdirAll(durable, 0o755)
-			binDir, bdErr := os.MkdirTemp(durable, "go-affected-sharded-bin-*")
+			binDir, shardedBinCleanup, bdErr := scratchclean.MkdirTempLocked(durable, "go-affected-sharded-bin-*")
 			if bdErr == nil {
-				defer os.RemoveAll(binDir)
+				defer shardedBinCleanup()
 			}
 			compileWorkers := len(shardedTargets)
 			if compileWorkers > 16 {

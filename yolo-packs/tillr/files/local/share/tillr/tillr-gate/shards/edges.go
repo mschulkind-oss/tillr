@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr/goflags"
 )
@@ -983,7 +984,7 @@ func clearDirectoryContents(path string) {
 		return
 	}
 	for _, entry := range entries {
-		_ = os.RemoveAll(filepath.Join(path, entry.Name()))
+		_ = scratchclean.RemoveAllForce(filepath.Join(path, entry.Name()))
 	}
 }
 
@@ -998,7 +999,7 @@ func AcquireInvocationScratch(durable, scratchKey string) (string, func(), error
 		if err != nil {
 			return "", nil, err
 		}
-		return tmp, func() { _ = os.RemoveAll(tmp) }, nil
+		return tmp, func() { _ = scratchclean.RemoveAllForce(tmp) }, nil
 	}
 	sum := sha256.Sum256([]byte(scratchKey))
 	slug := hex.EncodeToString(sum[:])[:12]

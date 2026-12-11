@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"os"
@@ -73,7 +74,7 @@ func ClearDirectoryContents(dir string) {
 		return
 	}
 	for _, ent := range entries {
-		_ = os.RemoveAll(filepath.Join(dir, ent.Name()))
+		_ = scratchclean.RemoveAllForce(filepath.Join(dir, ent.Name()))
 	}
 }
 
@@ -90,7 +91,7 @@ func AcquireInvocationScratch(durable, scratchKey string) (scratchDir, outDir st
 		if err != nil {
 			return "", "", nil, err
 		}
-		return tmp, tmp, func() { _ = os.RemoveAll(tmp) }, nil
+		return tmp, tmp, func() { _ = scratchclean.RemoveAllForce(tmp) }, nil
 	}
 
 	sum := sha256.Sum256([]byte(scratchKey))
