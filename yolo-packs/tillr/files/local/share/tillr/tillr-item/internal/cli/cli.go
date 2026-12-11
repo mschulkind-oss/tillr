@@ -35,6 +35,9 @@ import (
 // and its exit code together, so the exit is fixed where the outcome is known rather
 // than reconstructed here.
 func Run(args []string) int {
+	if handled, code := tillrItemDiscovery(args, os.Stdout, os.Stderr); handled {
+		return code
+	}
 	if len(args) == 0 {
 		return fail(item.Usagef("a face is required: %s", faceList))
 	}

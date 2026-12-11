@@ -39,6 +39,9 @@ type dispatch struct {
 // when nothing was started, so the code it answers with is the wrapper's own failure and
 // never stands in for a child's outcome.
 func run(args []string) int {
+	if handled, code := tillrDiscovery(args, os.Stdout, os.Stderr); handled {
+		return code
+	}
 	// The wrapper's own surface, and the only thing it answers itself: the nouns it can
 	// dispatch to (docs/reference/tillr-distribution.md, "Documentation split" makes `<bin> --help` a
 	// layer-1 surface for all eight binaries). Everything after a noun is still handed
