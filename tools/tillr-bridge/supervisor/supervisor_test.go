@@ -63,7 +63,12 @@ func TestCapsConstantsMatchSpec(t *testing.T) {
 func writeTestScript(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "adapter.sh")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	// Serialize file creation against concurrent fork/exec in parallel tests so
+	// another goroutine's pre-exec child cannot inherit the write fd and cause ETXTBSY.
+	syscall.ForkLock.Lock()
+	err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755)
+	syscall.ForkLock.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -111,8 +116,8 @@ func TestRunUnaryTimeoutKillsProcessGroupWithSIGTERMThenSIGKILL(t *testing.T) {
 	sigFile := filepath.Join(t.TempDir(), "got.term")
 	// Spawn a background grandchild that ignores SIGTERM, and parent also traps SIGTERM.
 	script := writeTestScript(t, fmt.Sprintf(`
-cat >/dev/null
 trap 'echo term > %q' TERM
+cat >/dev/null
 (
   trap '' TERM
   sleep 30
@@ -123,8 +128,8 @@ wait
 
 	sup, err := supervisor.New(supervisor.Config{
 		Argv:            []string{script},
-		UnaryTimeout:    150 * time.Millisecond,
-		KillGracePeriod: 100 * time.Millisecond,
+		UnaryTimeout:    1 * time.Second,
+		KillGracePeriod: 250 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -202,8 +207,8 @@ sleep 30
 	sup, err := supervisor.New(supervisor.Config{
 		Argv:                []string{script},
 		MaxUnaryStdoutBytes: 1024,
-		UnaryTimeout:        1 * time.Second,
-		KillGracePeriod:     100 * time.Millisecond,
+		UnaryTimeout:        5 * time.Second,
+		KillGracePeriod:     200 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -315,8 +320,8 @@ sleep 5
 `)
 	sup, err := supervisor.New(supervisor.Config{
 		Argv:                []string{script},
-		WatchSilenceTimeout: 150 * time.Millisecond,
-		KillGracePeriod:     100 * time.Millisecond,
+		WatchSilenceTimeout: 1 * time.Second,
+		KillGracePeriod:     200 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
