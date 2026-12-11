@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -34,15 +35,25 @@ func main() {
 // dispatch runs one face and answers its exit code. It is not named land because the land
 // package is, and one spelling per concept leaves the package the name.
 func dispatch(args []string) int {
+	return dispatchWithWriters(args, os.Stdout, os.Stderr)
+}
+
+func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
+	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrLandSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, stdout, stderr, tillrLandSchema()); handled {
+		return code
+	}
 	if len(args) == 0 {
 		return fail(land.Usagef("a face is required: %s", faceList))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Print(rootHelp)
+		fmt.Fprint(stdout, rootHelp)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
-		fmt.Println(buildstamp.Read().String())
+		fmt.Fprintln(stdout, buildstamp.Read().String())
 		return record.ExitOK
 	}
 	face, rest := args[0], args[1:]

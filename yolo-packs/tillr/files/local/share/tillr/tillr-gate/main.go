@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
@@ -59,21 +60,31 @@ var faces = map[string]func([]string) int{
 // run dispatches one invocation and answers with its exit code. An unknown verb is a
 // usage error: the face made no decision, so it emits no record.
 func run(args []string) int {
+	return runWithWriters(args, os.Stdout, os.Stderr)
+}
+
+func runWithWriters(args []string, stdout, stderr io.Writer) int {
+	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrGateSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, stdout, stderr, tillrGateSchema()); handled {
+		return code
+	}
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "tillr-gate: name a face: %s\n", faceNames())
+		fmt.Fprintf(stderr, "tillr-gate: name a face: %s\n", faceNames())
 		return record.ExitUsage
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Print(helpText())
+		fmt.Fprint(stdout, helpText())
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
-		fmt.Println(buildstamp.Read().String())
+		fmt.Fprintln(stdout, buildstamp.Read().String())
 		return record.ExitOK
 	}
 	face, ok := faces[args[0]]
 	if !ok {
-		fmt.Fprintf(os.Stderr, "tillr-gate: %q is not a face; name one of: %s\n", args[0], faceNames())
+		fmt.Fprintf(stderr, "tillr-gate: %q is not a face; name one of: %s\n", args[0], faceNames())
 		return record.ExitUsage
 	}
 	return face(args[1:])

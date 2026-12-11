@@ -23,6 +23,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/siblings"
@@ -132,6 +133,12 @@ func (c Ctx) verdictRecord() string {
 
 // Main is the CLI entrypoint for tillr-loop, taking arguments without argv[0].
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrLoopSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, stdout, stderr, tillrLoopSchema()); handled {
+		return code
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(stdout, topHelpDoc)
 		if len(args) == 0 {

@@ -44,6 +44,7 @@ import (
 	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/setupcheck"
@@ -73,15 +74,25 @@ const recordSinkName = "record-sink"
 // dispatch runs one face and answers its exit code. It is not named run because the run
 // package is, and one spelling per concept leaves the package the name.
 func dispatch(args []string) int {
+	return dispatchWithWriters(args, os.Stdout, os.Stderr)
+}
+
+func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
+	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrDrainSchema()); handled {
+		return code
+	}
+	if handled, code := discovery.HandleDocs(args, stdout, stderr, tillrDrainSchema()); handled {
+		return code
+	}
 	if len(args) == 0 {
 		return fail(drain.Usagef("a face is required: %s", faceList))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		fmt.Printf("tillr-drain: %s\nRun `tillr-drain <face> --help` for one face's flags.\n", faceList)
+		fmt.Fprintf(stdout, "tillr-drain: %s\nRun `tillr-drain <face> --help` for one face's flags.\n", faceList)
 		return record.ExitOK
 	}
 	if args[0] == "--version" {
-		fmt.Println(drain.ReadBuildStamp().String())
+		fmt.Fprintln(stdout, drain.ReadBuildStamp().String())
 		return record.ExitOK
 	}
 	face, rest := args[0], args[1:]
