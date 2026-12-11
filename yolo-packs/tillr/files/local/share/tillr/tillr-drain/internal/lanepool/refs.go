@@ -27,7 +27,7 @@ import (
 )
 
 // RetryPinLimit bounds obsolete examined attempts, not live or retained candidates.
-const RetryPinLimit = 8
+const RetryPinLimit = 2
 
 // RefSweepRequest names the repository and its store. DryRun reports without writes.
 type RefSweepRequest struct {
@@ -106,13 +106,21 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 		trunkRef = hooks.TrunkRef(req.Root)
 	}
 	preservedOnly := mode&SweepPreservedOnly != 0
-	pattern := "refs/tillr"
+	forEachArgs := []string{"for-each-ref", "--format=%(refname) %(objectname) %(symref)"}
 	if preservedOnly {
-		pattern = PreservedPrefix
+		forEachArgs = append(forEachArgs, PreservedPrefix)
+	} else {
+		forEachArgs = append(forEachArgs, "refs/tillr", "refs/heads/tillr")
 	}
-	raw, err := git(ctx, req.Root, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", pattern)
+	raw, err := git(ctx, req.Root, forEachArgs...)
 	if err != nil {
 		return nil, err
+	}
+	var checkedOut map[string]bool
+	if !preservedOnly {
+		if wtOut, wtErr := git(ctx, req.Root, "worktree", "list", "--porcelain"); wtErr == nil {
+			checkedOut = parseCheckedOutBranches(wtOut)
+		}
 	}
 	var refs []RefDisposition
 	operators := map[string][]string{}
@@ -137,15 +145,18 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 			}
 		}
 	}
-	hasRunRefs := false
+	hasMergeCheckRefs := false
 	for _, ref := range refs {
-		if strings.HasPrefix(ref.Ref, "refs/tillr/runs/") {
-			hasRunRefs = true
+		if strings.HasPrefix(ref.Ref, "refs/tillr/runs/") ||
+			strings.HasPrefix(ref.Ref, drainmodel.ItemPinPrefix) ||
+			strings.HasPrefix(ref.Ref, drainmodel.ItemPinLongPrefix) {
+			hasMergeCheckRefs = true
 			break
 		}
 	}
-	if !preservedOnly && hasRunRefs {
-		merged, err := git(ctx, req.Root, "for-each-ref", "--merged="+trunkRef, "--format=%(refname) %(objectname)", "refs/tillr/runs/")
+	if !preservedOnly && hasMergeCheckRefs {
+		merged, err := git(ctx, req.Root, "for-each-ref", "--merged="+trunkRef, "--format=%(refname) %(objectname)",
+			"refs/tillr/runs/", drainmodel.ItemPinPrefix, drainmodel.ItemPinLongPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +184,7 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 	defer s.Close()
 	plan := func(r *store.Reader) error {
 		var err error
-		refs, err = PlanRefSweep(ctx, r, refs, operators, contained, req.Root, hooks.ReadPending)
+		refs, err = PlanRefSweepWithWorktrees(ctx, r, refs, operators, contained, checkedOut, req.Root, hooks.ReadPending)
 		return err
 	}
 	if req.DryRun {
@@ -346,7 +357,21 @@ func OperatorRef(ref string) bool {
 	return strings.HasPrefix(ref, "refs/tillr/held/") || strings.HasPrefix(ref, "refs/tillr/recovery/")
 }
 
+func parseCheckedOutBranches(porcelain string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(porcelain, "\n") {
+		if branch, ok := strings.CutPrefix(strings.TrimSpace(line), "branch "); ok && branch != "" {
+			out[branch] = true
+		}
+	}
+	return out
+}
+
 func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, root string, readPending func(*store.Reader) ([]PendingSweepWork, error)) ([]RefDisposition, error) {
+	return PlanRefSweepWithWorktrees(ctx, r, refs, operators, contained, nil, root, readPending)
+}
+
+func PlanRefSweepWithWorktrees(ctx context.Context, r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, checkedOut map[string]bool, root string, readPending func(*store.Reader) ([]PendingSweepWork, error)) ([]RefDisposition, error) {
 	declared, err := definition.ForReader(r)
 	if err != nil {
 		return nil, err
@@ -557,6 +582,21 @@ func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, o
 			return nil, err
 		}
 	}
+	activeLongItemPins := map[string]bool{}
+	liveLongItemPins := map[string]bool{}
+	for id, st := range states {
+		if liveItems[id] || (st != "" && !docintake.FinishedState(declared.Parsed, st)) {
+			if pin := drainmodel.ItemPinRef(id); strings.HasPrefix(pin, drainmodel.ItemPinLongPrefix) {
+				activeLongItemPins[pin] = true
+			}
+		}
+	}
+	for id := range liveItems {
+		if pin := drainmodel.ItemPinRef(id); strings.HasPrefix(pin, drainmodel.ItemPinLongPrefix) {
+			activeLongItemPins[pin] = true
+			liveLongItemPins[pin] = true
+		}
+	}
 	const supersededHeadSuffix = "-superseded-head"
 	for i := range refs {
 		ref := &refs[i]
@@ -590,11 +630,9 @@ func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, o
 				ref.Reason = "unknown run; ownership cannot be proved"
 			case needed[id]:
 				ref.Reason = "pending examination needs this pin for settlement or retry"
-			case !contained[ref.Ref]:
-				ref.Reason = "trunk does not contain this pinned commit"
 			case landings[id].head == ref.SHA:
 				ref.Remove = true
-				ref.Reason = "trunk contains this run's recorded landed head"
+				ref.Reason = "run has a recorded landing"
 			case states[run.item] == "" || docintake.FinishedState(declared.Parsed, states[run.item]):
 				ref.Remove = true
 				ref.Reason = "item finished or removed"
@@ -641,10 +679,43 @@ func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, o
 			default:
 				ref.Reason = "saved edits; item can still be retried"
 			}
-		case strings.HasPrefix(ref.Ref, drainmodel.ItemPinPrefix) || strings.HasPrefix(ref.Ref, drainmodel.ItemPinLongPrefix):
-			ref.Reason = "item branch head pin; retained"
+		case strings.HasPrefix(ref.Ref, "refs/heads/tillr/"):
+			if checkedOut[ref.Ref] {
+				ref.Reason = "lane branch; attached to active worktree"
+			} else {
+				ref.Remove = true
+				ref.Reason = "lane branch; no worktree attached"
+			}
+		case strings.HasPrefix(ref.Ref, drainmodel.ItemPinPrefix):
+			id := strings.TrimPrefix(ref.Ref, drainmodel.ItemPinPrefix)
+			switch {
+			case !liveItems[id] && (states[id] == "" || docintake.FinishedState(declared.Parsed, states[id])):
+				ref.Remove = true
+				ref.Reason = "item branch head pin; item finished or removed"
+			case !liveItems[id] && contained[ref.Ref]:
+				ref.Remove = true
+				ref.Reason = "item branch head pin; already on trunk"
+			default:
+				ref.Reason = "item branch head pin; item active"
+			}
+		case strings.HasPrefix(ref.Ref, drainmodel.ItemPinLongPrefix):
+			switch {
+			case !activeLongItemPins[ref.Ref]:
+				ref.Remove = true
+				ref.Reason = "item branch head pin; item finished or removed"
+			case !liveLongItemPins[ref.Ref] && contained[ref.Ref]:
+				ref.Remove = true
+				ref.Reason = "item branch head pin; already on trunk"
+			default:
+				ref.Reason = "item branch head pin; item active"
+			}
 		case strings.HasPrefix(ref.Ref, drainmodel.NodePinPrefix) || strings.HasPrefix(ref.Ref, drainmodel.NodePinLongPrefix):
-			ref.Reason = "item node branch head pin; retained"
+			if !inFlight {
+				ref.Remove = true
+				ref.Reason = "item node branch head pin; no live runs"
+			} else {
+				ref.Reason = "item node branch head pin; active"
+			}
 		case strings.HasPrefix(ref.Ref, EndedWorkPrefix):
 			PlanEndedRef(ctx, ref, root, endedSaves, disposed, states, func(id string) bool {
 				return states[id] == "" || docintake.FinishedState(declared.Parsed, states[id])

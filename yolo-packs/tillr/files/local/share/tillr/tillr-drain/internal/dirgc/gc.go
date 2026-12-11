@@ -222,6 +222,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	if removedAnyWorktree && !opts.DryRun {
 		_ = runGit(ctx, root, opts.GitEnv, "worktree", "prune")
 	}
+	gcIdlePoolSlotBranches(ctx, root, laneRoots, opts, &rep)
 
 	// 2. Sweep stale/completed per-lane scratch/ directories across .tillr/lanes,
 	// .tillr/items, and any explicit LaneRoot under bounded count and byte caps.
@@ -794,7 +795,7 @@ func gcLaneRoot(
 		if !opts.DryRun {
 			if c.hasWT {
 				wtPath := filepath.Join(c.path, "worktree")
-				_ = runGit(ctx, root, opts.GitEnv, "worktree", "remove", "--force", wtPath)
+				_ = removeWorktreeAndBranch(ctx, root, wtPath, opts.GitEnv)
 				removedAnyWT = true
 			}
 			if err := os.RemoveAll(c.path); err != nil {
@@ -832,7 +833,7 @@ func gcLaneRoot(
 		}
 		bytes := dirBytes(c.wtPath)
 		if !opts.DryRun {
-			if err := runGit(ctx, root, opts.GitEnv, "worktree", "remove", "--force", c.wtPath); err != nil {
+			if err := removeWorktreeAndBranch(ctx, root, c.wtPath, opts.GitEnv); err != nil {
 				if rmErr := os.RemoveAll(c.wtPath); rmErr != nil {
 					rep.Errors = append(rep.Errors, fmt.Sprintf("removing worktree %s: %v", c.wtPath, rmErr))
 					continue
@@ -852,6 +853,81 @@ func gcLaneRoot(
 		})
 	}
 	return removedAnyWT, nil
+}
+
+// gcIdlePoolSlotBranches detaches clean, unlinked .pool-lanes/slot-* worktrees
+// and deletes their refs/heads/tillr/* branches without removing the slot dirs.
+func gcIdlePoolSlotBranches(ctx context.Context, root string, laneRoots []string, opts Options, rep *Report) {
+	linkedTargets := map[string]bool{}
+	for _, laneRoot := range laneRoots {
+		entries, err := os.ReadDir(laneRoot)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if strings.HasPrefix(ent.Name(), ".") {
+				continue
+			}
+			wtLink := filepath.Join(laneRoot, ent.Name(), "worktree")
+			info, err := os.Lstat(wtLink)
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			if target, err := filepath.EvalSymlinks(wtLink); err == nil {
+				linkedTargets[filepath.Clean(target)] = true
+			}
+		}
+	}
+
+	for _, laneRoot := range laneRoots {
+		poolDir := filepath.Join(laneRoot, ".pool-lanes")
+		entries, err := os.ReadDir(poolDir)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if !strings.HasPrefix(ent.Name(), "slot-") {
+				continue
+			}
+			slotPath := filepath.Join(poolDir, ent.Name())
+			info, err := os.Lstat(slotPath)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				continue
+			}
+			resolved := slotPath
+			if real, err := filepath.EvalSymlinks(slotPath); err == nil {
+				resolved = filepath.Clean(real)
+			}
+			if linkedTargets[resolved] {
+				continue
+			}
+			dirty, statusErr := isWorktreeDirty(ctx, slotPath, opts.GitEnv)
+			if statusErr != nil || dirty {
+				continue
+			}
+			branch := worktreeBranch(ctx, slotPath, opts.GitEnv)
+			if !strings.HasPrefix(branch, "refs/heads/tillr/") {
+				continue
+			}
+			if !opts.DryRun {
+				if err := runGit(ctx, slotPath, opts.GitEnv, "checkout", "--detach", "--force", "HEAD"); err != nil {
+					rep.Errors = append(rep.Errors, fmt.Sprintf("detaching pool slot %s: %v", slotPath, err))
+					continue
+				}
+				_ = runGit(ctx, root, opts.GitEnv, "update-ref", "-d", branch)
+			}
+			rep.PrunedWorktrees = append(rep.PrunedWorktrees, Entry{
+				Kind:    "pool-slot-branch",
+				Name:    ent.Name(),
+				Path:    slotPath,
+				Reason:  "idle-pool-slot-branch",
+				ModTime: info.ModTime(),
+			})
+		}
+	}
 }
 
 func gcLoopRuns(
@@ -1037,6 +1113,29 @@ func isWorktreeDirty(ctx context.Context, wtPath string, gitEnv []string) (bool,
 		return true, err
 	}
 	return strings.TrimSpace(string(out)) != "", nil
+}
+
+func removeWorktreeAndBranch(ctx context.Context, root, wtPath string, gitEnv []string) error {
+	branch := worktreeBranch(ctx, wtPath, gitEnv)
+	err := runGit(ctx, root, gitEnv, "worktree", "remove", "--force", wtPath)
+	if err == nil && strings.HasPrefix(branch, "refs/heads/tillr/") {
+		_ = runGit(ctx, root, gitEnv, "update-ref", "-d", branch)
+	}
+	return err
+}
+
+func worktreeBranch(ctx context.Context, wtPath string, gitEnv []string) string {
+	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(gctx, "git", "-C", wtPath, "symbolic-ref", "-q", "HEAD")
+	if len(gitEnv) > 0 {
+		cmd.Env = gitEnv
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func runGit(ctx context.Context, dir string, gitEnv []string, args ...string) error {

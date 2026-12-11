@@ -89,40 +89,60 @@ func TestSettleRunMovesItemPinRef(t *testing.T) {
 
 func TestRefSweepRetainsItemPinRef(t *testing.T) {
 	ctx := context.Background()
-	f := newRefusalLoopFixture(t, "item-a")
+	onTrunkActive := "item-on-trunk"
+	f := newRefusalLoopFixture(t, "item-a", onTrunkActive)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 
 	trunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))
+	runGit(t, f.root, "checkout", "--detach", trunk)
+	if err := os.WriteFile(filepath.Join(f.root, "active-pin.txt"), []byte("unlanded\n"), 0o644); err != nil {
+		t.Fatalf("write active-pin.txt: %v", err)
+	}
+	runGit(t, f.root, "add", "active-pin.txt")
+	runGit(t, f.root, "commit", "-m", "unlanded active item commit")
+	offTrunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+	runGit(t, f.root, "checkout", "main")
+
 	longItem := "item-long-" + strings.Repeat("x", maxRefComponent)
-	if err := writeItemPin(ctx, l.git, f.root, "item-a", trunk); err != nil {
+	if err := writeItemPin(ctx, l.git, f.root, "item-a", offTrunk); err != nil {
 		t.Fatalf("writeItemPin normal: %v", err)
 	}
 	if err := writeItemPin(ctx, l.git, f.root, longItem, trunk); err != nil {
 		t.Fatalf("writeItemPin long: %v", err)
 	}
+	// Active item pin pointing at trunk itself has no unlanded commit to protect and should be swept.
+	if err := writeItemPin(ctx, l.git, f.root, onTrunkActive, trunk); err != nil {
+		t.Fatalf("writeItemPin on-trunk: %v", err)
+	}
+	orphanBranch := "refs/heads/tillr/items-test/orphan"
+	runGit(t, f.root, "update-ref", orphanBranch, trunk)
 
 	refs, err := SweepRefs(ctx, RefSweepRequest{Root: f.root, Store: f.storePath, At: l.cfg.Now()})
 	if err != nil {
 		t.Fatalf("SweepRefs: %v", err)
 	}
-	wantRefs := []string{itemPinRef("item-a"), itemPinRef(longItem)}
 	byRef := map[string]RefDisposition{}
 	for _, r := range refs {
 		byRef[r.Ref] = r
 	}
-	for _, want := range wantRefs {
-		got, ok := byRef[want]
+	activeRef := itemPinRef("item-a")
+	gotActive, ok := byRef[activeRef]
+	if !ok {
+		t.Fatalf("SweepRefs did not report %s; got %+v", activeRef, refs)
+	}
+	if gotActive.Remove {
+		t.Errorf("SweepRefs marked active %s for removal (%q)", activeRef, gotActive.Reason)
+	}
+	if sha := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", activeRef+"^{commit}")); sha != offTrunk {
+		t.Errorf("%s after sweep = %s, want %s", activeRef, sha, offTrunk)
+	}
+	for _, wantRemoved := range []string{itemPinRef(longItem), itemPinRef(onTrunkActive), orphanBranch} {
+		got, ok := byRef[wantRemoved]
 		if !ok {
-			t.Fatalf("SweepRefs did not report %s; got %+v", want, refs)
+			t.Fatalf("SweepRefs did not report %s; got %+v", wantRemoved, refs)
 		}
-		if got.Remove {
-			t.Errorf("SweepRefs marked %s for removal (%q)", want, got.Reason)
-		}
-		if !strings.Contains(got.Reason, "retained") {
-			t.Errorf("SweepRefs reason for %s = %q, want retained explanation", want, got.Reason)
-		}
-		if sha := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", want+"^{commit}")); sha != trunk {
-			t.Errorf("%s after sweep = %s, want %s", want, sha, trunk)
+		if !got.Remove {
+			t.Errorf("SweepRefs kept %s (%q), want removal", wantRemoved, got.Reason)
 		}
 	}
 }
@@ -154,7 +174,8 @@ func TestRunBoundaryExcusesItemPinMove(t *testing.T) {
 
 func TestStagerRetainsCommitReachableOnlyFromItemPin(t *testing.T) {
 	ctx := context.Background()
-	f := newRefusalLoopFixture(t, "item-a")
+	onTrunkActive := "item-on-trunk"
+	f := newRefusalLoopFixture(t, "item-a", onTrunkActive)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 
 	trunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))

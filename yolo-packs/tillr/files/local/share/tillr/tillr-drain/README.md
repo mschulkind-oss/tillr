@@ -1375,9 +1375,10 @@ lander's crash-recovery pointer
 
 | Namespace under `refs/tillr/` | Writer and lifetime |
 | :--- | :--- |
-| `runs/<run>` | The loop or lander. Removed once the trunk contains the commit and the pin names that run's landed head, or the item is finished or removed. For retryable items the newest eight examined pins are kept (`RetryPinLimit`). |
+| `runs/<run>` | The loop or lander. Removed once the run has a recorded landing or the item is finished or removed. For retryable items the newest two examined pins are kept (`RetryPinLimit`). |
 | `runs/<run>-set-aside-base`, `runs/<run>-superseded-head` | The loop, for `set-aside` and a superseding retry. |
-| `items/<item>`, `items-long/<digest>` | The loop. Moves to each item's most recently pinned commit whenever the loop pins a run for that item; ref cleanup retains it. |
+| `items/<item>`, `items-long/<digest>` | The loop. Moves to each item's most recently pinned commit whenever the loop pins a run for that item; removed once the item finishes or is removed, or when an idle item's pin is already an ancestor of trunk. |
+| `refs/heads/tillr/*` | The loop. Removed when its worktree or warm-pool slot is collected/released, or when `sweep-refs` finds no active worktree attached. |
 | `landed/<run>` | The lander. Removed after that run's `landed` row and a matching published commit. |
 | `preserved/<run>` | The loop. Removed when the item finishes or is removed. |
 | `ended/<run>` | The loop, for uncommitted work left in an ended item's lane. Removed only when the item is finished or removed and the trunk contains the saved bytes (`trunk-contains`), custody moved on (`custody-transferred`), or an authorized actor recorded a commit-bound `drop` (`disposed-drop`); see [ended-work saves](#ended-work-saves). |
