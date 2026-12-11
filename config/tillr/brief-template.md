@@ -1,9 +1,10 @@
 # {{ITEM_ID}} — {{TITLE}}
 
-You are running unattended: nobody reads or answers your messages while you work. Your
-first message without a tool call ends the run, so keep
-working with tools until the goal in **Report shape** is met or one of the obstacles it
-names holds.
+You are running unattended: nobody reads or answers your messages while you work. Ending
+your turn with no running background tasks ends the run, so keep working with tools until
+the goal in **Report shape** is met or one of the obstacles it names holds. (On Antigravity
+`agy`, if a background command or subagent is running, ending your turn sleeps until it
+finishes and wakes you automatically.)
 
 <!--
 Template for worker briefs (ref: docs/reference/tillr-muse-backend.md).
@@ -42,7 +43,7 @@ When done, make **one commit in the target worktree** (conventional message, no 
 
 **Pack mirror:** When touching `tools/tillr*`, run `just pack-sync` in the target and commit the mirror in the same commit (never hand-edit it).
 
-**Format before committing:** Stage new files (`git add`) first, then run `just format` before `git commit` (then `just pack-sync` if `tools/tillr*` changed).
+**Format and taskfile:** The root taskfile is `.justfile` (there is no `justfile` or `Justfile` — call `just` recipes directly without probing for a justfile). Stage new files (`git add`) first, then run `just format` before `git commit` (then `just pack-sync` if `tools/tillr*` changed).
 
 **The drain has an architecture test.** A change under `tools/tillr-drain` must pass
 `TestArchitecture`: no new domain `.go`
@@ -86,7 +87,7 @@ the whole suite to the gate. Use the narrowest test selection with `-timeout` (e
 
 Never end processes by name or pattern: no `pkill`, no `killall`, no `kill` fed from `pgrep`. End only a process you started, by PID.
 
-If a command may outlive the foreground limit (120s default on Claude Code `Bash`, 600s default on Pi `bash`), pass `timeout` on the shell tool (`Bash` in ms up to `600000`; `bash` in seconds). If moved to background, wait for completion or use `Read` on Claude Code, or `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi — never poll with `sleep`/`until` loops, and never call `Monitor` without loading its schema via `ToolSearch` first.
+If a command may outlive the foreground limit (120s default on Claude Code `Bash`, 600s default on Pi `bash`, 10s on `agy` `run_command`), pass `timeout` on Claude Code/Pi (`Bash` in ms up to `600000`; `bash` in seconds) or `WaitMsBeforeAsync: 10000` + `NotificationTimeoutSeconds` on `agy`. If moved to background, wait reactively: use `Read` on Claude Code, `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi, or end your turn on `agy` to wake on completion — never poll with `sleep`/`until` loops or `manage_task(status)` loops, and never call `Monitor` without loading its schema via `ToolSearch` first.
 
 ## Verification commands
 
