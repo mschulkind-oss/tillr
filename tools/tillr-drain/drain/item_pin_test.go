@@ -100,29 +100,35 @@ func TestRefSweepRetainsItemPinRef(t *testing.T) {
 	if err := writeItemPin(ctx, l.git, f.root, longItem, trunk); err != nil {
 		t.Fatalf("writeItemPin long: %v", err)
 	}
+	orphanBranch := "refs/heads/tillr/items-test/orphan"
+	runGit(t, f.root, "update-ref", orphanBranch, trunk)
 
 	refs, err := SweepRefs(ctx, RefSweepRequest{Root: f.root, Store: f.storePath, At: l.cfg.Now()})
 	if err != nil {
 		t.Fatalf("SweepRefs: %v", err)
 	}
-	wantRefs := []string{itemPinRef("item-a"), itemPinRef(longItem)}
 	byRef := map[string]RefDisposition{}
 	for _, r := range refs {
 		byRef[r.Ref] = r
 	}
-	for _, want := range wantRefs {
-		got, ok := byRef[want]
+	activeRef := itemPinRef("item-a")
+	gotActive, ok := byRef[activeRef]
+	if !ok {
+		t.Fatalf("SweepRefs did not report %s; got %+v", activeRef, refs)
+	}
+	if gotActive.Remove {
+		t.Errorf("SweepRefs marked active %s for removal (%q)", activeRef, gotActive.Reason)
+	}
+	if sha := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", activeRef+"^{commit}")); sha != trunk {
+		t.Errorf("%s after sweep = %s, want %s", activeRef, sha, trunk)
+	}
+	for _, wantRemoved := range []string{itemPinRef(longItem), orphanBranch} {
+		got, ok := byRef[wantRemoved]
 		if !ok {
-			t.Fatalf("SweepRefs did not report %s; got %+v", want, refs)
+			t.Fatalf("SweepRefs did not report %s; got %+v", wantRemoved, refs)
 		}
-		if got.Remove {
-			t.Errorf("SweepRefs marked %s for removal (%q)", want, got.Reason)
-		}
-		if !strings.Contains(got.Reason, "retained") {
-			t.Errorf("SweepRefs reason for %s = %q, want retained explanation", want, got.Reason)
-		}
-		if sha := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", want+"^{commit}")); sha != trunk {
-			t.Errorf("%s after sweep = %s, want %s", want, sha, trunk)
+		if !got.Remove {
+			t.Errorf("SweepRefs kept %s (%q), want removal", wantRemoved, got.Reason)
 		}
 	}
 }

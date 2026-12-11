@@ -273,6 +273,12 @@ func TestRefSweepKeepsRunsThatHaveNoItemLink(t *testing.T) {
 	})
 	runGit(t, f.root, "update-ref", "refs/tillr/runs/unassociated", runGit(t, f.root, "rev-parse", TrunkRef))
 	for _, ref := range sweepFixture(t, f, false) {
+		if strings.HasPrefix(ref.Ref, "refs/heads/tillr/") {
+			if ref.Remove {
+				t.Fatalf("attached lane branch removed: %+v", ref)
+			}
+			continue
+		}
 		if ref.Remove || !strings.Contains(ref.Reason, "unknown run") {
 			t.Fatalf("unassociated run: %+v", ref)
 		}

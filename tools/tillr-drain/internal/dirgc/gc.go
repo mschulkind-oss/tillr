@@ -794,7 +794,7 @@ func gcLaneRoot(
 		if !opts.DryRun {
 			if c.hasWT {
 				wtPath := filepath.Join(c.path, "worktree")
-				_ = runGit(ctx, root, opts.GitEnv, "worktree", "remove", "--force", wtPath)
+				_ = removeWorktreeAndBranch(ctx, root, wtPath, opts.GitEnv)
 				removedAnyWT = true
 			}
 			if err := os.RemoveAll(c.path); err != nil {
@@ -832,7 +832,7 @@ func gcLaneRoot(
 		}
 		bytes := dirBytes(c.wtPath)
 		if !opts.DryRun {
-			if err := runGit(ctx, root, opts.GitEnv, "worktree", "remove", "--force", c.wtPath); err != nil {
+			if err := removeWorktreeAndBranch(ctx, root, c.wtPath, opts.GitEnv); err != nil {
 				if rmErr := os.RemoveAll(c.wtPath); rmErr != nil {
 					rep.Errors = append(rep.Errors, fmt.Sprintf("removing worktree %s: %v", c.wtPath, rmErr))
 					continue
@@ -1037,6 +1037,29 @@ func isWorktreeDirty(ctx context.Context, wtPath string, gitEnv []string) (bool,
 		return true, err
 	}
 	return strings.TrimSpace(string(out)) != "", nil
+}
+
+func removeWorktreeAndBranch(ctx context.Context, root, wtPath string, gitEnv []string) error {
+	branch := worktreeBranch(ctx, wtPath, gitEnv)
+	err := runGit(ctx, root, gitEnv, "worktree", "remove", "--force", wtPath)
+	if err == nil && strings.HasPrefix(branch, "refs/heads/tillr/") {
+		_ = runGit(ctx, root, gitEnv, "update-ref", "-d", branch)
+	}
+	return err
+}
+
+func worktreeBranch(ctx context.Context, wtPath string, gitEnv []string) string {
+	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(gctx, "git", "-C", wtPath, "symbolic-ref", "-q", "HEAD")
+	if len(gitEnv) > 0 {
+		cmd.Env = gitEnv
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func runGit(ctx context.Context, dir string, gitEnv []string, args ...string) error {
