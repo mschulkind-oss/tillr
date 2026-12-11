@@ -334,6 +334,11 @@ func TestReadEscalationsRejectsMalformedJSON(t *testing.T) {
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		// idx_events_payload_run_id evaluates json_extract(payload, '$.run_id') on insert;
+		// drop it here to simulate a pre-index corrupted row and exercise Go-side decoding.
+		if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_events_payload_run_id`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(
 			`INSERT INTO events (kind, ts, actor, object_type, object_id, payload) VALUES (?, ?, 'test', 'run', 'run-bad', ?)`,
 			SeatEscalatedKind, 1000, `{not json`,

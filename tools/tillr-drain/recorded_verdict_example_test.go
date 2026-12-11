@@ -150,12 +150,24 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 	cmd := exec.Command("sh", "-c", sequence)
 	cmd.Dir = root
 	// The README sequence's environment is the sequence's alone, so no other case sees it.
-	cmd.Env = append(os.Environ(),
+	// Strip inherited TILLR_DRAIN_* and isolate XDG/notify dirs so host profiles or
+	// outer drain settings cannot hijack the example's backend policy or notify socket.
+	var baseEnv []string
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "TILLR_DRAIN_") {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	cmd.Env = append(baseEnv,
 		"PATH="+sentinelDir+":"+binaries+":"+os.Getenv("PATH"),
 		"TILLR_INSTALL_ROOT="+installRoot,
 		"TILLR_EXAMPLE="+copied,
 		"GIT_CALLS="+calls,
 		"GIT_CEILING_DIRECTORIES="+parent,
+		"XDG_CONFIG_HOME="+filepath.Join(parent, "xdg-config"),
+		"XDG_STATE_HOME="+filepath.Join(parent, "xdg-state"),
+		"TILLR_NOTIFY_DIR="+filepath.Join(parent, "notify"),
 		"BOARD_DB=",
 		"TILLR_SQLITE_TRACE=",
 		"TILLR_TRACE_DIR=",
@@ -163,8 +175,9 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 		"TILLR_SESSION_MODE=new",
 		"TILLR_RESUME_PROMPT_FILE=",
 	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("README sequence: %v\n%s", err, out)
+	seqOut, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("README sequence: %v\n%s", err, seqOut)
 	}
 	if raw, err := os.ReadFile(calls); !os.IsNotExist(err) {
 		t.Fatalf("Git ran: %s (%v)", raw, err)
@@ -198,7 +211,10 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 			t.Fatal(err)
 		}
 		if shown.Payload.State != state || shown.Payload.Reason == "" || shown.Payload.By != "definition:recorded-verdict" || shown.Payload.Event == 0 || len(shown.Payload.Criteria) != 2 {
-			t.Fatalf("outcome %s: %s", id, raw)
+			whyCmd := exec.Command(drainPath, "why", "--root", root, "--store", db)
+			whyCmd.Env = cmd.Env
+			whyOut, _ := whyCmd.CombinedOutput()
+			t.Fatalf("outcome %s: %s\n--- tillr-drain why ---\n%s\n--- README sequence output ---\n%s", id, raw, whyOut, seqOut)
 		}
 		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 			for _, criterion := range shown.Payload.Criteria {
