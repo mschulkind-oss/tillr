@@ -323,11 +323,11 @@ func TestSyncRoadmapOutsideDocs(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("%v exit %d: %s", extra, code, out)
 		}
-		if got := scopeOrder(t, db); got != "item-alpha-design,item-alpha-inline" {
-			t.Fatalf("%v imported %q, want item-alpha-design,item-alpha-inline", extra, got)
+		if got := scopeOrder(t, db); got != "item-alpha-design,item-alpha-notes,item-alpha-inline" {
+			t.Fatalf("%v imported %q, want item-alpha-design,item-alpha-notes,item-alpha-inline", extra, got)
 		}
 		p := scopePayload(t, out)
-		if !reflect.DeepEqual(p["scope"], []any{"tools/alpha/roadmap.md"}) || p["documents"] != float64(2) || p["blocks"] != float64(2) {
+		if !reflect.DeepEqual(p["scope"], []any{"tools/alpha/roadmap.md"}) || p["documents"] != float64(3) || p["blocks"] != float64(3) {
 			t.Fatalf("%v payload: %s", extra, out)
 		}
 		if p["skipped_count"] != float64(1) || !reflect.DeepEqual(p["skipped_blocks"], wantSkipped) {

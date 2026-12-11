@@ -710,19 +710,38 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			}
 			inScopeDocs[doc.Path] = true
 			skippedLines := map[int]bool{}
+			warnedSkipped := map[string]bool{}
+			heading := ""
 			roadmapSections(doc, func(line int, text string, inParked, inExcluded bool) {
+				if h := headingLine.FindStringSubmatch(text); h != nil {
+					heading = strings.TrimSpace(strings.TrimRight(h[2], "#"))
+				}
 				if inParked || inExcluded {
 					skippedLines[line] = true
 					return
 				}
-				for _, m := range linkTarget.FindAllStringSubmatch(text, -1) {
+				for _, m := range linkWithTitle.FindAllStringSubmatch(text, -1) {
 					target := roadmapLink(doc.Path, m[1])
 					if target == "" || isRoadmap(target) || isRoadmap(target, in.Roadmaps) || parked[target] {
 						continue
 					}
 					if _, exists := byPath[target]; exists {
 						inScopeDocs[target] = true
+						continue
 					}
+					if isReferenceLinkTitle(m) || !strings.HasSuffix(target, ".md") || warnedSkipped[target] {
+						continue
+					}
+					warnedSkipped[target] = true
+					msg := skippedRoadmapLinkMessage(in.Root, m[1], target)
+					report.Warnings = append(report.Warnings, SyncNote{
+						File:    doc.Path,
+						Heading: heading,
+						Line:    line,
+						Path:    target,
+						Rule:    "roadmap-link-skipped",
+						Message: msg,
+					})
 				}
 			})
 			skippedRoadmapLines[doc.Path] = skippedLines
