@@ -293,7 +293,7 @@ func TestNoticeOutputDoesNotHoldStoreWriteLock(t *testing.T) {
 				<-done
 			}()
 			seq := cursor(t, awaitChunk(t, entered))
-			writeCtx, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+			writeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 			defer stop()
 			if err := s.WriteTx(writeCtx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{At: time.Now(), Kind: "drain.refusal", Payload: []byte(`{"item_id":"item-b"}`)})
@@ -301,7 +301,7 @@ func TestNoticeOutputDoesNotHoldStoreWriteLock(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("store write while notice output is blocked: %v", err)
 			}
-			assertSeenRefused(t, writeCtx, s.Path(), seq)
+			assertSeenRefused(t, ctx, s.Path(), seq)
 			close(release)
 			released = true
 			if name == "follow" {

@@ -253,7 +253,7 @@ func lintCharterHooks(ctx context.Context, absRoot string, c charterData, hookTi
 func runHookDescribe(ctx context.Context, absRoot string, argv []string, hookTimeout time.Duration) ([]byte, error) {
 	timeout := hookTimeout
 	if timeout <= 0 {
-		timeout = 5 * time.Second
+		timeout = 30 * time.Second
 	}
 	hookCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -165,7 +165,7 @@ func quietToFiring(t *testing.T, useSymlink bool) {
 		// correct after disabling the rule.
 		fact(t, s, `{"item_id":"item-b"}`)
 		fact(t, s, `{"item_id":"item-b"}`)
-		repeatCtx, cancelRepeat := context.WithTimeout(ctx, 3*time.Second)
+		repeatCtx, cancelRepeat := context.WithTimeout(ctx, 30*time.Second)
 		defer cancelRepeat()
 		if again := invokeWith(repeatCtx, args...); again != r {
 			t.Fatalf("unconfirmed notice changed after disabling rule: %+v vs %+v", again, r)

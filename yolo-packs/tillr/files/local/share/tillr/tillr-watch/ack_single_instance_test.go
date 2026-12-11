@@ -123,36 +123,36 @@ func TestWatchAckSingleInstanceWakeAndItemRefusal(t *testing.T) {
 
 	// Ack again, then let a short-window rule clear -> untracked acknowledged episode resolves with condition-cleared.
 	shortRule := strings.Replace(testRule, `window="1h"`, `window="1s"`, 1)
-	if err := os.WriteFile(filepath.Join(dir, "nested", "refusals.toml"), []byte(shortRule), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Seed fresh events at old timestamp so window="1s" sees !firing on next eval.
 	s2, dir2 := fixture(t, false)
 	if err := os.WriteFile(filepath.Join(dir2, "nested", "refusals.toml"), []byte(shortRule), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, e2 := run(ctx, []string{"eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"}, &bytes.Buffer{}, &bytes.Buffer{}), "", ""; code != 0 {
-		t.Fatalf("s2 init eval: %d %s", code, e2)
+	clockNow := time.Now().UTC()
+	hooks := &waitTestHooks{clock: func() time.Time { return clockNow }}
+	runS2 := func(args ...string) int {
+		return runWithWaitHooks(ctx, args, &bytes.Buffer{}, &bytes.Buffer{}, nil, hooks)
 	}
-	past := time.Now().Add(-500 * time.Millisecond)
+	if code := runS2("eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"); code != 0 {
+		t.Fatal("s2 init eval failed")
+	}
 	for range 2 {
 		if err := s2.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Append(event.Event{At: past, Kind: "drain.refusal", Payload: []byte(`{"item_id":"expiring"}`)})
+			_, err := tx.Append(event.Event{At: clockNow, Kind: "drain.refusal", Payload: []byte(`{"item_id":"expiring"}`)})
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := run(ctx, []string{"eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+	if code := runS2("eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"); code != 0 {
 		t.Fatal("s2 open eval failed")
 	}
 	var expID string
 	faceRead(t, s2, `SELECT alert_id FROM alert_episodes WHERE subject_key='expiring'`, &expID)
-	if code := run(ctx, []string{"ack", "--store", s2.Path(), expID, "--by", "operator"}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+	if code := runS2("ack", "--store", s2.Path(), expID, "--by", "operator"); code != 0 {
 		t.Fatal("s2 ack failed")
 	}
-	time.Sleep(600 * time.Millisecond)
-	if code := run(ctx, []string{"eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+	clockNow = clockNow.Add(2 * time.Second)
+	if code := runS2("eval", "--once", "--store", s2.Path(), "--rules", dir2, "--no-shipped-rules"); code != 0 {
 		t.Fatal("s2 clear eval failed")
 	}
 	var expState, expReason string
