@@ -118,18 +118,28 @@ func TestRefSweepKeepsOffTrunkPinsAfterSquashAndKeepsOperatorRefs(t *testing.T) 
 				t.Fatalf("operator disposition: %+v", ref)
 			}
 		}
-		if strings.Contains(ref.Ref, "/runs/") && (ref.Remove || !strings.Contains(ref.Reason, "trunk does not contain")) {
-			t.Fatalf("off-trunk pin disposition: %+v", ref)
+		if strings.Contains(ref.Ref, "/runs/") {
+			switch {
+			case strings.HasSuffix(ref.Ref, "/attempt-two"):
+				if !ref.Remove || !strings.HasPrefix(ref.Reason, "run has a recorded landing") {
+					t.Fatalf("landed squash pin disposition: %+v", ref)
+				}
+			case ref.Remove || !strings.Contains(ref.Reason, "retryable unexamined or pending run needs this pin"):
+				t.Fatalf("off-trunk retryable pin disposition: %+v", ref)
+			}
 		}
 	}
-	if removed != 1 || operators != 2 {
+	if removed != 2 || operators != 2 {
 		t.Fatalf("plan: %+v", plan)
 	}
 	sweepFixture(t, f, false)
-	for _, id := range []string{"attempt-one", "conflict-fix", "attempt-two"} {
+	for _, id := range []string{"attempt-one", "conflict-fix"} {
 		if got := runGit(t, f.root, "rev-parse", pinRef(id)); got != head {
 			t.Fatalf("off-trunk pin %s = %s, want %s", id, got, head)
 		}
+	}
+	if refExists(t, f, pinRef("attempt-two")) {
+		t.Fatal("recorded landing run pin remains")
 	}
 	if refExists(t, f, "refs/tillr/landed/attempt-two") {
 		t.Fatal("recorded marker remains")

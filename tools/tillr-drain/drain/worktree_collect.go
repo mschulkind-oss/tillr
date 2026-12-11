@@ -1732,6 +1732,25 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		l.reportf("loop: .tillr gc pruned %d lane(s), %d worktree(s), %d scratch dir(s), %d loop run(s) (freed %s)\n",
 			len(rep.PrunedLanes), len(rep.PrunedWorktrees), len(rep.PrunedScratch), len(rep.PrunedLoopRuns), worktreebudget.FormatBytes(rep.FreedBytes))
 	}
+	if len(rep.PrunedWorktrees) > 0 || len(rep.PrunedLanes) > 0 {
+		if refs, sweepErr := SweepRefs(ctx, RefSweepRequest{
+			Root:  l.cfg.Root,
+			Store: l.cfg.Store,
+			At:    now,
+		}); sweepErr != nil {
+			l.reportf("loop: periodic ref sweep failed: %v\n", sweepErr)
+		} else {
+			removed := 0
+			for _, r := range refs {
+				if r.Remove {
+					removed++
+				}
+			}
+			if removed > 0 {
+				l.reportf("loop: periodic ref sweep removed %d stale ref(s)\n", removed)
+			}
+		}
+	}
 }
 
 func (l *Loop) recordReapPassTiming(ctx context.Context, generation string, at time.Time) error {

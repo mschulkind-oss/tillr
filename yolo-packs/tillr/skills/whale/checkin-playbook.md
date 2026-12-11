@@ -49,7 +49,30 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 
 ### 6. Concise Action-First Report
 
-Return:
+Format the report using emoji-anchored Markdown headings and a compact status table (avoid indented or fenced ASCII summary boxes, which render flat in terminal harnesses like `agy`):
+
+```markdown
+### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (<HH:MM> local)
+
+| Surface | Status |
+| :--- | :--- |
+| **Harbor** | `tillr-drain` loop + keeper live; Observatory `:4318` |
+| **Berths** | `<busy>/<limit>` ordinary, `<express>` express |
+| **Trunk** | `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`) |
+| **Watches** | `tillr-watch` armed · `flapboard watch` armed · check-in timer armed |
+
+### 🛠️ Actions Taken
+- **<Action>**: <plain-English result> (`<item-id>`).
+
+### 🚢 Landings & Priority Queue
+- **Landed**: <plain-English summary> (`<sha>`).
+- **Active**: <item summary> (`<item-id>`, attempt `<n>`).
+
+### 🔔 Needs Owner (omit if none)
+- **<Decision or Brainstorm Brief>**: <question and options>.
+```
+
+Ensure the report covers:
 
 1. **Actions Taken** (every unblock, retry, fault clear, closure, profile swap, or filed bug with item IDs).
 2. **Landings and Trunk** (`HEAD`, count landed, notable priority landings, `refs/tillr/green`).

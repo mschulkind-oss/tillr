@@ -392,9 +392,15 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 	detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	hasGit := false
+	var branchRef string
 	if _, err := verifyLinkedWorktree(detachCtx, clean, p.cfg.RepoRoot, p.cfg.GitEnv); err == nil {
 		hasGit = true
-		_, _ = p.slotGitOutput(detachCtx, clean, "checkout", "--detach", "--force", "HEAD")
+		if out, err := p.slotGitOutput(detachCtx, clean, "symbolic-ref", "-q", "HEAD"); err == nil {
+			branchRef = strings.TrimSpace(out)
+		}
+		if _, err := p.slotGitOutput(detachCtx, clean, "checkout", "--detach", "--force", "HEAD"); err == nil && strings.HasPrefix(branchRef, "refs/heads/tillr/") {
+			_, _ = p.gitOutput(detachCtx, p.cfg.RepoRoot, "update-ref", "-d", branchRef)
+		}
 	}
 
 	p.mu.Lock()

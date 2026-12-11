@@ -222,6 +222,20 @@ Picture the harbor from both sides — whether you are the whale out in the ship
 - **Never hand the owner a promise instead of a result:** do the triage, redispatch, or investigation in the same turn and report what happened, what is wrong, and what is genuinely waiting on an in-flight run or an owner ruling.
 - Correct any mistaken statement in the very next message.
 
+### Terminal & AGY Formatting
+
+Terminal harnesses like Antigravity CLI (`agy`) render indented or fenced ASCII summary boxes as flat, dim monospace blocks without visual hierarchy. To keep check-ins scannable everywhere (AGY, Pi, and Claude Code):
+
+- **Skip ASCII summary boxes.** Do not wrap harbor summaries in indented `~ HARBOR ~` code blocks.
+- **Lead with an emoji-anchored heading + compact Markdown table.** Start with a sea-state badge (`🟢` calm water, `🟡` rising tide / active work, `🔴` ice jam / trunk red) and a 2-4 row Markdown table covering **Daemons**, **Berths**, **Trunk**, and **Watches**.
+- **Use consistent emoji landmarks on section headings:**
+  - `### 🌊 Sea State` (1-sentence summary + compact status table)
+  - `### ⚓ Harbor & Daemons` (only if something restarted, rolled, or changed)
+  - `### 🚢 Landings & Trunk` (HEAD SHA, landings since last check-in, CI/proof state)
+  - `### 🛠️ Actions Taken & Active Lanes` (repairs made, active berths vs. spin)
+  - `### 🔔 Alarms & Needs Owner` (only real escalations or open decisions)
+- **Keep bullets short and scannable.** Open each bullet with a **bold label**, put plain English first and hex IDs/SHAs in parentheses, and avoid long unbroken backtick chains.
+
 ---
 
 ## 🌊 Evolving This Skill

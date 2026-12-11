@@ -730,3 +730,45 @@ func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) 
 		}
 	}
 }
+
+func TestRunDetachesIdlePoolSlotBranch(t *testing.T) {
+	ctx := context.Background()
+	root, storePath, env := initTestRepo(t)
+
+	slotPath := filepath.Join(root, ".tillr", "items", ".pool-lanes", "slot-0")
+	if err := os.MkdirAll(filepath.Dir(slotPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	branch := "tillr/test/orphan-slot"
+	if err := runGit(ctx, root, env, "worktree", "add", "-b", branch, slotPath, "HEAD"); err != nil {
+		t.Fatalf("worktree add: %v", err)
+	}
+
+	rep, err := Run(ctx, Options{
+		Root:   root,
+		Store:  storePath,
+		GitEnv: env,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !dirExists(slotPath) {
+		t.Fatalf("expected pool slot dir %s to remain intact", slotPath)
+	}
+	if err := runGit(ctx, root, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		t.Fatalf("expected branch %s to be deleted after pool slot detach", branch)
+	}
+	if got := worktreeBranch(ctx, slotPath, env); got != "" {
+		t.Fatalf("expected pool slot to be detached, got branch %q", got)
+	}
+	found := false
+	for _, entry := range rep.PrunedWorktrees {
+		if entry.Kind == "pool-slot-branch" && entry.Reason == "idle-pool-slot-branch" && entry.Path == slotPath {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected pool-slot-branch entry in PrunedWorktrees, got %+v", rep.PrunedWorktrees)
+	}
+}
