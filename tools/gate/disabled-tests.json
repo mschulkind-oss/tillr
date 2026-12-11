@@ -118,6 +118,11 @@
       "failed_on": "7248fb39753e574775322a3b15de8fa5586dea6c"
     },
     {
+      "selector": "go-test:tools/tillr-gate:github.com/mschulkind-oss/tillr-gate:TestZeroCheckChecksFaceSkipsLogDirAndFinishesFast",
+      "source": "trunk-proof",
+      "failed_on": "bc43aaf041a803e8e26699583b29e3693c533990"
+    },
+    {
       "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item/item:TestApplyAndShowTask",
       "source": "trunk-proof",
       "failed_on": "8c25d8b7b3e02d88e7cdaa81174f3cea47b309ca"
