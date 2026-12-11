@@ -365,7 +365,7 @@ func TestDoctorFailingChecks(t *testing.T) {
 				return nil
 			},
 			wantName: "gate-checks",
-			wantFix:  "tools/gate/checks",
+			wantFix:  "[gate] checks_dir",
 		},
 		{
 			name: "empty gate checks",
@@ -547,5 +547,40 @@ func TestDoctorMissingWatchRulesUsesShippedDefaults(t *testing.T) {
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
 	if code != 0 || !strings.Contains(stdout, "ok   watch-rules:") || !strings.Contains(stdout, "not present; using shipped rules only") {
 		t.Fatalf("missing watch rules: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestDoctorMissingGateChecksFixHint(t *testing.T) {
+	t.Parallel()
+	root := buildDoctorFixture(t)
+	briefPath := filepath.Join(root, "brief-template.md")
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.RemoveAll(checksDir); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+
+	var gateLine string
+	for _, line := range doctorLines(t, stdout) {
+		if strings.HasPrefix(line, "FAIL gate-checks:") {
+			gateLine = line
+			break
+		}
+	}
+	if gateLine == "" {
+		t.Fatalf("no FAIL gate-checks line in:\n%s", stdout)
+	}
+	_, fixPart, ok := strings.Cut(gateLine, "— fix: ")
+	if !ok {
+		t.Fatalf("gate-checks line missing fix separator: %q", gateLine)
+	}
+	for _, want := range []string{"create " + checksDir, "[gate] checks_dir", ".tillr.toml", "--checks"} {
+		if !strings.Contains(fixPart, want) {
+			t.Errorf("fix hint %q missing %q", fixPart, want)
+		}
 	}
 }

@@ -633,10 +633,14 @@ func checkDoctorWatchRules(rulesDir string) doctorCheckResult {
 func checkDoctorGateChecks(checksDir string) doctorCheckResult {
 	info, err := os.Stat(checksDir)
 	if err != nil {
+		fix := checksDir
+		if errors.Is(err, os.ErrNotExist) {
+			fix = fmt.Sprintf("create %s or configure a custom gate ([gate] checks_dir in .tillr.toml or --checks <dir>)", checksDir)
+		}
 		return doctorCheckResult{
 			name:   "gate-checks",
 			detail: fmt.Sprintf("%s: %v", checksDir, err),
-			fix:    checksDir,
+			fix:    fix,
 		}
 	}
 	if !info.IsDir() {
