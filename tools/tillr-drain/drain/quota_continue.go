@@ -51,13 +51,21 @@ func (l *Loop) pauseQuotaPeers(tx *store.Tx, backend, refusing string) error {
 // backend in a fresh session and records a BackendMovedKind event.
 func (l *Loop) resumeQuotaRun(ctx context.Context, d Decision, rec run.Record, tick string, at time.Time, result *LoopResult, watched []string) (run.Record, string, string, string, error) {
 	req := *d.RunRequest
-	if req.Backend != rec.Backend {
-		return run.Record{}, "", "", "", Externalf("quota-paused run %s was recorded on %s, not %s", rec.RunID, rec.Backend, req.Backend)
-	}
 	if err := l.refreshQuotas(ctx); err != nil {
 		return run.Record{}, "", "", "", err
 	}
 	pol := l.currentPolicy()
+	if req.Backend != rec.Backend {
+		// A profile switch re-planned the decision onto another backend after the run was
+		// paused. The run stays recorded on its own backend: rebuild the request for it, and
+		// let the step resolution below move it or hold it, instead of failing settlement.
+		// A backend the policy dropped cannot be rebuilt for; the step resolution moves it.
+		if rebuilt, ok := refreshRestartRequestForBackend(pol, d, &req, rec.Backend); ok {
+			req = *rebuilt
+		} else {
+			req.Backend = rec.Backend
+		}
+	}
 	openOld := false
 	if pol != nil && policyHasBackend(pol, rec.Backend) {
 		var err error

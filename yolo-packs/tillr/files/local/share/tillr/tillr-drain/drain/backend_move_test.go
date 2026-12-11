@@ -644,3 +644,22 @@ func TestSessionTurnContinuationPreservesLandingAnswer(t *testing.T) {
 		t.Fatal("SessionTurn continuation removed landing-answer.json")
 	}
 }
+
+// A decision re-planned onto the new profile's backend while its run stayed recorded on the
+// paused one must continue (here by moving), never fail settlement with a settle-failed hold.
+func TestQuotaPausedRunWithReplannedRequestBackendDoesNotFailSettle(t *testing.T) {
+	_, l, steps, d, rec := quotaContinuationFixture(t, true)
+	var result LoopResult
+	out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+	if out.err != nil || out.stop != "" {
+		t.Fatalf("initial settle: %+v", out)
+	}
+	l.cfg.Policy.DefaultBackend = "beta"
+	stale := *d.RunRequest
+	stale.Backend = "beta"
+	d.RunRequest = &stale
+	out = l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+	if out.err != nil {
+		t.Fatalf("settle with re-planned request backend failed: %v", out.err)
+	}
+}
