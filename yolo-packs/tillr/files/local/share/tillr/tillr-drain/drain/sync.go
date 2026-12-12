@@ -346,7 +346,7 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if fromFallback && watcher != nil && l.idleFallbackUnchanged(actorCtx, true) {
+			if fromFallback && watcher != nil && l.syncIdleFallbackUnchanged(actorCtx) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
@@ -377,6 +377,23 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 		}
 		<-done
 	}
+}
+
+func (l *Loop) syncIdleFallbackUnchanged(ctx context.Context) bool {
+	if !l.idleFallbackUnchanged(ctx, true) {
+		return false
+	}
+	if l.nonLanding {
+		return true
+	}
+	l.idleWait.snapMu.RLock()
+	snap := l.idleWait.snap
+	var snapTrunk string
+	if snap != nil {
+		snapTrunk = snap.trunkSHA
+	}
+	l.idleWait.snapMu.RUnlock()
+	return snapTrunk != "" && snapTrunk == l.syncedTrunkSHA()
 }
 
 func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool) error {

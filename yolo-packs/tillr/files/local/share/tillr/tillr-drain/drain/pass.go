@@ -1110,8 +1110,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
 			return nil, nil, err
 		}
-		err = s.ReadTx(ctx, l.recordPlanStoreRows)
-		return plans, leases, err
+		return plans, leases, nil
 	}
 
 	if runHousekeeping {
@@ -1194,9 +1193,8 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
 			return nil, nil, err
 		}
-		err := s.ReadTx(ctx, l.recordPlanStoreRows)
-		if err != nil || !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
-			return plans, leases, err
+		if !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
+			return plans, leases, nil
 		}
 		// Planning also reads working-tree inputs. A landing during that read
 		// can mix versions before a start has been decided; retry the snapshot.
@@ -1376,9 +1374,34 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			questions = l.lastGoodSource()
 		}
 	}
-	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
+	// Record idleWait.planRows inside the planner's first read snapshot (which reads
+	// the items table), rather than in a separate transaction afterward; otherwise a
+	// concurrent item.add committed between the planner's read and recordPlanStoreRows
+	// would be absorbed into planRows and cause captureIdleState to sleep forever.
+	planReadTx := readTx
+	recordedPlanRows := false
+	if onlyItem == "" && singleReader == nil {
+		planReadTx = func(fn func(*store.Reader) error) error {
+			return readTx(func(r *store.Reader) error {
+				if err := fn(r); err != nil {
+					return err
+				}
+				if !recordedPlanRows {
+					recordedPlanRows = true
+					return l.recordPlanStoreRows(r)
+				}
+				return nil
+			})
+		}
+	}
+	envs, err := planDefinitionWith(planReadTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
+	}
+	if onlyItem == "" && singleReader != nil {
+		if err := l.recordPlanStoreRows(singleReader); err != nil {
+			return err
+		}
 	}
 	decisions := make([]Decision, len(envs))
 	needContentVersions := false

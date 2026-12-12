@@ -1352,6 +1352,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopClosedProbe := func() {}
 	stopBugClassAudit := func() {}
 	stopReadFaceTiming := func() {}
+	actorsCtx, cancelActors := context.WithCancel(ctx)
+	defer cancelActors()
 	if !l.pollOnly && l.ownerMigrationItem == "" {
 		if err := l.seedActorCaches(ctx, &result); err != nil {
 			if stoppedByOperator(ctx, err) {
@@ -1363,32 +1365,40 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		l.actors.Active.Store(true)
 		defer l.actors.Active.Store(false)
-		stopSync = l.startSyncActor(ctx, &result)
+		stopSync = l.startSyncActor(actorsCtx, &result)
 		if !l.nonLanding {
-			stopTrunkProof = l.startTrunkProofActor(ctx, &result)
+			stopTrunkProof = l.startTrunkProofActor(actorsCtx, &result)
 		}
-		stopGC = l.startGCActor(ctx, &result)
-		stopCIWatch = l.startCIWatchActor(ctx, &result)
+		stopGC = l.startGCActor(actorsCtx, &result)
+		stopCIWatch = l.startCIWatchActor(actorsCtx, &result)
 		if !l.nonLanding {
-			stopLiveRun = l.startLiveRunActor(ctx, &result)
+			stopLiveRun = l.startLiveRunActor(actorsCtx, &result)
 		}
-		stopClosedProbe = l.startClosedProbeActor(ctx)
-		stopBugClassAudit = l.startBugClassAuditActor(ctx, &result)
-		stopReadFaceTiming = l.startReadFaceTimingActor(ctx)
-		stopStage = l.startStageCoordinator(ctx, &result)
-		stopLaunch = l.startLaunchCoordinator(ctx, &result)
-		stopExamine = l.startExamineCoordinator(ctx, &result)
+		stopClosedProbe = l.startClosedProbeActor(actorsCtx)
+		stopBugClassAudit = l.startBugClassAuditActor(actorsCtx, &result)
+		stopReadFaceTiming = l.startReadFaceTimingActor(actorsCtx)
+		stopStage = l.startStageCoordinator(actorsCtx, &result)
+		stopLaunch = l.startLaunchCoordinator(actorsCtx, &result)
+		stopExamine = l.startExamineCoordinator(actorsCtx, &result)
 		if !l.nonLanding {
-			stopGate = l.startGateCoordinator(ctx, &result)
-			stopLand = l.startLandCoordinator(ctx, &result)
+			stopGate = l.startGateCoordinator(actorsCtx, &result)
+			stopLand = l.startLandCoordinator(actorsCtx, &result)
 		}
 	}
 	err = l.runPasses(ctx, &result)
 	if err != nil || result.Stop == StopFault {
 		l.markFaultExit()
 	}
-	// Join background actors and step coordinators before copying the result or ending operator-requested runs.
+	// Cancel all actors together before joining so an actor blocked on a lock held by
+	// another actor (e.g. runSyncStep waiting on LandSettleMu while landCandidate holds
+	// RLock) cannot deadlock shutdown, and join coordinators before background actors.
 	l.actors.Active.Store(false)
+	cancelActors()
+	stopLand()
+	stopGate()
+	stopExamine()
+	stopLaunch()
+	stopStage()
 	stopSync()
 	stopTrunkProof()
 	stopGC()
@@ -1397,11 +1407,6 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopClosedProbe()
 	stopBugClassAudit()
 	stopReadFaceTiming()
-	stopStage()
-	stopLaunch()
-	stopExamine()
-	stopGate()
-	stopLand()
 	if err != nil {
 		return faultResult(result, err)
 	}

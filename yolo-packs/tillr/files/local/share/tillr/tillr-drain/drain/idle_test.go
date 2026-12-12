@@ -1010,3 +1010,65 @@ func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing
 		t.Fatal("timed out waiting for Loop.Run to stop")
 	}
 }
+
+func TestSyncIdleFallbackUnchangedReturnsFalseWhenTrunkUnsynced(t *testing.T) {
+	f, l := passFixture(t, "held-a")
+	l.cfg.ExitWhenDrained = false
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
+		return err
+	})
+	ctx := context.Background()
+	var result LoopResult
+	synced, err := l.refreshDocuments(ctx, &result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.actors.Ensure()
+	l.actors.Active.Store(true)
+	t.Cleanup(func() { l.actors.Active.Store(false) })
+	l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: synced, Valid: true})
+	l.setIdleState(l.captureIdleState(ctx, nil, l.cfg.Now()))
+	if !l.syncIdleFallbackUnchanged(ctx) {
+		t.Fatalf("expected syncIdleFallbackUnchanged=true at settled trunk %s", synced)
+	}
+
+	// Case 1: External commit advances main while trunkCache still holds synced.
+	// idleFallbackUnchanged(ctx, true) must read live refs so trunkProofActor and
+	// syncActor do not self-lock on the stale trunkCache.
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "unsynced trunk commit")
+	moved := runGit(t, f.root, "rev-parse", TrunkRef)
+	if moved == synced {
+		t.Fatalf("expected trunk to advance beyond %s", synced)
+	}
+	if l.idleFallbackUnchanged(ctx, true) {
+		t.Fatalf("idleFallbackUnchanged returned true with stale trunkCache=%s after main moved to %s", synced, moved)
+	}
+	if l.syncIdleFallbackUnchanged(ctx) {
+		t.Fatalf("syncIdleFallbackUnchanged returned true with stale trunkCache=%s after main moved to %s", synced, moved)
+	}
+
+	// Case 2: trunkCache and idle snapshot catch up to moved before refreshDocuments
+	// runs. captureIdleState refuses to snapshot an unsynced trunk, and even if an
+	// idle snapshot holds moved while syncedSHA lags, syncIdleFallbackUnchanged must
+	// return false.
+	l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: moved, Valid: true})
+	if snap := l.captureIdleState(ctx, nil, l.cfg.Now()); snap != nil {
+		t.Fatalf("captureIdleState unexpectedly captured snapshot for unsynced trunk %s", moved)
+	}
+	l.idleWait.snapMu.Lock()
+	l.idleWait.snap.trunkSHA = moved
+	l.idleWait.snapMu.Unlock()
+	if l.syncIdleFallbackUnchanged(ctx) {
+		t.Fatalf("syncIdleFallbackUnchanged returned true while syncedSHA=%s lagged trunk=%s", l.syncedTrunkSHA(), moved)
+	}
+
+	// Once refreshDocuments catches syncedSHA up to moved, fallback skip is safe again.
+	if _, err := l.refreshDocuments(ctx, &result); err != nil {
+		t.Fatal(err)
+	}
+	l.setIdleState(l.captureIdleState(ctx, nil, l.cfg.Now()))
+	if !l.syncIdleFallbackUnchanged(ctx) {
+		t.Fatalf("syncIdleFallbackUnchanged returned false after syncedSHA caught up to %s", moved)
+	}
+}
