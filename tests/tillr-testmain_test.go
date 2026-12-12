@@ -522,7 +522,7 @@ func buildProbeBinary(workDir, outPath, target string) error {
 	var once sync.Once
 	var buildErr error
 	once.Do(func() {
-		cmd := exec.Command("go", "build", "-trimpath", "-o", outPath, target)
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", outPath, target)
 		cmd.Dir = workDir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("%v\n%s", err, out)
