@@ -231,6 +231,36 @@
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/installprefix:TestInstalledPrefixRunsOutsideTheCheckout/symlinked_entrypoints_drive_a_repository_outside_the_checkout",
       "source": "trunk-proof",
       "failed_on": "28b8f0edaefdd5da95830e9280a0d20443534c1d"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn",
+      "source": "trunk-proof",
+      "failed_on": "5e9099b58b07cc34371e25e0b646e161d0973b65",
+      "first_line": "notify_test.go:139: listen unix /tmp/tillr-0/6f9a5ea2a52c4c32.sock: bind: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestServeConcurrentRestartsKeepSingleInstance",
+      "source": "trunk-proof",
+      "failed_on": "5e9099b58b07cc34371e25e0b646e161d0973b65",
+      "first_line": "notify_test.go:606: mkdir /tmp/tn-3925918128: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestServeLeavesNoSockOrLockAfterExit",
+      "source": "trunk-proof",
+      "failed_on": "5e9099b58b07cc34371e25e0b646e161d0973b65",
+      "first_line": "notify_test.go:576: mkdir /tmp/tn-2324478227: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestServeWireProtocolSingleInstancePermissionsAndIdleExit",
+      "source": "trunk-proof",
+      "failed_on": "5e9099b58b07cc34371e25e0b646e161d0973b65",
+      "first_line": "notify_test.go:283: Serve exited before ready: notify: opening lock /tmp/tillr-0/b2d54098031bc5ef.sock.lock: open /tmp/tillr-0/b2d54098031bc5ef.sock.lock: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber",
+      "source": "trunk-proof",
+      "failed_on": "5e9099b58b07cc34371e25e0b646e161d0973b65",
+      "first_line": "notify_test.go:421: timed out waiting for relay"
     }
   ]
 }
