@@ -69,6 +69,27 @@ func tillrTraceSchema() discovery.Schema {
 				Usage:   "tillr-trace cpu [--runs N] [--since RFC3339] [--json]",
 				Example: "tillr-trace cpu --runs 50 --json",
 			},
+			{
+				Name:    "eval-mine",
+				Group:   "Evaluate",
+				Short:   "Mine a replayable task corpus from past runs, read-only",
+				Usage:   "tillr-trace eval-mine [--seat SEAT]... [--limit N] [--out FILE]",
+				Example: "tillr-trace eval-mine --limit 20 --out corpus.json",
+			},
+			{
+				Name:    "eval-run",
+				Group:   "Evaluate",
+				Short:   "Replay a corpus in isolated worktrees and write a provenance manifest",
+				Usage:   "tillr-trace eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD",
+				Example: "tillr-trace eval-run --corpus corpus.json --config baseline --out evals/base --agent-cmd ./replay.sh",
+			},
+			{
+				Name:    "eval-diff",
+				Group:   "Evaluate",
+				Short:   "Compare two evaluation manifests",
+				Usage:   "tillr-trace eval-diff MANIFEST_A MANIFEST_B",
+				Example: "tillr-trace eval-diff evals/base evals/cand",
+			},
 		},
 	}
 }

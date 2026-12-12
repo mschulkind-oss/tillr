@@ -12,13 +12,13 @@ import (
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
-                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu} ...
+                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff} ...
 
 Answers over recorded run artifacts, read on demand. Never a source of truth,
 and keeps nothing: every command reads the artifacts it needs and writes no file.
 
 positional arguments:
-  {tick,audit,run,cost,discrepancies,refusals,slow,cpu}
+  {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff}
     tick                one tick, in order
     audit               one run: asked, ran, changed, cost
     run                 one run's row, events and claims, as JSON (what tillr-view reads)
@@ -27,6 +27,9 @@ positional arguments:
     refusals            lane-shim refusals per (tool, rule) and every recorded bypass
     slow                phase- and check-level slowness profile (single run or rolling aggregate)
     cpu                 pre-gate vs. post-gate and per-lane CPU summaries
+    eval-mine           mine a replayable task corpus from the store (read-only)
+    eval-run            replay a corpus in isolated worktrees and write a provenance manifest
+    eval-diff           compare two evaluation manifests
 
 options:
   -h, --help            show this help message and exit
@@ -61,6 +64,12 @@ func subHelp(cmd string) string {
 		return fmt.Sprintf("usage: tillr-trace slow [-h] [--runs N] [--check CHECK_ID] [--json] [run_id]\n\nJoins steps.jsonl, gate.timing.jsonl, gate.verdict.json, gate.slowness-profile.json, and proc-exec.jsonl read-only. Writes nothing.\n\noptions:\n  -h, --help          show this help message and exit\n  --runs N            %s\n  --check CHECK_ID    filter gate checks to CHECK_ID\n  --json              print compact JSON instead of a text table\n", runsHelp())
 	case "cpu":
 		return "usage: tillr-trace cpu [-h] [--runs N] [--since SINCE] [--json]\n\nSummarizes pre-gate vs. post-gate CPU totals/ratios and per-lane activity-category CPU breakdowns from the store and loop artifacts.\n\noptions:\n  -h, --help       show this help message and exit\n  --runs N         limit run-scoped events to the N most recent runs (default 0 = all)\n  --since SINCE    only events at or after this UTC time (ISO 8601, e.g. 2026-12-03T00:00:00Z)\n  --json           print compact JSON instead of a text table\n"
+	case "eval-mine":
+		return "usage: tillr-trace eval-mine [--seat SEAT]... [--limit N] [--out FILE]\n\nSelects completed runs of the build, classify, review and triage seats (or the --seat values) from the store, read-only, each with its original base_sha, brief and baseline metrics. Output is deterministic: tasks are ordered by run id and carry a corpus_sha.\n"
+	case "eval-run":
+		return "usage: tillr-trace eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD [--repo DIR] [--provider P] [--model M] [--effort E] [--policy FILE] [--context-dag SHA] [--briefing FILE]... [--skill-dir DIR]... [--cache-state S] [--timeout D]\n\nOperator-invoked. Replays each task in a detached git worktree at its base_sha, runs CMD there (env EVAL_PROMPT_FILE, EVAL_WORKTREE, EVAL_METRICS_FILE, EVAL_TASK_ID, EVAL_SEAT, EVAL_CONFIG, EVAL_MODEL, EVAL_PROVIDER, EVAL_EFFORT, EVAL_CONTEXT_DAG), and writes DIR/manifest.json with the provenance. CMD may write EVAL_METRICS_FILE as JSON (turns, search_calls, bash_calls, tokens, cost_usd, outcome); wall time is always measured.\n"
+	case "eval-diff":
+		return "usage: tillr-trace eval-diff MANIFEST_A MANIFEST_B\n\nPrints provenance differences, per-task and aggregate deltas (b minus a) of turns, search/bash calls, wall time, tokens, cost and outcome. A directory argument means its manifest.json.\n"
 	default:
 		return mainUsage
 	}
@@ -145,9 +154,17 @@ func runCLI(args []string) int {
 	rest := args[i+1:]
 
 	switch cmd {
+	case "eval-mine", "eval-run", "eval-diff":
+		for _, a := range rest {
+			if a == "-h" || a == "--help" {
+				fmt.Print(subHelp(cmd))
+				return 0
+			}
+		}
+		return runEvalCommand(cmd, rest, storePath, loopDir)
 	case "tick", "audit", "run", "cost", "discrepancies", "refusals", "slow", "cpu":
 	default:
-		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu')", cmd))
+		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu', 'eval-mine', 'eval-run', 'eval-diff')", cmd))
 	}
 
 	// Parse subcommand arguments.
