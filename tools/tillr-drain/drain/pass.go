@@ -3016,7 +3016,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			}
 			active := make(map[string]bool, len(works))
 			for id, w := range works {
-				if w != nil && !w.Done && !w.Orphaned {
+				if w != nil && !w.Done && (!w.Orphaned || w.Decision.Workflow != nil) {
 					active[id] = true
 				}
 			}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,9 +101,11 @@ func TestItemWorktreesGateRefusalAndNewerTrunkTreeCheckReturnToItemDirectory(t *
 }
 
 func TestItemWorktreesConflictFixDispatchedToItemDirectory(t *testing.T) {
+	pinRecord := filepath.Join(t.TempDir(), "pinned-sha")
 	adapter := counting + `case "$TILLR_RUN_ID" in
  *-a2-n1)
   orig="run-item-repair-a1-n1"
+  git rev-parse "refs/tillr/runs/$orig" > ` + pinRecord + `
   git show "refs/tillr/runs/$orig:docs/work.md" > docs/work.md
   echo repaired > base.txt
   git add base.txt docs/work.md
@@ -180,9 +183,12 @@ esac
 			}
 		}
 	}
+	rawPin, err := os.ReadFile(pinRecord)
+	if err != nil || strings.TrimSpace(string(rawPin)) == "" {
+		t.Fatalf("missing pinned run ref during repair: %q (%v)", rawPin, err)
+	}
 	worktree := filepath.Join(f.laneRoot, "item-repair", "worktree")
-	pinned := git(t, worktree, "rev-parse", "refs/tillr/runs/"+stage.specs[0].RunID)
-	if pinned == "" {
-		t.Fatal("missing pinned run ref for original candidate")
+	if out, err := exec.Command("git", "-C", worktree, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+stage.specs[0].RunID).CombinedOutput(); err == nil {
+		t.Fatalf("finished item's run pin was not swept after landing: %s", out)
 	}
 }
