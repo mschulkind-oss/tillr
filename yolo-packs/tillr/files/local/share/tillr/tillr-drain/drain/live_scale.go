@@ -230,7 +230,7 @@ func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
 	readPSI := l.scale.aimdReadPSI
 	l.scale.mu.Unlock()
 
-	ceiling := ordinaryLaneCount(l.rotationLanes())
+	ceiling := ordinaryLaneCount(l.lanes())
 	var psi aimd.PSIReadings
 	if readPSI != nil {
 		psi = readPSI()

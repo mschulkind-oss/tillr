@@ -694,8 +694,8 @@ func TestPlanIgnoresLegacyZeroFailoverBudget(t *testing.T) {
 	}
 }
 
-// A backend with no wall still receives the default 15-minute build-node wall timeout
-// (900,000 ms / --timeout 900) from single-worker@v1 and DefaultNodeTimeoutMS.
+// A backend with no wall still receives the default 45-minute build-node wall timeout
+// (2,700,000 ms / --timeout 2700) from single-worker@v1 and DefaultNodeTimeoutMS.
 func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) {
 	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
@@ -719,7 +719,7 @@ func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) 
 	if request.TimeoutMS != drain.DefaultNodeTimeoutMS {
 		t.Fatalf("the request carries timeout_ms %d, want %d", request.TimeoutMS, drain.DefaultNodeTimeoutMS)
 	}
-	want := []string{"/bin/true", "--backend", "first", "--model", "route-a", "--timeout", "900"}
+	want := []string{"/bin/true", "--backend", "first", "--model", "route-a", "--timeout", "2700"}
 	if strings.Join(request.Command, " ") != strings.Join(want, " ") {
 		t.Fatalf("the request's command is %v, want %v", request.Command, want)
 	}

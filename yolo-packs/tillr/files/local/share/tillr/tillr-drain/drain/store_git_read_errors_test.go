@@ -44,6 +44,11 @@ func TestStoreAndGitReadErrorsD37(t *testing.T) {
 			{
 				name: "item.conflict",
 				seed: func(t *testing.T, tx *store.Tx) {
+					// idx_events_payload_run_id evaluates json_extract(payload, '$.run_id') on insert;
+					// drop it here to simulate a pre-index corrupted row and exercise Go-side decoding.
+					if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_events_payload_run_id`); err != nil {
+						t.Fatal(err)
+					}
 					if _, err := tx.Exec(
 						`INSERT INTO events (kind, ts, actor, object_type, object_id, payload) VALUES ('item.conflict', 1000, 'test', 'item', 'item-a', ?)`,
 						`{bad json`,
@@ -55,6 +60,9 @@ func TestStoreAndGitReadErrorsD37(t *testing.T) {
 			{
 				name: "drain.held",
 				seed: func(t *testing.T, tx *store.Tx) {
+					if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_events_payload_run_id`); err != nil {
+						t.Fatal(err)
+					}
 					if _, err := tx.Exec(
 						`INSERT INTO events (kind, ts, actor, object_type, object_id, payload) VALUES (?, 1000, 'test', 'item', 'item-a', ?)`,
 						obstacles.HeldKind, `{bad json`,
@@ -185,6 +193,9 @@ func TestStoreAndGitReadErrorsD37(t *testing.T) {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES('item-a', 'c1', 'criterion 1', 'not-done')`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_events_payload_run_id`); err != nil {
 				return err
 			}
 			_, err := tx.Exec(

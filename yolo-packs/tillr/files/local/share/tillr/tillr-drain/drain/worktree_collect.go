@@ -1152,7 +1152,8 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 		return false
 	}
 	if terminal {
-		if rem, err := os.ReadDir(itemDir); err == nil && len(rem) == 0 {
+		if rem, err := os.ReadDir(itemDir); err == nil && onlyStageLockRemains(rem) {
+			_ = os.Remove(l.lanePath(c.laneID) + ".stage.lock")
 			if rmErr := os.Remove(itemDir); rmErr == nil {
 				deleted = append(deleted, "lane-dir")
 			}
@@ -1162,6 +1163,13 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 		l.recordIdleWorktreeCollected(ctx, c.itemID, c.laneID, c.waitReason, deleted, c.bytes)
 	}
 	return len(deleted) > 0
+}
+
+func onlyStageLockRemains(entries []os.DirEntry) bool {
+	if len(entries) == 0 {
+		return true
+	}
+	return len(entries) == 1 && !entries[0].IsDir() && entries[0].Name() == WorktreeDir+".stage.lock"
 }
 
 func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandidate) bool {

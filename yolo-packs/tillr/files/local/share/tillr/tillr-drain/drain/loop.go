@@ -3807,6 +3807,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err := pipelineCloseGraph(l.cfg.Root, record.RunID); err != nil {
 		return laneOutcome{err: err}
 	}
+	if failedResume && !offered && (decision.Reason == ReasonResumeFailed || decision.DesignerReason == ReasonResumeFailed) {
+		return l.replaceFailedDesigner(ctx, decision, record, mainSHA, tick, at, result, timing, watched, deferJudge)
+	}
 	if l.laneWorktreeMissing(lane) {
 		settled, err := l.settleMissingWorktreePreservation(ctx, lane, request.RunID, "lane worktree missing at settlement")
 		if err != nil {

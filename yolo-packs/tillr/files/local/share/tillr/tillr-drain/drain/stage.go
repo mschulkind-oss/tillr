@@ -1019,8 +1019,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 					trunkRef = "refs/heads/" + trunkRef
 				}
 				if onTrunk, tErr := containsCommit(ctx, worktree, actualHead, trunkRef); tErr == nil && onTrunk {
-					baseSHA = actualHead
-					itemBaseSHA = actualHead
+					// Advance baseSHA/itemBaseSHA forward to actualHead when the
+					// worktree sits at a newer trunk commit, but never roll them
+					// backward to an older commit (for example a reverted candidate
+					// whose commit SHA was fast-forwarded onto trunk before revert).
+					if behind, bErr := containsCommit(ctx, worktree, actualHead, baseSHA); bErr != nil || !behind {
+						baseSHA = actualHead
+					}
+					if behind, bErr := containsCommit(ctx, worktree, actualHead, itemBaseSHA); bErr != nil || !behind {
+						itemBaseSHA = actualHead
+					}
 				}
 			}
 		}

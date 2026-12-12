@@ -363,6 +363,11 @@ func TestASlowRecheckProbesALaneInsteadOfAllocatingAnItemToIt(t *testing.T) {
 	l := f.loop(t, steps, stager)
 	now := time.Date(2026, 11, 20, 6, 0, 0, 0, time.UTC)
 	l.cfg.Now = func() time.Time { return now }
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		ch <- now
+		return ch, func() {}
+	}
 	onePass(t, l)
 	if n := stager.attempts("lane-1"); n != 1 {
 		t.Fatalf("the first pass staged lane-1 %d times, want the one refusal", n)

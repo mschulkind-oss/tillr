@@ -125,7 +125,7 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 	steps := &scaleSteps{db: db, root: f.root, trees: map[string]string{}}
 	var report bytes.Buffer
 	l, err := NewLoop(LoopConfig{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
-		Lanes: lanes, Steps: steps, Stage: &itemContentStager{root: f.root, laneRoot: f.laneRoot}, Report: &report,
+		Lanes: lanes, MaxConcurrentGates: n, Steps: steps, Stage: &itemContentStager{root: f.root, laneRoot: f.laneRoot}, Report: &report,
 		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}},
 		Now:    func() time.Time { return time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC) },
 	})

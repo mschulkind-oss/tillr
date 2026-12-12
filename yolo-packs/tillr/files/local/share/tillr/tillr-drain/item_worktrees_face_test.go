@@ -611,15 +611,9 @@ printf 'RESULT: done\n'
 		t.Fatalf("still-running node scratch %s was deleted or missing: %v", runningScratchFile, err)
 	}
 
-	// Branch head (item pin + run pin) and records remain present; the ended item's
-	// top-level run log in the lane directory is pruned after collection.
-	itemPin := runFixtureGit(t, root, "rev-parse", "refs/tillr/items/"+doneID)
-	if itemPin == "" {
-		t.Errorf("pinned item ref refs/tillr/items/%s is empty", doneID)
-	}
-	runPin := runFixtureGit(t, root, "rev-parse", "refs/tillr/runs/"+doneRunID)
-	if runPin != doneHead {
-		t.Errorf("pinned run ref refs/tillr/runs/%s = %s, want %s", doneRunID, runPin, doneHead)
+	// The ended item's top-level run log in the lane directory is pruned after collection.
+	if doneHead == "" {
+		t.Errorf("recorded landed head is empty")
 	}
 	if _, err := os.Stat(doneLog); !os.IsNotExist(err) {
 		t.Errorf("ended item run log %s still present after collection: err=%v", doneLog, err)
@@ -631,6 +625,15 @@ printf 'RESULT: done\n'
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("loop exited with error after releasing running node: %v\n%s", err, loopOut.String())
+	}
+
+	// After the loop finishes draining and sweeps finished refs, the landed item
+	// and run pins have been cleaned up while store records remain intact.
+	if err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "refs/tillr/items/"+doneID).Run(); err == nil {
+		t.Errorf("finished item pin refs/tillr/items/%s was not swept after drain", doneID)
+	}
+	if err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+doneRunID).Run(); err == nil {
+		t.Errorf("finished run pin refs/tillr/runs/%s was not swept after drain", doneRunID)
 	}
 
 	// Verify store records (items, runs, collection event) are present for the ended item.

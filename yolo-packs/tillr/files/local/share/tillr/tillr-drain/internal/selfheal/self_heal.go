@@ -334,6 +334,11 @@ func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, 
 				code := int(exitCode.Int64)
 				rec.ExitCode = &code
 			}
+			// Command workflow nodes failing to start are deterministic command-faults
+			// (e.g. missing executable), not interrupted agent runs.
+			if rec.Backend == "command" {
+				continue
+			}
 
 			// Skip if already authorized for retry on this latest run.
 			if hasRetries {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 )
 
 // forkRootRecorder is a stub program that records what the loop handed it: the fork root in
@@ -52,6 +54,7 @@ func TestTheRollingProgramIsHandedTheSharedForkRoot(t *testing.T) {
 	program, record := forkRootRecorder(t, "0")
 	laneRoot := filepath.Join(root, ".tillr", "lanes")
 	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program, BaseEnv: append(os.Environ(), "PI_FORKS_ROOT=/inherited/elsewhere")}
+	t.Cleanup(steps.CloseReplayPool)
 	if _, err := steps.Rolling(context.Background(), "", tip); err != nil {
 		t.Fatalf("the rolling run failed: %v", err)
 	}
@@ -59,8 +62,10 @@ func TestTheRollingProgramIsHandedTheSharedForkRoot(t *testing.T) {
 	if forksRoot != root {
 		t.Fatalf("the rolling program saw PI_FORKS_ROOT=%q, want the repository root %q", forksRoot, root)
 	}
-	if want := filepath.Join(laneRoot, ".rolling", "worktree"); cwd != want {
-		t.Fatalf("the rolling program ran in %q, want the detached worktree %q", cwd, want)
+	tier1Parent := steps.ReplayWorktreeRoot()
+	tier2Parent := filepath.Join(laneRoot, detachedpool.FallbackScratchSubdir)
+	if parent := filepath.Dir(cwd); cwd == root || (parent != tier1Parent && parent != tier2Parent) {
+		t.Fatalf("the rolling program ran in %q, want a detached pool worktree under %q or %q", cwd, tier1Parent, tier2Parent)
 	}
 }
 

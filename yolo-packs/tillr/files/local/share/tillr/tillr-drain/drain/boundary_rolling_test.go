@@ -50,8 +50,9 @@ func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
 	gate := scratchUnderDurable(t)
 	inside, release := filepath.Join(gate, "inside"), filepath.Join(gate, "release")
-	program := executable(t, "touch "+inside+"\nwhile [ ! -f "+release+" ]; do sleep 0.01; done\nexit 0")
+	program := executable(t, "pwd > "+inside+".tmp && mv "+inside+".tmp "+inside+"\nwhile [ ! -f "+release+" ]; do sleep 0.01; done\nexit 0")
 	steps := &ProcessSteps{Root: f.root, LaneRoot: f.laneRoot, RollingProgram: program}
+	t.Cleanup(steps.CloseReplayPool)
 	ctx := context.Background()
 	own := []string{l.lanePath("lane-1")}
 	watched := []string{"lane-2"}
@@ -73,9 +74,13 @@ func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rolling, err := canonicalDir(filepath.Join(f.laneRoot, ".rolling", "worktree"))
+	rawRolling, err := os.ReadFile(inside)
+	if err != nil {
+		t.Fatalf("fixture: reading rolling worktree path: %v", err)
+	}
+	rolling, err := canonicalDir(strings.TrimSpace(string(rawRolling)))
 	if err != nil || worktreeFor(during.Worktrees, rolling) == nil {
-		t.Fatalf("fixture: the rolling worktree is not registered while the rolling run is in flight: %v", err)
+		t.Fatalf("fixture: the rolling worktree %q is not registered while the rolling run is in flight: %v", strings.TrimSpace(string(rawRolling)), err)
 	}
 	writeForkFile(t, release, "release\n")
 	if err := <-done; err != nil {
@@ -85,8 +90,13 @@ func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if worktreeFor(after.Worktrees, rolling) != nil {
-		t.Fatal("fixture: the rolling run left its worktree registered")
+	steps.CloseReplayPool()
+	afterClose, err := l.snapshot(ctx, own, watched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worktreeFor(afterClose.Worktrees, rolling) != nil {
+		t.Fatal("fixture: CloseReplayPool left the rolling worktree registered")
 	}
 
 	for _, bracket := range []struct {
@@ -96,6 +106,7 @@ func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
 		{"a run that started before the rolling worktree existed and ended inside it", before, during},
 		{"a run that started inside the rolling window and ended after it", during, after},
 		{"a run that spanned the whole rolling run", before, after},
+		{"a run that spanned the rolling run through pool close", before, afterClose},
 	} {
 		violations, err := compareAll(bracket.before, bracket.after)
 		if err != nil {

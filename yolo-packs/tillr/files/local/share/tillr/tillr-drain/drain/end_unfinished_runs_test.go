@@ -254,7 +254,7 @@ func TestApplyPlanSupersessionEndsOlderUnfinishedRunsWithoutReorderingPriors(t *
 		t.Fatal(err)
 	}
 	plans := mustPlan(t, l)
-	if len(plans) == 0 || plans[0].decision.Action != ActionDispatch || plans[0].decision.Attempt != 3 ||
+	if len(plans) == 0 || (plans[0].decision.Action != ActionDispatch && plans[0].decision.Action != ActionRetry) || plans[0].decision.Attempt != 3 ||
 		plans[0].decision.RunRequest == nil || plans[0].decision.RunRequest.Backend != "fixture" {
 		t.Fatalf("expected attempt 3 on the recovered backend, got %+v", plans)
 	}

@@ -54,7 +54,7 @@ func TestNonLandingStagesPlainDirectory(t *testing.T) {
 			}
 		}
 		got := readAll(t, filepath.Join(dir, drain.BriefFile))
-		want := "# finding: the item finding\nRun " + req.RunID + " on " + req.Backend + "\nTarget " + target + " (plain directory)\nDate 2026-11-17, timeout 900 seconds\n" +
+		want := "# finding: the item finding\nRun " + req.RunID + " on " + req.Backend + "\nTarget " + target + " (plain directory)\nDate 2026-11-17, timeout 2700 seconds\n" +
 			"the item finding\n\nThe item's body is briefs/finding.md. Staging carries that reference, not a copy: read it there.\n1. the first criterion of finding\n"
 		if got != want {
 			t.Fatalf("brief:\n%s\nwant:\n%s", got, want)

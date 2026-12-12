@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 )
 
 // TestReplayWorktreeEphemeralPlacement proves that replay worktrees default to a
@@ -20,6 +22,8 @@ func TestReplayWorktreeEphemeralPlacement(t *testing.T) {
 		tmpBase := t.TempDir()
 		t.Setenv("TMPDIR", tmpBase)
 		t.Setenv(EphemeralDirEnv, "")
+		t.Setenv(detachedpool.Tier1MinFreeBytesEnv, "1")
+		t.Setenv(detachedpool.Tier1MinFreePctEnv, "1")
 
 		root, tip := committedRoot(t)
 		laneRoot := filepath.Join(t.TempDir(), "lanes")
@@ -51,7 +55,11 @@ func TestReplayWorktreeEphemeralPlacement(t *testing.T) {
 		steps := &ProcessSteps{
 			Root:     root,
 			LaneRoot: laneRoot,
-			ChildEnv: []string{EphemeralDirEnv + "=" + customBase},
+			ChildEnv: []string{
+				EphemeralDirEnv + "=" + customBase,
+				detachedpool.Tier1MinFreeBytesEnv + "=1",
+				detachedpool.Tier1MinFreePctEnv + "=1",
+			},
 		}
 		t.Cleanup(steps.CloseReplayPool)
 
@@ -100,7 +108,11 @@ func TestReplayWorktreeSequentialReuseCleansAndSwitchesRev(t *testing.T) {
 	steps := &ProcessSteps{
 		Root:     root,
 		LaneRoot: filepath.Join(t.TempDir(), "lanes"),
-		ChildEnv: []string{EphemeralDirEnv + "=" + ephemeralDir},
+		ChildEnv: []string{
+			EphemeralDirEnv + "=" + ephemeralDir,
+			detachedpool.Tier1MinFreeBytesEnv + "=1",
+			detachedpool.Tier1MinFreePctEnv + "=1",
+		},
 	}
 	t.Cleanup(steps.CloseReplayPool)
 
@@ -241,7 +253,11 @@ PY`)
 		Root:          root,
 		LaneRoot:      filepath.Join(t.TempDir(), "lanes"),
 		ReplayProgram: program,
-		ChildEnv:      []string{EphemeralDirEnv + "=" + ephemeralDir},
+		ChildEnv: []string{
+			EphemeralDirEnv + "=" + ephemeralDir,
+			detachedpool.Tier1MinFreeBytesEnv + "=1",
+			detachedpool.Tier1MinFreePctEnv + "=1",
+		},
 	}
 	t.Cleanup(steps.CloseReplayPool)
 

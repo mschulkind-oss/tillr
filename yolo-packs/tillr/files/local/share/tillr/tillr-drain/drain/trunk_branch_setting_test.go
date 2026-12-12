@@ -22,7 +22,7 @@ func insertQueuedItemForTrunkTest(t *testing.T, s *store.Store, id, title, words
 	insertOpenTestFixItem(t, s, id, title, StateInQueue, words)
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		if _, err := tx.Exec(
-			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.item', 1000, 'item', ?, '{"state":"in-queue"}')`,
+			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.add', 1000, 'item', ?, '{"state":"in-queue"}')`,
 			id,
 		); err != nil {
 			return err

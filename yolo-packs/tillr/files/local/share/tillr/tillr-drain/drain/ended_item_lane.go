@@ -1318,7 +1318,12 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, err)
 		return
 	}
-	if err == nil && len(remaining) == 0 {
+	if err == nil && onlyStageLockRemains(remaining) {
+		stageLockPath := l.lanePath(c.lane) + ".stage.lock"
+		if rmErr := os.Remove(stageLockPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, stageLockPath, rmErr)
+			return
+		}
 		if rmErr := os.Remove(itemDir); rmErr != nil && !os.IsNotExist(rmErr) {
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, rmErr)
 			return
