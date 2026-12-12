@@ -91,9 +91,13 @@ This section records the staged wave order set after auditing live drain telemet
 | **Auto-clear `waiting_on` on answered `open-questions`, retire graduated `stage-failed` & dropped `backend-closed`** | High (`triaged`) | `tools/tillr-item/` + `tools/tillr-drain/` | Clear `waiting_on` and return `sync-design` items to `in-queue` when `open-questions` reach zero, auto-retire `stage-failed` items/alerts when source docs graduate, and auto-retire `backend-closed` alarms for backends dropped from active policy. |
 | **Post-relaunch over-cap & `side-duty-failed` alarms** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-run/` | Reconcile post-relaunch `3/1` lane over-cap and persistent `side-duty-failed` alarms. |
 
+## Wave 2.5: Deterministic Simulation Testing Foundation (DST Phase 1)
+
+4. **P2.5: Seeded Deterministic Simulation Testing (DST) foundation for the drain and landing loop.** Build the core seeded deterministic simulation harness right after Wave 2 so real Go `tillr-drain` and `tillr-land` code runs against reproducible fault schedules (`SQLITE_BUSY`, container kills and restarts, quota windows, concurrent trunk landings, missing worktrees, and stale bases) while asserting global liveness and safety invariants (no item stays stranded with `mover=drain`, every terminal split parent closes, and no landed commit is lost) with one reproducible seed per failure.
+
 ## Wave 3: Consumer Features, Cross-Repo Workflows & Ergonomics
 
-4. **P3: Deliver open consumer feature requests and remaining Stage-1 Efficiency Wave items.**
+5. **P3: Deliver open consumer feature requests and remaining Stage-1 Efficiency Wave items.**
    - Complete the remaining ~10 Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run after objections, pre-stage quota check, and AIMD gate-burst decoupling).
    - Complete the remaining consumer feature tasks: [Tiered scratch placement](../design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), [External ticket bridge Flapboard adapter (`etb6`)](../design/external-ticket-bridge.md) ([plan](../design/external-ticket-bridge-plan.md)), [External origin-commit lifecycles and cross-machine landing reconciliation](../design/external-origin-commit-lifecycles.md) (reconcile commits pulled from `origin/main` against open items and fire post-land external-ticket feedback hooks; `D-EOC1`–`D-EOC6` settled, ready for planning), first-class ad-hoc read-only scout command following the active `scout` seat profile, and [Goldfish CLI Anti-Rot](../design/goldfish-cli-anti-rot.md) (Level-2 anti-rot gate; all 13 binaries already have Goldfish L1 `--help` and L2 `__schema`/`docs` landed).
 
@@ -115,15 +119,17 @@ This section records the staged wave order set after auditing live drain telemet
 | **`tillr-item` / `tillr` CLI ergonomics & `idea` consolidation guide** | Normal (`triaged`) | `tools/tillr-item/`, `tools/tillr-drain/`, `tools/tillr-watch/`, `tools/tillr/` | Standardize positional `<id>` and `--reason`/`--why`, support `clear-fault --item --all-matching`, `accept-rewrite` `rewrite-history` hint, `sync --help` block example, `list --json/--all`, `idea` `[intake]`/`[sync]` hints, `tillr init` hint, `watch` subcommand `--help`/single-pass validation, and `idea` queue consolidation guidance. |
 | **Fleet optimization scouts with profiler** | Discussion (`in_progress`) | [Periodic run-efficiency & bug-cluster audits](../design/periodic-run-efficiency-and-bug-cluster-audits.md) | Fleet-wide discussion tracking profiler-backed optimization scouts across repositories; close once fleet scout findings are absorbed and automated via `tillr-audit`. |
 
-## Wave 4: `statemap` Liveness & Core Drain Migrations
+## Wave 4: Expanded DST, Quint Verification & `statemap` Migrations
 
-5. **P4: [`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md) plus core lifecycle migrations.** Sequenced after consumer reliability and consumer-requested features ([Milestone: `statemap` Core Drain Migrations](#milestone-statemap-core-drain-migrations) and its companion 25-item wave) so stuck-state and orphaned-hold bugs are prevented structurally across the codebase:
+6. **P4a: Expanded DST fault suites & Quint multi-actor protocol verification.** Expand Wave 2.5 DST coverage across multi-lane rebase/revert/bridge/watcher interleavings, then layer in Quint specs for the core multi-actor protocols (lane staging, concurrent landing and rebase, settlement, and crash/restart recovery), Go model-based testing (`gotogether` or `quint-connect-go`) in `go test`, and production SQLite `events` trace validation against the Quint specs.
+
+7. **P4b: [`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md) plus core lifecycle migrations.** Sequenced alongside expanded DST and Quint ([Milestone: `statemap` Core Drain Migrations](#milestone-statemap-core-drain-migrations) and its companion 25-item wave) so stuck-state and orphaned-hold bugs are prevented structurally across the codebase:
    - Extend `.sm` AST, parser, static checker, Go router codegen, and SQLite DDL/trigger codegen for liveness, held states, locks, bounded retries, and non-retryable error classes (`sml-1`–`sml-6`); retrofit all 15 existing `.sm` specs under `tools/`.
    - Migrate remaining hand-rolled lifecycles onto `tools/statemap`: unified `lanes` and `runs` tables, `tillr-bridge` outbox delivery, `tillr-item` conflict and rewrite-call lifecycles, `tillr-audit` cycle lifecycle, and `tillr-drain` post-gate review router, plus expanded `statemap-drift-audit` switch coverage.
 
 ## Wave 5: General Optimization, Release & Advanced Workflow Backlog
 
-6. **P5: Resume general optimization backlog and longer-horizon consumer enhancements.** Continue remaining performance, token-efficiency, release-engineering, and architecture milestones below once Waves 1 through 4 land.
+8. **P5: Resume general optimization backlog and longer-horizon consumer enhancements.** Continue remaining performance, token-efficiency, release-engineering, and architecture milestones below once Waves 1 through 4 land.
 
 ### Wave 5 Longer-Horizon Enhancements Index
 
@@ -1290,6 +1296,8 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   shared directories naming the setting, while per-run Linux mount confinement
   ([`tillr-lane-shims-plan.md` Task `t4`](../design/tillr-lane-shims-plan.md#task-t4-add-per-run-linux-pid-and-mount-namespace-confinement-and-authority-side-ref-directory-setup))
   can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
+
+- **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
 
 ## What this page does not cover
 
