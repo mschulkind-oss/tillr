@@ -31,7 +31,7 @@ func insertOpenTestFixItem(t *testing.T, s *store.Store, id, title, state, words
 			}
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.item', 1000, 'item', ?, json_object('state', ?))`,
+			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.add', 1000, 'item', ?, json_object('state', ?))`,
 			id, state,
 		); err != nil {
 			return err
