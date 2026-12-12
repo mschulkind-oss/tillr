@@ -38,11 +38,19 @@ type conflictCycle struct {
 // whether one of them was a conflict restart. The run the authorization supersedes closes
 // the earlier cycle, and is not part of the new one.
 func readConflictCycle(r *store.Reader, history runHistory, itemID string) (conflictCycle, error) {
-	priors, err := readPriorRuns(r)
+	runIDs, err := readItemRunIDs(r, itemID)
 	if err != nil {
 		return conflictCycle{}, err
 	}
-	decisions, err := readInputDecisions(r)
+	var byRun map[string]*pendingWork
+	if st, ok, err := readPendingHistoryStateIfCached(r); err == nil && ok && st != nil {
+		byRun = st.ByRun
+	}
+	priors, err := readPriorRunsWithOutcomesForItems(r, []string{itemID}, runIDs, byRun, nil)
+	if err != nil {
+		return conflictCycle{}, err
+	}
+	decisions, err := readInputDecisionsForRuns(r, runIDs)
 	if err != nil {
 		return conflictCycle{}, err
 	}
@@ -82,7 +90,7 @@ func (l *Loop) conflictCycleOf(ctx context.Context, itemID string) (conflictCycl
 	defer s.Close()
 	var cycle conflictCycle
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		history, err := readRunHistory(r)
+		history, err := readRunHistoryForItem(r, itemID)
 		if err != nil {
 			return err
 		}

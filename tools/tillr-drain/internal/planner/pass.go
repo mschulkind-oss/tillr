@@ -1,8 +1,9 @@
 package planner
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -187,18 +188,127 @@ func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[
 }
 
 type PendingHistoryState struct {
-	Works, ByRun                map[string]*PendingWork
-	ByParent                    map[string][]*PendingWork
-	Judged, Segments, Discarded map[string]bool
-	ClearedSettleFault          map[string]bool
+	Works, ByRun       map[string]*PendingWork
+	ByParent           map[string][]*PendingWork
+	Judged, Discarded  map[string]bool
+	Segments           map[[32]byte]struct{}
+	ClearedSettleFault map[string]bool
 }
 
 func NewPendingHistoryState() *PendingHistoryState {
 	return &PendingHistoryState{
 		Works: map[string]*PendingWork{}, ByRun: map[string]*PendingWork{},
 		ByParent: map[string][]*PendingWork{},
-		Judged:   map[string]bool{}, Segments: map[string]bool{}, Discarded: map[string]bool{},
+		Judged:   map[string]bool{}, Segments: map[[32]byte]struct{}{}, Discarded: map[string]bool{},
 		ClearedSettleFault: map[string]bool{},
+	}
+}
+
+func resumeSegmentKey(objectID string, tsMillis int64, payload []byte) [32]byte {
+	h := sha256.New()
+	_, _ = h.Write([]byte(objectID))
+	var ts [8]byte
+	binary.LittleEndian.PutUint64(ts[:], uint64(tsMillis))
+	_, _ = h.Write(ts[:])
+	_, _ = h.Write(payload)
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
+func removeByParent(byParent map[string][]*PendingWork, work *PendingWork) {
+	if work == nil || work.ParentRunID == "" {
+		return
+	}
+	list := byParent[work.ParentRunID]
+	if len(list) == 0 {
+		return
+	}
+	out := list[:0]
+	for _, item := range list {
+		if item != work {
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		delete(byParent, work.ParentRunID)
+		return
+	}
+	clear(list[len(out):])
+	byParent[work.ParentRunID] = out
+}
+
+// compactDoneWork strips heavy transient, report, and prompt fields from a completed
+// PendingWork while keeping all identity, attempt, seat, lane, workflow-stage-shape,
+// and candidate metadata needed by history lookups and reopen paths.
+func compactDoneWork(work *PendingWork) {
+	if work == nil {
+		return
+	}
+	work.Resumes = nil
+	work.ConflictPaths = nil
+	work.GateStall = nil
+	work.DirtyHold = nil
+	work.RedCapHold = nil
+	work.RepairHold = nil
+	work.HeldStage = nil
+	work.StagedWorktree = ""
+	work.StagedRequestPath = ""
+	d := &work.Decision
+	d.PreviousReport = ""
+	d.RewritePreviousReport = ""
+	d.UnreadFooter = ""
+	d.Returned = nil
+	d.RetryCandidate = nil
+	d.RepeatedUnfixed = nil
+	d.Cause = nil
+	d.DiagnosisProbeFailure = nil
+	d.LeftUndone = nil
+	d.LeftUndoneCandidate = nil
+	d.LeftUndoneWorkflow = nil
+	d.RewriteWorkflow = nil
+	d.RewriteCandidate = nil
+	d.SplitCall = nil
+	d.RewriteCall = nil
+	d.SplitDonor = nil
+	d.Inputs = nil
+	if d.RunRequest != nil && d.RunRequest.ResumePrompt != "" {
+		req := *d.RunRequest
+		req.ResumePrompt = ""
+		d.RunRequest = &req
+	}
+	d.Workflow = DehydrateWorkflowPrompts(d.Workflow)
+	for i := range d.Parallel {
+		d.Parallel[i].PreviousReport = ""
+		d.Parallel[i].RewritePreviousReport = ""
+		d.Parallel[i].UnreadFooter = ""
+		d.Parallel[i].Returned = nil
+		d.Parallel[i].RetryCandidate = nil
+		d.Parallel[i].RepeatedUnfixed = nil
+		d.Parallel[i].Cause = nil
+		d.Parallel[i].DiagnosisProbeFailure = nil
+		d.Parallel[i].Inputs = nil
+		if d.Parallel[i].RunRequest != nil && d.Parallel[i].RunRequest.ResumePrompt != "" {
+			req := *d.Parallel[i].RunRequest
+			req.ResumePrompt = ""
+			d.Parallel[i].RunRequest = &req
+		}
+		d.Parallel[i].Workflow = DehydrateWorkflowPrompts(d.Parallel[i].Workflow)
+	}
+	if work.Candidate != nil {
+		work.Candidate.RefusalDetail = ""
+		work.Candidate.FlakeClaims = nil
+		work.Candidate.BlockConflict = nil
+		work.Candidate.SplitCall = nil
+		work.Candidate.RewriteCall = nil
+		work.Candidate.RedHeavyPassed = nil
+		work.Candidate.RedHeavyFixers = nil
+		work.Candidate.ReplayCheckLogs = nil
+		work.Candidate.FastReturnGate = nil
+		work.Candidate.EvaluatorInputs = nil
+		work.Candidate.RequiredFailures = nil
+		work.Candidate.ArtifactLocators = nil
+		work.Candidate.WorkPaths = nil
 	}
 }
 
@@ -251,7 +361,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 	if s.ByParent == nil {
 		s.ByParent = map[string][]*PendingWork{}
 		for _, w := range s.Works {
-			if w != nil && w.Ready && w.ParentRunID != "" {
+			if w != nil && !w.Done && w.Ready && w.ParentRunID != "" {
 				s.ByParent[w.ParentRunID] = append(s.ByParent[w.ParentRunID], w)
 			}
 		}
@@ -263,7 +373,20 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 	if s.ClearedSettleFault == nil {
 		s.ClearedSettleFault = map[string]bool{}
 	}
+	if s.Segments == nil {
+		s.Segments = map[[32]byte]struct{}{}
+	}
 	works, byRun, byParent, judged, segments, discarded, clearedSettleFault := s.Works, s.ByRun, s.ByParent, s.Judged, s.Segments, s.Discarded, s.ClearedSettleFault
+	var needsHydrate map[*PendingWork]struct{}
+	markHydrate := func(w *PendingWork) {
+		if w == nil {
+			return
+		}
+		if needsHydrate == nil {
+			needsHydrate = map[*PendingWork]struct{}{}
+		}
+		needsHydrate[w] = struct{}{}
+	}
 	for _, e := range events {
 		if e.ObjectID == nil {
 			continue
@@ -272,9 +395,6 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 		case runhistory.DispatchStartedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind:
 			var work PendingWork
 			if err := json.Unmarshal(e.Payload, &work); err != nil {
-				return err
-			}
-			if err := HydrateDecision(r, &work.Decision); err != nil {
 				return err
 			}
 			if work.Candidate != nil {
@@ -290,8 +410,13 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			}
 			works[work.Decision.ItemID] = &work
 			byRun[*e.ObjectID] = &work
-			if work.Ready && work.ParentRunID != "" {
+			if !work.Done && work.Ready && work.ParentRunID != "" {
 				byParent[work.ParentRunID] = append(byParent[work.ParentRunID], &work)
+			}
+			if work.Done {
+				compactDoneWork(&work)
+			} else {
+				markHydrate(&work)
 			}
 			// Every sibling belongs to this pending set. Standalone continuation
 			// may name any one of them, not just the primary dispatch run.
@@ -378,11 +503,11 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			if err := json.Unmarshal(e.Payload, &segment); err != nil {
 				return err
 			}
-			key := fmt.Sprintf("%s@%d:%s", *e.ObjectID, e.At.UnixMilli(), e.Payload)
-			if segments[key] {
+			key := resumeSegmentKey(*e.ObjectID, e.At.UnixMilli(), e.Payload)
+			if _, seen := segments[key]; seen {
 				continue
 			}
-			segments[key] = true
+			segments[key] = struct{}{}
 			work := byRun[*e.ObjectID]
 			if e.ObjectType != "run" || work == nil || judged[*e.ObjectID] || work.Gated || work.Decision.RunRequest == nil {
 				continue
@@ -423,6 +548,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = false, false, false, false, "", ""
 			work.Owner, work.Examiner, work.Candidate, work.DirtyHold, work.RepairHold, work.GateStall = resumingOwner, nil, nil, nil, nil, nil
 			work.ExaminationStartedAt = time.Time{}
+			markHydrate(work)
 		case runhistory.ExaminationClaimedKind:
 			if work := byRun[*e.ObjectID]; work != nil {
 				if err := json.Unmarshal(e.Payload, &work.Owner); err != nil {
@@ -463,6 +589,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 					work.Examining = false
 					work.Examiner = nil
 					work.ExaminationStartedAt = time.Time{}
+					markHydrate(work)
 				}
 			}
 		case runhistory.CandidateCarriedKind:
@@ -488,6 +615,9 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				work.Candidate = nil
 				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
 				work.ExaminationStartedAt = time.Time{}
+				removeByParent(byParent, work)
+				compactDoneWork(work)
+				delete(needsHydrate, work)
 			}
 		case JudgeLandedKind:
 			if work := byRun[*e.ObjectID]; work != nil {
@@ -592,6 +722,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 					if work.Done {
 						work.Done = false
 						work.LaneReleased = true
+						markHydrate(work)
 					}
 				}
 			}
@@ -626,6 +757,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 					work.Examining = false
 					work.Examiner = nil
 					work.ExaminationStartedAt = time.Time{}
+					markHydrate(work)
 				}
 			}
 		case stager.CandidateAssignedKind:
@@ -634,7 +766,7 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				if err := json.Unmarshal(e.Payload, work); err != nil {
 					return err
 				}
-				if work.Ready && work.ParentRunID != "" {
+				if !work.Done && work.Ready && work.ParentRunID != "" {
 					byParent[work.ParentRunID] = append(byParent[work.ParentRunID], work)
 				}
 				if work.Candidate != nil {
@@ -647,6 +779,9 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				} else {
 					work.ExaminationStartedAt = time.Time{}
 				}
+				if !work.Done {
+					markHydrate(work)
+				}
 			}
 		case stager.CandidateStagedKind:
 			if work := byRun[*e.ObjectID]; work != nil {
@@ -658,9 +793,6 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				if err := json.Unmarshal(e.Payload, &staged); err != nil {
 					return err
 				}
-				if err := HydrateDecision(r, &staged.Decision); err != nil {
-					return err
-				}
 				work.Staged = true
 				if staged.BaseSHA != "" {
 					work.BaseSHA = staged.BaseSHA
@@ -670,6 +802,11 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				}
 				work.StagedWorktree = staged.WorktreePath
 				work.StagedRequestPath = staged.RequestPath
+				if work.Done {
+					compactDoneWork(work)
+				} else {
+					markHydrate(work)
+				}
 			}
 		case runhistory.DesignQuotaRefusedKind:
 			if work := byRun[*e.ObjectID]; work != nil {
@@ -681,6 +818,9 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 			if work := byRun[*e.ObjectID]; work != nil {
 				work.Done = true
 				work.ExaminationStartedAt = time.Time{}
+				removeByParent(byParent, work)
+				compactDoneWork(work)
+				delete(needsHydrate, work)
 			}
 			delete(clearedSettleFault, *e.ObjectID)
 		case storelog.CandidateRegateKind:
@@ -699,7 +839,16 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				if work.Decision.ItemID != "" {
 					works[work.Decision.ItemID] = work
 				}
+				markHydrate(work)
 			}
+		}
+	}
+	for w := range needsHydrate {
+		if w.Done {
+			continue
+		}
+		if err := HydrateDecision(r, &w.Decision); err != nil {
+			return err
 		}
 	}
 	if meta != nil {

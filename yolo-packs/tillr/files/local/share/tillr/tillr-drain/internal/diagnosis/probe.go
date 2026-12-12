@@ -175,6 +175,8 @@ func RunProbe(spec ProbeSpec) ProbeResult {
 	}
 }
 
+const probeCacheMaxEntries = 4096
+
 // ProbeCache caches Tier 1 probe results per inputs_hash and tracks T3 re-probes
 // so probes run once per unseen inputs_hash and once whenever T3 trips.
 type ProbeCache struct {
@@ -228,6 +230,9 @@ func (c *ProbeCache) CheckUnseen(spec ProbeSpec, fn func(ProbeSpec) ProbeResult)
 		c.mu.Unlock()
 		return existing
 	}
+	if len(c.byHash) >= probeCacheMaxEntries {
+		clear(c.byHash)
+	}
 	c.byHash[spec.InputsHash] = res
 	c.mu.Unlock()
 	return res
@@ -255,6 +260,12 @@ func (c *ProbeCache) CheckOnT3(t3Fingerprint string, spec ProbeSpec, fn func(Pro
 		if c.t3Probed[tripKey] {
 			c.mu.Unlock()
 			return ProbeResult{}, false
+		}
+		if len(c.t3Probed) >= probeCacheMaxEntries {
+			clear(c.t3Probed)
+		}
+		if len(c.byHash) >= probeCacheMaxEntries {
+			clear(c.byHash)
 		}
 		c.t3Probed[tripKey] = true
 		c.byHash[spec.InputsHash] = res

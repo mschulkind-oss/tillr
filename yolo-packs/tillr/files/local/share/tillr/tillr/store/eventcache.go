@@ -53,8 +53,10 @@ type eventCache struct {
 	// that key selects, for events[:indexed].
 	index   map[string][]int
 	indexed int
-	// narrow is CacheSelectedEvents's per-key cache (narrowcache.go).
-	narrow map[string]*narrowEntry
+	// narrow is CacheSelectedEvents's per-key cache (narrowcache.go), bounded by byte budget.
+	narrow      map[string]*narrowEntry
+	narrowBytes int64
+	narrowClock uint64
 }
 
 var (

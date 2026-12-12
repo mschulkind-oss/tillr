@@ -2069,7 +2069,7 @@ func (l *Loop) landingRefusalRepeats(ctx context.Context, c Candidate, refusal r
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?)`, callOffered, writerID).Scan(&offered); err != nil || !offered {
 			return err
 		}
-		history, err := readRunHistory(r)
+		history, err := readRunHistoryForItem(r, c.ItemID, c.RunID, writerID)
 		if err != nil {
 			return err
 		}

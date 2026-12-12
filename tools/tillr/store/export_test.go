@@ -30,6 +30,29 @@ func SetSelectedEventCache(on bool) func() {
 	return func() { narrowCacheEnabled.Store(previous) }
 }
 
+// SetSelectedEventCacheBudget overrides the narrow selected-event cache's per-store total
+// and per-key byte limits for tests, returning a restore function.
+func SetSelectedEventCacheBudget(maxTotal, maxPerKey int64) func() {
+	prevTotal := narrowCacheMaxBytes.Swap(maxTotal)
+	prevKey := narrowKeyMaxBytes.Swap(maxPerKey)
+	return func() {
+		narrowCacheMaxBytes.Store(prevTotal)
+		narrowKeyMaxBytes.Store(prevKey)
+	}
+}
+
+// SelectedEventCacheStats returns the currently retained byte count and key count for path's
+// narrow selected-event cache.
+func SelectedEventCacheStats(path string) (bytes int64, keys int) {
+	c := eventCacheFor(path)
+	if c == nil {
+		return 0, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.narrowBytes, len(c.narrow)
+}
+
 // ResetVersionMigrations clears the registered version steps and returns a function
 // that restores them, so a test can exercise a writer that linked none, or a fake pair.
 func ResetVersionMigrations() (restore func()) {

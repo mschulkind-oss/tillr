@@ -49,7 +49,7 @@ func (l *Loop) recordResumedBuild(ctx context.Context, req run.Request) error {
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		facts, err := readInputDecisions(tx.Reader())
+		facts, err := readInputDecisionsForRuns(tx.Reader(), []string{req.RunID})
 		if err != nil {
 			return err
 		}

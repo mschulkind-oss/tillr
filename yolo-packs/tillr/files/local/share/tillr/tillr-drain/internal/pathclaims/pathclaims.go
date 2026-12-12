@@ -24,6 +24,8 @@ type Holder struct {
 // Live maps a normalized repository path to the item holding it.
 type Live map[string]Holder
 
+const diffCacheMaxEntries = 4096
+
 var (
 	diffMu    sync.Mutex
 	diffCache = map[string][]string{}
@@ -92,6 +94,9 @@ func diff(root, base, head string) []string {
 		}
 	}
 	diffMu.Lock()
+	if len(diffCache) >= diffCacheMaxEntries {
+		clear(diffCache)
+	}
 	diffCache[key] = paths
 	diffMu.Unlock()
 	return paths

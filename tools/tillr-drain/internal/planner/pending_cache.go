@@ -6,17 +6,139 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 type pendingHistoryReadOnceKey struct{}
+
+const (
+	// defaultPendingHistoryPruneThreshold triggers pruning of ancient Done works
+	// belonging to terminal items once ByRun exceeds this count.
+	defaultPendingHistoryPruneThreshold = 512
+	// defaultPendingHistoryKeepRecentDone retains at least this many most-recent
+	// terminal Done works (by ClaimSeq) so in-flight post-landing checks and recent
+	// outcome lookups still see them.
+	defaultPendingHistoryKeepRecentDone = 256
+)
+
+var (
+	pendingHistoryPruneThreshold atomic.Int64
+	pendingHistoryKeepRecentDone atomic.Int64
+)
+
+func init() {
+	pendingHistoryPruneThreshold.Store(defaultPendingHistoryPruneThreshold)
+	pendingHistoryKeepRecentDone.Store(defaultPendingHistoryKeepRecentDone)
+}
+
+// SetPendingHistoryPruneThresholds overrides the terminal Done work pruning
+// thresholds for tests, returning a restore function.
+func SetPendingHistoryPruneThresholds(threshold, keepRecent int64) func() {
+	prevThreshold := pendingHistoryPruneThreshold.Swap(threshold)
+	prevKeep := pendingHistoryKeepRecentDone.Swap(keepRecent)
+	return func() {
+		pendingHistoryPruneThreshold.Store(prevThreshold)
+		pendingHistoryKeepRecentDone.Store(prevKeep)
+	}
+}
+
+func pruneTerminalDoneWorks(r *store.Reader, s *PendingHistoryState, cowShared bool) *PendingHistoryState {
+	if r == nil || s == nil {
+		return s
+	}
+	threshold := int(pendingHistoryPruneThreshold.Load())
+	if threshold <= 0 || len(s.ByRun) <= threshold {
+		return s
+	}
+	rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('landed', 'closed', 'resolved-elsewhere', 'completed')`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return s
+		}
+		return s
+	}
+	defer rows.Close()
+	terminal := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return s
+		}
+		terminal[id] = true
+	}
+	if err := rows.Err(); err != nil || len(terminal) == 0 {
+		return s
+	}
+
+	seen := map[*PendingWork]struct{}{}
+	var evictable []*PendingWork
+	for _, w := range s.ByRun {
+		if w == nil || !w.Done || w.Examining || w.ReopenedPausedJudge {
+			continue
+		}
+		if !terminal[w.Decision.ItemID] {
+			continue
+		}
+		if _, ok := seen[w]; ok {
+			continue
+		}
+		seen[w] = struct{}{}
+		evictable = append(evictable, w)
+	}
+	keepRecent := int(pendingHistoryKeepRecentDone.Load())
+	if keepRecent < 0 {
+		keepRecent = 0
+	}
+	if len(evictable) <= keepRecent {
+		return s
+	}
+	sort.Slice(evictable, func(i, j int) bool {
+		return evictable[i].ClaimSeq < evictable[j].ClaimSeq
+	})
+	dropList := evictable[:len(evictable)-keepRecent]
+	dropSet := make(map[*PendingWork]struct{}, len(dropList))
+	for _, w := range dropList {
+		dropSet[w] = struct{}{}
+	}
+
+	out := s
+	if cowShared {
+		out = &PendingHistoryState{
+			Works:              maps.Clone(s.Works),
+			ByRun:              maps.Clone(s.ByRun),
+			ByParent:           s.ByParent,
+			Judged:             maps.Clone(s.Judged),
+			Segments:           s.Segments,
+			Discarded:          maps.Clone(s.Discarded),
+			ClearedSettleFault: maps.Clone(s.ClearedSettleFault),
+		}
+	}
+	for id, w := range out.Works {
+		if _, drop := dropSet[w]; drop {
+			delete(out.Works, id)
+		}
+	}
+	for runID, w := range out.ByRun {
+		if _, drop := dropSet[w]; drop {
+			delete(out.ByRun, runID)
+			delete(out.Judged, runID)
+			delete(out.Discarded, runID)
+			delete(out.ClearedSettleFault, runID)
+		}
+	}
+	return out
+}
 
 type PendingHistoryCacheEntry struct {
 	mu            sync.Mutex
@@ -30,10 +152,17 @@ type PendingHistoryCacheEntry struct {
 var pendingHistoryCaches sync.Map // cleaned absolute store path -> *PendingHistoryCacheEntry
 
 func PendingHistoryCacheFor(path string) *PendingHistoryCacheEntry {
+	if v, ok := pendingHistoryCaches.Load(path); ok {
+		return v.(*PendingHistoryCacheEntry)
+	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	entry, _ := pendingHistoryCaches.LoadOrStore(filepath.Clean(path), &PendingHistoryCacheEntry{})
+	clean := filepath.Clean(path)
+	if v, ok := pendingHistoryCaches.Load(clean); ok {
+		return v.(*PendingHistoryCacheEntry)
+	}
+	entry, _ := pendingHistoryCaches.LoadOrStore(clean, &PendingHistoryCacheEntry{})
 	return entry.(*PendingHistoryCacheEntry)
 }
 
@@ -142,6 +271,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 				}
 				return cachedState, nil
 			}
+			meta.State = pruneTerminalDoneWorks(r, meta.State, true)
 			if readOnly {
 				entry.mu.Lock()
 				if entry.state == cachedState || eventHead > entry.lastEventHead {
@@ -162,6 +292,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 	if err := FoldPendingHistoryWithMeta(r, 0, state, nil, &meta); err != nil {
 		return nil, err
 	}
+	state = pruneTerminalDoneWorks(r, state, false)
 	if readOnly {
 		entry.mu.Lock()
 		if meta.Count > 0 && (replaced || entry.state == nil || eventHead > entry.lastEventHead) {
@@ -180,31 +311,20 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 	return state, nil
 }
 
-// ClonePendingHistoryForDelta returns a shallow copy of prev with only the
-// *PendingWork entries that delta can mutate deep-cloned, so folding delta into
-// the returned state leaves prev untouched for concurrent readers.
+// ClonePendingHistoryForDelta returns a shallow copy of prev with only the maps
+// and *PendingWork entries that delta can mutate cloned, sharing untouched maps
+// read-only so folding delta into the returned state leaves prev untouched for
+// concurrent readers while minimizing per-delta allocations.
 func ClonePendingHistoryForDelta(prev *PendingHistoryState, delta []event.Event) *PendingHistoryState {
-	byParent := make(map[string][]*PendingWork, len(prev.ByParent))
-	if prev.ByParent != nil {
-		for parent, list := range prev.ByParent {
-			byParent[parent] = slices.Clone(list)
-		}
-	} else {
-		for _, w := range prev.Works {
-			if w != nil && w.Ready && w.ParentRunID != "" {
-				byParent[w.ParentRunID] = append(byParent[w.ParentRunID], w)
-			}
-		}
-	}
-	next := &PendingHistoryState{
-		Works:              maps.Clone(prev.Works),
-		ByRun:              maps.Clone(prev.ByRun),
-		ByParent:           byParent,
-		Judged:             maps.Clone(prev.Judged),
-		Segments:           maps.Clone(prev.Segments),
-		Discarded:          maps.Clone(prev.Discarded),
-		ClearedSettleFault: maps.Clone(prev.ClearedSettleFault),
-	}
+	var (
+		mutateWorks              bool
+		mutateByRun              bool
+		mutateByParent           bool
+		mutateJudged             bool
+		mutateSegments           bool
+		mutateDiscarded          bool
+		mutateClearedSettleFault bool
+	)
 	cloned := map[*PendingWork]*PendingWork{}
 	cloneWork := func(w *PendingWork) {
 		if w == nil {
@@ -215,6 +335,11 @@ func ClonePendingHistoryForDelta(prev *PendingHistoryState, delta []event.Event)
 		}
 		cp := CloneWorkValue(reflect.ValueOf(w)).Interface().(*PendingWork)
 		cloned[w] = cp
+		mutateWorks = true
+		mutateByRun = true
+		if w.ParentRunID != "" {
+			mutateByParent = true
+		}
 	}
 	for _, e := range delta {
 		if e.ObjectID == nil {
@@ -223,17 +348,31 @@ func ClonePendingHistoryForDelta(prev *PendingHistoryState, delta []event.Event)
 		switch e.Kind {
 		case runhistory.DispatchStartedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind:
 			// Creates a fresh PendingWork.
+			mutateWorks = true
+			mutateByRun = true
+			mutateByParent = true
+		case storelog.GateVerdictKind, storelog.LegacyGateVerdictKind:
+			if e.ObjectType == "run" {
+				mutateJudged = true
+				if w := prev.ByRun[*e.ObjectID]; w != nil && w.GateStall != nil {
+					cloneWork(w)
+				}
+			}
 		case "land.landing":
+			mutateJudged = true
 			var landing struct {
 				RunID string `json:"run_id"`
 			}
 			if json.Unmarshal(e.Payload, &landing) == nil && landing.RunID != "" {
-				cloneWork(next.ByRun[landing.RunID])
+				cloneWork(prev.ByRun[landing.RunID])
 			}
+		case run.ResumeKind:
+			mutateSegments = true
+			cloneWork(prev.ByRun[*e.ObjectID])
 		case runhistory.ExaminationReleasedKind:
-			cloneWork(next.ByRun[*e.ObjectID])
-			for _, w := range next.ByParent[*e.ObjectID] {
-				if next.Works[w.Decision.ItemID] == w && w.Ready && w.ParentRunID == *e.ObjectID {
+			cloneWork(prev.ByRun[*e.ObjectID])
+			for _, w := range prev.ByParent[*e.ObjectID] {
+				if prev.Works[w.Decision.ItemID] == w && w.Ready && w.ParentRunID == *e.ObjectID {
 					cloneWork(w)
 				}
 			}
@@ -241,18 +380,105 @@ func ClonePendingHistoryForDelta(prev *PendingHistoryState, delta []event.Event)
 			var check storelog.BoundaryCheckPayload
 			if json.Unmarshal(e.Payload, &check) == nil && !check.Clean {
 				for _, ref := range check.Runs {
-					cloneWork(next.ByRun[ref.RunID])
+					cloneWork(prev.ByRun[ref.RunID])
 				}
 			}
+		case CandidateDiscardedKind:
+			mutateDiscarded = true
+			cloneWork(prev.ByRun[*e.ObjectID])
 		case runhistory.ItemFaultClearedKind:
+			mutateClearedSettleFault = true
 			var fault runhistory.ItemFault
 			if json.Unmarshal(e.Payload, &fault) == nil {
-				cloneWork(next.ByRun[fault.RunID])
+				cloneWork(prev.ByRun[fault.RunID])
 			}
+		case stager.CandidateAssignedKind:
+			mutateByParent = true
+			cloneWork(prev.ByRun[*e.ObjectID])
+		case runhistory.ExaminationDoneKind:
+			mutateClearedSettleFault = true
+			if w := prev.ByRun[*e.ObjectID]; w != nil {
+				if w.ParentRunID != "" {
+					mutateByParent = true
+				}
+				cloneWork(w)
+			}
+		case runhistory.CandidateRewriteConflictKind:
+			if w := prev.ByRun[*e.ObjectID]; w != nil {
+				if w.ParentRunID != "" {
+					mutateByParent = true
+				}
+				cloneWork(w)
+			}
+		case storelog.CandidateRegateKind:
+			mutateWorks = true
+			cloneWork(prev.ByRun[*e.ObjectID])
 		default:
-			cloneWork(next.ByRun[*e.ObjectID])
+			cloneWork(prev.ByRun[*e.ObjectID])
 		}
 	}
+
+	next := &PendingHistoryState{
+		Works:              prev.Works,
+		ByRun:              prev.ByRun,
+		ByParent:           prev.ByParent,
+		Judged:             prev.Judged,
+		Segments:           prev.Segments,
+		Discarded:          prev.Discarded,
+		ClearedSettleFault: prev.ClearedSettleFault,
+	}
+	if mutateWorks {
+		next.Works = maps.Clone(prev.Works)
+		if next.Works == nil {
+			next.Works = map[string]*PendingWork{}
+		}
+	}
+	if mutateByRun {
+		next.ByRun = maps.Clone(prev.ByRun)
+		if next.ByRun == nil {
+			next.ByRun = map[string]*PendingWork{}
+		}
+	}
+	if mutateByParent {
+		byParent := make(map[string][]*PendingWork, len(prev.ByParent))
+		if prev.ByParent != nil {
+			for parent, list := range prev.ByParent {
+				byParent[parent] = slices.Clone(list)
+			}
+		} else {
+			for _, w := range prev.Works {
+				if w != nil && !w.Done && w.Ready && w.ParentRunID != "" {
+					byParent[w.ParentRunID] = append(byParent[w.ParentRunID], w)
+				}
+			}
+		}
+		next.ByParent = byParent
+	}
+	if mutateJudged {
+		next.Judged = maps.Clone(prev.Judged)
+		if next.Judged == nil {
+			next.Judged = map[string]bool{}
+		}
+	}
+	if mutateSegments {
+		next.Segments = maps.Clone(prev.Segments)
+		if next.Segments == nil {
+			next.Segments = map[[32]byte]struct{}{}
+		}
+	}
+	if mutateDiscarded {
+		next.Discarded = maps.Clone(prev.Discarded)
+		if next.Discarded == nil {
+			next.Discarded = map[string]bool{}
+		}
+	}
+	if mutateClearedSettleFault {
+		next.ClearedSettleFault = maps.Clone(prev.ClearedSettleFault)
+		if next.ClearedSettleFault == nil {
+			next.ClearedSettleFault = map[string]bool{}
+		}
+	}
+
 	if len(cloned) > 0 {
 		for id, w := range next.Works {
 			if cp, ok := cloned[w]; ok {
@@ -264,15 +490,44 @@ func ClonePendingHistoryForDelta(prev *PendingHistoryState, delta []event.Event)
 				next.ByRun[id] = cp
 			}
 		}
-		for _, list := range next.ByParent {
-			for i, w := range list {
-				if cp, ok := cloned[w]; ok {
-					list[i] = cp
+		if mutateByParent {
+			for _, list := range next.ByParent {
+				for i, w := range list {
+					if cp, ok := cloned[w]; ok {
+						list[i] = cp
+					}
 				}
 			}
 		}
 	}
 	return next
+}
+
+// ShallowClonePendingWorksMaps returns a copy of s with fresh Works and ByRun maps
+// while sharing all untouched *PendingWork pointers and auxiliary maps read-only.
+// Callers that replace a single *PendingWork entry must copy that struct before
+// swapping its pointer in the returned Works/ByRun maps.
+func ShallowClonePendingWorksMaps(s *PendingHistoryState) *PendingHistoryState {
+	if s == nil {
+		return NewPendingHistoryState()
+	}
+	works := maps.Clone(s.Works)
+	if works == nil {
+		works = map[string]*PendingWork{}
+	}
+	byRun := maps.Clone(s.ByRun)
+	if byRun == nil {
+		byRun = map[string]*PendingWork{}
+	}
+	return &PendingHistoryState{
+		Works:              works,
+		ByRun:              byRun,
+		ByParent:           s.ByParent,
+		Judged:             s.Judged,
+		Segments:           s.Segments,
+		Discarded:          s.Discarded,
+		ClearedSettleFault: s.ClearedSettleFault,
+	}
 }
 
 func ClonePendingHistoryState(s *PendingHistoryState) *PendingHistoryState {

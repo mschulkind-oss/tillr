@@ -62,7 +62,7 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	if l != nil && l.cfg.RepeatReading != nil {
 		l.cfg.RepeatReading()
 	}
-	history, err := readRunHistory(r)
+	history, err := readRunHistoryForItem(r, d.ItemID, current)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	if !repeated {
 		return nil, nil
 	}
-	events, err := r.EventsOfKind(0, GateVerdictKind, LegacyGateVerdictKind, RefusalKind)
+	events, err := r.EventsForObjects(0, []string{previous, current}, GateVerdictKind, LegacyGateVerdictKind, RefusalKind)
 	if err != nil {
 		return nil, err
 	}
@@ -178,14 +178,63 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	return routing, nil
 }
 
+func readItemRunIDs(r *store.Reader, itemID string, extraRunIDs ...string) ([]string, error) {
+	rows, err := r.Query(`SELECT run_id FROM runs WHERE item_id = ?`, itemID)
+	if err != nil {
+		return nil, readFailure(err)
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, readFailure(err)
+		}
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, readFailure(err)
+	}
+	for _, id := range extraRunIDs {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func readRunHistoryForItem(r *store.Reader, itemID string, extraRunIDs ...string) (runHistory, error) {
+	runIDs, err := readItemRunIDs(r, itemID, extraRunIDs...)
+	if err != nil {
+		return runHistory{}, err
+	}
+	return readRunHistoryForItems(r, []string{itemID}, runIDs)
+}
+
 // readItemChain answers an item's recorded endings in run order, as the identical-repeat
 // rule compares them, and the decisions that dispatched its runs.
 func readItemChain(r *store.Reader, history runHistory, itemID string) ([]chainEnding, map[string]Decision, error) {
-	priors, err := readPriorRuns(r)
+	runIDs, err := readItemRunIDs(r, itemID)
 	if err != nil {
 		return nil, nil, err
 	}
-	decisions, err := readInputDecisions(r)
+	if len(runIDs) == 0 {
+		return []chainEnding{}, map[string]Decision{}, nil
+	}
+	var byRun map[string]*pendingWork
+	if st, ok, err := readPendingHistoryStateIfCached(r); err == nil && ok && st != nil {
+		byRun = st.ByRun
+	}
+	priors, err := readPriorRunsWithOutcomesForItems(r, []string{itemID}, runIDs, byRun, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	decisions, err := readInputDecisionsForRuns(r, runIDs)
 	if err != nil {
 		return nil, nil, err
 	}

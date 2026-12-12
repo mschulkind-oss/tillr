@@ -157,6 +157,9 @@ func pendingHistoryCacheFor(path string) *internalplanner.PendingHistoryCacheEnt
 func clonePendingHistoryState(s *pendingHistoryState) *pendingHistoryState {
 	return internalplanner.ClonePendingHistoryState(s)
 }
+func shallowClonePendingWorksMaps(s *pendingHistoryState) *pendingHistoryState {
+	return internalplanner.ShallowClonePendingWorksMaps(s)
+}
 
 // DefaultNodeTimeoutMS is the default 15-minute wall timeout for build and design workflow nodes.
 const DefaultNodeTimeoutMS = internalplanner.DefaultNodeTimeoutMS
@@ -194,6 +197,9 @@ func currentRunInputsFromStored(ctx context.Context, row itemRow, fields storedB
 }
 func readInputDecisions(r *store.Reader) (map[string]Decision, error) {
 	return internalplanner.ReadInputDecisions(r)
+}
+func readInputDecisionsForRuns(r *store.Reader, runIDs []string) (map[string]Decision, error) {
+	return internalplanner.ReadInputDecisionsForRuns(r, runIDs)
 }
 func usesSeatShares(p *Policy, d Decision) bool { return internalplanner.UsesSeatShares(p, d) }
 func selectSeatDispatch(tx *store.Tx, d *Decision, p *Policy, shut map[string]bool, at time.Time) (bool, error) {

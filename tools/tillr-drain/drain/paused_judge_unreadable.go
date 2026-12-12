@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -150,10 +152,17 @@ type pausedJudgeEligibleCacheEntry struct {
 var pausedJudgeEligibleCaches sync.Map // cleaned absolute store path -> *pausedJudgeEligibleCacheEntry
 
 func pausedJudgeEligibleCacheFor(path string) *pausedJudgeEligibleCacheEntry {
+	if v, ok := pausedJudgeEligibleCaches.Load(path); ok {
+		return v.(*pausedJudgeEligibleCacheEntry)
+	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	entry, _ := pausedJudgeEligibleCaches.LoadOrStore(filepath.Clean(path), &pausedJudgeEligibleCacheEntry{})
+	clean := filepath.Clean(path)
+	if v, ok := pausedJudgeEligibleCaches.Load(clean); ok {
+		return v.(*pausedJudgeEligibleCacheEntry)
+	}
+	entry, _ := pausedJudgeEligibleCaches.LoadOrStore(clean, &pausedJudgeEligibleCacheEntry{})
 	return entry.(*pausedJudgeEligibleCacheEntry)
 }
 
@@ -507,7 +516,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 
 	ensureCloned := func() {
 		if !alreadyCloned {
-			s = clonePendingHistoryState(s)
+			s = shallowClonePendingWorksMaps(s)
 			alreadyCloned = true
 		}
 	}
@@ -557,7 +566,12 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 			if !w.ReopenedPausedJudge || w.Done || w.ReopenedHeadSHA != info.headSHA || w.ReopenedBaseSHA != info.baseSHA || w.ReopenedWriterRunID != info.writerRunID {
 				ensureCloned()
 				cur := s.Works[id]
-				cp := *cur
+				var cp pendingWork
+				if cur.Decision.Workflow != nil {
+					cp = *internalplanner.CloneWorkValue(reflect.ValueOf(cur)).Interface().(*pendingWork)
+				} else {
+					cp = *cur
+				}
 				cp.Done = false
 				cp.ReopenedPausedJudge = true
 				cp.ReopenedHeadSHA = info.headSHA
@@ -566,6 +580,9 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 				if !cp.Examining {
 					cp.Examiner = nil
 					cp.ExaminationStartedAt = time.Time{}
+				}
+				if err := hydrateDecision(r, &cp.Decision); err != nil {
+					return s, nil, err
 				}
 				replacePendingWorkPtr(s, id, cur, &cp)
 				markChanged(id)

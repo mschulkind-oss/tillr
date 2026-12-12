@@ -6,10 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -331,4 +337,276 @@ func BenchmarkReadPendingHistoryState(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestPendingHistoryCompactsDoneWorksAndRehydratesOnReopen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "compact.sqlite3")
+	rw, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+
+	largePrompt := strings.Repeat("Build the requested change carefully and verify every criterion. ", 40)
+	largeReport := strings.Repeat("Previous report detail line.\n", 200)
+	largeRefusal := strings.Repeat("Refusal failure output line.\n", 200)
+	wf := &flowgraph.Workflow{
+		Name:    "test-wf",
+		Version: 1,
+		Stages: []flowgraph.WorkflowStage{
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write", Prompt: largePrompt},
+		},
+	}
+	now := time.Now().UTC()
+	runID := "run-compact-done-a1"
+	itemID := "item-compact-done"
+
+	if err := rw.WriteTx(ctx, func(tx *store.Tx) error {
+		work := pendingWork{
+			Decision: Decision{
+				ItemID:         itemID,
+				LaneID:         "lane-1",
+				Attempt:        1,
+				Workflow:       wf,
+				PreviousReport: largeReport,
+				Returned:       &ReturnedEnding{RunID: "run-prev", Cause: "gate-failed", Detail: largeRefusal},
+				Inputs:         &runhistory.RunInputs{ItemBlock: "h1", AllowedPaths: "h2"},
+				RunRequest: &run.Request{
+					RunID:        runID,
+					ItemID:       itemID,
+					LaneID:       "lane-1",
+					Backend:      "pi",
+					ResumePrompt: strings.Repeat("resume ", 100),
+				},
+			},
+			BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		}
+		compact, err := internalplanner.CompactEventPayloadForStore(tx, &work)
+		if err != nil {
+			return err
+		}
+		if err := appendEffect(tx, dispatchStartedKind, runID, compact, now); err != nil {
+			return err
+		}
+		cand := Candidate{
+			RunID:         runID,
+			ItemID:        itemID,
+			LaneID:        "lane-1",
+			HeadSHA:       "fedcba9876543210fedcba9876543210fedcba98",
+			RefusalDetail: largeRefusal,
+		}
+		if err := appendEffect(tx, candidateReadyKind, runID, cand, now.Add(time.Second)); err != nil {
+			return err
+		}
+		resumePayload, err := json.Marshal(map[string]any{
+			"run_id":     runID,
+			"item_id":    itemID,
+			"lane_id":    "lane-1",
+			"backend":    "pi",
+			"session_id": "sess-1234567890",
+			"resumed_at": now.Add(2 * time.Second).Format(time.RFC3339),
+			"padding":    strings.Repeat("z", 4096),
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       run.ResumeKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    resumePayload,
+			At:         now.Add(2 * time.Second),
+		}); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationDoneKind, runID, map[string]bool{"done": true}, now.Add(3*time.Second))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	// 1. Cold fold on a Done work compacts heavy fields and does NOT hydrate its workflow prompt.
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		st, err := readPendingHistoryState(r)
+		if err != nil {
+			return err
+		}
+		w := st.Works[itemID]
+		if w == nil || !w.Done {
+			t.Fatalf("expected Done work for %s, got %+v", itemID, w)
+		}
+		if w.Decision.PreviousReport != "" || w.Decision.Returned != nil || w.Decision.Inputs != nil {
+			t.Fatalf("Done work retained heavy decision fields: prevReport=%d returned=%v inputs=%v",
+				len(w.Decision.PreviousReport), w.Decision.Returned != nil, w.Decision.Inputs != nil)
+		}
+		if w.Decision.RunRequest == nil || w.Decision.RunRequest.ResumePrompt != "" {
+			t.Fatalf("Done work retained ResumePrompt")
+		}
+		if w.Candidate == nil || w.Candidate.RefusalDetail != "" {
+			t.Fatalf("Done work retained Candidate.RefusalDetail")
+		}
+		if w.Decision.Workflow == nil || len(w.Decision.Workflow.Stages) != 1 {
+			t.Fatalf("Done work lost workflow structure")
+		}
+		if stg := w.Decision.Workflow.Stages[0]; stg.Prompt != "" || stg.PromptSHA256 == "" {
+			t.Fatalf("Done work hydrated prompt instead of keeping SHA256 ref: len(Prompt)=%d sha=%q", len(stg.Prompt), stg.PromptSHA256)
+		}
+		if len(st.Segments) != 1 {
+			t.Fatalf("Segments count = %d, want 1", len(st.Segments))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Reopening via CandidateRegateKind losslessly re-hydrates workflow prompts.
+	if err := rw.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendEffect(tx, storelog.CandidateRegateKind, runID, map[string]string{"reason": "regate"}, now.Add(4*time.Second))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		st, err := readPendingHistoryState(r)
+		if err != nil {
+			return err
+		}
+		w := st.Works[itemID]
+		if w == nil || w.Done {
+			t.Fatalf("expected reopened !Done work for %s", itemID)
+		}
+		if got := w.Decision.Workflow.Stages[0].Prompt; got != largePrompt {
+			t.Fatalf("reopened work did not re-hydrate workflow prompt: got len %d, want %d", len(got), len(largePrompt))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPendingHistoryCachePrunesTerminalDoneWorksAndSharesUntouchedCOWMaps(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "prune.sqlite3")
+	t.Cleanup(internalplanner.SetPendingHistoryPruneThresholds(30, 10))
+
+	rw, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+
+	now := time.Now().UTC()
+	const terminalCount = 60
+	const activeCount = 5
+	if err := rw.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := range terminalCount + activeCount {
+			itemID := fmt.Sprintf("item-prune-%04d", i)
+			runID := fmt.Sprintf("run-prune-%04d-a1", i)
+			state := "landed"
+			if i >= terminalCount {
+				state = "in-queue"
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', ?)`,
+				itemID, itemID, now.Unix(),
+			); err != nil {
+				return err
+			}
+			if state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, itemID); err != nil {
+					return err
+				}
+			}
+			work := pendingWork{
+				Decision: Decision{
+					ItemID: itemID,
+					LaneID: fmt.Sprintf("lane-%d", (i%5)+1),
+					RunRequest: &run.Request{
+						RunID:  runID,
+						ItemID: itemID,
+						LaneID: fmt.Sprintf("lane-%d", (i%5)+1),
+					},
+				},
+				BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+			}
+			if err := appendEffect(tx, dispatchStartedKind, runID, work, now); err != nil {
+				return err
+			}
+			if i < terminalCount {
+				if err := appendEffect(tx, examinationDoneKind, runID, map[string]bool{"done": true}, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	var snap1 *pendingHistoryState
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		snap1, err = readPendingHistoryState(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Must retain all 5 active open items + at most 10 most-recent terminal Done works.
+	if len(snap1.Works) != activeCount+10 || len(snap1.ByRun) != activeCount+10 {
+		t.Fatalf("after terminal prune: len(Works)=%d len(ByRun)=%d, want %d", len(snap1.Works), len(snap1.ByRun), activeCount+10)
+	}
+	for i := terminalCount; i < terminalCount+activeCount; i++ {
+		id := fmt.Sprintf("item-prune-%04d", i)
+		if w := snap1.Works[id]; w == nil || w.Done {
+			t.Fatalf("active open item %s missing or marked Done after prune", id)
+		}
+	}
+
+	// A gate.verdict delta on a run with no GateStall must share Works/ByRun/Segments/Discarded maps read-only.
+	activeRunID := fmt.Sprintf("run-prune-%04d-a1", terminalCount)
+	if err := rw.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{
+			Kind:       storelog.GateVerdictKind,
+			ObjectType: "run",
+			ObjectID:   &activeRunID,
+			Payload:    []byte(`{"result":"pass"}`),
+			At:         now.Add(time.Second),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var snap2 *pendingHistoryState
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		snap2, err = readPendingHistoryState(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !snap2.Judged[activeRunID] || snap1.Judged[activeRunID] {
+		t.Fatalf("COW delta did not isolate Judged: snap1=%v snap2=%v", snap1.Judged[activeRunID], snap2.Judged[activeRunID])
+	}
+	if reflect.ValueOf(snap1.Works).Pointer() != reflect.ValueOf(snap2.Works).Pointer() {
+		t.Fatalf("gate.verdict delta unnecessarily cloned Works map")
+	}
+	if reflect.ValueOf(snap1.ByRun).Pointer() != reflect.ValueOf(snap2.ByRun).Pointer() {
+		t.Fatalf("gate.verdict delta unnecessarily cloned ByRun map")
+	}
+	if reflect.ValueOf(snap1.Segments).Pointer() != reflect.ValueOf(snap2.Segments).Pointer() {
+		t.Fatalf("gate.verdict delta unnecessarily cloned Segments map")
+	}
 }

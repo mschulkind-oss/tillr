@@ -476,6 +476,17 @@ func readCommandNodeHoldCandidates(r *store.Reader, itemIDs []string) ([]string,
 	return out, nil
 }
 
+// ReadInputDecisionsForRuns loads the latest drain.inputs Decision for each
+// runID via events_by_object without scanning the full drain.inputs history.
+func ReadInputDecisionsForRuns(r *store.Reader, runIDs []string) (map[string]Decision, error) {
+	decisions := make(map[string]Decision, len(runIDs))
+	loaded := make(map[string]bool, len(runIDs))
+	if err := readInputDecisionsForRuns(r, runIDs, decisions, loaded); err != nil {
+		return nil, err
+	}
+	return decisions, nil
+}
+
 // readInputDecisionsForRuns batch-loads the latest drain.input_recorded Decision for
 // every runID in runIDs and marks all of them loaded so p.inputDecision never issues
 // per-run SQLite queries for open runs.

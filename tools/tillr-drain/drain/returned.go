@@ -135,7 +135,7 @@ func (l *Loop) readRepeatedLiveEnding(r *store.Reader, d Decision) (*secondFailu
 	if d.Returned == nil || d.Returned.Cause != RefusalLiveRun {
 		return nil, nil
 	}
-	history, err := readRunHistory(r)
+	history, err := readRunHistoryForItem(r, d.ItemID, d.Returned.RunID)
 	if err != nil {
 		return nil, err
 	}

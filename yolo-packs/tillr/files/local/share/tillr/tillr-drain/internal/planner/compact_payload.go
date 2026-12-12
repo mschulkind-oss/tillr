@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -27,9 +28,89 @@ const promptBlobMinBytes = 128
 // drain.inputs) so multi-hundred-KiB logs never bloat the events table.
 const maxInlineDetailBytes = 8 * 1024
 
+// promptBlobCacheMax caps the in-process prompt blob cache so long-lived drains
+// do not retain unbounded prompt strings across template revisions.
+const promptBlobCacheMax = 512
+
 // promptBlobCache caches content-addressed prompt text by SHA-256 hex digest.
 // Entries are immutable because keys are cryptographic hashes of the values.
-var promptBlobCache sync.Map // sha256 hex -> prompt string
+var (
+	promptBlobCache      sync.Map // sha256 hex -> prompt string
+	promptBlobCacheCount atomic.Int64
+)
+
+func storePromptBlobCache(digest, prompt string) {
+	if _, loaded := promptBlobCache.LoadOrStore(digest, prompt); loaded {
+		return
+	}
+	if promptBlobCacheCount.Add(1) > promptBlobCacheMax {
+		promptBlobCache.Range(func(k, _ any) bool {
+			if k != digest {
+				promptBlobCache.Delete(k)
+			}
+			return true
+		})
+		promptBlobCacheCount.Store(1)
+	}
+}
+
+// DehydrateWorkflowPrompts replaces inline stage prompts whose SHA-256 is already
+// stored in promptBlobCache (and thus in workflow_prompt_blobs) with PromptSHA256
+// references, returning a shallow-copied Workflow when modified so completed works
+// do not retain multi-KiB prompt strings in RAM while staying losslessly re-hydratable.
+func DehydrateWorkflowPrompts(w *flowgraph.Workflow) *flowgraph.Workflow {
+	if w == nil {
+		return nil
+	}
+	changed := false
+	for i := range w.Stages {
+		if len(w.Stages[i].Prompt) >= promptBlobMinBytes {
+			if _, ok := promptBlobCache.Load(promptSHA256Hex(w.Stages[i].Prompt)); ok {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		for _, g := range w.Groups {
+			if len(g.Stage.Prompt) >= promptBlobMinBytes {
+				if _, ok := promptBlobCache.Load(promptSHA256Hex(g.Stage.Prompt)); ok {
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	if !changed {
+		return w
+	}
+	cp := *w
+	cp.Stages = make([]flowgraph.WorkflowStage, len(w.Stages))
+	copy(cp.Stages, w.Stages)
+	for i := range cp.Stages {
+		if len(cp.Stages[i].Prompt) >= promptBlobMinBytes {
+			digest := promptSHA256Hex(cp.Stages[i].Prompt)
+			if _, ok := promptBlobCache.Load(digest); ok {
+				cp.Stages[i].PromptSHA256 = digest
+				cp.Stages[i].Prompt = ""
+			}
+		}
+	}
+	if len(w.Groups) > 0 {
+		cp.Groups = make(map[string]flowgraph.WorkflowGroup, len(w.Groups))
+		for k, g := range w.Groups {
+			if len(g.Stage.Prompt) >= promptBlobMinBytes {
+				digest := promptSHA256Hex(g.Stage.Prompt)
+				if _, ok := promptBlobCache.Load(digest); ok {
+					g.Stage.PromptSHA256 = digest
+					g.Stage.Prompt = ""
+				}
+			}
+			cp.Groups[k] = g
+		}
+	}
+	return &cp
+}
 
 func promptSHA256Hex(prompt string) string {
 	sum := sha256.Sum256([]byte(prompt))
@@ -92,7 +173,7 @@ func CompactWorkflowForStore(tx *store.Tx, w *flowgraph.Workflow) (*flowgraph.Wo
 			}
 			return false, err
 		}
-		promptBlobCache.Store(digest, s.Prompt)
+		storePromptBlobCache(digest, s.Prompt)
 		s.PromptSHA256 = digest
 		s.Prompt = ""
 		return true, nil
@@ -147,7 +228,7 @@ func HydrateWorkflow(r *store.Reader, w *flowgraph.Workflow) error {
 			}
 			return err
 		}
-		promptBlobCache.Store(s.PromptSHA256, prompt)
+		storePromptBlobCache(s.PromptSHA256, prompt)
 		s.Prompt = prompt
 		s.PromptSHA256 = ""
 		return nil
