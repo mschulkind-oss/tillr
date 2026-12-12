@@ -120,7 +120,8 @@ fi
 		t.Fatalf("no current-statemap-* link in %s", binCacheDir)
 	}
 
-	dead := []string{currentBase + ".tree.999999", currentBase + ".source.999999", currentBase + ".hash.999999"}
+	deadPID := deadPIDString(t)
+	dead := []string{currentBase + ".tree." + deadPID, currentBase + ".source." + deadPID, currentBase + ".hash." + deadPID}
 	freshForeign := currentBase + ".tree.999998"
 	live := currentBase + ".tree." + strconv.Itoa(os.Getpid())
 	staleTime := time.Now().Add(-2 * time.Minute)

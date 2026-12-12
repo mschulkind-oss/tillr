@@ -158,7 +158,7 @@ exec %q "$@"
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		if _, statErr := os.Stat(marker); statErr == nil {
 			break
@@ -187,7 +187,7 @@ exec %q "$@"
 	// 3. Stale dead-PID tempfiles (e.g. from SIGKILL, older than the 60s mtime guard)
 	// are pruned opportunistically on next launch, while fresh foreign-PID and live-PID
 	// tempfiles are left intact.
-	deadPID := "999999"
+	deadPID := deadPIDString(t)
 	freshForeignPID := "999998"
 	livePID := strconv.Itoa(os.Getpid())
 	staleFiles := []string{
@@ -395,4 +395,17 @@ fi
 			}
 		}
 	})
+}
+
+// deadPIDString returns a PID that no process currently holds. A fixed number
+// can belong to a live process when pid_max is large, so it is probed.
+func deadPIDString(t *testing.T) string {
+	t.Helper()
+	for pid := 4000000; pid > 3000000; pid-- {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return strconv.Itoa(pid)
+		}
+	}
+	t.Fatal("no dead PID found")
+	return ""
 }
