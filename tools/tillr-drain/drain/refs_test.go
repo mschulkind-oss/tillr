@@ -235,8 +235,8 @@ func TestDrainRetiresSetAsideResetBaseAfterClosure(t *testing.T) {
 	if refExists(t, p.f, ref+"-set-aside-base") {
 		t.Fatal("closed set-aside item's reset pointer remains after drain")
 	}
-	if got := runGit(t, p.f.root, "rev-parse", ref); got != p.head {
-		t.Fatalf("unlanded set-aside pin = %s, want %s", got, p.head)
+	if refExists(t, p.f, ref) {
+		t.Fatal("closed set-aside item's run pin remains after drain")
 	}
 }
 

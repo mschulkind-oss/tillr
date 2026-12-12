@@ -25,8 +25,10 @@ func (s *replayRetirementStager) Stage(ctx context.Context, spec drain.StageSpec
 }
 
 func TestConflictRepairReappliesWorkerHeadThenRegeneratesRetirement(t *testing.T) {
+	pinRecord := filepath.Join(t.TempDir(), "pinned-sha")
 	adapter := counting + `case "$TILLR_RUN_ID" in
  *-a2-n1)
+  git rev-parse "refs/tillr/runs/run-item-repair-a1-n1" > ` + pinRecord + `
   git show "refs/tillr/runs/run-item-repair-a1-n1^1:docs/work.md" > docs/work.md
   echo repaired > base.txt
   git add base.txt docs/work.md
@@ -62,7 +64,11 @@ esac
 		t.Fatalf("repair specs: %+v", stage.specs)
 	}
 	worktree := filepath.Join(f.laneRoot, "lane-1", "worktree")
-	pinned := git(t, worktree, "rev-parse", "refs/tillr/runs/"+stage.specs[0].RunID)
+	rawPin, err := os.ReadFile(pinRecord)
+	if err != nil {
+		t.Fatalf("reading pinned run sha recorded during repair: %v", err)
+	}
+	pinned := strings.TrimSpace(string(rawPin))
 	workerHead := git(t, worktree, "rev-parse", pinned+"^1")
 	if body := git(t, worktree, "show", workerHead+":docs/work.md"); !strings.Contains(body, "id=\"item-repair\"") {
 		t.Fatalf("worker head missing item block: %s", body)

@@ -3,6 +3,7 @@ package drain_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,17 +65,22 @@ esac
 // refused the fix as the worker editing its own item block. The block removal the loop
 // recorded for this item is not the worker's edit: the fix lands.
 func TestAConflictFixCarryingTheLoopsRetirementIsNotTheWorkersEdit(t *testing.T) {
-	result, stage, f := retiredConflictFixture(t, `  git show "refs/tillr/runs/$orig:docs/work.md" > docs/work.md`)
+	pinRecord := filepath.Join(t.TempDir(), "pinned-sha")
+	result, stage, f := retiredConflictFixture(t, `  git rev-parse "refs/tillr/runs/$orig" > `+pinRecord+`
+  git show "refs/tillr/runs/$orig:docs/work.md" > docs/work.md`)
 	if result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("the fix that carried the loop's retirement was refused: %+v", result)
 	}
 	if len(stage.specs) != 2 || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {
 		t.Fatalf("repair specs: %+v", stage.specs)
 	}
+	rawPin, err := os.ReadFile(pinRecord)
+	if err != nil || strings.TrimSpace(string(rawPin)) == "" {
+		t.Fatalf("missing pinned run ref during repair: %q (%v)", rawPin, err)
+	}
 	worktree := filepath.Join(f.laneRoot, "lane-1", "worktree")
-	pinned := git(t, worktree, "rev-parse", "refs/tillr/runs/"+stage.specs[0].RunID)
-	if pinned == "" {
-		t.Fatal("missing pinned run ref")
+	if out, err := exec.Command("git", "-C", worktree, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+stage.specs[0].RunID).CombinedOutput(); err == nil {
+		t.Fatalf("finished item's run pin was not swept after landing: %s", out)
 	}
 }
 

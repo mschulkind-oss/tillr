@@ -356,13 +356,19 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		return err
 	}
 	// A timed-out or interrupted worker can leave an in-progress merge, rebase,
-	// cherry-pick, or revert, or unmerged (UU) index entries. Abort any in-progress
-	// operation and reset remaining unmerged index entries (preserving working-tree
-	// files) before snapshotting so preservation never wedges in preserve-incomplete.
+	// cherry-pick, or revert with unmerged (UU) index entries. Abort any in-progress
+	// operation only when unmerged entries exist (preserving a clean mid-rebase
+	// checkout whose worker already resolved and staged edits so SnapshotWork and
+	// resetForkWork can pin them), then reset any remaining unmerged index entries
+	// before snapshotting so preservation never wedges in preserve-incomplete.
 	if !exists {
-		h.AbortInProgress(ctx, target)
-		if err := h.resetUnmergedIndex(ctx, target); err != nil {
+		if hasUnmerged, err := h.hasUnmergedIndex(ctx, target); err != nil {
 			return err
+		} else if hasUnmerged {
+			h.AbortInProgress(ctx, target)
+			if err := h.resetUnmergedIndex(ctx, target); err != nil {
+				return err
+			}
 		}
 	}
 	base = h.WorkStartBase(ctx, lane, runID, target, base)
@@ -806,6 +812,14 @@ func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapsh
 	}
 	snapshot.IndexTree = strings.TrimSpace(tree)
 	return nil
+}
+
+func (h RepoHost) hasUnmergedIndex(ctx context.Context, target string) (bool, error) {
+	listed, err := h.git(ctx, target, "ls-files", "-u", "-z")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(listed) != "", nil
 }
 
 // resetUnmergedIndex resets any unmerged index entries to HEAD without modifying
