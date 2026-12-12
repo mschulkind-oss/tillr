@@ -355,13 +355,11 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 	const (
 		maxIndexBusyRetries    = 6
 		maxTrunkChangedRetries = 20
-		maxOwnerChangedRetries = 10
 	)
 	decided := landing
 	busyPause := 25 * time.Millisecond
 	indexBusyAttempts := 0
 	trunkChangedAttempts := 0
-	ownerChangedAttempts := 0
 	// changedAt is the readings of the prediction whose install answered that the owner changed
 	// a path. The next prediction must read something differently; when it reads the same, the
 	// owner changed nothing and the install itself is at fault, so the landing ends as a failed
@@ -422,10 +420,8 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 			continue
 		}
 		if errors.Is(err, ErrOwnerChanged) {
-			ownerChangedAttempts++
-			if ownerChangedAttempts >= maxOwnerChangedRetries {
-				return t.settleOwner(ctx, s, prepared, req, pub, landing, fmt.Errorf("%w: owner content changed %d times during landing; aborting retry loop", err, ownerChangedAttempts))
-			}
+			// No count bounds this loop: each save is the owner's, and a retry that reads
+			// what the last one read ends the landing above (changedAt).
 			landing = decided
 			changedAt = ""
 			if plan := prepared.ownerPlan(); plan != nil {
