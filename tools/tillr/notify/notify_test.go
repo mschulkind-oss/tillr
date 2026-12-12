@@ -106,7 +106,7 @@ func TestSocketPathCanonicalizesStoreAndRespectsRuntimeDir(t *testing.T) {
 
 func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("TILLR_NOTIFY_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", filepath.Join(shortNotifyDir(t), "n"))
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	sockPath, err := SocketPath(storePath)
 	if err != nil {
@@ -260,7 +260,7 @@ func TestSubscriberQueueExact256BoundaryAndResync(t *testing.T) {
 
 func TestServeWireProtocolSingleInstancePermissionsAndIdleExit(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("TILLR_NOTIFY_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", filepath.Join(shortNotifyDir(t), "n"))
 	storePath := filepath.Join(t.TempDir(), "state.db")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -399,7 +399,7 @@ func TestServeWireProtocolSingleInstancePermissionsAndIdleExit(t *testing.T) {
 
 func TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("TILLR_NOTIFY_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", filepath.Join(shortNotifyDir(t), "n"))
 	storePath := filepath.Join(t.TempDir(), "state.db")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -514,12 +514,23 @@ func TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber(t *
 
 func shortNotifyDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tn-*")
-	if err != nil {
-		t.Fatal(err)
+	// A Unix socket path holds at most 108 bytes, so try short roots only; /tmp
+	// may be denied by a sandbox, so fall back to the others.
+	var last error
+	for _, root := range []string{"/tmp", "/dev/shm", os.TempDir()} {
+		if len(root) > 40 {
+			continue
+		}
+		dir, err := os.MkdirTemp(root, "tn-*")
+		if err != nil {
+			last = err
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	t.Fatalf("no writable short directory for a socket: %v", last)
+	return ""
 }
 
 func TestSocketPathPrefersTillrNotifyDir(t *testing.T) {
