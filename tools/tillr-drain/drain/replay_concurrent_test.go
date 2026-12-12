@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 )
 
 // Two concurrent base replays of the same commit must each get their own
@@ -71,7 +73,11 @@ PY`)
 		Root:          root,
 		LaneRoot:      laneRoot,
 		ReplayProgram: program + " {only}",
-		ChildEnv:      []string{EphemeralDirEnv + "=" + ephemeralDir},
+		ChildEnv: []string{
+			EphemeralDirEnv + "=" + ephemeralDir,
+			detachedpool.Tier1MinFreeBytesEnv + "=1",
+			detachedpool.Tier1MinFreePctEnv + "=1",
+		},
 	}
 	t.Cleanup(steps.CloseReplayPool)
 

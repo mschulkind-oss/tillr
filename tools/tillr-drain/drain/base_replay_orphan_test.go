@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -190,6 +191,8 @@ exec sleep 60
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOrphanedBaseReplaySubprocessHelper$")
 	cmd.Env = append(os.Environ(),
 		EphemeralDirEnv+"="+ephemeralDir,
+		detachedpool.Tier1MinFreeBytesEnv+"=1",
+		detachedpool.Tier1MinFreePctEnv+"=1",
 		"TILLR_ORPHAN_REPLAY_HELPER=1",
 		"TILLR_ORPHAN_MODE=default",
 		"TILLR_ORPHAN_ROOT="+root,
@@ -340,6 +343,8 @@ func TestSlowReplay(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOrphanedBaseReplaySubprocessHelper$")
 	cmd.Env = append(os.Environ(),
 		EphemeralDirEnv+"="+ephemeralDir,
+		detachedpool.Tier1MinFreeBytesEnv+"=1",
+		detachedpool.Tier1MinFreePctEnv+"=1",
 		"TILLR_ORPHAN_REPLAY_HELPER=1",
 		"TILLR_ORPHAN_MODE=go",
 		"TILLR_ORPHAN_ROOT="+root,
@@ -454,7 +459,11 @@ while [ ! -f %q ]; do sleep 0.05; done
 		Root:          root,
 		LaneRoot:      laneRoot,
 		ReplayProgram: prog,
-		ChildEnv:      []string{EphemeralDirEnv + "=" + ephemeralDir},
+		ChildEnv: []string{
+			EphemeralDirEnv + "=" + ephemeralDir,
+			detachedpool.Tier1MinFreeBytesEnv + "=1",
+			detachedpool.Tier1MinFreePctEnv + "=1",
+		},
 	}
 	t.Cleanup(steps.CloseReplayPool)
 	loop := &Loop{

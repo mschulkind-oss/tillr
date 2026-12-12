@@ -166,8 +166,14 @@ func TestPoolWarmReuseZeroSecondWorktreeAddAndCleanReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("worktree list: %v", err)
 	}
-	if strings.Contains(string(out), "slot-") {
-		t.Fatalf("Close left registered worktrees:\n%s", out)
+	var worktreePaths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			worktreePaths = append(worktreePaths, path)
+		}
+	}
+	if len(worktreePaths) != 1 {
+		t.Fatalf("Close left registered worktrees (%d):\n%s", len(worktreePaths), out)
 	}
 }
 

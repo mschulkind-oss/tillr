@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// A rolling run judges a detached worktree of the tip, never the trunk's own checkout: a
-// landing may move the trunk while the run is in flight, and a run that read s.Root would
-// judge a tree something else rewrote. The worktree is removed when the run ends, so the
-// next run starts from a clean checkout of the tip it was asked about.
+// A rolling run judges a detached worktree of the tip from the shared detached
+// worktree pool, never the trunk's own checkout: a landing may move the trunk
+// while the run is in flight, and a run that read s.Root would judge a tree
+// something else rewrote. Closing the pool prunes the warm worktree cleanly.
 func TestARollingRunJudgesADetachedWorktreeOfTheTip(t *testing.T) {
 	root := scratchUnderDurable(t)
 	runGit(t, root, "init", "-q", "-b", "main")
@@ -33,6 +34,7 @@ func TestARollingRunJudgesADetachedWorktreeOfTheTip(t *testing.T) {
 		Root: root, LaneRoot: laneRoot,
 		RollingProgram: executable(t, "pwd > "+record),
 	}
+	t.Cleanup(steps.CloseReplayPool)
 	out, err := steps.Rolling(context.Background(), "", tip)
 	if err != nil {
 		t.Fatalf("the rolling run failed: %v", err)
@@ -45,15 +47,17 @@ func TestARollingRunJudgesADetachedWorktreeOfTheTip(t *testing.T) {
 		t.Fatalf("reading the run's working directory failed: %v", err)
 	}
 	got := strings.TrimSpace(string(raw))
-	want := filepath.Join(laneRoot, ".rolling", "worktree")
-	if got != want {
-		t.Fatalf("the rolling run ran in %q, want the detached worktree %q", got, want)
-	}
 	if got == root {
 		t.Fatal("the rolling run ran in the trunk's own checkout")
 	}
-	if _, err := os.Stat(want); !os.IsNotExist(err) {
-		t.Fatalf("the rolling worktree was not removed: %v", err)
+	tier1Parent := steps.ReplayWorktreeRoot()
+	tier2Parent := filepath.Join(laneRoot, detachedpool.FallbackScratchSubdir)
+	if parent := filepath.Dir(got); parent != tier1Parent && parent != tier2Parent {
+		t.Fatalf("the rolling run ran in %q, want a detached pool worktree under %q or %q", got, tier1Parent, tier2Parent)
+	}
+	steps.CloseReplayPool()
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Fatalf("the rolling worktree was not removed on CloseReplayPool: %v", err)
 	}
 }
 
