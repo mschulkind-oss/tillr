@@ -199,7 +199,9 @@ func completedPlanningTransactions(out string) int {
 		if !strings.Contains(line, "phase=end") {
 			continue
 		}
-		if strings.Contains(line, "(*Loop).passPlansMode.func1") {
+		if strings.Contains(line, "(*Loop).passPlansMode.func1") ||
+			strings.Contains(line, "(*Loop).passPlansModeWithHousekeeping.func1") ||
+			strings.Contains(line, "RecordSlotIdle") {
 			count++
 		} else if strings.Contains(line, "RecordLoopPass") {
 			// Pure ReadTx passes (Slice 6) do not emit WriteTx traces in passPlansMode;

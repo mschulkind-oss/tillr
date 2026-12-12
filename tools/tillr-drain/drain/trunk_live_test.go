@@ -36,9 +36,29 @@ func TestRewriteHoldsLandingButLiveRunFinishes(t *testing.T) {
 	steps := &historyLiveSteps{dirtyPathSteps: dirtyPathSteps{t: t, root: f.root, store: f.storePath}, started: make(chan struct{}), release: make(chan struct{})}
 	l.cfg.Steps = steps
 	base := runGit(t, f.root, "rev-parse", "HEAD")
+	// Start item-b as a live run BEFORE trunk is rewritten (TILLR-125 holds new
+	// dispatches pre-stage while trunk is rewritten, but must let already-live
+	// runs finish while holding candidate landings).
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-a'`)
+		return err
+	})
+	var result LoopResult
+	if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
+		t.Fatalf("initial dispatch pass: %s / %v", stop, err)
+	}
+	select {
+	case <-steps.started:
+	case <-time.After(hangGuard):
+		t.Fatal("sibling did not start before rewrite")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='in-queue' WHERE item_id='item-a'`)
+		return err
+	})
 	candidate := historyCandidate(t, f, l, base)
-	// Hold the candidate gate while the sibling run starts. Observe a newer tip
-	// before the reset, otherwise a reset to an already observed base is not a rewrite.
+	// Observe a newer tip before the reset, otherwise a reset to an already observed
+	// base is not a rewrite.
 	writeForkFile(t, filepath.Join(f.root, "owner.txt"), "owner\n")
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "owner")
@@ -46,14 +66,8 @@ func TestRewriteHoldsLandingButLiveRunFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, f.root, "reset", "--hard", base)
-	var result LoopResult
 	if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
 		t.Fatalf("rewrite stopped pass: %s / %v", stop, err)
-	}
-	select {
-	case <-steps.started:
-	case <-time.After(hangGuard):
-		t.Fatal("rewrite prevented sibling dispatch")
 	}
 	// Complete the examination, but leave the run waiting on its own release.
 	for l.active[candidate.RunID] {
