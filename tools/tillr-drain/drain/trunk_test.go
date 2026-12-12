@@ -292,10 +292,17 @@ func TestOrdinaryItemsDispatchWhileTrunkFixerOpen(t *testing.T) {
 
 	// Simulate the fixer actively running on an express lane while ordinary items
 	// remain queued: ordinary items still dispatch onto available ordinary lanes.
+	fixerRunID := "run-" + fixer + "-a1"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, 'desk-trunk-fixer', 'fixture', 'running', ?, 0)`, "run-"+fixer+"-a1", fixer, l.cfg.Now().UnixMilli())
+		nowMS := l.cfg.Now().UnixMilli()
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, 'desk-trunk-fixer', 'fixture', 'running', ?, 0)`, fixerRunID, fixer, nowMS); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, run_id, leased_until) VALUES('desk-trunk-fixer', 'running', ?, ?)`, fixerRunID, nowMS+int64(time.Hour/time.Millisecond))
 		return err
 	})
+	l.active[fixerRunID] = true
+	defer delete(l.active, fixerRunID)
 	for _, id := range []string{"item-declared", "item-spare"} {
 		d := planFor(t, l, id)
 		if d.Action != ActionDispatch {

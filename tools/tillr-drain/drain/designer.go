@@ -311,6 +311,13 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 		return laneOutcome{err: err}
 	}
 	l.reportf("loop: resume-failed %s (%s) on %s\n", rec.RunID, sessionID, old.LaneID)
+	if l.laneWorktreeMissing(old.LaneID) {
+		settled, err := l.settleMissingWorktreePreservation(ctx, old.LaneID, rec.RunID, "lane worktree missing at resume-failed settlement")
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, old.LaneID, rec.RunID, "", l.settleBase(old.LaneID, mainSHA), settled.Reason)}
+	}
 	return laneOutcome{stop: l.abandon(ctx, old.LaneID, rec.RunID, l.headOf(ctx, old.LaneID), "resume failed")}
 }
 

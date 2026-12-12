@@ -118,6 +118,15 @@ func (l *Loop) absorbRoutineDivergence(ctx context.Context, s *store.Store, lost
 	if err != nil || !ok || base == "" || base == tip {
 		return false, err
 	}
+	// A same-tree rewrite rejected by IdentityRewrite (for example an edited commit
+	// message on an empty commit) is a genuine history rewrite, not routine divergence.
+	if len(a.Pairs) == 0 {
+		lostTree, lErr := rawGit(ctx, l.cfg.Root, nil, "rev-parse", lost+"^{tree}")
+		tipTree, tErr := rawGit(ctx, l.cfg.Root, nil, "rev-parse", tip+"^{tree}")
+		if lErr == nil && tErr == nil && strings.TrimSpace(lostTree) != "" && strings.TrimSpace(lostTree) == strings.TrimSpace(tipTree) {
+			return false, nil
+		}
+	}
 	landed := map[string]bool{}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var hasLandings bool
