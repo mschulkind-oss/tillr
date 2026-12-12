@@ -265,6 +265,14 @@ func TestTestEnvLintDeclFastPathAndFallback(t *testing.T) {
 		t.Fatalf("expected fast-path pass without repo-gate, got %d: out=%s err=%s", code, out, errOut)
 	}
 
+	// A test that imports "os" but only calls t.Setenv/t.Chdir cannot hold a raw os call,
+	// so it must also pass without building or running repo-gate.
+	writeRepoTestFile(t, f.repo, "pkg/tsetenv_test.go", "package pkg\nimport (\n\t\"os\"\n\t\"testing\"\n)\nfunc TestT(t *testing.T) {\n\t_ = os.Getenv(\"A\")\n\tt.Setenv(\"A\", \"1\")\n\tt.Chdir(\".\")\n}\n")
+	head = f.commit()
+	if code, out, errOut := runIsolated(f.repo, base, head); code != 0 {
+		t.Fatalf("expected fast-path pass for t.Setenv with os import, got %d: out=%s err=%s", code, out, errOut)
+	}
+
 	// Invalid args must return exit code 4.
 	if code, _, _ := runIsolated(f.repo, base, "-bad"); code != 4 {
 		t.Fatalf("expected exit 4 on invalid rev, got %d", code)
