@@ -609,6 +609,37 @@ func TestAlertTriageRepeatFloodEscalation(t *testing.T) {
 	}
 }
 
+func TestAlertTriageBriefIncludesEvidenceBundleContext(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1")
+	rules := triageTestRules()
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-evidence", triageTestBaseNow.Add(time.Second))
+	l := setupTriageLoop(t, f, &triageSteps{}, rules)
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+	var ep watch.EligibleTriageEpisode
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		eps, err := watch.ReadEligibleTriageEpisodes(rd, map[string]bool{"triage-test-rule": true})
+		if err == nil && len(eps) == 1 {
+			ep = eps[0]
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.stageTriageBrief(context.Background(), s, ep, "triage-ev", "run-ev-1", "pi-scout", 30000, l.cfg.Policy); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.laneRoot, "triage-ev", "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Alert Evidence Bundle", "### Episode", ep.AlertID, "Recent events", "ops:open-defects", "repo:build-contract", "before any store or log CLI probing"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("triage brief missing %q", want)
+		}
+	}
+}
+
 func TestAlertTriageBriefRendersAndPassesPreflight(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-1")
 	rules := triageTestRules()

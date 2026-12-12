@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"os"
 	"path"
 	"path/filepath"
@@ -276,6 +277,9 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 	}
 	b.WriteString("\n## Scope and boundaries\n\nRead only: change no file in the target, create no commits, do not run tests or diagnose, do not search past sessions, and never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`, `.tillr/loop/`, or `.tillr/lanes/`) — all needed item context is already in this brief; inspect only repository source files. Write only the declared output file in the output directory above.\n\n")
 	b.WriteString("## Seats\n\nThis step runs on the `classify` seat (read-only).\n\n")
+	if s.Root != "" {
+		b.WriteString(contextdag.ClassifyContextSection(context.Background(), s.Root, v["BASE_SHA"]))
+	}
 	b.WriteString("## Settled decisions\n\nNone.\n\n")
 	fmt.Fprintf(&b, "## Facts carried\n\n%s\n\n", strings.TrimSpace(facts))
 	b.WriteString("## Method\n\nRead the item's words, decide the `write_paths` (inspecting only the repository paths needed to list them — never search `.tillr/`), and do not run tests or diagnose. Keep classification bounded within the seat's turn cap: write the `delivery` JSON file and finish promptly.\n\n")

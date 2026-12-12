@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1182,6 +1183,9 @@ func (l *Loop) stageTriageBrief(
 	)
 
 	timeoutText := wallWords(timeoutMS)
+	evidence := contextdag.BuildAlertEvidenceBundle(ctx, contextdag.AlertEvidenceInput{
+		RepoRoot: repoRoot, StorePath: storePath, AlertID: ep.AlertID, EpisodeMetadata: epMeta,
+	})
 
 	replacements := []string{
 		"{{ALERT_ID}}", ep.AlertID,
@@ -1200,6 +1204,7 @@ func (l *Loop) stageTriageBrief(
 		"{{CORRELATION_CONTEXT}}", corrCtx,
 	}
 	rendered := strings.NewReplacer(replacements...).Replace(string(rawTmpl))
+	rendered += "\n" + evidence
 
 	braceCount := strconv.Itoa(braceLiteralCount(rendered)) + "\n"
 	endingCap := run.EndingFooter + "\n"

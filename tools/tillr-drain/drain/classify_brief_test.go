@@ -2,11 +2,14 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -61,6 +64,11 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 				t.Fatal(err)
 			}
 			brief := string(raw)
+			for _, want := range []string{"## Precomputed context", "repo:build-contract", "tool-free", `"outcome": "no-decision"`} {
+				if !strings.Contains(brief, want) {
+					t.Fatalf("classify brief missing precomputed context marker %q:\n%s", want, brief)
+				}
+			}
 			if !strings.Contains(brief, "Classify delivery") {
 				t.Fatalf("classify brief missing classify task:\n%s", brief)
 			}
@@ -224,6 +232,27 @@ func TestSingleJobRequestWorkBriefContainsClassifyReport(t *testing.T) {
 	} {
 		if !strings.Contains(workBriefs[0], want) {
 			t.Fatalf("work brief missing classify report line %q:\n%s", want, workBriefs[0])
+		}
+	}
+}
+
+func TestClassifyNoDecisionOutcome(t *testing.T) {
+	f, _ := generatedFixture(t)
+	section := contextdag.ClassifyContextSection(context.Background(), f.root, "deadbeef")
+	if !strings.Contains(section, contextdag.NoDecisionOutcome) {
+		t.Fatalf("classify context section lacks the no-decision bail-out:\n%s", section)
+	}
+	for _, outcome := range []string{"no-decision", " No-Decision ", "needs-more-context"} {
+		path := filepath.Join(t.TempDir(), "delivery.json")
+		body := `{"outcome": "` + outcome + `", "reason": "cross-package ambiguity"}`
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d, err := classifyDelivery(f.root, []nodeArtifact{{Name: "delivery", Type: "json", Location: path}}, false)
+		var parseErr deliveryParseError
+		var nd *boundary.NoDecisionError
+		if d != nil || !errors.As(err, &parseErr) || !errors.As(err, &nd) || nd.Reason != "cross-package ambiguity" {
+			t.Fatalf("outcome %q: want no-decision parse refusal, got %v, %v", outcome, d, err)
 		}
 	}
 }

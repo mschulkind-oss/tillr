@@ -55,6 +55,28 @@ type DeliveryParseError struct{ Err error }
 func (e DeliveryParseError) Error() string { return e.Err.Error() }
 func (e DeliveryParseError) Unwrap() error { return e.Err }
 
+// NoDecisionError is a classify seat's explicit bail-out: the precomputed context left
+// cross-package ambiguity, so the seat declined to guess. The drain refuses the output at the
+// plan-output step so the item re-plans with expanded context rather than a guessed delivery.
+type NoDecisionError struct{ Reason string }
+
+func (e *NoDecisionError) Error() string {
+	msg := "classify returned no-decision: delivery left unsettled by the precomputed context"
+	if r := strings.TrimSpace(e.Reason); r != "" {
+		msg += " (" + r + ")"
+	}
+	return msg + "; expand targeted context or fall back to the plan seat"
+}
+
+// IsNoDecision reports whether a classify outcome is the explicit "no-decision" bail-out.
+func IsNoDecision(outcome string) bool {
+	switch strings.ToLower(strings.TrimSpace(outcome)) {
+	case "no-decision", "needs-more-context":
+		return true
+	}
+	return false
+}
+
 type DeliveryArtifact struct {
 	Name     string
 	Type     string
@@ -83,6 +105,13 @@ func ClassifyDeliveryAnswer(root string, artifacts []DeliveryArtifact, quickWay,
 		raw, err := os.ReadFile(a.Location)
 		if err != nil {
 			return nil, err
+		}
+		var probe struct {
+			Outcome string `json:"outcome"`
+			Reason  string `json:"reason"`
+		}
+		if json.Unmarshal(raw, &probe) == nil && IsNoDecision(probe.Outcome) {
+			return nil, DeliveryParseError{&NoDecisionError{Reason: probe.Reason}}
 		}
 		var d DeliveryDecision
 		dec := json.NewDecoder(strings.NewReader(string(raw)))
