@@ -533,7 +533,7 @@ func wrapGitLog(t *testing.T) (logPath string, gitEnv []string) {
 	logPath = filepath.Join(dir, "git.log")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nexec %q \"$@\"\n", logPath, realGit)
 	bin := filepath.Join(dir, "git")
-	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+	if err := writeForkSafe(bin, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	return logPath, []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}

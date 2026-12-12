@@ -3016,7 +3016,7 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			}
 			active := make(map[string]bool, len(works))
 			for id, w := range works {
-				if w != nil && !w.Done && !w.Orphaned {
+				if w != nil && !w.Done && (!w.Orphaned || w.Decision.Workflow != nil) {
 					active[id] = true
 				}
 			}
@@ -3216,9 +3216,15 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 		}
 		// The examination's own lease — the claim's, with no expiry — is released in the
 		// write that records the examination, so no path can record it examined and leave
-		// its lane leased. A run's own lease (with an expiry) is the run face's to release.
+		// its lane leased. A run's own lease (with an expiry) is the run face's to release,
+		// unless the run never entered the run face (no runs row exists — e.g. an evaluator
+		// node short-circuited before launching verify).
 		if !releaseFailed {
-			if released, err := run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, true, at); err != nil {
+			var hasRunRow bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id = ?)`, d.RunRequest.RunID).Scan(&hasRunRow); err != nil {
+				return err
+			}
+			if released, err := run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, hasRunRow, at); err != nil {
 				return err
 			} else if released {
 				if err := appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseExamined}, at); err != nil {

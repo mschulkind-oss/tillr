@@ -77,6 +77,10 @@ type State struct {
 	SyncMu  sync.Mutex
 	TrunkMu sync.Mutex
 	GCMu    sync.Mutex
+	// LandSettleMu keeps background document sync (runSyncStep) from mutating
+	// item criteria or state between a trunk landing commit (Steps.Land) and
+	// completeItem/recordLandedJudge settling that candidate's verdict and state.
+	LandSettleMu sync.RWMutex
 
 	cacheMu      sync.RWMutex
 	trunkCache   TrunkCache

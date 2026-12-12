@@ -107,9 +107,10 @@ func TestARelaunchedJailsEndedRunIsRecoveredByTheNewLoop(t *testing.T) {
 	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
 	runGit(t, f.root, "commit", "-qm", "unbounded single-worker workflow")
 	p := mustPlan(t, l)[0]
-	if p.decision.RunRequest.TimeoutMS != 0 {
-		t.Fatal("test must use an unbounded run")
-	}
+	// The planner now assigns a finite default wall timeout; clear TimeoutMS on the
+	// claim request to simulate a pre-existing unbounded lease (leased_until IS NULL)
+	// left behind by a relaunched jail.
+	p.decision.RunRequest.TimeoutMS = 0
 	owner := relaunchedJailClaim(t, f, l, p)
 	recordSession(t, f, owner, true)
 	runStreams(t, f, p.decision.RunRequest.RunID)

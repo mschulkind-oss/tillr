@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -132,7 +133,14 @@ func (s *zeroOQTransitionSteps) Land(ctx context.Context, c Candidate) (LandOutc
 	runGit(s.t, s.f.root, "commit", "-qm", "land candidate "+c.ItemID)
 	tip := runGit(s.t, s.f.root, "rev-parse", "HEAD")
 	fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
-		return recordFixtureLanding(tx, c.ItemID, c.RunID, tip, 1)
+		if err := appendEffect(tx, land.LandingKind, c.RunID, map[string]string{"item_id": c.ItemID, "result": "landed"}, time.Now()); err != nil {
+			return err
+		}
+		var seq int
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+			return err
+		}
+		return recordFixtureLanding(tx, c.ItemID, c.RunID, tip, seq)
 	})
 	return LandOutcome{Result: LandLanded, TrunkAfter: tip}, nil
 }

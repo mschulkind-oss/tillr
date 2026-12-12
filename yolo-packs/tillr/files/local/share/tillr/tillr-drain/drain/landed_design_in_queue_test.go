@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -94,6 +95,11 @@ func TestLandedDesignRunInQueueDoesNotRaiseCandidateRecordMismatch(t *testing.T)
 			return err
 		}
 		if err := appendEffect(tx, candidateGatedKind, runID, cand, l.cfg.Now()); err != nil {
+			return err
+		}
+		// Simulate the worker having exited and the candidate holding a retained
+		// examination lease (leased_until = NULL) rather than an active worker lease.
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, runID, laneID); err != nil {
 			return err
 		}
 		return recordFixtureLanding(tx, designID, runID, squashedTrunk, 1)

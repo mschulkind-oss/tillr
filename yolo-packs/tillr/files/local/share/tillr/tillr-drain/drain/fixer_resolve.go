@@ -525,10 +525,15 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 	if greenSHA == "" && tipSHA == "" {
 		return nil
 	}
+	proofs, err := readCheckProofs(ctx, l.cfg.Root)
+	if err != nil {
+		return err
+	}
 
 	type queuedFixer struct {
 		id   string
 		text string
+		seen int64
 	}
 	var (
 		queued        []queuedFixer
@@ -574,6 +579,13 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		if len(queued) == 0 {
 			return nil
 		}
+		for i := range queued {
+			var seen sql.NullInt64
+			if err := r.QueryRow(`SELECT MAX(ts) FROM events WHERE object_id=? AND kind IN (?, ?)`, queued[i].id, item.AddKind, FixerAttachedKind).Scan(&seen); err != nil {
+				return err
+			}
+			queued[i].seen = seen.Int64
+		}
 		th, err := readTrunkHistory(r)
 		if err != nil {
 			return err
@@ -606,6 +618,23 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		}
 	}
 
+	commitHasUncoveredProof := func(commit string, checks []string, seen int64) bool {
+		if commit == "" {
+			return false
+		}
+		hasProof := false
+		for _, proof := range proofs {
+			if proof.Commit != commit {
+				continue
+			}
+			hasProof = true
+			if proof.Passed(checks, seen) {
+				return false
+			}
+		}
+		return hasProof
+	}
+
 	type staleCancel struct {
 		id     string
 		commit string
@@ -629,7 +658,8 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		if red == "" {
 			continue
 		}
-		if greenSHA != "" && greenSHA != red {
+		checks := provableChecks(fixerChecks(q.text))
+		if greenSHA != "" && greenSHA != red && !commitHasUncoveredProof(greenSHA, checks, q.seen) {
 			past, err := proofPastRed(ctx, l.cfg.Root, lost, red, greenSHA)
 			if err != nil {
 				return err
@@ -649,7 +679,7 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 				}
 			}
 		}
-		if tipSHA != "" && tipSHA != red && !tipFailed && lost == "" {
+		if tipSHA != "" && tipSHA != red && !tipFailed && lost == "" && !commitHasUncoveredProof(tipSHA, checks, q.seen) {
 			if tipProved {
 				past, err := proofPastRed(ctx, l.cfg.Root, lost, red, tipSHA)
 				if err != nil {

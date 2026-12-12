@@ -530,7 +530,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 		}
 		routes := p.routes(t, "item-a")
 		last := routes[len(routes)-1]
-		if last.Action != postgatereview.ActionOwnerStop || len(last.Repeats) != 1 || !strings.Contains(last.WriterResponse, "keep the TODO") || !strings.Contains(last.Objection, "no-todo") {
+		if last.Action != postgatereview.ActionOwnerStop || len(last.Repeats) == 0 || !strings.Contains(last.WriterResponse, "keep the TODO") || !strings.Contains(last.Objection, "no-todo") {
 			t.Fatalf("last route = %+v, want an owner stop keeping objection and response", last)
 		}
 		var state, waiting string
@@ -794,7 +794,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 		}
 	})
 
-	t.Run("prose-only design-doc-tradeoffs caps at 1 repair round and degrades on landed doc in build phase", func(t *testing.T) {
+	t.Run("prose-only design-doc-tradeoffs stops for owner on repeat and degrades on landed doc in build phase", func(t *testing.T) {
 		tradeoffsBook := reviewrules.Rulebook{
 			ID:          reviewrules.DesignDocumentStyleID,
 			Include:     []string{"docs/**/*.md"},
@@ -809,7 +809,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 			return `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"design-doc-tradeoffs","rule_quote":"names what it rejected beside what it chose","file":"` + file + `","place":"` + place + `","line_quote":"` + line + `","why":"missing rejected alternative"}]}`
 		}
 
-		t.Run("brand-new design doc allows 1 repair round then degrades repeat to advisory", func(t *testing.T) {
+		t.Run("brand-new design doc allows 1 repair round then stops for owner on repeat", func(t *testing.T) {
 			p := newPGFixture(t, "design-spin")
 			p.l.cfg.reviewBooks = []reviewrules.Rulebook{tradeoffsBook}
 			doc := "docs/design/spin.md"
@@ -829,7 +829,8 @@ func TestPostGateReviewRouting(t *testing.T) {
 				t.Fatalf("attempt 1 postGateReview = %v, %v; want return for 1st repair round", advance, err)
 			}
 
-			// Attempt 2: compliance complains about a different section under the same prose rule.
+			// Attempt 2: compliance complains about a different section under the same rule
+			// and file; repeated (policy, heading, file) stops for the owner without a round cap.
 			head2 := p.commit(t, "add rejected alternative in section 2", map[string]string{
 				doc: "---\nstage: DESIGN\n---\n# Spin\n\n## Section 2\nWe choose A and reject Z.\n\n## Section 4\nWe choose B.\n",
 			})
@@ -837,12 +838,15 @@ func TestPostGateReviewRouting(t *testing.T) {
 			c2 := p.candidate("design-spin", "run-design-spin-2", p.base, head2)
 			c2.Kind = "design"
 			advance, err = p.l.postGateReview(ctx, c2, &LoopResult{})
-			if err != nil || !advance {
-				t.Fatalf("attempt 2 postGateReview = %v, %v; want advance with advisory", advance, err)
+			if err != nil || advance {
+				t.Fatalf("attempt 2 postGateReview = %v, %v; want owner stop", advance, err)
 			}
 			routes := p.routes(t, "design-spin")
-			if len(routes) != 2 || routes[0].Action != postgatereview.ActionReturn || routes[1].Action != postgatereview.ActionAdvance || len(routes[1].Advisory) != 1 {
-				t.Fatalf("routes = %+v, want [return, advance+1 advisory]", routes)
+			if len(routes) != 2 || routes[0].Action != postgatereview.ActionReturn || routes[1].Action != postgatereview.ActionOwnerStop || len(routes[1].Repeats) != 1 || len(routes[1].Advisory) != 0 {
+				t.Fatalf("routes = %+v, want [return, owner-stop+1 repeat]", routes)
+			}
+			if p.refusal(t, "design-spin", ReasonJudgeBlocked) == "" {
+				t.Fatal("repeat owner stop recorded no judge-blocked hold")
 			}
 		})
 

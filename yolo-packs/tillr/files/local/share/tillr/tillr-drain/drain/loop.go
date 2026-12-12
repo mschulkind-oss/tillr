@@ -6128,6 +6128,15 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}
 	landStart := time.Now()
 	finishPreLand()
+	l.actors.LandSettleMu.RLock()
+	landSettleHeld := true
+	releaseLandSettle := func() {
+		if landSettleHeld {
+			landSettleHeld = false
+			l.actors.LandSettleMu.RUnlock()
+		}
+	}
+	defer releaseLandSettle()
 	endLand := timeHandoffPhase(ctx, "land")
 	landed, err := l.landWithActions(ctx, candidate)
 	endLand()
@@ -6240,6 +6249,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		// onto it. It is the one negative outcome the next run can resolve, so it becomes
 		// one bounded fix request instead of a failing verdict.
 		finishPostLand()
+		releaseLandSettle()
 		endConflict := timeHandoffPhase(ctx, "conflict_fix")
 		defer endConflict()
 		return l.conflictFix(ctx, candidate, landed, result, timing)
@@ -6315,6 +6325,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}); err != nil {
 		return "", false, err
 	}
+	releaseLandSettle()
 	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, landed.TrunkAfter, false); err != nil {
 		return "", false, err
 	}

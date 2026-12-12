@@ -181,9 +181,9 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 		return err
 	})
 	writeForkFile(t, filepath.Join(f.root, ".git", "info", "exclude"), ".tillr/\n")
-	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "initial\n")
-	writeForkFile(t, filepath.Join(f.root, "other.txt"), "initial\n")
-	runGit(t, f.root, "add", "shared.txt", "other.txt")
+	writeForkFile(t, filepath.Join(f.root, "shared.go"), "package fixture\n// initial\n")
+	writeForkFile(t, filepath.Join(f.root, "other.go"), "package fixture\n// initial\n")
+	runGit(t, f.root, "add", "shared.go", "other.go")
 	runGit(t, f.root, "commit", "-qm", "seed shared and other")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 
@@ -249,9 +249,9 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 		item, lane, file, content string
 	}
 	setups := []laneSetup{
-		{"item-winner", "lane-1", "shared.txt", "winner change\n"},
-		{"item-loser", "lane-2", "shared.txt", "loser change\n"},
-		{"item-disjoint", "lane-3", "other.txt", "disjoint change\n"},
+		{"item-winner", "lane-1", "shared.go", "package fixture\n// winner change\n"},
+		{"item-loser", "lane-2", "shared.go", "package fixture\n// loser change\n"},
+		{"item-disjoint", "lane-3", "other.go", "package fixture\n// disjoint change\n"},
 	}
 	works := make([]pendingWork, len(setups))
 	for i, s := range setups {

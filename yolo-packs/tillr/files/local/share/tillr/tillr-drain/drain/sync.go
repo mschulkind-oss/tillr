@@ -380,6 +380,10 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 }
 
 func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool) error {
+	if !startup {
+		l.actors.LandSettleMu.Lock()
+		defer l.actors.LandSettleMu.Unlock()
+	}
 	l.actors.SyncMu.Lock()
 	defer l.actors.SyncMu.Unlock()
 	l.actors.Sync.Runs.Add(1)
