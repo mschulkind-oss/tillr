@@ -71,6 +71,11 @@ func TestItemHistoryReadsStatesFromPayloads(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(w *store.Tx) error {
+		// idx_events_payload_run_id evaluates json_extract(payload, '$.run_id') on insert;
+		// drop it here to simulate a pre-index corrupted row and exercise readItemHistory's guard.
+		if _, err := w.Exec(`DROP INDEX IF EXISTS idx_events_payload_run_id`); err != nil {
+			return err
+		}
 		for i, payload := range []string{
 			`{"state":"in-progress"}`,
 			`{"state":"open"}`,
