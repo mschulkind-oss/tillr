@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -146,9 +147,10 @@ func TestEvalSeatTimeoutsAreTightenedToDefaultCeiling(t *testing.T) {
 		if req.TimeoutMS != DefaultNodeTimeoutMS {
 			t.Fatalf("plan TimeoutMS = %d, want tightened %d", req.TimeoutMS, DefaultNodeTimeoutMS)
 		}
+		wantSec := strconv.Itoa(DefaultNodeTimeoutMS / 1000)
 		idx := slices.Index(req.Command, "--timeout")
-		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != "900" {
-			t.Fatalf("Command = %v, want --timeout 900", req.Command)
+		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != wantSec {
+			t.Fatalf("Command = %v, want --timeout %s", req.Command, wantSec)
 		}
 	})
 
@@ -212,14 +214,15 @@ func TestScoutSeatFiniteTimeout(t *testing.T) {
 		return plans[0].decision.RunRequest
 	}
 
-	t.Run("scout with zero default and zero policy timeout gets finite 15m default", func(t *testing.T) {
+	t.Run("scout with zero default and zero policy timeout gets finite default", func(t *testing.T) {
 		req := setupScout(t, 0, 0)
 		if req.TimeoutMS != DefaultNodeTimeoutMS {
 			t.Fatalf("scout TimeoutMS = %d, want finite default %d", req.TimeoutMS, DefaultNodeTimeoutMS)
 		}
+		wantSec := strconv.Itoa(DefaultNodeTimeoutMS / 1000)
 		idx := slices.Index(req.Command, "--timeout")
-		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != "900" {
-			t.Fatalf("Command = %v, want --timeout 900", req.Command)
+		if idx < 0 || idx+1 >= len(req.Command) || req.Command[idx+1] != wantSec {
+			t.Fatalf("Command = %v, want --timeout %s", req.Command, wantSec)
 		}
 	})
 

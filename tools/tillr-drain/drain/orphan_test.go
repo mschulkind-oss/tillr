@@ -38,9 +38,10 @@ func TestReplacementRecoversUnboundedDeadLoopWithoutTerminalRecord(t *testing.T)
 	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
 	runGit(t, f.root, "commit", "-qm", "unbounded single-worker workflow")
 	p := mustPlan(t, l)[0]
-	if p.decision.RunRequest.TimeoutMS != 0 {
-		t.Fatal("test must use an unbounded run")
-	}
+	// Since 796cc743, planned runs always receive a finite default timeout; clear
+	// TimeoutMS on the claim request to simulate a pre-existing unbounded lease
+	// (lanes.leased_until IS NULL) owned by a dead loop process.
+	p.decision.RunRequest.TimeoutMS = 0
 	deadOwnerClaim(t, f, l, p)
 	if _, err := pipelineStart(f.root, p.decision.RunRequest.RunID, "graph"); err != nil {
 		t.Fatal(err)
