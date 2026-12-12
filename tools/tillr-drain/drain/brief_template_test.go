@@ -92,7 +92,7 @@ func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubAdapter := filepath.Join(adapterDir, "run-stub")
-	if err := writeForkSafe(stubAdapter, []byte("#!/bin/sh\ncp ../brief.md "+captureFile+"\nprintf 'RESULT: done\\n'\n"), 0o755); err != nil {
+	if err := writeForkSafe(stubAdapter, []byte("#!/bin/sh\nbrief=../brief.md\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --brief) brief=\"$2\"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\ncp \"$brief\" "+captureFile+"\nprintf 'RESULT: done\\n'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeForkSafe(filepath.Join(adapterDir, "extract-report"), []byte("#!/bin/sh\nprintf 'complete: yes\\nresult: done\\n\\nRESULT: done\\n'\n"), 0o755); err != nil {

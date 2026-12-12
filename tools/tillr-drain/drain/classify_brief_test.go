@@ -195,7 +195,9 @@ func TestSingleJobRequestWorkBriefContainsClassifyReport(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
 		return err
 	})
-	reqID := fileFixtureRequestWith(t, f, "Implement tools/item-a/built.go.\n", "build", singleWorkerWorkflow, nil, false)
+	// Use a general unanchored request (without a single concrete file path) so
+	// the planner runs classify rather than taking the trivial single-file fast-path.
+	reqID := fileFixtureRequestWith(t, f, "Investigate the item-a workflow and implement the fix across the affected packages.\n", "build", singleWorkerWorkflow, nil, false)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE request_words SET seat_explicit = 1 WHERE item_id = ?`, reqID)
 		return err

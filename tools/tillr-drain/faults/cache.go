@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -191,9 +190,17 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, error) {
 		}
 		// Fast path 2: store advanced via appends; fold only fault/cleared/dirty-boundary delta events.
 		if eventHead > cachedHead && sameFaultEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
-			delta, err := readFaultEventsSince(r, cachedHead)
+			delta, err := r.EventsOfKind(cachedHead, HeldKind, ClearedKind)
 			if err != nil {
 				return nil, err
+			}
+			dirtyEvents, err := readDirtyBoundaryChecks(r, cachedHead)
+			if err != nil && err != sql.ErrNoRows {
+				return nil, err
+			}
+			if len(dirtyEvents) > 0 {
+				delta = append(delta, dirtyEvents...)
+				sort.Slice(delta, func(i, j int) bool { return delta[i].Seq < delta[j].Seq })
 			}
 			anchorTS, anchorKind, anchorOK := readFaultEventAnchor(r, eventHead)
 			if len(delta) == 0 {
@@ -271,20 +278,4 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, error) {
 	}
 	entry.mu.Unlock()
 	return resolved, nil
-}
-
-func readFaultEventsSince(r *store.Reader, since int64) ([]event.Event, error) {
-	events, err := r.EventsOfKind(since, HeldKind, ClearedKind)
-	if err != nil {
-		return nil, err
-	}
-	dirtyEvents, err := readDirtyBoundaryChecks(r, since)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
-	}
-	if len(dirtyEvents) > 0 {
-		events = append(events, dirtyEvents...)
-		sort.Slice(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
-	}
-	return events, nil
 }
