@@ -2,11 +2,11 @@
 title: "Precomputed context DAG and incremental digests — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-11
+updated: 2026-12-12
 planning-actions: none
 depends-on:
   - precomputed-context-and-incremental-digests.md
-summary: "Six build slices (pc1 through pc6) implementing the Tier-2 local context cache, built-in zero-config leaves, incremental git-delta compaction, convention-over-configuration topic router, and seat prompt injections from precomputed-context-and-incremental-digests.md."
+summary: "Tasks pc1 through pc7 landed (Tier-2 cache, zero-config leaves, git-delta compaction, topic router, seat injections, evaluation harness); a completion audit found gaps in live cache use, thresholds, topic tags, digest generation, observability, store-event and upstream-hash staleness, the seat-facing expansion surface and triage evidence, which tasks pc8 through pc15 close."
 vantage:
   status-chip: true
 ---
@@ -23,6 +23,19 @@ All four owner rulings ([`OQ-PC1`](./precomputed-context-and-incremental-digests
 - **`tools/tillr-drain` architecture test:** Every task touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`: add no new domain `.go` file in `drain/` (put new logic in `tools/tillr-drain/internal/contextdag` or another `internal/` package), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 - **Pack mirror and formatting:** Every task touching `tools/tillr*` or `config/tillr/` must stage new files, run `just format`, run `just pack-sync`, and commit the synced [`yolo-packs/tillr`](../../yolo-packs/tillr/) mirror in the same commit.
 - **Tier-2 cache only:** Per [`OQ-PC2`](./precomputed-context-and-incremental-digests.md#OQ-PC2), context digests and rendered snapshots are stored as atomic local files under `.tillr/context-cache/` (never as blobs in `.tillr/state.db`).
+
+## Completion audit (2026-12-12)
+
+Tasks `pc1` through `pc7` have landed, but an audit of the tree against [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) found gaps, so the design is not yet built. Tasks `pc8` through `pc15` close them; `pc1` through `pc7` are not reopened.
+
+- **Seat launches bypass the cache and delta resolver.** `ClassifyContextSection` and `BuildLeafBundle` in `tools/tillr-drain/internal/contextdag/seat_inject.go` call `BuildDeterministicLeaf` directly. Command `rg -n 'NewResolver|PlanNodes' tools/tillr-drain -g '*.go' -g '!*_test.go'` (2026-12-12) finds the contextdag definitions only; the other `NewResolver` hits belong to `internal/depgraph`. Preload resolution through the DAG and the cached-digest-plus-delta pass-through are not live.
+- **Delta thresholds contradict the [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) ruling.** `rg -n 'DefaultMaxDelta' tools/tillr-drain/internal/contextdag/delta.go` shows `DefaultMaxDeltaCommits = 25` and `DefaultMaxDeltaFiles = 20`; the ruling settles more than 15 matching commits, more than 400 changed lines, or snapshot age over 24 hours.
+- **No topic tags on items.** `rg -n -- '--topic' tools/tillr-item` returns nothing; classify output carries no inferred topics and alerts do not inherit tags.
+- **No digest producer.** `CompactionFunc` in `delta.go` is pluggable but no production code supplies one, so planned `topic-overview` nodes are never generated or compacted.
+- **No observability surface.** `rg -n 'context_bytes_injected|context_delta_commits' tools` returns nothing, and `tools/tillr-drain/main.go` has no `context` subcommand.
+- **No store-event or upstream-hash staleness.** `rg -n 'DepHashes|EventSeq' tools/tillr-drain/internal/contextdag -g '!*_test.go'` (2026-12-12) finds only the `DepHashes` field in `store.go`; nothing compares it and `base_event_seq` does not exist, so a store-backed leaf or a digest whose upstream leaf changed would be served as fresh.
+- **No seat-facing context-expansion surface.** The [`OQ-PC3`](./precomputed-context-and-incremental-digests.md#OQ-PC3) ruling requires a targeted expansion surface when preloaded context is not enough; `pc5` only adds the `no-decision` bail-out and no task builds the surface.
+- **Triage evidence is incomplete.** `BuildAlertEvidenceBundle` lacks the failing log tail, attempt count, five most recent trunk commits and matched topic digest.
 
 ## Tasks
 
@@ -136,3 +149,112 @@ Wire `internal/contextdag` into `review`, `compliance`, and `scout -> design/pla
   - **c1:** `eval-mine` extracts a deterministic replayable task corpus (item ID, seat, `base_sha`, prompt/criteria, baseline metrics) from `.tillr/state.db` without mutating the store.
   - **c2:** `eval-run` replays mined tasks in isolated worktrees under a named configuration and writes a provenance manifest capturing commit SHA, binary hash, model/provider/effort, backend policy hash, briefing/skill hashes, Context DAG snapshot SHA, and environment snapshot.
   - **c3:** `eval-diff` compares two evaluation manifests and prints per-task and aggregate deltas (turns, search/bash calls, wall time, tokens, cost, outcome) alongside any provenance differences; unit tests, `just format`, and `just pack-sync` pass.
+
+### Task pc8: Align delta thresholds with the settled delta ruling
+
+Rework of `pc3` in `tools/tillr-drain/internal/contextdag/delta.go`: compaction triggers are exactly more than 15 `watch_paths`-matching commits, or more than 400 changed lines, or snapshot age over 24 hours. Changed-file count stays in the delta stats but is not a trigger; `--stat`-only above 50 commits stays. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc3
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'Delta|Compact' -timeout 120s` and TestArchitecture
+- **Criteria:**
+  - **c1:** A 15-commit delta passes through and a 16-commit delta triggers compaction; 400 changed lines passes and 401 triggers; age over 24 hours triggers.
+  - **c2:** Changed-file count no longer triggers compaction. Tests are updated; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc9: Serve seat bundles through the cache, delta resolver and topic router
+
+Add one `contextdag` entry point (for example `SeatBundle(ctx, seat, RouteInput, baseSHA, headSHA)`) that runs `PlanNodes` on the item's tags and resolves each node through `Store` and `Resolver`: a cache hit is served as is; stale within threshold is the cached snapshot `as of <base_sha>` plus a `Delta since <base_sha> (N commits)` block; deterministic leaves are rebuilt and stored on a miss; llm-digest nodes absent from the cache are skipped, never built synchronously. Pack with `AssembleBundle` under the seat cap (24 KiB classify/triage, 48 KiB review/compliance), dropping lowest-priority topic digests first and logging truncation. Rewire classify (`node_brief.go`), triage (`alert_triage.go`) and the review/compliance fact-check brief (`judge_landing.go`) to it so review and compliance also receive the linked design/topic digest. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc8
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'SeatBundle|Resolve' -timeout 120s`, `go -C tools/tillr-drain test ./drain -run 'Classify|Triage.*Context|ReviewContext' -timeout 300s` and TestArchitecture
+- **Criteria:**
+  - **c1:** A second launch at an unchanged base is a cache hit with no leaf rebuild.
+  - **c2:** A small watched delta yields the cached body plus a delta block.
+  - **c3:** The rendered bundle never exceeds the seat cap and truncation is logged; no seat launch blocks on an LLM digest.
+  - **c4:** Classify, triage, review and compliance use the entry point; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc10: Topic tags on items, alerts and classify output
+
+Add a repeatable `--topic <tag>` flag to `tillr-item request` and `tillr-item idea`, persisted with the item. Items synced from a roadmap, design or plan document inherit its frontmatter `tags`; triage routing uses the subject item's tags plus the alert rule family; the classify delivery JSON accepts an optional `topics` array that is recorded on the item and fed to later seats' `RouteInput`. Untagged items still get the repo-wide leaves. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9
+- **Waits on questions:** none
+- **Verify:** targeted `-run 'Topic'` tests in `tools/tillr-item` and in `tools/tillr-drain` (`./internal/boundary`, `./internal/contextdag`, `./drain`) and TestArchitecture
+- **Criteria:**
+  - **c1:** `--topic` round-trips through request and idea.
+  - **c2:** Document `tags` are inherited by synced items, and alerts inherit their subject item's tags.
+  - **c3:** Classify-inferred topics reach a later seat's bundle; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc11: Generate and asynchronously compact topic-overview digests
+
+Supply the drain's `CompactionFunc` with one bounded read-only `scout` run whose brief carries only the cached digest, the scoped delta window and updated upstream leaves; on a cold build it carries the node's question, `depends_on` leaves and `watch_paths`. Output is capped at the node's `max_bytes` (default 4096) and stored atomically at `head_sha`. A single-writer lease per `(node_id, params_hash)` serializes triggers while concurrent seats keep reading the last committed snapshot plus live delta. A failed or over-budget run keeps the previous snapshot and records a metric and warning without blocking dispatch; a history rewrite (base not an ancestor) marks a cold rebuild. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9, pc10
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'Compact|Lease|Digest' -timeout 120s` (fake runner) and TestArchitecture
+- **Criteria:**
+  - **c1:** The lease serializes two concurrent triggers.
+  - **c2:** A failed run keeps the previous snapshot and over-budget output is refused.
+  - **c3:** Seats never wait on compaction; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc12: Context observability commands and run metrics
+
+There is no umbrella `tillr` binary, so the design's `tillr context ...` surface is a `tillr-drain context` subcommand group: `status [--json]` (node, params, base_sha, commits and lines behind HEAD, bytes, last compaction, hit, pass-through and compaction counts), `show <node_id> [--param k=v]` (the exact cached body plus live delta a seat would receive) and `compact [<node_id>] [--param k=v]` (enqueue compaction). Record `context_bytes_injected` and `context_delta_commits` on run.finish and surface them, with per-seat median turns, in `tillr-view running --json`. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc11
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run 'ContextCommand|ContextStatus|ContextShow' -timeout 120s`, `go -C tools/tillr-view test . -run 'Running.*Context' -timeout 120s`, then build the binary from this worktree (`go -C tools/tillr-drain build -o $TMPDIR/tillr-drain .`) and run `goldfish check $TMPDIR/tillr-drain --level 1`, and TestArchitecture
+- **Criteria:**
+  - **c1:** `status --json` carries every named field.
+  - **c2:** `show` output is byte-identical to what the `pc9` entry point injects.
+  - **c3:** run.finish carries both metrics, and `tillr-view running --json` shows them and the per-seat median turns (a fixture with known turn counts yields the expected median); `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc13: Complete the triage Alert Evidence Bundle
+
+Add to `BuildAlertEvidenceBundle` a bounded failing log tail for the episode's subject run, the subject item's attempt count, the five most recent trunk commits and the matched topic digest (via `pc9`). Missing sources degrade to omitted sections and the total stays within the triage cap. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'AlertEvidence' -timeout 120s`, `go -C tools/tillr-drain test ./drain -run 'Triage.*Context' -timeout 300s` and TestArchitecture
+- **Criteria:**
+  - **c1:** Each new section appears on a fixture store and repo and is omitted when its source is absent.
+  - **c2:** Bundle size stays within the cap; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc14: Staleness from upstream hashes and store events
+
+Extend the freshness check in `tools/tillr-drain/internal/contextdag/` so a node is fresh only if all upstream `depends_on` snapshot hashes match its recorded `dep_hashes`, no watched path changed, and no relevant store event occurred after `base_event_seq`. Add `base_event_seq` to the snapshot metadata, stamp it for store-backed leaves such as `ops:open-defects`, and read store events read-only. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'DepHash|EventSeq|Stale' -timeout 120s` and TestArchitecture
+- **Criteria:**
+  - **c1:** A digest whose upstream leaf hash changed is stale; a store-backed leaf is stale after a relevant event past `base_event_seq`.
+  - **c2:** Unchanged hashes, paths and events stay fresh; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc15: Targeted context-expansion surface for seats
+
+Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and-incremental-digests.md#OQ-PC3) ruling requires: a narrow structured query command (for example `tillr-drain context query <node_id> [--param k=v]`) that returns a node's bundle through the `pc9` entry point, and wire classify, triage, review and compliance briefs to name it as the only expansion path when preloaded context is not enough or classify emits `no-decision`. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9, pc12
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run 'ContextQuery|ExpansionBrief' -timeout 120s` and TestArchitecture
+- **Criteria:**
+  - **c1:** The query command returns the same bytes `pc9` would inject for that node and parameters, and a refusal naming valid node ids for an unknown node.
+  - **c2:** The four seat briefs name the command as the expansion path; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
