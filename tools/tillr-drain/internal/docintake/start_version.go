@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"maps"
 	"os"
 	"path/filepath"
@@ -105,6 +106,7 @@ type contentTableStats struct {
 	maxItemEventSeq  int64
 	critCount        int64
 	edgeCount        int64
+	digest           uint64
 }
 
 type contentVersionsCacheEntry struct {
@@ -143,6 +145,82 @@ func readContentTableStats(r *store.Reader) (contentTableStats, bool) {
 	if err != nil {
 		return contentTableStats{}, false
 	}
+	h := fnv.New64a()
+	writeField := func(s string) {
+		var lenBuf [8]byte
+		n := len(s)
+		lenBuf[0] = byte(n)
+		lenBuf[1] = byte(n >> 8)
+		lenBuf[2] = byte(n >> 16)
+		lenBuf[3] = byte(n >> 24)
+		lenBuf[4] = byte(n >> 32)
+		lenBuf[5] = byte(n >> 40)
+		lenBuf[6] = byte(n >> 48)
+		lenBuf[7] = byte(n >> 56)
+		_, _ = h.Write(lenBuf[:])
+		_, _ = h.Write([]byte(s))
+	}
+	err = readContentRows(r, `SELECT item_id, state, title, COALESCE(body_ref,''), COALESCE(design_doc,''),
+		COALESCE(allowed_paths,''), COALESCE(seat,''), COALESCE(express,0), COALESCE(exclusive,0),
+		COALESCE(workflow,''), COALESCE(workflow_args,''), COALESCE(judge_mode,''),
+		COALESCE(prose,''), COALESCE(waiting_on,'')
+		FROM items ORDER BY item_id`, nil, func(rows *sql.Rows) error {
+		var id, state, title, bodyRef, designDoc, allowed, seat, wf, wfArgs, judge, prose, waiting string
+		var express, exclusive int
+		if err := rows.Scan(&id, &state, &title, &bodyRef, &designDoc, &allowed, &seat, &express, &exclusive, &wf, &wfArgs, &judge, &prose, &waiting); err != nil {
+			return err
+		}
+		writeField(id)
+		writeField(state)
+		writeField(title)
+		writeField(bodyRef)
+		writeField(designDoc)
+		writeField(allowed)
+		writeField(seat)
+		_, _ = h.Write([]byte{byte(express), byte(exclusive)})
+		writeField(wf)
+		writeField(wfArgs)
+		writeField(judge)
+		writeField(prose)
+		writeField(waiting)
+		return nil
+	})
+	if err != nil {
+		return contentTableStats{}, false
+	}
+	_, _ = h.Write([]byte{0xff})
+	err = readContentRows(r, `SELECT item_id, criterion_id, text, state, COALESCE(claim_class,'')
+		FROM item_criteria ORDER BY item_id, criterion_id`, nil, func(rows *sql.Rows) error {
+		var id, cid, text, state, cc string
+		if err := rows.Scan(&id, &cid, &text, &state, &cc); err != nil {
+			return err
+		}
+		writeField(id)
+		writeField(cid)
+		writeField(text)
+		writeField(state)
+		writeField(cc)
+		return nil
+	})
+	if err != nil {
+		return contentTableStats{}, false
+	}
+	_, _ = h.Write([]byte{0xfe})
+	err = readContentRows(r, `SELECT item_id, blocked_by, COALESCE(NULLIF(kind,''),'')
+		FROM item_edges ORDER BY item_id, blocked_by, COALESCE(NULLIF(kind,''),'')`, nil, func(rows *sql.Rows) error {
+		var id, blockedBy, kind string
+		if err := rows.Scan(&id, &blockedBy, &kind); err != nil {
+			return err
+		}
+		writeField(id)
+		writeField(blockedBy)
+		writeField(kind)
+		return nil
+	})
+	if err != nil {
+		return contentTableStats{}, false
+	}
+	st.digest = h.Sum64()
 	return st, true
 }
 

@@ -157,6 +157,34 @@ func TestReadAllItemContentVersionsCacheAndInvalidation(t *testing.T) {
 		t.Fatalf("item-b version did not change after direct SQL UPDATE")
 	}
 
+	// 5b. Direct SQL UPDATE alongside a non-item event (EventHeadSeq advances without an item.* event)
+	// must still invalidate the cache rather than serving stale item versions via Fast path 2.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]' WHERE item_id = 'item-b'`); err != nil {
+			return err
+		}
+		runID := "run-1b"
+		_, err := tx.Append(event.Event{
+			Kind:       procguard.RunScratchProcessKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    []byte(`{"run_id":"run-1b","live_count":0}`),
+			At:         now.Add(1500 * time.Millisecond),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeScans = ContentVersionFullScans.Load()
+	v5b := readAll(rs)
+	if got := ContentVersionFullScans.Load() - beforeScans; got != 1 {
+		t.Fatalf("direct SQL UPDATE + non-item event performed %d full scans, want 1", got)
+	}
+	if v5b["item-b"] == v5["item-b"] {
+		t.Fatalf("item-b version did not change after direct SQL UPDATE + non-item event")
+	}
+	v5 = v5b
+
 	// 6. Edge insert alongside a non-item event invalidates via edgeCount change.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO item_edges(item_id, blocked_by, kind) VALUES ('item-a', 'item-b', 'blocked_by')`); err != nil {
