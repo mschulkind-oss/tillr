@@ -246,6 +246,17 @@ Terminal harnesses like Antigravity CLI (`agy`) render indented or fenced ASCII 
 
 ---
 
+## 🔄 Handling `origin.pushed` Wakes
+
+When `tillr-bridge origin-watch --wait` wakes the session with an `origin.pushed` event:
+
+1. **Pull and inspect:** Run `git pull --ff-only` and inspect `git log <old>..<new> --oneline` to see what landed from other machines or drains.
+2. **Advance external lifecycles:** Comment on and/or close matching Flapboard tickets or GitHub issues referencing the landed commit SHA.
+3. **Sync roadmap and binaries:** Check whether any landed commit omitted a needed roadmap update (apply a judged direct edit if so), and roll local binaries (`just tillr-roll --no-request`) if `tools/tillr*/` changed.
+4. **Re-arm `origin-watch`:** Restart `tillr-bridge origin-watch --owner <owner> --repo <repo> --branch main --since-sha <new-sha> --interval 5m --wait` in the background.
+
+---
+
 ## 🌊 Evolving This Skill
 
 As `tillr` absorbs more of the whale's duties (self-healing holds, hosted CI watch, automatic quota steering, faster gates), delete retired manual procedures from this file and verify with `uvx vantage-check yolo-packs/tillr/skills/whale/SKILL.md`.

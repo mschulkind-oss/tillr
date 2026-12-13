@@ -34,3 +34,5 @@ vantage:
    - Wire `origin-watch` `origin.pushed` wakes to pull `origin/main`, advance external ticket / GitHub issue lifecycles (commenting/closing with the landed commit), and flag or apply any missing roadmap updates under whale judgment.
 5. **`hrs5` — `yolo-jail` pilot & optional Flapboard pass-through adapter:**
    - Enable `origin-watch` coordination in `yolo-jail` and later add `tillr-origin-watch-flapboard` as an optional zero-poll SSE `[[origin.watch]]` adapter.
+6. **`hrs6` — Hook-enforced check-ins and coordination steps:**
+   - Integrate check-in checklists, `origin.pushed` handling, and watcher re-arming into harness hooks / enforcement gates so agents cannot silently skip required coordination steps.
