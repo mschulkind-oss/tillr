@@ -1,0 +1,19 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.get-request",
+  "id": "req-get-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:00:00Z",
+  "payload": {
+    "config": {
+      "project": "tillr"
+    },
+    "external_id": "T-42",
+    "include_comments": true,
+    "thread_id": "c1"
+  }
+}

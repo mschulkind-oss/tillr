@@ -1,0 +1,21 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.event",
+  "id": "evt-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge-flapboard",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:15:00Z",
+  "payload": {
+    "event_type": "comment.added",
+    "cursor": "1:410",
+    "external_id": "T-42",
+    "comment_id": "c7",
+    "parent_comment_id": "c3",
+    "thread_root_id": "c1",
+    "actor": "project:vantage/agent",
+    "timestamp": "2026-12-07T06:15:00Z"
+  }
+}

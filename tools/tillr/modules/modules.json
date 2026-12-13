@@ -65,6 +65,11 @@
       "mirrored": true
     },
     {
+      "name": "tillr-bridge",
+      "binary": "tillr-bridge",
+      "mirrored": true
+    },
+    {
       "name": "tillr-roll",
       "mirrored": true,
       "source_only": true

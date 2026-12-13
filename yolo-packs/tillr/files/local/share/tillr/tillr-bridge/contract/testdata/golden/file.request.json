@@ -1,0 +1,28 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.file-request",
+  "id": "req-file-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:25:00Z",
+  "idempotency_key": "tillr:upstream:flapboard:vantage:deadbeef",
+  "payload": {
+    "config": {
+      "project": "tillr"
+    },
+    "actor": "project:tillr/agent",
+    "target_project": "vantage",
+    "title": "vantage-check panics on empty depends-on list",
+    "body": "Repro command and stderr excerpt...",
+    "kind": "bug",
+    "priority": "normal",
+    "labels": ["upstream"],
+    "context": {
+      "tillr_item_id": "item-123"
+    },
+    "idempotency_key": "tillr:upstream:flapboard:vantage:deadbeef"
+  }
+}

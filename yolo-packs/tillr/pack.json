@@ -1,6 +1,6 @@
 {
   "name": "tillr",
-  "description": "The tillr toolset: eleven `tillr*` binaries and `statemap` on PATH built lazily from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
+  "description": "The tillr toolset: twelve `tillr*` binaries and `statemap` on PATH built lazily from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
   "contributes": [
     // The toolset's Go tree, delivered whole to ~/.local/share/tillr/<module>. It is a
     // GENERATED copy of tools/tillr* in this repository, produced by
@@ -8,7 +8,7 @@
     // pack ships source and never a compiled artifact: each launcher below builds one
     // binary from this tree, once per source digest.
     //
-    // The shared library module `tillr` is part of the tree because the eleven binaries
+    // The shared library module `tillr` is part of the tree because the twelve binaries
     // resolve it through relative `replace` paths in their go.mod files.
     {
       "kind": "files",
@@ -22,9 +22,9 @@
       "from": "files/extensions/tillr-status.ts",
       "into": ".pi/agent/extensions/tillr-status.ts"
     },
-    // The eleven names on PATH. yolo owns a name on PATH by declaration and refuses a
+    // The twelve names on PATH. yolo owns a name on PATH by declaration and refuses a
     // `files` entry into ~/.local/bin, so each is a program whose run file is the
-    // launcher. Eleven declarations rather than one `tillr` dispatcher: the dispatcher
+    // launcher. Twelve declarations rather than one `tillr` dispatcher: the dispatcher
     // resolves only the selected noun's binary, and an external agent composes
     // individual tools (`tillr-gate`, `tillr-view`, `tillr-watch`) without routing
     // through the drain loop.
@@ -37,6 +37,13 @@
       "bin": "tillr",
       "via": "pack",
       "from": "programs/tillr",
+      "run": "run"
+    },
+    {
+      "kind": "program",
+      "bin": "tillr-bridge",
+      "via": "pack",
+      "from": "programs/tillr-bridge",
       "run": "run"
     },
     {

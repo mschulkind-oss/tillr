@@ -1,0 +1,18 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.capabilities-request",
+  "id": "req-cap-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:00:00Z",
+  "payload": {
+    "config": {
+      "project": "tillr",
+      "inbound_statuses": ["open"]
+    },
+    "actor": "project:tillr/agent"
+  }
+}

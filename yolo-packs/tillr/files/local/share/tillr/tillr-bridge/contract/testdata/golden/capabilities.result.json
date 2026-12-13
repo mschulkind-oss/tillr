@@ -1,0 +1,21 @@
+{
+  "record_version": 1,
+  "kind": "ticket.adapter.capabilities-result",
+  "id": "res-cap-1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-bridge-flapboard",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-07T06:00:01Z",
+  "payload": {
+    "adapter_name": "flapboard",
+    "adapter_version": "0.1.0",
+    "watch": true,
+    "list": true,
+    "get": true,
+    "update": true,
+    "file": true,
+    "threads": true
+  }
+}

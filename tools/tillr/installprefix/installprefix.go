@@ -1,4 +1,4 @@
-// Package installprefix assembles the standard tillr <prefix> tree: the eleven compiled
+// Package installprefix assembles the standard tillr <prefix> tree: the twelve compiled
 // programs under <prefix>/bin and their read-only sidecar files under <prefix>/share/tillr.
 // One builder serves `just install` and any later release archive, so the two never diverge.
 package installprefix
@@ -31,10 +31,11 @@ type Program struct {
 	Module string
 }
 
-// Programs lists the eleven executables, in install order. The dispatcher named tillr is
+// Programs lists the twelve executables, in install order. The dispatcher named tillr is
 // built from the tillr-cli module; the shared tillr module is a library, not a program.
 var Programs = []Program{
 	{"tillr", "tillr-cli"},
+	{"tillr-bridge", "tillr-bridge"},
 	{"tillr-drain", "tillr-drain"},
 	{"tillr-gate", "tillr-gate"},
 	{"tillr-item", "tillr-item"},
