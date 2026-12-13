@@ -144,6 +144,7 @@ This section records the staged wave order set after auditing live drain telemet
 | **Charter-configurable plain boundary excludes, atomic `drain-*.json` writes & `LEFT-UNDONE` details** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-view/` | Support charter-configured excludes and byte limits in `TakePlainBoundary`, write `.tillr/loop/drain-*.json` atomically (and tolerate 0-byte files in `tillr-view`), and surface `LEFT-UNDONE` criterion/artifact details instead of generic `node-output-missing`. |
 | **Untrusted-source provenance, CaMeL structural isolation & `item.published` post-push hook** | Normal (`triaged`) | `tools/tillr-item/` + `tools/tillr-drain/` + `docs/design/` | Propagate `provenance`/`trust`/`sensitivity`/`source_ref` on `tillr-item request`, isolate untrusted ticket text from privileged control-flow/gate decisions, and emit an `item.published` hook on `origin/main` push. |
 | **Repo-scoped named seat profiles & `tillr-item reopen` polish cycles** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-item/` | Discover repo-scoped named seat profiles (e.g. `config/tillr/profiles/`) in `tillr drain profile`, and add `tillr-item reopen <id> --why ... [--max-cycles N]` for bounded post-completion polish cycles. |
+| **Standalone `tillr-run` adapter ergonomics (`--bespoke-brief` & `--scrub-env`)** | Normal (`triaged`) | `tools/tillr-run/` + [consumer contract](../reference/tillr-consumer-contract.md) | Add an explicit `--bespoke-brief` flag on `run-*` adapters (keeping fail-closed `brace-literals` checks for `tillr-drain`), document the standalone bespoke-brief recipe in [tillr-consumer-contract.md](../reference/tillr-consumer-contract.md), and add opt-in `--scrub-env` / allowlist support on `tillr-run exec` reusing `native.IsSecretEnvKey`. |
 
 ## Open decisions that block entries
 
@@ -576,7 +577,7 @@ longer exists. Both are removed, and the first needs a seam to move behind.
    chooses the report footer for a pi without the feature, a choice the adapter's refusal now
    makes unreachable.
    - **Outcome:** a compatibility mode, chosen deliberately, runs a pi without the feature on
-     the report footer and states what is reduced; the refusal stays the default.
+     the report footer and states what is reduced, skipping `$PI_CODING_AGENT_DIR/yolo-patched/{pi-subagents,pi-background-tasks}` and `yolo-packs/matt/pack.json` when absent; the refusal stays the default.
    - **Shrink the fork:** every behavior tillr can provide itself leaves the fork, and what
      remains is offered upstream. Three things the adapter uses are in neither upstream pi nor
      the fork, and each needs one of: a named required feature, a replacement inside tillr, or

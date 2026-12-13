@@ -141,7 +141,7 @@ What is still missing on `HEAD` is executable-relative `<prefix>/share/tillr` re
 
 Two paths make `run-pi` usable outside a jail:
 
-1. **Already queued on the roadmap:** [`roadmap.md` §2](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code) (entry 6, *Give the pi run adapter a compatibility mode*) adds an opt-in mode that runs against stock upstream `pi` using `RESULT:` text footers when `parked-tool-calls` is absent, while keeping `parked-tool-calls` as the default mode.
+1. **Already queued on the roadmap:** [`roadmap.md` §2](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code) (entry 6, *Give the pi run adapter a compatibility mode*) adds an opt-in mode that runs against stock upstream `pi` using `RESULT:` text footers when `parked-tool-calls` is absent (and skips `$PI_CODING_AGENT_DIR/yolo-patched/{pi-subagents,pi-background-tasks}` and `yolo-packs/matt/pack.json` when absent), while keeping `parked-tool-calls` as the default mode.
 2. **Owner question ([OQ-HI2](#OQ-HI2)):** whether `mschulkind-oss/tillr-pi` should *also* publish prebuilt release tarballs and a `tillr-pi` Homebrew formula (declaring `depends_on "node"`) so outside-jail `pi` users get full `parked-tool-calls` (`land` and `obstacle` in-session suspension) in one command without cloning and compiling `tillr-pi`.
 
 Regardless of [OQ-HI2](#OQ-HI2), `tillr` itself never declares `tillr-pi` or `node` as a hard install dependency, because `run-native` and `run-claude` users need neither. Instead, `run-pi` names both remedies (`brew install mschulkind-oss/tap/tillr-pi` if [OQ-HI2](#OQ-HI2) chooses Option A, or enabling compatibility mode / setting `PI_BIN`) when `pi` is missing or lacks `parked-tool-calls`.
