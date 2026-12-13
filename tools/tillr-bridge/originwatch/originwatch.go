@@ -77,6 +77,14 @@ func NewGHPoller(owner, repo, branch string) *GHPoller {
 	}
 }
 
+// SetLastSHA seeds the known remote tip SHA so initial polls against an
+// unchanged branch do not emit a spurious origin.pushed event.
+func (p *GHPoller) SetLastSHA(sha string) {
+	p.mu.Lock()
+	p.lastSHA = strings.TrimSpace(sha)
+	p.mu.Unlock()
+}
+
 // Poll checks the remote branch tip once. If unchanged (304 or same SHA), it returns (nil, nil).
 func (p *GHPoller) Poll(ctx context.Context) (*Event, error) {
 	if strings.TrimSpace(p.Owner) == "" || strings.TrimSpace(p.Repo) == "" {

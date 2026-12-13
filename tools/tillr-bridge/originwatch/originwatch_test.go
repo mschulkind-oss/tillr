@@ -77,6 +77,54 @@ func TestGHPollerConditionalETagFlow(t *testing.T) {
 	}
 }
 
+func TestGHPollerSetLastSHASkipsInitialUnchangedTip(t *testing.T) {
+	t.Parallel()
+
+	var seenArgs [][]string
+	responses := [][]byte{
+		[]byte("HTTP/2.0 200 OK\r\nETag: \"etag-1\"\r\n\r\n{\"sha\":\"sha-111\"}\n"),
+		[]byte("HTTP/2.0 304 Not Modified\r\nETag: \"etag-1\"\r\n\r\n"),
+		[]byte("HTTP/2.0 200 OK\r\nETag: \"etag-2\"\r\n\r\n{\"sha\":\"sha-222\"}\n"),
+	}
+	callIdx := 0
+
+	poller := NewGHPoller("mschulkind", "tillr", "main")
+	poller.SetLastSHA("sha-111")
+	poller.Exec = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		seenArgs = append(seenArgs, append([]string(nil), args...))
+		resp := responses[callIdx]
+		callIdx++
+		return resp, nil
+	}
+
+	ev1, err := poller.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("poll 1: %v", err)
+	}
+	if ev1 != nil {
+		t.Fatalf("expected nil on unchanged seeded tip, got %+v", ev1)
+	}
+
+	ev2, err := poller.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("poll 2: %v", err)
+	}
+	if ev2 != nil {
+		t.Fatalf("expected nil on 304, got %+v", ev2)
+	}
+	if !strings.Contains(strings.Join(seenArgs[1], " "), "If-None-Match: \"etag-1\"") {
+		t.Fatalf("poll 2 missing If-None-Match: %v", seenArgs[1])
+	}
+
+	ev3, err := poller.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("poll 3: %v", err)
+	}
+	if ev3 == nil || ev3.SHA != "sha-222" {
+		t.Fatalf("expected sha-222 event, got %+v", ev3)
+	}
+}
+
 func TestGHPollerErrorsOnUnexpectedStatus(t *testing.T) {
 	t.Parallel()
 

@@ -50,8 +50,6 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 		return runWatch(rest, stdout, stderr, lookupEnv)
 	case "origin-watch":
 		return runOriginWatch(rest, stdout, stderr, lookupEnv)
-	case "roadmap-sync":
-		return runRoadmapSync(rest, stdout, stderr, lookupEnv)
 	default:
 		fmt.Fprintf(stderr, "tillr-bridge: unknown subcommand %q\n", sub)
 		printUsage(stderr)
@@ -60,7 +58,7 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "tillr-bridge: doctor | test-adapter | sync | watch | origin-watch | roadmap-sync")
+	fmt.Fprintln(w, "tillr-bridge: doctor | test-adapter | sync | watch | origin-watch")
 }
 
 type stringSliceFlag []string

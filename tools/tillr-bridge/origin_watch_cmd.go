@@ -23,7 +23,9 @@ func runOriginWatch(args []string, stdout, stderr io.Writer, _ func(string) (str
 	repo := fs.String("repo", "", "GitHub repository name (for gh-poll)")
 	branch := fs.String("branch", "main", "remote branch to watch")
 	interval := fs.Duration("interval", 5*time.Minute, "poll interval (for gh-poll)")
+	sinceSHA := fs.String("since-sha", "", "known branch SHA; ignore polls until remote SHA differs")
 	once := fs.Bool("once", false, "poll once and exit")
+	wait := fs.Bool("wait", false, "wait until the first origin.pushed event is emitted, then exit")
 	adapterCmd := fs.String("adapter-cmd", "", "external watcher executable (for adapter mode)")
 	var adapterArgs stringSliceFlag
 	fs.Var(&adapterArgs, "adapter-arg", "argument passed to adapter-cmd (repeatable)")
@@ -51,21 +53,28 @@ func runOriginWatch(args []string, stdout, stderr io.Writer, _ func(string) (str
 			return contract.ExitUsage
 		}
 		poller := originwatch.NewGHPoller(*owner, *repo, *branch)
-		pollOnce := func() error {
+		if *sinceSHA != "" {
+			poller.SetLastSHA(*sinceSHA)
+		}
+		pollOnce := func() (bool, error) {
 			ev, err := poller.Poll(ctx)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if ev != nil {
-				return emit(*ev)
+				if err := emit(*ev); err != nil {
+					return false, err
+				}
+				return true, nil
 			}
-			return nil
+			return false, nil
 		}
-		if err := pollOnce(); err != nil {
+		emitted, err := pollOnce()
+		if err != nil {
 			fmt.Fprintf(stderr, "tillr-bridge origin-watch: %v\n", err)
 			return contract.ExitExternal
 		}
-		if *once {
+		if *once || (*wait && emitted) {
 			return contract.ExitOK
 		}
 		ticker := time.NewTicker(*interval)
@@ -75,8 +84,13 @@ func runOriginWatch(args []string, stdout, stderr io.Writer, _ func(string) (str
 			case <-ctx.Done():
 				return contract.ExitOK
 			case <-ticker.C:
-				if err := pollOnce(); err != nil {
+				emitted, err := pollOnce()
+				if err != nil {
 					fmt.Fprintf(stderr, "tillr-bridge origin-watch: %v\n", err)
+					continue
+				}
+				if *wait && emitted {
+					return contract.ExitOK
 				}
 			}
 		}
@@ -89,7 +103,16 @@ func runOriginWatch(args []string, stdout, stderr io.Writer, _ func(string) (str
 			Command: *adapterCmd,
 			Args:    adapterArgs,
 		}
-		if err := watcher.Stream(ctx, emit); err != nil && ctx.Err() == nil {
+		onEvent := func(ev originwatch.Event) error {
+			if err := emit(ev); err != nil {
+				return err
+			}
+			if *wait {
+				stop()
+			}
+			return nil
+		}
+		if err := watcher.Stream(ctx, onEvent); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(stderr, "tillr-bridge origin-watch: %v\n", err)
 			return contract.ExitExternal
 		}

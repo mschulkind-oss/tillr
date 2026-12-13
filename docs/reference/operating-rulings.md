@@ -358,6 +358,6 @@ Time Goodput telemetry (coordinated with `dotfiles` footer on `DOTFILES-16`).
 ### 3.9 No tillr leakage into repository documents
 *Settled 2026-12-13.* **Tillr must not leak in any way into a repository's tracked documents.** No `<!-- tillr:... -->` HTML comment markers, no tillr-specific directives, no tillr item IDs, and no external tracker IDs (e.g., `TILLR-123`) may be written into or required inside a repo's Markdown files. Tillr is optional tooling; the only reason `tillr` appears in documents in this repository is that this repository *is* `tillr`.
 
-When automation (such as `tillr-bridge roadmap-sync`) needs to target a section of a document, it selects a standard Markdown heading (configured externally via `--heading` / `target_heading`) rather than embedding a tool-specific anchor in the doc.
+Inbound roadmap edits are made directly by the whale after judgment (never via blind external-ticket automation), and external coordination uses `origin-watch` without embedding any tillr markers or tracker IDs in repository documents.
 
-*Enforced by:* `tools/tillr-bridge/roadmapsync` (heading-based targeting and tracker-ID stripping) and [Headless roadmap sync](../design/headless-roadmap-sync.md).
+*Enforced by:* `tools/tillr-bridge/originwatch` and [Headless roadmap sync](../design/headless-roadmap-sync.md).
