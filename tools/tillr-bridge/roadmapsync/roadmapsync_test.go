@@ -12,14 +12,14 @@ import (
 func TestPlanInsertBulletsAndDeduplication(t *testing.T) {
 	t.Parallel()
 
-	doc := "# Roadmap\n\n<!-- tillr:roadmap-sync-target -->\n- Existing item (ref-0)\n"
+	doc := "# Roadmap\n\n## Next\n\n- Existing item (ref-0)\n"
 	entries := []Entry{
 		{Title: "[TILLR-123] Existing item", Ref: "ref-dup"},
 		{Title: "YOLO-JAIL-45: Add headless watcher", Ref: "https://example.test/1", Notes: "pilot"},
 		{Title: "Add headless watcher", Ref: "dup-in-batch"},
 	}
 
-	res, err := PlanInsert(doc, "", entries)
+	res, err := PlanInsert(doc, "## Next", entries)
 	if err != nil {
 		t.Fatalf("PlanInsert: %v", err)
 	}
@@ -40,8 +40,8 @@ func TestPlanInsertBulletsAndDeduplication(t *testing.T) {
 func TestPlanInsertTable(t *testing.T) {
 	t.Parallel()
 
-	doc := "# Roadmap\n\n<!-- tillr:roadmap-sync-target -->\n| Item | Ref | Notes |\n| --- | --- | --- |\n| First | a | b |\n\n## Later\n"
-	res, err := PlanInsert(doc, "", []Entry{{Title: "TILLR-99 Second item", Ref: "c", Notes: "d"}})
+	doc := "# Roadmap\n\n## Next\n\n| Item | Ref | Notes |\n| --- | --- | --- |\n| First | a | b |\n\n## Later\n"
+	res, err := PlanInsert(doc, "## Next", []Entry{{Title: "TILLR-99 Second item", Ref: "c", Notes: "d"}})
 	if err != nil {
 		t.Fatalf("PlanInsert: %v", err)
 	}
@@ -50,11 +50,17 @@ func TestPlanInsertTable(t *testing.T) {
 	}
 }
 
-func TestPlanInsertMissingMarker(t *testing.T) {
+func TestPlanInsertHeadingErrors(t *testing.T) {
 	t.Parallel()
 
-	if _, err := PlanInsert("# Roadmap\n", "", []Entry{{Title: "x"}}); err == nil {
-		t.Fatal("expected error when marker is missing")
+	if _, err := PlanInsert("# Roadmap\n\n## Next\n", "", []Entry{{Title: "x"}}); err == nil {
+		t.Fatal("expected error when heading is empty")
+	}
+	if _, err := PlanInsert("# Roadmap\n", "## Next", []Entry{{Title: "x"}}); err == nil {
+		t.Fatal("expected error when heading is missing")
+	}
+	if _, err := PlanInsert("# Roadmap\n\n## Next\n\n## Next\n", "## Next", []Entry{{Title: "x"}}); err == nil {
+		t.Fatal("expected error when heading is ambiguous")
 	}
 }
 
@@ -73,7 +79,7 @@ func setupTestRepo(t *testing.T) (bareDir, workDir string) {
 	if err := os.MkdirAll(filepath.Dir(roadmap), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(roadmap, []byte("# Roadmap\n\n<!-- tillr:roadmap-sync-target -->\n"), 0o644); err != nil {
+	if err := os.WriteFile(roadmap, []byte("# Roadmap\n\n## Next\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, workDir, "add", "docs/roadmap.md")
@@ -104,11 +110,12 @@ func TestRunnerSyncOnceIsolatesDirtyCheckoutAndPushes(t *testing.T) {
 
 	wtDir := filepath.Join(t.TempDir(), "sync-wt")
 	runner, err := NewRunner(Config{
-		RepoDir:     workDir,
-		RoadmapPath: "docs/roadmap.md",
-		WorktreeDir: wtDir,
-		AuthorName:  "Sync Bot",
-		AuthorEmail: "sync@example.com",
+		RepoDir:       workDir,
+		RoadmapPath:   "docs/roadmap.md",
+		TargetHeading: "## Next",
+		WorktreeDir:   wtDir,
+		AuthorName:    "Sync Bot",
+		AuthorEmail:   "sync@example.com",
 	})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
@@ -140,12 +147,13 @@ func TestRunnerCheckFailureAbortsWithoutPushing(t *testing.T) {
 	beforeSHA := strings.TrimSpace(mustGit(t, bareDir, "rev-parse", "main"))
 
 	runner, err := NewRunner(Config{
-		RepoDir:     workDir,
-		RoadmapPath: "docs/roadmap.md",
-		WorktreeDir: filepath.Join(t.TempDir(), "sync-wt"),
-		CheckCmd:    []string{"sh", "-c", "exit 2"},
-		AuthorName:  "Sync Bot",
-		AuthorEmail: "sync@example.com",
+		RepoDir:       workDir,
+		RoadmapPath:   "docs/roadmap.md",
+		TargetHeading: "## Next",
+		WorktreeDir:   filepath.Join(t.TempDir(), "sync-wt"),
+		CheckCmd:      []string{"sh", "-c", "exit 2"},
+		AuthorName:    "Sync Bot",
+		AuthorEmail:   "sync@example.com",
 	})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
@@ -185,12 +193,13 @@ if [ ! -f "` + markerFile + `" ]; then
 fi
 `
 	runner, err := NewRunner(Config{
-		RepoDir:     workDir,
-		RoadmapPath: "docs/roadmap.md",
-		WorktreeDir: filepath.Join(t.TempDir(), "sync-wt"),
-		CheckCmd:    []string{"sh", "-c", checkScript},
-		AuthorName:  "Sync Bot",
-		AuthorEmail: "sync@example.com",
+		RepoDir:       workDir,
+		RoadmapPath:   "docs/roadmap.md",
+		TargetHeading: "## Next",
+		WorktreeDir:   filepath.Join(t.TempDir(), "sync-wt"),
+		CheckCmd:      []string{"sh", "-c", checkScript},
+		AuthorName:    "Sync Bot",
+		AuthorEmail:   "sync@example.com",
 	})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)

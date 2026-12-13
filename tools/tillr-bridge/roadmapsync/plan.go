@@ -3,13 +3,11 @@
 package roadmapsync
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 )
-
-// DefaultTargetMarker is the HTML comment anchor where synced entries are inserted.
-const DefaultTargetMarker = "<!-- tillr:roadmap-sync-target -->"
 
 var trackerIDPattern = regexp.MustCompile(`\[?\b[A-Z][A-Z0-9-]*-[0-9]+\b\]?:?`)
 
@@ -40,15 +38,28 @@ func normalizeTitle(s string) string {
 	return strings.ToLower(StripTrackerIDs(s))
 }
 
-// PlanInsert deterministically inserts non-duplicate entries after marker in doc.
+// PlanInsert deterministically inserts non-duplicate entries under heading in doc.
 // It strips tracker IDs from titles before deduplication and formatting.
-func PlanInsert(doc, marker string, entries []Entry) (PlanResult, error) {
-	if strings.TrimSpace(marker) == "" {
-		marker = DefaultTargetMarker
+func PlanInsert(doc, heading string, entries []Entry) (PlanResult, error) {
+	targetHeading := strings.TrimSpace(heading)
+	if targetHeading == "" {
+		return PlanResult{}, errors.New("roadmapsync: target heading is required")
 	}
-	markerIdx := strings.Index(doc, marker)
-	if markerIdx < 0 {
-		return PlanResult{}, fmt.Errorf("roadmapsync: target marker %q not found", marker)
+
+	lines := strings.Split(doc, "\n")
+	headingLine := -1
+	matches := 0
+	for i, line := range lines {
+		if strings.TrimSpace(line) == targetHeading {
+			headingLine = i
+			matches++
+		}
+	}
+	if matches == 0 {
+		return PlanResult{}, fmt.Errorf("roadmapsync: target heading %q not found", targetHeading)
+	}
+	if matches > 1 {
+		return PlanResult{}, fmt.Errorf("roadmapsync: target heading %q is ambiguous (%d matches)", targetHeading, matches)
 	}
 
 	docLower := strings.ToLower(doc)
@@ -83,16 +94,7 @@ func PlanInsert(doc, marker string, entries []Entry) (PlanResult, error) {
 		}, nil
 	}
 
-	lines := strings.Split(doc, "\n")
-	markerLine := -1
-	for i, line := range lines {
-		if strings.Contains(line, marker) {
-			markerLine = i
-			break
-		}
-	}
-
-	insertIdx, asTable := findInsertionPoint(lines, markerLine)
+	insertIdx, asTable := findInsertionPoint(lines, headingLine)
 	var newLines []string
 	for _, e := range inserted {
 		if asTable {
@@ -115,18 +117,24 @@ func PlanInsert(doc, marker string, entries []Entry) (PlanResult, error) {
 	}, nil
 }
 
-func findInsertionPoint(lines []string, markerLine int) (int, bool) {
-	i := markerLine + 1
+func findInsertionPoint(lines []string, headingLine int) (int, bool) {
+	i := headingLine + 1
 	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
 		i++
 	}
-	if i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
-		for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
-			i++
+	if i < len(lines) {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "|") {
+			for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
+				i++
+			}
+			return i, true
 		}
-		return i, true
+		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+			return i, false
+		}
 	}
-	return markerLine + 1, false
+	return headingLine + 1, false
 }
 
 func formatBullet(e Entry) string {

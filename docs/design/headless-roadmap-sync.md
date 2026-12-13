@@ -131,10 +131,10 @@ interval = "5m"                         # conditional ETag poll; 304 costs 0 quo
 - **💬 OQ-HRS1: How should `roadmap-sync` format new inbound ticket entries into `roadmap_path`?**
   A new ticket arrives via `[[tickets.bridge]]` (say, a bug report from a consumer repo or a triaged GitHub issue). The runner wants to append or update an entry in `docs/tillr/roadmap.md` or `docs/plans/roadmap.md`, run `check_cmd`, and push. Different repos have slightly different table/list layouts in their roadmaps, so an inflexible template could misplace items, while an unconstrained LLM edit could drift or invent tracker IDs.
 
-  <!-- vantage: question id=OQ-HRS1 leaning="A — Deterministic structured insertion into a marked section, with optional cheap LLM summarization bounded to title/scope" -->
-  _Leaning:_ **A** — Deterministic structured insertion into a marked section, with optional cheap LLM summarization bounded to title/scope.
+  <!-- vantage: question id=OQ-HRS1 leaning="A — Deterministic structured insertion under a configured Markdown heading, with optional cheap LLM summarization bounded to title/scope" -->
+  _Leaning:_ **A** — Deterministic structured insertion under a configured Markdown heading, with optional cheap LLM summarization bounded to title/scope.
 
-  - **A — Deterministic structured insertion into a marked section (recommended).** Require a `<!-- tillr:roadmap-sync-target -->` marker (or configured table/list) in `roadmap_path` and insert a deterministic row/bullet synthesized from the canonical ticket envelope, verified by `check_cmd`. Zero LLM spend, deterministic, easy to test.
+  - **A — Deterministic structured insertion under a configured Markdown heading (recommended).** Target a standard Markdown heading via external config (`target_heading`, e.g., `## Next`) in `roadmap_path` and insert a deterministic row/bullet synthesized from the canonical ticket envelope, verified by `check_cmd`. No `<!-- tillr:... -->` markers or tracker IDs may be embedded in repository documents. Zero LLM spend, deterministic, easy to test.
   - **B — Cheap headless LLM edit pass per batch.** Invoke a configured low-cost seat to place and summarize entries into `roadmap_path`, gated by `check_cmd` and a strict diff check forbidding tracker IDs. More flexible across arbitrary Markdown layouts, at the cost of small per-sync LLM spend and potential formatting churn.
 
 - **💬 OQ-HRS2: How should `roadmap-sync` handle `origin/<branch>` advancing while a sync commit is being prepared?**

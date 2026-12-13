@@ -21,7 +21,7 @@ func runRoadmapSync(args []string, stdout, stderr io.Writer, _ func(string) (str
 	remote := fs.String("remote", "origin", "git remote name")
 	branch := fs.String("branch", "main", "target branch")
 	roadmapPath := fs.String("roadmap", "", "repo-relative path to roadmap markdown file")
-	marker := fs.String("marker", roadmapsync.DefaultTargetMarker, "target HTML comment marker")
+	heading := fs.String("heading", "", "target Markdown heading line (e.g. \"## Next\")")
 	worktreeDir := fs.String("worktree", "", "isolated worktree directory (e.g. under $YOLO_DURABLE_DIR)")
 	checkCmd := fs.String("check-cmd", "", "optional shell check command run in isolated worktree")
 	maxRetries := fs.Int("max-rebase-retries", roadmapsync.DefaultMaxRebaseRetries, "max rebase retries on push race")
@@ -37,8 +37,8 @@ func runRoadmapSync(args []string, stdout, stderr io.Writer, _ func(string) (str
 	if err := fs.Parse(args); err != nil {
 		return contract.ExitUsage
 	}
-	if *roadmapPath == "" || *worktreeDir == "" {
-		fmt.Fprintln(stderr, "tillr-bridge roadmap-sync: --roadmap and --worktree are required")
+	if *roadmapPath == "" || strings.TrimSpace(*heading) == "" || *worktreeDir == "" {
+		fmt.Fprintln(stderr, "tillr-bridge roadmap-sync: --roadmap, --heading, and --worktree are required")
 		return contract.ExitUsage
 	}
 
@@ -82,7 +82,7 @@ func runRoadmapSync(args []string, stdout, stderr io.Writer, _ func(string) (str
 		Remote:           *remote,
 		Branch:           *branch,
 		RoadmapPath:      *roadmapPath,
-		TargetMarker:     *marker,
+		TargetHeading:    *heading,
 		WorktreeDir:      *worktreeDir,
 		CheckCmd:         checkArgs,
 		MaxRebaseRetries: *maxRetries,

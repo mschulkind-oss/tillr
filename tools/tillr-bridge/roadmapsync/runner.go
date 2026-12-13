@@ -20,7 +20,7 @@ type Config struct {
 	Remote           string
 	Branch           string
 	RoadmapPath      string
-	TargetMarker     string
+	TargetHeading    string
 	WorktreeDir      string
 	CheckCmd         []string
 	MaxRebaseRetries int
@@ -52,6 +52,9 @@ func NewRunner(cfg Config) (*Runner, error) {
 	if strings.TrimSpace(cfg.RoadmapPath) == "" {
 		return nil, errors.New("roadmapsync: RoadmapPath is required")
 	}
+	if strings.TrimSpace(cfg.TargetHeading) == "" {
+		return nil, errors.New("roadmapsync: TargetHeading is required")
+	}
 	if strings.TrimSpace(cfg.WorktreeDir) == "" {
 		return nil, errors.New("roadmapsync: WorktreeDir is required")
 	}
@@ -60,9 +63,6 @@ func NewRunner(cfg Config) (*Runner, error) {
 	}
 	if strings.TrimSpace(cfg.Branch) == "" {
 		cfg.Branch = "main"
-	}
-	if strings.TrimSpace(cfg.TargetMarker) == "" {
-		cfg.TargetMarker = DefaultTargetMarker
 	}
 	if cfg.MaxRebaseRetries <= 0 {
 		cfg.MaxRebaseRetries = DefaultMaxRebaseRetries
@@ -99,7 +99,7 @@ func (r *Runner) SyncOnce(ctx context.Context, entries []Entry) (SyncResult, err
 		return SyncResult{}, fmt.Errorf("read %s: %w", r.cfg.RoadmapPath, err)
 	}
 
-	plan, err := PlanInsert(string(raw), r.cfg.TargetMarker, entries)
+	plan, err := PlanInsert(string(raw), r.cfg.TargetHeading, entries)
 	if err != nil {
 		return SyncResult{}, err
 	}
