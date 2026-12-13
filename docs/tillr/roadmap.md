@@ -1142,6 +1142,11 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 
 Eighth: these report what sections 3 and 4 repair.
 
+- Fix `watch.alert.escalated` `remedy_command` in
+  [`tools/tillr-drain/internal/alertroute/auto_item.go`](../../tools/tillr-drain/internal/alertroute/auto_item.go)
+  (currently suggests `tillr watch show <id>`, which fails with `unknown face "show"`) so it
+  either routes to a valid `tillr watch` command or implements `tillr-watch show`.
+
 - [Alert episode deduplication, item-linked quiet periods, and reminder lifecycle](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md):
   built on `main` across all four slices — `B1` episode deduplication (`69e749ef`), `B2`
   fix-linked quiet periods (`91f14b0b`), `B3` resolved-history wake suppression and batched
