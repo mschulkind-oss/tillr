@@ -1142,6 +1142,11 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 
 Eighth: these report what sections 3 and 4 repair.
 
+- Fix `fast-gate-median-slow` in
+  [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml)
+  to gate on load-invariant CPU time / per-check `budget_ms` rather than raw `wall_ms` (which
+  false-positives under concurrent lanes in consumer repos), and clarify consumer-repo triage
+  routing when a core watch rule fires.
 - Fix `watch.alert.escalated` `remedy_command` in
   [`tools/tillr-drain/internal/alertroute/auto_item.go`](../../tools/tillr-drain/internal/alertroute/auto_item.go)
   (currently suggests `tillr watch show <id>`, which fails with `unknown face "show"`) so it
