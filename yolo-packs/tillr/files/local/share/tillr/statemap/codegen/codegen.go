@@ -192,7 +192,7 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		fmt.Fprintf(&buf, "type %s string\n\n", errorType)
 		buf.WriteString("const (\n")
 		for _, e := range m.Errors {
-			fmt.Fprintf(&buf, "%sError%s %s = %q\n", prefix, pascalCase(e.Name), errorType, strings.ReplaceAll(e.Name, "_", "-"))
+			fmt.Fprintf(&buf, "%sError%s %s = %q\n", prefix, pascalCase(e.Name), errorType, errorWireValue(e.Name))
 		}
 		buf.WriteString(")\n\n")
 		fmt.Fprintf(&buf, "func (e %s) IsNonRetryable() bool {\nswitch e {\n", errorType)
@@ -543,3 +543,5 @@ func sanitizePkgName(s string) string {
 	}
 	return b.String()
 }
+
+func errorWireValue(name string) string { return strings.ReplaceAll(name, "_", "-") }

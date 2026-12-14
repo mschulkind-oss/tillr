@@ -249,6 +249,13 @@ from captured on reject -> rejected
 	if err != nil {
 		t.Fatalf("GenerateSQL: %v", err)
 	}
+	m.Storage.RetryColumns = []string{"unused"}
+	m.Storage.ErrorColumn = "reason"
+	m.Errors = []spec.ErrorClass{{Name: "temporary"}}
+	withoutBounds, err := GenerateSQL(m)
+	if err != nil || !bytes.Equal(sqlBytes, withoutBounds) {
+		t.Fatalf("unused columns changed SQL: %v\n%s", err, withoutBounds)
+	}
 	sqlSrc := string(sqlBytes)
 	for _, want := range []string{
 		"-- state TEXT NOT NULL CHECK (state IN ('captured', 'rejected'))",
@@ -666,4 +673,85 @@ func TestProbe(t *testing.T) {r,e:=Step(context.Background(),StateStart,EventRet
 			t.Fatalf("expected duplicate selector rejection: %v", e)
 		}
 	})
+}
+
+const storageRetrySpec = `machine jobs
+  storage
+    table jobs
+    id_column id
+    state_column phase
+    generation_column rev
+    retry_column retries
+    retry_column attempts
+    retry_column unused
+    error_column reason
+error trunk_rewritten non_retryable escalate=held
+error stale non_retryable escalate=failed
+error temporary retryable
+state active initial
+state held terminal
+state failed terminal
+event retry
+event repeat
+event recheck
+event hold
+event fail
+from active on retry -> active
+  bounded attempts max=3 escalate=held
+from active on repeat -> active
+  bounded attempts max=3 escalate=held
+from active on recheck -> active
+  bounded retries max=2 escalate=failed
+from active on hold -> held
+from active on fail -> failed
+`
+
+func TestGenerateSQLRetryColumns(t *testing.T) {
+	m, err := spec.ParseString("jobs.sm", storageRetrySpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := GenerateSQL(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := GenerateSQL(m)
+	if err != nil || !bytes.Equal(got, again) {
+		t.Fatalf("non-deterministic SQL: %v", err)
+	}
+	for _, want := range []string{
+		"-- retries INTEGER NOT NULL DEFAULT 0 CHECK (retries >= 0 AND retries <= 2)\n-- attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= 3)\n",
+		"CREATE TRIGGER IF NOT EXISTS jobs_sm_retry_bound_attempts BEFORE UPDATE ON jobs\nWHEN NEW.attempts > 3 OR (NEW.attempts >= 3 AND NEW.phase = OLD.phase)",
+		"RAISE(ABORT, 'jobs: retry count attempts exceeded max 3 without escalating to held')",
+		"CREATE TRIGGER IF NOT EXISTS jobs_sm_retry_bound_retries BEFORE UPDATE ON jobs",
+		"CREATE TRIGGER IF NOT EXISTS jobs_sm_non_retryable BEFORE UPDATE ON jobs",
+		"NEW.reason = 'trunk-rewritten' AND NEW.phase <> 'held'",
+		"NEW.reason = 'stale' AND NEW.phase <> 'failed'",
+	} {
+		if bytes.Count(got, []byte(want)) != 1 {
+			t.Fatalf("want exactly one %q in:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"unused", "temporary", "trunk_rewritten"} {
+		if strings.Contains(string(got), unwanted) {
+			t.Errorf("unexpected %q in SQL", unwanted)
+		}
+	}
+	m.Storage.ErrorColumn = ""
+	retryOnly, err := GenerateSQL(m)
+	if err != nil || bytes.Count(retryOnly, []byte("CREATE TRIGGER")) != 5 || bytes.Contains(retryOnly, []byte("non_retryable")) {
+		t.Fatalf("unexpected retry-only SQL: %v\n%s", err, retryOnly)
+	}
+}
+
+func TestGenerateSQLConflictingRetryBounds(t *testing.T) {
+	for _, replacement := range []string{"max=2 escalate=held", "max=3 escalate=failed"} {
+		m, err := spec.ParseString("jobs.sm", strings.Replace(storageRetrySpec, "max=3 escalate=held", replacement, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GenerateSQL(m); err == nil || !strings.Contains(err.Error(), `conflicting bounds for retry column "attempts"`) {
+			t.Errorf("%s: got %v", replacement, err)
+		}
+	}
 }

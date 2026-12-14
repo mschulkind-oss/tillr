@@ -16,6 +16,7 @@ import (
 type SQLDDL struct {
 	StateColumn      string
 	GenerationColumn string
+	RetryColumns     []string
 	Triggers         []string
 }
 
@@ -169,7 +170,59 @@ func GenerateSQLDDL(m *spec.Machine) (SQLDDL, error) {
 			"BEGIN SELECT RAISE(ABORT, %[3]s); END;",
 		t, when, sqlQuote(t+": a row in a non-reclaimable state cannot be deleted")))
 
+	if err := out.addRetryBounds(m); err != nil {
+		return SQLDDL{}, err
+	}
+	if col := m.Storage.ErrorColumn; col != "" {
+		var conditions []string
+		for _, e := range m.Errors {
+			if e.NonRetryable {
+				conditions = append(conditions, fmt.Sprintf("(NEW.%s = %s AND NEW.%s <> %s)",
+					col, sqlQuote(errorWireValue(e.Name)), s, sqlQuote(e.Escalate)))
+			}
+		}
+		if len(conditions) > 0 {
+			out.Triggers = append(out.Triggers, fmt.Sprintf(
+				"CREATE TRIGGER IF NOT EXISTS %[1]s_sm_non_retryable BEFORE UPDATE ON %[1]s\n"+
+					"WHEN %[2]s\n"+
+					"BEGIN SELECT RAISE(ABORT, %[3]s); END;",
+				t, strings.Join(conditions, " OR "), sqlQuote(t+": non-retryable error must transition to its declared escalate state")))
+		}
+	}
 	return out, nil
+}
+
+func (out *SQLDDL) addRetryBounds(m *spec.Machine) error {
+	// SQLite has one CHECK and trigger per column, even when several edges retry.
+	bounds := make(map[string]*spec.BoundedSpec)
+	for _, tr := range m.Transitions {
+		b := tr.Bounded
+		if b == nil {
+			continue
+		}
+		prev := bounds[b.Counter]
+		if prev != nil && (prev.Max != b.Max || prev.Escalate != b.Escalate) {
+			return fmt.Errorf("conflicting bounds for retry column %q: max=%d escalate=%s and max=%d escalate=%s", b.Counter, prev.Max, prev.Escalate, b.Max, b.Escalate)
+		}
+		bounds[b.Counter] = b
+	}
+	t, s := m.Storage.Table, m.Storage.StateColumn
+	for _, col := range m.Storage.RetryColumns {
+		b := bounds[col]
+		if b == nil {
+			continue
+		}
+		delete(bounds, col)
+		out.RetryColumns = append(out.RetryColumns, fmt.Sprintf(
+			"%[1]s INTEGER NOT NULL DEFAULT 0 CHECK (%[1]s >= 0 AND %[1]s <= %[2]d)", col, b.Max))
+		msg := fmt.Sprintf("%s: retry count %s exceeded max %d without escalating to %s", t, col, b.Max, b.Escalate)
+		out.Triggers = append(out.Triggers, fmt.Sprintf(
+			"CREATE TRIGGER IF NOT EXISTS %[1]s_sm_retry_bound_%[2]s BEFORE UPDATE ON %[1]s\n"+
+				"WHEN NEW.%[2]s > %[3]d OR (NEW.%[2]s >= %[3]d AND NEW.%[4]s = OLD.%[4]s)\n"+
+				"BEGIN SELECT RAISE(ABORT, %[5]s); END;",
+			t, col, b.Max, s, sqlQuote(msg)))
+	}
+	return nil
 }
 
 // GenerateSQL validates a storage-mode spec and returns deterministic SQLite
@@ -184,7 +237,11 @@ func GenerateSQL(m *spec.Machine) ([]byte, error) {
 	fmt.Fprintf(&buf, "-- Machine: %s\n", m.Name)
 	fmt.Fprintf(&buf, "-- Table: %s\n\n", m.Storage.Table)
 	fmt.Fprintf(&buf, "-- %s\n", ddl.StateColumn)
-	fmt.Fprintf(&buf, "-- %s\n\n", ddl.GenerationColumn)
+	fmt.Fprintf(&buf, "-- %s\n", ddl.GenerationColumn)
+	for _, col := range ddl.RetryColumns {
+		fmt.Fprintf(&buf, "-- %s\n", col)
+	}
+	buf.WriteString("\n")
 	for i, trig := range ddl.Triggers {
 		if i > 0 {
 			buf.WriteString("\n")
