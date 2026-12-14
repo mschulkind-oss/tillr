@@ -150,13 +150,27 @@ Wire `internal/contextdag` into `review`, `compliance`, and `scout -> design/pla
   - **c2:** `eval-run` replays mined tasks in isolated worktrees under a named configuration and writes a provenance manifest capturing commit SHA, binary hash, model/provider/effort, backend policy hash, briefing/skill hashes, Context DAG snapshot SHA, and environment snapshot.
   - **c3:** `eval-diff` compares two evaluation manifests and prints per-task and aggregate deltas (turns, search/bash calls, wall time, tokens, cost, outcome) alongside any provenance differences; unit tests, `just format`, and `just pack-sync` pass.
 
+### Task pc16: Test context evaluation coverage
+
+A sample of successful runs can hide wrong decisions, retries and repeated work on the same item. Establish a baseline without invoking a paid backend. Use the existing evaluation harness in `tools/tillr-trace/`; keep prompts and private run data out of Git.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc7
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-trace test ./... -run Eval`
+- **Criteria:**
+  - **c1:** Test a fixed set of distinct items across build, classify, review and triage. Report absent seats, duplicate items, missing metrics and excluded failures separately. Never count missing usage as zero.
+  - **c2:** Compare matched cases with identical input revision, seat, model, effort and tool policy. Include ambiguous and stale evidence. A wrong decision, missed objection or stale answer fails the comparison even if tokens drop.
+  - **c3:** Report tokens per correct outcome including retry costs, tool calls and repeated reads where measured. Test with scripted outputs and a deliberately wrong answer. Do not infer live savings from fixtures or start paid replays.
+
 ### Task pc8: Align delta thresholds with the settled delta ruling
 
 Rework of `pc3` in `tools/tillr-drain/internal/contextdag/delta.go`: compaction triggers are exactly more than 15 `watch_paths`-matching commits, or more than 400 changed lines, or snapshot age over 24 hours. Changed-file count stays in the delta stats but is not a trigger; `--stat`-only above 50 commits stays. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
 
 - **Seat:** build
 - **Workflow:** single-worker@v1
-- **After:** pc3
+- **After:** pc3, pc16
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'Delta|Compact' -timeout 120s` and TestArchitecture
 - **Criteria:**
@@ -177,6 +191,19 @@ Add one `contextdag` entry point (for example `SeatBundle(ctx, seat, RouteInput,
   - **c2:** A small watched delta yields the cached body plus a delta block.
   - **c3:** The rendered bundle never exceeds the seat cap and truncation is logged; no seat launch blocks on an LLM digest.
   - **c4:** Classify, triage, review and compliance use the entry point; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc14: Staleness from upstream hashes and store events
+
+Extend the freshness check in `tools/tillr-drain/internal/contextdag/` so a node is fresh only if all upstream `depends_on` snapshot hashes match its recorded `dep_hashes`, no watched path changed, and no relevant store event occurred after `base_event_seq`. Add `base_event_seq` to the snapshot metadata, stamp it for store-backed leaves such as `ops:open-defects`, and read store events read-only. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc9
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'DepHash|EventSeq|Stale' -timeout 120s` and TestArchitecture
+- **Criteria:**
+  - **c1:** A digest whose upstream leaf hash changed is stale; a store-backed leaf is stale after a relevant event past `base_event_seq`.
+  - **c2:** Unchanged hashes, paths and events stay fresh; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
 
 ### Task pc10: Topic tags on items, alerts and classify output
 
@@ -233,19 +260,6 @@ Add to `BuildAlertEvidenceBundle` a bounded failing log tail for the episode's s
   - **c1:** Each new section appears on a fixture store and repo and is omitted when its source is absent.
   - **c2:** Bundle size stays within the cap; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
 
-### Task pc14: Staleness from upstream hashes and store events
-
-Extend the freshness check in `tools/tillr-drain/internal/contextdag/` so a node is fresh only if all upstream `depends_on` snapshot hashes match its recorded `dep_hashes`, no watched path changed, and no relevant store event occurred after `base_event_seq`. Add `base_event_seq` to the snapshot metadata, stamp it for store-backed leaves such as `ops:open-defects`, and read store events read-only. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
-
-- **Seat:** build
-- **Workflow:** single-worker@v1
-- **After:** pc9
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'DepHash|EventSeq|Stale' -timeout 120s` and TestArchitecture
-- **Criteria:**
-  - **c1:** A digest whose upstream leaf hash changed is stale; a store-backed leaf is stale after a relevant event past `base_event_seq`.
-  - **c2:** Unchanged hashes, paths and events stay fresh; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
-
 ### Task pc15: Targeted context-expansion surface for seats
 
 Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and-incremental-digests.md#OQ-PC3) ruling requires: a narrow structured query command (for example `tillr-drain context query <node_id> [--param k=v]`) that returns a node's bundle through the `pc9` entry point, and wire classify, triage, review and compliance briefs to name it as the only expansion path when preloaded context is not enough or classify emits `no-decision`. Drain rules: add no new domain `.go` file in `drain/` (put logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
@@ -258,17 +272,3 @@ Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and
 - **Criteria:**
   - **c1:** The query command returns the same bytes `pc9` would inject for that node and parameters, and a refusal naming valid node ids for an unknown node.
   - **c2:** The four seat briefs name the command as the expansion path; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
-
-### Task pc16: Test context evaluation coverage
-
-A sample of successful runs can hide wrong decisions, retries and repeated work on the same item. Establish a baseline without invoking a paid backend. Use the existing evaluation harness in `tools/tillr-trace/`; keep prompts and private run data out of Git.
-
-- **Seat:** build
-- **Workflow:** single-worker@v1
-- **After:** pc7
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-trace test ./... -run Eval`
-- **Criteria:**
-  - **c1:** Test a fixed set of distinct items across build, classify, review and triage. Report absent seats, duplicate items, missing metrics and excluded failures separately. Never count missing usage as zero.
-  - **c2:** Compare matched cases with identical input revision, seat, model, effort and tool policy. Include ambiguous and stale evidence. A wrong decision, missed objection or stale answer fails the comparison even if tokens drop.
-  - **c3:** Report tokens per correct outcome including retry costs, tool calls and repeated reads where measured. Test with scripted outputs and a deliberately wrong answer. Do not infer live savings from fixtures or start paid replays.

@@ -35,9 +35,9 @@ The first rule that separates two entries decides. Document order is priority or
 
 Correctness and quota use come before throughput. The wave numbers below identify workstreams, not dispatch order. A demonstrated threat to data, verification or the quota limit interrupts this sequence. An old alarm alone does not.
 
-1. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](#wave-1-precomputed-context-and-turn-caps).
-2. **Finish state-machine checks.** Start [the six sequential liveness tasks](../design/statemap-liveness-plan.md) alongside context tests. Liveness means work can still reach a conclusion. Plan the [remaining migrations](../design/statemap-remaining-migrations.md) without rebuilding the existing routers.
-3. **Reproduce failures without model calls.** Design [deterministic simulation](../design/drain-deterministic-simulation.md) now. Replay one restart during settlement before expanding the fault suite.
+1. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](../design/precomputed-context-and-incremental-digests.md) and the [evaluation task](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage).
+2. **Finish state-machine checks.** Start [the liveness checks](../design/statemap-liveness.md) ([six sequential tasks](../design/statemap-liveness-plan.md)) alongside context tests. Liveness means work can still reach a conclusion. Plan the remaining migrations without rebuilding the existing routers.
+3. **Reproduce failures without model calls.** Design [deterministic simulation](../design/drain-deterministic-simulation.md) now. Replay one restart during settlement before expanding the fault suite. Use that case to check the [remaining migrations](../design/statemap-remaining-migrations.md).
 4. **Check competing actions.** Use [Quint](../design/drain-quint-protocols.md) to explore alternative orders of those same actions. Reproduce a failing sequence in Go before adding more protocols.
 5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
 
