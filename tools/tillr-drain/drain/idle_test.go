@@ -989,15 +989,46 @@ func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing
 		t.Fatalf("idle fallback ran %d extra full plans (got=%d, settled=%d)", got-settledPlans, got, settledPlans)
 	}
 
-	// A real store mutation must wake the loop promptly.
-	wakeStart := time.Now()
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, "held-idle-1")
-		return err
-	})
-	waitUntil(t, func() bool { return planCalls.Load() > settledPlans })
-	if elapsed := time.Since(wakeStart); elapsed > 2*time.Second {
-		t.Fatalf("idle loop wake took %s, expected prompt wake", elapsed)
+	// Start just before commit so opening the store, waiting for the writer
+	// lock and updating the row don't count against the wake budget.
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Timestamp the first replan in the planner, not when the test resumes.
+	replanned := make(chan time.Time, 1)
+	hook := func() {
+		select {
+		case replanned <- time.Now():
+		default:
+		}
+	}
+	defer planItemsHook.Store(nil)
+	var wakeStart time.Time
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, "held-idle-1"); err != nil {
+			return err
+		}
+		wakeStart = time.Now()
+		planItemsHook.Store(&hook)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case at := <-replanned:
+		if got := planCalls.Load(); got <= settledPlans {
+			t.Fatalf("expected a full replan after store mutation (got=%d, settled=%d)", got, settledPlans)
+		}
+		if elapsed := at.Sub(wakeStart); elapsed > 2*time.Second {
+			t.Fatalf("idle loop wake took %s, expected prompt wake", elapsed)
+		}
+	case err := <-done:
+		t.Fatalf("loop exited before replanning: %v", err)
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for full replan after store mutation")
 	}
 
 	cancel()
