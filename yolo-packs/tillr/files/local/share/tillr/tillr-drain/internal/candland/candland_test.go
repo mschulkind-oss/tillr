@@ -288,17 +288,13 @@ func TestSplitParentCompletionTransitions(t *testing.T) {
 		res, err = Step(ctx, StateSplitExtendRefused, EventAdvanceSplitParent, AdvanceSplitParentInput{
 			CanStart: false, HasDesignSeat: true,
 		}, h)
-		if err != nil || res.To != StateSplitExtendRefused {
-			t.Fatalf("defer on capacity = (%+v, %v), want split_extend_refused", res, err)
+		if err == nil {
+			t.Fatalf("capacity poll produced transition %+v", res)
 		}
 	})
 
 	t.Run("settle split check", func(t *testing.T) {
-		res, err := Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{RunRunning: true}, h)
-		if err != nil || res.To != StateSplitChecking {
-			t.Fatalf("running check = (%+v, %v), want split_checking", res, err)
-		}
-		res, err = Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "pass"}, h)
+		res, err := Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "pass"}, h)
 		if err != nil || res.To != StateSplitLanded {
 			t.Fatalf("pass check = (%+v, %v), want split_landed", res, err)
 		}
@@ -312,8 +308,36 @@ func TestSplitParentCompletionTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("no progress without durable evidence", func(t *testing.T) {
+		for _, state := range []State{StateSplitExtending, StateSplitDefectiveExtending} {
+			for _, in := range []SettleSplitExtendInput{
+				{},
+				{InvalidExtension: true},
+				{PreviousPartCount: 3, PartCount: 3},
+				{PreviousPartCount: 3, PartCount: 2},
+				{InvalidExtension: true, PreviousRefusalSeq: 5, RefusalSeq: 5},
+				{InvalidExtension: true, PreviousRefusalSeq: 5, RefusalSeq: 4},
+			} {
+				if res, err := Step(ctx, state, EventSettleSplitExtend, in, h); err == nil {
+					t.Errorf("%s accepted %+v without progress: %+v", state, in, res)
+				}
+			}
+		}
+	})
+	t.Run("defective repair refusal and repeat", func(t *testing.T) {
+		in := SettleSplitExtendInput{MissingReplaces: true, PreviousRefusalSeq: 5, RefusalSeq: 8}
+		res, err := Step(ctx, StateSplitDefectiveExtending, EventSettleSplitExtend, in, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("missing replacement: %+v, %v", res, err)
+		}
+		in = SettleSplitExtendInput{MissingReplaces: true, RepeatSameRefusal: true}
+		res, err = Step(ctx, StateSplitDefectiveExtending, EventSettleSplitExtend, in, h)
+		if err != nil || res.To != StateSplitHeld || res.Output.(SettleSplitExtendOutput).HeldMover != "operator" {
+			t.Fatalf("repeated missing replacement: %+v, %v", res, err)
+		}
+	})
 	t.Run("settle split extend", func(t *testing.T) {
-		res, err := Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{OwnerDecision: true}, h)
+		res, err := Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{OwnerDecision: true, RefusalSeq: 1}, h)
 		if err != nil || res.To != StateSplitExtendRefused {
 			t.Fatalf("owner_decision on non-defective extend = (%+v, %v), want split_extend_refused", res, err)
 		}
@@ -321,7 +345,7 @@ func TestSplitParentCompletionTransitions(t *testing.T) {
 		if err != nil || res.To != StateSplitHeld || res.Output.(SettleSplitExtendOutput).HeldMover != "owner" {
 			t.Fatalf("owner_decision on defective extend = (%+v, %v), want split_held owner", res, err)
 		}
-		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{}, h)
+		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{PreviousPartCount: 2, PartCount: 3}, h)
 		if err != nil || res.To != StateSplitWaitingParts {
 			t.Fatalf("applied extend = (%+v, %v), want split_waiting_parts", res, err)
 		}

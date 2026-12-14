@@ -178,7 +178,6 @@ type AdvanceSplitParentOutput struct {
 }
 
 type SettleSplitCheckInput struct {
-	RunRunning       bool
 	NoTerminalRecord bool
 	RunFailed        bool
 	MissingOutput    bool
@@ -192,14 +191,17 @@ type SettleSplitCheckOutput struct {
 }
 
 type SettleSplitExtendInput struct {
-	RunRunning        bool
-	NoTerminalRecord  bool
-	RunFailed         bool
-	MissingOutput     bool
-	InvalidExtension  bool
-	OwnerDecision     bool
-	MissingReplaces   bool
-	RepeatSameRefusal bool
+	NoTerminalRecord   bool
+	RunFailed          bool
+	MissingOutput      bool
+	InvalidExtension   bool
+	OwnerDecision      bool
+	MissingReplaces    bool
+	RepeatSameRefusal  bool
+	PreviousRefusalSeq int64
+	RefusalSeq         int64
+	PreviousPartCount  int
+	PartCount          int
 }
 
 type SettleSplitExtendOutput struct {
@@ -253,10 +255,7 @@ type Handlers interface {
 	IsFinalLandedCompletion(ctx context.Context, in CompleteLandedCandidateInput) (bool, error)
 	SplitHasDefectivePartsAndCanStart(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
 	SplitReadyForClosingCheck(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
-	SplitWaitingOnPartsOrCapacity(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
 	SplitReadyForClosingExtend(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
-	SplitExtendWaitingCapacity(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
-	SplitCheckStillRunning(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckNoTerminalRecord(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckRunOrVerdictFailed(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckPassed(ctx context.Context, in SettleSplitCheckInput) (bool, error)
@@ -264,7 +263,6 @@ type Handlers interface {
 	SplitCheckDefective(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckBlocked(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckUnexpectedOutcome(ctx context.Context, in SettleSplitCheckInput) (bool, error)
-	SplitExtendStillRunning(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendNoTerminalRecord(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRunFailed(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRepeatRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
@@ -289,16 +287,13 @@ type Handlers interface {
 	CompleteFinalLanding(ctx context.Context, in CompleteLandedCandidateInput) (CompleteLandedCandidateOutput, error)
 	StartSplitDefectiveExtend(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
 	StartSplitClosingCheck(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
-	DeferSplitAdvance(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
 	StartSplitClosingExtend(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
-	KeepSplitCheckRunning(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	HoldSplitCheckLoopRetry(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	HoldSplitCheckOperator(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	CompleteSplitParentLanded(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	RecordSplitClosingFinding(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	HoldSplitCheckOwner(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
 	HoldSplitCheckBlocked(ctx context.Context, in SettleSplitCheckInput) (SettleSplitCheckOutput, error)
-	KeepSplitExtendRunning(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	HoldSplitExtendLoopRetry(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	HoldSplitExtendOperator(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	RefuseSplitExtend(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
@@ -604,15 +599,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitChecking, Guard: "SplitReadyForClosingCheck", Effect: "StartSplitClosingCheck", Actor: "seat:review", Output: out}, nil
 			}
-			if ok, err := h.SplitWaitingOnPartsOrCapacity(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.DeferSplitAdvance(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitWaitingParts, Guard: "SplitWaitingOnPartsOrCapacity", Effect: "DeferSplitAdvance", Actor: "drain", Output: out}, nil
-			}
 		}
 	case StateSplitChecking:
 		switch event {
@@ -620,15 +606,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			in, err := asSettleSplitCheckInput(input)
 			if err != nil {
 				return TransitionResult{}, err
-			}
-			if ok, err := h.SplitCheckStillRunning(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.KeepSplitCheckRunning(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitChecking, Guard: "SplitCheckStillRunning", Effect: "KeepSplitCheckRunning", Actor: "seat:review", Output: out}, nil
 			}
 			if ok, err := h.SplitCheckNoTerminalRecord(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -719,15 +696,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitExtending, Guard: "SplitReadyForClosingExtend", Effect: "StartSplitClosingExtend", Actor: "seat:design", Output: out}, nil
 			}
-			if ok, err := h.SplitExtendWaitingCapacity(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.DeferSplitAdvance(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitFindingRecorded, Guard: "SplitExtendWaitingCapacity", Effect: "DeferSplitAdvance", Actor: "drain", Output: out}, nil
-			}
 		}
 	case StateSplitExtending:
 		switch event {
@@ -735,15 +703,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			in, err := asSettleSplitExtendInput(input)
 			if err != nil {
 				return TransitionResult{}, err
-			}
-			if ok, err := h.SplitExtendStillRunning(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.KeepSplitExtendRunning(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitExtending, Guard: "SplitExtendStillRunning", Effect: "KeepSplitExtendRunning", Actor: "seat:design", Output: out}, nil
 			}
 			if ok, err := h.SplitExtendNoTerminalRecord(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -797,15 +756,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			in, err := asSettleSplitExtendInput(input)
 			if err != nil {
 				return TransitionResult{}, err
-			}
-			if ok, err := h.SplitExtendStillRunning(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.KeepSplitExtendRunning(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitDefectiveExtending, Guard: "SplitExtendStillRunning", Effect: "KeepSplitExtendRunning", Actor: "seat:design", Output: out}, nil
 			}
 			if ok, err := h.SplitExtendNoTerminalRecord(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -886,15 +836,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitExtending, Guard: "SplitReadyForClosingExtend", Effect: "StartSplitClosingExtend", Actor: "seat:design", Output: out}, nil
-			}
-			if ok, err := h.SplitExtendWaitingCapacity(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.DeferSplitAdvance(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateSplitExtendRefused, Guard: "SplitExtendWaitingCapacity", Effect: "DeferSplitAdvance", Actor: "drain", Output: out}, nil
 			}
 		}
 	}

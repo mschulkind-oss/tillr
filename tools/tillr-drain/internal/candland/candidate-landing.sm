@@ -87,11 +87,11 @@ event advance_split_parent
   output { Action string }
 
 event settle_split_check
-  input  { RunRunning bool, NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidVerdict bool, Outcome string }
+  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidVerdict bool, Outcome string }
   output { Action string, HeldMover string }
 
 event settle_split_extend
-  input  { RunRunning bool, NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool }
+  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool, PreviousRefusalSeq int64, RefusalSeq int64, PreviousPartCount int, PartCount int }
   output { Action string, HeldMover string }
 
 subsystem candidate_landing_routing
@@ -188,7 +188,10 @@ subsystem split_parent_completion
   rationale:
     Governs split-parent closing verification, not-done finding extension,
     defective-part replacement, and terminal hold or landed completion in
-    splitclosing.
+    splitclosing. Advance observes missing parts, capacity, seats and still-running
+    runs without dispatching a transition. A successful extension grows the filed
+    statement (including replaced parts). A refusal settles a distinct active run
+    with a new event sequence, not a new reason or a bound on future attempts.
 
   from split_waiting_parts on advance_split_parent -> split_defective_extending
     guard  SplitHasDefectivePartsAndCanStart
@@ -202,13 +205,6 @@ subsystem split_parent_completion
     actor  seat:review
     code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
-  from split_waiting_parts on advance_split_parent -> split_waiting_parts
-    guard   SplitWaitingOnPartsOrCapacity
-    effect  DeferSplitAdvance
-    actor   drain
-    witness "parts_or_capacity_pending"
-    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
   from split_finding_recorded on advance_split_parent -> split_defective_extending
     guard  SplitHasDefectivePartsAndCanStart
     effect StartSplitDefectiveExtend
@@ -221,13 +217,6 @@ subsystem split_parent_completion
     actor  seat:design
     code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
-  from split_finding_recorded on advance_split_parent -> split_finding_recorded
-    guard   SplitExtendWaitingCapacity
-    effect  DeferSplitAdvance
-    actor   drain
-    witness "extend_capacity_pending"
-    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
   from split_extend_refused on advance_split_parent -> split_defective_extending
     guard  SplitHasDefectivePartsAndCanStart
     effect StartSplitDefectiveExtend
@@ -239,20 +228,6 @@ subsystem split_parent_completion
     effect StartSplitClosingExtend
     actor  seat:design
     code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
-  from split_extend_refused on advance_split_parent -> split_extend_refused
-    guard   SplitExtendWaitingCapacity
-    effect  DeferSplitAdvance
-    actor   drain
-    witness "extend_retry_capacity_pending"
-    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
-  from split_checking on settle_split_check -> split_checking
-    guard   SplitCheckStillRunning
-    effect  KeepSplitCheckRunning
-    actor   seat:review
-    witness "closing_check_running"
-    code    "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
   from split_checking on settle_split_check -> split_held
     guard  SplitCheckNoTerminalRecord
@@ -296,13 +271,6 @@ subsystem split_parent_completion
     actor  operator
     code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
-  from split_extending on settle_split_extend -> split_extending
-    guard   SplitExtendStillRunning
-    effect  KeepSplitExtendRunning
-    actor   seat:design
-    witness "closing_extend_running"
-    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
   from split_extending on settle_split_extend -> split_held
     guard  SplitExtendNoTerminalRecord
     effect HoldSplitExtendLoopRetry
@@ -325,21 +293,14 @@ subsystem split_parent_completion
     guard   SplitExtendFirstRefusal
     effect  RefuseSplitExtend
     actor   seat:design
-    witness "refusal_reason_recorded"
+    witness "RefusalSeq > prev"
     code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
   from split_extending on settle_split_extend -> split_waiting_parts
     guard   SplitExtendApplied
     effect  ApplySplitExtension
     actor   drain
-    witness "split_extended"
-    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
-
-  from split_defective_extending on settle_split_extend -> split_defective_extending
-    guard   SplitExtendStillRunning
-    effect  KeepSplitExtendRunning
-    actor   seat:design
-    witness "defective_extend_running"
+    witness "PartCount > prev"
     code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
   from split_defective_extending on settle_split_extend -> split_held
@@ -370,12 +331,12 @@ subsystem split_parent_completion
     guard   SplitDefectiveFirstRefusal
     effect  RefuseSplitExtend
     actor   seat:design
-    witness "refusal_reason_recorded"
+    witness "RefusalSeq > prev"
     code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
   from split_defective_extending on settle_split_extend -> split_waiting_parts
     guard   SplitDefectiveExtendApplied
     effect  ApplySplitExtension
     actor   drain
-    witness "split_defective_replaced"
+    witness "PartCount > prev"
     code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"

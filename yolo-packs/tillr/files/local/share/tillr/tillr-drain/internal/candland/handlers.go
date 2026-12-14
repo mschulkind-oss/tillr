@@ -143,18 +143,8 @@ func (DefaultHandlers) SplitReadyForClosingCheck(_ context.Context, in AdvanceSp
 	return !in.HasDefectiveParts && in.AllPartsLanded && !in.HasFinding && in.CanStart && in.HasReviewSeat, nil
 }
 
-func (DefaultHandlers) SplitWaitingOnPartsOrCapacity(_ context.Context, in AdvanceSplitParentInput) (bool, error) {
-	defective := in.HasDefectiveParts && in.CanStart && in.HasDesignSeat
-	check := !in.HasDefectiveParts && in.AllPartsLanded && !in.HasFinding && in.CanStart && in.HasReviewSeat
-	return !defective && !check, nil
-}
-
 func (DefaultHandlers) SplitReadyForClosingExtend(_ context.Context, in AdvanceSplitParentInput) (bool, error) {
 	return !in.HasDefectiveParts && in.CanStart && in.HasDesignSeat, nil
-}
-
-func (DefaultHandlers) SplitExtendWaitingCapacity(_ context.Context, in AdvanceSplitParentInput) (bool, error) {
-	return !(in.CanStart && in.HasDesignSeat), nil
 }
 
 func (DefaultHandlers) StartSplitDefectiveExtend(_ context.Context, _ AdvanceSplitParentInput) (AdvanceSplitParentOutput, error) {
@@ -169,45 +159,33 @@ func (DefaultHandlers) StartSplitClosingExtend(_ context.Context, _ AdvanceSplit
 	return AdvanceSplitParentOutput{Action: "start_extend"}, nil
 }
 
-func (DefaultHandlers) DeferSplitAdvance(_ context.Context, _ AdvanceSplitParentInput) (AdvanceSplitParentOutput, error) {
-	return AdvanceSplitParentOutput{Action: "wait"}, nil
-}
-
-func (DefaultHandlers) SplitCheckStillRunning(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return in.RunRunning, nil
-}
-
 func (DefaultHandlers) SplitCheckNoTerminalRecord(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && in.NoTerminalRecord, nil
+	return in.NoTerminalRecord, nil
 }
 
 func (DefaultHandlers) SplitCheckRunOrVerdictFailed(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && (in.RunFailed || in.MissingOutput || in.InvalidVerdict), nil
+	return !in.NoTerminalRecord && (in.RunFailed || in.MissingOutput || in.InvalidVerdict), nil
 }
 
 func (DefaultHandlers) SplitCheckPassed(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "pass", nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "pass", nil
 }
 
 func (DefaultHandlers) SplitCheckNotDone(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "not-done", nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "not-done", nil
 }
 
 func (DefaultHandlers) SplitCheckDefective(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "defective", nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "defective", nil
 }
 
 func (DefaultHandlers) SplitCheckBlocked(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "blocked", nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict && in.Outcome == "blocked", nil
 }
 
 func (DefaultHandlers) SplitCheckUnexpectedOutcome(_ context.Context, in SettleSplitCheckInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict &&
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidVerdict &&
 		in.Outcome != "pass" && in.Outcome != "not-done" && in.Outcome != "defective" && in.Outcome != "blocked", nil
-}
-
-func (DefaultHandlers) KeepSplitCheckRunning(_ context.Context, _ SettleSplitCheckInput) (SettleSplitCheckOutput, error) {
-	return SettleSplitCheckOutput{Action: "running"}, nil
 }
 
 func (DefaultHandlers) HoldSplitCheckLoopRetry(_ context.Context, _ SettleSplitCheckInput) (SettleSplitCheckOutput, error) {
@@ -234,48 +212,54 @@ func (DefaultHandlers) HoldSplitCheckBlocked(_ context.Context, _ SettleSplitChe
 	return SettleSplitCheckOutput{Action: "hold", HeldMover: "operator"}, nil
 }
 
-func (DefaultHandlers) SplitExtendStillRunning(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return in.RunRunning, nil
-}
-
 func (DefaultHandlers) SplitExtendNoTerminalRecord(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && in.NoTerminalRecord, nil
+	return in.NoTerminalRecord, nil
 }
 
 func (DefaultHandlers) SplitExtendRunFailed(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && (in.RunFailed || in.MissingOutput), nil
+	return !in.NoTerminalRecord && (in.RunFailed || in.MissingOutput), nil
 }
 
 func (DefaultHandlers) SplitExtendRepeatRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && (in.InvalidExtension || in.OwnerDecision) && in.RepeatSameRefusal, nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && (in.InvalidExtension || in.OwnerDecision) && in.RepeatSameRefusal, nil
+}
+
+// NeedsRefusal distinguishes a refusal to append from a repeat or an owner hold.
+func (in SettleSplitExtendInput) NeedsRefusal(state State) bool {
+	if in.NoTerminalRecord || in.RunFailed || in.MissingOutput || in.RepeatSameRefusal {
+		return false
+	}
+	switch state {
+	case StateSplitExtending:
+		return in.InvalidExtension || in.OwnerDecision
+	case StateSplitDefectiveExtending:
+		return !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces)
+	}
+	return false
 }
 
 func (DefaultHandlers) SplitExtendFirstRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && (in.InvalidExtension || in.OwnerDecision) && !in.RepeatSameRefusal, nil
+	return in.NeedsRefusal(StateSplitExtending) && in.RefusalSeq > in.PreviousRefusalSeq, nil
 }
 
 func (DefaultHandlers) SplitExtendApplied(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && !in.OwnerDecision, nil
+	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && !in.OwnerDecision, nil
 }
 
 func (DefaultHandlers) SplitDefectiveOwnerDecision(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && in.OwnerDecision, nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && in.OwnerDecision, nil
 }
 
 func (DefaultHandlers) SplitDefectiveRepeatRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces) && in.RepeatSameRefusal, nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces) && in.RepeatSameRefusal, nil
 }
 
 func (DefaultHandlers) SplitDefectiveFirstRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces) && !in.RepeatSameRefusal, nil
+	return in.NeedsRefusal(StateSplitDefectiveExtending) && in.RefusalSeq > in.PreviousRefusalSeq, nil
 }
 
 func (DefaultHandlers) SplitDefectiveExtendApplied(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.RunRunning && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && !in.InvalidExtension && !in.MissingReplaces, nil
-}
-
-func (DefaultHandlers) KeepSplitExtendRunning(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {
-	return SettleSplitExtendOutput{Action: "running"}, nil
+	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && !in.InvalidExtension && !in.MissingReplaces, nil
 }
 
 func (DefaultHandlers) HoldSplitExtendLoopRetry(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {

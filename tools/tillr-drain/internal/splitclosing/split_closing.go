@@ -96,6 +96,7 @@ type State struct {
 	Held          *HeldPayload
 	Finding       *FindingPayload
 	Refused       *RefusedPayload
+	RefusalSeq    int64 // Latest refusal across all statements for this parent.
 }
 
 type RunState int
@@ -278,6 +279,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				}
 			}
 		case RefusedKind:
+			st.RefusalSeq = ev.Seq
 			var p RefusedPayload
 			if err := json.Unmarshal(raw, &p); err == nil && p.StatementHash == stmtHash {
 				cp := p
@@ -841,6 +843,7 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 	var out AdvanceResult
 	for _, parent := range parents {
 		var ready bool
+		allLanded := true
 		var defectiveParts []item.DefectivePartFindings
 		var st State
 		if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -851,7 +854,6 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 				}
 				return err
 			}
-			allLanded := true
 			for _, partID := range required {
 				var partState, closeReason string
 				if err := r.QueryRow(`SELECT state, close_reason FROM items WHERE item_id=?`, partID).Scan(&partState, &closeReason); err != nil {
@@ -897,18 +899,7 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 				return out, err
 			}
 			if state == RunStateRunning {
-				checkState := candland.StateSplitExtending
-				checkEvent := candland.EventSettleSplitExtend
-				if st.Started.Kind == RunKindCheck {
-					checkState = candland.StateSplitChecking
-					checkEvent = candland.EventSettleSplitCheck
-					_, _ = candland.Step(ctx, checkState, checkEvent, candland.SettleSplitCheckInput{RunRunning: true}, candland.DefaultHandlers{})
-				} else {
-					if st.Started.Kind == RunKindDefectiveExtend {
-						checkState = candland.StateSplitDefectiveExtending
-					}
-					_, _ = candland.Step(ctx, checkState, checkEvent, candland.SettleSplitExtendInput{RunRunning: true}, candland.DefaultHandlers{})
-				}
+				// No settlement until the run ends. Keep the loop awake.
 				out.Pending = true
 				continue
 			}
@@ -929,22 +920,30 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			}
 			continue
 		}
-		canStart := env.CanStart == nil || env.CanStart(ctx)
+		if env.CanStart != nil && !env.CanStart(ctx) {
+			continue
+		}
 		curSplitState := candland.StateSplitWaitingParts
 		if st.Refused != nil {
 			curSplitState = candland.StateSplitExtendRefused
 		} else if st.Finding != nil {
 			curSplitState = candland.StateSplitFindingRecorded
 		}
-		_, hasDesignSeat := env.SelectSeats("design")
-		_, hasReviewSeat := env.SelectSeats("review")
+		needsDesign := len(defectiveParts) > 0 || curSplitState != candland.StateSplitWaitingParts
+		design, hasDesign := env.SelectSeats("design")
+		review, hasReview := env.SelectSeats("review")
+		hasDesign = hasDesign && len(design.Backends) > 0
+		hasReview = hasReview && len(review.Backends) > 0
+		if (needsDesign && !hasDesign) || (!needsDesign && !hasReview) {
+			continue
+		}
 		advStep, err := candland.Step(ctx, curSplitState, candland.EventAdvanceSplitParent, candland.AdvanceSplitParentInput{
 			HasDefectiveParts: len(defectiveParts) > 0,
-			AllPartsLanded:    true,
+			AllPartsLanded:    allLanded,
 			HasFinding:        st.Finding != nil,
-			CanStart:          canStart,
-			HasDesignSeat:     hasDesignSeat,
-			HasReviewSeat:     hasReviewSeat,
+			CanStart:          true,
+			HasDesignSeat:     hasDesign,
+			HasReviewSeat:     hasReview,
 		}, candland.DefaultHandlers{})
 		if err != nil {
 			return out, err
@@ -1007,8 +1006,9 @@ func currentRun(tx *store.Tx, started StartedPayload) (bool, error) {
 }
 
 // appendSettlement deduplicates by active run, not by parent. ReadState retires
-// the start when it sees a finding, refusal or hold for that run.
-func appendSettlement(ctx context.Context, s *store.Store, started StartedPayload, kind string, payload any, at time.Time) (bool, error) {
+// the start when it sees a finding, refusal or hold for that run. If supplied,
+// validate checks the allocated sequence before commit; an error rolls it back.
+func appendSettlement(ctx context.Context, s *store.Store, started StartedPayload, kind string, payload any, at time.Time, validate func(int64) error) (bool, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return false, err
@@ -1020,7 +1020,10 @@ func appendSettlement(ctx context.Context, s *store.Store, started StartedPayloa
 		if err != nil || !current {
 			return err
 		}
-		_, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
+		seq, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
+		if err == nil && validate != nil {
+			err = validate(seq)
+		}
 		appended = err == nil
 		return err
 	})
@@ -1369,6 +1372,9 @@ func startExtendWithDefective(ctx context.Context, env Env, s *store.Store, pare
 }
 
 func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, st State, started StartedPayload, res RunResult) (bool, error) {
+	if started.ItemID != parent || started.StatementHash != st.StatementHash || started.RunID == "" {
+		return false, fmt.Errorf("split extension start does not match parent %s", parent)
+	}
 	runID := started.RunID
 	extOut := started.OutputPath
 	defectiveParts := started.DefectiveParts
@@ -1396,16 +1402,23 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 	}
 
 	stepHold := func(in candland.SettleSplitExtendInput, reason, moverOverride string) (bool, error) {
+		if in.NeedsRefusal(extendState) {
+			return appendSettlement(ctx, s, started, RefusedKind, RefusedPayload{
+				ItemID: parent, RunID: runID, StatementHash: st.StatementHash, Reason: reason,
+			}, env.Now().UTC(), func(seq int64) error {
+				in.PreviousRefusalSeq, in.RefusalSeq = st.RefusalSeq, seq
+				res, err := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
+				if err == nil && res.To != candland.StateSplitExtendRefused {
+					return fmt.Errorf("refusal for %s routed to %s", runID, res.To)
+				}
+				return err
+			})
+		}
 		stepRes, stepErr := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
 		if stepErr != nil {
 			return false, stepErr
 		}
 		out, _ := stepRes.Output.(candland.SettleSplitExtendOutput)
-		if stepRes.To == candland.StateSplitExtendRefused {
-			return appendSettlement(ctx, s, started, RefusedKind, RefusedPayload{
-				ItemID: parent, RunID: runID, StatementHash: st.StatementHash, Reason: reason,
-			}, env.Now().UTC())
-		}
 		mover := out.HeldMover
 		if moverOverride != "" {
 			mover = moverOverride
@@ -1460,25 +1473,56 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		}, reason, "")
 	}
 
-	if _, stepErr := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, candland.SettleSplitExtendInput{}, candland.DefaultHandlers{}); stepErr != nil {
-		return false, stepErr
-	}
-
-	ws, err := store.Open(ctx, env.Store, true)
-	if err != nil {
-		return false, err
-	}
-	defer ws.Close()
-	if err := ws.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := item.ExtendSplit(ctx, tx, parent, ext, env.Now().UTC())
+	// ExtendSplit accepts an exact replay. Only a larger filed statement
+	// completes the transition; a stale start never gets to apply its output.
+	var applied bool
+	var invalid error
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		applied, invalid = false, nil
+		current, err := currentRun(tx, started)
+		if err != nil || !current {
+			return err
+		}
+		before, err := splitPartCount(tx, parent)
+		if err != nil {
+			return err
+		}
+		if _, err := item.ExtendSplit(ctx, tx, parent, ext, env.Now().UTC()); err != nil {
+			invalid = err
+			return err
+		}
+		after, err := splitPartCount(tx, parent)
+		if err != nil {
+			return err
+		}
+		if after == before {
+			invalid = errors.New("extension added no new split parts")
+			return invalid
+		}
+		res, err := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, candland.SettleSplitExtendInput{
+			PreviousPartCount: before, PartCount: after,
+		}, candland.DefaultHandlers{})
+		if err == nil && res.To != candland.StateSplitWaitingParts {
+			return fmt.Errorf("extension for %s routed to %s", runID, res.To)
+		}
+		applied = err == nil
 		return err
-	}); err != nil {
-		return stepHold(candland.SettleSplitExtendInput{
-			InvalidExtension:  true,
-			RepeatSameRefusal: repeatReason(err.Error()),
-		}, err.Error(), "")
+	})
+	if invalid != nil && errors.Is(err, invalid) {
+		return stepHold(candland.SettleSplitExtendInput{InvalidExtension: true, RepeatSameRefusal: repeatReason(invalid.Error())}, invalid.Error(), "")
 	}
-	return true, nil
+	return applied && err == nil, err
+}
+
+func splitPartCount(tx *store.Tx, parent string) (int, error) {
+	statement, ok, err := item.ReadSplitStatement(tx.Reader(), parent)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("missing split statement for %s", parent)
+	}
+	return len(statement.Parts), nil
 }
 
 // replacedCriteria renders the parent criteria's replaced-text history for a brief.
