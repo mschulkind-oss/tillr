@@ -934,8 +934,19 @@ func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing
 	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	l.cfg.ExitWhenDrained = false
 	l.cfg.NoNotify = false
-	// Short real fallback timer (triggerTimer == nil) to exercise production fallback ticks.
+	// Keep the loop's real fallback timer. Step the three actors independently
+	// through their fallback select arms, not their explicit wake channels.
 	l.cfg.StorePollInterval = 25 * time.Millisecond
+	l.actors.Ensure()
+	var ticks []chan time.Time
+	actorTimer := func() func(time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time)
+		ticks = append(ticks, ch)
+		return func(time.Duration) (<-chan time.Time, func()) { return ch, func() {} }
+	}
+	l.actors.Sync.Timer = actorTimer()
+	l.actors.TrunkProof.Timer = actorTimer()
+	l.actors.GC.Timer = actorTimer()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
 		return err
@@ -964,17 +975,32 @@ func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing
 		t.Fatal("timed out waiting for loop to enter idle wait")
 	}
 
-	// Wait until idleWait.active is published and initial actor scans settle.
+	// An unbuffered tick can only be accepted after the previous scan returns.
 	waitUntil(t, func() bool { return l.idleWait.active.Load() })
-	time.Sleep(60 * time.Millisecond)
+	guard := time.After(hangGuard)
+	step := func() {
+		t.Helper()
+		for i, ch := range ticks {
+			select {
+			case ch <- time.Now():
+			case err := <-done:
+				t.Fatalf("loop exited before actor %d fallback: %v", i, err)
+			case <-guard:
+				t.Fatalf("actor %d never reached its fallback wait", i)
+			}
+		}
+	}
+	step()
 
 	settledSync := l.actors.Sync.Runs.Load()
 	settledTrunk := l.actors.TrunkProof.Runs.Load()
 	settledGC := l.actors.GC.Runs.Load()
 	settledPlans := planCalls.Load()
 
-	// Let ~6 fallback poll intervals elapse while completely idle.
-	time.Sleep(160 * time.Millisecond)
+	// Each actor must complete at least six fallback checks while idle.
+	for range 6 {
+		step()
+	}
 
 	if got := l.actors.TrunkProof.Runs.Load(); got != settledTrunk {
 		t.Fatalf("idle fallback ran %d extra TrunkProof scans (got=%d, settled=%d)", got-settledTrunk, got, settledTrunk)
