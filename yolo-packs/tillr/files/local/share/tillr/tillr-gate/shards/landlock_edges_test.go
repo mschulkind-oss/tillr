@@ -101,6 +101,16 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		wantRO      []string
 		denyRO      []string
 	}{
+		{
+			name:        "Pi cache retention builds its own runner",
+			importPath:  "github.com/mschulkind-oss/tillr-run",
+			activeTests: []string{"TestPiAdapterCacheRetentionPerBackend"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-run/backends"),
+				filepath.Join(repoRoot, "tools/tillr-run/extract"),
+				filepath.Join(repoRoot, "tools/tillr/checkresult"),
+			},
+		},
 		// The standalone statemap module is outside DiscoverTillrModules, so
 		// go run needs a scoped source read rather than a graph build target.
 		{

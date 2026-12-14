@@ -1254,6 +1254,7 @@
         "TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo",
         "TestNonLandingBriefTemplatePassesPiPreflight",
         "TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand",
+        "TestPiAdapterCacheRetentionPerBackend",
         "TestPiAdapterOutsideMattRepoUsesDeployed",
         "TestPiAdapterRefusesMissingPackagesSettingsAndNode",
         "TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness",
