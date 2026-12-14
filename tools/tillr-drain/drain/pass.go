@@ -2233,7 +2233,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		// A hold can arrive after the planner reads the queue but before
 		// postPlanRead versions the decision. That version already includes
 		// the hold. Only a block the planner saw can authorize a design or retry.
-		if p.plannedWaits != nil && targetRow.State == StateBlocked {
+		if hasTargetRow && p.plannedWaits != nil && targetRow.State == lifecycleFor(*p.definition, targetRow.Kind).Blocked {
 			wait, _, err := item.ReadWaitingOn(tx.Reader(), d.ItemID)
 			if err != nil {
 				return err

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -330,6 +331,14 @@ func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
 			Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
 		}, l.cfg.Now())
 	})
+	assertNoStaleClaim(t, f, l, p)
+	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
+		t.Fatalf("owner hold lost: %+v", d)
+	}
+}
+
+func assertNoStaleClaim(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplication) {
+	t.Helper()
 	if n := dispatchCount(t, f.storePath); n != 0 {
 		t.Fatalf("stale claim recorded %d dispatches", n)
 	}
@@ -340,8 +349,78 @@ func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
 		}
 		return err
 	})
-	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
-		t.Fatalf("owner hold lost: %+v", d)
+}
+
+func TestHookDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
+	for _, tc := range []struct{ name, blocked, kind string }{
+		{"literal", StateBlocked, ""},
+		{"top-level", "waiting", ""},
+		{"per-kind", "waiting", "finding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := refusalLoopFixture{root: t.TempDir(), laneRoot: t.TempDir(), storePath: filepath.Join(t.TempDir(), "board.sqlite3")}
+			s, err := store.Open(ctx, f.storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			d := definition.Definition{
+				Name: "findings", Version: 1, Completes: "hook", Retention: "keep",
+				Hooks:         &definition.Hooks{Argv: []string{"finding-hook"}, Names: []string{"complete-item"}},
+				BriefTemplate: "template.md", Ready: StateInQueue, Closed: "closed", Finished: []string{"closed"},
+				Blocked: tc.blocked,
+			}
+			if tc.kind != "" {
+				d.Blocked = StateBlocked
+				d.DefaultKind = tc.kind
+				d.Kinds = map[string]definition.Lifecycle{tc.kind: {
+					States: []string{d.Ready, tc.blocked, d.Closed}, Ready: d.Ready, Blocked: tc.blocked, Closed: d.Closed, Finished: d.Finished,
+					Transitions: []definition.Transition{{From: d.Ready, To: tc.blocked}, {From: d.Ready, To: d.Closed}},
+				}}
+			}
+			d.States = []string{d.Ready, d.Blocked, d.Closed}
+			d.Transitions = []definition.Transition{{From: d.Ready, To: d.Blocked}, {From: d.Ready, To: d.Closed}}
+			writeForkFile(t, filepath.Join(f.root, d.BriefTemplate), "Finding {{ITEM_ID}}\n{{TASK}}\n")
+			raw, err := json.Marshal(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := definition.Set(ctx, s, raw); err != nil {
+				t.Fatal(err)
+			}
+			seedRefusalItem(t, s, "item-a")
+			l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			l.cfg.TmpUsagePath = t.TempDir()
+			if err := l.startDefinition(ctx); err != nil {
+				t.Fatal(err)
+			}
+			owner := item.WaitingOn{Waiter: "owner", Reason: "approval required"}
+			p := planAcrossOwnerHold(t, f, l, "", func(tx *store.Tx) error {
+				if _, err := item.SetState(ctx, tx, "item-a", tc.blocked, l.cfg.Now(), owner); err != nil {
+					return err
+				}
+				rows, err := readItems(tx.Reader())
+				if err != nil {
+					return err
+				}
+				if len(rows) != 1 || rows[0].State != tc.blocked || rows[0].Kind != tc.kind {
+					t.Fatalf("unexpected held item: %+v", rows)
+				}
+				wait, _, err := item.ReadWaitingOn(tx.Reader(), "item-a")
+				if err != nil {
+					return err
+				}
+				if wait == nil || wait.Waiter != owner.Waiter || wait.Reason != owner.Reason {
+					t.Fatalf("unexpected wait: %+v", wait)
+				}
+				return nil
+			})
+			assertNoStaleClaim(t, f, l, p)
+			if plans := mustPlan(t, l); len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].plannedWaits["item-a"].Waiter != owner.Waiter {
+				t.Fatalf("owner hold lost: %+v", plans)
+			}
+		})
 	}
 }
 
@@ -407,7 +486,10 @@ func planAcrossOwnerHold(t *testing.T, f refusalLoopFixture, l *Loop, onlyItem s
 	}
 	p := plans[0]
 	before := eventCount(t, f.storePath)
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	base := ""
+	if !l.nonLanding {
+		base = runGit(t, f.root, "rev-parse", TrunkRef)
+	}
 	generation := ""
 	ok, work, err := l.applyPlanRecorded(ctx, p, &base, l.cfg.Now(), &generation)
 	if err != nil || ok || work != nil || generation != "" {
