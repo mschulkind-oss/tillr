@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,58 @@ func TestSnapshotLiveSessionHidesHistoricalStop(t *testing.T) {
 	summary = env["data"].(map[string]any)["drain_summary"].(map[string]any)
 	if summary["last_stop_reason"] != "operator-stop" {
 		t.Fatalf("ended session lost stop: %s", raw)
+	}
+}
+
+func TestSnapshotInactiveSessionHidesStopOnlyAfterNewerRefresh(t *testing.T) {
+	// writeLoopResult stamps the envelope at this time. A result without a
+	// reason carries a diagnostic note instead of a stop explanation.
+	at := time.Date(2026, 11, 13, 6, 52, 19, 0, time.UTC)
+	stopMS := at.UnixMilli()
+	for _, tc := range []struct {
+		name      string
+		reason    string
+		refreshMS int64
+		hide      bool
+	}{
+		{"newer", "operator-stop", stopMS + 1, true},
+		{"equal", "operator-stop", stopMS, false},
+		{"older", "operator-stop", stopMS - 1, false},
+		{"newer with note", "", stopMS + 1, true},
+		{"equal with note", "", stopMS, false},
+		{"older with note", "", stopMS - 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newServeHarness(t)
+			writeLoopResult(t, h.loopDir, "test", tc.reason, nil)
+			h.setNow(at.Add(time.Minute))
+			h.exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at)
+			 VALUES ('stalled', ?, ?, ?)`, stopMS-30000, tc.refreshMS, stopMS+1000)
+			status, env, raw := h.get("/api/v1/snapshot")
+			if status != http.StatusOK {
+				t.Fatalf("snapshot: %d %s", status, raw)
+			}
+			summary := env["data"].(map[string]any)["drain_summary"].(map[string]any)
+			session := summary["session"].(map[string]any)
+			if summary["active"] != false || session["ended_at_ms"] != nil || session["refreshed_at_ms"] != float64(tc.refreshMS) {
+				t.Fatalf("expected an inactive, unended session: %v", summary)
+			}
+			reason, note, stop := summary["last_stop_reason"], summary["stop_note"], summary["stop"]
+			if tc.hide {
+				if reason != nil || note != "" || stop != nil {
+					t.Errorf("newer refresh left reason=%v note=%v stop=%v", reason, note, stop)
+				}
+			} else if tc.reason == "" {
+				if reason != nil || !strings.HasSuffix(note.(string), " names no stop reason") || stop != nil {
+					t.Errorf("expected only the diagnostic note, got reason=%v note=%v stop=%v", reason, note, stop)
+				}
+			} else {
+				account, _ := stop.(map[string]any)
+				if reason != tc.reason || note != "" || account["reason"] != tc.reason || account["at_ms"] != float64(stopMS) {
+					t.Errorf("expected the recorded stop, got reason=%v note=%v stop=%v", reason, note, stop)
+				}
+			}
+		})
 	}
 }
 
