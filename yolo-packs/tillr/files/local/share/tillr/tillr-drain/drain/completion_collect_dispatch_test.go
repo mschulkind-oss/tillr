@@ -352,3 +352,84 @@ func TestWaitForTriggerWakesGCAfterLandCompletion(t *testing.T) {
 		t.Fatal("waitForTrigger consumed the land completion without waking GC")
 	}
 }
+
+// A completion wake can be lost while GC is still finishing its previous scan.
+// The actor's own fallback (not a pass timer fan-out) must then collect the lane.
+func TestGCFallbackCollectsAfterMissedLandCompletionWake(t *testing.T) {
+	t.Parallel()
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.ItemWorktrees = true
+	l.cfg.NoNotify = true
+	l.actors.Active.Store(true)
+	// Timer creation follows each scan. Pause before the actor can select a wake.
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	scanned := make(chan struct{})
+	resume := make(chan struct{})
+	tick := make(chan time.Time, 1)
+	l.actors.GC.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		select {
+		case scanned <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+		return tick, func() {}
+	}
+	stopGC := l.startGCActor(ctx, &LoopResult{})
+	defer stopGC()
+	defer cancel()
+	select {
+	case <-scanned:
+	case <-ctx.Done():
+		t.Fatal("GC did not finish its startup scan")
+	}
+
+	tip := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+	ended, worktree, _, _, _ := stageFixtureItemDir(t, f, "item-a", "run-a")
+	_, activeTree, activeScratch, _, _ := stageFixtureItemDir(t, f, "item-b", "run-b")
+	if err := os.Remove(filepath.Join(ended, FenceFile)); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id IN ('item-a', 'item-b')`, StateLanded); err != nil {
+			return err
+		}
+		if err := recordFixtureLanding(tx, "item-a", "run-a", tip, 1); err != nil {
+			return err
+		}
+		return recordFixtureLanding(tx, "item-b", "run-b", tip, 2)
+	})
+	l.mu.Lock()
+	l.gateLand.Land.MarkStart("item-b", "run-b")
+	l.mu.Unlock()
+	l.pushCompletion(runCompletion{id: "run-a", itemID: "item-a", fromLandCoordinator: true})
+	if stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &LoopResult{}); err != nil || stop != "" || l.pendingCompletions() != 0 {
+		t.Fatalf("waitForTrigger: stop=%q err=%v pending=%d", stop, err, l.pendingCompletions())
+	}
+	select {
+	case <-l.actors.GCWakeChan(): // Discard the completion wake before releasing GC.
+	default:
+		t.Fatal("missing completion wake")
+	}
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("worktree gone before fallback: %v", err)
+	}
+	tick <- l.cfg.Now().Add(l.cfg.StorePollInterval)
+	close(resume)
+	select {
+	case <-scanned:
+	case <-ctx.Done():
+		t.Fatal("GC did not finish its fallback scan")
+	}
+	if _, err := os.Stat(ended); !os.IsNotExist(err) {
+		t.Errorf("ended lane still present after fallback: %v", err)
+	}
+	for _, path := range []string{activeTree, activeScratch} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("fallback lost active lane path %s: %v", path, err)
+		}
+	}
+}
