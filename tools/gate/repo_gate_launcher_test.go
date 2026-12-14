@@ -115,6 +115,14 @@ func TestRepoGateLauncherSerializesConcurrentColdBuilds(t *testing.T) {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
+	command := func() *exec.Cmd {
+		cmd := repoGateFixtureCommand(launcher)
+		cmd.Env = append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+		if goCache != "" {
+			cmd.Env = append(cmd.Env, "GOCACHE="+goCache)
+		}
+		return cmd
+	}
 	const workers = 6
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
@@ -122,12 +130,7 @@ func TestRepoGateLauncherSerializesConcurrentColdBuilds(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cmd := repoGateFixtureCommand(launcher)
-			env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
-			if goCache != "" {
-				env = append(env, "GOCACHE="+goCache)
-			}
-			cmd.Env = env
+			cmd := command()
 			if out, err := cmd.CombinedOutput(); err != nil {
 				errs <- err
 				t.Logf("launcher output: %s", out)
@@ -146,6 +149,50 @@ func TestRepoGateLauncherSerializesConcurrentColdBuilds(t *testing.T) {
 	if len(locks) != 0 {
 		t.Fatalf("leftover lock directories: %v", locks)
 	}
+
+	t.Run("reader during replacement", func(t *testing.T) {
+		links, err := filepath.Glob(filepath.Join(cache, "tillr", "repo-gate", "current-repo-gate-*"))
+		if err != nil || len(links) != 1 {
+			t.Fatalf("current link: %v %v", links, err)
+		}
+		current := links[0]
+		old, err := os.Readlink(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gateDir, "main.go"), []byte("package main\nfunc main() { println(\"new\") }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		// Model ln -f as unlink followed by symlink. Let a competing publisher
+		// claim any gap and run a reader before the symlink operation.
+		realLn, err := exec.LookPath("ln")
+		if err != nil {
+			t.Fatal(err)
+		}
+		const shim = `#!/bin/sh
+set -eu
+case $1 in *f*) rm -f "$3" ;; esac
+if [ ! -L "$CURRENT" ]; then
+	"$REAL_LN" -s "$OLD_TARGET" "$CURRENT"
+fi
+"$CURRENT"
+exec "$REAL_LN" -s "$2" "$3"
+`
+		if err := os.WriteFile(filepath.Join(dir, "ln"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := command()
+		cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "REAL_LN="+realLn, "CURRENT="+current, "OLD_TARGET="+old)
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "new\n" {
+			t.Fatalf("replace current: %v\n%s", err, out)
+		}
+		if out, err := exec.Command(current).CombinedOutput(); err != nil || string(out) != "new\n" {
+			t.Fatalf("published binary: %v\n%s", err, out)
+		}
+	})
 }
 
 func TestRepoGateLauncherBuildsStandaloneFormat(t *testing.T) {

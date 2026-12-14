@@ -305,5 +305,16 @@ fi
 if [ "$fresh_build" -eq 0 ]; then
 	touch -c "$built" 2>/dev/null || :
 fi
-ln -sfn "$built" "$current"
+# The digest lock does not cover waiters or other digests. Publish by rename
+# so ln never races for the shared name or unlinks it under a warm reader.
+if [ -d "$current" ]; then
+	echo "$bin: cannot replace directory $current" >&2
+	exit 1
+fi
+publish=$(mktemp -d "$cache/.publish.XXXXXXXX")
+trap 'rm -rf "$publish"' EXIT HUP INT TERM
+ln -s "$built" "$publish/link"
+mv -f "$publish/link" "$current"
+rmdir "$publish"
+trap - EXIT HUP INT TERM
 exec_retry "$built" "$@"
