@@ -297,3 +297,65 @@ func TestHung(t *testing.T) { for { time.Sleep(time.Second) } }
 		t.Fatalf("expected TestPass pass (%v) and TestHung run (%v) in events", sawPass, sawHungRun)
 	}
 }
+
+func TestScenarioShardStallClockCreditsOnlyNewAssignedWorldCompletions(t *testing.T) {
+	for _, tc := range []struct {
+		action, name string
+		wantTimeout  bool
+	}{
+		{"pass", "TestWorld/pi", false},
+		{"fail", "TestWorld/claude", false},
+		{"skip", "TestWorld/agy", false},
+		{"pass", "TestWorld/native", true}, // already seen
+		{"pass", "TestOther/pi", true},
+		{"run", "TestWorld/pi", true},
+		{"output", "TestWorld/pi", true},
+	} {
+		t.Run(tc.action+"/"+tc.name, func(t *testing.T) {
+			root := requireTempDir(t)
+			out, err := os.Create(filepath.Join(root, "stdout"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			reader, err := os.Open(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			stderr, err := os.Create(filepath.Join(root, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stderr.Close()
+			enc := json.NewEncoder(out)
+			if err := enc.Encode(TestEvent{Action: "pass", Test: "TestWorld/native"}); err != nil {
+				t.Fatal(err)
+			}
+			// Inject an event after 300s and finish after another 300s. Only a
+			// fresh completion should bridge the 480s deadline. No real process.
+			cur := time.Unix(0, 0)
+			now := func() time.Time { return cur }
+			wait := make(chan error)
+			tracker := NewProgressTracker(filepath.Join(root, "progress"), 1, now)
+			tracker.onMaybePublish = func(*ProgressTracker) {
+				switch cur.Unix() {
+				case 0:
+					cur = time.Unix(300, 0)
+					if err := enc.Encode(TestEvent{Action: tc.action, Test: tc.name}); err != nil {
+						t.Fatal(err)
+					}
+				case 300:
+					cur = time.Unix(600, 0)
+					close(wait)
+				}
+			}
+			_, _, timedOut, _, err := monitorGuardedProcess("fixture", "github.com/mschulkind-oss/tillr/scenario",
+				map[string]struct{}{"TestWorld": {}}, false, 0, wait, nil, out, stderr, reader, stderr,
+				480, tracker, now, time.Millisecond)
+			if err != nil || timedOut != tc.wantTimeout || tracker.completedTests != 0 {
+				t.Fatalf("timedOut=%v, want %v; completed top-level tests=%d, want 0; err=%v", timedOut, tc.wantTimeout, tracker.completedTests, err)
+			}
+		})
+	}
+}

@@ -591,17 +591,25 @@ func monitorGuardedProcess(
 				continue
 			}
 			_, inAssigned := assigned[ev.Test]
-			if (inAssigned || (allowAnyTopLevel && ev.Test != "")) &&
-				(ev.Action == goTestActionRun || ev.Action == goTestActionPass || ev.Action == goTestActionSkip || ev.Action == goTestActionFail) {
+			isTarget := inAssigned || (allowAnyTopLevel && ev.Test != "")
+			completed := ev.Action == goTestActionPass || ev.Action == goTestActionSkip || ev.Action == goTestActionFail
+			advances := isTarget && (ev.Action == goTestActionRun || completed)
+			if pkg == scenarioPackage && completed {
+				// Each backend world finishes independently. Refresh the stall clock,
+				// but only the parent can satisfy the shard's completion obligation.
+				if parent, _, subtest := strings.Cut(ev.Test, "/"); subtest {
+					_, assignedParent := assigned[parent]
+					advances = advances || assignedParent
+				}
+			}
+			if advances {
 				k := progressKey{test: ev.Test, action: ev.Action}
 				if _, ok := seenProgress[k]; !ok {
 					seenProgress[k] = struct{}{}
 					deadline = now().Add(wallDur)
 				}
 			}
-			isTarget := inAssigned || (allowAnyTopLevel && ev.Test != "")
-			if isTarget && ev.Test != "" && !strings.Contains(ev.Test, "/") &&
-				(ev.Action == goTestActionPass || ev.Action == goTestActionSkip || ev.Action == goTestActionFail) {
+			if isTarget && ev.Test != "" && !strings.Contains(ev.Test, "/") && completed {
 				if _, ok := seenCompleted[ev.Test]; !ok {
 					seenCompleted[ev.Test] = struct{}{}
 					if progress != nil {
@@ -811,7 +819,7 @@ func RunShard(
 			remaining = "none"
 		}
 		return nil, &ShardError{
-			Message: fmt.Sprintf("%s timed out after %ss without top-level test progress; running: %s; not completed: %s\n%s",
+			Message: fmt.Sprintf("%s timed out after %ss without test progress; running: %s; not completed: %s\n%s",
 				label, formatTimeoutFloat(opts.ShardTimeout), detail, remaining, stderrStr),
 			Events:   events,
 			TimedOut: true,

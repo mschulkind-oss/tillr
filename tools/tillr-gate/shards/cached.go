@@ -336,7 +336,7 @@ func runCachedGroupWithLandlock(
 			remaining = "none"
 		}
 		return nil, "", &ShardError{
-			Message: fmt.Sprintf("%s timed out after %ss without top-level test progress; running: %s; not completed: %s\n%s",
+			Message: fmt.Sprintf("%s timed out after %ss without test progress; running: %s; not completed: %s\n%s",
 				label, formatTimeoutFloat(opts.ShardTimeout), detail, remaining, stderrStr),
 			Events:   events,
 			TimedOut: true,

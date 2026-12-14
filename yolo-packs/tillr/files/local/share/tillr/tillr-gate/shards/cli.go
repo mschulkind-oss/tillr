@@ -82,7 +82,8 @@ options:
   --scratch SCRATCH     parent of private scratch; defaults to Tier 1 (TILLR_EPHEMERAL_DIR / TMPDIR / /tmp, spilling to TILLR_SCRATCH_DIR)
   --timeout TIMEOUT     explicit Go test timeout; default disables Go's own deadline
   --shard-timeout SECONDS
-                        maximum seconds without top-level test progress per shard (default 480)
+                        maximum seconds without test progress per shard (default 480);
+                        completed scenario backends count even while the parent runs
   --progress-file PROGRESS_FILE
                         write throttled completion progress snapshots as JSON (or $TILLR_GO_SHARDS_PROGRESS_OUT)
   --progress-interval SECONDS
@@ -518,7 +519,7 @@ func RunCLI(args []string) int {
 			passed++
 		}
 	}
-	fmt.Printf("go-test-shards: %s: %d tests passed, %d shards per package, %d disabled\n", cfg.module, passed, cfg.shards, len(opts.Disabled.Applied()))
+	fmt.Printf("go-test-shards: %s: %d tests passed, %d shards requested per package, %d disabled\n", cfg.module, passed, cfg.shards, len(opts.Disabled.Applied()))
 	if cfg.cache {
 		fmt.Printf("go-test-shards: %s: %s\n", cfg.module, cacheCounts)
 	}
