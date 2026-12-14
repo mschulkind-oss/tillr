@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -207,5 +208,21 @@ func TestRepoCheckCatchesGoAndMarkdownDrift(t *testing.T) {
 	code = run([]string{root}, &stdout, &stderr)
 	if code != 1 || !strings.Contains(stdout.String(), mdRel) {
 		t.Fatalf("expected exit 1 for missing %s, got code=%d stdout=%q stderr=%q", mdRel, code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRepoCheckLiveness(t *testing.T) {
+	root := initTempRepo(t)
+	src, err := os.ReadFile("../../testdata/prose-witness.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trackFile(t, root, "poll.sm", string(src))
+	var out, stderr bytes.Buffer
+	if code := run([]string{root}, &out, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out.String(), stderr.String())
+	}
+	if code := run([]string{"--liveness", root, "--json"}, &out, &stderr); code != 1 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "SM010") || stderr.Len() != 0 {
+		t.Errorf("strict: exit %d: %s %s", code, out.String(), stderr.String())
 	}
 }

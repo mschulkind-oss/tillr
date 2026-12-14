@@ -19,8 +19,8 @@ func statemapSchema() discovery.Schema {
 				Name:    "check",
 				Group:   "Verify",
 				Short:   "Statically verify a .sm state-machine specification",
-				Usage:   "statemap check <spec> [--json]",
-				Example: "statemap check order.sm\n  statemap check order.sm --json",
+				Usage:   "statemap check <spec> [--liveness] [--json]",
+				Example: "statemap check order.sm\n  statemap check order.sm --liveness --json",
 			},
 			{
 				Name:    "export",
@@ -40,8 +40,8 @@ func statemapSchema() discovery.Schema {
 				Name:    "verify",
 				Group:   "Verify",
 				Short:   "Verify all .sm specs and generated artifacts across a repository",
-				Usage:   "statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]",
-				Example: "statemap verify\n  statemap verify --root . --json",
+				Usage:   "statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]",
+				Example: "statemap verify\n  statemap verify --root . --liveness --json",
 			},
 		},
 	}

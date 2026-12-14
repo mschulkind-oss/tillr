@@ -45,6 +45,9 @@ func TestCLISchema(t *testing.T) {
 		if c.Name == "" || c.Short == "" || c.Usage == "" {
 			t.Fatalf("command missing required fields: %+v", c)
 		}
+		if (c.Name == "check" || c.Name == "verify") && !strings.Contains(c.Usage, "--liveness") {
+			t.Errorf("%s usage omits --liveness: %s", c.Name, c.Usage)
+		}
 		gotCmds[c.Name] = true
 	}
 	for _, want := range []string{"check", "export", "gen", "verify"} {

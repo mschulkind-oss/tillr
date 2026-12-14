@@ -1,0 +1,15 @@
+machine landing
+state in-flight initial wait owner=worker timeout=1m escalate=blocked locks=lane,trunk
+state blocked terminal held
+error fatal non_retryable escalate=blocked
+  code "ReasonFatal"
+  rationale: Cannot retry | stop.
+error transient retryable
+event resolve
+  input { Reason string, Attempts int }
+  error_field Reason
+from in-flight on resolve -> blocked
+  on_error fatal
+from in-flight on resolve -> in-flight
+  on_error transient
+  bounded Attempts max=3 escalate=blocked escalate_effect=Cleanup

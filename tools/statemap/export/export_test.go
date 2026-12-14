@@ -63,6 +63,9 @@ func TestRenderMarkdownDefaultTemplate(t *testing.T) {
 		t.Fatalf("RenderMarkdown failed: %v", err)
 	}
 	text := string(out)
+	if strings.Contains(text, "## Error Classes") {
+		t.Error("unexpected error classes for a spec without errors")
+	}
 
 	wants := []string{
 		"# alert_triage",
@@ -417,5 +420,19 @@ from a on go -> dead
 	}
 	if _, err := RenderJSON(m); err == nil {
 		t.Fatal("expected RenderJSON to refuse invalid spec")
+	}
+}
+
+func TestRenderMarkdownLiveness(t *testing.T) {
+	m, err := spec.ParseFile("../testdata/annotations.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := RenderMarkdown(m, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckDrift("../testdata/annotations.md", got); err != nil {
+		t.Fatal(err)
 	}
 }

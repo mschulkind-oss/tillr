@@ -4,7 +4,7 @@
 
 From a single `.sm` specification, `statemap`:
 
-1. **Statically verifies** transition graphs against five structural defect classes (`SM001`–`SM005`).
+1. **Statically verifies** transition graphs for structural and liveness defects (`SM001`–`SM009`, plus `SM010` with `--liveness`).
 2. **Exports deterministic Markdown** transition tables and Mermaid `stateDiagram-v2` diagrams, with `--check` drift detection.
 3. **Generates compile-time-checked Go routers** (`State`/`Event` enums, typed `Input`/`Output` structs, a `Handlers` interface, and an exhaustive `Step()` router), with `--check` drift detection.
 4. **Verifies whole repositories** (`statemap verify` / `statemap-repo-check`) for both Go and non-Go projects in a single command.
@@ -86,7 +86,7 @@ subsystem checkout
     code   "DispatchOrder in order.go"
 ```
 
-### Static Verification Rules (`SM001`–`SM005`)
+### Static Verification Rules (`SM001`–`SM010`)
 
 | Rule | Defect Class | What `statemap check` Rejects |
 | :--- | :--- | :--- |
@@ -95,6 +95,11 @@ subsystem checkout
 | `SM003` | Unbounded self-loop | Self-loop (`from == to`) lacking both `witness` and `bounded`, or invalid `bounded` target. |
 | `SM004` | Terminal defect | Outgoing edge from a `terminal` state, or machine with zero `terminal` states. |
 | `SM005` | Integrity / reachability | Unreachable state, undeclared state/event, duplicate names, or unguarded `(from, event)` ambiguity. |
+| `SM006` | No exit | A reachable state cannot reach a terminal or human wait (terminal or reclaimable in storage mode when declared). |
+| `SM007` | Lock held indefinitely | A lock lacks a timed release path or a cycle keeps the lock without bounded retries. |
+| `SM008` | Invalid retry bound | A retry counter, escalation target, or escalation effect is invalid. |
+| `SM009` | Invalid error handling | A non-retryable error lacks a required handler or can return to a retry loop. |
+| `SM010` | Prose witness (`--liveness` only) | A router cycle through a wait or lock relies on prose instead of a bound or a monotonic event input witness. |
 
 ---
 
@@ -110,8 +115,10 @@ Validate a `.sm` specification:
 
 ```bash
 statemap check internal/order/order.sm
-statemap check internal/order/order.sm --json
+statemap check internal/order/order.sm --liveness --json
 ```
+
+With `--liveness`, use `bounded` or a witness such as `witness Generation > prev` where `Generation` is an input field of the event.
 
 Exits `0` if valid, `1` with `<file>:<line>: <rule>: <message>` diagnostics (or JSON) if invalid.
 
@@ -147,7 +154,7 @@ statemap gen --go internal/order/order.sm --pkg order --out internal/order/order
 Verify all `.sm` specs and their generated outputs across any repository or directory in one command:
 
 ```bash
-statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]
+statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]
 ```
 
 - `--root <dir>` / `[repo-root]`: project root (defaults to `git rev-parse --show-toplevel`, or `.` outside git).
@@ -155,6 +162,7 @@ statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <na
 - `--md-dir <dir>`: default directory for exported Markdown files when not configured per-spec.
 - `--go-file <name>`: default generated Go filename alongside each `.sm` file (default `zz_generated_transitions.go`).
 - `--exclude <prefix>`: path prefix or glob to skip during discovery (repeatable; `testdata/` is always skipped).
+- `--liveness`: enable `SM010` for this run. Set `"liveness": true` at the top level of `.statemap.json` to require it on every verification run.
 - `--json`: emit structured JSON results.
 
 `statemap-repo-check` accepts the same flags and runs the same verification engine.

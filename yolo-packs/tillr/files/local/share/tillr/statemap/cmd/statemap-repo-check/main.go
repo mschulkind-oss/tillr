@@ -31,14 +31,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	mdDir := fs.String("md-dir", "", "default directory for exported Markdown files")
 	goFile := fs.String("go-file", "", "default filename for generated Go files (default zz_generated_transitions.go)")
 	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
+	liveness := fs.Bool("liveness", false, "require bounded retries or monotonic input witnesses on wait or lock cycles (SM010)")
 	var excludes stringList
 	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true})); err != nil {
 		return 2
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
+		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]")
 		return 2
 	}
 
@@ -53,6 +54,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	res, err := verify.Run(verify.Options{
 		Root:       root,
 		ConfigPath: *configFlag,
+		Liveness:   *liveness,
 		Exclude:    excludes,
 		MDDir:      *mdDir,
 		GoFile:     *goFile,

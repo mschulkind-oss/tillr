@@ -84,7 +84,11 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 				return "`" + escapeCell(tr.Witness) + "`"
 			}
 			if tr.Bounded != nil {
-				return fmt.Sprintf("`%s < %d` (escalate -> `%s`)", escapeCell(tr.Bounded.Counter), tr.Bounded.Max, escapeCell(tr.Bounded.Escalate))
+				progress := fmt.Sprintf("`%s < %d` (escalate -> `%s`)", escapeCell(tr.Bounded.Counter), tr.Bounded.Max, escapeCell(tr.Bounded.Escalate))
+				if tr.Bounded.EscalateEffect != "" {
+					progress += " escalate_effect `" + escapeCell(tr.Bounded.EscalateEffect) + "`"
+				}
+				return progress
 			}
 			return "—"
 		},
@@ -105,6 +109,9 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 		"mermaidID": mermaidID,
 		"mermaidLabel": func(tr spec.Transition) string {
 			label := tr.Event
+			if tr.OnError != "" {
+				label += " on_error " + tr.OnError
+			}
 			if tr.Guard != "" {
 				label += " [" + tr.Guard + "]"
 			}
@@ -115,6 +122,7 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 			}
 			return strings.ReplaceAll(label, "\n", " ")
 		},
+		"stateAnnotations": stateAnnotations,
 		"stateFlags": func(st spec.State) string {
 			var flags []string
 			if st.Initial {
@@ -125,6 +133,9 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 			}
 			if st.Kind != "" && st.Kind != spec.StateNormal {
 				flags = append(flags, string(st.Kind))
+			}
+			if annotations := stateAnnotations(st); annotations != "" {
+				flags = append(flags, annotations)
 			}
 			if len(flags) == 0 {
 				return "normal"
@@ -180,6 +191,17 @@ func buildSections(m *spec.Machine) []Section {
 		})
 	}
 	return sections
+}
+
+func stateAnnotations(st spec.State) string {
+	var annotations []string
+	if len(st.Locks) > 0 {
+		annotations = append(annotations, "locks="+strings.Join(st.Locks, ","))
+	}
+	if st.Held {
+		annotations = append(annotations, "held")
+	}
+	return strings.Join(annotations, ", ")
 }
 
 func mermaidID(s string) string {
@@ -244,11 +266,16 @@ stateDiagram-v2
 {{- else if ne (mermaidID .Name) .Name }}
     state "{{ .Name }}" as {{ mermaidID .Name }}
 {{- end }}
+{{- if stateAnnotations . }}
+    note right of {{ mermaidID .Name }}
+        {{ stateAnnotations . }}
+    end note
+{{- end }}
 {{- end }}
 {{- range .Transitions }}
     {{ mermaidID .From }} --> {{ mermaidID .To }}: {{ mermaidLabel . }}
 {{- if .Bounded }}
-    {{ mermaidID .From }} --> {{ mermaidID .Bounded.Escalate }}: exhausted ({{ .Bounded.Counter }} >= {{ .Bounded.Max }})
+    {{ mermaidID .From }} --> {{ mermaidID .Bounded.Escalate }}: exhausted ({{ .Bounded.Counter }} >= {{ .Bounded.Max }}){{ with .Bounded.EscalateEffect }} / escalate_effect {{ . }}{{ end }}
 {{- end }}
 {{- end }}
 {{- range .States }}
@@ -269,6 +296,17 @@ stateDiagram-v2
 | ` + "`{{ .Name }}`" + ` | {{ stateFlags . }} | {{ orDash .Owner }} | {{- if .Timeout }} ` + "`{{ .Timeout }}`" + ` -> ` + "`{{ .Escalate }}`" + ` {{- else }} — {{- end }} | {{ orDash .Rationale }} |
 {{- end }}
 
+{{- if .Errors }}
+
+## Error Classes
+
+| Error | Retry policy | Escalate | Code | Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+{{- range .Errors }}
+| {{ codeSpan .Name }} | {{ if .NonRetryable }}non_retryable{{ else }}retryable{{ end }} | {{ codeSpan .Escalate }} | {{ codeSpan .Code }} | {{ orDash .Rationale }} |
+{{- end }}
+{{- end }}
+
 ## Transitions
 {{- range .Sections }}
 {{- if .Name }}
@@ -283,7 +321,7 @@ stateDiagram-v2
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 {{- range .Transitions }}
-| ` + "`{{ .From }}`" + ` | {{ triggerCell .Event }} | {{ codeSpan .Guard }} | {{ progressCell . }} | {{ effectCell . }} | ` + "`{{ .To }}`" + ` | {{ codeSpan .Actor }} | {{ codeSpan .Code }} |
+| ` + "`{{ .From }}`" + ` | {{ triggerCell .Event }}{{ with .OnError }} on_error {{ codeSpan . }}{{ end }} | {{ codeSpan .Guard }} | {{ progressCell . }} | {{ effectCell . }} | ` + "`{{ .To }}`" + ` | {{ codeSpan .Actor }} | {{ codeSpan .Code }} |
 {{- end }}
 {{- if hasTransitionRationale .Transitions }}
 

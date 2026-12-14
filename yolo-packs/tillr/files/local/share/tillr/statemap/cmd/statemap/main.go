@@ -52,22 +52,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: statemap <check|export|gen|verify> [flags] [<spec>]")
-	fmt.Fprintln(w, "  statemap check <spec> [--json]")
+	fmt.Fprintln(w, "  statemap check <spec> [--liveness] [--json]")
 	fmt.Fprintln(w, "  statemap export <--md|--json> <spec> [--template <file>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --go <spec> [--pkg <pkg>] [--prefix <name>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --sql <spec> [--out <file>] [--check]")
-	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
+	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "emit structured JSON diagnostics")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+	liveness := fs.Bool("liveness", false, "require bounded retries or monotonic input witnesses on wait or lock cycles (SM010)")
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true})); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: statemap check <spec> [--json]")
+		fmt.Fprintln(stderr, "usage: statemap check <spec> [--liveness] [--json]")
 		return 2
 	}
 	specPath := fs.Arg(0)
@@ -85,7 +86,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	res := check.Check(m)
+	res := check.CheckWithOptions(m, check.Options{Liveness: *liveness})
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -250,14 +251,15 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	mdDir := fs.String("md-dir", "", "default directory for exported Markdown files")
 	goFile := fs.String("go-file", "", "default filename for generated Go files (default zz_generated_transitions.go)")
 	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
+	liveness := fs.Bool("liveness", false, "require bounded retries or monotonic input witnesses on wait or lock cycles (SM010)")
 	var excludes stringList
 	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true})); err != nil {
 		return 2
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "usage: statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--json] [repo-root]")
+		fmt.Fprintln(stderr, "usage: statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]")
 		return 2
 	}
 
@@ -272,6 +274,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	res, err := verify.Run(verify.Options{
 		Root:       root,
 		ConfigPath: *configFlag,
+		Liveness:   *liveness,
 		Exclude:    excludes,
 		MDDir:      *mdDir,
 		GoFile:     *goFile,

@@ -1,0 +1,6 @@
+machine polling
+state pending initial wait owner=worker timeout=1m escalate=done
+state done terminal
+event poll
+from pending on poll -> pending
+  witness made progress

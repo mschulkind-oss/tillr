@@ -320,3 +320,25 @@ func TestRunWithPrefixAndJSONInManifest(t *testing.T) {
 		t.Fatalf("expected Go drift finding for pkg/order/zz_order_transitions.go, got %+v", res)
 	}
 }
+
+func TestRunLivenessManifest(t *testing.T) {
+	root := t.TempDir()
+	src, err := os.ReadFile("../testdata/prose-witness.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "poll.sm", string(src))
+	for _, tc := range []struct {
+		config string
+		strict bool
+	}{{`{}`, false}, {`{"liveness":false}`, false}, {`{"liveness":true}`, true}} {
+		writeTestFile(t, root, ".statemap.json", tc.config)
+		res, err := Run(Options{Root: root})
+		if err != nil || res.OK == tc.strict {
+			t.Fatalf("config %s: %+v, %v", tc.config, res, err)
+		}
+		if tc.strict && (len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Message, "SM010")) {
+			t.Errorf("config %s: %+v, %v", tc.config, res, err)
+		}
+	}
+}

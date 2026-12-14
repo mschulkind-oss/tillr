@@ -20,6 +20,7 @@ import (
 // Config defines repository-level statemap verification rules, typically loaded
 // from .statemap.json at the repository root or via --config.
 type Config struct {
+	Liveness bool         `json:"liveness,omitempty"`
 	Exclude  []string     `json:"exclude,omitempty"`
 	MDDir    string       `json:"md_dir,omitempty"`
 	MDSuffix string       `json:"md_suffix,omitempty"`
@@ -47,6 +48,7 @@ type SpecConfig struct {
 
 // Options configures a repository-wide verification run.
 type Options struct {
+	Liveness   bool
 	Root       string
 	ConfigPath string
 	Exclude    []string
@@ -161,7 +163,7 @@ func Run(opts Options) (Result, error) {
 			})
 			continue
 		}
-		res := check.Check(m)
+		res := check.CheckWithOptions(m, check.Options{Liveness: opts.Liveness || cfg.Liveness})
 		if !res.OK {
 			for _, d := range res.Diagnostics {
 				findings = append(findings, Finding{
