@@ -206,3 +206,58 @@ func TestConflictFixIndependentRepairLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictFixExhaustedRepairsReturnThenRestartOnIdenticalEvidence(t *testing.T) {
+	ctx := context.Background()
+	f, l := designSeatFixture(t)
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &gateBaseRecordingSteps{}
+	l.cfg.Steps = steps
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	var outcome LandOutcome
+	var evidence string
+	for i := range 2 {
+		p := mustPlan(t, l)[0]
+		d := p.decision
+		if i == 1 && (d.Action != ActionDispatch || d.Reason != ReasonReturned || d.Returned == nil || d.Returned.Cause != RefusalConflict || d.Returned.Restart) {
+			t.Fatalf("novel conflict should return to producer, got %+v", d)
+		}
+		if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+			t.Fatalf("apply plan: ok=%v err=%v", ok, err)
+		}
+		wt := l.laneTarget(d.LaneID)
+		runGit(t, wt, "reset", "--hard", base)
+		head := conflictTestCommit(t, wt, "feature.txt", "worker change\n", "candidate")
+		c := conflictTestFinishRun(t, f, l, d, base, head)
+		c.MirrorRepairCount, c.MechanicalRebaseCount = 2+i, 2+i
+		var tip string
+		if i == 0 {
+			tip, outcome = mirrorRepairLimitFixture(t, f.root)
+		} else {
+			tip = conflictTestCommit(t, f.root, "other.txt", "trunk change\n", "advance trunk again")
+		}
+		_, landed, err := l.conflictFix(ctx, c, outcome, &LoopResult{}, &PassTiming{})
+		if err != nil || landed || len(steps.gated) != 0 {
+			t.Fatalf("conflictFix: landed=%v gates=%d err=%v, want no repair or landing", landed, len(steps.gated), err)
+		}
+		if got := runGit(t, f.root, "rev-parse", pinRef(c.RunID)); got != head {
+			t.Fatalf("pinned head = %s, want %s", got, head)
+		}
+		r := refusalOf(t, f, c.RunID)
+		if r.Step != RefusalConflict || r.Restart != (i == 1) || r.Evidence == "" || r.Detail != outcome.ConflictPaths[0] {
+			t.Fatalf("conflict %d: unexpected refusal %+v", i+1, r)
+		}
+		if i == 0 {
+			evidence = r.Evidence
+			if r.HeadSHA != head || r.BaseSHA != base || r.TrunkBefore != tip {
+				t.Fatalf("missing producer return evidence: %+v", r)
+			}
+		} else if r.Evidence != evidence || runGit(t, wt, "rev-parse", "HEAD") != tip {
+			t.Fatalf("identical conflict did not restart from %s: %+v", tip, r)
+		}
+		if err := l.markExamined(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		base = tip
+	}
+}
