@@ -529,6 +529,33 @@ exit 1
 	}
 }
 
+func TestHungShardPIDsRequireCompleteMarker(t *testing.T) {
+	for _, marker := range []string{"", "123", "123 bad", "123 0", "123 -1", "123 456 789"} {
+		if pids := hungShardPIDs(marker); pids != nil {
+			t.Errorf("marker %q returned %v, want no PIDs", marker, pids)
+		}
+	}
+	if pids := hungShardPIDs("123 456"); !reflect.DeepEqual(pids, []int{123, 456}) {
+		t.Fatalf("complete marker returned %v, want both PIDs", pids)
+	}
+}
+
+func hungShardPIDs(marker string) []int {
+	fields := strings.Fields(marker)
+	if len(fields) != 2 {
+		return nil
+	}
+	var pids []int
+	for _, f := range fields {
+		p, err := strconv.Atoi(f)
+		if err != nil || p <= 0 {
+			return nil
+		}
+		pids = append(pids, p)
+	}
+	return pids
+}
+
 func startHungRunnerSubprocess(t *testing.T, root string) (*exec.Cmd, []int) {
 	t.Helper()
 	pidsDir := filepath.Join(root, "pids")
@@ -603,24 +630,30 @@ exec %q "$@"
 		_ = runner.Wait()
 	})
 
-	deadline := time.Now().Add(hangGuard)
+	guard := time.NewTimer(hangGuard)
+	defer guard.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	for {
-		if raw, rerr := os.ReadFile(marker); rerr == nil {
-			fields := strings.Fields(string(raw))
-			var pids []int
-			for _, f := range fields {
-				p, perr := strconv.Atoi(f)
-				if perr != nil {
-					t.Fatal(perr)
-				}
-				pids = append(pids, p)
+		// The shard publishes the pair by atomic rename, so a malformed marker is final.
+		raw, err := os.ReadFile(marker)
+		if err == nil {
+			pids := hungShardPIDs(string(raw))
+			if pids == nil {
+				t.Fatalf("invalid hung shard PID marker: %q", raw)
 			}
 			return runner, pids
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for hung shard marker; stderr=%s", stderrBuf.String())
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-guard.C:
+			_ = runner.Process.Kill()
+			_ = runner.Wait()
+			t.Fatalf("timed out waiting for hung shard marker; stderr=%s", stderrBuf.String())
+		case <-ticker.C:
+		}
 	}
 }
 
