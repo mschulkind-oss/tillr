@@ -785,6 +785,7 @@ func TestPiAdapterCacheRetentionPerBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	runBin := ensureTillrRunBin(t)
 	base := scratch(t, "pi-cache-retention")
 	bin := filepath.Join(base, "bin")
 	captured := filepath.Join(base, "pi-cache-retention.txt")
@@ -826,6 +827,7 @@ printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"
 		}
 		return append(env,
 			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"TILLR_RUN_BIN="+runBin,
 			"PI_CACHE_RETENTION=long",
 			"TILLR_PI_FEATURES=parked-tool-calls",
 			"TILLR_PI_AGENT_DIRS_DIR=",
