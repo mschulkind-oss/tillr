@@ -47,12 +47,7 @@ func TestSignalKillsDescendantAndOwnedOrphan(t *testing.T) {
 		t.Fatal("child not killed")
 	}
 	// A grandchild whose parent exits is an orphan: not a descendant, still marked.
-	sh := exec.Command("sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!")
-	out, err := sh.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	pid := startOrphan(t)
 	if ok, _ := Owned(pid); !ok {
 		t.Fatalf("orphan %d carries the mark and must be owned", pid)
 	}
@@ -96,24 +91,37 @@ func TestResolveIsIdempotentForANamespacedChild(t *testing.T) {
 	Kill(t, outer)
 }
 
-// Owned must hold for every orphan the test starts, even one still in exec when it is checked.
+// startOrphan waits for the launcher to exit and for the orphan itself to report
+// its PID. The launcher's $! is available before exec, when /proc may not yet
+// show the mark. Give only the final shell the mark and keep it in a builtin
+// read until cleanup closes the pipe, even if an ownership assertion fails.
+func startOrphan(t *testing.T) int {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	t.Cleanup(func() { writer.Close() })
+
+	const launch = OwnerEnv + `="$1" sh -c 'echo "$$"; exec >&- 2>&-; read -r stop <&3' &`
+	cmd := exec.Command("sh", "-c", launch, "sh", os.Getenv(OwnerEnv))
+	cmd.Env = append(os.Environ(), OwnerEnv+"=")
+	cmd.ExtraFiles = []*os.File{reader}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
 func TestOwnedHoldsForManyFreshOrphans(t *testing.T) {
-	var pids []int
-	t.Cleanup(func() {
-		for _, pid := range pids {
-			Kill(t, pid)
-		}
-	})
 	for i := 0; i < 200; i++ {
-		out, err := exec.Command("sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pids = append(pids, pid)
+		pid := startOrphan(t)
 		if ok, _ := Owned(pid); !ok {
 			t.Fatalf("orphan %d (iteration %d) carries the mark and must be owned", pid, i)
 		}
