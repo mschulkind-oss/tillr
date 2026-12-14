@@ -7,6 +7,8 @@ type StorageConfig struct {
 	IDColumn         string
 	StateColumn      string
 	GenerationColumn string
+	RetryColumns     []string
+	ErrorColumn      string
 }
 
 // Machine is the top-level AST for a parsed .sm transition-graph specification.
@@ -20,8 +22,19 @@ type Machine struct {
 	Structs     []StructDef
 	States      []State
 	Events      []Event
+	Errors      []ErrorClass
 	Subsystems  []Subsystem
 	Transitions []Transition
+}
+
+// ErrorClass declares a machine-scoped error and its escalation metadata.
+type ErrorClass struct {
+	Line         int
+	Name         string
+	NonRetryable bool
+	Escalate     string
+	Code         string
+	Rationale    string
 }
 
 // StructDef is an optional standalone typed struct declared in the spec.
@@ -47,6 +60,8 @@ type State struct {
 	Initial     bool
 	Terminal    bool
 	Reclaimable bool
+	Held        bool
+	Locks       []string
 	Kind        StateKind
 	Owner       string
 	Timeout     string
@@ -63,11 +78,12 @@ type Field struct {
 
 // Event declares a trigger with typed Input and Output payloads.
 type Event struct {
-	Line      int
-	Name      string
-	Input     []Field
-	Output    []Field
-	Rationale string
+	Line       int
+	Name       string
+	Input      []Field
+	Output     []Field
+	ErrorField string
+	Rationale  string
 }
 
 // Subsystem groups related transitions with shared prose rationale.
@@ -80,9 +96,10 @@ type Subsystem struct {
 
 // BoundedSpec declares a bounded retry counter and its exhaustion escalation target.
 type BoundedSpec struct {
-	Counter  string
-	Max      int
-	Escalate string
+	Counter        string
+	Max            int
+	Escalate       string
+	EscalateEffect string
 }
 
 // Transition declares a directed edge from one state to another on an event.
@@ -93,6 +110,7 @@ type Transition struct {
 	Event     string
 	To        string
 	Guard     string
+	OnError   string
 	Witness   string
 	Bounded   *BoundedSpec
 	Effect    string

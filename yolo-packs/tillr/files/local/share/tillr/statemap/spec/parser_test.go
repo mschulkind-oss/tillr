@@ -153,6 +153,159 @@ func TestParseErrorsHaveLineNumbers(t *testing.T) {
 	}
 }
 
+func TestParseLivenessDirectives(t *testing.T) {
+	src := `machine m
+  storage:
+    retry_column attempts
+    retry_column other
+    error_column reason
+error fatal non_retryable escalate=held_state
+  code "source anchor"
+  rationale:
+    Cannot retry.
+error transient retryable
+state active wait locks=lane,trunk locks=other
+  locks=lease
+  held
+state held_state terminal held
+event failure
+  error_field Reason
+from active on failure -> held_state
+  on_error fatal
+  bounded attempts max=3 escalate=held_state escalate_effect=Cleanup
+`
+	m, err := ParseString("liveness.sm", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Storage.ErrorColumn != "reason" || strings.Join(m.Storage.RetryColumns, ",") != "attempts,other" {
+		t.Fatalf("storage: %+v", m.Storage)
+	}
+	if len(m.Errors) != 2 || m.Errors[0].Line != 6 || m.Errors[0].Name != "fatal" || !m.Errors[0].NonRetryable || m.Errors[0].Escalate != "held_state" || m.Errors[0].Code != "source anchor" || m.Errors[0].Rationale != "Cannot retry." || m.Errors[1].NonRetryable {
+		t.Fatalf("errors: %+v", m.Errors)
+	}
+	if !m.States[0].Held || !m.States[1].Held || strings.Join(m.States[0].Locks, ",") != "lane,trunk,other,lease" {
+		t.Fatalf("states: %+v", m.States)
+	}
+	if m.Events[0].ErrorField != "Reason" || m.Transitions[0].OnError != "fatal" {
+		t.Fatalf("event/transition: %+v %+v", m.Events, m.Transitions)
+	}
+	b := m.Transitions[0].Bounded
+	if b == nil || b.Counter != "attempts" || b.Max != 3 || b.Escalate != "held_state" || b.EscalateEffect != "Cleanup" {
+		t.Fatalf("bounded: %+v", b)
+	}
+}
+
+func TestParseLivenessValidForms(t *testing.T) {
+	cases := []struct {
+		name, src string
+		check     func(*Machine) bool
+	}{
+		{"inline locks held", "state a held locks=one,two", func(m *Machine) bool { return m.States[0].Held && strings.Join(m.States[0].Locks, ",") == "one,two" }},
+		{"indented held first", "state a\n  held locks=one", func(m *Machine) bool { return m.States[0].Held && strings.Join(m.States[0].Locks, ",") == "one" }},
+		{"indented locks first", "state a\n  locks=one held", func(m *Machine) bool { return m.States[0].Held && strings.Join(m.States[0].Locks, ",") == "one" }},
+		{"retryable error", "error x retryable\n  rationale: transient", func(m *Machine) bool { return !m.Errors[0].NonRetryable && m.Errors[0].Rationale == "transient" }},
+		{"nonretryable error", "error x non_retryable escalate=b\n  code anchor", func(m *Machine) bool {
+			return m.Errors[0].NonRetryable && m.Errors[0].Escalate == "b" && m.Errors[0].Code == "anchor"
+		}},
+		{"hyphenated error target", "state read-only-group terminal\nerror failed non_retryable escalate=read-only-group", func(m *Machine) bool {
+			return m.Errors[0].Escalate == "read-only-group"
+		}},
+		{"hyphenated bounded target", "state read-only-group terminal\nfrom a on e -> b\n  bounded Count max=3 escalate=read-only-group escalate_effect=Cleanup", func(m *Machine) bool {
+			b := m.Transitions[0].Bounded
+			return b.Escalate == "read-only-group" && b.EscalateEffect == "Cleanup"
+		}},
+		{"legacy hyphenated bounded target", "state read-only-group terminal\nfrom a on e -> b\n  bounded Count max=3 escalate=read-only-group", func(m *Machine) bool {
+			b := m.Transitions[0].Bounded
+			return b.Escalate == "read-only-group" && b.EscalateEffect == ""
+		}},
+		{"event field", "event e\n  error_field Reason", func(m *Machine) bool { return m.Events[0].ErrorField == "Reason" }},
+		{"unicode field", "event e\n  error_field Échec", func(m *Machine) bool { return m.Events[0].ErrorField == "Échec" }},
+		{"unicode counter", "from a on e -> b\n  bounded Échecs max=3 escalate=b", func(m *Machine) bool { return m.Transitions[0].Bounded.Counter == "Échecs" }},
+		{"unicode target and effect", "from a on e -> b\n  bounded Count max=3 escalate=épuisé escalate_effect=Épuisé", func(m *Machine) bool {
+			b := m.Transitions[0].Bounded
+			return b.Escalate == "épuisé" && b.EscalateEffect == "Épuisé"
+		}},
+		{"error transition", "from a on e -> b\n  on_error x", func(m *Machine) bool { return m.Transitions[0].OnError == "x" }},
+		{"bounded", "from a on e -> b\n  bounded count max=3 escalate=b", func(m *Machine) bool {
+			b := m.Transitions[0].Bounded
+			return b.Max == 3 && b.Escalate == "b" && b.EscalateEffect == ""
+		}},
+		{"bounded effect", "from a on e -> b\n  bounded count max=3 escalate=b escalate_effect=Cleanup", func(m *Machine) bool { return m.Transitions[0].Bounded.EscalateEffect == "Cleanup" }},
+		{"storage columns", "  storage:\n    retry_column count\n    error_column reason", func(m *Machine) bool {
+			return m.Storage.RetryColumns[0] == "count" && m.Storage.ErrorColumn == "reason"
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := ParseString("valid.sm", "machine m\n"+tc.src+"\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.check(m) {
+				t.Fatalf("unexpected AST: %+v", m)
+			}
+		})
+	}
+}
+
+func TestParseLivenessMalformed(t *testing.T) {
+	cases := []struct {
+		name, src, message string
+		line               int
+	}{
+		{"locks empty", "state a locks=", "unknown state attribute", 2},
+		{"locks csv", "state a\n  locks=a,,b", "invalid locks", 3},
+		{"double equals lock", "state a\n  locks==lane", "invalid locks", 3},
+		{"invalid error name", "error x=y retryable", "error requires", 2},
+		{"invalid error escalation", "error x retryable escalate==held", "invalid error attribute", 2},
+		{"keyword error field", "event e\n  error_field type", "error_field requires", 3},
+		{"keyword bounded effect", "from a on e -> b\n  bounded Count max=3 escalate=b escalate_effect=return", "escalate_effect requires", 3},
+		{"invalid error field", "event e\n  error_field =Reason", "error_field requires", 3},
+		{"invalid on error", "from a on e -> b\n  on_error =fatal", "on_error requires", 3},
+		{"invalid retry column", "machine m\n  storage:\n    retry_column =count", "retry_column requires", 3},
+		{"invalid error column", "machine m\n  storage:\n    error_column =reason", "error_column requires", 3},
+		{"held argument", "state a\n  held extra", "unknown state attribute", 3},
+		{"error missing class", "error fatal", "error requires", 2},
+		{"error bad class", "error fatal unknown", "error requires", 2},
+		{"error bad escalation", "error fatal retryable escalate=", "invalid error attribute", 2},
+		{"error bad body", "error fatal retryable\n  other x", "unknown error attribute", 3},
+		{"error rationale spelling", "error fatal retryable\n  rationale missing-colon", "unknown error attribute", 3},
+		{"error code", "error fatal retryable\n  code", "code requires", 3},
+		{"unterminated code", "error fatal retryable\n  code \"source anchor", "invalid quoted code anchor", 3},
+		{"invalid code escape", "error fatal retryable\n  code \"invalid\\q\"", "invalid quoted code anchor", 3},
+		{"error field", "event e\n  error_field A B", "error_field requires", 3},
+		{"on error", "from a on e -> b\n  on_error", "on_error requires", 3},
+		{"bounded effect", "from a on e -> b\n  bounded n max=3 escalate=b escalate_effect=", "escalate_effect requires", 3},
+		{"bounded missing max", "from a on e -> b\n  bounded count escalate=b escalate_effect=Cleanup", "bounded requires max and escalate", 3},
+		{"bounded missing escalate", "from a on e -> b\n  bounded count max=3 escalate_effect=Cleanup", "bounded requires max and escalate", 3},
+		{"bounded invalid effect", "from a on e -> b\n  bounded count max=3 escalate=b escalate_effect==Cleanup", "escalate_effect requires", 3},
+		{"bounded double equals target", "from a on e -> b\n  bounded n max=3 escalate==b", "escalate requires", 3},
+		{"bounded escalation", "from a on e -> b\n  bounded n max=3 escalate=", "escalate requires", 3},
+		{"retry column", "machinebody", "retry_column requires", 3},
+		{"error column", "errorbody", "error_column requires", 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "machine m\n" + tc.src + "\n"
+			if strings.HasPrefix(tc.src, "machine m\n") {
+				src = tc.src + "\n"
+			}
+			if tc.src == "machinebody" {
+				src = "machine m\n  storage:\n    retry_column\n"
+			}
+			if tc.src == "errorbody" {
+				src = "machine m\n  storage:\n    error_column a b\n"
+			}
+			_, err := ParseString("bad.sm", src)
+			pe, ok := err.(*ParseError)
+			if !ok || pe.File != "bad.sm" || pe.Line != tc.line || !strings.Contains(pe.Message, tc.message) || !strings.HasPrefix(pe.Error(), "bad.sm:") {
+				t.Fatalf("error = %#v", err)
+			}
+		})
+	}
+}
+
 func TestParseStorageMetadataAndReclaimable(t *testing.T) {
 	src := `
 machine lane

@@ -2,10 +2,12 @@ package spec
 
 import (
 	"fmt"
+	"go/token"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // ParseError reports a syntax error at a specific file and 1-based line number.
@@ -132,6 +134,10 @@ func (p *parser) parse() error {
 			if err := p.parseMachineBody(); err != nil {
 				return err
 			}
+		case "error":
+			if err := p.parseErrorClass(ln); err != nil {
+				return err
+			}
 		case "state":
 			if err := p.parseState(ln); err != nil {
 				return err
@@ -228,12 +234,72 @@ func (p *parser) parseStorageBlock(parentIndent int) error {
 			sc.StateColumn = rest
 		case "generation_column":
 			sc.GenerationColumn = rest
+		case "retry_column":
+			if !isIdentifier(rest) {
+				return p.errf(ln.num, "retry_column requires a single SQL identifier")
+			}
+			sc.RetryColumns = append(sc.RetryColumns, rest)
+		case "error_column":
+			if !isIdentifier(rest) {
+				return p.errf(ln.num, "error_column requires a single SQL identifier")
+			}
+			sc.ErrorColumn = rest
 		default:
 			return p.errf(ln.num, "unknown storage attribute %q", kw)
 		}
 		p.idx++
 	}
 	p.m.Storage = sc
+	return nil
+}
+
+func (p *parser) parseErrorClass(header rawLine) error {
+	tokens := strings.Fields(header.trimmed)
+	if len(tokens) < 3 || len(tokens) > 4 || !isIdentifier(tokens[1]) || (tokens[2] != "retryable" && tokens[2] != "non_retryable") {
+		return p.errf(header.num, "error requires a name and retryable or non_retryable class")
+	}
+	e := ErrorClass{Line: header.num, Name: tokens[1], NonRetryable: tokens[2] == "non_retryable"}
+	if len(tokens) == 4 {
+		k, v, ok := strings.Cut(tokens[3], "=")
+		if !ok || k != "escalate" || !isEscalationTarget(v) {
+			return p.errf(header.num, "invalid error attribute %q", tokens[3])
+		}
+		e.Escalate = v
+	}
+	p.idx++
+	for p.idx < len(p.lines) {
+		ln := p.lines[p.idx]
+		if ln.trimmed == "" || strings.HasPrefix(ln.trimmed, "#") {
+			p.idx++
+			continue
+		}
+		if ln.indent <= header.indent {
+			break
+		}
+		kw, rest := splitFirstWord(ln.trimmed)
+		switch kw {
+		case "code":
+			if rest == "" {
+				return p.errf(ln.num, "code requires a code anchor")
+			}
+			if strings.HasPrefix(rest, "\"") {
+				code, err := strconv.Unquote(rest)
+				if err != nil {
+					return p.errf(ln.num, "invalid quoted code anchor: %v", err)
+				}
+				e.Code = code
+			} else {
+				e.Code = rest
+			}
+			p.idx++
+		case "rationale:":
+			p.idx++
+			e.Rationale = joinProse(e.Rationale, p.parseRationaleBlock(ln.indent, rest))
+		default:
+			return p.errf(ln.num, "unknown error attribute %q", kw)
+		}
+	}
+	p.m.Errors = append(p.m.Errors, e)
 	return nil
 }
 
@@ -267,6 +333,13 @@ func (p *parser) parseState(header rawLine) error {
 		case "rationale:":
 			p.idx++
 			st.Rationale = joinProse(st.Rationale, p.parseRationaleBlock(ln.indent, rest))
+		case "held":
+			for _, tok := range strings.Fields(ln.trimmed) {
+				if err := applyStateAttr(&st, tok); err != nil {
+					return p.errf(ln.num, "%s", err.Error())
+				}
+			}
+			p.idx++
 		case "owner":
 			if rest == "" {
 				return p.errf(ln.num, "owner requires a value")
@@ -304,6 +377,9 @@ func (p *parser) parseState(header rawLine) error {
 
 func applyStateAttr(st *State, tok string) error {
 	switch tok {
+	case "held":
+		st.Held = true
+		return nil
 	case "initial":
 		st.Initial = true
 		return nil
@@ -325,6 +401,13 @@ func applyStateAttr(st *State, tok string) error {
 		return fmt.Errorf("unknown state attribute %q", tok)
 	}
 	switch k {
+	case "locks":
+		for _, lock := range strings.Split(v, ",") {
+			if !isIdentifier(lock) {
+				return fmt.Errorf("invalid locks attribute %q", tok)
+			}
+			st.Locks = append(st.Locks, lock)
+		}
 	case "owner":
 		st.Owner = v
 	case "timeout":
@@ -358,6 +441,12 @@ func (p *parser) parseEvent(header rawLine) error {
 		}
 		kw, arg := splitFirstWord(ln.trimmed)
 		switch kw {
+		case "error_field":
+			if !token.IsIdentifier(arg) {
+				return p.errf(ln.num, "error_field requires a single identifier")
+			}
+			ev.ErrorField = arg
+			p.idx++
 		case "input":
 			fields, err := p.parseFieldList(ln, arg)
 			if err != nil {
@@ -554,6 +643,12 @@ func (p *parser) parseTransition(header rawLine, subsystem string, headerIndent 
 		}
 		kw, rest := splitFirstWord(ln.trimmed)
 		switch kw {
+		case "on_error":
+			if !isIdentifier(rest) {
+				return Transition{}, p.errf(ln.num, "on_error requires a single identifier")
+			}
+			tr.OnError = rest
+			p.idx++
 		case "guard":
 			if rest == "" || strings.ContainsAny(rest, " \t") {
 				return Transition{}, p.errf(ln.num, "guard requires a single identifier")
@@ -613,7 +708,11 @@ func parseBounded(line int, rest, file string) (*BoundedSpec, error) {
 	if len(tokens) == 0 {
 		return nil, &ParseError{File: file, Line: line, Message: "bounded requires a counter field name"}
 	}
+	if !isIdentifier(tokens[0]) {
+		return nil, &ParseError{File: file, Line: line, Message: "bounded requires a counter field name"}
+	}
 	b := &BoundedSpec{Counter: tokens[0]}
+	var hasMax, hasEscalate bool
 	for _, tok := range tokens[1:] {
 		k, v, ok := strings.Cut(tok, "=")
 		if !ok {
@@ -626,11 +725,24 @@ func parseBounded(line int, rest, file string) (*BoundedSpec, error) {
 				return nil, &ParseError{File: file, Line: line, Message: fmt.Sprintf("invalid bounded %s value %q: %v", k, v, err)}
 			}
 			b.Max = n
+			hasMax = true
 		case "escalate":
+			if !isEscalationTarget(v) {
+				return nil, &ParseError{File: file, Line: line, Message: "bounded escalate requires a value"}
+			}
 			b.Escalate = v
+			hasEscalate = true
+		case "escalate_effect":
+			if !token.IsIdentifier(v) {
+				return nil, &ParseError{File: file, Line: line, Message: "bounded escalate_effect requires a value"}
+			}
+			b.EscalateEffect = v
 		default:
 			return nil, &ParseError{File: file, Line: line, Message: fmt.Sprintf("unknown bounded attribute %q", tok)}
 		}
+	}
+	if !hasMax || !hasEscalate {
+		return nil, &ParseError{File: file, Line: line, Message: "bounded requires max and escalate attributes"}
 	}
 	return b, nil
 }
@@ -692,6 +804,25 @@ func joinProse(existing, added string) string {
 		return existing
 	}
 	return existing + "\n" + added
+}
+
+// State names are single tokens, not Go identifiers. An extra '='
+// in an escalate attribute is a malformed assignment.
+func isEscalationTarget(value string) bool {
+	return value != "" && !strings.Contains(value, "=")
+}
+
+func isIdentifier(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, c := range s {
+		if c == '_' || unicode.IsLetter(c) || i > 0 && unicode.IsDigit(c) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func splitFirstWord(s string) (string, string) {
