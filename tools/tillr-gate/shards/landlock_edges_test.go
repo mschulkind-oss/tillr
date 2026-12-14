@@ -99,7 +99,22 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		importPath  string
 		activeTests []string
 		wantRO      []string
+		denyRO      []string
 	}{
+		// The standalone statemap module is outside DiscoverTillrModules, so
+		// go run needs a scoped source read rather than a graph build target.
+		{
+			name:        "statemachine SQL generator reads statemap",
+			importPath:  "github.com/mschulkind-oss/tillr/statemachine",
+			activeTests: []string{"TestStatemapSQLRetryAndEscalation"},
+			wantRO:      []string{filepath.Join(repoRoot, "tools/statemap")},
+		},
+		{
+			name:        "other statemachine tests do not read statemap",
+			importPath:  "github.com/mschulkind-oss/tillr/statemachine",
+			activeTests: []string{"TestDeclaredValidation"},
+			denyRO:      []string{filepath.Join(repoRoot, "tools/statemap")},
+		},
 		{
 			name:        "installprefix reads every installed program module",
 			importPath:  "github.com/mschulkind-oss/tillr/installprefix",
@@ -220,6 +235,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				BuildDirs:   append(selfBD, bd...),
 				ScratchDir:  t.TempDir(),
 			})
+			for _, deny := range tc.denyRO {
+				if slices.Contains(pol.ReadOnly, deny) {
+					t.Errorf("policy unexpectedly grants %s in ReadOnly (activeTests=%v)", deny, tc.activeTests)
+				}
+			}
 			for _, want := range tc.wantRO {
 				if !slices.Contains(pol.ReadOnly, want) {
 					t.Errorf("policy missing %s in ReadOnly (activeTests=%v)", want, tc.activeTests)

@@ -2624,6 +2624,17 @@
       "tools/tillr/eventcontract/"
     ]
   },
+  "github.com/mschulkind-oss/tillr/statemachine": {
+    "builds": [],
+    "read_tests": {
+      "tools/statemap/": [
+        "TestStatemapSQLRetryAndEscalation"
+      ]
+    },
+    "reads": [
+      "tools/statemap/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr/store": {
     "builds": [],
     "read_tests": {
