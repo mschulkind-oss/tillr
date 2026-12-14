@@ -44,8 +44,12 @@ func TestNotifyHelpAndUsageRefusals(t *testing.T) {
 }
 
 func TestNotifyServeSubcommandRelaysFramesAndExitsOnIdle(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", "")
+	bin := wrapperBin.Path(t)
 	storePath := filepath.Join(t.TempDir(), "state.db")
+	// The gate's notify directory may be outside the shard's writable scratch.
+	// Share a short relative socket path even when the scratch path is long.
+	t.Chdir(t.TempDir())
+	t.Setenv("TILLR_NOTIFY_DIR", "n")
 
 	sockPath, err := notify.SocketPath(storePath)
 	if err != nil {
@@ -56,8 +60,8 @@ func TestNotifyServeSubcommandRelaysFramesAndExitsOnIdle(t *testing.T) {
 	// Start `tillr notify serve` with an empty PATH to prove it runs in-process
 	// inside the static `tillr` binary without an external `tillr-notify` binary.
 	emptyPath := t.TempDir()
-	cmd := exec.Command(wrapperBin.Path(t), "notify", "serve", "--store", storePath, "--idle-exit", "250ms")
-	cmd.Env = append(os.Environ(), "PATH="+emptyPath, "XDG_RUNTIME_DIR=")
+	cmd := exec.Command(bin, "notify", "serve", "--store", storePath, "--idle-exit", "250ms")
+	cmd.Env = append(os.Environ(), "PATH="+emptyPath)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
