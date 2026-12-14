@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Reconciled:** 2026-12-10, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
+**Priority review:** 2026-12-14. Compared context, state machines, simulation and protocol checks with the checkout and live queue.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -31,13 +31,21 @@ The first rule that separates two entries decides. Document order is priority or
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
-## Current Priority Sequence (2026-12-11 Owner Direction)
+## Current priority sequence
 
-This section records the staged wave order set after auditing live drain telemetry, multi-repo consumer feedback, and our [empirical node-log analysis](../research/node-log-context-analysis.md) (`K=323` transcripts showing `81.0%` non-orchestration discovery overhead). Work advances one wave at a time via staged release cutoffs, putting consumer-reported reliability fixes, self-healing holds, and consumer-requested features ahead of internal state-machine migrations and the general optimization backlog.
+Correctness and quota use come before throughput. The wave numbers below identify workstreams, not dispatch order. A demonstrated threat to data, verification or the quota limit interrupts this sequence. An old alarm alone does not.
 
-## Wave 1: Precomputed Context DAG & Turn Caps (Complete)
+1. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](#wave-1-precomputed-context-and-turn-caps).
+2. **Finish state-machine checks.** Start [the six sequential liveness tasks](../design/statemap-liveness-plan.md) alongside context tests. Liveness means work can still reach a conclusion. Plan the [remaining migrations](../design/statemap-remaining-migrations.md) without rebuilding the existing routers.
+3. **Reproduce failures without model calls.** Design [deterministic simulation](../design/drain-deterministic-simulation.md) now. Replay one restart during settlement before expanding the fault suite.
+4. **Check competing actions.** Use [Quint](../design/drain-quint-protocols.md) to explore alternative orders of those same actions. Reproduce a failing sequence in Go before adding more protocols.
+5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
 
-1. **P0: [Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction](../design/precomputed-context-and-incremental-digests.md) ([build plan](../design/precomputed-context-and-incremental-digests-plan.md)).** All seven slices (`pc1`–`pc7`, including the operator-invoked reproducible before/after evaluation harness with full commit/model/effort/briefing/environment provenance) are landed on `main`, eliminating the `81.0%` discovery tax (`97.2%` of `build` runs making zero edits in their first 10 calls; `70.2%` of `review`/`compliance` turns reading/searching; `62.6%` `scout`→`design`/`plan` re-read overlap; `classify` and `triage` burning `$148/24h` rediscovering repo layout).
+## Wave 1: Precomputed context and turn caps
+
+The [context graph](../design/precomputed-context-and-incremental-digests.md) links each briefing to the facts it needs. Tasks `pc1` through `pc7` landed, including brief injection and the evaluation harness. The [completion audit](../design/precomputed-context-and-incremental-digests-plan.md#completion-audit-2026-12-12) identifies eight remaining tasks. The [323-transcript study](../research/node-log-context-analysis.md) measured discovery work, not savings.
+
+On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db eval-mine --limit 30` returned 30 successful runs from only seven items: 24 build and six classify. This is not a representative comparison. [Check the evaluation sample](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage) before paying for replays. Correct the compaction thresholds (`pc8`), connect the cache to briefs (`pc9`) and check freshness (`pc14`) before relying on cached answers. Then complete routing, digests, measurements, triage evidence and targeted expansion.
 
 ## Wave 2: Consumer Reliability, Self-Healing Holds & Unblockers
 
@@ -46,7 +54,7 @@ This section records the staged wave order set after auditing live drain telemet
    - Auto-settle completed split parents (including `claim-class-mismatch` recovery), auto-consume recorded answers on `node-answer-unread`, reserve a dedicated judge slot so finished candidates do not starve behind build lanes, and eliminate or auto-clear stale `dirty-hold`, `preserve-failed` missing-ref loops, and `conflict-answer` ping-pong holds.
    - Provide one exact actionable unblock command per remaining hold class (`tillr drain unblock --item <id>` / `why --fix`, `--reset-attempts`, `--raise-token-ceiling`, and mid-run 15M token-ceiling enforcement).
 
-3. **P2: Consumer blockers, multi-lane built-in defaults, and drain stability.** Deliver all high-priority consumer bug fixes, latency fixes, and multi-lane setup traps ahead of internal migrations:
+3. **P2: Consumer blockers, multi-lane built-in defaults, and drain stability.** Prioritize reproducible failures that strand work or waste quota. Keep other consumer fixes in this backlog:
    - **Faster built-in `gate-policy` defaults and onboarding:** Replace the slow multi-lane built-in defaults (`before-merge`, `lane_base: "green"`, `heavy_cadence: off`, `cap: 4`) with `landing_strategy: "after-merge"`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m / 30 commits`, and higher gate concurrency (`cap: 6`), or emit a clear `tillr doctor` and startup warning whenever a multi-lane repository lacks `config/tillr/gate-policy.json`; lead onboarding docs with fast multi-lane setup and bulk operator commands (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`); add optional `request` to `sync-plan` lineage propagation and transitive `sync-plan` child unpause when `dispatch-scope --unpause` is used on a `sync-design` parent.
    - **Core drain, gate, and shim reliability:** Eliminate steady-state `WarmPool.slotReferrers()` walks, idle SQLite reads, tight supervisor tickers, and drain Go GC thrash; fix AIMD `wall_cpu_stretch` false positives and SQLite WAL checkpoint starvation; fix `LoadWorkflowWith` install-root error vs. bogus `workflow-invalid`; fix `tillr-gate` `go-affected` skipping, fail-fast `gofmt` ordering, and `(head_sha, base_sha)` memoization; replace the slow bash `git` shim with a compiled Go helper; fix `bash-shim` `DEBUG` trap in Nix wrappers and `agy` multi-line `--resume` / exit-0 `verdict.json` / idle-heartbeat stall detection; fix heavy-red attribution memoization, duplicate `fixer-main-*`, junk shell-plumbing `defect-*`, dead-keeper PID liveness, NFF push classification, Principle-Zero promotion/scope fixes, `conflict.json` staging, stale-base `exit 4` rebase, `tillr-view statusline` startup latency, and `tillr-watch` operator-session alignment.
 
@@ -82,7 +90,7 @@ This section records the staged wave order set after auditing live drain telemet
 | **`conflict-answer@v1` stale `plan-task-invalid` fence refusal** | High (`triaged`) | `tools/tillr-drain/` | Fix `conflict-answer@v1` `check` node evaluating a stale tree/ref for `plan-task-invalid` and rejecting valid `conflict-answer` runs on path fence. |
 | **`preserve-failed` missing-ref refault loop** | High (`triaged`) | `tools/tillr-drain/` | Stop `preserve-failed` from re-faulting 4s after `clear-fault` when `refs/tillr/preserved/*` is missing without a retention record (extends `6ba6b94ca`). |
 | **Stage `conflict.json` for `answer` nodes, fix `NEXT-ACTOR`/`RESULT: blocked` & non-final landings** | High (`triaged`) | `tools/tillr-drain/drain/` + `tools/tillr-drain/internal/amendment/` | Stage `conflict.json` in worktree/scratch for `answer` nodes, parse `NEXT-ACTOR` + `RESULT: blocked` alongside `NO-AMENDMENT`, break `node-answer-unread` + conflict retry deadlocks, and record non-final landing kind for `conflict-answer@v1`. |
-| **Rebase stale-base candidates on `exit 4`, recreate `rewrite-history` worktrees & serialize `idea` appends** | High (`triaged`) | `tools/tillr-drain/` + `tools/tillr-land/` | Rebase candidates onto `main` when `exit 4` gate fails from missing checks on a stale base, recreate missing carried-candidate worktrees after `rewrite-history`, and serialize/reconcile concurrent `idea` `roadmap.md` appends. |
+| **Rebase stale-base candidates on `exit 4`, recreate `rewrite-history` worktrees & serialize `idea` appends** | High (`triaged`) | `tools/tillr-drain/` + `tools/tillr-land/` | Rebase candidates onto `main` when `exit 4` gate fails from missing checks on a stale base, recreate missing carried-candidate worktrees after `rewrite-history`, and serialize/reconcile concurrent `idea` [`roadmap.md`](./roadmap.md) appends. |
 | **Fix `TILLR_OUTPUTS_DIR` custom `--lane-root` mismatch, `unreadReportRepeats` & `owner-only-owed` precedence** | High (`triaged`) | `tools/tillr-run/`, `tools/tillr-drain/`, `tools/tillr-view/` | Derive `TILLR_OUTPUTS_DIR` from repo `root` to match `checkNodeOutputs`, remove `isDesignDecision` exemption in `unreadReportRepeats`, and prioritize unfinished `blocked_by` over `owner-only-owed`. |
 | **Verify process ancestry/cwd for `lane-run-children-live` & filter `-judge` coordinator records** | High (`triaged`) | `tools/tillr-drain/internal/procguard/` | Require process ancestry/`TILLR_RUN_ID`/cwd ownership for `lane-run-children-live` instead of `/proc/*/cmdline` substrings, and omit non-process `-judge` parent coordinator records from `tillr-drain workers`. |
 | **Default `tillr-drain loop` step flags to `tillr-loop` adapters & align `observeSlotIdle` with AIMD/desks** | High (`triaged`) | `tools/tillr-drain/` | Default `--gate`, `--land`, and `--verdict` to `tillr-loop` adapters (validating in `--check`), exclude desk-serialized queues from `observeSlotIdle`, compare against AIMD-throttled caps, and expose AIMD state in `why --json`. |
@@ -93,7 +101,7 @@ This section records the staged wave order set after auditing live drain telemet
 
 ## Wave 2.5: Deterministic Simulation Testing Foundation (DST Phase 1)
 
-4. **P2.5: Seeded Deterministic Simulation Testing (DST) foundation for the drain and landing loop.** Build the core seeded deterministic simulation harness right after Wave 2 so real Go `tillr-drain` and `tillr-land` code runs against reproducible fault schedules (`SQLITE_BUSY`, container kills and restarts, quota windows, concurrent trunk landings, missing worktrees, and stale bases) while asserting global liveness and safety invariants (no item stays stranded with `mover=drain`, every terminal split parent closes, and no landed commit is lost) with one reproducible seed per failure.
+4. **P2.5: Seeded Deterministic Simulation Testing (DST) foundation for the drain and landing loop.** Build the [simulation harness](../design/drain-deterministic-simulation.md) around the first restart case so real Go `tillr-drain` and `tillr-land` code runs against reproducible fault schedules (`SQLITE_BUSY`, container kills and restarts, quota windows, concurrent trunk landings, missing worktrees, and stale bases) while asserting global liveness and safety invariants (no item stays stranded with `mover=drain`, every terminal split parent closes, and no landed commit is lost) with one reproducible seed per failure.
 
 ## Wave 3: Consumer Features, Cross-Repo Workflows & Ergonomics
 
@@ -124,7 +132,7 @@ This section records the staged wave order set after auditing live drain telemet
 
 6. **P4a: Expanded DST fault suites & Quint multi-actor protocol verification.** Expand Wave 2.5 DST coverage across multi-lane rebase/revert/bridge/watcher interleavings, then layer in Quint specs for the core multi-actor protocols (lane staging, concurrent landing and rebase, settlement, and crash/restart recovery), Go model-based testing (`gotogether` or `quint-connect-go`) in `go test`, and production SQLite `events` trace validation against the Quint specs.
 
-7. **P4b: [`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md) plus core lifecycle migrations.** Sequenced alongside expanded DST and Quint ([Milestone: `statemap` Core Drain Migrations](#milestone-statemap-core-drain-migrations) and its companion 25-item wave) so stuck-state and orphaned-hold bugs are prevented structurally across the codebase:
+7. **P4b: [`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md) plus [core lifecycle migrations](#milestone-statemap-core-drain-migrations).** Start the checks independently of the simulation and Quint work:
    - Extend `.sm` AST, parser, static checker, Go router codegen, and SQLite DDL/trigger codegen for liveness, held states, locks, bounded retries, and non-retryable error classes (`sml-1`–`sml-6`); retrofit all 15 existing `.sm` specs under `tools/`.
    - Migrate remaining hand-rolled lifecycles onto `tools/statemap`: unified `lanes` and `runs` tables, `tillr-bridge` outbox delivery, `tillr-item` conflict and rewrite-call lifecycles, `tillr-audit` cycle lifecycle, and `tillr-drain` post-gate review router, plus expanded `statemap-drift-audit` switch coverage.
 
@@ -216,7 +224,7 @@ rather than by operator memory.
 
 4. **State-machine `.sm` drift and hand-rolled switch audit:** schedule recurring `statemap`
    `check` / `export --check` / `gen --check` sweeps and hand-rolled Go switch tracking across core
-   drain packages on `tillr-audit` (`item-request-11c9023c9c`).
+   drain packages on `tillr-audit`. Include this inventory in the [migration brief](../design/statemap-remaining-migrations.md).
 
 5. **Slow-check and gate-CPU regression audit:** schedule recurring gate verdict timing and CPU
    regression scans across fast and heavy checks on `tillr-audit` so checks regressing past budget
@@ -224,7 +232,7 @@ rather than by operator memory.
 
 ## Tier 0: Queue, escalation, and graph correctness
 
-Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
+The 2026-12-04 queue milestone: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
 
 1. [The escalation ladder — unified operational ladder and complete state-handler map](../design/escalation-ladder.md)
    ([build plan](../design/escalation-ladder-plan.md)): adds `waiting_on = "whale"` /
@@ -373,36 +381,20 @@ switches.
    [`tools/statemap`](../../tools/statemap/), export drift-checked Markdown and Mermaid transition
    tables, and retire the corresponding hand-rolled `if`/`switch` chains.
 
-2. **Migrate the remaining operational control-loop lifecycles (`heavy-proof.sm`, `watch-episode.sm`, and `roll-lifecycle.sm`) onto `tools/statemap`:**
-   migrate the trunk-proof and release-mode lifecycle under
-   [`tools/tillr-drain/heavy/`](../../tools/tillr-drain/heavy/) and
-   [`tools/tillr/heavy/`](../../tools/tillr/heavy/) (`item-request-52605c4fbf`), the alert episode
-   lifecycle under [`tools/tillr-watch/`](../../tools/tillr-watch/) and
-   [`tools/tillr/watch/`](../../tools/tillr/watch/) (`item-request-54bdeaa679`), and the binary
-   roller lifecycle under [`tools/tillr-roll/`](../../tools/tillr-roll/)
-   (`item-request-a2c0933859`), all sequenced after the recurring `.sm` drift and switch audit
-   (`item-request-11c9023c9c`).
+2. **Operational routers landed.** Heavy proof, watch episodes and rolling moved to generated routers in `70f4035f1`, `d2e8c89f5` and `0ce661782`. The alert-triage pilot brings the total to seven operational specifications.
 
-3. **Unify `tools/tillr/statemachine` SQLite DDL and triggers onto `.sm` specs compiled by `tools/statemap`:**
-   extend [`tools/statemap/`](../../tools/statemap/) to compile `.sm` specifications into SQLite
-   `CHECK` and `RAISE(ABORT)` trigger DDL, typed Go `Declaration` and router types, and
-   drift-checked transition docs for all eight store entities (`item`, `hold`, `lane`, `run`,
-   `candidate`, `landing`, `trunk_proof`, and `backend_closure`), retiring the hand-written and
-   duplicated `Declared*Machine()` structs across [`tools/tillr/statemachine/`](../../tools/tillr/statemachine/)
-   and the utility schema/runtime packages (`item-request-d46dc0960c`, blocked by
-   `item-request-11c9023c9c`).
+3. **Eight store specifications landed.** Commits `6d92623e4` and `3690a44c1` cover candidate, landing, trunk proof, backend closure, hold, lane, run and the default item machine. A specification does not prove that every reader uses the same state. See the [remaining migration brief](../design/statemap-remaining-migrations.md).
 
 4. **Collapse dual state columns on `runs` and `lanes` onto single state-machine-backed columns:**
    unify `runs.state` / `runs.machine_state` and `lanes.state` / `lanes.retention_state` in
    [`tools/tillr-run/`](../../tools/tillr-run/) onto one canonical `.sm`-backed state column per
    table, retiring the hand-written translation switch and updating all state-partition, drain, and
-   observatory readers (`item-request-948b3cdbaa`, blocked by `item-request-11c9023c9c`).
+   observatory readers. Inventory the writers before changing the schema.
 
 5. **Unify observatory item and node state projections onto one shared contract:**
    consolidate [`tools/tillr-view/`](../../tools/tillr-view/) server-side item projections,
    terminal-state tables, node-run outcome switches, and TypeScript board state constants onto one
-   canonical state contract served in the snapshot payload (`item-request-8c471ffcf7`, blocked by
-   `item-request-11c9023c9c`).
+   canonical state contract served in the snapshot payload. Check it against the writer inventory.
 
 ## Milestone: Token Efficiency & Spend Reduction
 

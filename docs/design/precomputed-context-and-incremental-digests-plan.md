@@ -26,7 +26,7 @@ All four owner rulings ([`OQ-PC1`](./precomputed-context-and-incremental-digests
 
 ## Completion audit (2026-12-12)
 
-Tasks `pc1` through `pc7` have landed, but an audit of the tree against [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) found gaps, so the design is not yet built. Tasks `pc8` through `pc15` close them; `pc1` through `pc7` are not reopened.
+Tasks `pc1` through `pc7` have landed, but an audit of the tree against [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) found gaps, so the design is not yet built. Tasks `pc8` through `pc15` close them; `pc1` through `pc7` are not reopened. Run the [evaluation coverage task](#task-pc16-test-context-evaluation-coverage) before changing the cache so the comparison has a baseline.
 
 - **Seat launches bypass the cache and delta resolver.** `ClassifyContextSection` and `BuildLeafBundle` in `tools/tillr-drain/internal/contextdag/seat_inject.go` call `BuildDeterministicLeaf` directly. Command `rg -n 'NewResolver|PlanNodes' tools/tillr-drain -g '*.go' -g '!*_test.go'` (2026-12-12) finds the contextdag definitions only; the other `NewResolver` hits belong to `internal/depgraph`. Preload resolution through the DAG and the cached-digest-plus-delta pass-through are not live.
 - **Delta thresholds contradict the [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) ruling.** `rg -n 'DefaultMaxDelta' tools/tillr-drain/internal/contextdag/delta.go` shows `DefaultMaxDeltaCommits = 25` and `DefaultMaxDeltaFiles = 20`; the ruling settles more than 15 matching commits, more than 400 changed lines, or snapshot age over 24 hours.
@@ -258,3 +258,17 @@ Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and
 - **Criteria:**
   - **c1:** The query command returns the same bytes `pc9` would inject for that node and parameters, and a refusal naming valid node ids for an unknown node.
   - **c2:** The four seat briefs name the command as the expansion path; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc16: Test context evaluation coverage
+
+A sample of successful runs can hide wrong decisions, retries and repeated work on the same item. Establish a baseline without invoking a paid backend. Use the existing evaluation harness in `tools/tillr-trace/`; keep prompts and private run data out of Git.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc7
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-trace test ./... -run Eval`
+- **Criteria:**
+  - **c1:** Test a fixed set of distinct items across build, classify, review and triage. Report absent seats, duplicate items, missing metrics and excluded failures separately. Never count missing usage as zero.
+  - **c2:** Compare matched cases with identical input revision, seat, model, effort and tool policy. Include ambiguous and stale evidence. A wrong decision, missed objection or stale answer fails the comparison even if tokens drop.
+  - **c3:** Report tokens per correct outcome including retry costs, tool calls and repeated reads where measured. Test with scripted outputs and a deliberately wrong answer. Do not infer live savings from fixtures or start paid replays.

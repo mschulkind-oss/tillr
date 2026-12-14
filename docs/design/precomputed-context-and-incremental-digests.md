@@ -22,7 +22,7 @@ vantage:
 
 # Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction
 
-**Status:** 2026-12-10. Accepted / `DECIDED` (high priority, routed at P2 on [`docs/tillr/roadmap.md`](../tillr/roadmap.md#current-priority-sequence-2026-12-10-owner-direction)). Tree surveyed at `54e7ba32`.
+**Status:** 2026-12-10. Accepted / `DECIDED` (see the [current priority sequence](../tillr/roadmap.md#current-priority-sequence)). Tree surveyed at `54e7ba32`.
 
 > **In short.** Decision seats (`classify`, `triage`, `review`, `compliance`) currently start cold on every run and spend 3x more turns running read-only `rg`/`bash` archaeology than `build` spends writing code. Instead of rediscovering the repository on every item, `tillr` should maintain a DAG of parameterized, concrete context questions keyed by topic/epic/tag, serve cached digests plus exact git-commit deltas (`base_sha..head_sha`) on demand, compact deltas incrementally when they cross a threshold, and enforce strict turn caps on decision seats.
 
