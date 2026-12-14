@@ -1447,8 +1447,16 @@
     "build_tests": {
       "github.com/mschulkind-oss/tillr-run": [
         "TestExecSetsTillrRunBinFromContentHashedBinary",
+        "TestExecSymlinkedPoolWorktreeResolvesBriefFromItemLaneDir",
+        "TestFinalReportFromCommitOffer",
         "TestLaneConfinementShippedAdaptersWriteLaneFiles",
-        "TestResolveTillrRunBinPackCache"
+        "TestMalformedOrUnreadableOfferMarksReportIncomplete",
+        "TestNonZeroPiWorkerRecordsStderrTail",
+        "TestResolveTillrRunBinPackCache",
+        "TestSettledLingeringHarnessEndsAsAnswered",
+        "TestSettledResumeCannotUsePriorSegmentReport",
+        "TestStderrTailTruncatesToLastLinesWithinLimit",
+        "TestZeroExitAndStaleStreamErrDoNotLeakStderrTail"
       ],
       "github.com/mschulkind-oss/tillr-watch": [
         "TestTriageExecRecordTriageWritesToRelativeStore"
@@ -1462,6 +1470,7 @@
       "tools/tillr-run/backends/": [
         "TestALoopDetectedStreamEndsAsRepeatingCall",
         "TestAStreamWithoutLoopDetectedIsAnOrdinaryExit",
+        "TestExecSymlinkedPoolWorktreeResolvesBriefFromItemLaneDir",
         "TestFinalReportFromCommitOffer",
         "TestLaneConfinementShippedAdaptersWriteLaneFiles",
         "TestMalformedOrUnreadableOfferMarksReportIncomplete",

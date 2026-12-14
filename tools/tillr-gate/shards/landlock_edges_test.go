@@ -59,6 +59,31 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		t.Fatalf("LoadTillrGraph: %v", err)
 	}
 
+	// A shard can run any lazy tillr-run builder without another test granting its inputs.
+	for _, test := range []string{
+		"TestExecSymlinkedPoolWorktreeResolvesBriefFromItemLaneDir",
+		"TestFinalReportFromCommitOffer",
+		"TestMalformedOrUnreadableOfferMarksReportIncomplete",
+		"TestNonZeroPiWorkerRecordsStderrTail",
+		"TestSettledLingeringHarnessEndsAsAnswered",
+		"TestSettledResumeCannotUsePriorSegmentReport",
+		"TestStderrTailTruncatesToLastLinesWithinLimit",
+		"TestZeroExitAndStaleStreamErrDoNotLeakStderrTail",
+	} {
+		t.Run("tillr-run/"+test, func(t *testing.T) {
+			edge := edges["github.com/mschulkind-oss/tillr-run/run"]
+			reads, builds, _ := ResolveLandlockEdgePaths(edge, graph.PkgInfo, []string{test})
+			for _, dir := range []string{"tools/tillr-run/extract", "tools/tillr-run/pihelper", "tools/tillr/checkresult", "tools/tillr/discovery"} {
+				if !slices.Contains(builds, dir) {
+					t.Errorf("missing tillr-run build input %s", dir)
+				}
+			}
+			if !slices.Contains(reads, "tools/tillr-run/backends/") {
+				t.Error("missing backend adapter inputs")
+			}
+		})
+	}
+
 	var installWantRO []string
 	for _, program := range installprefix.Programs {
 		installWantRO = append(installWantRO, filepath.Join(repoRoot, "tools", program.Module))
