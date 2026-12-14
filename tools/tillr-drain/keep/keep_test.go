@@ -414,9 +414,21 @@ func TestKeepRunFailsFastOnInvalidLoopFlag(t *testing.T) {
 	t.Setenv("TILLR_LAUNCHER", bin)
 	t.Setenv("YOLO_DURABLE_DIR", "")
 
-	var stdout, stderr bytes.Buffer
+	// The keeper writes its start notice while the child owns stdout too.
+	// Use a shared file, not a bytes.Buffer racing os/exec's copy goroutine.
+	out, err := os.Create(filepath.Join(root, "keeper.stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	var stderr bytes.Buffer
 	const invalidFlag = "--definitely-not-a-valid-loop-flag"
-	code := Run([]string{"--root", root, "--", invalidFlag}, &stdout, &stderr)
+	code := Run([]string{"--root", root, "--", invalidFlag}, out, &stderr)
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := bytes.NewBuffer(data)
 
 	if code != 2 {
 		t.Fatalf("keep.Run exited %d, want 2 (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
