@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
 	"github.com/mschulkind-oss/tillr/tools/statemap/export"
+	"github.com/mschulkind-oss/tillr/tools/statemap/internal/testfixture"
 	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
 )
 
@@ -213,11 +214,7 @@ func TestRepoCheckCatchesGoAndMarkdownDrift(t *testing.T) {
 
 func TestRepoCheckLiveness(t *testing.T) {
 	root := initTempRepo(t)
-	src, err := os.ReadFile("../../testdata/prose-witness.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trackFile(t, root, "poll.sm", string(src))
+	trackFile(t, root, "poll.sm", testfixture.ProseWitness)
 	var out, stderr bytes.Buffer
 	if code := run([]string{root}, &out, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out.String(), stderr.String())

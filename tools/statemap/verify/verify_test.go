@@ -8,6 +8,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
 	"github.com/mschulkind-oss/tillr/tools/statemap/export"
+	"github.com/mschulkind-oss/tillr/tools/statemap/internal/testfixture"
 	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
 )
 
@@ -323,11 +324,7 @@ func TestRunWithPrefixAndJSONInManifest(t *testing.T) {
 
 func TestRunLivenessManifest(t *testing.T) {
 	root := t.TempDir()
-	src, err := os.ReadFile("../testdata/prose-witness.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, root, "poll.sm", string(src))
+	writeTestFile(t, root, "poll.sm", testfixture.ProseWitness)
 	for _, tc := range []struct {
 		config string
 		strict bool

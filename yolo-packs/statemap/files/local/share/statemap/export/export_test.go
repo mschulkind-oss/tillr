@@ -424,7 +424,7 @@ from a on go -> dead
 }
 
 func TestRenderMarkdownLiveness(t *testing.T) {
-	m, err := spec.ParseFile("../testdata/annotations.txt")
+	m, err := spec.ParseFile("testdata/annotations.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestRenderMarkdownLiveness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckDrift("../testdata/annotations.md", got); err != nil {
+	if err := CheckDrift("testdata/annotations.md", got); err != nil {
 		t.Fatal(err)
 	}
 }

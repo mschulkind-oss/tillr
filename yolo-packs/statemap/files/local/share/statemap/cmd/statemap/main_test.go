@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/tools/statemap/check"
 	"github.com/mschulkind-oss/tillr/tools/statemap/export"
+	"github.com/mschulkind-oss/tillr/tools/statemap/internal/testfixture"
 	"github.com/mschulkind-oss/tillr/tools/statemap/verify"
 )
 
@@ -456,12 +457,8 @@ func TestCLIGenPrefixAndExportJSON(t *testing.T) {
 
 func TestCLILiveness(t *testing.T) {
 	root := t.TempDir()
-	src, err := os.ReadFile("../../testdata/prose-witness.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(root, "poll.sm")
-	if err := os.WriteFile(path, src, 0600); err != nil {
+	if err := os.WriteFile(path, []byte(testfixture.ProseWitness), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"check", path}, {"verify", root}} {
