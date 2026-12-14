@@ -1204,7 +1204,7 @@ func TestBackgroundCollectionExcludesWholeLaneGC(t *testing.T) {
 					return os.RemoveAll(path)
 				}
 				attempted = true
-				rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour)})
+				rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour)})
 				if err != nil || len(rep.Errors) != 0 {
 					t.Fatalf("dirgc: err=%v report=%+v", err, rep)
 				}
@@ -1242,5 +1242,82 @@ func TestBackgroundCollectionExcludesWholeLaneGC(t *testing.T) {
 				t.Fatal("next pass did not stage the reopened item at base")
 			}
 		})
+	}
+}
+
+func TestDirGCRechecksResumedSegmentAfterSnapshot(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.ItemWorktrees = true
+	d := mustPlan(t, l)[0].decision
+	req := d.RunRequest
+	_, wt, _, _, head := stageFixtureItemDir(t, f, req.ItemID, req.RunID)
+	b, sibling, _, _, _ := stageFixtureItemDir(t, f, "item-b", "run-b")
+	at := l.cfg.Now()
+	appendRun := func(kind string, payload any) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error { return appendEffect(tx, kind, req.RunID, payload, at) })
+	}
+	appendRun(dispatchStartedKind, pendingWork{Decision: d})
+	appendRun(candidateReadyKind, Candidate{ItemID: req.ItemID, RunID: req.RunID, LaneID: req.LaneID, Worktree: wt, HeadSHA: head})
+	appendRun(examinationDoneKind, struct{}{})
+	segment := map[string]string{
+		"item_id": req.ItemID, "run_id": req.RunID, "lane_id": req.LaneID, "backend": req.Backend,
+		"session_id": "11111111-1111-4111-8111-111111111111", "resumed_at": at.Format(time.RFC3339Nano),
+	}
+	resumed := false
+	opts := dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
+		// A was disposable at the snapshot. A new segment has finished by the
+		// locked recheck, but the drain hasn't yet examined its checkout.
+		if path == b && !resumed {
+			appendRun(run.ResumeKind, segment)
+			resumed = true
+		}
+		return false
+	}}
+	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, opts)
+	if err != nil || !resumed || len(rep.Errors) != 0 || len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Path != sibling {
+		t.Fatalf("GC during resume: resumed=%v err=%v report=%+v", resumed, err, rep)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("resumed checkout lost: %v", err)
+	}
+	appendRun(examinationDoneKind, struct{}{})
+	appendRun(run.ResumeKind, segment) // A replay must not reopen the examined segment.
+	rep, err = dirgc.Run(ctx, PendingCheckoutLanes, opts)
+	if err != nil || len(rep.Errors) != 0 || len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Path != wt {
+		t.Fatalf("GC after examination: err=%v report=%+v", err, rep)
+	}
+}
+
+func TestDirGCCollectsReleasedAndRestageableCheckouts(t *testing.T) {
+	for _, assigned := range []bool{false, true} {
+		f, l := passFixture(t, "item-a")
+		l.cfg.ItemWorktrees = true
+		d := mustPlan(t, l)[0].decision
+		req := d.RunRequest
+		_, wt, _, _, head := stageFixtureItemDir(t, f, req.ItemID, req.RunID)
+		c := Candidate{ItemID: req.ItemID, RunID: req.RunID, LaneID: req.LaneID, Worktree: wt, HeadSHA: head}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			w := pendingWork{Decision: d, Candidate: &c}
+			if err := appendEffect(tx, dispatchStartedKind, req.RunID, w, l.cfg.Now()); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, candidateLaneKind, req.RunID, candidateLane{Candidate: c, Released: true}, l.cfg.Now()); err != nil {
+				return err
+			}
+			if assigned {
+				w.NeedsStage = true
+				return appendEffect(tx, candidateAssignedKind, req.RunID, w, l.cfg.Now())
+			}
+			return nil
+		})
+		rep, err := dirgc.Run(context.Background(), PendingCheckoutLanes, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot})
+		if err != nil || len(rep.Errors) != 0 || len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Path != wt {
+			t.Fatalf("assigned=%v err=%v report=%+v", assigned, err, rep)
+		}
+		if got := runGit(t, f.root, "rev-parse", "refs/tillr/runs/"+req.RunID); got != head {
+			t.Fatalf("run pin = %s, want %s", got, head)
+		}
 	}
 }

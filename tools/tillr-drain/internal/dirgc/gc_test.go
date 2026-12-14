@@ -806,3 +806,46 @@ func TestRunSkipsOnlyLaneWithUncommittedClaim(t *testing.T) {
 		t.Fatal("expected only the claimed checkout to survive")
 	}
 }
+
+func TestRunRequiresPendingCheckoutReaderAndFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	root, storePath, env := initTestRepo(t)
+	laneRoot := filepath.Join(root, ".tillr", "items")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES ('item-a', 'A', 'in-queue', 1), ('item-b', 'B', 'in-queue', 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := addWorktree(t, root, filepath.Join(laneRoot, "item-a"), env)
+	b := addWorktree(t, root, filepath.Join(laneRoot, "item-b"), env)
+	opts := Options{Root: root, Store: storePath, GitEnv: env}
+	if _, err := Run(ctx, nil, opts); err == nil || !dirExists(a) || !dirExists(b) {
+		t.Fatalf("missing reader did not stop GC: %v", err)
+	}
+	calls := 0
+	rep, err := Run(ctx, func(r *store.Reader, ids []string) (map[string]bool, error) {
+		calls++
+		if calls == 1 {
+			if len(ids) != 2 {
+				t.Fatalf("expected one batch of open items, got %v", ids)
+			}
+			return nil, nil
+		}
+		if len(ids) != 1 {
+			t.Fatalf("expected one item per locked recheck, got %v", ids)
+		}
+		if ids[0] == "item-a" {
+			return nil, os.ErrPermission
+		}
+		return nil, nil
+	}, opts)
+	if err != nil || calls != 3 || len(rep.Errors) != 1 || !dirExists(a) || dirExists(b) {
+		t.Fatalf("recheck error: calls=%d err=%v report=%+v", calls, err, rep)
+	}
+}
