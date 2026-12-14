@@ -166,3 +166,43 @@ func TestNonZeroConflictMarkersReturnToProducer(t *testing.T) {
 		t.Fatalf("a real conflict staged %d specs, want 0 and a recorded conflict return", len(stager.specs))
 	}
 }
+
+// A stale mirror-only report and a clean replay make both repair paths eligible.
+// Only the candidate's runtime counts distinguish these cases.
+func mirrorRepairLimitFixture(t *testing.T, root string) (string, LandOutcome) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, "yolo-packs/tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tip := conflictTestCommit(t, root, "yolo-packs/tillr/pack.json", "{}\n", "add pack manifest")
+	return tip, LandOutcome{Result: LandSquashConflict, ConflictPaths: []string{
+		"CONFLICT (content): Merge conflict in yolo-packs/tillr/files/local/share/tillr/tillr-drain/shared.go",
+	}}
+}
+
+func TestConflictFixIndependentRepairLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		mirror, mechanical         int
+		wantMirror, wantMechanical int
+	}{
+		{"mirror first", 0, 0, 1, 0},
+		{"last mirror despite exhausted mechanical", 1, 2, 2, 2},
+		{"exhausted mirror permits mechanical", 2, 0, 2, 1},
+		{"over-limit mirror permits last mechanical", 3, 1, 3, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+			tip, outcome := mirrorRepairLimitFixture(t, f.root)
+			c.MirrorRepairCount, c.MechanicalRebaseCount = tc.mirror, tc.mechanical
+			_, landed, err := l.conflictFix(context.Background(), c, outcome, &LoopResult{}, &PassTiming{})
+			if err != nil || !landed || len(steps.gated) != 1 {
+				t.Fatalf("conflictFix: landed=%v gates=%d err=%v, want one gate and landing\n%s", landed, len(steps.gated), err, report.String())
+			}
+			got := steps.gated[0]
+			if got.BaseSHA != tip || got.MirrorRepairCount != tc.wantMirror || got.MechanicalRebaseCount != tc.wantMechanical {
+				t.Fatalf("gated base/mirror/mechanical = %s/%d/%d, want %s/%d/%d", got.BaseSHA, got.MirrorRepairCount, got.MechanicalRebaseCount, tip, tc.wantMirror, tc.wantMechanical)
+			}
+		})
+	}
+}
