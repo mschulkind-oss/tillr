@@ -357,10 +357,8 @@ func TestThePassReclaimsAStuckLeaseOfAnExaminedRunWhoseFaceIsGone(t *testing.T) 
 	}
 }
 
-// Releasing an examined candidate whose lane was already released at examination-ended
-// and then reaped must not fault the loop with exit code 4 ("candidate release lost its
-// lane claim").
-func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *testing.T) {
+func heldCandidateAfterExamination(t *testing.T) (refusalLoopFixture, *Loop, *pendingWork) {
+	t.Helper()
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
 	d, work := examinedSettle(t, f, l)
@@ -383,7 +381,6 @@ func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *te
 	})
 	work.Candidate = &c
 
-	// 1. Release at examination-ended.
 	if err := l.releaseExamination(ctx, d); err != nil {
 		t.Fatalf("releaseExamination: %v", err)
 	}
@@ -391,25 +388,25 @@ func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *te
 		t.Fatalf("after examination-ended lane state = %s, want idle", state)
 	}
 
-	// 2. Hold the candidate, claim candidate release, and simulate a reap releasing
-	// the lane before writeRelease runs.
 	if err := l.holdItemFault(ctx, c, StopGateHarnessError, "gate broke"); err != nil {
 		t.Fatalf("holdItemFault: %v", err)
 	}
+	return f, l, work
+}
+
+// Releasing an examined candidate whose lane was already released at examination-ended
+// and then reaped must not fault the loop with exit code 4 ("candidate release lost its
+// lane claim").
+func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *testing.T) {
+	ctx := context.Background()
+	f, l, work := heldCandidateAfterExamination(t)
+	c := *work.Candidate
+	// Reap before releaseCandidate tries to inherit the examination claim.
 	if _, claimed, err := l.claimCandidateRelease(ctx, work, StopGateHarnessError, false); err != nil || !claimed {
 		t.Fatalf("claimCandidateRelease = (%v, %v), want (true, nil)", claimed, err)
 	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, d.LaneID, c.RunID); err != nil {
-			return err
-		}
-		if err := appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), l.cfg.Now()); err != nil {
-			return err
-		}
-		return appendEffect(tx, laneReleasedKind, c.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseReap}, l.cfg.Now())
-	})
+	reapCandidateClaim(t, f, c, l.cfg.Now())
 
-	// 3. Candidate release must not return a fault (code 4) when its claim was already released.
 	released, err := l.releaseCandidate(ctx, work, StopGateHarnessError, true)
 	if err != nil {
 		t.Fatalf("releaseCandidate after examination-ended and reap returned error: %v", err)
@@ -417,12 +414,66 @@ func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *te
 	if released {
 		t.Fatalf("releaseCandidate = true after lost claim, want false")
 	}
+	assertReapedCandidateHeld(t, f, l, c)
+}
+
+func TestCandidateReleaseLosesClaimBeforeResetIntent(t *testing.T) {
+	f, l, work := heldCandidateAfterExamination(t)
+	c := *work.Candidate
+	writeForkFile(t, filepath.Join(l.laneDirPath(c.LaneID), ItemFenceFile), "candidate.txt\n")
+
+	// The last liveness scan precedes the reset-intent writer. Reap the
+	// newly acquired lease here, not before releaseCandidate claims it.
+	scan := liveRunWorkers
+	t.Cleanup(func() { liveRunWorkers = scan })
+	reaped := false
+	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+		procs, err := scan(path, id, here)
+		if err == nil && path == f.storePath && id == "" && !reaped {
+			reapCandidateClaim(t, f, c, l.cfg.Now())
+			reaped = true
+		}
+		return procs, err
+	}
+	released, err := l.releaseCandidate(context.Background(), work, StopGateHarnessError, false)
+	if !reaped {
+		t.Fatal("release never reached the pre-reset liveness scan")
+	}
+	if err != nil || released {
+		t.Fatalf("release after reap = %v, %v; want false, nil", released, err)
+	}
+	if head := runGit(t, c.Worktree, "rev-parse", "HEAD"); head != c.HeadSHA {
+		t.Fatalf("lost claim reset the checkout to %s, want %s", head, c.HeadSHA)
+	}
+	if w := pendingForTest(t, f, c.ItemID); w.ReleasePending != "" || w.LaneReleased {
+		t.Fatalf("lost claim recorded reset intent %q or release %v", w.ReleasePending, w.LaneReleased)
+	}
+	assertReapedCandidateHeld(t, f, l, c)
+}
+
+func reapCandidateClaim(t *testing.T, f refusalLoopFixture, c Candidate, now time.Time) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		ok, err := run.ReleaseLaneByRun(tx, c.LaneID, c.RunID, true, now)
+		if err != nil || !ok {
+			t.Fatalf("reap %s = %v, %v; want true, nil", c.RunID, ok, err)
+		}
+		if err := appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), now); err != nil {
+			return err
+		}
+		return appendEffect(tx, laneReleasedKind, c.RunID, laneReleased{LaneID: c.LaneID, Cause: laneReleaseReap}, now)
+	})
+}
+
+func assertReapedCandidateHeld(t *testing.T, f refusalLoopFixture, l *Loop, c Candidate) {
+	t.Helper()
+	ctx := context.Background()
 	gotReleases := laneReleases(t, f, c.RunID)
 	if len(gotReleases) != 2 || gotReleases[0] != laneReleaseEnded || gotReleases[1] != laneReleaseReap {
 		t.Fatalf("laneReleases = %v, want [%s %s]", gotReleases, laneReleaseEnded, laneReleaseReap)
 	}
 
-	// 4. Subsequent pass/reconciliation holds or settles the candidate cleanly without exiting with code 4.
+	// Reconciliation must still leave the item on hold.
 	if err := l.releaseIdleHeldCandidates(ctx); err != nil {
 		t.Fatalf("releaseIdleHeldCandidates: %v", err)
 	}
