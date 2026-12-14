@@ -147,18 +147,6 @@ func TestCandidateLandingEarlyVsFinalTransitions(t *testing.T) {
 			act  string
 		}{
 			{
-				name: "early cut conflict",
-				in:   ResolveLandOutcomeInput{LandingKind: "early", HasBlockConflict: true, HasRequest: true, LandResult: "squash-conflict"},
-				want: StateCandidateEarlyConflictPending,
-				act:  "early_cut_conflict",
-			},
-			{
-				name: "final squash conflict",
-				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "squash-conflict"},
-				want: StateCandidateFinalConflictPending,
-				act:  "conflict_fix",
-			},
-			{
 				name: "spec identifier is not a wire reason",
 				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "trunk_rewritten"},
 				want: StateCandidateRefused,
@@ -231,17 +219,43 @@ func TestCandidateLandingEarlyVsFinalTransitions(t *testing.T) {
 			t.Fatalf("unexpected final complete: res=%+v out=%+v", res, out)
 		}
 	})
+}
 
-	t.Run("conflict pending requeue or escalate", func(t *testing.T) {
-		res, err := Step(ctx, StateCandidateEarlyConflictPending, EventSettleConflictPending, SettleConflictPendingInput{Requeued: true}, h)
-		if err != nil || res.To != StateCandidateReady {
-			t.Fatalf("early requeue = (%+v, %v), want candidate_ready", res, err)
-		}
-		res, err = Step(ctx, StateCandidateFinalConflictPending, EventSettleConflictPending, SettleConflictPendingInput{Requeued: false}, h)
-		if err != nil || res.To != StateCandidateHeld {
-			t.Fatalf("final escalate = (%+v, %v), want candidate_held", res, err)
-		}
-	})
+func TestResolveLandOutcomeHandsOffSquashConflict(t *testing.T) {
+	ctx := context.Background()
+	early := ResolveLandOutcomeOutput{Action: "early_cut_conflict", CleanupEarlyCut: true}
+	final := ResolveLandOutcomeOutput{Action: "conflict_fix"}
+	for _, tc := range []struct {
+		name           string
+		kind           string
+		block, request bool
+		want           State
+		output         ResolveLandOutcomeOutput
+	}{
+		{"early cut", land.KindEarly, true, true, StateCandidateEarlyConflictPending, early},
+		{"early without request", land.KindEarly, true, false, StateCandidateFinalConflictPending, final},
+		{"early without block", land.KindEarly, false, true, StateCandidateFinalConflictPending, final},
+		{"final with block and request", land.KindFinal, true, true, StateCandidateFinalConflictPending, final},
+		{"default final", "", false, false, StateCandidateFinalConflictPending, final},
+		{"final", land.KindFinal, false, false, StateCandidateFinalConflictPending, final},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := ResolveLandOutcomeInput{
+				LandingKind: tc.kind, HasBlockConflict: tc.block, HasRequest: tc.request,
+				LandResult: land.ResultSquashConflict,
+			}
+			res, err := Step(ctx, StateCandidateGated, EventResolveLandOutcome, in, DefaultHandlers{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.To != tc.want || !res.To.IsTerminal() || res.To.IsHeld() || res.Output != tc.output {
+				t.Fatalf("want terminal handoff to %s (%s), got %+v", tc.want, tc.output.Action, res)
+			}
+			if _, err := Step(ctx, res.To, EventResolveLandOutcome, in, DefaultHandlers{}); !errors.Is(err, ErrUndeclaredTransition) {
+				t.Fatalf("retry from %s: got %v, want ErrUndeclaredTransition", res.To, err)
+			}
+		})
+	}
 }
 
 func TestSplitParentCompletionTransitions(t *testing.T) {
@@ -327,7 +341,7 @@ func TestCandidateLandingRefusesUndeclaredAndTerminalTransitions(t *testing.T) {
 		{StateCandidateEarlyLanded, EventResolveLandOutcome, ResolveLandOutcomeInput{LandResult: "landed"}},
 		{StateCandidateFinalLanded, EventCompleteLandedCandidate, CompleteLandedCandidateInput{LandingKind: "final"}},
 		{StateCandidateRefused, EventRoutePostGate, RoutePostGateInput{}},
-		{StateCandidateHeld, EventSettleConflictPending, SettleConflictPendingInput{Requeued: true}},
+		{StateCandidateHeld, EventRoutePostGate, RoutePostGateInput{}},
 		{StateCandidateReady, EventResolveLandOutcome, ResolveLandOutcomeInput{LandResult: "landed"}},
 		{StateSplitHeld, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}},
 		{StateSplitLanded, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}},

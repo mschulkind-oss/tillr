@@ -6,6 +6,10 @@ machine candidate_landing
     Governs post-gate review stage selection, gate refusal routing, trunk
     landing outcome resolution, early vs final item completion, and split-parent
     closing check and extension transitions.
+    Candidate routing covers one landing attempt, not the lifetime of the item
+    or run. For both recorded and fresh squash conflicts, landCandidate returns
+    through a repair handler. Pending means repair is outside this router;
+    even a mechanical rebase under the same run starts a new landing attempt.
 
 error trunk_rewritten non_retryable escalate=candidate_held
   code "ReasonTrunkRewritten in tools/tillr-land/land/landing.go"
@@ -19,11 +23,11 @@ state candidate_ready initial
 state candidate_gated
   rationale: Candidate passed gate and post-gate review and is ready for trunk landing or completion.
 
-state candidate_early_conflict_pending wait owner=drain timeout=5m escalate=candidate_held
-  rationale: Early cut hit a squash conflict and is routed to handleEarlyCutConflict for re-cut or conflict escalation.
+state candidate_early_conflict_pending terminal
+  rationale: handleEarlyCutConflict queues repair behind a running writer or calls applyEarlyCutConflict to raise the conflict for design before another cut.
 
-state candidate_final_conflict_pending wait owner=seat:build timeout=30m escalate=candidate_held
-  rationale: Final candidate hit a squash conflict and is routed to conflictFix for a bounded build conflict repair.
+state candidate_final_conflict_pending terminal
+  rationale: conflictFix can verify a mechanically repaired candidate, return the conflict to its producer, restart on a repeat, or record a post-restart conflict for operator intervention.
 
 state candidate_early_landed terminal
   rationale: Early cut landed on trunk; cut worktree is cleaned up and graph state recorded without marking the item landed.
@@ -35,7 +39,7 @@ state candidate_refused terminal
   rationale: Candidate was refused by gate or lander; early cuts also run handleEarlyCutGateRefusal on gate refusal.
 
 state candidate_held terminal held
-  rationale: Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict).
+  rationale: Candidate landing is held for operator or owner intervention (trunk rewrite or dirty trunk).
 
 state split_waiting_parts initial
   rationale: Split parent is blocked waiting on required child parts; once all required parts land or one closes defective, it advances to closing check or defective repair.
@@ -77,10 +81,6 @@ event resolve_land_outcome
 event complete_landed_candidate
   input  { LandingKind string, HasBlockConflict bool, QuestionRef string, ConflictStatus string, HasJudge bool }
   output { EarlyCut bool, AnswerBlock bool, RecordJudge bool, MarkItemLanded bool }
-
-event settle_conflict_pending
-  input  { Requeued bool }
-  output { Escalated bool }
 
 event advance_split_parent
   input  { HasDefectiveParts bool, AllPartsLanded bool, HasFinding bool, CanStart bool, HasDesignSeat bool, HasReviewSeat bool }
@@ -183,30 +183,6 @@ subsystem candidate_landing_routing
     effect CompleteFinalLanding
     actor  drain
     code   "(*Loop).completeItem in tools/tillr-drain/drain/workflow_exit.go"
-
-  from candidate_early_conflict_pending on settle_conflict_pending -> candidate_ready
-    guard   ConflictRequeued
-    actor   drain
-    witness "conflict_recut_dispatched"
-    code    "(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go"
-
-  from candidate_early_conflict_pending on settle_conflict_pending -> candidate_held
-    guard  ConflictEscalatedToHold
-    effect EscalateConflictHold
-    actor  operator
-    code   "(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go"
-
-  from candidate_final_conflict_pending on settle_conflict_pending -> candidate_ready
-    guard   ConflictRequeued
-    actor   seat:build
-    witness "conflict_fix_dispatched"
-    code    "(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go"
-
-  from candidate_final_conflict_pending on settle_conflict_pending -> candidate_held
-    guard  ConflictEscalatedToHold
-    effect EscalateConflictHold
-    actor  operator
-    code   "(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go"
 
 subsystem split_parent_completion
   rationale:

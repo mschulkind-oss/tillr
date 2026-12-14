@@ -135,18 +135,6 @@ func (DefaultHandlers) CompleteFinalLanding(_ context.Context, in CompleteLanded
 	}, nil
 }
 
-func (DefaultHandlers) ConflictRequeued(_ context.Context, in SettleConflictPendingInput) (bool, error) {
-	return in.Requeued, nil
-}
-
-func (DefaultHandlers) ConflictEscalatedToHold(_ context.Context, in SettleConflictPendingInput) (bool, error) {
-	return !in.Requeued, nil
-}
-
-func (DefaultHandlers) EscalateConflictHold(_ context.Context, _ SettleConflictPendingInput) (SettleConflictPendingOutput, error) {
-	return SettleConflictPendingOutput{Escalated: true}, nil
-}
-
 func (DefaultHandlers) SplitHasDefectivePartsAndCanStart(_ context.Context, in AdvanceSplitParentInput) (bool, error) {
 	return in.HasDefectiveParts && in.CanStart && in.HasDesignSeat, nil
 }

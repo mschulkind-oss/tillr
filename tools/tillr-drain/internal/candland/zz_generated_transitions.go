@@ -43,7 +43,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitHeld, StateSplitLanded:
+	case StateCandidateEarlyConflictPending, StateCandidateFinalConflictPending, StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitHeld, StateSplitLanded:
 		return true
 	default:
 		return false
@@ -98,7 +98,6 @@ const (
 	EventGateRefused             Event = "gate_refused"
 	EventResolveLandOutcome      Event = "resolve_land_outcome"
 	EventCompleteLandedCandidate Event = "complete_landed_candidate"
-	EventSettleConflictPending   Event = "settle_conflict_pending"
 	EventAdvanceSplitParent      Event = "advance_split_parent"
 	EventSettleSplitCheck        Event = "settle_split_check"
 	EventSettleSplitExtend       Event = "settle_split_extend"
@@ -107,7 +106,7 @@ const (
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventRoutePostGate, EventGateRefused, EventResolveLandOutcome, EventCompleteLandedCandidate, EventSettleConflictPending, EventAdvanceSplitParent, EventSettleSplitCheck, EventSettleSplitExtend:
+	case EventRoutePostGate, EventGateRefused, EventResolveLandOutcome, EventCompleteLandedCandidate, EventAdvanceSplitParent, EventSettleSplitCheck, EventSettleSplitExtend:
 		return true
 	default:
 		return false
@@ -163,14 +162,6 @@ type CompleteLandedCandidateOutput struct {
 	AnswerBlock    bool
 	RecordJudge    bool
 	MarkItemLanded bool
-}
-
-type SettleConflictPendingInput struct {
-	Requeued bool
-}
-
-type SettleConflictPendingOutput struct {
-	Escalated bool
 }
 
 type AdvanceSplitParentInput struct {
@@ -260,8 +251,6 @@ type Handlers interface {
 	IsLandRefused(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
 	IsEarlyLandedCompletion(ctx context.Context, in CompleteLandedCandidateInput) (bool, error)
 	IsFinalLandedCompletion(ctx context.Context, in CompleteLandedCandidateInput) (bool, error)
-	ConflictRequeued(ctx context.Context, in SettleConflictPendingInput) (bool, error)
-	ConflictEscalatedToHold(ctx context.Context, in SettleConflictPendingInput) (bool, error)
 	SplitHasDefectivePartsAndCanStart(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
 	SplitReadyForClosingCheck(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
 	SplitWaitingOnPartsOrCapacity(ctx context.Context, in AdvanceSplitParentInput) (bool, error)
@@ -298,7 +287,6 @@ type Handlers interface {
 	RefuseLanding(ctx context.Context, in ResolveLandOutcomeInput) (ResolveLandOutcomeOutput, error)
 	CompleteEarlyCutLanding(ctx context.Context, in CompleteLandedCandidateInput) (CompleteLandedCandidateOutput, error)
 	CompleteFinalLanding(ctx context.Context, in CompleteLandedCandidateInput) (CompleteLandedCandidateOutput, error)
-	EscalateConflictHold(ctx context.Context, in SettleConflictPendingInput) (SettleConflictPendingOutput, error)
 	StartSplitDefectiveExtend(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
 	StartSplitClosingCheck(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
 	DeferSplitAdvance(ctx context.Context, in AdvanceSplitParentInput) (AdvanceSplitParentOutput, error)
@@ -383,23 +371,6 @@ func asCompleteLandedCandidateInput(input any) (CompleteLandedCandidateInput, er
 		return *v, nil
 	default:
 		return CompleteLandedCandidateInput{}, fmt.Errorf("event %q expects CompleteLandedCandidateInput, got %T", EventCompleteLandedCandidate, input)
-	}
-}
-
-func asSettleConflictPendingInput(input any) (SettleConflictPendingInput, error) {
-	if input == nil {
-		return SettleConflictPendingInput{}, nil
-	}
-	switch v := input.(type) {
-	case SettleConflictPendingInput:
-		return v, nil
-	case *SettleConflictPendingInput:
-		if v == nil {
-			return SettleConflictPendingInput{}, nil
-		}
-		return *v, nil
-	default:
-		return SettleConflictPendingInput{}, fmt.Errorf("event %q expects SettleConflictPendingInput, got %T", EventSettleConflictPending, input)
 	}
 }
 
@@ -606,50 +577,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateCandidateFinalLanded, Guard: "IsFinalLandedCompletion", Effect: "CompleteFinalLanding", Actor: "drain", Output: out}, nil
-			}
-		}
-	case StateCandidateEarlyConflictPending:
-		switch event {
-		case EventSettleConflictPending:
-			in, err := asSettleConflictPendingInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.ConflictRequeued(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				return TransitionResult{From: state, Event: event, To: StateCandidateReady, Guard: "ConflictRequeued", Effect: "", Actor: "drain"}, nil
-			}
-			if ok, err := h.ConflictEscalatedToHold(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.EscalateConflictHold(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateCandidateHeld, Guard: "ConflictEscalatedToHold", Effect: "EscalateConflictHold", Actor: "operator", Output: out}, nil
-			}
-		}
-	case StateCandidateFinalConflictPending:
-		switch event {
-		case EventSettleConflictPending:
-			in, err := asSettleConflictPendingInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.ConflictRequeued(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				return TransitionResult{From: state, Event: event, To: StateCandidateReady, Guard: "ConflictRequeued", Effect: "", Actor: "seat:build"}, nil
-			}
-			if ok, err := h.ConflictEscalatedToHold(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.EscalateConflictHold(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateCandidateHeld, Guard: "ConflictEscalatedToHold", Effect: "EscalateConflictHold", Actor: "operator", Output: out}, nil
 			}
 		}
 	case StateSplitWaitingParts:

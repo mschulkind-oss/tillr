@@ -5,14 +5,16 @@ completion routing in tillr-drain.
 Governs post-gate review stage selection, gate refusal routing, trunk
 landing outcome resolution, early vs final item completion, and split-parent
 closing check and extension transitions.
+Candidate routing covers one landing attempt, not the lifetime of the item
+or run. For both recorded and fresh squash conflicts, landCandidate returns
+through a repair handler. Pending means repair is outside this router;
+even a mechanical rebase under the same run starts a new landing attempt.
 
 ## State Diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> candidate_ready
-    state "candidate_early_conflict_pending (wait: owner=drain, timeout=5m)" as candidate_early_conflict_pending
-    state "candidate_final_conflict_pending (wait: owner=seat:build, timeout=30m)" as candidate_final_conflict_pending
     note right of candidate_held
         held
     end note
@@ -34,10 +36,6 @@ stateDiagram-v2
     candidate_gated --> candidate_refused: resolve_land_outcome [IsLandRefused]
     candidate_gated --> candidate_early_landed: complete_landed_candidate [IsEarlyLandedCompletion]
     candidate_gated --> candidate_final_landed: complete_landed_candidate [IsFinalLandedCompletion]
-    candidate_early_conflict_pending --> candidate_ready: settle_conflict_pending [ConflictRequeued] / witness: conflict_recut_dispatched
-    candidate_early_conflict_pending --> candidate_held: settle_conflict_pending [ConflictEscalatedToHold]
-    candidate_final_conflict_pending --> candidate_ready: settle_conflict_pending [ConflictRequeued] / witness: conflict_fix_dispatched
-    candidate_final_conflict_pending --> candidate_held: settle_conflict_pending [ConflictEscalatedToHold]
     split_waiting_parts --> split_defective_extending: advance_split_parent [SplitHasDefectivePartsAndCanStart]
     split_waiting_parts --> split_checking: advance_split_parent [SplitReadyForClosingCheck]
     split_waiting_parts --> split_waiting_parts: advance_split_parent [SplitWaitingOnPartsOrCapacity] / witness: parts_or_capacity_pending
@@ -68,8 +66,8 @@ stateDiagram-v2
     split_defective_extending --> split_held: settle_split_extend [SplitDefectiveRepeatRefusal]
     split_defective_extending --> split_extend_refused: settle_split_extend [SplitDefectiveFirstRefusal] / witness: refusal_reason_recorded
     split_defective_extending --> split_waiting_parts: settle_split_extend [SplitDefectiveExtendApplied] / witness: split_defective_replaced
-    candidate_early_conflict_pending --> candidate_held: timeout (5m)
-    candidate_final_conflict_pending --> candidate_held: timeout (30m)
+    candidate_early_conflict_pending --> [*]
+    candidate_final_conflict_pending --> [*]
     candidate_early_landed --> [*]
     candidate_final_landed --> [*]
     candidate_refused --> [*]
@@ -87,12 +85,12 @@ stateDiagram-v2
 | :--- | :--- | :--- | :--- | :--- |
 | `candidate_ready` | initial | — | — | Candidate is staged and ready for gate refusal routing or post-gate review stage selection. |
 | `candidate_gated` | normal | — | — | Candidate passed gate and post-gate review and is ready for trunk landing or completion. |
-| `candidate_early_conflict_pending` | wait | drain | `5m` -> `candidate_held` | Early cut hit a squash conflict and is routed to handleEarlyCutConflict for re-cut or conflict escalation. |
-| `candidate_final_conflict_pending` | wait | seat:build | `30m` -> `candidate_held` | Final candidate hit a squash conflict and is routed to conflictFix for a bounded build conflict repair. |
+| `candidate_early_conflict_pending` | terminal | — | — | handleEarlyCutConflict queues repair behind a running writer or calls applyEarlyCutConflict to raise the conflict for design before another cut. |
+| `candidate_final_conflict_pending` | terminal | — | — | conflictFix can verify a mechanically repaired candidate, return the conflict to its producer, restart on a repeat, or record a post-restart conflict for operator intervention. |
 | `candidate_early_landed` | terminal | — | — | Early cut landed on trunk; cut worktree is cleaned up and graph state recorded without marking the item landed. |
 | `candidate_final_landed` | terminal | — | — | Final candidate landed on trunk and completed through answerBlock, recordLandedJudge, or VerdictPassed and StateLanded. |
 | `candidate_refused` | terminal | — | — | Candidate was refused by gate or lander; early cuts also run handleEarlyCutGateRefusal on gate refusal. |
-| `candidate_held` | terminal, held | — | — | Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict). |
+| `candidate_held` | terminal, held | — | — | Candidate landing is held for operator or owner intervention (trunk rewrite or dirty trunk). |
 | `split_waiting_parts` | initial | — | — | Split parent is blocked waiting on required child parts; once all required parts land or one closes defective, it advances to closing check or defective repair. |
 | `split_checking` | wait | seat:review | `30m` -> `split_held` | Closing check run (RunKindCheck) is verifying the split parent criteria against trunk. |
 | `split_finding_recorded` | normal | — | — | Closing check returned not-done and recorded drain.split-closing-finding; ready to dispatch a design extension run. |
@@ -133,10 +131,6 @@ final item completion.
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsLandRefused` | — | `RefuseLanding` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_refused` | `drain` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `complete_landed_candidate(LandingKind, HasBlockConflict, QuestionRef, ConflictStatus, HasJudge)` | `IsEarlyLandedCompletion` | — | `CompleteEarlyCutLanding` -> `{EarlyCut, AnswerBlock, RecordJudge, MarkItemLanded}` | `candidate_early_landed` | `drain` | `(*Loop).completeItem in tools/tillr-drain/drain/workflow_exit.go` |
 | `candidate_gated` | `complete_landed_candidate(LandingKind, HasBlockConflict, QuestionRef, ConflictStatus, HasJudge)` | `IsFinalLandedCompletion` | — | `CompleteFinalLanding` -> `{EarlyCut, AnswerBlock, RecordJudge, MarkItemLanded}` | `candidate_final_landed` | `drain` | `(*Loop).completeItem in tools/tillr-drain/drain/workflow_exit.go` |
-| `candidate_early_conflict_pending` | `settle_conflict_pending(Requeued)` | `ConflictRequeued` | `conflict_recut_dispatched` | — | `candidate_ready` | `drain` | `(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go` |
-| `candidate_early_conflict_pending` | `settle_conflict_pending(Requeued)` | `ConflictEscalatedToHold` | — | `EscalateConflictHold` -> `{Escalated}` | `candidate_held` | `operator` | `(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go` |
-| `candidate_final_conflict_pending` | `settle_conflict_pending(Requeued)` | `ConflictRequeued` | `conflict_fix_dispatched` | — | `candidate_ready` | `seat:build` | `(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go` |
-| `candidate_final_conflict_pending` | `settle_conflict_pending(Requeued)` | `ConflictEscalatedToHold` | — | `EscalateConflictHold` -> `{Escalated}` | `candidate_held` | `operator` | `(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go` |
 
 ### split_parent_completion
 
