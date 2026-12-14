@@ -618,15 +618,20 @@ func TestStatuslineCwdResolution(t *testing.T) {
 		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "tillr idle")
 	}
 
-	// --cwd with no ancestor .tillr/state.db exits with usage error.
-	emptyDir := t.TempDir()
+	// A temp directory can inherit a store from an ancestor. The volume root
+	// has no parent, so only its own store needs to be ruled out.
+	volumeRoot := filepath.VolumeName(repo) + string(filepath.Separator)
+	rootStore := filepath.Join(volumeRoot, ".tillr", "state.db")
+	if _, err := os.Stat(rootStore); !os.IsNotExist(err) {
+		t.Fatalf("no-store test requires %s to be absent; stat error: %v", rootStore, err)
+	}
 	buf.Reset()
 	code = statuslineFace([]string{
-		"--cwd", emptyDir,
+		"--cwd", volumeRoot,
 		"--now", now.Format(time.RFC3339),
 		"--json",
 	}, &buf)
 	if code != record.ExitUsage {
-		t.Errorf("statusline --cwd <empty> exited %d, want %d", code, record.ExitUsage)
+		t.Errorf("statusline --cwd %q exited %d, want %d", volumeRoot, code, record.ExitUsage)
 	}
 }
