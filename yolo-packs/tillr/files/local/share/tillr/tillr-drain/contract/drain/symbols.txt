@@ -37,6 +37,7 @@ Internalf
 ItemFault
 LaneStager
 ListProfileNames
+LiveChildProcessChecker
 LiveLoopLanes
 LiveLoopProcessPriority
 LoadPolicyAt
