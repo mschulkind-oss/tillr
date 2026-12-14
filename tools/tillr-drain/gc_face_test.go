@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -93,5 +97,109 @@ func TestGCFaceUsageAndExecution(t *testing.T) {
 	}
 	if _, err := os.Stat(runDir); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be pruned, stat err=%v", runDir, err)
+	}
+}
+
+func gcChildFixture(t *testing.T) (root, storePath, lane, scratch string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("marked process detection uses Linux /proc")
+	}
+	root = t.TempDir()
+	storePath = filepath.Join(root, ".tillr", "state.db")
+	lane = filepath.Join(root, ".tillr", "items", "item-child")
+	scratch = filepath.Join(lane, "scratch", "run-item-child-a1-n1")
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	return root, storePath, lane, scratch
+}
+
+func TestGCFaceReportsProcessScanFailure(t *testing.T) {
+	root, _, _, scratch := gcChildFixture(t)
+	orig := procguard.ProcessStoreIdentity
+	procguard.ProcessStoreIdentity = func(string) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { procguard.ProcessStoreIdentity = orig })
+
+	code, out, errOut := captureDispatch(t, "gc", "--root", root, "--retain-age", "0", "--json")
+	var rep dirgc.Report
+	if code != record.ExitOK || json.Unmarshal([]byte(out), &rep) != nil || len(rep.Errors) != 1 || !strings.Contains(rep.Errors[0], os.ErrPermission.Error()) {
+		t.Fatalf("gc = (%d, %q, %q), want one probe error", code, out, errOut)
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Fatalf("gc removed scratch after scan failure: %v", err)
+	}
+}
+
+func TestGCFaceKeepsMarkedChildUntilExit(t *testing.T) {
+	root, storePath, lane, scratch := gcChildFixture(t)
+	child := exec.Command("sh", "-c", `printf ready; read -r release || exit 0`)
+	child.Dir = scratch
+	child.Env = []string{"TILLR_RUN_ID=" + filepath.Base(scratch), "TILLR_LOOP_STORE=" + storePath}
+	release, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if child.ProcessState == nil {
+			_ = release.Close()
+			_ = child.Wait()
+		}
+	})
+	var buf [5]byte
+	if _, err := io.ReadFull(ready, buf[:]); err != nil || string(buf[:]) != "ready" {
+		t.Fatalf("child readiness = %q, err = %v", buf, err)
+	}
+
+	gc := func(extra ...string) dirgc.Report {
+		t.Helper()
+		args := []string{"gc", "--root", root, "--retain-age", "0", "--json"}
+		code, out, errOut := captureDispatch(t, append(args, extra...)...)
+		var rep dirgc.Report
+		if code != record.ExitOK || json.Unmarshal([]byte(out), &rep) != nil || len(rep.Errors) != 0 {
+			t.Fatalf("gc = (%d, %q, %q)", code, out, errOut)
+		}
+		return rep
+	}
+	for i, rep := range []dirgc.Report{gc("--dry-run"), gc()} {
+		if rep.DryRun != (i == 0) || len(rep.Skipped) != 1 || rep.Skipped[0].Path != lane || rep.Skipped[0].Reason != "live-process" {
+			t.Errorf("expected live-process skip: %+v", rep)
+		}
+		if len(rep.PrunedLanes) != 0 || len(rep.PrunedScratch) != 0 {
+			t.Errorf("gc selected live child's directory: %+v", rep)
+		}
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Fatalf("gc removed live child's scratch: %v", err)
+	}
+	// A child may exit between two directory checks in the same sweep.
+	check := drain.LiveChildProcessChecker(storePath, func(err error) { t.Fatal(err) })
+	if !check(lane) {
+		t.Fatal("snapshot missed live child")
+	}
+	if err := release.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if check(lane) {
+		t.Fatal("snapshot still protected exited child")
+	}
+	rep := gc()
+	if _, err := os.Stat(lane); !os.IsNotExist(err) || len(rep.PrunedLanes) != 1 {
+		t.Fatalf("expected cleanup after child exit, stat err = %v, report = %+v", err, rep)
 	}
 }

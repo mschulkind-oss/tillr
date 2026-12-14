@@ -50,6 +50,7 @@ func gcFace(args []string) int {
 		return fail(openFailure(err))
 	}
 
+	var probeErr error
 	rep, err := dirgc.Run(context.Background(), dirgc.Options{
 		Root:            *root,
 		Store:           *storePath,
@@ -61,9 +62,14 @@ func gcFace(args []string) int {
 		MaxItemsPerPass: *maxItems,
 		DryRun:          *dryRun,
 		Now:             time.Now().UTC(),
+		HasLiveProcess:  drain.LiveChildProcessChecker(*storePath, func(err error) { probeErr = err }),
 	})
 	if err != nil {
 		return fail(err)
+	}
+
+	if probeErr != nil {
+		rep.Errors = append(rep.Errors, probeErr.Error())
 	}
 
 	if *asJSON {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1122,5 +1123,52 @@ func BenchmarkCollectIdleWorktreesSteadyState(b *testing.B) {
 		if _, err := l.collectIdleWorktrees(ctx); err != nil {
 			b.Fatalf("collectIdleWorktrees: %v", err)
 		}
+	}
+}
+
+func TestPeriodicDirGCReportsIncompleteProcessProbeOnce(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("marked process detection uses Linux /proc")
+	}
+	f := newRefusalLoopFixture(t)
+	lanes := []string{filepath.Join(f.laneRoot, "item-a"), filepath.Join(f.laneRoot, "item-b")}
+	for _, dir := range lanes {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Unix(1, 0)
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stage := range []string{"owner", "scan", "cwd"} {
+		t.Run(stage, func(t *testing.T) {
+			owner, scan, checkout := currentLoopOwner, liveRunWorkers, processInCheckout
+			t.Cleanup(func() { currentLoopOwner, liveRunWorkers, processInCheckout = owner, scan, checkout })
+			failure := errors.New("fixture " + stage + " failed")
+			currentLoopOwner = func() (*LoopOwner, error) {
+				if stage == "owner" {
+					return nil, failure
+				}
+				return &LoopOwner{}, nil
+			}
+			liveRunWorkers = func(string, string, *LoopOwner) ([]*runFaceOwner, error) {
+				if stage == "scan" {
+					return nil, failure
+				}
+				return []*runFaceOwner{{}}, nil
+			}
+			processInCheckout = func(*runFaceOwner, string) (bool, error) { return false, failure }
+			l, reports := newWorktreeCollectTestLoop(t, f)
+			l.runPeriodicDirGC(context.Background())
+			if strings.Count(reports.String(), failure.Error()) != 1 {
+				t.Fatalf("want one probe error, got %s", reports)
+			}
+			for _, dir := range lanes {
+				if _, err := os.Stat(dir); err != nil {
+					t.Fatalf("gc removed %s after probe failure: %v", dir, err)
+				}
+			}
+		})
 	}
 }

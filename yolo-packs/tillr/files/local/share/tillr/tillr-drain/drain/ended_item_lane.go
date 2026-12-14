@@ -448,23 +448,7 @@ func preserveLaneScratchFiles(root, subDir string) error {
 }
 
 func (l *Loop) dirHasLiveChildProcess(dir string) bool {
-	if l.cfg.Store == "" || dir == "" {
-		return false
-	}
-	here, err := currentLoopOwner()
-	if err != nil {
-		return false
-	}
-	marked, err := liveRunWorkers(l.cfg.Store, "", here)
-	if err != nil {
-		return false
-	}
-	for _, p := range marked {
-		if inside, err := processInCheckout(p, dir); err == nil && inside {
-			return true
-		}
-	}
-	return false
+	return l.liveChildProcessChecker()(dir)
 }
 
 func (l *Loop) recordCollectionCompleted(ctx context.Context, itemID, itemState, laneID string, deleted []string) {

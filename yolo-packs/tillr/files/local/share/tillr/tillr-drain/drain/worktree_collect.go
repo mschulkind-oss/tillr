@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -41,40 +42,48 @@ const (
 // filesystem/process scan phase of collectIdleWorktrees, outside any ReadTx.
 var collectIdleWorktreesScanHook atomic.Pointer[func()]
 
-// liveChildProcessChecker returns a predicate backed by at most one
-// liveRunWorkers /proc scan for the current sweep.
 func (l *Loop) liveChildProcessChecker() func(dir string) bool {
-	var once sync.Once
-	var marked []*runFaceOwner
-	return func(dir string) bool {
-		if l.cfg.Store == "" || dir == "" {
-			return false
-		}
-		once.Do(func() {
-			here, err := currentLoopOwner()
-			if err != nil {
-				return
-			}
-			m, err := liveRunWorkers(l.cfg.Store, "", here)
-			if err != nil {
-				return
-			}
-			marked = m
-		})
-		return dirHasLiveChildProcessInSnapshot(marked, dir)
-	}
+	return LiveChildProcessChecker(l.cfg.Store, func(err error) {
+		l.reportf("loop: %v\n", err)
+	})
 }
 
-func dirHasLiveChildProcessInSnapshot(marked []*runFaceOwner, dir string) bool {
-	if dir == "" || len(marked) == 0 {
+// LiveChildProcessChecker scans Linux /proc at most once per cleanup sweep.
+// An incomplete probe protects the directory and reports the first error.
+func LiveChildProcessChecker(storePath string, reportError func(error)) func(dir string) bool {
+	snapshot := sync.OnceValues(func() ([]*runFaceOwner, error) {
+		here, err := currentLoopOwner()
+		if err != nil {
+			return nil, fmt.Errorf("identifying process owner: %w", err)
+		}
+		return liveRunWorkers(storePath, "", here)
+	})
+	var reported sync.Once
+	protect := func(err error) bool {
+		reported.Do(func() {
+			reportError(fmt.Errorf("skipping cleanup: cannot check live children: %w", err))
+		})
+		return true
+	}
+	return func(dir string) bool {
+		if runtime.GOOS != "linux" || storePath == "" || dir == "" {
+			return false
+		}
+		marked, err := snapshot()
+		if err != nil {
+			return protect(err)
+		}
+		for _, p := range marked {
+			inside, err := processInCheckout(p, dir)
+			if err != nil {
+				return protect(fmt.Errorf("checking pid %d in %s: %w", p.PID, dir, err))
+			}
+			if inside {
+				return true
+			}
+		}
 		return false
 	}
-	for _, p := range marked {
-		if inside, err := processInCheckout(p, dir); err == nil && inside {
-			return true
-		}
-	}
-	return false
 }
 
 func (l *Loop) collectNow() time.Time {
