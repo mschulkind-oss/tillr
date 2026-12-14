@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,8 +119,13 @@ func SweepRefs(ctx context.Context, req RefSweepRequest, mode RefSweepMode, hook
 	}
 	var checkedOut map[string]bool
 	if !preservedOnly {
-		if wtOut, wtErr := git(ctx, req.Root, "worktree", "list", "--porcelain"); wtErr == nil {
-			checkedOut = parseCheckedOutBranches(wtOut)
+		wtOut, err := git(ctx, req.Root, "worktree", "list", "--porcelain")
+		if err != nil {
+			return nil, err
+		}
+		checkedOut, err = checkedOutBranches(req.Root, wtOut)
+		if err != nil {
+			return nil, err
 		}
 	}
 	var refs []RefDisposition
@@ -286,6 +292,11 @@ func deleteSettledRefsWithEnv(ctx context.Context, root string, refs []RefDispos
 		}
 	}
 	for len(pending) > 0 {
+		var err error
+		pending, err = recheckLaneBranches(ctx, root, refs, pending, gitEnv)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
 		var commands strings.Builder
 		for _, i := range pending {
 			ref := refs[i]
@@ -359,14 +370,74 @@ func OperatorRef(ref string) bool {
 	return strings.HasPrefix(ref, "refs/tillr/held/") || strings.HasPrefix(ref, "refs/tillr/recovery/")
 }
 
-func parseCheckedOutBranches(porcelain string) map[string]bool {
+// An unchanged SHA does not prove the branch is still unused. The sweep holds
+// land.lock across this fresh worktree check and the expected-old transaction.
+func recheckLaneBranches(ctx context.Context, root string, refs []RefDisposition, pending []int, gitEnv []string) ([]int, error) {
+	if !slices.ContainsFunc(pending, func(i int) bool { return strings.HasPrefix(refs[i].Ref, "refs/heads/tillr/") }) {
+		return pending, nil
+	}
+	out, err := gitCommandContext(ctx, gitEnv, "-C", root, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		return nil, drainmodel.Externalf("rechecking worktrees before ref deletion: %v", err)
+	}
+	checkedOut, err := checkedOutBranches(root, string(out))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pending, func(i int) bool {
+		if !checkedOut[refs[i].Ref] {
+			return false
+		}
+		refs[i].Remove = false
+		refs[i].Reason = "lane branch; attached to active worktree"
+		return true
+	}), nil
+}
+
+func checkedOutBranches(root, porcelain string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, line := range strings.Split(porcelain, "\n") {
 		if branch, ok := strings.CutPrefix(strings.TrimSpace(line), "branch "); ok && branch != "" {
 			out[branch] = true
 		}
 	}
-	return out
+	if !strings.Contains(porcelain, "\ndetached") {
+		return out, nil
+	}
+	// Rebase detaches HEAD but still owns the branch recorded in head-name.
+	// Read the registry, not checkout paths (which may be quoted or missing).
+	common, ok := boundary.GitCommonDirFast(root)
+	if !ok {
+		return nil, drainmodel.Externalf("locating worktree rebase state in %s", root)
+	}
+	worktrees := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(worktrees)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	dirs := []string{common}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(worktrees, entry.Name()))
+		}
+	}
+	for _, dir := range dirs {
+		// An abort can restore HEAD and remove head-name after worktree list.
+		// Read HEAD last so that transition cannot hide both names.
+		for _, path := range []string{"rebase-merge/head-name", "rebase-apply/head-name", "HEAD"} {
+			name, err := os.ReadFile(filepath.Join(dir, path))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if branch := strings.TrimPrefix(strings.TrimSpace(string(name)), "ref: "); strings.HasPrefix(branch, "refs/heads/") {
+				out[branch] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, root string, readPending func(*store.Reader) ([]PendingSweepWork, error)) ([]RefDisposition, error) {

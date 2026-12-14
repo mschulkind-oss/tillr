@@ -643,3 +643,61 @@ func TestRefSweepSavedEditsUseExistingRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestRefSweepKeepsRebasingLaneAndCollectsAbandonedBranch(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{"--merge", "--apply"} {
+		t.Run(backend, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-a")
+			lane := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
+			branch := runGit(t, lane, "symbolic-ref", "HEAD")
+			writeForkFile(t, filepath.Join(lane, "base.txt"), "lane\n")
+			runGit(t, lane, "commit", "-qam", "lane change")
+			head := runGit(t, lane, "rev-parse", "HEAD")
+			abandoned := branch + "-abandoned"
+			runGit(t, f.root, "update-ref", abandoned, head)
+			writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk\n")
+			runGit(t, f.root, "commit", "-qam", "trunk change")
+			cmd := exec.Command("git", "-C", lane, "rebase", backend, TrunkRef)
+			if out, err := cmd.CombinedOutput(); err == nil || runGit(t, lane, "ls-files", "-u") == "" || runGit(t, lane, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD" {
+				t.Fatalf("expected detached rebase conflict: %v: %s", err, out)
+			}
+			for _, ref := range sweepFixture(t, f, true) {
+				if ref.Ref == branch && ref.Remove {
+					t.Errorf("dry run would delete rebasing branch: %+v", ref)
+				}
+			}
+			sweepFixture(t, f, false)
+			if !refExists(t, f, branch) || refExists(t, f, abandoned) {
+				t.Fatalf("expected only the rebasing branch to survive: %s", runGit(t, f.root, "branch", "-v"))
+			}
+			runGit(t, lane, "rebase", "--abort")
+			assertLaneClean(t, lane, head)
+		})
+	}
+}
+
+func TestRefSweepRechecksCheckoutBeforeDeletingUnchangedBranch(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixture(t, "item-a")
+	lane := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
+	branch := runGit(t, lane, "symbolic-ref", "HEAD")
+	runGit(t, lane, "switch", "--detach")
+	refs := sweepFixture(t, f, true)
+	var planned *RefDisposition
+	for i := range refs {
+		if refs[i].Ref == branch {
+			planned = &refs[i]
+		}
+	}
+	if planned == nil || !planned.Remove {
+		t.Fatalf("expected detached branch to be scheduled for deletion: %+v", refs)
+	}
+	runGit(t, lane, "switch", strings.TrimPrefix(branch, "refs/heads/"))
+	if err := deleteSettledRefs(context.Background(), f.root, refs); err != nil {
+		t.Fatal(err)
+	}
+	if planned.Remove || !refExists(t, f, branch) {
+		t.Fatalf("did not retain branch after checkout at the sampled SHA: %+v", planned)
+	}
+}
