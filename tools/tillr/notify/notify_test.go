@@ -144,8 +144,8 @@ func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Publish against stalled listener returned error: %v", err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("Publish against stalled listener exceeded its deadline")
+	case <-time.After(notifyHangGuard):
+		t.Fatal("Publish against stalled listener deadlocked instead of timing out")
 	}
 	if err := stalled.Close(); err != nil {
 		t.Fatal(err)
