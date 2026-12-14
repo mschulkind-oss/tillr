@@ -1686,7 +1686,14 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						}
 						goto decisionReady
 					}
-					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
+					entries := p.pendingLeftUndone[item.ItemID]
+					// Without a workflow there is nothing to release below. Keep the
+					// candidate for design review rather than judging it before the owner answers.
+					if ownerBlocked && len(entries) > 0 && decision.Action == runhistory.ActionJudge && work.Decision.Workflow == nil {
+						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictOwner
+						identifyDecision(&decision)
+					}
+					if len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
 						decision = p.leftUndoneDecision(item, work, entries)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {

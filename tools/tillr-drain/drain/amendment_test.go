@@ -699,6 +699,39 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		}
 		s.Close()
 
+		conflict := item.Conflict{ConflictID: "conflict-lu", ItemID: itemID, RunID: runID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, conflict, l.cfg.Now()) })
+		before := countStoreEvents(t, f.storePath, dispatchStartedKind, "")
+		for range 2 {
+			p := decisionFor(t, l, itemID)
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictOwner {
+				t.Fatalf("expected owner hold, got %s %s", p.decision.Action, p.decision.Reason)
+			}
+			if p.work == nil || p.work.Candidate == nil || p.work.Candidate.HeadSHA != head || p.work.Candidate.RunID != runID {
+				t.Fatalf("lost pending candidate: %+v", p.work)
+			}
+			if candidates, err := l.findGateableCandidates(ctx); err != nil || len(candidates) != 0 {
+				t.Fatalf("gate coordinator found %v while blocked: %v", candidates, err)
+			}
+			if applied, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || applied {
+				t.Fatalf("direct application while blocked: applied=%v err=%v", applied, err)
+			}
+		}
+		if countStoreEvents(t, f.storePath, dispatchStartedKind, "") != before || countStoreEvents(t, f.storePath, examinationOwnerKind, runID) != 0 {
+			t.Fatal("dispatched or claimed an examination while waiting for the owner")
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			entries, err := item.PendingLeftUndone(r, itemID)
+			if err == nil && (len(entries) != 1 || entries[0].RunID != runID || entries[0].HeadSHA != head) {
+				t.Errorf("pending left-undone evidence: %+v", entries)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		conflict.Status, conflict.WaitingOn = "answered", "build"
+		fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, conflict, l.cfg.Now()) })
+
 		// Planner must route to design (ReasonLeftUndoneDesign) before verify (ActionJudge).
 		d := decisionFor(t, l, itemID).decision
 		if d.Action != ActionDispatch || d.Seat != "design" || d.Reason != ReasonLeftUndoneDesign {
