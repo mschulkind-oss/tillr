@@ -3125,7 +3125,7 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 		if err != nil {
 			return err
 		}
-		if w := byRun[d.RunRequest.RunID]; w != nil && w.Examiner != nil && *w.Examiner != *here {
+		if w := byRun[d.RunRequest.RunID]; w != nil && (w.Examiner != nil || w.Examining) && !ownsExamination(w, here) {
 			// A released candidate may already have been claimed by an operator.
 			// The old examiner must not clear that same-run successor's lease.
 			return nil

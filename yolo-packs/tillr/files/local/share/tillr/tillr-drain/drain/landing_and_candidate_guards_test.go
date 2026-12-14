@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -441,5 +442,132 @@ func TestFenceUsesDesignBranchHeadAncestorOfCandidate(t *testing.T) {
 	}
 	if stop != "" || !landed || len(res.RefusedSteps) != 0 {
 		t.Fatalf("verify = (stop=%q, landed=%v, refused=%v, detail=%q), want landed without fence refusal", stop, landed, res.RefusedSteps, c.RefusalDetail)
+	}
+}
+
+func TestCoordinatedLandingHoldsLaneUntilSettlement(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	c := historyCandidate(t, f, l, runGit(t, f.root, "rev-parse", "HEAD"))
+	if err := appendJudgment(ctx, f.storePath, candidateGatedKind, "run", c.RunID, c, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	steps := &dirtyPathSteps{t: t, root: f.root, store: f.storePath}
+	l.cfg.Steps = stepFunc{Steps: steps, landFn: func(ctx context.Context, candidate Candidate) (LandOutcome, error) {
+		// Keep Land on the stack until a second claim has consulted the store.
+		// Bypass scanAndLand's in-memory deduplication for the contender.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			claim, err := l.claimCandidateLand(ctx, c.ItemID, c.RunID, l.cfg.Now())
+			if err != nil || claim.claimed {
+				t.Errorf("concurrent landing claim = %v, %v; want false, nil", claim.claimed, err)
+			}
+		}()
+		<-done
+		if state, id, expiry := laneRow(t, f, c.LaneID); state != run.LaneStateLeased || id != c.RunID || expiry != "" {
+			t.Fatalf("during Land: lane = %q/%q expiry %q; want leased to %s without expiry", state, id, expiry, c.RunID)
+		}
+		if w := pendingForTest(t, f, c.ItemID); !w.Examining || w.Owner == nil {
+			t.Fatal("during Land: missing examination owner")
+		}
+		return steps.Land(ctx, candidate)
+	}}
+	var result LoopResult
+	l.scanAndLand(ctx, &result)
+	if stop, err := l.drainCompletions(ctx, &result); stop != "" || err != nil || steps.lands != 1 || result.Landed != 1 {
+		t.Fatalf("landing: stop=%q err=%v calls=%d landed=%d", stop, err, steps.lands, result.Landed)
+	}
+	if state, id, _ := laneRow(t, f, c.LaneID); state != run.LaneStateIdle || id != "" {
+		t.Fatalf("after settlement: lane = %q/%q; want idle", state, id)
+	}
+	if pendingForTest(t, f, c.ItemID).Examining {
+		t.Fatal("after settlement: workflow examination still claimed")
+	}
+}
+
+func TestStaleLandingReleaseKeepsSuccessorsLease(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		workflow, differentRun bool
+	}{
+		{"workflow", true, false},
+		{"ordinary", false, false},
+		{"different run", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			plan := mustPlan(t, l)[0]
+			if !tc.workflow {
+				plan.decision.Workflow = nil
+			}
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("dispatch: %v, %v", ok, err)
+			}
+			rec := makeTerminalRunRecord(t, plan.decision, "", l.cfg.Now())
+			c := Candidate{ItemID: rec.ItemID, RunID: rec.RunID, LaneID: rec.LaneID, Worktree: l.lanePath(rec.LaneID), BaseSHA: base, HeadSHA: base}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := applyTerminal(tx, rec); err != nil {
+					return err
+				}
+				if err := appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now()); err != nil {
+					return err
+				}
+				return appendEffect(tx, candidateGatedKind, c.RunID, c, l.cfg.Now())
+			})
+			claim := func() Decision {
+				t.Helper()
+				got, err := l.claimCandidateLand(ctx, c.ItemID, c.RunID, l.cfg.Now())
+				if err != nil || !got.claimed || (got.decision.Workflow != nil) != tc.workflow {
+					t.Fatalf("landing claim = %v, %v; workflow=%v", got.claimed, err, got.decision.Workflow != nil)
+				}
+				return got.decision
+			}
+			release := func(d Decision) {
+				t.Helper()
+				if err := l.releaseExamination(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := claim()
+			release(old)
+			if tc.differentRun {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := run.LeaseLane(tx, c.LaneID, "run-successor", nil, l.cfg.Now())
+					return err
+				})
+				release(old)
+				assertLaneLeasedTo(t, f.storePath, c.LaneID, "run-successor")
+				if retry, err := l.claimCandidateLand(ctx, c.ItemID, c.RunID, l.cfg.Now()); err != nil || retry.claimed {
+					t.Fatalf("landing claim on successor's lane = %v, %v; want false, nil", retry.claimed, err)
+				}
+				return
+			}
+
+			// Only the process identity changes. Both owners claim through the coordinator.
+			here := currentLoopOwner
+			t.Cleanup(func() { currentLoopOwner = here })
+			owner := foreignOwner(t)
+			successor := func() (*LoopOwner, error) { return &owner, nil }
+			currentLoopOwner = successor
+			next := claim()
+			currentLoopOwner = here
+			release(old)
+			assertLaneLeasedTo(t, f.storePath, c.LaneID, c.RunID)
+			if !sameExaminationOwner(pendingForTest(t, f, c.ItemID), &owner) {
+				t.Fatal("stale release cleared the successor's examination claim")
+			}
+			currentLoopOwner = successor
+			release(next)
+			if state, id, _ := laneRow(t, f, c.LaneID); state != run.LaneStateIdle || id != "" {
+				t.Fatalf("after successor released: lane = %q/%q; want idle", state, id)
+			}
+			if w := pendingForTest(t, f, c.ItemID); w.Examining || w.Examiner != nil {
+				t.Fatal("successor's examination claim survived its own release")
+			}
+		})
 	}
 }
