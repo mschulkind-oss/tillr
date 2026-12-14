@@ -1,6 +1,9 @@
 package drain
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 var (
 	testCleanupMu    sync.Mutex
@@ -23,4 +26,8 @@ func runTestCleanups() {
 	for i := len(fns) - 1; i >= 0; i-- {
 		fns[i]()
 	}
+}
+
+func (l *Loop) ReconcileLandedItemsForTest(ctx context.Context) error {
+	return l.reconcileLandedItems(ctx, l.cfg.Now())
 }

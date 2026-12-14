@@ -525,6 +525,21 @@ func (s *recoveringStager) Stage(ctx context.Context, spec drain.StageSpec) erro
 	return err
 }
 
+// Run receipt recovery after the lander writes its receipt but before the loop
+// records the verdict, just as a concurrent admission pass can.
+type stageRecoverySteps struct {
+	*evidenceProcessSteps
+	loop *drain.Loop
+}
+
+func (s *stageRecoverySteps) Land(ctx context.Context, c drain.Candidate) (drain.LandOutcome, error) {
+	out, err := s.evidenceProcessSteps.Land(ctx, c)
+	if err != nil {
+		return out, err
+	}
+	return out, s.loop.ReconcileLandedItemsForTest(ctx)
+}
+
 // A staging failure is infrastructure, not a verdict, and it is not a stop: the loop reports
 // it, waits, and tries the same plan again until the machinery comes back. The stager here
 // refuses twice and then stages, so the case reads "kept trying" as the landing that follows.
@@ -543,9 +558,10 @@ func TestAStagingFailureBacksOffAndTheLoopKeepsTrying(t *testing.T) {
 	verdict := always(t, "verdict", 0)
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), verdict)
 	var report strings.Builder
+	recovery := &stageRecoverySteps{evidenceProcessSteps: &evidenceProcessSteps{steps}}
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps},
+		Policy: f.policy, Steps: recovery,
 		Stage:       &recoveringStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, failures: 2, count: f.count},
 		BackoffBase: time.Millisecond,
 		Now:         steps.Now, Report: &report,
@@ -553,6 +569,7 @@ func TestAStagingFailureBacksOffAndTheLoopKeepsTrying(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the loop failed: %v", err)
 	}
+	recovery.loop = loop
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)
@@ -579,9 +596,9 @@ func TestAStagingFailureBacksOffAndTheLoopKeepsTrying(t *testing.T) {
 			t.Fatalf("the report does not carry %q: %s", want, report.String())
 		}
 	}
-	if countMatching(lines(t, f.count), "verdict") != 1 {
-		t.Fatalf("the loop judged %d candidate(s) while the machinery was broken, want the recovered attempt's one: %v",
-			countMatching(lines(t, f.count), "verdict"), lines(t, f.count))
+	calls := lines(t, f.count)
+	if got := countMatching(calls, verdict+" "); got != 1 {
+		t.Fatalf("the loop recorded %d verdicts, want one for the recovered attempt: %v\n%s", got, calls, report.String())
 	}
 }
 

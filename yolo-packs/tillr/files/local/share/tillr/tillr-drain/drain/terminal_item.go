@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -348,6 +349,14 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 	candidates, err := l.findUnreconciledLandedItems(ctx)
 	if err != nil || len(candidates) == 0 {
 		return err
+	}
+	// Examination can finish before the landing worker records its verdict. If
+	// we retire its item now, the worker sees a terminal item and skips the verdict.
+	candidates = slices.DeleteFunc(candidates, func(c landedReconcileCandidate) bool {
+		return l.isActive(c.ref.RunID)
+	})
+	if len(candidates) == 0 {
+		return nil
 	}
 	s, err := store.Open(ctx, l.cfg.Store, false)
 	if err != nil {
