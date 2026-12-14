@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	scenarioPackage         = "github.com/mschulkind-oss/tillr/scenario"
 	DefaultShardTimeout     = 480.0
 	DefaultProgressInterval = 60.0
 	ProgressOutEnv          = "TILLR_GO_SHARDS_PROGRESS_OUT"
@@ -1048,7 +1049,13 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 					names = opts.Disabled.Plan(pkg.ImportPath, names)
 					pkgParallel := PackageUsesParallel(pkg.Dir, pkg.TestGoFiles, pkg.XTestGoFiles)
 					matchedPrio := matchPriorityTests(module, pkg.Dir, pkg.ImportPath, names, priorityUnits)
-					groups := AssignWithPriority(names, durations[pkg.ImportPath], count, matchedPrio)
+					shardCount := count
+					if pkg.ImportPath == scenarioPackage {
+						// Each test process builds the sibling binaries and owns a separate
+						// worldSlots pool. Keep all parallel worlds under one pool.
+						shardCount = 1
+					}
+					groups := AssignWithPriority(names, durations[pkg.ImportPath], shardCount, matchedPrio)
 					var localJobs []shardJob
 					for idx, group := range groups {
 						if len(group) > 0 || (len(names) == 0 && idx == 0) {

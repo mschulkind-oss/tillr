@@ -1413,3 +1413,44 @@ func TestSubThresholdPackageRunsAsOneGroup(t *testing.T) {
 		t.Fatalf("ShardThreshold = %d, want 100", ShardThreshold)
 	}
 }
+
+func TestRunUncachedKeepsScenarioWorldSlotsInOneProcess(t *testing.T) {
+	const src = `package fixture
+import "testing"
+func TestAlpha(t *testing.T) { t.Parallel() }
+func TestBeta(t *testing.T) { t.Parallel() }
+`
+	mod := writePriorityTestModule(t, map[string]string{
+		"scenario/world_test.go": src,
+		"other/other_test.go":    src,
+	})
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	groups := map[string]map[int][]string{}
+	_, err := RunUncached(mod, 6, nil, t.TempDir(), "0", RunOptions{
+		runShardFn: func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error) {
+			if !opts.Parallel {
+				t.Errorf("%s lost native test parallelism", pkg)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if groups[pkg] == nil {
+				groups[pkg] = map[int][]string{}
+			}
+			groups[pkg][index] = names
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[int][]string{
+		"github.com/mschulkind-oss/tillr/scenario": {0: {"TestAlpha", "TestBeta"}},
+		"github.com/mschulkind-oss/tillr/other":    {0: {"TestAlpha"}, 1: {"TestBeta"}},
+	}
+	if !reflect.DeepEqual(groups, want) {
+		t.Fatalf("groups = %v, want %v", groups, want)
+	}
+}
