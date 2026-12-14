@@ -2096,6 +2096,9 @@
   },
   "github.com/mschulkind-oss/tillr/installprefix": {
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-bridge": [
+        "TestInstalledPrefixRunsOutsideTheCheckout"
+      ],
       "github.com/mschulkind-oss/tillr-cli": [
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
@@ -2142,6 +2145,7 @@
       ]
     },
     "builds": [
+      "github.com/mschulkind-oss/tillr-bridge",
       "github.com/mschulkind-oss/tillr-cli",
       "github.com/mschulkind-oss/tillr-drain",
       "github.com/mschulkind-oss/tillr-gate",

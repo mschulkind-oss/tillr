@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
+	"github.com/mschulkind-oss/tillr/installprefix"
 )
 
 func TestResolveLandlockEdgePathsHandlesSubtestNames(t *testing.T) {
@@ -58,6 +59,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		t.Fatalf("LoadTillrGraph: %v", err)
 	}
 
+	var installWantRO []string
+	for _, program := range installprefix.Programs {
+		installWantRO = append(installWantRO, filepath.Join(repoRoot, "tools", program.Module))
+	}
+
 	shardsWantRO := []string{filepath.Join(repoRoot, "tools/gate/go-test-edges.json")}
 	for _, m := range mods {
 		shardsWantRO = append(shardsWantRO, filepath.Join(repoRoot, m))
@@ -69,6 +75,12 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		activeTests []string
 		wantRO      []string
 	}{
+		{
+			name:        "installprefix reads every installed program module",
+			importPath:  "github.com/mschulkind-oss/tillr/installprefix",
+			activeTests: []string{"TestInstalledPrefixRunsOutsideTheCheckout"},
+			wantRO:      installWantRO,
+		},
 		{
 			name:        "tillr-view shard without TestArchitecture still reads tillr-drain contract",
 			importPath:  "github.com/mschulkind-oss/tillr-view",
