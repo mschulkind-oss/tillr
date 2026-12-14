@@ -1,16 +1,17 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-run/extract"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
@@ -49,15 +50,23 @@ func TestRefusedWindowRequiresPinnedHeaderAndRefusal(t *testing.T) {
 	}
 }
 
+func extractClaudeRateLimitedReport(t *testing.T, backend, streamPath, reportPath string) {
+	t.Helper()
+	args := []string{
+		"--dialect", "claude", "--backend", backend, "--model", "test-model",
+		"--effort", "medium", "--exit-code", "1", "--out", reportPath, streamPath,
+	}
+	var output bytes.Buffer
+	if code := extract.RunCLI(args, nil, &output, &output); code != extract.ExitIncomplete {
+		t.Fatalf("extract-report exit = %d, want %d for incomplete rate-limited stream: %s", code, extract.ExitIncomplete, output.String())
+	}
+}
+
 func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 	t.Parallel()
-	extractor := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "extract-report")
 	fixture := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "testdata", "rate-limited.jsonl")
 	reportPath := filepath.Join(t.TempDir(), "report.md")
-	cmd := exec.Command(extractor, "--backend", "claude", "--model", "test-model", "--effort", "medium", "--exit-code", "1", "--out", reportPath, fixture)
-	if out, err := cmd.CombinedOutput(); err == nil {
-		t.Fatalf("expected non-zero exit for incomplete rate-limited stream, got 0: %s", out)
-	}
+	extractClaudeRateLimitedReport(t, "claude", fixture, reportPath)
 	exit := 1
 	rec := run.Record{State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
 	kind, fraction, reset, ok := RefusedWindow(rec)
@@ -68,7 +77,6 @@ func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 
 func TestRefusedWindowAcceptsClaudeRateLimitedStreamWithBenignStderr(t *testing.T) {
 	t.Parallel()
-	extractor := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "extract-report")
 	tmpDir := t.TempDir()
 	streamPath := filepath.Join(tmpDir, "stream.jsonl")
 	reportPath := filepath.Join(tmpDir, "report.md")
@@ -81,10 +89,7 @@ func TestRefusedWindowAcceptsClaudeRateLimitedStreamWithBenignStderr(t *testing.
 	if err := os.WriteFile(streamPath, []byte(stream), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(extractor, "--backend", "claude-build", "--model", "test-model", "--effort", "medium", "--exit-code", "1", "--out", reportPath, streamPath)
-	if out, err := cmd.CombinedOutput(); err == nil {
-		t.Fatalf("expected non-zero exit for incomplete rate-limited stream, got 0: %s", out)
-	}
+	extractClaudeRateLimitedReport(t, "claude-build", streamPath, reportPath)
 	exit := 1
 	rec := run.Record{
 		State:      run.StateExited,
