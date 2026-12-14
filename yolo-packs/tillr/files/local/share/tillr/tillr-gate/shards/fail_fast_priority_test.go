@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func writePriorityTestModule(t *testing.T, pkgs map[string]string) string {
@@ -156,6 +158,39 @@ func TestGamma(t *testing.T) {}
 	})
 }
 
+func TestRunUncachedBoundsShardWorkersAcrossPackages(t *testing.T) {
+	const src = `package fixture
+import "testing"
+func TestOne(t *testing.T) {}
+func TestTwo(t *testing.T) {}
+`
+	mod := writePriorityTestModule(t, map[string]string{
+		"a/a_test.go": src,
+		"b/b_test.go": src,
+		"c/c_test.go": src,
+	})
+	// Hold every worker until the fourth fails. The remaining two shards
+	// must still be queued when fail-fast cancels the run.
+	var started atomic.Int32
+	_, err := RunUncached(mod, 2, nil, t.TempDir(), "0", RunOptions{
+		FailFast: true,
+		runShardFn: func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error) {
+			if started.Add(1) == 4 {
+				return nil, &ShardError{Message: "fourth worker failed"}
+			}
+			select {
+			case <-opts.cancelCh:
+			case <-time.After(hangGuard):
+				t.Error("fourth worker did not cancel siblings")
+			}
+			return nil, errShardCancelled
+		},
+	})
+	if err == nil || started.Load() != 4 {
+		t.Fatalf("started %d shards, error %v; want max(2, 4) starts and a failure", started.Load(), err)
+	}
+}
+
 func TestShardsFailFastCancelsSiblings(t *testing.T) {
 	t.Run("RunUncached cancels sibling shards when TILLR_GATE_FAIL_FAST=1", func(t *testing.T) {
 		mod := writePriorityTestModule(t, map[string]string{
@@ -167,12 +202,15 @@ func TestTwo(t *testing.T) {}
 		})
 		t.Setenv(FailFastEnv, "1")
 		var mu sync.Mutex
+		siblingStarted := make(chan struct{})
 		cancelledSibling := false
 		_, err := RunUncached(mod, 2, nil, t.TempDir(), "0", RunOptions{
 			runShardFn: func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error) {
 				if index == 0 {
+					<-siblingStarted
 					return nil, &ShardError{Message: "shard 0 failed", Events: []TestEvent{{Action: goTestActionFail, Package: pkg, Test: names[0]}}}
 				}
+				close(siblingStarted)
 				select {
 				case <-opts.cancelCh:
 					mu.Lock()

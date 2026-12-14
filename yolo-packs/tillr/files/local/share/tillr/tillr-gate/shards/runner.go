@@ -1131,18 +1131,34 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	if opts.runShardFn != nil {
 		runShard = opts.runShardFn
 	}
-	for i, job := range jobs {
+	// Match the cached runner's module-wide limit. Each test process can
+	// also run parallel tests, so a separate pool per package multiplies load.
+	pending := make(chan int, len(jobs))
+	for i := range jobs {
+		pending <- i
+	}
+	close(pending)
+	for range min(len(jobs), max(count, 4)) {
 		wg.Add(1)
-		go func(idx int, j shardJob) {
+		go func() {
 			defer wg.Done()
-			shardOpts := opts
-			shardOpts.Parallel = j.parallel
-			evs, rerr := runShard(j.pkg, j.dir, j.binary, j.names, j.index, j.scratch, timeout, gitValues, shardOpts, progress)
-			if rerr != nil && !errors.Is(rerr, errShardCancelled) {
-				cancel()
+			for idx := range pending {
+				select {
+				case <-cancelCh:
+					resCh <- jobResult{jobIndex: idx, err: errShardCancelled}
+					continue
+				default:
+				}
+				j := jobs[idx]
+				shardOpts := opts
+				shardOpts.Parallel = j.parallel
+				evs, rerr := runShard(j.pkg, j.dir, j.binary, j.names, j.index, j.scratch, timeout, gitValues, shardOpts, progress)
+				if rerr != nil && !errors.Is(rerr, errShardCancelled) {
+					cancel()
+				}
+				resCh <- jobResult{jobIndex: idx, events: evs, err: rerr}
 			}
-			resCh <- jobResult{jobIndex: idx, events: evs, err: rerr}
-		}(i, job)
+		}()
 	}
 	go func() {
 		wg.Wait()
