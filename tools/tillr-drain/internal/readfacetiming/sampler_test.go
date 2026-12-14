@@ -314,8 +314,7 @@ func TestTimeoutCeilingKillsProcessGroupAndSets124(t *testing.T) {
 	bin := filepath.Join(dir, "tillr-drain")
 	pidFile := filepath.Join(dir, "grandchild.pid")
 	script := fmt.Sprintf(`#!/bin/sh
-sleep 30 &
-echo $! > %q
+sh -c 'echo $$ > "$1"; exec sleep 600' sh %q &
 wait
 `, pidFile)
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
@@ -329,7 +328,7 @@ wait
 	go Run(ctx, Config{
 		StorePath:  storePath,
 		Root:       dir,
-		Ceiling:    150 * time.Millisecond,
+		Ceiling:    3 * time.Second,
 		Executable: func() (string, error) { return bin, nil },
 		Timer: func(d time.Duration) (<-chan time.Time, func()) {
 			ch := make(chan time.Time, 1)
@@ -344,6 +343,33 @@ wait
 			cancel()
 		},
 	})
+
+	// The real ceiling includes process startup. Require the grandchild itself
+	// to report its PID while alive, before accepting the timeout event.
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	startup := time.After(hangGuard)
+	var pid int
+	for pid == 0 {
+		select {
+		case <-poll.C:
+			raw, err := os.ReadFile(pidFile)
+			if os.IsNotExist(err) || (err == nil && len(raw) == 0) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil || !processAlive(pid) {
+				t.Fatalf("expected a live grandchild, got PID file %q", raw)
+			}
+		case <-sampled:
+			t.Fatal("sample ended before the grandchild reported readiness")
+		case <-startup:
+			t.Fatal("timed out waiting for grandchild startup")
+		}
+	}
 
 	select {
 	case <-sampled:
@@ -363,20 +389,12 @@ wait
 		t.Fatal("expected non-empty error on timeout")
 	}
 
-	rawPID, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("read grandchild pid: %v", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if err != nil {
-		t.Fatalf("parse pid: %v", err)
-	}
 	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
 		if !processAlive(pid) {
 			return
 		}
-		runtime.Gosched()
+		<-poll.C
 	}
 	t.Fatalf("grandchild pid %d still alive after timeout ceiling", pid)
 }
