@@ -319,3 +319,58 @@ func TestAnItemParkedAsConflictExhaustedIsReturnedAtTheNextPass(t *testing.T) {
 		t.Fatalf("the parked conflict was not returned: %+v", d)
 	}
 }
+
+// The planner has read the queued item, but readPassPlansWith has not yet
+// attached the version that the writer will check.
+func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	held := false
+	read := func(fn func(*store.Reader) error) error {
+		if err := s.ReadTx(ctx, fn); err != nil {
+			return err
+		}
+		// recordPlanStoreRows marks the snapshot that supplied the queue.
+		if !held && l.idleWait.planRows != nil {
+			held = true
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return item.RecordConflict(tx, item.Conflict{
+					ConflictID: "conflict-a", ItemID: "item-a", RunID: "blocked-run",
+					Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
+				}, l.cfg.Now())
+			})
+		}
+		return nil
+	}
+	var plans []plannedApplication
+	if err := l.readPassPlansWith(ctx, read, nil, l.cfg.Now(), "", nil, &plans, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !held || len(plans) != 1 || plans[0].decision.Action != ActionDispatch {
+		t.Fatalf("held=%v plans=%+v", held, plans)
+	}
+	p := plans[0]
+	before := eventCount(t, f.storePath)
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	generation := ""
+	ok, work, err := l.applyPlanRecorded(ctx, p, &base, l.cfg.Now(), &generation)
+	if err != nil || ok || work != nil || generation != "" {
+		t.Fatalf("stale dispatch %s: applied=%v work=%t generation=%q err=%v", p.decision.RunRequest.RunID, ok, work != nil, generation, err)
+	}
+	assertOnlyDispatchDecline(t, f.storePath, before, p.decision, "item or lane state changed since planning")
+	if n := dispatchCount(t, f.storePath); n != 0 {
+		t.Fatalf("stale claim recorded %d dispatches", n)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		leases, err := activeLeases(r, l.cfg.Now(), []string{p.decision.LaneID})
+		if len(leases) != 0 {
+			t.Fatalf("stale claim leased lane: %+v", leases)
+		}
+		return err
+	})
+	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
+		t.Fatalf("owner hold lost: %+v", d)
+	}
+}

@@ -31,6 +31,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -1008,6 +1009,7 @@ type heldExpressItem struct {
 }
 
 type plannedApplication struct {
+	plannedWaits        map[string]item.WaitingOn
 	decision            Decision
 	work                *pendingWork
 	version             string
@@ -1379,15 +1381,19 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	// concurrent item.add committed between the planner's read and recordPlanStoreRows
 	// would be absorbed into planRows and cause captureIdleState to sleep forever.
 	planReadTx := readTx
-	recordedPlanRows := false
+	var plannedWaits map[string]item.WaitingOn
 	if onlyItem == "" && singleReader == nil {
 		planReadTx = func(fn func(*store.Reader) error) error {
 			return readTx(func(r *store.Reader) error {
 				if err := fn(r); err != nil {
 					return err
 				}
-				if !recordedPlanRows {
-					recordedPlanRows = true
+				if plannedWaits == nil {
+					var err error
+					plannedWaits, err = itemmeta.ReadBlockedWaitingOn(r)
+					if err != nil {
+						return readFailure(err)
+					}
 					return l.recordPlanStoreRows(r)
 				}
 				return nil
@@ -1550,6 +1556,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		*plans = append(*plans, plannedApplication{
 			decision: d, work: work, version: version, parentRunID: parent, start: start,
+			plannedWaits:  plannedWaits,
 			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
@@ -2239,6 +2246,18 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if row.ItemID == d.ItemID {
 				targetRow, hasTargetRow = row, true
 				break
+			}
+		}
+		// A hold can arrive after the planner reads the queue but before
+		// postPlanRead versions the decision. That version already includes
+		// the hold. Only a block the planner saw can authorize a design or retry.
+		if p.plannedWaits != nil && targetRow.State == StateBlocked {
+			wait, _, err := item.ReadWaitingOn(tx.Reader(), d.ItemID)
+			if err != nil {
+				return err
+			}
+			if wait != nil && *wait != p.plannedWaits[d.ItemID] {
+				return decline("item or lane state changed since planning", "replan with the current item and lane state")
 			}
 		}
 		if !purePass && !l.nonLanding && isDispatch(d) && p.start == nil {
