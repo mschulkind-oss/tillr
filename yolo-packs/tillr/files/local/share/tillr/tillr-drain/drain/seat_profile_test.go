@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/notify"
 )
 
 func writeSeatProfileFile(t *testing.T, dir, name, content string) string {
@@ -219,33 +220,42 @@ func mustReadFile(t *testing.T, path string) []byte {
 }
 
 func TestSeatProfileConfigChangedWakesIdleLoop(t *testing.T) {
+	socketRuntimeDir(t)
 	f, l := passFixture(t)
 	l.cfg.NoNotify = false
-	l.cfg.StorePollInterval = 10 * time.Second
+	l.cfg.NotifyBin = filepath.Join(t.TempDir(), "missing-tillr")
 	l.enablePollReader()
 	defer l.disableAndClosePollReader()
 
-	done := make(chan error, 1)
+	// Auto-start is best effort. Start a real relay before subscribing so the
+	// profile write cannot race a retry or depend on an installed tillr.
+	startInProcessRelay(t, f.storePath)
+	changed := make(chan struct{}, 1)
+	l.notifyFrameObs = func(frame notify.Frame) {
+		if frame.Topic == notify.TopicQueueChanged && frame.Seq > 0 {
+			signalWake(changed)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stopNotify := l.startTriggerNotify(ctx)
 	defer stopNotify()
-	go func() {
-		var result LoopResult
-		_, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &result)
-		done <- err
-	}()
 
-	time.Sleep(50 * time.Millisecond)
-	if _, _, err := SaveSeatProfile(context.Background(), f.storePath, SeatProfileSelection{Profile: "next"}); err != nil {
-		t.Fatal(err)
+	// Commit as the idle wait arms its timer. The buffered notification is
+	// the only wake source: the fallback timer never fires.
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		if _, _, err := SaveSeatProfile(ctx, f.storePath, SeatProfileSelection{Profile: "next"}); err != nil {
+			t.Fatal(err)
+		}
+		return nil, func() {}
+	}
+	stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &LoopResult{})
+	if stop != "" || err != nil || ctx.Err() != nil {
+		t.Fatalf("waitForTrigger did not wake on drain.config-changed: stop=%q err=%v context=%v", stop, err, ctx.Err())
 	}
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("waitForTrigger returned error: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("waitForTrigger did not wake on drain.config-changed")
+	case <-changed:
+	default:
+		t.Fatal("idle loop woke without a relayed queue.changed event")
 	}
 }
