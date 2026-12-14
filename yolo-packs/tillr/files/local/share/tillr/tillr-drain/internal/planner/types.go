@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -120,6 +121,8 @@ func (t Pass) ExpressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimi
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.
 type Pass struct {
+	// ObserveQueue records claim and idle facts from the same snapshot as the items.
+	ObserveQueue func(*store.Reader, map[string]item.WaitingOn) error `json:"-"`
 	// Comments is the repository's shared settings, not a caller-supplied pass field.
 	Comments *settings.Comments `json:"-"`
 	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.

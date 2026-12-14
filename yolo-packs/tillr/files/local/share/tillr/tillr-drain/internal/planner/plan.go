@@ -201,6 +201,19 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return storelog.ReadFailure(err)
 			}
 		}
+		var blockedIDs []string
+		for i := range items {
+			if items[i].State == lifecycleFor(def, items[i].Kind).Blocked {
+				blockedIDs = append(blockedIDs, items[i].ItemID)
+			}
+		}
+		blockedWaits, err = readBlockedWaitingOnForItems(r, blockedIDs)
+		if err != nil {
+			return err
+		}
+		if tick.ObserveQueue != nil {
+			return tick.ObserveQueue(r, blockedWaits)
+		}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -209,11 +222,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		var err error
 		designerByDoc := map[string]*desk.LastDesigner{}
 		designersByDoc := map[string][]*desk.LastDesigner{}
-		var blockedIDs []string
 		for i := range items {
-			if items[i].State == lifecycleFor(def, items[i].Kind).Blocked {
-				blockedIDs = append(blockedIDs, items[i].ItemID)
-			}
 			if !tick.PlansItem(items[i].ItemID, works[items[i].ItemID]) {
 				continue
 			}
@@ -237,10 +246,6 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				}
 				items[i].Designers = ds
 			}
-		}
-		blockedWaits, err = readBlockedWaitingOnForItems(r, blockedIDs)
-		if err != nil {
-			return err
 		}
 		if details != nil && details.Edges != nil {
 			edges = details.Edges

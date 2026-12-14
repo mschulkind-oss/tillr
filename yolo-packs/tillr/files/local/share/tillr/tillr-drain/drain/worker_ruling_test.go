@@ -324,42 +324,12 @@ func TestAnItemParkedAsConflictExhaustedIsReturnedAtTheNextPass(t *testing.T) {
 // attached the version that the writer will check.
 func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	ctx := context.Background()
-	s := openFixture(t, f.storePath)
-	defer s.Close()
-	held := false
-	read := func(fn func(*store.Reader) error) error {
-		if err := s.ReadTx(ctx, fn); err != nil {
-			return err
-		}
-		// recordPlanStoreRows marks the snapshot that supplied the queue.
-		if !held && l.idleWait.planRows != nil {
-			held = true
-			fixtureWrite(t, f, func(tx *store.Tx) error {
-				return item.RecordConflict(tx, item.Conflict{
-					ConflictID: "conflict-a", ItemID: "item-a", RunID: "blocked-run",
-					Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
-				}, l.cfg.Now())
-			})
-		}
-		return nil
-	}
-	var plans []plannedApplication
-	if err := l.readPassPlansWith(ctx, read, nil, l.cfg.Now(), "", nil, &plans, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if !held || len(plans) != 1 || plans[0].decision.Action != ActionDispatch {
-		t.Fatalf("held=%v plans=%+v", held, plans)
-	}
-	p := plans[0]
-	before := eventCount(t, f.storePath)
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	generation := ""
-	ok, work, err := l.applyPlanRecorded(ctx, p, &base, l.cfg.Now(), &generation)
-	if err != nil || ok || work != nil || generation != "" {
-		t.Fatalf("stale dispatch %s: applied=%v work=%t generation=%q err=%v", p.decision.RunRequest.RunID, ok, work != nil, generation, err)
-	}
-	assertOnlyDispatchDecline(t, f.storePath, before, p.decision, "item or lane state changed since planning")
+	p := planAcrossOwnerHold(t, f, l, "", func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-a", ItemID: "item-a", RunID: "blocked-run",
+			Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
+		}, l.cfg.Now())
+	})
 	if n := dispatchCount(t, f.storePath); n != 0 {
 		t.Fatalf("stale claim recorded %d dispatches", n)
 	}
@@ -373,4 +343,76 @@ func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
 	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
 		t.Fatalf("owner hold lost: %+v", d)
 	}
+}
+
+func TestCompletionHandoffCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
+	f, l, _ := restartGraphFixture(t)
+	result := &LoopResult{}
+	graphPass(t, l, result) // Run the first node.
+	graphPass(t, l, result) // Advance to the second node on the same lane.
+	p := planAcrossOwnerHold(t, f, l, "item-a", func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-a", ItemID: "item-a", RunID: "run-item-a-a1-n1",
+			Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
+		}, l.cfg.Now())
+	})
+	if p.decision.RunRequest.RunID != "run-item-a-a1-n2" {
+		t.Fatalf("expected the next node, got %+v", p.decision)
+	}
+}
+
+func TestDesignDispatchCannotClaimAnOwnerWaitThatReplacedItsBlock(t *testing.T) {
+	f, l := designSeatFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-a", ItemID: "item-a", RunID: "blocked-run",
+			Text: "requires design decision", Status: "raised", WaitingOn: "design",
+		}, l.cfg.Now())
+	})
+	p := planAcrossOwnerHold(t, f, l, "", func(tx *store.Tx) error {
+		_, err := item.SetState(context.Background(), tx, "item-a", StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "owner", Reason: "requires owner decision"})
+		return err
+	})
+	if p.decision.Seat != "design" || p.plannedWaits["item-a"].Waiter != "design" {
+		t.Fatalf("expected the original design wait, got %+v", p)
+	}
+}
+
+func planAcrossOwnerHold(t *testing.T, f refusalLoopFixture, l *Loop, onlyItem string, hold func(*store.Tx) error) plannedApplication {
+	t.Helper()
+	ctx := context.Background()
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	reads := 0
+	read := func(fn func(*store.Reader) error) error {
+		if err := s.ReadTx(ctx, fn); err != nil {
+			return err
+		}
+		reads++
+		// readPassPlansWith reads the loop inputs, then the planner reads the queue.
+		if reads == 2 {
+			if onlyItem == "" && l.idleWait.planRows == nil {
+				t.Fatal("the full pass has not recorded the queue snapshot")
+			}
+			fixtureWrite(t, f, hold)
+		}
+		return nil
+	}
+	var plans []plannedApplication
+	if err := l.readPassPlansWith(ctx, read, nil, l.cfg.Now(), onlyItem, nil, &plans, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if reads < 3 || len(plans) != 1 || plans[0].decision.Action != ActionDispatch || plans[0].decision.RunRequest == nil {
+		t.Fatalf("reads=%d plans=%+v", reads, plans)
+	}
+	p := plans[0]
+	before := eventCount(t, f.storePath)
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	generation := ""
+	ok, work, err := l.applyPlanRecorded(ctx, p, &base, l.cfg.Now(), &generation)
+	if err != nil || ok || work != nil || generation != "" {
+		t.Fatalf("stale dispatch: applied=%v work=%t generation=%q err=%v", ok, work != nil, generation, err)
+	}
+	assertOnlyDispatchDecline(t, f.storePath, before, p.decision, "item or lane state changed since planning")
+	return p
 }

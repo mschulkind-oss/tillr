@@ -31,7 +31,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -1380,34 +1379,17 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	// the items table), rather than in a separate transaction afterward; otherwise a
 	// concurrent item.add committed between the planner's read and recordPlanStoreRows
 	// would be absorbed into planRows and cause captureIdleState to sleep forever.
-	planReadTx := readTx
 	var plannedWaits map[string]item.WaitingOn
-	if onlyItem == "" && singleReader == nil {
-		planReadTx = func(fn func(*store.Reader) error) error {
-			return readTx(func(r *store.Reader) error {
-				if err := fn(r); err != nil {
-					return err
-				}
-				if plannedWaits == nil {
-					var err error
-					plannedWaits, err = itemmeta.ReadBlockedWaitingOn(r)
-					if err != nil {
-						return readFailure(err)
-					}
-					return l.recordPlanStoreRows(r)
-				}
-				return nil
-			})
+	tick.ObserveQueue = func(r *store.Reader, waits map[string]item.WaitingOn) error {
+		plannedWaits = waits
+		if onlyItem == "" {
+			return l.recordPlanStoreRows(r)
 		}
+		return nil
 	}
-	envs, err := planDefinitionWith(planReadTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
+	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
-	}
-	if onlyItem == "" && singleReader != nil {
-		if err := l.recordPlanStoreRows(singleReader); err != nil {
-			return err
-		}
 	}
 	decisions := make([]Decision, len(envs))
 	needContentVersions := false
