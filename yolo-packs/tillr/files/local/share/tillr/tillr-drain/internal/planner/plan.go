@@ -160,6 +160,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
+		// Read items and their pending runs in one snapshot. An examination can
+		// mark a run done and block its item on the owner in the same write.
+		// Pairing the old queued item with the finished run would dispatch it again.
 		if details != nil && details.Items != nil {
 			items = details.Items
 		} else {
@@ -168,12 +171,6 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return err
 			}
 		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := readTx(func(r *store.Reader) error {
-		var err error
 		if details != nil && details.ItemIDs != nil {
 			openItemIDs = details.ItemIDs
 		} else {
@@ -192,11 +189,6 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return storelog.ReadFailure(err)
 			}
 		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := readTx(func(r *store.Reader) error {
 		if details != nil && details.Works != nil && details.DesignHistory != nil {
 			works, designHistory = details.Works, details.DesignHistory
 		} else if cached, ok, err := ReadPendingHistoryStateIfCached(r); err != nil {

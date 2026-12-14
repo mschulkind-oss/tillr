@@ -2,11 +2,13 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -49,6 +51,14 @@ func TestAnInFlightWorkflowIsNotInvalidatedByABlockOrFenceEdit(t *testing.T) {
 // identical repeat is routed.
 func finishRefused(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplication, step, detail, checkID, output string) {
 	t.Helper()
+	refuseBeforeExamination(t, f, l, p, step, detail, checkID, output)
+	if err := l.markExamined(context.Background(), p.decision); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func refuseBeforeExamination(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplication, step, detail, checkID, output string) {
+	t.Helper()
 	ok, _, err := l.applyPlan(context.Background(), p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("apply: %v %v", ok, err)
@@ -83,8 +93,47 @@ func finishRefused(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplica
 	if err := l.refuse(context.Background(), Candidate{ItemID: d.ItemID, RunID: id, LaneID: d.LaneID, HeadSHA: l.headOf(context.Background(), d.LaneID), RefusalDetail: detail}, &LoopResult{}, step); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.markExamined(context.Background(), d); err != nil {
+}
+
+func TestPlannerDoesNotDispatchAcrossRepeatedEndingExamination(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	finishRefused(t, f, l, mustPlan(t, l)[0], RefusalNoOp, "", "", "")
+	second := mustPlan(t, l)[0]
+	refuseBeforeExamination(t, f, l, second, RefusalNoOp, "", "", "")
+
+	// Finish the examination immediately after the planner reads the queued item.
+	// The same write marks the run done and blocks the item on its owner.
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	ctx := context.Background()
+	examined := false
+	read := func(fn func(*store.Reader) error) error {
+		if err := s.ReadTx(ctx, fn); err != nil {
+			return err
+		}
+		if !examined {
+			examined = true
+			return l.markExamined(ctx, second.decision)
+		}
+		return nil
+	}
+	tick := Pass{Now: l.cfg.Now().Format(time.RFC3339Nano), AvailableLanes: &l.cfg.Lanes}
+	envs, err := planDefinitionWith(read, nil, tick, l.cfg.Policy, nil, defaultDefinition())
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(envs) != 1 {
+		t.Fatalf("got %d decisions, want one", len(envs))
+	}
+	var d Decision
+	if err := json.Unmarshal(envs[0].Payload, &d); err != nil {
+		t.Fatal(err)
+	}
+	if next := mustPlan(t, l)[0].decision; next.Reason != ReasonConflictOwner {
+		t.Fatalf("after examination: %+v", next)
+	}
+	if isDispatch(d) {
+		t.Fatalf("dispatched %s across owner hold: %s", d.RunRequest.RunID, d.Reason)
 	}
 }
 
