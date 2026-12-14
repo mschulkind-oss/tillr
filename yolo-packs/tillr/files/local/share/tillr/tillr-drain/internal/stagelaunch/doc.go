@@ -1,4 +1,4 @@
-// tillr-arch: layer=3 imports=gateland
+// tillr-arch: layer=3 imports=gateland,lanelock
 
 // Package stagelaunch holds the standalone outside-pass staging (Step 1) and
 // worker launch (Step 2) coordinator state, eligibility predicates, worktree

@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
@@ -2055,6 +2056,22 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	if !purePass && (p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry) && p.decision.RunRequest != nil {
 		if err := l.refreshQuotas(ctx); err != nil {
 			return false, nil, err
+		}
+	}
+	// Publish the durable owner before allowing dirgc to check this lane.
+	if isDispatch(p.decision) && l.cfg.ItemWorktrees && !l.nonLanding && l.cfg.LaneRoot != "" {
+		for _, node := range parallelNodes(p.decision) {
+			if node.LaneID == "" || isPoolLaneName(node.LaneID) {
+				continue
+			}
+			unlock, acquired, err := lanelock.TryClaim(l.cfg.LaneRoot, node.LaneID)
+			if err != nil {
+				return false, nil, fmt.Errorf("locking lane %s for dispatch: %w", node.LaneID, err)
+			}
+			if !acquired {
+				return false, nil, decline("lane collection in progress", "GC to release "+node.LaneID)
+			}
+			defer unlock()
 		}
 	}
 	l.actors.PassMu.Lock()

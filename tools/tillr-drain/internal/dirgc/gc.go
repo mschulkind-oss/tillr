@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -185,7 +186,8 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	}
 	cutoff := now.Add(-retainAge)
 
-	snap, err := readStoreSnapshot(ctx, storePath, opts.ActiveLanes, opts.ActiveRuns)
+	opts.Store = storePath
+	snap, err := readStoreSnapshot(ctx, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
 	if err != nil {
 		return Report{}, err
 	}
@@ -360,7 +362,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	return rep, nil
 }
 
-func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, extraActiveRuns map[string]bool) (*storeSnapshot, error) {
+func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
 	snap := &storeSnapshot{
 		activeItems:   map[string]bool{},
 		terminalItems: map[string]string{},
@@ -387,6 +389,13 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 	defer s.Close()
 
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		// Reuse the same ownership rules at deletion, reading only this lane.
+		rowsForLane := func(query, filter string) (*sql.Rows, error) {
+			if lane == "" {
+				return r.Query(query)
+			}
+			return r.Query(query+filter, lane)
+		}
 		var def definition.Definition
 		var hasDef bool
 		if declared, err := definition.ForReader(r); err == nil {
@@ -401,7 +410,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 			if hasKind {
 				query = `SELECT item_id, state, COALESCE(kind, '') FROM items`
 			}
-			rows, err := r.Query(query)
+			rows, err := rowsForLane(query, ` WHERE item_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying items: %w", err)
 			}
@@ -431,7 +440,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 			if hasRetention {
 				query = `SELECT lane_id, state, COALESCE(retention_state, 'free'), COALESCE(run_id, '') FROM lanes`
 			}
-			rows, err := r.Query(query)
+			rows, err := rowsForLane(query, ` WHERE lane_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying lanes: %w", err)
 			}
@@ -457,7 +466,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 
 		// Runs
 		if hasTable(r, "runs") {
-			rows, err := r.Query(`SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, '') FROM runs`)
+			rows, err := rowsForLane(`SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, '') FROM runs`, ` WHERE lane_id = ?1 OR item_id = ?1`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying runs: %w", err)
 			}
@@ -489,7 +498,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 
 		// Active holds protect unlanded worktrees from reclamation.
 		if hasTable(r, "holds") {
-			rows, err := r.Query(`SELECT DISTINCT item_id FROM holds WHERE state = 'active'`)
+			rows, err := rowsForLane(`SELECT DISTINCT item_id FROM holds WHERE state = 'active'`, ` AND item_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying holds: %w", err)
 			}
@@ -512,7 +521,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 
 		// Live or interrupted node runs protect non-terminal lanes and runs.
 		if hasTable(r, "node_runs") {
-			rows, err := r.Query(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`)
+			rows, err := rowsForLane(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`, ` WHERE item_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying node_runs: %w", err)
 			}
@@ -541,7 +550,7 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 
 		// Unsettled read-only runs protect their item lane and run.
 		if hasTable(r, "read_only_runs") {
-			rows, err := r.Query(`SELECT COALESCE(item_id, ''), COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
+			rows, err := rowsForLane(`SELECT COALESCE(item_id, ''), COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`, ` AND item_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying read_only_runs: %w", err)
 			}
@@ -789,40 +798,63 @@ func gcLaneRoot(
 	})
 
 	removedAnyWT := false
+	prune := func(entry Entry, hasWT bool) {
+		if !withinBudget() {
+			rep.DeferredCount++
+			return
+		}
+		entry.Bytes = dirBytes(entry.Path)
+		if !opts.DryRun {
+			unlock, acquired, err := lanelock.TryCollect(laneRoot, entry.Name)
+			if err != nil {
+				rep.Errors = append(rep.Errors, fmt.Sprintf("locking %s for collection: %v", entry.Path, err))
+				return
+			}
+			if !acquired {
+				entry.Reason = "lane-busy"
+				rep.Skipped = append(rep.Skipped, entry)
+				return
+			}
+			defer unlock()
+			dir := filepath.Join(laneRoot, entry.Name)
+			reason, err := recheckLane(ctx, opts, dir, entry, hasWT)
+			if err != nil {
+				rep.Errors = append(rep.Errors, fmt.Sprintf("rechecking %s: %v", entry.Path, err))
+				return
+			}
+			if reason != "" {
+				entry.Reason = reason
+				rep.Skipped = append(rep.Skipped, entry)
+				return
+			}
+			if hasWT {
+				err = removeWorktreeAndBranch(ctx, root, filepath.Join(dir, "worktree"), opts.GitEnv)
+				removedAnyWT = true
+			}
+			if entry.Kind == "lane" || err != nil {
+				if err := os.RemoveAll(entry.Path); err != nil {
+					rep.Errors = append(rep.Errors, fmt.Sprintf("removing %s %s: %v", entry.Kind, entry.Path, err))
+					return
+				}
+			}
+		}
+		*prunedTotal++
+		rep.FreedBytes += entry.Bytes
+		if entry.Kind == "lane" {
+			rep.PrunedLanes = append(rep.PrunedLanes, entry)
+		} else {
+			rep.PrunedWorktrees = append(rep.PrunedWorktrees, entry)
+		}
+	}
 	for _, c := range candidates {
 		if ctx.Err() != nil {
 			return removedAnyWT, ctx.Err()
 		}
-		if !withinBudget() {
-			rep.DeferredCount++
-			continue
-		}
-		bytes := dirBytes(c.path)
-		if !opts.DryRun {
-			if c.hasWT {
-				wtPath := filepath.Join(c.path, "worktree")
-				_ = removeWorktreeAndBranch(ctx, root, wtPath, opts.GitEnv)
-				removedAnyWT = true
-			}
-			if err := os.RemoveAll(c.path); err != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("removing lane %s: %v", c.path, err))
-				continue
-			}
-		}
-		*prunedTotal++
-		rep.FreedBytes += bytes
-		rep.PrunedLanes = append(rep.PrunedLanes, Entry{
-			Kind:    "lane",
-			Name:    c.name,
-			Path:    c.path,
-			Reason:  c.reason,
-			Bytes:   bytes,
-			ModTime: c.modTime,
-		})
+		prune(Entry{Kind: "lane", Name: c.name, Path: c.path, Reason: c.reason, ModTime: c.modTime}, c.hasWT)
 	}
 
 	// Reclaim clean idle and terminal worktrees oldest-first while preserving
-	// the parent lane directory and all git branch/pin refs.
+	// the parent lane directory.
 	sort.Slice(wtCandidates, func(i, j int) bool {
 		if !wtCandidates[i].modTime.Equal(wtCandidates[j].modTime) {
 			return wtCandidates[i].modTime.Before(wtCandidates[j].modTime)
@@ -833,32 +865,56 @@ func gcLaneRoot(
 		if ctx.Err() != nil {
 			return removedAnyWT, ctx.Err()
 		}
-		if !withinBudget() {
-			rep.DeferredCount++
-			continue
-		}
-		bytes := dirBytes(c.wtPath)
-		if !opts.DryRun {
-			if err := removeWorktreeAndBranch(ctx, root, c.wtPath, opts.GitEnv); err != nil {
-				if rmErr := os.RemoveAll(c.wtPath); rmErr != nil {
-					rep.Errors = append(rep.Errors, fmt.Sprintf("removing worktree %s: %v", c.wtPath, rmErr))
-					continue
-				}
-			}
-			removedAnyWT = true
-		}
-		*prunedTotal++
-		rep.FreedBytes += bytes
-		rep.PrunedWorktrees = append(rep.PrunedWorktrees, Entry{
-			Kind:    "worktree",
-			Name:    c.name,
-			Path:    c.wtPath,
-			Reason:  c.reason,
-			Bytes:   bytes,
-			ModTime: c.modTime,
-		})
+		prune(Entry{Kind: "worktree", Name: c.name, Path: c.wtPath, Reason: c.reason, ModTime: c.modTime}, true)
 	}
 	return removedAnyWT, nil
+}
+
+// recheckLane runs with the collection lock held through removal. A claim
+// either committed before this read or will wait for a later dispatch pass.
+func recheckLane(ctx context.Context, opts Options, dir string, entry Entry, hasWT bool) (string, error) {
+	fresh, err := readStoreSnapshot(ctx, opts.Store, nil, nil, entry.Name)
+	if err != nil {
+		return "", err
+	}
+	if fresh.activeLanes[entry.Name] {
+		return "active-lane", nil
+	}
+	if fresh.heldItems[entry.Name] {
+		return "active-hold", nil
+	}
+	if fresh.activeItems[entry.Name] && entry.Reason != "clean-idle-worktree" {
+		return "active-item", nil
+	}
+	if opts.HasLiveProcess != nil && opts.HasLiveProcess(dir) {
+		return "live-process", nil
+	}
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) || (err == nil && !info.IsDir()) {
+		return "lane-changed", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	wt := filepath.Join(dir, "worktree")
+	info, err = os.Lstat(wt)
+	if os.IsNotExist(err) && !hasWT {
+		return "", nil
+	}
+	if os.IsNotExist(err) || (err == nil && (!hasWT || !info.IsDir())) {
+		return "worktree-changed", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	dirty, err := isWorktreeDirty(ctx, wt, opts.GitEnv)
+	if err != nil {
+		return "git-status-error", nil
+	}
+	if dirty {
+		return "dirty-worktree", nil
+	}
+	return "", nil
 }
 
 // gcIdlePoolSlotBranches detaches clean, unlinked .pool-lanes/slot-* worktrees

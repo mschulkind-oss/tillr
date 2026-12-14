@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -770,5 +771,34 @@ func TestRunDetachesIdlePoolSlotBranch(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected pool-slot-branch entry in PrunedWorktrees, got %+v", rep.PrunedWorktrees)
+	}
+}
+
+func TestRunSkipsOnlyLaneWithUncommittedClaim(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	laneRoot := filepath.Join(root, ".tillr", "items")
+	for _, name := range []string{"item-a", "item-b"} {
+		addWorktree(t, root, filepath.Join(laneRoot, name), env)
+	}
+	opts := Options{Root: root, Store: storePath, GitEnv: env, DryRun: true, RetainAgeSet: true, Now: time.Now().Add(time.Hour)}
+	rep, err := Run(context.Background(), opts)
+	if err != nil || len(rep.PrunedLanes) != 2 {
+		t.Fatalf("dry run: err=%v report=%+v", err, rep)
+	}
+	if entries, err := os.ReadDir(laneRoot); err != nil || len(entries) != 2 {
+		t.Fatalf("dry run changed lane root: entries=%v err=%v", entries, err)
+	}
+	unlock, acquired, err := lanelock.TryClaim(laneRoot, "item-a")
+	if err != nil || !acquired {
+		t.Fatalf("TryClaim: acquired=%v err=%v", acquired, err)
+	}
+	defer unlock()
+	opts.DryRun = false
+	rep, err = Run(context.Background(), opts)
+	if err != nil || len(rep.Errors) != 0 || len(rep.PrunedLanes) != 1 || rep.PrunedLanes[0].Name != "item-b" {
+		t.Fatalf("collection during claim: err=%v report=%+v", err, rep)
+	}
+	if !dirExists(filepath.Join(laneRoot, "item-a", "worktree")) || dirExists(filepath.Join(laneRoot, "item-b")) {
+		t.Fatal("expected only the claimed checkout to survive")
 	}
 }

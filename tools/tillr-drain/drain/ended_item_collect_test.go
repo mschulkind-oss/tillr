@@ -1043,3 +1043,118 @@ func TestCollectEndedItemDirRemovesAlreadyEmptyLaneDir(t *testing.T) {
 		t.Errorf("expected empty lane dir %s to be deleted, stat err=%v", itemDir, err)
 	}
 }
+
+func TestDirGCKeepsWorktreeStagedAfterSnapshot(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.ItemWorktrees = true
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: "../../tillr-run/backends/brief-template.md", Now: l.cfg.Now}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if p.decision.LaneID != "item-a" {
+		t.Fatalf("expected item-a dispatch: %+v", p.decision)
+	}
+	for _, id := range []string{"item-a", "item-b"} {
+		runGit(t, f.root, "worktree", "add", "-b", LaneBranch(f.laneRoot, id), l.lanePath(id), base)
+	}
+	staged := false
+	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
+		// ReadDir visits B after GC has queued A, but before deletion.
+		if path == l.laneDirPath("item-b") && !staged {
+			at := l.cfg.Now()
+			ok, work, err := l.applyPlan(ctx, p, base, at)
+			if !ok || work == nil || err != nil {
+				t.Fatalf("applyPlan: ok=%v work=%+v err=%v", ok, work, err)
+			}
+			ready, cancelled, err := l.stageAssignedRun(ctx, work.Decision, work.BaseSHA, at, &LoopResult{})
+			if err != nil || cancelled || ready == nil {
+				t.Fatalf("stageAssignedRun: ready=%v cancelled=%v err=%v", ready != nil, cancelled, err)
+			}
+			staged = true // Stage lock released; launch has not begun.
+		}
+		return false
+	}})
+	if err != nil || !staged || len(rep.Errors) != 0 {
+		t.Fatalf("dirgc: staged=%v err=%v report=%+v", staged, err, rep)
+	}
+	if _, err := os.Stat(l.lanePath("item-a")); err != nil {
+		t.Errorf("GC lost newly staged checkout: %v; pruned=%+v", err, rep.PrunedWorktrees)
+	}
+	if _, err := os.Stat(l.lanePath("item-b")); !os.IsNotExist(err) {
+		t.Errorf("idle sibling worktree not collected: %v", err)
+	}
+}
+
+func TestDirGCDefersClaimDuringRemovalUntilNextPass(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: "../../tillr-run/backends/brief-template.md", Now: l.cfg.Now}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wt := l.lanePath("item-a")
+	runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+	p := mustPlan(t, l)[0]
+	probes := 0
+	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
+		if path == l.laneDirPath("item-a") {
+			probes++
+			if probes == 2 { // Ownership checked, deletion still pending.
+				ok, work, err := l.applyPlan(ctx, p, base, l.cfg.Now())
+				if ok || work != nil || err != nil {
+					t.Fatalf("dispatch during removal: ok=%v work=%+v err=%v", ok, work, err)
+				}
+			}
+		}
+		return false
+	}})
+	if err != nil || probes < 2 || len(rep.Errors) != 0 || len(rep.PrunedWorktrees) != 1 {
+		t.Fatalf("dirgc: probes=%d err=%v report=%+v", probes, err, rep)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("idle checkout not removed: %v", err)
+	}
+	ok, work, err := l.applyPlan(ctx, mustPlan(t, l)[0], base, l.cfg.Now())
+	if !ok || work == nil || err != nil {
+		t.Fatalf("retry: ok=%v work=%+v err=%v", ok, work, err)
+	}
+	ready, cancelled, err := l.stageAssignedRun(ctx, work.Decision, work.BaseSHA, l.cfg.Now(), &LoopResult{})
+	if err != nil || cancelled || ready == nil {
+		t.Fatalf("retry stage: ready=%v cancelled=%v err=%v", ready != nil, cancelled, err)
+	}
+	if head := runGit(t, wt, "rev-parse", "HEAD"); head != base {
+		t.Fatalf("retry staged %s, want %s", head, base)
+	}
+}
+
+func TestDirGCRechecksReopenedParentAndDirtyCheckout(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b", "item-c")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, "item-a", "done elsewhere", "owner", l.cfg.Now())
+		return err
+	})
+	for _, id := range []string{"item-a", "item-b", "item-c"} {
+		runGit(t, f.root, "worktree", "add", "--detach", l.lanePath(id), TrunkRef)
+	}
+	changed := false
+	wip := filepath.Join(l.lanePath("item-b"), "wip")
+	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour), HasLiveProcess: func(path string) bool {
+		if path == l.laneDirPath("item-c") && !changed {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := item.Reopen(ctx, tx, "item-a", "work remains", "owner", l.cfg.Now())
+				return err
+			})
+			writeCollectFile(t, wip, "keep me")
+			changed = true
+		}
+		return false
+	}})
+	if err != nil || !changed || len(rep.Errors) != 0 || len(rep.PrunedLanes) != 0 || len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Name != "item-c" {
+		t.Fatalf("dirgc: changed=%v err=%v report=%+v", changed, err, rep)
+	}
+	for _, path := range []string{l.lanePath("item-a"), wip} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("GC lost %s: %v", path, err)
+		}
+	}
+}
