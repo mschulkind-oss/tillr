@@ -51,6 +51,9 @@ func (s State) IsTerminal() bool {
 }
 
 func (s State) IsHeld() bool {
+	if s == StateCandidateHeld {
+		return true
+	}
 	return false
 }
 
@@ -58,6 +61,33 @@ func (s State) HeldLocks() []string {
 	switch s {
 	}
 	return nil
+}
+
+type ErrorClass string
+
+const (
+	ErrorTrunkRewritten           ErrorClass = "trunk-rewritten"
+	ErrorTrunkWorktreeUncommitted ErrorClass = "trunk-worktree-uncommitted"
+)
+
+func (e ErrorClass) IsNonRetryable() bool {
+	switch e {
+	case ErrorTrunkRewritten:
+		return true
+	case ErrorTrunkWorktreeUncommitted:
+		return true
+	}
+	return false
+}
+
+func (e ErrorClass) EscalateState() State {
+	switch e {
+	case ErrorTrunkRewritten:
+		return StateCandidateHeld
+	case ErrorTrunkWorktreeUncommitted:
+		return StateCandidateHeld
+	}
+	return ""
 }
 
 // Event identifies a transition trigger.
@@ -213,7 +243,7 @@ type TransitionResult struct {
 	Actor      string
 	Output     any
 	Escalated  bool
-	ErrorClass string
+	ErrorClass ErrorClass
 }
 
 // Handlers binds compile-time-checked guard predicates and transition effects.
@@ -224,7 +254,6 @@ type Handlers interface {
 	IsFinalCandidate(ctx context.Context, in GateRefusedInput) (bool, error)
 	IsEarlyCutConflict(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
 	IsFinalSquashConflict(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
-	IsLandHeld(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
 	IsLandAlreadyOnTrunk(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
 	IsEarlyCutLanded(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
 	IsFinalCandidateLanded(ctx context.Context, in ResolveLandOutcomeInput) (bool, error)
@@ -487,6 +516,20 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
+			if ErrorClass(in.LandReason) == ErrorTrunkRewritten {
+				out, err := h.HoldLandingRefusal(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCandidateHeld, Guard: "", Effect: "HoldLandingRefusal", Actor: "operator", Output: out, ErrorClass: ErrorTrunkRewritten}, nil
+			}
+			if ErrorClass(in.LandReason) == ErrorTrunkWorktreeUncommitted {
+				out, err := h.HoldLandingRefusal(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCandidateHeld, Guard: "", Effect: "HoldLandingRefusal", Actor: "operator", Output: out, ErrorClass: ErrorTrunkWorktreeUncommitted}, nil
+			}
 			if ok, err := h.IsEarlyCutConflict(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
@@ -504,15 +547,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateCandidateFinalConflictPending, Guard: "IsFinalSquashConflict", Effect: "RouteFinalConflictFix", Actor: "seat:build", Output: out}, nil
-			}
-			if ok, err := h.IsLandHeld(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.HoldLandingRefusal(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateCandidateHeld, Guard: "IsLandHeld", Effect: "HoldLandingRefusal", Actor: "operator", Output: out}, nil
 			}
 			if ok, err := h.IsLandAlreadyOnTrunk(ctx, in); err != nil {
 				return TransitionResult{}, err

@@ -73,6 +73,31 @@ func TestEvaluateCandidateMissingVerifyKeepsLaneRetainingCandidate(t *testing.T)
 	}
 }
 
+type rejectLandingGuards struct{ DefaultHandlers }
+
+func (rejectLandingGuards) IsEarlyCutConflict(context.Context, ResolveLandOutcomeInput) (bool, error) {
+	return false, errors.New("ordinary guard reached before non-retryable refusal")
+}
+
+func TestResolveLandOutcomeHoldsBeforeGuards(t *testing.T) {
+	for _, reason := range []string{land.ReasonTrunkRewritten, land.ReasonTrunkUncommitted} {
+		t.Run(reason, func(t *testing.T) {
+			in := ResolveLandOutcomeInput{LandingKind: "final", LandResult: land.ResultRefused, LandReason: reason}
+			res, err := Step(context.Background(), StateCandidateGated, EventResolveLandOutcome, in, rejectLandingGuards{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(res.ErrorClass) != reason || !res.ErrorClass.IsNonRetryable() || res.ErrorClass.EscalateState() != StateCandidateHeld {
+				t.Fatalf("expected non-retryable %q escalating to candidate_held, got %q", reason, res.ErrorClass)
+			}
+			if res.To != StateCandidateHeld || res.Guard != "" ||
+				res.Effect != "HoldLandingRefusal" || res.Actor != "operator" || res.Output.(ResolveLandOutcomeOutput).Action != "hold" {
+				t.Fatalf("expected direct operator hold for %q, got %+v", reason, res)
+			}
+		})
+	}
+}
+
 func TestCandidateLandingEarlyVsFinalTransitions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -134,10 +159,10 @@ func TestCandidateLandingEarlyVsFinalTransitions(t *testing.T) {
 				act:  "conflict_fix",
 			},
 			{
-				name: "trunk rewritten held",
-				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "trunk-rewritten"},
-				want: StateCandidateHeld,
-				act:  "hold",
+				name: "spec identifier is not a wire reason",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "trunk_rewritten"},
+				want: StateCandidateRefused,
+				act:  "refuse",
 			},
 			{
 				name: "already on trunk",

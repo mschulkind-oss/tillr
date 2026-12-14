@@ -7,6 +7,12 @@ machine candidate_landing
     landing outcome resolution, early vs final item completion, and split-parent
     closing check and extension transitions.
 
+error trunk_rewritten non_retryable escalate=candidate_held
+  code "ReasonTrunkRewritten in tools/tillr-land/land/landing.go"
+
+error trunk_worktree_uncommitted non_retryable escalate=candidate_held
+  code "ReasonTrunkUncommitted in tools/tillr-land/land/landing.go"
+
 state candidate_ready initial
   rationale: Candidate is staged and ready for gate refusal routing or post-gate review stage selection.
 
@@ -28,7 +34,7 @@ state candidate_final_landed terminal
 state candidate_refused terminal
   rationale: Candidate was refused by gate or lander; early cuts also run handleEarlyCutGateRefusal on gate refusal.
 
-state candidate_held terminal
+state candidate_held terminal held
   rationale: Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict).
 
 state split_waiting_parts initial
@@ -64,6 +70,7 @@ event gate_refused
   output { HandleEarlyCutGateRefusal bool }
 
 event resolve_land_outcome
+  error_field LandReason
   input  { LandingKind string, HasBlockConflict bool, HasRequest bool, LandResult string, LandReason string, QuestionRef string, ConflictStatus string, HasJudge bool }
   output { Action string, AnswerBlock bool, RecordJudge bool, MarkItemLanded bool, CleanupEarlyCut bool }
 
@@ -130,7 +137,13 @@ subsystem candidate_landing_routing
     code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
 
   from candidate_gated on resolve_land_outcome -> candidate_held
-    guard  IsLandHeld
+    on_error trunk_rewritten
+    effect HoldLandingRefusal
+    actor  operator
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_held
+    on_error trunk_worktree_uncommitted
     effect HoldLandingRefusal
     actor  operator
     code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"

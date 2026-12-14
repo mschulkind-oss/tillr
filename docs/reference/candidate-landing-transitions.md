@@ -13,6 +13,9 @@ stateDiagram-v2
     [*] --> candidate_ready
     state "candidate_early_conflict_pending (wait: owner=drain, timeout=5m)" as candidate_early_conflict_pending
     state "candidate_final_conflict_pending (wait: owner=seat:build, timeout=30m)" as candidate_final_conflict_pending
+    note right of candidate_held
+        held
+    end note
     [*] --> split_waiting_parts
     state "split_checking (wait: owner=seat:review, timeout=30m)" as split_checking
     state "split_extending (wait: owner=seat:design, timeout=30m)" as split_extending
@@ -23,7 +26,8 @@ stateDiagram-v2
     candidate_ready --> candidate_refused: gate_refused [IsFinalCandidate]
     candidate_gated --> candidate_early_conflict_pending: resolve_land_outcome [IsEarlyCutConflict]
     candidate_gated --> candidate_final_conflict_pending: resolve_land_outcome [IsFinalSquashConflict]
-    candidate_gated --> candidate_held: resolve_land_outcome [IsLandHeld]
+    candidate_gated --> candidate_held: resolve_land_outcome on_error trunk_rewritten
+    candidate_gated --> candidate_held: resolve_land_outcome on_error trunk_worktree_uncommitted
     candidate_gated --> candidate_final_landed: resolve_land_outcome [IsLandAlreadyOnTrunk]
     candidate_gated --> candidate_early_landed: resolve_land_outcome [IsEarlyCutLanded]
     candidate_gated --> candidate_final_landed: resolve_land_outcome [IsFinalCandidateLanded]
@@ -88,7 +92,7 @@ stateDiagram-v2
 | `candidate_early_landed` | terminal | — | — | Early cut landed on trunk; cut worktree is cleaned up and graph state recorded without marking the item landed. |
 | `candidate_final_landed` | terminal | — | — | Final candidate landed on trunk and completed through answerBlock, recordLandedJudge, or VerdictPassed and StateLanded. |
 | `candidate_refused` | terminal | — | — | Candidate was refused by gate or lander; early cuts also run handleEarlyCutGateRefusal on gate refusal. |
-| `candidate_held` | terminal | — | — | Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict). |
+| `candidate_held` | terminal, held | — | — | Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict). |
 | `split_waiting_parts` | initial | — | — | Split parent is blocked waiting on required child parts; once all required parts land or one closes defective, it advances to closing check or defective repair. |
 | `split_checking` | wait | seat:review | `30m` -> `split_held` | Closing check run (RunKindCheck) is verifying the split parent criteria against trunk. |
 | `split_finding_recorded` | normal | — | — | Closing check returned not-done and recorded drain.split-closing-finding; ready to dispatch a design extension run. |
@@ -97,6 +101,13 @@ stateDiagram-v2
 | `split_extend_refused` | normal | — | — | First invalid extension output recorded drain.split-closing-refused; next pass retries extension before holding on repeat. |
 | `split_held` | terminal | — | — | Split parent closing is held (drain.split-closing-held recorded for loop, operator, owner, or blocking item). |
 | `split_landed` | terminal | — | — | Split parent closing check passed, closing-check.json and drain.graph-completed recorded, and item state set to landed. |
+
+## Error Classes
+
+| Error | Retry policy | Escalate | Code | Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| `trunk_rewritten` | non_retryable | `candidate_held` | `ReasonTrunkRewritten in tools/tillr-land/land/landing.go` | — |
+| `trunk_worktree_uncommitted` | non_retryable | `candidate_held` | `ReasonTrunkUncommitted in tools/tillr-land/land/landing.go` | — |
 
 ## Transitions
 
@@ -114,7 +125,8 @@ final item completion.
 | `candidate_ready` | `gate_refused(LandingKind)` | `IsFinalCandidate` | — | `RouteFinalGateRefusal` -> `{HandleEarlyCutGateRefusal}` | `candidate_refused` | `drain` | `(*Loop).verifyStepOnce in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsEarlyCutConflict` | — | `RouteEarlyCutConflict` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_early_conflict_pending` | `drain` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsFinalSquashConflict` | — | `RouteFinalConflictFix` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_final_conflict_pending` | `seat:build` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
-| `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsLandHeld` | — | `HoldLandingRefusal` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_held` | `operator` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
+| `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` on_error `trunk_rewritten` | — | — | `HoldLandingRefusal` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_held` | `operator` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
+| `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` on_error `trunk_worktree_uncommitted` | — | — | `HoldLandingRefusal` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_held` | `operator` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsLandAlreadyOnTrunk` | — | `SettleAlreadyOnTrunk` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_final_landed` | `drain` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsEarlyCutLanded` | — | `CompleteEarlyCutOutcome` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_early_landed` | `drain` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |
 | `candidate_gated` | `resolve_land_outcome(LandingKind, HasBlockConflict, HasRequest, LandResult, LandReason, QuestionRef, ConflictStatus, HasJudge)` | `IsFinalCandidateLanded` | — | `CompleteFinalOutcome` -> `{Action, AnswerBlock, RecordJudge, MarkItemLanded, CleanupEarlyCut}` | `candidate_final_landed` | `drain` | `(*Loop).landCandidate in tools/tillr-drain/drain/loop.go` |

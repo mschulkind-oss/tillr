@@ -44,10 +44,6 @@ func isEarlyCutConflict(in ResolveLandOutcomeInput) bool {
 	return in.LandResult == "squash-conflict" && in.LandingKind == "early" && in.HasBlockConflict && in.HasRequest
 }
 
-func isHeldLandingRefusal(in ResolveLandOutcomeInput) bool {
-	return in.LandResult == "refused" && (in.LandReason == "trunk-rewritten" || in.LandReason == "trunk-worktree-uncommitted")
-}
-
 func isAlreadyOnTrunk(in ResolveLandOutcomeInput) bool {
 	return in.LandResult == "refused" && in.LandReason == "already-on-trunk"
 }
@@ -58,10 +54,6 @@ func (DefaultHandlers) IsEarlyCutConflict(_ context.Context, in ResolveLandOutco
 
 func (DefaultHandlers) IsFinalSquashConflict(_ context.Context, in ResolveLandOutcomeInput) (bool, error) {
 	return in.LandResult == "squash-conflict" && !isEarlyCutConflict(in), nil
-}
-
-func (DefaultHandlers) IsLandHeld(_ context.Context, in ResolveLandOutcomeInput) (bool, error) {
-	return isHeldLandingRefusal(in), nil
 }
 
 func (DefaultHandlers) IsLandAlreadyOnTrunk(_ context.Context, in ResolveLandOutcomeInput) (bool, error) {
@@ -77,7 +69,7 @@ func (DefaultHandlers) IsFinalCandidateLanded(_ context.Context, in ResolveLandO
 }
 
 func (DefaultHandlers) IsLandRefused(_ context.Context, in ResolveLandOutcomeInput) (bool, error) {
-	return in.LandResult != "landed" && in.LandResult != "squash-conflict" && !isHeldLandingRefusal(in) && !isAlreadyOnTrunk(in), nil
+	return in.LandResult != "landed" && in.LandResult != "squash-conflict" && !isAlreadyOnTrunk(in), nil
 }
 
 func (DefaultHandlers) RouteEarlyCutConflict(_ context.Context, _ ResolveLandOutcomeInput) (ResolveLandOutcomeOutput, error) {
