@@ -561,12 +561,14 @@ func (l *Loop) findUnreconciledLandedItems(ctx context.Context) ([]landedReconci
 					if d, ok := deliveries[c.itemID]; ok && d.ForkRun != "" && d.ForkRun == ref.RunID {
 						continue
 					}
-					// Skip runs whose candidate is still awaiting normal examination/settlement.
+					// Resume reuses the run ID. An earlier segment's examination
+					// cannot settle a candidate recorded after it.
 					var awaitingExamine bool
 					if err := r.QueryRow(`SELECT EXISTS(
 						SELECT 1 FROM events WHERE kind = ? AND object_id = ?
-					) AND NOT EXISTS(
-						SELECT 1 FROM events WHERE kind = ? AND object_id = ?
+						AND seq > COALESCE((
+							SELECT MAX(seq) FROM events WHERE kind = ? AND object_id = ?
+						), 0)
 					)`, candidateReadyKind, ref.RunID, examinationDoneKind, ref.RunID).Scan(&awaitingExamine); err != nil {
 						return err
 					}
