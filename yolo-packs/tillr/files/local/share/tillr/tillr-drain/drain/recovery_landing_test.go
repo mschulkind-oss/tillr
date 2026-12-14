@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -45,7 +47,8 @@ func (s *recoveryLandingSteps) Gate(ctx context.Context, c Candidate) (GateOutco
 	return GateOutcome{Outcome: GatePassed}, err
 }
 
-func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
+func buildRecoveryLandingTools(t *testing.T) string {
+	t.Helper()
 	root := scratchUnderDurable(t)
 	for _, module := range []string{"tillr-land", "tillr-item"} {
 		declareSiblingInputs(t)
@@ -56,6 +59,23 @@ func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return root
+}
+
+func (p pendingTerminalFixture) recoveryLandingLoop(t *testing.T, root string) *Loop {
+	t.Helper()
+	l := p.replacement(t, &terminalSteps{})
+	l.cfg.Steps = &recoveryLandingSteps{t: t, ProcessSteps: &ProcessSteps{
+		Root: p.f.root, Store: p.f.storePath, LaneRoot: l.cfg.LaneRoot, Now: l.cfg.Now,
+		ItemBin:        filepath.Join(root, "tillr-item"),
+		LandProgram:    "tillr-loop land --store " + p.f.storePath + " --tillr-land " + filepath.Join(root, "tillr-land"),
+		VerdictProgram: "tillr-loop verdict",
+	}}
+	return l
+}
+
+func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
+	root := buildRecoveryLandingTools(t)
 	var baseline []string
 	for _, manual := range []bool{false, true} {
 		p := newPendingTerminalFixture(t, true, "")
@@ -68,9 +88,7 @@ func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
 		writeForkFile(t, filepath.Join(p.f.root, "sibling.txt"), "concurrent landing\n")
 		runGit(t, p.f.root, "add", "sibling.txt")
 		runGit(t, p.f.root, "commit", "-qm", "concurrent trunk change")
-		l := p.replacement(t, &terminalSteps{})
-		steps := &recoveryLandingSteps{t: t, ProcessSteps: &ProcessSteps{Root: p.f.root, Store: p.f.storePath, LaneRoot: l.cfg.LaneRoot, Now: l.cfg.Now, ItemBin: filepath.Join(root, "tillr-item"), LandProgram: "tillr-loop land --store " + p.f.storePath + " --tillr-land " + filepath.Join(root, "tillr-land"), VerdictProgram: "tillr-loop verdict"}}
-		l.cfg.Steps = steps
+		l := p.recoveryLandingLoop(t, root)
 		var result LoopResult
 		var err error
 		if manual {
@@ -131,6 +149,95 @@ func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
 			baseline = facts
 		} else if !reflect.DeepEqual(facts, baseline) {
 			t.Fatalf("recovery records %v != loop %v", facts, baseline)
+		}
+	}
+}
+
+type receiptRestartSteps struct {
+	Steps
+	p pendingTerminalFixture
+	t *testing.T
+}
+
+func (s receiptRestartSteps) Verdict(ctx context.Context, c Candidate, verdict string) error {
+	if state, owner := readLaneLease(s.t, s.p.f, c.LaneID); state != run.LaneStateLeased || owner != s.p.runID || c.RunID != owner {
+		return fmt.Errorf("before verdict: lane %s state=%s owner=%s, want leased to %s", c.LaneID, state, owner, s.p.runID)
+	}
+	return s.Steps.Verdict(ctx, c, verdict)
+}
+
+func TestRestartAfterLandingReceiptBeforeSettlement(t *testing.T) {
+	ctx := context.Background()
+	root := buildRecoveryLandingTools(t)
+	t.Log("fixed schedule (seed B1): candidate ready → gate → land → restart → reconcile pending → examine → reconcile twice")
+	p := newPendingTerminalFixture(t, true, "")
+	before := p.recoveryLandingLoop(t, root)
+	var c Candidate
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		w, err := recoveryWork(r, p.runID)
+		if err != nil {
+			return err
+		}
+		if w.Candidate == nil {
+			return fmt.Errorf("run %s has no recorded candidate", p.runID)
+		}
+		c = *w.Candidate
+		return nil
+	})
+	tree := runGit(t, p.f.root, "rev-parse", p.head+"^{tree}")
+	if gate, err := before.cfg.Steps.Gate(ctx, c); err != nil || gate.Outcome != GatePassed {
+		t.Fatalf("gate: %+v / %v", gate, err)
+	}
+	out, err := before.cfg.Steps.Land(ctx, c)
+	if err != nil || out.Result != LandLanded {
+		t.Fatalf("land: %+v / %v", out, err)
+	}
+	// Stop at the process boundary: the receipt is durable, but no loop has
+	// consumed the lander's answer or recorded the candidate's verdict.
+	check := func(state string, verdicts int) {
+		t.Helper()
+		var receipts, publications, judgments int
+		var got, tip, landed string
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT i.state, l.trunk_after, l.landed_tree,
+				(SELECT COUNT(*) FROM landings),
+				(SELECT COUNT(*) FROM events WHERE kind='land.landing'),
+				(SELECT COUNT(*) FROM events WHERE kind='item.verdict')
+				FROM landings l JOIN items i ON i.item_id=l.item_id
+				WHERE l.item_id=? AND l.run_id=? AND l.result='landed'`, c.ItemID, p.runID).
+				Scan(&got, &tip, &landed, &receipts, &publications, &judgments)
+		})
+		if got != state || receipts != 1 || publications != 1 || judgments != verdicts {
+			t.Fatalf("state=%s receipts=%d publications=%d verdicts=%d, want %s/1/1/%d", got, receipts, publications, judgments, state, verdicts)
+		}
+		trunk := runGit(t, p.f.root, "rev-parse", TrunkRef)
+		if tip != out.TrunkAfter || landed != tree || trunk != tip || runGit(t, p.f.root, "rev-parse", trunk+"^{tree}") != tree {
+			t.Fatalf("receipt %s/%s and trunk must match publication %s/%s", tip, landed, out.TrunkAfter, tree)
+		}
+	}
+	check(StateInQueue, 0)
+	l := p.recoveryLandingLoop(t, root)
+	l.cfg.Steps = receiptRestartSteps{Steps: l.cfg.Steps, p: p, t: t}
+	reconcile := func() {
+		t.Helper()
+		if err := l.reconcileLandedItems(ctx, l.cfg.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile()
+	check(StateInQueue, 0)
+	assertCandidateRecordedNotDone(t, p.f.storePath, c.ItemID)
+	result, err := l.Examine(ctx, p.runID)
+	if err != nil || result.Landed != 1 {
+		t.Fatalf("examine: %+v / %v", result, err)
+	}
+	check(StateLanded, 1)
+	for replay := range 2 {
+		t.Logf("reconciliation replay %d", replay+1)
+		reconcile()
+		check(StateLanded, 1)
+		if state, owner := readLaneLease(t, p.f, c.LaneID); state != run.LaneStateIdle || owner != "" {
+			t.Fatalf("after recovery: lane state=%s owner=%s", state, owner)
 		}
 	}
 }
