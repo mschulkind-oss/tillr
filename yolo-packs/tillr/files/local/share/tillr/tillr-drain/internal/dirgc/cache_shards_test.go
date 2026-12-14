@@ -279,7 +279,7 @@ func TestRunEnforcesLoopByteCapAndSweepsCacheAndShardDirs(t *testing.T) {
 	oldRG := filepath.Join(cacheHome, "tillr", "repo-gate", "repo-gate-expired")
 	writeSizedFile(t, oldRG, 250, now.Add(-10*24*time.Hour))
 
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:            root,
 		Store:           storePath,
 		RetainAge:       7 * 24 * time.Hour,
@@ -329,7 +329,7 @@ func TestRunEnforcesLoopByteCapAndSweepsCacheAndShardDirs(t *testing.T) {
 	// Verify MaxItemsPerPass bounds cache & shard pruning too.
 	writeSizedFile(t, filepath.Join(cacheHome, "tillr", "bin", "old-a"), 100, now.Add(-10*24*time.Hour))
 	writeSizedFile(t, filepath.Join(cacheHome, "tillr", "bin", "old-b"), 100, now.Add(-10*24*time.Hour))
-	boundedRep, err := Run(ctx, Options{
+	boundedRep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:            root,
 		Store:           storePath,
 		CacheHome:       cacheHome,

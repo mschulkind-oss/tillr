@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -570,6 +571,131 @@ func testJudgeFormRefusalResumes(t *testing.T, invalidFindings bool, validatorMe
 				}
 				return nil
 			})
+		})
+	}
+}
+
+type readerGCSteps struct {
+	*judgeRouteSteps
+	phase   string
+	scanned bool
+}
+
+func (s *readerGCSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if req.ReadOnlyGroup == "" {
+		return s.judgeRouteSteps.Run(ctx, req)
+	}
+	if req.LaneID != "item-a" || req.Access != run.AccessReadOnly {
+		s.t.Errorf("unexpected reader %+v", req)
+	}
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return run.Record{}, "", err
+	}
+	defer st.Close()
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		var owner string
+		if err := tx.Reader().QueryRow(`SELECT run_id FROM lanes WHERE lane_id=? AND state='leased'`, req.LaneID).Scan(&owner); err != nil {
+			return err
+		}
+		if owner != req.ReadOnlyGroup {
+			return fmt.Errorf("no handoff: owner=%q", owner)
+		}
+		_, err := run.ClaimLease(ctx, tx, req, req.LaneID, time.Now())
+		return err
+	})
+	if err != nil {
+		s.t.Errorf("claim: %v", err)
+		return run.Record{}, "", err
+	}
+	scan := func() {
+		s.scanned = true
+		err := st.ReadTx(ctx, func(r *store.Reader) error {
+			var state, lease, owner, terminal string
+			var settled, nodes int
+			err := r.QueryRow(`SELECT l.state, l.retention_state, coalesce(l.run_id,''), m.settled, coalesce(x.state,''),
+ (SELECT count(*) FROM node_runs WHERE item_id=m.item_id AND coalesce(outcome,'') IN ('','running','interrupted'))
+ FROM lanes l JOIN read_only_runs m ON m.lane_id=l.lane_id
+ LEFT JOIN runs x ON x.run_id=m.run_id WHERE m.run_id=?`, req.RunID).Scan(&state, &lease, &owner, &settled, &terminal, &nodes)
+			if err != nil {
+				return err
+			}
+			if s.phase == "after" && (state != "idle" || lease != "free" || owner != "" || settled != 1 || terminal != run.StateExited || nodes != 0) {
+				s.t.Errorf("expected idle lane after reader exit: %s/%s owner=%q settled=%d run=%s unfinished nodes=%d", state, lease, owner, settled, terminal, nodes)
+			}
+			return nil
+		})
+		if err != nil {
+			s.t.Error(err)
+			return
+		}
+		// The fixture closed item-b. Its clean checkout really is disposable.
+		idle := filepath.Join(s.f.laneRoot, "item-b", WorktreeDir)
+		runGit(s.t, s.f.root, "worktree", "add", "--detach", idle, "HEAD")
+		rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
+			Root: s.f.root, Store: s.f.storePath, LaneRoot: s.f.laneRoot, Now: time.Now().UTC(),
+			HasLiveProcess: LiveChildProcessChecker(s.f.storePath, func(e error) { s.t.Error(e) }),
+		})
+		if err != nil || len(rep.Errors) > 0 {
+			s.t.Errorf("GC: %v %v", err, rep.Errors)
+		}
+		if _, err := os.Stat(idle); !os.IsNotExist(err) {
+			s.t.Errorf("expected GC to reclaim closed item-b checkout, stat: %v", err)
+		}
+		if s.phase == "after" {
+			raw, err := os.ReadFile(filepath.Join(run.DurableDir(filepath.Join(s.f.laneRoot, req.LaneID), req.RunID), "eval.output"))
+			var out item.JudgeOutput
+			if err != nil || json.Unmarshal(raw, &out) != nil || out.EvaluatedHead != s.workerHead || out.Outcome != "pass" {
+				s.t.Errorf("judge output missing or different: %v %s", err, raw)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)); err != nil {
+			s.t.Errorf("judge still needs checkout: %v", err)
+		}
+	}
+	if s.phase == "before" {
+		scan()
+	}
+	// The fixture commits run.Apply before returning. Hold the judge at this
+	// synchronous boundary until a new manual GC pass has completed.
+	rec, log, err := s.judgeRouteSteps.Run(ctx, req)
+	if err == nil && s.phase == "after" {
+		scan()
+	}
+	return rec, log, err
+}
+
+func TestJudgeCandidateReaderGC(t *testing.T) {
+	for _, phase := range []string{"before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			f, l, steps := judgeRouteFixture(t, "pass")
+			l.cfg.ItemWorktrees = true
+			s := &readerGCSteps{judgeRouteSteps: steps, phase: phase}
+			l.cfg.Steps = s
+			result := &LoopResult{}
+			for i := 0; i < 3; i++ {
+				if _, err := l.pass(context.Background(), result); err != nil {
+					t.Fatal(err)
+				}
+				drainOwned(t, l, result)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state, holds, fault string
+				var verdicts int
+				err := r.QueryRow(`SELECT state,
+ (SELECT count(*) FROM events WHERE kind='item.verdict'),
+ coalesce((SELECT group_concat(cause) FROM holds WHERE item_id='item-a' AND state='active'),''),
+ coalesce((SELECT payload FROM events WHERE kind='drain.item-fault' ORDER BY seq DESC LIMIT 1),'')
+ FROM items WHERE item_id='item-a'`).Scan(&state, &verdicts, &holds, &fault)
+				t.Logf("order=%v item=%s verdicts=%d active holds=%q drain.item-fault=%s", s.order, state, verdicts, holds, fault)
+				if state != StateLanded || verdicts != 1 || holds != "" {
+					t.Error("expected one verdict, landing and no hold")
+				}
+				return err
+			})
+			if !s.scanned || !reflect.DeepEqual(s.order, []string{"worker", "judge", "gate", "landing"}) {
+				t.Fatalf("scan=%v order=%v", s.scanned, s.order)
+			}
 		})
 	}
 }

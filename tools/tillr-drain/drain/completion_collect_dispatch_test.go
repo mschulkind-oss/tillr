@@ -515,3 +515,95 @@ func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T)
 		t.Errorf("settled worktree not collected: %v", err)
 	}
 }
+
+func TestDirGCGatedCandidateHandoff(t *testing.T) {
+	for _, schedule := range []string{"manual", "periodic"} {
+		t.Run(schedule, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.ItemWorktrees = true
+			steps := &paritySteps{t: t, f: f, now: l.cfg.Now}
+			l.cfg.Steps = steps
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			p := mustPlan(t, l)[0]
+			req := p.decision.RunRequest
+			if req == nil || req.LaneID != "item-a" {
+				t.Fatalf("expected item lane: %+v", p.decision)
+			}
+			if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("applyPlan: %v / %v", ok, err)
+			}
+			wt := l.laneTarget(req.LaneID)
+			branch := LaneBranch(l.cfg.LaneRoot, req.LaneID)
+			runGit(t, f.root, "worktree", "add", "-b", branch, wt, base)
+			seedRunRecordFiles(t, f.root, l.laneDirPath(req.LaneID), req.RunID, "", base)
+			if _, _, err := steps.Run(ctx, *req); err != nil {
+				t.Fatal(err)
+			}
+			head := runGit(t, wt, "rev-parse", "HEAD")
+			// Drive settlement and the independent gate without publishing any candidate events by hand.
+			l.gateLand.Gate.Active = true
+			var result LoopResult
+			if stop, err := l.pass(ctx, &result); stop != "" || err != nil {
+				t.Fatalf("settle: %s / %v", stop, err)
+			}
+			drainOwned(t, l, &result)
+			l.scanAndGate(ctx, &result)
+			l.examinations.Wait()
+			if stop, err := l.drainCompletions(ctx, &result); stop != "" || err != nil {
+				t.Fatalf("gate: %s / %v", stop, err)
+			}
+			if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ?`, candidateGatedKind); n != 1 {
+				t.Fatalf("gated=%d result=%+v pending=%+v", n, result, pendingForTest(t, f, req.ItemID))
+			}
+			if state, id := readLaneLease(t, f, req.LaneID); state != "idle" || id != "" {
+				t.Fatalf("gate left lease %s/%s", state, id)
+			}
+			if status := runGit(t, wt, "status", "--porcelain"); status != "" {
+				t.Fatalf("dirty: %s", status)
+			}
+			_, sibling, _, _, _ := stageFixtureItemDir(t, f, "item-b", "run-b")
+			w := pendingForTest(t, f, req.ItemID)
+			if c := w.Candidate; c == nil || c.Worktree != wt || c.HeadSHA != head || !w.Gated || w.LaneReleased || w.NeedsStage {
+				t.Fatalf("expected checkout-dependent gated candidate: %+v", w)
+			}
+			periodicGC := func() {
+				next := l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
+				l.cfg.Now = func() time.Time { return next }
+				l.runPeriodicDirGC(ctx)
+			}
+			if schedule == "periodic" {
+				periodicGC()
+			} else {
+				rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
+					Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now(),
+					HasLiveProcess: l.liveChildProcessChecker(),
+				})
+				if err != nil || len(rep.Errors) != 0 {
+					t.Fatalf("manual GC: %v report=%+v", err, rep)
+				}
+			}
+			if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+				t.Fatalf("idle sibling not collected: %v", err)
+			}
+			if _, err := os.Stat(wt); err != nil {
+				t.Fatalf("GC lost gated checkout: %v", err)
+			}
+			steps.onLanded = func(string) { runGit(t, f.root, "update-ref", GreenRef, "HEAD") }
+			l.scanAndLand(ctx, &result)
+			if stop, err := l.drainCompletions(ctx, &result); err != nil || stop != "" || result.Landed != 1 {
+				t.Fatalf("land completion: stop=%q err=%v landed=%d", stop, err, result.Landed)
+			}
+			if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ?`, candidateGatedKind); n != 1 {
+				t.Fatalf("gated %d times", n)
+			}
+			if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ?`, candidateStagedKind); n != 0 {
+				t.Fatalf("restaged %d times", n)
+			}
+			periodicGC()
+			if _, err := os.Stat(wt); !os.IsNotExist(err) {
+				t.Fatalf("settled checkout not collected: %v", err)
+			}
+		})
+	}
+}

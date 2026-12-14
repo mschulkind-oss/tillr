@@ -12,6 +12,10 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func noPendingCheckouts(*store.Reader, []string) (map[string]bool, error) {
+	return nil, nil
+}
+
 func initTestRepo(t *testing.T) (string, string, []string) {
 	t.Helper()
 	root := t.TempDir()
@@ -180,7 +184,7 @@ func TestRunPrunesExpiredTerminalLanesAndPreservesActiveAndDirty(t *testing.T) {
 	}
 	setDirTimes(t, dotDir, oldTime)
 
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:        root,
 		Store:       storePath,
 		RetainAge:   7 * 24 * time.Hour,
@@ -316,7 +320,7 @@ func TestRunPrunesExpiredLoopRunsAndPreservesActiveAndNonRunFiles(t *testing.T) 
 	makeRunDir("run-recent-3", now.Add(-3*time.Hour))
 	makeRunDir("run-recent-4", now.Add(-4*time.Hour))
 
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:           root,
 		Store:          storePath,
 		RetainAge:      7 * 24 * time.Hour,
@@ -382,7 +386,7 @@ func TestRunDryRunAndBoundedMaxItemsPerPass(t *testing.T) {
 	}
 
 	// Dry-run must report removals without deleting anything.
-	dryRep, err := Run(ctx, Options{
+	dryRep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:      root,
 		Store:     storePath,
 		RetainAge: 7 * 24 * time.Hour,
@@ -403,7 +407,7 @@ func TestRunDryRunAndBoundedMaxItemsPerPass(t *testing.T) {
 	}
 
 	// Bounded pass: MaxItemsPerPass = 2 prunes 2 and defers 3.
-	boundedRep, err := Run(ctx, Options{
+	boundedRep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:            root,
 		Store:           storePath,
 		RetainAge:       7 * 24 * time.Hour,
@@ -530,7 +534,7 @@ func TestRunReclaimsTerminalAndCleanIdleWorktreesInBothLanesAndItems(t *testing.
 		setDirTimes(t, dir, spec.mt)
 	}
 
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:        root,
 		Store:       storePath,
 		RetainAge:   7 * 24 * time.Hour,
@@ -667,7 +671,7 @@ func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) 
 	largeOlder := makeScratch(itemsRoot, "item-a", "nodes/build/scratch", "run-big-older", 1024, now.Add(-150*time.Minute), "")
 
 	// Dry-run first must delete nothing.
-	dryRep, err := Run(ctx, Options{
+	dryRep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:                  root,
 		Store:                 storePath,
 		RetainAge:             7 * 24 * time.Hour,
@@ -694,7 +698,7 @@ func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) 
 
 	// Real pass sweeps expired-age, exceeds-lane-cap, and exceeds-byte-cap dirs
 	// while keeping active runs and newest within-cap scratch dirs.
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:                  root,
 		Store:                 storePath,
 		RetainAge:             7 * 24 * time.Hour,
@@ -745,7 +749,7 @@ func TestRunDetachesIdlePoolSlotBranch(t *testing.T) {
 		t.Fatalf("worktree add: %v", err)
 	}
 
-	rep, err := Run(ctx, Options{
+	rep, err := Run(ctx, noPendingCheckouts, Options{
 		Root:   root,
 		Store:  storePath,
 		GitEnv: env,
@@ -781,7 +785,7 @@ func TestRunSkipsOnlyLaneWithUncommittedClaim(t *testing.T) {
 		addWorktree(t, root, filepath.Join(laneRoot, name), env)
 	}
 	opts := Options{Root: root, Store: storePath, GitEnv: env, DryRun: true, RetainAgeSet: true, Now: time.Now().Add(time.Hour)}
-	rep, err := Run(context.Background(), opts)
+	rep, err := Run(context.Background(), noPendingCheckouts, opts)
 	if err != nil || len(rep.PrunedLanes) != 2 {
 		t.Fatalf("dry run: err=%v report=%+v", err, rep)
 	}
@@ -794,7 +798,7 @@ func TestRunSkipsOnlyLaneWithUncommittedClaim(t *testing.T) {
 	}
 	defer unlock()
 	opts.DryRun = false
-	rep, err = Run(context.Background(), opts)
+	rep, err = Run(context.Background(), noPendingCheckouts, opts)
 	if err != nil || len(rep.Errors) != 0 || len(rep.PrunedLanes) != 1 || rep.PrunedLanes[0].Name != "item-b" {
 		t.Fatalf("collection during claim: err=%v report=%+v", err, rep)
 	}

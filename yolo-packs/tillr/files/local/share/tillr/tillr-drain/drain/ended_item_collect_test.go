@@ -1058,7 +1058,7 @@ func TestDirGCKeepsWorktreeStagedAfterSnapshot(t *testing.T) {
 		runGit(t, f.root, "worktree", "add", "-b", LaneBranch(f.laneRoot, id), l.lanePath(id), base)
 	}
 	staged := false
-	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
+	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
 		// ReadDir visits B after GC has queued A, but before deletion.
 		if path == l.laneDirPath("item-b") && !staged {
 			at := l.cfg.Now()
@@ -1095,7 +1095,7 @@ func TestDirGCDefersClaimDuringRemovalUntilNextPass(t *testing.T) {
 	runGit(t, f.root, "worktree", "add", "--detach", wt, base)
 	p := mustPlan(t, l)[0]
 	probes := 0
-	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
+	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, HasLiveProcess: func(path string) bool {
 		if path == l.laneDirPath("item-a") {
 			probes++
 			if probes == 2 { // Ownership checked, deletion still pending.
@@ -1138,7 +1138,7 @@ func TestDirGCRechecksReopenedParentAndDirtyCheckout(t *testing.T) {
 	}
 	changed := false
 	wip := filepath.Join(l.lanePath("item-b"), "wip")
-	rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour), HasLiveProcess: func(path string) bool {
+	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour), HasLiveProcess: func(path string) bool {
 		if path == l.laneDirPath("item-c") && !changed {
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				_, err := item.Reopen(ctx, tx, "item-a", "work remains", "owner", l.cfg.Now())

@@ -159,6 +159,29 @@ func ReadPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult
 	return state.Works, state.ByRun, nil
 }
 
+// PendingCheckoutLanes uses only the current dispatch for each open item.
+// A resumed segment can own the checkout before it publishes a new candidate.
+func PendingCheckoutLanes(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	runIDs, err := readScopedRunIDs(r, itemIDs, true)
+	if err != nil {
+		return nil, err
+	}
+	works, _, err := ReadPendingHistoryForItems(r, itemIDs, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	lanes := map[string]bool{}
+	for _, id := range itemIDs {
+		if w := works[id]; w != nil && w.Decision.LaneID == id && !w.Done && !w.LaneReleased && !w.NeedsStage {
+			lanes[id] = true
+		}
+	}
+	return lanes, nil
+}
+
 // ReadPendingHistoryForItems folds PendingHistoryKinds scoped to itemIDs and runIDs
 // via events_by_object so callers never scan finished items' dispatch history.
 func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*PendingWork, map[string]*PendingWork, error) {

@@ -130,6 +130,12 @@ func readPendingHistory(r *store.Reader) (map[string]*pendingWork, map[string]*p
 func readPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult.Observation) checkresult.Result) (map[string]*pendingWork, map[string]*pendingWork, error) {
 	return internalplanner.ReadPendingHistoryWithClassifier(r, classify)
 }
+
+// PendingCheckoutLanes identifies the item worktrees that directory GC must keep.
+func PendingCheckoutLanes(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	return internalplanner.PendingCheckoutLanes(r, itemIDs)
+}
+
 func readPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*pendingWork, map[string]*pendingWork, error) {
 	return internalplanner.ReadPendingHistoryForItems(r, itemIDs, runIDs)
 }

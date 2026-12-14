@@ -51,7 +51,7 @@ func gcFace(args []string) int {
 	}
 
 	var probeErr error
-	rep, err := dirgc.Run(context.Background(), dirgc.Options{
+	rep, err := dirgc.Run(context.Background(), drain.PendingCheckoutLanes, dirgc.Options{
 		Root:            *root,
 		Store:           *storePath,
 		LaneRoot:        *laneRoot,

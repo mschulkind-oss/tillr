@@ -1741,7 +1741,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		activeLanes[lane] = true
 	}
 
-	rep, err := dirgc.Run(ctx, dirgc.Options{
+	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
 		Root:            l.cfg.Root,
 		Store:           l.cfg.Store,
 		LaneRoot:        l.cfg.LaneRoot,

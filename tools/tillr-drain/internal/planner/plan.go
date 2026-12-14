@@ -5643,6 +5643,10 @@ func readFinishedRunCountsForItems(r *store.Reader, itemIDs []string) (map[strin
 }
 
 func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
+	return readScopedRunIDs(r, itemIDs, false)
+}
+
+func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	add := func(id string) {
@@ -5727,6 +5731,9 @@ func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 				sRows.Close()
 			}
 
+			if dispatchOnly {
+				continue
+			}
 			// Judge refusals and judge requests are recorded on the judge run's object_id,
 			// which may not appear in runs, dispatches, or dispatch.started.
 			jRefRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
@@ -5775,6 +5782,9 @@ func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {
 			}
 			jRows.Close()
 		}
+	}
+	if dispatchOnly {
+		return out, nil
 	}
 	lRows, err := r.Query(`SELECT run_id FROM lanes WHERE run_id IS NOT NULL AND run_id != ''`)
 	if err != nil && !strings.Contains(err.Error(), "no such table: lanes") {

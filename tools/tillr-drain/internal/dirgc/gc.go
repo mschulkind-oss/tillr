@@ -139,9 +139,16 @@ type storeSnapshot struct {
 	runItem       map[string]string
 }
 
+// PendingCheckoutReader returns item lanes whose pending work still needs its checkout.
+// It reads the same snapshot as the lease checks, including the locked recheck.
+type PendingCheckoutReader func(*store.Reader, []string) (map[string]bool, error)
+
 // Run executes one bounded retention/GC pass for stale terminal lane
 // directories and expired terminal .tillr/loop/run-* directories.
-func Run(ctx context.Context, opts Options) (Report, error) {
+func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Report, error) {
+	if pending == nil {
+		return Report{}, errors.New("dirgc: pending checkout reader is required")
+	}
 	if strings.TrimSpace(opts.Root) == "" {
 		return Report{}, errors.New("dirgc: root repository path is required")
 	}
@@ -187,7 +194,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	cutoff := now.Add(-retainAge)
 
 	opts.Store = storePath
-	snap, err := readStoreSnapshot(ctx, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
+	snap, err := readStoreSnapshot(ctx, pending, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
 	if err != nil {
 		return Report{}, err
 	}
@@ -213,7 +220,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		removedWT, err := gcLaneRoot(ctx, root, laneRoot, cutoff, snap, opts, &rep, &prunedTotal, withinBudget)
+		removedWT, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, &rep, &prunedTotal, withinBudget)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 		}
@@ -362,7 +369,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	return rep, nil
 }
 
-func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
+func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
 	snap := &storeSnapshot{
 		activeItems:   map[string]bool{},
 		terminalItems: map[string]string{},
@@ -431,6 +438,22 @@ func readStoreSnapshot(ctx context.Context, storePath string, extraActiveLanes, 
 				return err
 			}
 			rows.Close()
+		}
+
+		// A reader or gate can release its lease before the next step uses the
+		// checkout. Only open items can still own that handoff.
+		if len(snap.activeItems) != 0 {
+			ids := make([]string, 0, len(snap.activeItems))
+			for id := range snap.activeItems {
+				ids = append(ids, id)
+			}
+			lanes, err := pending(r, ids)
+			if err != nil {
+				return fmt.Errorf("dirgc: reading pending checkouts: %w", err)
+			}
+			for id := range lanes {
+				snap.activeLanes[id] = true
+			}
 		}
 
 		// Lanes
@@ -640,6 +663,7 @@ func isRunTerminal(state, finishedAt string) bool {
 
 func gcLaneRoot(
 	ctx context.Context,
+	pending PendingCheckoutReader,
 	root, laneRoot string,
 	cutoff time.Time,
 	snap *storeSnapshot,
@@ -817,7 +841,7 @@ func gcLaneRoot(
 			}
 			defer unlock()
 			dir := filepath.Join(laneRoot, entry.Name)
-			reason, err := recheckLane(ctx, opts, dir, entry, hasWT)
+			reason, err := recheckLane(ctx, pending, opts, dir, entry, hasWT)
 			if err != nil {
 				rep.Errors = append(rep.Errors, fmt.Sprintf("rechecking %s: %v", entry.Path, err))
 				return
@@ -872,8 +896,8 @@ func gcLaneRoot(
 
 // recheckLane runs with the collection lock held through removal. A claim
 // either committed before this read or will wait for a later dispatch pass.
-func recheckLane(ctx context.Context, opts Options, dir string, entry Entry, hasWT bool) (string, error) {
-	fresh, err := readStoreSnapshot(ctx, opts.Store, nil, nil, entry.Name)
+func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Options, dir string, entry Entry, hasWT bool) (string, error) {
+	fresh, err := readStoreSnapshot(ctx, pending, opts.Store, nil, nil, entry.Name)
 	if err != nil {
 		return "", err
 	}
