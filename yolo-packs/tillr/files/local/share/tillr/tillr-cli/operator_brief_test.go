@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -439,11 +440,17 @@ remediation = "auto-item"
 
 	now := time.Now().UTC()
 	nowMS := now.UnixMilli()
-	here, err := presence.CurrentOwner()
-	if err != nil {
-		t.Fatalf("CurrentOwner: %v", err)
+	// Without Linux procfs the brief cannot verify a recorded owner as live.
+	owner := &presence.Owner{PID: 1234, Start: "1", Domain: "other-boot:pid"}
+	wantRunning, wantPID := false, 0
+	if runtime.GOOS == "linux" {
+		owner, err = presence.CurrentOwner()
+		if err != nil {
+			t.Fatalf("CurrentOwner: %v", err)
+		}
+		wantRunning, wantPID = true, owner.PID
 	}
-	ownerJSON, _ := json.Marshal(here)
+	ownerJSON, _ := json.Marshal(owner)
 
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		ddls := []string{
@@ -558,8 +565,8 @@ remediation = "auto-item"
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal populated brief: %v\n%s", err, stdout.String())
 	}
-	if !got.Loop.Running || got.Loop.PID != here.PID || !got.Loop.StoreHealthy {
-		t.Fatalf("unexpected loop: %+v (want running=true pid=%d)", got.Loop, here.PID)
+	if got.Loop.Running != wantRunning || got.Loop.PID != wantPID || !got.Loop.StoreHealthy {
+		t.Fatalf("unexpected loop: %+v (want running=%t pid=%d)", got.Loop, wantRunning, wantPID)
 	}
 	if got.Trunk.TipSHA != tipSHA || got.Trunk.GreenSHA != baseSHA || got.Trunk.CommitsUnproved != 1 {
 		t.Fatalf("unexpected trunk: %+v", got.Trunk)
