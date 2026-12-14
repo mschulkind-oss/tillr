@@ -65,6 +65,38 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	resultType := prefix + "TransitionResult"
 	handlersType := prefix + "Handlers"
 	stepFunc := prefix + "Step"
+	errorType := prefix + "ErrorClass"
+	if len(m.Errors) == 0 {
+		errorType = "string"
+	}
+
+	for _, tr := range m.Transitions {
+		if tr.OnError == "" {
+			continue
+		}
+		ev, ok := m.EventByName(tr.Event)
+		if !ok {
+			return nil, fmt.Errorf("on_error %q: unknown event %q", tr.OnError, tr.Event)
+		}
+		validField := false
+		for _, f := range ev.Input {
+			if f.Name == ev.ErrorField && f.Type == "string" {
+				validField = true
+			}
+		}
+		if !validField {
+			return nil, fmt.Errorf("on_error %q: event %q error_field %q must name a string input", tr.OnError, tr.Event, ev.ErrorField)
+		}
+		known := false
+		for _, e := range m.Errors {
+			if e.Name == tr.OnError {
+				known = true
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("unknown on_error class %q", tr.OnError)
+		}
+	}
 
 	var guards []methodDecl
 	seenGuard := make(map[string]bool)
@@ -81,6 +113,10 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		if tr.Effect != "" && !seenEffect[tr.Effect] {
 			seenEffect[tr.Effect] = true
 			effects = append(effects, methodDecl{Name: tr.Effect, EventName: tr.Event})
+		}
+		if tr.Bounded != nil && tr.Bounded.EscalateEffect != "" && !seenEffect[tr.Bounded.EscalateEffect] {
+			seenEffect[tr.Bounded.EscalateEffect] = true
+			effects = append(effects, methodDecl{Name: tr.Bounded.EscalateEffect, EventName: tr.Event})
 		}
 	}
 
@@ -133,6 +169,47 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		buf.WriteString("\treturn false\n")
 	}
 	buf.WriteString("}\n\n")
+
+	fmt.Fprintf(&buf, "func (s %s) IsHeld() bool {\n", stateType)
+	for _, st := range m.States {
+		if st.Held {
+			fmt.Fprintf(&buf, "if s == %s%s { return true }\n", stateType, pascalCase(st.Name))
+		}
+	}
+	buf.WriteString("return false\n}\n\n")
+	fmt.Fprintf(&buf, "func (s %s) HeldLocks() []string {\nswitch s {\n", stateType)
+	for _, st := range m.States {
+		if len(st.Locks) > 0 {
+			fmt.Fprintf(&buf, "case %s%s: return []string{", stateType, pascalCase(st.Name))
+			for _, lock := range st.Locks {
+				fmt.Fprintf(&buf, "%q,", lock)
+			}
+			buf.WriteString("}\n")
+		}
+	}
+	buf.WriteString("}\nreturn nil\n}\n\n")
+	if len(m.Errors) > 0 {
+		fmt.Fprintf(&buf, "type %s string\n\n", errorType)
+		buf.WriteString("const (\n")
+		for _, e := range m.Errors {
+			fmt.Fprintf(&buf, "%sError%s %s = %q\n", prefix, pascalCase(e.Name), errorType, strings.ReplaceAll(e.Name, "_", "-"))
+		}
+		buf.WriteString(")\n\n")
+		fmt.Fprintf(&buf, "func (e %s) IsNonRetryable() bool {\nswitch e {\n", errorType)
+		for _, e := range m.Errors {
+			if e.NonRetryable {
+				fmt.Fprintf(&buf, "case %sError%s: return true\n", prefix, pascalCase(e.Name))
+			}
+		}
+		buf.WriteString("}\nreturn false\n}\n\n")
+		fmt.Fprintf(&buf, "func (e %s) EscalateState() %s {\nswitch e {\n", errorType, stateType)
+		for _, e := range m.Errors {
+			if e.Escalate != "" {
+				fmt.Fprintf(&buf, "case %sError%s: return %s%s\n", prefix, pascalCase(e.Name), stateType, pascalCase(e.Escalate))
+			}
+		}
+		buf.WriteString("}\nreturn \"\"\n}\n\n")
+	}
 
 	// Event enum.
 	fmt.Fprintf(&buf, "// %s identifies a transition trigger.\n", eventType)
@@ -211,6 +288,8 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	buf.WriteString("\tEffect string\n")
 	buf.WriteString("\tActor  string\n")
 	buf.WriteString("\tOutput any\n")
+	buf.WriteString("\tEscalated bool\n")
+	fmt.Fprintf(&buf, "\tErrorClass %s\n", errorType)
 	buf.WriteString("}\n\n")
 
 	// Handlers interface.
@@ -284,7 +363,7 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 
 			usesInput := false
 			for _, tr := range trs {
-				if tr.Guard != "" || tr.Effect != "" {
+				if tr.Guard != "" || tr.Effect != "" || tr.OnError != "" || tr.Bounded != nil {
 					usesInput = true
 					break
 				}
@@ -296,15 +375,48 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 				fmt.Fprintf(&buf, "\t\t\tif _, err := %s(input); err != nil {\n\t\t\t\treturn %s{}, err\n\t\t\t}\n", inHelper, resultType)
 			}
 
+			ev, _ := m.EventByName(evName)
+			nonRetryable := make(map[string]bool)
+			for _, e := range m.Errors {
+				nonRetryable[e.Name] = e.NonRetryable
+			}
+			// Dispatch non-retryable errors ahead of every ordinary edge.
+			counterType := func(tr spec.Transition) string {
+				if tr.Bounded != nil {
+					for _, f := range ev.Input {
+						if f.Name == tr.Bounded.Counter && strings.HasPrefix(f.Type, "uint") {
+							return "uint64"
+						}
+					}
+				}
+				return "int64"
+			}
 			for _, tr := range trs {
+				if tr.OnError == "" || !nonRetryable[tr.OnError] {
+					continue
+				}
+				fmt.Fprintf(&buf, "\t\t\tif %s(in.%s) == %sError%s {\n", errorType, ev.ErrorField, prefix, pascalCase(tr.OnError))
+				writeTransitionBody(&buf, tr, "\t\t\t\t", resultType, stateType, prefix+"Error"+pascalCase(tr.OnError), counterType(tr))
+				buf.WriteString("\t\t\t}\n")
+			}
+			for _, tr := range trs {
+				if tr.OnError != "" && nonRetryable[tr.OnError] {
+					continue
+				}
+				if tr.OnError != "" {
+					fmt.Fprintf(&buf, "\t\t\tif %s(in.%s) == %sError%s {\n", errorType, ev.ErrorField, prefix, pascalCase(tr.OnError))
+				}
 				if tr.Guard != "" {
 					fmt.Fprintf(&buf, "\t\t\tif ok, err := h.%s(ctx, in); err != nil {\n", pascalCase(tr.Guard))
 					fmt.Fprintf(&buf, "\t\t\t\treturn %s{}, err\n", resultType)
 					buf.WriteString("\t\t\t} else if ok {\n")
-					writeTransitionBody(&buf, tr, "\t\t\t\t", resultType, stateType)
+					writeTransitionBody(&buf, tr, "\t\t\t\t", resultType, stateType, "", counterType(tr))
 					buf.WriteString("\t\t\t}\n")
 				} else {
-					writeTransitionBody(&buf, tr, "\t\t\t", resultType, stateType)
+					writeTransitionBody(&buf, tr, "\t\t\t", resultType, stateType, "", counterType(tr))
+				}
+				if tr.OnError != "" {
+					buf.WriteString("\t\t\t}\n")
 				}
 			}
 		}
@@ -321,15 +433,31 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	return formatted, nil
 }
 
-func writeTransitionBody(buf *bytes.Buffer, tr spec.Transition, indent, resultType, stateType string) {
+func writeTransitionBody(buf *bytes.Buffer, tr spec.Transition, indent, resultType, stateType, errorClass, counterType string) {
+	if tr.Bounded != nil {
+		b := tr.Bounded
+		fmt.Fprintf(buf, "%sif %s(in.%s) >= %d {\n", indent, counterType, b.Counter, b.Max)
+		if b.EscalateEffect != "" {
+			fmt.Fprintf(buf, "%sout, err := h.%s(ctx, in)\n%sif err != nil { return %s{}, err }\n", indent, pascalCase(b.EscalateEffect), indent, resultType)
+		}
+		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q, Escalated: true", indent, resultType, stateType, pascalCase(b.Escalate), tr.Guard, b.EscalateEffect, tr.Actor)
+		if b.EscalateEffect != "" {
+			buf.WriteString(", Output: out")
+		}
+		buf.WriteString("}, nil\n" + indent + "}\n")
+	}
+	extra := ""
+	if errorClass != "" {
+		extra = ", ErrorClass: " + errorClass
+	}
 	if tr.Effect != "" {
 		fmt.Fprintf(buf, "%sout, err := h.%s(ctx, in)\n", indent, pascalCase(tr.Effect))
 		fmt.Fprintf(buf, "%sif err != nil {\n%s\treturn %s{}, err\n%s}\n", indent, indent, resultType, indent)
-		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q, Output: out}, nil\n",
-			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
+		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q, Output: out%s}, nil\n",
+			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor, extra)
 	} else {
-		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q}, nil\n",
-			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor)
+		fmt.Fprintf(buf, "%sreturn %s{From: state, Event: event, To: %s%s, Guard: %q, Effect: %q, Actor: %q%s}, nil\n",
+			indent, resultType, stateType, pascalCase(tr.To), tr.Guard, tr.Effect, tr.Actor, extra)
 	}
 }
 

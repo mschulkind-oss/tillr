@@ -513,3 +513,157 @@ from captured on reject -> rejected
 		t.Fatal("expected error when using --prefix on storage-mode spec")
 	}
 }
+
+func TestGenerateGoLivenessRuntime(t *testing.T) {
+	m, err := spec.ParseString("liveness.sm", `
+machine candidate_landing
+error trunk_rewritten non_retryable escalate=held
+  code "ReasonTrunkRewritten"
+state ready initial
+state claimed wait owner=drain timeout=5m escalate=held locks=lane_lock
+state landed terminal
+state held terminal held
+event start
+  input { ID string }
+event resolve
+  input { LandReason string, RetryCount int }
+  output { Action string }
+  error_field LandReason
+subsystem landing
+  from ready on start -> claimed
+    actor drain
+  from claimed on resolve -> ready
+    guard Transient
+    bounded RetryCount max=3 escalate=held escalate_effect=HoldExhausted
+    actor drain
+  from claimed on resolve -> held
+    on_error trunk_rewritten
+    effect HoldRewrite
+    actor operator
+  from claimed on resolve -> landed
+    guard Landed
+    actor drain
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := GenerateGo(m, Options{Package: "router"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"go.mod":    "module example.com/router\n\ngo 1.24\n",
+		"router.go": string(generated),
+		"router_test.go": `package router
+import ("context"; "testing"; "errors")
+type handlers struct { calls int; fail bool }
+func (h *handlers) Transient(context.Context, ResolveInput)(bool,error){h.calls++; return true,nil}
+func (h *handlers) Landed(context.Context, ResolveInput)(bool,error){return true,nil}
+func (h *handlers) HoldRewrite(context.Context, ResolveInput)(ResolveOutput,error){return ResolveOutput{Action:"rewrite"},nil}
+func (h *handlers) HoldExhausted(context.Context, ResolveInput)(ResolveOutput,error){if h.fail {return ResolveOutput{},errors.New("failed")}; return ResolveOutput{Action:"exhausted"},nil}
+func TestRouter(t *testing.T) {
+ if !StateHeld.IsHeld() || StateClaimed.IsHeld() || !ErrorTrunkRewritten.IsNonRetryable() || ErrorTrunkRewritten.EscalateState()!=StateHeld {t.Fatal("metadata")}
+ locks:=StateClaimed.HeldLocks(); locks[0]="changed"; if StateClaimed.HeldLocks()[0]!="lane_lock" || StateHeld.HeldLocks()!=nil {t.Fatal("locks")}
+ h:=&handlers{}; ctx:=context.Background()
+ const ReasonTrunkRewritten = "trunk-rewritten"
+ r,e:=Step(ctx,StateClaimed,EventResolve,ResolveInput{LandReason:ReasonTrunkRewritten,RetryCount:3},h)
+ if e!=nil || r.To!=StateHeld || r.ErrorClass!=ErrorTrunkRewritten || r.Output.(ResolveOutput).Action!="rewrite" || h.calls!=0 {t.Fatalf("rewrite: %+v %v",r,e)}
+ r,e=Step(ctx,StateClaimed,EventResolve,ResolveInput{LandReason:"trunk_rewritten",RetryCount:2},h); if e!=nil || r.To!=StateReady || h.calls!=1 {t.Fatalf("underscore: %+v %v",r,e)}
+ r,e=Step(ctx,StateClaimed,EventResolve,ResolveInput{RetryCount:3},h)
+ if e!=nil || r.To!=StateHeld || !r.Escalated || r.Output.(ResolveOutput).Action!="exhausted" {t.Fatalf("bound: %+v %v",r,e)}
+ r,e=Step(ctx,StateClaimed,EventResolve,ResolveInput{RetryCount:2},h); if e!=nil || r.To!=StateReady || r.Escalated {t.Fatalf("retry: %+v %v",r,e)}
+ h.fail=true; _,e=Step(ctx,StateClaimed,EventResolve,ResolveInput{RetryCount:4},h); if e==nil {t.Fatal("missing effect error")}
+}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "test", "-timeout", "60s", "-run", "^TestRouter$", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated router: %v\n%s", err, out)
+	}
+}
+
+func TestGenerateGoLivenessEdgeCases(t *testing.T) {
+	const legacy = `
+machine example
+struct ErrorClass { Label string }
+state start initial
+state done terminal
+event finish
+subsystem work
+  from start on finish -> done
+    actor worker
+`
+	const narrow = `
+machine example
+state start initial
+state held terminal held
+event retry
+  input { RetryCount int32, Reason string }
+  error_field Reason
+error trunk_rewritten non_retryable escalate=held
+  code "reason"
+subsystem work
+  from start on retry -> start
+    guard Retry
+    bounded RetryCount max=2147483648 escalate=held
+    actor worker
+  from start on retry -> held
+    on_error trunk_rewritten
+    actor worker
+`
+	for _, tc := range []struct{ name, source, test string }{
+		{"legacy", legacy, `package router
+import ("context"; "testing")
+func TestProbe(t *testing.T) { var _ ErrorClass; _,err:=Step(context.Background(),StateStart,EventFinish,nil,nil); if err!=nil {t.Fatal(err)} }`},
+		{"narrow", narrow, `package router
+import ("context"; "testing")
+type handlers struct{}
+func (handlers) Retry(context.Context, RetryInput)(bool,error){return true,nil}
+func TestProbe(t *testing.T) {r,e:=Step(context.Background(),StateStart,EventRetry,RetryInput{RetryCount:2147483647},handlers{}); if e!=nil || r.To!=StateStart {t.Fatalf("%+v %v",r,e)} }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, e := spec.ParseString(tc.name+".sm", tc.source)
+			if e != nil {
+				t.Fatal(e)
+			}
+			generated, e := GenerateGo(m, Options{Package: "router"})
+			if e != nil {
+				t.Fatal(e)
+			}
+			dir := t.TempDir()
+			for name, data := range map[string]string{"go.mod": "module example.com/router\n\ngo 1.24\n", "router.go": string(generated), "router_test.go": tc.test} {
+				if e := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); e != nil {
+					t.Fatal(e)
+				}
+			}
+			cmd := exec.Command("go", "test", "-timeout", "60s", "-run", "^TestProbe$", ".")
+			cmd.Dir = dir
+			if out, e := cmd.CombinedOutput(); e != nil {
+				t.Fatalf("%v\n%s", e, out)
+			}
+		})
+	}
+	t.Run("missing binding", func(t *testing.T) {
+		m, e := spec.ParseString("missing.sm", strings.Replace(narrow, "error_field Reason", "error_field MissingReason", 1))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = GenerateGo(m, Options{Package: "router"}); e == nil {
+			t.Fatal("expected invalid error field rejection")
+		}
+	})
+	t.Run("duplicate selector", func(t *testing.T) {
+		m, e := spec.ParseString("duplicate.sm", narrow+"  from start on retry -> held\n    on_error trunk_rewritten\n    actor worker\n")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = GenerateGo(m, Options{Package: "router"}); e == nil || !strings.Contains(e.Error(), "duplicate on_error") {
+			t.Fatalf("expected duplicate selector rejection: %v", e)
+		}
+	})
+}

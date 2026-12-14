@@ -260,7 +260,15 @@ func CheckWithOptions(m *spec.Machine, opts Options) Result {
 			continue
 		}
 		seenGuard := make(map[string]bool, len(group))
+		seenError := make(map[string]bool, len(group))
 		for _, tr := range group {
+			if tr.OnError != "" {
+				if seenError[tr.OnError] {
+					add(tr.Line, RuleIntegrity, "duplicate on_error %q on transitions for (%q, %q)", tr.OnError, pk.from, pk.event)
+				}
+				seenError[tr.OnError] = true
+				continue
+			}
 			if tr.Guard == "" {
 				add(tr.Line, RuleIntegrity, "ambiguous transition (%q, %q) requires a guard when multiple edges share the same state and event", pk.from, pk.event)
 				continue
