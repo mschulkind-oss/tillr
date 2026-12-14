@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -992,6 +993,40 @@ func appendStarted(ctx context.Context, storePath, parent string, payload Starte
 	})
 }
 
+// currentRun checks the same split wait as Advance, under the settlement write lock.
+func currentRun(tx *store.Tx, started StartedPayload) (bool, error) {
+	var waiting bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE item_id=? AND state=? AND json_valid(waiting_on) AND json_extract(waiting_on, '$.source')=?)`, started.ItemID, drainmodel.StateBlocked, item.SplitWaitSource).Scan(&waiting); err != nil || !waiting {
+		return false, err
+	}
+	st, err := ReadState(tx.Reader(), started.ItemID)
+	if err != nil {
+		return false, err
+	}
+	return st.StatementHash == started.StatementHash && st.Held == nil && st.Started != nil && st.Started.RunID == started.RunID && st.Started.Kind == started.Kind, nil
+}
+
+// appendSettlement deduplicates by active run, not by parent. ReadState retires
+// the start when it sees a finding, refusal or hold for that run.
+func appendSettlement(ctx context.Context, s *store.Store, started StartedPayload, kind string, payload any, at time.Time) (bool, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return false, err
+	}
+	var appended bool
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		appended = false
+		current, err := currentRun(tx, started)
+		if err != nil || !current {
+			return err
+		}
+		_, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
+		appended = err == nil
+		return err
+	})
+	return appended && err == nil, err
+}
+
 func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, stmtHash string) (bool, error) {
 	sel, ok := env.SelectSeats("review")
 	if !ok || len(sel.Backends) == 0 {
@@ -1367,15 +1402,9 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		}
 		out, _ := stepRes.Output.(candland.SettleSplitExtendOutput)
 		if stepRes.To == candland.StateSplitExtendRefused {
-			if err := storelog.AppendJudgment(ctx, env.Store, RefusedKind, "item", parent, RefusedPayload{
-				ItemID:        parent,
-				RunID:         runID,
-				StatementHash: st.StatementHash,
-				Reason:        reason,
-			}, env.Now().UTC()); err != nil {
-				return false, err
-			}
-			return true, nil
+			return appendSettlement(ctx, s, started, RefusedKind, RefusedPayload{
+				ItemID: parent, RunID: runID, StatementHash: st.StatementHash, Reason: reason,
+			}, env.Now().UTC())
 		}
 		mover := out.HeldMover
 		if moverOverride != "" {
