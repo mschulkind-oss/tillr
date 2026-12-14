@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
@@ -1170,6 +1171,24 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 	return nil
 }
 
+// Independent GC can unlink the stage lock with the whole lane directory.
+// Hold the stable collection stripe until cleanup releases the stage lock.
+func (l *Loop) tryLockItemCollection(lane string) (func(), bool, error) {
+	unlockCollect, acquired, err := lanelock.TryCollect(l.cfg.LaneRoot, lane)
+	if err != nil || !acquired {
+		return nil, false, err
+	}
+	unlockStage, acquired, err := stagelaunch.AcquireStageLock(l.lanePath(lane))
+	if err != nil || !acquired {
+		unlockCollect()
+		return nil, false, err
+	}
+	return func() {
+		unlockStage()
+		unlockCollect()
+	}, true, nil
+}
+
 func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, epochBefore int) {
 	if c.itemState == StateLanded {
 		proven, err := l.landingProven(ctx, c.trunkAfter)
@@ -1183,11 +1202,11 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		}
 	}
 	itemDir := l.laneDirPath(c.lane)
-	unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(c.lane))
+	unlock, acquired, lockErr := l.tryLockItemCollection(c.lane)
 	if lockErr != nil || !acquired {
 		return
 	}
-	defer unlockStage()
+	defer unlock()
 	if inUse, err := l.isItemLaneInUseNow(ctx, c.lane, c.itemID); err != nil || inUse {
 		return
 	}

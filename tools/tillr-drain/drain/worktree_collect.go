@@ -1041,8 +1041,7 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 	if _, err := os.Stat(itemDir); os.IsNotExist(err) {
 		return false
 	}
-	// Serialize per directory with Step 1 staging via <worktree>.stage.lock.
-	unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(c.laneID))
+	unlock, acquired, lockErr := l.tryLockItemCollection(c.laneID)
 	if lockErr != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, l.lanePath(c.laneID), lockErr)
 		return false
@@ -1050,7 +1049,7 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 	if !acquired {
 		return false
 	}
-	defer unlockStage()
+	defer unlock()
 
 	// Re-check liveness after acquiring the stage lock so a run staged or
 	// started after the initial scan is never collected out from under it.

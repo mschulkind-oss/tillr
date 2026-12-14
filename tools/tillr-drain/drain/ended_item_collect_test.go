@@ -1158,3 +1158,89 @@ func TestDirGCRechecksReopenedParentAndDirtyCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestBackgroundCollectionExcludesWholeLaneGC(t *testing.T) {
+	for _, collector := range []string{"ended", "idle"} {
+		t.Run(collector, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a", "item-b")
+			l.cfg.ItemWorktrees = true
+			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: "../../tillr-run/backends/brief-template.md", Now: l.cfg.Now}
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			for _, id := range []string{"item-a", "item-b"} {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := item.Close(ctx, tx, id, "done", "owner", l.cfg.Now())
+					return err
+				})
+				runGit(t, f.root, "worktree", "add", "--detach", l.lanePath(id), base)
+			}
+			wt := l.lanePath("item-a")
+			dispatch := func() bool {
+				plan := mustPlan(t, l)[0]
+				if plan.decision.LaneID != "item-a" {
+					t.Fatalf("expected dispatch for reopened item, got lane %q", plan.decision.LaneID)
+				}
+				ok, work, err := l.applyPlan(ctx, plan, base, l.cfg.Now())
+				if err != nil || ok != (work != nil) {
+					t.Fatalf("applyPlan: ok=%v work=%+v err=%v", ok, work, err)
+				}
+				if !ok {
+					return false
+				}
+				ready, cancelled, err := l.stageAssignedRun(ctx, work.Decision, work.BaseSHA, l.cfg.Now(), &LoopResult{})
+				if err != nil || cancelled || ready == nil {
+					t.Fatalf("stageAssignedRun: ready=%v cancelled=%v err=%v", ready != nil, cancelled, err)
+				}
+				if head := runGit(t, wt, "rev-parse", "HEAD"); head != base {
+					t.Fatalf("staged %s, want %s", head, base)
+				}
+				return true
+			}
+			// The collector has checked ownership and pinned HEAD, but hasn't
+			// removed the checkout. Run independent GC before reopening the item.
+			var attempted, staged bool
+			l.cfg.RemoveEndedDir = func(path string) error {
+				if path != wt {
+					return os.RemoveAll(path)
+				}
+				attempted = true
+				rep, err := dirgc.Run(ctx, dirgc.Options{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, RetainAgeSet: true, Now: time.Now().Add(time.Hour)})
+				if err != nil || len(rep.Errors) != 0 {
+					t.Fatalf("dirgc: err=%v report=%+v", err, rep)
+				}
+				busy := slices.ContainsFunc(rep.Skipped, func(e dirgc.Entry) bool {
+					return e.Name == "item-a" && e.Reason == "lane-busy"
+				})
+				if !busy || len(rep.PrunedLanes) != 1 || rep.PrunedLanes[0].Name != "item-b" {
+					t.Errorf("expected GC to skip only the busy lane and remove its sibling: %+v", rep)
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := item.Reopen(ctx, tx, "item-a", "work remains", "owner", l.cfg.Now())
+					return err
+				})
+				staged = dispatch()
+				return nil
+			}
+			if collector == "ended" {
+				l.collectEndedItemDir(ctx, endedLaneCandidate{lane: "item-a", itemID: "item-a", itemState: "closed"}, 0)
+			} else {
+				l.collectOneIdleWorktree(ctx, idleWorktreeCandidate{laneID: "item-a", itemID: "item-a", itemState: "closed"})
+			}
+			if !attempted {
+				t.Fatal("collector did not reach worktree removal")
+			}
+			if staged {
+				if _, err := os.Stat(wt); err != nil {
+					t.Fatalf("collector lost newly staged checkout: %v", err)
+				}
+				t.Fatal("dispatch should defer while collection holds the lane")
+			}
+			if _, err := os.Stat(wt); !os.IsNotExist(err) {
+				t.Fatalf("old worktree not collected: %v", err)
+			}
+			if !dispatch() {
+				t.Fatal("next pass did not stage the reopened item at base")
+			}
+		})
+	}
+}
