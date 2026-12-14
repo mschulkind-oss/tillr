@@ -634,26 +634,39 @@ exit 0
 	})
 
 	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
-		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+		// Rebase replays the first commit, which conflicts with the trunk edit.
+		// The second restores the first line and changes only the last one.
+		const conflictAdapter = `set -e
+` + counting + committingAdapterBody + `printf 'base\nunchanged\n%s\n' "$TILLR_RUN_ID" > candidate.txt
+git commit -qam "limit the worker edit to the last line"
+printf 'RESULT: done\n'
+`
+		f := newLoopFixture(t, stub(t, "adapter", conflictAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
 		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
-		writeFile(t, filepath.Join(f.root, "candidate.txt"), "base\n")
+		writeFile(t, filepath.Join(f.root, "candidate.txt"), "base\nunchanged\noriginal\n")
 		git(t, f.root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json", "candidate.txt")
 		git(t, f.root, "commit", "-qm", "base with unit, lint, candidate.txt")
 		base := git(t, f.root, "rev-parse", "main")
 
 		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
-		writeFile(t, filepath.Join(f.root, "candidate.txt"), "trunk edit\n")
+		writeFile(t, filepath.Join(f.root, "candidate.txt"), "trunk edit\nunchanged\noriginal\n")
 		git(t, f.root, "add", "candidate.txt")
 		git(t, f.root, "commit", "-qm", "remove unit and edit candidate.txt")
 		tip := git(t, f.root, "rev-parse", "main")
 
 		git(t, f.root, "update-ref", "refs/heads/main", base)
-		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+		// The active gate checks the squash when it notices the trunk move.
+		// A squash conflict would send the item to conflict repair before D-GP18.
+		headFile := filepath.Join(scratch(t, "mixed-tip"), "head")
+		gateWithTrunkMove := `if [ ! -f "` + headFile + `" ]; then
+  git rev-parse HEAD > "` + headFile + `"
+  git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+fi
 ` + mixedFailingGateBody
 		steps := &trunkSteps{
 			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
@@ -689,6 +702,11 @@ exit 0
 		if session == nil || session["base_sha"] != base {
 			t.Fatalf("worker_session.base_sha = %v, want %s (lane should stay on base)", session, base)
 		}
+		head, err := os.ReadFile(headFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		git(t, f.root, "merge-tree", "--write-tree", "--merge-base="+base, tip, strings.TrimSpace(string(head)))
 	})
 }
 
