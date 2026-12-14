@@ -1,0 +1,26 @@
+{
+  "definition": "pair-check",
+  "version": 1,
+  "states": ["queued", "blocked", "closed", "compared", "inconclusive"],
+  "ready": "queued",
+  "blocked": "blocked",
+  "closed": "closed",
+  "finished": ["compared", "inconclusive", "closed"],
+  "transitions": [
+    {"from": "queued", "to": "blocked"},
+    {"from": "queued", "to": "compared"},
+    {"from": "queued", "to": "inconclusive"},
+    {"from": "queued", "to": "closed"},
+    {"from": "blocked", "to": "queued"},
+    {"from": "blocked", "to": "closed"},
+    {"from": "closed", "to": "queued"}
+  ],
+  "prerequisites": [],
+  "completes": "hook",
+  "retention": "keep",
+  "brief_template": "brief.md",
+  "default_criteria": [
+    {"criterion_id": "c1", "text": "Both arm receipts exist and agree", "claim_class": "verification-only"}
+  ],
+  "hooks": {"argv": ["pair-check"], "names": ["complete-item"]}
+}

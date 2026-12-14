@@ -1,0 +1,9 @@
+{
+  "name": "pair",
+  "version": 1,
+  "stages": [
+    {"id": "left", "kind": "command", "command_ref": "left", "access": "read_only"},
+    {"id": "right", "kind": "command", "command_ref": "right", "access": "read_only"}
+  ],
+  "edges": [{"from_node": "left", "to_node": "right"}]
+}

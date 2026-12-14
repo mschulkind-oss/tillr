@@ -1,0 +1,172 @@
+// Command pair-check is an offline consumer. Its hook, not Core, judges receipts.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+type receipt struct {
+	Item, Node, Run string
+	Values          []int
+	Sum             int
+}
+
+var inputs = map[string][]int{"left": {1, 4}, "right": {2, 3}}
+
+func check(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func write(path string, value any) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	check(err)
+	check(json.NewEncoder(f).Encode(value))
+	check(f.Close())
+}
+
+func main() {
+	switch os.Args[1] {
+	case "describe":
+		fmt.Println(`{"hooks":{"complete-item":["--item","--run","--store","--root","--artifact-dir"]}}`)
+	case "left", "right":
+		node := os.Getenv("TILLR_NODE_ID")
+		out := os.Getenv("TILLR_OUTPUTS_DIR")
+		if node != os.Args[1] || out == "" {
+			log.Fatal("wrong command environment")
+		}
+		check(os.MkdirAll(out, 0700))
+		values := inputs[node]
+		r := receipt{os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"), values, values[0] + values[1]}
+		write(filepath.Join(out, "execution.json"), r)
+		if r.Item != "pair-missing" || node != "right" {
+			write(filepath.Join(out, "receipt.json"), r)
+		}
+	case "complete-item":
+		complete()
+	default:
+		log.Fatal("unknown operation")
+	}
+}
+
+func tillr(args ...string) []byte {
+	cmd := exec.Command("tillr", args...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	check(err)
+	return out
+}
+
+// The hook receives only the last run. Join it to its own attempt before
+// reading either arm, so earlier attempts cannot supply missing evidence.
+func selectReceipts(store, item, run, dir string) []receipt {
+	export := filepath.Join(dir, "events.json")
+	tillr("store", "events", "--store", store, "--since", "0", "--output", export)
+	raw, err := os.ReadFile(export)
+	check(err)
+	type allocation struct {
+		Item    string `json:"item_id"`
+		Run     string `json:"run_id"`
+		Node    string
+		Attempt int
+	}
+	var events []struct {
+		Kind    string
+		Payload allocation
+	}
+	check(json.Unmarshal(raw, &events))
+	var allocations []allocation
+	for _, e := range events {
+		if e.Kind == "run.allocate" && e.Payload.Item == item {
+			allocations = append(allocations, e.Payload)
+		}
+	}
+	if len(allocations) == 0 || allocations[len(allocations)-1].Run != run {
+		log.Fatal("not the last allocation")
+	}
+	attempt := allocations[len(allocations)-1].Attempt
+	pair := slices.DeleteFunc(allocations, func(a allocation) bool { return a.Attempt != attempt })
+	if attempt == 0 || len(pair) != 2 || pair[0].Node != "left" || pair[1].Node != "right" {
+		log.Fatal("expected left then right")
+	}
+
+	var receipts []receipt
+	for _, a := range pair {
+		var status struct {
+			Payload struct {
+				Run struct {
+					allocation
+					State, Backend string
+					Exit           *int `json:"exit_code"`
+				}
+			}
+		}
+		check(json.Unmarshal(tillr("run", "status", "--store", store, "--run", a.Run), &status))
+		r := status.Payload.Run
+		if r.Item != item || r.Node != a.Node || r.Run != a.Run ||
+			r.State != "exited" || r.Backend != "command" || r.Exit == nil || *r.Exit != 0 {
+			log.Fatalf("unsuccessful run: %+v", r)
+		}
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(store), "loop", a.Run, "artifacts", "receipt.json"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		check(err)
+		var got receipt
+		check(json.Unmarshal(data, &got))
+		values := inputs[a.Node]
+		if got.Item == item && got.Node == a.Node && got.Run == a.Run && slices.Equal(got.Values, values) && got.Sum == values[0]+values[1] {
+			receipts = append(receipts, got)
+		}
+	}
+	return receipts
+}
+
+func complete() {
+	var item, run, store, root string
+	flag.StringVar(&item, "item", "", "")
+	flag.StringVar(&run, "run", "", "")
+	flag.StringVar(&store, "store", "", "")
+	flag.StringVar(&root, "root", "", "")
+	flag.String("artifact-dir", "", "")
+	check(flag.CommandLine.Parse(os.Args[2:]))
+	dir := filepath.Join(root, ".tillr", item)
+	check(os.MkdirAll(dir, 0700))
+	receipts := selectReceipts(store, item, run, dir)
+	state, verdict, reason := "inconclusive", "not-done", "Missing or mismatched receipt"
+	if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
+		state, verdict, reason = "compared", "done", "Both sums agree"
+		write(filepath.Join(dir, "comparison.json"), receipts)
+	}
+
+	evidence := "doc:.tillr/" + item + "/decision.json"
+	write(filepath.Join(dir, "decision.json"), map[string]any{"state": state, "receipts": receipts})
+	var shown struct {
+		Payload struct{ Criteria []struct{ Text string } }
+	}
+	check(json.Unmarshal(tillr("item", "show", "--store", store, "--item", item), &shown))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	path := filepath.Join(dir, "verdict.json")
+	write(path, map[string]any{
+		"record_version": 1, "kind": "item.verdict", "id": run + "-c1", "created_at": now,
+		"producer": map[string]string{"system": "tillr", "utility": "pair-check", "version": "0.1.0"},
+		"payload": map[string]any{
+			"item_id": item, "criterion_id": "c1", "claim_class": "verification-only",
+			"criterion_hash": fmt.Sprintf("%x", sha256.Sum256([]byte(shown.Payload.Criteria[0].Text))),
+			"actor_kind":     "mechanical", "actor": "pair-check",
+			"verdict": verdict, "reason": reason, "evidence": []string{evidence},
+		},
+	})
+	tillr("item", "verdict", "record", "--store", store, "--input", path, "--now", now)
+	check(json.NewEncoder(os.Stdout).Encode(map[string]string{"state": state, "reason": reason, "resolves_via": evidence}))
+}
