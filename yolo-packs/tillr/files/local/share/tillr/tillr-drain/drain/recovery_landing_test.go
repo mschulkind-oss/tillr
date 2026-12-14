@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -142,7 +141,7 @@ type maintenanceOverlapSteps struct {
 	f           refusalLoopFixture
 	markerReady chan struct{}
 	releaseLand chan struct{}
-	onSync      func()
+	loop        *Loop
 }
 
 func (s *maintenanceOverlapSteps) Land(_ context.Context, c Candidate) (LandOutcome, error) {
@@ -169,9 +168,9 @@ func (s *maintenanceOverlapSteps) ItemState(_ context.Context, itemID, _, state 
 }
 
 func (s *maintenanceOverlapSteps) Sync(ctx context.Context) (SyncOutcome, error) {
-	if s.onSync != nil {
-		s.onSync()
-	}
+	// Sync can enter only after Land releases the settlement lock. Wait for
+	// the examination to queue its completion before the maintenance drain.
+	s.loop.examinations.Wait()
 	return s.terminalSteps.Sync(ctx)
 }
 
@@ -180,24 +179,14 @@ func TestDrainedPassSweepsLandedMarkerCompletedDuringMaintenance(t *testing.T) {
 	p := newPendingTerminalFixture(t, true, "")
 	markerReady := make(chan struct{})
 	releaseLand := make(chan struct{})
-	var l *Loop
-	var once sync.Once
 	steps := &maintenanceOverlapSteps{
 		t:           t,
 		f:           p.f,
 		markerReady: markerReady,
 		releaseLand: releaseLand,
-		onSync: func() {
-			once.Do(func() {
-				// Release the landing after Pass 2's top-of-pass ref sweep has
-				// already run, then wait for the examination goroutine to queue
-				// its completion before Pass 2's post-maintenance drain.
-				close(releaseLand)
-				l.examinations.Wait()
-			})
-		},
 	}
-	l = p.replacement(t, steps)
+	l := p.replacement(t, steps)
+	steps.loop = l
 	l.syncedSHA = p.base
 	var result LoopResult
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
@@ -208,12 +197,28 @@ func TestDrainedPassSweepsLandedMarkerCompletedDuringMaintenance(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("examination did not reach landing")
 	}
-	stop := ""
-	for passes := 0; stop == ""; passes++ {
+	// Pass 2 starts trunk proof after the ref sweep. Release Land then,
+	// before sync needs the settlement lock held by the landing.
+	beforeProof := l.actors.TrunkProof.Runs.Load()
+	passDone := make(chan struct{})
+	var stop string
+	var err error
+	go func() {
+		defer close(passDone)
+		stop, err = l.pass(ctx, &result)
+	}()
+	waitForCondition(t, "pass 2 trunk proof", func() bool {
+		return l.actors.TrunkProof.Runs.Load() > beforeProof
+	})
+	close(releaseLand)
+	<-passDone
+	if err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	for passes := 1; stop == ""; passes++ {
 		if passes > 5 {
 			t.Fatalf("loop did not drain after %d passes", passes)
 		}
-		var err error
 		stop, err = l.pass(ctx, &result)
 		if err != nil {
 			t.Fatalf("pass %d: %v", passes+2, err)
