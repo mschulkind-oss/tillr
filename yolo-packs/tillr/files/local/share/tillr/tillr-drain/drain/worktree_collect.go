@@ -1722,6 +1722,9 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		return
 	}
 	activeLanes, activeRuns := l.inFlightLanesAndRuns()
+	for _, lane := range l.heldChildrenLanes() {
+		activeLanes[lane] = true
+	}
 
 	rep, err := dirgc.Run(ctx, dirgc.Options{
 		Root:            l.cfg.Root,
@@ -1731,6 +1734,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		Now:             now,
 		ActiveLanes:     activeLanes,
 		ActiveRuns:      activeRuns,
+		HasLiveProcess:  l.liveChildProcessChecker(),
 	})
 	if err != nil {
 		l.reportf("loop: periodic .tillr gc failed: %v\n", err)

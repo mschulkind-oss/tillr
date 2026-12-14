@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -84,6 +86,106 @@ func stageFixtureItemDir(t *testing.T, f refusalLoopFixture, itemID, runID strin
 		return nil
 	})
 	return itemDir, worktree, scratchDir, durableDir, head
+}
+
+func TestRunWorktreeCollectionKeepsEndedItemDirUntilMarkedChildExits(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	const itemID, runID = "item-child", "run-item-child-a1-n1"
+	itemDir, worktree, scratch, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+	const sibling = "item-child-other"
+	siblingDir, _, _, _, _ := stageFixtureItemDir(t, f, sibling, "run-item-child-other-a1-n1")
+	// Let GC remove both item directories once their contents are gone.
+	for _, dir := range []string{itemDir, siblingDir} {
+		if err := os.Remove(filepath.Join(dir, FenceFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	l.cfg.Now = func() time.Time { return now }
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, id := range []string{itemID, sibling} {
+			if _, err := item.Close(ctx, tx, id, "done", "owner", now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	// Exercise periodic retention as well as the immediate ended-item sweep.
+	old := now.Add(-2 * dirgc.DefaultRetainAge)
+	if err := os.Chtimes(scratch, old, old); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sh", "-c", `printf ready; read -r release || exit 0`)
+	child.Dir = scratch
+	child.Env = []string{"TILLR_RUN_ID=" + runID, "TILLR_LOOP_STORE=" + f.storePath}
+	release, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if child.ProcessState == nil {
+			_ = release.Close()
+			_ = child.Wait()
+		}
+	})
+	var buf [5]byte
+	if _, err := io.ReadFull(ready, buf[:]); err != nil || string(buf[:]) != "ready" {
+		t.Fatalf("child readiness = %q, err = %v", buf, err)
+	}
+
+	// Background GC can run before the pass records the hold, or after it.
+	checkProtected := func() {
+		t.Helper()
+		l.runWorktreeCollection(ctx)
+		for _, path := range []string{filepath.Join(worktree, itemID+".txt"), filepath.Join(scratch, "build.out")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("GC removed a live child's files: %v\n%s", err, reports)
+			}
+		}
+		now = now.Add(dirgc.DefaultPeriodicInterval)
+	}
+	checkProtected()
+	if _, err := os.Stat(siblingDir); !os.IsNotExist(err) {
+		t.Fatalf("expected GC to remove idle sibling, stat err = %v\n%s", err, reports)
+	}
+	if err := l.recheckLaneChildren(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !l.hasLaneCondition(itemID, ReasonLaneChildren) {
+		t.Fatal("marked child did not hold the ended item lane")
+	}
+	checkProtected()
+	if err := release.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	// Until the pass clears the hold, periodic GC must still respect it.
+	l.runPeriodicDirGC(ctx)
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("GC removed held worktree before recheck: %v\n%s", err, reports)
+	}
+	if err := l.recheckLaneChildren(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.hasLaneCondition(itemID, ReasonLaneChildren) {
+		t.Fatal("child hold remained after exit")
+	}
+	l.runWorktreeCollection(ctx)
+	if _, err := os.Stat(itemDir); !os.IsNotExist(err) {
+		t.Fatalf("expected GC to remove %s after exit, stat err = %v\n%s", itemDir, err, reports)
+	}
 }
 
 func TestCollectEndedItemDirRemovesWorktreeScratchAndIdleLaneRow(t *testing.T) {

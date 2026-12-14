@@ -233,6 +233,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		Root:              root,
 		LaneRoot:          opts.LaneRoot,
 		ActiveRuns:        snap.activeRuns,
+		HasLiveProcess:    opts.HasLiveProcess,
 		RetainAge:         retainAge,
 		MaxRunsPerLane:    opts.MaxLaneScratchRuns,
 		MaxRunsPerLaneSet: opts.MaxLaneScratchRunsSet,
@@ -689,6 +690,11 @@ func gcLaneRoot(
 		}
 		if snap.activeLanes[name] {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-lane"})
+			continue
+		}
+
+		if opts.HasLiveProcess != nil && opts.HasLiveProcess(fullPath) {
+			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "live-process"})
 			continue
 		}
 
