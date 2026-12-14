@@ -59,12 +59,8 @@ func (s *rejudgeRestartSteps) Run(ctx context.Context, req run.Request) (run.Rec
 			}
 			s.mu.Lock()
 			s.rejudgeRunID = req.RunID
-			ch := s.rejudgeStarted
-			s.rejudgeStarted = nil
 			s.mu.Unlock()
-			if ch != nil {
-				close(ch)
-			}
+			close(s.rejudgeStarted)
 			<-ctx.Done()
 			return run.Record{}, "", ctx.Err()
 		}
@@ -168,16 +164,23 @@ startExamination:
 		}
 		clearSavedJudgeReceiptRaw(t, f.root, "run-item-a-a1-n3")
 	}
+	// Capture the signal before examination can start, then check that it remains
+	// available even when the re-judgment goroutine wins the scheduling race.
+	rejudgeStarted := steps.rejudgeStarted
 	// This pass claims ActionJudge and launches examination in a goroutine; do not
 	// call drainOwned yet because the re-judgment run blocks until restart.
 	if _, err := l.pass(ctx, result); err != nil {
 		t.Fatalf("examination pass: %v\n%s", err, report.String())
 	}
-	awaitRestartTest(t, steps.rejudgeStarted, "pre-gate rebase re-judgment start")
+	awaitRestartTest(t, rejudgeStarted, "pre-gate rebase re-judgment start")
 
 	steps.mu.Lock()
 	rejudgeRunID := steps.rejudgeRunID
+	signal := steps.rejudgeStarted
 	steps.mu.Unlock()
+	if signal != rejudgeStarted {
+		t.Fatal("re-judgment start signal changed after it was closed")
+	}
 	if !strings.HasSuffix(rejudgeRunID, "-fresh") {
 		t.Fatalf("rejudgeRunID = %q, want -fresh suffix\n%s", rejudgeRunID, report.String())
 	}
