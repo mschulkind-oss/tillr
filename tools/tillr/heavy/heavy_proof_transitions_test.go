@@ -2,6 +2,7 @@ package heavy
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -137,6 +138,32 @@ func TestHeavyProofStatemapTrunkProofLifecycle(t *testing.T) {
 	}
 	if out := tr.Output.(ProjectStatusOutput); out.Result != "running" || out.Detail != "proving 0123456789ab" {
 		t.Fatalf("project_status running output = %+v", out)
+	}
+}
+
+func TestBeginProofRequiresUnjudgedAttempt(t *testing.T) {
+	ctx := context.Background()
+	eligible := BeginProofInput{CadenceDue: true}
+	for _, tc := range []struct {
+		prior State
+		in    BeginProofInput
+		want  State
+	}{
+		{StateGreen, eligible, StateRunning},
+		{StateGreen, BeginProofInput{TipEqualsBase: true, CadenceDue: true}, StateUnjudged},
+		{StateRed, eligible, StateRunning},
+		{StateRed, BeginProofInput{ReusedRed: true}, StateRed},
+		{StateUnknown, eligible, StateRunning},
+		{StateSuperseded, eligible, StateRunning},
+		{StateFaulted, eligible, StateRunning},
+	} {
+		if _, err := Step(ctx, tc.prior, EventBeginProof, tc.in, DefaultHandlers{}); !errors.Is(err, ErrUndeclaredTransition) {
+			t.Errorf("begin from %s with %+v: got %v, want undeclared transition", tc.prior, tc.in, err)
+		}
+		tr, err := Step(ctx, StateUnjudged, EventBeginProof, tc.in, DefaultHandlers{})
+		if err != nil || tr.To != tc.want {
+			t.Errorf("fresh attempt after %s with %+v: got %s, %v; want %s", tc.prior, tc.in, tr.To, err, tc.want)
+		}
 	}
 }
 

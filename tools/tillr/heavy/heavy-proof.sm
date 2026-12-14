@@ -8,7 +8,7 @@ machine heavy_proof
     compile-time checked Go Handlers/Step router.
 
 state unjudged initial
-  rationale: No completed trunk proof verdict exists for the current tip.
+  rationale: This attempt has not yet started or reused a verdict.
 
 state running wait owner=drain timeout=30m escalate=faulted
   rationale: A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip.
@@ -102,7 +102,10 @@ subsystem trunk_proof_lifecycle
   rationale:
     Coordinates trunk proof admission, lock/cleanup checks, in-flight execution,
     supersession on tip movement, and status projection in heavy-running.json and
-    heavy.json.
+    heavy.json. Each iteration of HeavyRunner.RunAttempt begins at unjudged,
+    even after supersession or a change of tip. The runner may reuse a prior
+    red verdict or defer at an already green tip, but never starts a new
+    attempt from the previous verdict.
 
   from unjudged on begin_proof -> running
     guard   CanStartProof
@@ -131,55 +134,6 @@ subsystem trunk_proof_lifecycle
     actor   drain
     witness "proof_deferred_lock_or_cadence"
     code    "(Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from green on begin_proof -> running
-    guard   CanStartProof
-    effect  StartProofAttempt
-    actor   drain
-    witness "new_tip_proof_started"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
-
-  from green on begin_proof -> green
-    guard   ShouldDeferProofStart
-    effect  DeferProofStart
-    actor   drain
-    witness "proof_deferred_at_green"
-    code    "(Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from red on begin_proof -> running
-    guard   CanStartProof
-    effect  StartProofAttempt
-    actor   drain
-    witness "red_retry_proof_started"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
-
-  from red on begin_proof -> red
-    guard   ShouldReuseCompletedRed
-    effect  ReuseCompletedRed
-    actor   drain
-    witness "completed_red_reused"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
-
-  from unknown on begin_proof -> running
-    guard   CanStartProof
-    effect  StartProofAttempt
-    actor   drain
-    witness "unknown_retry_proof_started"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
-
-  from superseded on begin_proof -> running
-    guard   CanStartProof
-    effect  StartProofAttempt
-    actor   drain
-    witness "superseded_next_tip_started"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
-
-  from faulted on begin_proof -> running
-    guard   CanStartProof
-    effect  StartProofAttempt
-    actor   drain
-    witness "faulted_retry_proof_started"
-    code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
 
   from running on finish_proof -> green
     guard   IsProofRunGreen

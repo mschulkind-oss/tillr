@@ -19,13 +19,6 @@ stateDiagram-v2
     unjudged --> faulted: begin_proof [HasUnconfirmedCleanup] / witness: cleanup_unconfirmed_recorded
     unjudged --> red: begin_proof [ShouldReuseCompletedRed] / witness: completed_red_reused
     unjudged --> unjudged: begin_proof [ShouldDeferProofStart] / witness: proof_deferred_lock_or_cadence
-    green --> running: begin_proof [CanStartProof] / witness: new_tip_proof_started
-    green --> green: begin_proof [ShouldDeferProofStart] / witness: proof_deferred_at_green
-    red --> running: begin_proof [CanStartProof] / witness: red_retry_proof_started
-    red --> red: begin_proof [ShouldReuseCompletedRed] / witness: completed_red_reused
-    unknown --> running: begin_proof [CanStartProof] / witness: unknown_retry_proof_started
-    superseded --> running: begin_proof [CanStartProof] / witness: superseded_next_tip_started
-    faulted --> running: begin_proof [CanStartProof] / witness: faulted_retry_proof_started
     running --> green: finish_proof [IsProofRunGreen] / witness: proof_verdict_green
     running --> red: finish_proof [IsProofRunRed] / witness: proof_verdict_red
     running --> superseded: finish_proof [IsProofRunSuperseded] / witness: proof_cancelled_superseded
@@ -104,7 +97,7 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `unjudged` | initial | — | — | No completed trunk proof verdict exists for the current tip. |
+| `unjudged` | initial | — | — | This attempt has not yet started or reused a verdict. |
 | `running` | wait | drain | `30m` -> `faulted` | A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip. |
 | `green` | normal | — | — | The trunk proof run passed at the judged tip. |
 | `red` | normal | — | — | The trunk proof run failed on one or more required checks at the judged tip. |
@@ -128,7 +121,10 @@ stateDiagram-v2
 
 Coordinates trunk proof admission, lock/cleanup checks, in-flight execution,
 supersession on tip movement, and status projection in heavy-running.json and
-heavy.json.
+heavy.json. Each iteration of HeavyRunner.RunAttempt begins at unjudged,
+even after supersession or a change of tip. The runner may reuse a prior
+red verdict or defer at an already green tip, but never starts a new
+attempt from the previous verdict.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -136,13 +132,6 @@ heavy.json.
 | `unjudged` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `HasUnconfirmedCleanup` | `cleanup_unconfirmed_recorded` | `RecordCleanupFault` -> `{Proceed, Result, Detail}` | `faulted` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
 | `unjudged` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `ShouldReuseCompletedRed` | `completed_red_reused` | `ReuseCompletedRed` -> `{Proceed, Result, Detail}` | `red` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
 | `unjudged` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `ShouldDeferProofStart` | `proof_deferred_lock_or_cadence` | `DeferProofStart` -> `{Proceed, Result, Detail}` | `unjudged` | `drain` | `(Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `green` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `CanStartProof` | `new_tip_proof_started` | `StartProofAttempt` -> `{Proceed, Result, Detail}` | `running` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
-| `green` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `ShouldDeferProofStart` | `proof_deferred_at_green` | `DeferProofStart` -> `{Proceed, Result, Detail}` | `green` | `drain` | `(Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `red` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `CanStartProof` | `red_retry_proof_started` | `StartProofAttempt` -> `{Proceed, Result, Detail}` | `running` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
-| `red` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `ShouldReuseCompletedRed` | `completed_red_reused` | `ReuseCompletedRed` -> `{Proceed, Result, Detail}` | `red` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
-| `unknown` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `CanStartProof` | `unknown_retry_proof_started` | `StartProofAttempt` -> `{Proceed, Result, Detail}` | `running` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
-| `superseded` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `CanStartProof` | `superseded_next_tip_started` | `StartProofAttempt` -> `{Proceed, Result, Detail}` | `running` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
-| `faulted` | `begin_proof(TipSHA, BaseSHA, LockBusy, ExclusiveActive, RestartPending, CadenceDue, CleanupUnconfirmed, TipEqualsBase, ReusedRed)` | `CanStartProof` | `faulted_retry_proof_started` | `StartProofAttempt` -> `{Proceed, Result, Detail}` | `running` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
 | `running` | `finish_proof(TipSHA, RunResult, Cancelled, Superseded, RunnerFault, Detail)` | `IsProofRunGreen` | `proof_verdict_green` | `CompleteProofGreen` -> `{Result, ShouldClearReleaseMode, ShouldAdvanceGreen}` | `green` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
 | `running` | `finish_proof(TipSHA, RunResult, Cancelled, Superseded, RunnerFault, Detail)` | `IsProofRunRed` | `proof_verdict_red` | `CompleteProofRed` -> `{Result, ShouldClearReleaseMode, ShouldAdvanceGreen}` | `red` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |
 | `running` | `finish_proof(TipSHA, RunResult, Cancelled, Superseded, RunnerFault, Detail)` | `IsProofRunSuperseded` | `proof_cancelled_superseded` | `CompleteProofSuperseded` -> `{Result, ShouldClearReleaseMode, ShouldAdvanceGreen}` | `superseded` | `drain` | `(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go` |

@@ -646,29 +646,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 		}
 	case StateGreen:
 		switch event {
-		case EventBeginProof:
-			in, err := asBeginProofInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.CanStartProof(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.StartProofAttempt(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "CanStartProof", Effect: "StartProofAttempt", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.ShouldDeferProofStart(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.DeferProofStart(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreen, Guard: "ShouldDeferProofStart", Effect: "DeferProofStart", Actor: "drain", Output: out}, nil
-			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)
 			if err != nil {
@@ -682,29 +659,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 		}
 	case StateRed:
 		switch event {
-		case EventBeginProof:
-			in, err := asBeginProofInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.CanStartProof(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.StartProofAttempt(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "CanStartProof", Effect: "StartProofAttempt", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.ShouldReuseCompletedRed(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.ReuseCompletedRed(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRed, Guard: "ShouldReuseCompletedRed", Effect: "ReuseCompletedRed", Actor: "drain", Output: out}, nil
-			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)
 			if err != nil {
@@ -718,20 +672,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 		}
 	case StateUnknown:
 		switch event {
-		case EventBeginProof:
-			in, err := asBeginProofInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.CanStartProof(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.StartProofAttempt(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "CanStartProof", Effect: "StartProofAttempt", Actor: "drain", Output: out}, nil
-			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)
 			if err != nil {
@@ -745,20 +685,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 		}
 	case StateSuperseded:
 		switch event {
-		case EventBeginProof:
-			in, err := asBeginProofInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.CanStartProof(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.StartProofAttempt(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "CanStartProof", Effect: "StartProofAttempt", Actor: "drain", Output: out}, nil
-			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)
 			if err != nil {
@@ -772,20 +698,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 		}
 	case StateFaulted:
 		switch event {
-		case EventBeginProof:
-			in, err := asBeginProofInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.CanStartProof(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.StartProofAttempt(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "CanStartProof", Effect: "StartProofAttempt", Actor: "drain", Output: out}, nil
-			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)
 			if err != nil {
