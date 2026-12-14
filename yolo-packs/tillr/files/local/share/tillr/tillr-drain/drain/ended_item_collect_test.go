@@ -102,6 +102,22 @@ func TestCollectEndedItemDirRemovesWorktreeScratchAndIdleLaneRow(t *testing.T) {
 	runID := "run-item-collect-1-a1-n1"
 	itemDir, worktree, scratchDir, durableDir, head := stageFixtureItemDir(t, f, itemID, runID)
 
+	// tillr-run installs per-run shims in a read-only directory. Removing a
+	// shim needs write permission on bin, not on the executable or its links.
+	bin := filepath.Join(scratchDir, "shims", "bin")
+	writeCollectFile(t, filepath.Join(bin, "kill"), "shim")
+	outside := t.TempDir()
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(bin, "external")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bin, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bin, 0o755) })
+
 	// Add uncommitted work to verify saveEndedItemWork runs before deletion.
 	writeForkFile(t, filepath.Join(worktree, "uncommitted.txt"), "unsaved edit\n")
 
@@ -121,6 +137,10 @@ func TestCollectEndedItemDirRemovesWorktreeScratchAndIdleLaneRow(t *testing.T) {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be deleted, stat err=%v", gone, err)
 		}
+	}
+
+	if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("collection changed symlink target: info=%v err=%v", info, err)
 	}
 
 	// Git worktree registration must be pruned.

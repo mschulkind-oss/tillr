@@ -344,7 +344,7 @@ func (l *Loop) removeEndedDir(path string) error {
 	if l != nil && l.cfg.RemoveEndedDir != nil {
 		return l.cfg.RemoveEndedDir(path)
 	}
-	return os.RemoveAll(path)
+	return lanepool.RemoveEndedDir(path)
 }
 
 func isPrunableEndedArtifact(name string) bool {

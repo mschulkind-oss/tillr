@@ -172,6 +172,19 @@ func RemoveEndedDir(path string) error {
 	if RemoveEndedDirHook != nil {
 		return RemoveEndedDirHook(path)
 	}
+	if err := os.RemoveAll(path); !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	// tillr-run stages shims/bin at 0555. Only directories need write
+	// permission to unlink their contents; leave files and symlinks alone.
+	if err := filepath.WalkDir(path, func(name string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		return os.Chmod(name, 0o700)
+	}); err != nil {
+		return err
+	}
 	return os.RemoveAll(path)
 }
 
