@@ -1,14 +1,14 @@
 ---
 title: "Seat skills, judge blinding, and the Git landing flow"
-status: in-review
+status: accepted
 stage: DESIGN
-next: "Rule OQ-SS1, OQ-SS2, and OQ-SS3"
+next: "Complete the companion implementation plan"
 tags: [skills, compliance, landing, review, tillr]
 ---
 
 # Seat skills, judge blinding, and the Git landing flow
 
-**Status:** 2026-12-11. Proposal only, nothing built yet. Evidence verified at commit `95055e528`.
+**Status:** Accepted 2026-12-14. The seat-skill changes are not implemented. Evidence verified at commit `95055e528`.
 
 > **In short.** `tillr` should resolve configurable required skills per seat in one place and inject them into each seat's static briefing prefix, so workers and judges follow the same full rules without backend-specific allowlists or silent misses.
 
@@ -18,9 +18,9 @@ tags: [skills, compliance, landing, review, tillr]
 
 **Start at** [How skills flow today](#how-skills-flow-today-and-where-they-break) and [Proposed skill flow](#proposed-skill-flow-configurable-static-prefix).
 
-**Needs your ruling:** [OQ-SS1](#OQ-SS1), [OQ-SS2](#OQ-SS2), [OQ-SS3](#OQ-SS3).
+**Decisions:** [Seat skill requirements and enforcement](#decision-ledger).
 
-**Reads with:** [`seat-skills-and-landing-flow-plan.md`](./seat-skills-and-landing-flow-plan.md) (companion plan seed, incomplete while open questions remain), [`tillr-design-document-check.md`](./tillr-design-document-check.md) (existing compliance officer design), [`composable-audit-loops.md`](./composable-audit-loops.md) (built-in periodic audit loop format), [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) (inline precomputed context bundles).
+**Reads with:** [`seat-skills-and-landing-flow-plan.md`](./seat-skills-and-landing-flow-plan.md) (companion plan seed, still incomplete), [`tillr-design-document-check.md`](./tillr-design-document-check.md) (existing compliance officer design), [`composable-audit-loops.md`](./composable-audit-loops.md) (built-in periodic audit loop format), [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) (inline precomputed context bundles).
 
 ---
 
@@ -43,7 +43,7 @@ flowchart TD
 1. **Stage worktree:** `tillr-drain` checks out an isolated item worktree at `base_sha` on `main`.
 2. **Worker edit and commit:** The assigned seat (`build` or `design`) makes changes, runs targeted checks, and commits `head_sha` (offering the commit via `land` or ending with `RESULT: done`).
 3. **Deterministic gate:** `tillr-gate` runs fast affected checks (`base_sha..head_sha`) and binds its verdict to `(base_sha, head_sha^{tree})`.
-4. **Post-gate judges:** Read-only judges inspect the candidate in parallel without modifying the worktree. If any judge objects, its findings return to the worker's session; an identical repeated objection stops the item for the owner.
+4. **Post-gate judges:** Read-only judges inspect the candidate in parallel without modifying the worktree. If any judge objects, its findings return to the worker's session; an identical repeated objection stops the item for the owner. Under this design, a compliance finding that quotes a required skill’s rule and the offending line blocks landing and returns to the writer, even for prose or an open-question walkthrough. The drain must not downgrade it to a warning.
 5. **Squash merge and roll:** Once all applicable judges pass, `tillr-land` replays `base_sha..head_sha` onto current `main` with a three-way merge, stamps the landing identity, pushes, and triggers any binary or pack roll.
 
 ---
@@ -96,7 +96,7 @@ flowchart TD
     PRE --> CJ["Compliance judge<br/>(quotes full skill rules directly)"]
 ```
 
-- **Two-layer config:** Repository `.tillr.toml` declares shared project skills per seat (for example, `tillr-prose-style`). User config declares owner-level skills per seat (such as `design-doc`, `vantage-docs`, `prose-style`) so personal skills never leak into shared repo files.
+- **Two-layer config:** Repository `.tillr.toml` declares shared project skills per seat (for example, `tillr-prose-style`). The dedicated user file `~/.config/tillr/skills.toml` declares personal skills per seat across every repository the user runs. These requirements stay out of Git and do not apply to other contributors.
 - **Additive merge, one precedence rule:** A seat's required skills are the union of repo config and user config, deduplicated by skill name. When the same skill name exists in multiple roots, the repository `.agents/skills/<name>/SKILL.md` wins over user skill directories (`~/.gemini/config/skills`, `~/.pi/agent/skills`, `~/.claude/skills`).
 - **Static briefing prefix for cache sharing:** `tillr-drain` reads each required `SKILL.md` and places it in the static prefix of that seat's brief before any per-item or per-run text. Every run on the same seat shares the same prompt-cache prefix across `agy`, `pi`, and `claude`.
 - **No skill fencing in `run-pi`:** Keep `pi`'s startup trim (`--no-extensions --no-context-files --no-prompt-templates`) for non-skill overhead, and stop fencing user-installed skills behind a hardcoded shell list.
@@ -108,7 +108,7 @@ flowchart TD
 
 A configuration feature that fails silently wastes whole overnight runs. Four checks keep both skill config and judge back-and-forth visible:
 
-1. **Fail loud on bad config:** `tillr doctor` and `tillr-drain loop` startup validate every configured skill name against the skill roots and exit nonzero with the missing skill name and searched paths when a required skill cannot be resolved (subject to [OQ-SS1](#OQ-SS1)).
+1. **Fail loud on bad config:** `tillr doctor` and `tillr-drain loop` startup validate every configured skill name against the skill roots and exit nonzero with the missing skill name and searched paths when a required skill cannot be resolved. Restore the missing skill or remove the requirement before starting the loop.
 2. **Stamp resolved skills on every run:** Each staged `brief.md` header and run record logs the resolved skill names and content hashes, so inspecting a run shows immediately which skills the agent actually saw.
 3. **Warn when review seats have no skills:** `tillr doctor` and loop startup emit a visible warning when `design` or `compliance` seats have zero configured skills.
 4. **Surface judge rounds in `tillr-view` and `tillr-watch`:** Record each post-gate judge round (judge name, outcome, finding count, round number, token spend) so `tillr-view` displays live judge back-and-forth, and fire a `tillr-watch` alert whenever an item bounces through 2 or more objection rounds.
@@ -143,46 +143,10 @@ flowchart LR
 
 ---
 
-## Open Questions
+## Decision Ledger
 
-1. 💬 **OQ-SS1: Should a missing required skill block startup or warn and continue?**
-
-   <!-- vantage: question id=OQ-SS1 leaning="A (Fail startup and doctor): a silent fallback recreates the exact blind spot we hit overnight." -->
-
-   Sam adds `prose-style` to the `design` seat config and starts `tillr-drain loop` in a fresh container where user skills are not mounted yet. Today, missing skills in `run-pi` are silently skipped, so the loop runs all night producing docs that violate the skill. Stopping startup prevents wasted runs, while warning lets other seats keep moving.
-
-   - **A. Fail startup and `tillr doctor`.** `tillr-drain loop` refuses to start and prints the missing skill name and searched directories; an operator fixes the mount or removes the skill from config before dispatching work.
-   - **B. Warn at startup and skip the missing skill.** The loop starts and records an alarm in `tillr-watch`, while affected seats run without that skill's text.
-
-   _Leaning:_ A (Fail startup and doctor): a silent fallback recreates the exact blind spot we hit overnight.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-2. 💬 **OQ-SS2: Where should personal owner skill requirements live across repositories?**
-
-   <!-- vantage: question id=OQ-SS2 leaning="A (Dedicated user config file): keeps personal skills out of git while applying across every repo." -->
-
-   Sam uses personal writing and design skills across five repositories, including shared projects where other contributors do not install those skills. Putting personal skills into `.tillr.toml` breaks collaborators and pollutes git diffs, while putting them only in one checkout misses the other four repos.
-
-   - **A. Dedicated user config file (`~/.config/tillr/skills.toml`).** Applies to every repository Sam runs `tillr-drain` on, with zero changes to tracked repository files.
-   - **B. Uncommitted local override in each repo (`.tillr.local.toml`).** Keeps config beside `.tillr.toml` per repository, but Sam must repeat the same seat skill list in every clone.
-
-   _Leaning:_ A (Dedicated user config file): keeps personal skills out of git while applying across every repo.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-3. 💬 **OQ-SS3: Should prose and walkthrough findings from required skills block landing?**
-
-   <!-- vantage: question id=OQ-SS3 leaning="A (Block landing): downgrading them to advisory is why 20+ docs landed with em-dashes." -->
-
-   A `design` worker writes a doc with em-dashes and a broken open-question walkthrough, and the `compliance` judge objects with exact rule and line quotes from the injected skills. Today, `tillr-drain` downgrades prose-only compliance objections to advisory and lets the doc land anyway.
-
-   - **A. Block landing and return to the writer.** Any compliance finding backed by a configured required skill returns to the writer's session to fix, stopping on an identical repeat.
-   - **B. Keep prose-only findings advisory.** The doc lands on `main` with the finding logged as a warning, and someone cleans it up later.
-
-   _Leaning:_ A (Block landing): downgrading them to advisory is why 20+ docs landed with em-dashes.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
+| ID | Date | Decision | Governing section |
+| :--- | :--- | :--- | :--- |
+| <a id="OQ-SS1"></a>[`OQ-SS1`](#OQ-SS1) | 2026-12-14 | A missing required skill fails both doctor and loop startup. Report its name and the paths searched. | [Startup checks](#preventing-silent-misses-and-hidden-judge-churn) |
+| <a id="OQ-SS2"></a>[`OQ-SS2`](#OQ-SS2) | 2026-12-14 | Keep personal seat requirements in `~/.config/tillr/skills.toml` across repositories. | [Skill configuration](#proposed-skill-flow-configurable-static-prefix) |
+| <a id="OQ-SS3"></a>[`OQ-SS3`](#OQ-SS3) | 2026-12-14 | Required-skill findings block landing, including prose and walkthrough violations. Return them to the writer and stop on an identical repeat. | [Post-gate review](#end-to-end-git-landing-flow) |
