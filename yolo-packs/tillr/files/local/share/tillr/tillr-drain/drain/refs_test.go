@@ -698,16 +698,19 @@ func TestRefSweepStopsOnUnreadableRebaseHeadName(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := scratchUnderDurable(t)
-	script := fmt.Sprintf(`#!/usr/bin/env python3
-import os, sys
-if sys.argv[-3:] == ['worktree', 'list', '--porcelain']:
-    marker = %q
-    if os.path.exists(marker):
-        os.makedirs(%q)
-    else:
-        os.mkdir(marker)
-os.execv(%q, [%q] + sys.argv[1:])
-`, filepath.Join(bin, "listed"), headName, realGit, realGit)
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+case " $*" in
+  *" worktree list --porcelain")
+    marker=%q
+    if [ -d "$marker" ]; then
+      mkdir -p %q
+    else
+      mkdir "$marker"
+    fi ;;
+esac
+exec %q "$@"
+`, filepath.Join(bin, "listed"), headName, realGit)
 	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
