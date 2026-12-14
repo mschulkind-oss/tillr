@@ -353,7 +353,16 @@ func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
 	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 	holdWALKeeper(t, f.storePath)
-	steps := &recordingSteps{}
+	// Stop on dispatch, not on a deadline that can expire between busy retries.
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	var dispatches atomic.Int32
+	steps := &callbackRunSteps{}
+	steps.run = func(req run.Request) (run.Record, string, error) {
+		dispatches.Add(1)
+		defer cancelRun()
+		return steps.recordingSteps.Run(runCtx, req)
+	}
 	stager := &busyTwiceStager{storePath: f.storePath}
 	loop := f.loop(t, steps, stager)
 	loop.cfg.Lanes = []string{"lane-1"}
@@ -394,8 +403,6 @@ func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
 	// Reset stager so the first two Loop.Run staging attempts hit SQLITE_BUSY
 	// (reaching the repeated-failure holdStageFailed path) and the third succeeds.
 	stager.calls.Store(0)
-	runCtx, cancelRun := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelRun()
 	done := make(chan struct{})
 	var res LoopResult
 	var err error
@@ -403,21 +410,22 @@ func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
 		defer close(done)
 		res, err = loop.Run(runCtx)
 	}()
-	waitUntil(t, func() bool {
-		select {
-		case <-done:
-			return true
-		default:
-			return steps.ran("item-a")
-		}
-	})
-	cancelRun()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatalf("Loop.Run hung after %d staging attempts and %d dispatches", stager.calls.Load(), dispatches.Load())
+	}
 	if err != nil {
 		t.Fatalf("Loop.Run failed: %v\n%s", err, report.String())
 	}
 	if res.Stop != StopOperatorStop && res.Stop != StopQueueDrained {
 		t.Fatalf("Loop.Run stop = %q (detail=%q)\n%s", res.Stop, res.Detail, report.String())
+	}
+	if got := stager.calls.Load(); got != 3 {
+		t.Fatalf("staging attempts = %d, want two busy attempts and one success\n%s", got, report.String())
+	}
+	if got := dispatches.Load(); got != 1 {
+		t.Fatalf("dispatches = %d, want 1\n%s", got, report.String())
 	}
 	if got := steps.items(); !reflect.DeepEqual(got, []string{"item-a"}) {
 		t.Fatalf("dispatched items = %v, want [item-a]\n%s", got, report.String())
