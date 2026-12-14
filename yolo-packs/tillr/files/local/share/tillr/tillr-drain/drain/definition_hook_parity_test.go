@@ -56,7 +56,14 @@ func TestTillrLoopDefinitionHookFlagParity(t *testing.T) {
 	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
 		t.Fatalf("fixture: %v", err)
 	}
-	f, _ := passFixture(t, "item-a")
+	// Hook dispatch needs a store and worktree, not a running loop or Linux /proc.
+	owner := currentLoopOwner
+	t.Cleanup(func() { currentLoopOwner = owner })
+	currentLoopOwner = func() (*LoopOwner, error) {
+		t.Error("hook flag parity must not read the loop owner")
+		return nil, os.ErrNotExist
+	}
+	f := newRefusalLoopFixture(t, "item-a")
 	adapterStubs(t)
 	installRoot := t.TempDir()
 	installGate := filepath.Join(installRoot, "tillr-gate")
