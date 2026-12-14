@@ -120,11 +120,7 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 			if stop != "" || err != nil {
 				return 1, stop, err
 			}
-			if l.cfg.ItemWorktrees && !l.nonLanding && !l.pollOnly {
-				endSignal := startPassStep(ctx, "signal_gc_collect")
-				l.signalGCWake()
-				endSignal()
-			}
+			l.signalCompletionGC(ctx)
 			return 1, "", nil
 		}
 		return 0, "", nil
@@ -149,12 +145,18 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 			return drained, stop, err
 		}
 	}
-	if drained > 0 && l.cfg.ItemWorktrees && !l.nonLanding && !l.pollOnly {
+	if drained > 0 {
+		l.signalCompletionGC(ctx)
+	}
+	return drained, "", nil
+}
+
+func (l *Loop) signalCompletionGC(ctx context.Context) {
+	if l.cfg.ItemWorktrees && !l.nonLanding && !l.pollOnly {
 		endSignal := startPassStep(ctx, "signal_gc_collect")
 		l.signalGCWake()
 		endSignal()
 	}
-	return drained, "", nil
 }
 
 // finishRunStep lets a completion advance its own retained reservation. The
@@ -162,7 +164,13 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 // on the same lane. Fresh starts belong to the coordinator; the pass still reaps
 // and does queue-wide maintenance.
 func (l *Loop) finishRunStep(ctx context.Context, c runCompletion, result *LoopResult) (stop string, err error) {
-	return l.finishRunStepHandoff(ctx, c, result, true)
+	stop, err = l.finishRunStepHandoff(ctx, c, result, true)
+	// waitForTrigger consumes this completion before the pass can drain it.
+	// Once idle, an unchanged store lets the GC actor skip its fallback scan.
+	if stop == "" && err == nil {
+		l.signalCompletionGC(ctx)
+	}
+	return stop, err
 }
 
 // finishRunStepHandoff is finishRunStep; handoff false takes the completion and stops

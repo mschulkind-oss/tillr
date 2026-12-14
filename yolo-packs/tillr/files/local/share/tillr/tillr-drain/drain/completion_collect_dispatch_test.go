@@ -332,3 +332,23 @@ func TestDrainCompletionsSignalsGCAndRecordsSteps(t *testing.T) {
 	}
 	assertLoopPassSum(t, fact)
 }
+
+// The landing may be the last completion before idle. A GC wake from item.ended
+// can arrive while the land coordinator still owns the lane.
+func TestWaitForTriggerWakesGCAfterLandCompletion(t *testing.T) {
+	t.Parallel()
+	_, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	l.actors.Ensure()
+	l.actors.Active.Store(true)
+	l.pushCompletion(runCompletion{id: "run-a", itemID: "item-a", fromLandCoordinator: true})
+	stop, err := l.waitForTrigger(context.Background(), nil, l.cfg.Now(), &LoopResult{})
+	if err != nil || stop != "" || l.pendingCompletions() != 0 {
+		t.Fatalf("waitForTrigger: stop=%q err=%v pending=%d", stop, err, l.pendingCompletions())
+	}
+	select {
+	case <-l.actors.GCWakeChan():
+	default:
+		t.Fatal("waitForTrigger consumed the land completion without waking GC")
+	}
+}
