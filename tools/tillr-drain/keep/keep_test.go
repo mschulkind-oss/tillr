@@ -53,12 +53,6 @@ func TestMain(m *testing.M) {
 }
 
 func runDrainStubHelper() {
-	name := os.Getenv("TILLR_KEEP_TEST_PROC_NAME")
-	if name == "" {
-		name = "tillr-drain"
-	}
-	setTestProcessName(name)
-
 	if pidFile := os.Getenv("TILLR_KEEP_TEST_PID_FILE"); pidFile != "" {
 		_ = os.MkdirAll(filepath.Dir(pidFile), 0o755)
 		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o644)
