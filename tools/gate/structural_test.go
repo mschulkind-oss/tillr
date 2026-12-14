@@ -225,3 +225,47 @@ func TestDeclaredSleep(t *testing.T) {
 		t.Fatalf("expected clean pass with allowlist, TestMain, sync.Once, tillr:serial, and package filter: code=%d out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestElapsedTimeMatchesDeclaredSleepOutsideChangedFunctions(t *testing.T) {
+	t.Parallel()
+	f := newChangeFixture(t, true)
+	writeRepoTestFile(t, f.repo, "config/tillr/gate-policy.json", `{
+		"test_budgets": {"structural": {"forbid_explicit_sleep": {"mode": "block"}}}
+	}`)
+	const file = "pkg/legacy_test.go"
+	const legacy = `package pkg
+import (
+	"testing"
+	"time"
+)
+func TestLegacy(t *testing.T) {
+	time.Sleep(25 * time.Millisecond)
+	time.Sleep(time.Second)
+}
+`
+	writeRepoTestFile(t, f.repo, file, legacy)
+	beforeDeclaration := f.commit()
+	writeRepoTestFile(t, f.repo, timingDeclarationsPath, `{"declarations": [{
+		"file": "pkg/legacy_test.go", "snippet": "time.Sleep(25 * time.Millisecond)",
+		"kind": "backlog", "reason": "legacy poll", "repair": "wait on a channel"
+	}]}`)
+	base := f.commit()
+	if code, out, errOut := f.check("elapsed-time", beforeDeclaration, base); code != 0 {
+		t.Fatalf("declaration-only edit: code=%d out=%s err=%s", code, out, errOut)
+	}
+	const unrelated = `func TestOther(t *testing.T) { t.Parallel() }`
+	writeRepoTestFile(t, f.repo, file, legacy+unrelated)
+	head := f.commit()
+	if code, out, errOut := f.check("elapsed-time", base, head); code != 0 {
+		t.Fatalf("unrelated edit: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// The exact line still exists, but a comment is not a structural hit.
+	commented := strings.Replace(legacy, "\ttime.Sleep(25 * time.Millisecond)\n\ttime.Sleep(time.Second)", `/*
+	time.Sleep(25 * time.Millisecond)
+*/`, 1)
+	writeRepoTestFile(t, f.repo, file, commented+unrelated)
+	if code, out, errOut := f.check("elapsed-time", head, f.commit()); code != 1 || !strings.Contains(out, staleTimingPrefix) {
+		t.Fatalf("commented sleep: code=%d out=%s err=%s", code, out, errOut)
+	}
+}

@@ -1424,12 +1424,27 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	}
 
 	var stale []string
+	checkedWholeFile := make(map[string]bool)
 	for _, d := range declarations {
 		k := [2]string{d.File, d.Snippet}
-		if changedTests[d.File] || addedDeclKeys[k] {
-			if !matched[k] {
-				stale = append(stale, fmt.Sprintf("%s: %s", d.File, d.Snippet))
+		if matched[k] || (!changedTests[d.File] && !addedDeclKeys[k]) {
+			continue
+		}
+		// Structural findings cover changed functions only, but a declaration
+		// can still match an unchanged function. Check the whole head AST for
+		// matches without reporting unrelated pre-existing violations.
+		if tb.Present && scanSet[d.File] && strings.HasSuffix(d.File, "_test.go") && !checkedWholeFile[d.File] {
+			checkedWholeFile[d.File] = true
+			content, ok, err := getBlob(head, d.File)
+			if err != nil {
+				return nil, err
 			}
+			if ok {
+				collectStructuralFindingsForFile(d.File, nil, false, content, tb, sleepDeclared, buildDeclared, matched)
+			}
+		}
+		if !matched[k] {
+			stale = append(stale, fmt.Sprintf("%s: %s", d.File, d.Snippet))
 		}
 	}
 	if len(stale) > 0 {
