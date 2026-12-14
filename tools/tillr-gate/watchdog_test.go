@@ -140,79 +140,103 @@ func TestWatchdogSampleRule(t *testing.T) {
 
 // A real child prints one line per injected clock sample; the sampler uses an
 // acknowledgment pipe, not sleeps or CPU work, to know the log has been written.
+func runHeartbeatCheck(t *testing.T, tier string, command []string) VerdictCheck {
+	t.Helper()
+	dir := scratch(t, "watchdog-heartbeats")
+	inputR, inputW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inputR.Close()
+	defer inputW.Close()
+	ackR, ackW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ackR.Close()
+	defer ackW.Close()
+	var clock atomic.Int64
+	ticks := make(chan time.Time)
+	stop := make(chan struct{})
+	sources := &watchSources{
+		Now: func() time.Time { return time.Unix(100, 0).Add(time.Duration(clock.Load()) * time.Second) },
+		Ticks: func() (<-chan time.Time, func()) {
+			go func() {
+				for n := int64(1); n <= 70; n++ {
+					select {
+					case <-stop:
+						return
+					case ticks <- time.Unix(100+n, 0):
+					}
+				}
+			}()
+			return ticks, func() { close(stop) }
+		},
+		Command: func(args []string) *exec.Cmd {
+			cmd := exec.Command(args[0], args[1:]...)
+			cmd.Stdin = inputR
+			cmd.ExtraFiles = []*os.File{ackW}
+			return cmd
+		},
+		Sample: func(pid int, log *os.File) (watchSample, error) {
+			n := clock.Add(1) - 1
+			if n == 0 {
+				// Start has handed these ends to the child. Keeping a parent
+				// copy would hide its exit from both the write and the ack read.
+				inputR.Close()
+				ackW.Close()
+			}
+			if n > 0 && n <= 70 {
+				if _, err := inputW.Write([]byte("heartbeat\n")); err != nil {
+					return watchSample{}, err
+				}
+				if err := ackR.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+					inputW.Close()
+					return watchSample{}, err
+				}
+				var ack [1]byte
+				if _, err := ackR.Read(ack[:]); err != nil {
+					inputW.Close()
+					return watchSample{}, err
+				}
+			}
+			if n == 70 {
+				inputW.Close()
+			}
+			info, err := log.Stat()
+			if err != nil {
+				return watchSample{}, err
+			}
+			if tier == "unavailable" {
+				return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, errors.New("CPU accounting absent")
+			}
+			return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, nil
+		},
+	}
+	check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 300000, Command: command}
+	return runCheckWithOptions(check, dir, dir, 0, RunOptions{watchdog: sources}, nil)
+}
+
+func TestHeartbeatCheckExitsBeforeAcknowledgment(t *testing.T) {
+	// Read the first request so the sampler must wait for its acknowledgment.
+	result := runHeartbeatCheck(t, "fast", []string{"sh", "-c", "read -r line && exit 1"})
+	if result.Result != ResultFail || result.WatchdogUnavailable != "watchdog unavailable: EOF" {
+		t.Fatalf("expected EOF from failed child: %+v", result)
+	}
+}
+
 func TestProgressingCheckOutlivesEveryTarget(t *testing.T) {
 	for _, tier := range []string{"fast", "heavy", "landing", "unavailable"} {
 		t.Run(tier, func(t *testing.T) {
-			dir := scratch(t, "watchdog-heartbeats")
-			inputR, inputW, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer inputR.Close()
-			defer inputW.Close()
-			ackR, ackW, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ackR.Close()
-			defer ackW.Close()
-			var clock atomic.Int64
-			ticks := make(chan time.Time)
-			stop := make(chan struct{})
-			sources := &watchSources{
-				Now: func() time.Time { return time.Unix(100, 0).Add(time.Duration(clock.Load()) * time.Second) },
-				Ticks: func() (<-chan time.Time, func()) {
-					go func() {
-						for n := int64(1); n <= 70; n++ {
-							select {
-							case <-stop:
-								return
-							case ticks <- time.Unix(100+n, 0):
-							}
-						}
-					}()
-					return ticks, func() { close(stop) }
-				},
-				Command: func(args []string) *exec.Cmd {
-					cmd := exec.Command(args[0], args[1:]...)
-					cmd.Stdin = inputR
-					cmd.ExtraFiles = []*os.File{ackW}
-					return cmd
-				},
-				Sample: func(pid int, log *os.File) (watchSample, error) {
-					n := clock.Add(1) - 1
-					if n > 0 && n <= 70 {
-						if _, err := inputW.Write([]byte("heartbeat\n")); err != nil {
-							return watchSample{}, err
-						}
-						var ack [1]byte
-						if _, err := ackR.Read(ack[:]); err != nil {
-							return watchSample{}, err
-						}
-					}
-					if n == 70 {
-						inputW.Close()
-					}
-					info, err := log.Stat()
-					if err != nil {
-						return watchSample{}, err
-					}
-					if tier == "unavailable" {
-						return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, errors.New("CPU accounting absent")
-					}
-					return watchSample{Bytes: info.Size(), LastLine: "heartbeat"}, nil
-				},
-			}
-			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 300000,
-				Command: []string{"python3", "-c", "import os,sys\nfor line in sys.stdin:\n print(line.strip(),flush=True)\n os.write(3,b'x')"}}
-			result := runCheckWithOptions(check, dir, dir, 0, RunOptions{watchdog: sources}, nil)
+			result := runHeartbeatCheck(t, tier, []string{"python3", "-c", "import os,sys\nfor line in sys.stdin:\n print(line.strip(),flush=True)\n os.write(3,b'x')"})
 			wantResult := ResultPass
 			if tier == "unavailable" {
 				// An unwatched check that exits 0 is an error, never a pass.
 				wantResult = ResultError
 			}
 			if result.Result != wantResult || result.OverBudgetMS == 0 {
-				t.Fatalf("own verdict lost: %+v", result)
+				body, err := os.ReadFile(result.LogRef)
+				t.Fatalf("own verdict lost: %+v; log (read error: %v): %s", result, err, body)
 			}
 			if tier == "unavailable" {
 				logBody, err := os.ReadFile(result.LogRef)
