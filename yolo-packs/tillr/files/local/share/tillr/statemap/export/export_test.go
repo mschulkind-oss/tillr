@@ -171,6 +171,7 @@ state done-ok terminal
 event start
 event approve
 event retry
+  input { retries int }
 
 from pre-queued on start -> wait-step
 from wait-step on retry -> human-check
@@ -231,6 +232,7 @@ event review
     Review transition trigger.
 
 event retry
+  input { attempts int }
 
 event approve
 

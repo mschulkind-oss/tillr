@@ -43,8 +43,14 @@ type Result struct {
 	Diagnostics []Diagnostic `json:"diagnostics"`
 }
 
-// Check runs all static structural defect checks (SM001-SM005) on m.
-func Check(m *spec.Machine) Result {
+// Options selects optional strict checks.
+type Options struct{ Liveness bool }
+
+// Check runs the default static checks on m.
+func Check(m *spec.Machine) Result { return CheckWithOptions(m, Options{}) }
+
+// CheckWithOptions runs static checks with optional strict liveness.
+func CheckWithOptions(m *spec.Machine, opts Options) Result {
 	var diags []Diagnostic
 	add := func(line int, rule, format string, args ...any) {
 		if line <= 0 {
@@ -327,6 +333,8 @@ func Check(m *spec.Machine) Result {
 			}
 		}
 	}
+
+	checkLiveness(m, opts, stateMap, stateOrder, eventMap, initials, adj, effectEvent, add)
 
 	sort.Slice(diags, func(i, j int) bool {
 		if diags[i].Line != diags[j].Line {

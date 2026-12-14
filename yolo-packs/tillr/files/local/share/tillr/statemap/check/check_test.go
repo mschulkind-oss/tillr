@@ -88,7 +88,7 @@ from running on step -> running
   witness "base_sha != prev_base_sha"
 from running on step -> running
   guard  TransientRetry
-  bounded attempts max=3 escalate=escalated
+  bounded Attempt max=3 escalate=escalated
 from running on complete -> done
 `
 	res := Check(mustParse(t, src))
@@ -434,4 +434,194 @@ from open on finish -> done
 			t.Fatalf("expected SM005 for invalid SQL identifier, got %+v", res.Diagnostics)
 		}
 	})
+}
+
+func TestLivenessRules(t *testing.T) {
+	base := func() *spec.Machine {
+		return &spec.Machine{States: []spec.State{{Name: "start", Initial: true, Kind: spec.StateWait, Owner: "drain", Timeout: "1m", Escalate: "held", Locks: []string{"lane_lock"}}, {Name: "held", Terminal: true, Held: true}}, Events: []spec.Event{{Name: "resolve", Input: []spec.Field{{Name: "Retries", Type: "int"}, {Name: "Reason", Type: "string"}}, ErrorField: "Reason"}}, Errors: []spec.ErrorClass{{Name: "trunk_rewritten", NonRetryable: true, Escalate: "held", Code: "ReasonTrunkRewritten"}}, Transitions: []spec.Transition{{From: "start", To: "held", Event: "resolve", OnError: "trunk_rewritten"}}}
+	}
+	cases := []struct {
+		name, rule string
+		mutate     func(*spec.Machine)
+		opts       Options
+	}{
+		{"valid", "", func(*spec.Machine) {}, Options{}},
+		{"sink", RuleLiveness, func(m *spec.Machine) {
+			m.States[0].Kind = spec.StateNormal
+			m.States[0].Locks = nil
+			m.Transitions[0].To = "start"
+			m.Errors = nil
+		}, Options{}},
+		{"TILLR-34 ReasonTrunkRewritten lock spin", RuleLockLiveness, func(m *spec.Machine) { m.Transitions[0].To = "start" }, Options{}},
+		{"TILLR-34 nonretryable spin", RuleNonRetryable, func(m *spec.Machine) { m.Transitions[0].To = "start" }, Options{}},
+		{"counter typing", RuleBoundedRetry, func(m *spec.Machine) {
+			m.Transitions[0].Bounded = &spec.BoundedSpec{Counter: "Reason", Max: 3, Escalate: "held"}
+		}, Options{}},
+		{"missing error handler", RuleNonRetryable, func(m *spec.Machine) { m.Transitions[0].OnError = "" }, Options{}},
+		{"prose witness", RuleStrictLiveness, func(m *spec.Machine) {
+			m.Transitions = append(m.Transitions, spec.Transition{From: "start", To: "start", Event: "resolve", Witness: "eventually"})
+		}, Options{Liveness: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := base()
+			tc.mutate(m)
+			r := CheckWithOptions(m, tc.opts)
+			found := false
+			for _, d := range r.Diagnostics {
+				if d.Rule == tc.rule {
+					found = true
+				}
+			}
+			if tc.rule != "" && !found {
+				t.Fatalf("missing %s: %+v", tc.rule, r.Diagnostics)
+			}
+			if tc.rule == "" && !r.OK {
+				t.Fatalf("unexpected: %+v", r.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestLivenessGraphCases(t *testing.T) {
+	machine := func() *spec.Machine {
+		return &spec.Machine{
+			States:      []spec.State{{Name: "a", Initial: true}, {Name: "b"}, {Name: "done", Terminal: true}},
+			Events:      []spec.Event{{Name: "tick", Input: []spec.Field{{Name: "Count", Type: "int"}}}},
+			Transitions: []spec.Transition{{From: "a", To: "b", Event: "tick"}, {From: "b", To: "a", Event: "tick", Witness: "progress"}, {From: "b", To: "done", Event: "tick"}},
+		}
+	}
+	cases := []struct {
+		name, rule string
+		mutate     func(*spec.Machine)
+		opts       Options
+		want       bool
+	}{
+		{"reachable exit", RuleLiveness, func(*spec.Machine) {}, Options{}, false},
+		{"closed cycle", RuleLiveness, func(m *spec.Machine) { m.Transitions = m.Transitions[:2] }, Options{}, true},
+		{"storage no goals", RuleLiveness, func(m *spec.Machine) {
+			m.Storage = &spec.StorageConfig{}
+			m.States[2].Terminal = false
+			m.Transitions = m.Transitions[:2]
+		}, Options{}, false},
+		{"storage reclaimable unreachable", RuleLiveness, func(m *spec.Machine) {
+			m.Storage = &spec.StorageConfig{}
+			m.States[2].Terminal = false
+			m.States[2].Reclaimable = true
+			m.Transitions = m.Transitions[:2]
+		}, Options{}, true},
+		{"bounded escalation inside SCC", RuleBoundedRetry, func(m *spec.Machine) {
+			m.Transitions[0].Bounded = &spec.BoundedSpec{Counter: "Count", Max: 2, Escalate: "b"}
+		}, Options{}, true},
+		{"bounded exit", RuleBoundedRetry, func(m *spec.Machine) {
+			m.Transitions[0].Bounded = &spec.BoundedSpec{Counter: "Count", Max: 2, Escalate: "done"}
+		}, Options{}, false},
+		{"storage retry column", RuleBoundedRetry, func(m *spec.Machine) {
+			m.Storage = &spec.StorageConfig{RetryColumns: []string{"attempt"}}
+			m.Transitions[0].Bounded = &spec.BoundedSpec{Counter: "attempt", Max: 2, Escalate: "done"}
+		}, Options{}, false},
+		{"structured witness", RuleStrictLiveness, func(m *spec.Machine) { m.States[0].Kind = spec.StateWait; m.Transitions[1].Witness = "Count > prev" }, Options{Liveness: true}, false},
+		{"undeclared witness", RuleStrictLiveness, func(m *spec.Machine) { m.States[0].Kind = spec.StateWait; m.Transitions[1].Witness = "Other > prev" }, Options{Liveness: true}, true},
+		{"strict disabled", RuleStrictLiveness, func(m *spec.Machine) { m.States[0].Kind = spec.StateWait }, Options{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := machine()
+			tc.mutate(m)
+			r := CheckWithOptions(m, tc.opts)
+			found := false
+			for _, d := range r.Diagnostics {
+				if d.Rule == tc.rule {
+					found = true
+				}
+			}
+			if found != tc.want {
+				t.Fatalf("rule %s found=%v diagnostics=%+v", tc.rule, found, r.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestLivenessEscalationPaths(t *testing.T) {
+	const locked = `machine locks
+state a initial wait owner=worker timeout=1m escalate=done locks=lane_lock
+state b wait owner=worker timeout=1m escalate=done locks=lane_lock
+state done terminal
+event tick
+  input { Count int }
+`
+	const fatal = `machine fatal
+state a initial
+state done terminal
+error fatal non_retryable escalate=held_state
+event fail
+  input { Reason string }
+  error_field Reason
+event tick
+  input { Count int }
+from a on fail -> held_state
+  on_error fatal
+`
+	for _, tc := range []struct{ name, src, rule string }{
+		{"lock cycle on exhaustion", locked + `from a on tick -> done
+  bounded Count max=2 escalate=b
+from b on tick -> a
+`, RuleLockLiveness},
+		{"exhaustion with bounded return", locked + `from a on tick -> done
+  bounded Count max=2 escalate=b
+from b on tick -> a
+  bounded Count max=2 escalate=done
+`, RuleLockLiveness},
+		{"bounded ordinary cycle releases lock", locked + `from a on tick -> b
+  bounded Count max=2 escalate=done
+from b on tick -> a
+  bounded Count max=2 escalate=done
+`, ""},
+		{"nonretryable returns through timeout", fatal + `state held_state held wait owner=worker timeout=1m escalate=a
+from held_state on tick -> done
+`, RuleNonRetryable},
+		{"nonretryable returns through exhaustion", fatal + `state held_state held
+from held_state on tick -> done
+  bounded Count max=2 escalate=a
+`, RuleNonRetryable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check(mustParse(t, tc.src))
+			if tc.rule == "" && !r.OK || tc.rule != "" && !hasRule(r, tc.rule, "") {
+				t.Fatalf("want %q, got %+v", tc.rule, r.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestStrictWitness(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"ordinary loop beside bounded wait cycle", `machine ordinary
+state a initial
+state b wait owner=worker timeout=1m escalate=done
+state done terminal
+event update
+event tick
+  input { Count int }
+from a on update -> a
+  witness made progress
+from a on tick -> b
+from b on tick -> a
+  bounded Count max=2 escalate=done
+`},
+		{"unicode field", `machine unicode
+state a initial wait owner=worker timeout=1m escalate=done
+state done terminal
+event tick
+  input { Échecs int }
+from a on tick -> a
+  witness Échecs > prev
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if r := CheckWithOptions(mustParse(t, tc.src), Options{Liveness: true}); !r.OK {
+				t.Fatalf("unexpected diagnostics: %+v", r.Diagnostics)
+			}
+		})
+	}
 }
