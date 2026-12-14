@@ -498,3 +498,153 @@ func planAcrossOwnerHold(t *testing.T, f refusalLoopFixture, l *Loop, onlyItem s
 	assertOnlyDispatchDecline(t, f.storePath, before, p.decision, "item or lane state changed since planning")
 	return p
 }
+
+func TestOwnerConflictBeforeAuxiliaryReview(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		handoff, rewrite, unblocked bool
+	}{
+		{name: "left-undone"},
+		{name: "left-undone-handoff", handoff: true},
+		{name: "rewrite", rewrite: true},
+		{name: "unblocked-left-undone", unblocked: true},
+		{name: "unblocked-rewrite", rewrite: true, unblocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newRefusalLoopFixtureWithLanes(t, 2)
+			if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			expansionFile(t, f.root, "build-verify", `"stages":[
+                {"id":"work","kind":"agent","seat":"build","access":"write"},
+                {"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],
+                "edges":[{"from_node":"work","to_node":"verify"}],
+                "exit":{"requires_nodes":["work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}`)
+			runGit(t, f.root, "commit", "-qm", "add build and verify workflow")
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			steps := &plannerFlawSteps{workflowSteps: &workflowSteps{t: t, f: f}, onRun: func(req run.Request, laneDir, _, _ string) string {
+				if req.NodeID != "work" {
+					return "RESULT: done\n"
+				}
+				wt := filepath.Join(laneDir, WorktreeDir)
+				writeForkFile(t, filepath.Join(wt, "result.txt"), "built\n")
+				runGit(t, wt, "add", "result.txt")
+				runGit(t, wt, "commit", "-qm", "build result")
+				if tc.rewrite {
+					return "RESULT: done\n"
+				}
+				return `LEFT-UNDONE: [{"quote":"Update the design.","reason":"other-seat","evidence":"design owns the document"}]
+RESULT: done
+`
+			}}
+			l := f.loop(t, steps, &itemContentStager{})
+			l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+			l.cfg.Policy.Seats["verify"] = "reviewer"
+			l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture"}
+			runGit(t, l.lanePath("lane-1"), "reset", "--hard", base)
+			var id string
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+					Title: "Build result", Words: []byte("Build the result. Update the design."),
+					Workflow: "build-verify@v1", Destination: item.Destination{To: "last"},
+					Ordinary: true, At: l.cfg.Now(),
+				})
+				id = env.ID
+				return err
+			})
+			result := &LoopResult{}
+			graphPass(t, l, result)
+			if len(steps.runs) != 1 {
+				t.Fatalf("writer not dispatched: %+v %+v", result, decisionFor(t, l, id).decision)
+			}
+			if stop, err := l.pass(ctx, result); stop != "" || err != nil {
+				t.Fatalf("settle: %s %v", stop, err)
+			}
+			// Settlement has advanced the graph and released its examination lease.
+			// Keep the completion out of the planner until the conflict is recorded.
+			completion := receiveHandoffCompletion(t, l)
+			w := pendingForTest(t, f, id)
+			if !w.Ready || w.LaneReleased || w.Candidate != nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.NodeID != "verify" {
+				t.Fatalf("not ready for verify: %+v %+v", w, result)
+			}
+			writer := steps.runs[0]
+			head := runGit(t, l.lanePath(writer.LaneID), "rev-parse", "HEAD")
+			conflict := item.Conflict{ConflictID: "conflict-a", ItemID: id, RunID: writer.RunID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
+			if tc.rewrite {
+				recordTestRewriteCall(t, l, id, item.RewriteCallerOperator, []string{"F2"}, "missing criterion")
+			}
+			checkPending := func() {
+				t.Helper()
+				if err := l.readStore(ctx, func(r *store.Reader) error {
+					if tc.rewrite {
+						call, err := item.PendingRewriteCall(r, id)
+						if err == nil && call == nil {
+							t.Error("missing rewrite call")
+						}
+						return err
+					}
+					entries, err := item.PendingLeftUndone(r, id)
+					if err != nil {
+						return err
+					}
+					if head == base || len(entries) != 1 || entries[0].HeadSHA != head || entries[0].RunID != writer.RunID {
+						t.Errorf("pending review at %s: %+v", head, entries)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkPending()
+			if !tc.unblocked {
+				fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, conflict, l.cfg.Now()) })
+			}
+			before := countStoreEvents(t, f.storePath, dispatchStartedKind, "")
+			if tc.handoff {
+				if stop, err := l.finishRunStep(ctx, completion, result); stop != "" || err != nil {
+					t.Fatalf("handoff: %s %v", stop, err)
+				}
+			} else {
+				if stop, err := l.takeCompletion(completion, result); stop != "" || err != nil {
+					t.Fatalf("completion: %s %v", stop, err)
+				}
+				p := decisionFor(t, l, id)
+				d := p.decision
+				ok, work, err := l.applyPlan(ctx, p, base, l.cfg.Now())
+				if err != nil || !ok {
+					t.Fatalf("apply %s %s: %v %v", d.Action, d.Reason, ok, err)
+				}
+				if tc.unblocked {
+					reason, lane := ReasonLeftUndoneDesign, writer.LaneID
+					if tc.rewrite {
+						reason, lane = ReasonRewriteCallDesign, "lane-2"
+					}
+					if d.Action != ActionDispatch || d.Seat != "design" || d.Reason != reason || d.LaneID != lane || d.RunRequest == nil || countStoreEvents(t, f.storePath, dispatchStartedKind, d.RunRequest.RunID) != 1 {
+						t.Fatalf("expected recorded %s on %s: %+v", reason, lane, d)
+					}
+					return
+				}
+				if d.Action == ActionSettle {
+					l.launchExamination(ctx, d, work, l.cfg.Now(), &PassTiming{}, nil)
+				}
+			}
+			drainOwned(t, l, result)
+			checkHeld := func() {
+				t.Helper()
+				if after := countStoreEvents(t, f.storePath, dispatchStartedKind, ""); after != before {
+					t.Fatalf("dispatches %d -> %d while waiting for owner", before, after)
+				}
+				p := decisionFor(t, l, id)
+				wait := p.plannedWaits[id]
+				if wait.Waiter != "owner" || conflict.HasIndependentWait(&wait) || p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictOwner {
+					t.Fatalf("owner wait: %+v, decision: %+v", wait, p.decision)
+				}
+				checkPending()
+			}
+			checkHeld()
+			graphPass(t, l, result)
+			checkHeld()
+		})
+	}
+}

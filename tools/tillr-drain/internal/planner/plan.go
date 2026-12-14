@@ -1667,7 +1667,11 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}); err != nil {
 						return nil, nil, storelog.ReadFailure(err)
 					}
-					if rc, ok := p.rewriteCalls[item.ItemID]; ok && !waiting && p.lands() && work.Ready && p.heldByDispatchScope(item) == "" {
+					// A conflict owns its wait, so waiting alone misses an owner block.
+					// Neither review answers it. Let the workflow settle or release below.
+					ownerBlocked := item.State == lifecycleFor(def, item.Kind).Blocked && p.Conflicts[item.ItemID].WaitingOn == "owner"
+					canReview := !waiting && !ownerBlocked && p.lands() && p.heldByDispatchScope(item) == ""
+					if rc, ok := p.rewriteCalls[item.ItemID]; ok && canReview && work.Ready {
 						decision = p.rewriteCallDecision(item, rc, work)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
@@ -1682,7 +1686,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						}
 						goto decisionReady
 					}
-					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && !waiting && p.lands() && p.heldByDispatchScope(item) == "" && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
+					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
 						decision = p.leftUndoneDecision(item, work, entries)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
