@@ -222,9 +222,18 @@ func TestExitOnStalledSignalsWhenAllWorkHeld(t *testing.T) {
 		l.cfg.NoNotify = true
 		l.cfg.StorePollInterval = 25 * time.Millisecond
 
-		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		passed := false
+		// Stop only after passMode has evaluated the empty queue, not on a startup deadline.
+		l.beforeRecordLoopPass = func() {
+			passed = true
+			cancel()
+		}
 		res, err := l.Run(ctx)
+		if !passed {
+			t.Fatal("loop did not complete a pass")
+		}
 		if err != nil {
 			t.Fatalf("Loop.Run: %v", err)
 		}
