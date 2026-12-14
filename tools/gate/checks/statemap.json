@@ -1,12 +1,13 @@
 {
   "id": "statemap",
-  "label": "Every tracked .sm spec passes statemap check, Go codegen drift, and Markdown export drift",
+  "label": "Every tracked .sm spec passes statemap check --liveness and has no Go, SQL, or Markdown drift",
   "command": [
     "go",
     "run",
     "-C",
     "tools/statemap",
-    "./cmd/statemap-repo-check"
+    "./cmd/statemap-repo-check",
+    "--liveness"
   ],
   "scope": "tree",
   "tier": "fast",
