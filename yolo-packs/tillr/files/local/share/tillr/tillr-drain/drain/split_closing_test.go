@@ -472,6 +472,15 @@ func TestSplitClosingCheckPassesWhenLastRequiredPartLands(t *testing.T) {
 }
 
 func TestSplitClosingCheckFindingExtendsSplitAndPasses(t *testing.T) {
+	testSplitClosingAfterExtension(t, false)
+}
+
+func TestSplitClosingCheckFindingAfterExtension(t *testing.T) {
+	testSplitClosingAfterExtension(t, true)
+}
+
+func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
+	t.Helper()
 	f, l, steps, parent, parts := splitClosingFixture(t)
 	ctx := context.Background()
 
@@ -485,18 +494,24 @@ func TestSplitClosingCheckFindingExtendsSplitAndPasses(t *testing.T) {
 		reviewCall++
 		head := runGit(t, f.root, "rev-parse", TrunkRef)
 		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
-		if reviewCall == 1 {
+		if reviewCall == 2 {
+			secondReviewRunID = req.RunID
+		}
+		if reviewCall == 1 || secondFinding {
+			reason := "missing seam between A and B"
+			if reviewCall == 2 {
+				reason = "missing error handling between A and B"
+			}
 			writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "fail", map[string]item.JudgeEntry{
 				"c6": {
 					Verdict:  item.VerdictNotDone,
-					Reason:   "missing seam between A and B",
+					Reason:   reason,
 					Evidence: []string{"cmd:closing-check"},
 					Findings: item.VerdictFindings{{Kind: "gap", Case: "A and B are not wired", Paths: []string{"file:second.txt"}}},
 				},
 			})
 			return nil
 		}
-		secondReviewRunID = req.RunID
 		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
 		return nil
 	}
@@ -526,6 +541,8 @@ func TestSplitClosingCheckFindingExtendsSplitAndPasses(t *testing.T) {
 	if whyFinding.State != StateBlocked || whyFinding.Class != "waits on work" || !strings.HasPrefix(whyFinding.Mover, "design") || !strings.Contains(whyFinding.Why, "missing seam between A and B") {
 		t.Fatalf("parent why after finding: %+v", whyFinding)
 	}
+
+	first := readSplitClosingState(t, l, parent)
 
 	// Step 2: Design seat extends the split.
 	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
@@ -584,12 +601,28 @@ func TestSplitClosingCheckFindingExtendsSplitAndPasses(t *testing.T) {
 	// Step 3: Land the new part.
 	commitThird := landPartOnTrunk(t, f, thirdID, "run-third", "third.txt", "A and B wired\n", 103)
 
-	// Step 4: Second closing check passes and finishes parent.
+	// Step 4: Check the extended statement.
 	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
 		t.Fatalf("step 4 advanceSplitClosingChecks: worked=%v err=%v", worked, err)
 	}
 	if reviewCall != 2 {
 		t.Fatalf("expected 2 review runs, got %d", reviewCall)
+	}
+
+	if secondFinding {
+		st := readSplitClosingState(t, l, parent)
+		if first.Finding == nil || first.StatementHash == st.StatementHash || first.Finding.RunID == secondReviewRunID ||
+			st.Started != nil || st.Finding == nil || st.Finding.RunID != secondReviewRunID || st.Finding.StatementHash != st.StatementHash {
+			t.Fatalf("after extension: started=%+v finding=%+v, want finding for %s on %s", st.Started, st.Finding, secondReviewRunID, st.StatementHash)
+		}
+		steps.onDesign = nil
+		if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+			t.Fatalf("design after second finding: worked=%v err=%v", worked, err)
+		}
+		if last := steps.runs[len(steps.runs)-1]; last.Seat != "design" || !strings.Contains(steps.briefs[last.RunID], "missing error handling between A and B") {
+			t.Fatalf("second finding missing from design dispatch: %+v", last)
+		}
+		return
 	}
 
 	rawRec, err := os.ReadFile(filepath.Join(RunDir(f.root, secondReviewRunID), "closing-check.json"))
@@ -1767,6 +1800,19 @@ func TestSplitClosingAutoRerunsPreFixLocatorHoldWithoutOperatorCommand(t *testin
 }
 
 // splitClosingStmtHash reads the parent's current split statement hash.
+func readSplitClosingState(t *testing.T, l *Loop, parent string) splitclosing.State {
+	t.Helper()
+	var st splitclosing.State
+	if err := l.readStore(t.Context(), func(r *store.Reader) error {
+		var err error
+		st, err = splitclosing.ReadState(r, parent)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func splitClosingStmtHash(t *testing.T, ctx context.Context, l *Loop, parent string) string {
 	t.Helper()
 	var stmtHash string
@@ -1969,6 +2015,15 @@ func TestSplitClosingStagingLaneKeptByEndedItemCollector(t *testing.T) {
 }
 
 func TestSplitClosingCheckEndedWithoutRecordRerunByLoop(t *testing.T) {
+	testSplitClosingAfterRecordLoss(t, false)
+}
+
+func TestSplitClosingCheckHoldAfterRecordLoss(t *testing.T) {
+	testSplitClosingAfterRecordLoss(t, true)
+}
+
+func testSplitClosingAfterRecordLoss(t *testing.T, missingOutput bool) {
+	t.Helper()
 	f, l, steps, parent, parts := splitClosingFixture(t)
 	ctx := context.Background()
 	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
@@ -2007,6 +2062,9 @@ func TestSplitClosingCheckEndedWithoutRecordRerunByLoop(t *testing.T) {
 	}
 
 	steps.onReview = func(_ run.Request, _ string, evalOut string) error {
+		if missingOutput {
+			return nil
+		}
 		head := runGit(t, f.root, "rev-parse", TrunkRef)
 		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
 		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
@@ -2017,6 +2075,20 @@ func TestSplitClosingCheckEndedWithoutRecordRerunByLoop(t *testing.T) {
 	}
 	if len(steps.runs) != 1 || steps.runs[0].RunID == oldRunID {
 		t.Fatalf("expected 1 fresh closing check run, got %+v", steps.runs)
+	}
+	if missingOutput {
+		restarted := f.loop(t, &recordingSteps{}, &itemContentStager{})
+		restarted.cfg.Policy = l.cfg.Policy
+		restarted.cfg.Steps = newSplitClosingSteps(t, f, restarted)
+		st := readSplitClosingState(t, restarted, parent)
+		if st.Started != nil || st.Held == nil || st.Held.RunID != steps.runs[0].RunID || st.Held.StatementHash != held.StatementHash ||
+			st.Held.Mover != "operator" || !strings.Contains(st.Held.Reason, "missing eval.output") {
+			t.Fatalf("after recovery: started=%+v held=%+v, want operator hold for %s", st.Started, st.Held, steps.runs[0].RunID)
+		}
+		if worked, err := restarted.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || worked {
+			t.Fatalf("restart advanced operator hold: worked=%v err=%v", worked, err)
+		}
+		return
 	}
 	if got := itemStateInStore(t, f, parent); got != StateLanded {
 		t.Fatalf("parent state after rerun = %q, want %q", got, StateLanded)

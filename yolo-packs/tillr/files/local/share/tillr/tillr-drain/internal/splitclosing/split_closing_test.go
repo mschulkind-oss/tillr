@@ -115,6 +115,27 @@ func TestSettleExtendRefusalPerCurrentRun(t *testing.T) {
 	if st := read(); st.Held == nil || st.Held.RunID != "current" || st.Held.Mover != "operator" {
 		t.Fatalf("repeat: held=%+v", st.Held)
 	}
+	// A newer start can win between polling the old run and writing its hold.
+	start("superseded", "")
+	spent := 0
+	var consumed []string
+	env.CountSpend = func(run.Record) { spent++ }
+	env.ConsumeRun = func(id string) { consumed = append(consumed, id) }
+	env.CheckRun = func(_ context.Context, id string) (RunResult, RunState, error) {
+		if id == "superseded" {
+			start("replacement", "")
+		}
+		return RunResult{Err: ErrNoTerminalRecord}, RunStateFinished, nil
+	}
+	if got, err := Advance(ctx, env, ""); err != nil || got.Worked || spent != 0 || len(consumed) != 1 || consumed[0] != "superseded" {
+		t.Fatalf("stale hold: %+v, err=%v spent=%d consumed=%v", got, err, spent, consumed)
+	}
+	if got, err := Advance(ctx, env, ""); err != nil || !got.Worked || spent != 1 || len(consumed) != 2 || consumed[1] != "replacement" {
+		t.Fatalf("replacement hold: %+v, err=%v spent=%d consumed=%v", got, err, spent, consumed)
+	}
+	if st := read(); st.Started != nil || st.Held != nil {
+		t.Fatalf("replacement should be ready for recovery: %+v", st)
+	}
 	// Simulate recovery after the extension committed but before the loop
 	// consumed the result. It must not turn into a new no-growth refusal.
 	replaced := start("replaced", `{"parts":[{"label":"new","title":"New","share":"new","required":true}]}`)

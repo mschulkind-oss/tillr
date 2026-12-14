@@ -20,7 +20,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
-	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -912,10 +911,12 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			if err != nil {
 				return out, err
 			}
+			// Even a stale result keeps the loop awake until removed from its cache.
 			if env.ConsumeRun != nil {
 				env.ConsumeRun(st.Started.RunID)
 			}
 			if settled {
+				env.CountSpend(res.Record)
 				out.Worked = true
 			}
 			continue
@@ -1104,6 +1105,16 @@ func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, s
 	return true, nil
 }
 
+func appendHold(ctx context.Context, s *store.Store, started StartedPayload, reason, mover string, at time.Time) (bool, error) {
+	return appendSettlement(ctx, s, started, HeldKind, HeldPayload{
+		ItemID:        started.ItemID,
+		RunID:         started.RunID,
+		StatementHash: started.StatementHash,
+		Reason:        reason,
+		Mover:         mover,
+	}, at, nil)
+}
+
 func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, started StartedPayload, res RunResult) (bool, error) {
 	runID := started.RunID
 	stmtHash := started.StatementHash
@@ -1114,19 +1125,8 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 	rec := res.Record
 	runErr := res.Err
 
-	env.CountSpend(rec)
-
 	hold := func(reason, mover string) (bool, error) {
-		if err := storelog.AppendJudgment(ctx, env.Store, HeldKind, "item", parent, HeldPayload{
-			ItemID:        parent,
-			RunID:         runID,
-			StatementHash: stmtHash,
-			Reason:        reason,
-			Mover:         mover,
-		}, env.Now().UTC()); err != nil {
-			return false, err
-		}
-		return true, nil
+		return appendHold(ctx, s, started, reason, mover, env.Now().UTC())
 	}
 
 	checkHold := func(in candland.SettleSplitCheckInput, reason, moverOverride string) (bool, error) {
@@ -1249,17 +1249,14 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 				reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
 			}
 		}
-		if err := storelog.AppendJudgment(ctx, env.Store, FindingKind, "item", parent, FindingPayload{
+		return appendSettlement(ctx, s, started, FindingKind, FindingPayload{
 			ItemID:        parent,
 			RunID:         runID,
 			StatementHash: stmtHash,
 			TrunkSHA:      mainSHA,
 			Findings:      entries,
 			Reasons:       reasons,
-		}, env.Now().UTC()); err != nil {
-			return false, err
-		}
-		return true, nil
+		}, env.Now().UTC(), nil)
 
 	default:
 		out, _ := checkRes.Output.(candland.SettleSplitCheckOutput)
@@ -1381,21 +1378,6 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 	rec := res.Record
 	runErr := res.Err
 
-	env.CountSpend(rec)
-
-	hold := func(reason, mover string) (bool, error) {
-		if err := storelog.AppendJudgment(ctx, env.Store, HeldKind, "item", parent, HeldPayload{
-			ItemID:        parent,
-			RunID:         runID,
-			StatementHash: st.StatementHash,
-			Reason:        reason,
-			Mover:         mover,
-		}, env.Now().UTC()); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-
 	extendState := candland.StateSplitExtending
 	if len(defectiveParts) > 0 {
 		extendState = candland.StateSplitDefectiveExtending
@@ -1423,7 +1405,7 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		if moverOverride != "" {
 			mover = moverOverride
 		}
-		return hold(reason, mover)
+		return appendHold(ctx, s, started, reason, mover, env.Now().UTC())
 	}
 
 	if errors.Is(runErr, ErrNoTerminalRecord) {
