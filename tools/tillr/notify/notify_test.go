@@ -127,10 +127,8 @@ func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 		t.Fatalf("Publish without relay created socket %s: stat err = %v", sockPath, statErr)
 	}
 
-	// Bind a stalled Unix listener that accepts the connection, reads the pub
-	// frame, and holds the socket open without sending an ack. Publish must hit
-	// its internal PublishTimeout deadline, close its client socket (delivering
-	// io.EOF to the stalled server), and return nil without blocking.
+	// Best-effort Publish must return under its own deadline even if no one
+	// accepts or acknowledges. Delivery is intentionally not guaranteed.
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -139,50 +137,58 @@ func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	stalled.SetUnlinkOnClose(true)
-	defer stalled.Close()
-
-	type stalledObservation struct {
-		line string
-		eof  error
-	}
-	observed := make(chan stalledObservation, 1)
-	releaseServer := make(chan struct{})
-	defer close(releaseServer)
-	go func() {
-		srvConn, acceptErr := stalled.AcceptUnix()
-		if acceptErr != nil {
-			return
-		}
-		defer srvConn.Close()
-		br := bufio.NewReader(srvConn)
-		line, readErr := br.ReadString('\n')
-		if readErr != nil {
-			observed <- stalledObservation{eof: readErr}
-			return
-		}
-		_, eofErr := br.ReadByte()
-		observed <- stalledObservation{line: line, eof: eofErr}
-		<-releaseServer
-	}()
-
 	pubDone := make(chan error, 1)
-	go func() {
-		pubDone <- Publish(storePath, Frame{Topic: TopicQueueChanged, Seq: 8})
-	}()
-
+	go func() { pubDone <- Publish(storePath, Frame{Topic: TopicQueueChanged, Seq: 8}) }()
 	select {
 	case err := <-pubDone:
 		if err != nil {
 			t.Fatalf("Publish against stalled listener returned error: %v", err)
 		}
-	case <-time.After(notifyHangGuard):
-		t.Fatal("Publish against stalled listener deadlocked instead of timing out")
+	case <-time.After(time.Second):
+		t.Fatal("Publish against stalled listener exceeded its deadline")
+	}
+	if err := stalled.Close(); err != nil {
+		t.Fatal(err)
 	}
 
+	// Use a controlled context to prove the complete real frame and EOF on a
+	// separate connection. Cancel only after the listener has read the frame;
+	// a 5ms best-effort deadline cannot promise delivery under contention.
+	stalled, err = net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled.SetUnlinkOnClose(true)
+	defer stalled.Close()
+	type frameObservation struct {
+		line string
+		err  error
+	}
+	frame := make(chan frameObservation, 1)
+	eof := make(chan error, 1)
+	go func() {
+		conn, err := stalled.AcceptUnix()
+		if err != nil {
+			frame <- frameObservation{err: err}
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		line, err := br.ReadString('\n')
+		frame <- frameObservation{line: line, err: err}
+		if err == nil {
+			_, err = br.ReadByte() // Never acknowledge; wait for publisher close.
+			eof <- err
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	controlledDone := make(chan error, 1)
+	go func() { controlledDone <- PublishContext(ctx, storePath, Frame{Topic: TopicQueueChanged, Seq: 8}) }()
 	select {
-	case obs := <-observed:
-		if !errors.Is(obs.eof, io.EOF) {
-			t.Fatalf("stalled listener read error = %v after Publish returned, want io.EOF", obs.eof)
+	case obs := <-frame:
+		if obs.err != nil {
+			t.Fatalf("reading complete published frame %q: %v", obs.line, obs.err)
 		}
 		var got wireMsg
 		if err := json.Unmarshal([]byte(obs.line), &got); err != nil {
@@ -192,7 +198,29 @@ func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 			t.Fatalf("stalled listener received %+v, want op=pub topic=queue.changed seq=8 ack=true", got)
 		}
 	case <-time.After(notifyHangGuard):
-		t.Fatal("stalled listener did not observe client socket close after Publish returned")
+		t.Fatal("stalled listener did not receive a complete frame")
+	}
+	select {
+	case err := <-controlledDone:
+		t.Fatalf("PublishContext returned before cancellation without an ack: %v", err)
+	default:
+	}
+	cancel()
+	select {
+	case err := <-controlledDone:
+		if err == nil {
+			t.Fatal("PublishContext succeeded without an ack")
+		}
+	case <-time.After(notifyHangGuard):
+		t.Fatal("PublishContext did not return after cancellation")
+	}
+	select {
+	case err := <-eof:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("stalled listener read error = %v after cancellation, want io.EOF", err)
+		}
+	case <-time.After(notifyHangGuard):
+		t.Fatal("stalled listener did not observe client socket close")
 	}
 }
 
@@ -517,7 +545,7 @@ func shortNotifyDir(t *testing.T) string {
 	// A Unix socket path holds at most 108 bytes, so try short roots only; /tmp
 	// may be denied by a sandbox, so fall back to the others.
 	var last error
-	for _, root := range []string{"/tmp", "/dev/shm", os.TempDir()} {
+	for _, root := range []string{os.TempDir(), "/dev/shm", "/tmp"} {
 		if len(root) > 40 {
 			continue
 		}

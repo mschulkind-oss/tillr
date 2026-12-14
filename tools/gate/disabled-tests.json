@@ -231,12 +231,6 @@
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/installprefix:TestInstalledPrefixRunsOutsideTheCheckout/symlinked_entrypoints_drive_a_repository_outside_the_checkout",
       "source": "trunk-proof",
       "failed_on": "28b8f0edaefdd5da95830e9280a0d20443534c1d"
-    },
-    {
-      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/notify:TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn",
-      "source": "trunk-proof",
-      "failed_on": "ece594980c0f84d107462cda6e4f9b898e0c4f76",
-      "first_line": "notify_test.go:189: unmarshaling published frame \"\": unexpected end of JSON input"
     }
   ]
 }
