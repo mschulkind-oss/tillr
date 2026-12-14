@@ -415,15 +415,17 @@ func TestKeepRunFailsFastOnInvalidLoopFlag(t *testing.T) {
 	t.Setenv("YOLO_DURABLE_DIR", "")
 
 	var stdout, stderr bytes.Buffer
-	start := time.Now()
-	code := Run([]string{"--root", root, "--", "--definitely-not-a-valid-loop-flag"}, &stdout, &stderr)
-	elapsed := time.Since(start)
+	const invalidFlag = "--definitely-not-a-valid-loop-flag"
+	code := Run([]string{"--root", root, "--", invalidFlag}, &stdout, &stderr)
 
 	if code != 2 {
 		t.Fatalf("keep.Run exited %d, want 2 (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
 	}
-	if elapsed > 10*time.Second {
-		t.Fatalf("keep.Run took %v on invalid loop flag, expected immediate fail-fast", elapsed)
+	if starts := strings.Count(stdout.String(), "keeper: started loop "); starts != 1 {
+		t.Fatalf("keep.Run started %d loops, want exactly one:\n%s", starts, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), strings.TrimLeft(invalidFlag, "-")) {
+		t.Fatalf("loop did not report the invalid flag:\n%s", stderr.String())
 	}
 	if strings.Contains(stdout.String(), "restart in") {
 		t.Fatalf("keep.Run entered restart backoff on invalid loop flag:\n%s", stdout.String())
