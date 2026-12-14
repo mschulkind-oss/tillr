@@ -249,6 +249,51 @@ func TestZeroOQCompletionBuiltStampsDesignAndPlan(t *testing.T) {
 	}
 }
 
+// Keep the fake Vantage index in the same commit as the documents. Sync reads
+// trunk while settlement reads the lane. A shared index can make sync resolve
+// the graduation item before the lane lands its GRADUATED documents.
+const transitionIndex = "index.json"
+
+func writeTransitionIndex(t *testing.T, root, name, docStage, planStage string) {
+	t.Helper()
+	docs := []map[string]any{}
+	if docStage != "" {
+		docs = append(docs, map[string]any{
+			"path":      "docs/design/" + name + ".md",
+			"stage":     docStage,
+			"status":    "accepted",
+			"questions": []any{},
+		})
+	}
+	if planStage != "" {
+		docs = append(docs, map[string]any{
+			"path":      "docs/design/" + name + "-plan.md",
+			"stage":     planStage,
+			"status":    "accepted",
+			"questions": []any{},
+		})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"index": map[string]any{
+			"config": map[string]any{
+				"stages": map[string]string{
+					"SKETCH":    "open",
+					"DESIGN":    "open",
+					"DECIDED":   "ready",
+					"BUILT":     "built",
+					"GRADUATED": "done",
+				},
+			},
+			"documents": docs,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, transitionIndex), string(raw))
+	runGit(t, root, "add", transitionIndex)
+}
+
 func TestZeroOQTransitionEndToEndMirrored(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-seed-roadmap")
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
@@ -256,48 +301,9 @@ func TestZeroOQTransitionEndToEndMirrored(t *testing.T) {
 	}
 	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".tillr/\n.vantage/\n")
 	writeForkFile(t, filepath.Join(f.root, "docs/roadmap.md"), "# Roadmap\n")
+	writeTransitionIndex(t, f.root, "feat", "", "")
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "initial repo")
-
-	indexFile := filepath.Join(t.TempDir(), "index.json")
-	writeIndex := func(docStage, docStatus, planStage string) {
-		docs := []map[string]any{}
-		if docStage != "" {
-			docs = append(docs, map[string]any{
-				"path":      "docs/design/feat.md",
-				"stage":     docStage,
-				"status":    docStatus,
-				"questions": []any{},
-			})
-		}
-		if planStage != "" {
-			docs = append(docs, map[string]any{
-				"path":      "docs/design/feat-plan.md",
-				"stage":     planStage,
-				"status":    "accepted",
-				"questions": []any{},
-			})
-		}
-		raw, err := json.Marshal(map[string]any{
-			"index": map[string]any{
-				"config": map[string]any{
-					"stages": map[string]string{
-						"SKETCH":    "open",
-						"DESIGN":    "open",
-						"DECIDED":   "ready",
-						"BUILT":     "built",
-						"GRADUATED": "done",
-					},
-				},
-				"documents": docs,
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeForkFile(t, indexFile, string(raw))
-	}
-	writeIndex("", "", "")
 
 	designContent := "---\ntitle: Feature\nstatus: accepted\nstage: DECIDED\n---\n# Feature\n"
 	designBlob := testBlobSHA(designContent)
@@ -331,7 +337,7 @@ depends-on:
 
 	itemBin := buildTillrItemForTest(t)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	questionsCmd := []string{"cat", indexFile}
+	questionsCmd := []string{"cat", transitionIndex}
 	syncSteps := &ProcessSteps{
 		Root:         f.root,
 		Store:        f.storePath,
@@ -351,7 +357,7 @@ depends-on:
 				case "item-seed-roadmap":
 					writeZeroOQFile(t, filepath.Join(target, "docs/roadmap.md"), "# Roadmap\n- [Feature](design/feat.md)\n")
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), designContent)
-					writeIndex("DECIDED", "accepted", "")
+					writeTransitionIndex(t, target, "feat", "DECIDED", "")
 					runGit(t, target, "add", "docs/roadmap.md", "docs/design/feat.md")
 					runGit(t, target, "commit", "-qm", "docs: add decided feature design")
 				case "item-design-design-feat":
@@ -360,7 +366,7 @@ depends-on:
 					}
 					if _, err := os.Stat(filepath.Join(target, "docs/design/feat-plan.md")); os.IsNotExist(err) {
 						writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), planContent)
-						writeIndex("DECIDED", "accepted", "DECIDED")
+						writeTransitionIndex(t, target, "feat", "DECIDED", "DECIDED")
 						runGit(t, target, "add", "docs/design/feat-plan.md")
 						runGit(t, target, "commit", "-qm", "plan: write feat-plan.md")
 						return
@@ -370,7 +376,7 @@ depends-on:
 					builtPlan := strings.Replace(planContent, "stage: DECIDED", "stage: BUILT", 1)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), builtDesign)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), builtPlan)
-					writeIndex("BUILT", "accepted", "BUILT")
+					writeTransitionIndex(t, target, "feat", "BUILT", "BUILT")
 					runGit(t, target, "add", "docs/design/feat.md", "docs/design/feat-plan.md")
 					runGit(t, target, "commit", "-qm", "docs: mark feat built")
 				case "item-feat-t1":
@@ -386,7 +392,7 @@ depends-on:
 					gradPlan := strings.Replace(planContent, "stage: DECIDED", "stage: GRADUATED", 1)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), gradDesign)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), gradPlan)
-					writeIndex("GRADUATED", "accepted", "GRADUATED")
+					writeTransitionIndex(t, target, "feat", "GRADUATED", "GRADUATED")
 					runGit(t, target, "add", "docs/design/feat.md", "docs/design/feat-plan.md")
 					runGit(t, target, "commit", "-qm", "docs: graduate feat")
 				default:
@@ -452,7 +458,7 @@ depends-on:
 		t.Fatalf("run order = %v, want %v\nevents:\n%s\nlog:\n%s", gotOrder, wantOrder, evs, logBuf.String())
 	}
 
-	// Verify blocked_by edge on t2 and final BUILT stage on both docs.
+	// Verify blocked_by edge on t2 and final GRADUATED stage on both docs.
 	var blockedBy string
 	fixtureRead(t, f, func(r *store.Reader) error {
 		return r.QueryRow(`SELECT COALESCE(GROUP_CONCAT(blocked_by, ','), '') FROM item_edges WHERE item_id = 'item-feat-t2' AND COALESCE(NULLIF(kind, ''), 'blocked_by') = 'blocked_by'`).Scan(&blockedBy)
@@ -463,6 +469,7 @@ depends-on:
 	docRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/feat.md"))
 	planRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/feat-plan.md"))
 	if !strings.Contains(string(docRaw), "stage: GRADUATED") || !strings.Contains(string(planRaw), "stage: GRADUATED") {
+		t.Log(logBuf.String())
 		t.Fatalf("expected stage: GRADUATED on both feat.md and feat-plan.md:\n%s\n---\n%s", docRaw, planRaw)
 	}
 }
@@ -476,6 +483,7 @@ func TestZeroOQTransitionEndToEndStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".tillr/\n.vantage/\n")
+	writeTransitionIndex(t, f.root, "standalone", "", "")
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "initial repo")
 
@@ -483,46 +491,6 @@ func TestZeroOQTransitionEndToEndStandalone(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET seat = 'design' WHERE item_id = 'item-req-standalone'`)
 		return err
 	})
-
-	indexFile := filepath.Join(t.TempDir(), "index.json")
-	writeIndex := func(docStage, planStage string) {
-		docs := []map[string]any{}
-		if docStage != "" {
-			docs = append(docs, map[string]any{
-				"path":      "docs/design/standalone.md",
-				"stage":     docStage,
-				"status":    "accepted",
-				"questions": []any{},
-			})
-		}
-		if planStage != "" {
-			docs = append(docs, map[string]any{
-				"path":      "docs/design/standalone-plan.md",
-				"stage":     planStage,
-				"status":    "accepted",
-				"questions": []any{},
-			})
-		}
-		raw, err := json.Marshal(map[string]any{
-			"index": map[string]any{
-				"config": map[string]any{
-					"stages": map[string]string{
-						"SKETCH":    "open",
-						"DESIGN":    "open",
-						"DECIDED":   "ready",
-						"BUILT":     "built",
-						"GRADUATED": "done",
-					},
-				},
-				"documents": docs,
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeForkFile(t, indexFile, string(raw))
-	}
-	writeIndex("", "")
 
 	designContent := "---\ntitle: Standalone\nstatus: accepted\nstage: DECIDED\n---\n# Standalone\n"
 	designBlob := testBlobSHA(designContent)
@@ -550,7 +518,7 @@ depends-on:
 
 	itemBin := buildTillrItemForTest(t)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	questionsCmd := []string{"cat", indexFile}
+	questionsCmd := []string{"cat", transitionIndex}
 	syncSteps := &ProcessSteps{
 		Root:         f.root,
 		Store:        f.storePath,
@@ -569,7 +537,7 @@ depends-on:
 				switch req.ItemID {
 				case "item-req-standalone":
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone.md"), designContent)
-					writeIndex("DECIDED", "")
+					writeTransitionIndex(t, target, "standalone", "DECIDED", "")
 					runGit(t, target, "add", "docs/design/standalone.md")
 					runGit(t, target, "commit", "-qm", "docs: standalone decided design")
 				case "item-design-design-standalone":
@@ -578,7 +546,7 @@ depends-on:
 					}
 					if _, err := os.Stat(filepath.Join(target, "docs/design/standalone-plan.md")); os.IsNotExist(err) {
 						writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), planContent)
-						writeIndex("DECIDED", "DECIDED")
+						writeTransitionIndex(t, target, "standalone", "DECIDED", "DECIDED")
 						runGit(t, target, "add", "docs/design/standalone-plan.md")
 						runGit(t, target, "commit", "-qm", "plan: write standalone-plan.md")
 						return
@@ -587,7 +555,7 @@ depends-on:
 					builtPlan := strings.Replace(planContent, "stage: DECIDED", "stage: BUILT", 1)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone.md"), builtDesign)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), builtPlan)
-					writeIndex("BUILT", "BUILT")
+					writeTransitionIndex(t, target, "standalone", "BUILT", "BUILT")
 					runGit(t, target, "add", "docs/design/standalone.md", "docs/design/standalone-plan.md")
 					runGit(t, target, "commit", "-qm", "docs: mark standalone built")
 				case "item-standalone-t1":
@@ -599,7 +567,7 @@ depends-on:
 					gradPlan := strings.Replace(planContent, "stage: DECIDED", "stage: GRADUATED", 1)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone.md"), gradDesign)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), gradPlan)
-					writeIndex("GRADUATED", "GRADUATED")
+					writeTransitionIndex(t, target, "standalone", "GRADUATED", "GRADUATED")
 					runGit(t, target, "add", "docs/design/standalone.md", "docs/design/standalone-plan.md")
 					runGit(t, target, "commit", "-qm", "docs: graduate standalone")
 				default:
@@ -653,6 +621,7 @@ depends-on:
 	docRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/standalone.md"))
 	planRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/standalone-plan.md"))
 	if !strings.Contains(string(docRaw), "stage: GRADUATED") || !strings.Contains(string(planRaw), "stage: GRADUATED") {
+		t.Log(logBuf.String())
 		t.Fatalf("expected stage: GRADUATED on both standalone.md and standalone-plan.md:\n%s\n---\n%s", docRaw, planRaw)
 	}
 }
