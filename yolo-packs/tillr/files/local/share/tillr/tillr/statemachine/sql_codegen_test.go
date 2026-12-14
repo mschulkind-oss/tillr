@@ -13,6 +13,8 @@ import (
 
 // Run the generated triggers here so the standalone statemap module needs no driver.
 func TestStatemapSQLRetryAndEscalation(t *testing.T) {
+	// Include the sibling Statemap generator in the Go test cache key.
+	_ = os.Getenv("TILLR_GATE_EDGE_INPUTS")
 	const src = `machine jobs
   storage
     table jobs
