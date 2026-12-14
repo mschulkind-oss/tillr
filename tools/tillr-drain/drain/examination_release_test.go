@@ -451,6 +451,63 @@ func TestCandidateReleaseLosesClaimBeforeResetIntent(t *testing.T) {
 	assertReapedCandidateHeld(t, f, l, c)
 }
 
+func TestCandidateReleaseLosesClaimAfterReset(t *testing.T) {
+	const successor = "run-successor"
+	if path := os.Getenv("TILLR_TEST_REAP_AFTER_RESET"); path != "" {
+		// The Git wrapper waits here after the real reset and before the
+		// releasing loop can open its receipt writer.
+		f := refusalLoopFixture{storePath: path}
+		w := pendingForTest(t, f, "item-a")
+		c := *w.Candidate
+		if w.ReleasePending != c.BaseSHA || w.LaneReleased {
+			t.Fatalf("before receipt: intent %q, released %v; want %s, false", w.ReleasePending, w.LaneReleased, c.BaseSHA)
+		}
+		if head := runGit(t, c.Worktree, "rev-parse", "HEAD"); head != c.BaseSHA {
+			t.Fatalf("checkout at %s, want reset to %s", head, c.BaseSHA)
+		}
+		now := time.Now()
+		reapCandidateClaim(t, f, c, now)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := run.LeaseLane(tx, c.LaneID, successor, nil, now)
+			return err
+		})
+		return
+	}
+
+	f, l, work := heldCandidateAfterExamination(t)
+	c := *work.Candidate
+	writeForkFile(t, filepath.Join(l.laneDirPath(c.LaneID), ItemFenceFile), "candidate.txt\n")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := scratchUnderDurable(t)
+	wrapper := `#!/bin/sh
+set -e
+"$REAL_GIT" "$@"
+if [ "$2" = "$CANDIDATE_WORKTREE" ] && [ "$3" = reset ] && [ "$4" = --hard ]; then
+    TILLR_TEST_REAP_AFTER_RESET="$FIXTURE_STORE" TILLR_DRAIN_SKIP_EAGER_BINS=1 exec "$DRAIN_TEST" -test.run '^TestCandidateReleaseLosesClaimAfterReset$' >&2
+fi
+`
+	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(wrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.ChildEnv = append(l.cfg.ChildEnv, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"REAL_GIT="+git, "CANDIDATE_WORKTREE="+c.Worktree, "FIXTURE_STORE="+f.storePath, "DRAIN_TEST="+self)
+	released, err := l.releaseCandidate(context.Background(), work, StopGateHarnessError, false)
+	if err != nil || !released {
+		t.Errorf("release after reset = %v, %v; want true, nil (keep reason: %s)", released, err, pendingForTest(t, f, c.ItemID).LaneKeepReason)
+	}
+	assertLaneLeasedTo(t, f.storePath, c.LaneID, successor)
+	if w := pendingForTest(t, f, c.ItemID); w.ReleasePending != "" || !w.LaneReleased {
+		t.Fatalf("after receipt: intent %q, released %v; want empty, true", w.ReleasePending, w.LaneReleased)
+	}
+}
+
 func reapCandidateClaim(t *testing.T, f refusalLoopFixture, c Candidate, now time.Time) {
 	t.Helper()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
