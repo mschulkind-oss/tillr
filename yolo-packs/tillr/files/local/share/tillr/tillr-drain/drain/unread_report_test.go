@@ -275,6 +275,17 @@ func TestReadOnlyStepUnreadRestartStartsNewSessionWithStepBrief(t *testing.T) {
 }
 
 func TestClassifyStepWithoutDeliveryOrResultLineIsUnreadReport(t *testing.T) {
+	assertClassifyUnreadRestart(t, "")
+}
+
+func TestClassifyStepWithBareStringDeliveryAndNoResultLineIsUnreadReport(t *testing.T) {
+	// Valid JSON alone must not substitute for a missing footer. A bare string
+	// should restart classify as unread, not trigger a plan-output refusal.
+	assertClassifyUnreadRestart(t, `"repo"`)
+}
+
+func assertClassifyUnreadRestart(t *testing.T, deliveryJSON string) {
+	t.Helper()
 	f, l := classifyFixture(t)
 	ctx := context.Background()
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -287,6 +298,13 @@ func TestClassifyStepWithoutDeliveryOrResultLineIsUnreadReport(t *testing.T) {
 		t.Fatalf("stage: len=%d err=%v", len(staged), err)
 	}
 	d := staged[0]
+	if deliveryJSON != "" {
+		outDir := nodeOutputsDir(f.root, d.RunRequest.RunID)
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(outDir, deliveryOutput), deliveryJSON)
+	}
 	rec := run.Record{
 		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
 		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(0),
