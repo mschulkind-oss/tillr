@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,19 +48,37 @@ func (s *recoveryLandingSteps) Gate(ctx context.Context, c Candidate) (GateOutco
 	return GateOutcome{Outcome: GatePassed}, err
 }
 
+var recoveryTools struct {
+	once sync.Once
+	root string
+	err  error
+}
+
 func buildRecoveryLandingTools(t *testing.T) string {
 	t.Helper()
-	root := scratchUnderDurable(t)
-	for _, module := range []string{"tillr-land", "tillr-item"} {
-		declareSiblingInputs(t)
-		cmd := exec.Command("go", "build", "-o", filepath.Join(root, module), ".")
-		cmd.Dir = filepath.Join("..", "..", module)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v: %s", module, err, out)
+	declareSiblingInputs(t)
+	recoveryTools.once.Do(func() {
+		root, err := os.MkdirTemp("", "recovery-landing-")
+		if err != nil {
+			recoveryTools.err = err
+			return
 		}
+		registerSharedTempDir(root)
+		for _, module := range []string{"tillr-land", "tillr-item"} {
+			cmd := exec.Command("go", "build", "-o", filepath.Join(root, module), ".")
+			cmd.Dir = filepath.Join("..", "..", module)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				recoveryTools.err = fmt.Errorf("build %s: %w: %s", module, err, out)
+				return
+			}
+		}
+		recoveryTools.root = root
+	})
+	if recoveryTools.err != nil {
+		t.Fatal(recoveryTools.err)
 	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return root
+	t.Setenv("PATH", recoveryTools.root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return recoveryTools.root
 }
 
 func (p pendingTerminalFixture) recoveryLandingLoop(t *testing.T, root string) *Loop {
