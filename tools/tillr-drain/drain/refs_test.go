@@ -2,11 +2,14 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -674,6 +677,71 @@ func TestRefSweepKeepsRebasingLaneAndCollectsAbandonedBranch(t *testing.T) {
 			runGit(t, lane, "rebase", "--abort")
 			assertLaneClean(t, lane, head)
 		})
+	}
+}
+
+func TestRefSweepStopsOnUnreadableRebaseHeadName(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixture(t, "item-a")
+	lane := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
+	branch := runGit(t, lane, "symbolic-ref", "HEAD")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+	abandoned := branch + "-abandoned"
+	runGit(t, f.root, "update-ref", abandoned, head)
+	runGit(t, lane, "switch", "--detach")
+	headName := filepath.Join(runGit(t, lane, "rev-parse", "--absolute-git-dir"), "rebase-merge", "head-name")
+
+	// Let planning see two unused branches. At the final worktree check,
+	// a directory in place of head-name makes the read fail even as root.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := scratchUnderDurable(t)
+	script := fmt.Sprintf(`#!/usr/bin/env python3
+import os, sys
+if sys.argv[-3:] == ['worktree', 'list', '--porcelain']:
+    marker = %q
+    if os.path.exists(marker):
+        os.makedirs(%q)
+    else:
+        os.mkdir(marker)
+os.execv(%q, [%q] + sys.argv[1:])
+`, filepath.Join(bin, "listed"), headName, realGit, realGit)
+	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure := func(gitEnv []string) []RefDisposition {
+		t.Helper()
+		refs, err := SweepRefs(context.Background(), RefSweepRequest{Root: f.root, Store: f.storePath, GitEnv: gitEnv})
+		if !errors.Is(err, syscall.EISDIR) || !strings.Contains(err.Error(), headName) {
+			t.Errorf("expected read error for %s, got %v", headName, err)
+		}
+		for _, ref := range []string{branch, abandoned} {
+			if !refExists(t, f, ref) || runGit(t, f.root, "rev-parse", ref) != head {
+				t.Errorf("sweep lost or moved %s", ref)
+			}
+		}
+		return refs
+	}
+	plan := checkFailure([]string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")})
+	for _, ref := range []string{branch, abandoned} {
+		if !slices.ContainsFunc(plan, func(d RefDisposition) bool { return d.Ref == ref && d.Remove }) {
+			t.Fatalf("expected %s scheduled for deletion before the recheck: %+v", ref, plan)
+		}
+	}
+	// The next sweep encounters the same directory before it can plan.
+	if refs := checkFailure(nil); len(refs) != 0 {
+		t.Fatalf("planned despite unreadable rebase metadata: %+v", refs)
+	}
+
+	if err := os.Remove(headName); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, headName, branch+"\n")
+	sweepFixture(t, f, false)
+	if runGit(t, f.root, "rev-parse", branch) != head || refExists(t, f, abandoned) {
+		t.Fatal("with readable metadata only the rebasing branch should survive")
 	}
 }
 
