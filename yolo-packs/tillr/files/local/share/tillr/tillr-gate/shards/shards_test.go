@@ -62,6 +62,20 @@ func requireTempDir(t *testing.T) string {
 	return dir
 }
 
+// The runner may insert -trimpath before -o in go test -c.
+const fakeGoTestCompile = `
+  set -e
+  while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done
+  if [ -z "$2" ]; then
+    echo 'fake go test -c: missing -o output' >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$2")"
+  cp %q "$2"
+  chmod +x "$2"
+  exit 0
+`
+
 func writeFakeScript(t *testing.T, dir, name, shebang, body string) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -559,9 +573,7 @@ if [ "$1" = "list" ]; then
   exit 0
 fi
 if [ "$1" = "test" ] && [ "$2" = "-c" ]; then
-  cp %q "$4"
-  chmod +x "$4"
-  exit 0
+`+fakeGoTestCompile+`
 fi
 exec %q "$@"
 `, mod, binary, realGo))
@@ -748,9 +760,7 @@ if [ "$1" = "list" ]; then
 fi
 if [ "$1" = "test" ] && [ "$2" = "-c" ]; then
   printf 'x\n' >> %q
-  cp %q "$4"
-  chmod +x "$4"
-  exit 0
+`+fakeGoTestCompile+`
 fi
 exit 1
 `, root, root, compileCountFile, testListBin))
@@ -1187,9 +1197,7 @@ if [ "$1" = "list" ]; then
   exit 0
 fi
 if [ "$1" = "test" ] && [ "$2" = "-c" ]; then
-  cp %q "$4"
-  chmod +x "$4"
-  exit 0
+`+fakeGoTestCompile+`
 fi
 if [ "$1" = "tool" ] && [ "$2" = "test2json" ]; then
   printf '{"Action":"run","Package":"fixture","Test":"TestFail"}\n'

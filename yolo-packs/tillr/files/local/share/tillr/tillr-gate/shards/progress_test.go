@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -255,10 +256,7 @@ if [ "$1" = "list" ]; then
   exit 0
 fi
 if [ "$1" = "test" ] && [ "$2" = "-c" ]; then
-  mkdir -p "$(dirname "$4")"
-  cp %q "$4"
-  chmod +x "$4"
-  exit 0
+`+fakeGoTestCompile+`
 fi
 if [ "$1" = "tool" ] && [ "$2" = "test2json" ]; then
   exec %q "$@"
@@ -267,6 +265,19 @@ exit 1
 `, pkgName, root, binary, realGo))
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "absent-gitconfig"))
+}
+
+func TestFakeSingleTestGoRequiresOutput(t *testing.T) {
+	root := requireTempDir(t)
+	binary := writeFakeScript(t, root, "fixture", "#!/bin/sh", "exit 0")
+	setupFakeSingleTestGo(t, root, "fixture", "TestExample", binary)
+	for _, args := range [][]string{{"test", "-c", "fixture"}, {"test", "-c", "-trimpath", "-o"}} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "missing -o output") {
+			t.Errorf("go %v: expected missing -o output error, got %v: %s", args, err, out)
+		}
+	}
 }
 
 func TestProgressWritesZeroSnapshotsWhenFasterThanInterval(t *testing.T) {
