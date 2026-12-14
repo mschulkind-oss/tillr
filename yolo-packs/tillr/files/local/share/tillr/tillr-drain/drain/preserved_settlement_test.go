@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -271,55 +273,114 @@ func TestPreservationFailureDoesNotResetOrExamine(t *testing.T) {
 func TestPreservationGitOutsideWriteTransaction(t *testing.T) {
 	t.Parallel()
 	f, l, d, _ := savedFixture(t)
-	dir := scratchUnderDurable(t)
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper := fmt.Sprintf("#!/bin/sh\n%q -test.run '^TestPreservationGitProbe$' > %q 2>&1 || exit 99\nexec %q \"$@\"\n", binary, filepath.Join(dir, "probe.log"), realGit)
-	if err := writeForkSafe(filepath.Join(dir, "git"), []byte(wrapper), 0755); err != nil {
-		t.Fatal(err)
-	}
-	l.cfg.ChildEnv = []string{
-		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"TILLR_PRESERVE_PROBE=" + f.storePath,
-		"TILLR_DRAIN_SKIP_EAGER_BINS=1",
-	}
+	git := preservationGitProbe(t, f.storePath)
+	l.cfg.ChildEnv = []string{"PATH=" + filepath.Dir(git) + string(os.PathListSeparator) + os.Getenv("PATH")}
 	if err := l.preserveWork(context.Background(), d.LaneID, d.RunRequest.RunID, "blocked"); err != nil {
 		t.Fatal(err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := l.git(context.Background(), f.root, "rev-parse", "HEAD"); err == nil {
-			t.Fatal("negative control: probe permitted Git inside a write")
+		// l.git would refuse I/O before reaching the wrapper.
+		out, err := exec.Command(git, "-C", f.root, "rev-parse", "HEAD").CombinedOutput()
+		if err == nil || strings.TrimSpace(string(out)) != "BEGIN IMMEDIATE busy" {
+			t.Errorf("negative control: want SQLite write contention, got %q, %v", out, err)
 		}
 		return nil
 	})
 }
 
-func TestPreservationGitProbe(t *testing.T) {
-	t.Parallel()
-	path := os.Getenv("TILLR_PRESERVE_PROBE")
-	if path == "" {
-		t.Skip("subprocess probe only")
-	}
-	db, err := sql.Open("sqlite", "file:"+path)
+func preservationGitProbe(t *testing.T, storePath string) string {
+	t.Helper()
+	dir := scratchUnderDurable(t)
+	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec("PRAGMA busy_timeout = 1"); err != nil {
+	// Keep one independent connection open instead of starting the entire drain
+	// test binary for each Git call inside the preservation deadline.
+	db, err := sql.Open("sqlite", "file:"+storePath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("BEGIN IMMEDIATE"); err != nil {
-		t.Fatal("Git ran inside a write transaction:", err)
-	}
-	if _, err := db.Exec("ROLLBACK"); err != nil {
+	t.Cleanup(func() { db.Close() })
+	conn, err := db.Conn(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { conn.Close() })
+	if _, err := conn.ExecContext(t.Context(), "PRAGMA busy_timeout = 1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Preservation runs Git serially. Keep both FIFOs open between calls and
+	// redirect only read, leaving commit-tree's message on standard input.
+	openFIFO := func(name string) *os.File {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := syscall.Mkfifo(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { file.Close() })
+		return file
+	}
+	requests := openFIFO("requests")
+	replies := openFIFO("replies")
+	wrapper := fmt.Sprintf(`#!/bin/sh
+set -e
+echo "${3:-git}" > %q
+read -r reply < %q
+if [ "$reply" != ok ]; then
+	echo "$reply" >&2
+	exit 99
+fi
+exec %q "$@"
+`, requests.Name(), replies.Name(), realGit)
+	git := filepath.Join(dir, "git")
+	if err := writeForkSafe(git, []byte(wrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		commits, busy := 0, 0
+		scanner := bufio.NewScanner(requests)
+		for scanner.Scan() && scanner.Text() != "" {
+			reply := "ok"
+			if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); store.IsBusy(err) {
+				busy++
+				reply = "BEGIN IMMEDIATE busy"
+			} else if err != nil {
+				t.Errorf("BEGIN IMMEDIATE: %v", err)
+				reply = "probe failed"
+			} else if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+				t.Errorf("ROLLBACK: %v", err)
+				reply = "probe failed"
+			} else if scanner.Text() == "commit-tree" {
+				commits++
+			}
+			if _, err := fmt.Fprintln(replies, reply); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			t.Error(err)
+		}
+		if busy != 1 {
+			t.Errorf("got %d busy probes, want only the negative control", busy)
+		}
+		if commits != 2 {
+			t.Errorf("probed %d commit-tree calls, want both staged and working trees", commits)
+		}
+	}()
+	t.Cleanup(func() {
+		fmt.Fprintln(requests)
+		<-done
+	})
+	return git
 }
 
 func TestWorkflowBlockedPreservesWorkRef(t *testing.T) {
