@@ -78,6 +78,8 @@ func TestSuiteGuardFailsAProofAimedAtTheRealRepository(t *testing.T) {
 		t.Skip("not inside a repository")
 	}
 	t.Setenv("GIT_CEILING_DIRECTORIES", "")
+	// Durable scratch may be a separate mount below the guarded repository.
+	t.Setenv("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
 	// A scratch directory inside an enclosing repository resolves to that repository, as does cwd.
 	targets := []string{"."}
 	if dir := scratchUnderDurable(t); len(realCommonDirs(dir)) > 0 {
