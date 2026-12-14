@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -431,5 +432,86 @@ func TestGCFallbackCollectsAfterMissedLandCompletionWake(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("fallback lost active lane path %s: %v", path, err)
 		}
+	}
+}
+
+func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	steps := &paritySteps{t: t, f: f, now: l.cfg.Now}
+	l.cfg.Steps = steps
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	req := p.decision.RunRequest
+	if req == nil || req.LaneID != "item-a" {
+		t.Fatalf("expected item lane dispatch: %+v", p.decision)
+	}
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: %v / %v", ok, err)
+	}
+	wt := l.laneTarget(req.LaneID)
+	runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+	seedRunRecordFiles(t, f.root, l.laneDirPath(req.LaneID), req.RunID, "", base)
+	if _, _, err := steps.Run(ctx, *req); err != nil {
+		t.Fatal(err)
+	}
+	c := Candidate{ItemID: req.ItemID, RunID: req.RunID, LaneID: req.LaneID, Worktree: wt, BaseSHA: base, HeadSHA: runGit(t, wt, "rev-parse", "HEAD")}
+	if err := appendJudgment(ctx, f.storePath, candidateGatedKind, "run", req.RunID, c, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, sibling, _, _, _ := stageFixtureItemDir(t, f, "item-b", "run-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, "item-b", "done elsewhere", "owner", l.cfg.Now())
+		return err
+	})
+	// markExamined releases the durable lease before releaseExamination probes
+	// the run's children. The coordinator still owns the lane during that probe.
+	landed, swept := false, false
+	steps.onLanded = func(string) {
+		runGit(t, f.root, "update-ref", GreenRef, "HEAD")
+		landed = true
+	}
+	probe := liveRunWorkers
+	t.Cleanup(func() { liveRunWorkers = probe })
+	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+		if path != f.storePath || id != req.RunID || !landed || swept {
+			return probe(path, id, here)
+		}
+		if state, _ := readLaneLease(t, f, req.LaneID); state != "idle" {
+			return probe(path, id, here)
+		}
+		l.mu.Lock()
+		owned := l.gateLand.Land.Runs[id]
+		l.mu.Unlock()
+		if !owned {
+			t.Fatal("land coordinator already finished")
+		}
+		swept = true
+		l.runPeriodicDirGC(ctx)
+		if _, err := os.Stat(wt); err != nil {
+			t.Errorf("periodic GC lost %s during settlement: %v", id, err)
+		}
+		if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+			t.Errorf("idle sibling worktree not collected: %v", err)
+		}
+		return probe(path, id, here)
+	}
+	var result LoopResult
+	l.scanAndLand(ctx, &result)
+	if stop, err := l.drainCompletions(ctx, &result); err != nil || stop != "" || result.Landed != 1 {
+		t.Fatalf("land completion: stop=%q err=%v landed=%d", stop, err, result.Landed)
+	}
+	if !swept {
+		t.Fatal("did not sweep while settling")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree gone before post-settlement sweep: %v", err)
+	}
+	next := l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
+	l.cfg.Now = func() time.Time { return next }
+	l.runPeriodicDirGC(ctx)
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("settled worktree not collected: %v", err)
 	}
 }

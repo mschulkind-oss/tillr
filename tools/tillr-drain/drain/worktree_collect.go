@@ -1643,6 +1643,13 @@ func (l *Loop) inFlightLanesAndRuns() (map[string]bool, map[string]bool) {
 	for id := range l.gateLand.Land.Runs {
 		activeRuns[id] = true
 	}
+	// markExamined releases the store lease before the land coordinator
+	// finishes. Periodic directory GC checks lane IDs, not just run IDs.
+	for itemID, n := range l.gateLand.Land.Items {
+		if n > 0 {
+			activeLanes[itemID] = true
+		}
+	}
 	for itemID, n := range l.stageLaunch.Stage.Items {
 		if n > 0 {
 			activeLanes[itemID] = true
