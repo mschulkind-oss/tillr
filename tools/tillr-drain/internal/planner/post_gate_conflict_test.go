@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -132,5 +133,96 @@ func TestPostGateConflictSuperseded(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("read after a4: %v", err)
+	}
+}
+
+// These are store compatibility histories, not claims that the current drain
+// can publish a late objection. An opaque landing run leaves only event order;
+// an old attempt first recorded after landing leaves only attempt order.
+func TestPostGateConflictSupersededEvidence(t *testing.T) {
+	const (
+		itemID = "item-request-534cee3641"
+		a3     = "run-" + itemID + "-a3-n2"
+		a4     = "run-" + itemID + "-a4"
+		a5     = "run-" + itemID + "-a5-n2"
+	)
+	for _, tc := range []struct {
+		name, before, landingItem, landingRun, after string
+		want                                         bool
+	}{
+		{"sequence only", a3, itemID, "manual-run", "", true},
+		{"attempt only", "", itemID, a4, a3, true},
+		{"same conflict raised again", a3, itemID, "manual-run", a3, true},
+		{"different item landed", a3, "item-other", "run-item-other-a4", "", false},
+		{"new conflict after landing", a3, itemID, a4, a5, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			now := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC)
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, updated_at) VALUES
+					(?, 'Request', 'in-queue', 'build', ?), ('item-other', 'Other', 'in-queue', 'build', ?)`, itemID, now.UnixMilli(), now.UnixMilli()); err != nil {
+					return err
+				}
+				objection := func(run string) item.Conflict {
+					return item.Conflict{
+						ConflictID: "post-gate-" + run + "-07592d235dd8", ItemID: itemID, RunID: run,
+						Text: "Post-gate review objection", WaitingOn: "design", Status: "raised",
+					}
+				}
+				if tc.before != "" {
+					c := objection(tc.before)
+					if err := item.RecordConflict(tx, c, now); err != nil {
+						return err
+					}
+					if tc.after != "" {
+						// Release the first wait so RecordConflict won't deduplicate a repeated raise.
+						c.Status, c.WaitingOn = "closed", "build"
+						if err := item.RecordConflict(tx, c, now); err != nil {
+							return err
+						}
+					}
+				}
+				verdict := land.Verdict{VerdictID: "v", BaseSHA: "base", TreeSHA: "tree", Result: land.VerdictPass}
+				if _, err := land.RecordReplayLanding(ctx, tx, tc.landingItem, tc.landingRun, "base", "tip", "head", "tip", "base", "tree", verdict, now); err != nil {
+					return err
+				}
+				if tc.after != "" {
+					return item.RecordConflict(tx, objection(tc.after), now)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				cs, err := item.ReadConflictsForItems(r, []string{itemID})
+				if err != nil {
+					return err
+				}
+				c := cs[itemID]
+				wantRun := tc.after
+				if wantRun == "" {
+					wantRun = tc.before
+				}
+				if !IsOpenPostGateConflict(c) || c.RunID != wantRun {
+					t.Fatalf("expected open post-gate conflict for %s, got %+v", wantRun, c)
+				}
+				got, err := PostGateConflictSuperseded(r, c)
+				if err != nil {
+					return err
+				}
+				if got != tc.want {
+					t.Errorf("PostGateConflictSuperseded(%s) = %t, want %t", c.ConflictID, got, tc.want)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
