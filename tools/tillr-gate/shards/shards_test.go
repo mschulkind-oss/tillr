@@ -1265,7 +1265,6 @@ exit 1
 	if err := os.MkdirAll(scratchUnset, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Unsetenv(ProgressOutEnv)
 	if code := RunCLI([]string{root, "--scratch", scratchUnset, "--record", record}); code != 1 {
 		t.Fatalf("expected exit 1 with %s unset, got %d", ProgressOutEnv, code)
 	}
