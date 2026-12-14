@@ -101,19 +101,20 @@ func (s *parallelSteps) Run(ctx context.Context, req run.Request) (run.Record, s
 			report = bad
 		}
 	}
-	dir := run.DurableDir(filepath.Join(s.f.laneRoot, req.LaneID), req.RunID)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return run.Record{}, "", err
-	}
-	path := filepath.Join(dir, "report.md")
-	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
-		return run.Record{}, "", err
-	}
 	code := 0
 	if strings.HasSuffix(req.RunID, s.failNode) && s.failNode != "" {
 		code = 1
 		report = "Scout failed.\nRESULT: failed\n"
-		if err := os.WriteFile(path, []byte(report), 0644); err != nil {
+	}
+	// Like run.Exec, pin the extracted report outside disposable scratch.
+	lane := filepath.Join(s.f.laneRoot, req.LaneID)
+	scratch := filepath.Join(run.ScratchDir(lane, req.RunID), "report.md")
+	path := filepath.Join(run.NodeDir(lane, req.RunID), req.RunID+".report.md")
+	for _, file := range []string{scratch, path} {
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			return run.Record{}, "", err
+		}
+		if err := os.WriteFile(file, []byte(report), 0644); err != nil {
 			return run.Record{}, "", err
 		}
 	}
@@ -310,13 +311,34 @@ func TestParallelReadersFollowFailureEdgeAfterSiblingsFinish(t *testing.T) {
 		w.Exit = &WorkflowExit{RequiresNodes: []string{"build"}}
 	})
 	steps.firstHead = runGit(t, f.root, "rev-parse", "HEAD")
+	failedRun := "run-item-a-a1" + steps.failNode
 	result := &LoopResult{}
 	for i := 0; i < 3; i++ {
 		if _, err := l.pass(context.Background(), result); err != nil {
 			t.Fatal(err)
 		}
 		drainOwned(t, l, result)
+		if i == 0 {
+			// Scratch can be collected between reader completion and group settlement.
+			if err := os.RemoveAll(run.ScratchDir(filepath.Join(f.laneRoot, "lane-1"), failedRun)); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	// A later sibling's success can mask a wrongly closed backend. Check the
+	// failed reader's own classification regardless of the completion order.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var class string
+		var closes bool
+		if err := r.QueryRow(`SELECT class, closes FROM backend_outcomes o
+			JOIN events e ON e.seq=o.terminal_seq WHERE e.object_id=?`, failedRun).Scan(&class, &closes); err != nil {
+			return err
+		}
+		if class != string(AttemptAnswered) || closes {
+			t.Errorf("%s: class=%s closes=%t, want answered without closing the backend", failedRun, class, closes)
+		}
+		return nil
+	})
 	if steps.ended != 4 || steps.builders != 1 {
 		t.Fatalf("ended=%d builders=%d", steps.ended, steps.builders)
 	}
