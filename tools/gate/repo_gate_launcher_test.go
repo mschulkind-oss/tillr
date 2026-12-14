@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+// Run the freshly written script with its shebang interpreter so a lingering
+// writer cannot block exec. The launcher still execs the built binary itself.
+func repoGateFixtureCommand(launcher string, args ...string) *exec.Cmd {
+	return exec.Command("/bin/sh", append([]string{launcher}, args...)...)
+}
+
 // TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit proves the launcher's warm path comes
 // back after a checkout touches every source: a digest hit must refresh the cached binary's
 // mtime, so the next run skips re-hashing every source file.
@@ -46,7 +52,7 @@ func TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit(t *testing.T) {
 	}
 	run := func() {
 		t.Helper()
-		cmd := exec.Command(launcher)
+		cmd := repoGateFixtureCommand(launcher)
 		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 		if goCache != "" {
 			env = append(env, "GOCACHE="+goCache)
@@ -116,7 +122,7 @@ func TestRepoGateLauncherSerializesConcurrentColdBuilds(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cmd := exec.Command(launcher)
+			cmd := repoGateFixtureCommand(launcher)
 			env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 			if goCache != "" {
 				env = append(env, "GOCACHE="+goCache)
@@ -177,7 +183,13 @@ func TestRepoGateLauncherBuildsStandaloneFormat(t *testing.T) {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
-	cmd := exec.Command(launcher, "format", "--check")
+	// Keep a writer open to reproduce ETXTBSY on direct exec without relying on timing.
+	writer, err := os.OpenFile(launcher, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	cmd := repoGateFixtureCommand(launcher, "format", "--check")
 	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 	if goCache != "" {
 		env = append(env, "GOCACHE="+goCache)
@@ -235,7 +247,7 @@ func TestRepoGateLauncherBuildsStandaloneShSyntax(t *testing.T) {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
-	cmd := exec.Command(launcher, "sh-syntax")
+	cmd := repoGateFixtureCommand(launcher, "sh-syntax")
 	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 	if goCache != "" {
 		env = append(env, "GOCACHE="+goCache)
@@ -293,7 +305,7 @@ func TestRepoGateLauncherBuildsStandaloneScratch(t *testing.T) {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
-	cmd := exec.Command(launcher, "scratch")
+	cmd := repoGateFixtureCommand(launcher, "scratch")
 	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 	if goCache != "" {
 		env = append(env, "GOCACHE="+goCache)
@@ -351,7 +363,7 @@ func TestRepoGateLauncherBuildsStandaloneTestEnvLint(t *testing.T) {
 			goCache = strings.TrimSpace(string(out))
 		}
 	}
-	cmd := exec.Command(launcher, "test-env-lint")
+	cmd := repoGateFixtureCommand(launcher, "test-env-lint")
 	env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
 	if goCache != "" {
 		env = append(env, "GOCACHE="+goCache)
@@ -407,7 +419,7 @@ func TestRepoGateLauncherRetriesExecOnTransientETXTBSY(t *testing.T) {
 	if goCache != "" {
 		env = append(env, "GOCACHE="+goCache)
 	}
-	warm := exec.Command(launcher)
+	warm := repoGateFixtureCommand(launcher)
 	warm.Env = env
 	if out, err := warm.CombinedOutput(); err != nil {
 		t.Fatalf("warm launcher: %v\n%s", err, out)
@@ -473,7 +485,7 @@ func TestRepoGateLauncherRetriesExecOnTransientETXTBSY(t *testing.T) {
 		}
 		closed <- err
 	}()
-	cmd := exec.Command(launcher)
+	cmd := repoGateFixtureCommand(launcher)
 	cmd.Env = append(env, "PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -572,7 +584,7 @@ func main() {
 		t.Helper()
 		_ = os.Remove(marker)
 		_ = os.Remove(ancestorMarker)
-		cmd := exec.Command(launcher, args...)
+		cmd := repoGateFixtureCommand(launcher, args...)
 		cmd.Dir = repo
 		env := append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir, "TEST_MARKER="+marker, "TEST_ANCESTOR_MARKER="+ancestorMarker)
 		if goCache != "" {
