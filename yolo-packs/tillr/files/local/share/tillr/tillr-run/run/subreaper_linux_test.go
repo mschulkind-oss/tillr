@@ -19,15 +19,16 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func waitForPIDReaped(pid int, timeout time.Duration) error {
+func waitForPIDReaped(pid, workerPGID int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		state, ppid, _, _, err := readProcStat(pid)
+		state, ppid, pgid, _, err := readProcStat(pid)
 		if processGone(err) {
 			return nil
 		}
-		if err == nil && ppid != os.Getpid() {
-			// PID was recycled by an unrelated process outside our children.
+		// Adoption changes PPID, but the worker's group survives both forks.
+		if err == nil && pgid != workerPGID {
+			// The PID was recycled outside the worker's group.
 			return nil
 		}
 		if !time.Now().Before(deadline) {
@@ -64,7 +65,7 @@ func TestSubreaperReapsOrphanGrandchildWhileDirectCmdWaitKeepsExitCode(t *testin
 	}
 
 	dir := t.TempDir()
-	readyFile := filepath.Join(dir, "orphans.ready")
+	adoptFile := filepath.Join(dir, "adopt-last")
 	stopFile := filepath.Join(dir, "worker.stop")
 
 	// Worker double-forks 8 short-lived orphaned grandchildren that write their
@@ -72,23 +73,37 @@ func TestSubreaperReapsOrphanGrandchildWhileDirectCmdWaitKeepsExitCode(t *testin
 	workerScript := `
 set -eu
 dir="$1"
-ready="$2"
+adopt="$2"
 stop="$3"
 i=0
 while [ "$i" -lt 8 ]; do
 	(
-		/bin/sh -c 'echo "$$" > "$1"; sleep 0.05; exit 0' orphan "$dir/orphan-$i.pid" </dev/null >/dev/null 2>&1 &
+		/bin/sh -c '
+			echo "$$" > "$1/orphan-$2.pid"
+			# Keep the last child alive until its parent has exited.
+			if [ "$2" -eq 7 ]; then
+				while [ -d "$1" ] && [ ! -f "$1/orphans.ready" ]; do sleep 0.01; done
+			fi
+			sleep 0.05
+			exit 0
+		' orphan "$dir" "$i" </dev/null >/dev/null 2>&1 &
+		# Hold the last parent until the test observes its child's PID.
+		if [ "$i" -eq 7 ]; then
+			while [ ! -f "$adopt" ] && [ ! -f "$stop" ]; do
+				sleep 0.01
+			done
+		fi
 		exit 0
 	)
 	i=$((i + 1))
 done
-touch "$ready"
+touch "$dir/orphans.ready"
 while [ ! -f "$stop" ]; do
 	sleep 0.02
 done
 exit 19
 `
-	worker := exec.Command("/bin/sh", "-c", workerScript, "worker", dir, readyFile, stopFile)
+	worker := exec.Command("/bin/sh", "-c", workerScript, "worker", dir, adoptFile, stopFile)
 	worker.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	preExisting := snapshotSelfChildren()
@@ -176,9 +191,18 @@ exit 19
 		time.Sleep(10 * time.Millisecond)
 	}
 
+	// A PID file can appear before the intermediate parent exits. The last
+	// grandchild is still live and must not be mistaken for a recycled PID.
+	if err := waitForPIDReaped(orphanPIDs[7], worker.Process.Pid, 0); err == nil {
+		t.Errorf("grandchild %d reported reaped before adoption", orphanPIDs[7])
+	}
+	if err := os.WriteFile(adoptFile, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// Every orphaned grandchild must be reaped within <1s WHILE the worker is still alive.
 	for _, pid := range orphanPIDs {
-		if err := waitForPIDReaped(pid, 900*time.Millisecond); err != nil {
+		if err := waitForPIDReaped(pid, worker.Process.Pid, 900*time.Millisecond); err != nil {
 			t.Fatalf("orphan grandchild not reaped while worker alive: %v", err)
 		}
 	}
