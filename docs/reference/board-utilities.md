@@ -140,6 +140,8 @@ Lands one judged head onto the trunk (`pass`, `one`; there is no dry-run face an
 
 ### `drain` (`tools/tillr-drain`)
 
+`tillr drain loop` and its startup check require Linux. On other systems they exit 4 before writing startup state because the loop cannot verify process ownership for recovery. On macOS, use a Linux VM for the loop. Store commands such as `tillr store init`, `check` and `definition` run natively. [Native Darwin supervision is planned](../design/installing-tillr-outside-yolo.md#OQ-HI3).
+
 Computes dispatch decisions (`plan`, `once`) and runs the supervision loop (`loop`, `why`, `workers`, `policy`, `profile`, `keep`, `restart`, `stop`, `scale`, `resume`, `split`, `retry`, `clear-fault`, `push`, etc.). `plan` is read-only and deterministic: it consumes a `drain.tick` payload with an injected `now` clock, reads `items`, `lanes`, `runs`, and `design_doc` open questions, and emits `drain.decision` records (`dispatch`, `hold`, `retry`) with `run.request` payloads. `once` writes `dispatches` and invokes the caller-named runner (a record sink in fixture mode). `once` reaps expired leases before planning; a lane persists across runs, and a correction retry keeps the item's lane and worktree under a new run and lease.
 
 ### `run` (`tools/tillr-run`)
