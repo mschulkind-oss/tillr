@@ -5,26 +5,6 @@ first message without a tool call ends the run, so keep
 working with tools until the goal in **Report shape** is met or one of the obstacles it
 names holds.
 
-<!--
-The brief a lane receives; reference: docs/reference/tillr-muse-backend.md.
-Instances are UNTRACKED: the driver copies this file into the lane directory as
-`brief.md` and fills every double-brace placeholder. An adapter refuses a brief that
-still carries an unfilled placeholder, is empty, or is missing one of the ten `##`
-sections below — that preflight is the only machine-checkable part of a brief, and it is
-what makes the convention load-bearing rather than decorative.
-
-Lane layout the adapters read (fixed, so no adapter needs run-specific knowledge):
-
-  <lane-dir>/brief.md        this file, filled
-  <lane-dir>/fence.txt       one path per line: the fence
-  <lane-dir>/base_sha        the sha pinned before launch
-  <lane-dir>/session-id      a stager-minted UUID (opaque to tillr)
-  <lane-dir>/worktree/       the named target, the default; the adapter's cwd
-  <lane-dir>/stream.err      written by the adapter: the harness's stderr
-  <lane-dir>/<run-id>.log    the raw stream: run exec's log, or the driver's redirect
-  <lane-dir>/report.md       written by the extractor
-  <lane-dir>/boundary.before, boundary.after, diff.patch, diff.names   the driver's
--->
 
 ## Header
 
@@ -36,16 +16,6 @@ Lane layout the adapters read (fixed, so no adapter needs run-specific knowledge
 - **Date:** {{DATE}}
 - **Timeout:** {{TIMEOUT_SECONDS}}
 
-<!--
-TARGET_KIND is `lane worktree` in the default form. The other form names the main
-checkout's path, states the driver's recorded reason for skipping the worktree, and
-carries the before/after main-checkout status as its fence evidence — a weaker check,
-labelled weaker here rather than dressed up as equivalent:
-
-- **Target:** /workspace (main checkout)
-- **Why not a worktree:** {{DRIVER_REASON}}
-- **Main-checkout status before launch:** {{MAIN_STATUS_BEFORE}}
--->
 
 ## Task
 
