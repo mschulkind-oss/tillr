@@ -86,6 +86,30 @@ func buildPackagesWithMains(module string, pkgs []string, mainDirs map[string]st
 	return 0, testOut + testErr, nil
 }
 
+// At a stall every remaining module has an incoming edge. The last DFS root
+// is in a source cycle: any other component that could reach it would have
+// visited it earlier. Only the sorted root order matters, not edge order.
+func sourceCycleModule(targets []string, revDeps map[string][]string, scheduled map[string]bool) string {
+	seen := make(map[string]bool)
+	var visit func(string)
+	visit = func(m string) {
+		seen[m] = true
+		for _, dep := range revDeps[m] {
+			if !scheduled[dep] && !seen[dep] {
+				visit(dep)
+			}
+		}
+	}
+	var root string
+	for _, m := range targets {
+		if !scheduled[m] && !seen[m] {
+			root = m
+			visit(m)
+		}
+	}
+	return root
+}
+
 // runGoBuildChange compiles, test files included, the Go packages that base..head
 // changes and every package that transitively imports one (across modules joined by a
 // local replace). A change that no package places, or a go.mod, go.sum, go.work or
@@ -190,12 +214,7 @@ func runGoBuildChange(root, base, head, scratch string, runCmd goCommandFunc, st
 				}
 			}
 			if inFlight == 0 {
-				for _, m := range buildTargets {
-					if !scheduled[m] {
-						ready = append(ready, m)
-						break
-					}
-				}
+				ready = append(ready, sourceCycleModule(buildTargets, revDeps, scheduled))
 				continue
 			}
 			d := <-doneCh

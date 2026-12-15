@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -99,6 +100,48 @@ func TestGoBuildChangeModuleMarkdownOnlySkipsWithoutGoCommands(t *testing.T) {
 	code, out := runGoBuildChangeForTest(t, root, base, head, rec)
 	if code != 0 || len(rec.args) != 0 || !strings.Contains(out, "no affected Go modules") {
 		t.Fatalf("exit %d, commands %v: %s", code, rec.args, out)
+	}
+}
+
+func TestGoBuildChangeSourceCycleOrder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, itemReplace, bridgeReplace string
+	}{
+		{name: "acyclic"},
+		{name: "cycle before downstream", itemReplace: "replace fixture/land => ../land\n"},
+		{name: "cycle before downstream cycle", itemReplace: "replace fixture/land => ../land\n", bridgeReplace: "replace fixture/cli => ../cli\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := initGoVetFixtureRepo(t, map[string]string{
+				"tools/item/go.mod":   "module fixture/item\n\ngo 1.24\n" + tc.itemReplace,
+				"tools/land/go.mod":   "module fixture/land\n\ngo 1.24\nreplace fixture/item => ../item\n",
+				"tools/bridge/go.mod": "module fixture/bridge\n\ngo 1.24\nreplace fixture/land => ../land\n" + tc.bridgeReplace,
+				"tools/cli/go.mod":    "module fixture/cli\n\ngo 1.24\nreplace fixture/bridge => ../bridge\n",
+			})
+			want := []string{"item", "land", "bridge", "cli"}
+			for _, mod := range want {
+				writeGoVetFixtureFiles(t, root, map[string]string{"tools/" + mod + "/p.go": "package " + mod + "\n"})
+			}
+			base, head := commitGoVetFixture(t, root, "add packages")
+			var mu sync.Mutex
+			var order []string
+			run := func(args []string, dir string, env []string) (int, string, string, error) {
+				if args[1] == "test" {
+					mu.Lock()
+					order = append(order, filepath.Base(dir))
+					mu.Unlock()
+				}
+				return 0, "", "", nil
+			}
+			var out strings.Builder
+			if code := runGoBuildChange(root, base, head, t.TempDir(), run, &out, &out); code != 0 {
+				t.Fatalf("exit %d: %s", code, out.String())
+			}
+			if !reflect.DeepEqual(order, want) {
+				t.Fatalf("build order %v, want %v", order, want)
+			}
+		})
 	}
 }
 
