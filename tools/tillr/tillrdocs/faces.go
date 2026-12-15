@@ -93,6 +93,15 @@ func WordsOf(blob string) [][]string {
 	return out
 }
 
+// positionalIDExample recognizes documented item-ID and angle-bracket placeholders.
+// They are invocation arguments, not face names.
+func positionalIDExample(word string) bool {
+	if strings.HasPrefix(word, "<") {
+		return true
+	}
+	return strings.HasPrefix(word, "item-")
+}
+
 // Documented returns the invocation a token list names, or nil when it names no face.
 func Documented(words []string) []string {
 	if len(words) == 0 {
@@ -117,7 +126,7 @@ func Documented(words []string) []string {
 	}
 	var kept []string
 	for _, word := range rest {
-		if strings.HasPrefix(word, "-") || strings.HasPrefix(word, "<") || strings.HasPrefix(word, "$") || strings.HasPrefix(word, "{") {
+		if strings.HasPrefix(word, "-") || positionalIDExample(word) || strings.HasPrefix(word, "$") || strings.HasPrefix(word, "{") {
 			break
 		}
 		kept = append(kept, word)

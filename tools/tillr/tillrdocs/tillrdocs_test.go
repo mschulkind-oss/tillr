@@ -285,6 +285,8 @@ func TestDocumentedInvocations(t *testing.T) {
 	}{
 		{[]string{"tillr", "item", "comments", "take", "--flag"}, []string{"tillr", "item", "comments", "take"}},
 		{[]string{"tillr-gate", "shadow", "<id>"}, []string{"tillr-gate", "shadow"}},
+		{[]string{"tillr-item", "show", "item-example", "--store", "/path/to/state.db"}, []string{"tillr-item", "show"}},
+		{[]string{"tillr-item", "close", "item-other", "--reason", "done"}, []string{"tillr-item", "close"}},
 		{[]string{"tillr", "unknown", "face"}, nil},
 		{[]string{"echo", "hello"}, nil},
 	}
