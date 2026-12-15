@@ -17,9 +17,14 @@ import (
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	code := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	store.FlushSQLiteTraceAtExit()
+	os.Exit(code)
+}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
