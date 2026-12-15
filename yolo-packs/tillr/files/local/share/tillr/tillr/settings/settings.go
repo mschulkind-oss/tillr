@@ -202,11 +202,14 @@ type Drain struct {
 // and push.what "none" disable actions; empty remote/ref mean the trunk's
 // configured upstream. A nil Comments disables automatic review intake.
 type Settings struct {
+	root      string
 	Trunk     Trunk
 	Brief     Brief
 	Gate      Gate
 	Drain     Drain
 	Sync      Sync
+	Scope     Scope
+	Tools     map[string]ToolProfile
 	Intake    Intake
 	Lanes     Lanes
 	Worktrees Worktrees
@@ -467,6 +470,7 @@ var DefaultDesignDirs = []string{"docs/design/"}
 // when DesignDirsSet is false, EffectiveDesignDirs returns DefaultDesignDirs.
 type Sync struct {
 	Roadmaps      []string
+	RoadmapsSet   bool
 	DesignDirs    []string
 	DesignDirsSet bool
 }
@@ -614,10 +618,17 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		localPath := filepath.Join(root, ".tillr", "local.toml")
+		if _, localErr := os.Stat(localPath); localErr == nil {
+			s.root = root
+		}
 		return s, nil
 	}
 	if err != nil {
 		return Settings{}, fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	if _, localErr := os.Stat(filepath.Join(root, ".tillr", "local.toml")); localErr == nil {
+		s.root = root
 	}
 	var tables map[string]any
 	if err := toml.Unmarshal(raw, &tables); err != nil {
@@ -647,12 +658,28 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks or pool)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks or pool)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
 			return Settings{}, refuse(table, "a table")
+		}
+		if table == "scope" {
+			scopeCfg, err := parseScopeTable(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Scope = scopeCfg
+			continue
+		}
+		if table == "tools" {
+			toolsCfg, err := parseToolProfiles(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Tools = toolsCfg
+			continue
 		}
 		if table == "pool" {
 			poolCfg, err := parsePool(path, values)
@@ -922,7 +949,10 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					}
 					paths[i] = str
 				}
-				if table == "sync" && key == "design_dirs" {
+				if table == "sync" && key == "roadmaps" {
+					s.Sync.Roadmaps = paths
+					s.Sync.RoadmapsSet = true
+				} else if table == "sync" && key == "design_dirs" {
 					normalized := make([]string, 0, len(paths))
 					for _, p := range paths {
 						if d := normalizeDesignDir(p); d != "" {
@@ -933,6 +963,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					s.Sync.DesignDirsSet = true
 				} else if table == "sync" {
 					s.Sync.Roadmaps = paths
+					s.Sync.RoadmapsSet = true
 				} else if table == "intake" {
 					s.Intake.Paths = paths
 				} else if table == "comments" {
