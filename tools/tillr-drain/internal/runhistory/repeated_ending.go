@@ -142,11 +142,11 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 				continue
 			}
 		}
-		if a.Tokens > 0 {
-			st.CumulativeTokens += a.Tokens
-		}
 		if a.Acquitted {
 			continue
+		}
+		if a.Tokens > 0 {
+			st.CumulativeTokens += a.Tokens
 		}
 		if a.Failed {
 			st.FailedAttempts++
@@ -252,6 +252,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		eventSeq   int64
 		tokens     sql.NullInt64
 		endCause   sql.NullString
+		node       sql.NullString
+		seat       sql.NullString
 	}
 	query := `SELECT item_id, run_id, ` + col("state", "''") + `, ` +
 		col("exit_code", "NULL") + `, ` +
@@ -259,7 +261,9 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		col("finished_at", "0") + `, ` +
 		col("event_seq", "0") + `, ` +
 		col("usage_tokens", "NULL") + `, ` +
-		col("end_cause", "NULL") +
+		col("end_cause", "NULL") + `, ` +
+		col("node", "''") + `, ` +
+		col("seat", "''") +
 		` FROM runs WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY started_at, event_seq, run_id`
 	rows, err := r.Query(query, string(idsJSON))
 	if err != nil {
@@ -270,7 +274,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	for rows.Next() {
 		var rr rawRun
 		var startedRaw, finishedRaw any
-		if err := rows.Scan(&rr.itemID, &rr.runID, &rr.state, &rr.exitCode, &startedRaw, &finishedRaw, &rr.eventSeq, &rr.tokens, &rr.endCause); err != nil {
+		if err := rows.Scan(&rr.itemID, &rr.runID, &rr.state, &rr.exitCode, &startedRaw, &finishedRaw, &rr.eventSeq, &rr.tokens, &rr.endCause, &rr.node, &rr.seat); err != nil {
 			rows.Close()
 			return nil, storelog.ReadFailure(err)
 		}
@@ -306,6 +310,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	gateFailed := map[string]bool{}
 	quotaRefusedSeq := map[string]int64{}
 	finishSeq := map[string]int64{}
+	judgeRequested := map[string]bool{}
+	postGateReader := map[string]bool{}
 	hasEvents, err := TableExists(r, "events")
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
@@ -318,10 +324,10 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		evRows, err := r.Query(
 			`SELECT seq, kind, object_id, payload FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?, ?, ?)
+			    AND kind IN (?, ?, ?, ?, ?, ?)
 			  ORDER BY seq`,
 			string(runIDsJSON), storelog.RefusalKind, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
-			run.FinishKind, backendQuotaRefusedKind,
+			run.FinishKind, backendQuotaRefusedKind, "drain.judge.request",
 		)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
@@ -335,6 +341,14 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 				return nil, storelog.ReadFailure(err)
 			}
 			switch kind {
+			case "drain.judge.request":
+				judgeRequested[objID] = true
+				var p struct {
+					PostGateReader string `json:"post_gate_reader"`
+				}
+				if json.Unmarshal(raw, &p) == nil && strings.TrimSpace(p.PostGateReader) != "" {
+					postGateReader[objID] = true
+				}
 			case backendQuotaRefusedKind:
 				quotaRefusedSeq[objID] = seq
 			case run.FinishKind:
@@ -601,9 +615,26 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		step := refusalStep[rr.runID]
 		failed := false
 		acquitted := quotaRefusedSeq[rr.runID] > finishSeq[rr.runID]
+		nm := nodeMeta[rr.runID]
+		runNodeID := strings.ToLower(strings.TrimSpace(rr.node.String))
+		nodeRunID := strings.ToLower(strings.TrimSpace(nm.nodeID))
+		isPostGate := strings.HasPrefix(runNodeID, "post-gate-") ||
+			strings.HasPrefix(nodeRunID, "post-gate-") || postGateReader[rr.runID]
+		isJudge := judgeRequested[rr.runID] || runNodeID == "judge" || nodeRunID == "judge" ||
+			strings.HasPrefix(runNodeID, "judge-") || strings.HasPrefix(nodeRunID, "judge-") ||
+			strings.Contains(runNodeID, "judge-reader") || strings.Contains(nodeRunID, "judge-reader") ||
+			strings.EqualFold(strings.TrimSpace(rr.seat.String), "judge") ||
+			strings.EqualFold(strings.TrimSpace(nm.seat), "judge")
+		infraRefusal := step == "" || step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict
+		if step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict {
+			acquitted = true
+		}
+		if isPostGate || (isJudge && infraRefusal) {
+			acquitted = true
+		}
 		switch {
 		case acquitted:
-			// Acquitted because the latest terminal ending is still the quota refusal.
+			// Quota, judge-unreadable, verify-no-verdict, infrastructure judge runs, and post-gate readers are acquitted before this switch.
 			failed = false
 		case step == "trunk-already-red":
 			// Acquitted because trunk was already red; do not charge the item's attempt budget.
@@ -636,7 +667,6 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		if rr.tokens.Valid {
 			tokens = rr.tokens.Int64
 		}
-		nm := nodeMeta[rr.runID]
 		attemptNum := nm.attempt
 		if attemptNum <= 0 {
 			attemptNum = drainmodel.AttemptFromRunID(rr.itemID, rr.runID)
@@ -646,7 +676,13 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			seat = nm.seat
 		}
 		if seat == "" {
+			seat = rr.seat.String
+		}
+		if seat == "" {
 			seat = nm.nodeID
+		}
+		if seat == "" {
+			seat = rr.node.String
 		}
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
 			RunID:      rr.runID,

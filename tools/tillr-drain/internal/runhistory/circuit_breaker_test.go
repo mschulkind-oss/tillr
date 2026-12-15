@@ -383,6 +383,140 @@ func TestReadCircuitBreakerStatesRequestAmendmentsRFC3339Nano(t *testing.T) {
 	}
 }
 
+func TestCircuitBreakerExcludesAcquittedAttemptsAndTokens(t *testing.T) {
+	t.Parallel()
+
+	acquitted := []CircuitBreakerAttempt{
+		{RunID: "judge-1", Attempt: 1, Seat: "review", StartedAt: 100, Tokens: 8_000_000, Failed: true, Acquitted: true},
+		{RunID: "judge-2", Attempt: 2, Seat: "review", StartedAt: 200, Tokens: 7_000_000, Failed: true, Acquitted: true},
+		{RunID: "judge-3", Attempt: 3, Seat: "review", StartedAt: 300, Tokens: 1_000_000, Failed: true, Acquitted: true},
+		{RunID: "judge-4", Attempt: 4, Seat: "review", StartedAt: 400, Tokens: 1_000_000, Failed: true, Acquitted: true},
+	}
+	st := EvaluateCircuitBreaker("item-judge", acquitted, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.FailedAttempts != 0 || st.TotalAttempts != 0 || st.CumulativeTokens != 0 {
+		t.Fatalf("acquitted judge runs: got %+v, want zero attempt/token charge", st)
+	}
+}
+
+func TestReadCircuitBreakerStatesExcludesJudgeUnreadableAndInfraJudgeRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	itemIDs := []string{
+		"item-run-node-post-gate",
+		"item-legacy-post-gate",
+		"item-standalone-judge",
+		"item-infra-refusal",
+		"item-candidate-failure",
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		insertRun := func(itemID, runID, node string, atOffset, eventSeq int) error {
+			ts := baseAt.Add(time.Duration(atOffset) * time.Minute).UnixMilli()
+			_, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, node, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens, end_cause)
+				 VALUES (?, ?, 'lane-1', 'fixture', ?, ?, 1, ?, ?, '[]', ?, 4000000, ?)`,
+				runID, itemID, node, run.StateExited, ts, ts+1000, eventSeq, run.EndProviderError,
+			)
+			return err
+		}
+		appendRefusal := func(itemID, runID, step string, atOffset int) error {
+			_, err := tx.Append(event.Event{
+				Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &runID,
+				Payload: []byte(`{"item_id":"` + itemID + `","step":"` + step + `"}`),
+				At:      baseAt.Add(time.Duration(atOffset) * time.Minute),
+			})
+			return err
+		}
+
+		// Real runs.node post-gate readers are acquitted without node_runs or refusal rows.
+		for i := 1; i <= 4; i++ {
+			if err := insertRun(itemIDs[0], "run-post-gate-"+string(rune('0'+i)), "post-gate-review", i, i); err != nil {
+				return err
+			}
+		}
+
+		// Legacy judge requests identify post-gate readers only through the event payload.
+		for i := 1; i <= 4; i++ {
+			rid := "run-legacy-post-gate-" + string(rune('0'+i))
+			if err := insertRun(itemIDs[1], rid, "", i+10, i+10); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.judge.request', 'run', ?, ?)`,
+				baseAt.Add(time.Duration(i+10)*time.Minute).UnixMilli(), rid,
+				[]byte(`{"item_id":"item-legacy-post-gate","post_gate_reader":"landing"}`),
+			); err != nil {
+				return err
+			}
+		}
+
+		// Standalone runs.node=judge infrastructure retries have no refusal or node_runs row.
+		for i := 1; i <= 4; i++ {
+			if err := insertRun(itemIDs[2], "run-standalone-judge-"+string(rune('0'+i)), "judge", i+20, i+20); err != nil {
+				return err
+			}
+		}
+
+		// Judge-unreadable and verify-no-verdict refusals are infrastructure endings.
+		for i := 1; i <= 4; i++ {
+			rid := "run-infra-refusal-" + string(rune('0'+i))
+			if err := insertRun(itemIDs[3], rid, "build", i+30, i+30); err != nil {
+				return err
+			}
+			step := drainmodel.ReasonJudgeUnreadable
+			if i == 4 {
+				step = RefusalVerifyNoVerdict
+			}
+			if err := appendRefusal(itemIDs[3], rid, step, i+30); err != nil {
+				return err
+			}
+		}
+
+		// Candidate-failure refusals from judge and judge-1 runs still charge the breaker.
+		for i := 1; i <= 4; i++ {
+			node := "judge"
+			step := ReasonEvalFailed
+			if i%2 == 0 {
+				node = "judge-1"
+				step = RefusalVerifyNotDone
+			}
+			rid := "run-candidate-failure-" + string(rune('0'+i))
+			if err := insertRun(itemIDs[4], rid, node, i+40, i+40); err != nil {
+				return err
+			}
+			if err := appendRefusal(itemIDs[4], rid, step, i+40); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, itemIDs)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, itemID := range itemIDs[:4] {
+		if state := got[itemID]; state.Tripped || state.FailedAttempts != 0 || state.TotalAttempts != 0 || state.CumulativeTokens != 0 {
+			t.Errorf("%s = %+v, want acquitted with zero attempts and tokens", itemID, state)
+		}
+	}
+	if state := got[itemIDs[4]]; !state.Tripped || !strings.Contains(state.TrippedBy, "attempts") || state.FailedAttempts != 4 {
+		t.Errorf("%s = %+v, want genuine judge candidate failures counted", itemIDs[4], state)
+	}
+}
+
 func TestCircuitBreakerPingPongAndNonConvergingAttempts(t *testing.T) {
 	t.Parallel()
 
