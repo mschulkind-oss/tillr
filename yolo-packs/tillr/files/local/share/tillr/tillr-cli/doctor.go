@@ -103,10 +103,30 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		fix := singleLine(r.fix)
 		fmt.Fprintf(stdout, "FAIL %s: %s — fix: %s\n", r.name, detail, fix)
 	}
+	if warning := doctorGatePolicyWarning(root, storePath); warning != "" {
+		fmt.Fprintf(stdout, "WARN gate-policy: %s\n", warning)
+	}
 	if !allOK {
 		return record.ExitNegative
 	}
 	return record.ExitOK
+}
+
+func doctorGatePolicyWarning(root, storePath string) string {
+	gatePolicyPath := filepath.Join(root, "config", "tillr", "gate-policy.json")
+	if _, err := os.Stat(gatePolicyPath); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+
+	// Avoid onboarding advice in an arbitrary directory; the store or settings
+	// file is the marker that this root is an initialized tillr repository.
+	settingsPath := filepath.Join(root, ".tillr.toml")
+	_, storeErr := os.Stat(storePath)
+	_, settingsErr := os.Stat(settingsPath)
+	if storeErr != nil && settingsErr != nil {
+		return ""
+	}
+	return `built-in gate defaults run before-merge against green; add config/tillr/gate-policy.json with landing_strategy: "after-merge", auto_revert: true, lane_base: "tip", and a heavy cadence (for example 120 minutes / 30 commits) for multi-lane throughput`
 }
 
 func singleLine(s string) string {

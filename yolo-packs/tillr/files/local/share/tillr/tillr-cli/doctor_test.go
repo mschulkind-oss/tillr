@@ -178,14 +178,36 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 8 {
-		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
+	if len(lines) != 9 {
+		t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
 	}
 	wantOrder := []string{"store", "settings", "policy", "brief-template", "default-workflow", "review-rules", "watch-rules", "gate-checks"}
 	for i, name := range wantOrder {
 		if !strings.HasPrefix(lines[i], "ok   "+name+":") {
 			t.Errorf("line %d = %q, want prefix %q", i, lines[i], "ok   "+name+":")
 		}
+	}
+	warning := lines[len(lines)-1]
+	for _, want := range []string{"WARN gate-policy:", "before-merge", "green", `landing_strategy: "after-merge"`, "auto_revert: true", `lane_base: "tip"`, "120 minutes / 30 commits", "multi-lane throughput"} {
+		if !strings.Contains(warning, want) {
+			t.Errorf("warning %q does not contain %q", warning, want)
+		}
+	}
+}
+
+func TestDoctorOmitsGatePolicyWarningWhenConfigured(t *testing.T) {
+	t.Parallel()
+	root := buildDoctorFixture(t)
+	gatePolicyPath := filepath.Join(root, "config", "tillr", "gate-policy.json")
+	if err := os.WriteFile(gatePolicyPath, []byte(`{"landing_strategy":"after-merge"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "WARN gate-policy:") {
+		t.Errorf("configured gate policy still produced warning:\n%s", stdout)
 	}
 }
 
@@ -414,8 +436,8 @@ func TestDoctorFailingChecks(t *testing.T) {
 				t.Fatalf("exit code = %d, want 1\nstdout:\n%s", code, stdout)
 			}
 			lines := doctorLines(t, stdout)
-			if len(lines) != 8 {
-				t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
+			if len(lines) != 9 {
+				t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
 			}
 			var found string
 			for _, line := range lines {
@@ -469,12 +491,12 @@ receiver = "foreground"
 		t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 8 {
-		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
+	if len(lines) != 9 {
+		t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
 	}
 	for _, line := range lines {
-		if !strings.HasPrefix(line, "ok   ") {
-			t.Errorf("expected ok line, got: %q", line)
+		if !strings.HasPrefix(line, "ok   ") && !strings.HasPrefix(line, "WARN gate-policy:") {
+			t.Errorf("expected ok or warning line, got: %q", line)
 		}
 	}
 
