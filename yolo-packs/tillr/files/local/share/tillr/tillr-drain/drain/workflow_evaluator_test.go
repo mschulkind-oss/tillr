@@ -804,3 +804,72 @@ func TestWorkflowEvaluatorRecordedShimBypasses(t *testing.T) {
 		t.Fatalf("bypasses = %d, want 2 (refusals ignored)", n)
 	}
 }
+
+func TestWorkflowEvaluatorMissingProducerSessionIDHoldsWithoutCrashLoop(t *testing.T) {
+	f, l, s := judgeRouteFixture(t, "pass")
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), evaluatorWorkflow)
+	runGit(t, f.root, "add", "config/tillr/workflows")
+	runGit(t, f.root, "commit", "-qm", "evaluator workflow")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1' WHERE item_id='item-a'`)
+		return err
+	})
+
+	result := &LoopResult{}
+	// Run until both producer nodes ("work" and "second") have completed,
+	// before the "evaluate" node runs.
+	for i := 0; i < 10 && len(s.runs) < 2; i++ {
+		graphPass(t, l, result)
+	}
+	if len(s.runs) != 2 {
+		t.Fatalf("expected 2 producer runs before evaluation, got %d (%+v)", len(s.runs), s.runs)
+	}
+	// Wait for the second producer run to settle so the next pass dispatches "evaluate".
+	for i := 0; i < 5; i++ {
+		d := decisionFor(t, l, "item-a").decision
+		if d.Action == ActionDispatch && d.RunRequest != nil && d.RunRequest.NodeID == "evaluate" {
+			break
+		}
+		graphPass(t, l, result)
+	}
+	evaluateLane := ""
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "evaluate" {
+		t.Fatalf("expected evaluate dispatch next, got %+v", d)
+	} else {
+		evaluateLane = d.LaneID
+	}
+
+	// Remove the first producer's session-id file before evaluation.
+	if err := os.Remove(filepath.Join(RunDir(f.root, s.runs[0].RunID), SessionIDFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Running passes must not crash-loop the drain loop or start unrelated work.
+	for i := 0; i < 3; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatalf("pass %d returned error (would crash-loop drain): %v", i+1, err)
+		}
+	}
+
+	if len(s.runs) != 2 {
+		t.Fatalf("expected no new runs after missing producer session-id, got %d (%+v)", len(s.runs), s.runs)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults["item-a"]
+		if !ok || fault.Reason != ReasonCandidateRecordIncomplete {
+			t.Fatalf("faults[item-a] = (%v, %+v), want %s", ok, fault, ReasonCandidateRecordIncomplete)
+		}
+		var state string
+		if err := r.QueryRow(`SELECT state FROM lanes WHERE lane_id=?`, evaluateLane).Scan(&state); err != nil {
+			return err
+		}
+		if state != "idle" {
+			t.Fatalf("lanes[%s].state = %q, want idle (examination lease leaked)", evaluateLane, state)
+		}
+		return nil
+	})
+}

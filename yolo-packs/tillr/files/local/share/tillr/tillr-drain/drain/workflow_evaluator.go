@@ -86,7 +86,7 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 	if err != nil {
 		return c, err
 	}
-	defer db.Close()
+	var missingSessionDetail string
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
 		_, history, err := readPendingHistory(r)
 		if err != nil {
@@ -145,8 +145,9 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 				return fmt.Errorf("writer %s has no recorded request", id)
 			}
 			raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, id), SessionIDFile))
-			if err != nil {
-				return err
+			if err != nil || strings.TrimSpace(string(raw)) == "" {
+				missingSessionDetail = fmt.Sprintf("missing producer session ID for %s in %s (%v)", id, RunDir(l.cfg.Root, id), err)
+				return nil
 			}
 			req := work.Decision.RunRequest
 			identity := JudgeWriter{NodeID: node, RunID: id, SessionID: strings.TrimSpace(string(raw)), Backend: req.Backend, Route: req.Route()}
@@ -171,8 +172,12 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 		}
 		return nil
 	})
+	db.Close()
 	if err != nil {
 		return c, err
+	}
+	if missingSessionDetail != "" {
+		return c, l.candidateRecordIncomplete(ctx, c, missingSessionDetail)
 	}
 	if l.nonLanding {
 		sort.Slice(artifacts, func(i, j int) bool {

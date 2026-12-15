@@ -849,3 +849,146 @@ func TestRunRequiresPendingCheckoutReaderAndFailsClosed(t *testing.T) {
 		t.Fatalf("recheck error: calls=%d err=%v report=%+v", calls, err, rep)
 	}
 }
+
+func TestRunRetainsReusedProducerSessionUntilConsumersSettle(t *testing.T) {
+	ctx := context.Background()
+	root, storePath, env := initTestRepo(t)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		queries := []string{
+			`CREATE TABLE IF NOT EXISTS node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, PRIMARY KEY(item_id, attempt, node_id))`,
+			`CREATE TABLE IF NOT EXISTS node_reused (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, source_attempt INTEGER NOT NULL, PRIMARY KEY(item_id, attempt, node_id))`,
+			`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-consumer', 'consumer', 'in-queue', 1)`,
+			`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-done', 'done', 'in-queue', 1)`,
+			`UPDATE items SET state = 'landed' WHERE item_id = 'item-done'`,
+			// Producer run recorded in node_runs and reused by attempt 2 via node_reused.
+			// Simulate a runs row without item_id (e.g. NULL) so only node_runs/node_reused links it.
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-item-consumer-a1-n1', NULL, 'item-consumer', 'test', 'exited', 1, 2)`,
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-done-1', 'item-done', 'item-done', 'test', 'exited', 1, 2)`,
+			`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES ('item-consumer', 1, 'plan', 'run-item-consumer-a1-n1', 'passed')`,
+			`INSERT INTO node_reused (item_id, attempt, node_id, source_attempt) VALUES ('item-consumer', 2, 'plan', 1)`,
+		}
+		for _, q := range queries {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loopDir := filepath.Join(root, ".tillr", "loop")
+	makeRunDir := func(name, sessionID string, mt time.Time) string {
+		t.Helper()
+		p := filepath.Join(loopDir, name)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if sessionID != "" {
+			if err := os.WriteFile(filepath.Join(p, "session-id"), []byte(sessionID+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	producerDir := makeRunDir("run-item-consumer-a1-n1", "11111111-1111-4111-8111-111111111111", oldTime)
+	doneDir := makeRunDir("run-done-1", "22222222-2222-4222-8222-222222222222", oldTime)
+
+	// 1. While the downstream consumer item is active, GC must retain the reused producer session-id.
+	rep, err := Run(ctx, noPendingCheckouts, Options{
+		Root:           root,
+		Store:          storePath,
+		RetainAge:      7 * 24 * time.Hour,
+		MaxLoopRuns:    1,
+		MaxLoopRunsSet: true,
+		Now:            now,
+		GitEnv:         env,
+	})
+	if err != nil {
+		t.Fatalf("Run (active consumer): %v", err)
+	}
+	if !dirExists(producerDir) {
+		t.Fatalf("GC pruned reused producer dir %s while consumer item-consumer is active (pruned=%+v)", producerDir, rep.PrunedLoopRuns)
+	}
+	if _, err := os.Stat(filepath.Join(producerDir, "session-id")); err != nil {
+		t.Fatalf("reused producer session-id missing while consumer active: %v", err)
+	}
+	if dirExists(doneDir) {
+		t.Fatalf("expected unrelated terminal run-done-1 to be pruned")
+	}
+
+	// 2. Even if item-consumer becomes terminal, an unsettled read_only_runs consumer still retains it.
+	s, err = store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-consumer'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO read_only_runs (run_id, group_id, item_id, lane_id, settled) VALUES ('run-item-consumer-ro', 'group-1', 'item-consumer', 'item-consumer', 0)`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Run(ctx, noPendingCheckouts, Options{
+		Root:           root,
+		Store:          storePath,
+		RetainAge:      7 * 24 * time.Hour,
+		MaxLoopRuns:    1,
+		MaxLoopRunsSet: true,
+		Now:            now,
+		GitEnv:         env,
+	}); err != nil {
+		t.Fatalf("Run (unsettled read_only_runs): %v", err)
+	}
+	if !dirExists(producerDir) {
+		t.Fatalf("GC pruned reused producer dir %s while read_only_runs is unsettled", producerDir)
+	}
+
+	// 3. Once all downstream consumers settle, GC cleans up the expired producer dir.
+	s, err = store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE read_only_runs SET settled = 1 WHERE item_id = 'item-consumer'`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err = Run(ctx, noPendingCheckouts, Options{
+		Root:           root,
+		Store:          storePath,
+		RetainAge:      7 * 24 * time.Hour,
+		MaxLoopRuns:    1,
+		MaxLoopRunsSet: true,
+		Now:            now,
+		GitEnv:         env,
+	})
+	if err != nil {
+		t.Fatalf("Run (settled consumer): %v", err)
+	}
+	if dirExists(producerDir) {
+		t.Fatalf("expected GC to prune settled producer dir %s (kept=%d, skipped=%+v)", producerDir, rep.KeptLoopRuns, rep.Skipped)
+	}
+}

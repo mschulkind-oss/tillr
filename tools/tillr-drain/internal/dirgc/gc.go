@@ -542,6 +542,8 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 			rows.Close()
 		}
 
+		unsettledItems := map[string]bool{}
+
 		// Live or interrupted node runs protect non-terminal lanes and runs.
 		if hasTable(r, "node_runs") {
 			rows, err := rowsForLane(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`, ` WHERE item_id = ?`)
@@ -554,10 +556,14 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					rows.Close()
 					return err
 				}
+				if itemID != "" && runID != "" && snap.runItem[runID] == "" {
+					snap.runItem[runID] = itemID
+				}
 				_, itemTerminal := snap.terminalItems[itemID]
 				if outcome == "" || outcome == "running" || (!itemTerminal && outcome == "interrupted") {
 					if itemID != "" {
 						snap.activeLanes[itemID] = true
+						unsettledItems[itemID] = true
 					}
 					if runID != "" {
 						snap.activeRuns[runID] = true
@@ -585,8 +591,41 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 				}
 				if itemID != "" {
 					snap.activeLanes[itemID] = true
+					unsettledItems[itemID] = true
 				}
 				if runID != "" {
+					snap.activeRuns[runID] = true
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
+		// Reused producer runs protect their run directories/artifacts until all
+		// downstream consumers settle.
+		if hasTable(r, "node_reused") && hasTable(r, "node_runs") {
+			rows, err := rowsForLane(
+				`SELECT DISTINCT COALESCE(x.item_id, ''), COALESCE(n.run_id, '')
+				 FROM node_reused x
+				 JOIN node_runs n ON n.item_id = x.item_id AND n.attempt = x.source_attempt AND n.node_id = x.node_id`,
+				` WHERE x.item_id = ?`,
+			)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying node_reused: %w", err)
+			}
+			for rows.Next() {
+				var itemID, runID string
+				if err := rows.Scan(&itemID, &runID); err != nil {
+					rows.Close()
+					return err
+				}
+				if itemID == "" || runID == "" {
+					continue
+				}
+				if _, terminal := snap.terminalItems[itemID]; !terminal || snap.activeItems[itemID] || unsettledItems[itemID] {
 					snap.activeRuns[runID] = true
 				}
 			}

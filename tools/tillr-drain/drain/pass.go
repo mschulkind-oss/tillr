@@ -3375,6 +3375,14 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 				finishStartHandoff(runCtx)
 				c, candidateErr := l.evaluatorCandidate(runCtx, d)
 				err = candidateErr
+				if errors.Is(err, errItemFaultHeld) {
+					// The fault is held; the examination's lane must still be released, and
+					// err stays errItemFaultHeld so closeAsyncBracket is skipped and the
+					// settle failure keeps ReasonCandidateRecordIncomplete.
+					if relErr := l.releaseExamination(context.WithoutCancel(runCtx), d); relErr != nil {
+						err = relErr
+					}
+				}
 				if err == nil {
 					var conflictHandled bool
 					conflictHandled, err = l.preVerifyEvaluatorConflictCheck(runCtx, d, c, &local)
@@ -3563,6 +3571,10 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	}
 	reason := ReasonSettleFailed
 	switch {
+	case errors.Is(c.outcome.err, errItemFaultHeld):
+		// holdItemFault was already recorded by the failing step (e.g. missing
+		// producer session-id in evaluatorCandidate); keep that fault intact.
+		return true
 	case errors.As(c.outcome.err, &undeclared):
 		// A landed answer whose document does not declare the item is that item's
 		// definition condition, whichever settle step met it.
