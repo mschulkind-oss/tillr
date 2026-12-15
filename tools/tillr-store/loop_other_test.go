@@ -6,15 +6,22 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 )
 
 func TestLoopRefusesUnsupportedRuntimeBeforeStartup(t *testing.T) {
 	binary := utilityBinary("drain").Path(t)
-	for _, mode := range []string{"--exit-when-drained", "--check"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--exit-when-drained"},
+		{"--check"},
+		{"--check", "--json"},
+		{"--migrate-owner-questions"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
 			root := t.TempDir()
-			cmd := exec.Command(binary, "loop", "--root", root, mode)
+			args := append([]string{"loop", "--root", root}, flags...)
+			cmd := exec.Command(binary, args...)
 			out, err := cmd.Output()
 			exit, ok := err.(*exec.ExitError)
 			if !ok || exit.ExitCode() != 4 || len(out) != 0 {
