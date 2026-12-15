@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 )
 
 const (
@@ -629,15 +630,76 @@ func LoadWorkflowWith(root, ref string, policy *SeatPolicy, args map[string]any)
 	if !item.WorkflowRefValid(ref) {
 		return nil, fmt.Errorf("workflow-reference: %q", ref)
 	}
-	p, _, err := item.ResolveWorkflowFile(root, ref)
+	p, err := resolveWorkflowPath(root, ref)
 	if err != nil {
-		p = filepath.Join(root, "config", "tillr", "workflows", ref+".json")
+		return nil, err
 	}
 	w, err := ExpandWorkflow(root, p, policy, map[string]bool{}, args, nil)
 	if err == nil {
 		err = ValidateOutputWiring(w)
 	}
 	return w, err
+}
+
+// ErrInstallRootUnavailable reports that no tillr installation root could be located, so the
+// installed workflows cannot be searched. It is distinct from a missing workflow file.
+var ErrInstallRootUnavailable = errors.New("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
+
+// resolveWorkflowPath returns root's workflow file when it exists, else the installed one. A
+// workflow found in neither place returns its repository path, so the load reports the missing
+// file. Only an unlocatable installation root is an error of its own.
+func resolveWorkflowPath(root, ref string) (string, error) {
+	repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
+	if root != "" {
+		if _, err := os.Stat(repoPath); err == nil {
+			return repoPath, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	dir, err := installedWorkflowsDir()
+	if err != nil {
+		return "", err
+	}
+	if dir == "" {
+		return repoPath, nil
+	}
+	installed := filepath.Join(dir, ref+".json")
+	if _, err := os.Stat(installed); err == nil {
+		return installed, nil
+	}
+	return repoPath, nil
+}
+
+// installedWorkflowsDir returns the installed workflows directory. It errors when no install root
+// can be located, and returns "" with no error when the located root has no workflows directory.
+// With TILLR_INSTALL_ROOT unset and executable-relative resolution failing, it probes
+// ~/.local/share/tillr/workflows.
+func installedWorkflowsDir() (string, error) {
+	if _, err := setupcheck.ResolveInstallRoot(); err != nil {
+		if os.Getenv("TILLR_INSTALL_ROOT") != "" {
+			return "", err
+		}
+		return userShareWorkflowsDir()
+	}
+	dir, err := item.ResolveWorkflowsDir()
+	if err != nil {
+		return "", nil
+	}
+	return dir, nil
+}
+
+// userShareWorkflowsDir returns ~/.local/share/tillr/workflows when it exists.
+func userShareWorkflowsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", ErrInstallRootUnavailable
+	}
+	dir := filepath.Join(home, ".local", "share", "tillr", "workflows")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", ErrInstallRootUnavailable
+	}
+	return dir, nil
 }
 
 // ScopePaths expands a node's explicit paths by the same rules as an item's fence.
