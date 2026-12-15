@@ -16,14 +16,15 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 )
 
-const contextUsage = `Usage: tillr-drain context <status|show|compact> [flags]
+const contextUsage = `Usage: tillr-drain context <status|show|query|compact> [flags]
 
 Inspect and maintain the Tier-2 Context DAG cache without reading state through the
 SQLite store. Run a subcommand with --help for its exact flags.
 
 Commands:
   status       List cached nodes, their HEAD lag, bytes, and resolution counts
-  show         Render the exact cached body plus live delta for one node
+  show         Inspect one cached node and its live delta
+  query        Resolve one node exactly as a seat would receive it
   compact      Enqueue one node, or every cached node, for compaction`
 
 func contextFace(args []string, stdout, stderr io.Writer) int {
@@ -40,6 +41,8 @@ func contextFace(args []string, stdout, stderr io.Writer) int {
 		return contextStatusFace(args[1:], stdout, stderr)
 	case "show":
 		return contextShowFace(args[1:], stdout, stderr)
+	case "query":
+		return contextQueryFace(args[1:], stdout, stderr)
 	case "compact":
 		return contextCompactFace(args[1:], stdout, stderr)
 	default:
@@ -134,6 +137,38 @@ func contextShowFace(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, body)
 	if !strings.HasSuffix(body, "\n") {
+		fmt.Fprintln(stdout)
+	}
+	return record.ExitOK
+}
+
+func contextQueryFace(args []string, stdout, stderr io.Writer) int {
+	fs, root, asJSON := contextFlags("query", "tillr-drain context query <node_id> [flags]", "Resolve one Context DAG node through the same cache, delta and bundle path used by seats.", "tillr-drain context query topic-overview --param 'topic=docs:design-pair:example'")
+	params := multiParam{}
+	fs.Var(&params, "param", "context parameter key=value (repeatable)")
+	if err := fs.Parse(interspersedContextArgs(args)); err != nil {
+		if contextHelp(fs, err, stdout) {
+			return record.ExitOK
+		}
+		return failTo(stderr, drain.Usagef("%v", err))
+	}
+	if fs.NArg() != 1 {
+		return failTo(stderr, drain.Usagef("context query needs <node_id>"))
+	}
+	ctx := context.Background()
+	head, err := contextdag.HeadSHA(ctx, *root)
+	if err != nil {
+		return failTo(stderr, err)
+	}
+	bundle, err := contextdag.QueryNodeBundle(ctx, "classify", contextdag.RouteInput{RepoRoot: *root}, fs.Arg(0), params, head, head)
+	if err != nil {
+		return failTo(stderr, err)
+	}
+	if *asJSON {
+		return writeContextJSON(stdout, stderr, map[string]any{"node": fs.Arg(0), "params": map[string]string(params), "head_sha": head, "body": bundle.Rendered})
+	}
+	fmt.Fprint(stdout, bundle.Rendered)
+	if !strings.HasSuffix(bundle.Rendered, "\n") {
 		fmt.Fprintln(stdout)
 	}
 	return record.ExitOK
@@ -247,7 +282,8 @@ func writeContextJSON(stdout, stderr io.Writer, value any) int {
 
 func failTo(w io.Writer, err error) int {
 	fmt.Fprintf(w, "tillr-drain: %v\n", err)
-	if errors.Is(err, contextdag.ErrNodeNotCached) {
+	var unknown *contextdag.UnknownNodeError
+	if errors.Is(err, contextdag.ErrNodeNotCached) || errors.As(err, &unknown) {
 		return record.ExitUsage
 	}
 	return drain.ExitCode(err)

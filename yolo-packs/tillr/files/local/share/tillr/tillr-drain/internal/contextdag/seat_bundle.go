@@ -2,10 +2,12 @@ package contextdag
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -15,9 +17,57 @@ import (
 // stale snapshot is served as its cached body plus a delta block since its base.
 // Uncached llm-digest nodes are skipped, never built synchronously. The bundle never fails the seat.
 func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, headSHA string) Bundle {
+	cfg, warnings := contextConfig(input.RepoRoot)
 	input.Seat = seat
-	var warnings []string
+	return resolvePlannedBundle(ctx, seat, input, cfg, PlanNodes(input, cfg), baseSHA, headSHA, warnings)
+}
 
+// UnknownNodeError refuses an expansion request whose node cannot be produced by the built-in
+// or repo-local DAG definition. ValidIDs gives a discoverable, non-guessing next step.
+type UnknownNodeError struct {
+	NodeID   string
+	ValidIDs []string
+}
+
+func (e *UnknownNodeError) Error() string {
+	return fmt.Sprintf("unknown context node %q; valid node ids: %s", e.NodeID, strings.Join(e.ValidIDs, ", "))
+}
+
+// QueryNodeBundle returns one node through the same planner, resolver and renderer used by
+// SeatBundle. Deterministic leaves may be rebuilt on a miss; uncached synthesized digests are
+// refused rather than built synchronously in a seat's critical path.
+func QueryNodeBundle(ctx context.Context, seat string, input RouteInput, nodeID string, params map[string]string, baseSHA, headSHA string) (Bundle, error) {
+	cfg, warnings := contextConfig(input.RepoRoot)
+	input.Seat = seat
+	pn, valid, err := planQueryNode(input, cfg, nodeID, params)
+	if err != nil {
+		return Bundle{}, err
+	}
+	if !valid {
+		ids := validQueryNodeIDs(input, cfg)
+		return Bundle{}, &UnknownNodeError{NodeID: nodeID, ValidIDs: ids}
+	}
+	b := resolvePlannedBundle(ctx, seat, input, cfg, []PlannedNode{pn}, baseSHA, headSHA, warnings)
+	if len(b.IncludedNodes) == 0 {
+		for _, warning := range b.Warnings {
+			if strings.Contains(warning, "not cached") {
+				return Bundle{}, &NodeNotCachedError{NodeID: nodeID}
+			}
+		}
+		return Bundle{}, fmt.Errorf("context node %q could not be resolved", nodeID)
+	}
+	return b, nil
+}
+
+func contextConfig(repoRoot string) (Config, []string) {
+	cfg, err := LoadConfig(repoRoot)
+	if err == nil {
+		return cfg, nil
+	}
+	return DefaultConfig(), []string{fmt.Sprintf("context config unreadable, using built-in defaults: %v", err)}
+}
+
+func resolvePlannedBundle(ctx context.Context, seat string, input RouteInput, cfg Config, plans []PlannedNode, baseSHA, headSHA string, warnings []string) Bundle {
 	if strings.TrimSpace(headSHA) == "" {
 		out, err := exec.CommandContext(ctx, "git", "-C", input.RepoRoot, "rev-parse", "HEAD").Output()
 		if err == nil {
@@ -26,18 +76,10 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 			warnings = append(warnings, fmt.Sprintf("could not resolve HEAD for context cache: %v", err))
 		}
 	}
-
 	cacheRoot := strings.TrimSpace(input.CacheRoot)
 	if cacheRoot == "" {
 		cacheRoot = input.RepoRoot
 	}
-
-	cfg, err := LoadConfig(input.RepoRoot)
-	if err != nil {
-		cfg = DefaultConfig()
-		warnings = append(warnings, fmt.Sprintf("context config unreadable, using built-in defaults: %v", err))
-	}
-
 	resolver := NewResolver(NewStoreAt(input.RepoRoot, filepath.Join(cacheRoot, DefaultCacheDir)), DefaultDeltaThresholds())
 	leafBaseSHA := strings.TrimSpace(headSHA)
 	if leafBaseSHA == "" {
@@ -47,23 +89,14 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 
 	var entries []BundleEntry
 	var cacheHits, cacheMisses, skippedNodes int
-	for _, pn := range PlanNodes(input, cfg) {
-		req := ResolveRequest{
-			NodeID:           pn.NodeID,
-			Params:           pn.Params,
-			ParamsHash:       pn.ParamsHash,
-			Kind:             pn.Kind,
-			HeadSHA:          headSHA,
-			WatchPaths:       pn.WatchPaths,
-			StalenessOptions: StalenessOptions{StorePath: input.StorePath},
-		}
+	for _, pn := range plans {
+		req := ResolveRequest{NodeID: pn.NodeID, Params: pn.Params, ParamsHash: pn.ParamsHash, Kind: pn.Kind, HeadSHA: headSHA, WatchPaths: pn.WatchPaths, StalenessOptions: StalenessOptions{StorePath: input.StorePath}}
 		if pn.Kind == NodeKindDeterministic && leafBaseSHA != "" {
 			nodeID := pn.NodeID
 			req.DeterministicBuild = func(ctx context.Context) (Snapshot, error) {
 				return BuildDeterministicLeaf(ctx, nodeID, leafOpts)
 			}
 		}
-
 		res, err := resolver.Resolve(ctx, req)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("skipped node %s: %v", pn.NodeID, err))
@@ -84,18 +117,8 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 			continue
 		}
 		_ = resolver.store.RecordOutcome(pn.NodeID, pn.ParamsHash, res.Mode, res.CompactionQueued)
-		entries = append(entries, BundleEntry{
-			NodeID:       pn.NodeID,
-			ParamsHash:   pn.ParamsHash,
-			Priority:     pn.Priority,
-			Required:     pn.Required,
-			Content:      res.Snapshot.Body,
-			BaseSHA:      res.Snapshot.BaseSHA,
-			DeltaSummary: res.Delta.Summary,
-			DeltaCommits: res.Delta.Stats.Commits,
-		})
+		entries = append(entries, BundleEntry{NodeID: pn.NodeID, ParamsHash: pn.ParamsHash, Priority: pn.Priority, Required: pn.Required, Content: res.Snapshot.Body, BaseSHA: res.Snapshot.BaseSHA, DeltaSummary: res.Delta.Summary, DeltaCommits: res.Delta.Stats.Commits})
 	}
-
 	b := AssembleBundle(seat, cfg, entries)
 	if b.Truncated {
 		log.Printf("contextdag: seat %s context truncated to %d-byte budget; dropped %v; truncated %v", seat, b.BudgetBytes, b.DroppedNodes, b.TruncatedNodes)
@@ -103,4 +126,89 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 	b.Warnings = append(warnings, b.Warnings...)
 	b.CacheHits, b.CacheMisses, b.SkippedNodes = cacheHits, cacheMisses, skippedNodes
 	return b
+}
+
+func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[string]string) (PlannedNode, bool, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	paramsHash := ""
+	if len(params) > 0 {
+		paramsHash = hashParams(params)
+	}
+	if isBuiltInDeterministicLeaf(nodeID) {
+		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindDeterministic, Priority: 1000, Required: true}, true, nil
+	}
+	if nodeID == "topic-overview" {
+		topic := strings.TrimSpace(params["topic"])
+		if topic == "" {
+			return PlannedNode{}, false, errors.New("context topic-overview query requires --param topic=<tag>")
+		}
+		plannedInput := input
+		plannedInput.ExplicitTags = []string{topic}
+		for _, pn := range PlanNodes(plannedInput, cfg) {
+			if pn.NodeID == nodeID && pn.ParamsHash == paramsHash {
+				pn.Required = true
+				return pn, true, nil
+			}
+		}
+	}
+	if ov, ok := cfg.Nodes[nodeID]; ok {
+		kind := ov.Kind
+		if kind == "" {
+			kind = NodeKindLLMDigest
+		}
+		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: ov.WatchPaths, Priority: ov.Priority, Required: true}, true, nil
+	}
+	cacheRoot := input.CacheRoot
+	if cacheRoot == "" {
+		cacheRoot = input.RepoRoot
+	}
+	store := NewStoreAt(input.RepoRoot, filepath.Join(cacheRoot, DefaultCacheDir))
+	if snap, found, err := store.Get(nodeID, paramsHash); err != nil {
+		return PlannedNode{}, false, err
+	} else if found {
+		kind := NodeKindLLMDigest
+		if isBuiltInDeterministicLeaf(nodeID) {
+			kind = NodeKindDeterministic
+		}
+		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: snap.WatchPaths, Priority: 1000, Required: true}, true, nil
+	}
+	return PlannedNode{}, false, nil
+}
+
+func validQueryNodeIDs(input RouteInput, cfg Config) []string {
+	seen := make(map[string]bool)
+	for _, id := range DeterministicLeafIDs() {
+		seen[id] = true
+	}
+	seen["topic-overview"] = true
+	for id := range cfg.Nodes {
+		seen[id] = true
+	}
+	for _, sb := range cfg.SeatBudgets {
+		for _, id := range sb.AlwaysInclude {
+			seen[id] = true
+		}
+	}
+	for _, rule := range cfg.TopicRules {
+		for _, id := range rule.Nodes {
+			seen[id] = true
+		}
+	}
+	cacheRoot := input.CacheRoot
+	if cacheRoot == "" {
+		cacheRoot = input.RepoRoot
+	}
+	if snaps, err := NewStoreAt(input.RepoRoot, filepath.Join(cacheRoot, DefaultCacheDir)).ListSnapshots(); err == nil {
+		for _, snap := range snaps {
+			seen[snap.NodeID] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		if strings.TrimSpace(id) != "" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

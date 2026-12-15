@@ -14,7 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
+func TestExpansionBriefClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		withForks bool
@@ -64,7 +64,7 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 				t.Fatal(err)
 			}
 			brief := string(raw)
-			for _, want := range []string{"## Precomputed context", "repo:build-contract", "tool-free", `"outcome": "no-decision"`} {
+			for _, want := range []string{"## Precomputed context", "repo:build-contract", "tool-free", `"outcome": "no-decision"`, "tillr-drain context query <node_id> [--param k=v]", "use only"} {
 				if !strings.Contains(brief, want) {
 					t.Fatalf("classify brief missing precomputed context marker %q:\n%s", want, brief)
 				}

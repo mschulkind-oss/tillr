@@ -14,7 +14,18 @@ import (
 
 // NoDecisionOutcome is the explicit bail-out outcome a classify seat emits instead of
 // guessing when the preloaded bundle leaves cross-package ambiguity (OQ-PC3).
-const NoDecisionOutcome = "no-decision"
+const (
+	NoDecisionOutcome = "no-decision"
+	QueryCommand      = "tillr-drain context query <node_id> [--param k=v]"
+)
+
+// ExpansionGuidance names the only supported way for a decision seat to request context beyond
+// its preloaded bundle. It deliberately does not authorize a blind repository scan.
+func ExpansionGuidance(seat string) string {
+	return "## Targeted context expansion\n\n" +
+		"If this " + seat + " brief leaves a necessary Context DAG fact unresolved, use only `" + QueryCommand + "` to expand it. " +
+		"Request the narrow node and parameters; do not fall back to broad repository, store, or log probing.\n"
+}
 
 const (
 	evidenceMaxEvents       = 15
@@ -25,16 +36,18 @@ const (
 
 // ClassifyContextSection renders the "Precomputed context" brief section for the classify seat,
 // including tool-free single-shot guidance and the explicit "no-decision" bail-out.
-// It returns "" when no context could be built.
+// Expansion guidance remains present when no cached or deterministic context can be built.
 func ClassifyContextSection(ctx context.Context, input RouteInput, baseSHA string) string {
 	b := SeatBundle(ctx, "classify", input, baseSHA, baseSHA)
 	if strings.TrimSpace(b.Rendered) == "" {
-		return ""
+		return ExpansionGuidance("classify") + "\n"
 	}
 	var sb strings.Builder
 	sb.WriteString("## Precomputed context\n\n")
 	sb.WriteString("The repository digest below was computed deterministically for this base. When the declared targets resolve from it, classify tool-free in one turn: do not re-read files the digest already shows.\n\n")
-	sb.WriteString("If cross-package ambiguity remains and the digest cannot settle the delivery, do not guess: write the delivery file as only `{\"outcome\": \"" + NoDecisionOutcome + "\", \"reason\": \"<missing context>\"}` (no `kind`), so the drain refuses the classification and expands targeted context or falls back to the `plan` seat.\n\n")
+	sb.WriteString("If cross-package ambiguity remains and the digest cannot settle the delivery, do not guess: write the delivery file as only `{\"outcome\": \"" + NoDecisionOutcome + "\", \"reason\": \"<missing context>\"}` (no `kind`), so the drain refuses the classification; the next attempt must use the targeted expansion command below or fall back to the `plan` seat.\n\n")
+	sb.WriteString(ExpansionGuidance("classify"))
+	sb.WriteString("\n")
 	sb.WriteString(MetricsMarker(b))
 	sb.WriteString(b.Rendered)
 	if !strings.HasSuffix(b.Rendered, "\n") {
@@ -64,7 +77,9 @@ type AlertEvidenceInput struct {
 func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string {
 	var b strings.Builder
 	b.WriteString("## Alert Evidence Bundle\n\n")
-	b.WriteString("Deterministic, precomputed evidence for this episode. Use it before any store or log CLI probing; probe only for a detail this bundle lacks.\n\n")
+	b.WriteString("Deterministic, precomputed evidence for this episode. Use it to reach a decision without broad store or log archaeology.\n\n")
+	b.WriteString(ExpansionGuidance("triage"))
+	b.WriteString("\n")
 	if strings.TrimSpace(in.EpisodeMetadata) != "" {
 		b.WriteString("### Episode\n\n" + strings.TrimSpace(in.EpisodeMetadata) + "\n\n")
 	}

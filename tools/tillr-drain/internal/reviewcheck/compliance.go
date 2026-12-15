@@ -129,6 +129,9 @@ func appendContextPreflight(b *strings.Builder, factCheckReport, rulingsRoadmap 
 		b.WriteString(s)
 		b.WriteByte('\n')
 	}
+	b.WriteString("\n## Targeted context expansion\n\n" +
+		"If this review/compliance brief leaves a necessary Context DAG fact unresolved, use only `tillr-drain context query <node_id> [--param k=v]` to expand it. " +
+		"Request the narrow node and parameters; do not fall back to broad repository, store, or log probing.\n")
 }
 
 func truncateComplianceText(s string, maxBytes int) (string, bool) {

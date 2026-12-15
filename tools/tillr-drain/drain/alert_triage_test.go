@@ -610,7 +610,7 @@ func TestAlertTriageRepeatFloodEscalation(t *testing.T) {
 	}
 }
 
-func TestAlertTriageBriefIncludesEvidenceBundleContext(t *testing.T) {
+func TestExpansionBriefAlertTriageIncludesEvidenceBundleContext(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-1")
 	rules := triageTestRules()
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-evidence", triageTestBaseNow.Add(time.Second))
@@ -638,7 +638,7 @@ func TestAlertTriageBriefIncludesEvidenceBundleContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"## Alert Evidence Bundle", "### Episode", ep.AlertID, "Recent events", "ops:open-defects", "repo:build-contract", "before any store or log CLI probing", topicMarker} {
+	for _, want := range []string{"## Alert Evidence Bundle", "### Episode", ep.AlertID, "Recent events", "ops:open-defects", "repo:build-contract", "without broad store or log archaeology", "tillr-drain context query <node_id> [--param k=v]", "use only", topicMarker} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("triage brief missing %q", want)
 		}

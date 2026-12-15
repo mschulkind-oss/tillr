@@ -90,6 +90,39 @@ func TestContextCommandStatusShowAndCompact(t *testing.T) {
 	}
 }
 
+func TestContextQueryMatchesSeatBundleNode(t *testing.T) {
+	root := initContextCommandRepo(t)
+	head, err := contextdag.HeadSHA(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := contextdag.QueryNodeBundle(t.Context(), "classify", contextdag.RouteInput{RepoRoot: root}, contextdag.LeafBuildContract, nil, head, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := dispatchWithWriters([]string{"context", "query", contextdag.LeafBuildContract, "--root", root}, &out, &errOut); code != record.ExitOK {
+		t.Fatalf("query code=%d stderr=%q", code, errOut.String())
+	}
+	if got := out.String(); got != want.Rendered {
+		t.Fatalf("query output differs from Context DAG entry point:\n got %q\nwant %q", got, want.Rendered)
+	}
+}
+
+func TestContextQueryRejectsUnknownNodeWithValidIDs(t *testing.T) {
+	root := initContextCommandRepo(t)
+	var out, errOut bytes.Buffer
+	if code := dispatchWithWriters([]string{"context", "query", "missing", "--root", root}, &out, &errOut); code != record.ExitUsage {
+		t.Fatalf("unknown query code=%d stderr=%q, want %d", code, errOut.String(), record.ExitUsage)
+	}
+	got := errOut.String()
+	for _, want := range []string{`unknown context node "missing"`, "valid node ids:", contextdag.LeafBuildContract, "topic-overview"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("unknown query stderr missing %q: %q", want, got)
+		}
+	}
+}
+
 func TestContextCommandRejectsUnknownShowAndInvalidParam(t *testing.T) {
 	root := initContextCommandRepo(t)
 	var out, errOut bytes.Buffer
@@ -131,6 +164,7 @@ func TestContextCommandHelpWritesStdout(t *testing.T) {
 	}{
 		{"status", "Usage: tillr-drain context status [flags]"},
 		{"show", "Usage: tillr-drain context show <node_id> [flags]"},
+		{"query", "Usage: tillr-drain context query <node_id> [flags]"},
 		{"compact", "Usage: tillr-drain context compact [<node_id>] [flags]"},
 	} {
 		t.Run(tc.subcommand, func(t *testing.T) {

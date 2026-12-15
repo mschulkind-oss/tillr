@@ -498,7 +498,7 @@ func TestComplianceRepeatsIgnoresPlaceAndWording(t *testing.T) {
 	}
 }
 
-func TestBriefsIncludeFactCheckAndRulingsRoadmap(t *testing.T) {
+func TestExpansionBriefsIncludeFactCheckRulingsAndQueryGuidance(t *testing.T) {
 	fc := "### Deterministic Fact-Check Preflight (`fact_check_report`)\n- Paths checked: 1 (missing: 0)\n"
 	rr := "# docs:rulings-roadmap\n- Ruling A\n"
 
@@ -534,7 +534,7 @@ func TestBriefsIncludeFactCheckAndRulingsRoadmap(t *testing.T) {
 		"plan":       planBrief,
 		"audit":      auditBrief,
 	} {
-		for _, want := range []string{"## Fact-Check Preflight", "Paths checked: 1", "## Rulings & Roadmap Digest", "Ruling A"} {
+		for _, want := range []string{"## Fact-Check Preflight", "Paths checked: 1", "## Rulings & Roadmap Digest", "Ruling A", "tillr-drain context query <node_id> [--param k=v]", "use only"} {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("%s brief missing %q:\n%s", name, want, brief)
 			}
