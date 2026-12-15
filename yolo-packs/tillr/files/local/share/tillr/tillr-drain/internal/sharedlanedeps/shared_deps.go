@@ -1,4 +1,4 @@
-package drain
+package sharedlanedeps
 
 import (
 	"bytes"
@@ -15,10 +15,14 @@ import (
 
 var sharedDependencyExcludeMu sync.Mutex
 
-// reconcileSharedDependencies makes configured dependency directories in worktree refer to
+// GitRunner runs one git command in dir with the caller's git environment and answers its
+// stdout. The caller owns git resolution and GIT_CEILING_DIRECTORIES.
+type GitRunner func(ctx context.Context, dir string, args ...string) (string, error)
+
+// Reconcile makes configured dependency directories in worktree refer to
 // the main checkout only while every lockfile is byte-identical. Existing real directories
 // and foreign symlinks are lane-owned and are never replaced.
-func reconcileSharedDependencies(ctx context.Context, root, worktree string, deps []settings.SharedDependency, gitEnv []string, laneRoot string) error {
+func Reconcile(ctx context.Context, root, worktree string, deps []settings.SharedDependency, git GitRunner) error {
 	for _, dep := range deps {
 		rel := filepath.Clean(filepath.FromSlash(dep.Path))
 		if !cleanSharedDependencyPath(rel) {
@@ -87,14 +91,14 @@ func reconcileSharedDependencies(ctx context.Context, root, worktree string, dep
 		if managedSymlink {
 			continue
 		}
-		ignored, err := sharedDependencyIgnored(ctx, worktree, rel, gitEnv, laneRoot)
+		ignored, err := sharedDependencyIgnored(ctx, worktree, rel, git)
 		if err != nil {
 			return err
 		}
 		if !ignored {
 			return fmt.Errorf("shared dependency path %s is not ignored by git; add it to .gitignore before enabling reuse", rel)
 		}
-		if err := ensureSharedDependencyExcluded(ctx, worktree, rel, gitEnv, laneRoot); err != nil {
+		if err := ensureSharedDependencyExcluded(ctx, worktree, rel, git); err != nil {
 			return err
 		}
 		if err := prepareSharedDependencyParent(worktree, rel); err != nil {
@@ -181,9 +185,9 @@ func cleanSharedDependencyPath(path string) bool {
 		path != ".git" && !strings.HasPrefix(path, ".git"+string(filepath.Separator))
 }
 
-func sharedDependencyIgnored(ctx context.Context, worktree, rel string, gitEnv []string, laneRoot string) (bool, error) {
+func sharedDependencyIgnored(ctx context.Context, worktree, rel string, git GitRunner) (bool, error) {
 	path := filepath.ToSlash(rel) + "/"
-	out, err := sharedDependencyGit(ctx, worktree, gitEnv, laneRoot, "check-ignore", "-v", "--", path)
+	out, err := git(ctx, worktree, "check-ignore", "-v", "--", path)
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
 			return false, nil
@@ -195,7 +199,7 @@ func sharedDependencyIgnored(ctx context.Context, worktree, rel string, gitEnv [
 		return false, fmt.Errorf("checking whether shared dependency path %s is ignored: malformed git output %q", rel, out)
 	}
 	source := strings.SplitN(fields[0], ":", 2)[0]
-	isExclude, err := sharedDependencyExcludeSource(ctx, worktree, source, gitEnv, laneRoot)
+	isExclude, err := sharedDependencyExcludeSource(ctx, worktree, source, git)
 	if err != nil {
 		return false, err
 	}
@@ -208,8 +212,8 @@ func sharedDependencyIgnored(ctx context.Context, worktree, rel string, gitEnv [
 	return true, nil
 }
 
-func sharedDependencyExcludeSource(ctx context.Context, worktree, source string, gitEnv []string, laneRoot string) (bool, error) {
-	out, err := sharedDependencyGit(ctx, worktree, gitEnv, laneRoot, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+func sharedDependencyExcludeSource(ctx context.Context, worktree, source string, git GitRunner) (bool, error) {
+	out, err := git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
 	if err != nil {
 		return false, fmt.Errorf("locating worktree exclusion file: %w", err)
 	}
@@ -221,11 +225,11 @@ func sharedDependencyExcludeSource(ctx context.Context, worktree, source string,
 	return filepath.Clean(candidate) == exclude || source == ".git/info/exclude" || source == "info/exclude", nil
 }
 
-func ensureSharedDependencyExcluded(ctx context.Context, worktree, rel string, gitEnv []string, laneRoot string) error {
+func ensureSharedDependencyExcluded(ctx context.Context, worktree, rel string, git GitRunner) error {
 	sharedDependencyExcludeMu.Lock()
 	defer sharedDependencyExcludeMu.Unlock()
 
-	_, err := sharedDependencyGit(ctx, worktree, gitEnv, laneRoot, "check-ignore", "-q", "--", filepath.ToSlash(rel))
+	_, err := git(ctx, worktree, "check-ignore", "-q", "--", filepath.ToSlash(rel))
 	if err == nil {
 		return nil
 	}
@@ -233,7 +237,7 @@ func ensureSharedDependencyExcluded(ctx context.Context, worktree, rel string, g
 		return fmt.Errorf("checking whether shared dependency symlink %s is ignored: %w", rel, err)
 	}
 
-	out, err := sharedDependencyGit(ctx, worktree, gitEnv, laneRoot, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	out, err := git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
 	if err != nil {
 		return fmt.Errorf("locating worktree exclusion file: %w", err)
 	}
@@ -265,17 +269,6 @@ func ensureSharedDependencyExcluded(ctx context.Context, worktree, rel string, g
 		return fmt.Errorf("excluding shared dependency symlink %s: %w", rel, err)
 	}
 	return nil
-}
-
-func sharedDependencyGit(ctx context.Context, worktree string, gitEnv []string, laneRoot string, args ...string) (string, error) {
-	gitBin := "git"
-	if resolved, err := lookPathInEnv("git", gitEnv); err == nil {
-		gitBin = resolved
-	}
-	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", worktree}, args...)...)
-	cmd.Env = withGitCeilingEnv(append(os.Environ(), gitEnv...), laneRoot)
-	out, err := cmd.Output()
-	return string(out), err
 }
 
 func escapeGitIgnorePattern(path string) string {

@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/sharedlanedeps"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"os"
 	"os/exec"
@@ -2228,4 +2229,23 @@ func (s *LaneStager) stageEvidence(ctx context.Context, spec StageSpec, baseSHA,
 		}
 	}
 	return ""
+}
+
+// reconcileSharedDependencies reuses configured dependency directories in one lane worktree
+// through the lane's git environment; the reconcile rules live in internal/sharedlanedeps.
+func reconcileSharedDependencies(ctx context.Context, root, worktree string, deps []settings.SharedDependency, gitEnv []string, laneRoot string) error {
+	return sharedlanedeps.Reconcile(ctx, root, worktree, deps, func(ctx context.Context, dir string, args ...string) (string, error) {
+		return sharedDependencyGit(ctx, dir, gitEnv, laneRoot, args...)
+	})
+}
+
+func sharedDependencyGit(ctx context.Context, worktree string, gitEnv []string, laneRoot string, args ...string) (string, error) {
+	gitBin := "git"
+	if resolved, err := lookPathInEnv("git", gitEnv); err == nil {
+		gitBin = resolved
+	}
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", worktree}, args...)...)
+	cmd.Env = withGitCeilingEnv(append(os.Environ(), gitEnv...), laneRoot)
+	out, err := cmd.Output()
+	return string(out), err
 }
