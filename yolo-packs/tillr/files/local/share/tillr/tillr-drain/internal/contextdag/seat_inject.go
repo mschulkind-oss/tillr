@@ -2,7 +2,11 @@ package contextdag
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -13,8 +17,10 @@ import (
 const NoDecisionOutcome = "no-decision"
 
 const (
-	evidenceMaxEvents = 15
-	evidenceMaxRuns   = 10
+	evidenceMaxEvents       = 15
+	evidenceMaxRuns         = 10
+	evidenceMaxBytes        = 24 * 1024
+	evidenceMaxLogTailBytes = 4 * 1024
 )
 
 // ClassifyContextSection renders the "Precomputed context" brief section for the classify seat,
@@ -39,17 +45,20 @@ func ClassifyContextSection(ctx context.Context, input RouteInput, baseSHA strin
 
 // AlertEvidenceInput names one alert episode for the deterministic Alert Evidence Bundle.
 type AlertEvidenceInput struct {
-	RepoRoot  string
-	BaseSHA   string
-	StorePath string
-	AlertID   string
+	RepoRoot       string
+	BaseSHA        string
+	StorePath      string
+	AlertID        string
+	SubjectKey     string
+	TrackingItemID string
+	VariablesJSON  string
+	CacheRoot      string // optional; defaults to RepoRoot
 	// EpisodeMetadata is the already-rendered episode summary the triage brief carries.
 	EpisodeMetadata string
 }
 
-// BuildAlertEvidenceBundle renders the Alert Evidence Bundle for a triage seat: the episode row,
-// a recent runs/events excerpt, and the seat bundle served through the context cache.
-// Missing tables or an absent store degrade to omitted sections; it never fails.
+// BuildAlertEvidenceBundle renders bounded episode evidence and the cached triage context.
+// Missing sources degrade to omitted sections; it never fails the seat.
 func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string {
 	var b strings.Builder
 	b.WriteString("## Alert Evidence Bundle\n\n")
@@ -58,11 +67,28 @@ func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string
 		b.WriteString("### Episode\n\n" + strings.TrimSpace(in.EpisodeMetadata) + "\n\n")
 	}
 	b.WriteString(alertStoreExcerpt(ctx, in))
-	evidence := SeatBundle(ctx, "triage", RouteInput{RepoRoot: in.RepoRoot, Body: in.EpisodeMetadata, StorePath: in.StorePath}, in.BaseSHA, in.BaseSHA)
-	if strings.TrimSpace(evidence.Rendered) != "" {
-		b.WriteString(evidence.Rendered + "\n")
+	b.WriteString(recentTrunkCommits(ctx, in.RepoRoot))
+	body := in.EpisodeMetadata
+	if vars := strings.TrimSpace(in.VariablesJSON); vars != "" && !strings.Contains(body, vars) {
+		body += "\n" + vars
 	}
-	return b.String()
+	evidence := SeatBundle(ctx, "triage", RouteInput{RepoRoot: in.RepoRoot, CacheRoot: in.CacheRoot, Body: body, StorePath: in.StorePath}, in.BaseSHA, in.BaseSHA)
+	capBytes := evidence.BudgetBytes
+	if capBytes <= 0 {
+		capBytes = evidenceMaxBytes
+	}
+	// The cached topic digest is kept whole; the episode, store and commit prefix yields first,
+	// but keeps at least half the cap so a full digest cannot erase the episode.
+	digest := ""
+	if strings.TrimSpace(evidence.Rendered) != "" {
+		digest = evidence.Rendered + "\n"
+	}
+	prefixMax := capBytes - len(digest)
+	if prefixMax < capBytes/2 {
+		prefixMax = capBytes / 2
+	}
+	digest = boundedEvidence(digest, capBytes-prefixMax)
+	return boundedEvidence(b.String(), prefixMax) + digest
 }
 
 func alertStoreExcerpt(ctx context.Context, in AlertEvidenceInput) string {
@@ -92,6 +118,28 @@ func alertStoreExcerpt(ctx context.Context, in AlertEvidenceInput) string {
 				}
 			}
 		}
+		itemID, runID := alertSubjectIDs(r, in)
+		if (itemID != "" || runID != "") && tableExists(r, "runs") {
+			if itemID != "" {
+				var attempts int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE item_id=?`, itemID).Scan(&attempts); err == nil && attempts > 0 {
+					b.WriteString(fmt.Sprintf("### Subject item attempts\n\n- item=`%s` attempts=%d\n\n", itemID, attempts))
+				}
+			}
+			var selectedRun, refs string
+			var exitCode int
+			query := `SELECT run_id, COALESCE(artifact_refs,''), COALESCE(exit_code,0) FROM runs WHERE item_id=? AND exit_code IS NOT NULL AND exit_code<>0 ORDER BY started_at DESC, run_id DESC LIMIT 1`
+			args := []any{itemID}
+			if runID != "" {
+				query = `SELECT run_id, COALESCE(artifact_refs,''), COALESCE(exit_code,0) FROM runs WHERE run_id=? AND exit_code IS NOT NULL AND exit_code<>0 LIMIT 1`
+				args = []any{runID}
+			}
+			if err := r.QueryRow(query, args...).Scan(&selectedRun, &refs, &exitCode); err == nil {
+				if tail := failingLogTail(in.RepoRoot, refs); tail != "" {
+					b.WriteString(fmt.Sprintf("### Failing log tail (`%s`)\n\n```text\n%s\n```\n\n", selectedRun, tail))
+				}
+			}
+		}
 		if tableExists(r, "events") {
 			rows, err := r.Query(`SELECT seq, ts, kind, COALESCE(object_type,''), COALESCE(object_id,'') FROM events ORDER BY seq DESC LIMIT ?`, evidenceMaxEvents)
 			if err == nil {
@@ -112,4 +160,149 @@ func alertStoreExcerpt(ctx context.Context, in AlertEvidenceInput) string {
 		return nil
 	})
 	return b.String()
+}
+
+// alertSubjectIDs resolves the failing subject: the item whose attempts and failing run the
+// evidence describes. TrackingItemID is the remediation item, so it is a last resort only.
+func alertSubjectIDs(r *store.Reader, in AlertEvidenceInput) (string, string) {
+	var vars map[string]string
+	_ = json.Unmarshal([]byte(in.VariablesJSON), &vars)
+	itemID := strings.TrimSpace(vars["item_id"])
+	runID := strings.TrimSpace(vars["run_id"])
+	subject := strings.TrimSpace(in.SubjectKey)
+	runsTable := tableExists(r, "runs")
+	if itemID == "" && runID == "" && subject != "" {
+		// A SubjectKey that resolves to neither an item nor a run (e.g. "global") is not a subject;
+		// leaving both empty lets the TrackingItemID fallback below apply.
+		if rowExists(r, `SELECT 1 FROM runs WHERE item_id=?`, subject) {
+			itemID = subject
+		} else if rowExists(r, `SELECT 1 FROM runs WHERE run_id=?`, subject) {
+			runID = subject
+		} else if tableExists(r, "items") && rowExists(r, `SELECT 1 FROM items WHERE item_id=?`, subject) {
+			itemID = subject
+		}
+	}
+	if itemID == "" && runID != "" && runsTable {
+		var item string
+		if err := r.QueryRow(`SELECT COALESCE(item_id,'') FROM runs WHERE run_id=?`, runID).Scan(&item); err == nil {
+			itemID = strings.TrimSpace(item)
+		}
+	}
+	if itemID == "" && runID == "" {
+		itemID = strings.TrimSpace(in.TrackingItemID)
+	}
+	return itemID, runID
+}
+
+func rowExists(r *store.Reader, query string, arg string) bool {
+	var n int
+	return r.QueryRow(query, arg).Scan(&n) == nil
+}
+
+func failingLogTail(repoRoot, rawRefs string) string {
+	type artifactRef struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref"`
+	}
+	var refs []artifactRef
+	if json.Unmarshal([]byte(rawRefs), &refs) != nil {
+		return ""
+	}
+	for _, ref := range refs {
+		if ref.Kind != "log" || strings.TrimSpace(ref.Ref) == "" {
+			continue
+		}
+		name := strings.TrimSpace(ref.Ref)
+		if !filepath.IsAbs(name) {
+			if strings.TrimSpace(repoRoot) == "" {
+				continue
+			}
+			name = filepath.Join(repoRoot, name)
+		}
+		if tail := readLogTail(name, evidenceMaxLogTailBytes); tail != "" {
+			return tail
+		}
+	}
+	return ""
+}
+
+// readLogTail reads only the last maxBytes of a regular file. A missing or unreadable log yields "".
+func readLogTail(path string, maxBytes int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	size := info.Size()
+	var start int64
+	if size > maxBytes {
+		start = size - maxBytes
+	}
+	buf := make([]byte, size-start)
+	if n, _ := f.ReadAt(buf, start); n != len(buf) {
+		return ""
+	}
+	data := buf
+	if start > 0 {
+		// The seek can land inside a multi-byte rune; drop its continuation bytes.
+		for len(data) > 0 && data[0]&0xC0 == 0x80 {
+			data = data[1:]
+		}
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func recentTrunkCommits(ctx context.Context, repoRoot string) string {
+	if strings.TrimSpace(repoRoot) == "" {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "log", "-5", "--format=%h %s")
+	out, err := cmd.Output()
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		return ""
+	}
+	return "### Recent trunk commits\n\n" + strings.TrimSpace(string(out)) + "\n\n"
+}
+
+const evidenceTruncationMarker = "\n[Alert Evidence Bundle truncated to fit triage context budget]\n"
+
+// boundedEvidence cuts value to maxBytes on a line boundary, then drops any section left with an
+// open code fence so the truncated bundle never ends inside a ```text block.
+func boundedEvidence(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	limit := maxBytes - len(evidenceTruncationMarker)
+	if limit <= 0 {
+		return ""
+	}
+	cut := value[:limit]
+	if i := strings.LastIndexByte(cut, '\n'); i >= 0 {
+		cut = cut[:i+1]
+	} else {
+		cut = ""
+	}
+	for fenceOpen(cut) {
+		i := strings.LastIndex(cut, "\n### ")
+		if i < 0 {
+			cut = ""
+			break
+		}
+		cut = cut[:i+1]
+	}
+	return cut + evidenceTruncationMarker
+}
+
+func fenceOpen(s string) bool {
+	open := false
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(line, "```") {
+			open = !open
+		}
+	}
+	return open
 }

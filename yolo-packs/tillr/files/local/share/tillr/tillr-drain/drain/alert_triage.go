@@ -1191,7 +1191,8 @@ func (l *Loop) stageTriageBrief(
 	timeoutText := wallWords(timeoutMS)
 	trunkHead, _ := l.revParse(ctx, repoRoot, "HEAD")
 	evidence := contextdag.BuildAlertEvidenceBundle(ctx, contextdag.AlertEvidenceInput{
-		RepoRoot: repoRoot, BaseSHA: trunkHead, StorePath: storePath, AlertID: ep.AlertID, EpisodeMetadata: epMeta,
+		RepoRoot: repoRoot, BaseSHA: trunkHead, StorePath: storePath, AlertID: ep.AlertID,
+		SubjectKey: ep.SubjectKey, TrackingItemID: ep.TrackingItemID, VariablesJSON: ep.VariablesJSON, EpisodeMetadata: epMeta,
 	})
 
 	replacements := []string{
