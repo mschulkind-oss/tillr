@@ -243,6 +243,9 @@ func TestAlphaFail(t *testing.T) {
 func TestRollCleanCheckoutIncludesFullTreeAndRecordsShardFailureDetails(t *testing.T) {
 	declareSiblingInputs(t)
 	work := scratchUnderDurable(t)
+	// Roll calls build-facts and roll-failed on PATH, not on the staged stub.
+	bin := filepath.Dir(settingsReloadDrainBin(t))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TILLR_SQLITE_TRACE", "1")
 
 	repo := filepath.Join(work, "repo")
