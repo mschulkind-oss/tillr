@@ -81,18 +81,34 @@ individually failed the stale-row case. **Three survived:** disabling sequence o
 comparison, or replacing `MIN(seq)` with `MAX(seq)`. Attempt 4 followed attempt 3 and the
 only raise preceded the landing, so either comparison sufficed.
 
-`go test -count=1 -v ./internal/planner -run '^TestPostGateConflictSuperseded'` with each
-overlay left [`TestPostGateConflictSuperseded`](../../tools/tillr-drain/internal/planner/post_gate_conflict_test.go) green. [`TestPostGateConflictSupersededEvidence`](../../tools/tillr-drain/internal/planner/post_gate_conflict_test.go)
-(`c661b8311`) killed all three: sequence alone, attempt alone and a repeated raise of the same
-conflict distinguish them. Another item's landing and a new objection stayed open. These are
+The 2026-12-14 follow-up ran each surviving mutation separately from `tools/tillr-drain`:
+
+```sh
+go test -count=1 -v ./internal/planner -run '^TestPostGateConflictSuperseded' -overlay="$overlay"
+```
+
+All three recorded runs exited 1. [`TestPostGateConflictSuperseded`](../../tools/tillr-drain/internal/planner/post_gate_conflict_test.go)
+passed each time. The failures below came from [`TestPostGateConflictSupersededEvidence`](../../tools/tillr-drain/internal/planner/post_gate_conflict_test.go)
+(landed in `c661b8311`). The run log did not identify the exact checkout. These are recorded
+results, not an independent rerun.
+
+| Change to `PostGateConflictSuperseded` | Failed subtests |
+| --- | --- |
+| Disable sequence comparison | `sequence_only`, `same_conflict_raised_again` |
+| Disable attempt comparison | `attempt_only` |
+| Replace `MIN(seq)` with `MAX(seq)` | `same_conflict_raised_again` |
+
+The controls for another item's landing and a new objection passed each time. These are
 constructed histories, not evidence that a live producer can issue the late write.
 
 ### Lost claim
 
 [`claimCandidateRelease`](../../tools/tillr-drain/drain/held_lane.go) checks candidate and lane. `candidateReleaseOwned` rechecks the
 pending owner and lease (matching run, null expiry) in each write.
-Loss before reset stops release; after reset the loop records the result and releases only
-by original run ID. This relies on distinct run IDs and registry and run-start locks across Git.
+If the reset-intent transaction detects a lost claim, the loop skips the reset. The run-start
+lock spans the Git operation between transactions. Only desk removal also takes the worktree
+registry lock. If the final check detects claim loss after a successful reset, the loop records
+the result and calls `ReleaseLaneByRun` with the original run ID.
 
 [`TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4`](../../tools/tillr-drain/drain/examination_release_test.go) passed, as did
 [`TestIdleReleaseCannotResetAClaimedExaminer`](../../tools/tillr-drain/drain/held_lane_safety_test.go). Restoring a fatal claim-loss error separately at
@@ -102,7 +118,9 @@ intent exposed the error; restoring the defense passed.
 
 [`TestCandidateReleaseLosesClaimBeforeResetIntent`](../../tools/tillr-drain/drain/examination_release_test.go) (`e637e704b`) and
 [`TestCandidateReleaseLosesClaimAfterReset`](../../tools/tillr-drain/drain/examination_release_test.go) (`ef5dca8ad`) each killed only the corresponding
-mutation. The latter checks a successor lease after an actual reset. All five focused tests,
+mutation. The latter checks that a lease held by a different run after the reset survives
+the original run's receipt. It does not cover every ownership change between the two checks.
+All five focused tests,
 including [`TestInterruptedHeldReleaseFinishesFromIntentAfterHoldCleared`](../../tools/tillr-drain/drain/held_lane_recovery_test.go),
 passed intact. The release assertions do not measure a CLI exit code.
 
@@ -225,8 +243,10 @@ not an end-to-end staging hold. The resource review did not repeat it.
 
 ### Concurrent revert
 
-If replay still shows a failure and the inverse passed its gate, [`revertLanding`](../../tools/tillr-drain/drain/heavy_revert.go) lets
-`landWithActions` try a squash on the advanced trunk. Restoring only the original-tip equality
+The inverse must pass the fast gate and every check attributed to the original landing.
+If trunk advances during gating, [`revertLanding`](../../tools/tillr-drain/drain/heavy_revert.go)
+lets `landWithActions` try a squash only if at least one attributed check still fails on the
+advanced trunk. If all pass there, the loop drops the revert. Restoring only the original-tip equality
 veto refused the clean case in [`TestHeavyRevertsOntoAdvancedTrunkWhenClean`](../../tools/tillr-drain/drain/heavy_moved_red_test.go) and hid the genuine
 squash conflict in [`TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer`](../../tools/tillr-drain/drain/heavy_moved_red_test.go). Both passed intact
 and restored. The clean case checks parent, unrelated work, landing row and green pointer
