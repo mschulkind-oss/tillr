@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestAdvanceNodePrincipleZeroPromotionOnAttemptOne(t *testing.T) {
+func TestPrincipleZeroAdvanceNodePromotionOnAttemptOne(t *testing.T) {
 	cases := []struct {
 		name       string
 		title      string
@@ -93,6 +94,10 @@ func TestAdvanceNodePrincipleZeroPromotionOnAttemptOne(t *testing.T) {
 				Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
 				Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
 			})
+			if tc.wantSeat == "design" {
+				writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[sync]\nroadmaps = [\"docs/alpha/roadmap.md\"]\n")
+				l.cfg.PostLanding.Sync.Roadmaps = []string{"docs/alpha/roadmap.md"}
+			}
 			l.cfg.Policy.Seats = map[string]string{"classify": "fixture", "build": "fixture", "design": "fixture"}
 			ctx := context.Background()
 			if err := l.stageLanes(ctx); err != nil {
@@ -122,6 +127,12 @@ func TestAdvanceNodePrincipleZeroPromotionOnAttemptOne(t *testing.T) {
 			}
 			if w.Decision.Workflow == nil || len(w.Decision.Workflow.Stages) < 2 || w.Decision.Workflow.Stages[1].Seat != tc.wantSeat {
 				t.Fatalf("advanced workflow work stage Seat = %+v, want %q", w.Decision.Workflow, tc.wantSeat)
+			}
+			if tc.wantSeat == "design" {
+				wantScope := []string{"tools/tillr-item/item/sync.go", "tools/tillr-drain/internal/planner/plan.go", "docs/design/", "docs/alpha/roadmap.md"}
+				if got := w.Decision.Workflow.Stages[1].WriteScope.Paths; !slices.Equal(got, wantScope) {
+					t.Fatalf("advanced custom-roadmap write scope = %v, want %v", got, wantScope)
+				}
 			}
 		})
 	}

@@ -253,6 +253,7 @@ type PrincipleZeroMeta struct {
 	RoadmapMilestone string
 	TrunkRepair      bool
 	FiledBy          string
+	Roadmaps         []string
 }
 
 // ApplyPrincipleZeroClassifyGate promotes the "work" stage of w to seat "design" when
@@ -293,7 +294,7 @@ func ApplyPrincipleZeroClassifyGate(
 	if !promote {
 		return w
 	}
-	return withWorkSeat(w, "design")
+	return withPrincipleZeroDesignScope(w, delivery, pz.Roadmaps)
 }
 
 // ApplyPrincipleZeroOnClassify reads item metadata from storePath when advancing out of a
@@ -302,6 +303,8 @@ func ApplyPrincipleZeroClassifyGate(
 func ApplyPrincipleZeroOnClassify(
 	ctx context.Context,
 	storePath string,
+	root string,
+	roadmaps []string,
 	w *workflow.Workflow,
 	itemID string,
 	delivery DeliveryDecision,
@@ -368,6 +371,10 @@ func ApplyPrincipleZeroOnClassify(
 		return nil, err
 	}
 	unanchored := strings.TrimSpace(designDoc) == ""
+	pz.Roadmaps = append([]string(nil), roadmaps...)
+	if len(pz.Roadmaps) == 0 {
+		pz.Roadmaps = PrincipleZeroRoadmaps(root)
+	}
 	return ApplyPrincipleZeroClassifyGate(w, itemID, seat, selected, delivery, isGeneratedRepair, unanchored, seatExplicit, pz), nil
 }
 
@@ -400,13 +407,14 @@ func PlanDeliveryWithPrincipleZero(
 			FiledBy:          pz.FiledBy,
 			WritePaths:       delivery.WritePaths,
 		}); promote {
-			return &workflow.Workflow{
+			wf := &workflow.Workflow{
 				Name:    "single-worker",
 				Version: 1,
 				Stages: []workflow.WorkflowStage{
-					{ID: "work", Kind: "agent", Access: "write", Seat: "design"},
+					{ID: "work", Kind: "agent", Access: "write", Seat: "design", WriteScope: workflow.WorkflowScope{Paths: PrincipleZeroWritePaths(delivery.WritePaths, pz.Roadmaps)}},
 				},
 			}
+			return wf
 		}
 	}
 	return ApplyPrincipleZeroClassifyGate(out, itemID, seat, selected, delivery, isGeneratedRepair, unanchored, seatExplicit, pz)
@@ -427,6 +435,24 @@ func designOnlyDelivery(d DeliveryDecision) bool {
 }
 
 // withWorkSeat copies w with the "work" stage's seat set to seat.
+func withPrincipleZeroDesignScope(w *workflow.Workflow, delivery DeliveryDecision, roadmaps []string) *workflow.Workflow {
+	if w == nil {
+		return nil
+	}
+	copy := withWorkSeat(w, "design")
+	if copy == nil {
+		return nil
+	}
+	scope := PrincipleZeroWritePaths(delivery.WritePaths, roadmaps)
+	copy.Stages = append([]workflow.WorkflowStage(nil), copy.Stages...)
+	for i := range copy.Stages {
+		if copy.Stages[i].ID == "work" {
+			copy.Stages[i].WriteScope.Paths = scope
+		}
+	}
+	return copy
+}
+
 func withWorkSeat(w *workflow.Workflow, seat string) *workflow.Workflow {
 	copy := *w
 	copy.Stages = append([]workflow.WorkflowStage(nil), w.Stages...)

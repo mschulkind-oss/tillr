@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/packmirror"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 const workflowsSourceRoot = "config/tillr/workflows/"
@@ -47,6 +48,57 @@ func NormalizeWritePaths(root string, paths []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// PrincipleZeroWritePaths widens a promoted design run beyond the classifier's
+// implementation claim. The design and plan live under docs/design/ and an
+// attached roadmap milestone must be writable too. Ordinary build deliveries
+// are not widened by this helper.
+func PrincipleZeroRoadmaps(root string) []string {
+	if root == "" {
+		return []string{"docs/tillr/roadmap.md"}
+	}
+	cfg, err := settings.Read(root)
+	if err != nil || len(cfg.Sync.Roadmaps) == 0 {
+		return []string{"docs/tillr/roadmap.md"}
+	}
+	return append([]string(nil), cfg.Sync.Roadmaps...)
+}
+
+func PrincipleZeroWritePaths(paths, roadmaps []string) []string {
+	out := make([]string, 0, len(paths)+len(roadmaps)+1)
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || p == ".." || strings.HasPrefix(p, "/") {
+			return
+		}
+		dir := strings.HasSuffix(p, "/")
+		p = filepath.ToSlash(filepath.Clean(p))
+		if p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
+			return
+		}
+		if dir && p != "." {
+			p += "/"
+		}
+		if p == "." || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, p := range paths {
+		add(p)
+	}
+	add("docs/design/")
+	if len(roadmaps) == 0 {
+		add("docs/tillr/roadmap.md")
+	} else {
+		for _, p := range roadmaps {
+			add(p)
+		}
+	}
+	return out
 }
 
 // ClaimCompanionPaths returns paths plus the 1-to-1 pack-mirror companion of each

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,9 +156,14 @@ func TestPrincipleZeroClassifyGator(t *testing.T) {
 	got := PlanDeliveryWithPrincipleZero(recorded(), "single-worker@v1", "item-request-multi", "build",
 		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-item/item/sync.go", "tools/tillr-drain/internal/planner/plan.go"}},
 		nil, nil, "single-worker@v1", nil, true, false, false,
-		PrincipleZeroMeta{Title: "chore: wire milestone across packages", Category: "maintenance", IntakeSource: "request"})
+		PrincipleZeroMeta{Title: "chore: wire milestone across packages", Category: "maintenance", IntakeSource: "request", Roadmaps: []string{"docs/alpha/roadmap.md"}})
 	if got == nil || got.Stages[len(got.Stages)-1].Seat != "design" {
 		t.Fatalf("multi-package request: got %+v, want seat=design", got)
+	}
+	work := got.Stages[len(got.Stages)-1]
+	wantScope := []string{"tools/tillr-item/item/sync.go", "tools/tillr-drain/internal/planner/plan.go", "docs/design/", "docs/alpha/roadmap.md"}
+	if !slices.Equal(work.WriteScope.Paths, wantScope) {
+		t.Fatalf("promoted work write scope = %v, want %v", work.WriteScope.Paths, wantScope)
 	}
 	// Feature request without recorded workflow constructs design-seat work stage.
 	gotNil := PlanDeliveryWithPrincipleZero(nil, "single-worker@v1", "item-request-feat", "build",
@@ -167,6 +173,13 @@ func TestPrincipleZeroClassifyGator(t *testing.T) {
 	if gotNil == nil || len(gotNil.Stages) != 1 || gotNil.Stages[0].Seat != "design" {
 		t.Fatalf("feature request with nil base workflow: got %+v, want single design stage", gotNil)
 	}
+	wantGotNilScope := []string{"tools/tillr-view/server.go", "docs/design/", "docs/tillr/roadmap.md"}
+	if !slices.Equal(gotNil.Stages[0].WriteScope.Paths, wantGotNilScope) {
+		t.Fatalf("nil-base promoted work write scope = %v, want %v", gotNil.Stages[0].WriteScope.Paths, wantGotNilScope)
+	}
+	if gotNilScope := withPrincipleZeroDesignScope(nil, DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/x.go"}}, []string{"docs/custom/roadmap.md"}); gotNilScope != nil {
+		t.Fatalf("nil workflow must remain nil, got %+v", gotNilScope)
+	}
 	// Tactical fix stays on build.
 	gotFix := PlanDeliveryWithPrincipleZero(recorded(), "single-worker@v1", "item-request-fix", "build",
 		DeliveryDecision{Kind: "repo", WritePaths: []string{"tools/tillr-item/item/sync.go"}},
@@ -174,6 +187,10 @@ func TestPrincipleZeroClassifyGator(t *testing.T) {
 		PrincipleZeroMeta{Title: "fix: nil pointer", Category: "fix", IntakeSource: "request"})
 	if gotFix == nil || gotFix.Stages[len(gotFix.Stages)-1].Seat != "build" {
 		t.Fatalf("tactical fix request: got %+v, want seat=build", gotFix)
+	}
+	fixWork := gotFix.Stages[len(gotFix.Stages)-1]
+	if len(fixWork.WriteScope.Paths) != 0 {
+		t.Fatalf("ordinary build write scope widened: %v", fixWork.WriteScope.Paths)
 	}
 	// Doc-only WritePaths stored as category=feature at filing time stays on build (not promoted as code feature).
 	gotDoc := ApplyPrincipleZeroClassifyGate(recorded(), "item-request-doc", "build", "single-worker@v1",

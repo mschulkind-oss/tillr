@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -102,15 +103,19 @@ func TestPlanItemsPrincipleZeroPromotion(t *testing.T) {
 				t.Fatalf("seed store: %v", err)
 			}
 
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"docs/alpha/roadmap.md\"]\n"), 0o644); err != nil {
+				t.Fatalf("write .tillr.toml: %v", err)
+			}
 			pol := &policyPkg.Policy{
-				Root:     t.TempDir(),
+				Root:     root,
 				Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
 				Seats:    map[string]string{"build": "pi", "design": "pi", "classify": "pi"},
 			}
 			var envs []record.Envelope
 			if err := st.ReadTx(ctx, func(r *store.Reader) error {
 				var rerr error
-				envs, rerr = Plan(r, Pass{Now: "2026-12-07T01:01:00Z", ClassifyUnanchored: true}, pol, nil)
+				envs, rerr = Plan(r, Pass{Now: "2026-12-07T01:01:00Z", Root: root, ClassifyUnanchored: true}, pol, nil)
 				return rerr
 			}); err != nil {
 				t.Fatalf("Plan: %v", err)
@@ -124,6 +129,14 @@ func TestPlanItemsPrincipleZeroPromotion(t *testing.T) {
 			}
 			if dec.Seat != tc.wantSeat {
 				t.Fatalf("planned Action=%q Reason=%q Seat=%q Workflow=%+v, want Seat=%q", dec.Action, dec.Reason, dec.Seat, dec.Workflow, tc.wantSeat)
+			}
+			if tc.wantSeat == "design" {
+				if dec.Workflow == nil || len(dec.Workflow.Stages) != 1 {
+					t.Fatalf("promoted workflow = %+v, want one design work stage", dec.Workflow)
+				}
+				if got := dec.Workflow.Stages[0].WriteScope.Paths; len(got) == 0 || got[len(got)-1] != "docs/alpha/roadmap.md" {
+					t.Fatalf("promoted write scope = %v, want custom roadmap docs/alpha/roadmap.md", got)
+				}
 			}
 		})
 	}

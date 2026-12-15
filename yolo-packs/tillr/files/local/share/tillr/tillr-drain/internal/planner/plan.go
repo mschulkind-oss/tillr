@@ -2054,6 +2054,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					RoadmapMilestone: item.RoadmapMilestone,
 					TrunkRepair:      item.TrunkRepair,
 					FiledBy:          filedBy,
+					Roadmaps:         boundary.PrincipleZeroRoadmaps(root),
 				})
 			}
 			if loadErr == nil && workflowHasPlanStage(w) {

@@ -184,7 +184,7 @@ func workflowForDelivery(w *Workflow, d deliveryDecision) *Workflow {
 }
 
 func (l *Loop) applyPrincipleZeroOnClassify(ctx context.Context, w *Workflow, itemID string, d deliveryDecision) (*Workflow, error) {
-	return boundary.ApplyPrincipleZeroOnClassify(ctx, l.cfg.Store, w, itemID, d, IsGeneratedRepair)
+	return boundary.ApplyPrincipleZeroOnClassify(ctx, l.cfg.Store, l.cfg.Root, l.syncRoadmapsSettings(), w, itemID, d, IsGeneratedRepair)
 }
 
 func deliveryCatalog(root string) (map[string]bool, error) { return boundary.DeliveryCatalog(root) }

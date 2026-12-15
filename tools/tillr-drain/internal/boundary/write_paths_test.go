@@ -24,6 +24,44 @@ func TestNormalizeWritePaths(t *testing.T) {
 	}
 }
 
+func TestPrincipleZeroRoadmaps(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"docs/alpha/roadmap.md\", \"docs/beta/roadmap.md\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := PrincipleZeroRoadmaps(root)
+	want := []string{"docs/alpha/roadmap.md", "docs/beta/roadmap.md"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("configured roadmaps = %v, want %v", got, want)
+	}
+	if gotDefault := PrincipleZeroRoadmaps(t.TempDir()); !slices.Equal(gotDefault, []string{"docs/tillr/roadmap.md"}) {
+		t.Fatalf("default roadmap = %v", gotDefault)
+	}
+}
+
+func TestPrincipleZeroWritePaths(t *testing.T) {
+	t.Parallel()
+	got := PrincipleZeroWritePaths([]string{"tools/x.go"}, []string{"docs/alpha/roadmap.md", "docs/beta/roadmap.md"})
+	want := []string{"tools/x.go", "docs/design/", "docs/alpha/roadmap.md", "docs/beta/roadmap.md"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("promoted write paths = %v, want %v", got, want)
+	}
+
+	gotDefault := PrincipleZeroWritePaths(nil, nil)
+	wantDefault := []string{"docs/design/", "docs/tillr/roadmap.md"}
+	if !slices.Equal(gotDefault, wantDefault) {
+		t.Fatalf("default promoted write paths = %v, want %v", gotDefault, wantDefault)
+	}
+
+	gotTrimmed := PrincipleZeroWritePaths([]string{" ", " .. ", " /tmp/x.go ", " tools/x.go "}, []string{"", " .. ", " /tmp/roadmap.md", " docs/custom/roadmap.md "})
+	wantTrimmed := []string{"tools/x.go", "docs/design/", "docs/custom/roadmap.md"}
+	if !slices.Equal(gotTrimmed, wantTrimmed) {
+		t.Fatalf("trimmed/rejected promoted write paths = %v, want %v", gotTrimmed, wantTrimmed)
+	}
+
+}
+
 func TestClaimCompanionPaths(t *testing.T) {
 	t.Parallel()
 	const m = "yolo-packs/tillr/files/local/share/tillr/"
