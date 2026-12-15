@@ -786,30 +786,33 @@ func (s *server) sources() sourceStates {
 type drainSummary struct {
 	// Restarts is the answer to the latest answered restart request of each role, keyed
 	// `drain` and `view`: the header's record of the last roll. A role never asked has no key.
-	Restarts              map[string]restart.Answer `json:"restarts,omitempty"`
-	Active                bool                      `json:"active"`
-	Session               *loopSession              `json:"session"`
-	SessionState          string                    `json:"session_state,omitempty"`
-	SessionNote           string                    `json:"session_note"`
-	SessionGraceMS        int64                     `json:"session_grace_ms"`
-	RunningRuns           int                       `json:"running_runs"`
-	Ticks                 int                       `json:"ticks"`
-	Dispatched            int                       `json:"dispatched"`
-	Landed                int                       `json:"landed"`
-	Rejected              int                       `json:"rejected"`
-	InfraFailures         *int                      `json:"infra_failures"`
-	TotalCostUSD          *float64                  `json:"total_cost_usd"`
-	UnreportedRuns        int                       `json:"unreported_runs"`
-	CostUnreportedRuns    int                       `json:"cost_unreported_runs"`
-	LastStopReason        *string                   `json:"last_stop_reason"`
-	Stop                  *stopExplanation          `json:"stop"`
-	RepeatedStop          *repeatedStop             `json:"repeated_stop,omitempty"`
-	Profile               *profileSummary           `json:"profile,omitempty"`
-	ReleaseMode           *heavy.ReleaseModeState   `json:"release_mode,omitempty"`
-	DispatchIntakeSources []string                  `json:"dispatch_intake_sources,omitempty"`
-	HeartbeatIntervalMS   int64                     `json:"heartbeat_interval_ms"`
-	StopNote              string                    `json:"stop_note"`
-	LastDecision          *dispatchView             `json:"last_decision"`
+	Restarts map[string]restart.Answer `json:"restarts,omitempty"`
+	// RestartPending is the newest unanswered restart request of each role, keyed `drain`
+	// and `view`: a restart asked for and not yet answered. A role with none has no key.
+	RestartPending        map[string]restart.Request `json:"restart_pending,omitempty"`
+	Active                bool                       `json:"active"`
+	Session               *loopSession               `json:"session"`
+	SessionState          string                     `json:"session_state,omitempty"`
+	SessionNote           string                     `json:"session_note"`
+	SessionGraceMS        int64                      `json:"session_grace_ms"`
+	RunningRuns           int                        `json:"running_runs"`
+	Ticks                 int                        `json:"ticks"`
+	Dispatched            int                        `json:"dispatched"`
+	Landed                int                        `json:"landed"`
+	Rejected              int                        `json:"rejected"`
+	InfraFailures         *int                       `json:"infra_failures"`
+	TotalCostUSD          *float64                   `json:"total_cost_usd"`
+	UnreportedRuns        int                        `json:"unreported_runs"`
+	CostUnreportedRuns    int                        `json:"cost_unreported_runs"`
+	LastStopReason        *string                    `json:"last_stop_reason"`
+	Stop                  *stopExplanation           `json:"stop"`
+	RepeatedStop          *repeatedStop              `json:"repeated_stop,omitempty"`
+	Profile               *profileSummary            `json:"profile,omitempty"`
+	ReleaseMode           *heavy.ReleaseModeState    `json:"release_mode,omitempty"`
+	DispatchIntakeSources []string                   `json:"dispatch_intake_sources,omitempty"`
+	HeartbeatIntervalMS   int64                      `json:"heartbeat_interval_ms"`
+	StopNote              string                     `json:"stop_note"`
+	LastDecision          *dispatchView              `json:"last_decision"`
 	// Build is the drain build that wrote the newest loop result, and BuildNote says why
 	// there is none. A record written before the stamp existed is a build that cannot be
 	// named, which the board draws as such rather than as a current build (build.go in
@@ -1644,6 +1647,12 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 				out.Drain.Restarts = map[string]restart.Answer{}
 			}
 			out.Drain.Restarts[role] = *state.Latest
+		}
+		if n := len(state.Pending); n > 0 {
+			if out.Drain.RestartPending == nil {
+				out.Drain.RestartPending = map[string]restart.Request{}
+			}
+			out.Drain.RestartPending[role] = state.Pending[n-1]
 		}
 	}
 	if stopReason != "" {

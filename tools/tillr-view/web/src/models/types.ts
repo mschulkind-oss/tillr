@@ -575,6 +575,13 @@ export interface RestartAnswer {
   at: string;
 }
 
+/** A restart request nobody has answered yet (Go: tillr-drain/restart). */
+export interface RestartRequest {
+  id: string;
+  role: string;
+  at: string;
+}
+
 export interface SkippedProfileQuota {
   profile: string;
   backend: string;
@@ -602,6 +609,8 @@ export interface DrainSummary {
   /** The latest answered restart request of each role, keyed `drain` and `view`. A role
    * never asked has no key, and a server older than the field sends none. */
   restarts?: Record<string, RestartAnswer>;
+  /** The newest unanswered restart request of each role, keyed `drain` and `view`. */
+  restart_pending?: Record<string, RestartRequest>;
   active: boolean;
   stop?: StopExplanation | null;
   repeated_stop?: RepeatedStop | null;
@@ -763,6 +772,8 @@ export interface RunningWorkSummary {
   ordinary_running: number;
   express_running: number;
   command_running: number;
+  /** Read-only scouts on ordinary lanes; absent from servers that predate the scout class. */
+  scout_running?: number;
   agent_limit: number | null;
   worktrees: RunningWorkWorktrees;
 }

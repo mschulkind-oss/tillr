@@ -311,8 +311,16 @@ type eventsPayload struct {
 func eventsFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("events")
 	src := newSourceFlags(fs)
+	limit := fs.Int("limit", 0, "answer only the first N events after --since (0: all)")
+	tail := fs.Int("tail", 0, "answer only the newest N events after --since (0: all); not with --limit")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
+	}
+	if *limit < 0 || *tail < 0 {
+		return record.Envelope{}, usagef("--limit and --tail must not be negative")
+	}
+	if *limit > 0 && *tail > 0 {
+		return record.Envelope{}, usagef("--limit and --tail name two windows; give one")
 	}
 
 	v, refusal, code := openSource(context.Background(), src, "view.events")
@@ -320,6 +328,12 @@ func eventsFace(args []string) (record.Envelope, int) {
 		return refusal, code
 	}
 	events := v.events
+	if *limit > 0 && len(events) > *limit {
+		events = events[:*limit]
+	}
+	if *tail > 0 && len(events) > *tail {
+		events = events[len(events)-*tail:]
+	}
 	if events == nil {
 		// An empty read is an empty list, not null: a caller that iterates the field
 		// should not have to special-case the absence of events.

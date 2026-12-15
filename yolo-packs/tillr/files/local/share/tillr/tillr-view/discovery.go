@@ -31,7 +31,7 @@ func tillrViewSchema() discovery.Schema {
 				Name:    "events",
 				Group:   "History",
 				Short:   "Stream or list recorded store events",
-				Usage:   "tillr-view events --store PATH [--after SEQ] [--limit N]",
+				Usage:   "tillr-view events --store PATH [--since SEQ] [--limit N | --tail N]",
 				Example: "tillr-view events --store .tillr/state.db --limit 20",
 			},
 			{

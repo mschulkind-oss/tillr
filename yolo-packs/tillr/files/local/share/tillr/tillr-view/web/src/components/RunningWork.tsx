@@ -18,10 +18,12 @@ export function formatRunningWorkSummaryLine(summary: RunningWorkSummary): strin
   const r = summary.ordinary_running;
   const l = summary.agent_limit;
   const express = summary.express_running;
-  const idle = r === 0 && express === 0 && summary.command_running === 0;
+  const scout = summary.scout_running ?? 0;
+  const idle = r === 0 && express === 0 && scout === 0 && summary.command_running === 0;
+  const scoutPart = scout > 0 ? `, ${scout} scout` : "";
   const runningPart = l === null
-    ? (r === 0 && express === 0 ? "0 running · idle" : `${r} running${express > 0 ? `, ${express} owner-awaited` : ""}`)
-    : `${r} of ${l} running${express > 0 ? `, ${express} owner-awaited` : ""}${idle ? " · idle" : ""}`;
+    ? (r === 0 && express === 0 && scout === 0 ? "0 running · idle" : `${r} running${express > 0 ? `, ${express} owner-awaited` : ""}${scoutPart}`)
+    : `${r} of ${l} running${express > 0 ? `, ${express} owner-awaited` : ""}${scoutPart}${idle ? " · idle" : ""}`;
 
   const wt = summary.worktrees;
   const wtPart = wt.count_limit > 0

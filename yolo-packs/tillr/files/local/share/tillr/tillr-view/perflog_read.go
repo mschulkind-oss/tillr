@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -88,9 +89,18 @@ func perfLogFace(args []string) (record.Envelope, int) {
 	asJSON := fs.Bool("json", false, "print the summary as one JSON object instead of tables")
 	logs := fs.String("logs", defaultPerfLogRoot(), "what to read when no file or directory is named: every server's log directory under it")
 	from := fs.String("from", "", "the directory a relative log path is named from (`just observatory-perf` passes the one it was run in)")
+	store := fs.String("store", "", "read the observatory logs of the repository this store belongs to: <root>/.yolo/durable/tillr-observatory/logs, derived from the store path; YOLO_DURABLE_DIR does not apply")
 	target, flags := perfLogArgs(args)
 	if code := parseFlags(fs, flags); code != record.ExitOK {
 		return record.Envelope{}, code
+	}
+	if *store != "" {
+		logsSet := false
+		fs.Visit(func(f *flag.Flag) { logsSet = logsSet || f.Name == "logs" })
+		if target != "" || logsSet {
+			return record.Envelope{}, usagef("--store names the logs' repository; give it alone, without a log path or --logs")
+		}
+		*logs = perfStoreLogRoot(*store)
 	}
 	if target == "" {
 		target = *logs
@@ -125,7 +135,7 @@ func perfLogFace(args []string) (record.Envelope, int) {
 // `perf-log --top 5 <dir>` and `perf-log <dir> --top 5` are the same request. A value-taking
 // flag written as two words keeps its value.
 func perfLogArgs(args []string) (target string, flags []string) {
-	valued := map[string]bool{"since": true, "top": true, "logs": true, "from": true}
+	valued := map[string]bool{"since": true, "top": true, "logs": true, "from": true, "store": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -152,6 +162,18 @@ func defaultPerfLogRoot() string {
 		return filepath.Join(d, "tillr-observatory", "logs")
 	}
 	return filepath.Join(".yolo", "durable", "tillr-observatory", "logs")
+}
+
+// perfStoreLogRoot is where the observatory logs of the store's repository are: the
+// store sits at <root>/.tillr/state.db, and the logs sit under
+// <root>/.yolo/durable/tillr-observatory/logs. An explicit --store always wins, so an
+// ambient YOLO_DURABLE_DIR does not redirect it.
+func perfStoreLogRoot(store string) string {
+	abs, err := filepath.Abs(store)
+	if err != nil {
+		abs = store
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(abs)), ".yolo", "durable", "tillr-observatory", "logs")
 }
 
 // perfLogFiles answers the log files under target, oldest first: the file itself, the

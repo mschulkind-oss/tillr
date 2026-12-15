@@ -298,9 +298,11 @@ function RunningWorkPill({ runningWork, lanes, configured }: { runningWork?: Run
     const r = runningWork.ordinary_running;
     const l = runningWork.agent_limit;
     const express = runningWork.express_running;
-    const idle = r === 0 && express === 0 && runningWork.command_running === 0;
+    const scout = runningWork.scout_running ?? 0;
+    const idle = r === 0 && express === 0 && scout === 0 && runningWork.command_running === 0;
+    const scoutPart = scout > 0 ? `, ${scout} scout` : "";
     if (l === null) {
-      const label = r === 0 && express === 0 ? "0 running · idle" : `${r} running${express > 0 ? `, ${express} owner-awaited` : ""}`;
+      const label = r === 0 && express === 0 && scout === 0 ? "0 running · idle" : `${r} running${express > 0 ? `, ${express} owner-awaited` : ""}${scoutPart}`;
       return (
         <span
           className={idle ? "lane-pill lane-pill--idle" : "lane-pill lane-pill--running"}
@@ -312,7 +314,7 @@ function RunningWorkPill({ runningWork, lanes, configured }: { runningWork?: Run
       );
     }
     const base = `${r} of ${l} running`;
-    const extra = express > 0 ? `, ${express} owner-awaited` : "";
+    const extra = (express > 0 ? `, ${express} owner-awaited` : "") + scoutPart;
     const suffix = idle ? " · idle" : "";
     return (
       <span
@@ -783,13 +785,16 @@ function DrainBuildLine({ drain }: { drain: SnapshotData["drain_summary"] | unde
  * possible" rather than "none has been asked". */
 export function RestartLine({ drain }: { drain: SnapshotData["drain_summary"] | undefined }) {
   const restarts = drain?.restarts ?? {};
+  const pending = drain?.restart_pending ?? {};
   return (
     <span className="head-build head-restart">
       {(["drain", "view"] as const).map((role) => {
         const answer = restarts[role];
+        const open = pending[role];
         return (
-          <span key={role} className="head-restart__role" title={answer ? `${answer.request_id}\n${answer.from_build}\n-> ${answer.to_build}${answer.detail ? `\n${answer.detail}` : ""}` : "no restart has been requested"}>
-            {role} restart: <strong>{answer ? answer.answer : "none requested"}</strong>
+          <span key={role} className="head-restart__role" title={answer ? `${answer.request_id}\n${answer.from_build}\n-> ${answer.to_build}${answer.detail ? `\n${answer.detail}` : ""}` : open ? `${open.id} is asked and not yet answered` : "no restart has been requested"}>
+            {role} restart: <strong>{answer ? answer.answer : open ? "pending" : "none requested"}</strong>
+            {answer && open ? <> · <strong>pending</strong></> : null}
             {answer?.detail ? ` — ${answer.detail}` : ""}{" "}
           </span>
         );

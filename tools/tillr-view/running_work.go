@@ -34,6 +34,7 @@ type runningWorkWorktrees struct {
 type runningWorkSummary struct {
 	OrdinaryRunning int                  `json:"ordinary_running"`
 	ExpressRunning  int                  `json:"express_running"`
+	ScoutRunning    int                  `json:"scout_running"`
 	CommandRunning  int                  `json:"command_running"`
 	AgentLimit      *int                 `json:"agent_limit"`
 	Worktrees       runningWorkWorktrees `json:"worktrees"`
@@ -451,6 +452,9 @@ func buildRunningWorkStore(r *store.Reader, root, laneRoot, loopDir string, sess
 			summary.CommandRunning++
 		} else if isExpress {
 			summary.ExpressRunning++
+		} else if seat == "scout" {
+			// A read-only scout on an ordinary lane is its own class, not a build slot.
+			summary.ScoutRunning++
 		} else if !strings.HasPrefix(laneID, "desk-") {
 			summary.OrdinaryRunning++
 		}
