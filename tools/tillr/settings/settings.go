@@ -230,6 +230,7 @@ type Settings struct {
 	Conditions       map[string]Condition
 	Hooks            Hooks
 	Pool             Pool
+	Storage          Storage
 }
 
 // Pool configures Tier-2 warm lane worktree pooling, selective clean exclusions,
@@ -614,6 +615,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		WorkingMethods: DefaultWorkingMethods(),
 		Hooks:          DefaultHooks(),
 		Pool:           DefaultPool(),
+		Storage:        DefaultStorage(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -658,8 +660,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks or pool)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks, pool or storage)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -687,6 +689,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.Pool = poolCfg
+			continue
+		}
+		if table == "storage" {
+			storageCfg, err := parseStorage(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Storage = storageCfg
 			continue
 		}
 		if table == "hooks" {

@@ -43,6 +43,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		WorkingMethods: settings.DefaultWorkingMethods(),
 		Hooks:          settings.DefaultHooks(),
 		Pool:           settings.DefaultPool(),
+		Storage:        settings.DefaultStorage(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -77,6 +78,7 @@ added_line_limit = 900
 		WorkingMethods: settings.DefaultWorkingMethods(),
 		Hooks:          settings.DefaultHooks(),
 		Pool:           settings.DefaultPool(),
+		Storage:        settings.DefaultStorage(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)
