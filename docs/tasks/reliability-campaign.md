@@ -2,16 +2,15 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Build the approved controlled replay harness and integrate reviewed B4 interruption and B6 input-fuzz tests."
+next: "Repair and verify the fixed receipt replay driver before generating schedules. Compare the bounded Quint model with a two-worker Go replay."
 tags: [tillr, correctness, testing]
 ---
 
 # Reliability campaign: repair, simulate, fuzz, and prove
 
-**Revised:** 2026-12-14. The owner requested deterministic simulation testing and fuzzing
-inside the current campaign. This document owns campaign scope, task status and completion
-criteria. It does not approve a harness architecture or replace the build plans that follow
-its design. The existing A/B/C labels stay stable; B5 and B6 are added.
+**Revised:** 2026-12-14. This document tracks campaign scope, progress and completion
+criteria. The [controlled replay design](../design/drain-deterministic-simulation.md) and
+[build plan](../design/drain-deterministic-simulation-plan.md) govern implementation.
 
 ## What each technique contributes
 
@@ -48,7 +47,8 @@ A test must not invent new retry limits, lease expiration or exactly-once extern
 ### A1: Calibrate historical incidents
 
 **Complete for the original set:** 18 incidents selected after screening 420 commit subjects.
-For each incident, identify the failure mechanism and the earliest effective safeguard.
+The [incident matrix](./reliability-incident-evidence.md#proof-matrix) pairs each failure
+with its earliest effective safeguard.
 
 The existing set seeds both DST schedules and fuzz inputs. New discoveries extend coverage;
 they do not erase the original incident definitions or inflate their proof counts.
@@ -98,12 +98,20 @@ legitimate rejudgment. Do not deduplicate all identical verdict content.
 
 ### B4: Reusable conformance kit and non-Git reference charter
 
-**Five permanent cases integrated and locally verified; broader kit unfinished.** The
-successful pair, missing receipt, identical duplicate, conflicting duplicate and authorized
-retry cases use original offline paired-evaluation fixtures and the public CLI. The retry
-case retains failed-attempt evidence and distinguishes all attempted synthetic units from
-the selected pair. Interrupted-publication coverage is in progress. A readiness audit
-separates existing behavior tests from cases that require a new Core contract.
+**The combined tests and guide are integrated.** The
+[paired-charter guide](../guide/paired-charter-conformance.md) shows how to check the public
+CLI against known inputs without Git. The original five cases cover success, a missing
+receipt, identical and conflicting redeliveries, and authorized retry. Retry preserves the
+failed attempt and separates attempted costs from the units selected for comparison.
+
+The [publication crash test](../../tools/tillr/scenario/pair_publication_linux_test.go)
+(`3fc2000f7`, strengthened in `2a173d3b1`) interrupts the drain after the hook publishes.
+Restart reuses the same runs and the cooperative sink keeps one comparison. In contrast,
+when the hook publishes only a report and exits with an error, clearing the fault permits
+**new** runs. `TestPairCheckPartialPublication` checks that their manifest binds the existing
+report to the new evidence. `TestPairCheckInputPolicy` distinguishes valid disagreement
+from wrong inputs that happen to produce the expected sum. These are consumer checks, not
+Core guarantees of exactly-once publication. Shared replay coverage remains open.
 
 **Done when:** committed, documented tests cover a missing arm, duplicate versus retry,
 conflicting records, all attempted synthetic costs, inconclusive versus tooling-fault,
@@ -113,21 +121,22 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Design approved; build planning active; reusable harness not built.** Existing
-controlled-order regressions and small offline models are starting material, not completion
-of this stage. The owner approved the [controlled-boundary design](../design/drain-deterministic-simulation.md#decision-ledger)
-and authorized its implementation on 2026-12-14.
+**Design and build plan decided; fixed driver under repair.** The owner approved the
+[controlled boundaries](../design/drain-deterministic-simulation.md#decision-ledger) on
+2026-12-14. [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
+requires replaying both ordinary and resumed Git receipt cases twice. The shared harness
+is not complete.
+
 The resumed receipt test (`TestResumeRestartAfterLandingReceipt` in the
 [settlement tests](../../tools/tillr-drain/drain/resume_settlement_test.go)) supplies a real
 child-process interruption. The non-Git `TestHookCompletionRestartAfterMove` in the
 [hook tests](../../tools/tillr-drain/drain/hook_completion_test.go) supplies a second consumer
 boundary. Neither is a general generated scheduler.
 
-1. Complete the [simulation design](../design/drain-deterministic-simulation.md) and its
-   grounded build handoff. Reuse real planner/store/settlement logic with scripted workers;
-   control the relevant clock, event delivery and crash boundaries explicitly.
-2. Start with restart between publication of a landing receipt and settlement, including a
-   resumed run. Record source revision, choices, ordered trace and failed assertion.
+1. Repair the fixed driver and verify that a fresh run reproduces the recorded choices and
+   observations. Reuse real planner, store and settlement logic with scripted workers.
+2. Record the source revision, choices, ordered trace and failed assertion for interruptions
+   between receipt publication and settlement. Extend the driver to non-Git completion.
 3. Add the cleanup-versus-dispatch and owner-hold-versus-auxiliary-review schedules from
    B1/B2. Replay each historical failure and its repaired version.
 4. Check safety after each action and recovery after faults stop and eligible participants
@@ -141,20 +150,23 @@ must not become a hidden dependency of Core-only tests.
 
 ### B6: Input and schedule fuzzing
 
-**First bounded baseline exposed a repaired fixture defect; expanded targets pending.** Both
-seed suites passed. One 60-second planner run passed 68 executions; graph exploration failed
-after 716 executions because its fixture omitted the production `cut` and `owner-question`
-declarations. The retained input failed before and passed after the narrow fixture repair;
-a refusal control still rejects an undeclared action. A fresh post-fix 60-second graph run
-reported 53,851 executions with no new failure. The baseline failure remains part of the
-record. Neither run covers competing process schedules. Two existing
-action-sequence targets provide a starting point: `FuzzPlannerRetryMoverTotality` in the
-[planner retry tests](../../tools/tillr-drain/drain/planner_retry_fuzz_test.go) checks consistency
-between retry authority and the named next mover; `FuzzFogOfWar` in the
-[graph-policy tests](../../tools/tillr-drain/internal/graphpolicy/fuzz_test.go) checks graph
-transitions and waits. These sequential traces do not schedule real competing process
-completions, crashes or notification delivery. Inventory is source inspection, not a new
-exploration run.
+**Two input targets integrated; schedule fuzzing still depends on B5.**
+[`FuzzValidateLanding`](../../tools/tillr-drain/internal/reviewcheck/landing_fuzz_test.go)
+(`a5070c03d`) checks landing verdicts and missing-test exemptions using raw inputs up to
+16 KiB and structured decisions. [`FuzzUsageDetails`](../../tools/tillr-run/extract/usage_fuzz_test.go)
+(`6dc9b36ce`) checks generated single-turn Pi and Claude records, including absent versus
+zero token counts. The [recorded runs](#current-verification-and-parallel-work) cover input
+handling, not process schedules.
+
+The first sequential baseline passed both seed suites. In 60 seconds,
+[`FuzzPlannerRetryMoverTotality`](../../tools/tillr-drain/drain/planner_retry_fuzz_test.go)
+passed 68 executions checking retry authority against the named next mover.
+[`FuzzFogOfWar`](../../tools/tillr-drain/internal/graphpolicy/fuzz_test.go) checked graph
+transitions and waits. It **failed after 716 executions** because its fixture omitted `cut` and
+`owner-question` declarations. The retained input failed before and passed after the narrow
+fixture repair. A refusal control still rejects an undeclared action. A fresh 60-second run
+reported 53,851 executions without a new failure. Neither sequential target controls competing
+process completions, crashes or notification delivery.
 
 1. Add or reuse input targets for relevant event/report decoding, validation and identity
    boundaries. Assert semantic outcomes, such as rejection without state changes, rather
@@ -177,10 +189,21 @@ fuzzing can proceed in parallel. Report zero discovered failures as a bounded ob
 
 ### C1: Historical replay, adversarial exploration and proof audit
 
-**Active.** All 18 original incidents have provisional classifications: nine structural
-exclusions under named assumptions, six recovery mechanisms and three detection mechanisms.
-Review has exposed omitted schedules; retain qualifications rather than calling this universal
-proof. Permanent shared DST, campaign fuzz targets and their exploration remain unfinished.
+**Active.** The [18-incident matrix](./reliability-incident-evidence.md) records nine
+structural exclusions under named assumptions, six recoveries and three detections.
+These are provisional classifications, not universal guarantees. A lost claim detected at
+reset intent stops the reset. The [lost-claim test](./reliability-incident-evidence.md#lost-claim) protects a different run's
+lease after reset, not every change between checks. The run-start lock spans Git; only desk
+removal also takes the registry lock. A [concurrent revert](./reliability-incident-evidence.md#concurrent-revert)
+requires a still-failing advanced trunk and a gated inverse that passes the attributed checks.
+The [old objection controls](./reliability-incident-evidence.md#old-objection) distinguish
+three original survivors from later failures in constructed histories.
+
+The initial Quint sample showed duplicate publication after removing a single receipt guard.
+The [refined model and direct Git test](#receipt-reuse-after-replacement) distinguish a
+second call from a second successful publication. Neither establishes how a replacement
+coordinator would finish with both receipt lookups disabled. Comparing the model with a
+two-worker Go replay and exploring further schedules remain open.
 
 **Done when:**
 
@@ -195,8 +218,8 @@ proof. Permanent shared DST, campaign fuzz targets and their exploration remain 
 
 ### C2: Controlled rollout and attended restart
 
-**Not started.** Local fast gates through `58cbc7c6a` are green. This is not deployment or
-native macOS verification, and the running installation has not received this campaign.
+**Blocked.** The local checks below do not establish exact-revision hosted CI, native macOS
+verification or deployment. Candidate results do not authorize rollout or restart.
 
 **Entry criteria:** remaining confirmed blockers repaired; B4/B5/B6 and C1 completion evidence
 reviewed; applicable local gates and exact-revision hosted CI green; preserved live work and
@@ -231,10 +254,72 @@ at `f5ac7b377`. At that revision, `FuzzFogOfWar` passed all 13 seeds and one new
 `-fuzztime=60s -parallel=1`, `GOMAXPROCS=1`: 53,851 reported executions, 128 new interesting
 inputs, no new failure. Counters include coverage gathering and do not count unique histories.
 
-The owner approved the controlled replay design on 2026-12-14. Active work is its grounded
-build plan plus review of B4 interruption/restart and B6 input-fuzz candidates. Integrate
-fixes serially, push verified changes continuously, and keep verification bound to an
-unchanged source revision. Pushing does not authorize rollout or restart.
+On 2026-12-14 (local time), both input targets passed their seed suites and one 60-second
+exploration each on Go 1.27.3, Linux/amd64. Each ran against `d7ecb733e` plus its own test
+source. The source hashes match the integrated targets above. These were not reruns on the
+combined revision.
+
+```sh
+GOMAXPROCS=1 go test -C tools/tillr-drain -parallel=1 -run='^$' -fuzz='^FuzzValidateLanding$' -fuzztime=60s ./internal/reviewcheck
+GOMAXPROCS=1 go test -C tools/tillr-run ./extract -run='^$' -parallel=1 -fuzz='^FuzzUsageDetails$' -fuzztime=60s
+```
+
+| Target | Seeds | Reported executions | New interesting inputs | Result |
+| --- | ---: | ---: | ---: | --- |
+| `FuzzValidateLanding` | 9 | 246,547 | 28 | Passed |
+| `FuzzUsageDetails` | 4 | 89,255 | 40 | Passed |
+
+On 2026-12-14, `GOMAXPROCS=1 go test -C tools/tillr ./scenario -run '^TestPairCheck' -count=1 -v`
+passed all five top-level tests together on `6b655253d` with the now-integrated
+partial-publication and input-policy changes: `TestPairCheckNonGit`,
+`TestPairCheckInputPolicy`, `TestPairCheckPartialPublication`,
+`TestPairCheckPublicationCrash` and `TestPairCheckReapEvidence`.
+These five tests cover more than the original five fixture cases.
+
+### Receipt reuse after replacement
+
+On 2026-12-15 UTC, the initial Quint 0.35.0 experiment used `quint run` with
+`--backend typescript --seed 42 --max-samples 256 --max-steps 6 --invariants once preserved accounted progress`.
+The sample covered two workers with disjoint changes, one replacement and two recovery
+rounds. The baseline found no violation. Without the receipt guard, the `once` check failed
+at step four: A published, the coordinator was replaced, B published, then A published again.
+The model treats publication as atomic and omits real Git, overlapping edits and further
+faults. Sampling is not exhaustive and does not establish that Go permits this ordering.
+
+On 2026-12-15 UTC, the refined Quint model separated calls to the lander from successful
+landing records. It used two workers with disjoint changes and one replacement after A’s
+success was recorded. Eight deterministic cases crossed two replacement orders (A first or
+B first) with four lookup settings. The orders were inputs, not observed Go schedules.
+In the B-first cases, B finished before the replacement handled A, unlike the initial trace.
+Each generated model ran with these bounds:
+
+```sh
+quint run "$variant.qnt" --main receipt --backend typescript --seed 42 --max-samples 1 --max-steps 16 --invariants oncePublished leases preserved
+```
+
+| Receipt lookups disabled | Land calls, A first | Land calls, B first | Successful publications and reuse |
+| --- | --- | --- | --- |
+| Neither | AB | AB | A and B once each; coordinator reused A’s receipt. |
+| Coordinator only | AAB | ABA | A and B once each; lander reused A’s receipt. |
+| Lander only | AB | AB | A and B once each; coordinator masked the missing lander lookup. |
+| Both | AA | ABA | Only A so far if A went first; A and B if B went first. Both traces stopped at A’s retry. |
+
+Each letter counts one call, including A’s original call. With both lookups disabled, the
+retry outcome is **unknown**. Only two separate controls violated `oncePublished`: each
+copied A’s success record after completion without calling the lander again.
+
+On 2026-12-15 UTC, a direct real-Git test landed A, landed B on top, then retried A:
+
+```sh
+go test -C tools/tillr-land -count=1 -v -run '^TestARetryOfARecordedLandingBeneathAnotherItemsLanding$' .
+```
+
+The lander returned A’s original success (exit 0). B remained at the tip with both changes,
+two successful records and two landing events. In a separate experiment, disabling only
+`storedLanding` reuse while retaining the marker and recording checks changed the answer to
+`refused` / `already-on-trunk` (exit 1). The retry added one refusal and its event, not a
+third success. Neither B’s tip nor A’s marker moved. These direct calls bypassed the
+coordinator and did not exercise crash recovery or replacement scheduling.
 
 ## Related work retains its own completion criteria
 
