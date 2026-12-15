@@ -284,6 +284,7 @@ The item moved from `queued` to `verified`, `lifecycle_by` records `definition:f
 
 ## 4. Further reading
 
+- [Test a charter that compares two runs](./paired-charter-conformance.md): check receipts, retries and publication after a crash.
 - [Definition package README](../../tools/tillr/definition/README.md) — every key, type, default, prerequisite name, and hook flag contract.
 - [Recorded verdict example](../../tools/tillr/examples/recorded-verdict/README.md) — a fuller custom-charter example shipped in the repository with a `reproduce` command stage and an `investigate` agent stage.
 - [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md) — the design splitting `tillr`'s core from charters, including what is built today and what units remain unbuilt.
