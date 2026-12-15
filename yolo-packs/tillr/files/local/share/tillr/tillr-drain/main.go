@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
+	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
@@ -1331,6 +1332,8 @@ func loopFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: the wall clock, once per tick)")
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	questionsIndex := fs.String("questions-index", "", "saved Vantage index JSON for the advisory start view (default <store>.questions-index.json on landing loops)")
+	toolName := fs.String("tool", "", "the [tools.<name>] profile from .tillr.toml whose roadmaps, design_dirs and owns the drain uses; an unknown name refuses startup")
+	scopeLockDirFlag := fs.String("scope-lock-dir", "", "the directory of cooperative [scope] owns leases (default <git-common-dir>/tillr-scope-locks)")
 	if err := parseFlags(fs, args); err != nil {
 		if err.Error() == "flag provided but not defined: -stay" {
 			return fail(drain.Usagef("--stay was removed: the loop is a daemon by default; use --exit-when-drained to exit instead of waiting"))
@@ -1382,6 +1385,10 @@ func loopFace(args []string) int {
 	repositorySettings, err := settings.Read(*root)
 	if err != nil {
 		return failStartup(drain.Usagef("%v", err))
+	}
+	repositorySettings, err = repositorySettings.ResolveTool(*toolName)
+	if err != nil {
+		return failStartup(drain.Usagef("--tool: %v", err))
 	}
 
 	var startOpts []drain.StartOption
@@ -1868,6 +1875,7 @@ func loopFace(args []string) int {
 		GateProgram: *gate, LandProgram: *land, VerdictProgram: *verdict,
 		ReplayProgram: *replay, RollingProgram: *rolling, FixerGateProgram: *fixerGate,
 		SyncRoadmaps: repositorySettings.Sync.Roadmaps,
+		ScopeOwns:    repositorySettings.Scope.Owns,
 		QuestionsCmd: commandFields(*questionsCmd),
 		TrunkRef:     repositorySettings.TrunkBranch(),
 	}
@@ -1887,11 +1895,28 @@ func loopFace(args []string) int {
 			return docquestions.NewTreeQuestions(*root)
 		},
 	}
+	// A --check run names the loop's shape and must not hold a lease a live drain needs.
+	var scopeLock *scopelock.Lock
+	if !*check {
+		lockDir, err := scopeLockDir(context.Background(), *root, *scopeLockDirFlag)
+		switch {
+		case err != nil && (len(repositorySettings.Scope.Owns) > 0 || *scopeLockDirFlag != ""):
+			return failStartup(err)
+		case err != nil:
+			// A non-Git root with no [scope] owns and no --scope-lock-dir holds no lease to find.
+		default:
+			scopeLock, err = scopelock.Acquire(lockDir, *root, *toolName, repositorySettings.Scope.Owns)
+			if err != nil {
+				return failStartup(err)
+			}
+			defer scopeLock.Close()
+		}
+	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy,
 		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
-		Steps: steps, Stage: stager, Now: at, Report: os.Stderr,
+		Steps: steps, Stage: stager, Now: at, Report: os.Stderr, ToolName: *toolName, ScopeLock: scopeLock,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,
 		DefaultNodeTimeoutMS: int(defaultNodeTimeout.Milliseconds()),
 		CandidateSizeLimits:  &repositorySettings.CandidateSize,

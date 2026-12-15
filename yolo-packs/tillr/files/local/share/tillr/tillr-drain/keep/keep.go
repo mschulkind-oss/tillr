@@ -140,6 +140,46 @@ func isDrainProcess(pid int, info ProcInfo) bool {
 }
 
 // ExtractPolicyAndLanes extracts --policy and --max-agents/--lanes values from loop arguments.
+// scopeFlagNames are the loop flags a keeper forwards and a restart preserves.
+var scopeFlagNames = []string{"tool", "scope-lock-dir"}
+
+// ExtractFlagValue answers the last value given to the named flag in args, in the --name
+// value, -name value, --name=value and -name=value spellings.
+func ExtractFlagValue(args []string, name string) (string, bool) {
+	long, short := "--"+name, "-"+name
+	var value string
+	var found bool
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case (arg == long || arg == short) && i+1 < len(args):
+			value, found = args[i+1], true
+			i++
+		case strings.HasPrefix(arg, long+"="):
+			value, found = strings.TrimPrefix(arg, long+"="), true
+		case strings.HasPrefix(arg, short+"="):
+			value, found = strings.TrimPrefix(arg, short+"="), true
+		}
+	}
+	return value, found
+}
+
+// withForwardedFlag puts a keeper-level --name value in front of the loop arguments. A loop
+// argument that names the same flag with another value is refused, since the two would
+// disagree about one drain.
+func withForwardedFlag(extra []string, name, value string) ([]string, error) {
+	if value == "" {
+		return extra, nil
+	}
+	if got, ok := ExtractFlagValue(extra, name); ok {
+		if got != value {
+			return nil, fmt.Errorf("--%s %s conflicts with the loop argument --%s %s", name, value, name, got)
+		}
+		return extra, nil
+	}
+	return append([]string{"--" + name, value}, extra...), nil
+}
+
 func ExtractPolicyAndLanes(args []string) (policy, lanes string, hasPolicy, hasLanes bool) {
 	for i := 0; i < len(args); {
 		arg := args[i]
@@ -818,9 +858,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	rootFlag := fs.String("root", cwd, "repository checkout (default: current directory)")
 	stopFlag := fs.Bool("stop", false, "stop only the keeper for this checkout")
 	restartFlag := fs.Bool("restart", false, "stand keeper down, stop loop, wait for exit, and restart onto available programs")
+	toolFlag := fs.String("tool", "", "the [tools.<name>] profile the loop runs (forwarded to tillr-drain loop --tool)")
+	scopeLockDirFlag := fs.String("scope-lock-dir", "", "the directory of cooperative [scope] owns leases (forwarded to tillr-drain loop --scope-lock-dir)")
 
 	printUsage := func(w io.Writer) {
-		fmt.Fprintln(w, "usage: tillr-drain keep [--root PATH] [--stop] [--restart] [-- LOOP_ARGS...]")
+		fmt.Fprintln(w, "usage: tillr-drain keep [--root PATH] [--stop] [--restart] [--tool NAME] [--scope-lock-dir DIR] [-- LOOP_ARGS...]")
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "Keep the repository's drain alive, without changing any item decision.")
 		fmt.Fprintln(w, "")
@@ -828,6 +870,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "  --root PATH   repository checkout (default: current directory)")
 		fmt.Fprintln(w, "  --stop        stop only the keeper for this checkout")
 		fmt.Fprintln(w, "  --restart     stand keeper down, stop loop, wait for exit, and restart onto available programs")
+		fmt.Fprintln(w, "  --tool NAME   the [tools.<name>] profile the loop runs")
+		fmt.Fprintln(w, "  --scope-lock-dir DIR  the directory of cooperative [scope] owns leases")
 		fmt.Fprintln(w, "  -- LOOP_ARGS  additional loop arguments after --")
 	}
 
@@ -856,6 +900,20 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	if *stopFlag && len(extra) > 0 {
 		fmt.Fprintln(stderr, "keeper: --stop does not take loop arguments")
+		return 2
+	}
+	if *stopFlag && (*toolFlag != "" || *scopeLockDirFlag != "") {
+		fmt.Fprintln(stderr, "keeper: --stop does not take --tool or --scope-lock-dir")
+		return 2
+	}
+	extra, err = withForwardedFlag(extra, "tool", *toolFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "keeper: %v\n", err)
+		return 2
+	}
+	extra, err = withForwardedFlag(extra, "scope-lock-dir", *scopeLockDirFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "keeper: %v\n", err)
 		return 2
 	}
 	if *stopFlag && *restartFlag {

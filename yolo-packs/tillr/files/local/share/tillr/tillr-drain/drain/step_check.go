@@ -2,9 +2,14 @@ package drain
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const stepArgvCheckVersion = "tillr-step-argv-check-v1"
@@ -15,7 +20,7 @@ func (s *ProcessSteps) programArgv(program string, c Candidate, extra ...string)
 	return append(argv, extra...)
 }
 
-func (s *ProcessSteps) landArgs(c Candidate) []string {
+func (s *ProcessSteps) landArgs(ctx context.Context, c Candidate) ([]string, error) {
 	args := landArgs(c)
 	if c.BaseRef == "" {
 		ref := s.TrunkRef
@@ -26,7 +31,62 @@ func (s *ProcessSteps) landArgs(c Candidate) []string {
 			args = append(args, "--base-ref", ref)
 		}
 	}
-	return args
+	owns := s.scopeOwns()
+	if len(owns) == 0 {
+		return args, nil
+	}
+	shared, err := itemSharedPaths(ctx, s.Store, c.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, glob := range owns {
+		args = append(args, "--scope-owns", glob)
+	}
+	for _, glob := range shared {
+		args = append(args, "--shared-path", glob)
+	}
+	return args, nil
+}
+
+// SetScopeOwns replaces the owns landings are scoped to after a settings reload.
+func (s *ProcessSteps) SetScopeOwns(owns []string) {
+	s.scopeOwnsMu.Lock()
+	defer s.scopeOwnsMu.Unlock()
+	s.ScopeOwns = append([]string(nil), owns...)
+}
+
+func (s *ProcessSteps) scopeOwns() []string {
+	s.scopeOwnsMu.RLock()
+	defer s.scopeOwnsMu.RUnlock()
+	return append([]string(nil), s.ScopeOwns...)
+}
+
+// itemSharedPaths answers the item's shared_paths: the globs it may change outside the
+// drain's [scope] owns. An item that the store does not hold has none.
+func itemSharedPaths(ctx context.Context, storePath, itemID string) ([]string, error) {
+	if storePath == "" || itemID == "" {
+		return nil, nil
+	}
+	r, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil, Internalf("reading shared_paths for %s: %v", itemID, err)
+	}
+	defer r.Close()
+	var stored string
+	err = r.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COALESCE(shared_paths, '') FROM items WHERE item_id = ?`, itemID).Scan(&stored)
+	})
+	if errors.Is(err, sql.ErrNoRows) || stored == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, Internalf("reading shared_paths for %s: %v", itemID, err)
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(stored), &paths); err != nil {
+		return nil, Internalf("decoding shared_paths for %s: %v", itemID, err)
+	}
+	return paths, nil
 }
 
 func landArgs(c Candidate) []string {
@@ -68,9 +128,13 @@ func (s *ProcessSteps) CheckPrograms(ctx context.Context, report io.Writer) erro
 	}
 	fixerCandidate := c
 	fixerCandidate.ItemID = TrunkFixerID(sha)
+	landCheckArgs := landArgs(c)
+	for _, glob := range s.scopeOwns() {
+		landCheckArgs = append(landCheckArgs, "--scope-owns", glob)
+	}
 	checks := []programCheck{
 		{"gate", s.GateProgram, c, nil},
-		{"land", s.LandProgram, c, landArgs(c)},
+		{"land", s.LandProgram, c, landCheckArgs},
 		{"verdict", s.VerdictProgram, c, s.verdictArgs("pass")},
 		{"verdict", s.VerdictProgram, c, s.verdictArgs("fail")},
 		{"fixer gate", s.FixerGateProgram, fixerCandidate, []string{"--only", "fixture/check"}},

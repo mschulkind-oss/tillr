@@ -36,6 +36,7 @@ func resolveRestartArgs(
 	extraPolicy, extraLanes, hasExtraPolicy, hasExtraLanes := ExtractPolicyAndLanes(extra)
 	var runningPolicy, runningLanes string
 	var hasRunningPolicy, hasRunningLanes bool
+	runningFlags := map[string]string{}
 	for _, loopPID := range loopPIDs {
 		if loopPID <= 0 {
 			continue
@@ -47,6 +48,13 @@ func resolveRestartArgs(
 			}
 			if hasL && !hasRunningLanes {
 				runningLanes, hasRunningLanes = l, true
+			}
+			for _, name := range scopeFlagNames {
+				if value, ok := ExtractFlagValue(rest[1:], name); ok {
+					if _, seen := runningFlags[name]; !seen {
+						runningFlags[name] = value
+					}
+				}
 			}
 		}
 	}
@@ -83,6 +91,16 @@ func resolveRestartArgs(
 	}
 	if hasLanes && !hasExtraLanes && !hasSavedLanes {
 		args = append(args, "--lanes", lanes)
+	}
+	// The scope flags name the drain's identity and lease, so a restart keeps the running
+	// loop's values unless the operator names new ones.
+	for _, name := range scopeFlagNames {
+		if _, ok := ExtractFlagValue(extra, name); ok {
+			continue
+		}
+		if value, ok := runningFlags[name]; ok {
+			args = append(args, "--"+name, value)
+		}
 	}
 	return args, policy, lanes, hasPolicy, hasLanes, nil
 }

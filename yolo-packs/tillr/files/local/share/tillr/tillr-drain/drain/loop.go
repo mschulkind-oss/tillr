@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"io"
 	"os"
 	"os/exec"
@@ -235,6 +236,12 @@ type LoopConfig struct {
 	// ordinary_lanes target in drain_runtime_config rather than being overridden by it.
 	ExplicitLanes *int
 	PostLanding   settings.Settings
+	// ToolName is the --tool profile the settings were resolved with; a trunk reload
+	// resolves the same profile again so the drain keeps its tool's roadmaps and owns.
+	ToolName string
+	// ScopeLock is the drain's cooperative [scope] owns lease. Nil when the drain is not
+	// leasing (--check, or a loop built without one); a trunk reload re-points it at owns.
+	ScopeLock *scopelock.Lock
 	// TrunkBranch overrides the landing branch; empty reads PostLanding or .tillr.toml.
 	TrunkBranch string
 	// CandidateSizeLimits comes from repository settings; nil uses the built-in defaults.
@@ -6652,6 +6659,9 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 		if detail, err := l.mechanicBoundaryViolation(ctx, diffCand); err != nil || detail != "" {
 			return detail, nil, err
 		}
+		if detail, err := l.scopeOwnsViolation(ctx, diffCand); err != nil || detail != "" {
+			return detail, nil, err
+		}
 		if IsRemoteSyncItem(candidate.ItemID) {
 			if candidate.HeadSHA == candidate.BaseSHA {
 				return "", nil, nil
@@ -6700,6 +6710,41 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 	}
 	return fmt.Sprintf("%s: %s is outside node write_scope (the scope file is %s)",
 		ScopeEscape, escaped[0], fencePath), escaped, nil
+}
+
+// scopeOwnsViolation refuses a candidate that changes a path outside the drain's [scope]
+// owns and the item's shared_paths, before the gate runs. A drain with empty owns has no
+// boundary to cross.
+func (l *Loop) scopeOwnsViolation(ctx context.Context, candidate Candidate) (string, error) {
+	owns := l.scopeOwnsSettings()
+	if len(owns) == 0 {
+		return "", nil
+	}
+	changed, err := l.git(ctx, candidate.Worktree, "diff", "--no-renames", "--name-only", "-z", candidate.BaseSHA+".."+candidate.HeadSHA)
+	if err != nil {
+		return "", err
+	}
+	shared, err := itemSharedPaths(ctx, l.cfg.Store, candidate.ItemID)
+	if err != nil {
+		return "", err
+	}
+	prefix := l.fencePrefix(ctx, candidate.Worktree)
+	var escaped []string
+	for _, path := range strings.Split(changed, "\x00") {
+		if path == "" {
+			continue
+		}
+		scoped := prefix + path
+		if settings.MatchAnyScopePath(owns, scoped) || settings.MatchAnyScopePath(shared, scoped) || slices.Contains(escaped, scoped) {
+			continue
+		}
+		escaped = append(escaped, scoped)
+	}
+	if len(escaped) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: %s is outside the drain's [scope] owns (%s) and the item's shared_paths",
+		ScopeEscape, strings.Join(escaped, ", "), strings.Join(owns, ", ")), nil
 }
 
 func (l *Loop) isMechanicCandidate(ctx context.Context, c Candidate) bool {

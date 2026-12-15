@@ -92,6 +92,13 @@ func (l *Loop) proseRewriteSettings() bool {
 	return l.cfg.PostLanding.Prose.Rewrite
 }
 
+// scopeOwnsSettings answers the drain's effective [scope] owns; empty is unscoped.
+func (l *Loop) scopeOwnsSettings() []string {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	return append([]string(nil), l.cfg.PostLanding.Scope.Owns...)
+}
+
 func (l *Loop) syncRoadmapsSettings() []string {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()
@@ -207,6 +214,23 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 		l.recordUnreadableSettings(ctx, tip, err)
 		return
 	}
+	next, err = next.ResolveTool(l.cfg.ToolName)
+	if err != nil {
+		l.recordUnreadableSettings(ctx, tip, err)
+		return
+	}
+	// A new owns must not overlap a live drain's lease. A refused owns keeps the running
+	// settings whole, as an unreadable file does, so the drain never runs unleased.
+	if l.cfg.ScopeLock != nil {
+		if err := l.cfg.ScopeLock.UpdateOwns(next.Scope.Owns); err != nil {
+			l.reportf("loop: .tillr.toml at %.12s changed [scope] owns to a conflicting lease; keeping running settings: %v\n", tip, err)
+			l.recordSettingsEvent(ctx, alarms.SettingsDriftKind, tip, map[string]any{
+				"detail":   err.Error(),
+				"settings": []string{"scope.owns"},
+			})
+			return
+		}
+	}
 
 	var diffNames, diffDetails []string
 	runningTrunk := l.trunkRef()
@@ -242,6 +266,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Comments = next.Comments
 	l.cfg.PostLanding.WorkflowDefaults = next.WorkflowDefaults
 	l.cfg.PostLanding.Sync = next.Sync
+	l.cfg.PostLanding.Scope = next.Scope
 	l.cfg.PostLanding.CandidateSize = next.CandidateSize
 	l.cfg.PostLanding.Preservation = next.Preservation
 	l.cfg.PostLanding.Prose = next.Prose
@@ -267,6 +292,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 
 	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 		ps.SetSyncRoadmaps(next.Sync.Roadmaps)
+		ps.SetScopeOwns(next.Scope.Owns)
 	}
 	// [review] may name another compliance directory, so the rulebooks follow the file.
 	l.reloadReviewRules(ctx, tip)

@@ -18,6 +18,8 @@
     "--message-from",
     "--observed-trunk",
     "--kind",
+    "--scope-owns",
+    "--shared-path",
     "--check-argv"
   ]
 }

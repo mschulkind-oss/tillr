@@ -11,6 +11,7 @@ type flagDef struct {
 	name     string
 	required bool
 	isBool   bool
+	repeats  bool // the flag may be given many times; every value is kept in order
 	defVal   string
 	choices  []string
 	help     string
@@ -42,6 +43,8 @@ type parsedArgs struct {
 	only          string
 	all           bool
 	since         string
+	scopeOwns     []string
+	sharedPaths   []string
 }
 
 func flagsFor(kind string) []flagDef {
@@ -105,6 +108,8 @@ func flagsFor(kind string) []flagDef {
 			flagDef{name: "--message-from", help: "the commit in base..head whose message and author date to land"},
 			flagDef{name: "--observed-trunk", help: "the loop's last observed trunk tip, handed to `tillr-land pass`, which refuses with trunk-rewritten if the trunk no longer contains it"},
 			flagDef{name: "--kind", choices: []string{"final", "early"}, help: "the landing kind: final or early"},
+			flagDef{name: "--scope-owns", repeats: true, help: "a [scope] owns glob the landed change must stay inside, forwarded to `tillr-land pass`; repeatable"},
+			flagDef{name: "--shared-path", repeats: true, help: "a glob the item may change outside [scope] owns (its shared_paths), forwarded to `tillr-land pass`; repeatable"},
 		)
 	}
 	if kind == "verdict" {
@@ -168,6 +173,7 @@ func parseArgs(kind string, args []string, stdout, stderr io.Writer) (parsedArgs
 	defs := flagsFor(kind)
 	byName := make(map[string]flagDef, len(defs))
 	values := make(map[string]string, len(defs))
+	lists := make(map[string][]string)
 	seen := make(map[string]bool, len(defs))
 	for _, d := range defs {
 		byName[d.name] = d
@@ -225,6 +231,10 @@ func parseArgs(kind string, args []string, stdout, stderr io.Writer) (parsedArgs
 			return out, false, ExitUsage
 		}
 		seen[name] = true
+		if def.repeats {
+			lists[name] = append(lists[name], val)
+			continue
+		}
 		values[name] = val
 	}
 
@@ -275,5 +285,7 @@ func parseArgs(kind string, args []string, stdout, stderr io.Writer) (parsedArgs
 	out.only = values["--only"]
 	out.all = seen["--all"]
 	out.since = values["--since"]
+	out.scopeOwns = lists["--scope-owns"]
+	out.sharedPaths = lists["--shared-path"]
 	return out, false, ExitPass
 }

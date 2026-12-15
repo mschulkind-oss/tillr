@@ -93,6 +93,11 @@ type ProcessSteps struct {
 	// QuestionsCmd is forwarded to `tillr-item sync --questions-cmd` when set.
 	QuestionsCmd   []string
 	syncRoadmapsMu sync.RWMutex
+	// ScopeOwns is the drain's effective [scope] owns. When non-empty, every landing is
+	// given --scope-owns and the item's --shared-path entries, so tillr-land refuses a
+	// change outside them. Empty leaves landings unscoped.
+	ScopeOwns   []string
+	scopeOwnsMu sync.RWMutex
 	// TrunkRef names the landing branch; empty reads .tillr.toml or defaults to main.
 	TrunkRef string
 	// BackendsDir is where the backend's extractor lives, handed to `run exec` so the
@@ -1566,7 +1571,10 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	if err := CheckTrunkWorktree(ctx, s.Root); err != nil {
 		return LandOutcome{}, err
 	}
-	extra := s.landArgs(candidate)
+	extra, err := s.landArgs(ctx, candidate)
+	if err != nil {
+		return LandOutcome{}, err
+	}
 	code, out, span, err := s.programWithEnv(ctx, "land", ".", s.LandProgram, candidate, []string{"TILLR_LAND_OBSERVE=1"}, extra...)
 	if err != nil {
 		return LandOutcome{}, err

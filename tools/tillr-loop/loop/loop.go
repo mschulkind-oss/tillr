@@ -136,6 +136,8 @@ type Ctx struct {
 	BaseRef          string
 	MessageFrom      string
 	ObservedTrunk    string
+	ScopeOwns        []string
+	SharedPaths      []string
 	Kind             string
 	Verdict          string
 	GateBin          string
@@ -626,6 +628,12 @@ func composeLand(ctx Ctx, dry bool) ([]Step, error) {
 	if ctx.Kind != "" {
 		argv = append(argv, "--kind", ctx.Kind)
 	}
+	for _, glob := range ctx.ScopeOwns {
+		argv = append(argv, "--scope-owns", glob)
+	}
+	for _, glob := range ctx.SharedPaths {
+		argv = append(argv, "--shared-path", glob)
+	}
 	return []Step{{Argv: argv, Cwd: ctx.Root}}, nil
 }
 
@@ -951,6 +959,8 @@ func buildContext(kind string, args parsedArgs) (Ctx, error) {
 		BaseRef:       args.baseRef,
 		MessageFrom:   args.messageFrom,
 		ObservedTrunk: args.observedTrunk,
+		ScopeOwns:     args.scopeOwns,
+		SharedPaths:   args.sharedPaths,
 		Kind:          args.kind,
 		Verdict:       args.verdict,
 		GateBin:       args.tillrGate,

@@ -50,7 +50,9 @@
       "--base-ref",
       "--message-from",
       "--observed-trunk",
-      "--kind"
+      "--kind",
+      "--scope-owns",
+      "--shared-path"
     ],
     "replay": [
       "--only"
