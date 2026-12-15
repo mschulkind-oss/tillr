@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -185,6 +189,44 @@ func TestApplyPlanRecordedPregathersDispatchInputs(t *testing.T) {
 
 // Item state that changes after the plan was made is read again inside the write: the
 // stale application is declined and leaves no lease or pending work behind.
+func TestApplyPlanRecordedRefusesDispatchScopeNarrowedAfterPlanning(t *testing.T) {
+	f, l := passFixture(t, "target")
+	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))
+	var target plannedApplication
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "target" && p.decision.Action == ActionDispatch {
+			target = p
+		}
+	}
+	if target.decision.ItemID == "" {
+		t.Fatal("no dispatch plan for target")
+	}
+
+	ctx := context.Background()
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceAlertTriage}, "whale", at, false); err != nil {
+		t.Fatal(err)
+	}
+
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	generation := ""
+	ok, work, err := l.applyPlanRecorded(ctx, target, &tip, at, &generation)
+	if err != nil || ok || work != nil {
+		t.Fatalf("TOCTOU apply: ok=%v work=%+v err=%v", ok, work, err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var payload string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'drain.dispatch-declined' ORDER BY seq DESC LIMIT 1`).Scan(&payload); err != nil {
+			return err
+		}
+		if !strings.Contains(payload, "intake-source-paused") {
+			t.Fatalf("dispatch-declined payload = %s, want intake-source-paused", payload)
+		}
+		return nil
+	})
+}
+
 func TestApplyPlanRecordedRefusesStateChangedAfterGathering(t *testing.T) {
 	f, l := passFixture(t, "target")
 	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))

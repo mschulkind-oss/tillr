@@ -1466,6 +1466,44 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 	if len(sources) == 0 {
 		return
 	}
+	rdStore, openErr := store.OpenRead(ctx, l.cfg.Store)
+	if openErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", openErr)
+		return
+	}
+	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+		dispatchSources, readErr := runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
+		if readErr != nil {
+			return readErr
+		}
+		if len(dispatchSources) == 0 || slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
+			return nil
+		}
+		unpaused, readErr := runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)
+		if readErr != nil {
+			return readErr
+		}
+		unpausedSet := make(map[string]bool, len(unpaused))
+		for _, id := range unpaused {
+			unpausedSet[id] = true
+		}
+		filtered := sources[:0]
+		for _, sourceID := range sources {
+			if unpausedSet[sourceID] {
+				filtered = append(filtered, sourceID)
+			}
+		}
+		sources = filtered
+		return nil
+	})
+	_ = rdStore.Close()
+	if readErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", readErr)
+		return
+	}
+	if len(sources) == 0 {
+		return
+	}
 	now := l.cfg.Now().UTC()
 	policy := l.currentPolicy()
 	backendName := ""
@@ -1485,12 +1523,20 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		return
 	}
 	var shut map[string]bool
-	if rdStore, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
-		_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-			shut, _ = readQuotaShutBackends(rd, now, policy)
-			return nil
-		})
-		_ = rdStore.Close()
+	rdStore, openErr = store.OpenRead(ctx, l.cfg.Store)
+	if openErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", openErr)
+		return
+	}
+	readErr = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		shut, err = readQuotaShutBackends(rd, now, policy)
+		return err
+	})
+	_ = rdStore.Close()
+	if readErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", readErr)
+		return
 	}
 	if shut[backendName] {
 		for _, sourceID := range sources {

@@ -2222,6 +2222,15 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			return decline("item or lane state changed since planning", "replan with the current item and lane state")
 		}
 		d := p.decision
+		if isDispatch(d) {
+			holdReason, scopeErr := heldByDispatchScope(tx.Reader(), d.ItemID)
+			if scopeErr != nil {
+				return scopeErr
+			}
+			if holdReason != "" {
+				return decline(holdReason, "change or clear dispatch_intake_sources with tillr-drain dispatch-scope")
+			}
+		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && d.RunRequest != nil {
 			shut, err := readDispatchShutFrom(tx.Reader(), l.cfg.Now(), l.currentPolicy(), d, designHistory)
 			if err != nil {
