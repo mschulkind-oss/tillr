@@ -64,7 +64,12 @@ type FactCheckReport struct {
 var (
 	mdLinkTargetRe = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	backtickPathRe = regexp.MustCompile("`([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+(?:#[A-Za-z0-9._-]+)?)`")
-	citedSHARe     = regexp.MustCompile(`(?i)(?:commit\s+|sha[:=\s]+|` + "`" + `)([0-9a-f]{7,40})(?:` + "`" + `|\b)`)
+	// An explicit "commit " or "sha:"/"sha=" marker makes any hex run a SHA, even
+	// all-digit ones (a 10-char prefix is all digits about 0.8% of the time).
+	explicitSHARe = regexp.MustCompile(`(?i)(?:commit\s+|sha[:=\s]+)([0-9a-f]{7,40})\b`)
+	// A bare backtick-wrapped hex run is only a SHA when it is not all digits:
+	// backticked numbers, dates and byte counts are not commit citations.
+	backtickSHARe = regexp.MustCompile("(?i)`([0-9a-f]{7,40})(?:`|\\b)")
 )
 
 // BuildFactCheckReport generates a deterministic preflight report covering path existence,
@@ -204,21 +209,24 @@ func collectCitedSHAs(texts []string, baseSHA, headSHA string) []string {
 		seen[strings.ToLower(headSHA)] = true
 	}
 	var out []string
+	add := func(sha string) {
+		sha = strings.ToLower(sha)
+		if seen[sha] {
+			return
+		}
+		seen[sha] = true
+		out = append(out, sha)
+	}
 	for _, txt := range texts {
-		for _, m := range citedSHARe.FindAllStringSubmatch(txt, -1) {
-			if len(m) != 2 {
-				continue
+		for _, m := range explicitSHARe.FindAllStringSubmatch(txt, -1) {
+			if len(m) == 2 {
+				add(m[1])
 			}
-			sha := strings.ToLower(m[1])
-			if seen[sha] {
-				continue
+		}
+		for _, m := range backtickSHARe.FindAllStringSubmatch(txt, -1) {
+			if len(m) == 2 && !isAllDigits(m[1]) {
+				add(m[1])
 			}
-			// Skip pure-digit strings so issue numbers or dates aren't treated as SHAs.
-			if isAllDigits(sha) {
-				continue
-			}
-			seen[sha] = true
-			out = append(out, sha)
 		}
 	}
 	sort.Strings(out)

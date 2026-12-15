@@ -134,3 +134,20 @@ func TestBuildFactCheckReportTruncatesLargeDiff(t *testing.T) {
 		t.Fatalf("expected truncation notice in Rendered:\n%s", report.Rendered)
 	}
 }
+
+// An all-digit commit prefix must be checked when an explicit "commit " or
+// "sha:" marker cites it, but a bare backticked numeric literal (a count, date
+// or byte size) must not be read as a commit.
+func TestCollectCitedSHAsKeepsAllDigitPrefix(t *testing.T) {
+	explicit := "Verified in commit 1234567890 and sha: 0123456789."
+	got := collectCitedSHAs([]string{explicit}, "", "")
+	want := []string{"0123456789", "1234567890"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("explicit collectCitedSHAs = %v, want %v", got, want)
+	}
+
+	literals := "Limit `3600000` bytes, dated `20261215`, cap `4455667788`."
+	if got := collectCitedSHAs([]string{literals}, "", ""); len(got) != 0 {
+		t.Fatalf("bare backticked literals collected as SHAs: %v", got)
+	}
+}
