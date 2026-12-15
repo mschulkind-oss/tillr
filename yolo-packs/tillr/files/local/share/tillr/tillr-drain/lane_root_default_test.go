@@ -3,10 +3,63 @@ package main_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// Compare while the adapter runs: the worktree may be a symlink to a warm
+// slot that the drain releases before invoke returns. Record only the verdict.
+func laneRootObservation(wantWorktree, observed string) string {
+	return fmt.Sprintf(`worktree=%q
+if [ . -ef "$worktree" ]; then
+  echo match
+elif [ -d "$worktree" ]; then
+  echo different
+else
+  echo missing
+fi > %q`, wantWorktree, observed)
+}
+
+func TestLaneRootObservation(t *testing.T) {
+	base := t.TempDir()
+	slot := filepath.Join(base, "slot")
+	if err := os.Mkdir(slot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(base, "worktree")
+	if err := os.Symlink(slot, worktree); err != nil {
+		t.Fatal(err)
+	}
+	// The old substring check accepted this unrelated directory because
+	// the recorded path itself ended in the success marker.
+	wrong := filepath.Join(base, "WT_MATCH=1")
+	if err := os.Mkdir(wrong, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, cwd, target, want string }{
+		{"warm-symlink", slot, worktree, "match\n"},
+		{"wrong-directory", wrong, worktree, "different\n"},
+		{"missing-worktree", slot, filepath.Join(base, "missing"), "missing\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed := filepath.Join(t.TempDir(), "observed")
+			cmd := exec.Command("/bin/sh", "-eu", "-c", laneRootObservation(tc.target, observed))
+			cmd.Dir = tc.cwd
+			if err := cmd.Run(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("expected only the %q verdict", tc.want)
+			}
+		})
+	}
+}
 
 func runDefaultLaneRootLoopTest(t *testing.T, withLegacyLanes bool, explicit bool) {
 	t.Helper()
@@ -34,21 +87,12 @@ func runDefaultLaneRootLoopTest(t *testing.T, withLegacyLanes bool, explicit boo
 	scripts := scratch(t, "scripts")
 	observed := filepath.Join(scripts, "observed.txt")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
-wt_real=""
-if [ -d %q ]; then
-  wt_real=$(cd %q && pwd -P)
-fi
-pwd_real=$(pwd -P)
-match=0
-if [ -n "$wt_real" ] && [ "$pwd_real" = "$wt_real" ]; then
-  match=1
-fi
-printf 'PWD=%%s\nWT_REAL=%%s\nWT_MATCH=%%s\n' "$pwd_real" "$wt_real" "$match" > %q
+%s
 printf 'work\n' > change.txt
 git add change.txt
 git commit -q -m "work for %s"
 printf 'RESULT: done\n'
-`, wantWorktree, wantWorktree, observed, itemID))
+`, laneRootObservation(wantWorktree, observed), itemID))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
@@ -93,8 +137,8 @@ printf 'RESULT: done\n'
 	if err != nil {
 		t.Fatalf("reading adapter observation: %v\nloop output:\n%s", err, out)
 	}
-	if !strings.Contains(string(raw), "WT_MATCH=1\n") {
-		t.Fatalf("adapter ran in %q, want PWD matching resolved %s", string(raw), wantWorktree)
+	if string(raw) != "match\n" {
+		t.Fatalf("adapter directory verdict %q, want match for resolved %s", raw, wantWorktree)
 	}
 }
 
