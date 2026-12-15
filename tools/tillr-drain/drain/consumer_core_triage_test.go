@@ -40,7 +40,7 @@ func TestFileTriageDefectForRuleSkipsShippedRulesInConsumerRepo(t *testing.T) {
 	if got := newLoop(consumer).fileTriageDefectForRule(ctx, s, "", "drain-item-fault", "alrt-1", "triage-run-failed:drain-item-fault", "Fix", "words"); got != "" {
 		t.Fatalf("consumer repo filed %q for a shipped rule", got)
 	}
-	if got := newLoop(consumer).fileTriageDefectForRule(ctx, s, "", "repo-own-rule", "alrt-2", "triage-run-failed:repo-own-rule", "Fix", "words"); got == "" {
+	if got := newLoop(consumer).fileTriageDefectForRule(ctx, s, "", "repo-own-rule", "alrt-2", "triage-run-failed:repo-own-rule", "Fix", "words for repo-own-rule"); got == "" {
 		t.Fatal("consumer repo must still file for a rule it does not ship")
 	}
 
@@ -54,7 +54,7 @@ func TestFileTriageDefectForRuleSkipsShippedRulesInConsumerRepo(t *testing.T) {
 	if !invariants.IsTillrSourceRepo(source) {
 		t.Skip("source-repo fixture not recognized")
 	}
-	if got := newLoop(source).fileTriageDefectForRule(ctx, s, "", "drain-item-fault", "alrt-3", "triage-run-failed:drain-item-fault", "Fix", "words"); got == "" {
+	if got := newLoop(source).fileTriageDefectForRule(ctx, s, "", "drain-item-fault", "alrt-3", "triage-run-failed:drain-item-fault", "Fix", "words for drain-item-fault"); got == "" {
 		t.Fatal("tillr source repo must still file triage defects for core rules")
 	}
 }
