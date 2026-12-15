@@ -30,7 +30,11 @@ type OneRequest struct {
 	// library call because the gate is the caller's choice (§5.9): this face composes the
 	// pipeline a drain composes, and judges nothing itself.
 	Gate []string
-	At   time.Time
+	// ScopeOwns and SharedPaths are the drain's effective [scope] owns and the item's
+	// shared_paths; they reach the landing unchanged (see LandingRequest).
+	ScopeOwns   []string
+	SharedPaths []string
+	At          time.Time
 	// CapNow is the live landing-authorization clock, sampled after gate and lock wait.
 	CapNow func() time.Time
 	// LockPath names another lander's lock file, for the migration; empty takes the
@@ -53,6 +57,9 @@ type OneRequest struct {
 func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing, error) {
 	if req.Branch == "" || req.Trunk == "" || len(req.Gate) == 0 {
 		return Landing{}, Usagef("one needs --branch, --trunk and --gate")
+	}
+	if err := checkScopeGlobs(req.ScopeOwns, req.SharedPaths); err != nil {
+		return Landing{}, err
 	}
 	if _, err := NormalizeKind(req.Kind); err != nil {
 		return Landing{}, err
@@ -82,17 +89,19 @@ func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing
 		return Landing{}, err
 	}
 	return Land(ctx, s, t, LandingRequest{
-		Kind:     req.Kind,
-		ItemID:   item,
-		RunID:    run,
-		BaseRef:  req.Trunk,
-		BaseSHA:  base,
-		HeadSHA:  head,
-		Verdict:  verdict,
-		At:       req.At,
-		CapNow:   req.CapNow,
-		LockPath: req.LockPath,
-		LockWait: req.LockWait,
+		Kind:        req.Kind,
+		ItemID:      item,
+		RunID:       run,
+		BaseRef:     req.Trunk,
+		BaseSHA:     base,
+		HeadSHA:     head,
+		Verdict:     verdict,
+		ScopeOwns:   req.ScopeOwns,
+		SharedPaths: req.SharedPaths,
+		At:          req.At,
+		CapNow:      req.CapNow,
+		LockPath:    req.LockPath,
+		LockWait:    req.LockWait,
 	})
 }
 

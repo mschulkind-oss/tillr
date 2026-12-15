@@ -63,6 +63,7 @@ ReasonAlreadyOnTrunk
 ReasonItemNotLandable
 ReasonReconciliationFault
 ReasonRedCap
+ReasonScopeViolation
 ReasonTrunkRewritten
 ReasonTrunkUncommitted
 ReasonUnchangedTree

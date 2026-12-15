@@ -172,6 +172,12 @@ by hand produces the same row as an unattended one.
   the loop observed later. The drain retains the candidate and its verdict until history
   is restored; ordinary forward movement is reapplied without another gate. Manual
   callers that omit the observation do not claim to detect a loop's lost history.
+- **A candidate that changes a path outside its scope** — when the drain passes `--scope-owns`
+  (the `[scope] owns` globs) and `--shared-path` (the item's `shared_paths`), any changed path that
+  matches neither is refused as `scope-violation` with those paths in place of conflict paths.
+  The check runs before the squash, so an out-of-scope candidate that also conflicts with the
+  trunk is refused as `scope-violation`, not `squash-conflict`, and the trunk does not move. An
+  unscoped landing (no `--scope-owns`) is not checked.
 - **A verdict that does not bind the head's tree and the base sha** — there is no judgment
   about this change to act on.
 - **A candidate whose tree equals its base's tree** — refused as `unchanged-tree` (rather than

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/redcap"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -65,6 +67,10 @@ const (
 	// ReasonRedCap means the candidate overlaps a red-capped trunk check past its
 	// configured landing or time bound and did not already prove that check green.
 	ReasonRedCap = redcap.Reason
+	// ReasonScopeViolation means the candidate changes a path outside the drain's
+	// [scope] owns and the item's shared_paths. The check repeats the pre-gate fence at
+	// landing, so a direct `pass` cannot land what the drain would have refused.
+	ReasonScopeViolation = "scope-violation"
 	// ReasonReconciliationFault means ReconcileSnapshot detected a contradictory tuple
 	// whose blast radius covers this item (or a shared-state global halt).
 	ReasonReconciliationFault = "reconciliation-fault"
@@ -78,6 +84,7 @@ func Reasons() []string {
 		ReasonVerdictError,
 		ReasonTrunkUncommitted,
 		ReasonRedCap,
+		ReasonScopeViolation,
 		ReasonReconciliationFault,
 		ReasonItemNotLandable,
 		ReasonTrunkRewritten,
@@ -223,6 +230,12 @@ type LandingRequest struct {
 	// RunDir is the commit-list directory; empty uses <git-common-dir>/tillr/runs/<run-id>.
 	RunDir  string
 	Verdict Verdict
+	// ScopeOwns is the drain's effective [scope] owns. Empty is an unscoped landing, which
+	// is checked by nothing here; non-empty refuses any changed path outside ScopeOwns and
+	// SharedPaths.
+	ScopeOwns []string
+	// SharedPaths is the item's shared_paths: globs the item may change outside ScopeOwns.
+	SharedPaths []string
 	// At is the clock the landing records and the squash dates its commit with.
 	At time.Time
 	// CapNow samples the minute cap after taking the landing lock. Nil uses the
@@ -778,62 +791,69 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 			return p, err
 		}
 	} else if p.landing.Landed() {
-		req.observation.note("squash")
-		p.squash, err = t.SquashWithMessage(req.BaseSHA, trunkBefore, req.HeadSHA, req.MessageFrom, req.At)
-		if err != nil {
-			return p, err
+		// The candidate's paths are read once: the scope fence decides before any squash or
+		// build work, and the red-cap check reads the same set.
+		candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
+		if cerr != nil {
+			return p, cerr
 		}
-		if p.squash.Empty {
-			p.landing.Result, p.landing.Reason = ResultRefused, ReasonAlreadyOnTrunk
-		} else if p.squash.Conflicted() {
-			p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, p.squash.Conflicts
-		} else if failures, berr := t.buildFailures(req, p.landing.GatedTree, p.squash.Tree); berr != nil {
-			return p, berr
-		} else if len(failures) > 0 {
-			p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
-		} else if p.landing.Landed() {
-			candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
-			if cerr != nil {
-				return p, cerr
+		if offending := scopeEscapes(req, candidateScope); len(offending) > 0 {
+			p.landing.Result, p.landing.Reason = ResultRefused, ReasonScopeViolation
+			p.landing.ConflictPaths = offending
+		} else {
+			req.observation.note("squash")
+			p.squash, err = t.SquashWithMessage(req.BaseSHA, trunkBefore, req.HeadSHA, req.MessageFrom, req.At)
+			if err != nil {
+				return p, err
 			}
-			passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
-			for _, chk := range req.Verdict.Checks {
-				if chk.Result == VerdictPass {
-					passedOnCandidate[chk.CheckID] = true
+			if p.squash.Empty {
+				p.landing.Result, p.landing.Reason = ResultRefused, ReasonAlreadyOnTrunk
+			} else if p.squash.Conflicted() {
+				p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, p.squash.Conflicts
+			} else if failures, berr := t.buildFailures(req, p.landing.GatedTree, p.squash.Tree); berr != nil {
+				return p, berr
+			} else if len(failures) > 0 {
+				p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
+			} else {
+				passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
+				for _, chk := range req.Verdict.Checks {
+					if chk.Result == VerdictPass {
+						passedOnCandidate[chk.CheckID] = true
+					}
 				}
-			}
-			capNow := time.Now()
-			if req.CapNow != nil {
-				capNow = req.CapNow()
-			}
-			hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
-			if rerr != nil {
-				return p, Externalf("red-cap: %v", rerr)
-			}
-			if hold != nil {
-				p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
-				p.landing.RedCap = hold
-				p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
-				if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
+				capNow := time.Now()
+				if req.CapNow != nil {
+					capNow = req.CapNow()
+				}
+				hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
+				if rerr != nil {
+					return p, Externalf("red-cap: %v", rerr)
+				}
+				if hold != nil {
+					p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
+					p.landing.RedCap = hold
+					p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+					if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
+						return p, err
+					}
+					if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
+						return p, err
+					}
+					return p, ctx.Err()
+				}
+				p.landing.LandedTree = p.squash.Tree
+				if p.plan, err = t.PlanOwner(req.BaseRef, req.RunID, trunkBefore, p.squash.Commit); err != nil {
 					return p, err
 				}
-				if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
+				p.landing.Faults = append(p.landing.Faults, p.plan.faults()...)
+				if held := p.plan.Held(); len(held) > 0 {
+					p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkUncommitted
+					p.landing.ConflictPaths = held
+				} else if err := t.PreserveRange(req.RunID, req.BaseSHA, req.HeadSHA, req.RunDir); err != nil {
+					return p, err
+				} else if err := t.MarkLanded(req.RunID, p.squash.Commit); err != nil {
 					return p, err
 				}
-				return p, ctx.Err()
-			}
-			p.landing.LandedTree = p.squash.Tree
-			if p.plan, err = t.PlanOwner(req.BaseRef, req.RunID, trunkBefore, p.squash.Commit); err != nil {
-				return p, err
-			}
-			p.landing.Faults = append(p.landing.Faults, p.plan.faults()...)
-			if held := p.plan.Held(); len(held) > 0 {
-				p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkUncommitted
-				p.landing.ConflictPaths = held
-			} else if err := t.PreserveRange(req.RunID, req.BaseSHA, req.HeadSHA, req.RunDir); err != nil {
-				return p, err
-			} else if err := t.MarkLanded(req.RunID, p.squash.Commit); err != nil {
-				return p, err
 			}
 		}
 	}
@@ -1286,6 +1306,21 @@ func decide(req LandingRequest, tree string) (result, reason string) {
 	}
 }
 
+// scopeEscapes answers the changed paths that fall outside req.ScopeOwns and
+// req.SharedPaths, in the order given. An unscoped request has no owns to escape.
+func scopeEscapes(req LandingRequest, changed []string) []string {
+	if len(req.ScopeOwns) == 0 {
+		return nil
+	}
+	var offending []string
+	for _, path := range changed {
+		if !settings.MatchAnyScopePath(req.ScopeOwns, path) && !settings.MatchAnyScopePath(req.SharedPaths, path) {
+			offending = append(offending, path)
+		}
+	}
+	return offending
+}
+
 // checkLandingRequest refuses a request the landing cannot describe. A landing with no item,
 // no run, no head, no base or no verdict is not a decision about a change: it is a caller
 // mistake, and it is refused before anything is read.
@@ -1306,6 +1341,18 @@ func checkLandingRequest(req LandingRequest) error {
 	}
 	if req.BaseRef == "" {
 		return Usagef("a landing needs a base ref: a landing onto no branch is a landing in the wrong place")
+	}
+	return checkScopeGlobs(req.ScopeOwns, req.SharedPaths)
+}
+
+// checkScopeGlobs refuses a scope glob the scope grammar does not accept, so a landing never
+// runs against a scope it could not have been given. The CLI faces refuse the same globs at
+// parse time; this is the check for callers that reach the library directly.
+func checkScopeGlobs(owns, shared []string) error {
+	for _, glob := range slices.Concat(owns, shared) {
+		if !settings.ValidScopePattern(glob) {
+			return Usagef("%q is not a repo-relative scope glob", glob)
+		}
 	}
 	return nil
 }

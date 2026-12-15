@@ -15,7 +15,9 @@
     "--kind",
     "--now",
     "--lock",
-    "--lock-timeout"
+    "--lock-timeout",
+    "--scope-owns",
+    "--shared-path"
   ],
   "exit_codes": {
     "external": 4,

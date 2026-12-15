@@ -16,6 +16,7 @@ func TestTheRefusalReasonsAreTheRegisteredSet(t *testing.T) {
 		"item-not-landable",
 		"reconciliation-fault",
 		"red-cap",
+		"scope-violation",
 		"trunk-rewritten",
 		"trunk-worktree-uncommitted",
 		"unchanged-tree",

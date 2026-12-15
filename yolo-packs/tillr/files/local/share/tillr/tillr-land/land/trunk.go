@@ -54,18 +54,19 @@ func (t *Trunk) Head(ref string) (string, error) {
 
 // ChangedPaths returns the canonicalized repository-relative paths changed between baseSHA and headSHA.
 func (t *Trunk) ChangedPaths(baseSHA, headSHA string) ([]string, error) {
-	out, err := t.git("diff-tree", "--no-commit-id", "--name-only", "-r", baseSHA, headSHA)
+	// -z writes each path NUL-terminated and unquoted, so a non-ASCII or space-bearing
+	// name arrives intact rather than C-quoted.
+	out, err := t.git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", baseSHA, headSHA)
 	if err != nil {
 		return nil, Externalf("diffing %s..%s in %s: %v", baseSHA, headSHA, t.repo, err)
 	}
 	seen := make(map[string]bool)
 	var paths []string
-	for _, line := range strings.Split(out, "\n") {
-		p := strings.TrimSpace(line)
-		if p == "" {
+	for _, line := range strings.Split(out, "\x00") {
+		if line == "" {
 			continue
 		}
-		p = path.Clean(filepath.ToSlash(p))
+		p := path.Clean(filepath.ToSlash(line))
 		p = strings.TrimPrefix(p, "./")
 		if p == "" || p == "." || seen[p] {
 			continue

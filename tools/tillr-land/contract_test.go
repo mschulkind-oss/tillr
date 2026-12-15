@@ -126,6 +126,7 @@ func TestContractPassFace(t *testing.T) {
 		"--store", "--repo", "--item", "--run", "--base", "--head",
 		"--message-from", "--run-dir", "--observed-trunk", "--base-ref",
 		"--verdict", "--kind", "--now", "--lock", "--lock-timeout",
+		"--scope-owns", "--shared-path",
 	}
 	exe := landBin.Path(t)
 	helpOut, err := exec.Command(exe, "pass", "--help").CombinedOutput()

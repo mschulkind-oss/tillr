@@ -90,6 +90,9 @@ func passFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	lockPath := fs.String("lock", "", "the land lock file; defaults to <git-common-dir>/land.lock")
 	lockWait := fs.Duration("lock-timeout", 0, "how long the landing waits for the land lock; 0 waits until the context ends")
+	var scopeOwns, sharedPaths []string
+	scopeGlobFlag(fs, "scope-owns", "a repo-relative glob the drain's [scope] owns allows (repeatable); a changed path outside owns and shared-path refuses the landing", &scopeOwns)
+	scopeGlobFlag(fs, "shared-path", "a repo-relative glob the item may change outside owns (repeatable)", &sharedPaths)
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
@@ -136,6 +139,7 @@ func passFace(args []string) int {
 		Verdict: verdict, At: at, LockPath: *lockPath, LockWait: *lockWait,
 		MessageFrom: *messageFrom, RunDir: *runDir, ObservedTrunk: *observed,
 		ObserveLock: os.Getenv("TILLR_LAND_OBSERVE") == "1",
+		ScopeOwns:   scopeOwns, SharedPaths: sharedPaths,
 	}
 	landed, err := land.Land(ctx, s, trunk, req)
 	if err != nil {
@@ -160,6 +164,9 @@ func oneFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	lockPath := fs.String("lock", "", "the land lock file; defaults to <git-common-dir>/land.lock")
 	lockWait := fs.Duration("lock-timeout", 0, "how long the landing waits for the land lock; 0 waits until the context ends")
+	var scopeOwns, sharedPaths []string
+	scopeGlobFlag(fs, "scope-owns", "a repo-relative glob the drain's [scope] owns allows (repeatable); a changed path outside owns and shared-path refuses the landing", &scopeOwns)
+	scopeGlobFlag(fs, "shared-path", "a repo-relative glob the item may change outside owns (repeatable)", &sharedPaths)
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
@@ -192,12 +199,26 @@ func oneFace(args []string) int {
 	req := land.OneRequest{
 		Kind: *kind, Branch: *branch, Trunk: resolvedTrunk, Run: *run, Item: *item,
 		Gate: strings.Fields(*gate), At: at, LockPath: *lockPath, LockWait: *lockWait,
+		ScopeOwns: scopeOwns, SharedPaths: sharedPaths,
 	}
 	landed, err := land.One(ctx, s, trunk, req)
 	if err != nil {
 		return fail(err)
 	}
 	return reportLanding(landed, at)
+}
+
+// scopeGlobFlag registers a repeatable --name flag collecting repo-relative globs into globs.
+// A glob settings would refuse (leading /, leading ./, a .. segment, empty) fails the usage
+// exit here, so a landing never runs against a scope it could not have been given.
+func scopeGlobFlag(fs *flag.FlagSet, name, usage string, globs *[]string) {
+	fs.Func(name, usage, func(glob string) error {
+		if !settings.ValidScopePattern(glob) {
+			return land.Usagef("--%s %q is not a repo-relative glob", name, glob)
+		}
+		*globs = append(*globs, glob)
+		return nil
+	})
 }
 
 // reportLanding prints the record and answers the face's code: 0 for a landing, 1 for a
