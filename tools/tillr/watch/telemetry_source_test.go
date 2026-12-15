@@ -96,6 +96,52 @@ VALUES (?, 'drain.loop-pass', 'session', 'sess-1', 'sess-1', '{"session_id":"ses
 	}
 }
 
+func TestTillrStoreSourceReadsSlice1TelemetryDBWithoutCompatColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.db")
+	s, err := store.Open(ctx, statePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	telDB, err := sql.Open("sqlite", filepath.Join(dir, "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = telDB.ExecContext(ctx, `CREATE TABLE telemetry_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  subject_key TEXT NOT NULL DEFAULT '',
+  ts_ms INTEGER NOT NULL,
+  value REAL NOT NULL,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO telemetry_samples (ts_ms, kind, subject_key, value, payload)
+VALUES (?, 'drain.loop-pass', 'sess-slice1', 12, '{"session_id":"sess-slice1","wall_ms":12}')`, base.UnixMilli())
+	if err != nil {
+		_ = telDB.Close()
+		t.Fatal(err)
+	}
+	if err := telDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	src := NewTillrStoreSource(s)
+	src.Clock = func() time.Time { return base.Add(time.Minute) }
+	obs, _, _, err := src.ReadWindow(ctx, base.Add(-time.Minute).UnixMilli(), []string{"drain.loop-pass"})
+	if err != nil {
+		t.Fatalf("ReadWindow Slice-1 telemetry.db: %v", err)
+	}
+	if len(obs) != 1 || obs[0].TS != base.UnixMilli() || obs[0].Lookup("session_id") != "sess-slice1" {
+		t.Fatalf("ReadWindow Slice-1 got %+v, want one observation", obs)
+	}
+}
+
 func TestTillrStoreSourceMergesSiblingTelemetryDBRelativePath(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -143,5 +189,20 @@ VALUES (?, 'drain.loop-pass', 'session', 'sess-rel', 'sess-rel', '{"session_id":
 	}
 	if len(obs) != 1 || obs[0].Kind != "drain.loop-pass" || obs[0].Lookup("object_id") != "sess-rel" {
 		t.Fatalf("ReadWindow with relative store path got %+v, want 1 drain.loop-pass for sess-rel", obs)
+	}
+}
+
+func TestIsTelemetryKindRoutesMigratedHousekeepingKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"drain.capacity", "drain.slot-idle", "drain.slot-idle-cleared", "drain.store-busy", "drain.cgroup-pids", "drain.read-face-timing"} {
+		if !isTelemetryKind(kind) {
+			t.Fatalf("isTelemetryKind(%q) = false, want true (telemetry.db writer)", kind)
+		}
+	}
+	// Domain-state kinds stay on state.db until their readers migrate.
+	for _, kind := range []string{"drain.heavy-progress", "drain.backend-probe", "drain.ci-probe-error"} {
+		if isTelemetryKind(kind) {
+			t.Fatalf("isTelemetryKind(%q) = true, want false (domain state stays in state.db)", kind)
+		}
 	}
 }

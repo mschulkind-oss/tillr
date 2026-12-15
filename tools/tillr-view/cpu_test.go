@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 func seedCPUStore(t *testing.T, h *serveHarness) {
@@ -63,6 +65,29 @@ func TestPerformanceCPURangeAndAggregation(t *testing.T) {
 	total := data["lanes_total"].(map[string]any)
 	if total["total_ms"] != float64(2500) {
 		t.Fatalf("lanes_total = %+v", total)
+	}
+}
+
+func TestPerformanceCPUReadsLaneSamplesFromTelemetryDB(t *testing.T) {
+	h := newServeHarness(t)
+	seedCPUStore(t, h)
+	at := time.Date(2026, 12, 3, 12, 30, 0, 0, time.UTC)
+	db, err := telemetry.Open(context.Background(), filepath.Join(filepath.Dir(h.store), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.Append(context.Background(), db, []telemetry.Sample{{Kind: "drain.lane-cpu", TSMillis: at.UnixMilli(), Value: 700, Payload: `{"lane_id":"lane-live","category":"agent","cpu_time_ms":700}`}}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	data := performanceData(t, h, "/api/v1/perf/cpu?from_ms="+strconv.FormatInt(at.Add(-time.Hour).UnixMilli(), 10)+"&to_ms="+strconv.FormatInt(at.Add(time.Hour).UnixMilli(), 10))
+	lanes := data["lanes"].([]any)
+	if len(lanes) != 1 || lanes[0].(map[string]any)["lane_id"] != "lane-live" || lanes[0].(map[string]any)["agent_ms"] != float64(700) {
+		t.Fatalf("telemetry lanes = %+v", lanes)
 	}
 }
 

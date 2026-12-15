@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 // GateCPUSummary compares load-invariant CPU time spent on pre-gates vs. post-gates.
@@ -141,6 +144,18 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 	}
 
 	byLane := map[string]*LaneCPUSummaryRow{}
+	telemetrySince := time.UnixMilli(0)
+	if sinceMS != nil {
+		telemetrySince = time.UnixMilli(*sinceMS)
+	}
+	var laneCPUSamples []telemetry.Sample
+	if storePath != "" {
+		var err error
+		laneCPUSamples, err = telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(storePath), "telemetry.db"), telemetrySince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "drain.lane-cpu")
+		if err != nil {
+			return report, err
+		}
+	}
 	var (
 		preGateLaneMS    int64
 		preGateLaneRuns  int
@@ -219,6 +234,9 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 					usedStore = true
 				}
 			case "drain.lane-cpu":
+				if len(laneCPUSamples) > 0 {
+					continue
+				}
 				var fact laneCPUFactRecord
 				if json.Unmarshal([]byte(raw), &fact) != nil {
 					continue
@@ -239,6 +257,24 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 		}
 		if err := rows.Err(); err != nil {
 			return report, err
+		}
+		for _, sample := range laneCPUSamples {
+			var fact laneCPUFactRecord
+			if json.Unmarshal([]byte(sample.Payload), &fact) != nil {
+				continue
+			}
+			if allowedRuns != nil && fact.RunID != "" && !allowedRuns[fact.RunID] {
+				continue
+			}
+			addLaneCPUFact(byLane, fact)
+			if fact.Category == "pre-gate" {
+				preGateLaneMS += fact.CPUTimeMS
+				preGateLaneRuns++
+			} else if fact.Category == "post-gate" {
+				postGateLaneMS += fact.CPUTimeMS
+				postGateLaneRuns++
+			}
+			usedStore = true
 		}
 		if usedStore {
 			report.Sources = append(report.Sources, "store")

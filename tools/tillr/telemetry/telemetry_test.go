@@ -53,6 +53,144 @@ func TestReduceEmptyInputIsZero(t *testing.T) {
 	}
 }
 
+func TestOpenMigratesLegacyTelemetrySamples(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), ".tillr", "telemetry.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`CREATE TABLE telemetry_samples (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  object_type TEXT NOT NULL DEFAULT '',
+  object_id TEXT NOT NULL DEFAULT '',
+  subject_key TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX idx_telemetry_samples_kind_subject_ts ON telemetry_samples(kind, subject_key, ts);
+INSERT INTO telemetry_samples(seq, ts, kind, object_type, object_id, subject_key, payload)
+VALUES (7, 1700000000123, 'drain.capacity', 'pass', 'pass-7', 'drain-loop', '{"lane_cap":2}')`)
+	if err != nil {
+		_ = legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open legacy telemetry.db: %v", err)
+	}
+	defer db.Close()
+	var id, tsMS, seq, ts, value, isError int64
+	var kind, objectType, objectID, subjectKey, payload string
+	if err := db.QueryRowContext(ctx, `SELECT id, ts_ms, seq, ts, value, is_error, kind, object_type, object_id, subject_key, payload FROM telemetry_samples`).Scan(
+		&id, &tsMS, &seq, &ts, &value, &isError, &kind, &objectType, &objectID, &subjectKey, &payload,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if id != 7 || seq != 7 || tsMS != 1700000000123 || ts != 1700000000123 || value != 0 || isError != 0 || kind != "drain.capacity" || objectType != "pass" || objectID != "pass-7" || subjectKey != "drain-loop" || payload != `{"lane_cap":2}` {
+		t.Fatalf("migrated legacy row = (%d, %d, %d, %d, %d, %d, %q, %q, %q, %q, %q)", id, tsMS, seq, ts, value, isError, kind, objectType, objectID, subjectKey, payload)
+	}
+}
+
+func TestReadTelemetryWindowReadsUnmigratedLegacySchema(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "telemetry.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`CREATE TABLE telemetry_samples (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  object_type TEXT NOT NULL DEFAULT '',
+  object_id TEXT NOT NULL DEFAULT '',
+  subject_key TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO telemetry_samples (ts, kind, subject_key, payload)
+VALUES (1700000000123, 'drain.capacity', 'drain-loop', '{"lane_cap":2}')`)
+	if err != nil {
+		_ = legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ReadTelemetryWindow(ctx, path, time.UnixMilli(1700000000000), time.UnixMilli(1700000001000), "drain.capacity")
+	if err != nil {
+		t.Fatalf("ReadTelemetryWindow: %v", err)
+	}
+	if len(got) != 1 || got[0].Kind != "drain.capacity" || got[0].SubjectKey != "drain-loop" || got[0].TSMillis != 1700000000123 || got[0].Value != 0 || got[0].IsError || got[0].Payload != `{"lane_cap":2}` {
+		t.Fatalf("legacy window = %+v, want one read-only legacy sample", got)
+	}
+}
+
+func TestReadTelemetryWindowMissingTableIsEmpty(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "telemetry.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadTelemetryWindow(ctx, path, time.UnixMilli(0), time.UnixMilli(1))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("ReadTelemetryWindow missing table = (%+v, %v), want empty", got, err)
+	}
+}
+
+func TestOpenAddsSlice1CompatibilityColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "telemetry.db")
+	slice1, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = slice1.Exec(`CREATE TABLE telemetry_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  subject_key TEXT NOT NULL DEFAULT '',
+  ts_ms INTEGER NOT NULL,
+  value REAL NOT NULL,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL DEFAULT '{}'
+)`)
+	if err != nil {
+		_ = slice1.Close()
+		t.Fatal(err)
+	}
+	if err := slice1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open Slice-1 telemetry.db: %v", err)
+	}
+	defer db.Close()
+	for _, column := range []string{"seq", "ts", "object_type", "object_id"} {
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('telemetry_samples') WHERE name=?`, column).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("compatibility column %s = (%d, %v), want present", column, n, err)
+		}
+	}
+}
+
 func TestOpenCreatesSchemaIdempotently(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

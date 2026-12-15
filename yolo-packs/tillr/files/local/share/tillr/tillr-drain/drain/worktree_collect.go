@@ -1874,10 +1874,13 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err != nil {
 				return err
 			}
-			return l.appendBusyWrites(tx, pendingBusy)
+			return nil
 		})
 		if err != nil && len(pendingBusy) > 0 {
 			l.restoreBusyWrites(pendingBusy)
+		}
+		if err == nil && len(pendingBusy) > 0 {
+			l.appendBusyTelemetry(ctx, pendingBusy)
 		}
 		if err == nil && ev.ReapedSingle != nil {
 			reapedSingle = *ev.ReapedSingle

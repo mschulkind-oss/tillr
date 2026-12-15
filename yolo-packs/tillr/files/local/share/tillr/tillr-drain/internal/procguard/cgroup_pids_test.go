@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -28,38 +29,27 @@ type recordedCgroupPidsEvent struct {
 
 func readCgroupPidsEvents(t *testing.T, storePath string) []recordedCgroupPidsEvent {
 	t.Helper()
-	s, err := store.OpenRead(context.Background(), storePath)
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-
-	var out []recordedCgroupPidsEvent
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind, object_type, COALESCE(object_id, ''), ts, payload FROM events WHERE kind = ? ORDER BY seq`, CgroupPidsKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev recordedCgroupPidsEvent
-			var payload []byte
-			if err := rows.Scan(&ev.Kind, &ev.ObjectType, &ev.ObjectID, &ev.AtMS, &payload); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(payload, &ev.Fact); err != nil {
-				return err
-			}
-			dec := json.NewDecoder(strings.NewReader(string(payload)))
-			dec.UseNumber()
-			if err := dec.Decode(&ev.Raw); err != nil {
-				return err
-			}
-			out = append(out, ev)
-		}
-		return rows.Err()
-	}); err != nil {
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), CgroupPidsKind)
+	if err != nil {
 		t.Fatal(err)
+	}
+	out := make([]recordedCgroupPidsEvent, 0, len(samples))
+	for _, sample := range samples {
+		ev := recordedCgroupPidsEvent{Kind: sample.Kind, ObjectType: sample.ObjectType, ObjectID: sample.ObjectID, AtMS: sample.TS}
+		if err := json.Unmarshal(sample.Payload, &ev.Fact); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(strings.NewReader(string(sample.Payload)))
+		dec.UseNumber()
+		if err := dec.Decode(&ev.Raw); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev)
 	}
 	return out
 }
@@ -234,5 +224,19 @@ func TestCgroupPidsCadenceAndDeltaRecording(t *testing.T) {
 		ev1.Fact.PidsPeak != 17000 || ev1.Fact.ForkFailuresMax != 11 ||
 		ev1.Fact.ForkFailuresMaxDelta != 4 {
 		t.Fatalf("unexpected 1m spike fact: %+v", ev1.Fact)
+	}
+	state, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	var stateCount int
+	if err := state.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=?`, CgroupPidsKind).Scan(&stateCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stateCount != 0 {
+		t.Fatalf("state.db contains %d cgroup telemetry events, want 0", stateCount)
 	}
 }

@@ -3,6 +3,7 @@ package telemetrydb
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 const (
@@ -27,6 +30,9 @@ const (
 
 	// DefaultBusyTimeout is the default SQLite busy_timeout for telemetry.db.
 	DefaultBusyTimeout = 5 * time.Second
+
+	// RawRetentionWindow is the Tier-2 raw sample retention contract.
+	RawRetentionWindow = 24 * time.Hour
 
 	// DefaultPruneEvery is the number of appends between automatic prune passes.
 	DefaultPruneEvery = 100
@@ -139,6 +145,36 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_samples_ts
 	ON telemetry_samples (ts);
 `
 
+func sampleValue(kind string, payload []byte) (float64, bool) {
+	var fields map[string]any
+	if json.Unmarshal(payload, &fields) != nil {
+		return 0, false
+	}
+	keys := []string{"value", "cpu_percent", "max_cpu_percent", "wall_ms", "cpu_time_ms", "write_bytes", "bytes", "count"}
+	switch kind {
+	case "drain.read-face-timing":
+		keys = []string{"wall_ms"}
+	case "drain.lane-cpu":
+		keys = []string{"cpu_time_ms"}
+	case "drain.loop-pass":
+		keys = []string{"wall_ms"}
+	case "drain.process-cpu":
+		keys = []string{"max_cpu_percent"}
+	}
+	value := float64(0)
+	for _, key := range keys {
+		if n, ok := fields[key].(float64); ok {
+			value = n
+			break
+		}
+	}
+	failed := fields["timed_out"] == true
+	if code, ok := fields["exit_code"].(float64); ok && code != 0 {
+		failed = true
+	}
+	return value, failed
+}
+
 func sqliteDSN(path string, readOnly bool, busyTimeout time.Duration) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -180,35 +216,13 @@ func Open(ctx context.Context, path string, opts ...Option) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("telemetrydb: creating directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", sqliteDSN(path, false, cfg.busyTimeout))
+	db, err := telemetry.Open(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("telemetrydb: opening %s: %w", path, err)
+		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_telemetry_samples_legacy_seq ON telemetry_samples(seq)`); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: pinging %s: %w", path, err)
-	}
-	var mode string
-	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode = WAL`).Scan(&mode); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: selecting WAL for %s: %w", path, err)
-	}
-	if !strings.EqualFold(mode, "wal") {
-		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: selecting WAL for %s: got %q", path, mode)
-	}
-	if _, err := db.ExecContext(ctx, `PRAGMA synchronous = NORMAL`); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: setting synchronous=NORMAL for %s: %w", path, err)
-	}
-	if _, err := db.ExecContext(ctx, fmt.Sprintf(`PRAGMA busy_timeout = %d`, cfg.busyTimeout.Milliseconds())); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: setting busy_timeout for %s: %w", path, err)
-	}
-	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("telemetrydb: migrating %s: %w", path, err)
+		return nil, err
 	}
 	return &DB{db: db, path: path, cfg: cfg}, nil
 }
@@ -251,11 +265,17 @@ func (d *DB) Append(ctx context.Context, s Sample) (int64, error) {
 	}
 
 	d.writeMu.Lock()
-	res, err := d.db.ExecContext(ctx,
-		`INSERT INTO telemetry_samples (ts, kind, object_type, object_id, subject_key, payload) VALUES (?, ?, ?, ?, ?, ?)`,
-		ts, s.Kind, s.ObjectType, s.ObjectID, subjectKey, payload,
+	defer d.writeMu.Unlock()
+	value, isError := sampleValue(s.Kind, []byte(payload))
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("telemetrydb: begin append %s: %w", s.Kind, err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO telemetry_samples (kind, subject_key, ts_ms, value, is_error, payload, ts, object_type, object_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.Kind, subjectKey, ts, value, isError, payload, ts, s.ObjectType, s.ObjectID,
 	)
-	d.writeMu.Unlock()
 	if err != nil {
 		return 0, fmt.Errorf("telemetrydb: appending %s: %w", s.Kind, err)
 	}
@@ -263,9 +283,11 @@ func (d *DB) Append(ctx context.Context, s Sample) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("telemetrydb: reading seq for %s: %w", s.Kind, err)
 	}
-
-	if d.cfg.pruneEvery > 0 && seq%int64(d.cfg.pruneEvery) == 0 {
-		_, _ = d.Prune(ctx, time.UnixMilli(ts).UTC())
+	if _, err := tx.ExecContext(ctx, `UPDATE telemetry_samples SET seq=? WHERE id=?`, seq, seq); err != nil {
+		return 0, fmt.Errorf("telemetrydb: assigning seq for %s: %w", s.Kind, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("telemetrydb: commit append %s: %w", s.Kind, err)
 	}
 	return seq, nil
 }
@@ -281,32 +303,12 @@ func (d *DB) Prune(ctx context.Context, now time.Time) (int64, error) {
 	}
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
-
-	var deleted int64
-	if d.cfg.maxAge > 0 {
-		cutoffMS := now.Add(-d.cfg.maxAge).UnixMilli()
-		res, err := d.db.ExecContext(ctx, `DELETE FROM telemetry_samples WHERE ts < ?`, cutoffMS)
-		if err != nil {
-			return deleted, fmt.Errorf("telemetrydb: pruning by age: %w", err)
-		}
-		if n, err := res.RowsAffected(); err == nil {
-			deleted += n
-		}
+	retention := telemetry.RetentionWindows{Raw: RawRetentionWindow, Rollup5m: 14 * 24 * time.Hour, Rollup1h: 90 * 24 * time.Hour}
+	result, err := telemetry.Compact(ctx, d.db, now, retention)
+	if err != nil {
+		return 0, fmt.Errorf("telemetrydb: rollup before prune: %w", err)
 	}
-	if d.cfg.maxRows > 0 {
-		offset := d.cfg.maxRows - 1
-		res, err := d.db.ExecContext(ctx,
-			`DELETE FROM telemetry_samples WHERE seq < COALESCE((SELECT seq FROM telemetry_samples ORDER BY seq DESC LIMIT 1 OFFSET ?), 0)`,
-			offset,
-		)
-		if err != nil {
-			return deleted, fmt.Errorf("telemetrydb: pruning by row cap: %w", err)
-		}
-		if n, err := res.RowsAffected(); err == nil {
-			deleted += n
-		}
-	}
-	return deleted, nil
+	return result.PrunedRaw + result.Pruned5m + result.Pruned1h, nil
 }
 
 // AppendSample opens the sibling telemetry.db for stateDBPath, appends s, and
@@ -321,6 +323,9 @@ func AppendSample(ctx context.Context, stateDBPath string, s Sample, opts ...Opt
 		return 0, err
 	}
 	seq, err := db.Append(ctx, s)
+	if err == nil {
+		telemetry.NotifyAppend(ctx, db.db)
+	}
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
 	}
@@ -331,8 +336,9 @@ func AppendSample(ctx context.Context, stateDBPath string, s Sample, opts ...Opt
 // When telemetry.db does not exist on disk, Reader returns empty results
 // without creating any files.
 type Reader struct {
-	db   *sql.DB
-	path string
+	db         *sql.DB
+	path       string
+	legacyKeys bool
 }
 
 // OpenRead opens telemetry.db in read-only mode (PRAGMA query_only = ON).
@@ -366,7 +372,12 @@ func OpenRead(ctx context.Context, path string, opts ...Option) (*Reader, error)
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetrydb: expected query_only=1 for %s, got %d", path, queryOnly)
 	}
-	return &Reader{db: db, path: path}, nil
+	var mainColumns int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('telemetry_samples') WHERE name IN ('id', 'ts_ms')`).Scan(&mainColumns); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetrydb: inspecting telemetry_samples in %s: %w", path, err)
+	}
+	return &Reader{db: db, path: path, legacyKeys: mainColumns != 2}, nil
 }
 
 // Close closes the underlying read-only SQLite handle.
@@ -381,13 +392,21 @@ func isMissingTableErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table: telemetry_samples")
 }
 
+func (r *Reader) sampleColumns() (seqColumn, tsColumn string) {
+	if r.legacyKeys {
+		return "seq", "ts"
+	}
+	return "COALESCE(NULLIF(seq, 0), id)", "COALESCE(NULLIF(ts, 0), ts_ms)"
+}
+
 // ReadByKind returns all samples of kind ordered by ascending seq.
 func (r *Reader) ReadByKind(ctx context.Context, kind string) ([]Sample, error) {
 	if r == nil || r.db == nil {
 		return nil, nil
 	}
+	seqColumn, tsColumn := r.sampleColumns()
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT seq, ts, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY seq ASC`,
+		`SELECT `+seqColumn+`, `+tsColumn+`, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` ASC`,
 		kind,
 	)
 	if err != nil {
@@ -406,15 +425,16 @@ func (r *Reader) ReadWindow(ctx context.Context, sinceMS, untilMS int64, kinds .
 	if r == nil || r.db == nil {
 		return nil, nil
 	}
+	seqColumn, tsColumn := r.sampleColumns()
 	var (
 		query string
 		args  []any
 	)
 	if len(kinds) == 0 {
-		query = `SELECT seq, ts, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ts >= ? AND ts <= ? ORDER BY seq ASC`
+		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? ORDER BY ` + seqColumn + ` ASC`
 		args = []any{sinceMS, untilMS}
 	} else {
-		query = `SELECT seq, ts, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ts >= ? AND ts <= ? AND kind IN (?` + strings.Repeat(",?", len(kinds)-1) + `) ORDER BY seq ASC`
+		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? AND kind IN (?` + strings.Repeat(",?", len(kinds)-1) + `) ORDER BY ` + seqColumn + ` ASC`
 		args = make([]any, 0, 2+len(kinds))
 		args = append(args, sinceMS, untilMS)
 		for _, k := range kinds {
@@ -430,6 +450,30 @@ func (r *Reader) ReadWindow(ctx context.Context, sinceMS, untilMS int64, kinds .
 	}
 	defer rows.Close()
 	return scanSamples(rows)
+}
+
+// Latest returns the newest sample of kind by seq. The bool is false when no sample of kind exists.
+func (r *Reader) Latest(ctx context.Context, kind string) (Sample, bool, error) {
+	if r == nil || r.db == nil {
+		return Sample{}, false, nil
+	}
+	seqColumn, tsColumn := r.sampleColumns()
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+seqColumn+`, `+tsColumn+`, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` DESC LIMIT 1`,
+		kind,
+	)
+	if err != nil {
+		if isMissingTableErr(err) {
+			return Sample{}, false, nil
+		}
+		return Sample{}, false, fmt.Errorf("telemetrydb: querying latest kind %s: %w", kind, err)
+	}
+	defer rows.Close()
+	samples, err := scanSamples(rows)
+	if err != nil || len(samples) == 0 {
+		return Sample{}, false, err
+	}
+	return samples[0], true, nil
 }
 
 // Count returns the number of samples matching kind, or all samples when kind is empty.

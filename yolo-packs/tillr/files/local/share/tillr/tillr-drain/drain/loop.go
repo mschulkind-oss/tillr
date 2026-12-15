@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
+	"github.com/mschulkind-oss/tillr-drain/internal/upkeep"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/spend"
@@ -510,6 +511,7 @@ type LoopResult struct {
 type loopTelemetryTrackers struct {
 	asyncProcessCPUTracker
 	systemCPU systemCPUTracker
+	upkeep    *upkeep.Telemetry
 }
 
 // restartObservers exposes restart decisions to tests without running a second pass.

@@ -331,7 +331,7 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 		if err := populateAuthorityQueue(r, now, &brief.AuthorityQueue); err != nil {
 			return err
 		}
-		if err := populateWastedWork1H(r, now, &brief.WastedWork1H); err != nil {
+		if err := populateWastedWork1H(r, storePath, now, &brief.WastedWork1H); err != nil {
 			return err
 		}
 		hasAlertsTable, _ = briefTableExists(r, "alert_episodes")

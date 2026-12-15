@@ -2,16 +2,14 @@ package capacity
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 // EventKind is the store event kind for per-pass slot capacity attribution.
@@ -165,27 +163,32 @@ func Equal(a, b Summary) bool {
 	return true
 }
 
-// ReadLast reads the most recent drain.capacity event payload from r.
-func ReadLast(r *store.Reader) (Summary, bool, error) {
-	var raw string
-	err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, EventKind).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+// ReadLast reads the most recent drain.capacity sample from the telemetry.db
+// beside storePath. A missing telemetry.db reads as no prior sample.
+func ReadLast(ctx context.Context, storePath string) (Summary, bool, error) {
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		return Summary{}, false, fmt.Errorf("opening telemetry for %s: %w", EventKind, err)
+	}
+	defer r.Close()
+	sample, ok, err := r.Latest(ctx, EventKind)
+	if err != nil {
+		return Summary{}, false, fmt.Errorf("reading last %s sample: %w", EventKind, err)
+	}
+	if !ok {
 		return Summary{}, false, nil
 	}
-	if err != nil {
-		return Summary{}, false, fmt.Errorf("reading last %s event: %w", EventKind, err)
-	}
 	var s Summary
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return Summary{}, false, fmt.Errorf("decoding last %s event: %w", EventKind, err)
+	if err := json.Unmarshal(sample.Payload, &s); err != nil {
+		return Summary{}, false, fmt.Errorf("decoding last %s sample: %w", EventKind, err)
 	}
 	return s, true, nil
 }
 
-// RecordIfChangedTx appends a drain.capacity event inside tx only when summary
-// differs from the last recorded drain.capacity event.
-func RecordIfChangedTx(tx *store.Tx, summary Summary, at time.Time) (bool, error) {
-	last, ok, err := ReadLast(tx.Reader())
+// RecordIfChanged appends a drain.capacity sample to telemetry.db beside storePath
+// only when summary differs from the last recorded sample. It never writes state.db.
+func RecordIfChanged(ctx context.Context, storePath string, summary Summary, at time.Time) (bool, error) {
+	last, ok, err := ReadLast(ctx, storePath)
 	if err != nil {
 		return false, err
 	}
@@ -197,52 +200,15 @@ func RecordIfChangedTx(tx *store.Tx, summary Summary, at time.Time) (bool, error
 		return false, fmt.Errorf("encoding %s payload: %w", EventKind, err)
 	}
 	subject := "drain"
-	if _, err := tx.Append(event.Event{
+	if _, err := telemetrydb.AppendSample(ctx, storePath, telemetrydb.Sample{
+		TS:         at.UTC().UnixMilli(),
 		Kind:       EventKind,
 		ObjectType: "drain",
-		ObjectID:   &subject,
-		At:         at.UTC(),
+		ObjectID:   subject,
+		SubjectKey: subject,
 		Payload:    raw,
 	}); err != nil {
-		return false, fmt.Errorf("appending %s event: %w", EventKind, err)
+		return false, fmt.Errorf("appending %s sample: %w", EventKind, err)
 	}
 	return true, nil
-}
-
-// RecordIfChanged opens storePath, checks if summary differs from the last
-// recorded drain.capacity event (reading first without a write lock), and
-// appends a new event only on change.
-func RecordIfChanged(ctx context.Context, storePath string, summary Summary, at time.Time) (bool, error) {
-	rs, err := store.OpenRead(ctx, storePath)
-	if err == nil {
-		var unchanged bool
-		rerr := rs.ReadTx(ctx, func(r *store.Reader) error {
-			last, ok, err := ReadLast(r)
-			if err != nil {
-				return err
-			}
-			unchanged = ok && Equal(last, summary)
-			return nil
-		})
-		rs.Close()
-		if rerr == nil && unchanged {
-			return false, nil
-		}
-	}
-
-	s, err := store.Open(ctx, storePath, true)
-	if err != nil {
-		return false, fmt.Errorf("opening store for %s: %w", EventKind, err)
-	}
-	defer s.Close()
-
-	var recorded bool
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		var err error
-		recorded, err = RecordIfChangedTx(tx, summary, at)
-		return err
-	}); err != nil {
-		return false, err
-	}
-	return recorded, nil
 }

@@ -2,14 +2,12 @@ package storelog
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -45,9 +43,11 @@ type SlotIdleClearedFact struct {
 	SlotLimit   int    `json:"slot_limit"`
 }
 
-// RecordSlotIdle records a drain.slot-idle or drain.slot-idle-cleared transition event
-// when the state changes from the latest slot-idle event in the store.
-func RecordSlotIdle(ctx context.Context, storePath, sessionID string, initialized bool, opts []store.OpenOption, idle bool, fact SlotIdleFact, at time.Time) (bool, error) {
+// RecordSlotIdle records a drain.slot-idle or drain.slot-idle-cleared transition sample
+// in telemetry.db when the state changes from the latest slot-idle sample. It never
+// writes state.db, so it takes no state.db write lock. The loop is the only writer of
+// these kinds, so the read-then-append transition check needs no cross-process lock.
+func RecordSlotIdle(ctx context.Context, storePath, sessionID string, idle bool, fact SlotIdleFact, at time.Time) (bool, error) {
 	if storePath == "" {
 		return false, nil
 	}
@@ -58,56 +58,69 @@ func RecordSlotIdle(ctx context.Context, storePath, sessionID string, initialize
 	if fact.SessionID == "" {
 		fact.SessionID = id
 	}
-	s, err := store.Open(ctx, storePath, !initialized, opts...)
+	lastKind, err := latestSlotIdleKind(ctx, storePath)
 	if err != nil {
 		return false, err
 	}
-	defer s.Close()
+	currentlyIdle := lastKind == SlotIdleKind
+	if idle == currentlyIdle {
+		return false, nil
+	}
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	var wrote bool
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		var lastKind string
-		err := tx.QueryRow(`SELECT kind FROM events WHERE kind IN (?, ?) ORDER BY seq DESC LIMIT 1`, SlotIdleKind, SlotIdleClearedKind).Scan(&lastKind)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		currentlyIdle := lastKind == SlotIdleKind
-		if idle == currentlyIdle {
-			return nil
-		}
-		var (
-			kind string
-			body []byte
-		)
-		if idle {
-			kind = SlotIdleKind
-			body, err = json.Marshal(fact)
-		} else {
-			kind = SlotIdleClearedKind
-			body, err = json.Marshal(SlotIdleClearedFact{
-				SessionID:   fact.SessionID,
-				FreeSlots:   fact.FreeSlots,
-				ActiveSlots: fact.ActiveSlots,
-				SlotLimit:   fact.SlotLimit,
-			})
-		}
+	var (
+		kind string
+		body []byte
+	)
+	if idle {
+		kind = SlotIdleKind
+		body, err = json.Marshal(fact)
+	} else {
+		kind = SlotIdleClearedKind
+		body, err = json.Marshal(SlotIdleClearedFact{
+			SessionID:   fact.SessionID,
+			FreeSlots:   fact.FreeSlots,
+			ActiveSlots: fact.ActiveSlots,
+			SlotLimit:   fact.SlotLimit,
+		})
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := telemetrydb.AppendSample(ctx, storePath, telemetrydb.Sample{
+		TS:         at.UTC().UnixMilli(),
+		Kind:       kind,
+		ObjectType: "session",
+		ObjectID:   id,
+		SubjectKey: id,
+		Payload:    body,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// latestSlotIdleKind returns the kind of the newest slot-idle or slot-idle-cleared
+// sample, or "" when neither exists. A missing telemetry.db has no prior sample.
+func latestSlotIdleKind(ctx context.Context, storePath string) (string, error) {
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	var (
+		lastKind string
+		lastSeq  int64 = -1
+	)
+	for _, kind := range []string{SlotIdleKind, SlotIdleClearedKind} {
+		sample, ok, err := r.Latest(ctx, kind)
 		if err != nil {
-			return err
+			return "", err
 		}
-		tx.SuppressNotify()
-		if _, err := tx.Append(event.Event{
-			Kind:       kind,
-			ObjectType: "session",
-			ObjectID:   &id,
-			Payload:    body,
-			At:         at.UTC(),
-		}); err != nil {
-			return err
+		if ok && sample.Seq > lastSeq {
+			lastKind, lastSeq = kind, sample.Seq
 		}
-		wrote = true
-		return nil
-	})
-	return wrote, err
+	}
+	return lastKind, nil
 }

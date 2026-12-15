@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -101,7 +102,19 @@ func TestLoopRecordsPerLaneCPUByActivityCategory(t *testing.T) {
 		t.Fatalf("unexpected land fact in lane.cpu.jsonl: %+v", traceSteps["land"])
 	}
 
-	// 3. Store events contain drain.lane-cpu records and ReadLaneCPUSummary aggregates them.
+	// 3. telemetry.db contains drain.lane-cpu records and ReadLaneCPUSummary aggregates them.
+	telemetryReader, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(f.store))
+	if err != nil {
+		t.Fatalf("open telemetry reader: %v", err)
+	}
+	telemetryCount, err := telemetryReader.Count(ctx, drain.LaneCPUKind)
+	if closeErr := telemetryReader.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil || telemetryCount == 0 {
+		t.Fatalf("telemetry drain.lane-cpu rows = %d, err %v; want rows", telemetryCount, err)
+	}
+
 	rs, err := store.OpenRead(ctx, f.store)
 	if err != nil {
 		t.Fatalf("open read store: %v", err)
@@ -110,6 +123,13 @@ func TestLoopRecordsPerLaneCPUByActivityCategory(t *testing.T) {
 
 	var summaries []drain.LaneCPUSummary
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+		var stateEvents int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, drain.LaneCPUKind).Scan(&stateEvents); err != nil {
+			return err
+		}
+		if stateEvents != 0 {
+			t.Fatalf("state.db drain.lane-cpu rows = %d, want 0", stateEvents)
+		}
 		var rerr error
 		summaries, rerr = drain.ReadLaneCPUSummary(r, time.Time{})
 		return rerr

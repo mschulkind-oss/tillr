@@ -2,6 +2,7 @@ package telemetrydb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,7 +138,56 @@ func TestAppendReadAndWindowFiltering(t *testing.T) {
 	}
 }
 
-func TestRingBufferPruningBoundsRowsAndAge(t *testing.T) {
+func TestReaderReadsUnmigratedLegacySchema(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), FileName)
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`CREATE TABLE telemetry_samples (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  object_type TEXT NOT NULL DEFAULT '',
+  object_id TEXT NOT NULL DEFAULT '',
+  subject_key TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO telemetry_samples (ts, kind, object_type, object_id, subject_key, payload)
+VALUES (1700000000123, 'drain.capacity', 'session', 'sess-1', 'drain-loop', '{"lane_cap":2}')`)
+	if err != nil {
+		_ = legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenRead legacy: %v", err)
+	}
+	defer r.Close()
+	byKind, err := r.ReadByKind(ctx, "drain.capacity")
+	if err != nil || len(byKind) != 1 {
+		t.Fatalf("ReadByKind legacy = (%+v, %v), want one sample", byKind, err)
+	}
+	if byKind[0].Seq != 1 || byKind[0].TS != 1700000000123 || byKind[0].ObjectID != "sess-1" {
+		t.Fatalf("ReadByKind legacy sample = %+v", byKind[0])
+	}
+	window, err := r.ReadWindow(ctx, 1700000000000, 1700000001000, "drain.capacity")
+	if err != nil || len(window) != 1 {
+		t.Fatalf("ReadWindow legacy = (%+v, %v), want one sample", window, err)
+	}
+	latest, ok, err := r.Latest(ctx, "drain.capacity")
+	if err != nil || !ok || latest.Seq != 1 || latest.TS != 1700000000123 {
+		t.Fatalf("Latest legacy = (%+v, %v, %v), want seq 1", latest, ok, err)
+	}
+}
+
+func TestRollupPruningKeepsRawRowsUntilCovered(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), FileName)
@@ -153,7 +203,7 @@ func TestRingBufferPruningBoundsRowsAndAge(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Insert 60 samples spaced 1 minute apart; automatic prune runs every 10 appends.
+	// Insert samples across complete buckets. Appends never delete raw rows before rollup.
 	for i := 0; i < 60; i++ {
 		_, err := db.Append(ctx, Sample{
 			TS:         base.Add(time.Duration(i) * time.Minute).UnixMilli(),
@@ -177,25 +227,28 @@ func TestRingBufferPruningBoundsRowsAndAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadByKind: %v", err)
 	}
-	if len(samples) != 25 {
-		t.Fatalf("after 60 appends with MaxRows=25, PruneEvery=10: got %d rows, want 25", len(samples))
+	if len(samples) != 60 {
+		t.Fatalf("after 60 appends before compaction: got %d rows, want 60", len(samples))
 	}
-	// Oldest surviving row should be seq 36 (the 36th of 60, 1-indexed).
-	if samples[0].Seq != 36 || samples[len(samples)-1].Seq != 60 {
-		t.Fatalf("surviving seq range = [%d..%d], want [36..60]", samples[0].Seq, samples[len(samples)-1].Seq)
+	if samples[0].Seq != 1 || samples[len(samples)-1].Seq != 60 {
+		t.Fatalf("pre-compaction seq range = [%d..%d], want [1..60]", samples[0].Seq, samples[len(samples)-1].Seq)
 	}
 
-	// Age-based pruning: advance now past 24h + 45m so rows before +45m are pruned.
+	// Expired raw data is pruned only after its covering rollup is committed.
 	deleted, err := db.Prune(ctx, base.Add(24*time.Hour+45*time.Minute))
 	if err != nil {
 		t.Fatalf("Prune by age: %v", err)
 	}
-	if deleted != 10 {
-		t.Fatalf("age prune deleted = %d, want 10 (seqs 36..45)", deleted)
+	if deleted < 45 {
+		t.Fatalf("age prune deleted = %d, want at least 45 expired raw rows", deleted)
 	}
 	remaining, err := r.Count(ctx, "")
 	if err != nil || remaining != 15 {
 		t.Fatalf("remaining after age prune = (%d, %v), want 15", remaining, err)
+	}
+	var rollups int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_rollups WHERE bucket='5m'`).Scan(&rollups); err != nil || rollups == 0 {
+		t.Fatalf("covering rollups = (%d, %v), want at least one", rollups, err)
 	}
 }
 
@@ -326,5 +379,47 @@ func TestOpenAndReadRelativePath(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("ReadByKind(%q) = %d rows, want 1", relPath, len(got))
+	}
+}
+
+func TestLatestReturnsNewestSampleOfKind(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), FileName)
+
+	missing, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenRead missing: %v", err)
+	}
+	if _, ok, err := missing.Latest(ctx, "drain.capacity"); err != nil || ok {
+		t.Fatalf("Latest missing = (ok=%v, %v), want (false, nil)", ok, err)
+	}
+
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Append(ctx, Sample{Kind: "drain.capacity", TS: 1, Payload: []byte(`{"lane_cap":1}`)}); err != nil {
+		t.Fatalf("Append first: %v", err)
+	}
+	if _, err := db.Append(ctx, Sample{Kind: "drain.capacity", TS: 2, Payload: []byte(`{"lane_cap":2}`)}); err != nil {
+		t.Fatalf("Append second: %v", err)
+	}
+	if _, err := db.Append(ctx, Sample{Kind: "drain.loop-pass", TS: 3, Payload: []byte(`{}`)}); err != nil {
+		t.Fatalf("Append other kind: %v", err)
+	}
+
+	r, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenRead: %v", err)
+	}
+	defer r.Close()
+	got, ok, err := r.Latest(ctx, "drain.capacity")
+	if err != nil || !ok || string(got.Payload) != `{"lane_cap":2}` {
+		t.Fatalf("Latest = (%q, ok=%v, %v), want newest drain.capacity payload", got.Payload, ok, err)
+	}
+	if _, ok, err := r.Latest(ctx, "drain.slot-idle"); err != nil || ok {
+		t.Fatalf("Latest absent kind = (ok=%v, %v), want (false, nil)", ok, err)
 	}
 }

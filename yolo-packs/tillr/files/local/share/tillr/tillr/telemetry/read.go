@@ -16,7 +16,16 @@ func ReadTelemetryWindow(ctx context.Context, path string, since, until time.Tim
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	query := `SELECT kind, subject_key, ts_ms, value, is_error, payload FROM telemetry_samples WHERE ts_ms >= ? AND ts_ms < ?`
+	var mainColumns int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('telemetry_samples') WHERE name IN ('id', 'ts_ms')`).Scan(&mainColumns); err != nil {
+		return nil, fmt.Errorf("telemetry: inspect window %s: %w", path, err)
+	}
+	query := `SELECT kind, subject_key, ts, 0.0, 0, payload FROM telemetry_samples WHERE ts >= ? AND ts < ?`
+	orderBy := ` ORDER BY ts, seq`
+	if mainColumns == 2 {
+		query = `SELECT kind, subject_key, ts_ms, value, is_error, payload FROM telemetry_samples WHERE ts_ms >= ? AND ts_ms < ?`
+		orderBy = ` ORDER BY ts_ms, id`
+	}
 	args := []any{since.UnixMilli(), until.UnixMilli()}
 	if len(kinds) > 0 {
 		query += ` AND kind IN (` + placeholders(len(kinds)) + `)`
@@ -24,9 +33,12 @@ func ReadTelemetryWindow(ctx context.Context, path string, since, until time.Tim
 			args = append(args, k)
 		}
 	}
-	query += ` ORDER BY ts_ms, id`
+	query += orderBy
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
+		if strings.Contains(err.Error(), "no such table: telemetry_samples") {
+			return []Sample{}, nil
+		}
 		return nil, fmt.Errorf("telemetry: read window %s: %w", path, err)
 	}
 	defer func() { _ = rows.Close() }()

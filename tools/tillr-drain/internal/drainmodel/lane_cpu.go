@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 // LaneCPUKind records one measured CPU-time slice for a lane (or trunk) broken down by
@@ -146,22 +148,36 @@ func RecordLaneCPU(ctx context.Context, root, storePath string, fact LaneCPUFact
 	if fact.FinishedAtMS > 0 {
 		at = time.UnixMilli(fact.FinishedAtMS).UTC()
 	}
-	s, err := store.Open(ctx, storePath, false)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "drain: could not open store for lane cpu (%s): %v\n", fact.Step, err)
-		return
+	db, err := telemetry.Open(ctx, filepath.Join(filepath.Dir(storePath), "telemetry.db"))
+	if err == nil {
+		tx, txErr := db.BeginTx(ctx, nil)
+		if txErr != nil {
+			err = txErr
+		} else {
+			res, insertErr := tx.ExecContext(ctx, `INSERT INTO telemetry_samples
+  (kind, subject_key, ts_ms, value, is_error, payload, ts, object_type, object_id)
+  VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`, LaneCPUKind, fact.Category, at.UnixMilli(), fact.CPUTimeMS, string(body), at.UnixMilli(), objectType, objectID)
+			if insertErr == nil {
+				var id int64
+				id, insertErr = res.LastInsertId()
+				if insertErr == nil {
+					_, insertErr = tx.ExecContext(ctx, `UPDATE telemetry_samples SET seq=? WHERE id=?`, id, id)
+				}
+			}
+			if insertErr != nil {
+				_ = tx.Rollback()
+				err = insertErr
+			} else if commitErr := tx.Commit(); commitErr != nil {
+				err = commitErr
+			} else {
+				telemetry.NotifyAppend(ctx, db)
+			}
+		}
+		if closeErr := db.Close(); err == nil {
+			err = closeErr
+		}
 	}
-	defer s.Close()
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{
-			Kind:       LaneCPUKind,
-			ObjectType: objectType,
-			ObjectID:   &objectID,
-			Payload:    body,
-			At:         at,
-		})
-		return err
-	}); err != nil {
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "drain: could not append lane cpu event (%s): %v\n", fact.Step, err)
 	}
 }
@@ -180,6 +196,22 @@ type LaneCPUSummary struct {
 // ReadLaneCPUSummary reads drain.lane-cpu events at or after since and returns per-lane
 // totals sorted by lane_id.
 func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, error) {
+	byLane := map[string]*LaneCPUSummary{}
+	samplesSince := time.UnixMilli(0)
+	if !since.IsZero() {
+		samplesSince = since.UTC()
+	}
+	samples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), samplesSince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), LaneCPUKind)
+	if err != nil {
+		return nil, err
+	}
+	if len(samples) > 0 {
+		for _, sample := range samples {
+			accumulateLaneCPU(byLane, []byte(sample.Payload))
+		}
+		return sortedLaneCPUSummaries(byLane), nil
+	}
+
 	var (
 		rows interface {
 			Next() bool
@@ -187,7 +219,6 @@ func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, err
 			Err() error
 			Close() error
 		}
-		err error
 	)
 	if since.IsZero() {
 		rows, err = r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, LaneCPUKind)
@@ -199,48 +230,55 @@ func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, err
 	}
 	defer rows.Close()
 
-	byLane := map[string]*LaneCPUSummary{}
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		var fact LaneCPUFact
-		if err := json.Unmarshal([]byte(raw), &fact); err != nil {
-			continue
-		}
-		lane := fact.LaneID
-		if lane == "" {
-			lane = "unknown"
-		}
-		s, ok := byLane[lane]
-		if !ok {
-			s = &LaneCPUSummary{LaneID: lane}
-			byLane[lane] = s
-		}
-		switch fact.Category {
-		case CPUCategoryAgent:
-			s.AgentMS += fact.CPUTimeMS
-		case CPUCategoryBuild:
-			s.BuildMS += fact.CPUTimeMS
-		case CPUCategoryPreGate:
-			s.PreGateMS += fact.CPUTimeMS
-		case CPUCategoryPostGate:
-			s.PostGateMS += fact.CPUTimeMS
-		case CPUCategoryStagingGit:
-			s.StagingGitMS += fact.CPUTimeMS
-		}
-		s.TotalMS += fact.CPUTimeMS
+		accumulateLaneCPU(byLane, []byte(raw))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return sortedLaneCPUSummaries(byLane), nil
+}
+
+func accumulateLaneCPU(byLane map[string]*LaneCPUSummary, raw []byte) {
+	var fact LaneCPUFact
+	if json.Unmarshal(raw, &fact) != nil {
+		return
+	}
+	lane := fact.LaneID
+	if lane == "" {
+		lane = "unknown"
+	}
+	s, ok := byLane[lane]
+	if !ok {
+		s = &LaneCPUSummary{LaneID: lane}
+		byLane[lane] = s
+	}
+	switch fact.Category {
+	case CPUCategoryAgent:
+		s.AgentMS += fact.CPUTimeMS
+	case CPUCategoryBuild:
+		s.BuildMS += fact.CPUTimeMS
+	case CPUCategoryPreGate:
+		s.PreGateMS += fact.CPUTimeMS
+	case CPUCategoryPostGate:
+		s.PostGateMS += fact.CPUTimeMS
+	case CPUCategoryStagingGit:
+		s.StagingGitMS += fact.CPUTimeMS
+	}
+	s.TotalMS += fact.CPUTimeMS
+}
+
+func sortedLaneCPUSummaries(byLane map[string]*LaneCPUSummary) []LaneCPUSummary {
 	out := make([]LaneCPUSummary, 0, len(byLane))
 	for _, s := range byLane {
 		out = append(out, *s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LaneID < out[j].LaneID })
-	return out, nil
+	return out
 }
 
 type laneCPUAccKey struct{}

@@ -36,7 +36,9 @@ func telemetryDBExists(stateDBPath string) bool {
 
 func isTelemetryKind(kind string) bool {
 	switch kind {
-	case "drain.loop-pass", "drain.process-cpu", "drain.tmp-usage":
+	case "drain.loop-pass", "drain.process-cpu", "drain.tmp-usage",
+		"drain.capacity", "drain.slot-idle", "drain.slot-idle-cleared", "drain.store-busy",
+		"drain.cgroup-pids", "drain.read-face-timing":
 		return true
 	default:
 		return false
@@ -80,8 +82,44 @@ func readTelemetryObservations(ctx context.Context, stateDBPath string, sinceMil
 	for _, k := range telKinds {
 		args = append(args, k)
 	}
-	query := `SELECT seq, ts, kind, object_type, object_id, payload FROM telemetry_samples
- WHERE ts >= ? AND ts <= ? AND kind IN (?` + strings.Repeat(",?", len(telKinds)-1) + `) ORDER BY seq ASC`
+	columnRows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info('telemetry_samples')`)
+	if err != nil {
+		return nil, fmt.Errorf("watch: inspecting telemetry_samples: %w", err)
+	}
+	columns := make(map[string]bool)
+	for columnRows.Next() {
+		var name string
+		if err := columnRows.Scan(&name); err != nil {
+			_ = columnRows.Close()
+			return nil, fmt.Errorf("watch: scanning telemetry_samples columns: %w", err)
+		}
+		columns[name] = true
+	}
+	if err := columnRows.Close(); err != nil {
+		return nil, fmt.Errorf("watch: closing telemetry_samples columns: %w", err)
+	}
+	if err := columnRows.Err(); err != nil {
+		return nil, fmt.Errorf("watch: inspecting telemetry_samples: %w", err)
+	}
+	seqColumn, tsColumn := "seq", "ts"
+	objectTypeColumn, objectIDColumn := "object_type", "object_id"
+	if columns["id"] && columns["ts_ms"] {
+		seqColumn, tsColumn = "id", "ts_ms"
+		if columns["seq"] {
+			seqColumn = "COALESCE(NULLIF(seq, 0), id)"
+		}
+		if columns["ts"] {
+			tsColumn = "COALESCE(NULLIF(ts, 0), ts_ms)"
+		}
+	}
+	if !columns["object_type"] {
+		objectTypeColumn = "''"
+	}
+	if !columns["object_id"] {
+		objectIDColumn = "''"
+	}
+	query := `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, ` + objectTypeColumn + `, ` + objectIDColumn + `, payload FROM telemetry_samples
+ WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? AND kind IN (?` + strings.Repeat(",?", len(telKinds)-1) + `) ORDER BY ` + seqColumn + ` ASC`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		if isMissingTableError(err, "telemetry_samples") || errors.Is(err, os.ErrNotExist) {

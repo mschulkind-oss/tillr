@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 // CgroupPidsKind records container cgroup v2 task count against pids.max on
@@ -156,9 +156,8 @@ func recordCgroupPidsIfDue(ctx context.Context, p CPUTrackerParams, snap *Proces
 	}
 
 	var id string
-	var initialized bool
 	if p.SessionInfo != nil {
-		id, initialized = p.SessionInfo()
+		id, _ = p.SessionInfo()
 	}
 	if id == "" {
 		id = "loop"
@@ -189,28 +188,10 @@ func recordCgroupPidsIfDue(ctx context.Context, p CPUTrackerParams, snap *Proces
 		return
 	}
 
-	s, err := store.Open(ctx, p.StorePath, !initialized, p.SessionOptions...)
-	if err != nil {
-		if ctx.Err() == nil && p.Reportf != nil {
-			p.Reportf("loop: cgroup pids was not recorded: %v\n", err)
-		}
-		return
-	}
-	cgroupPath := sample.CgroupPath
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		_, err := tx.Append(event.Event{
-			Kind:       CgroupPidsKind,
-			ObjectType: "cgroup",
-			ObjectID:   &cgroupPath,
-			Payload:    body,
-			At:         at,
-		})
-		return err
+	_, err = telemetrydb.AppendSample(ctx, p.StorePath, telemetrydb.Sample{
+		TS: at.UnixMilli(), Kind: CgroupPidsKind, ObjectType: "cgroup", ObjectID: sample.CgroupPath,
+		SubjectKey: sample.CgroupPath, Payload: body,
 	})
-	if closeErr := s.Close(); err == nil {
-		err = closeErr
-	}
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
 			p.Reportf("loop: cgroup pids was not recorded: %v\n", err)

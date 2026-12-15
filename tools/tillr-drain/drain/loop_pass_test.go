@@ -143,6 +143,9 @@ func TestLoopPassLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	telPath := telemetrydb.SiblingPath(f.storePath)
 	l.beforeRecordLoopPass = func() {
 		l.beforeRecordLoopPass = nil
+		if err := os.RemoveAll(telPath); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(telPath, 0o755); err != nil {
 			t.Fatal(err)
 		}

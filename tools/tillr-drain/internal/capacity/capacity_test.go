@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -146,7 +147,8 @@ func TestRecordIfChangedSuppression(t *testing.T) {
 	}
 	s.Close()
 
-	countEvents := func() int {
+	// countEvents counts drain.capacity rows in state.db, which must stay zero.
+	stateEvents := func() int {
 		rs, err := store.OpenRead(ctx, storePath)
 		if err != nil {
 			t.Fatalf("store.OpenRead: %v", err)
@@ -159,6 +161,18 @@ func TestRecordIfChangedSuppression(t *testing.T) {
 			t.Fatalf("count events: %v", err)
 		}
 		return n
+	}
+	countEvents := func() int {
+		r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
+		if err != nil {
+			t.Fatalf("telemetrydb.OpenRead: %v", err)
+		}
+		defer r.Close()
+		n, err := r.Count(ctx, EventKind)
+		if err != nil {
+			t.Fatalf("count samples: %v", err)
+		}
+		return int(n)
 	}
 
 	at := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
@@ -208,5 +222,8 @@ func TestRecordIfChangedSuppression(t *testing.T) {
 	}
 	if n := countEvents(); n != 3 {
 		t.Fatalf("event count after revert = %d, want 3", n)
+	}
+	if n := stateEvents(); n != 0 {
+		t.Fatalf("state.db drain.capacity rows = %d, want 0 (telemetry only)", n)
 	}
 }

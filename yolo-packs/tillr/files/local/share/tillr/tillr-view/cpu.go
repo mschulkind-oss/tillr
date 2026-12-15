@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 type gateCPUSummary struct {
@@ -36,6 +40,18 @@ type cpuSummary struct {
 }
 
 func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool, error) {
+	since := time.UnixMilli(0)
+	until := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	if bounds.FromMS != nil {
+		since = time.UnixMilli(*bounds.FromMS)
+	}
+	if bounds.ToMS != nil {
+		until = time.UnixMilli(*bounds.ToMS)
+	}
+	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), since, until, "drain.lane-cpu")
+	if err != nil {
+		return nil, false, err
+	}
 	clause, args := bounds.predicate("ts", "ts")
 	query := `SELECT kind, payload FROM events WHERE kind IN ('drain.fast-gate-timing', 'drain.heavy-progress', 'drain.lane-cpu')` + clause + ` ORDER BY seq ASC`
 	rows, err := r.Query(query, args...)
@@ -83,6 +99,9 @@ func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool
 				hasData = true
 			}
 		case "drain.lane-cpu":
+			if len(laneCPUSamples) > 0 {
+				continue
+			}
 			var fact struct {
 				LaneID    string `json:"lane_id"`
 				Category  string `json:"category"`
@@ -126,6 +145,47 @@ func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, err
+	}
+	for _, sample := range laneCPUSamples {
+		var fact struct {
+			LaneID    string `json:"lane_id"`
+			Category  string `json:"category"`
+			CPUTimeMS int64  `json:"cpu_time_ms"`
+		}
+		if json.Unmarshal([]byte(sample.Payload), &fact) != nil {
+			continue
+		}
+		lane := fact.LaneID
+		if lane == "" {
+			lane = "unknown"
+		}
+		row, ok := byLane[lane]
+		if !ok {
+			row = &laneCPURow{LaneID: lane}
+			byLane[lane] = row
+		}
+		ms := fact.CPUTimeMS
+		if ms < 0 {
+			ms = 0
+		}
+		switch fact.Category {
+		case "agent":
+			row.AgentMS += ms
+		case "build":
+			row.BuildMS += ms
+		case "pre-gate":
+			row.PreGateMS += ms
+			preGateLaneMS += ms
+			preGateLaneRuns++
+		case "post-gate":
+			row.PostGateMS += ms
+			postGateLaneMS += ms
+			postGateLaneRuns++
+		case "staging/git":
+			row.StagingGitMS += ms
+		}
+		row.TotalMS += ms
+		hasData = true
 	}
 
 	if summary.Gate.PreGateRuns == 0 && preGateLaneRuns > 0 {

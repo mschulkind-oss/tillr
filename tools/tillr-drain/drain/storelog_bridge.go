@@ -145,8 +145,11 @@ func (l *Loop) writeTx(ctx context.Context, s *store.Store, fn func(*store.Tx) e
 	return storelog.WriteTxWithBusyFacts(ctx, s, l.takeBusyWrites, l.restoreBusyWrites, l.currentSessionID, l.cfg.Now, fn)
 }
 
-func (l *Loop) appendBusyWrites(tx *store.Tx, pending []StoreBusyFact) error {
-	return storelog.AppendBusyFacts(tx, l.currentSessionID(), pending, l.cfg.Now())
+// appendBusyTelemetry records facts flushed after a committed state.db write.
+func (l *Loop) appendBusyTelemetry(ctx context.Context, pending []StoreBusyFact) {
+	if err := storelog.AppendBusyTelemetry(ctx, l.cfg.Store, l.currentSessionID(), pending, l.cfg.Now()); err != nil && ctx.Err() == nil {
+		l.reportf("loop: busy-write telemetry was not recorded: %v\n", err)
+	}
 }
 
 // Forwarding wrappers for wal_keeper.go.
@@ -218,6 +221,7 @@ func (l *Loop) closeWALKeeper() {
 	l.restartPending, l.notRestarted, l.retryWait = false, 0, 0
 	l.sessionMu.Unlock()
 	storelog.CloseWALKeeper(owner, l.reportf)
+	l.closeTelemetryUpkeep()
 }
 
 // Forwarding wrappers for loop_ended.go.
@@ -257,9 +261,9 @@ func (l *Loop) recordLoopPass(ctx context.Context, pt *loopPassTimer) {
 
 func (l *Loop) recordSlotIdle(ctx context.Context, idle bool, fact SlotIdleFact, at time.Time) (bool, error) {
 	l.mu.Lock()
-	id, initialized := l.sessionID, l.sessionInitialized
+	id := l.sessionID
 	l.mu.Unlock()
-	return storelog.RecordSlotIdle(ctx, l.cfg.Store, id, initialized, l.sessionOptions, idle, fact, at)
+	return storelog.RecordSlotIdle(ctx, l.cfg.Store, id, idle, fact, at)
 }
 
 // Forwarding wrappers for pass_spend.go.

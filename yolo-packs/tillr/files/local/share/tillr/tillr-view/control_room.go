@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 	"github.com/mschulkind-oss/tillr/vantage"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -793,7 +795,17 @@ func projectControlRoomCapacitySQL(r *store.Reader, hasAnyEvents bool, runs []st
 	}
 	var tsMS int64
 	var rawPayload string
-	err := r.QueryRow(`SELECT ts, payload FROM events WHERE kind = 'drain.capacity' ORDER BY seq DESC LIMIT 1`).Scan(&tsMS, &rawPayload)
+	until := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	samples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), time.UnixMilli(0), until, "drain.capacity")
+	if err != nil {
+		return out, err
+	}
+	if len(samples) > 0 {
+		latest := samples[len(samples)-1]
+		tsMS, rawPayload = latest.TSMillis, latest.Payload
+	} else {
+		err = r.QueryRow(`SELECT ts, payload FROM events WHERE kind = 'drain.capacity' ORDER BY seq DESC LIMIT 1`).Scan(&tsMS, &rawPayload)
+	}
 	if errors.Is(err, sql.ErrNoRows) || isMissingTable(err) {
 		active := 0
 		for _, run := range runs {

@@ -6,37 +6,28 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 func readCapacityEvents(t *testing.T, storePath string) []capacity.Summary {
 	t.Helper()
-	rs, err := store.OpenRead(context.Background(), storePath)
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
 	if err != nil {
-		t.Fatalf("store.OpenRead: %v", err)
+		t.Fatalf("telemetrydb.OpenRead: %v", err)
 	}
-	defer rs.Close()
-	var out []capacity.Summary
-	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq ASC`, capacity.EventKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var s capacity.Summary
-			if err := json.Unmarshal([]byte(raw), &s); err != nil {
-				return err
-			}
-			out = append(out, s)
-		}
-		return rows.Err()
-	}); err != nil {
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), capacity.EventKind)
+	if err != nil {
 		t.Fatalf("readCapacityEvents: %v", err)
+	}
+	var out []capacity.Summary
+	for _, sample := range samples {
+		var s capacity.Summary
+		if err := json.Unmarshal(sample.Payload, &s); err != nil {
+			t.Fatalf("readCapacityEvents decode: %v", err)
+		}
+		out = append(out, s)
 	}
 	return out
 }

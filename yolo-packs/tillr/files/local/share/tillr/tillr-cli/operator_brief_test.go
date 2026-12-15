@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 	_ "modernc.org/sqlite"
 )
 
@@ -974,6 +975,17 @@ func TestOperatorBriefIdleWithReadyMinutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
+	telemetryDB, err := telemetry.Open(context.Background(), filepath.Join(tillrDir, "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{{Kind: "drain.slot-idle", TSMillis: now.Add(-5 * time.Minute).UnixMilli(), Payload: `{"free_slots":1}`}}); err != nil {
+		_ = telemetryDB.Close()
+		t.Fatal(err)
+	}
+	if err := telemetryDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
@@ -984,7 +996,7 @@ func TestOperatorBriefIdleWithReadyMinutes(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.WastedWork1H.IdleWithReadyMinutes < 24.9 || got.WastedWork1H.IdleWithReadyMinutes > 25.2 {
-		t.Fatalf("idle_with_ready_minutes = %v, want ~25.0", got.WastedWork1H.IdleWithReadyMinutes)
+	if got.WastedWork1H.IdleWithReadyMinutes < 4.9 || got.WastedWork1H.IdleWithReadyMinutes > 5.2 {
+		t.Fatalf("idle_with_ready_minutes = %v, want ~5.0 from telemetry.db", got.WastedWork1H.IdleWithReadyMinutes)
 	}
 }

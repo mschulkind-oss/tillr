@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 func TestStepCategoryMapping(t *testing.T) {
@@ -109,46 +110,39 @@ func TestRecordLaneCPUAndReadLaneCPUSummary(t *testing.T) {
 		t.Fatalf("unexpected first trace line: %+v", first)
 	}
 
-	// Verify store aggregation across all time.
+	// High-frequency CPU facts live in telemetry.db, not the operational event log.
+	tr, ok, err := telemetry.OpenReadOnly(ctx, filepath.Join(filepath.Dir(storePath), "telemetry.db"))
+	if err != nil || !ok {
+		t.Fatalf("open telemetry database = (%v, %v)", ok, err)
+	}
+	defer tr.Close()
+	var telemetryCount int
+	if err := tr.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_samples WHERE kind=?`, LaneCPUKind).Scan(&telemetryCount); err != nil {
+		t.Fatal(err)
+	}
+	if telemetryCount != 6 {
+		t.Fatalf("got %d telemetry samples, want 6 valid facts", telemetryCount)
+	}
+	var missingCompat int
+	if err := tr.QueryRowContext(ctx, `SELECT COUNT(*) FROM telemetry_samples WHERE kind=? AND (seq=0 OR ts=0 OR object_type='' OR object_id='')`, LaneCPUKind).Scan(&missingCompat); err != nil {
+		t.Fatal(err)
+	}
+	if missingCompat != 0 {
+		t.Fatalf("got %d lane CPU samples with missing compatibility columns", missingCompat)
+	}
+	var stateCount int
 	rs, err := store.OpenRead(ctx, storePath)
 	if err != nil {
-		t.Fatalf("open read-only store: %v", err)
+		t.Fatal(err)
 	}
 	defer rs.Close()
-
-	var summaries []LaneCPUSummary
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		var rerr error
-		summaries, rerr = ReadLaneCPUSummary(r, time.Time{})
-		return rerr
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=?`, LaneCPUKind).Scan(&stateCount)
 	}); err != nil {
-		t.Fatalf("ReadLaneCPUSummary: %v", err)
+		t.Fatal(err)
 	}
-	if len(summaries) != 3 {
-		t.Fatalf("got %d lane summaries, want 3: %+v", len(summaries), summaries)
-	}
-	want := []LaneCPUSummary{
-		{LaneID: "lane-1", AgentMS: 1200, PreGateMS: 450, StagingGitMS: 80, TotalMS: 1730},
-		{LaneID: "lane-2", AgentMS: 300, TotalMS: 300},
-		{LaneID: "trunk", BuildMS: 900, PostGateMS: 2100, TotalMS: 3000},
-	}
-	for i := range want {
-		if summaries[i] != want[i] {
-			t.Fatalf("summary[%d] = %+v, want %+v", i, summaries[i], want[i])
-		}
-	}
-
-	// Verify window filtering (since t0 + 5s excludes lane-1 events).
-	var windowed []LaneCPUSummary
-	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		var rerr error
-		windowed, rerr = ReadLaneCPUSummary(r, t0.Add(5*time.Second))
-		return rerr
-	}); err != nil {
-		t.Fatalf("ReadLaneCPUSummary windowed: %v", err)
-	}
-	if len(windowed) != 2 || windowed[0].LaneID != "lane-2" || windowed[1].LaneID != "trunk" {
-		t.Fatalf("unexpected windowed summaries: %+v", windowed)
+	if stateCount != 0 {
+		t.Fatalf("state.db contains %d lane CPU events, want 0", stateCount)
 	}
 }
 

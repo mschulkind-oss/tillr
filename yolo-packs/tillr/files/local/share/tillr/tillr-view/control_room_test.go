@@ -15,6 +15,7 @@ import (
 
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 func TestControlRoomPopulatedStore(t *testing.T) {
@@ -138,6 +139,17 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 		('al-2', 'item-alert-queued', 'fix', ?, 25)`,
 		t30mAgo, t30mAgo,
 	)
+	telemetryDB, err := telemetry.Open(context.Background(), filepath.Join(filepath.Dir(h.store), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{{Kind: "drain.capacity", TSMillis: nowMS, Value: 7, Payload: `{"lane_cap":7,"active_ordinary":3,"active_express":1,"idle_reasons":{"owner_wait":2}}`}}); err != nil {
+		_ = telemetryDB.Close()
+		t.Fatal(err)
+	}
+	if err := telemetryDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
 	if code != http.StatusOK {
@@ -162,10 +174,10 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 	}
 
 	// Capacity
-	if !cr.Capacity.Available || cr.Capacity.LaneCap != 6 || cr.Capacity.ActiveOrdinary != 2 || cr.Capacity.ActiveExpress != 1 {
+	if !cr.Capacity.Available || cr.Capacity.LaneCap != 7 || cr.Capacity.ActiveOrdinary != 3 || cr.Capacity.ActiveExpress != 1 {
 		t.Fatalf("unexpected capacity: %+v", cr.Capacity)
 	}
-	if cr.Capacity.IdleReasons["trunk_repair_lock"] != 2 || cr.Capacity.IdleReasons["owner_wait"] != 1 {
+	if cr.Capacity.IdleReasons["trunk_repair_lock"] != 0 || cr.Capacity.IdleReasons["owner_wait"] != 2 {
 		t.Fatalf("unexpected idle_reasons: %+v", cr.Capacity.IdleReasons)
 	}
 

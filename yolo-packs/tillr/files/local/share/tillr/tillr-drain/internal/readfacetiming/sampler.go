@@ -3,6 +3,7 @@ package readfacetiming
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
-	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -279,9 +280,8 @@ func resolveFaceCommand(face string, cfg Config) (string, []string, error) {
 	return binPath, args, nil
 }
 
-// AppendTiming reads the store's WAL size, computes median12_wall_ms on
-// successful samples inside the same short write transaction, and appends one
-// drain.read-face-timing event.
+// AppendTiming reads state metadata and appends one drain.read-face-timing sample
+// to the isolated telemetry database.
 func AppendTiming(ctx context.Context, storePath string, p Payload, at time.Time) error {
 	if info, err := os.Stat(storePath + "-wal"); err == nil {
 		p.WALBytes = info.Size()
@@ -289,48 +289,77 @@ func AppendTiming(ctx context.Context, storePath string, p Payload, at time.Time
 		p.WALBytes = 0
 	}
 
-	s, err := store.Open(ctx, storePath, false)
+	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		headSeq, err := tx.Reader().EventHeadSeq()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		headSeq, err := r.EventHeadSeq()
 		if err != nil {
 			return err
 		}
 		p.EventHeadSeq = headSeq
-		if p.ExitCode == 0 {
-			median, err := Median12(tx, p.Face, p.WallMS)
-			if err != nil {
-				return err
-			}
-			p.Median12WallMS = median
-		} else {
-			p.Median12WallMS = nil
-		}
-		body, err := json.Marshal(p)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if p.ExitCode == 0 {
+		median, err := median12Telemetry(ctx, storePath, p.Face, p.WallMS)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Append(event.Event{
-			Kind:       storelog.ReadFaceTimingKind,
-			ObjectType: ObjectType,
-			ObjectID:   &p.Face,
-			Payload:    body,
-			At:         at,
-		})
+		p.Median12WallMS = median
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
 		return err
+	}
+	_, err = telemetrydb.AppendSample(ctx, storePath, telemetrydb.Sample{
+		TS: at.UnixMilli(), Kind: storelog.ReadFaceTimingKind, ObjectType: ObjectType,
+		ObjectID: p.Face, SubjectKey: p.Face, Payload: body,
 	})
+	return err
 }
 
 // Median12 computes the rolling median of the 12 newest successful samples
 // (the 11 newest earlier successful samples in tx plus wallMS) for face. It
 // returns nil until 12 successful samples exist.
 func Median12(tx *store.Tx, face string, wallMS int64) (*int64, error) {
-	rows, err := tx.Query(MedianQuery, face, storelog.ReadFaceTimingKind)
+	return median12(tx.Query, face, wallMS)
+}
+
+func median12Telemetry(ctx context.Context, storePath, face string, wallMS int64) (*int64, error) {
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	samples, err := r.ReadByKind(ctx, storelog.ReadFaceTimingKind)
+	if err != nil {
+		return nil, err
+	}
+	window := make([]int64, 1, 12)
+	window[0] = wallMS
+	for i := len(samples) - 1; i >= 0 && len(window) < 12; i-- {
+		var p Payload
+		if err := json.Unmarshal(samples[i].Payload, &p); err != nil {
+			return nil, err
+		}
+		if p.Face == face && p.ExitCode == 0 {
+			window = append(window, p.WallMS)
+		}
+	}
+	if len(window) < 12 {
+		return nil, nil
+	}
+	slices.Sort(window)
+	median := window[5] + (window[6]-window[5])/2
+	return &median, nil
+}
+
+func median12(query func(string, ...any) (*sql.Rows, error), face string, wallMS int64) (*int64, error) {
+	rows, err := query(MedianQuery, face, storelog.ReadFaceTimingKind)
 	if err != nil {
 		return nil, err
 	}

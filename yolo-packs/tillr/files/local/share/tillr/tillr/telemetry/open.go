@@ -28,11 +28,113 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("telemetry: open %s: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
+	if err := migrateLegacySamples(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry: migrate %s: %w", path, err)
+	}
 	if _, err := db.ExecContext(ctx, SchemaDDL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetry: migrate %s: %w", path, err)
 	}
+	for _, column := range []struct{ name, ddl string }{
+		{"seq", `ALTER TABLE telemetry_samples ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`},
+		{"ts", `ALTER TABLE telemetry_samples ADD COLUMN ts INTEGER NOT NULL DEFAULT 0`},
+		{"object_type", `ALTER TABLE telemetry_samples ADD COLUMN object_type TEXT NOT NULL DEFAULT ''`},
+		{"object_id", `ALTER TABLE telemetry_samples ADD COLUMN object_id TEXT NOT NULL DEFAULT ''`},
+	} {
+		if err := ensureCompatColumn(ctx, db, column.name, column.ddl); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("telemetry: migrate compatibility column %s for %s: %w", column.name, path, err)
+		}
+	}
 	return db, nil
+}
+
+func ensureCompatColumn(ctx context.Context, db *sql.DB, name, ddl string) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(telemetry_samples)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var column, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &column, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return err
+		}
+		if column == name {
+			return rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, ddl)
+	return err
+}
+
+func migrateLegacySamples(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(telemetry_samples)`)
+	if err != nil {
+		return err
+	}
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		columns[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(columns) == 0 || columns["id"] || columns["ts_ms"] {
+		return nil
+	}
+	for _, legacy := range []string{"seq", "ts", "kind", "object_type", "object_id", "subject_key", "payload"} {
+		if !columns[legacy] {
+			return nil
+		}
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE telemetry_samples_migrated (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  subject_key TEXT NOT NULL DEFAULT '',
+  ts_ms INTEGER NOT NULL,
+  value REAL NOT NULL,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL DEFAULT '{}',
+  seq INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL DEFAULT 0,
+  object_type TEXT NOT NULL DEFAULT '',
+  object_id TEXT NOT NULL DEFAULT ''
+)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO telemetry_samples_migrated
+  (id, kind, subject_key, ts_ms, value, is_error, payload, seq, ts, object_type, object_id)
+  SELECT seq, kind, subject_key, ts, 0, 0, payload, seq, ts, object_type, object_id
+  FROM telemetry_samples`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE telemetry_samples`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE telemetry_samples_migrated RENAME TO telemetry_samples`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // OpenReadOnly opens an existing telemetry.db read-only. It reports ok == false

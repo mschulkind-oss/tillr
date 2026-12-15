@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -10,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 type cachedItemTimelines struct {
@@ -555,6 +559,10 @@ func projectControlRoomEfficiencySQL(
 	var fastGateCPU []efficiencyEventSample
 	var laneGateCPU []efficiencyEventSample
 	var contentionTS []int64
+	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.lane-cpu")
+	if err != nil {
+		return nil, err
+	}
 
 	rows, err := r.Query(`SELECT kind, ts,
 		CASE WHEN kind = 'drain.fast-gate-timing' AND json_valid(payload) THEN json_extract(payload, '$.total_cpu_ms') END,
@@ -583,6 +591,9 @@ func projectControlRoomEfficiencySQL(
 					fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*fastCPU)})
 				}
 			case "drain.lane-cpu":
+				if len(laneCPUSamples) > 0 {
+					continue
+				}
 				if laneCat != nil && (*laneCat == "pre-gate" || *laneCat == "post-gate") && laneCPU != nil && *laneCPU >= 0 {
 					laneGateCPU = append(laneGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*laneCPU)})
 				}
@@ -592,6 +603,15 @@ func projectControlRoomEfficiencySQL(
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+	}
+	for _, sample := range laneCPUSamples {
+		var fact struct {
+			Category  string `json:"category"`
+			CPUTimeMS int64  `json:"cpu_time_ms"`
+		}
+		if json.Unmarshal([]byte(sample.Payload), &fact) == nil && (fact.Category == "pre-gate" || fact.Category == "post-gate") && fact.CPUTimeMS >= 0 {
+			laneGateCPU = append(laneGateCPU, efficiencyEventSample{tsMS: sample.TSMillis, value: float64(fact.CPUTimeMS)})
 		}
 	}
 

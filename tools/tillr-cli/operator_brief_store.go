@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -414,7 +415,7 @@ func populateAuthorityQueue(r *store.Reader, now time.Time, aq *briefAuthorityQu
 	return nil
 }
 
-func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H) error {
+func populateWastedWork1H(r *store.Reader, storePath string, now time.Time, ww *briefWastedWork1H) error {
 	cutoffMS := now.Add(-1 * time.Hour).UnixMilli()
 
 	var totalGateMS int64
@@ -497,7 +498,33 @@ func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H)
 
 	var idleStartMS int64
 	var idleTotalMS int64
-	if priorRows, err := r.Query(`SELECT kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts < ? ORDER BY seq DESC LIMIT 1`, cutoffMS); err != nil {
+	telemetrySamples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(storePath), "telemetry.db"), time.UnixMilli(0), now.Add(time.Millisecond), "drain.slot-idle", "drain.slot-idle-cleared")
+	if err != nil {
+		return err
+	}
+	if len(telemetrySamples) > 0 {
+		for _, sample := range telemetrySamples {
+			if sample.TSMillis < cutoffMS {
+				if sample.Kind == "drain.slot-idle" {
+					idleStartMS = cutoffMS
+				} else {
+					idleStartMS = 0
+				}
+				continue
+			}
+			switch sample.Kind {
+			case "drain.slot-idle":
+				if idleStartMS == 0 {
+					idleStartMS = sample.TSMillis
+				}
+			case "drain.slot-idle-cleared":
+				if idleStartMS > 0 {
+					idleTotalMS += sample.TSMillis - idleStartMS
+					idleStartMS = 0
+				}
+			}
+		}
+	} else if priorRows, err := r.Query(`SELECT kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts < ? ORDER BY seq DESC LIMIT 1`, cutoffMS); err != nil {
 		return err
 	} else {
 		if priorRows.Next() {
@@ -522,22 +549,24 @@ func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H)
 		kind string
 	}
 	var idleAsc []idleEvt
-	if rows, err := r.Query(`SELECT ts, kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts >= ? ORDER BY seq ASC`, cutoffMS); err != nil {
-		return err
-	} else {
-		for rows.Next() {
-			var evt idleEvt
-			if err := rows.Scan(&evt.ts, &evt.kind); err != nil {
+	if len(telemetrySamples) == 0 {
+		if rows, err := r.Query(`SELECT ts, kind FROM events WHERE kind IN ('drain.slot-idle', 'drain.slot-idle-cleared') AND ts >= ? ORDER BY seq ASC`, cutoffMS); err != nil {
+			return err
+		} else {
+			for rows.Next() {
+				var evt idleEvt
+				if err := rows.Scan(&evt.ts, &evt.kind); err != nil {
+					rows.Close()
+					return err
+				}
+				idleAsc = append(idleAsc, evt)
+			}
+			if err := rows.Err(); err != nil {
 				rows.Close()
 				return err
 			}
-			idleAsc = append(idleAsc, evt)
-		}
-		if err := rows.Err(); err != nil {
 			rows.Close()
-			return err
 		}
-		rows.Close()
 	}
 	for _, evt := range idleAsc {
 		switch evt.kind {

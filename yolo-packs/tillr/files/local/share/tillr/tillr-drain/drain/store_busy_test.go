@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -84,38 +85,49 @@ func TestBusyWriteRecordedAtNextSuccessfulWrite(t *testing.T) {
 	if got[0].WaitedMS < 0 {
 		t.Fatalf("expected non-negative waited_ms, got %d", got[0].WaitedMS)
 	}
+	if n := stateStoreBusyEventCount(t, f.storePath); n != 0 {
+		t.Fatalf("state.db drain.store-busy rows = %d, want 0 (telemetry only)", n)
+	}
 }
 
+// readStoreBusyEvents reads drain.store-busy samples from telemetry.db beside path.
 func readStoreBusyEvents(t *testing.T, path string) []StoreBusyFact {
+	t.Helper()
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), StoreBusyKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var facts []StoreBusyFact
+	for _, sample := range samples {
+		var fact StoreBusyFact
+		if err := json.Unmarshal(sample.Payload, &fact); err != nil {
+			t.Fatal(err)
+		}
+		facts = append(facts, fact)
+	}
+	return facts
+}
+
+// stateStoreBusyEventCount counts drain.store-busy rows in state.db, which must stay zero.
+func stateStoreBusyEventCount(t *testing.T, path string) int {
 	t.Helper()
 	s, err := store.OpenRead(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var facts []StoreBusyFact
+	var n int
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, StoreBusyKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var fact StoreBusyFact
-			if err := json.Unmarshal(raw, &fact); err != nil {
-				return err
-			}
-			facts = append(facts, fact)
-		}
-		return rows.Err()
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, StoreBusyKind).Scan(&n)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return facts
+	return n
 }
 
 type busyPassReportWriter struct {

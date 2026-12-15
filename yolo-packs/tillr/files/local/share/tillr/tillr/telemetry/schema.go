@@ -18,7 +18,11 @@ CREATE TABLE IF NOT EXISTS telemetry_samples (
   ts_ms       INTEGER NOT NULL,
   value       REAL NOT NULL,
   is_error    INTEGER NOT NULL DEFAULT 0,
-  payload     TEXT NOT NULL DEFAULT '{}'
+  payload     TEXT NOT NULL DEFAULT '{}',
+  seq         INTEGER NOT NULL DEFAULT 0,
+  ts          INTEGER NOT NULL DEFAULT 0,
+  object_type TEXT NOT NULL DEFAULT '',
+  object_id   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS telemetry_samples_kind_subject_ts
   ON telemetry_samples (kind, subject_key, ts_ms);

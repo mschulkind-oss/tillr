@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,33 +46,22 @@ type readTimingEvent struct {
 
 func readTimingEvents(t *testing.T, storePath string) []readTimingEvent {
 	t.Helper()
-	s, err := store.OpenRead(context.Background(), storePath)
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
 	if err != nil {
-		t.Fatalf("open read store: %v", err)
+		t.Fatalf("open telemetry database: %v", err)
 	}
-	defer s.Close()
-
-	var out []readTimingEvent
-	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT seq, object_type, COALESCE(object_id, ''), payload FROM events WHERE kind = ? ORDER BY seq`, storelog.ReadFaceTimingKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev readTimingEvent
-			if err := rows.Scan(&ev.Seq, &ev.ObjectType, &ev.ObjectID, &ev.RawPayload); err != nil {
-				return err
-			}
-			if err := json.Unmarshal([]byte(ev.RawPayload), &ev.Payload); err != nil {
-				return err
-			}
-			out = append(out, ev)
-		}
-		return rows.Err()
-	})
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), storelog.ReadFaceTimingKind)
 	if err != nil {
-		t.Fatalf("query events: %v", err)
+		t.Fatalf("query timing samples: %v", err)
+	}
+	out := make([]readTimingEvent, 0, len(samples))
+	for _, sample := range samples {
+		ev := readTimingEvent{Seq: sample.Seq, ObjectType: sample.ObjectType, ObjectID: sample.ObjectID, RawPayload: string(sample.Payload)}
+		if err := json.Unmarshal(sample.Payload, &ev.Payload); err != nil {
+			t.Fatalf("decode timing payload: %v", err)
+		}
+		out = append(out, ev)
 	}
 	return out
 }

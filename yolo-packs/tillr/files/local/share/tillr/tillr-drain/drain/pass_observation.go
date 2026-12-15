@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/upkeep"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -49,6 +50,12 @@ func (l *Loop) refreshSession(ctx context.Context, next time.Time) error {
 		}
 		l.walKeeper, l.lastCheckpoint = keeper, at
 		l.restartPending, l.notRestarted, l.retryWait = false, 0, 0
+		telemetryOwner, telemetryErr := upkeep.OpenTelemetry(ctx, l.cfg.Store, l.reportf)
+		if telemetryErr != nil {
+			l.reportf("loop: telemetry database upkeep is unavailable: %v\n", telemetryErr)
+		} else {
+			l.processCPUTelemetry.upkeep = telemetryOwner
+		}
 	}
 	if l.beforeSessionOpen != nil {
 		l.beforeSessionOpen(!l.sessionInitialized)
@@ -103,6 +110,28 @@ func (l *Loop) refreshSession(ctx context.Context, next time.Time) error {
 		}
 	}
 	return err
+}
+
+func (l *Loop) checkpointTelemetryIfDue(ctx context.Context, now time.Time) {
+	l.sessionMu.Lock()
+	owner := l.processCPUTelemetry.upkeep
+	l.sessionMu.Unlock()
+	if owner == nil {
+		return
+	}
+	if err := owner.CheckpointIfDue(ctx, now); err != nil && ctx.Err() == nil {
+		l.reportf("loop: telemetry WAL checkpoint failed: %v\n", err)
+	}
+}
+
+func (l *Loop) closeTelemetryUpkeep() {
+	l.sessionMu.Lock()
+	owner := l.processCPUTelemetry.upkeep
+	l.processCPUTelemetry.upkeep = nil
+	l.sessionMu.Unlock()
+	if err := owner.Close(); err != nil {
+		l.reportf("loop: close telemetry checkpoint owner: %v\n", err)
+	}
 }
 
 func (l *Loop) ensureSessionID(at time.Time) (string, error) {
@@ -285,6 +314,7 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 					err = l.checkpointIfDue(ctx)
 					if err == nil {
 						l.recordProcessCPUSync(ctx)
+						l.checkpointTelemetryIfDue(ctx, l.cfg.Now())
 						if sweepErr := l.sweepStaleTmpDirsIfDue(); sweepErr != nil {
 							l.reportf("loop: tmp sweep: %v\n", sweepErr)
 						}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -112,6 +113,28 @@ func floorTo(ms int64, w time.Duration) int64 {
 }
 
 // Append records samples in one transaction.
+var afterAppend struct {
+	sync.RWMutex
+	fn func(context.Context, *sql.DB)
+}
+
+// SetAfterAppendHook registers telemetry upkeep to run after committed sample batches.
+func SetAfterAppendHook(fn func(context.Context, *sql.DB)) {
+	afterAppend.Lock()
+	afterAppend.fn = fn
+	afterAppend.Unlock()
+}
+
+// NotifyAppend runs the optional upkeep hook after an externally managed append.
+func NotifyAppend(ctx context.Context, db *sql.DB) {
+	afterAppend.RLock()
+	fn := afterAppend.fn
+	afterAppend.RUnlock()
+	if fn != nil {
+		fn(ctx, db)
+	}
+}
+
 func Append(ctx context.Context, db *sql.DB, samples []Sample) error {
 	if len(samples) == 0 {
 		return nil
@@ -138,6 +161,7 @@ func Append(ctx context.Context, db *sql.DB, samples []Sample) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("telemetry: commit append: %w", err)
 	}
+	NotifyAppend(ctx, db)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/telemetry"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,6 +35,33 @@ func createCPUStore(t *testing.T, path string) *sql.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func TestCPUReadsLaneSamplesFromTelemetryDB(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	db := createCPUStore(t, storePath)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	telemetryDB, err := telemetry.Open(context.Background(), filepath.Join(filepath.Dir(storePath), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{{Kind: "drain.lane-cpu", TSMillis: at.UnixMilli(), Value: 640, Payload: `{"lane_id":"live","category":"agent","cpu_time_ms":640}`}}); err != nil {
+		_ = telemetryDB.Close()
+		t.Fatal(err)
+	}
+	if err := telemetryDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := qCPU(storePath, "", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Lanes) != 1 || report.Lanes[0].LaneID != "live" || report.Lanes[0].AgentMS != 640 {
+		t.Fatalf("telemetry lanes = %+v", report.Lanes)
+	}
 }
 
 func TestCPUStoreAggregationJSONAndTable(t *testing.T) {

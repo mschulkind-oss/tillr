@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -77,28 +78,36 @@ func TestReadFaceTimingLoopActorWiring(t *testing.T) {
 		t.Fatalf("open read: %v", err)
 	}
 	defer rs.Close()
+	telemetryReader, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		t.Fatalf("open telemetry: %v", err)
+	}
+	samples, err := telemetryReader.ReadByKind(context.Background(), ReadFaceTimingKind)
+	if closeErr := telemetryReader.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatalf("query telemetry: %v", err)
+	}
 	var count int
 	var payload readfacetiming.Payload
-	err = rs.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'read_face' AND object_id = 'drain.why'`, ReadFaceTimingKind)
-		if err != nil {
-			return err
+	for _, sample := range samples {
+		if sample.ObjectType != "read_face" || sample.ObjectID != "drain.why" {
+			continue
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-				return err
-			}
-			count++
+		if err := json.Unmarshal(sample.Payload, &payload); err != nil {
+			t.Fatal(err)
 		}
-		return rows.Err()
-	})
-	if err != nil {
+		count++
+	}
+	var stateCount int
+	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, ReadFaceTimingKind).Scan(&stateCount)
+	}); err != nil {
 		t.Fatalf("query events: %v", err)
+	}
+	if stateCount != 0 {
+		t.Fatalf("state.db read-face timing rows = %d, want 0", stateCount)
 	}
 	if count == 0 {
 		t.Fatal("expected at least one drain.read-face-timing event")
@@ -176,7 +185,21 @@ func TestReadFaceTimingLoopShutdownKillsChildAndWritesNoEvent(t *testing.T) {
 		t.Fatalf("query count: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("got %d events on shutdown, want 0", count)
+		t.Fatalf("got %d state.db events on shutdown, want 0", count)
+	}
+	telemetryReader, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		t.Fatalf("open telemetry: %v", err)
+	}
+	telemetryCount, err := telemetryReader.Count(context.Background(), ReadFaceTimingKind)
+	if closeErr := telemetryReader.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatalf("count telemetry: %v", err)
+	}
+	if telemetryCount != 0 {
+		t.Fatalf("got %d telemetry samples on shutdown, want 0", telemetryCount)
 	}
 
 	waitForProcessDead(t, pid)
