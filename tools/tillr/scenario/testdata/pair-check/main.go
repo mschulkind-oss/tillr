@@ -50,12 +50,24 @@ func main() {
 		check(os.MkdirAll(out, 0700))
 		values := inputs[node]
 		r := receipt{os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"), values, values[0] + values[1], 7}
+		fail := false
 		if node == "right" {
 			r.Units = 5
+		} else if r.Item == "pair-retry" {
+			// This marker repairs the synthetic tool, not the drain's retry hold.
+			if _, err := os.Stat(os.Args[2]); os.IsNotExist(err) {
+				fail = true
+				r.Units = 13
+			} else {
+				check(err)
+			}
 		}
 		write(filepath.Join(out, "execution.json"), r)
 		if r.Item != "pair-missing" || node != "right" {
 			write(filepath.Join(out, "receipt.json"), r)
+		}
+		if fail {
+			os.Exit(17)
 		}
 		if node == "right" && (r.Item == "pair-duplicate" || r.Item == "pair-conflict") {
 			if r.Item == "pair-conflict" {

@@ -15,8 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-// TestPairCheckNonGit runs all controls in one disposable store. Both commands
-// succeed even when evidence is missing or conflicting. Only the hook judges it.
+// TestPairCheckNonGit distinguishes missing or conflicting evidence (judged by
+// the hook) from a command fault (held by the drain until an authorized retry).
 func TestPairCheckNonGit(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
@@ -54,9 +54,14 @@ func TestPairCheckNonGit(t *testing.T) {
 	check(json.Unmarshal(read(src+"/charter.json"), &charter))
 	charter["hooks"].(map[string]any)["argv"] = []string{binary}
 	write(filepath.Join(root, "charter.json"), charter)
+	repaired := filepath.Join(base, "tool-repaired")
 	commands := map[string]any{}
 	for _, node := range []string{"left", "right"} {
-		commands[node] = map[string]any{"argv": []string{binary, node}, "flags": map[string]any{}}
+		argv := []string{binary, node}
+		if node == "left" {
+			argv = append(argv, repaired)
+		}
+		commands[node] = map[string]any{"argv": argv, "flags": map[string]any{}}
 	}
 	write(filepath.Join(config, "commands.json"), commands)
 
@@ -83,6 +88,7 @@ func TestPairCheckNonGit(t *testing.T) {
 		{"pair-missing", "inconclusive", "not-done", 1, 0, 0},
 		{"pair-duplicate", "compared", "done", 2, 5, 1},
 		{"pair-conflict", "inconclusive", "not-done", 2, 41, 0},
+		{"pair-retry", "compared", "done", 2, 0, 0},
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, tc := range cases {
@@ -101,11 +107,13 @@ func TestPairCheckNonGit(t *testing.T) {
 	cli(append(loop, "--check")...)
 	cli(loop...)
 
-	export := filepath.Join(base, "events.json")
-	cli("store", "events", "--store", db, "--since", "0", "--output", export)
 	type payload struct {
-		Item                                  string `json:"item_id"`
-		Run                                   string `json:"run_id"`
+		Item        string `json:"item_id"`
+		Run         string `json:"run_id"`
+		SpendStatus string `json:"spend_status"`
+		Usage       struct {
+			CostUSD *float64 `json:"cost_usd"`
+		}
 		Attempt                               int
 		Exit                                  *int   `json:"exit_code"`
 		By                                    string `json:"lifecycle_by"`
@@ -114,35 +122,106 @@ func TestPairCheckNonGit(t *testing.T) {
 		Evidence                              []string
 		Criteria                              []struct{ State string }
 	}
-	var events []struct {
+	type receipt struct {
+		Item, Node, Run string
+		Values          []int
+		Sum, Units      int
+	}
+	type event struct {
 		Kind    string
 		Payload payload
 	}
-	check(json.Unmarshal(read(export), &events))
-	for _, tc := range cases {
-		want := []string{"run.allocate", "run.finish", "run.allocate", "run.finish", "item.verdict", "item.update"}
+	snapshot := func(name string) []event {
+		t.Helper()
+		export := filepath.Join(base, name+".json")
+		cli("store", "events", "--store", db, "--since", "0", "--output", export)
+		var events []event
+		check(json.Unmarshal(read(export), &events))
+		return events
+	}
+	pairKinds := []string{"run.allocate", "run.finish", "run.allocate", "run.finish", "item.verdict", "item.update"}
+	itemEvents := func(events []event, item string, want []string) []payload {
+		t.Helper()
 		var kinds []string
 		var got []payload
 		for _, e := range events {
-			if e.Payload.Item == tc.item && slices.Contains(want, e.Kind) {
+			if e.Payload.Item == item && slices.Contains(pairKinds, e.Kind) {
 				kinds = append(kinds, e.Kind)
 				got = append(got, e.Payload)
 			}
 		}
 		if !slices.Equal(kinds, want) {
-			t.Fatalf("%s: events %v, want %v", tc.item, kinds, want)
+			t.Fatalf("%s: events %v, want %v", item, kinds, want)
 		}
-		if got[0].Attempt != 1 || got[2].Attempt != 1 {
-			t.Fatalf("%s: expected one attempt, got %d and %d", tc.item, got[0].Attempt, got[2].Attempt)
+		return got
+	}
+	checkCommand := func(a, f payload, node string, attempt, exit int) {
+		t.Helper()
+		if a.Attempt != attempt || a.Node != node || a.Run == "" || a.Run != f.Run || f.Node != node ||
+			f.Backend != "command" || f.State != "exited" || f.Exit == nil || *f.Exit != exit ||
+			f.SpendStatus != "not-applicable" || f.Usage.CostUSD != nil {
+			t.Fatalf("%s: expected %s attempt %d exit %d without native spend: %+v %+v", a.Item, node, attempt, exit, a, f)
+		}
+	}
+
+	// The failed command leaves convincing evidence, but no right allocation,
+	// verdict or state move may precede the operator's authorization.
+	const retryItem = "pair-retry"
+	before := itemEvents(snapshot("before"), retryItem, pairKinds[:2])
+	checkCommand(before[0], before[1], "left", 1, 17)
+	failedRun := before[1].Run
+	failedDir := filepath.Join(root, ".tillr", "loop", failedRun, "artifacts")
+	failedEvidence := func() receipt {
+		t.Helper()
+		want := receipt{retryItem, "left", failedRun, []int{1, 4}, 5, 13}
+		var execution, raw receipt
+		check(json.Unmarshal(read(filepath.Join(failedDir, "execution.json")), &execution))
+		check(json.Unmarshal(read(filepath.Join(failedDir, "receipt.json")), &raw))
+		if !reflect.DeepEqual(execution, want) || !reflect.DeepEqual(raw, want) {
+			t.Fatalf("failed execution %+v receipt %+v, want %+v", execution, raw, want)
+		}
+		return execution
+	}
+	failedEvidence()
+	var held struct {
+		Item                    string `json:"item_id"`
+		State, Position, Reason string
+	}
+	check(json.Unmarshal(cli("drain", "why", retryItem, "--store", db, "--root", root, "--json"), &held))
+	if held.Item != retryItem || held.State != "queued" || held.Position != "held" || held.Reason != "command-fault" {
+		t.Fatalf("expected queued command fault: %+v", held)
+	}
+	var retry struct {
+		Payload struct {
+			Item       string `json:"item_id"`
+			Supersedes string `json:"supersedes_run_id"`
+		}
+	}
+	check(json.Unmarshal(cli("drain", "retry", "--root", root, "--store", db, "--item", retryItem, "--run", failedRun, "--by", "fixture", "--why", "Restore synthetic tool"), &retry))
+	if retry.Payload.Item != retryItem || retry.Payload.Supersedes != failedRun {
+		t.Fatalf("retry does not supersede %s: %+v", failedRun, retry)
+	}
+	check(os.WriteFile(repaired, nil, 0600))
+	cli(loop...)
+
+	events := snapshot("after")
+	for _, tc := range cases {
+		want := pairKinds
+		if tc.item == retryItem {
+			want = append([]string{"run.allocate", "run.finish"}, pairKinds...)
+		}
+		got := itemEvents(events, tc.item, want)
+		attempt, attemptedUnits := 1, 0
+		if tc.item == retryItem {
+			if !reflect.DeepEqual(got[:2], before) || got[2].Run == failedRun || got[4].Run == failedRun {
+				t.Fatalf("retry changed or reused failed run %s: %+v", failedRun, got)
+			}
+			attemptedUnits = failedEvidence().Units
+			attempt = 2
+			got = got[2:]
 		}
 		if got[0].Run == got[2].Run {
 			t.Fatalf("%s: both arms allocated run %s", tc.item, got[0].Run)
-		}
-
-		type receipt struct {
-			Item, Node, Run string
-			Values          []int
-			Sum, Units      int
 		}
 		var receipts []receipt
 		for i, arm := range []struct {
@@ -154,10 +233,7 @@ func TestPairCheckNonGit(t *testing.T) {
 		} {
 			node := arm.node
 			a, f := got[2*i], got[2*i+1]
-			if a.Node != node || a.Run == "" || a.Run != f.Run || f.Node != node ||
-				f.Backend != "command" || f.State != "exited" || f.Exit == nil || *f.Exit != 0 {
-				t.Fatalf("%s: expected successful %s command: %+v %+v", tc.item, node, a, f)
-			}
+			checkCommand(a, f, node, attempt, 0)
 			out := filepath.Join(root, ".tillr", "loop", a.Run, "artifacts")
 			expected := receipt{tc.item, node, a.Run, arm.values, 5, arm.units}
 			var executed receipt
@@ -165,6 +241,7 @@ func TestPairCheckNonGit(t *testing.T) {
 			if !reflect.DeepEqual(executed, expected) {
 				t.Fatalf("execution %+v, want %+v", executed, expected)
 			}
+			attemptedUnits += executed.Units
 			path := filepath.Join(out, "receipt.json")
 			if i < tc.count {
 				var r receipt
@@ -219,6 +296,12 @@ func TestPairCheckNonGit(t *testing.T) {
 			check(json.Unmarshal(read(path), &comparison))
 			if !reflect.DeepEqual(comparison, receipts) {
 				t.Fatalf("comparison: %+v", comparison)
+			}
+			if tc.item == retryItem {
+				selectedUnits := comparison[0].Units + comparison[1].Units
+				if attemptedUnits != 25 || selectedUnits != 12 {
+					t.Fatalf("synthetic units: attempted %d, selected %d; want 25 and 12", attemptedUnits, selectedUnits)
+				}
 			}
 		} else if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("expected absent %s, got %v", path, err)
