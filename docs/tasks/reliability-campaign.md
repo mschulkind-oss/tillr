@@ -2,7 +2,7 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Challenge the 20 priority reports alongside replay integration and missed-wake repairs. Record the evidence for each before restart review."
+next: "Verify the combined gate under the existing limits, then deliver confirmed consumer repairs individually. Keep restart blocked pending C2."
 tags: [tillr, correctness, testing]
 ---
 
@@ -173,7 +173,8 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 [controlled boundaries](../design/drain-deterministic-simulation.md#decision-ledger) on
 2026-12-14. At `30145d6f2`, [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
 is in the tree. The [Task 2](../design/drain-deterministic-simulation-plan.md#task-2-preserve-failures-and-check-bounded-recovery)
-candidate passed independent review but is not integrated.
+archive and bounded recovery checks landed in `58a637f77`. They retain the first difference
+between runs even when a repaired implementation continues past it.
 
 On 2026-12-15 UTC, focused tests at `d6f6aca03` passed. To select the two receipt tests:
 
@@ -193,7 +194,8 @@ fields blank; the source comes from the enclosing verification run, not a replay
 `just done --fast --since eaa5a06d09d6` could not judge that revision (exit 4), with
 failed checks and build and vet errors. These are not results for `30145d6f2` or hosted CI.
 
-1. Integrate and verify failure retention and bounded recovery checks before generating schedules.
+1. Verify the non-Git replay candidate twice and retain both traces. Test wake, scan and
+   fallback orderings, duplicate delivery and successor leases before generating schedules.
 2. Record the source revision, choices, ordered trace and failed assertion for interruptions
    between receipt publication and settlement. Extend the driver to the non-Git
    `TestHookCompletionRestartAfterMove` in the [hook tests](../../tools/tillr-drain/drain/hook_completion_test.go).
@@ -291,6 +293,59 @@ Roll and verify the installed revision only after those conditions and the exist
 restart boundary are satisfied. The proposed start at two ordinary lanes and one
 express lane requires explicit owner approval to depart from the [operating rulings](../reference/operating-rulings.md). Consider five plus two only after measured readiness. An empty queue does not
 by itself demonstrate successful completion.
+
+## Delivery order after the pause
+
+**2026-12-15 · Manual campaign paused.** The [original incidents](reliability-incident-evidence.md),
+[priority reports](#priority-extension-20-reports-awaiting-verification) and
+[roadmap risk groups](reliability-roadmap-audit.md) are separate evidence sets. A candidate
+below is a proposed change tested or inspected outside main, not a delivered fix. For each
+repair, retain the failing case, verify the control cases on the combined tree, check the
+packaged copy, publish the revision and request consumer confirmation separately.
+
+### First: make verification reliable
+
+At `5cc70b70c`, `just done --fast --since eaa5a06d0` failed in `go-affected` and
+`go-test-gate` after 924 seconds. The group reached 256 tasks, including threads, with 602
+refused task creations and no out-of-memory events. On the previous run, limiting only the
+outer scheduler also exhausted the group. Neither run is a speed baseline. The isolated
+`TestDoctorReviewRefusesInvalidScope` passed; retain stderr on a future failure because the
+original assertion did not report it.
+
+`ce99c242b` admits one heavy Go check per plan while lighter checks can overlap. It caps
+shard workers independently of the number of shards and preserves inherited Go flags and
+CPU limits. Before commit, `go test -C tools/tillr-gate -count=1 -v ./shards` passed 124
+top-level tests. That does not establish the combined peak or bound separate gate processes.
+
+- Run the combined gate with 8 GiB of RAM, 256 tasks, `GOMAXPROCS=2` and `GOFLAGS=-p=1`.
+  Check coverage, failures, queue wait, elapsed and CPU time, memory plus swap, task-limit
+  events and cleanup. Keep the first unsafe observation even if the group later empties.
+  Compare limits of two, four and eight on representative work before claiming a speedup;
+  the scheduler benchmark used synthetic commands.
+- Check remaining build and vet discovery pools, including fallback paths and tests that
+  require two or four simultaneous workers. Keep a one-CPU control. Diagnose any remaining
+  sandbox read errors with narrow input declarations, not broad access. Make file-size
+  checks distinguish failed Git reads from a valid empty result.
+- Check hosted Linux history rewriting, roll and restart tests, plus native macOS shell
+  tracing, against the exact pushed revision. A local pass does not clear hosted failures.
+
+### Next: deliver consumer repairs
+
+| Order | Evidence at the pause | Remaining verification |
+| --- | --- | --- |
+| Dispatch scope and final publication | Four scope tests passed on current drain sources. The landing candidate rejected stale or unreachable receipts and recovered from a busy store after publication. | Integrate separately. Verify new backend identity, preserved pauses, rewritten history, early publications and a changed base and head together. |
+| Verifier and runner ownership | Six verifier tests passed, including cancellation and release. The wrapper first saw a populated group, then observed it empty about 2 ms later. The staged-runner fixture has only static review. | Verify release through verdict consumption and collection against the resolved item. Distinguish a live staged owner from an abandoned lease before reaping. |
+| Split settlement and reader custody | Ten split comparison groups passed. The reader scheduler retained a refusal beside a paused peer; direct tests omitted pass timing and failed during completion. | Compare full and scoped reads with the authoritative history. Run corrected timing controls for lost logs and missing worktrees. Preserve the reason for leaving work unsettled. |
+| Quota and review identity | Structured quota routing and hard-error precedence passed focused tests. Retry accounting and later recovery are open. | Check closed windows through the planner, reset and one landing, keeping actual spend. Bind the brief, checkout, fresh objections, resumed verdict and retry instructions to the right candidate and designer. |
+| Cleanup, notifications and wakeups | Duplicate relay launches reproduced during cold startup. A startup lock and separate trunk and disk-space wake candidates passed focused checks. | Verify launcher exit and cleanup without signaling workers. Check missed notifications separately from fallback scans, alert escalation, reader capabilities and database checkpoint progress. |
+| Proof and retry boundaries | Custom Go checks now honor declared reads. A quarantine candidate rejects unresolved suite selectors. | Require complete named failures before quarantine. Check stale bases, partial writer promotion, old criterion verdicts on changed inputs, unanswered conflicts and repeated retries against the repair order. |
+
+Finish the non-Git conformance review, replay tasks 3–7 and schedule fuzzing before C1
+sign-off. Investigate the record-envelope fuzz counter plateau before counting that candidate
+as complete. Keep broader Quint models, context-cache evaluation and per-seat provider
+comparisons separate. Provider rate limits and missing compaction timing are not evidence of
+model quality or a proven cause of stalls. The [restart criteria](#c2-controlled-rollout-and-attended-restart)
+still apply.
 
 ## Current verification and parallel work
 
