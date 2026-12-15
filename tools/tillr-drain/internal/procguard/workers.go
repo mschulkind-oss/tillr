@@ -270,18 +270,22 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='read_only_runs'`).Scan(&hasROR); err != nil {
 		return nil, workerReadFailure(err)
 	}
+	readOnlyGroups := map[string]bool{}
+	readOnlyRunIDs := map[string]bool{}
 	if hasROR > 0 {
-		rRows, err := r.Query(`SELECT lane_id, item_id, run_id FROM read_only_runs WHERE settled = 0`)
+		rRows, err := r.Query(`SELECT lane_id, item_id, run_id, group_id FROM read_only_runs WHERE settled = 0`)
 		if err != nil {
 			return nil, workerReadFailure(err)
 		}
 		for rRows.Next() {
-			var laneID, itemID, runID string
-			if err := rRows.Scan(&laneID, &itemID, &runID); err != nil {
+			var laneID, itemID, runID, groupID string
+			if err := rRows.Scan(&laneID, &itemID, &runID, &groupID); err != nil {
 				rRows.Close()
 				return nil, workerReadFailure(err)
 			}
 			add(laneID, itemID, runID)
+			readOnlyGroups[groupID] = true
+			readOnlyRunIDs[runID] = true
 		}
 		if err := rRows.Err(); err != nil {
 			rRows.Close()
@@ -310,6 +314,7 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 
 	out := make([]Worker, 0, len(byKey))
 	for _, w := range byKey {
+		pid, hasProcess := livePIDs[w.Run]
 		if w.Item == "" {
 			if itemID := itemByRun[w.Run]; itemID != "" {
 				w.Item = itemID
@@ -319,7 +324,7 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 				w.Item = itemID
 			}
 		}
-		if pid, ok := livePIDs[w.Run]; ok && pid > 0 {
+		if hasProcess && pid > 0 {
 			w.PID = pid
 			w.Alive = true
 		} else if work := workByRun[w.Run]; work != nil && here != nil {
@@ -337,6 +342,16 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 				w.Alive = presence.ForeignRunLive(paths, loopDir != "", ownerDomain, here.Domain)
 			}
 		}
+		if strings.HasSuffix(w.Run, "-judge") && !w.Alive {
+			isGroupCoordinator := readOnlyGroups[w.Run] && !readOnlyRunIDs[w.Run]
+			hasRunRecord, err := workerRunRecordExists(r, w.Run)
+			if err != nil {
+				return nil, workerReadFailure(err)
+			}
+			if isGroupCoordinator || (workByRun[w.Run] == nil && !hasRunRecord) {
+				continue
+			}
+		}
 		out = append(out, *w)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -346,6 +361,20 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 		return out[i].Run < out[j].Run
 	})
 	return out, nil
+}
+
+func workerRunRecordExists(r *store.Reader, runID string) (bool, error) {
+	var count int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ?`, runID).Scan(&count); err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'run.allocate' AND object_id = ?`, runID).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func lookupWorkerItem(r *store.Reader, runID string) (string, error) {

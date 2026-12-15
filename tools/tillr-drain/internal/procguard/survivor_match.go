@@ -27,13 +27,14 @@ type RunSurvivorSpec struct {
 
 // SurvivorMatchInput configures a single /proc scan for surviving processes.
 type SurvivorMatchInput struct {
-	ProcRoot      string
-	SelfPID       int
-	UID           uint32
-	StorePath     string
-	LiveRunIDs    map[string]bool
-	Runs          []RunSurvivorSpec
-	UnleasedLanes map[string]string // laneID -> laneDir when lane has no live lease
+	ProcRoot                 string
+	SelfPID                  int
+	UID                      uint32
+	StorePath                string
+	LiveRunIDs               map[string]bool
+	Runs                     []RunSurvivorSpec
+	UnleasedLanes            map[string]string // laneID -> laneDir when lane has no live lease
+	RequireOwnedProcessMatch bool              // do not attribute via argv/exe path alone
 }
 
 // MatchedSurvivor records a live non-zombie process attributed to a run and/or lane.
@@ -493,6 +494,80 @@ func cmdlineMatchesPreparedDir(args [][]byte, dir preparedDir) bool {
 	return ok
 }
 
+func procPathWithinAnyDir(candidate string, dirs []preparedDir, cache *symlinkResolveCache) bool {
+	for _, dir := range dirs {
+		if candidate != "" && pathWithinCleanDirCached(candidate, dir, cache) {
+			return true
+		}
+	}
+	return false
+}
+
+func processHasRunAncestor(procRoot string, pid int, runID, storePath string) bool {
+	return ancestorRunIDs(procRoot, pid, storePath, nil, map[int]cachedProcIdentity{}, map[string]bool{runID: true}, nil)[runID]
+}
+
+type cachedProcIdentity struct {
+	ppid      int
+	start     string
+	markers   procEnvMarkers
+	live      bool
+	envLoaded bool
+	envErr    error
+}
+
+// ancestorRunIDs reads each ancestor's stat and environment at most once in a
+// scan and resolves every ended run from the same bounded ancestry walk.
+func ancestorRunIDs(procRoot string, pid int, storePath string, ancestors map[int]bool, cache map[int]cachedProcIdentity, runsByID map[string]bool, runsByExecID map[string][]string) map[string]bool {
+	matched := map[string]bool{}
+	seen := map[int]bool{}
+	for range 64 {
+		if pid <= 1 || ancestors[pid] || seen[pid] {
+			break
+		}
+		seen[pid] = true
+		info, ok := cache[pid]
+		if !ok {
+			ppid, start, live, err := readSurvivorProcStat(procRoot, pid)
+			if err != nil {
+				break
+			}
+			info = cachedProcIdentity{ppid: ppid, start: start, live: live}
+			if env, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ")); err == nil {
+				info.markers = parseProcEnvMarkers(env)
+			} else if !errors.Is(err, os.ErrPermission) {
+				info.envErr = err
+			}
+			info.envLoaded = true
+			cache[pid] = info
+		}
+		if !info.live {
+			break
+		}
+		m := info.markers
+		if storePath != "" {
+			if m.runID != "" && m.store == storePath && runsByID[m.runID] {
+				matched[m.runID] = true
+			}
+			if m.rootRunID != "" && m.rootStore == storePath && runsByID[m.rootRunID] {
+				matched[m.rootRunID] = true
+			}
+			if m.execID != "" && m.store == storePath {
+				for _, runID := range runsByExecID[m.execID] {
+					matched[runID] = true
+				}
+			}
+			if m.rootExecID != "" && m.rootStore == storePath {
+				for _, runID := range runsByExecID[m.rootExecID] {
+					matched[runID] = true
+				}
+			}
+		}
+		pid = info.ppid
+	}
+	return matched
+}
+
 func procPathsMatchDirCached(cwdClean, exeClean string, cmd parsedCmdline, dir preparedDir, cache *symlinkResolveCache) bool {
 	if (cwdClean != "" && pathWithinCleanDirCached(cwdClean, dir, cache)) || (exeClean != "" && pathWithinCleanDirCached(exeClean, dir, cache)) {
 		return true
@@ -548,19 +623,38 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		}
 	}
 
+	runsByID := make(map[string]bool, len(runs))
+	runsByExecID := make(map[string][]string)
+	for _, r := range runs {
+		if r.runID != "" {
+			runsByID[r.runID] = true
+		}
+		for execID, ok := range r.execIDs {
+			if ok && execID != "" && r.runID != "" {
+				runsByExecID[execID] = append(runsByExecID[execID], r.runID)
+			}
+		}
+	}
+	procCache := make(map[int]cachedProcIdentity, len(entries))
 	var out []MatchedSurvivor
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid <= 1 || ancestors[pid] {
 			continue
 		}
-		ppid, start, live, err := readSurvivorProcStat(procRoot, pid)
-		if ProcessGone(err) {
-			continue
+		info, cached := procCache[pid]
+		if !cached {
+			ppid, start, live, err := readSurvivorProcStat(procRoot, pid)
+			if ProcessGone(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("checking process %d: %w", pid, err)
+			}
+			info = cachedProcIdentity{ppid: ppid, start: start, live: live}
+			procCache[pid] = info
 		}
-		if err != nil {
-			return nil, fmt.Errorf("checking process %d: %w", pid, err)
-		}
+		ppid, start, live := info.ppid, info.start, info.live
 		if !live || start == "" {
 			continue
 		}
@@ -576,14 +670,24 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		if !owned {
 			continue
 		}
-		env, err := RunProcessEnvironment(dir, in.UID)
-		if ProcessGone(err) {
-			continue
+		if !info.envLoaded {
+			env, err := RunProcessEnvironment(dir, in.UID)
+			if ProcessGone(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("checking process %d: %w", pid, err)
+			}
+			info.markers = parseProcEnvMarkers(env)
+			info.envLoaded = true
+			procCache[pid] = info
+		} else if info.envErr != nil {
+			if ProcessGone(info.envErr) {
+				continue
+			}
+			return nil, fmt.Errorf("checking process %d: %w", pid, info.envErr)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("checking process %d: %w", pid, err)
-		}
-		markers := parseProcEnvMarkers(env)
+		markers := info.markers
 		if in.LiveRunIDs[markers.runID] || in.LiveRunIDs[markers.rootRunID] {
 			continue
 		}
@@ -621,15 +725,32 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		var matchedRunID, matchedLaneID string
 		matched := false
 		matchedRunTmp := false
+		var ancestorRuns map[string]bool
+		if in.RequireOwnedProcessMatch && in.StorePath != "" {
+			ancestorRuns = ancestorRunIDs(procRoot, ppid, in.StorePath, ancestors, procCache, runsByID, runsByExecID)
+		}
 		for _, r := range runs {
-			hitRunTmp := procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.runTmpDirs, resolveCache)
-			if (markers.runID != "" && markers.runID == r.runID && in.StorePath != "" && markers.store == in.StorePath) ||
+			hitRunTmp := false
+			if in.RequireOwnedProcessMatch {
+				hitRunTmp = procPathsMatchAnyCached(cwdClean, "", parsedCmdline{}, r.runTmpDirs, resolveCache)
+			} else {
+				hitRunTmp = procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.runTmpDirs, resolveCache)
+			}
+			marked := (markers.runID != "" && markers.runID == r.runID && in.StorePath != "" && markers.store == in.StorePath) ||
 				(markers.rootRunID != "" && markers.rootRunID == r.runID && in.StorePath != "" && markers.rootStore == in.StorePath) ||
-				(markers.execID != "" && r.execIDs[markers.execID]) ||
-				(markers.rootExecID != "" && r.execIDs[markers.rootExecID]) ||
-				procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.scratchDirs, resolveCache) ||
-				hitRunTmp ||
-				(r.laneDir != nil && procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, *r.laneDir, resolveCache)) {
+				(in.RequireOwnedProcessMatch && in.StorePath != "" && ((markers.execID != "" && r.execIDs[markers.execID] && markers.store == in.StorePath) ||
+					(markers.rootExecID != "" && r.execIDs[markers.rootExecID] && markers.rootStore == in.StorePath)))
+			var ownedPath bool
+			if in.RequireOwnedProcessMatch {
+				ownedPath = procPathWithinAnyDir(cwdClean, r.scratchDirs, resolveCache) ||
+					procPathWithinAnyDir(cwdClean, r.runTmpDirs, resolveCache) ||
+					(r.laneDir != nil && pathWithinCleanDirCached(cwdClean, *r.laneDir, resolveCache))
+			}
+			if marked || (in.RequireOwnedProcessMatch && (ownedPath || ancestorRuns[r.runID])) ||
+				(!in.RequireOwnedProcessMatch && ((markers.execID != "" && r.execIDs[markers.execID]) ||
+					(markers.rootExecID != "" && r.execIDs[markers.rootExecID]) ||
+					procPathsMatchAnyCached(cwdClean, exeClean, parsedCmd, r.scratchDirs, resolveCache) || hitRunTmp ||
+					(r.laneDir != nil && procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, *r.laneDir, resolveCache)))) {
 				matched = true
 				matchedRunTmp = hitRunTmp
 				matchedRunID = r.runID
@@ -646,7 +767,13 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 			}
 			if !matched {
 				for lane, laneDir := range unleased {
-					if procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, laneDir, resolveCache) {
+					pathMatches := false
+					if in.RequireOwnedProcessMatch {
+						pathMatches = pathWithinCleanDirCached(cwdClean, laneDir, resolveCache)
+					} else {
+						pathMatches = procPathsMatchDirCached(cwdClean, exeClean, parsedCmd, laneDir, resolveCache)
+					}
+					if pathMatches {
 						matched = true
 						matchedLaneID = lane
 						break

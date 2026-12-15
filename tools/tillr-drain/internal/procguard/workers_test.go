@@ -237,6 +237,64 @@ func TestWorkersForeignDomainSessionRelaunch(t *testing.T) {
 	}
 }
 
+func TestWorkersKeepsJudgeWorkersAndHidesReadOnlyGroupCoordinator(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	ctx := context.Background()
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES
+			('lane-coordinator', 'leased', 'group-judge', NULL),
+			('lane-live-judge', 'leased', 'real-live-judge', NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO read_only_runs(run_id, group_id, item_id, lane_id, settled) VALUES
+			('member-a', 'group-judge', 'item-a', 'lane-a', 0),
+			('member-b', 'group-judge', 'item-b', 'lane-b', 0)`); err != nil {
+			return err
+		}
+		seedWorkerStart(t, tx, "lane-dead-judge", "item-dead", "real-dead-judge", nil)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	live := startMarkedProcess(t, storePath, "real-live-judge")
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var got []Worker
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		got, rerr = Workers(r, storePath, filepath.Join(dir, "loop"))
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	byRun := map[string]Worker{}
+	for _, w := range got {
+		byRun[w.Run] = w
+	}
+	if _, ok := byRun["group-judge"]; ok {
+		t.Fatalf("read-only group coordinator leaked into Workers: %+v", got)
+	}
+	if _, ok := byRun["member-a"]; !ok {
+		t.Fatalf("unsettled read-only member missing: %+v", got)
+	}
+	if dead, ok := byRun["real-dead-judge"]; !ok || dead.Alive {
+		t.Fatalf("real dead -judge worker hidden or alive: %+v", got)
+	}
+	if worker, ok := byRun["real-live-judge"]; !ok || !worker.Alive || worker.PID != live.Process.Pid {
+		t.Fatalf("real live -judge worker hidden or dead: %+v", got)
+	}
+}
+
 func TestWorkersIncludesUnsettledReadOnlyRunsAndEmptyStore(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

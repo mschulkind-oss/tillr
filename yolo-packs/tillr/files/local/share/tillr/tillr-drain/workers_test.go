@@ -61,7 +61,11 @@ func TestWorkersFaceListsFixtureRunWhoseProcessHasGoneAndLiveWorker(t *testing.T
 		if err := seed(tx, "lane-1", "item-gone", "run-gone"); err != nil {
 			return err
 		}
-		return seed(tx, "lane-2", "item-live", "run-live")
+		if err := seed(tx, "lane-2", "item-live", "run-live"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-judge', 'leased', 'run-parent-judge', NULL)`)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

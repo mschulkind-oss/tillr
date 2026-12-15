@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func TestScanRunSurvivorsMatchesOwnedRunExecMarker(t *testing.T) {
+	dir := t.TempDir()
+	procRoot := filepath.Join(dir, "proc")
+	storePath := filepath.Join(dir, "state.db")
+	writeFakeProcEntry(t, procRoot, 2001, "S", 1, []string{"worker"}, map[string]string{
+		"TILLR_RUN_EXEC_ID": "exec-ended",
+		"TILLR_LOOP_STORE":  storePath,
+	})
+	for _, name := range []string{"cwd", "exe"} {
+		if err := os.Symlink(filepath.Join(dir, "unrelated"), filepath.Join(procRoot, "2001", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ScanRunSurvivors(SurvivorMatchInput{
+		ProcRoot: procRoot, SelfPID: 99999, UID: uint32(os.Geteuid()), StorePath: storePath,
+		RequireOwnedProcessMatch: true,
+		Runs:                     []RunSurvivorSpec{{RunID: "ended", ExecIDs: map[string]bool{"exec-ended": true}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].RunID != "ended" || got[0].Process.PID != 2001 {
+		t.Fatalf("ScanRunSurvivors = %+v, want owned exec marker matched to ended run", got)
+	}
+}
+
 func TestPathWithinPreparedDirFastFilterAndSymlinkCache(t *testing.T) {
 	root := t.TempDir()
 	realBase := filepath.Join(root, "real")

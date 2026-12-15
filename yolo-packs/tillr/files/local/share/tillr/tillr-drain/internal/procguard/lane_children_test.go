@@ -15,6 +15,25 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestProcessHasRunAncestorRequiresMatchingRunAndStore(t *testing.T) {
+	procRoot := filepath.Join(t.TempDir(), "proc")
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 7001, PPID: 1,
+		Env: map[string]string{"TILLR_RUN_ID": "run-1", "TILLR_LOOP_STORE": "/repo/.tillr/state.db"},
+	})
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{PID: 7002, PPID: 7001})
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{PID: 7003, PPID: 1})
+	if !processHasRunAncestor(procRoot, 7002, "run-1", "/repo/.tillr/state.db") {
+		t.Fatal("descendant of the matching run process was not recognized")
+	}
+	if processHasRunAncestor(procRoot, 7002, "run-1", "/other/state.db") {
+		t.Fatal("ancestor with a different store was recognized")
+	}
+	if processHasRunAncestor(procRoot, 7003, "run-1", "/repo/.tillr/state.db") {
+		t.Fatal("unrelated process was recognized as a descendant")
+	}
+}
+
 func TestRecheckLaneChildrenPPID1TmpAndRestore(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -73,13 +92,17 @@ func TestRecheckLaneChildrenPPID1TmpAndRestore(t *testing.T) {
 			"TILLR_ROOT_LOOP_STORE": resolvedStore,
 		},
 	})
-	// PPID 1 env={} matching /tmp/tr-run-1 in cmdline.
+	// A cwd inside the ended run's owned scratch is positive evidence even without env markers.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
-		PID: 3002, PPID: 1, Cwd: "/tmp", Cmdline: []string{"sh", "-c", runTmp + "/helper"},
+		PID: 3002, PPID: 1, Cwd: scratch1, Cmdline: []string{"worker"},
 	})
-	// PPID 1 env={} matching scratch1 via exe while cwd=/tmp.
+	// A path in exe alone is not ownership evidence.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 3003, PPID: 1, Cwd: "/tmp", Exe: filepath.Join(scratch1, "orphan.test"), Cmdline: []string{"orphan.test"},
+	})
+	// An unrelated process mentioning the worktree in argv must not create a hold.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 3005, PPID: 1, Cwd: "/tmp", Cmdline: []string{"sh", "-c", "echo " + scratch1},
 	})
 	// Non-collision & live run exclusion: run-10 on leased lane-10 must NOT hold lane-1.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
@@ -116,24 +139,24 @@ func TestRecheckLaneChildrenPPID1TmpAndRestore(t *testing.T) {
 	if err := RecheckLaneChildrenWithProcRoot(ctx, storePath, laneRoot, procRoot, hooks); err != nil {
 		t.Fatal(err)
 	}
-	if len(held["lane-1"]) != 3 {
-		t.Fatalf("lane-1 held procs = %+v, want 3 (3001..3003)", held["lane-1"])
+	if len(held["lane-1"]) != 2 {
+		t.Fatalf("lane-1 held procs = %+v, want 2 (marked process 3001 and owned-cwd process 3002)", held["lane-1"])
 	}
 	if len(held["lane-10"]) != 0 {
 		t.Fatalf("lane-10 unexpectedly held: %+v", held["lane-10"])
 	}
 	remedy, msg := FormatLaneChildrenRefusalProcs("lane-1", held["lane-1"])
-	for _, want := range []string{"ppid=1", "3001", "3002", "3003"} {
+	for _, want := range []string{"ppid=1", "3001", "3002"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message %q missing %q", msg, want)
 		}
 	}
-	if !strings.Contains(remedy, "kill 3001 3002 3003") {
+	if !strings.Contains(remedy, "kill 3001 3002") {
 		t.Fatalf("remedy %q missing exact kill command", remedy)
 	}
 
 	// Simulate all lane-1 survivors exiting; next pass must restore lane-1.
-	for _, pid := range []int{3001, 3002, 3003} {
+	for _, pid := range []int{3001, 3002} {
 		if err := os.RemoveAll(filepath.Join(procRoot, strconv.Itoa(pid))); err != nil {
 			t.Fatal(err)
 		}

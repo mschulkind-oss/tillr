@@ -271,13 +271,14 @@ func RecheckLaneChildrenWithProcRoot(ctx context.Context, storePath, laneRoot, p
 	for {
 		var err error
 		matches, err = ScanRunSurvivors(SurvivorMatchInput{
-			ProcRoot:      procRoot,
-			SelfPID:       os.Getpid(),
-			UID:           uint32(os.Geteuid()),
-			StorePath:     resolvedStore,
-			LiveRunIDs:    liveRuns,
-			Runs:          specs,
-			UnleasedLanes: unleasedLanes,
+			ProcRoot:                 procRoot,
+			SelfPID:                  os.Getpid(),
+			UID:                      uint32(os.Geteuid()),
+			StorePath:                resolvedStore,
+			LiveRunIDs:               liveRuns,
+			Runs:                     specs,
+			UnleasedLanes:            unleasedLanes,
+			RequireOwnedProcessMatch: true,
 		})
 		if err != nil {
 			return err
