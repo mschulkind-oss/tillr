@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -245,10 +246,14 @@ func TestLeafOpsOpenDefects(t *testing.T) {
 	repo := t.TempDir()
 	storePath := filepath.Join(repo, ".tillr", "state.db")
 
+	if err := event.Register("contextdag.open-defects-test", "contextdag"); err != nil {
+		t.Fatal(err)
+	}
 	s, err := store.Open(ctx, storePath, true)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
+	var eventSeq int64
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (
 			item_id TEXT PRIMARY KEY,
@@ -281,7 +286,9 @@ func TestLeafOpsOpenDefects(t *testing.T) {
 			('al-2', 'old-alert', 'main', 'resolved', 'warning', 400)`); err != nil {
 			return err
 		}
-		return nil
+		var err error
+		eventSeq, err = tx.Append(event.Event{Kind: "contextdag.open-defects-test", ObjectType: "item", Payload: []byte(`{}`)})
+		return err
 	})
 	_ = s.Close()
 	if err != nil {
@@ -294,6 +301,9 @@ func TestLeafOpsOpenDefects(t *testing.T) {
 	}
 	if snap.NodeID != LeafOpenDefects {
 		t.Fatalf("NodeID = %q, want %q", snap.NodeID, LeafOpenDefects)
+	}
+	if snap.BaseEventSeq != eventSeq {
+		t.Fatalf("BaseEventSeq = %d, want %d", snap.BaseEventSeq, eventSeq)
 	}
 	for _, want := range []string{
 		"## Open Items (2 total, showing 2)",

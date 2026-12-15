@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestDeltaThresholdsBoundaries(t *testing.T) {
@@ -149,6 +153,97 @@ func TestDeltaPassThroughAndWatchPathFiltering(t *testing.T) {
 	}
 	if !strings.Contains(res.Delta.Summary, "small gate update") {
 		t.Fatalf("expected delta summary to include commit subject, got %q", res.Delta.Summary)
+	}
+}
+
+func TestResolveStalenessStoreEvents(t *testing.T) {
+	repoRoot := initTestGitRepo(t)
+	cache := NewStore(repoRoot)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	writeRepoFile(t, repoRoot, "README.md", "init\n")
+	headSHA := commitRepo(t, repoRoot, "initial")
+	dbPath := filepath.Join(repoRoot, ".tillr", "state.db")
+	db, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, kind := range []string{"run.contextdag-resolver", "item.contextdag-resolver"} {
+		if err := event.Register(kind, "contextdag"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent := func(kind string) int64 {
+		t.Helper()
+		var seq int64
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			seq, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", Payload: []byte(`{}`), At: time.Now().UTC()})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+
+	baseSeq := appendEvent("run.contextdag-resolver")
+	if _, err := cache.Put(Snapshot{
+		NodeID:       LeafOpenDefects,
+		BaseSHA:      headSHA,
+		BaseEventSeq: baseSeq,
+		WatchPaths:   []string{},
+		Body:         "open defects v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := NewResolver(cache, DefaultDeltaThresholds())
+	request := ResolveRequest{
+		NodeID:  LeafOpenDefects,
+		Kind:    NodeKindDeterministic,
+		HeadSHA: headSHA,
+		StalenessOptions: StalenessOptions{
+			StorePath: dbPath,
+		},
+		DeterministicBuild: func(context.Context) (Snapshot, error) {
+			return Snapshot{
+				NodeID:       LeafOpenDefects,
+				BaseSHA:      headSHA,
+				BaseEventSeq: baseSeq + 1,
+				WatchPaths:   []string{},
+				Body:         "open defects v2",
+			}, nil
+		},
+	}
+
+	appendEvent("run.contextdag-resolver")
+	fresh, err := resolver.Resolve(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Mode != ResolveFresh {
+		t.Fatalf("irrelevant event mode = %s, want %s", fresh.Mode, ResolveFresh)
+	}
+
+	relevantSeq := appendEvent("item.contextdag-resolver")
+	request.DeterministicBuild = func(context.Context) (Snapshot, error) {
+		return Snapshot{
+			NodeID:       LeafOpenDefects,
+			BaseSHA:      headSHA,
+			BaseEventSeq: relevantSeq,
+			WatchPaths:   []string{},
+			Body:         "open defects v2",
+		}, nil
+	}
+	stale, err := resolver.Resolve(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale.Mode != ResolveDeterministicSync || stale.TriggerReason != "store_event" {
+		t.Fatalf("relevant event result = %+v, want deterministic refresh for store_event", stale)
 	}
 }
 

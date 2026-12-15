@@ -341,6 +341,7 @@ type ResolveRequest struct {
 	HeadSHA            string
 	WatchPaths         []string
 	MaxBytes           int
+	StalenessOptions   StalenessOptions
 	DeterministicBuild DeterministicBuildFunc
 	Compact            CompactionFunc
 }
@@ -446,7 +447,16 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolveResu
 		}, nil
 	}
 
-	if snap.BaseSHA == req.HeadSHA {
+	stalenessSnap := snap
+	if len(req.WatchPaths) > 0 {
+		stalenessSnap.WatchPaths = req.WatchPaths
+	}
+	staleness, err := r.store.CheckStaleness(ctx, stalenessSnap, req.HeadSHA, req.StalenessOptions)
+	if err != nil {
+		return ResolveResult{}, err
+	}
+
+	if !staleness.Stale && snap.BaseSHA == req.HeadSHA {
 		r.recordMetric(func(m *ResolverMetrics) { m.Hits++ })
 		return ResolveResult{
 			Snapshot: snap,
@@ -464,7 +474,7 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolveResu
 		return ResolveResult{}, err
 	}
 
-	if delta.BaseIsAncestor && delta.Stats.Files == 0 && delta.Stats.Commits == 0 {
+	if !staleness.Stale && delta.BaseIsAncestor && delta.Stats.Files == 0 && delta.Stats.Commits == 0 {
 		r.recordMetric(func(m *ResolverMetrics) { m.Hits++ })
 		return ResolveResult{
 			Snapshot: snap,
@@ -475,6 +485,10 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolveResu
 
 	age := r.now().Sub(snap.CreatedAt)
 	exceeds, reason := r.thresholds.Exceeds(delta.Stats, age, delta.BaseIsAncestor)
+	if staleness.Stale && !exceeds && delta.Stats.Files == 0 && delta.Stats.Commits == 0 {
+		exceeds = true
+		reason = staleness.Reason
+	}
 	if !exceeds {
 		r.recordMetric(func(m *ResolverMetrics) { m.PassThroughs++ })
 		return ResolveResult{

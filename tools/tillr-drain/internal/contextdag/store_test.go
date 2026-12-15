@@ -10,6 +10,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestSnapshotCachePutGet(t *testing.T) {
@@ -24,12 +27,13 @@ func TestSnapshotCachePutGet(t *testing.T) {
 	}
 
 	want := Snapshot{
-		NodeID:     "topic:overview",
-		ParamsHash: "p1",
-		BaseSHA:    "abc1234",
-		WatchPaths: []string{"tools/statemap/", "docs/design/statemap.md"},
-		DepHashes:  map[string]string{"repo:map": "deadbeef"},
-		Body:       "# Statemap Overview\n\nDeterministic state machines.\n",
+		NodeID:       "topic:overview",
+		ParamsHash:   "p1",
+		BaseSHA:      "abc1234",
+		BaseEventSeq: 73,
+		WatchPaths:   []string{"tools/statemap/", "docs/design/statemap.md"},
+		DepHashes:    map[string]string{"repo:map": "deadbeef"},
+		Body:         "# Statemap Overview\n\nDeterministic state machines.\n",
 	}
 
 	written, err := store.Put(want)
@@ -64,6 +68,9 @@ func TestSnapshotCachePutGet(t *testing.T) {
 	}
 	if got.ContentSHA256 != written.ContentSHA256 {
 		t.Fatalf("ContentSHA256 = %q, want %q", got.ContentSHA256, written.ContentSHA256)
+	}
+	if got.BaseEventSeq != want.BaseEventSeq {
+		t.Fatalf("BaseEventSeq = %d, want %d", got.BaseEventSeq, want.BaseEventSeq)
 	}
 	if len(got.WatchPaths) != 2 || got.WatchPaths[0] != want.WatchPaths[0] || got.WatchPaths[1] != want.WatchPaths[1] {
 		t.Fatalf("WatchPaths = %v, want %v", got.WatchPaths, want.WatchPaths)
@@ -235,6 +242,110 @@ func TestSnapshotStalenessWatchPaths(t *testing.T) {
 	if !res.Stale || len(res.ChangedFiles) != 1 || res.ChangedFiles[0] != "docs/design/statemap.md" {
 		t.Fatalf("expected stale on exact watched path, got %+v", res)
 	}
+}
+
+func TestSnapshotStalenessUpstreamHashes(t *testing.T) {
+	repoRoot := initTestGitRepo(t)
+	store := NewStore(repoRoot)
+	ctx := context.Background()
+	baseSnap := Snapshot{NodeID: "topic:overview", BaseSHA: "base", DepHashes: map[string]string{"repo:map": "old"}}
+
+	for _, tc := range []struct {
+		name string
+		snap Snapshot
+		deps map[string]Snapshot
+		want bool
+	}{
+		{name: "changed upstream", snap: baseSnap, deps: map[string]Snapshot{"repo:map": {ContentSHA256: "new"}}, want: true},
+		{name: "unchanged upstream", snap: baseSnap, deps: map[string]Snapshot{"repo:map": {ContentSHA256: "old"}}, want: false},
+		{name: "missing upstream", snap: baseSnap, deps: map[string]Snapshot{}, want: true},
+		{name: "extra direct dependency", snap: baseSnap, deps: map[string]Snapshot{"repo:map": {ContentSHA256: "old"}, "repo:extra": {ContentSHA256: "new"}}, want: true},
+		{name: "empty dependency hash", snap: Snapshot{NodeID: "topic:overview", BaseSHA: "base", DepHashes: map[string]string{"repo:map": ""}}, deps: map[string]Snapshot{"repo:map": {ContentSHA256: ""}}, want: true},
+		{name: "empty upstream hash", snap: baseSnap, deps: map[string]Snapshot{"repo:map": {}}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := store.CheckStaleness(ctx, tc.snap, "base", StalenessOptions{Upstream: tc.deps})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Stale != tc.want {
+				t.Fatalf("Stale = %v, want %v (%+v)", res.Stale, tc.want, res)
+			}
+			if tc.want && res.Reason != "dep_hash_mismatch" {
+				t.Fatalf("Reason = %q, want dep_hash_mismatch", res.Reason)
+			}
+		})
+	}
+}
+
+func TestSnapshotStalenessStoreEvents(t *testing.T) {
+	repoRoot := initTestGitRepo(t)
+	dbPath := filepath.Join(repoRoot, ".tillr", "state.db")
+	db, err := store.Open(context.Background(), dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, kind := range []string{
+		"run.contextdag-baseline",
+		"drain.system-cpu",
+		"run.start",
+		"item.contextdag-test",
+		"watch.alert.contextdag-test",
+	} {
+		if err := event.Register(kind, "contextdag"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent := func(kind string) int64 {
+		t.Helper()
+		var seq int64
+		err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+			var err error
+			seq, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", Payload: []byte(`{}`), At: time.Now().UTC()})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+
+	baseSeq := appendEvent("run.contextdag-baseline")
+	st := NewStore(repoRoot)
+	snap := Snapshot{NodeID: LeafOpenDefects, BaseSHA: "base", BaseEventSeq: baseSeq}
+	assertFresh := func(name string, options StalenessOptions) {
+		t.Helper()
+		res, err := st.CheckStaleness(context.Background(), snap, "base", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Stale {
+			t.Fatalf("%s should be fresh: %+v", name, res)
+		}
+	}
+	assertStale := func(name string, options StalenessOptions) {
+		t.Helper()
+		res, err := st.CheckStaleness(context.Background(), snap, "base", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Stale || res.Reason != "store_event" {
+			t.Fatalf("%s should be stale for store_event: %+v", name, res)
+		}
+	}
+
+	assertFresh("no post-watermark events", StalenessOptions{StorePath: dbPath})
+	appendEvent("drain.system-cpu")
+	appendEvent("run.start")
+	assertFresh("irrelevant post-watermark events", StalenessOptions{StorePath: dbPath})
+
+	appendEvent("item.contextdag-test")
+	assertStale("item event", StalenessOptions{StorePath: dbPath})
+	appendEvent("watch.alert.contextdag-test")
+	assertStale("alert episode event", StalenessOptions{StorePath: dbPath})
+	assertFresh("head-event ceiling", StalenessOptions{StorePath: dbPath, HeadEventSeq: baseSeq})
 }
 
 func TestStalenessWatchPathMatching(t *testing.T) {

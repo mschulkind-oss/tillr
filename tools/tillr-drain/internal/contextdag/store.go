@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -29,11 +31,24 @@ type Snapshot struct {
 	NodeID        string            `json:"node_id"`
 	ParamsHash    string            `json:"params_hash,omitempty"`
 	BaseSHA       string            `json:"base_sha"`
+	BaseEventSeq  int64             `json:"base_event_seq"`
 	WatchPaths    []string          `json:"watch_paths"`
 	DepHashes     map[string]string `json:"dep_hashes,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 	ContentSHA256 string            `json:"content_sha256"`
 	Body          string            `json:"-"`
+}
+
+// StalenessOptions supplies the DAG and store state at the requested head.
+type StalenessOptions struct {
+	// Upstream contains the current snapshots keyed by this node's direct
+	// depends_on IDs; it does not contain transitive dependencies.
+	Upstream map[string]Snapshot
+	// RelevantEventKinds overrides the default SQL LIKE patterns used to find
+	// mutations of the item and alert-episode state read by ops:open-defects.
+	RelevantEventKinds []string
+	StorePath          string
+	HeadEventSeq       int64
 }
 
 // StalenessResult describes whether a cached snapshot is stale relative to headSHA.
@@ -43,8 +58,8 @@ type StalenessResult struct {
 	Reason       string
 }
 
-// Store reads and writes content-addressed context snapshots under .tillr/context-cache/.
-// It never touches .tillr/state.db.
+// Store manages content-addressed context snapshots under .tillr/context-cache/
+// and reads .tillr/state.db read-only for staleness checks. It never writes state.db.
 type Store struct {
 	repoRoot string
 	cacheDir string
@@ -149,11 +164,38 @@ func (s *Store) Get(nodeID, paramsHash string) (Snapshot, bool, error) {
 	return snap, true, nil
 }
 
-// CheckStaleness checks whether snap is stale at headSHA by running
-// `git diff --name-only <base_sha>..<head_sha>` and matching against snap.WatchPaths.
-func (s *Store) CheckStaleness(ctx context.Context, snap Snapshot, headSHA string) (StalenessResult, error) {
+// CheckStaleness checks upstream hashes, store events and watched git paths at headSHA.
+func (s *Store) CheckStaleness(ctx context.Context, snap Snapshot, headSHA string, options ...StalenessOptions) (StalenessResult, error) {
+	var opts StalenessOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	if strings.TrimSpace(snap.BaseSHA) == "" || strings.TrimSpace(headSHA) == "" {
 		return StalenessResult{Stale: true, Reason: "missing_sha"}, nil
+	}
+	for id, hash := range snap.DepHashes {
+		upstream, ok := opts.Upstream[id]
+		if !ok || strings.TrimSpace(hash) == "" || strings.TrimSpace(upstream.ContentSHA256) == "" || upstream.ContentSHA256 != hash {
+			return StalenessResult{Stale: true, Reason: "dep_hash_mismatch"}, nil
+		}
+	}
+	for id := range opts.Upstream {
+		if _, ok := snap.DepHashes[id]; !ok {
+			return StalenessResult{Stale: true, Reason: "dep_hash_mismatch"}, nil
+		}
+	}
+	if snap.NodeID == LeafOpenDefects {
+		storePath := opts.StorePath
+		if storePath == "" {
+			storePath = filepath.Join(s.repoRoot, ".tillr", "state.db")
+		}
+		changed, err := storeEventAfter(ctx, storePath, snap.BaseEventSeq, opts.HeadEventSeq, opts.RelevantEventKinds)
+		if err != nil {
+			return StalenessResult{Stale: true, Reason: "store_event_error"}, err
+		}
+		if changed {
+			return StalenessResult{Stale: true, Reason: "store_event"}, nil
+		}
 	}
 	if snap.BaseSHA == headSHA {
 		return StalenessResult{Stale: false, Reason: "same_sha"}, nil
@@ -181,6 +223,45 @@ func (s *Store) CheckStaleness(ctx context.Context, snap Snapshot, headSHA strin
 		}, nil
 	}
 	return StalenessResult{Stale: false, Reason: "fresh"}, nil
+}
+
+func storeEventAfter(ctx context.Context, storePath string, baseSeq, headSeq int64, relevantKinds []string) (bool, error) {
+	if _, err := os.Stat(storePath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("contextdag: stat store: %w", err)
+	}
+	db, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return false, fmt.Errorf("contextdag: open store: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	changed := false
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		if !tableExists(r, "events") {
+			return nil
+		}
+		if headSeq <= 0 {
+			if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&headSeq); err != nil {
+				return err
+			}
+		}
+		if len(relevantKinds) == 0 {
+			relevantKinds = []string{"item.%", "watch.alert.%"}
+		}
+		marks := make([]string, len(relevantKinds))
+		args := []any{baseSeq, headSeq}
+		for i, kind := range relevantKinds {
+			marks[i] = "kind LIKE ?"
+			args = append(args, kind)
+		}
+		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE seq > ? AND seq <= ? AND (`+strings.Join(marks, " OR ")+`))`, args...).Scan(&changed)
+	})
+	if err != nil {
+		return false, fmt.Errorf("contextdag: query store events: %w", err)
+	}
+	return changed, nil
 }
 
 // MatchesWatchPaths reports whether file matches any pattern in watchPaths.

@@ -1039,8 +1039,14 @@ func BuildOpsOpenDefects(ctx context.Context, opts LeafOptions) (Snapshot, error
 	var totalOpenItems int
 	var activeAlarms []alarmRow
 	var totalActiveAlarms int
+	var baseEventSeq int64
 
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		if tableExists(r, "events") {
+			if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&baseEventSeq); err != nil {
+				return err
+			}
+		}
 		if tableExists(r, "items") {
 			if err := r.QueryRow(`SELECT count(*) FROM items WHERE state IN ('in-queue', 'blocked')`).Scan(&totalOpenItems); err != nil {
 				return err
@@ -1126,7 +1132,9 @@ func BuildOpsOpenDefects(ctx context.Context, opts LeafOptions) (Snapshot, error
 		}
 	}
 
-	return makeLeafSnapshot(LeafOpenDefects, opts.BaseSHA, []string{}, b.String()), nil
+	snap := makeLeafSnapshot(LeafOpenDefects, opts.BaseSHA, []string{}, b.String())
+	snap.BaseEventSeq = baseEventSeq
+	return snap, nil
 }
 
 func tableExists(r *store.Reader, name string) bool {
