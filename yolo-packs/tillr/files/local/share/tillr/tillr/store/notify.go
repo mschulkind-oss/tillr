@@ -170,6 +170,18 @@ func framesForEvent(e event.Event, seq int64) []notify.Frame {
 
 func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 	switch kind {
+	case "drain.slot-idle", "drain.slot-idle-cleared", "drain.capacity",
+		"drain.pi-build-stale", "drain.pi-build-current", "drain.pi-settled-idle", "drain.pi-settled-idle-cleared",
+		"drain.settings-drift", "drain.settings-current", "drain.gate-start-failed", "drain.gate-start-cleared",
+		"drain.installed-gate-fault", "drain.installed-gate-fault-cleared", "drain.unknown-backend-state", "drain.unknown-backend-state-cleared",
+		"drain.side-duty-failed", "drain.side-duty-cleared", "drain.revert-machinery-failed", "drain.revert-machinery-cleared",
+		"drain.rolling-unknown", "drain.rolling-unknown-cleared", "drain.rolling-red-unfiled", "drain.rolling-red-filed",
+		"drain.bump-landings-failed", "drain.bump-landings-cleared", "drain.trunk-replay-unknown", "drain.trunk-replay-cleared",
+		"drain.sync-refused":
+		// These observations and alarms do not change schedulable queue state.
+		// Relaying them as queue.changed makes the drain wake on its own status
+		// writes and can turn an idle held queue into a tight pass loop.
+		return nil
 	case "item.landed", "item.abandoned", "item.blocked", "item.cancelled",
 		"drain.item-already-terminal", "drain.run-ended-item-closed":
 		return []string{notify.TopicQueueChanged, notify.TopicItemEnded}

@@ -211,3 +211,19 @@ func TestSuppressNotifySkipsWork(t *testing.T) {
 		t.Fatal("suppressed txNotifyState reported work")
 	}
 }
+
+func TestObservationEventsDoNotPublishQueueWakeHints(t *testing.T) {
+	for _, kind := range []string{
+		"drain.slot-idle", "drain.slot-idle-cleared", "drain.capacity",
+		"drain.settings-drift", "drain.settings-current", "drain.pi-build-stale",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			if got := topicsForEvent(kind, eventPayloadPeek{}); len(got) != 0 {
+				t.Fatalf("topicsForEvent(%q) = %v, want no wake hint", kind, got)
+			}
+		})
+	}
+	if got := topicsForEvent("item.update", eventPayloadPeek{}); len(got) != 1 || got[0] != notify.TopicQueueChanged {
+		t.Fatalf("item update topics = %v, want queue.changed", got)
+	}
+}
