@@ -374,8 +374,22 @@ func (s stopAfterHookMove) CompleteItem(ctx context.Context, itemID, runID, arti
 	}
 	return done, err
 }
+
 func TestHookCompletionRestartAfterMove(t *testing.T) {
+	testHookCompletionRestartAfterMove(t, false)
+}
+
+func TestHookCompletionRestartAfterMoveWorkflowRelease(t *testing.T) {
+	testHookCompletionRestartAfterMove(t, true)
+}
+
+func testHookCompletionRestartAfterMove(t *testing.T, explicitWorkflow bool) {
 	f, steps, stager := hookFixture(t, `echo '{"state":"confirmed","reason":"evidence checked","resolves_via":"doc:evidence.md"}'`, true)
+	if explicitWorkflow {
+		// A finished item with an explicit workflow goes through workflow
+		// release on restart, not the implicit workflow's terminal settlement.
+		setupPlainBoundaryWorkflow(t, &f, "plain@v1", `{"name":"plain","version":1,"stages":[{"id":"build","kind":"agent","seat":"build","access":"write"}],"edges":[]}`, `printf 'RESULT: done\n'`)
+	}
 	newLoop := func(s drain.Steps) *drain.Loop {
 		l, err := drain.NewLoop(drain.LoopConfig{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"}, Policy: f.policy, Steps: s, Stage: stager, Now: steps.Now, Report: os.Stderr, ExitWhenDrained: true, BackoffBase: time.Millisecond})
 		if err != nil {

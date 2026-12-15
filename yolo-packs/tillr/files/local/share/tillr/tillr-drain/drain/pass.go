@@ -4602,7 +4602,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 	} else if d.WorkflowRelease {
 		endRelease := timeHandoffPhase(ctx, "workflow_release")
 		var err error
-		if !(work.LaneReleased && work.Candidate == nil) {
+		if !l.nonLanding && !(work.LaneReleased && work.Candidate == nil) {
 			var owned string
 			owned, err = l.stagedNodeRun(work.Decision)
 			if err == nil && (owned != "" || work.Decision.NodeIndex > 0) {
