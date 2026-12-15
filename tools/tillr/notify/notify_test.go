@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -540,12 +541,16 @@ func TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber(t *
 	<-serveDone
 }
 
+func shortNotifyRoots() []string {
+	return []string{os.TempDir(), "/dev/shm", "/tmp", "/var/tmp", "/run/user/" + strconv.Itoa(os.Getuid())}
+}
+
 func shortNotifyDir(t *testing.T) string {
 	t.Helper()
 	// A Unix socket path holds at most 108 bytes, so try short roots only; /tmp
 	// may be denied by a sandbox, so fall back to the others.
 	var last error
-	for _, root := range []string{os.TempDir(), "/dev/shm", "/tmp"} {
+	for _, root := range shortNotifyRoots() {
 		if len(root) > 40 {
 			continue
 		}
@@ -556,6 +561,16 @@ func shortNotifyDir(t *testing.T) string {
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 		return dir
+	}
+	// Every short root is denied (a sandbox leaving only a long TMPDIR
+	// writable): make a directory there and work from inside it, so the socket
+	// path is relative and short.
+	if dir, err := os.MkdirTemp(os.TempDir(), "tn-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		t.Chdir(dir)
+		return "."
+	} else {
+		last = err
 	}
 	t.Fatalf("no writable short directory for a socket: %v", last)
 	return ""

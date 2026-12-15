@@ -33,11 +33,12 @@ func TestShardRenderPathsBoundsAndCoversEveryPath(t *testing.T) {
 		count      int
 		wantChunks int
 	}{
-		{count: 3, wantChunks: 2},
-		{count: 4, wantChunks: 2},
-		{count: 5, wantChunks: 3},
-		{count: 6, wantChunks: 3},
-		{count: 7, wantChunks: maxRenderShards},
+		{count: 3, wantChunks: 1},
+		{count: 5, wantChunks: 1},
+		{count: 6, wantChunks: 2},
+		{count: 7, wantChunks: 3},
+		{count: 9, wantChunks: 3},
+		{count: 10, wantChunks: maxRenderShards},
 	} {
 		got := shardRenderPaths(paths[:tc.count])
 		if len(got) != tc.wantChunks {

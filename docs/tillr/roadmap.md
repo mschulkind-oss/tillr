@@ -416,9 +416,11 @@ and judgment:
    can be measured cleanly. Ordered after seat selection and designer/plan scouts.
 
 4. **Declared cheap checks that answer a worker inside its offer call before candidate intake**
-   ([design](../design/tillr-offer-checks.md)): settled under
-   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) (`tier: "fast"` by default with optional
-   `"offer": true | false` overrides).
+   ([reference](../reference/tillr-offer-checks.md)): built on `main` (`5151a154`, `b9207e3f`,
+   `a1e9fd49`, `7b3fa49d`) under [`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1)
+   (`tier: "fast"` by default with optional `"offer": true | false` overrides, `budget_ms <= 10000`)
+   and designer's decisions [`D-OCH1`](../reference/tillr-offer-checks.md#D-OCH1)–[`D-OCH4`](../reference/tillr-offer-checks.md#D-OCH4)
+   (which the owner may overturn), and graduated to `CURRENT`.
 
 5. **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
    ([design](../design/shortening-verify-rounds.md)): settled under designer's decisions

@@ -1306,11 +1306,13 @@ func isBacklogUnrouted(root string, f vantageFinding, backlog map[string]bool) b
 }
 
 // maxRenderShards bounds how many renderer processes run at once. The renderer
-// costs roughly a second per process startup, so small batches stay in one
-// process and larger changes are judged in parallel chunks.
+// costs roughly a second of CPU per process startup, and the check's CPU budget
+// counts child processes, so batches stay in one process until they are large
+// and are then judged in parallel chunks of about renderPathsPerShard documents.
 const (
 	maxRenderShards     = 4
-	minRenderShardPaths = 3
+	minRenderShardPaths = 6
+	renderPathsPerShard = 3
 )
 
 // shardRenderPaths deals paths round-robin into at most maxRenderShards chunks,
@@ -1320,7 +1322,7 @@ func shardRenderPaths(paths []string) [][]string {
 	if len(paths) < minRenderShardPaths {
 		return [][]string{paths}
 	}
-	n := (len(paths) + 1) / 2
+	n := (len(paths) + renderPathsPerShard - 1) / renderPathsPerShard
 	if n > maxRenderShards {
 		n = maxRenderShards
 	}

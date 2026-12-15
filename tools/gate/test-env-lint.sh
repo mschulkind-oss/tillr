@@ -87,11 +87,11 @@ fi
 
 # Only invoke repo-gate (which parses Go ASTs) if at least one changed *_test.go file
 # in head both imports "os" and mentions Setenv, Unsetenv, or Chdir.
-if ! "$GIT" grep -q -E 'Setenv|Unsetenv|Chdir' "$head" -- $candidates 2>/dev/null; then
-	IFS=$old_ifs
-	exit 0
-fi
-if ! "$GIT" grep -q -E '"os"|`os`' "$head" -- $candidates 2>/dev/null; then
+# A banned call is <os alias>.Setenv/Unsetenv/Chdir, so t.Setenv and t.Chdir (common) are
+# not candidates. Run repo-gate only when a file spells os.<banned> or imports "os" under
+# an alias or dot (where the alias could hide the call from a plain os. match).
+if ! "$GIT" grep -q -E 'os[[:space:]]*\.[[:space:]]*(Setenv|Unsetenv|Chdir)' "$head" -- $candidates 2>/dev/null &&
+	! "$GIT" grep -q -E '[A-Za-z_.][A-Za-z0-9_]*[[:space:]]+["`]os["`]' "$head" -- $candidates 2>/dev/null; then
 	IFS=$old_ifs
 	exit 0
 fi
