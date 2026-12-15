@@ -1484,7 +1484,16 @@
         "TestStderrTailTruncatesToLastLinesWithinLimit",
         "TestZeroExitAndStaleStreamErrDoNotLeakStderrTail"
       ],
+      "tools/tillr-run/claude/": [
+        "TestRunContractReaderSymbols"
+      ],
       "tools/tillr-run/extract/": [
+        "TestRunContractReaderSymbols"
+      ],
+      "tools/tillr-run/pihelper/": [
+        "TestRunContractReaderSymbols"
+      ],
+      "tools/tillr-run/testseed/": [
         "TestRunContractReaderSymbols"
       ],
       "tools/tillr-trace/bash-shim.sh": [
@@ -1494,8 +1503,11 @@
     },
     "reads": [
       "tools/tillr-run/backends/",
+      "tools/tillr-run/claude/",
       "tools/tillr-run/contract/",
       "tools/tillr-run/extract/",
+      "tools/tillr-run/pihelper/",
+      "tools/tillr-run/testseed/",
       "tools/tillr-trace/bash-shim.sh"
     ]
   },

@@ -102,6 +102,17 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		denyRO      []string
 	}{
 		{
+			name:        "Runner contract reads each declared package",
+			importPath:  "github.com/mschulkind-oss/tillr-run/run",
+			activeTests: []string{"TestRunContractReaderSymbols"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-run/extract"),
+				filepath.Join(repoRoot, "tools/tillr-run/claude"),
+				filepath.Join(repoRoot, "tools/tillr-run/pihelper"),
+				filepath.Join(repoRoot, "tools/tillr-run/testseed"),
+			},
+		},
+		{
 			name:        "Pi cache retention builds its own runner",
 			importPath:  "github.com/mschulkind-oss/tillr-run",
 			activeTests: []string{"TestPiAdapterCacheRetentionPerBackend"},
