@@ -101,11 +101,11 @@ from running on finish -> done
 		t.Fatal(err)
 	}
 
-	runStatemap := func(args ...string) (int, string, string) {
+	runStatemap := func(extraEnv []string, args ...string) (int, string, string) {
 		t.Helper()
 		cmd := exec.Command(launcherBin, args...)
 		cmd.Dir = workDir
-		env := make([]string, 0, len(os.Environ())+3)
+		env := make([]string, 0, len(os.Environ())+3+len(extraEnv))
 		for _, kv := range os.Environ() {
 			if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_CACHE_HOME=") || strings.HasPrefix(kv, "STATEMAP_SOURCE_ROOT=") {
 				continue
@@ -116,6 +116,7 @@ from running on finish -> done
 			"HOME="+homeDir,
 			"XDG_CACHE_HOME="+cacheDir,
 		)
+		env = append(env, extraEnv...)
 		cmd.Env = env
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -133,7 +134,7 @@ from running on finish -> done
 	}
 
 	// 1. First run builds from ~/.local/share/statemap and runs `statemap check`.
-	code, stdout, stderr := runStatemap("check", "job.sm")
+	code, stdout, stderr := runStatemap(nil, "check", "job.sm")
 	if code != 0 {
 		t.Fatalf("statemap check failed (%d)\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
@@ -143,23 +144,24 @@ from running on finish -> done
 
 	// 2. Second run reuses cached binary and runs `statemap export --md --out ...`.
 	mdRel := filepath.Join("docs", "job-transitions.md")
-	code, stdout, stderr = runStatemap("export", "--md", "job.sm", "--out", mdRel)
+	// The reused status line prints only under TILLR_LAUNCHER_VERBOSE.
+	code, stdout, stderr = runStatemap([]string{"TILLR_LAUNCHER_VERBOSE=1"}, "export", "--md", "job.sm", "--out", mdRel)
 	if code != 0 {
 		t.Fatalf("statemap export failed (%d)\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	if !strings.Contains(stderr, "reused") {
 		t.Fatalf("expected warm cache reuse on second run, got stderr:\n%s", stderr)
 	}
-	if code, _, stderr := runStatemap("export", "--md", "job.sm", "--out", mdRel, "--check"); code != 0 {
+	if code, _, stderr := runStatemap(nil, "export", "--md", "job.sm", "--out", mdRel, "--check"); code != 0 {
 		t.Fatalf("statemap export --check failed (%d): %s", code, stderr)
 	}
 
 	// 3. `statemap gen --go --pkg job --out ...` and `--check`.
 	goRel := filepath.Join("pkg", "zz_generated_transitions.go")
-	if code, _, stderr := runStatemap("gen", "--go", "job.sm", "--pkg", "job", "--out", goRel); code != 0 {
+	if code, _, stderr := runStatemap(nil, "gen", "--go", "job.sm", "--pkg", "job", "--out", goRel); code != 0 {
 		t.Fatalf("statemap gen failed (%d): %s", code, stderr)
 	}
-	if code, _, stderr := runStatemap("gen", "--go", "job.sm", "--pkg", "job", "--out", goRel, "--check"); code != 0 {
+	if code, _, stderr := runStatemap(nil, "gen", "--go", "job.sm", "--pkg", "job", "--out", goRel, "--check"); code != 0 {
 		t.Fatalf("statemap gen --check failed (%d): %s", code, stderr)
 	}
 
@@ -167,7 +169,7 @@ from running on finish -> done
 	if err := os.WriteFile(filepath.Join(workDir, mdRel), []byte("drifted\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, _ := runStatemap("export", "--md", "job.sm", "--out", mdRel, "--check"); code == 0 {
+	if code, _, _ := runStatemap(nil, "export", "--md", "job.sm", "--out", mdRel, "--check"); code == 0 {
 		t.Fatalf("expected statemap export --check to fail on drifted file")
 	}
 }
@@ -234,11 +236,11 @@ from running on finish -> done
 		t.Fatal(err)
 	}
 
-	runStatemap := func(args ...string) (int, string, string) {
+	runStatemap := func(extraEnv []string, args ...string) (int, string, string) {
 		t.Helper()
 		cmd := exec.Command(launcherBin, args...)
 		cmd.Dir = workDir
-		env := make([]string, 0, len(os.Environ())+3)
+		env := make([]string, 0, len(os.Environ())+3+len(extraEnv))
 		for _, kv := range os.Environ() {
 			if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_CACHE_HOME=") || strings.HasPrefix(kv, "STATEMAP_SOURCE_ROOT=") || strings.HasPrefix(kv, "TILLR_SOURCE_ROOT=") {
 				continue
@@ -249,6 +251,7 @@ from running on finish -> done
 			"HOME="+homeDir,
 			"XDG_CACHE_HOME="+cacheDir,
 		)
+		env = append(env, extraEnv...)
 		cmd.Env = env
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -266,7 +269,7 @@ from running on finish -> done
 	}
 
 	// 1. First run builds from ~/.local/share/tillr/statemap and runs `statemap check`.
-	code, stdout, stderr := runStatemap("check", "job.sm")
+	code, stdout, stderr := runStatemap(nil, "check", "job.sm")
 	if code != 0 {
 		t.Fatalf("statemap check failed (%d)\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
@@ -276,14 +279,15 @@ from running on finish -> done
 
 	// 2. Second run reuses cached binary and runs `statemap export --md --out ...`.
 	mdRel := filepath.Join("docs", "job-transitions.md")
-	code, stdout, stderr = runStatemap("export", "--md", "job.sm", "--out", mdRel)
+	// The reused status line prints only under TILLR_LAUNCHER_VERBOSE.
+	code, stdout, stderr = runStatemap([]string{"TILLR_LAUNCHER_VERBOSE=1"}, "export", "--md", "job.sm", "--out", mdRel)
 	if code != 0 {
 		t.Fatalf("statemap export failed (%d)\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	if !strings.Contains(stderr, "reused") {
 		t.Fatalf("expected warm cache reuse on second run, got stderr:\n%s", stderr)
 	}
-	if code, _, stderr := runStatemap("export", "--md", "job.sm", "--out", mdRel, "--check"); code != 0 {
+	if code, _, stderr := runStatemap(nil, "export", "--md", "job.sm", "--out", mdRel, "--check"); code != 0 {
 		t.Fatalf("statemap export --check failed (%d): %s", code, stderr)
 	}
 }

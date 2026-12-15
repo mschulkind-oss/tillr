@@ -78,11 +78,12 @@ func TestSourceLauncherTillrViewResolvesAndRefusesForeignSlot(t *testing.T) {
 		t.Fatalf("expected built status on stderr, got:\n%s", stderr.String())
 	}
 
-	// Warm reuse starts 0 go processes.
+	// Warm reuse starts 0 go processes. The reused status line is printed only under
+	// TILLR_LAUNCHER_VERBOSE.
 	_ = os.Remove(goLog)
 	cmd = exec.Command(launcher)
 	cmd.Dir = home
-	cmd.Env = env
+	cmd.Env = append(env, "TILLR_LAUNCHER_VERBOSE=1")
 	stdout.Reset()
 	stderr.Reset()
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

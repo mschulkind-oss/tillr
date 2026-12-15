@@ -352,8 +352,13 @@ is_fresh() {
 
 if [ -x "$current" ] && [ "$(cat "$current.source" 2>/dev/null)" = "$root" ] && is_fresh; then
 	if [ -z "$need_web" ] || [ -e "$current.obs" ]; then
-		cur_hash=$(cat "$current.hash" 2>/dev/null || printf '%s' "${current##*/}")
-		printf '%s: tree=%s hash=%s reused\n' "$bin" "$root" "$cur_hash" >&2
+		if [ -n "${TILLR_LAUNCHER_VERBOSE:-}" ]; then
+			cur_hash=$(cat "$current.hash" 2>/dev/null || printf '%s' "${current##*/}")
+			printf '%s: tree=%s hash=%s reused\n' "$bin" "$root" "$cur_hash" >&2
+		fi
+		if [ -n "${TILLR_LAUNCHER_PREBUILD:-}" ]; then
+			exit 0
+		fi
 		resolve "$current"
 		exec "$current" "$@"
 	fi
@@ -429,6 +434,13 @@ if [ "$mod" = tillr-view ]; then
 		rm -f "$current.obs"
 	fi
 fi
-printf '%s: tree=%s hash=%s %s\n' "$bin" "$root" "$digest" "$build_state" >&2
+if [ "$build_state" = built ] || [ -n "${TILLR_LAUNCHER_VERBOSE:-}" ]; then
+	printf '%s: tree=%s hash=%s %s\n' "$bin" "$root" "$digest" "$build_state" >&2
+fi
+# TILLR_LAUNCHER_PREBUILD builds and publishes the cache entry without running it; `tillr-roll`
+# uses it to prebuild every shared program on roll.
+if [ -n "${TILLR_LAUNCHER_PREBUILD:-}" ]; then
+	exit 0
+fi
 resolve "$built"
 exec "$built" "$@"

@@ -312,7 +312,7 @@ exec %q "$@"
 
 		warm := exec.Command(launcher)
 		warm.Dir = home
-		warm.Env = launcherTestEnv(home, cacheDir, fakeBin)
+		warm.Env = append(launcherTestEnv(home, cacheDir, fakeBin), "TILLR_LAUNCHER_VERBOSE=1")
 		var stdout, stderr bytes.Buffer
 		warm.Stdout = &stdout
 		warm.Stderr = &stderr

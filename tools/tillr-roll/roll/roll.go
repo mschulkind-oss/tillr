@@ -623,6 +623,9 @@ func Roll(root, live string, noRequest, buildPi bool, commit string, deps *Deps)
 		}
 		return 1, err
 	}
+	if err := deps.prebuildLaunchers(root); err != nil {
+		_, _ = fmt.Fprintf(deps.stderr(), "tillr-roll: launcher prebuild skipped: %v\n", err)
+	}
 	return status, nil
 }
 

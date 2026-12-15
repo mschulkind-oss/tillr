@@ -94,14 +94,14 @@ func TestSourceLauncherScratchCheckoutRebuildAndWarmReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := func(sourceRoot string) (string, string, error) {
+	run := func(sourceRoot string, extraEnv ...string) (string, string, error) {
 		cmd := exec.Command(launcher)
 		cmd.Dir = home
 		env := cleanLauncherEnv(home, fakebin)
 		if sourceRoot != "" {
 			env = append(env, "TILLR_SOURCE_ROOT="+sourceRoot)
 		}
-		cmd.Env = env
+		cmd.Env = append(env, extraEnv...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -131,11 +131,12 @@ func TestSourceLauncherScratchCheckoutRebuildAndWarmReuse(t *testing.T) {
 		t.Fatalf("cold status = (tree=%q, state=%q), want (%q, built)", tree1, state1, realTools)
 	}
 
-	// Warm call: reuses build and starts zero go processes.
+	// Warm call: reuses build and starts zero go processes. The reused status line is
+	// printed only under TILLR_LAUNCHER_VERBOSE, so the warm checks opt in.
 	if err := os.Remove(goLog); err != nil {
 		t.Fatal(err)
 	}
-	out, stderr, err = run(toolsDir)
+	out, stderr, err = run(toolsDir, "TILLR_LAUNCHER_VERBOSE=1")
 	if err != nil {
 		t.Fatalf("warm call failed: %v\nstderr:\n%s", err, stderr)
 	}
@@ -171,7 +172,7 @@ func TestSourceLauncherScratchCheckoutRebuildAndWarmReuse(t *testing.T) {
 	if err := os.Remove(goLog); err != nil {
 		t.Fatal(err)
 	}
-	out, stderr, err = run(toolsDir)
+	out, stderr, err = run(toolsDir, "TILLR_LAUNCHER_VERBOSE=1")
 	if err != nil {
 		t.Fatalf("post-rebuild warm call failed: %v\nstderr:\n%s", err, stderr)
 	}
