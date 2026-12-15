@@ -67,6 +67,9 @@ type itemPayload struct {
 	// brief needs one. A wildcard is refused here: `*` or `/` would make the fence admit
 	// every path, which is the same as admitting none while reading as a guarantee.
 	AllowedPaths []string `json:"allowed_paths"`
+	// SharedPaths widens the item's drain [scope] owns to these repo-relative globs
+	// (shared_paths.go). It is stored apart from AllowedPaths, which no longer fences.
+	SharedPaths []string `json:"shared_paths,omitempty"`
 	// Rank is the item's place in the queue's order: a sparse lexical string over
 	// RankAlphabet (rank.go), compared as a plain string. Empty is unranked — an item the
 	// queue sorts after every ranked one — and an edit replaces the value like every other
@@ -336,6 +339,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			receipt.IntakeSource != IntakeSourceSyncPlan && receipt.IntakeSource != IntakeSourceSyncDesign && receipt.IntakeSource != IntakeSourceSyncBlock {
 			payload.Category = storedItemPayload.Category
 		}
+		if !hasPayloadField(env.Payload, "shared_paths") {
+			payload.SharedPaths = storedItemPayload.SharedPaths
+		}
 		if !hasPayloadField(env.Payload, "due_at") {
 			payload.DueAt = storedItemPayload.DueAt
 		}
@@ -423,6 +429,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err := checkAllowedPaths(payload.ItemID, payload.AllowedPaths); err != nil {
 		return record.Envelope{}, err
 	}
+	if !existing || hasPayloadField(env.Payload, "shared_paths") {
+		if err := checkSharedPaths(payload.ItemID, payload.SharedPaths, receipt.DenyList); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	pathsToCheck := payload.AllowedPaths
 	if existing {
 		pathsToCheck = addedAllowedPaths(storedAllowedPaths, payload.AllowedPaths)
@@ -498,6 +509,10 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	sharedPaths, err := encodeSharedPaths(payload.SharedPaths)
+	if err != nil {
+		return record.Envelope{}, err
+	}
 	if payload.Category == "" {
 		classifyPayload := payload
 		classifyPayload.FiledBy = filedBy
@@ -523,10 +538,10 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			insertState = initialState
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, shared_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, insertState, payload.DesignDoc, env.CreatedAt.UnixMilli(),
-			allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
+			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
 			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
 		); err != nil {
 			return record.Envelope{}, Internalf("writing the item: %v", err)
@@ -541,7 +556,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			`UPDATE items SET
 			   title = ?, kind = ?, body_ref = ?, task = ?, state = ?,
 			   design_doc = ?, updated_at = ?,
-			   allowed_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?, workflow = ?, workflow_args = ?, judge_mode = ?, roadmap_milestone = ?, category = ?, express = ?, exclusive = ?, trunk_repair = ?,
+			   allowed_paths = ?, shared_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?, workflow = ?, workflow_args = ?, judge_mode = ?, roadmap_milestone = ?, category = ?, express = ?, exclusive = ?, trunk_repair = ?,
 			   due_at = ?, recur_interval_ms = ?,
 			   waiting_on = CASE WHEN ? IN (?, ?) THEN waiting_on ELSE '' END,
 			   underlying_state = CASE WHEN ? IN (?, ?) THEN underlying_state ELSE '' END,
@@ -550,7 +565,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			 WHERE item_id = ?`,
 			payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State,
 			payload.DesignDoc, env.CreatedAt.UnixMilli(),
-			allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
+			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
 			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
 			payload.State, lc.Blocked, lc.Closed,
 			payload.State, lc.Blocked, lc.Closed,
@@ -772,7 +787,8 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 			return x.CriterionID == y.CriterionID && x.Text == y.Text && x.State == y.State &&
 				x.ClaimClass == y.ClaimClass && x.LiveCheck == y.LiveCheck && slices.Equal(x.Supersessions, y.Supersessions)
 		}) &&
-		slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
+		slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths) &&
+		slices.Equal(a.SharedPaths, b.SharedPaths)
 }
 
 // replay answers the record a request with this key already produced, and false when

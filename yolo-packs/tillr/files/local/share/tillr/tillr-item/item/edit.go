@@ -35,6 +35,7 @@ type EditSnapshot struct {
 	Criteria     []EditCriterion `json:"criteria"`
 	Seat         string          `json:"seat,omitempty"`
 	AllowedPaths []string        `json:"allowed_paths,omitempty"`
+	SharedPaths  []string        `json:"shared_paths,omitempty"`
 	Workflow     string          `json:"workflow,omitempty"`
 	Express      bool            `json:"express"`
 }
@@ -66,6 +67,7 @@ type EditItemInput struct {
 	CriterionUpdates map[string]string `json:"criterion_updates,omitempty"`
 	Seat             *string           `json:"seat,omitempty"`
 	AllowedPaths     *[]string         `json:"allowed_paths,omitempty"`
+	SharedPaths      *[]string         `json:"shared_paths,omitempty"`
 	Workflow         *string           `json:"workflow,omitempty"`
 	Express          *bool             `json:"express,omitempty"`
 	DenyList         DenyList          `json:"-"`
@@ -247,6 +249,7 @@ func editSnapshotsEqual(a, b EditSnapshot) bool {
 		a.Workflow != b.Workflow ||
 		a.Express != b.Express ||
 		!slices.Equal(a.AllowedPaths, b.AllowedPaths) ||
+		!slices.Equal(a.SharedPaths, b.SharedPaths) ||
 		len(a.Criteria) != len(b.Criteria) {
 		return false
 	}
@@ -321,7 +324,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 	if in.RequestWords == nil && in.Title == nil && in.Task == nil &&
 		in.Criteria == nil && len(in.CriterionUpdates) == 0 &&
-		in.Seat == nil && in.AllowedPaths == nil && in.Workflow == nil && in.Express == nil {
+		in.Seat == nil && in.AllowedPaths == nil && in.SharedPaths == nil && in.Workflow == nil && in.Express == nil {
 		return EditItemResult{}, Rejectionf("edit-empty", itemID, "edit requires at least one field to update")
 	}
 	at := in.At
@@ -342,14 +345,14 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 
 	r := tx.Reader()
 	var (
-		title, task, state, kind, rawAllowedPaths, seat, workflow string
-		expressInt, exclusiveInt, currentRev                      int
-		dueAtNull, recurNull                                      sql.NullInt64
+		title, task, state, kind, rawAllowedPaths, rawSharedPaths, seat, workflow string
+		expressInt, exclusiveInt, currentRev                                      int
+		dueAtNull, recurNull                                                      sql.NullInt64
 	)
 	err = r.QueryRow(
-		`SELECT title, COALESCE(task, ''), state, COALESCE(kind, ''), COALESCE(allowed_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0)
+		`SELECT title, COALESCE(task, ''), state, COALESCE(kind, ''), COALESCE(allowed_paths, ''), COALESCE(shared_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0)
 		 FROM items WHERE item_id = ?`, itemID,
-	).Scan(&title, &task, &state, &kind, &rawAllowedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev)
+	).Scan(&title, &task, &state, &kind, &rawAllowedPaths, &rawSharedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EditItemResult{}, Rejectionf("not-found", itemID, "no item %q in this store", itemID)
 	}
@@ -366,6 +369,10 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 
 	beforeAllowedPaths, err := decodeAllowedPaths(rawAllowedPaths)
+	if err != nil {
+		return EditItemResult{}, err
+	}
+	beforeSharedPaths, err := decodeSharedPaths(rawSharedPaths)
 	if err != nil {
 		return EditItemResult{}, err
 	}
@@ -408,6 +415,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		Criteria:     beforeCriteria,
 		Seat:         seat,
 		AllowedPaths: append([]string(nil), beforeAllowedPaths...),
+		SharedPaths:  append([]string(nil), beforeSharedPaths...),
 		Workflow:     workflow,
 		Express:      expressInt != 0,
 	}
@@ -418,6 +426,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		Criteria:     slices.Clone(before.Criteria),
 		Seat:         before.Seat,
 		AllowedPaths: append([]string(nil), before.AllowedPaths...),
+		SharedPaths:  append([]string(nil), before.SharedPaths...),
 		Workflow:     before.Workflow,
 		Express:      before.Express,
 	}
@@ -466,6 +475,12 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 			return EditItemResult{}, err
 		}
 		after.AllowedPaths = append([]string(nil), (*in.AllowedPaths)...)
+	}
+	if in.SharedPaths != nil {
+		if err := checkSharedPaths(itemID, *in.SharedPaths, in.DenyList); err != nil {
+			return EditItemResult{}, err
+		}
+		after.SharedPaths = append([]string(nil), (*in.SharedPaths)...)
 	}
 
 	if len(in.CriterionUpdates) > 0 {
@@ -562,14 +577,18 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	if err != nil {
 		return EditItemResult{}, err
 	}
+	encodedSharedPaths, err := encodeSharedPaths(after.SharedPaths)
+	if err != nil {
+		return EditItemResult{}, err
+	}
 	expressVal := 0
 	if after.Express {
 		expressVal = 1
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, seat = ?, workflow = ?, express = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
-		after.Title, after.Task, encodedAllowedPaths, after.Seat, after.Workflow, expressVal, newRev, at.UnixMilli(), itemID,
+		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, workflow = ?, express = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
+		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, after.Workflow, expressVal, newRev, at.UnixMilli(), itemID,
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}
@@ -635,6 +654,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 			SeatExplicit:    rwSeatExplicit != 0,
 			Workflow:        after.Workflow,
 			Paths:           after.AllowedPaths,
+			SharedPaths:     after.SharedPaths,
 			Checklists:      checklists,
 			Criteria:        filerCriteria,
 			BlockedBy:       blockedBy,

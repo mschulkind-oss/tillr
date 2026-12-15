@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS items (
   updated_at INTEGER NOT NULL,
   event_seq  INTEGER NOT NULL DEFAULT 0,
   allowed_paths TEXT NOT NULL DEFAULT '',
+  shared_paths TEXT NOT NULL DEFAULT '',
   rank       TEXT NOT NULL DEFAULT '',
   seat       TEXT NOT NULL DEFAULT '',
   prose      TEXT NOT NULL DEFAULT '',
@@ -269,6 +270,12 @@ func init() {
 	// against an existing store, and a store written before the fence existed would
 	// otherwise fail the first read that names the column.
 	if err := store.RegisterColumn("item", "items", "allowed_paths", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		panic(err)
+	}
+	// items.SharedPaths is the opt-in widening of a drain's [scope] owns: paths this item may
+	// change outside its drain's owns globs. It is a new column, separate from the retired
+	// allowed_paths fence, and lands on an older store through the same additive hook.
+	if err := store.RegisterColumn("item", "items", "shared_paths", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
 	// items.Rank is the queue's order (rank.go): the column an item's place is stored in,

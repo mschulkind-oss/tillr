@@ -61,9 +61,13 @@ func requestFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run single-worker@v1")
-	var paths, checklists, criteria, blockedBy, alerts []string
+	var paths, sharedPaths, checklists, criteria, blockedBy, alerts []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
+		return nil
+	})
+	fs.Func("shared-path", "a repo-relative glob this item may change outside its drain's [scope] owns (repeatable)", func(p string) error {
+		sharedPaths = append(sharedPaths, p)
 		return nil
 	})
 	fs.Func("checklist", "a tracked checklist under config/tillr/checklists/<name>.json; repeat for each", func(name string) error {
@@ -175,7 +179,7 @@ func requestFace(args []string) (record.Envelope, int) {
 		return rejectionOrFailure(err, at)
 	}
 	blockedBy = blockedByWithEnvDefault(blockedBy, *independent)
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

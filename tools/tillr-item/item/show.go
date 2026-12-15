@@ -436,14 +436,19 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 		payload      itemPayload
 		updatedAt    int64
 		allowedPaths string
+		sharedPaths  string
 	)
-	err := r.QueryRow(
+	cols, err := itemColumns(r)
+	if err != nil {
+		return itemPayload{}, time.Time{}, err
+	}
+	err = r.QueryRow(
 		`SELECT item_id, title, COALESCE(body_ref, ''), state, COALESCE(design_doc, ''),
-		        updated_at, event_seq, COALESCE(allowed_paths, ''), COALESCE(rank, ''), COALESCE(seat, ''), COALESCE(prose, '')
+		        updated_at, event_seq, COALESCE(allowed_paths, ''), `+itemTextColumnExpr(cols, "shared_paths")+`, COALESCE(rank, ''), COALESCE(seat, ''), COALESCE(prose, '')
 		   FROM items WHERE item_id = ?`, id,
 	).Scan(
 		&payload.ItemID, &payload.Title, &payload.BodyRef, &payload.State,
-		&payload.DesignDoc, &updatedAt, &payload.EventSeq, &allowedPaths, &payload.Rank, &payload.Seat, &payload.Prose,
+		&payload.DesignDoc, &updatedAt, &payload.EventSeq, &allowedPaths, &sharedPaths, &payload.Rank, &payload.Seat, &payload.Prose,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return itemPayload{}, time.Time{}, Rejectionf("not-found", id, "no item %q in this store", id)
@@ -588,6 +593,9 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	stored := time.UnixMilli(updatedAt).UTC()
 	payload.UpdatedAt = stored.Format(time.RFC3339)
 	if payload.AllowedPaths, err = decodeAllowedPaths(allowedPaths); err != nil {
+		return itemPayload{}, time.Time{}, err
+	}
+	if payload.SharedPaths, err = decodeSharedPaths(sharedPaths); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
 	if payload.Criteria, err = readCriteria(r, id); err != nil {

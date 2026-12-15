@@ -94,6 +94,7 @@ type ExportItem struct {
 	UpdatedAt       int64             `json:"updated_at"`
 	EventSeq        int64             `json:"event_seq"`
 	AllowedPaths    string            `json:"allowed_paths"`
+	SharedPaths     string            `json:"shared_paths,omitempty"`
 	Rank            string            `json:"rank"`
 	RoadmapFile     string            `json:"roadmap_file,omitempty"`
 	RankBefore      string            `json:"rank_before,omitempty"`
@@ -504,7 +505,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 	included := make(map[string]bool)
 	rows, err := r.Query(`
 		SELECT item_id, title, COALESCE(body_ref, ''), task, state, COALESCE(design_doc, ''),
-		       updated_at, event_seq, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
+		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
 		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
@@ -519,7 +520,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		var dueAt, recur sql.NullInt64
 		if err := rows.Scan(
 			&it.ItemID, &it.Title, &it.BodyRef, &it.Task, &it.State, &it.DesignDoc,
-			&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
+			&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.SharedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 			&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 			&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
 			&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
@@ -1604,14 +1605,14 @@ func updateExportedItemIfNeeded(ctx context.Context, tx *store.Tx, _ definition.
 	if _, err := tx.Exec(
 		`UPDATE items
 		    SET title = ?, body_ref = ?, task = ?, state = ?, design_doc = ?,
-		        updated_at = ?, allowed_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?,
+		        updated_at = ?, allowed_paths = ?, shared_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?,
 		        workflow = ?, workflow_args = ?, judge_mode = ?, express = ?, exclusive = ?,
 		        waiting_on = ?, underlying_state = ?, close_reason = ?, closed_at = ?,
 		        closed_by = ?, closed_from = ?, lifecycle_reason = ?, lifecycle_by = ?,
 		        resolves_via = ?, finding = ?, intake_source = ?, due_at = ?, recur_interval_ms = ?
 		  WHERE item_id = ?`,
 		it.Title, nullText(it.BodyRef), it.Task, it.State, nullText(it.DesignDoc),
-		at.UnixMilli(), it.AllowedPaths, it.Rank, it.RoadmapFile, it.RankBefore, it.Seat, it.Prose,
+		at.UnixMilli(), it.AllowedPaths, it.SharedPaths, it.Rank, it.RoadmapFile, it.RankBefore, it.Seat, it.Prose,
 		it.Workflow, it.WorkflowArgs, it.JudgeMode, it.Express, it.Exclusive,
 		it.WaitingOn, it.UnderlyingState, it.CloseReason, it.ClosedAt,
 		it.ClosedBy, it.ClosedFrom, it.LifecycleReason, it.LifecycleBy,
@@ -1670,6 +1671,10 @@ func exportItemToPayload(it ExportItem, state string) (itemPayload, error) {
 			return itemPayload{}, Internalf("decoding allowed_paths for %s: %v", it.ItemID, err)
 		}
 	}
+	shared, err := decodeSharedPaths(it.SharedPaths)
+	if err != nil {
+		return itemPayload{}, err
+	}
 	var wfArgs map[string]any
 	if it.WorkflowArgs != "" {
 		if err := json.Unmarshal([]byte(it.WorkflowArgs), &wfArgs); err != nil {
@@ -1694,6 +1699,7 @@ func exportItemToPayload(it ExportItem, state string) (itemPayload, error) {
 		State:           state,
 		DesignDoc:       it.DesignDoc,
 		AllowedPaths:    allowed,
+		SharedPaths:     shared,
 		Rank:            it.Rank,
 		RoadmapFile:     it.RoadmapFile,
 		RankBefore:      it.RankBefore,
@@ -1716,13 +1722,13 @@ func readExportItem(ctx context.Context, r *store.Reader, itemID string) (Export
 	var dueAt, recur sql.NullInt64
 	err := r.QueryRow(`
 		SELECT item_id, title, COALESCE(body_ref, ''), task, state, COALESCE(design_doc, ''),
-		       updated_at, event_seq, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
+		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
 		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
 		  FROM items WHERE item_id = ?`, itemID).Scan(
 		&it.ItemID, &it.Title, &it.BodyRef, &it.Task, &it.State, &it.DesignDoc,
-		&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
+		&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.SharedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 		&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 		&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
 		&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
@@ -1768,6 +1774,7 @@ func itemsEqual(a, b ExportItem) bool {
 		a.State == b.State &&
 		a.DesignDoc == b.DesignDoc &&
 		a.AllowedPaths == b.AllowedPaths &&
+		a.SharedPaths == b.SharedPaths &&
 		a.Rank == b.Rank &&
 		a.RoadmapFile == b.RoadmapFile &&
 		a.RankBefore == b.RankBefore &&

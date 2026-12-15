@@ -1416,6 +1416,11 @@ func editFace(args []string) (record.Envelope, int) {
 		paths = append(paths, s)
 		return nil
 	})
+	var sharedPaths []string
+	fs.Func("shared-path", "replace shared_paths, the globs this item may change outside its drain's [scope] owns (repeatable)", func(s string) error {
+		sharedPaths = append(sharedPaths, s)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(fs)
@@ -1457,7 +1462,7 @@ func editFace(args []string) (record.Envelope, int) {
 		}
 		if len(itemIDs) > 0 || setFlags["words"] || *wordsFile != "" || *wordsStdin ||
 			setFlags["title"] || setFlags["task"] || setFlags["seat"] || setFlags["workflow"] ||
-			setFlags["express"] || setFlags["criterion"] || setFlags["path"] {
+			setFlags["express"] || setFlags["criterion"] || setFlags["path"] || setFlags["shared-path"] {
 			return record.Envelope{}, fail(item.Usagef("edit --batch cannot be combined with single-item field flags"))
 		}
 		var raw []byte
@@ -1572,6 +1577,10 @@ func editFace(args []string) (record.Envelope, int) {
 	if setFlags["path"] {
 		p := append([]string(nil), paths...)
 		in.AllowedPaths = &p
+	}
+	if setFlags["shared-path"] {
+		p := append([]string(nil), sharedPaths...)
+		in.SharedPaths = &p
 	}
 
 	if len(targets) == 1 {

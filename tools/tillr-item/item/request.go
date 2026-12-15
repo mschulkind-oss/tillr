@@ -62,11 +62,14 @@ type RequestFiling struct {
 	SeatExplicit bool
 	Workflow     string
 	Paths        []string
-	DenyList     DenyList
-	Checklists   []Checklist
-	Criteria     []string
-	BlockedBy    []string
-	Alerts       []string
+	// SharedPaths are the repo-relative globs this item may change outside its drain's
+	// [scope] owns (shared_paths.go).
+	SharedPaths []string
+	DenyList    DenyList
+	Checklists  []Checklist
+	Criteria    []string
+	BlockedBy   []string
+	Alerts      []string
 	// WaitConditions are outside condition names the item waits on from its first
 	// moment (source 'request'); ConditionReason is the shared reason text.
 	WaitConditions  []string
@@ -137,6 +140,9 @@ func requestInputHash(f RequestFiling) string {
 	if len(f.WaitConditions) > 0 {
 		fields = append(fields, "wait_conditions", f.WaitConditions, f.ConditionReason)
 	}
+	if len(f.SharedPaths) > 0 {
+		fields = append(fields, "shared_paths", f.SharedPaths)
+	}
 	if f.SeatExplicit {
 		fields = append(fields, "seat_explicit")
 	}
@@ -187,6 +193,9 @@ func normalizeRequest(f *RequestFiling) error {
 		return err
 	}
 	f.Paths = nil
+	if err := checkSharedPaths("", f.SharedPaths, f.DenyList); err != nil {
+		return err
+	}
 	if err := f.DenyList.CheckRequestBoilerplate("", f.Words, nil); err != nil {
 		return err
 	}
@@ -557,7 +566,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Category: f.Category, Workflow: f.Workflow,
-		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
+		AllowedPaths: f.Paths, SharedPaths: f.SharedPaths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
 		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}
 	env, err := envelopeOf(RecordKind, id, f.At, payload)

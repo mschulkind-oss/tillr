@@ -24,9 +24,9 @@ func TestTheFourContractPiecesArePresent(t *testing.T) {
 		t.Fatalf("the supported record version is %d", record.SupportedVersion)
 	}
 	// The number is pinned so a schema change is announced rather than absorbed: it is
-	// 8 because items gained the kind column (D-CK2). A face that cannot migrate
-	// decides compatibility from this number alone.
-	if store.SchemaVersion != 8 {
+	// 9 because items gained the shared_paths column ([scope] owns widening). A face that
+	// cannot migrate decides compatibility from this number alone.
+	if store.SchemaVersion != 9 {
 		t.Fatalf("the schema version is %d", store.SchemaVersion)
 	}
 	if len(event.Kinds()) == 0 {

@@ -13,16 +13,16 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 		return itemPayload{}, false, err
 	}
 	var payload itemPayload
-	var allowedPaths string
+	var allowedPaths, sharedPaths string
 	err = r.QueryRow(
 		`SELECT item_id, title, COALESCE(body_ref, ''), `+itemTextColumnExpr(cols, "task")+`, state, COALESCE(design_doc, ''), `+
-			itemTextColumnExpr(cols, "allowed_paths")+`, `+itemTextColumnExpr(cols, "rank")+`, `+
+			itemTextColumnExpr(cols, "allowed_paths")+`, `+itemTextColumnExpr(cols, "shared_paths")+`, `+itemTextColumnExpr(cols, "rank")+`, `+
 			itemTextColumnExpr(cols, "seat")+`, `+itemTextColumnExpr(cols, "prose")+`, `+
 			itemTextColumnExpr(cols, "workflow")+`, `+itemTextColumnExpr(cols, "kind")+`, `+
 			itemTextColumnExpr(cols, "roadmap_milestone")+`, `+itemTextColumnExpr(cols, "category")+`
 		   FROM items WHERE item_id = ?`, id,
 	).Scan(&payload.ItemID, &payload.Title, &payload.BodyRef, &payload.Task, &payload.State, &payload.DesignDoc,
-		&allowedPaths, &payload.Rank, &payload.Seat, &payload.Prose, &payload.Workflow, &payload.Kind, &payload.RoadmapMilestone, &payload.Category)
+		&allowedPaths, &sharedPaths, &payload.Rank, &payload.Seat, &payload.Prose, &payload.Workflow, &payload.Kind, &payload.RoadmapMilestone, &payload.Category)
 	if errors.Is(err, sql.ErrNoRows) {
 		return itemPayload{}, false, nil
 	}
@@ -30,6 +30,9 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 		return itemPayload{}, false, Internalf("reading item %q: %v", id, err)
 	}
 	if payload.AllowedPaths, err = decodeAllowedPaths(allowedPaths); err != nil {
+		return itemPayload{}, false, err
+	}
+	if payload.SharedPaths, err = decodeSharedPaths(sharedPaths); err != nil {
 		return itemPayload{}, false, err
 	}
 	if payload.Express, err = readExpress(r, id); err != nil {

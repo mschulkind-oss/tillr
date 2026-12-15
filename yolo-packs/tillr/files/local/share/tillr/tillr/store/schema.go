@@ -12,6 +12,10 @@ import (
 // Version 8 adds the kind TEXT NOT NULL DEFAULT ” column to items so one charter
 // can enforce per-kind lifecycles via Definition.LifecycleFor(kind) (D-CK2).
 //
+// Version 9 adds items.shared_paths, the JSON list of paths an item may change outside its
+// drain's [scope] owns globs. A store at 8 predates the column, and an item read face that
+// selected it would answer a SQL error; migrate's addMissingColumns adds it additively.
+//
 // Version 7 adds nullable due_at and recur_interval_ms integer millisecond columns to
 // items (scheduled-tasks.md §8). Older stores migrate additively via addMissingColumns,
 // leaving existing items with NULL due_at (due now) and NULL recur_interval_ms.
@@ -42,7 +46,7 @@ import (
 // first write-open and recorded as 2 by that same transaction; the version tells the
 // faces that never migrate the truth, and the hook is what makes such a store
 // writable.
-const SchemaVersion = 8
+const SchemaVersion = 9
 
 // MetaDDL is the store's own administration: the meta rows a store is described by
 // and the record of which migrations have been applied.
