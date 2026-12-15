@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -171,9 +172,9 @@ func (s *gitLeanSteps) ItemState(ctx context.Context, id, runID, state string, w
 }
 
 // gitLeanCharterFixture is the refusal-loop repository with the git-lean definition recorded in
-// the store, its brief template staged, the git-lean single-worker workflow committed in the
-// repository, and item-a queued on the build seat.
-func gitLeanCharterFixture(t *testing.T) (refusalLoopFixture, *Loop, *gitLeanSteps) {
+// the store, its brief template staged, the named git-lean workflow committed in the repository,
+// and item-a queued on the build seat.
+func gitLeanCharterFixture(t *testing.T, workflowFile string) (refusalLoopFixture, *Loop, *gitLeanSteps) {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
@@ -206,15 +207,15 @@ func gitLeanCharterFixture(t *testing.T) (refusalLoopFixture, *Loop, *gitLeanSte
 	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	workflowBytes, err := os.ReadFile(filepath.Join(charterDir, "workflows", "single-worker@v1.json"))
+	workflowBytes, err := os.ReadFile(filepath.Join(charterDir, "workflows", workflowFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workflowDir, "single-worker@v1.json"), workflowBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workflowDir, workflowFile), workflowBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
-	runGit(t, f.root, "commit", "-qm", "load git-lean single-worker workflow")
+	runGit(t, f.root, "add", filepath.ToSlash(filepath.Join("config/tillr/workflows", workflowFile)))
+	runGit(t, f.root, "commit", "-qm", "load git-lean "+workflowFile+" workflow")
 
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(charterDir, "brief-template.md")}
 	steps := &gitLeanSteps{&defaultWorkflowSteps{&workflowSteps{t: t, f: f}}}
@@ -231,7 +232,7 @@ func gitLeanCharterFixture(t *testing.T) (refusalLoopFixture, *Loop, *gitLeanSte
 // Run, Gate, Land and ItemState are in-process stubs; the Loop.pass state machine that calls
 // them is the real one, so the sequencing and the stored definition are exercised for real.
 func TestGitLeanCharterEndToEndSingleWorker(t *testing.T) {
-	f, l, steps := gitLeanCharterFixture(t)
+	f, l, steps := gitLeanCharterFixture(t, "single-worker@v1.json")
 	result := &LoopResult{}
 	for i := 0; i < 8; i++ {
 		if _, err := l.pass(context.Background(), result); err != nil {
@@ -292,5 +293,192 @@ func TestGitLeanCharterEndToEndSingleWorker(t *testing.T) {
 			t.Fatalf("node_runs = %v, want [work] only", nodes)
 		}
 		return nil
+	})
+}
+
+// gitLeanWorkJudgeSteps runs the two work-then-judge nodes in-process: work commits the item's
+// result, and judge reads it back and either approves (RESULT: done) or objects (RESULT: failed).
+// Gate, Land and ItemState are the inherited stubs, so Loop.pass sequences the real stages.
+type gitLeanWorkJudgeSteps struct {
+	*gitLeanSteps
+	judgeObjects bool
+}
+
+func (s *gitLeanWorkJudgeSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.mu.Lock()
+	s.runs = append(s.runs, req)
+	s.mu.Unlock()
+	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+	report := "RESULT: done\n"
+	code := 0
+	switch req.NodeID {
+	case "work":
+		s.mu.Lock()
+		s.firstHead = runGit(s.t, target, "rev-parse", "HEAD")
+		s.mu.Unlock()
+		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
+			return run.Record{}, "", err
+		}
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "built\n")
+		runGit(s.t, target, "add", ".")
+		runGit(s.t, target, "commit", "-qm", "build")
+	case "judge":
+		result, err := os.ReadFile(filepath.Join(target, "tools/item-a/result.txt"))
+		if err != nil {
+			return run.Record{}, "", fmt.Errorf("judge read tools/item-a/result.txt: %w", err)
+		}
+		if string(result) != "built\n" {
+			return run.Record{}, "", fmt.Errorf("judge read tools/item-a/result.txt = %q, want %q", result, "built\n")
+		}
+		if s.judgeObjects {
+			report = "Object: tools/item-a/result.txt does not meet the criteria.\nRESULT: failed\n"
+			code = 1
+		}
+	default:
+		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
+	}
+	path := filepath.Join(s.f.laneRoot, req.LaneID, "report-"+req.RunID+".md")
+	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
+		return run.Record{}, "", err
+	}
+	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(code), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}}}
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return rec, report, err
+	}
+	defer st.Close()
+	err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, report, err
+}
+
+// gitLeanWorkThenJudgeFixture loads the git-lean work-then-judge workflow for item-a and wires
+// the work-then-judge steps into the loop. DisableFilingRead stays at its default.
+func gitLeanWorkThenJudgeFixture(t *testing.T, judgeObjects bool) (refusalLoopFixture, *Loop, *gitLeanWorkJudgeSteps) {
+	t.Helper()
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &gitLeanWorkJudgeSteps{gitLeanSteps: base, judgeObjects: judgeObjects}
+	l.cfg.Steps = steps
+	return f, l, steps
+}
+
+// TestGitLeanCharterEndToEndWorkThenJudge runs item-a through the git-lean work-then-judge
+// workflow. Approve: work commits, judge approves, and the item lands with zero classify,
+// design, plan, scout or compliance runs. Object: judge objects on pass 1, so nothing lands
+// on that pass and the unapproved work is not on trunk.
+func TestGitLeanCharterEndToEndWorkThenJudge(t *testing.T) {
+	t.Run("approve", func(t *testing.T) {
+		f, l, steps := gitLeanWorkThenJudgeFixture(t, false)
+		result := &LoopResult{}
+		for i := 0; i < 12; i++ {
+			if _, err := l.pass(context.Background(), result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+		}
+		var nodes []string
+		for _, req := range steps.runs {
+			nodes = append(nodes, req.NodeID)
+			if req.Seat == "classify" || req.Seat == "design" || req.Seat == "plan" || req.Seat == "scout" || req.Seat == "compliance" {
+				t.Fatalf("run %+v used a seat the work-then-judge charter does not dispatch", req)
+			}
+		}
+		if len(nodes) != 2 || nodes[0] != "work" || nodes[1] != "judge" {
+			t.Fatalf("run node order = %v, want [work judge]", nodes)
+		}
+		if steps.runs[0].Seat != "build" || steps.runs[1].Seat != "review" {
+			t.Fatalf("runs = %+v, want work on build then judge on review", steps.runs)
+		}
+		if steps.runs[0].Workflow != "work-then-judge@v1" {
+			t.Fatalf("work workflow = %q, want work-then-judge@v1", steps.runs[0].Workflow)
+		}
+		if steps.gates != 1 {
+			t.Fatalf("gates = %d, want 1 (before landing)", steps.gates)
+		}
+		if result.Landed != 1 {
+			t.Fatalf("result.Landed = %d, want 1 (result=%+v)", result.Landed, result)
+		}
+		runGit(t, f.root, "cat-file", "-e", TrunkRef+":tools/item-a/result.txt")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+				return err
+			}
+			if state != "landed" {
+				t.Fatalf("item-a state = %q, want landed", state)
+			}
+			return nil
+		})
+	})
+	t.Run("object", func(t *testing.T) {
+		f, l, steps := gitLeanWorkThenJudgeFixture(t, true)
+		result := &LoopResult{}
+		for i := 0; i < 12; i++ {
+			if _, err := l.pass(context.Background(), result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+		}
+		if result.Landed != 0 {
+			t.Fatalf("result.Landed = %d after objecting judge, want 0 (result=%+v)", result.Landed, result)
+		}
+		if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+			t.Fatalf("runs = %+v, want [work judge]", steps.runs)
+		}
+		if steps.runs[0].Seat != "build" || steps.runs[1].Seat != "review" {
+			t.Fatalf("runs = %+v, want work on build then judge on review", steps.runs)
+		}
+		for _, req := range steps.runs {
+			if req.Workflow != "work-then-judge@v1" {
+				t.Fatalf("run %+v workflow = %q, want work-then-judge@v1", req, req.Workflow)
+			}
+			if req.Seat == "classify" || req.Seat == "design" || req.Seat == "plan" || req.Seat == "scout" || req.Seat == "compliance" {
+				t.Fatalf("run %+v used a seat the work-then-judge charter does not dispatch", req)
+			}
+		}
+		if !strings.Contains(result.Detail, "node-failed: judge") {
+			t.Fatalf("result.Detail = %q, want node-failed: judge", result.Detail)
+		}
+		if steps.gates != 0 {
+			t.Fatalf("gates = %d after objecting judge, want 0", steps.gates)
+		}
+		if err := exec.Command("git", "-C", f.root, "cat-file", "-e", TrunkRef+":tools/item-a/result.txt").Run(); err == nil {
+			t.Fatalf("unapproved result.txt reached trunk after objection")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+				return err
+			}
+			if state == "landed" {
+				t.Fatalf("item-a state = %q after objection, want not landed", state)
+			}
+			if state != "in-queue" {
+				t.Fatalf("item-a state = %q after objection, want in-queue", state)
+			}
+			rows, err := tx.Query(`SELECT node_id, outcome FROM node_runs WHERE item_id='item-a'`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			outcomes := map[string]string{}
+			for rows.Next() {
+				var nodeID, outcome string
+				if err := rows.Scan(&nodeID, &outcome); err != nil {
+					return err
+				}
+				outcomes[nodeID] = outcome
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if outcomes["work"] != "passed" || outcomes["judge"] != "failed" {
+				t.Fatalf("node_runs outcomes = %v, want work=passed judge=failed", outcomes)
+			}
+			return nil
+		})
 	})
 }
