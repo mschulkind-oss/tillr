@@ -336,6 +336,7 @@ type CompactionFunc func(ctx context.Context, prev Snapshot, delta GitDelta) (Sn
 // ResolveRequest describes one context node lookup and optional refresh/compaction hooks.
 type ResolveRequest struct {
 	NodeID             string
+	Params             map[string]string
 	ParamsHash         string
 	Kind               NodeKind
 	HeadSHA            string
@@ -589,6 +590,9 @@ func (r *Resolver) enqueueCompaction(req ResolveRequest, prev Snapshot, delta Gi
 		}
 		if compacted.ParamsHash == "" {
 			compacted.ParamsHash = req.ParamsHash
+		}
+		if compacted.Params == nil && len(req.Params) > 0 {
+			compacted.Params = req.Params
 		}
 		if len(compacted.WatchPaths) == 0 {
 			if len(req.WatchPaths) > 0 {

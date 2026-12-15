@@ -105,6 +105,13 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain workflow --help",
 			},
 			{
+				Name:    "context",
+				Group:   "Inspection",
+				Short:   "Inspect or compact the precomputed Context DAG cache",
+				Usage:   "tillr-drain context (status|show|compact) [flags]",
+				Example: "tillr-drain context status --json",
+			},
+			{
 				Name:    "boundary",
 				Group:   "Inspection",
 				Short:   "Record and compare write boundaries before and after a run",

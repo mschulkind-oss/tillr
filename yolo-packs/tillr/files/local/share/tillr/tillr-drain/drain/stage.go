@@ -1169,6 +1169,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	files := []stagedFile{
 		{BriefFile, brief},
+		{"context-metrics.json", mustJSON(contextdag.RunMetricsFromBrief(brief)) + "\n"},
 		{FenceFile, fence},
 		{AccessFile, stagedAccess + "\n"},
 		{BaseSHAFile, baseSHA + "\n"},

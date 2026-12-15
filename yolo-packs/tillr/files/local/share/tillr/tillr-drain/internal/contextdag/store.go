@@ -29,6 +29,7 @@ const (
 // Snapshot is one cached context node output stored in the Tier-2 local cache.
 type Snapshot struct {
 	NodeID        string            `json:"node_id"`
+	Params        map[string]string `json:"params,omitempty"`
 	ParamsHash    string            `json:"params_hash,omitempty"`
 	BaseSHA       string            `json:"base_sha"`
 	BaseEventSeq  int64             `json:"base_event_seq"`

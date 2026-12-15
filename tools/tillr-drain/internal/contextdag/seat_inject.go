@@ -35,6 +35,7 @@ func ClassifyContextSection(ctx context.Context, input RouteInput, baseSHA strin
 	sb.WriteString("## Precomputed context\n\n")
 	sb.WriteString("The repository digest below was computed deterministically for this base. When the declared targets resolve from it, classify tool-free in one turn: do not re-read files the digest already shows.\n\n")
 	sb.WriteString("If cross-package ambiguity remains and the digest cannot settle the delivery, do not guess: write the delivery file as only `{\"outcome\": \"" + NoDecisionOutcome + "\", \"reason\": \"<missing context>\"}` (no `kind`), so the drain refuses the classification and expands targeted context or falls back to the `plan` seat.\n\n")
+	sb.WriteString(MetricsMarker(b))
 	sb.WriteString(b.Rendered)
 	if !strings.HasSuffix(b.Rendered, "\n") {
 		sb.WriteByte('\n')
@@ -82,7 +83,7 @@ func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string
 	// but keeps at least half the cap so a full digest cannot erase the episode.
 	digest := ""
 	if strings.TrimSpace(evidence.Rendered) != "" {
-		digest = evidence.Rendered + "\n"
+		digest = MetricsMarker(evidence) + evidence.Rendered + "\n"
 	}
 	prefixMax := capBytes - len(digest)
 	if prefixMax < capBytes/2 {

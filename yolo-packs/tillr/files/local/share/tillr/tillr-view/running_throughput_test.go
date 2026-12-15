@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"math"
@@ -9,6 +10,35 @@ import (
 
 	"github.com/mschulkind-oss/tillr/record"
 )
+
+func TestRunningJSONContextMetricsAndMedianTurnsPerSeat(t *testing.T) {
+	h := newRunningHarness(t)
+	h.addEvent(h.now.Add(-6*time.Minute), "run.finish", "run-done", `{"seat":"pc12-build","context_bytes_injected":321,"context_delta_commits":4,"context_delta_bytes":55,"context_cache_hits":2,"context_cache_misses":1,"context_cache_skips":1,"usage":{"details":{"turns":[{},{},{}]}}}`)
+	h.addEvent(h.now.Add(-5*time.Minute), "run.finish", "context-build-2", `{"seat":"pc12-build","usage":{"details":{"turns":[{}]}}}`)
+	h.addEvent(h.now.Add(-4*time.Minute), "run.finish", "context-build-3", `{"seat":"pc12-build","usage":{"details":{"turns":[{},{},{},{},{},{},{},{}]}}}`)
+	h.addEvent(h.now.Add(-3*time.Minute), "run.finish", "context-review-1", `{"seat":"pc12-review","usage":{"details":{"turns":[{},{}]}}}`)
+	h.addEvent(h.now.Add(-2*time.Minute), "run.finish", "context-review-2", `{"seat":"pc12-review","usage":{"details":{"turns":[{},{},{},{}]}}}`)
+
+	payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.MedianTurnsBySeat["pc12-build"] != 3 || payload.MedianTurnsBySeat["pc12-review"] != 3 {
+		t.Fatalf("median turns by seat = %+v, want build=3 review=3", payload.MedianTurnsBySeat)
+	}
+	var found bool
+	for _, run := range payload.Finished {
+		if run.RunID == "run-done" {
+			found = true
+			if run.ContextBytesInjected != 321 || run.ContextDeltaCommits != 4 || run.ContextDeltaBytes != 55 || run.ContextCacheHits != 2 || run.ContextCacheMisses != 1 || run.ContextCacheSkips != 1 {
+				t.Fatalf("finished context metrics = %+v", run)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("run-done missing from running finished rows")
+	}
+}
 
 func TestRunningJSONOmitsThroughputWhenNoRecentRuns(t *testing.T) {
 	h := newRunningHarness(t)

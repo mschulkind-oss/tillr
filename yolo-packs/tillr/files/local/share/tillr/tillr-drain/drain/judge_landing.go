@@ -1247,10 +1247,11 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 		}
 		route := itemRoute
 		route.RepoRoot, route.CacheRoot, route.TouchedPaths, route.StorePath = cacheRoot, cacheRoot, changed, l.cfg.Store
-		digest := contextdag.SeatBundle(ctx, seat, route, c.BaseSHA, c.BaseSHA).Rendered
+		bundle := contextdag.SeatBundle(ctx, seat, route, c.BaseSHA, c.BaseSHA)
+		digest := bundle.Rendered
 		facts := fcReport.Rendered
 		if strings.TrimSpace(digest) != "" {
-			facts += "\n## Linked context digests\n\n" + digest
+			facts += "\n## Linked context digests\n\n" + contextdag.MetricsMarker(bundle) + digest
 		}
 		seatFactsMemo[seat] = facts
 		return facts

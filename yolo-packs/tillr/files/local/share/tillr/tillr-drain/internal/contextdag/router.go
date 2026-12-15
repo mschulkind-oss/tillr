@@ -46,6 +46,7 @@ type BundleEntry struct {
 	Content      string
 	BaseSHA      string
 	DeltaSummary string
+	DeltaCommits int
 }
 
 // Bundle is the budget-enforced preloaded context payload for a seat.
@@ -59,6 +60,11 @@ type Bundle struct {
 	TruncatedNodes []string
 	Warnings       []string
 	Rendered       string
+	CacheHits      int
+	CacheMisses    int
+	SkippedNodes   int
+	DeltaBytes     int
+	DeltaCommits   int
 }
 
 var (
@@ -330,6 +336,8 @@ func AssembleBundle(seat string, cfg Config, entries []BundleEntry) Bundle {
 			out.WriteString(sep)
 			out.WriteString(section)
 			bundle.IncludedNodes = append(bundle.IncludedNodes, e.NodeID)
+			bundle.DeltaCommits += e.DeltaCommits
+			bundle.DeltaBytes += len(e.DeltaSummary)
 			continue
 		}
 
@@ -342,6 +350,8 @@ func AssembleBundle(seat string, cfg Config, entries []BundleEntry) Bundle {
 				out.WriteString(truncated)
 				bundle.IncludedNodes = append(bundle.IncludedNodes, e.NodeID)
 				bundle.TruncatedNodes = append(bundle.TruncatedNodes, e.NodeID)
+				bundle.DeltaCommits += e.DeltaCommits
+				bundle.DeltaBytes += len(e.DeltaSummary)
 				bundle.Warnings = append(bundle.Warnings, fmt.Sprintf("truncated required node %s to fit %d-byte seat budget", e.NodeID, budget))
 				continue
 			}

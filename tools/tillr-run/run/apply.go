@@ -200,6 +200,14 @@ type Record struct {
 	// ScoutFallback records that the design-seat adapter guard unlocked parent read and
 	// bash after a scout subagent failed or timed out following fallback-chain retry.
 	ScoutFallback bool `json:"scout_fallback,omitempty"`
+	// Context metrics describe the precomputed bundle staged beside this run, not the
+	// backend's usage report. Zero is recorded explicitly by the terminal event.
+	ContextBytesInjected int `json:"context_bytes_injected"`
+	ContextDeltaCommits  int `json:"context_delta_commits"`
+	ContextDeltaBytes    int `json:"context_delta_bytes"`
+	ContextCacheHits     int `json:"context_cache_hits"`
+	ContextCacheMisses   int `json:"context_cache_misses"`
+	ContextCacheSkips    int `json:"context_cache_skips"`
 }
 
 // Usage is one run's spend, as its backend reported it. Each field is a pointer because

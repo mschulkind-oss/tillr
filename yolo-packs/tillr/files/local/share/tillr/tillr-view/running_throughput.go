@@ -213,6 +213,44 @@ func readRecentCacheTelemetry(r *store.Reader, cutoffMS int64) (float64, int, er
 	return cacheHitPct, ttlMisses, nil
 }
 
+func readRecentMedianTurnsBySeat(r *store.Reader, cutoffMS int64) (map[string]float64, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = 'run.finish' AND ts >= ? ORDER BY ts DESC LIMIT ?`, cutoffMS, runningThroughputEventLimit)
+	if err != nil {
+		if isMissingTable(err) {
+			return map[string]float64{}, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	bySeat := make(map[string][]float64)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var finish struct {
+			Seat  string `json:"seat"`
+			Usage *struct {
+				Details *struct {
+					Turns []json.RawMessage `json:"turns"`
+				} `json:"details"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal([]byte(raw), &finish) != nil || finish.Seat == "" || finish.Usage == nil || finish.Usage.Details == nil {
+			continue
+		}
+		bySeat[finish.Seat] = append(bySeat[finish.Seat], float64(len(finish.Usage.Details.Turns)))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(bySeat))
+	for seat, turns := range bySeat {
+		out[seat] = medianFloat64(turns)
+	}
+	return out, nil
+}
+
 func accumulateInputCacheTokens(cacheRead, totalInput int64, input, read, write *int64) (int64, int64) {
 	if input != nil && *input > 0 {
 		totalInput += *input

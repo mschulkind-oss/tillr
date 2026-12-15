@@ -98,6 +98,38 @@ type Request struct {
 	FreshSession bool `json:"fresh_session,omitempty"`
 }
 
+type runContextMetrics struct {
+	BytesInjected int `json:"context_bytes_injected"`
+	DeltaCommits  int `json:"context_delta_commits"`
+	DeltaBytes    int `json:"context_delta_bytes"`
+	CacheHits     int `json:"context_cache_hits"`
+	CacheMisses   int `json:"context_cache_misses"`
+	CacheSkips    int `json:"context_cache_skips"`
+}
+
+func readRunContextMetrics(briefPath string) runContextMetrics {
+	var metrics runContextMetrics
+	if raw, err := os.ReadFile(filepath.Join(filepath.Dir(briefPath), "context-metrics.json")); err == nil && json.Unmarshal(raw, &metrics) == nil {
+		return metrics
+	}
+	brief, err := os.ReadFile(briefPath)
+	if err != nil {
+		return metrics
+	}
+	for _, line := range strings.Split(string(brief), "\n") {
+		var bytes, commits, deltaBytes, hits, misses, skips int
+		if _, err := fmt.Sscanf(strings.TrimSpace(line), "<!-- tillr-context-metrics bytes=%d delta-commits=%d delta-bytes=%d cache-hits=%d cache-misses=%d cache-skips=%d -->", &bytes, &commits, &deltaBytes, &hits, &misses, &skips); err == nil {
+			metrics.BytesInjected += bytes
+			metrics.DeltaCommits += commits
+			metrics.DeltaBytes += deltaBytes
+			metrics.CacheHits += hits
+			metrics.CacheMisses += misses
+			metrics.CacheSkips += skips
+		}
+	}
+	return metrics
+}
+
 func (r Request) effectiveNode() string {
 	return r.Node
 }
@@ -437,6 +469,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		return record.Envelope{}, err
 	}
 
+	cmdArgs, briefPath := resolveCommandBrief(artifactDir, workDir, req.Command)
 	payload := Record{
 		RunID:    req.RunID,
 		ItemID:   req.ItemID,
@@ -459,6 +492,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Backend == "command" {
 		payload.Route = ""
 	}
+	metrics := readRunContextMetrics(briefPath)
+	payload.ContextBytesInjected = metrics.BytesInjected
+	payload.ContextDeltaCommits = metrics.DeltaCommits
+	payload.ContextDeltaBytes = metrics.DeltaBytes
+	payload.ContextCacheHits = metrics.CacheHits
+	payload.ContextCacheMisses = metrics.CacheMisses
+	payload.ContextCacheSkips = metrics.CacheSkips
 	execID, err := newExecID()
 	if err != nil {
 		logFile.Close()
@@ -641,7 +681,6 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+resolved)
 		}
 	}
-	cmdArgs, briefPath := resolveCommandBrief(artifactDir, workDir, req.Command)
 	env = append(env,
 		"TILLR_SESSION_MODE="+mode,
 		"TILLR_BRIEF_PATH="+briefPath,

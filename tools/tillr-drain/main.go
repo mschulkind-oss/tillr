@@ -103,6 +103,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return probeBackendFace(rest)
 	case "workflow":
 		return workflowFace(rest)
+	case "context":
+		return contextFace(rest, stdout, stderr)
 	case "why":
 		return whyFace(rest)
 	case "workers":
@@ -1023,7 +1025,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, dispatch-scope, release-mode, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, dispatch-scope, release-mode, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")

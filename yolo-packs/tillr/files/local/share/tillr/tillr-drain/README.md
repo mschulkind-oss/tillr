@@ -45,7 +45,11 @@ The faces, each of which prints its own flags with `--help`:
   the loop cannot yet establish process ownership for recovery. On macOS, run the loop
   in a Linux VM. You can still use `tillr-store init` and `tillr-store check` natively.
 - `why` explains every item's position and mover; `policy` prints the backend policy in
-  force; `workflow check` validates workflow files.
+  force; `workflow check` validates workflow files. `context status` lists Tier-2 cached
+  nodes and lag/count metrics, `context show <node_id> [--param k=v]` renders the exact
+  cached body plus live delta a seat receives, and `context compact [<node_id>]` enqueues
+  an explicit refresh. Each subcommand supports `--help`, and status/show/compact support
+  `--json`.
 - `profile` reads the seat profiles in the per-user configuration directory and writes
   nothing. Bare `profile` is `profile list`, which names the directory and which of
   `$TILLR_CONFIG_DIR`, `$XDG_CONFIG_HOME` or `$HOME` chose it, validates every

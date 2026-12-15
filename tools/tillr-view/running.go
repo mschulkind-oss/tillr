@@ -50,16 +50,17 @@ const runningFinishedLimit = 5
 // the last few finished runs. Every field is named for the block it belongs to, so a
 // reader can tell a live run from a finished one without reading a state word.
 type runningPayload struct {
-	GeneratedAt time.Time          `json:"generated_at"`
-	Snapshot    snapshot           `json:"snapshot"`
-	Lanes       runningLanes       `json:"lanes"`
-	Loop        runningLoop        `json:"loop"`
-	Profile     *profileSummary    `json:"profile,omitempty"`
-	GatePolicy  *gatePolicySummary `json:"gate_policy,omitempty"`
-	Active      []runningRun       `json:"active"`
-	Orphaned    []runningRun       `json:"orphaned"`
-	Finished    []finishedRun      `json:"finished"`
-	Throughput  *runningThroughput `json:"throughput,omitempty"`
+	GeneratedAt       time.Time          `json:"generated_at"`
+	Snapshot          snapshot           `json:"snapshot"`
+	Lanes             runningLanes       `json:"lanes"`
+	Loop              runningLoop        `json:"loop"`
+	Profile           *profileSummary    `json:"profile,omitempty"`
+	GatePolicy        *gatePolicySummary `json:"gate_policy,omitempty"`
+	Active            []runningRun       `json:"active"`
+	Orphaned          []runningRun       `json:"orphaned"`
+	Finished          []finishedRun      `json:"finished"`
+	MedianTurnsBySeat map[string]float64 `json:"median_turns_by_seat"`
+	Throughput        *runningThroughput `json:"throughput,omitempty"`
 }
 
 // runningLanes is the header's lane arithmetic: how many lanes hold a lease, out of how
@@ -124,22 +125,28 @@ type runningRun struct {
 // gate failure, an exit, or a wall. LandedSHA is filled only when the outcome is a
 // landing, so a client never has to parse the outcome string to find the commit.
 type finishedRun struct {
-	RunID        string   `json:"run_id"`
-	ItemID       string   `json:"item_id"`
-	LaneID       string   `json:"lane_id"`
-	Title        string   `json:"title"`
-	Seat         string   `json:"seat,omitempty"`
-	Workflow     string   `json:"workflow,omitempty"`
-	Node         string   `json:"node,omitempty"`
-	State        string   `json:"state"`
-	ExitCode     *int     `json:"exit_code"`
-	Outcome      string   `json:"outcome"`
-	LandedSHA    string   `json:"landed_sha,omitempty"`
-	StartedAtMS  int64    `json:"started_at_ms"`
-	FinishedAtMS int64    `json:"finished_at_ms"`
-	DurationMS   int64    `json:"duration_ms"`
-	CostUSD      *float64 `json:"cost_usd"`
-	UsageTokens  *int64   `json:"usage_tokens"`
+	RunID                string   `json:"run_id"`
+	ItemID               string   `json:"item_id"`
+	LaneID               string   `json:"lane_id"`
+	Title                string   `json:"title"`
+	Seat                 string   `json:"seat,omitempty"`
+	Workflow             string   `json:"workflow,omitempty"`
+	Node                 string   `json:"node,omitempty"`
+	State                string   `json:"state"`
+	ExitCode             *int     `json:"exit_code"`
+	Outcome              string   `json:"outcome"`
+	LandedSHA            string   `json:"landed_sha,omitempty"`
+	StartedAtMS          int64    `json:"started_at_ms"`
+	FinishedAtMS         int64    `json:"finished_at_ms"`
+	DurationMS           int64    `json:"duration_ms"`
+	CostUSD              *float64 `json:"cost_usd"`
+	UsageTokens          *int64   `json:"usage_tokens"`
+	ContextBytesInjected int      `json:"context_bytes_injected"`
+	ContextDeltaCommits  int      `json:"context_delta_commits"`
+	ContextDeltaBytes    int      `json:"context_delta_bytes"`
+	ContextCacheHits     int      `json:"context_cache_hits"`
+	ContextCacheMisses   int      `json:"context_cache_misses"`
+	ContextCacheSkips    int      `json:"context_cache_skips"`
 	// EndCause is the runner's recorded end cause, empty when the store has none.
 	// RepeatingCall is the call pi ended a `repeating-call` session for.
 	// LoopRecovery summarizes any in-run loop recoveries pi performed during the session.
@@ -352,6 +359,11 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 			return err
 		}
 		out.Throughput = throughput
+		medianTurns, err := readRecentMedianTurnsBySeat(r, now.Add(-runningThroughputWindow).UnixMilli())
+		if err != nil {
+			return err
+		}
+		out.MedianTurnsBySeat = medianTurns
 		return nil
 	})
 	if err != nil {
@@ -396,21 +408,39 @@ func readFinishedEndings(r *store.Reader, domain *storeDomain, finished []finish
 			finished[i].EndCause = cause.String
 		}
 		seq := seqs[finished[i].RunID]
+		var payload string
 		if seq > 0 {
-			var payload string
 			err = r.QueryRow(`SELECT payload FROM events WHERE seq = ? AND kind = 'run.finish'`, seq).Scan(&payload)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
 				return err
 			}
-			var body struct {
-				RepeatingCall *repeatingCallView `json:"repeating_call"`
-				LoopRecovery  *loopRecoveryView  `json:"loop_recovery"`
+		}
+		if payload == "" {
+			err = r.QueryRow(`SELECT payload FROM events WHERE object_type = 'run' AND object_id = ? AND kind = 'run.finish' ORDER BY seq DESC LIMIT 1`, finished[i].RunID).Scan(&payload)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+				return err
 			}
-			if payload != "" && json.Unmarshal([]byte(payload), &body) == nil {
-				finished[i].LoopRecovery = body.LoopRecovery
-				if cause.String == repeatingCallCause {
-					finished[i].RepeatingCall = body.RepeatingCall
-				}
+		}
+		var body struct {
+			RepeatingCall        *repeatingCallView `json:"repeating_call"`
+			LoopRecovery         *loopRecoveryView  `json:"loop_recovery"`
+			ContextBytesInjected int                `json:"context_bytes_injected"`
+			ContextDeltaCommits  int                `json:"context_delta_commits"`
+			ContextDeltaBytes    int                `json:"context_delta_bytes"`
+			ContextCacheHits     int                `json:"context_cache_hits"`
+			ContextCacheMisses   int                `json:"context_cache_misses"`
+			ContextCacheSkips    int                `json:"context_cache_skips"`
+		}
+		if payload != "" && json.Unmarshal([]byte(payload), &body) == nil {
+			finished[i].LoopRecovery = body.LoopRecovery
+			finished[i].ContextBytesInjected = body.ContextBytesInjected
+			finished[i].ContextDeltaCommits = body.ContextDeltaCommits
+			finished[i].ContextDeltaBytes = body.ContextDeltaBytes
+			finished[i].ContextCacheHits = body.ContextCacheHits
+			finished[i].ContextCacheMisses = body.ContextCacheMisses
+			finished[i].ContextCacheSkips = body.ContextCacheSkips
+			if cause.String == repeatingCallCause {
+				finished[i].RepeatingCall = body.RepeatingCall
 			}
 		}
 		if cause.String == repeatingCallCause {

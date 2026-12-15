@@ -46,9 +46,11 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 	leafOpts := LeafOptions{RepoRoot: input.RepoRoot, BaseSHA: leafBaseSHA, StorePath: input.StorePath}
 
 	var entries []BundleEntry
+	var cacheHits, cacheMisses, skippedNodes int
 	for _, pn := range PlanNodes(input, cfg) {
 		req := ResolveRequest{
 			NodeID:           pn.NodeID,
+			Params:           pn.Params,
 			ParamsHash:       pn.ParamsHash,
 			Kind:             pn.Kind,
 			HeadSHA:          headSHA,
@@ -70,10 +72,18 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 		if res.Warning != "" {
 			warnings = append(warnings, fmt.Sprintf("node %s: %s", pn.NodeID, res.Warning))
 		}
+		if res.Mode == ResolveFresh {
+			cacheHits++
+		}
+		if res.Mode == ResolveMiss || res.Mode == ResolveDeterministicSync {
+			cacheMisses++
+		}
 		if res.Mode == ResolveMiss {
+			skippedNodes++
 			warnings = append(warnings, fmt.Sprintf("skipped node %s: not cached", pn.NodeID))
 			continue
 		}
+		_ = resolver.store.RecordOutcome(pn.NodeID, pn.ParamsHash, res.Mode, res.CompactionQueued)
 		entries = append(entries, BundleEntry{
 			NodeID:       pn.NodeID,
 			ParamsHash:   pn.ParamsHash,
@@ -82,6 +92,7 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 			Content:      res.Snapshot.Body,
 			BaseSHA:      res.Snapshot.BaseSHA,
 			DeltaSummary: res.Delta.Summary,
+			DeltaCommits: res.Delta.Stats.Commits,
 		})
 	}
 
@@ -90,5 +101,6 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 		log.Printf("contextdag: seat %s context truncated to %d-byte budget; dropped %v; truncated %v", seat, b.BudgetBytes, b.DroppedNodes, b.TruncatedNodes)
 	}
 	b.Warnings = append(warnings, b.Warnings...)
+	b.CacheHits, b.CacheMisses, b.SkippedNodes = cacheHits, cacheMisses, skippedNodes
 	return b
 }
