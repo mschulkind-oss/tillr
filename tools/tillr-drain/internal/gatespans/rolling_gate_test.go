@@ -70,6 +70,26 @@ func writeFakeRollingGate(t *testing.T, dir string, script string) string {
 	return p
 }
 
+// Wait for the gate's marker, not an estimate of process startup time.
+// JudgeHeavy owns the enclosing context and reports early exits through done.
+func waitForRollingGate(t *testing.T, ready string, done <-chan struct{}) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			return
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+			t.Fatalf("gate exited before supersession: %s", ready)
+		case <-tick.C:
+		}
+	}
+}
+
 func TestJudgeHeavySupersedesOlderRollingSHAAndBoundsConcurrency(t *testing.T) {
 	repo, shas := initRollingGateTestRepo(t)
 	oldSHA, newSHA := shas[0], shas[1]
@@ -134,25 +154,18 @@ printf '%%s\n' '%s'
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	unownedCtx := context.WithValue(ctx, HeavyUnownedKey{}, true)
-
-	oldErrCh := make(chan error, 1)
-	go func() {
-		_, err := JudgeHeavy(unownedCtx, cfg, oldWT, "unit")
-		oldErrCh <- err
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		<-done
 	}()
-
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(oldStarted); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for oldSHA rolling gate to start")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var oldErr error
+	go func() {
+		defer close(done)
+		_, oldErr = JudgeHeavy(unownedCtx, cfg, oldWT, "unit")
+	}()
+	waitForRollingGate(t, oldStarted, done)
 
 	// Now start a newer rolling check for the same check ID at newSHA.
 	checks, err := JudgeHeavy(unownedCtx, cfg, newWT, "unit")
@@ -163,13 +176,9 @@ printf '%%s\n' '%s'
 		t.Fatalf("JudgeHeavy(newSHA) = %+v, want single passing unit check", checks)
 	}
 
-	select {
-	case oldErr := <-oldErrCh:
-		if !heavyrun.IsHeavySuperseded(oldErr) {
-			t.Fatalf("JudgeHeavy(oldSHA) err = %v, want IsHeavySuperseded", oldErr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for superseded oldSHA rolling run to exit")
+	<-done
+	if !heavyrun.IsHeavySuperseded(oldErr) {
+		t.Fatalf("JudgeHeavy(oldSHA) err = %v, want IsHeavySuperseded", oldErr)
 	}
 
 	if overlap, err := os.ReadFile(overlapFile); err == nil && len(overlap) > 0 {
@@ -264,18 +273,7 @@ printf '%%s\n' '%s'
 		}()
 		// Advance HEAD as soon as this gate and its child can be observed.
 		ready := filepath.Join(stateDir, filepath.Base(wt)+".ready")
-		for {
-			if _, err := os.Stat(ready); err == nil {
-				break
-			} else if !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			select {
-			case <-done:
-				t.Fatalf("gate for %s exited before supersession", wt)
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
+		waitForRollingGate(t, ready, done)
 	}
 	checks, err := JudgeHeavy(unownedCtx, cfg, newest, "unit")
 	if err != nil || len(checks) != 1 || checks[0].Result != "pass" {
