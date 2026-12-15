@@ -4,50 +4,14 @@
 
 ## Landing a lane: verified candidates
 
-Before changing landing, the gate, the queue or the repair path, check the change against
-[`docs/design/landing-principles.md`](./docs/design/landing-principles.md) — the library of durable
-rulings, each with the measurement that produced it and what enforces it today. Every entry says
-what is *not* enforced yet, so a proposal can be tested against what is settled rather than against
-what is convenient. The rule the set keeps proving: a mechanism whose cost rises with trunk
-activity is pointed the wrong way.
-
-Two landing paths exist, and their verification rules are distinct rather than contradictory:
-
-- **Automated squash lander ([`tools/tillr-land`](./tools/tillr-land/)):** `Land`
-  ([`tools/tillr-land/land/landing.go`](./tools/tillr-land/land/landing.go)) checks that the
-  `gate.verdict` binds `(base_sha, head_sha^{tree})`, runs `Trunk.Squash`
-  ([`tools/tillr-land/land/trunk.go`](./tools/tillr-land/land/trunk.go)) to three-way merge
-  `base_sha..head_sha` onto `trunk_before`, and records both `gated_tree` and `landed_tree` on
-  `landings`. It **never compares patch identity** (`git patch-id`), because a replayed diff —
-  and `gated_tree` differing from `landed_tree` — is the normal outcome of a concurrent landing
-  ([`docs/design/landing-principles.md`](./docs/design/landing-principles.md)
-  [§2](./docs/design/landing-principles.md#2-re-application-preserves-the-change-not-the-patch)
-  and [§3](./docs/design/landing-principles.md#3-gate-what-will-be-the-tip-once)).
-- **Manual and agent cherry-pick path:** When a human or a dedicated landing lane cherry-picks a
-  lane's commit onto the trunk outside `tools/tillr-land`, the cherry-pick rewrites the sha with
-  no `landings` row binding a verdict to the tree. That manual and agent cherry-pick path is what
-  the `git patch-id --stable` and byte-identical-blob comparison governs: verify the candidate
-  **before** the cherry-pick and then compare the landed artifact to that verified candidate by
-  `git patch-id --stable` or byte-identical blobs — never by asserting the two are equal.
-- **Authorship follows the landing, not the lane:** a manual or agent cherry-pick (outside
-  `tools/tillr-land`) is followed by the same author normalization — re-author the landed commit
-  to the identity the repository's git config states, keeping the candidate's author date with
-  `GIT_AUTHOR_DATE` — so no lane-branch identity reaches the trunk. READ that identity
-  (`git config user.name`, `git config user.email`); never type one, for any reason. An
-  environment with no identity configured is a setup fault to fix, not an address to invent.
-  The automated squash lander already does this:
-  [`tools/tillr-land`](./tools/tillr-land/) (`Trunk.LandingIdentity` and `Trunk.Squash` in
-  [`tools/tillr-land/land/trunk.go`](./tools/tillr-land/land/trunk.go)) reads `user.name` and
-  `user.email` from non-lane-writable config scopes, refuses to land without them or when a
-  repo-local or worktree config overrides them, and stamps the squashed commit with that
-  identity.
-- **The two-identity history filter is this repository's policy, not part of the tillr programs.** For each commit
-  in the checked range, the author and committer must each match either the owner's personal
-  or professional name/email pair in the
-  [tracked list](./tools/gate/allowed-commit-identities.json). The
-  [standalone check](./tools/tillr/cmd/git-identity) and the live gate apply the same list,
-  regardless of which identity the machine uses. Local and worktree identity overrides are
-  still refused. When creating a commit, read the identity from Git config and never type it.
+Before changing landing, the gate, the queue, or repair, read the current rulings in
+[`docs/design/landing-principles.md`](./docs/design/landing-principles.md). The automated squash
+lander verifies the bound tree and records both gated and landed trees; it does not compare patch
+identity. For manual cherry-picks, verify the candidate before landing, compare the landed artifact
+with that candidate, then normalize authorship from configured Git identity. Never invent an
+identity. The repository's two-identity history policy and allowed pairs are in
+[`tools/gate/allowed-commit-identities.json`](./tools/gate/allowed-commit-identities.json); the live
+gate and standalone check enforce the same list.
 
 
 ## Documents: state the evidence, never cite scratch
