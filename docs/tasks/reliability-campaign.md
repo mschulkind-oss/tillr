@@ -2,7 +2,7 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Diagnose the retained graph fuzz failure, complete B4 retry coverage, and obtain approval of the controlled replay design."
+next: "Preserve B4 interruption/restart coverage and obtain approval of the controlled replay design."
 tags: [tillr, correctness, testing]
 ---
 
@@ -98,11 +98,12 @@ legitimate rejudgment. Do not deduplicate all identical verdict content.
 
 ### B4: Reusable conformance kit and non-Git reference charter
 
-**Four permanent cases integrated and locally verified; broader kit unfinished.** The
-successful pair, missing receipt, identical duplicate and conflicting duplicate cases use
-original offline paired-evaluation fixtures and the public CLI. Retry/cost coverage is in
-progress. A readiness audit separates existing behavior tests from cases that require a
-new Core contract.
+**Five permanent cases integrated and locally verified; broader kit unfinished.** The
+successful pair, missing receipt, identical duplicate, conflicting duplicate and authorized
+retry cases use original offline paired-evaluation fixtures and the public CLI. The retry
+case retains failed-attempt evidence and distinguishes all attempted synthetic units from
+the selected pair. Interrupted-publication coverage is in progress. A readiness audit
+separates existing behavior tests from cases that require a new Core contract.
 
 **Done when:** committed, documented tests cover a missing arm, duplicate versus retry,
 conflicting records, all attempted synthetic costs, inconclusive versus tooling-fault,
@@ -140,11 +141,13 @@ must not become a hidden dependency of Core-only tests.
 
 ### B6: Input and schedule fuzzing
 
-**First bounded baseline failed; investigation active.** Both seed suites passed. One
-60-second planner run passed 68 executions; graph exploration failed after 716 executions
-when a generated `cut` action was undeclared in the fixture policy. The exact input is
-retained for diagnosis. This establishes a failing test, not yet a production defect or a
-completed exploration campaign. Expanded targets remain pending. Two existing
+**First bounded baseline exposed a repaired fixture defect; expanded targets pending.** Both
+seed suites passed. One 60-second planner run passed 68 executions; graph exploration failed
+after 716 executions because its fixture omitted the production `cut` and `owner-question`
+declarations. The retained input failed before and passed after the narrow fixture repair;
+a refusal control still rejects an undeclared action. A fresh post-fix 60-second graph run
+reported 53,851 executions with no new failure. The baseline failure remains part of the
+record. Neither run covers competing process schedules. Two existing
 action-sequence targets provide a starting point: `FuzzPlannerRetryMoverTotality` in the
 [planner retry tests](../../tools/tillr-drain/drain/planner_retry_fuzz_test.go) checks consistency
 between retry authority and the named next mover; `FuzzFogOfWar` in the
@@ -222,9 +225,14 @@ The first fuzz baseline at `6f60881f1` passed both seed suites, then ran each ta
 `-fuzztime=60s -parallel=1` and `GOMAXPROCS=1`. `FuzzFogOfWar` failed on input
 `e7f747dc85c5e4bd`; the graph run stopped after that failure. No unchanged retry erased it.
 
-Parallel work is B4 command-failure/retry coverage and diagnosis of the graph fuzz failure.
-The controlled replay design awaits approval. Integrate fixes serially and keep verification
-bound to an unchanged source revision.
+On 2026-12-14, all five non-Git cases and `just done --fast --since 8540f160d` passed at
+`2c16e4e9b`. The graph policy/wiring suites and `just done --fast --since 2c16e4e9b` passed
+at `f5ac7b377`. At that revision, `FuzzFogOfWar` passed all 13 seeds and one new run with
+`-fuzztime=60s -parallel=1`, `GOMAXPROCS=1`: 53,851 reported executions, 128 new interesting
+inputs, no new failure. Counters include coverage gathering and do not count unique histories.
+
+Active work is B4 interruption/restart coverage. The controlled replay design awaits
+approval. Integrate fixes serially and keep verification bound to an unchanged source revision.
 
 ## Related work retains its own completion criteria
 
