@@ -412,6 +412,27 @@ fi
 	}
 }
 
+const streakProbe = `printf '%s\n' '{"runs":[{"run_id":"r-'"$TILLR_CI_COMMIT"'","workflow":"ci.yml","status":"completed","conclusion":"failure","log":"--- FAIL: TestPersistentBug\nFAIL\tgithub.com/mschulkind-oss/tillr/pkg\t0.10s"}]}'
+`
+
+func TestWatcherStreakProbeEscapedLog(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	// Emulate shells whose echo expands backslash escapes even in quoted JSON.
+	probe := writeProbeScript(t, root, "probe.sh", `#!/bin/sh
+echo() { printf '%b\n' "$1"; }
+`+streakProbe)
+	target := settings.CITarget{Name: "trunk", Command: []string{probe}}
+	out, err := ciwatch.RunProbe(context.Background(), root, target, strings.Repeat("a", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "--- FAIL: TestPersistentBug\nFAIL\tgithub.com/mschulkind-oss/tillr/pkg\t0.10s"
+	if len(out.Runs) != 1 || out.Runs[0].Log != want {
+		t.Fatalf("got %+v, want one run with log %q", out.Runs, want)
+	}
+}
+
 func TestWatcher20CommitStreakAndRecurredAfterItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -423,9 +444,7 @@ func TestWatcher20CommitStreakAndRecurredAfterItem(t *testing.T) {
 	storePath := filepath.Join(root, ".tillr", "state.db")
 	s := openWatcherTestStore(t, storePath)
 
-	probe := writeProbeScript(t, root, "probe.sh", `#!/bin/sh
-echo '{"runs":[{"run_id":"r-'$TILLR_CI_COMMIT'","workflow":"ci.yml","status":"completed","conclusion":"failure","log":"--- FAIL: TestPersistentBug\nFAIL\tgithub.com/mschulkind-oss/tillr/pkg\t0.10s"}]}'
-`)
+	probe := writeProbeScript(t, root, "probe.sh", "#!/bin/sh\n"+streakProbe)
 
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	w := ciwatch.NewWatcher(root, storePath, func() time.Time { return now })
@@ -448,6 +467,11 @@ echo '{"runs":[{"run_id":"r-'$TILLR_CI_COMMIT'","workflow":"ci.yml","status":"co
 	runs := readCIRunEvents(t, storePath, "trunk")
 	if len(runs) != 20 {
 		t.Fatalf("got %d runs, want 20", len(runs))
+	}
+	for i, run := range runs {
+		if run.CommitSHA != commits[i] || run.Conclusion != "failure" {
+			t.Fatalf("run %d = %+v, want failure for %s", i+1, run, commits[i])
+		}
 	}
 	if runs[0].RepeatOfUnfixed || runs[0].RecurredAfterItem != "" {
 		t.Fatalf("commit 1 = %+v, want repeat_of_unfixed=false recurred_after_item=\"\"", runs[0])
