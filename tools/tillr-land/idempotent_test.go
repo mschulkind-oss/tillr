@@ -452,6 +452,83 @@ func TestARetryOfARecordedLandingAnswersTheStoredRow(t *testing.T) {
 	}
 }
 
+// Retry the first request directly against the lander after a second item advances trunk.
+// The first receipt still describes the original move, not the current tip.
+func TestARetryOfARecordedLandingBeneathAnotherItemsLanding(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	other := f.candidateFrom(t, "other-item", "second.txt", "second\n")
+	db := filepath.Join(scratch(t, "store"), "state.db")
+	pass := func(args []string) landingOut {
+		t.Helper()
+		code, out, stderr := passBoth(t, args)
+		if code != 0 {
+			t.Fatalf("pass exited %d: %s %s", code, out, stderr)
+		}
+		return decodeLanding(t, out)
+	}
+	args := f.passArgs(t, db, "item_042", "run-1")
+	first := pass(args)
+	a := first.Payload
+	if a.Result != "landed" || a.ItemID != "item_042" || a.RunID != "run-1" || a.BaseSHA != f.baseSHA || a.HeadSHA != f.headSHA ||
+		a.TrunkBefore != f.baseSHA || a.TrunkAfter != f.trunk(t) || a.GatedTree != f.treeSHA || a.LandedTree != f.treeSHA {
+		t.Fatalf("unexpected first landing: %+v", a)
+	}
+	second := pass(other.passArgs(t, db, "item_043", "run-2"))
+	b := second.Payload
+	tip := f.trunk(t)
+	if b.Result != "landed" || b.ItemID != "item_043" || b.RunID != "run-2" || b.BaseSHA != f.baseSHA || b.HeadSHA != other.headSHA ||
+		b.TrunkBefore != a.TrunkAfter || b.TrunkAfter != tip {
+		t.Fatalf("unexpected second landing: %+v after %+v", b, a)
+	}
+	if b.GatedTree != other.treeSHA || b.LandedTree != git(t, f.dir, "rev-parse", tip+"^{tree}") || b.GatedTree == b.LandedTree {
+		t.Fatalf("the second landing did not reapply its gated change onto the first: %+v", b)
+	}
+
+	if got := pass(args); !reflect.DeepEqual(got, first) {
+		t.Fatalf("retry answered %+v, want the first receipt %+v", got, first)
+	}
+	if got := f.trunk(t); got != tip {
+		t.Fatalf("retry moved trunk from %s to %s", tip, got)
+	}
+	if commits := commitsSince(t, f); !reflect.DeepEqual(commits, []string{tip, a.TrunkAfter}) {
+		t.Fatalf("trunk carries %v, want only %s atop %s", commits, tip, a.TrunkAfter)
+	}
+	for path, want := range map[string]string{"base.txt": "base\n", "candidate.txt": "candidate\n", "second.txt": "second\n"} {
+		body, err := exec.Command("git", "-C", f.dir, "show", tip+":"+path).Output()
+		if err != nil || string(body) != want {
+			t.Fatalf("%s at %s contains %q, want %q: %v", path, tip, body, want, err)
+		}
+	}
+	want := [][4]string{{"run-1", "landed", "", a.TrunkAfter}, {"run-2", "landed", "", tip}}
+	if rows := landingRows(t, db); !reflect.DeepEqual(rows, want) {
+		t.Fatalf("landings are %v, want %v", rows, want)
+	}
+	if n := eventsOfKind(t, db, "land.landing"); n != 2 {
+		t.Fatalf("the store holds %d land.landing events, want 2", n)
+	}
+	s, err := store.OpenRead(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, receipt := range []landingOut{first, second} {
+		p := receipt.Payload
+		var raw []byte
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			return r.QueryRow(`SELECT e.payload FROM landings l JOIN events e ON e.seq = l.event_seq
+				WHERE e.kind='land.landing' AND l.landing_id=? AND l.run_id=? AND l.trunk_after=?`,
+				p.LandingID, p.RunID, p.TrunkAfter).Scan(&raw)
+		}); err != nil {
+			t.Fatalf("reading the event for %s: %v", p.LandingID, err)
+		}
+		var got landingOut
+		if err := json.Unmarshal(raw, &got.Payload); err != nil || !reflect.DeepEqual(got.Payload, p) {
+			t.Fatalf("event %s does not match receipt %+v: %v", raw, p, err)
+		}
+	}
+}
+
 // TestATwinHeadUnderARecordedRunIsNotRecordedAsASecondLanding: run-1's landing is recorded,
 // and run-1 is then asked to land a different commit with the same change. Its squash onto
 // the marker's parent reproduces the marker's tree, so only the receipt that already names
