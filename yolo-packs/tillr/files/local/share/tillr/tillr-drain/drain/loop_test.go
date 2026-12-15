@@ -238,10 +238,7 @@ func newLoopFixture(t *testing.T, adapter string) loopFixture {
 	}
 
 	count := filepath.Join(scratch(t, "loop-count"), "count")
-	laneRoot := filepath.Join(scratch(t, "loop-lanes"), "lanes")
-	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
-		t.Fatalf("creating the fixture lane root failed: %v", err)
-	}
+	laneRoot := drain.FixtureLaneRoot(t, scratch(t, "loop-lanes"))
 	f := loopFixture{
 		root:     root,
 		laneRoot: laneRoot,

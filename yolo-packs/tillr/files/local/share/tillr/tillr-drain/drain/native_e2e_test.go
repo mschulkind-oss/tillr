@@ -100,14 +100,11 @@ func newNativeE2EFixture(t *testing.T) nativeE2EFixture {
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "repo")
 	storePath := filepath.Join(tmp, "store", "board.sqlite3")
-	laneRoot := filepath.Join(tmp, "lanes")
+	laneRoot := drain.FixtureLaneRoot(t, tmp)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
 

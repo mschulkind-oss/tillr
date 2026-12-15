@@ -121,8 +121,8 @@ func TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate(t *testing.T) 
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "repo")
 	storePath := filepath.Join(tmp, "store", "board.sqlite3")
-	laneRoot := filepath.Join(tmp, "lanes")
-	for _, dir := range []string{root, filepath.Dir(storePath), laneRoot} {
+	laneRoot := FixtureLaneRoot(t, tmp)
+	for _, dir := range []string{root, filepath.Dir(storePath)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
