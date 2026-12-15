@@ -505,6 +505,14 @@ type loopTelemetryTrackers struct {
 	systemCPU systemCPUTracker
 }
 
+// restartObservers exposes restart decisions to tests without running a second pass.
+type restartObservers struct {
+	restartTickArriveObs   func()
+	restartTickDoneObs     func(coalesced bool)
+	restartWaitObs         func()
+	restartDispatchHeldObs func(itemID string)
+}
+
 type Loop struct {
 	liveLanes   atomic.Pointer[[]string]
 	scale       scaleState   // saved express target and the scale-pause gate
@@ -710,18 +718,15 @@ type Loop struct {
 
 	// pollReaderMu guards pollReaderEnabled and pollReader, the persistent
 	// read-only store handle shared by stop/restart polling during Run.
-	pollReaderMu           sync.RWMutex
-	pollReaderEnabled      bool
-	pollReader             *store.Store
-	pollOpenRead           func(context.Context, string, ...store.OpenOption) (*store.Store, error)
-	stopQueryObs           func()
-	restartClock           func() heartbeatTicker
-	restartTickArriveObs   func()
-	restartTickDoneObs     func(coalesced bool)
-	restartWaitObs         func()
-	restartDispatchHeldObs func(itemID string)
-	restartPollMu          sync.Mutex
-	lastRestartPoll        time.Time
+	pollReaderMu      sync.RWMutex
+	pollReaderEnabled bool
+	pollReader        *store.Store
+	pollOpenRead      func(context.Context, string, ...store.OpenOption) (*store.Store, error)
+	stopQueryObs      func()
+	restartClock      func() heartbeatTicker
+	restartObservers
+	restartPollMu   sync.Mutex
+	lastRestartPoll time.Time
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
 	nonLanding       bool
 	syncedSHA        string
