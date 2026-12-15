@@ -84,6 +84,9 @@ EOF
 cat > "$TILLR_GATE_SPANS_OUT" <<'EOF'
 {"plan_span":{"check_id":"plan"},"check_spans":[{"check_id":"go-tool/drain","status":"OK","attributes_json":"{\"execution\":\"ran\",\"wall_ms\":23,\"go_build\":[{\"module\":\"tools/drain\",\"packages\":[{\"import_path\":\"example/drain\"}]}]}"}],"skipped_checks":[{"check_id":"go-build"},{"check_id":"lint/optional"}],"reused_checks":["go-tool/land"],"reused_wall_ms":{"go-tool/land":2},"not_run_checks":["go-tool/run"]}
 EOF
+cat > "`+filepath.Join(dir, GateVerdictRecord)+`" <<'EOF'
+{"payload":{"result":"pass","checks":[{"check_id":"docs","result":"pass","duration_ms":999}]}}
+EOF
 `)}
 	ctx := context.Background()
 	outcome, err := s.Gate(ctx, c)
@@ -151,6 +154,18 @@ EOF
 		}
 	}
 
+	if got := first.Checks["docs"]; got.WallMS == nil || *got.WallMS != 500 {
+		t.Fatalf("final verdict overrode dedicated timing: %s", lines[0])
+	}
+	verdictPath := filepath.Join(dir, GateVerdictRecord)
+	verdictBeforeRetry, err := os.ReadFile(verdictPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(verdictPath, stale, stale); err != nil {
+		t.Fatal(err)
+	}
 	if got := readTimingEvents(t, s.Store); len(got) != 1 {
 		t.Fatalf("want one event before deferred judgment, got %+v", got)
 	}
@@ -178,6 +193,10 @@ exit 2
 	partial := second.Checks["lint/partial"]
 	if second.ExecutionID == first.ExecutionID || second.ExitCode != 2 || len(second.Checks) != 1 || partial.Execution != "ran" || partial.WallMS != nil {
 		t.Fatalf("unexpected second observation: %s", again[1])
+	}
+	verdictAfterRetry, err := os.ReadFile(verdictPath)
+	if err != nil || !bytes.Equal(verdictAfterRetry, verdictBeforeRetry) {
+		t.Fatalf("retry unexpectedly rewrote gate verdict: %s, %v", verdictAfterRetry, err)
 	}
 
 	s.GateProgram = filepath.Join(root, "missing")
@@ -275,6 +294,108 @@ func TestGateTimingEventRequiresAppendedMeasuredLine(t *testing.T) {
 	s.recordGateTiming(context.Background(), c, StepSpan{StartedAtMS: 1, FinishedAtMS: 2, ExitCode: &exit})
 	if got := readTimingEvents(t, s.Store); len(got) != 0 {
 		t.Errorf("unmeasured or unappended observations produced events: %+v", got)
+	}
+}
+
+func TestGateTimingReadsDetailedChecksFromFinalVerdict(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, GateVerdictRecord)
+	writeForkFile(t, path, `{
+  "payload":{"result":"pass","checks":[
+    {"check_id":"check-ci/lint","result":"pass","duration_ms":41},
+    {"check_id":"check-ci/skipped","result":"skipped: no changed path is read"},
+    {"check_id":"check-ci/invalid-duration","result":"pass","duration_ms":-1},
+    {"check_id":"gate:python3","result":"pass","duration_ms":99}
+  ]}
+}`)
+	now := time.Now().UnixMilli()
+	checks := readGateTimingChecks(dir, StepSpan{StartedAtMS: now - 1000, FinishedAtMS: now + 1000})
+	if got := checks["check-ci/lint"]; got.Execution != "ran" || got.WallMS == nil || *got.WallMS != 41 {
+		t.Fatalf("final verdict's timed check was not measured: %+v", checks)
+	}
+	if got := checks["check-ci/skipped"]; got.Execution != "not-run" || got.WallMS != nil {
+		t.Fatalf("skipped check was not kept unmeasured: %+v", checks)
+	}
+	if got := checks["check-ci/invalid-duration"]; got.Execution != "ran" || got.WallMS != nil {
+		t.Fatalf("negative duration fabricated a measurement: %+v", checks)
+	}
+	if _, leaked := checks["gate:python3"]; leaked {
+		t.Fatalf("wrapper check leaked into per-check timing: %+v", checks)
+	}
+}
+
+func TestGateTimingDoesNotTurnUnfinishedVerdictDurationZeroIntoWallTime(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	verdictPath := filepath.Join(dir, GateVerdictRecord)
+	writeForkFile(t, verdictPath, `{"payload":{"checks":[
+  {"check_id":"unfinished","result":"pass","duration_ms":0,"start_unix_nano":1700000000000000000},
+  {"check_id":"explicit-null","result":"pass","duration_ms":19,"wall_ms":null,"start_unix_nano":1700000000000000000,"end_unix_nano":1700000000019000000}
+]}}`)
+	finished := time.UnixMilli(1700000000250)
+	if err := os.Chtimes(verdictPath, finished, finished); err != nil {
+		t.Fatal(err)
+	}
+	checks := readGateTimingChecks(dir, StepSpan{StartedAtMS: 1700000000000, FinishedAtMS: 1700000000250})
+	if got := checks["unfinished"]; got.Execution != "ran" || got.WallMS == nil || *got.WallMS != 250 {
+		t.Fatalf("unfinished check used fabricated duration_ms=0: %+v", got)
+	}
+	if got := checks["explicit-null"]; got.Execution != "ran" || got.WallMS != nil {
+		t.Fatalf("explicit wall_ms:null fell back to duration_ms: %+v", got)
+	}
+}
+
+func TestGateTimingFinalVerdictFailsClosedWithoutValidGateSpan(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		span StepSpan
+	}{
+		{name: "missing"},
+		{name: "inverted", span: StepSpan{StartedAtMS: 2, FinishedAtMS: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeForkFile(t, filepath.Join(dir, GateVerdictRecord), `{"payload":{"checks":[{"check_id":"stale","result":"pass","duration_ms":41}]}}`)
+			if checks := readGateTimingChecks(dir, tc.span); len(checks) != 0 {
+				t.Fatalf("invalid gate span read final verdict: %+v", checks)
+			}
+		})
+	}
+}
+
+func TestGateTimingDedicatedSpansTakePrecedenceOverFinalVerdict(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeForkFile(t, filepath.Join(dir, GateSpansFile), `{"check_spans":[{"check_id":"shared","status":"skipped","attributes_json":"{\"execution\":\"not-run\"}"}]}`)
+	writeForkFile(t, filepath.Join(dir, GateVerdictRecord), `{"payload":{"checks":[
+  {"check_id":"shared","result":"pass","duration_ms":99},
+  {"check_id":"verdict-only","result":"pass","duration_ms":17}
+]}}`)
+	now := time.Now().UnixMilli()
+	checks := readGateTimingChecks(dir, StepSpan{StartedAtMS: now - 1000, FinishedAtMS: now + 1000})
+	if got := checks["shared"]; got.Execution != "not-run" || got.WallMS != nil {
+		t.Fatalf("final verdict replaced dedicated span: %+v", got)
+	}
+	if got := checks["verdict-only"]; got.Execution != "ran" || got.WallMS == nil || *got.WallMS != 17 {
+		t.Fatalf("final verdict did not fill an omitted check: %+v", got)
+	}
+}
+
+func TestGateTimingDoesNotReuseAStaleFinalVerdict(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, GateVerdictRecord)
+	writeForkFile(t, path, `{"payload":{"result":"pass","checks":[{"check_id":"old-check","result":"pass","duration_ms":41}]}}`)
+	stale := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	checks := readGateTimingChecks(dir, StepSpan{StartedAtMS: now - 1000, FinishedAtMS: now + 1000})
+	if len(checks) != 0 {
+		t.Fatalf("stale final verdict supplied checks: %+v", checks)
 	}
 }
 

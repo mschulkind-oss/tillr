@@ -182,9 +182,9 @@ func MedianFastGateTiming(tx *store.Tx, wallMS int64) (*int64, error) {
 	return &median, nil
 }
 
-// ReadGateTimingChecks reads per-check execution and wall timing from the two phase
-// handoffs. The outer verdict judges the wrapper, not an individual check, and may be
-// deferred or later rewritten.
+// ReadGateTimingChecks reads per-check execution and wall timing from gate handoffs.
+// The outer final verdict is accepted only when it was written during this invocation;
+// wrapper-only IDs remain excluded from the per-check measurements.
 func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[string]GateCheckMeasurement {
 	return ReadGateTimingChecksWith(dir, nil, gateSpans...)
 }
@@ -249,15 +249,30 @@ func ReadGateTimingChecksWith(dir string, classify func(checkresult.Observation)
 			checks[id] = prev
 		}
 	}
-	if body, err := os.ReadFile(filepath.Join(dir, GateFastVerdictFile)); err == nil {
-		type check struct {
-			ID string `json:"check_id"`
-			GateCheckMeasurement
-			Result        string `json:"result"`
-			Memory        string `json:"memory"`
-			DurationMS    *int64 `json:"duration_ms"`
-			StartUnixNano int64  `json:"start_unix_nano"`
-			EndUnixNano   int64  `json:"end_unix_nano"`
+	type check struct {
+		ID string `json:"check_id"`
+		GateCheckMeasurement
+		Result        string          `json:"result"`
+		Memory        string          `json:"memory"`
+		WallMSJSON    json.RawMessage `json:"wall_ms"`
+		DurationMS    *int64          `json:"duration_ms"`
+		StartUnixNano int64           `json:"start_unix_nano"`
+		EndUnixNano   int64           `json:"end_unix_nano"`
+	}
+	readVerdictChecks := func(name string, requireFresh, fillOnly bool) {
+		path := filepath.Join(dir, name)
+		if requireFresh {
+			if gateSpan.StartedAtMS <= 0 || gateSpan.FinishedAtMS < gateSpan.StartedAtMS {
+				return
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.ModTime().UnixMilli() < gateSpan.StartedAtMS || info.ModTime().UnixMilli() > gateSpan.FinishedAtMS {
+				return
+			}
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return
 		}
 		var verdict struct {
 			Payload struct {
@@ -267,54 +282,69 @@ func ReadGateTimingChecksWith(dir string, classify func(checkresult.Observation)
 				} `json:"fast_timing"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(body, &verdict) == nil {
-			// A landing-tier stall can replace the fast verdict with a bare
-			// payload envelope and attach the original phase under fast_timing.
-			for _, group := range [][]check{verdict.Payload.FastTiming.Checks, verdict.Payload.Checks} {
-				for _, c := range group {
-					m := c.GateCheckMeasurement
-					if m.Execution == "" {
-						memRes := classify(checkresult.Observation{
-							Check:  c.ID,
-							Source: checkresult.ResultWord,
-							Word:   c.Memory,
-						})
-						res := classify(checkresult.Observation{
-							Check:  c.ID,
-							Source: checkresult.ResultWord,
-							Word:   c.Result,
-						})
-						switch {
-						case (memRes.Outcome == checkresult.Pass && memRes.Detail == checkresult.DetailRemembered) ||
-							(res.Outcome == checkresult.Pass && res.Detail == checkresult.DetailRemembered):
-							m.Execution = GateExecutionReused
-						case res.Outcome == checkresult.Unavailable && res.Detail == checkresult.DetailSkipped:
-							m.Execution = GateExecutionNotRun
-						case ((res.Outcome == checkresult.Pass && res.Detail == checkresult.DetailPassed) || res.Outcome == checkresult.Fail) &&
-							c.StartUnixNano > 0 && c.EndUnixNano >= c.StartUnixNano:
-							m.Execution = GateExecutionRan
-							if m.WallMS == nil && c.DurationMS != nil && *c.DurationMS >= 0 {
-								ms := *c.DurationMS
-								m.WallMS = &ms
-							}
-						case c.StartUnixNano > 0 && c.EndUnixNano <= 0:
-							m.Execution = GateExecutionRan
-						}
+		if json.Unmarshal(body, &verdict) != nil {
+			return
+		}
+		// A landing-tier stall can replace the fast verdict with a bare
+		// payload envelope and attach the original phase under fast_timing.
+		for _, group := range [][]check{verdict.Payload.FastTiming.Checks, verdict.Payload.Checks} {
+			for _, c := range group {
+				if fillOnly {
+					if _, exists := checks[c.ID]; exists {
+						continue
 					}
-					if m.Execution == GateExecutionRan && m.WallMS == nil && c.StartUnixNano > 0 && c.EndUnixNano <= 0 {
-						m.WallMS = unfinishedWallMS(c.StartUnixNano / int64(time.Millisecond))
-					}
-					if m.Execution != GateExecutionRan {
-						m.CPUTimeMS = nil
-						m.CPUSource = ""
-						m.BudgetMS = nil
-						m.OverBudgetMS = nil
-					}
-					add(c.ID, m)
 				}
+				m := c.GateCheckMeasurement
+				if len(c.WallMSJSON) > 0 && string(c.WallMSJSON) != "null" {
+					var wallMS int64
+					if json.Unmarshal(c.WallMSJSON, &wallMS) == nil {
+						m.WallMS = &wallMS
+					}
+				}
+				if m.Execution == "" {
+					memRes := classify(checkresult.Observation{
+						Check:  c.ID,
+						Source: checkresult.ResultWord,
+						Word:   c.Memory,
+					})
+					res := classify(checkresult.Observation{
+						Check:  c.ID,
+						Source: checkresult.ResultWord,
+						Word:   c.Result,
+					})
+					switch {
+					case (memRes.Outcome == checkresult.Pass && memRes.Detail == checkresult.DetailRemembered) ||
+						(res.Outcome == checkresult.Pass && res.Detail == checkresult.DetailRemembered):
+						m.Execution = GateExecutionReused
+					case res.Outcome == checkresult.Unavailable && res.Detail == checkresult.DetailSkipped:
+						m.Execution = GateExecutionNotRun
+					case (res.Outcome == checkresult.Pass && res.Detail == checkresult.DetailPassed) || res.Outcome == checkresult.Fail:
+						m.Execution = GateExecutionRan
+					case c.StartUnixNano > 0 && c.EndUnixNano <= 0:
+						m.Execution = GateExecutionRan
+					}
+				}
+				if m.Execution == GateExecutionRan && m.WallMS == nil {
+					switch {
+					case c.StartUnixNano > 0 && c.EndUnixNano <= 0:
+						m.WallMS = unfinishedWallMS(c.StartUnixNano / int64(time.Millisecond))
+					case len(c.WallMSJSON) == 0 && c.DurationMS != nil && *c.DurationMS >= 0 &&
+						!(c.StartUnixNano > 0 && c.EndUnixNano < c.StartUnixNano):
+						ms := *c.DurationMS
+						m.WallMS = &ms
+					}
+				}
+				if m.Execution != GateExecutionRan {
+					m.CPUTimeMS = nil
+					m.CPUSource = ""
+					m.BudgetMS = nil
+					m.OverBudgetMS = nil
+				}
+				add(c.ID, m)
 			}
 		}
 	}
+	readVerdictChecks(GateFastVerdictFile, false, false)
 	var spans GateSpansFile
 	if body, err := os.ReadFile(filepath.Join(dir, GateSpansFileName)); err == nil && json.Unmarshal(body, &spans) == nil {
 		for _, span := range spans.CheckSpans {
@@ -436,5 +466,8 @@ func ReadGateTimingChecksWith(dir string, classify func(checkresult.Observation)
 			add(id, GateCheckMeasurement{Execution: GateExecutionRan, WallMS: wallMS})
 		}
 	}
+	// Custom gate programs may emit only the final verdict. Dedicated timing handoffs
+	// take precedence; the final verdict fills only checks that those handoffs omitted.
+	readVerdictChecks(storelog.GateVerdictRecord, true, true)
 	return checks
 }
