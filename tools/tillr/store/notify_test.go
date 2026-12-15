@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,6 +145,104 @@ func TestWriteTxPublishesOnlyAfterCommitAndSeesCommittedRowsOnWake(t *testing.T)
 		t.Fatalf("rolled-back WriteTx published frame: %+v (err=%v)", leaked, err)
 	}
 
+	cancel()
+	<-serveDone
+}
+
+func TestDrainObservationEventsDoNotWakeQueueButMutationsDo(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.InitFixture(context.Background(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- notify.Serve(ctx, notify.ServeConfig{StorePath: storePath, IdleExit: hangGuard, Ready: ready})
+	}()
+	var sockPath string
+	select {
+	case sockPath = <-ready:
+	case <-time.After(hangGuard):
+		t.Fatal("relay did not become ready")
+	}
+	t.Cleanup(func() { _ = os.Remove(notify.LockPath(sockPath)) })
+	sub, err := notify.Subscribe(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	observations := []string{
+		"drain.heavy-fault", "drain.heavy-fault-cleared", "drain.heavy-progress",
+		"drain.unrecorded-trunk-commit", "drain.unrecorded-trunk-cleared",
+		"drain.loop-pass", "drain.store-busy", "drain.checkpoint-not-restarted",
+		"drain.system-cpu", "drain.roll-failed", "drain.fast-gate-timing", "drain.read-face-timing",
+		"drain.process-cpu", "drain.tmp-usage", "drain.lane-cpu",
+		"drain.run-committed", "drain.run-committed-cleared", "drain.running-without-run", "drain.running-without-run-cleared",
+		"drain.invariant-alert", "drain.invariant-alert-cleared",
+	}
+	for _, kind := range observations {
+		if err := event.Register(kind, "drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, kind := range observations {
+			if _, err := tx.Append(event.Event{Kind: kind}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The suppressed events above must publish nothing. Writing a tagged
+	// sentinel afterwards proves the relay is live: the first frame received
+	// must be the sentinel, with no untagged frame from the suppressed events
+	// ahead of it. Publishes are best-effort, so a dropped sentinel is retried.
+	deadline := time.Now().Add(hangGuard)
+	for attempt := 0; ; attempt++ {
+		itemID := fmt.Sprintf("notify-sentinel-%d", attempt)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       "item.add",
+				ObjectType: "item",
+				ObjectID:   &itemID,
+				Payload:    json.RawMessage(`{"state":"open"}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		perAttemptTimeout := 2 * time.Second
+		if rem := time.Until(deadline); rem < perAttemptTimeout {
+			perAttemptTimeout = rem
+		}
+		if perAttemptTimeout <= 0 {
+			t.Fatalf("no sentinel frame after %d attempts", attempt)
+		}
+		readCtx, readCancel := context.WithTimeout(ctx, perAttemptTimeout)
+		got, err := sub.Next(readCtx)
+		readCancel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && time.Now().Before(deadline) {
+				continue
+			}
+			t.Fatalf("waiting for sentinel frame: %v", err)
+		}
+		if got.Topic != notify.TopicQueueChanged || !strings.HasPrefix(got.ItemID, "notify-sentinel-") {
+			t.Fatalf("first frame = %+v, want queue.changed for a sentinel item (suppressed events must publish nothing)", got)
+		}
+		break
+	}
 	cancel()
 	<-serveDone
 }

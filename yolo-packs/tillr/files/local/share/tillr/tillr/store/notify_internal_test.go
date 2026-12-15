@@ -213,17 +213,65 @@ func TestSuppressNotifySkipsWork(t *testing.T) {
 }
 
 func TestObservationEventsDoNotPublishQueueWakeHints(t *testing.T) {
-	for _, kind := range []string{
-		"drain.slot-idle", "drain.slot-idle-cleared", "drain.capacity",
-		"drain.settings-drift", "drain.settings-current", "drain.pi-build-stale",
-	} {
-		t.Run(kind, func(t *testing.T) {
-			if got := topicsForEvent(kind, eventPayloadPeek{}); len(got) != 0 {
-				t.Fatalf("topicsForEvent(%q) = %v, want no wake hint", kind, got)
+	suppressed := []struct {
+		kind string
+		peek eventPayloadPeek
+	}{
+		{"drain.slot-idle", eventPayloadPeek{}},
+		{"drain.slot-idle-cleared", eventPayloadPeek{}},
+		{"drain.capacity", eventPayloadPeek{}},
+		{"drain.settings-drift", eventPayloadPeek{}},
+		{"drain.settings-current", eventPayloadPeek{}},
+		{"drain.pi-build-stale", eventPayloadPeek{}},
+		{"drain.heavy-fault", eventPayloadPeek{}},
+		{"drain.heavy-fault-cleared", eventPayloadPeek{}},
+		{"drain.heavy-progress", eventPayloadPeek{}},
+		{"drain.heavy-progress", eventPayloadPeek{Phase: "stalled"}},
+		{"drain.unrecorded-trunk-commit", eventPayloadPeek{}},
+		{"drain.unrecorded-trunk-cleared", eventPayloadPeek{}},
+		{"drain.roll-failed", eventPayloadPeek{}},
+		{"drain.loop-pass", eventPayloadPeek{}},
+		{"drain.store-busy", eventPayloadPeek{}},
+		{"drain.checkpoint-not-restarted", eventPayloadPeek{}},
+		{"drain.system-cpu", eventPayloadPeek{}},
+		{"drain.fast-gate-timing", eventPayloadPeek{}},
+		{"drain.read-face-timing", eventPayloadPeek{}},
+		{"drain.process-cpu", eventPayloadPeek{}},
+		{"drain.tmp-usage", eventPayloadPeek{}},
+		{"drain.lane-cpu", eventPayloadPeek{}},
+		{"drain.run-committed", eventPayloadPeek{}},
+		{"drain.run-committed-cleared", eventPayloadPeek{}},
+		{"drain.running-without-run", eventPayloadPeek{}},
+		{"drain.running-without-run-cleared", eventPayloadPeek{}},
+		{"drain.invariant-alert", eventPayloadPeek{}},
+		{"drain.invariant-alert-cleared", eventPayloadPeek{}},
+	}
+	for _, tc := range suppressed {
+		t.Run("suppressed/"+tc.kind, func(t *testing.T) {
+			if got := topicsForEvent(tc.kind, tc.peek); len(got) != 0 {
+				t.Fatalf("topicsForEvent(%q) = %v, want no wake hint", tc.kind, got)
 			}
 		})
 	}
-	if got := topicsForEvent("item.update", eventPayloadPeek{}); len(got) != 1 || got[0] != notify.TopicQueueChanged {
-		t.Fatalf("item update topics = %v, want queue.changed", got)
+
+	positive := []struct {
+		kind   string
+		peek   eventPayloadPeek
+		topics []string
+	}{
+		{"drain.heavy-progress", eventPayloadPeek{Phase: "ended"}, []string{notify.TopicQueueChanged}},
+		{"drain.loop-ended", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+		{"drain.failure-observed", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+		{"drain.diagnosis-ticket-opened", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+		{"drain.diagnosis-ticket-updated", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+		{"drain.diagnosis-ticket-closed", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+		{"item.update", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
+	}
+	for _, tc := range positive {
+		t.Run("positive/"+tc.kind, func(t *testing.T) {
+			if got := topicsForEvent(tc.kind, tc.peek); !reflect.DeepEqual(got, tc.topics) {
+				t.Fatalf("topicsForEvent(%q) = %v, want %v", tc.kind, got, tc.topics)
+			}
+		})
 	}
 }

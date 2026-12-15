@@ -124,6 +124,7 @@ type eventPayloadPeek struct {
 	To          string `json:"to"`
 	Result      string `json:"result"`
 	Outcome     string `json:"outcome"`
+	Phase       string `json:"phase"`
 	Passed      *bool  `json:"passed"`
 }
 
@@ -177,11 +178,24 @@ func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 		"drain.side-duty-failed", "drain.side-duty-cleared", "drain.revert-machinery-failed", "drain.revert-machinery-cleared",
 		"drain.rolling-unknown", "drain.rolling-unknown-cleared", "drain.rolling-red-unfiled", "drain.rolling-red-filed",
 		"drain.bump-landings-failed", "drain.bump-landings-cleared", "drain.trunk-replay-unknown", "drain.trunk-replay-cleared",
-		"drain.sync-refused":
+		"drain.sync-refused", "drain.heavy-fault", "drain.heavy-fault-cleared",
+		"drain.unrecorded-trunk-commit", "drain.unrecorded-trunk-cleared", "drain.roll-failed",
+		"drain.loop-pass", "drain.store-busy", "drain.checkpoint-not-restarted",
+		"drain.system-cpu", "drain.fast-gate-timing", "drain.read-face-timing", "drain.process-cpu", "drain.tmp-usage", "drain.lane-cpu",
+		"drain.run-committed", "drain.run-committed-cleared", "drain.running-without-run", "drain.running-without-run-cleared",
+		"drain.invariant-alert", "drain.invariant-alert-cleared":
 		// These observations and alarms do not change schedulable queue state.
 		// Relaying them as queue.changed makes the drain wake on its own status
 		// writes and can turn an idle held queue into a tight pass loop.
 		return nil
+	case "drain.heavy-progress":
+		// Only the proof ending changes what exclusive items can schedule; the
+		// stalled and progress ticks are observations like the rest above.
+		if peek.Phase == "ended" {
+			return []string{notify.TopicQueueChanged}
+		}
+		return nil
+
 	case "item.landed", "item.abandoned", "item.blocked", "item.cancelled",
 		"drain.item-already-terminal", "drain.run-ended-item-closed":
 		return []string{notify.TopicQueueChanged, notify.TopicItemEnded}
