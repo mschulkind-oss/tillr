@@ -5902,6 +5902,49 @@ func (l *Loop) durableLandedRun(ctx context.Context, candidate Candidate) (strin
 	return trunkAfter, found, err
 }
 
+// finalLandedReceipt answers the trunk_after of the final landed receipt that binds this
+// candidate's item, run, base and head, and whether one exists. Early landings, refusals and
+// squash conflicts are intermediate answers and never name a completed candidate.
+func (l *Loop) finalLandedReceipt(ctx context.Context, candidate Candidate) (string, bool, error) {
+	if l.cfg.Store == "" || candidate.ItemID == "" || candidate.RunID == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" || candidate.LandingKind == "early" {
+		return "", false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", false, err
+	}
+	defer s.Close()
+	var trunkAfter string
+	var found bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var hasLandings int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='landings'`).Scan(&hasLandings); err != nil {
+			return err
+		}
+		if hasLandings == 0 {
+			return nil
+		}
+		var hasKind int
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+			return err
+		}
+		finalFilter := ""
+		if hasKind != 0 {
+			finalFilter = " AND COALESCE(NULLIF(kind, ''), 'final') = 'final'"
+		}
+		row := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE item_id = ? AND run_id = ? AND result = 'landed' AND base_sha = ? AND head_sha = ? AND COALESCE(trunk_after, '') != ''`+finalFilter+` ORDER BY event_seq DESC, rowid DESC LIMIT 1`, candidate.ItemID, candidate.RunID, candidate.BaseSHA, candidate.HeadSHA)
+		if scanErr := row.Scan(&trunkAfter); scanErr != nil {
+			if errors.Is(scanErr, sql.ErrNoRows) {
+				return nil
+			}
+			return scanErr
+		}
+		found = true
+		return nil
+	})
+	return trunkAfter, found, err
+}
+
 func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (string, bool, error) {
 	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, trunkAfter, true); err != nil {
 		return "", false, err
@@ -6192,9 +6235,23 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			return "", false, errItemFaultHeld
 		}
 		if ExitCode(err) == record.ExitExternal {
-			return "", false, l.landFault(ctx, candidate, err.Error())
+			// A lander that wrote its final receipt and then lost its answer (SQLITE_BUSY on a
+			// later write) has delivered the candidate: run the same landed settlement path
+			// that a successful lander answer uses, never land it again.
+			if trunkAfter, found, rerr := l.finalLandedReceipt(ctx, candidate); rerr != nil {
+				return "", false, rerr
+			} else if found {
+				landed = LandOutcome{Result: LandLanded, TrunkAfter: trunkAfter}
+				if actionErr := l.afterLandSucceeded(ctx, candidate, landed); actionErr != nil {
+					return "", false, actionErr
+				}
+				err = nil
+			} else {
+				return "", false, l.landFault(ctx, candidate, err.Error())
+			}
+		} else {
+			return "", false, err
 		}
-		return "", false, err
 	}
 	if landed.Result == LandRefused && landed.Reason == ReasonRedCap {
 		return "", false, l.holdRedCap(ctx, candidate, landed.RedCap)

@@ -173,31 +173,38 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 	}
 	out, err := l.cfg.Steps.Land(ctx, candidate)
 	if err == nil && out.Result == LandLanded {
-		if candidate.BaseRef == "" && l.cfg.Store != "" {
-			if recErr := RecordTrunkBranchInStore(ctx, l.cfg.Store, l.trunkRef()); recErr != nil {
-				return out, recErr
-			}
-		}
-		if candidate.BaseRef == "" {
-			tip := out.TrunkAfter
-			if tip == "" && l.cfg.Root != "" {
-				tip, _ = l.revParse(context.WithoutCancel(ctx), l.cfg.Root, l.trunkRef())
-			}
-			if tip != "" {
-				l.checkActiveGatesOnTrunkMove(ctx, tip)
-			}
-		}
-		if tip := out.TrunkAfter; tip != "" {
-			l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, tip)
-			l.afterLandingCandidate(context.WithoutCancel(ctx), candidate, out.TrunkAfter)
-		} else {
-			l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, "")
-			if candidate.ItemID != "" {
-				l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookLand, candidate.ItemID, StateLanded, "")
-			}
+		if recErr := l.afterLandSucceeded(ctx, candidate, out); recErr != nil {
+			return out, recErr
 		}
 	}
 	return out, err
+}
+
+func (l *Loop) afterLandSucceeded(ctx context.Context, candidate Candidate, out LandOutcome) error {
+	if candidate.BaseRef == "" && l.cfg.Store != "" {
+		if recErr := RecordTrunkBranchInStore(ctx, l.cfg.Store, l.trunkRef()); recErr != nil {
+			return recErr
+		}
+	}
+	if candidate.BaseRef == "" {
+		tip := out.TrunkAfter
+		if tip == "" && l.cfg.Root != "" {
+			tip, _ = l.revParse(context.WithoutCancel(ctx), l.cfg.Root, l.trunkRef())
+		}
+		if tip != "" {
+			l.checkActiveGatesOnTrunkMove(ctx, tip)
+		}
+	}
+	if tip := out.TrunkAfter; tip != "" {
+		l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, tip)
+		l.afterLandingCandidate(context.WithoutCancel(ctx), candidate, out.TrunkAfter)
+	} else {
+		l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, "")
+		if candidate.ItemID != "" {
+			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookLand, candidate.ItemID, StateLanded, "")
+		}
+	}
+	return nil
 }
 
 // fileShimBypassReviews files the deduplicated follow-up review for each justified shim
