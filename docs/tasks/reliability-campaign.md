@@ -95,6 +95,12 @@ Record duplicates against the same evidence without counting another fix. Missin
 a timeout or a surviving mutation stays unresolved. At C2 list unresolved cases and their
 restart impact explicitly; a performance target alone is not a correctness prerequisite.
 
+### Roadmap extension
+
+The [roadmap audit](./reliability-roadmap-audit.md) adds cases from the full roadmap without
+changing the historical set or ranked sample. Record each distinct trigger in C1. Before C2,
+verify a repair or demonstrate why each critical trigger cannot occur in the proposed scope.
+
 ### A2: Stabilize the baseline
 
 **Complete for the original baseline:** the five original failures were repaired.
@@ -272,8 +278,8 @@ matched selected observations in one order. Parallel replay and further schedule
 
 ### C2: Controlled rollout and attended restart
 
-**Blocked.** The newly reproduced missed wake while the drain idles after document sync
-still needs repair and verification. Local checks do not establish exact-revision hosted CI,
+**Blocked.** The document-sync wake repair passed focused local checks. Critical
+roadmap cases and the integrated gate remain open. Local checks do not establish exact-revision hosted CI,
 native macOS verification or deployment. Candidate results do not authorize rollout or restart.
 
 **Entry criteria:** remaining confirmed blockers repaired; B4/B5/B6 and C1 completion evidence
@@ -282,8 +288,8 @@ holds reconciled without discarding them. Establish a predeclared bounded fuzz e
 result and a replayable corpus before restart. A longer campaign may continue afterward.
 
 Roll and verify the installed revision only after those conditions and the existing owner
-restart boundary are satisfied. Begin attended operation at two ordinary lanes and one
-express lane. Consider five plus two only after measured readiness. An empty queue does not
+restart boundary are satisfied. The proposed start at two ordinary lanes and one
+express lane requires explicit owner approval to depart from the [operating rulings](../reference/operating-rulings.md). Consider five plus two only after measured readiness. An empty queue does not
 by itself demonstrate successful completion.
 
 ## Current verification and parallel work
