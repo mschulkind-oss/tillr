@@ -1165,7 +1165,10 @@ survives a restart; none records a failing criterion verdict:
 The candidate is always judged by the installed `tillr-gate`, never by the candidate's own
 build. `tillr view waiting` shows each fault with one complete command, such as
 `tillr drain clear-fault --store <store> --item <id> --fault <n>`, where the fault number is
-the event sequence. A stale command is refused when newer evidence holds the item. Clearing
+the event sequence. If one item has several active fault reasons, clear them together with
+`--item <id> --all-matching`; add a kind or prefix after `--all-matching` to limit the clear.
+The whole-store form `--all-matching <kind-or-prefix>` clears matching active faults across
+items. A stale sequence is refused when newer evidence holds the item. Clearing
 a gate fault rejudges the retained candidate; it dispatches no run. When the candidate
 itself is what fails, the release is a retry naming the held run,
 `tillr drain retry --item <id> --run <run> --by <who> --why <reason>`, with

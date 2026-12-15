@@ -57,8 +57,8 @@ func runAgentWatch(ctx context.Context, face string, args []string, out io.Write
 	}
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
+		printCommandHelp(out, face)
+		return nil
 	}
 	if err != nil {
 		return asUsage(err)

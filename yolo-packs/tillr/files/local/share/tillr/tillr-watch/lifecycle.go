@@ -42,8 +42,8 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	}
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
+		printCommandHelp(out, face)
+		return nil
 	}
 	if err == nil {
 		err = tgt.conflict()
@@ -52,7 +52,8 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		err = usagef("%s requires --store or --state and one alert ID; see --help", face)
 	}
 	if err != nil {
-		// Include the episode state in argument refusals when it can be looked up.
+		// Include episode state when the target can be opened. A bad path still
+		// remains a usage refusal because validation has not reached the store.
 		if tgt.conflict() == nil && tgt.path() != "" && len(operands) > 0 {
 			return refuseEpisodeOptions(ctx, tgt, operands, err)
 		}
@@ -220,14 +221,14 @@ func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, r
 	if tgt.isState() {
 		st, err := watch.OpenSQLiteStateReadOnly(ctx, tgt.state)
 		if err != nil {
-			return err
+			return asUsage(reason)
 		}
 		defer st.Close()
 		e = watch.Evaluator{State: st}
 	} else {
 		s, err := store.OpenRead(ctx, tgt.store)
 		if err != nil {
-			return err
+			return asUsage(reason)
 		}
 		defer s.Close()
 		e = watch.Evaluator{Store: s}

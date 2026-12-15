@@ -128,9 +128,9 @@ func tillrDrainSchema() discovery.Schema {
 			{
 				Name:    "clear-fault",
 				Group:   "Faults & Recovery",
-				Short:   "Clear a recorded fault on the loop or an item",
-				Usage:   "tillr-drain clear-fault (--root DIR | --store PATH) [flags]",
-				Example: "tillr-drain clear-fault --root .",
+				Short:   "Clear one recorded fault or every active fault on an item",
+				Usage:   "tillr-drain clear-fault --store PATH --item ID (--fault SEQ | --all-matching [KIND_OR_PREFIX]) [flags]",
+				Example: "tillr-drain clear-fault --store .tillr/state.db --item item-1 --all-matching",
 			},
 			{
 				Name:    "acquit",

@@ -18,9 +18,9 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 		return usagef("rule requires list, show, add, tune, reset or export")
 	}
 	command := args[0]
-	if command == "--help" || command == "-h" {
-		_, err := io.WriteString(out, help)
-		return err
+	if command == "--help" || command == "-h" || command == "-help" {
+		printCommandHelp(out, "rule")
+		return nil
 	}
 	f := flag.NewFlagSet("rule "+command, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -49,8 +49,8 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 	}
 	operands, err := parseEpisodeArgs(f, args[1:])
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
+		printCommandHelp(out, "rule")
+		return nil
 	}
 	if err != nil {
 		return err

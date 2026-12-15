@@ -64,8 +64,8 @@ func runSilenceCreate(ctx context.Context, args []string, out io.Writer) error {
 
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
+		printCommandHelp(out, "silence")
+		return nil
 	}
 	if err != nil {
 		if tgt.conflict() == nil && tgt.path() != "" && len(operands) == 1 && operands[0] != "" {
@@ -201,8 +201,8 @@ func runSilenceList(ctx context.Context, args []string, out io.Writer) error {
 	asJSON := f.Bool("json", false, "print silences as JSON")
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			_, err = io.WriteString(out, help)
-			return err
+			printCommandHelp(out, "silence")
+			return nil
 		}
 		return asUsage(err)
 	}
@@ -273,8 +273,8 @@ func runSilenceLift(ctx context.Context, args []string, out io.Writer) error {
 	reason := f.String("reason", "", "reason for lifting the silence")
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
+		printCommandHelp(out, "silence")
+		return nil
 	}
 	if err != nil {
 		return err

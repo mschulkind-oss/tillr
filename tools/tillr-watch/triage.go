@@ -27,17 +27,17 @@ func runClaimTriage(ctx context.Context, args []string, out io.Writer) error {
 
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
-	}
-	if err == nil && (len(operands) != 1 || operands[0] == "" || *path == "" || *runID == "") {
-		err = usagef("claim-triage requires --store, --run, and one alert ID; see --help")
+		printCommandHelp(out, "claim-triage")
+		return nil
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
 			return refuseEpisodeOptions(ctx, &target{store: *path}, operands, err)
 		}
 		return err
+	}
+	if len(operands) != 1 || operands[0] == "" || *path == "" || *runID == "" {
+		return usagef("claim-triage requires --store, non-empty --run, and one alert ID; see --help")
 	}
 	id := operands[0]
 
@@ -87,17 +87,20 @@ func runRecordTriage(ctx context.Context, args []string, out io.Writer) error {
 
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		_, err = io.WriteString(out, help)
-		return err
-	}
-	if err == nil && (len(operands) != 1 || operands[0] == "" || *path == "") {
-		err = usagef("record-triage requires --store and one alert ID; see --help")
+		printCommandHelp(out, "record-triage")
+		return nil
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
 			return refuseEpisodeOptions(ctx, &target{store: *path}, operands, err)
 		}
 		return err
+	}
+	if len(operands) != 1 || operands[0] == "" || *path == "" {
+		return usagef("record-triage requires --store and one alert ID; see --help")
+	}
+	if *runID == "" || *outcome == "" || *finding == "" {
+		return usagef("record-triage requires non-empty --run, --outcome, and --finding; see --help")
 	}
 	id := operands[0]
 

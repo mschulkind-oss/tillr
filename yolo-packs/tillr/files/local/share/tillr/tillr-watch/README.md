@@ -6,7 +6,9 @@ settling. `tillr watch wait` is the face that blocks until a notice is pending, 
 harness can sleep on it instead of polling. A **harness** is the program hosting the
 agent (Pi, Claude Code, or a plain shell).
 
-Run `tillr watch wait --help` for the flags. The recipes below use `--state PATH`, a
+Run `tillr watch <command> --help` for a command-specific usage line, flags and example;
+help is printed to standard output without opening a store. Invalid flags stop in the same
+validation pass, before any store is opened. The recipes below use `--state PATH`, a
 standalone SQLite file that holds episodes, cursors and notices. Replace it with
 `--store PATH` to watch a tillr store; the output marker then reads
 `TILLR_WATCH_NOTICE` instead of `WATCH_NOTICE`.

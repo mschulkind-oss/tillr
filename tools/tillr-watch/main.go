@@ -207,7 +207,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	}
 	if err := f.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
-			fmt.Fprint(out, help)
+			printCommandHelp(out, face)
 			return 0
 		}
 		return fail(asUsage(err))

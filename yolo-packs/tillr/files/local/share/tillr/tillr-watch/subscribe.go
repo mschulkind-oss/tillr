@@ -27,7 +27,7 @@ func runSubscribe(ctx context.Context, args []string, out io.Writer, ticks <-cha
 	f.BoolVar(&noNotify, "no-notify", false, "disable notification socket subscription")
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			_, _ = io.WriteString(out, help)
+			printCommandHelp(out, "subscribe")
 			return nil
 		}
 		return asUsage(err)

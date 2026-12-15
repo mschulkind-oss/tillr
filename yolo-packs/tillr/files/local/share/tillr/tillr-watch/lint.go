@@ -31,7 +31,7 @@ func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
 
 	operands, err := parseEpisodeArgs(f, args)
 	if err == flag.ErrHelp {
-		fmt.Fprint(out, help)
+		printCommandHelp(out, "lint")
 		return 0
 	}
 	if err != nil {
