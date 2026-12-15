@@ -255,6 +255,7 @@ func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
 	}
 
 	dec := ctrl.Update(at, ceiling, aimd.Signals{
+		PSIAvailable:         psi.Available,
 		CPUPSIAvg60:          psi.CPUAvg60,
 		MemPSIAvg60:          psi.MemAvg60,
 		IOPSIAvg60:           psi.IOAvg60,
@@ -295,8 +296,10 @@ func readAIMDGateSignals(r *store.Reader, cutoffMS int64) (queueWaitP50MS int64,
 		if p.QueueWaitMS != nil && *p.QueueWaitMS >= 0 {
 			waits = append(waits, *p.QueueWaitMS)
 		}
-		if p.WallMS != nil && *p.WallMS > 0 && p.TotalCPUMS != nil && *p.TotalCPUMS > 0 {
-			stretches = append(stretches, float64(*p.WallMS)/float64(*p.TotalCPUMS))
+		if p.WallMS != nil && p.TotalCPUMS != nil {
+			if stretch, ok := aimd.WallCPUStretch(*p.WallMS, *p.TotalCPUMS); ok {
+				stretches = append(stretches, stretch)
+			}
 		}
 	}
 	if len(waits) > 0 {

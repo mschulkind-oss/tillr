@@ -37,6 +37,10 @@ const (
 	DefaultCongestedQueueWait = 60 * time.Second
 	DefaultCongestedStretch   = 3.0
 	DefaultCongestedTTLMisses = 3
+
+	// MinimumCPUSampleMS prevents tiny CPU measurements from producing extreme,
+	// noisy wall/CPU ratios that can misclassify otherwise healthy hosts.
+	MinimumCPUSampleMS int64 = 1_000
 )
 
 // Config tunes the decentralized AIMD lane controller thresholds and pacing.
@@ -127,8 +131,18 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
+// WallCPUStretch derives wall/CPU stretch from millisecond measurements. Samples
+// below MinimumCPUSampleMS are too small to produce a reliable ratio.
+func WallCPUStretch(wallMS, totalCPUMS int64) (float64, bool) {
+	if wallMS <= 0 || totalCPUMS < MinimumCPUSampleMS {
+		return 0, false
+	}
+	return float64(wallMS) / float64(totalCPUMS), true
+}
+
 // Signals are the local host and queue measurements fed into each AIMD update.
 type Signals struct {
+	PSIAvailable         bool
 	CPUPSIAvg60          float64
 	MemPSIAvg60          float64
 	IOPSIAvg60           float64
@@ -206,6 +220,16 @@ func (c *Controller) State() State {
 	return c.state
 }
 
+func (c *Controller) hasPSICorroboration(sig Signals) bool {
+	return sig.CPUPSIAvg60 >= c.cfg.HeadroomCPUPSI ||
+		sig.MemPSIAvg60 >= c.cfg.HeadroomMemPSI ||
+		sig.IOPSIAvg60 >= c.cfg.HeadroomIOPSI
+}
+
+func (c *Controller) acceptsWallCPUStretch(sig Signals) bool {
+	return !sig.PSIAvailable || c.hasPSICorroboration(sig)
+}
+
 // Classify maps local signals to headroom, hold (hysteresis), or congested,
 // returning a concise human-readable reason string.
 func (c *Controller) Classify(sig Signals) (State, string) {
@@ -223,8 +247,12 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 	if sig.GateQueueWaitP50 >= cfg.CongestedQueueWait {
 		congested = append(congested, fmt.Sprintf("gate_wait=%s>=%s", sig.GateQueueWaitP50.Round(time.Second), cfg.CongestedQueueWait))
 	}
-	if sig.WallCPUStretch >= cfg.CongestedStretch {
-		congested = append(congested, fmt.Sprintf("wall_cpu_stretch=%.2fx>=%.1fx", sig.WallCPUStretch, cfg.CongestedStretch))
+	if sig.WallCPUStretch >= cfg.CongestedStretch && c.acceptsWallCPUStretch(sig) {
+		reason := "PSI unavailable"
+		if sig.PSIAvailable {
+			reason = "PSI corroborated"
+		}
+		congested = append(congested, fmt.Sprintf("wall_cpu_stretch=%.2fx>=%.1fx (%s)", sig.WallCPUStretch, cfg.CongestedStretch, reason))
 	}
 	if sig.PromptCacheTTLMisses >= cfg.CongestedTTLMisses {
 		congested = append(congested, fmt.Sprintf("ttl_misses=%d>=%d", sig.PromptCacheTTLMisses, cfg.CongestedTTLMisses))
@@ -246,7 +274,7 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 	if sig.GateQueueWaitP50 >= cfg.HeadroomQueueWait {
 		hold = append(hold, fmt.Sprintf("gate_wait=%s", sig.GateQueueWaitP50.Round(time.Second)))
 	}
-	if sig.WallCPUStretch >= cfg.HeadroomStretch {
+	if sig.WallCPUStretch >= cfg.HeadroomStretch && c.acceptsWallCPUStretch(sig) {
 		hold = append(hold, fmt.Sprintf("wall_cpu_stretch=%.2fx", sig.WallCPUStretch))
 	}
 	if sig.PromptCacheTTLMisses > 0 {

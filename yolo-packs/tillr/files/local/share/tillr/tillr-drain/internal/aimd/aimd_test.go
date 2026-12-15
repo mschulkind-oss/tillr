@@ -3,6 +3,7 @@ package aimd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,14 +79,19 @@ func TestReadPSIFromFallbackAndParsing(t *testing.T) {
 	}
 
 	got := ReadPSIFrom(cpuPath, ioPath, memPath)
-	if got.CPUAvg60 != 42.50 || got.IOAvg60 != 7.25 || got.MemAvg60 != 3.50 {
-		t.Fatalf("ReadPSIFrom = %+v, want {CPUAvg60:42.5 IOAvg60:7.25 MemAvg60:3.5}", got)
+	if !got.Available || got.CPUAvg60 != 42.50 || got.IOAvg60 != 7.25 || got.MemAvg60 != 3.50 {
+		t.Fatalf("ReadPSIFrom = %+v, want available {CPUAvg60:42.5 IOAvg60:7.25 MemAvg60:3.5}", got)
 	}
 
-	// Missing files gracefully fall back to zero.
+	// Missing files gracefully fall back to unavailable zeroes.
 	missing := ReadPSIFrom(filepath.Join(dir, "nope-cpu"), filepath.Join(dir, "nope-io"), filepath.Join(dir, "nope-mem"))
-	if missing.CPUAvg60 != 0 || missing.IOAvg60 != 0 || missing.MemAvg60 != 0 {
-		t.Fatalf("ReadPSIFrom(missing) = %+v, want zeros", missing)
+	if missing.Available || missing.CPUAvg60 != 0 || missing.IOAvg60 != 0 || missing.MemAvg60 != 0 {
+		t.Fatalf("ReadPSIFrom(missing) = %+v, want unavailable zeros", missing)
+	}
+
+	partial := ReadPSIFrom(cpuPath, ioPath, filepath.Join(dir, "nope-memory"))
+	if partial.Available {
+		t.Fatalf("ReadPSIFrom(partial) = %+v, want unavailable when any PSI source is missing", partial)
 	}
 }
 
@@ -208,6 +214,81 @@ func TestControllerCPUOversubscriptionClimbsWithoutBackoff(t *testing.T) {
 	}
 }
 
+func TestWallCPUStretchRejectsNearZeroCPU(t *testing.T) {
+	if got, ok := WallCPUStretch(603_000, 999); ok || got != 0 {
+		t.Fatalf("WallCPUStretch(603000, 999) = (%v, %v), want (0, false)", got, ok)
+	}
+	if got, ok := WallCPUStretch(6_000, 1_000); !ok || got != 6 {
+		t.Fatalf("WallCPUStretch(6000, 1000) = (%v, %v), want (6, true)", got, ok)
+	}
+}
+
+func TestControllerStretchNeedsHoldBandPSICorroboration(t *testing.T) {
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c := NewControllerWithTarget(DefaultConfig(), 10, 10)
+
+	// Hold-band memory PSI alone is a non-changing negative control.
+	d := c.Update(base, 10, Signals{PSIAvailable: true, MemPSIAvg60: 8.0})
+	if d.State != StateHold || d.Target != 10 || d.Changed {
+		t.Fatalf("hold-band PSI without stretch = %+v, want hold at 10 lanes", d)
+	}
+
+	// The same sub-congested PSI promotes congested stretch into a decrease.
+	d = c.Update(base.Add(time.Minute), 10, Signals{PSIAvailable: true, MemPSIAvg60: 8.0, WallCPUStretch: 3.0})
+	if d.State != StateCongested || d.Target >= 10 || !d.Changed || !strings.Contains(d.Reason, "wall_cpu_stretch") {
+		t.Fatalf("PSI-corroborated stretch = %+v, want congested decrease mentioning wall_cpu_stretch", d)
+	}
+
+	// A measured 0% PSI sample does not corroborate a ratio spike.
+	zeroPSI := NewControllerWithTarget(DefaultConfig(), 10, 10)
+	d = zeroPSI.Update(base, 10, Signals{PSIAvailable: true, WallCPUStretch: 603})
+	if d.State != StateHeadroom || d.Target != 10 || d.Changed {
+		t.Fatalf("measured-zero PSI stretch = %+v, want headroom at 10 lanes", d)
+	}
+}
+
+func TestControllerNonStretchCongestionIgnoresMeasuredZeroPSI(t *testing.T) {
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		sig  Signals
+	}{
+		{"gate queue wait", Signals{PSIAvailable: true, GateQueueWaitP50: time.Minute}},
+		{"prompt cache ttl misses", Signals{PSIAvailable: true, PromptCacheTTLMisses: 3}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewControllerWithTarget(DefaultConfig(), 10, 10)
+			d := c.Update(base, 10, tc.sig)
+			if d.State != StateCongested || d.Target >= 10 || !d.Changed {
+				t.Fatalf("Update(%+v) = %+v, want independent congested decrease", tc.sig, d)
+			}
+		})
+	}
+}
+
+func TestControllerPSIUnavailablePermitsStretchSignals(t *testing.T) {
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	congested := NewControllerWithTarget(DefaultConfig(), 10, 10)
+	d := congested.Update(base, 10, Signals{WallCPUStretch: 3.0})
+	if d.State != StateCongested || d.Target >= 10 || !d.Changed {
+		t.Fatalf("unavailable PSI at congested stretch = %+v, want decrease", d)
+	}
+
+	unavailableHold := NewControllerWithTarget(DefaultConfig(), 5, 10)
+	d = unavailableHold.Update(base, 10, Signals{WallCPUStretch: 2.0})
+	if d.State != StateHold || d.Target != 5 || d.Changed {
+		t.Fatalf("unavailable PSI at hold-band stretch = %+v, want hold at 5 lanes", d)
+	}
+
+	measuredZero := NewControllerWithTarget(DefaultConfig(), 5, 10)
+	d = measuredZero.Update(base, 10, Signals{PSIAvailable: true, WallCPUStretch: 2.0})
+	if d.State != StateHeadroom || d.Target != 6 || !d.Changed {
+		t.Fatalf("measured-zero PSI at hold-band stretch = %+v, want +1 recovery", d)
+	}
+}
+
 func TestControllerHysteresisHold(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Cooldown = 60 * time.Second
@@ -244,7 +325,7 @@ func TestControllerCongestionTriggers(t *testing.T) {
 		{"mem psi", Signals{MemPSIAvg60: 15.0}},
 		{"io psi", Signals{IOPSIAvg60: 15.0}},
 		{"gate queue wait", Signals{GateQueueWaitP50: 60 * time.Second}},
-		{"wall cpu stretch", Signals{WallCPUStretch: 3.0}},
+		{"wall cpu stretch with PSI corroboration", Signals{PSIAvailable: true, WallCPUStretch: 3.0, MemPSIAvg60: 8.0}},
 		{"ttl misses", Signals{PromptCacheTTLMisses: 3}},
 	}
 	for _, tc := range cases {

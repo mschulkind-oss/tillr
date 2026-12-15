@@ -75,6 +75,54 @@ func TestGateTimingRecordsQueueWaitMS(t *testing.T) {
 	}
 }
 
+func TestReadAIMDGateSignals(t *testing.T) {
+	ctx := context.Background()
+	storePath := gateTimingStore(t, t.TempDir())
+	db, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, payload := range []string{
+			`{"total_cpu_ms":50,"wall_ms":30000,"queue_wait_ms":100}`,
+			`{"total_cpu_ms":2000,"wall_ms":8000,"queue_wait_ms":400}`,
+		} {
+			if _, err := tx.Exec(
+				`INSERT INTO events (ts, kind, object_type, payload) VALUES (?, ?, 'run', ?)`,
+				1000, FastGateTimingKind, payload,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var waitMS int64
+	var stretch float64
+	err = reader.ReadTx(ctx, func(r *store.Reader) error {
+		waitMS, stretch = readAIMDGateSignals(r, 0)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waitMS != 400 {
+		t.Fatalf("readAIMDGateSignals queue wait = %d, want upper-median 400", waitMS)
+	}
+	if stretch != 4.0 {
+		t.Fatalf("readAIMDGateSignals stretch = %.2f, want 4.0x; low-CPU sample must be filtered", stretch)
+	}
+}
+
 func TestLoopGatePriorityLastLLMTurnAtAndQueueWaitPropagation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,7 +264,7 @@ func TestLoopGatePriorityLastLLMTurnAtAndQueueWaitPropagation(t *testing.T) {
 func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 	t.Parallel()
 	var logBuf bytes.Buffer
-	psi := aimd.PSIReadings{CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
+	psi := aimd.PSIReadings{Available: true, CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
 
 	l := &Loop{
 		cfg: LoopConfig{
@@ -243,7 +291,7 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 	}
 
 	// Extreme CPU PSI (>= 92%) steps 4 -> 3 and keeps express-1 intact.
-	psi = aimd.PSIReadings{CPUAvg60: 95.0}
+	psi = aimd.PSIReadings{Available: true, CPUAvg60: 95.0}
 	t2 := t1.Add(aimdSampleInterval)
 	l.evaluateAIMD(nil, t2)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 3 {
@@ -259,7 +307,7 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 
 	// After cooldown under moderate CPU PSI (65%) with healthy mem/io PSI,
 	// AIMD climbs back 3 -> 4 (never exceeding ceiling).
-	psi = aimd.PSIReadings{CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
+	psi = aimd.PSIReadings{Available: true, CPUAvg60: 65.0, MemAvg60: 0.0, IOAvg60: 0.0}
 	t3 := t2.Add(aimd.DefaultCooldown)
 	l.evaluateAIMD(nil, t3)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 4 {
@@ -267,7 +315,7 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 	}
 
 	// High memory PSI (>= 15%) backs off cleanly even when CPU PSI is low.
-	psi = aimd.PSIReadings{CPUAvg60: 20.0, MemAvg60: 20.0, IOAvg60: 0.0}
+	psi = aimd.PSIReadings{Available: true, CPUAvg60: 20.0, MemAvg60: 20.0, IOAvg60: 0.0}
 	t4 := t3.Add(aimd.DefaultCooldown)
 	l.evaluateAIMD(nil, t4)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 3 {
@@ -275,7 +323,7 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 	}
 
 	// High I/O PSI (>= 15%) continues backing off 3 -> 2 even when CPU and memory PSI are low.
-	psi = aimd.PSIReadings{CPUAvg60: 20.0, MemAvg60: 0.0, IOAvg60: 20.0}
+	psi = aimd.PSIReadings{Available: true, CPUAvg60: 20.0, MemAvg60: 0.0, IOAvg60: 20.0}
 	t5 := t4.Add(aimd.DefaultCooldown)
 	l.evaluateAIMD(nil, t5)
 	if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != 2 {
