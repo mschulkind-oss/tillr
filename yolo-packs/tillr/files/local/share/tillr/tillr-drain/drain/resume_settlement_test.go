@@ -414,6 +414,25 @@ func TestResumeRestartAfterLandingReceipt(t *testing.T) {
 			if len(got.Turns) != want {
 				t.Fatalf("%s: got %d turns, want %d", name, len(got.Turns), want)
 			}
+			if got.Case.RecoveryRounds != 8 {
+				t.Fatalf("recovery bound = %d, want 8", got.Case.RecoveryRounds)
+			}
+			for i, turn := range got.Turns {
+				round := max(0, i+1-(want-6))
+				if turn.Action.Round != round {
+					t.Fatalf("turn %d: round %d, want %d", i+1, turn.Action.Round, round)
+				}
+				wantReason := "before recovery"
+				if round >= 4 {
+					wantReason = "pass"
+				} else if round > 0 {
+					wantReason = "continue"
+				}
+				check := turn.Checks[len(turn.Checks)-1]
+				if check.Code != "receipt.progress" || check.Outcome != "pass" || check.Reason != wantReason {
+					t.Fatalf("turn %d: got %+v, want receipt.progress %s", i+1, check, wantReason)
+				}
+			}
 		})
 	}
 }
