@@ -1517,24 +1517,28 @@
         "TestAnOldCoreOnlyStoreStillOpensAndDrains",
         "TestDefinitionLegacyDefault",
         "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwner",
         "TestInitSchemaMatchesEveryOwnerAndTheLoop"
       ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestAnOldCoreOnlyStoreStillOpensAndDrains",
         "TestDefinitionLegacyDefault",
         "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwner",
         "TestInitSchemaMatchesEveryOwnerAndTheLoop"
       ],
       "github.com/mschulkind-oss/tillr-land": [
         "TestAnOldCoreOnlyStoreStillOpensAndDrains",
         "TestDefinitionLegacyDefault",
         "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwner",
         "TestInitSchemaMatchesEveryOwnerAndTheLoop"
       ],
       "github.com/mschulkind-oss/tillr-run": [
         "TestAnOldCoreOnlyStoreStillOpensAndDrains",
         "TestDefinitionLegacyDefault",
         "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwner",
         "TestInitSchemaMatchesEveryOwnerAndTheLoop"
       ],
       "github.com/mschulkind-oss/tillr-view": [

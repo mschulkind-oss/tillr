@@ -413,57 +413,41 @@ func TestEmptyStoreStepsUseFixtureExecutable(t *testing.T) {
 	}
 }
 
-// The real empty loop opens and drains a fixture repository, using freshly built
-// siblings. No installed tool or real board state participates in these tests.
-func drainEmptyStore(t *testing.T, dir, path string) {
+func initAndOwnerStores(t *testing.T) (string, string, string) {
 	t.Helper()
-	root := filepath.Join(dir, "repo")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init", "-b", "main"}, {"add", ".gitignore"}, {"commit", "-m", "fixture"}} {
-		if args[0] == "add" {
-			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".tillr/\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("fixture git %v: %v: %s", args, err, out)
-		}
-	}
-	bins := buildUtilities(t, "drain", "item", "run")
-	args := []string{"loop", "--root", root, "--store", path,
-		"--lane-root", filepath.Join(dir, "lanes"), "--lanes", "1",
-		"--item-bin", bins["item"], "--run-bin", bins["run"],
-		"--rolling=", "--replay=", "--exit-when-drained"}
-	args = append(args, emptyStoreStepArgs(t, dir)...)
-	out := invokeUtility(t, bins["drain"], 0, args...)
-	if !strings.Contains(string(out), "queue-drained") || !strings.Contains(string(out), "dispatched 0") {
-		t.Fatalf("empty store did not drain: %s", out)
-	}
-}
-
-func TestInitSchemaMatchesEveryOwnerAndTheLoop(t *testing.T) {
 	dir := t.TempDir()
 	fresh, reference := filepath.Join(dir, "init.db"), filepath.Join(dir, "loop.db")
 	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", fresh)
 	createWithOwners(t, dir, reference, true)
-	drainEmptyStore(t, dir, reference)
+	return dir, fresh, reference
+}
+
+func TestInitSchemaMatchesEveryOwner(t *testing.T) {
+	_, fresh, reference := initAndOwnerStores(t)
 	assertSameSchema(t, fresh, reference)
 }
 
-func TestAnOldCoreOnlyStoreStillOpensAndDrains(t *testing.T) {
+func checkedCoreOnlyStore(t *testing.T) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
-	legacy, fresh := filepath.Join(dir, "old.db"), filepath.Join(dir, "init.db")
+	legacy := filepath.Join(dir, "old.db")
 	createWithOwners(t, dir, legacy, false)
 	before := schemaColumns(t, legacy)
 	if len(before) != 4 || before["meta"] == nil || before["schema_migrations"] == nil || before["events"] == nil || before["sqlite_sequence"] == nil {
 		t.Fatalf("old fixture must hold only meta, schema_migrations, events and SQLite's sequence table: %v", before)
 	}
 	invokeUtility(t, storeBin.Path(t), 0, "check", "--store", legacy)
-	drainEmptyStore(t, dir, legacy)
+	return dir, legacy
+}
+
+func TestAnOldCoreOnlyStoreStillOpensAndInitializes(t *testing.T) {
+	dir, legacy := checkedCoreOnlyStore(t)
+	assertLegacyInitMatchesFresh(t, dir, legacy)
+}
+
+func assertLegacyInitMatchesFresh(t *testing.T, dir, legacy string) {
+	t.Helper()
+	fresh := filepath.Join(dir, "init.db")
 	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", legacy)
 	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", fresh)
 	assertSameSchema(t, legacy, fresh)

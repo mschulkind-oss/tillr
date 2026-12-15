@@ -16,6 +16,7 @@ check-ci: lint-ci test
 # Cursory macOS CI check: format + vet every module, build every module, and run
 # fast portable unit tests across modules that do not depend on Linux-only kernel
 # features (Landlock, CLONE_NEWPID, F_SETLEASE, pidfd, cgroup v2, /proc).
+# The store suite checks native loop refusal here; Linux check-ci runs real drains.
 check-ci-macos: lint-ci
     #!/usr/bin/env bash
     set -euo pipefail

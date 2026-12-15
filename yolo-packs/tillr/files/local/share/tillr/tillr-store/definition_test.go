@@ -228,7 +228,12 @@ func TestDefinitionInvalidInitCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestDefinitionLegacyDefault(t *testing.T) {
+func TestDefinitionLegacyDefaultWithoutMigration(t *testing.T) {
+	legacyDefaultDefinition(t)
+}
+
+func legacyDefaultDefinition(t *testing.T) (string, string, definitionRecord) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.db")
 	// This helper builds the pre-change store creator without the definition package.
@@ -249,10 +254,7 @@ func TestDefinitionLegacyDefault(t *testing.T) {
 	if !reflect.DeepEqual(before, schemaColumns(t, path)) {
 		t.Fatal("definition read migrated legacy store")
 	}
-	drainEmptyStore(t, dir, path)
-	if after := readDefinitionFace(t, path); after != got {
-		t.Fatalf("drain changed definition: %+v", after)
-	}
+	return dir, path, got
 }
 
 func TestDefinitionSetRefusesOccupiedStates(t *testing.T) {
