@@ -363,6 +363,56 @@ func createWithOwners(t *testing.T, _ string, path string, all bool) {
 	invokeUtility(t, binary, 0, path)
 }
 
+func emptyStoreStepArgs(t *testing.T, dir string) []string {
+	t.Helper()
+	// The empty loop validates the adapter even though no item will run.
+	noop := filepath.Join(dir, "noop")
+	if err := os.WriteFile(noop, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := json.Marshal(noop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(dir, "policy.json")
+	data := fmt.Sprintf(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":%s,"model":"fixture"}}}`, adapter)
+	if err := os.WriteFile(policy, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--policy", policy, "--heavy-gate", noop, "--gate", noop, "--land", noop, "--verdict", noop}
+}
+
+func TestEmptyStoreStepsUseFixtureExecutable(t *testing.T) {
+	dir := t.TempDir()
+	args := emptyStoreStepArgs(t, dir)
+	flags := map[string]string{}
+	for i := 0; i < len(args); i += 2 {
+		flags[args[i]] = args[i+1]
+	}
+	raw, err := os.ReadFile(flags["--policy"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct {
+		Backends map[string]struct{ Adapter string }
+	}
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		t.Fatal(err)
+	}
+	noop := policy.Backends["fixture"].Adapter
+	if filepath.Dir(noop) != dir {
+		t.Fatalf("adapter %q must belong to fixture %q", noop, dir)
+	}
+	for _, flag := range []string{"--heavy-gate", "--gate", "--land", "--verdict"} {
+		if flags[flag] != noop {
+			t.Errorf("%s = %q, want fixture adapter %q", flag, flags[flag], noop)
+		}
+	}
+	if out, err := exec.Command(noop, "--fixture").CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("fixture executable: %v, output %q", err, out)
+	}
+}
+
 // The real empty loop opens and drains a fixture repository, using freshly built
 // siblings. No installed tool or real board state participates in these tests.
 func drainEmptyStore(t *testing.T, dir, path string) {
@@ -383,15 +433,13 @@ func drainEmptyStore(t *testing.T, dir, path string) {
 			t.Fatalf("fixture git %v: %v: %s", args, err, out)
 		}
 	}
-	policy := filepath.Join(dir, "policy.json")
-	if err := os.WriteFile(policy, []byte(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	bins := buildUtilities(t, "drain", "item", "run")
-	out := invokeUtility(t, bins["drain"], 0, "loop", "--root", root, "--store", path,
-		"--lane-root", filepath.Join(dir, "lanes"), "--lanes", "1", "--policy", policy,
-		"--item-bin", bins["item"], "--run-bin", bins["run"], "--heavy-gate", "/bin/true", "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
-		"--rolling=", "--replay=", "--exit-when-drained")
+	args := []string{"loop", "--root", root, "--store", path,
+		"--lane-root", filepath.Join(dir, "lanes"), "--lanes", "1",
+		"--item-bin", bins["item"], "--run-bin", bins["run"],
+		"--rolling=", "--replay=", "--exit-when-drained"}
+	args = append(args, emptyStoreStepArgs(t, dir)...)
+	out := invokeUtility(t, bins["drain"], 0, args...)
 	if !strings.Contains(string(out), "queue-drained") || !strings.Contains(string(out), "dispatched 0") {
 		t.Fatalf("empty store did not drain: %s", out)
 	}
