@@ -38,11 +38,34 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 
 Correctness and quota use come before throughput. The wave numbers below identify workstreams, not dispatch order. A demonstrated threat to data, verification or the quota limit interrupts this sequence. An old alarm alone does not.
 
-1. **Restore a reliable gate, then ship confirmed consumer fixes.** Follow the [delivery order and verification record](../tasks/reliability-campaign.md#delivery-order-after-the-pause). First prove the combined checks fit the execution limits. Then ship small verified fixes without waiting for the full audit. Keep the automated drain stopped: publishing source does not authorize deployment or [attended restart](../tasks/reliability-campaign.md#c2-controlled-rollout-and-attended-restart).
+1. **Ship confirmed consumer fixes under the verified local limits.** Follow the [delivery order and verification record](../tasks/reliability-campaign.md#delivery-order-after-the-pause). Check hosted results separately from local verification. Then ship small verified fixes without waiting for the full audit. Keep the automated drain stopped: publishing source does not authorize deployment or [attended restart](../tasks/reliability-campaign.md#c2-controlled-rollout-and-attended-restart).
 2. **Build replay and exploration together.** Complete [deterministic simulation](../design/drain-deterministic-simulation.md) around a restart during settlement. Deterministic simulation controls event order and faults; fuzzing generates inputs and schedules to explore. Preserve failing cases for exact replay. Use [Quint](../design/drain-quint-protocols.md) to challenge the same protocol in a bounded model and reproduce its counterexamples in Go.
 3. **Finish state-machine checks alongside the campaign.** Continue [the liveness checks](../design/statemap-liveness.md) ([plan](../design/statemap-liveness-plan.md)) and use incident traces to prioritize the [remaining migrations](../design/statemap-remaining-migrations.md). Liveness means work can still reach a conclusion; static checks do not replace runtime recovery evidence.
 4. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](../design/precomputed-context-and-incremental-digests.md) and the [evaluation task](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage), independently where it does not delay confirmed repairs.
 5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
+
+## Consumer follow-up by wave
+
+On 2026-12-15, the consumer review grouped 156 outstanding reports by primary outcome.
+The numbers below count reports, not distinct bugs or new work items. Use the existing
+wave entries for implementation. A manual recovery or an answer to a question does not
+by itself establish that the product handles the case.
+
+| Wave | Reports | What remains to verify |
+| --- | ---: | --- |
+| 2 · Resource limits | 11 | Measure idle CPU and disk reads separately from cold relay starts, checkpoint delays and concurrent builds. Compare elapsed time with CPU before attributing slow checks to the gate. Keep storage caps and cold-build failures visible. |
+| 2 · Launch ownership | 10 | Protect verifier briefs and scratch from allocation through the last writer and verdict reader. Test a runner between staging and registration against a genuinely abandoned launch. Reclaim orphans without discarding preserved work or charging capacity twice. |
+| 2 · Scope and conflict recovery | 19 | Recheck scope before resuming older express runs. Show the current designer, answer and reviewed revision together. Keep new objections separate from history, detect repeated answers and offer retry only to the actor who can move the item. |
+| 2 · Proof and settlement | 15 | Recheck changed gate rules, quarantine only named tests and account for every split child. Keep reader results through restart. Distinguish a running commit hook from a stall. Clear recovered directory alarms without treating manual delivery as an automated verdict. |
+| 2 · Adapter and judge evidence | 15 | Separate malformed verdicts, missing footers and quota refusals. Preserve timeout usage, distinguish unknown cost from zero and validate the promised evaluator method and criteria. |
+| 2 · Shell and command behavior | 7 | Test read-only Git operations, targeted package tests, native shell tracing and wrapper overhead. Give missing input and an already empty queue an explicit outcome. |
+| 2 · Alerting and visibility | 15 | Check status from a subdirectory, inspector compatibility, current logs, leased capacity and pending restarts. Deliver actionable notices to the correct session without alarming on intentional waits. |
+| 2 · Intake and sync | 9 | Preserve configured roadmap paths, avoid duplicate items after graduation and reconcile simultaneous idea edits without a retry loop. |
+| 3 · External workflow contracts | 16 | Test packaged workflows in a plain directory without replacing untracked files. Verify custom output roots, large inputs, approval pauses and cached results. A skipped stage must still supply the artifacts its successors need. |
+| 3 · Audits and briefs | 5 | Turn recurring findings into small reproducible cases. Keep task and report formats consistent. Escalate a repeated finding even when the total number of findings falls. |
+| 5 · Runtime and release | 9 | Check standalone adapters, model routing, workspace copies, package size and release readiness. Verify native execution separately from support for running the drain. |
+| 5 · Operator commands | 10 | Exercise initialization, structured item input and output, reopening work, watch help, event limits, quiet output and recovery hints on a fresh checkout. |
+| 5 · Dependency review | 15 | Review the twelve Go module updates for SQLite, TOML and `x/sys` together for version consistency. Check the three web updates for Vite, Vitest and React Query against the bundled UI. Verify each proposed change is still applicable before merging. |
 
 ## Wave 1: Precomputed context and turn caps
 
@@ -149,6 +172,9 @@ model. Keep single-choice policies unchanged.
   Show unknown values as unknown. Test with two scripted providers, including a failure
   and a retry, without paid calls. These are observations of different jobs, not a paired
   comparison of identical inputs.
+- Include a shared-provider overload followed by successful replacement on another provider.
+  Keep the first failure visible. Count tasks separately from requests and billed attempts;
+  do not infer either from a final task status or change defaults from an unpaired sample.
 
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
@@ -181,6 +207,13 @@ model. Keep single-choice policies unchanged.
 8. **P5: Resume general optimization backlog and longer-horizon consumer enhancements.** Continue remaining performance, token-efficiency, release-engineering, and architecture milestones below once Waves 1 through 4 land.
 
 ### Wave 5 Longer-Horizon Enhancements Index
+
+For standalone adapters, test a custom brief with literal braces, a writable log directory
+and a working directory matching the target. Remove inherited session identity while
+preserving required certificates and explicit runtime settings. On macOS, include the
+lane shims and child cleanup in the native execution check. For standard Pi, count a
+response once even if a tool turn repeats usage and only `responseId` identifies it.
+Preserve provider-reported cost rather than replacing it with an estimate.
 
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |

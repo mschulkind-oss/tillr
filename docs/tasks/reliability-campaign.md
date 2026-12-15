@@ -281,7 +281,7 @@ matched selected observations in one order. Parallel replay and further schedule
 ### C2: Controlled rollout and attended restart
 
 **Blocked.** The document-sync wake repair passed focused local checks. Critical
-roadmap cases and the integrated gate remain open. Local checks do not establish exact-revision hosted CI,
+roadmap cases remain open even after the integrated fast gate passed locally. Local checks do not establish exact-revision hosted CI,
 native macOS verification or deployment. Candidate results do not authorize rollout or restart.
 
 **Entry criteria:** remaining confirmed blockers repaired; B4/B5/B6 and C1 completion evidence
@@ -317,7 +317,12 @@ shard workers independently of the number of shards and preserves inherited Go f
 CPU limits. Before commit, `go test -C tools/tillr-gate -count=1 -v ./shards` passed 124
 top-level tests. That does not establish the combined peak or bound separate gate processes.
 
-- Run the combined gate with 8 GiB of RAM, 256 tasks, `GOMAXPROCS=2` and `GOFLAGS=-p=1`.
+On 2026-12-15, `just done --fast --since eaa5a06d0` passed at `f051abc1e` in 736 seconds.
+All 28 checks reported success. The group recorded no task-limit or out-of-memory events
+and was empty at return. This result covers one local plan, not concurrent consumer gates
+or idle drain costs.
+
+- Keep the combined gate within 8 GiB of RAM and 256 tasks with `GOMAXPROCS=2` and `GOFLAGS=-p=1`.
   Check coverage, failures, queue wait, elapsed and CPU time, memory plus swap, task-limit
   events and cleanup. Keep the first unsafe observation even if the group later empties.
   Compare limits of two, four and eight on representative work before claiming a speedup;
