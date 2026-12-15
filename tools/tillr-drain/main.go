@@ -403,6 +403,20 @@ func sweepRefsFace(args []string) int {
 // trunk-rewritten hold. drain.AcceptRewrite holds the condition; anything else is refused.
 func acceptRewriteFace(args []string) int {
 	fs := newFlagSet("accept-rewrite")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage:")
+		fmt.Fprintln(fs.Output(), "  tillr-drain accept-rewrite --root DIR --lost SHA --current SHA --by ACTOR --why REASON --now RFC3339 [--store PATH]")
+		fmt.Fprintln(fs.Output(), "\nAccept a trunk history rewrite that kept the content, clearing the trunk-rewritten hold.")
+		fmt.Fprintln(fs.Output(), "Use it when the loop holds `trunk-rewritten: <lost> -> <current>` because someone rebased or")
+		fmt.Fprintln(fs.Output(), "amended trunk: --lost is the lost tip the hold names, --current the commit that replaces it.")
+		fmt.Fprintln(fs.Output(), "A rewrite that changed content is refused. If the rewrite scrubbed or re-rooted commits, use")
+		fmt.Fprintln(fs.Output(), "`tillr-drain rewrite-history --root DIR --commit-map PATH` instead. Stop the loop first.")
+		fmt.Fprintln(fs.Output(), "\nFlags:")
+		fs.PrintDefaults()
+		fmt.Fprintln(fs.Output(), "\nExample (the loop held trunk-rewritten after a rebase onto origin/main):")
+		fmt.Fprintln(fs.Output(), "  tillr-drain accept-rewrite --root ~/src/tillr --lost 4b1c9d2 --current 8e07a53 --by owner \\")
+		fmt.Fprintln(fs.Output(), "    --why \"rebased onto origin/main\" --now 2026-11-20T01:36:20Z")
+	}
 	root := fs.String("root", "", "the repository whose trunk was rewritten")
 	path := fs.String("store", "", "the store holding the trunk history (default <root>/.tillr/state.db)")
 	lost := fs.String("lost", "", "the lost tip the hold names (trunk-rewritten: <lost> -> <current>)")
