@@ -437,10 +437,8 @@ func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, err
 		return nil, err
 	}
 
-	program, resolveErr := resolveTillrCLI(s.tillrFlag)
-	if resolveErr != nil {
-		return nil, resolveErr
-	}
+	waitCtx, cancel := context.WithTimeout(ctx, wsSpawnWaitTimeout)
+	defer cancel()
 	sockPath, pathErr := notify.SocketPath(s.storePath)
 	if pathErr != nil {
 		return nil, pathErr
@@ -448,38 +446,82 @@ func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, err
 	if mkErr := os.MkdirAll(filepath.Dir(sockPath), 0o700); mkErr != nil {
 		return nil, mkErr
 	}
-	lockFile, openErr := os.OpenFile(notify.LockPath(sockPath), os.O_CREATE|os.O_RDWR, 0o600)
-	if openErr != nil {
-		return nil, openErr
-	}
-	flockErr := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if flockErr == nil {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-		if spawnErr := s.startDetachedRelay(program); spawnErr != nil {
-			return nil, spawnErr
+	lockFile, lockErr := acquireRelayStartupLock(waitCtx, sockPath+".startup.lock")
+	if lockErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-	} else {
-		_ = lockFile.Close()
-		if !errors.Is(flockErr, syscall.EWOULDBLOCK) && !errors.Is(flockErr, syscall.EAGAIN) {
-			return nil, flockErr
-		}
+		return nil, lockErr
 	}
+	defer lockFile.Close()
+	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
 
-	waitCtx, cancel := context.WithTimeout(ctx, wsSpawnWaitTimeout)
-	defer cancel()
+	// A different view process may have completed startup while this caller waited
+	// for the startup lock. Reuse it instead of launching another relay.
+	if sub, err = notify.Subscribe(waitCtx, s.storePath); err == nil {
+		return sub, nil
+	}
+	if !isRelayUnavailable(err) {
+		return nil, err
+	}
+	program, resolveErr := resolveTillrCLI(s.tillrFlag)
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
+	cmd, spawnErr := s.startDetachedRelay(program)
+	if spawnErr != nil {
+		return nil, spawnErr
+	}
 	for {
 		if sub, err = notify.Subscribe(waitCtx, s.storePath); err == nil {
+			go func() { _ = cmd.Wait() }()
 			return sub, nil
+		}
+		if !isRelayUnavailable(err) {
+			break
 		}
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {
 		case <-waitCtx.Done():
 			timer.Stop()
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				err = ctx.Err()
 			}
+			goto startupFailed
+		case <-timer.C:
+		}
+	}
+
+startupFailed:
+	// The child is owned until it has bound and accepted a subscription. Do not
+	// leave a detached compiler/relay behind when startup fails or times out.
+	// The child is a session leader (Setsid), so its pid is its process group;
+	// killing the group also reaps descendants such as background subshells.
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	return nil, err
+}
+
+func acquireRelayStartupLock(ctx context.Context, path string) (*os.File, error) {
+	for {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
 			return nil, err
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		_ = f.Close()
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+			return nil, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -502,7 +544,7 @@ func resolveTillrCLI(explicit string) (string, error) {
 	return exec.LookPath("tillr")
 }
 
-func (s *server) startDetachedRelay(program string) error {
+func (s *server) startDetachedRelay(program string) (*exec.Cmd, error) {
 	storeArg := s.storePath
 	if abs, err := filepath.Abs(storeArg); err == nil {
 		storeArg = abs
@@ -511,12 +553,9 @@ func (s *server) startDetachedRelay(program string) error {
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	go func() {
-		_ = cmd.Wait()
-	}()
-	return nil
+	return cmd, nil
 }
 
 func writeFrame(conn *websocket.Conn, frame invalidationFrame) error {

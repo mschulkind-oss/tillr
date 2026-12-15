@@ -5,14 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -725,10 +728,138 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 	}
 }
 
-// TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket verifies Section 4.2's
-// on-demand relay startup: when `tillr view serve` sees ENOENT (no socket) or
-// ECONNREFUSED (stale socket file), it acquires `<sock>.lock`, spawns a detached
-// `tillr notify serve`, subscribes, and delivers wake hints immediately.
+// TestNotifyRelayColdStartsSerializeAcrossServers verifies cross-process callers share
+// one detached relay startup and all subscribe without blocking indefinitely.
+func TestNotifyRelayColdStartsSerializeAcrossServers(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	notifyDir := filepath.Join(t.TempDir(), "n")
+	t.Setenv("TILLR_NOTIFY_DIR", notifyDir)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	counter := filepath.Join(t.TempDir(), "starts")
+	bin := sharedCliBinary.Path(t)
+	launcher := filepath.Join(t.TempDir(), "tillr-launcher")
+	script := fmt.Sprintf("#!/bin/sh\nprintf 'start\\n' >> %s\nsleep 0.2\nexec %s \"$@\"\n", shellQuote(counter), shellQuote(bin))
+	if err := os.WriteFile(launcher, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	const callers = 8
+	start := make(chan struct{})
+	subs := make(chan *notify.Subscription, callers)
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		srv := &server{storePath: storePath, autoSpawnNotify: true, tillrFlag: launcher, notifyIdleExit: 100 * time.Millisecond}
+		go func() {
+			<-start
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			sub, err := srv.subscribeNotify(ctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			subs <- sub
+		}()
+	}
+	close(start)
+	// Hold every subscription open until all callers have subscribed; closing one
+	// early lets the relay idle-exit before the later callers attach.
+	var opened []*notify.Subscription
+	defer func() {
+		for _, sub := range opened {
+			_ = sub.Close()
+		}
+	}()
+	for i := 0; i < callers; i++ {
+		select {
+		case err := <-errs:
+			t.Fatalf("concurrent subscribe %d failed: %v", i, err)
+		case sub := <-subs:
+			opened = append(opened, sub)
+		case <-time.After(5 * time.Minute):
+			t.Fatal("concurrent relay startup blocked callers")
+		}
+	}
+	for i, sub := range opened {
+		if err := sub.Close(); err != nil {
+			t.Fatalf("closing subscriber %d: %v", i, err)
+		}
+	}
+	opened = nil
+	starts, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatalf("reading relay launch count: %v", err)
+	}
+	if got := strings.Count(string(starts), "start"); got != 1 {
+		t.Fatalf("relay launch count = %d, want one serialized startup", got)
+	}
+	sock, err := notify.SocketPath(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, "relay idle exit after concurrent startup", func() bool {
+		_, err := os.Stat(sock)
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+func TestNotifyRelayStartupFailureReapsChild(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", filepath.Join(t.TempDir(), "n"))
+	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	launcher := filepath.Join(t.TempDir(), "tillr-launcher")
+	// The stub leaves a background descendant behind; the group kill must reap it too.
+	script := fmt.Sprintf("#!/bin/sh\nsleep 30 &\necho $! > %s.tmp\nmv %s.tmp %s\nwait\n", shellQuote(pidPath), shellQuote(pidPath), shellQuote(pidPath))
+	if err := os.WriteFile(launcher, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{storePath: filepath.Join(t.TempDir(), "state.db"), autoSpawnNotify: true, tillrFlag: launcher}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		sub, err := srv.subscribeNotify(ctx)
+		if err == nil {
+			_ = sub.Close()
+		}
+		done <- err
+	}()
+	var childPID int
+	t.Cleanup(func() {
+		if t.Failed() && childPID > 0 {
+			_ = syscall.Kill(childPID, syscall.SIGKILL)
+		}
+	})
+	waitForCondition(t, "startup child to record its descendant pid", func() bool {
+		pidText, err := os.ReadFile(pidPath)
+		if err != nil {
+			return false
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(pidText)))
+		if err != nil {
+			return false
+		}
+		childPID = pid
+		return true
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("subscribe unexpectedly succeeded without a relay")
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("subscribeNotify did not return after cancel")
+	}
+	// SIGKILL is delivered asynchronously and the orphan is reaped by its new parent
+	// (init), so a just-killed descendant can still answer kill(pid, 0) briefly.
+	waitForCondition(t, "startup descendant to be reaped", func() bool {
+		return errors.Is(syscall.Kill(childPID, 0), syscall.ESRCH)
+	})
+}
+
 func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
 	tillrBin := sharedCliBinary.Path(t)
 
@@ -745,6 +876,7 @@ func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
 		t.Cleanup(func() {
 			_ = os.Remove(sockPath)
 			_ = os.Remove(notify.LockPath(sockPath))
+			_ = os.Remove(sockPath + ".startup.lock")
 		})
 
 		if plantStaleSocket {
