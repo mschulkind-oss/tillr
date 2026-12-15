@@ -183,7 +183,7 @@ func collectWorkflowModuleDirs(moduleDir string) ([]string, error) {
 	return dirs, nil
 }
 
-func walkModuleSourceFiles(rootDir string, seenDirs map[string]bool) ([]string, error) {
+func walkModuleSourceFiles(rootDir, drainAlias string, seenDirs map[string]bool) ([]string, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(rootDir)
 	if err != nil {
 		return nil, err
@@ -216,7 +216,17 @@ func walkModuleSourceFiles(rootDir string, seenDirs map[string]bool) ([]string, 
 				case ".git", ".tillr", "node_modules", "dist", "testdata", "examples":
 					return nil
 				}
-				sub, err := walkModuleSourceFiles(p, seenDirs)
+				// Drain tests link to .. for Go's test cache. Other targets may contain source.
+				if p == drainAlias {
+					target, err := os.Readlink(p)
+					if err != nil {
+						return err
+					}
+					if target == ".." {
+						return nil
+					}
+				}
+				sub, err := walkModuleSourceFiles(p, drainAlias, seenDirs)
 				if err != nil {
 					return err
 				}
@@ -248,7 +258,11 @@ func hashWorkflowToolSources(toolName string, moduleDirs []string, env []string)
 	}
 	seenDirs := make(map[string]bool)
 	for i, dir := range moduleDirs {
-		files, err := walkModuleSourceFiles(dir, seenDirs)
+		var drainAlias string
+		if i == 0 && toolName == "tillr-workflow-check" && filepath.Base(dir) == "tillr-drain" {
+			drainAlias = filepath.Join(dir, ".sibling-inputs")
+		}
+		files, err := walkModuleSourceFiles(dir, drainAlias, seenDirs)
 		if err != nil {
 			return "", err
 		}

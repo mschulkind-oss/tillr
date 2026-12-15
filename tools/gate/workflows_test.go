@@ -636,6 +636,74 @@ func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
 	}
 }
 
+func TestHashWorkflowToolSourcesIgnoresSiblingInputsAlias(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	module := filepath.Join(root, "tillr-drain")
+	writeFixtureFile(t, module, "go.mod", `module example.com/drain
+
+require example.com/dep v0.0.0
+replace example.com/dep => ../dep
+`)
+	writeFixtureFile(t, module, "main.go", "package main\nimport _ \"example.com/dep\"\nfunc main() {}\n")
+	writeFixtureFile(t, root, "dep/go.mod", "module example.com/dep\n")
+	writeFixtureFile(t, root, "dep/dep.go", "package dep\nconst Value = 1\n")
+	writeFixtureFile(t, root, "gate/check.go", "package gate\nconst Check = 1\n")
+	writeFixtureFile(t, root, "assets/data.json", "{}")
+	if err := os.Symlink("../assets", filepath.Join(module, ".assets")); err != nil {
+		t.Fatal(err)
+	}
+
+	dirs, err := collectWorkflowModuleDirs(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := func() string {
+		t.Helper()
+		key, err := hashWorkflowToolSources("tillr-workflow-check", dirs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	before := digest()
+	alias := filepath.Join(module, ".sibling-inputs")
+	if err := os.Symlink("..", alias); err != nil {
+		t.Fatal(err)
+	}
+	withAlias := digest()
+	if withAlias != before {
+		t.Error("adding the drain test alias changed the workflow tool digest")
+	}
+	writeFixtureFile(t, root, "gate/check.go", "package gate\nconst Check = 2\n")
+	afterSibling := digest()
+	if afterSibling != withAlias {
+		t.Error("editing an unrelated sibling changed the workflow tool digest")
+	}
+	writeFixtureFile(t, root, "dep/dep.go", "package dep\nconst Value = 2\n")
+	afterDep := digest()
+	if afterDep == afterSibling {
+		t.Error("editing a local replacement did not change the workflow tool digest")
+	}
+	writeFixtureFile(t, root, "assets/data.json", "[]")
+	if digest() == afterDep {
+		t.Error("editing a file behind another directory symlink did not change the workflow tool digest")
+	}
+
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, root, "linked/linked.go", "package linked\nconst Value = 1\n")
+	if err := os.Symlink("../linked", alias); err != nil {
+		t.Fatal(err)
+	}
+	beforeEdit := digest()
+	writeFixtureFile(t, root, "linked/linked.go", "package linked\nconst Value = 2\n")
+	if digest() == beforeEdit {
+		t.Error("editing source behind .sibling-inputs pointing to ../linked did not change the workflow tool digest")
+	}
+}
+
 func TestWorkflowToolBinaryCacheReusesWithoutGo(t *testing.T) {
 	modDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte("module example.com/tinytool\n\ngo 1.26.0\n"), 0o644); err != nil {
