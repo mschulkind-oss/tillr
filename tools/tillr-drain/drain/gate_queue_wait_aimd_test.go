@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -244,7 +245,7 @@ func TestLoopGatePriorityLastLLMTurnAtAndQueueWaitPropagation(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for second gate caller to queue")
 		}
-		time.Sleep(5 * time.Millisecond)
+		runtime.Gosched()
 	}
 	advance(5 * time.Second)
 	close(releaseFirst)
