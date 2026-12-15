@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -344,7 +345,10 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 	var mu sync.Mutex
 	completed := make([]bool, n)
 	running := make([]bool, n)
-	doneCount := 0
+	// Checks launch external process trees. Keep independent checks able to
+	// overlap even on one CPU, but never fan out to every core on a large host.
+	limit := min(8, max(2, runtime.GOMAXPROCS(0)))
+	active, doneCount := 0, 0
 	cond := sync.NewCond(&mu)
 
 	canStart := func(i int) bool {
@@ -356,16 +360,13 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				return false
 			}
 		}
-		anyRunning := false
 		for j := 0; j < n; j++ {
 			if running[j] {
-				anyRunning = true
 				if checks[i].Exclusive || checks[j].Exclusive || writesOverlap(checks[i].Writes, checks[j].Writes) {
 					return false
 				}
 			}
 		}
-		_ = anyRunning
 		return true
 	}
 
@@ -384,10 +385,11 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 			break
 		}
 		startedAny := false
-		for i := 0; i < n; i++ {
+		for i := 0; i < n && active < limit; i++ {
 			if !canStart(i) {
 				continue
 			}
+			active++
 			running[i] = true
 			startedAny = true
 			wg.Add(1)
@@ -434,6 +436,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				mu.Lock()
 				outcomes[index] = outcome
 				errs[index] = memoryErr
+				active--
 				running[index] = false
 				completed[index] = true
 				doneCount++
