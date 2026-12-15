@@ -88,15 +88,23 @@ func (s *partialFaultSteps) Land(ctx context.Context, c Candidate) (LandOutcome,
 	if fail {
 		return LandOutcome{}, Externalf("simulated lander harness error")
 	}
-	s.mu.Lock()
-	s.landings = append(s.landings, c.BaseRef)
-	s.mu.Unlock()
+	var outcome LandOutcome
 	if c.BaseRef == "refs/heads/patch/pi" {
 		runGit(s.t, s.f.root, "fetch", "--no-tags", c.Worktree, "refs/heads/main:"+c.BaseRef)
 		fixtureLanding(s.t, s.f.storePath, c)
-		return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
+		outcome = LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}
+	} else {
+		var err error
+		outcome, err = s.workflowSteps.Land(ctx, c)
+		if err != nil || outcome.Result != LandLanded {
+			return outcome, err
+		}
 	}
-	return s.workflowSteps.Land(ctx, c)
+	// The observer cancels the loop after both landing receipts are written.
+	s.mu.Lock()
+	s.landings = append(s.landings, c.BaseRef)
+	s.mu.Unlock()
+	return outcome, nil
 }
 
 func setupMixedForkFixture(t *testing.T) (refusalLoopFixture, *Loop, *partialFaultSteps) {
@@ -118,17 +126,25 @@ func setupMixedForkFixture(t *testing.T) (refusalLoopFixture, *Loop, *partialFau
 		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1',allowed_paths='["tools/item-a/"]',body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
+	// Independent commits can differ by a timestamp. Stage every lane from
+	// the same commit so the next lane has no undelivered fork history.
+	first := filepath.Join(f.root, ".forks/lanes", l.cfg.Lanes[0], "pi")
+	if err := os.MkdirAll(first, 0755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, first, "init", "-qb", "main")
+	writeForkFile(t, filepath.Join(first, "fork.txt"), "base\n")
+	runGit(t, first, "add", "fork.txt")
+	runGit(t, first, "commit", "-qm", "fork base")
+	runGit(t, f.root, "fetch", "--no-tags", first, "refs/heads/main:refs/heads/patch/pi")
+	tip := runGit(t, f.root, "rev-parse", "refs/heads/patch/pi")
 	for _, lane := range l.cfg.Lanes {
 		fork := filepath.Join(f.root, ".forks/lanes", lane, "pi")
-		if err := os.MkdirAll(fork, 0755); err != nil {
-			t.Fatal(err)
+		if fork != first {
+			runGit(t, f.root, "clone", "-q", first, fork)
 		}
-		runGit(t, fork, "init", "-qb", "main")
-		writeForkFile(t, filepath.Join(fork, "fork.txt"), "base\n")
-		runGit(t, fork, "add", "fork.txt")
-		runGit(t, fork, "commit", "-qm", "fork base")
-		if lane == "lane-1" {
-			runGit(t, f.root, "fetch", "--no-tags", fork, "refs/heads/main:refs/heads/patch/pi")
+		if head := runGit(t, fork, "rev-parse", "HEAD"); head != tip {
+			t.Fatalf("%s fork starts at %s, want patch/pi tip %s", lane, head, tip)
 		}
 	}
 	s := &partialFaultSteps{workflowSteps: steps}
@@ -184,8 +200,8 @@ func TestPartialDeliveryAfterClearedLanderFaultDispatchesRepoPart(t *testing.T) 
 	}()
 
 	res, err := l.Run(ctx)
-	if len(s.landings) != 2 {
-		t.Fatalf("want 2 landings (fork + repo), got %d: %v (err=%v, stop=%s, runs=%v)", len(s.landings), s.landings, err, res.Stop, s.runIDs)
+	if err != nil || len(s.landings) != 2 || s.landings[0] != "refs/heads/patch/pi" || s.landings[1] != "" {
+		t.Fatalf("want 2 landings (fork + repo), got %d: %q (err=%v, stop=%s, runs=%v)", len(s.landings), s.landings, err, res.Stop, s.runIDs)
 	}
 }
 
