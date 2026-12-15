@@ -3,6 +3,7 @@ package alertroute
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,4 +330,15 @@ func indexStr(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestConsumerRemedyCommandFallbackUsesRealWatchFace(t *testing.T) {
+	got := consumerRemedyCommand(watch.EligibleTriageEpisode{AlertID: "alert-1"}, "/tmp/state.db")
+	want := "tillr watch status --store /tmp/state.db --unsettled && tillr operator brief --json --store /tmp/state.db"
+	if got != want {
+		t.Fatalf("consumerRemedyCommand fallback = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "watch show") {
+		t.Fatalf("consumerRemedyCommand must not mention nonexistent 'watch show': %q", got)
+	}
 }

@@ -415,5 +415,5 @@ func consumerRemedyCommand(ep watch.EligibleTriageEpisode, storePath string) str
 	if storePath == "" {
 		storePath = ".tillr/state.db"
 	}
-	return fmt.Sprintf("tillr watch show %s --store %s && tillr operator brief --json --store %s", ep.AlertID, storePath, storePath)
+	return fmt.Sprintf("tillr watch status --store %s --unsettled && tillr operator brief --json --store %s", storePath, storePath)
 }
