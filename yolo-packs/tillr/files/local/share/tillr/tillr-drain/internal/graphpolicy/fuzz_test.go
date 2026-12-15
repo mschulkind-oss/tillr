@@ -108,7 +108,7 @@ func FuzzFogOfWar(f *testing.F) {
 		if len(script) == 0 {
 			return
 		}
-		p := gs.NewPolicy([]string{"build", "design", RewriteSeat}, []string{"gate", "land", "take-in"}, FactKinds)
+		p := cutFlowPolicy("build", "design", RewriteSeat)
 		facts := fuzzFacts(0)
 		if len(script) > 1 {
 			facts = fuzzFacts(script[1])

@@ -129,8 +129,25 @@ func TestAnswerResumeSubmissionIsGatedNotCut(t *testing.T) {
 	}
 }
 
+// cutFlowPolicy declares the graphwire.commandNames subset used by the
+// owner-objection flow. graphwire imports graphpolicy, not the reverse.
+func cutFlowPolicy(seats ...string) gs.Policy {
+	return gs.NewPolicy(seats, []string{"cut", "gate", "land", "take-in", "owner-question"}, FactKinds)
+}
+
+func TestOwnerObjectionRequiresTrackedCut(t *testing.T) {
+	p := cutFlowPolicy("build")
+	delete(p.Tracked, "cut")
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "q"}))
+	tr, _ := Evaluate(g, Facts{})
+	req := gs.TransformRequest{ItemID: g.ItemID, Base: g.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges}
+	if ref := gs.CheckTransform(g, req, p); ref == nil || ref.Reason != gs.ReasonUndeclared {
+		t.Fatalf("owner objection without tracked cut: got %v, want undeclared", ref)
+	}
+}
+
 func TestCutNodesPassTheStoreChecks(t *testing.T) {
-	p := gs.NewPolicy([]string{"build"}, []string{"cut", "gate", "land", "take-in", "owner-question"}, FactKinds)
+	p := cutFlowPolicy("build")
 	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "q"}))
 	for i := 0; i < 8; i++ {
 		tr, _ := Evaluate(g, Facts{})
