@@ -710,17 +710,18 @@ type Loop struct {
 
 	// pollReaderMu guards pollReaderEnabled and pollReader, the persistent
 	// read-only store handle shared by stop/restart polling during Run.
-	pollReaderMu         sync.RWMutex
-	pollReaderEnabled    bool
-	pollReader           *store.Store
-	pollOpenRead         func(context.Context, string, ...store.OpenOption) (*store.Store, error)
-	stopQueryObs         func()
-	restartClock         func() heartbeatTicker
-	restartTickArriveObs func()
-	restartTickDoneObs   func(coalesced bool)
-	restartWaitObs       func()
-	restartPollMu        sync.Mutex
-	lastRestartPoll      time.Time
+	pollReaderMu           sync.RWMutex
+	pollReaderEnabled      bool
+	pollReader             *store.Store
+	pollOpenRead           func(context.Context, string, ...store.OpenOption) (*store.Store, error)
+	stopQueryObs           func()
+	restartClock           func() heartbeatTicker
+	restartTickArriveObs   func()
+	restartTickDoneObs     func(coalesced bool)
+	restartWaitObs         func()
+	restartDispatchHeldObs func(itemID string)
+	restartPollMu          sync.Mutex
+	lastRestartPoll        time.Time
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
 	nonLanding       bool
 	syncedSHA        string

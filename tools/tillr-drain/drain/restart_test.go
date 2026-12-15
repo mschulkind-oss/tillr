@@ -209,6 +209,13 @@ func testWorkerStartWhileRestartWaits(t *testing.T, phase string, delayReplaceme
 	l := f.loop(t, steps, settlingStartStager{f.laneRoot})
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
 	l.cfg.Report = io.Discard
+	dispatchHeld := make(chan string, 1)
+	l.restartDispatchHeldObs = func(itemID string) {
+		select {
+		case dispatchHeld <- itemID:
+		default:
+		}
+	}
 	holdWALKeeper(t, f.storePath)
 	exe := filepath.Join(t.TempDir(), "tillr-drain")
 	if err := writeForkSafe(exe, []byte("replacement"), 0o755); err != nil {
@@ -273,8 +280,23 @@ func testWorkerStartWhileRestartWaits(t *testing.T, phase string, delayReplaceme
 		t.Fatalf("replacement acted while transition hold active during %s: %v, %q, %v", phase, handled, stop, err)
 	}
 	fileStartWhileSettling(t, l, time.Now())
-	if _, err := l.pass(ctx, &LoopResult{}); err != nil {
-		t.Fatalf("pass while settling and restart pending: %v", err)
+	// Run owns the pass state and timer. Wait for its dispatch decision rather
+	// than running a second pass on the same loop.
+	l.signalPassWake()
+	select {
+	case id := <-dispatchHeld:
+		if id != "item-b" {
+			t.Fatalf("restart held dispatch of %s, want item-b", id)
+		}
+	case lane := <-steps.settlingStartSteps.started:
+		t.Fatalf("worker started on %s while restart was pending during %s", lane, phase)
+	case <-done:
+		t.Fatalf("loop stopped before holding item-b during %s: %+v, %v", phase, result, loopErr)
+	case <-time.After(hangGuard):
+		t.Fatalf("loop did not hold item-b for restart during %s", phase)
+	}
+	if n := storeCount(t, f, `SELECT count(*) FROM dispatches WHERE item_id='item-b' AND action IN ('dispatch','retry')`); n != 0 {
+		t.Fatalf("item-b was dispatched %d times while restart was pending during %s", n, phase)
 	}
 	select {
 	case lane := <-steps.settlingStartSteps.started:

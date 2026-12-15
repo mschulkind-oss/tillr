@@ -4417,6 +4417,9 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		if pending, err := l.runDispatchHeld(ctx); err != nil {
 			return false, false, err
 		} else if pending {
+			if l.restartDispatchHeldObs != nil {
+				l.restartDispatchHeldObs(d.ItemID)
+			}
 			return false, false, nil
 		}
 	}
