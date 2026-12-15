@@ -295,6 +295,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	}
 	answer.Definition = declared.Name
 	def := declared.Parsed
+	trunkHistory, err := readTrunkHistory(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	trunkRewriteHold := trunkHistory.Lost != "" && holdEnabled(def, ReasonTrunkRewritten)
+	trunkRewriteReason := rewriteReason(r, trunkHistory)
 	var items []itemRow
 	var precomputedPlaces map[string]int
 	var totalOpen int
@@ -812,6 +818,20 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 					}
 				}
 			}
+		}
+		eligibleTrunkRewrite := d.Action == ActionDispatch || d.Action == ActionRetry ||
+			(d.Action == ActionHold && (d.Reason == ReasonNoLane || d.Reason == ReasonAgentLimit || d.Reason == ReasonWorktreeBound))
+		finished := slices.Contains(def.AllFinished(), it.State)
+		if trunkRewriteHold && eligibleTrunkRewrite && !finished && d.From != "running" && d.From != "candidate" {
+			d.Action = ActionHold
+			d.Reason = trunkRewriteReason
+			d.From = "held"
+			d.To = ""
+			d.DeferredBy = ""
+			d.LaneID = ""
+			d.RunRequest = nil
+			d.Parallel = nil
+			identifyDecision(&d)
 		}
 		planned := d
 		lc := lifecycleFor(def, it.Kind)
@@ -1531,7 +1551,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				if row.Mover == "plan" || row.Mover == "design" || strings.Contains(row.Mover, "design seat") {
 					actor = "design seat"
 				}
-				if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") || d.Reason == ReasonNoPolicy {
+				if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") || d.Reason == ReasonNoPolicy || strings.HasPrefix(d.Reason, ReasonTrunkRewritten) {
 					actor = "owner"
 				}
 				if d.Reason == ReasonConflictOwner {
