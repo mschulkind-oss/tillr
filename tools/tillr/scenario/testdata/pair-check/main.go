@@ -2,11 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,7 +189,11 @@ func complete() {
 		reason = "Conflicting receipt"
 	} else if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
 		state, verdict, reason = "compared", "done", "Both sums agree"
-		write(filepath.Join(dir, "comparison.json"), receipts)
+		if item == "pair-publish" {
+			publish(dir, root, run, receipts)
+		} else {
+			write(filepath.Join(dir, "comparison.json"), receipts)
+		}
 	}
 
 	evidence := "doc:.tillr/" + item + "/decision.json"
@@ -210,4 +216,48 @@ func complete() {
 	})
 	tillr("item", "verdict", "record", "--store", store, "--input", path, "--now", now)
 	check(json.NewEncoder(os.Stdout).Encode(map[string]string{"state": state, "reason": reason, "resolves_via": evidence}))
+}
+
+// publish cooperates with replay for one immutable pair. The sink, not the
+// drain, owns the no-replacement rule. This is not a power-loss protocol.
+func publish(dir, root, run string, receipts []receipt) {
+	data, err := json.Marshal(receipts)
+	check(err)
+	tmp, err := os.CreateTemp(dir, "pending-*")
+	check(err)
+	_, err = tmp.Write(data)
+	check(err)
+	check(tmp.Close())
+	target := filepath.Join(dir, "comparison.json")
+	err = os.Link(tmp.Name(), target)
+	check(os.Remove(tmp.Name()))
+	if os.IsExist(err) {
+		existing, err := os.ReadFile(target)
+		check(err)
+		if !bytes.Equal(existing, data) {
+			log.Fatal("conflicting comparison")
+		}
+		matches, err := os.OpenFile(filepath.Join(dir, "matched"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		check(err)
+		_, err = fmt.Fprintln(matches, run)
+		check(err)
+		check(matches.Close())
+		return
+	}
+	check(err)
+
+	// Only the creator pauses, before decision, verdict or hook response.
+	addr, err := os.ReadFile(filepath.Join(root, "publication-socket"))
+	check(err)
+	conn, err := net.DialTimeout("unix", string(addr), time.Minute)
+	check(err)
+	check(conn.SetDeadline(time.Now().Add(2 * time.Minute)))
+	check(json.NewEncoder(conn).Encode(run))
+	var release string
+	check(json.NewDecoder(conn).Decode(&release))
+	if release != "exit" {
+		log.Fatal("unexpected release")
+	}
+	check(conn.Close())
+	os.Exit(73)
 }
