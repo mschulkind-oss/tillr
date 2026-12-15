@@ -22,6 +22,26 @@ overrides to the item command.
 The design that splits this surface into `--help`, this README and the composition
 skill is [`docs/reference/tillr-distribution.md`](../../docs/reference/tillr-distribution.md).
 
+## The statusline line
+
+`tillr-view statusline` prints one line for shell prompts and editor footers. It opens the
+store read-only and reads only the metrics it needs; it does not compute the discovery
+schema, so its startup cost is the store read alone.
+
+- `--json` prints the structured payload; its `text` field is always plain.
+- `--ansi` colors the state segments (trunk `red` or `green`, a paused loop, a fallback
+  profile, the alarm badge). Without `--ansi` the line has no escape sequences.
+- `--width N` truncates the line to N visible columns and ends a cut line with `…`. Escape
+  sequences take no columns, and a cut styled line ends with a reset. Columns count Unicode
+  code points, one each; wide glyphs are not measured. `N` must be at least 1, so a zero or
+  negative width is a usage error (exit 2).
+- `--ansi` and `--width` apply to the text line only, so combining either with `--json` is a
+  usage error (exit 2).
+
+```sh
+tillr-view statusline --store .tillr/state.db --ansi --width 80
+```
+
 ## Opt-in item placement
 
 `serve` defaults to read-only: every API POST returns 405 `read-only`, and every

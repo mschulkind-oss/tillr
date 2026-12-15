@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
@@ -70,6 +72,8 @@ func statuslineFace(args []string, out io.Writer) int {
 	cwdFlag := fs.String("cwd", "", "directory to resolve .tillr/state.db from when --store is omitted (default: current directory)")
 	maxLanes := fs.Int("max-lanes", defaultStatuslineMaxLanes, "maximum number of active lanes to include in JSON output")
 	asJSON := fs.Bool("json", false, "emit structured JSON instead of the single-line text summary")
+	ansi := fs.Bool("ansi", false, "color the text summary with ANSI escapes (default: plain text)")
+	width := fs.Int("width", 0, "truncate the text summary to N visible columns, ending in an ellipsis (default: no limit)")
 	loopDir := fs.String("loop-dir", "", "the loop's record directory (default: <store dir>/loop)")
 	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	root := fs.String("root", "", "repository whose accepted policy is in use (default: derived from --store or --cwd)")
@@ -82,6 +86,18 @@ func statuslineFace(args []string, out io.Writer) int {
 	}
 	if *maxLanes < 0 {
 		return usagef("--max-lanes must be >= 0, got %d", *maxLanes)
+	}
+	widthSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "width" {
+			widthSet = true
+		}
+	})
+	if widthSet && *width < 1 {
+		return usagef("--width must be >= 1, got %d", *width)
+	}
+	if *asJSON && (*ansi || widthSet) {
+		return usagef("--ansi and --width apply to the text summary, not --json")
 	}
 	resolvedStore, resolvedRoot, err := resolveStatuslineStore(*storePath, *cwdFlag)
 	if err != nil {
@@ -124,7 +140,14 @@ func statuslineFace(args []string, out io.Writer) int {
 		}
 		return record.ExitOK
 	}
-	if _, err := fmt.Fprintln(out, payload.Text); err != nil {
+	line := payload.Text
+	if *ansi {
+		line = styleStatuslineText(line)
+	}
+	if widthSet {
+		line = fitStatuslineWidth(line, *width)
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-view: writing statusline: %v\n", err)
 		return record.ExitExternal
 	}
@@ -620,4 +643,108 @@ func formatCompactAge(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
+}
+
+// ANSI escape codes for the text summary's colored segments.
+const (
+	ansiReset  = "\x1b[0m"
+	ansiRed    = "31"
+	ansiGreen  = "32"
+	ansiYellow = "33"
+)
+
+// styleStatuslineText colors the segments of a plain statusline that carry a state:
+// trunk red or green, a paused loop, a fallback profile and the alarm badge. Segments are
+// the " · " separated parts formatStatuslineText joins; any other segment is left plain.
+func styleStatuslineText(text string) string {
+	segs := strings.Split(text, " · ")
+	for i, seg := range segs {
+		switch {
+		case seg == "red" || strings.HasPrefix(seg, "red "):
+			segs[i] = ansiPaint(ansiRed, seg)
+		case seg == "green" || strings.HasPrefix(seg, "green "):
+			segs[i] = ansiPaint(ansiGreen, seg)
+		case seg == "tillr paused" || strings.HasPrefix(seg, "fallback: "):
+			segs[i] = ansiPaint(ansiYellow, seg)
+		case strings.HasPrefix(seg, "⚠ "):
+			segs[i] = ansiPaint(ansiYellow, seg)
+		}
+	}
+	return strings.Join(segs, " · ")
+}
+
+func ansiPaint(code, s string) string {
+	return "\x1b[" + code + "m" + s + ansiReset
+}
+
+// fitStatuslineWidth returns text unchanged when its visible width fits in width columns.
+// Otherwise it keeps the leading visible runes that leave room for an ellipsis, keeps every
+// escape sequence it passes, and ends with an ellipsis and a reset when any escape was kept.
+// Visible width counts Unicode code points, one column each; wide glyphs are not measured.
+func fitStatuslineWidth(text string, width int) string {
+	if visibleWidth(text) <= width {
+		return text
+	}
+	budget := width - 1
+	var b strings.Builder
+	styled := false
+	cols := 0
+	for i := 0; i < len(text); {
+		if text[i] == '\x1b' {
+			end := ansiSequenceEnd(text, i)
+			b.WriteString(text[i:end])
+			styled = true
+			i = end
+			continue
+		}
+		if cols == budget {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		b.WriteString(text[i : i+size])
+		cols++
+		i += size
+	}
+	b.WriteString("…")
+	if styled {
+		b.WriteString(ansiReset)
+	}
+	return b.String()
+}
+
+// visibleWidth is the number of columns text occupies once its escape sequences are removed.
+func visibleWidth(text string) int {
+	return utf8.RuneCountInString(stripANSI(text))
+}
+
+// stripANSI removes escape sequences from text, leaving its visible runes.
+func stripANSI(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == '\x1b' {
+			i = ansiSequenceEnd(text, i)
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// ansiSequenceEnd returns the index just past the escape sequence that starts at text[start].
+// A CSI sequence ("ESC [" ... final byte 0x40-0x7E) ends at its final byte; any other escape
+// is two bytes long. A truncated sequence ends at the end of text.
+func ansiSequenceEnd(text string, start int) int {
+	if start+1 >= len(text) {
+		return len(text)
+	}
+	if text[start+1] != '[' {
+		return start + 2
+	}
+	for i := start + 2; i < len(text); i++ {
+		if text[i] >= 0x40 && text[i] <= 0x7e {
+			return i + 1
+		}
+	}
+	return len(text)
 }
