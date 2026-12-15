@@ -651,3 +651,42 @@ func TestAbsentBaseBlockDesignAnswerSettlesWithoutBlockRemovedRefusal(t *testing
 		t.Fatalf("expected conflict to await gate after governing design edit, got: %+v", c)
 	}
 }
+
+// A raised design conflict is the loop's to move: the design seat is dispatched on the next
+// pass, and the retry face refuses a retry while it waits. An unread reader hold beside it
+// would deadlock both, so the hold yields. A conflict raised for the owner or the whale is a
+// genuine owner hold and stays.
+func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
+	cases := []struct {
+		name      string
+		waitingOn string
+		wantHold  bool
+	}{
+		{name: "design seat", waitingOn: "design", wantHold: false},
+		{name: "owner", waitingOn: "owner", wantHold: true},
+		{name: "whale", waitingOn: "whale", wantHold: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := legacyUnreadReader(t)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1", BodyRef: "briefs/item-a.md", Text: "# run report\nraised", Status: "raised", WaitingOn: tc.waitingOn, BlockedCriteria: []string{}}, l.cfg.Now())
+			})
+			var hold string
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var err error
+				hold, err = unreadAnswerHold(r, "item-a")
+				return err
+			})
+			if tc.wantHold {
+				if hold != ReasonNodeAnswerUnread+": scout2" {
+					t.Fatalf("a %s conflict released the genuine hold: %q", tc.waitingOn, hold)
+				}
+				return
+			}
+			if hold != "" {
+				t.Fatalf("a raised design conflict is still held as %q: the design seat never dispatches and the retry face refuses", hold)
+			}
+		})
+	}
+}

@@ -328,6 +328,16 @@ func unreadAnswerHold(r *store.Reader, id string) (string, error) {
 	if c, ok := conflicts[id]; ok && c.Status == "answered" {
 		return "", nil
 	}
+	// A raised design conflict is dispatched to the design seat on the next pass, and the
+	// retry face refuses a retry while it waits ("the loop moves"): holding the item here
+	// too would deadlock both. A conflict raised for the owner or the whale stays a hold.
+	raised, err := conflictRaisedForDesign(r, id)
+	if err != nil {
+		return "", err
+	}
+	if raised {
+		return "", nil
+	}
 	return fmt.Sprintf("%s: %s", ReasonNodeAnswerUnread, node), nil
 }
 
