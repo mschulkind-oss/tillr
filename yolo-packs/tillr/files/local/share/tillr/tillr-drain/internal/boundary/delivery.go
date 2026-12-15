@@ -39,15 +39,15 @@ const ConflictAnswerWorkflow = "conflict-answer@v1"
 
 const DeliveryShape = `{"kind": "repo", "write_paths": ["<file>"]}, {"kind": "fork", "fork": "<name>"}, or {"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}`
 
-const DeliveryPrompt = `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+const DeliveryPrompt = `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
 
 // DeliveryPromptFor returns the classify task prompt tailored to the repository's
 // declared forks. When known is empty, no forks exist and no fork catalog file is named.
 func DeliveryPromptFor(known map[string]bool) string {
 	if len(known) == 0 {
-		return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}. This repository declares no forks, so "kind" must be "repo" (omit "fork"). "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never infer the target from fence entries.`
+		return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}. This repository declares no forks, so "kind" must be "repo" (omit "fork"). "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never infer the target from fence entries.`
 	}
-	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. Valid forks: ` + strings.Join(ForkNames(known), ", ") + `. For fork or both, name exactly one fork from that list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. Valid forks: ` + strings.Join(ForkNames(known), ", ") + `. For fork or both, name exactly one fork from that list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
 }
 
 type DeliveryParseError struct{ Err error }
@@ -118,6 +118,13 @@ func ClassifyDeliveryAnswer(root string, artifacts []DeliveryArtifact, quickWay,
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&d); err != nil {
 			return nil, DeliveryParseError{err}
+		}
+		if len(d.Topics) > 0 {
+			normalized, err := item.NormalizeTopics(d.Topics)
+			if err != nil {
+				return nil, DeliveryParseError{err}
+			}
+			d.Topics = normalized
 		}
 		if d.ForkLanded != "" || d.ForkRun != "" {
 			return nil, fmt.Errorf("classification cannot claim publication")
@@ -590,6 +597,8 @@ type DeliveryDecision struct {
 	// WritePaths are the exact repository files a repo or both delivery creates or
 	// modifies, claimed before a lane is allocated until a commit replaces the claim.
 	WritePaths []string `json:"write_paths,omitempty"`
+	// Topics are optional context tags inferred by the classify seat and recorded on the item.
+	Topics []string `json:"topics,omitempty"`
 }
 
 type repositoryBeforeFork struct{ fork string }

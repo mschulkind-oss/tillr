@@ -2,6 +2,7 @@ package alertroute
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,80 @@ func seedEpisode(t *testing.T, s *store.Store, id, rule, state, settlement strin
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRouteAlertItemInheritsSubjectTopicsAndRuleFamily(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const subject = "item-subject"
+	var createdID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words: []byte("subject"), Title: "Subject", Topics: []string{"explicit-topic"},
+			Destination: item.Destination{To: "last"}, At: time.Now().UTC(), By: "owner",
+		})
+		if err != nil {
+			return err
+		}
+		var payload struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			return err
+		}
+		createdID = payload.ItemID
+		_, err = tx.Exec(`INSERT INTO alert_episodes(alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json,settlement_state) VALUES('alrt-topic','retry-loop',?,1,'resolved','warning','fp',1,1,1,1,'{}','uninvestigated')`, createdID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filed, err := Route(ctx, s, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 1 {
+		t.Fatalf("filed = %+v", filed)
+	}
+	var topics []string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		topics, err = item.ItemTopics(rd, filed[0].ItemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(topics, ","); got != "explicit-topic,retry-loop" {
+		t.Fatalf("alert topics = %q", got)
+	}
+
+	// A non-item subject has no inherited tags, but still carries the alert's rule family.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json,settlement_state) VALUES('alrt-untagged','gate-timing','global',1,'resolved','warning','fp',2,2,2,2,'{}','uninvestigated')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filed, err = Route(ctx, s, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 1 {
+		t.Fatalf("untagged filed = %+v", filed)
+	}
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		topics, err = item.ItemTopics(rd, filed[0].ItemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(topics, ","); got != "gate-timing" {
+		t.Fatalf("rule-only alert topics = %q", got)
 	}
 }
 

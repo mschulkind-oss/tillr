@@ -375,6 +375,12 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 		}
 		local[id] = itemID
 		payload := itemPayload{ItemID: itemID, Title: taskTitle, DesignDoc: parent, BodyRef: plan.Path + "#" + headingSlug(title), Seat: SeatBuild, JudgeMode: ""}
+		docTopics, topicErr := documentTopics(plan.Content)
+		if topicErr != nil {
+			fail("topics %s", topicErr)
+		} else {
+			payload.Topics = docTopics
+		}
 		if v, ok := metas["Seat"]; ok {
 			seat := strings.Trim(strings.TrimSpace(v.inline), "`")
 			if !ValidSeatName(seat) {

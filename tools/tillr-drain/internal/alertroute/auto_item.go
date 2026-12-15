@@ -325,12 +325,17 @@ func fileAutoItemFromTemplate(ctx context.Context, s *store.Store, ep watch.Elig
 	}
 	var itemID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		topics, err := AlertTopics(tx.Reader(), ep.SubjectKey, ep.RuleID)
+		if err != nil {
+			return err
+		}
 		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
 			Words:        []byte(words),
 			Title:        title,
 			Seat:         seat,
 			Workflow:     workflow,
 			Paths:        tmpl.Paths,
+			Topics:       topics,
 			Criteria:     criteria,
 			FiledBy:      "tillr-drain",
 			DedupKey:     dedupKey,

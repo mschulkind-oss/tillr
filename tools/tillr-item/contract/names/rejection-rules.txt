@@ -215,6 +215,7 @@ title-braces
 title-required
 too-many-criteria
 too-many-documents
+topic-invalid
 transition-not-allowed
 transition-reason-missing
 unknown-field

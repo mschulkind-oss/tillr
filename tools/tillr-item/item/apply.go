@@ -106,19 +106,22 @@ type itemPayload struct {
 	// whose top-level args a containing stage would otherwise supply (doc-triage@v1's
 	// documents). Only the store carries them: a document block has no attribute for them,
 	// so an item that has them is declared by its record (StoreDeclared).
-	WorkflowArgs     map[string]any `json:"workflow_args,omitempty"`
-	JudgeMode        string         `json:"judge_mode"`
-	IntakeSource     string         `json:"intake_source,omitempty"`
-	RoadmapMilestone string         `json:"roadmap_milestone,omitempty"`
-	Category         string         `json:"category,omitempty"`
-	Express          bool           `json:"express"`
-	Exclusive        bool           `json:"exclusive"`
-	TrunkRepair      bool           `json:"trunk_repair"`
-	DueAt            *int64         `json:"due_at,omitempty"`
-	RecurIntervalMs  *int64         `json:"recur_interval_ms,omitempty"`
-	UpdatedAt        string         `json:"updated_at,omitempty"`
-	EventSeq         int64          `json:"event_seq,omitempty"`
-	Warning          string         `json:"warning,omitempty"`
+	WorkflowArgs map[string]any `json:"workflow_args,omitempty"`
+	// Topics is set by document sync to replace inherited frontmatter tags. Other producers
+	// leave it nil and manage explicitly filed topics alongside their request.
+	Topics           *[]string `json:"topics,omitempty"`
+	JudgeMode        string    `json:"judge_mode"`
+	IntakeSource     string    `json:"intake_source,omitempty"`
+	RoadmapMilestone string    `json:"roadmap_milestone,omitempty"`
+	Category         string    `json:"category,omitempty"`
+	Express          bool      `json:"express"`
+	Exclusive        bool      `json:"exclusive"`
+	TrunkRepair      bool      `json:"trunk_repair"`
+	DueAt            *int64    `json:"due_at,omitempty"`
+	RecurIntervalMs  *int64    `json:"recur_interval_ms,omitempty"`
+	UpdatedAt        string    `json:"updated_at,omitempty"`
+	EventSeq         int64     `json:"event_seq,omitempty"`
+	Warning          string    `json:"warning,omitempty"`
 	// Questions and QuestionsSource are show's read-through of the design document
 	// the item points at. They are never stored: the document is the only copy.
 	Questions       []Question `json:"questions,omitempty"`
@@ -596,6 +599,15 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	if err := replaceCriteria(ctx, tx, payload); err != nil {
 		return record.Envelope{}, err
+	}
+	if payload.Topics != nil {
+		topics, topicErr := NormalizeTopics(*payload.Topics)
+		if topicErr != nil {
+			return record.Envelope{}, topicErr
+		}
+		if err := ReplaceItemTopics(ctx, tx, payload.ItemID, topics); err != nil {
+			return record.Envelope{}, err
+		}
 	}
 	for _, row := range newChecklistRows {
 		if _, err := tx.Exec(

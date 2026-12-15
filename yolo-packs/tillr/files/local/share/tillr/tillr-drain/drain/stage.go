@@ -1069,6 +1069,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				}
 			}
 		}
+		if s.Root != "" {
+			bundle := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
+				RepoRoot: s.Root, Title: recorded.Title, Body: recorded.Task + "\n" + string(requestWords),
+				ExplicitTags: recorded.Topics, TouchedPaths: recorded.AllowedPaths, SourceDoc: recorded.DesignDoc,
+				StorePath: s.Store,
+			}, baseSHA, baseSHA)
+			if bundle.Rendered != "" {
+				brief += "\n## Precomputed context\n\n" + bundle.Rendered + "\n"
+			}
+		}
 		if (seat == "design" || seat == "plan") && s.Root != "" {
 			if scoutSlice, _, sErr := contextdag.LoadScoutSliceForBrief(ctx, contextdag.NewStore(s.Root), spec.ItemID, baseSHA); sErr == nil && scoutSlice != "" {
 				brief += "\n" + scoutSlice

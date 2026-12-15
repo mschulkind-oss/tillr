@@ -820,10 +820,12 @@ func planExistingDesignMirrorTransition(
 	parkedOnly bool,
 	milestone string,
 	criterionText string,
+	topics *[]string,
 ) (designMirrorTransition, bool) {
 	judged := judgedCriterion(stored)
 	seatChanged := judged == "" && stored.Seat != desired.seat
 	milestoneChanged := stored.RoadmapMilestone != milestone
+	topicsChanged := !sameTopicValues(stored.Topics, topics)
 	criterionChanged := judged == "" &&
 		len(stored.Criteria) == 1 &&
 		stored.Criteria[0].CriterionID == "c1" &&
@@ -834,6 +836,9 @@ func planExistingDesignMirrorTransition(
 	var park, unpark bool
 	var wait *WaitingOn
 	next := stored
+	if topicsChanged {
+		next.Topics = topics
+	}
 	if seatChanged {
 		next.Seat = desired.seat
 	}
@@ -865,7 +870,7 @@ func planExistingDesignMirrorTransition(
 		}
 	}
 
-	if !seatChanged && !milestoneChanged && !criterionChanged && !park && !unpark && wait == nil {
+	if !topicsChanged && !seatChanged && !milestoneChanged && !criterionChanged && !park && !unpark && wait == nil {
 		return designMirrorTransition{}, false
 	}
 	return designMirrorTransition{
@@ -1100,7 +1105,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			return out, err
 		}
 		milestone := rd.milestoneByTarget[target]
-		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, milestone, designCriterionText(target, desired.seat, cp))
+		topics, topicErr := documentTopics(byPath[target].Content)
+		if topicErr != nil {
+			return out, topicErr
+		}
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, milestone, designCriterionText(target, desired.seat, cp), topics)
 		if !changed {
 			out.unchanged = append(out.unchanged, id)
 			continue
@@ -1177,6 +1186,10 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		})
 
 		if !exists {
+			topics, topicErr := documentTopics(byPath[target].Content)
+			if topicErr != nil {
+				return out, topicErr
+			}
 			payload := itemPayload{
 				ItemID:           id,
 				Kind:             declaredDesignKind(d),
@@ -1186,6 +1199,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				RoadmapMilestone: rd.milestoneByTarget[target],
 				Seat:             desired.seat,
 				State:            desired.state,
+				Topics:           topics,
 				Criteria: []criterion{
 					{
 						CriterionID: "c1",
@@ -1272,7 +1286,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if parkedOnly {
 			milestone = ""
 		}
-		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, parkedOnly, milestone, designCriterionText(target, desired.seat, cp))
+		topics, topicErr := documentTopics(byPath[target].Content)
+		if topicErr != nil {
+			return out, topicErr
+		}
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, parkedOnly, milestone, designCriterionText(target, desired.seat, cp), topics)
 		if !changed {
 			out.unchanged = append(out.unchanged, id)
 			continue
@@ -1450,6 +1468,10 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			continue
 		}
 
+		topics, topicErr := documentTopics(rd.byPath[target].Content)
+		if topicErr != nil {
+			return topicErr
+		}
 		payload := itemPayload{
 			ItemID:           gradID,
 			Kind:             declaredDesignKind(d),
@@ -1459,6 +1481,7 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			RoadmapMilestone: rd.milestoneByTarget[target],
 			Seat:             "design",
 			State:            d.Ready,
+			Topics:           topics,
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
@@ -1568,6 +1591,10 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return SyncReport{}, err
 	}
 	if !found {
+		topics, topicErr := documentTopics(content)
+		if topicErr != nil {
+			return SyncReport{}, topicErr
+		}
 		var rank string
 		if desired.state != d.Blocked && InOrder(desired.state) {
 			var last string
@@ -1585,6 +1612,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			Seat:      desired.seat,
 			State:     desired.state,
 			Rank:      rank,
+			Topics:    topics,
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
@@ -1707,7 +1735,11 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if err != nil {
 		return SyncReport{}, err
 	}
-	tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, "", designCriterionText(target, desired.seat, cp))
+	topics, topicErr := documentTopics(content)
+	if topicErr != nil {
+		return SyncReport{}, topicErr
+	}
+	tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, "", designCriterionText(target, desired.seat, cp), topics)
 	if !changed {
 		report.Unchanged = append(report.Unchanged, id)
 		return finishReport(report), nil

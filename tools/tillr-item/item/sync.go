@@ -1634,6 +1634,8 @@ func definitionDiff(block, stored itemPayload) string {
 		return "workflow"
 	case block.Prose != stored.Prose:
 		return "prose"
+	case !sameTopicValues(block.Topics, stored.Topics):
+		return "topics"
 	case strings.Join(block.AllowedPaths, "\x00") != strings.Join(stored.AllowedPaths, "\x00"):
 		return "paths"
 	case strings.Join(block.BlockedBy, "\x00") != strings.Join(stored.BlockedBy, "\x00"):
@@ -1769,6 +1771,7 @@ func parseItemBlocks(file string, content []byte) ([]syncBlock, []SyncNote) {
 
 func parseItemBlocksScoped(file string, content []byte, skipLine func(int) bool) ([]syncBlock, []SyncNote) {
 	lines := splitLines(content)
+	topics, topicsErr := documentTopics(content)
 	fenced := make([]bool, len(lines))
 	fence := fenceState{}
 	for i, line := range lines {
@@ -1817,8 +1820,12 @@ func parseItemBlocksScoped(file string, content []byte, skipLine func(int) bool)
 		}
 		b := syncBlock{file: file, heading: heading, line: i + 1,
 			proseParagraph: hasProseParagraph(lines, fenced, sectionStart, i)}
+		b.payload.Topics = topics
 		bad := func(rule, format string, args ...any) {
 			findings = append(findings, note(b, rule, fmt.Sprintf(format, args...)))
+		}
+		if topicsErr != nil {
+			bad("invalid-topics", "%s", topicsErr)
 		}
 
 		// The directive runs to its `-->`, which may be lines below.

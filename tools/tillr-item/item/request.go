@@ -70,6 +70,8 @@ type RequestFiling struct {
 	Criteria    []string
 	BlockedBy   []string
 	Alerts      []string
+	// Topics are the --topic tags stored with the item (see NormalizeTopics).
+	Topics []string
 	// WaitConditions are outside condition names the item waits on from its first
 	// moment (source 'request'); ConditionReason is the shared reason text.
 	WaitConditions  []string
@@ -136,6 +138,9 @@ func requestInputHash(f RequestFiling) string {
 			digests = append(digests, checklistDigest{Name: cl.Checklist, SHA256: cl.SHA256})
 		}
 		fields = append(fields, "checklists", digests)
+	}
+	if len(f.Topics) > 0 {
+		fields = append(fields, "topics", f.Topics)
 	}
 	if len(f.WaitConditions) > 0 {
 		fields = append(fields, "wait_conditions", f.WaitConditions, f.ConditionReason)
@@ -284,6 +289,11 @@ func normalizeRequest(f *RequestFiling) error {
 	}
 	slices.Sort(alerts)
 	f.Alerts = alerts
+	topics, err := NormalizeTopics(f.Topics)
+	if err != nil {
+		return err
+	}
+	f.Topics = topics
 	f.FiledBy = strings.TrimSpace(f.FiledBy)
 	f.By = strings.TrimSpace(f.By)
 	if f.FiledBy == "" && f.By != "" {
@@ -594,6 +604,9 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit, mechanic_run_id) VALUES(?,?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit, f.MechanicRunID); err != nil {
 		return record.Envelope{}, Internalf("saving the request's words: %v", err)
 	}
+	if err := RecordItemTopics(ctx, tx, id, TopicSourceExplicit, f.Topics); err != nil {
+		return record.Envelope{}, err
+	}
 	placed, err := Place(ctx, tx, id, f.Destination, f.At, f.By, f.Via)
 	if err != nil {
 		return record.Envelope{}, err
@@ -632,6 +645,9 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	if len(f.Alerts) > 0 {
 		answer["linked_alerts"] = f.Alerts
+	}
+	if len(f.Topics) > 0 {
+		answer["topics"] = f.Topics
 	}
 	if len(f.WaitConditions) > 0 {
 		answer["wait_conditions"] = f.WaitConditions

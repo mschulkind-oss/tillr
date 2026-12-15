@@ -386,6 +386,14 @@ func init() {
 	if err := store.RegisterColumn("request-words", "request_words", "seat_explicit", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)
 	}
+	// from topics.go
+	if err := store.RegisterDDL("item-topics", `CREATE TABLE IF NOT EXISTS item_topics (
+ item_id TEXT NOT NULL REFERENCES items(item_id), topic TEXT NOT NULL,
+ source TEXT NOT NULL DEFAULT 'doc',
+ PRIMARY KEY (item_id, topic, source)
+ );`); err != nil {
+		panic(err)
+	}
 	// from edit.go
 	if err := store.RegisterColumn("item", "items", "edit_revision", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)

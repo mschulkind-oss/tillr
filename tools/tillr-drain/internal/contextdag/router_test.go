@@ -1,6 +1,7 @@
 package contextdag
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,6 +77,31 @@ tags: [drain, routing]
 		if !slices.Contains(tags, want) {
 			t.Fatalf("DeriveTags missing %q; got %v", want, tags)
 		}
+	}
+}
+
+func TestTopicsReachLaterSeatBundle(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"version":1,"seat_budgets":{"build":{"max_bytes":8192,"always_include":["repo:build-contract"]}},"topic_rules":[{"tag":"classify-topic","nodes":["docs:index"]}]}`
+	if err := os.WriteFile(filepath.Join(root, ".tillr", "context-dag.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withTopic := RouteInput{RepoRoot: root, Seat: "build", ExplicitTags: []string{"classify-topic"}}
+	bundle := SeatBundle(context.Background(), "build", withTopic, "deadbeef", "deadbeef")
+	if !slices.Contains(bundle.IncludedNodes, LeafDocsIndex) || !slices.Contains(bundle.IncludedNodes, LeafBuildContract) {
+		t.Fatalf("topic-routed nodes = %v", bundle.IncludedNodes)
+	}
+	withoutTopic := withTopic
+	withoutTopic.ExplicitTags = nil
+	plain := SeatBundle(context.Background(), "build", withoutTopic, "deadbeef", "deadbeef")
+	if slices.Contains(plain.IncludedNodes, LeafDocsIndex) || !slices.Contains(plain.IncludedNodes, LeafBuildContract) {
+		t.Fatalf("untagged nodes = %v", plain.IncludedNodes)
 	}
 }
 

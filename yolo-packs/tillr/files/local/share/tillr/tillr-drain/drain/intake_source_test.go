@@ -104,7 +104,7 @@ func TestDrainCreationStampsIntakeSourceAlertTriage(t *testing.T) {
 	}}
 
 	// 1. alert_triage.go: fileTriageDefect stamps intake_source = "alert-triage".
-	triageDefectID := l.fileTriageDefect(ctx, s, "alrt-1", "triage-infra:alrt-1", "Fix triage infra", "Triage infra broke.")
+	triageDefectID := l.fileTriageDefect(ctx, s, "alrt-1", "", "", "triage-infra:alrt-1", "Fix triage infra", "Triage infra broke.")
 	if triageDefectID == "" {
 		t.Fatal("fileTriageDefect returned empty item_id")
 	}

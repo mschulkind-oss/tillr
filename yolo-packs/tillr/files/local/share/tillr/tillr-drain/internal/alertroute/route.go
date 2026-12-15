@@ -109,12 +109,17 @@ func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts O
 		}
 		var itemID string
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			topics, err := AlertTopics(tx.Reader(), ep.SubjectKey, ep.RuleID)
+			if err != nil {
+				return err
+			}
 			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
 				Words:        []byte(Words(ep)),
 				Title:        fmt.Sprintf("Investigate resolved watch alert from rule %s", ep.RuleID),
 				Seat:         item.SeatBuild,
 				Workflow:     item.SingleWorkerWorkflow,
 				Alerts:       alerts,
+				Topics:       topics,
 				FiledBy:      "tillr-alert-route",
 				DedupKey:     DedupKey(ep.AlertID),
 				IntakeSource: item.IntakeSourceAlertTriage,
@@ -142,6 +147,29 @@ func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts O
 		out = append(out, Filed{AlertID: ep.AlertID, ItemID: itemID})
 	}
 	return out, nil
+}
+
+// AlertTopics combines an alert subject item's stored tags with the alert rule family.
+// A run subject is resolved to its item first; non-item subjects carry only the rule.
+func AlertTopics(r *store.Reader, subject, ruleID string) ([]string, error) {
+	itemID := subject
+	if strings.HasPrefix(subject, "item-") {
+		// Subject is already an item id.
+	} else if subject != "" {
+		_ = r.QueryRow(`SELECT COALESCE(item_id,'') FROM runs WHERE run_id = ?`, subject).Scan(&itemID)
+	}
+	var topics []string
+	if strings.HasPrefix(itemID, "item-") {
+		var err error
+		topics, err = item.ItemTopics(r, itemID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ruleID != "" {
+		topics = append(topics, ruleID)
+	}
+	return item.NormalizeTopics(topics)
 }
 
 // ConsumerCoreSkipRules returns a copy of base augmented with every rule ID in

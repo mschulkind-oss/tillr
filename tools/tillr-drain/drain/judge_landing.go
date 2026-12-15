@@ -1231,15 +1231,23 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			RulingsRoadmap: fcReport.RulingsRoadmap,
 		},
 	}
+	// The item's stored topics, design doc and title route the seats' linked context, as the
+	// stage brief routes it. A candidate with no stored item routes by its touched paths alone.
+	var itemRoute contextdag.RouteInput
+	if c.ItemID != "" && l.cfg.Store != "" {
+		if recorded, err := readStagedItem(ctx, l.cfg.Store, cacheRoot, c.ItemID); err == nil {
+			itemRoute = contextdag.RouteInput{Title: recorded.Title, ExplicitTags: recorded.Topics, SourceDoc: recorded.DesignDoc}
+		}
+	}
 	// seatFacts appends the seat's linked design/topic digest to the fact-check preflight.
 	seatFactsMemo := make(map[string]string)
 	seatFacts := func(seat string) string {
 		if memo, ok := seatFactsMemo[seat]; ok {
 			return memo
 		}
-		digest := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
-			RepoRoot: cacheRoot, CacheRoot: cacheRoot, TouchedPaths: changed, StorePath: l.cfg.Store,
-		}, c.BaseSHA, c.BaseSHA).Rendered
+		route := itemRoute
+		route.RepoRoot, route.CacheRoot, route.TouchedPaths, route.StorePath = cacheRoot, cacheRoot, changed, l.cfg.Store
+		digest := contextdag.SeatBundle(ctx, seat, route, c.BaseSHA, c.BaseSHA).Rendered
 		facts := fcReport.Rendered
 		if strings.TrimSpace(digest) != "" {
 			facts += "\n## Linked context digests\n\n" + digest

@@ -606,19 +606,28 @@ func (l *Loop) consumerCoreRuleIDs(ctx context.Context) map[string]bool {
 // fileTriageDefectForRule is fileTriageDefect with the consumer-repo guard: it
 // files nothing for a shipped tillr rule in a consumer repository and returns
 // "", so the caller's triage failure record escalates to the operator session.
-func (l *Loop) fileTriageDefectForRule(ctx context.Context, s *store.Store, ruleID, alertID, dedupKey, title, words string) string {
+func (l *Loop) fileTriageDefectForRule(ctx context.Context, s *store.Store, subject, ruleID, alertID, dedupKey, title, words string) string {
 	if l.consumerCoreRuleIDs(ctx)[ruleID] {
 		return ""
 	}
-	return l.fileTriageDefect(ctx, s, alertID, dedupKey, title, words)
+	return l.fileTriageDefect(ctx, s, alertID, subject, ruleID, dedupKey, title, words)
 }
 
 // fileTriageDefect files the triage-infrastructure meta-item. It deliberately
 // passes no Alerts: a link would be a governing alert_item_links row and would
 // hijack the subject alert's quiet/wake loop; alertID is diagnostic only.
-func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, dedupKey, title, words string) string {
+func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, subject, ruleID, dedupKey, title, words string) string {
 	var itemID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if subject == "" && ruleID == "" {
+			_ = watch.ReadSidecarOrStore(ctx, s.Path(), tx.Reader(), func(q watch.StateQuerier) error {
+				return q.QueryRow(`SELECT subject_key, rule_id FROM alert_episodes WHERE alert_id = ?`, alertID).Scan(&subject, &ruleID)
+			})
+		}
+		topics, topicErr := alertroute.AlertTopics(tx.Reader(), subject, ruleID)
+		if topicErr != nil {
+			return topicErr
+		}
 		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
 			Words:        []byte(words),
 			Title:        title,
@@ -626,6 +635,7 @@ func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, de
 			Workflow:     item.SingleWorkerWorkflow,
 			FiledBy:      "tillr-triage",
 			DedupKey:     dedupKey,
+			Topics:       topics,
 			IntakeSource: item.IntakeSourceAlertTriage,
 			Ordinary:     true,
 			Destination:  item.Destination{To: "last"},
@@ -780,7 +790,7 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 			title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
 			words := fmt.Sprintf("Alert %s (rule %s, subject %s) had stale active_triage_run_id %s: %s.\n",
 				sc.claim.AlertID, sc.claim.RuleID, sc.claim.SubjectKey, sc.claim.ActiveRunID, sc.reason)
-			itemID = l.fileTriageDefectForRule(ctx, wStore, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
+			itemID = l.fileTriageDefectForRule(ctx, wStore, sc.claim.SubjectKey, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
 			if itemID != "" {
 				outcomeKind = "fix-fault"
 			}
@@ -1060,7 +1070,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			dedupKey := "triage-stage-failed:" + ep.RuleID
-			itemID := l.fileTriageDefectForRule(ctx, wStore, ep.RuleID, ep.AlertID, dedupKey,
+			itemID := l.fileTriageDefectForRule(ctx, wStore, ep.SubjectKey, ep.RuleID, ep.AlertID, dedupKey,
 				fmt.Sprintf("Fix alert triage brief staging failure for %s", ep.RuleID),
 				fmt.Sprintf("Failed to stage triage brief for alert %s (%s): %v\n", ep.AlertID, ep.RuleID, err))
 			outcomeKind := ""
@@ -1147,6 +1157,7 @@ func (l *Loop) stageTriageBrief(
 	}
 
 	corrCtx := "(none)"
+	var alertTopics []string
 	if watch.HasSidecar(s.Path()) {
 		_ = watch.ReadSidecarOrStore(ctx, s.Path(), nil, func(q watch.StateQuerier) error {
 			if c, qErr := watch.ReadTriageCorrelationContext(q, ep.AlertID, l.cfg.Now()); qErr == nil && c != "" {
@@ -1171,6 +1182,9 @@ func (l *Loop) stageTriageBrief(
 				}
 			}
 		}
+		if topics, topicErr := alertroute.AlertTopics(rd, ep.SubjectKey, ep.RuleID); topicErr == nil {
+			alertTopics = topics
+		}
 		if ciCtx := hostedCITriageContext(rd, l.ciSettings(), ep.RuleID, ep.SubjectKey, ep.AlertID, storePath); ciCtx != "" {
 			if corrCtx == "(none)" {
 				corrCtx = ciCtx
@@ -1192,7 +1206,7 @@ func (l *Loop) stageTriageBrief(
 	trunkHead, _ := l.revParse(ctx, repoRoot, "HEAD")
 	evidence := contextdag.BuildAlertEvidenceBundle(ctx, contextdag.AlertEvidenceInput{
 		RepoRoot: repoRoot, BaseSHA: trunkHead, StorePath: storePath, AlertID: ep.AlertID,
-		SubjectKey: ep.SubjectKey, TrackingItemID: ep.TrackingItemID, VariablesJSON: ep.VariablesJSON, EpisodeMetadata: epMeta,
+		SubjectKey: ep.SubjectKey, TrackingItemID: ep.TrackingItemID, VariablesJSON: ep.VariablesJSON, EpisodeMetadata: epMeta, ExplicitTags: alertTopics,
 	})
 
 	replacements := []string{
@@ -1425,7 +1439,7 @@ func (h *alertTriageFinishHandlers) RecordTriageFailureAndDefect(ctx context.Con
 	var defectItemID, outcomeKind string
 	if in.HasRunErr || in.NonZeroExit || in.TimedOut {
 		dedupKey := "triage-run-failed:" + h.ep.RuleID
-		defectItemID = h.loop.fileTriageDefectForRule(ctx, h.wStore, h.ep.RuleID, h.ep.AlertID, dedupKey,
+		defectItemID = h.loop.fileTriageDefectForRule(ctx, h.wStore, h.ep.SubjectKey, h.ep.RuleID, h.ep.AlertID, dedupKey,
 			fmt.Sprintf("Fix alert triage failure for rule %s", h.ep.RuleID),
 			fmt.Sprintf("Triage run %s for alert %s (%s) failed: %s\n", h.runID, h.ep.AlertID, h.ep.RuleID, reason))
 		if defectItemID != "" {

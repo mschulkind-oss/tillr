@@ -53,6 +53,11 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 	if payload.BlockedBy, payload.After, err = readEdges(r, id); err != nil {
 		return itemPayload{}, false, err
 	}
+	topics, err := ItemDocTopics(r, id)
+	if err != nil {
+		return itemPayload{}, false, err
+	}
+	payload.Topics = &topics
 	return payload, true, nil
 }
 

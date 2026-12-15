@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -379,6 +380,11 @@ func (l *Loop) acceptNodeSettlementWithExtras(ctx context.Context, decision *Dec
 			}
 		}
 		if delivery != nil {
+			if len(delivery.Topics) > 0 {
+				if err := item.RecordItemTopics(ctx, tx, d.ItemID, item.TopicSourceClassify, delivery.Topics); err != nil {
+					return err
+				}
+			}
 			old, err := readDelivery(tx.Reader(), d.ItemID)
 			if err != nil {
 				return err

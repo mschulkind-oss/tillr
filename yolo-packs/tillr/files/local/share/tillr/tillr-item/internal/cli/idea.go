@@ -23,6 +23,11 @@ func ideaFace(args []string) (record.Envelope, int) {
 	by := fs.String("by", "owner", "actor saving the idea")
 	via := fs.String("via", "cli", "face saving the idea")
 	now := fs.String("now", "", "injected RFC 3339 clock")
+	var topics []string
+	fs.Func("topic", "a topic tag stored with the idea; repeat for each", func(t string) error {
+		topics = append(topics, t)
+		return nil
+	})
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
@@ -37,6 +42,10 @@ func ideaFace(args []string) (record.Envelope, int) {
 		if err != nil {
 			return record.Envelope{}, fail(item.Usagef("invalid --now: %v", err))
 		}
+	}
+	topics, err := item.NormalizeTopics(topics)
+	if err != nil {
+		return rejectionOrFailure(err, at)
 	}
 	words, err := io.ReadAll(io.LimitReader(os.Stdin, item.MaxIdeaWords+1))
 	if err != nil {
@@ -84,7 +93,13 @@ func ideaFace(args []string) (record.Envelope, int) {
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
 		result, err = item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config.Intake, denyList, dest, at, *by, *via)
-		return err
+		if err != nil {
+			return err
+		}
+		if len(topics) == 0 {
+			return nil
+		}
+		return item.RecordIdeaTopics(ctx, tx, hash, topics)
 	})
 	if err != nil {
 		if store.IsBusy(err) {

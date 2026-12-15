@@ -55,6 +55,7 @@ type AlertEvidenceInput struct {
 	CacheRoot      string // optional; defaults to RepoRoot
 	// EpisodeMetadata is the already-rendered episode summary the triage brief carries.
 	EpisodeMetadata string
+	ExplicitTags    []string
 }
 
 // BuildAlertEvidenceBundle renders bounded episode evidence and the cached triage context.
@@ -72,7 +73,7 @@ func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string
 	if vars := strings.TrimSpace(in.VariablesJSON); vars != "" && !strings.Contains(body, vars) {
 		body += "\n" + vars
 	}
-	evidence := SeatBundle(ctx, "triage", RouteInput{RepoRoot: in.RepoRoot, CacheRoot: in.CacheRoot, Body: body, StorePath: in.StorePath}, in.BaseSHA, in.BaseSHA)
+	evidence := SeatBundle(ctx, "triage", RouteInput{RepoRoot: in.RepoRoot, CacheRoot: in.CacheRoot, Body: body, StorePath: in.StorePath, ExplicitTags: in.ExplicitTags}, in.BaseSHA, in.BaseSHA)
 	capBytes := evidence.BudgetBytes
 	if capBytes <= 0 {
 		capBytes = evidenceMaxBytes

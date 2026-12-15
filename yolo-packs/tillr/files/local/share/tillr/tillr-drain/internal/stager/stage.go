@@ -261,6 +261,7 @@ type StagedItem struct {
 	Workflow         string                    `json:"workflow"`
 	TrunkRepair      bool                      `json:"trunk_repair"`
 	AllowedPaths     []string                  `json:"allowed_paths"`
+	Topics           []string                  `json:"-"`
 	FiledRequest     bool                      `json:"-"`
 	Criteria         []struct {
 		CriterionID string `json:"criterion_id"`
@@ -320,6 +321,7 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 	var env record.Envelope
 	var delivery boundary.DeliveryDecision
 	var filedBy string
+	var topics []string
 	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
 		found, err := item.ReadStored(reader, itemID, root)
 		if err != nil {
@@ -331,7 +333,8 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 			return err
 		}
 		filedBy, _ = requestmeta.Filer(reader, itemID)
-		return nil
+		topics, err = item.ItemTopics(reader, itemID)
+		return err
 	}); err != nil {
 		return StagedItem{}, drainmodel.Externalf("reading item %s: %v", itemID, err)
 	}
@@ -341,6 +344,7 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 	}
 	recorded.Delivery = delivery
 	recorded.FiledBy = filedBy
+	recorded.Topics = topics
 	return recorded, nil
 }
 

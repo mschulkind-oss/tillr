@@ -285,7 +285,7 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 			routeBody = string(ideaWords)
 		}
 		b.WriteString(contextdag.ClassifyContextSection(context.Background(), contextdag.RouteInput{
-			RepoRoot: s.Root, Title: v["TITLE"], Body: routeBody, SourceDoc: recorded.DesignDoc,
+			RepoRoot: s.Root, Title: v["TITLE"], Body: routeBody, SourceDoc: recorded.DesignDoc, ExplicitTags: recorded.Topics,
 			TouchedPaths: recorded.AllowedPaths, StorePath: s.Store,
 		}, v["BASE_SHA"]))
 	}

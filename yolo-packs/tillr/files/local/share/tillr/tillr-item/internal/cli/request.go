@@ -61,7 +61,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run single-worker@v1")
-	var paths, sharedPaths, checklists, criteria, blockedBy, alerts []string
+	var paths, sharedPaths, checklists, criteria, blockedBy, alerts, topics []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
 		return nil
@@ -91,6 +91,10 @@ func requestFace(args []string) (record.Envelope, int) {
 	conditionWhy := fs.String("condition-why", "", "why the request waits on its --wait-condition names")
 	fs.Func("alert", "an alert id to link to this request; repeat for each", func(id string) error {
 		alerts = append(alerts, id)
+		return nil
+	})
+	fs.Func("topic", "a topic tag stored with the request; repeat for each", func(t string) error {
+		topics = append(topics, t)
 		return nil
 	})
 	to := fs.String("to", "", "first or last (default last when no other destination is given)")
@@ -179,7 +183,11 @@ func requestFace(args []string) (record.Envelope, int) {
 		return rejectionOrFailure(err, at)
 	}
 	blockedBy = blockedByWithEnvDefault(blockedBy, *independent)
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	topics, err = item.NormalizeTopics(topics)
+	if err != nil {
+		return rejectionOrFailure(err, at)
+	}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, Topics: topics, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

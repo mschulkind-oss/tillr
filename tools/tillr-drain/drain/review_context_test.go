@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -106,6 +107,67 @@ func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *
 	}
 	if dirty := strings.TrimSpace(runGit(t, candidateRoot, "status", "--porcelain")); dirty != "" {
 		t.Fatalf("candidate worktree is dirty:\n%s", dirty)
+	}
+}
+
+// A topic stored on the candidate's item reaches the compliance and review briefs, even when the
+// touched paths name no such topic.
+func TestPostGateReviewBriefsCarryItemTopicDigest(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-pc10-topic")
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs", "design", "x-plan.md"), "# Plan X\n\n### Task 1\n\nDo work.\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "base docs")
+	baseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	candidateRoot := filepath.Join(t.TempDir(), "candidate")
+	runGit(t, f.root, "worktree", "add", "--detach", candidateRoot, baseSHA)
+
+	writeForkFile(t, filepath.Join(candidateRoot, "docs", "design", "x-plan.md"), "# Plan X\n\n### Task 1\n\nDo more work.\n")
+	runGit(t, candidateRoot, "add", ".")
+	runGit(t, candidateRoot, "commit", "-qm", "candidate change")
+	headSHA := runGit(t, candidateRoot, "rev-parse", "HEAD")
+
+	cls := reviewrules.Classification{
+		Rulebooks: []reviewrules.RulebookMatch{{
+			Rulebook: reviewrules.Rulebook{ID: "design-document-style", Summary: "Style rules"},
+			Files:    []string{"docs/design/x-plan.md"},
+		}},
+		Landing:       reviewrules.LandingReview{Trigger: reviewrules.Trigger{Triggered: true}, ProgramChanged: false},
+		PlanReadiness: reviewrules.Trigger{Triggered: true, Files: []string{"docs/design/x-plan.md"}},
+	}
+	cand := reviewrules.Candidate{
+		HeadSHA: headSHA,
+		Files: []reviewrules.FileChange{
+			{Path: "docs/design/x-plan.md", After: "# Plan X\n\n### Task 1\n\nDo more work.\n"},
+		},
+	}
+	const itemTopic = "docs:design-pair:item-only"
+	const topicMarker = "item topic digest marker"
+	seedSeatTopicDigest(t, f.root, baseSHA, topicMarker, contextdag.RouteInput{ExplicitTags: []string{itemTopic}})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordItemTopics(ctx, tx, "item-pc10-topic", item.TopicSourceExplicit, []string{itemTopic})
+	})
+
+	readers, err := l.postGateReaders(ctx, Candidate{
+		ItemID:   "item-pc10-topic",
+		Worktree: candidateRoot,
+		BaseSHA:  baseSHA,
+		HeadSHA:  headSHA,
+	}, cls, cand)
+	if err != nil {
+		t.Fatalf("postGateReaders: %v", err)
+	}
+	if len(readers) == 0 {
+		t.Fatal("postGateReaders built no readers")
+	}
+	for _, r := range readers {
+		if !strings.Contains(r.Brief, topicMarker) {
+			t.Fatalf("reader %s brief lacks the item's topic digest:\n%s", r.Name, r.Brief)
+		}
 	}
 }
 

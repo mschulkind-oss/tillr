@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -224,6 +226,38 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 
 // A re-run classification (a later attempt) may decide a different delivery than the
 // one an earlier attempt recorded; settle appends it, and the latest record wins.
+func TestSettleClassifyTopicsRecordedOnItem(t *testing.T) {
+	f, l, c := heldWorkflowCandidate(t)
+	d := pendingForTest(t, f, c.ItemID).Decision
+	ctx := context.Background()
+	want := deliveryDecision{Kind: "repo", WritePaths: []string{"a.go"}, Topics: []string{"pkg:tools/item"}}
+	if err := l.acceptNodeSettlementWithDelivery(ctx, &d, nil, &want); err != nil {
+		t.Fatal(err)
+	}
+	var topics []string
+	fixtureRead(t, f, func(rd *store.Reader) error {
+		var err error
+		topics, err = item.ItemTopics(rd, c.ItemID)
+		return err
+	})
+	if !slices.Equal(topics, want.Topics) {
+		t.Fatalf("stored classify topics = %v, want %v", topics, want.Topics)
+	}
+	// Omitting topics in a later classification must not erase existing explicit tags.
+	without := deliveryDecision{Kind: "repo", WritePaths: []string{"b.go"}}
+	if err := l.acceptNodeSettlementWithDelivery(ctx, &d, nil, &without); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(rd *store.Reader) error {
+		var err error
+		topics, err = item.ItemTopics(rd, c.ItemID)
+		return err
+	})
+	if !slices.Equal(topics, want.Topics) {
+		t.Fatalf("untagged classification erased topics: %v", topics)
+	}
+}
+
 func TestSettleSupersedesRecordedDeliveryWithNewDecision(t *testing.T) {
 	f, l, c := heldWorkflowCandidate(t)
 	d := pendingForTest(t, f, c.ItemID).Decision

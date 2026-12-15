@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,25 @@ func writeDelivery(t *testing.T, root, body string) []DeliveryArtifact {
 		t.Fatal(err)
 	}
 	return []DeliveryArtifact{{Name: DeliveryOutput, Type: "json", Location: path}}
+}
+
+func TestClassifyDeliveryTopicsOptionalAndValidated(t *testing.T) {
+	root := t.TempDir()
+	artifacts := writeDelivery(t, root, `{"kind":"repo","write_paths":["a.go"],"topics":["pkg:tools/item","docs:design-pair:x"]}`)
+	d, err := ClassifyDelivery(root, artifacts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.Topics, ","); got != "docs:design-pair:x,pkg:tools/item" {
+		t.Fatalf("topics = %q", got)
+	}
+	if _, err := ClassifyDelivery(root, writeDelivery(t, root, `{"kind":"repo","write_paths":["a.go"],"topics":["has space"]}`), false); err == nil {
+		t.Fatal("invalid classify topic was accepted")
+	}
+	withoutTopics, err := ClassifyDelivery(root, writeDelivery(t, root, `{"kind":"repo","write_paths":["a.go"]}`), false)
+	if err != nil || len(withoutTopics.Topics) != 0 {
+		t.Fatalf("delivery without topics = %+v, %v", withoutTopics, err)
+	}
 }
 
 func TestDeliveryWritePathsValidation(t *testing.T) {
