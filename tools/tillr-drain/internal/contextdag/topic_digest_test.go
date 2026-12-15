@@ -179,3 +179,55 @@ func TestTopicOverviewCompactionAsyncLeaseFailurePreservesSnapshot(t *testing.T)
 		t.Fatalf("failed compaction changed previous snapshot: %+v found=%v err=%v", got, found, err)
 	}
 }
+
+func TestTopicOverviewCompactorRecordsUpstreamDepHashesForStaleness(t *testing.T) {
+	repoRoot := initTestGitRepo(t)
+	store := NewStore(repoRoot)
+	writeRepoFile(t, repoRoot, "docs/topic.md", "topic source\n")
+	head := commitRepo(t, repoRoot, "topic source")
+	upstream := Snapshot{NodeID: "architecture", BaseSHA: head, Body: "architecture leaf"}
+	load := func(_ context.Context, ids []string, _ string) ([]Snapshot, error) {
+		return []Snapshot{upstream}, nil
+	}
+	cfg := TopicOverviewSpec{NodeID: "topic-overview", ParamsHash: "topic-hash", DependsOn: []string{"architecture"}, WatchPaths: []string{"docs/**"}, MaxBytes: 64}
+	compact := NewTopicOverviewCompactor(cfg, load, &fakeTopicScout{body: "digest"})
+	snap, err := compact(context.Background(), Snapshot{}, GitDelta{HeadSHA: head})
+	if err != nil {
+		t.Fatalf("compaction: %v", err)
+	}
+	wantHash := sha256Hex([]byte("architecture leaf"))
+	if snap.DepHashes["architecture"] != wantHash {
+		t.Fatalf("DepHashes = %v, want architecture=%s", snap.DepHashes, wantHash)
+	}
+	upstream.ContentSHA256 = wantHash
+	opts := StalenessOptions{Upstream: map[string]Snapshot{"architecture": upstream}}
+	res, err := store.CheckStaleness(context.Background(), snap, head, opts)
+	if err != nil || res.Stale {
+		t.Fatalf("unchanged upstream CheckStaleness = %+v, %v; want fresh", res, err)
+	}
+	changed := Snapshot{NodeID: "architecture", BaseSHA: head, Body: "architecture leaf changed", ContentSHA256: sha256Hex([]byte("architecture leaf changed"))}
+	res, err = store.CheckStaleness(context.Background(), snap, head, StalenessOptions{Upstream: map[string]Snapshot{"architecture": changed}})
+	if err != nil || !res.Stale || res.Reason != "dep_hash_mismatch" {
+		t.Fatalf("changed upstream CheckStaleness = %+v, %v; want dep_hash_mismatch", res, err)
+	}
+}
+
+func TestTopicOverviewCompactorRejectsBlankHeadSHABeforeLoadingOrScouting(t *testing.T) {
+	var loaded int
+	load := func(_ context.Context, ids []string, _ string) ([]Snapshot, error) {
+		loaded++
+		return []Snapshot{{NodeID: ids[0], Body: "leaf"}}, nil
+	}
+	scout := &fakeTopicScout{body: "digest"}
+	cfg := TopicOverviewSpec{NodeID: "topic-overview", Question: "q", DependsOn: []string{"dep"}, MaxBytes: 64}
+	compact := NewTopicOverviewCompactor(cfg, load, scout)
+	for _, head := range []string{"", "   "} {
+		_, err := compact(context.Background(), Snapshot{}, GitDelta{HeadSHA: head})
+		if err == nil || !strings.Contains(err.Error(), "head_sha") {
+			t.Fatalf("blank head %q error = %v, want head_sha refusal", head, err)
+		}
+	}
+	if loaded != 0 || scout.calls.Load() != 0 {
+		t.Fatalf("blank head must not load or scout: loaded=%d scout calls=%d", loaded, scout.calls.Load())
+	}
+}

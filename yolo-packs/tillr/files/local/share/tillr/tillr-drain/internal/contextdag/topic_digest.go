@@ -48,6 +48,9 @@ func NewTopicOverviewCompactor(spec TopicOverviewSpec, load TopicOverviewLeafLoa
 		if maxBytes <= 0 {
 			maxBytes = DefaultNodeMaxBytes
 		}
+		if strings.TrimSpace(delta.HeadSHA) == "" {
+			return Snapshot{}, errors.New("contextdag: topic overview head_sha is required")
+		}
 		leaves, err := loadTopicOverviewLeaves(ctx, spec, delta.HeadSHA, load)
 		if err != nil {
 			return Snapshot{}, err
@@ -66,11 +69,23 @@ func NewTopicOverviewCompactor(spec TopicOverviewSpec, load TopicOverviewLeafLoa
 		if len(body) > maxBytes {
 			return Snapshot{}, fmt.Errorf("contextdag: topic overview %s exceeds max_bytes (%d > %d)", nodeID, len(body), maxBytes)
 		}
+		var depHashes map[string]string
+		if len(leaves) > 0 {
+			depHashes = make(map[string]string, len(leaves))
+			for _, leaf := range leaves {
+				hash := leaf.ContentSHA256
+				if hash == "" {
+					hash = sha256Hex([]byte(leaf.Body))
+				}
+				depHashes[leaf.NodeID] = hash
+			}
+		}
 		return Snapshot{
 			NodeID:     nodeID,
 			ParamsHash: spec.ParamsHash,
 			BaseSHA:    delta.HeadSHA,
 			WatchPaths: append([]string(nil), spec.WatchPaths...),
+			DepHashes:  depHashes,
 			Body:       body,
 		}, nil
 	}
