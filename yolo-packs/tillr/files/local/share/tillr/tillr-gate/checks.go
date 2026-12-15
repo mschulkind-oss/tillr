@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -90,6 +91,16 @@ func readsChanged(check Declaration, paths []string, root string) (bool, error) 
 		}
 	}
 	return false, nil
+}
+
+// Only the shipped wrapper uses tillr's Go input selector. A repository can
+// reuse the check ID for a command that reads entirely different inputs.
+func isBuiltinGoAffected(check Declaration) bool {
+	const wrapper = `if command -v tillr-gate >/dev/null 2>&1; then ` +
+		`exec tillr-gate go-affected --root "$PWD" --base "$1" --head "$2" --shared-verdicts --landlock; ` +
+		`else exec go run -C tools/tillr-gate . go-affected --root "$PWD" --base "$1" --head "$2" --shared-verdicts --landlock; fi`
+	return check.ID == "go-affected" && check.Scope == "change" &&
+		slices.Equal(check.Command, []string{"sh", "-c", wrapper, "go-affected"})
 }
 
 // checksFace judges declaration-file change checks using only the caller's range.
@@ -265,7 +276,7 @@ func checksFace(args []string) int {
 							fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
 							return record.ExitExternal
 						}
-						if changed && check.ID == "go-affected" {
+						if changed && isBuiltinGoAffected(check) {
 							changed, err = goaffected.HasAffectedInputs(*root, change.ChangedPaths)
 							if err != nil {
 								fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)

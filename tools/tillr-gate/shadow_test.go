@@ -105,9 +105,14 @@ func gitRepo(t *testing.T) string {
 		t.Fatalf("writing the tracked file failed: %v", err)
 	}
 	git(t, root, "add", "tracked.txt")
-	git(t, root, "-c", "user.name=shadow-test", "-c", "user.email=shadow@example.com",
-		"-c", "commit.gpgsign=false", "commit", "-qm", "init")
+	commitFixture(t, root, "init")
 	return root
+}
+
+func commitFixture(t *testing.T, root, message string) {
+	t.Helper()
+	git(t, root, "-c", "user.name=shadow-test", "-c", "user.email=shadow@example.com",
+		"-c", "commit.gpgsign=false", "commit", "-qm", message)
 }
 
 func clearGitRepoEnv(env []string) []string {

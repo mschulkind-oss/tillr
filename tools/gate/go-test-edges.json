@@ -429,6 +429,7 @@
         "TestChecksDirClassifyRepoLoader",
         "TestChecksDirFaceAndOverrideAndRefusal",
         "TestChecksDirReadersIgnoreUnknownSettings",
+        "TestChecksScopeSkipsGoAffectedOnNonGoDiff",
         "TestClassifyFaceAggregateOrdersMatchPackageAndPlainChecks",
         "TestClassifyFaceOrderedBatch",
         "TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint",

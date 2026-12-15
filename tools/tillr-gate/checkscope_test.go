@@ -11,6 +11,58 @@ import (
 	"testing"
 )
 
+func TestChecksScopeCustomGoAffectedMixedLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body string
+		malformedEdges   bool
+	}{
+		{"consumer-go", "services/api/main.go", "package main\nfunc main() {}\n", false},
+		{"consumer-config", "services/api/config.json", "{}\n", false},
+		{"malformed-tillr-edges", "services/api/config.json", "{}\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := scratch(t, "mixed-layout")
+			git(t, root, "init", "-q")
+			writeFile(t, root, "tools/tillr-sample/go.mod", "module github.com/mschulkind-oss/tillr-sample\n\ngo 1.24\n")
+			writeFile(t, root, "tools/tillr-sample/sample.go", "package sample\n")
+			writeFile(t, root, "services/api/go.mod", "module example.org/api\n\ngo 1.24\n")
+			if tc.malformedEdges {
+				writeFile(t, root, "tools/gate/go-test-edges.json", "{invalid")
+			}
+			git(t, root, "add", ".")
+			commitFixture(t, root, "base")
+			writeFile(t, root, tc.path, tc.body)
+			git(t, root, "add", tc.path)
+			commitFixture(t, root, "add consumer input")
+
+			// Neither the shell's $0 nor a mention of the built-in command selects tillr's modules.
+			checks := scratch(t, "checks")
+			writeFile(t, checks, "go-affected.json", `{
+  "id": "go-affected",
+  "label": "go-affected",
+  "scope": "change",
+  "tier": "heavy",
+  "timeout_ms": 5000,
+  "reads": ["services/api/"],
+  "remember": false,
+  "command": ["sh", "-c", "touch go-affected.ran # tillr-gate go-affected", "go-affected"]
+}`)
+			code, out := run(t, "checks", "--fast-tree", "--scope-to-change", "--base", "HEAD^", "--head", "HEAD",
+				"--worktree", root, "--checks", checks, "--logs", scratch(t, "logs"))
+			if code != 0 {
+				t.Fatalf("checks exited %d: %s", code, out)
+			}
+			got := decodeVerdict(t, out).Payload.Checks
+			if len(got) != 1 || got[0].CheckID != "go-affected" || got[0].Result != "pass" {
+				t.Fatalf("want one passing go-affected check: %s", out)
+			}
+			if _, err := os.Stat(filepath.Join(root, "go-affected.ran")); err != nil {
+				t.Fatalf("custom command marker: %v", err)
+			}
+		})
+	}
+}
+
 func TestChecksScopeToChangedReads(t *testing.T) {
 	root := scratch(t, "changed-reads")
 	git := func(args ...string) {
@@ -704,49 +756,97 @@ func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
 	}
 }
 
+// A repository can name its own check go-affected without using tillr's Go module layout.
+func TestChecksScopeHonorsCustomGoAffectedReads(t *testing.T) {
+	root := scratch(t, "custom-go-affected")
+	git(t, root, "init", "-q")
+	const source = "internal/ghbroker/classify.go"
+	writeFile(t, root, "go.mod", "module example.org/affected\n\ngo 1.24\n")
+	writeFile(t, root, source, "package ghbroker\nconst Answer = 42\n")
+	git(t, root, "add", ".")
+	commitFixture(t, root, "base")
+
+	probe := func(name, id string, scoped, wantRun bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			checks := scratch(t, "checks")
+			writeFile(t, checks, "decl.json", `{
+  "id": "`+id+`",
+  "label": "Check changed Go packages",
+  "scope": "change",
+  "tier": "heavy",
+  "timeout_ms": 5000,
+  "reads": ["internal/", "cmd/"],
+  "remember": false,
+  "command": ["sh", "-c", "touch did-run; exit 1"]
+}`)
+			args := []string{"checks", "--fast-tree", "--base", "HEAD^", "--head", "HEAD",
+				"--worktree", root, "--checks", checks, "--logs", scratch(t, "logs")}
+			if scoped {
+				args = append(args, "--scope-to-change")
+			}
+			code, out := run(t, args...)
+			verdict := decodeVerdict(t, out).Payload
+			markerErr := os.Remove(filepath.Join(root, "did-run"))
+			if len(verdict.Checks) != 1 || verdict.Checks[0].CheckID != id {
+				t.Fatalf("want one result for %s: %s", id, out)
+			}
+			result := verdict.Checks[0].Result
+			if wantRun {
+				if code != 1 || verdict.Result != "fail" || result != "fail" || markerErr != nil {
+					t.Fatalf("want executed failure, got exit %d, verdict %q, check %q, marker: %v", code, verdict.Result, result, markerErr)
+				}
+			} else if code != 0 || verdict.Result != "pass" || result != "skipped: no changed path is read" || !os.IsNotExist(markerErr) {
+				t.Fatalf("want skipped check, got exit %d, verdict %q, check %q, marker: %v", code, verdict.Result, result, markerErr)
+			}
+		})
+	}
+
+	writeFile(t, root, "README.md", "# Example\n")
+	git(t, root, "add", "README.md")
+	commitFixture(t, root, "docs only")
+	probe("unread", "go-affected", true, false)
+
+	writeFile(t, root, source, "package ghbroker\nconst Answer = 41\n")
+	git(t, root, "add", source)
+	commitFixture(t, root, "change declared input")
+	probe("renamed", "repo-affected", true, true)
+	probe("unscoped", "go-affected", false, true)
+	probe("scoped", "go-affected", true, true)
+}
+
 func TestChecksScopeSkipsGoAffectedOnNonGoDiff(t *testing.T) {
 	root := scratch(t, "skip-go-affected-non-go")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	write := func(name, body string) {
-		t.Helper()
-		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git("init", "-q")
-	write("tools/tillr-sample/go.mod", "module github.com/mschulkind-oss/tillr-sample\n\ngo 1.24\n")
-	write("tools/tillr-sample/main.go", "package main\nfunc main() {}\n")
-	write("tools/tillr-sample/README.md", "# Sample\n")
-	write("docs/guide.md", "# Guide\n")
-	write("config/watched.json", `{"ok":true}`+"\n")
-	write("tools/gate/go-test-edges.json", `{
-  "github.com/mschulkind-oss/tillr-sample": {
+	git(t, root, "init", "-q")
+	writeFile(t, root, "tools/tillr-gate/go.mod", "module github.com/mschulkind-oss/tillr-gate\n\ngo 1.24\n")
+	writeFile(t, root, "tools/tillr-gate/main.go", "package main\nfunc main() {}\n")
+	writeFile(t, root, "tools/tillr-gate/README.md", "# Sample\n")
+	writeFile(t, root, "docs/guide.md", "# Guide\n")
+	writeFile(t, root, "config/watched.json", `{"ok":true}`+"\n")
+	writeFile(t, root, "tools/gate/go-test-edges.json", `{
+  "github.com/mschulkind-oss/tillr-gate": {
     "reads": [
       "config/watched.json"
     ]
   }
 }`)
-	write("checks/go-affected.json", `{
-  "id": "go-affected",
-  "label": "go-affected",
-  "scope": "change",
-  "tier": "heavy",
-  "timeout_ms": 5000,
-  "reads": ["tools/tillr-sample/", "tools/gate/", "docs/", "config/"],
-  "remember": false,
-  "command": ["sh", "-c", "touch go-affected.ran"]
-}`)
-	write("checks/fast-ok.json", `{
+
+	// Exercise the shipped argv so a wrapper change cannot silently disable
+	// scoped selection. Stub only the executable the wrapper calls.
+	decl, err := os.ReadFile(filepath.Join("..", "gate", "checks", "go-affected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "checks/go-affected.json", string(decl))
+	bin := scratch(t, "bin")
+	stub := `#!/bin/sh
+[ "$1" = go-affected ] || exit 1
+: > go-affected.ran
+`
+	if err := os.WriteFile(filepath.Join(bin, "tillr-gate"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "checks/fast-ok.json", `{
   "id": "fast-ok",
   "label": "fast-ok",
   "scope": "tree",
@@ -756,20 +856,22 @@ func TestChecksScopeSkipsGoAffectedOnNonGoDiff(t *testing.T) {
   "remember": false,
   "command": ["true"]
 }`)
-	git("add", ".")
-	git("commit", "-qm", "base")
+	git(t, root, "add", ".")
+	commitFixture(t, root, "base")
 
 	runCase := func(name, rel, content string, wantGoAffected bool) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			_ = os.Remove(filepath.Join(root, "go-affected.ran"))
-			write(rel, content)
-			git("commit", "-qam", name)
+			writeFile(t, root, rel, content)
+			git(t, root, "add", rel)
+			commitFixture(t, root, name)
 
 			var stderr bytes.Buffer
 			cmd := exec.Command(gateBinary(t), "checks", "--fast-tree", "--scope-to-change",
 				"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
 				"--checks", "checks", "--logs", scratch(t, "logs-"+name))
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			cmd.Stderr = &stderr
 			out, err := cmd.Output()
 			if err != nil {
@@ -802,9 +904,9 @@ func TestChecksScopeSkipsGoAffectedOnNonGoDiff(t *testing.T) {
 	}
 
 	runCase("docs-only", "docs/guide.md", "# Updated guide\n", false)
-	runCase("module-readme-only", "tools/tillr-sample/README.md", "# Updated sample\n", false)
+	runCase("module-readme-only", "tools/tillr-gate/README.md", "# Updated sample\n", false)
 	runCase("declared-edge-input", "config/watched.json", `{"ok":false}`+"\n", true)
-	runCase("go-source", "tools/tillr-sample/main.go", "package main\nfunc main() { _ = 1 }\n", true)
+	runCase("go-source", "tools/tillr-gate/main.go", "package main\nfunc main() { _ = 1 }\n", true)
 }
 
 func TestRepoScopedCheckDeclarationsAndFullRunFallback(t *testing.T) {
