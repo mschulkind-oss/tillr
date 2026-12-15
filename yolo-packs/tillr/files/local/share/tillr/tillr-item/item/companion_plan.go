@@ -44,6 +44,10 @@ type CheckPlanOptions struct {
 	FinishedIDs map[string]bool
 	// Index supplies a pre-read VantageIndex for validating question IDs of any prefix.
 	Index *vantage.VantageIndex
+	// LoadDocument, when set, supplies every document the check resolves by path (the parent
+	// design and each prose-wait target) in place of the working tree. ok is false when the
+	// document does not exist at relPath.
+	LoadDocument func(relPath string) (content string, ok bool, err error)
 }
 
 // companionTask is one valid task of a companion plan: the item it declares and the
@@ -768,7 +772,19 @@ func CheckCompanionPlanWithOptions(root, planPath string, opts CheckPlanOptions)
 	if err != nil {
 		return SyncReport{}, Usagef("reading companion plan %q: %v", planPath, err)
 	}
+	return checkCompanionPlanBytes(root, relPlan, planBytes, opts)
+}
 
+// CheckCompanionPlanContent validates one companion plan whose bytes are supplied by the caller,
+// such as a candidate's head commit. Its parent design and prose-wait targets resolve through
+// opts.LoadDocument when set, and against the working tree under root when it is nil.
+func CheckCompanionPlanContent(root, planPath string, planBytes []byte, opts CheckPlanOptions) (SyncReport, error) {
+	return checkCompanionPlanBytes(root, filepath.ToSlash(filepath.Clean(planPath)), planBytes, opts)
+}
+
+// checkCompanionPlanBytes validates a companion plan's bytes against its parent design and the
+// documents its check resolves by path.
+func checkCompanionPlanBytes(root, relPlan string, planBytes []byte, opts CheckPlanOptions) (SyncReport, error) {
 	report := SyncReport{
 		DryRun:    true,
 		Partial:   true,
@@ -785,14 +801,9 @@ func CheckCompanionPlanWithOptions(root, planPath string, opts CheckPlanOptions)
 		return finishReport(report), nil
 	}
 
-	byPath := map[string]SyncDocument{}
-	if docs, err := ReadSyncDocuments(root); err == nil {
-		for _, doc := range docs {
-			byPath[doc.Path] = doc
-		}
-	}
-	if parentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(parent))); err == nil {
-		byPath[parent] = SyncDocument{Path: parent, Content: parentBytes}
+	byPath, err := companionCheckDocuments(root, parent, planBytes, opts.LoadDocument)
+	if err != nil {
+		return SyncReport{}, err
 	}
 	planDoc := SyncDocument{Path: relPlan, Content: planBytes}
 	byPath[relPlan] = planDoc
@@ -821,4 +832,39 @@ func CheckCompanionPlanWithOptions(root, planPath string, opts CheckPlanOptions)
 		report.Findings = append(report.Findings, plan.findings...)
 	}
 	return finishReport(report), nil
+}
+
+// companionCheckDocuments gathers the documents a companion-plan check resolves by path. With load
+// nil, it reads the working tree under root. With load set, it asks load only for the parent design
+// and for each `<doc>#<anchor>` a wait in the plan names, so a document load does not return is
+// absent, never read from the working tree.
+func companionCheckDocuments(root, parent string, planBytes []byte, load func(relPath string) (string, bool, error)) (map[string]SyncDocument, error) {
+	byPath := map[string]SyncDocument{}
+	if load == nil {
+		if docs, err := ReadSyncDocuments(root); err == nil {
+			for _, doc := range docs {
+				byPath[doc.Path] = doc
+			}
+		}
+		if parentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(parent))); err == nil {
+			byPath[parent] = SyncDocument{Path: parent, Content: parentBytes}
+		}
+		return byPath, nil
+	}
+	paths := []string{parent}
+	for _, match := range waitRefToken.FindAllStringSubmatch(string(planBytes), -1) {
+		doc, _, _ := strings.Cut(match[1], "#")
+		paths = append(paths, doc)
+	}
+	for _, p := range paths {
+		p = filepath.ToSlash(filepath.Clean(p))
+		content, ok, err := load(p)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			byPath[p] = SyncDocument{Path: p, Content: []byte(content)}
+		}
+	}
+	return byPath, nil
 }

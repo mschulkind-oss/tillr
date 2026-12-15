@@ -20,6 +20,7 @@ ApplyFiledWithSource
 BlocksFrom
 CharterSyncErrorMetaKey
 CheckCompanionPlan
+CheckCompanionPlanContent
 CheckCompanionPlanWithOptions
 CheckDocumentSharing
 CheckJudge

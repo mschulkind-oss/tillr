@@ -55,8 +55,13 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 	}
 
 	var findings []string
+	loadHead := headDocumentLoader(ctx, worktree, headSHA, git)
 	for _, p := range plansToCheck {
-		report, err := item.CheckCompanionPlan(worktree, p)
+		planContent, err := readCandidateFile(ctx, worktree, headSHA, p, git)
+		if err != nil {
+			return "", err
+		}
+		report, err := item.CheckCompanionPlanContent(worktree, p, []byte(planContent), item.CheckPlanOptions{LoadDocument: loadHead})
 		if err != nil {
 			return "", err
 		}
@@ -69,6 +74,21 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 		}
 	}
 	return strings.Join(findings, "; "), nil
+}
+
+// headDocumentLoader reads documents from headSHA only. A path absent at headSHA is reported as
+// not found, never read from the checkout, so a deleted or stale working-tree copy cannot stand in.
+func headDocumentLoader(ctx context.Context, worktree, headSHA string, git GitRunner) func(string) (string, bool, error) {
+	return func(relPath string) (string, bool, error) {
+		if _, err := git(ctx, worktree, "cat-file", "-e", headSHA+":"+relPath); err != nil {
+			return "", false, nil
+		}
+		content, err := git(ctx, worktree, "show", headSHA+":"+relPath)
+		if err != nil {
+			return "", false, err
+		}
+		return content, true, nil
+	}
 }
 
 func shouldValidateCompanionPlan(ctx context.Context, worktree, baseSHA, headSHA, p string, git GitRunner) (bool, error) {

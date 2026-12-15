@@ -144,3 +144,121 @@ depends-on:
 		}
 	})
 }
+
+// TestValidateCompanionPlansReadsCandidateHead pins that the companion-plan check
+// validates the staged candidate's head blobs, not whatever the checker checkout
+// holds: a stale or reset worktree must neither hide an invalid head plan nor
+// refuse a valid one.
+func TestValidateCompanionPlansReadsCandidateHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const invalidPlan = `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Missing criteria
+- **After:** none
+- **Seat:** build
+`
+	const validPlan = `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Build example
+- **After:** none
+- **Seat:** build
+- **Criteria:**
+  - **c1:** Example builds.
+`
+	const proseWaitPlan = `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Build budget-dependent part
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** ` + "`docs/design/other.md#budget` (\"What budget do we use?\")" + `
+- **Criteria:**
+  - **c1:** Budget is applied.
+`
+	t.Run("stale checkout without the head plan still refuses invalid head plan", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		base := commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		head := commitFile(t, dir, "docs/design/example-plan.md", invalidPlan)
+		if _, err := testGitRunner(ctx, dir, "reset", "-q", "--hard", base); err != nil {
+			t.Fatalf("git reset: %v", err)
+		}
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if !strings.Contains(got, "plan-task-invalid") {
+			t.Fatalf("got = %q, want plan-task-invalid from the head blob", got)
+		}
+	})
+	t.Run("stale checkout holding an invalid plan does not refuse valid head plan", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		base := commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		head := commitFile(t, dir, "docs/design/example-plan.md", validPlan)
+		if _, err := testGitRunner(ctx, dir, "checkout", "-q", "-b", "stale", base); err != nil {
+			t.Fatalf("git checkout: %v", err)
+		}
+		commitFile(t, dir, "docs/design/example-plan.md", invalidPlan)
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("got = %q, want empty: the valid head plan must be checked, not the stale checkout", got)
+		}
+	})
+	t.Run("prose wait on a heading added at head is accepted when the checkout lacks it", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		base := commitFile(t, dir, "docs/design/other.md", "# Other\n")
+		commitFile(t, dir, "docs/design/other.md", "# Other\n\n## Budget\n\nWhat budget do we use?\n")
+		head := commitFile(t, dir, "docs/design/example-plan.md", proseWaitPlan)
+		if _, err := testGitRunner(ctx, dir, "reset", "-q", "--hard", base); err != nil {
+			t.Fatalf("git reset: %v", err)
+		}
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("got = %q, want empty: the wait's heading exists at head", got)
+		}
+	})
+	t.Run("prose wait on a heading removed at head is refused when the checkout still holds it", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		base := commitFile(t, dir, "docs/design/other.md", "# Other\n\n## Budget\n\nWhat budget do we use?\n")
+		commitFile(t, dir, "docs/design/other.md", "# Other\n")
+		head := commitFile(t, dir, "docs/design/example-plan.md", proseWaitPlan)
+		if _, err := testGitRunner(ctx, dir, "reset", "-q", "--hard", base); err != nil {
+			t.Fatalf("git reset: %v", err)
+		}
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if !strings.Contains(got, "has no heading with the anchor") {
+			t.Fatalf("got = %q, want refusal: the wait's heading is absent at head", got)
+		}
+	})
+}
