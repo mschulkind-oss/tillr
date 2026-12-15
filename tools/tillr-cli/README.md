@@ -49,13 +49,14 @@ skill is [`docs/reference/tillr-distribution.md`](../../docs/reference/tillr-dis
 
 ## Standalone invocation
 
-Apart from `notify` and `doctor`, nothing built from this module does work on its own, so an external
-caller uses it only as spelling. These two lines are the same program:
+Apart from the built-in `notify`, `doctor`, and `scout` commands, nothing built from this module does work on its own, so an external caller uses it only as spelling. These two lines are the same program:
 
 ```sh
 tillr gate plan
 tillr-gate plan
 ```
+
+`tillr scout [--policy <file>] [--store <file>] [--format markdown|json] [--out <path>] [--count N] <question>` runs independent read-only scouts through the policy's configured `scout` seat. The standalone run records carry reported token and cost usage. With no existing store, accounting is ephemeral; scout runs create no queue item and do not mutate Git. `tillr run scout` is an alias for the same command.
 
 ## What it refuses
 

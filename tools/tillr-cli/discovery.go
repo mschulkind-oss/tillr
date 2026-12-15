@@ -28,6 +28,7 @@ func tillrSchema() discovery.Schema {
 			{Name: "doctor", Group: "Nouns", Short: "Run tillr-doctor (or the built-in doctor)", Usage: "tillr doctor [args...]", Example: "tillr doctor --help"},
 			{Name: "operator", Group: "Nouns", Short: "Run tillr-operator (or the built-in operator)", Usage: "tillr operator [args...]", Example: "tillr operator --help"},
 			{Name: "policy", Group: "Nouns", Short: "Run tillr-policy (or the built-in policy)", Usage: "tillr policy [args...]", Example: "tillr policy --help"},
+			{Name: "scout", Group: "Nouns", Short: "Run read-only ad-hoc scouts on the scout seat", Usage: "tillr scout [args...]", Example: "tillr scout --help"},
 		},
 	}
 }
