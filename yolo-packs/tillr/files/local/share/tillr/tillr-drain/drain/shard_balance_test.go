@@ -389,9 +389,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 	}
 
 	// 2. With the failure cleared, clean_checkout has bin/ and yolo-packs/ and strips TILLR_SQLITE_TRACE, so the test step passes.
-	if err := os.Unsetenv("FAIL_IN_ROLL"); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("FAIL_IN_ROLL", "0")
 	// Stub loop --check by making tillr-drain accept loop --check and exit 0.
 	writeFixture("tools/tillr-drain/main.go", "package main\nfunc main() {}\n", 0o644)
 	writeFixture("tools/tillr-view/web/dist/index.html", "<!doctype html>\n", 0o644)

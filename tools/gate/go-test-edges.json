@@ -1035,6 +1035,9 @@
       "github.com/mschulkind-oss/tillr-drain/drain": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
+      "github.com/mschulkind-oss/tillr-drain/internal/dst": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -132,24 +131,19 @@ func (b *blocked) Step(ctx context.Context, _ Action) (Observation, error) {
 	return Observation{}, ctx.Err()
 }
 func TestReplayAbortAtBarrier(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	b := &blocked{reached: make(chan struct{})}
-	done := make(chan Result, 1)
-	go func() { done <- Replay(ctx, fixedCase(), b, enabled, leaseCheck) }()
-	select {
-	case <-b.reached:
-		cancel()
-	case <-ctx.Done():
-		t.Fatal("barrier not reached")
-	}
-	select {
-	case got := <-done:
-		if got.Outcome != "driver" || got.Turn != 1 || got.Reason != context.Canceled.Error() {
-			t.Fatalf("abort: %+v", got)
+	go func() {
+		select {
+		case <-b.reached:
+			cancel()
+		case <-ctx.Done():
 		}
-	case <-time.After(time.Minute):
-		t.Fatal("driver did not join")
+	}()
+	got := Replay(ctx, fixedCase(), b, enabled, leaseCheck)
+	if got.Outcome != "driver" || got.Turn != 1 || got.Reason != context.Canceled.Error() {
+		t.Fatalf("abort: %+v", got)
 	}
 }
 
