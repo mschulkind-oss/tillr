@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -400,7 +401,12 @@ func TestTrunkRewrittenPreStageHoldPreventsStagingAndDeduplicatesEvents(t *testi
 		return err
 	})
 
-	// Run multiple passes while trunk is rewritten.
+	// A document refresh between the rewrite hold and idle capture needs one
+	// more plan, not another staging attempt or duplicate hold.
+	var planCalls atomic.Int64
+	planDefinitionCalls.Store(&planCalls)
+	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
+	l.cfg.Report = &changeOnIdleReport{done: make(chan struct{}), change: func() { l.actors.DocsGen.Add(1) }}
 	var result LoopResult
 	for i := 0; i < 3; i++ {
 		if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
@@ -408,6 +414,9 @@ func TestTrunkRewrittenPreStageHoldPreventsStagingAndDeduplicatesEvents(t *testi
 		}
 	}
 
+	if got := planCalls.Load(); got != 2 {
+		t.Fatalf("initial plan, replan after document refresh, then idle: got %d plans, want 2", got)
+	}
 	// Pre-stage check: zero worktrees staged and zero workers dispatched.
 	if stager.calls != 0 || result.Dispatched != 0 {
 		t.Fatalf("pre-stage trunk-rewritten did not prevent staging: stageCalls=%d dispatched=%d", stager.calls, result.Dispatched)

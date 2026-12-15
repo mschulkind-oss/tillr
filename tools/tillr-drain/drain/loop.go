@@ -674,11 +674,12 @@ type Loop struct {
 	beforeSessionOpen func(create bool)
 	// idleWait.detail retains all holds, not just the five printed examples, so
 	// a changed reason outside the summary still reports a changed queue.
-	// idleWait.planRows is the idle fingerprint's item, lane and run rows as the
-	// latest full plan read them, guarded by mu.
+	// planRows and planDocsGen identify the store rows and document generation
+	// of the latest full plan, guarded by mu.
 	idleWait struct {
 		detail              string
 		planRows            *idleStoreRows
+		planDocsGen         int64
 		nextExpiry          time.Time
 		active              atomic.Bool
 		snapMu              sync.RWMutex
@@ -1762,7 +1763,13 @@ func (l *Loop) refreshIndexSync(ctx context.Context, tip string) {
 		return
 	}
 	defer l.actors.EndIndexRefresh()
-	l.readAndSaveIndex(ctx, tip)
+	// A retry can resolve questions-unknown without a store event or a
+	// prerequisite change. Invalidate idle only when the first index arrives.
+	_, hadIndex := l.actors.LastGoodIndex()
+	if l.readAndSaveIndex(ctx, tip) && !hadIndex {
+		l.actors.DocsGen.Add(1)
+		l.signalPassWake()
+	}
 }
 
 func (l *Loop) readAndSaveIndex(ctx context.Context, tip string) bool {

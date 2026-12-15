@@ -1219,6 +1219,9 @@ func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.T
 }
 
 func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
+	// Sample before reading either cached document prerequisites or questions.
+	// A refresh during planning must invalidate even a newly captured idle state.
+	docsGen := l.actors.DocsGen.Load()
 	var works map[string]*pendingWork
 	var earlyReturn bool
 	var tick Pass
@@ -1384,7 +1387,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	tick.ObserveQueue = func(r *store.Reader, waits map[string]item.WaitingOn) error {
 		plannedWaits = waits
 		if onlyItem == "" {
-			return l.recordPlanStoreRows(r)
+			return l.recordPlanStoreRows(r, docsGen)
 		}
 		return nil
 	}

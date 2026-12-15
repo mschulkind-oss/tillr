@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 func TestDefaultWaitReportsFiveHoldsOnceAcrossTenIdlePasses(t *testing.T) {
@@ -304,10 +305,8 @@ func TestIdleLoopRunDoesNotReplanUntilChange(t *testing.T) {
 	}
 }
 
-// changeOnIdleReport makes a store change synchronously from inside the loop's
-// "waiting for a trigger" report. The report is written after the pass's plan
-// read and before the loop records what it is idle on, so the change lands in
-// exactly the window a descheduled loop goroutine opens on a slow machine.
+// changeOnIdleReport changes an input synchronously from inside an idle report.
+// The report follows the plan read and precedes the idle snapshot.
 type changeOnIdleReport struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
@@ -320,7 +319,7 @@ func (s *changeOnIdleReport) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, err := s.buf.Write(p)
-	if strings.Contains(s.buf.String(), "waiting for a trigger") {
+	if strings.Contains(s.buf.String(), "waiting for a trigger") || strings.Contains(s.buf.String(), "waiting for trunk or store change") {
 		s.once.Do(func() {
 			s.change()
 			close(s.done)
@@ -451,6 +450,79 @@ func TestIdleLoopWithHeldItemsRunsRollingCheckOnIntervalAndTrunkMove(t *testing.
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "new tip while idle")
 	pass(4, 4)
 	pass(4, 4)
+}
+
+func TestIdleReplansWhenInitialQuestionIndexArrives(t *testing.T) {
+	for _, when := range []string{"before capture", "after capture"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.ExitWhenDrained = false
+			l.cfg.NoNotify = true
+			l.cfg.StorePollInterval = time.Millisecond
+			var stagedBase string
+			l.cfg.Stage = stagerFunc(func(_ context.Context, spec StageSpec) error {
+				stagedBase = spec.BaseSHA
+				return nil
+			})
+			writeForkFile(t, filepath.Join(f.root, "plan.md"), "# Plan\n")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET design_doc = 'plan.md'`)
+				return err
+			})
+			var result LoopResult
+			if _, err := l.refreshDocuments(ctx, &result); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.refreshTrunkCache(ctx, l.syncedTrunkSHA()); err != nil {
+				t.Fatal(err)
+			}
+			l.actors.Active.Store(true)
+			defer l.actors.Active.Store(false)
+			at := l.cfg.Now()
+			if !l.actors.BeginIndexRefresh(at) {
+				t.Fatal("initial question index refresh already running")
+			}
+
+			// Prepare the index outside the report callback: a refresh error there
+			// would try to report again while the loop holds its report lock.
+			idx := vantage.ParseIndex([]byte(`{"index":{"documents":[{"path":"plan.md","questions":[]}]}}`), "fixture")
+			snapshot := bgactors.IndexSnapshot{Questions: vantage.Preloaded(f.root, idx), TrunkSHA: result.SyncedSHA, ReadAt: at}
+			publish := func() {
+				l.actors.SetLastGoodIndex(snapshot)
+				l.actors.EndIndexRefresh()
+				l.actors.DocsGen.Add(1)
+			}
+			report := &changeOnIdleReport{done: make(chan struct{}), change: func() {
+				if when == "before capture" {
+					publish()
+				}
+			}}
+			l.cfg.Report = report
+			pass := func() {
+				t.Helper()
+				if stop, err := l.pass(ctx, &result); stop != "" || err != nil {
+					t.Fatalf("pass: %s / %v", stop, err)
+				}
+			}
+			pass()
+			if !strings.Contains(report.buf.String(), ReasonQuestionsUnknown) || result.Dispatched != 0 {
+				t.Fatalf("expected questions-unknown during initial refresh: %s", report.buf.String())
+			}
+			if when == "after capture" {
+				if !l.idleUnchanged(ctx, at) {
+					t.Fatal("unchanged refresh should stay idle")
+				}
+				publish()
+			}
+			// No notification, store edit or ref change to force the next pass.
+			pass()
+			drainOwned(t, l, &result)
+			if result.Dispatched != 1 || stagedBase != result.SyncedSHA || result.SyncedSHA != runGit(t, f.root, "rev-parse", TrunkRef) {
+				t.Fatalf("expected one dispatch at synced tip after index publication: staged %q, result %+v\n%s", stagedBase, result, report.buf.String())
+			}
+		})
+	}
 }
 
 func TestIdleCaptureRejectsTrunkMoveSinceDocumentSync(t *testing.T) {

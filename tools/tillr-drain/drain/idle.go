@@ -27,7 +27,7 @@ type idleStateCount struct {
 // planDefinition scans so its own reads leave WAL checkpoints a reader-free
 // moment.
 type idlePlanState struct {
-	eventSeq      int64
+	eventSeq      int64 // guarded by idleWait.snapMu once shared with fallback actors
 	itemStates    []idleStateCount
 	leasedLanes   int
 	runCount      int
@@ -160,13 +160,14 @@ func readIdleStoreRows(r *store.Reader) (idleStoreRows, error) {
 // recordPlanStoreRows keeps the idle rows read in the plan's own snapshot, so
 // captureIdleState can tell a change made after the plan read from the state
 // the plan answered.
-func (l *Loop) recordPlanStoreRows(r *store.Reader) error {
+func (l *Loop) recordPlanStoreRows(r *store.Reader, docsGen int64) error {
 	rows, err := readIdleStoreRows(r)
 	if err != nil {
 		return err
 	}
 	l.mu.Lock()
 	l.idleWait.planRows = &rows
+	l.idleWait.planDocsGen = docsGen
 	l.mu.Unlock()
 	return nil
 }
@@ -356,10 +357,11 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	// the next pass plan the changed store. With no plan read recorded there is
 	// nothing to compare, and the record is taken as read.
 	l.mu.Lock()
-	planned := l.idleWait.planRows
+	planned, planDocsGen := l.idleWait.planRows, l.idleWait.planDocsGen
 	l.mu.Unlock()
 	current := idleStoreRows{states: states, leasedLanes: leasedLanes, runCount: runCount, maxFinishedAt: maxFinishedAt}
-	if planned != nil && !planned.equal(current) {
+	docsGen := l.actors.DocsGen.Load()
+	if planned != nil && (planDocsGen != docsGen || !planned.equal(current)) {
 		return nil
 	}
 	if !l.actorsActive() && hasDesignDocs {
@@ -419,7 +421,7 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		maxFinishedAt: maxFinishedAt,
 		trunkSHA:      trunkSHA,
 		greenSHA:      greenSHA,
-		docsGen:       l.actors.DocsGen.Load(),
+		docsGen:       docsGen,
 		lanes:         slices.Clone(l.lanes()),
 		policy:        l.currentPolicy(),
 		held:          l.heldReasonsSnapshot(),
@@ -458,7 +460,10 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	if trunkSHA, greenSHA, ok := l.readIdleRefs(ctx); !ok || trunkSHA != idle.trunkSHA || greenSHA != idle.greenSHA {
 		return false
 	}
-	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, idle.eventSeq)
+	l.idleWait.snapMu.RLock()
+	eventSeq := idle.eventSeq
+	l.idleWait.snapMu.RUnlock()
+	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
 	if err != nil || nonTelemetry {
 		return false
 	}
@@ -468,13 +473,20 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	if !slices.Equal(states, idle.itemStates) {
 		return false
 	}
-	idle.eventSeq = latestSeq
-	l.idleWait.snapMu.Lock()
-	if l.idleWait.snap == idle {
-		l.idleWait.snap.eventSeq = latestSeq
+	if latestSeq > eventSeq {
+		l.advanceIdleEventSeq(idle, latestSeq)
 	}
-	l.idleWait.snapMu.Unlock()
 	return true
+}
+
+// A slower fingerprint read must not rewind another reader's progress or
+// advance a replacement snapshot past events it has not checked.
+func (l *Loop) advanceIdleEventSeq(snap *idlePlanState, latestSeq int64) {
+	l.idleWait.snapMu.Lock()
+	defer l.idleWait.snapMu.Unlock()
+	if l.idleWait.snap == snap && latestSeq > snap.eventSeq {
+		snap.eventSeq = latestSeq
+	}
 }
 
 func (l *Loop) setIdleState(state *idlePlanState) {
@@ -535,11 +547,7 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 		return false
 	}
 	if latestSeq > eventSeq {
-		l.idleWait.snapMu.Lock()
-		if l.idleWait.snap == snap && latestSeq > l.idleWait.snap.eventSeq {
-			l.idleWait.snap.eventSeq = latestSeq
-		}
-		l.idleWait.snapMu.Unlock()
+		l.advanceIdleEventSeq(snap, latestSeq)
 	}
 	return true
 }
