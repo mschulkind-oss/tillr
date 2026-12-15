@@ -113,7 +113,8 @@ type pairPayload struct {
 		CostUSD *float64 `json:"cost_usd"`
 	}
 	PID                                   int
-	Cause                                 string
+	Cause, Detail                         string
+	Criterion                             string `json:"criterion_id"`
 	Attempt                               int
 	Exit                                  *int   `json:"exit_code"`
 	By                                    string `json:"lifecycle_by"`
@@ -130,6 +131,7 @@ type pairReceipt struct {
 }
 
 type pairEvent struct {
+	Seq      int
 	Kind     string
 	ObjectID string `json:"object_id"`
 	Payload  pairPayload

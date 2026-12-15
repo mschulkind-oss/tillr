@@ -65,7 +65,7 @@ func main() {
 			}
 		}
 		write(filepath.Join(out, "execution.json"), r)
-		if r.Item != "pair-missing" || node != "right" {
+		if node != "right" || (r.Item != "pair-missing" && r.Item != "pair-partial") {
 			write(filepath.Join(out, "receipt.json"), r)
 		}
 		if fail {
@@ -96,6 +96,9 @@ func tillr(args ...string) []byte {
 // reading either arm, so earlier attempts cannot supply missing evidence.
 func selectReceipts(store, item, run, dir string) (receipts []receipt, duplicates int, conflict bool) {
 	export := filepath.Join(dir, "events.json")
+	if item == "pair-partial" {
+		export = filepath.Join(dir, run+"-events.json")
+	}
 	tillr("store", "events", "--store", store, "--since", "0", "--output", export)
 	raw, err := os.ReadFile(export)
 	check(err)
@@ -185,7 +188,15 @@ func complete() {
 	check(os.MkdirAll(dir, 0700))
 	receipts, duplicates, conflict := selectReceipts(store, item, run, dir)
 	state, verdict, reason := "inconclusive", "not-done", "Missing or mismatched receipt"
-	if conflict {
+	evidence := "doc:.tillr/" + item + "/decision.json"
+	if item == "pair-partial" {
+		if conflict || len(receipts) != 1 || receipts[0].Node != "left" {
+			log.Fatal("expected only a left receipt")
+		}
+		reason = "Missing right receipt"
+		evidence = "doc:.tillr/" + item + "/evidence-manifest.json"
+		publishPartial(dir, store, run, receipts[0])
+	} else if conflict {
 		reason = "Conflicting receipt"
 	} else if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
 		state, verdict, reason = "compared", "done", "Both sums agree"
@@ -195,9 +206,9 @@ func complete() {
 			write(filepath.Join(dir, "comparison.json"), receipts)
 		}
 	}
-
-	evidence := "doc:.tillr/" + item + "/decision.json"
-	write(filepath.Join(dir, "decision.json"), map[string]any{"state": state, "receipts": receipts, "duplicates": duplicates})
+	if item != "pair-partial" {
+		write(filepath.Join(dir, "decision.json"), map[string]any{"state": state, "receipts": receipts, "duplicates": duplicates})
+	}
 	var shown struct {
 		Payload struct{ Criteria []struct{ Text string } }
 	}
@@ -223,20 +234,7 @@ func complete() {
 func publish(dir, root, run string, receipts []receipt) {
 	data, err := json.Marshal(receipts)
 	check(err)
-	tmp, err := os.CreateTemp(dir, "pending-*")
-	check(err)
-	_, err = tmp.Write(data)
-	check(err)
-	check(tmp.Close())
-	target := filepath.Join(dir, "comparison.json")
-	err = os.Link(tmp.Name(), target)
-	check(os.Remove(tmp.Name()))
-	if os.IsExist(err) {
-		existing, err := os.ReadFile(target)
-		check(err)
-		if !bytes.Equal(existing, data) {
-			log.Fatal("conflicting comparison")
-		}
+	if !linkOrMatch(dir, "comparison.json", data) {
 		matches, err := os.OpenFile(filepath.Join(dir, "matched"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		check(err)
 		_, err = fmt.Fprintln(matches, run)
@@ -244,7 +242,6 @@ func publish(dir, root, run string, receipts []receipt) {
 		check(matches.Close())
 		return
 	}
-	check(err)
 
 	// Only the creator pauses, before decision, verdict or hook response.
 	addr, err := os.ReadFile(filepath.Join(root, "publication-socket"))
@@ -260,4 +257,46 @@ func publish(dir, root, run string, receipts []receipt) {
 	}
 	check(conn.Close())
 	os.Exit(73)
+}
+
+// linkOrMatch returns false for an identical file and refuses replacement.
+func linkOrMatch(dir, name string, data []byte) bool {
+	tmp, err := os.CreateTemp(dir, "pending-*")
+	check(err)
+	_, err = tmp.Write(data)
+	check(err)
+	check(tmp.Close())
+	target := filepath.Join(dir, name)
+	err = os.Link(tmp.Name(), target)
+	check(os.Remove(tmp.Name()))
+	if os.IsExist(err) {
+		existing, err := os.ReadFile(target)
+		check(err)
+		if !bytes.Equal(existing, data) {
+			log.Fatal("conflicting " + name)
+		}
+		return false
+	}
+	check(err)
+	return true
+}
+
+// The report describes immutable inputs, not runs. Only the manifest names
+// the current attempt's evidence. These files are deliberately visible apart.
+func publishPartial(dir, store, right string, left receipt) {
+	raw, err := json.Marshal(map[string]any{"left": inputs["left"], "right": inputs["right"], "omit": "right"})
+	check(err)
+	caseID := fmt.Sprintf("%s:pair@v1:%x", left.Item, sha256.Sum256(raw))
+	report := []byte(fmt.Sprintf("# %s\n\nLeft: %d + %d = %d. Right: missing receipt.\n\nc1: inconclusive (not-done).\n", caseID, left.Values[0], left.Values[1], left.Sum))
+	if linkOrMatch(dir, "report.md", report) {
+		os.Exit(73)
+	}
+	receiptBytes, err := os.ReadFile(filepath.Join(filepath.Dir(store), "loop", left.Run, "artifacts", "receipt.json"))
+	check(err)
+	write(filepath.Join(dir, "evidence-manifest.json"), map[string]any{
+		"case": caseID, "report_sha256": fmt.Sprintf("%x", sha256.Sum256(report)),
+		"runs":     map[string]string{"left": left.Run, "right": right},
+		"receipts": map[string]string{"left": fmt.Sprintf("%x", sha256.Sum256(receiptBytes))},
+		"missing":  []string{"right"}, "criterion": "c1", "verdict": "not-done", "state": "inconclusive",
+	})
 }
