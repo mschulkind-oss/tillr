@@ -108,6 +108,52 @@ func TestListItemsEmptyStore(t *testing.T) {
 	}
 }
 
+func TestPositionalItemIDShowAndConflict(t *testing.T) {
+	db := filepath.Join(scratch(t, "positional-show"), "board.sqlite3")
+	seed, err := store.InitFixture(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := apply(t, db, envelope(t, "item.record", "item-pos", base("item-pos", "positional title"))); code != 0 {
+		t.Fatalf("apply: %d %s", code, out)
+	}
+	if code, out := run(t, "show", "--store", db, "item-pos"); code != 0 || !strings.Contains(string(out), `"item_id":"item-pos"`) {
+		t.Fatalf("positional show: %d %s", code, out)
+	}
+	if code, _ := run(t, "show", "--store", db, "--item", "item-pos", "item-other"); code != 2 {
+		t.Fatalf("conflicting show ids exit=%d, want 2", code)
+	}
+	if code, _ := run(t, "show", "--store", db, "item-pos", "item-other"); code != 2 {
+		t.Fatalf("two positional ids exit=%d, want 2", code)
+	}
+}
+
+func TestLifecyclePositionalAndReasonWhy(t *testing.T) {
+	db := filepath.Join(scratch(t, "positional-lifecycle"), "board.sqlite3")
+	seed, err := store.InitFixture(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := apply(t, db, envelope(t, "item.record", "item-life", base("item-life", "lifecycle title"))); code != 0 {
+		t.Fatalf("apply: %d %s", code, out)
+	}
+	if code, out := run(t, "close", "item-life", "--store", db, "--why", "no longer needed", "--by", "owner", "--now", "2026-12-15T00:00:00Z"); code != 0 {
+		t.Fatalf("positional close --why: %d %s", code, out)
+	}
+	if code, _ := run(t, "reopen", "--store", db, "--item", "item-life", "item-other", "--reason", "work returns", "--by", "owner"); code != 2 {
+		t.Fatalf("conflicting lifecycle ids exit=%d, want 2", code)
+	}
+	if code, _ := run(t, "close", "item-life", "--store", db, "--reason", "a", "--why", "b", "--by", "owner"); code != 2 {
+		t.Fatalf("conflicting reason flags exit=%d, want 2", code)
+	}
+}
+
 func TestListItemsUsageAndMissingStore(t *testing.T) {
 	for _, args := range [][]string{{"list"}, {"list", "--store", "unused", "extra"}, {"list", "--unknown"}} {
 		if code, out := run(t, args...); code != 2 || len(out) != 0 {
@@ -120,6 +166,39 @@ func TestListItemsUsageAndMissingStore(t *testing.T) {
 	}
 	if code, out := run(t, "list", "--help"); code != 0 || len(out) == 0 {
 		t.Fatalf("help exited %d: %s", code, out)
+	}
+}
+
+func TestListItemsExplicitJSONAndAll(t *testing.T) {
+	db := filepath.Join(scratch(t, "list-json-all"), "board.sqlite3")
+	seed, err := store.InitFixture(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := apply(t, db, envelope(t, "item.record", "item-a", base("item-a", "title item-a"))); code != 0 {
+		t.Fatalf("apply: %d %s", code, out)
+	}
+	if code, out := run(t, "list", "--store", db, "--json", "--all"); code != 0 {
+		t.Fatalf("list --json --all: %d %s", code, out)
+	} else {
+		var got struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(out, &got); err != nil || got.Kind != "item.list" {
+			t.Fatalf("list record: %v %s", err, out)
+		}
+	}
+	for _, args := range [][]string{
+		{"list", "--store", db, "--table", "--json"},
+		{"list", "--store", db, "--all", "--state", "closed"},
+		{"list", "--store", db, "extra"},
+	} {
+		if code, _ := run(t, args...); code != 2 {
+			t.Fatalf("negative usage %v: exit=%d, want 2", args, code)
+		}
 	}
 }
 

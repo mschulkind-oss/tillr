@@ -176,6 +176,7 @@ run-required
 schedule-authority
 scope-ref-required
 self-judging
+shared-path-invalid
 sibling-gap-self
 sibling-gap-unknown
 sibling-gaps-not-part

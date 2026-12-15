@@ -50,6 +50,25 @@ refuses and is never created. An unreadable, empty, refused, or incomplete index
 invalid item block, or path-derived id collision refuses before any report is
 printed. Run `tillr-item reconcile --help` for the optional index-command override.
 
+## Naming the item
+
+The single-item faces (`show`, `close`, `reopen`, `rank`, `schedule`, `dep`, `state`,
+`supersede`, `place`, `class`, `wait-question`, `wait-condition`) take the item as
+`--item <id>` (`--id` for `class`), or as one positional `[<id>]` before or after the
+flags. `wait-condition` takes one or more items, so its positional ids are a list.
+Giving two positional ids, giving conflicting ids, or an empty id exits 2. `answer-condition`
+names a condition, not an item, so it takes no item id.
+
+Faces that take a reason accept `--reason` or its alias `--why`. Setting both to different
+text exits 2. The `reason`/`why` flags on `state`, `close`, `reopen`, `supersede`, `place`,
+`class`, `wait-question`, `wait-condition`, and `answer-condition` share that rule.
+
+```sh
+tillr-item show item-example --store /path/to/state.db
+tillr-item close item-example --store /path/to/state.db --reason "no longer needed" --by owner
+tillr-item rank --store /path/to/state.db --rank m1 item-example
+```
+
 ## Moving an item in the order
 
 `place` moves one item first, last, before another item, or after another item.

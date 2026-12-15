@@ -31,6 +31,58 @@ import (
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
+// parseItemArgs parses a single-item face's arguments, which may carry one <id> before or
+// after its flags, and returns the id the face acts on. flagIDs point at the face's id flags
+// (--item, or --id and its alias), read after parsing: an empty one is absent, and any set
+// one must agree with the positional id. A second positional id, an empty positional id, or
+// a positional id that conflicts with a flag id is a usage error.
+func parseItemArgs(fs *flag.FlagSet, args []string, flagIDs ...*string) (string, error) {
+	var positional []string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
+	if err := parseFlagsAllowPositional(fs, args); err != nil {
+		return "", err
+	}
+	for i := 0; i < fs.NArg(); i++ {
+		positional = append(positional, fs.Arg(i))
+	}
+	if len(positional) > 1 {
+		return "", item.Usagef("takes one positional <id>, before or after the flags, not %d", len(positional))
+	}
+	resolved := ""
+	if len(positional) == 1 {
+		resolved = strings.TrimSpace(positional[0])
+		if resolved == "" {
+			return "", item.Usagef("the positional <id> is empty")
+		}
+	}
+	for _, flagIDFlag := range flagIDs {
+		flagID := strings.TrimSpace(*flagIDFlag)
+		switch {
+		case flagID == "":
+		case resolved == "":
+			resolved = flagID
+		case flagID != resolved:
+			return "", item.Usagef("takes one item id: %q and %q disagree", resolved, flagID)
+		}
+	}
+	return resolved, nil
+}
+
+// mergeReasonAlias folds a --reason/--why alias into its canonical flag value. Both set with
+// different text is a usage error; identical text, or one set, is accepted.
+func mergeReasonAlias(face string, canonical, alias *string) error {
+	if *canonical != "" && *alias != "" && *canonical != *alias {
+		return item.Usagef("%s takes --reason or --why, not both with different text", face)
+	}
+	if *alias != "" {
+		*canonical = *alias
+	}
+	return nil
+}
+
 // Run dispatches one face and prints the record it produced. A face returns its record
 // and its exit code together, so the exit is fixed where the outcome is known rather
 // than reconstructed here.
@@ -204,13 +256,15 @@ func resolveApplyRoot(explicitRoot, storePath string) string {
 func rankFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("rank")
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item whose priority changes")
+	id := fs.String("item", "", "the item whose priority changes (or positional <id>)")
 	rank := fs.String("rank", "", "the lexical priority token; empty clears priority")
 	before := fs.String("before", "", "place this item immediately before <item> (anchors if <item> is roadmap-backed)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
+	*id = resolvedID
 	hasRank := false
 	hasBefore := false
 	fs.Visit(func(f *flag.Flag) {
@@ -222,7 +276,7 @@ func rankFace(args []string) (record.Envelope, int) {
 		}
 	})
 	if *path == "" || *id == "" || (!hasRank && !hasBefore) {
-		return record.Envelope{}, fail(item.Usagef("rank needs --store <path>, --item <id> and either --rank <token> (empty clears priority) or --before <item>"))
+		return record.Envelope{}, fail(item.Usagef("rank needs --store <path>, --item <id> (or positional <id>) and either --rank <token> (empty clears priority) or --before <item>"))
 	}
 	if hasRank && hasBefore {
 		return record.Envelope{}, fail(item.Usagef("rank accepts --rank or --before, not both"))
@@ -250,14 +304,16 @@ func rankFace(args []string) (record.Envelope, int) {
 func scheduleFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("schedule")
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item whose schedule changes")
+	id := fs.String("item", "", "the item whose schedule changes (or positional <id>)")
 	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or +duration), or empty to clear")
 	every := fs.String("every", "", "recurrence interval (e.g. 7d, 36h), or empty to clear")
 	by := fs.String("by", "", "the actor authorizing the schedule change (owner or whale)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
+	*id = resolvedID
 	var hasDue, hasEvery bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -268,7 +324,7 @@ func scheduleFace(args []string) (record.Envelope, int) {
 		}
 	})
 	if *path == "" || *id == "" || (!hasDue && !hasEvery) {
-		return record.Envelope{}, fail(item.Usagef("schedule needs --store <path>, --item <id>, and at least one of --due <when>|\"\" or --every <duration>|\"\""))
+		return record.Envelope{}, fail(item.Usagef("schedule needs --store <path>, --item <id> (or positional <id>), and at least one of --due <when>|\"\" or --every <duration>|\"\""))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -306,7 +362,7 @@ func scheduleFace(args []string) (record.Envelope, int) {
 func depFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("dep")
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item whose dependencies change")
+	id := fs.String("item", "", "the item whose dependencies change (or positional <id>)")
 	var add, remove []string
 	fs.Func("add", "an item id to add to blocked_by; repeat for each", func(v string) error {
 		add = append(add, v)
@@ -318,11 +374,13 @@ func depFace(args []string) (record.Envelope, int) {
 	})
 	by := fs.String("by", "", "actor linking the waiters (e.g. mechanic); with --add records added_by on an item.dep event")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
+	*id = resolvedID
 	if *path == "" || *id == "" || (len(add) == 0 && len(remove) == 0) {
-		return record.Envelope{}, fail(item.Usagef("dep needs --store <path>, --item <id>, and at least one --add <id> or --remove <id>"))
+		return record.Envelope{}, fail(item.Usagef("dep needs --store <path>, --item <id> (or positional <id>), and at least one --add <id> or --remove <id>"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -521,6 +579,8 @@ func listFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("list")
 	path := fs.String("store", "", "the store to read")
 	table := fs.Bool("table", false, "print a readable table instead of an item.list record")
+	jsonOutput := fs.Bool("json", false, "print the item.list record (default; accepted for scripts)")
+	allItems := fs.Bool("all", false, "include every state (clear --state filters)")
 	var states, kinds []string
 	fs.Func("state", "keep items in this state; repeat to include multiple states", func(state string) error {
 		states = append(states, state)
@@ -535,6 +595,15 @@ func listFace(args []string) (record.Envelope, int) {
 	}
 	if *path == "" {
 		return record.Envelope{}, fail(item.Usagef("list needs --store <path>"))
+	}
+	if *allItems && len(states) != 0 {
+		return record.Envelope{}, fail(item.Usagef("list takes --all or --state, not both"))
+	}
+	if *allItems {
+		states = nil
+	}
+	if *table && *jsonOutput {
+		return record.Envelope{}, fail(item.Usagef("list takes --table or --json, not both"))
 	}
 	if *table {
 		var out string
@@ -562,16 +631,18 @@ func listFace(args []string) (record.Envelope, int) {
 func showFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("show")
 	path := fs.String("store", "", "the store to read")
-	id := fs.String("item", "", "the item to show")
+	id := fs.String("item", "", "the item to show (or positional <id>)")
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
 	text := fs.Bool("text", false, "print a human-readable summary instead of the item.record")
 	allowMissingDesignDoc := fs.Bool("allow-missing-design-doc", false, "return the stored item.record even if design_doc is absent on disk")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
+	*id = resolvedID
 	if *path == "" || *id == "" {
-		return record.Envelope{}, fail(item.Usagef("show needs --store <path> and --item <id>"))
+		return record.Envelope{}, fail(item.Usagef("show needs --store <path> and --item <id> (or positional <id>)"))
 	}
 
 	ctx := context.Background()
@@ -620,17 +691,23 @@ func showFace(args []string) (record.Envelope, int) {
 func stateFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("state")
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item whose state moves")
+	id := fs.String("item", "", "the item whose state moves (or positional <id>)")
 	state := fs.String("state", "", "the state to move it to")
 	waiter := fs.String("waiter", "", "blocked waiter: owner, design, plan, or item:<id>")
-	reason := fs.String("reason", "", "why the item waits, releases a hold, or enters/leaves a finished state")
+	reason := fs.String("reason", "", "why the item waits, releases a hold, or enters/leaves a finished state (required for some moves)")
+	why := fs.String("why", "", "alias of --reason; both set with different text is a usage error")
 	by := fs.String("by", "", "the actor blocking, releasing a hold, or authorizing a finished-state move")
 	resolvesVia := fs.String("resolves-via", "", "finished-state evidence: item:<id>, commit:<sha>, or doc:<path>")
 	requireVerdicts := fs.Bool("require-verdicts", false, "refuse the move unless every stored criterion has a recorded verdict")
 	finishExistingLanding := fs.Bool("finish-existing-landing", false, "finish as landed using an unreverted landing; requires --reason, --by and --resolves-via item:<id> or commit:<sha>; incompatible with --require-verdicts")
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	*id = resolvedID
+	if err := mergeReasonAlias("state", reason, why); err != nil {
 		return record.Envelope{}, fail(err)
 	}
 	kind, err := handaction.Parse(*handAction)
@@ -638,7 +715,7 @@ func stateFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, fail(item.Usagef("--hand-action: %v", err))
 	}
 	if *path == "" || *id == "" || *state == "" {
-		return record.Envelope{}, fail(item.Usagef("state needs --store <path>, --item <id> and --state <state>"))
+		return record.Envelope{}, fail(item.Usagef("state needs --store <path>, --item <id> (or positional <id>) and --state <state>"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -667,12 +744,18 @@ func stateFace(args []string) (record.Envelope, int) {
 func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 	fs := newFlagSet(verb)
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item to "+verb)
+	id := fs.String("item", "", "the item to "+verb+" (or positional <id>)")
 	reason := fs.String("reason", "", "why the item is being "+verb+"d")
+	why := fs.String("why", "", "alias of --reason; both set with different text is a usage error")
 	by := fs.String("by", "", "who requests the transition")
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	*id = resolvedID
+	if err := mergeReasonAlias(verb, reason, why); err != nil {
 		return record.Envelope{}, fail(err)
 	}
 	kind, err := handaction.Parse(*handAction)
@@ -680,7 +763,7 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 		return record.Envelope{}, fail(item.Usagef("--hand-action: %v", err))
 	}
 	if *path == "" || *id == "" {
-		return record.Envelope{}, fail(item.Usagef("%s needs --store <path> and --item <id>", verb))
+		return record.Envelope{}, fail(item.Usagef("%s needs --store <path> and --item <id> (or positional <id>)", verb))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -702,17 +785,23 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 func supersedeFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("supersede")
 	path := fs.String("store", "", "the store to write")
-	id := fs.String("item", "", "the item whose criterion is superseded")
+	id := fs.String("item", "", "the item whose criterion is superseded (or positional <id>)")
 	criterionID := fs.String("criterion", "", "the criterion id to supersede")
 	text := fs.String("text", "", "the replacement criterion text")
 	reason := fs.String("reason", "", "why the criterion is being superseded")
+	why := fs.String("why", "", "alias of --reason; both set with different text is a usage error")
 	by := fs.String("by", "", "who requests the supersession")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	*id = resolvedID
+	if err := mergeReasonAlias("supersede", reason, why); err != nil {
 		return record.Envelope{}, fail(err)
 	}
 	if *path == "" || *id == "" || *criterionID == "" {
-		return record.Envelope{}, fail(item.Usagef("supersede needs --store <path>, --item <id>, and --criterion <cid>"))
+		return record.Envelope{}, fail(item.Usagef("supersede needs --store <path>, --item <id> (or positional <id>), and --criterion <cid>"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -731,28 +820,26 @@ func supersedeFace(args []string) (record.Envelope, int) {
 func classFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("class")
 	path := fs.String("store", "", "the store to write")
-	idFlag := fs.String("id", "", "the item whose lane class changes")
-	itemFlag := fs.String("item", "", "alias for --id")
+	idFlag := fs.String("id", "", "the item whose lane class changes (or positional <id>)")
+	itemFlag := fs.String("item", "", "alias for --id (or positional <id>)")
 	express := fs.Bool("express", false, "move the item to the express lane pool")
 	ordinary := fs.Bool("ordinary", false, "move the item to the ordinary lane pool")
-	why := fs.String("why", "", "why the item's lane class changes (required)")
+	reason := fs.String("reason", "", "alias of --why")
+	why := fs.String("why", "", "why the item's lane class changes (required; --reason is an alias)")
 	by := fs.String("by", "owner", "the actor changing the lane class")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	id, err := parseItemArgs(fs, args, idFlag, itemFlag)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	id := *idFlag
-	if *itemFlag != "" {
-		if id != "" && id != *itemFlag {
-			return record.Envelope{}, fail(item.Usagef("class: --id %q and --item %q disagree", id, *itemFlag))
-		}
-		id = *itemFlag
+	if err := mergeReasonAlias("class", why, reason); err != nil {
+		return record.Envelope{}, fail(err)
 	}
 	if *express == *ordinary {
 		return record.Envelope{}, fail(item.Usagef("class needs exactly one of --express or --ordinary"))
 	}
 	if *path == "" || id == "" || strings.TrimSpace(*why) == "" {
-		return record.Envelope{}, fail(item.Usagef("class needs --store <path>, --id <id> (or --item <id>), --express|--ordinary, and --why <text>"))
+		return record.Envelope{}, fail(item.Usagef("class needs --store <path>, --id <id> (or --item <id>, or positional <id>), --express|--ordinary, and --why <text> (or --reason <text>)"))
 	}
 	if strings.TrimSpace(*by) == "" {
 		return record.Envelope{}, fail(item.Usagef("class needs a non-empty --by <who>"))
@@ -1913,21 +2000,22 @@ func waitQuestionFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("wait-question")
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository root a prose question's document is read from")
-	id := fs.String("item", "", "the item whose question waits change")
+	id := fs.String("item", "", "the item whose question waits change (or positional <id>)")
 	add := fs.String("add", "", "wait on <doc>#<OQ-id>, or on <doc>#<heading-slug> with --quote")
 	drop := fs.String("drop", "", "stop waiting on <doc>#<id-or-heading-slug>")
 	none := fs.Bool("none", false, "wait on no question at all (opts a legacy item out of the whole-document hold)")
 	quote := fs.String("quote", "", "the prose question an unmarked --add waits on")
-	reason := fs.String("reason", "", "why the wait changes (required)")
+	reason := fs.String("reason", "", "why the wait changes (required; --why is an alias)")
+	why := fs.String("why", "", "alias of --reason; both set with different text is a usage error")
 	by := fs.String("by", "owner", "actor making the change")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	resolvedID, err := parseItemArgs(fs, args, id)
+	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	if fs.NArg() == 1 && *id == "" {
-		*id = fs.Arg(0)
-	} else if fs.NArg() != 0 {
-		return record.Envelope{}, fail(item.Usagef("wait-question takes the item as --item <id> or one argument"))
+	*id = resolvedID
+	if err := mergeReasonAlias("wait-question", reason, why); err != nil {
+		return record.Envelope{}, fail(err)
 	}
 	ops := 0
 	c := item.QuestionWaitChange{Reason: *reason, Actor: *by, Root: *root, Quote: *quote}
@@ -1944,7 +2032,7 @@ func waitQuestionFace(args []string) (record.Envelope, int) {
 		c.Op = "none"
 	}
 	if *path == "" || *id == "" || ops != 1 {
-		return record.Envelope{}, fail(item.Usagef("wait-question needs --store <path>, an item, and exactly one of --add <doc>#<id>, --drop <doc>#<id> or --none, with --reason"))
+		return record.Envelope{}, fail(item.Usagef("wait-question needs --store <path>, an item (--item <id> or positional <id>), and exactly one of --add <doc>#<id>, --drop <doc>#<id> or --none, with --reason (or --why)"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -1965,23 +2053,37 @@ func waitConditionFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("wait-condition")
 	path := fs.String("store", "", "the store to write")
 	var ids []string
-	fs.Func("id", "an item to hold on the condition; repeat for each", func(id string) error {
+	fs.Func("id", "an item to hold on the condition; repeat for each (or positional <id>, several allowed)", func(id string) error {
 		ids = append(ids, id)
 		return nil
 	})
 	condition := fs.String("condition", "", "the outside condition's short name, such as \"models present\"")
-	why := fs.String("why", "", "what the item needs from the condition (required to drop)")
+	why := fs.String("why", "", "what the item needs from the condition (required to drop; --reason is an alias)")
+	reason := fs.String("reason", "", "alias of --why")
 	by := fs.String("by", "owner", "actor making the change")
 	drop := fs.Bool("drop", false, "stop waiting on the condition instead of starting")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
-	if err := parseFlags(fs, args); err != nil {
+	var leading []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		leading = append(leading, args[0])
+		args = args[1:]
+	}
+	if err := parseFlagsAllowPositional(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	for _, a := range fs.Args() {
-		ids = append(ids, a)
+	ids = append(append(leading, ids...), fs.Args()...)
+	for i, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			return record.Envelope{}, fail(item.Usagef("wait-condition takes non-empty item ids"))
+		}
+		ids[i] = trimmed
+	}
+	if err := mergeReasonAlias("wait-condition", why, reason); err != nil {
+		return record.Envelope{}, fail(err)
 	}
 	if *path == "" || len(ids) == 0 || strings.TrimSpace(*condition) == "" {
-		return record.Envelope{}, fail(item.Usagef("wait-condition needs --store <path>, at least one --id <item>, and --condition <name>"))
+		return record.Envelope{}, fail(item.Usagef("wait-condition needs --store <path>, at least one item id (--id <item> or positional <id>), and --condition <name>"))
 	}
 	if *drop && strings.TrimSpace(*why) == "" {
 		return record.Envelope{}, fail(item.Usagef("wait-condition --drop needs --why"))
@@ -2009,13 +2111,17 @@ func answerConditionFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	condition := fs.String("condition", "", "the outside condition's short name")
 	by := fs.String("by", "", "who is answering (required)")
-	why := fs.String("why", "", "the clearing fact: what changed in the world (required)")
+	why := fs.String("why", "", "the clearing fact: what changed in the world (required; --reason is an alias)")
+	reason := fs.String("reason", "", "alias of --why")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	if *path == "" || strings.TrimSpace(*condition) == "" || fs.NArg() != 0 {
-		return record.Envelope{}, fail(item.Usagef("answer-condition needs --store <path>, --condition <name>, --by <who> and --why <fact>"))
+	if err := mergeReasonAlias("answer-condition", why, reason); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if *path == "" || strings.TrimSpace(*condition) == "" {
+		return record.Envelope{}, fail(item.Usagef("answer-condition needs --store <path>, --condition <name>, --by <who> and --why <fact> (or --reason <fact>)"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
