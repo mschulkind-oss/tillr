@@ -179,6 +179,20 @@ An `item.idea` result carries `item_id`, `place`, `count`, `event_seq`, and
 No tracked file is written by saving; the words reach the tree through the
 idea's own landing. There is no reserved priority prefix.
 
+### Consolidating the idea queue
+
+Ideas pile up faster than they are worked. Keep the queue short:
+
+- Search before saving. `tillr-item list --store .tillr/state.db` shows the open items;
+  an idea that an open item already says is not a new idea, so add the detail to that
+  item instead of saving a second one.
+- Save one idea per sentence of intent. Two ideas in one save share one item and are
+  harder to place, so split them.
+- Place the ones that should run next with `--to first` or `--before <item>`. Ideas
+  with no urgency can wait at `--to last`.
+- An idea whose words are kept at `intake/<id>.txt` but has no item was refused for
+  intake; fix the `[intake]` table in `.tillr.toml` and save the same words again.
+
 ## Filing a document triage
 
 `doc-triage` files one item that checks a set of documents: is each still relevant,
