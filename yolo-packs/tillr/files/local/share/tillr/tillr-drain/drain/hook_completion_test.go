@@ -376,7 +376,10 @@ func (s stopAfterHookMove) CompleteItem(ctx context.Context, itemID, runID, arti
 }
 
 func TestHookCompletionRestartAfterMove(t *testing.T) {
-	testHookCompletionRestartAfterMove(t, false)
+	got := replayHookMove(t, hookMoveAnswer)
+	if got.Outcome != "pass" {
+		t.Fatalf("hook move: %s at turn %d: %s: %s", got.Outcome, got.Turn, got.Code, got.Reason)
+	}
 }
 
 func TestHookCompletionRestartAfterMoveWorkflowRelease(t *testing.T) {
