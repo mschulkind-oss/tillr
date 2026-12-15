@@ -273,7 +273,17 @@ with path.open('a') as out:
 `), 0700); err != nil {
 				t.Fatal(err)
 			}
-			childEnv := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+			agentDir := t.TempDir()
+			// run-pi checks both writer packages before it starts the stub harness.
+			for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+				if err := os.MkdirAll(filepath.Join(agentDir, "yolo-patched", pkg), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			childEnv := []string{
+				"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"TILLR_DEPLOYED_PI_AGENT_DIR=" + agentDir,
+			}
 			script := "set -- first\n" + strings.Replace(standInLandingOffer, `"summary":"candidate"`, `"summary":"candidate","transcript":`+strconv.Quote(transcript), 1)
 			if stage == "fence" {
 				script = "mkdir -p .forks\n" + strings.ReplaceAll(strings.ReplaceAll(script, "candidate.txt", ".forks/outside.txt"), "git add ", "git add -f ")
@@ -346,10 +356,19 @@ with path.open('a') as out:
 				steps.process.ChildEnv = append(append([]string(nil), childEnv...), "LANDING_OPEN_REFUSAL=1")
 			}
 			rec, log, err := steps.Run(ctx, *d.RunRequest)
+			wantExit := 0
 			if stage != scenario {
-				if err != nil || rec.ExitCode == nil || *rec.ExitCode != 1 {
-					t.Fatalf("expected failed session open: %+v / %v", rec, err)
+				wantExit = 1
+			}
+			if err != nil || rec.ExitCode == nil || *rec.ExitCode != wantExit {
+				exit := "missing"
+				if rec.ExitCode != nil {
+					exit = strconv.Itoa(*rec.ExitCode)
 				}
+				stderr, _ := os.ReadFile(filepath.Join(lane, "stream.err"))
+				t.Fatalf("reopen: exit %s, want %d; err=%v\nlog: %s\nstream.err: %s", exit, wantExit, err, log, stderr)
+			}
+			if stage != scenario {
 				// A second failed resume (already carrying ReasonResumeFailed) holds rather than replacing again.
 				d.Reason = ReasonResumeFailed
 				outcome := l.settle(ctx, d, rec, log, base, "tick", l.cfg.Now(), &result, nil, nil, false)
@@ -374,10 +393,6 @@ with path.open('a') as out:
 					return nil
 				})
 				return
-			}
-			if err != nil || rec.ExitCode == nil || *rec.ExitCode != 0 {
-				stderr, _ := os.ReadFile(filepath.Join(lane, "stream.err"))
-				t.Fatalf("reopen: %+v / %v; %s", rec, err, stderr)
 			}
 			prompt, err := os.ReadFile(filepath.Join(dir, "received-prompt"))
 			if err != nil || len(prompt) != 0 {

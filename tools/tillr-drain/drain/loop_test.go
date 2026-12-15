@@ -252,7 +252,39 @@ func newLoopFixture(t *testing.T, adapter string) loopFixture {
 			},
 		},
 	}
+	if filepath.Base(adapter) == "run-pi" {
+		agentDir := t.TempDir()
+		// run-pi checks both writer packages before it starts the stub harness.
+		for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+			if err := os.MkdirAll(filepath.Join(agentDir, "yolo-patched", pkg), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.setenv("TILLR_DEPLOYED_PI_AGENT_DIR", agentDir)
+	}
 	return f
+}
+
+func TestLoopFixtureOwnsPiAgentDir(t *testing.T) {
+	t.Parallel()
+	adapter := filepath.Join("..", "..", "tillr-run", "backends", "pi", "run-pi")
+	agentDir := func() string {
+		f := newLoopFixture(t, adapter)
+		// Inspect only the fixture entries: a host Pi installation must not satisfy this test.
+		for _, entry := range f.env {
+			if dir, ok := strings.CutPrefix(entry, "TILLR_DEPLOYED_PI_AGENT_DIR="); ok {
+				if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+					t.Fatalf("invalid deployed Pi agent directory %q: %v", dir, err)
+				}
+				return dir
+			}
+		}
+		t.Fatal("fixture does not supply a deployed Pi agent directory")
+		return ""
+	}
+	if agentDir() == agentDir() {
+		t.Fatal("two loop fixtures share a Pi agent directory")
+	}
 }
 
 // steps answers the process steps the loop drives, with the three judging programs named.

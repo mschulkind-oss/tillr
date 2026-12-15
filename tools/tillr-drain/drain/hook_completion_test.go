@@ -629,6 +629,7 @@ exec %q "$@"
 		LaneRoot:    plainLanes,
 		Root:        plainRoot,
 		BackendsDir: backendsDir,
+		ChildEnv:    []string{"TILLR_DEPLOYED_PI_AGENT_DIR=" + t.TempDir()},
 		Now:         now,
 	}
 	steps.ConfigureHooks(d.Hooks, nil)
