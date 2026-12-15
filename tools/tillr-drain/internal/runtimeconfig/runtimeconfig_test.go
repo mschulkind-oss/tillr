@@ -51,8 +51,8 @@ func TestResetGroupsCoverTheKeySet(t *testing.T) {
 	if got := Groups["alloc"]; len(got) != 3 {
 		t.Fatalf("alloc = %v, want backend_caps+seat_caps+work_caps", got)
 	}
-	if got := Groups["dispatch"]; !slices.Equal(got, []string{DispatchIntakeSources}) {
-		t.Fatalf("dispatch = %v, want [%s]", got, DispatchIntakeSources)
+	if got := Groups["dispatch"]; !slices.Equal(got, []string{DispatchIntakeSources, DispatchRoadmapFocus}) {
+		t.Fatalf("dispatch = %v, want [%s %s]", got, DispatchIntakeSources, DispatchRoadmapFocus)
 	}
 }
 
@@ -243,5 +243,46 @@ func TestReadCapsFromReaderZeroAndNullOmitted(t *testing.T) {
 	}
 	if len(sCaps) != 1 || sCaps["design"] != 1 {
 		t.Fatalf("seatCaps = %v, want only design=1", sCaps)
+	}
+}
+
+func TestSetReadAndResetDispatchRoadmapFocus(t *testing.T) {
+	_ = event.Register(ChangedKind, "tillr-drain")
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	at := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if _, err := Set(ctx, storePath, DispatchRoadmapFocus, []string{"docs/a/roadmap.md", ""}, "whale", at, false); err == nil {
+		t.Fatal("Set with an empty roadmap path = nil error, want refusal")
+	}
+	changed, err := Set(ctx, storePath, DispatchRoadmapFocus, []string{"docs/a/roadmap.md", "docs/b/roadmap.md"}, "whale", at, false)
+	if err != nil || !changed {
+		t.Fatalf("Set = (%v, %v), want (true, nil)", changed, err)
+	}
+	s, err = store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		got, readErr = ReadDispatchRoadmapFocusFromReader(r)
+		return readErr
+	})
+	s.Close()
+	if err != nil || !slices.Equal(got, []string{"docs/a/roadmap.md", "docs/b/roadmap.md"}) {
+		t.Fatalf("ReadDispatchRoadmapFocusFromReader = (%v, %v), want both roadmaps", got, err)
+	}
+	cleared, err := Reset(ctx, storePath, Groups["dispatch"], "whale", at.Add(time.Second), false)
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if !slices.Equal(cleared, []string{DispatchRoadmapFocus}) {
+		t.Fatalf("cleared = %v, want [%s]", cleared, DispatchRoadmapFocus)
 	}
 }

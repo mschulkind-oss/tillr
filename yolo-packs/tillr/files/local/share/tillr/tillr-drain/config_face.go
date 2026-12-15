@@ -240,6 +240,8 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	}
 	add(configSetting{Key: runtimeconfig.DispatchIntakeSources, Value: "all", Source: sourceBuiltinDefault})
 	out[len(out)-1].Status = settledStatus(live)
+	add(configSetting{Key: runtimeconfig.DispatchRoadmapFocus, Value: "all", Source: sourceBuiltinDefault})
+	out[len(out)-1].Status = settledStatus(live)
 	return out, nil
 }
 

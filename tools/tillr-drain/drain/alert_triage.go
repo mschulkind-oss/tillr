@@ -829,6 +829,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	var activeLaneItems map[string]bool
 	var knownItems map[string]bool
 	var dispatchSources []string
+	var dispatchRoadmaps []string
 	var dispatchUnpaused []string
 	var shut map[string]bool
 	var closedPlans map[string]pol.ClosedBackendAlertPlan
@@ -867,6 +868,11 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				if qErr != nil {
 					return qErr
 				}
+				dispatchRoadmaps, qErr = runtimeconfig.ReadDispatchRoadmapFocusFromReader(rd)
+				if qErr != nil {
+					return qErr
+				}
+				dispatchSources = runtimeconfig.EffectiveDispatchIntakeSources(dispatchSources, dispatchRoadmaps)
 				if len(dispatchSources) > 0 && !slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 					dispatchUnpaused, qErr = runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)
 					if qErr != nil {
@@ -1473,10 +1479,15 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		return
 	}
 	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-		dispatchSources, readErr := runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
+		storedSources, readErr := runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
 		if readErr != nil {
 			return readErr
 		}
+		roadmaps, readErr := runtimeconfig.ReadDispatchRoadmapFocusFromReader(rd)
+		if readErr != nil {
+			return readErr
+		}
+		dispatchSources := runtimeconfig.EffectiveDispatchIntakeSources(storedSources, roadmaps)
 		if len(dispatchSources) == 0 || slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 			return nil
 		}

@@ -426,10 +426,12 @@ type ItemRow struct {
 	IntakeSource     string
 	Category         string
 	RoadmapMilestone string
-	TrunkRepair      bool
-	Title            string
-	State            string
-	Rank             string
+	// RoadmapFile is the roadmap the item was synced from, empty when no roadmap sync wrote it.
+	RoadmapFile string
+	TrunkRepair bool
+	Title       string
+	State       string
+	Rank        string
 	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
 	Allowed       []string
 	FixerPackages []string

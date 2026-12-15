@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +21,29 @@ import (
 type dispatchScopeOutput struct {
 	Mode        string   `json:"mode"`
 	Sources     []string `json:"sources,omitempty"`
+	Roadmaps    []string `json:"roadmaps,omitempty"`
 	Unpaused    []string `json:"unpaused,omitempty"`
 	Changed     bool     `json:"changed"`
 	LoopPresent bool     `json:"loop_present"`
+}
+
+// repeatedFlag collects every occurrence of a repeatable string flag in order.
+type repeatedFlag []string
+
+func (f *repeatedFlag) String() string { return strings.Join(*f, ",") }
+
+func (f *repeatedFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
+// normalizeRoadmapPath cleans a --roadmap path the way tillr-item sync records roadmap_file.
+func normalizeRoadmapPath(given string) (string, error) {
+	trimmed := strings.TrimSpace(given)
+	if trimmed == "" {
+		return "", drain.Usagef("dispatch-scope: --roadmap requires a roadmap path")
+	}
+	return filepath.ToSlash(filepath.Clean(trimmed)), nil
 }
 
 func splitCSVTargets(csv string) []string {
@@ -42,7 +63,10 @@ func dispatchScopeFace(args []string) int {
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause unreferenced roadmap sync-design/sync-plan/sync-block items and slow-check-* drift items; run request, idea, comment, doc-triage, safety repairs, and their transitive dependency/descendant closure)")
 	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors")
-	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter so all doors dispatch")
+	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter and the roadmap focus so all doors and roadmaps dispatch")
+	var roadmapFlags repeatedFlag
+	fs.Var(&roadmapFlags, "roadmap", "repeatable roadmap path: admit open items synced from it with their dependency/descendant closure, pausing other roadmaps (sources default to the interrupt doors when unset)")
+	clearRoadmaps := fs.Bool("clear-roadmaps", false, "clear the roadmap focus so every roadmap's items dispatch again")
 	unpauseCSV := fs.String("unpause", "", "comma-separated list of item IDs or alert triage IDs to manually unpause without widening dispatch_intake_sources")
 	repauseCSV := fs.String("repause", "", "comma-separated list of item IDs or alert triage IDs to remove from manual scope unpause")
 	status := fs.Bool("status", false, "print the active dispatch intake-source filter")
@@ -72,6 +96,12 @@ func dispatchScopeFace(args []string) int {
 	if *all && (setFlags["unpause"] || setFlags["repause"]) {
 		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --unpause or --repause"))
 	}
+	if setFlags["roadmap"] && *clearRoadmaps {
+		return fail(drain.Usagef("dispatch-scope: --roadmap and --clear-roadmaps are mutually exclusive"))
+	}
+	if *all && (setFlags["roadmap"] || *clearRoadmaps) {
+		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --roadmap or --clear-roadmaps"))
+	}
 	mutations := scopeMutations
 	if setFlags["unpause"] {
 		mutations++
@@ -79,8 +109,21 @@ func dispatchScopeFace(args []string) int {
 	if setFlags["repause"] {
 		mutations++
 	}
+	if setFlags["roadmap"] || *clearRoadmaps {
+		mutations++
+	}
 	if *status && mutations > 0 {
-		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with --interrupt, --sources, --all, --unpause, or --repause"))
+		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with --interrupt, --sources, --all, --unpause, --repause, --roadmap, or --clear-roadmaps"))
+	}
+	var roadmapTargets []string
+	for _, given := range roadmapFlags {
+		roadmap, err := normalizeRoadmapPath(given)
+		if err != nil {
+			return fail(err)
+		}
+		if !slices.Contains(roadmapTargets, roadmap) {
+			roadmapTargets = append(roadmapTargets, roadmap)
+		}
 	}
 	if *path == "" {
 		*path = filepath.Join(*root, ".tillr", "state.db")
@@ -98,7 +141,7 @@ func dispatchScopeFace(args []string) int {
 		}
 		if *all {
 			if _, statErr := os.Stat(*path); statErr == nil {
-				cleared, err := runtimeconfig.Reset(ctx, *path, []string{runtimeconfig.DispatchIntakeSources}, operator.Username, at, live)
+				cleared, err := runtimeconfig.Reset(ctx, *path, runtimeconfig.Groups["dispatch"], operator.Username, at, live)
 				if err != nil {
 					return fail(err)
 				}
@@ -148,6 +191,20 @@ func dispatchScopeFace(args []string) int {
 				}
 				changed = changed || c
 			}
+			if setFlags["roadmap"] {
+				c, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchRoadmapFocus, roadmapTargets, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
+				}
+				changed = changed || c
+			}
+			if *clearRoadmaps {
+				cleared, err := runtimeconfig.Reset(ctx, *path, []string{runtimeconfig.DispatchRoadmapFocus}, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
+				}
+				changed = changed || len(cleared) > 0
+			}
 		}
 	}
 
@@ -155,18 +212,24 @@ func dispatchScopeFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	roadmaps, err := runtimeconfig.ReadDispatchRoadmapFocus(ctx, *path)
+	if err != nil {
+		return fail(err)
+	}
 	unpaused, err := runtimeconfig.ReadDispatchScopeUnpaused(ctx, *path)
 	if err != nil {
 		return fail(err)
 	}
+	effective := runtimeconfig.EffectiveDispatchIntakeSources(current, roadmaps)
 	out := dispatchScopeOutput{
 		Mode:        "all",
-		Sources:     current,
+		Sources:     effective,
+		Roadmaps:    roadmaps,
 		Unpaused:    unpaused,
 		Changed:     changed,
 		LoopPresent: live,
 	}
-	if len(current) > 0 {
+	if len(effective) > 0 {
 		out.Mode = "scoped"
 	}
 
@@ -183,6 +246,9 @@ func dispatchScopeFace(args []string) int {
 		fmt.Println("dispatch-scope: all intake sources enabled (no filter active)")
 	} else {
 		fmt.Printf("dispatch-scope: scoped to %s (safety repairs and dependency/descendant closure enabled)\n", strings.Join(out.Sources, ", "))
+	}
+	if len(out.Roadmaps) > 0 {
+		fmt.Printf("dispatch-scope: roadmap focus: %s (other roadmaps paused)\n", strings.Join(out.Roadmaps, ", "))
 	}
 	if len(out.Unpaused) > 0 {
 		fmt.Printf("dispatch-scope: manually unpaused targets: %s\n", strings.Join(out.Unpaused, ", "))

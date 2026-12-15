@@ -35,6 +35,7 @@ const (
 	SeatProfile           = "seat_profile"
 	DispatchIntakeSources = "dispatch_intake_sources"
 	DispatchScopeUnpaused = "dispatch_scope_unpaused"
+	DispatchRoadmapFocus  = "dispatch_roadmap_focus"
 )
 
 // InterruptIntakeSources is the canonical intake_source filter for interrupt-driven mode,
@@ -48,7 +49,7 @@ var InterruptIntakeSources = []string{
 }
 
 // Keys lists every operator-settable key in display order.
-var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused}
+var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused, DispatchRoadmapFocus}
 
 // Groups maps a `config --reset` group name to the keys it clears.
 var Groups = map[string][]string{
@@ -56,7 +57,7 @@ var Groups = map[string][]string{
 	"express":  {ExpressLanes},
 	"policy":   {PolicyPath, SeatProfile},
 	"alloc":    {BackendCaps, SeatCaps, WorkCaps},
-	"dispatch": {DispatchIntakeSources},
+	"dispatch": {DispatchIntakeSources, DispatchRoadmapFocus},
 	"all":      Keys,
 }
 
@@ -142,6 +143,21 @@ func Validate(key string, valueJSON []byte) error {
 				return fmt.Errorf("%s[%d]: duplicate intake_source %q", key, i, src)
 			}
 			seen[src] = true
+		}
+	case DispatchRoadmapFocus:
+		var roadmaps []string
+		if err := json.Unmarshal(valueJSON, &roadmaps); err != nil || len(roadmaps) == 0 {
+			return fmt.Errorf("%s must be a non-empty array of roadmap paths, got %s", key, valueJSON)
+		}
+		seen := make(map[string]bool, len(roadmaps))
+		for i, roadmap := range roadmaps {
+			if strings.TrimSpace(roadmap) == "" {
+				return fmt.Errorf("%s[%d]: roadmap path must not be empty", key, i)
+			}
+			if seen[roadmap] {
+				return fmt.Errorf("%s[%d]: duplicate roadmap path %q", key, i, roadmap)
+			}
+			seen[roadmap] = true
 		}
 	case DispatchScopeUnpaused:
 		var targets []string
@@ -322,6 +338,60 @@ func ReadDispatchIntakeSourcesFromReader(r *store.Reader) ([]string, error) {
 		return nil, fmt.Errorf("decoding %s: %w", DispatchIntakeSources, err)
 	}
 	return sources, nil
+}
+
+// ReadDispatchRoadmapFocusFromReader reads the stored dispatch_roadmap_focus override inside
+// an existing read transaction. Missing tables or absent rows return nil, nil.
+func ReadDispatchRoadmapFocusFromReader(r *store.Reader) ([]string, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchRoadmapFocus).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var roadmaps []string
+	if err := json.Unmarshal([]byte(raw), &roadmaps); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", DispatchRoadmapFocus, err)
+	}
+	return roadmaps, nil
+}
+
+// ReadDispatchRoadmapFocus reads the stored dispatch_roadmap_focus override from storePath.
+// Missing stores, tables, or rows return nil, nil.
+func ReadDispatchRoadmapFocus(ctx context.Context, storePath string) ([]string, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer s.Close()
+	var roadmaps []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		roadmaps, readErr = ReadDispatchRoadmapFocusFromReader(r)
+		return readErr
+	})
+	return roadmaps, err
+}
+
+// EffectiveDispatchIntakeSources returns the intake_source doors that scope dispatch. A stored
+// dispatch_intake_sources filter stands as set. With no stored filter, an active roadmap focus
+// scopes dispatch to InterruptIntakeSources so other roadmaps stay paused; with neither, nil means
+// every door dispatches.
+func EffectiveDispatchIntakeSources(sources, roadmaps []string) []string {
+	if len(sources) > 0 {
+		return sources
+	}
+	if len(roadmaps) > 0 {
+		return slices.Clone(InterruptIntakeSources)
+	}
+	return nil
 }
 
 // ReadDispatchIntakeSources reads the stored dispatch_intake_sources override from storePath.

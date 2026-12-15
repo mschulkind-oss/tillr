@@ -138,3 +138,60 @@ func TestDispatchScopeFaceRoundTripAndConfigReset(t *testing.T) {
 		t.Fatalf("--repause output = %+v, want sources [request] and unpaused [heavy-repair-1]", st)
 	}
 }
+
+func TestDispatchScopeFaceRoadmapFocus(t *testing.T) {
+	root, storePath := configFixture(t)
+
+	code, raw := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--roadmap", "docs/tillr/roadmap.md", "--roadmap", "./docs/tillr/roadmap.md", "--json")
+	if code != 0 {
+		t.Fatalf("--roadmap exit %d: %s", code, raw)
+	}
+	var st dispatchScopeOutput
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	wantSources := []string{"request", "idea", "comment", "doc-triage"}
+	if st.Mode != "scoped" || !st.Changed || !slices.Equal(st.Roadmaps, []string{"docs/tillr/roadmap.md"}) || !slices.Equal(st.Sources, wantSources) {
+		t.Fatalf("--roadmap output = %+v, want scoped sources %v and roadmaps [docs/tillr/roadmap.md]", st, wantSources)
+	}
+
+	code, text := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--status")
+	if code != 0 || !strings.Contains(text, "roadmap focus: docs/tillr/roadmap.md") {
+		t.Fatalf("--status text exit %d:\n%s", code, text)
+	}
+
+	if code, out := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--roadmap", "docs/tillr/roadmap.md", "--clear-roadmaps"); code == 0 {
+		t.Fatalf("--roadmap with --clear-roadmaps exit 0, want usage error: %s", out)
+	}
+
+	code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--clear-roadmaps", "--json")
+	if code != 0 {
+		t.Fatalf("--clear-roadmaps exit %d: %s", code, raw)
+	}
+	st = dispatchScopeOutput{}
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != "all" || !st.Changed || len(st.Roadmaps) != 0 || len(st.Sources) != 0 {
+		t.Fatalf("--clear-roadmaps output = %+v, want mode=all with roadmaps cleared", st)
+	}
+}
+
+func TestDispatchScopeFaceAllClearsRoadmapFocus(t *testing.T) {
+	root, storePath := configFixture(t)
+
+	if code, raw := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--roadmap", "docs/tillr/roadmap.md", "--json"); code != 0 {
+		t.Fatalf("--roadmap exit %d: %s", code, raw)
+	}
+	code, raw := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--all", "--json")
+	if code != 0 {
+		t.Fatalf("--all exit %d: %s", code, raw)
+	}
+	var st dispatchScopeOutput
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != "all" || !st.Changed || len(st.Roadmaps) != 0 || len(st.Sources) != 0 {
+		t.Fatalf("--all output = %+v, want mode=all with roadmap focus and sources cleared", st)
+	}
+}

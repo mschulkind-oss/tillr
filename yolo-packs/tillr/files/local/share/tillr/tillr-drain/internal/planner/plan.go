@@ -820,6 +820,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
 	var dispatchSources []string
+	var dispatchRoadmaps []string
 	var dispatchUnpaused []string
 	var followups map[string][]string
 	exclByID := ExclusiveByIDFromRows(items)
@@ -846,10 +847,15 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
 			return storelog.ReadFailure(err)
 		}
-		dispatchSources, err = runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+		storedSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
+		dispatchRoadmaps, err = runtimeconfig.ReadDispatchRoadmapFocusFromReader(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		dispatchSources = runtimeconfig.EffectiveDispatchIntakeSources(storedSources, dispatchRoadmaps)
 		if len(dispatchSources) > 0 {
 			dispatchUnpaused, err = runtimeconfig.ReadDispatchScopeUnpausedFromReader(r)
 			if err != nil {
@@ -947,7 +953,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				dispatchUnpausedSet[id] = true
 			}
 		}
-		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchUnpausedSet, edges, splitParts, followups)
+		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchRoadmapSet(dispatchRoadmaps), dispatchUnpausedSet, edges, splitParts, followups)
 	}
 	var conditionConfigs map[string]settings.Condition
 	if len(conditionWaits) > 0 && root != "" {
@@ -2910,6 +2916,7 @@ func computeDispatchScopeAdmitted(
 	items []ItemRow,
 	states map[string]string,
 	dispatchScopeSet map[string]bool,
+	roadmapSet map[string]bool,
 	unpausedSet map[string]bool,
 	edges map[string][]itemEdge,
 	splitParts map[string]item.SplitPartMembership,
@@ -2945,11 +2952,18 @@ func computeDispatchScopeAdmitted(
 			admit(it.ItemID)
 			continue
 		}
+		if roadmapSet[it.RoadmapFile] {
+			admit(it.ItemID)
+			continue
+		}
 		if isSafetyRepairItem(it.ItemID) {
 			admit(it.ItemID)
 			continue
 		}
-		if src := effectiveItemIntakeSource(it); src != "" && dispatchScopeSet[src] {
+		// An item of a roadmap outside an active focus is never seeded by its intake source,
+		// even when that source is in the sources list: the focus pauses other roadmaps.
+		otherRoadmap := len(roadmapSet) > 0 && it.RoadmapFile != "" && !roadmapSet[it.RoadmapFile]
+		if src := effectiveItemIntakeSource(it); src != "" && dispatchScopeSet[src] && !otherRoadmap {
 			admit(it.ItemID)
 		}
 	}
@@ -2973,6 +2987,19 @@ func computeDispatchScopeAdmitted(
 	return admitted
 }
 
+// dispatchRoadmapSet indexes the roadmap paths of an active dispatch_roadmap_focus; nil when
+// no focus is set, so no item is admitted by the focus.
+func dispatchRoadmapSet(roadmaps []string) map[string]bool {
+	if len(roadmaps) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(roadmaps))
+	for _, roadmap := range roadmaps {
+		set[roadmap] = true
+	}
+	return set
+}
+
 func dispatchScopeHoldReason(item ItemRow) string {
 	src := effectiveItemIntakeSource(item)
 	if src == "" {
@@ -2987,10 +3014,15 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	if r == nil || itemID == "" {
 		return "", nil
 	}
-	dispatchSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+	storedSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
 	if err != nil {
 		return "", storelog.ReadFailure(err)
 	}
+	dispatchRoadmaps, err := runtimeconfig.ReadDispatchRoadmapFocusFromReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	dispatchSources := runtimeconfig.EffectiveDispatchIntakeSources(storedSources, dispatchRoadmaps)
 	if len(dispatchSources) == 0 {
 		return "", nil
 	}
@@ -3049,7 +3081,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 			unpausedSet[id] = true
 		}
 	}
-	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, unpausedSet, edges, splitParts, followups)
+	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchRoadmapSet(dispatchRoadmaps), unpausedSet, edges, splitParts, followups)
 	if admitted[itemID] {
 		return "", nil
 	}
@@ -6196,6 +6228,7 @@ func itemSelect(r *store.Reader) (string, error) {
 	categoryCol := "''"
 	milestoneCol := "''"
 	trunkRepairCol := "0"
+	roadmapFileCol := "''"
 	if r != nil {
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
@@ -6240,16 +6273,21 @@ func itemSelect(r *store.Reader) (string, error) {
 		} else if hasTR {
 			trunkRepairCol = "COALESCE(trunk_repair, 0)"
 		}
+		if hasRF, err := hasItemsColumn(r, "roadmap_file"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasRF {
+			roadmapFileCol = "COALESCE(roadmap_file, '')"
+		}
 	}
 	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + ` FROM items `, nil
+	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + `, ` + roadmapFileCol + ` FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 	var row ItemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ItemRow{}, err
 		}

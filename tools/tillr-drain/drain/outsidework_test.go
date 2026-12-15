@@ -183,6 +183,55 @@ func TestOutsideWorkTriageDispatchScope(t *testing.T) {
 	}
 }
 
+func TestOutsideWorkTriageRoadmapFocusDispatchScope(t *testing.T) {
+	ctx := context.Background()
+	var runs int
+	steps := &outsideWorkTestSteps{}
+	steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+		runs++
+		code := 0
+		return run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat, State: run.StateExited, ExitCode: &code}, nil
+	}
+
+	f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha")
+	pol := *l.currentPolicy()
+	pol.Seats = map[string]string{item.SeatBuild: "fixture", item.SeatTriage: "fixture"}
+	pol.ReadOnlySeats = []string{item.SeatTriage}
+	pol.Escalate = map[string][]string{item.SeatTriage: {}}
+	l.cfg.Policy = &pol
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-alpha'`, StateLanded); err != nil {
+			return err
+		}
+		_, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+			SourceItemID: "item-alpha",
+			SourceRunID:  "run-alpha-1",
+			At:           time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+			Entries:      []item.OutsideWorkEntry{{Title: "Scope defect", Words: "Outside-work defect details."}},
+		})
+		return err
+	})
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchRoadmapFocus, []string{"docs/a/roadmap.md", "docs/b/roadmap.md"}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	l.dispatchOutsideWorkTriage(ctx)
+	l.triageWG.Wait()
+	if runs != 0 {
+		t.Fatalf("outside-work triage ran under roadmap focus without alert-triage admitted: %d runs", runs)
+	}
+
+	if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceRequest, definition.IntakeSourceAlertTriage}, "whale", now.Add(time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	l.dispatchOutsideWorkTriage(ctx)
+	l.triageWG.Wait()
+	if runs != 1 {
+		t.Fatalf("outside-work triage runs after alert-triage is admitted = %d, want 1", runs)
+	}
+}
+
 func TestMidRunSurfaceContinueAnswersInTurnWithoutEndingSession(t *testing.T) {
 	ctx := context.Background()
 	var seenAnswers []landingAnswer

@@ -476,3 +476,306 @@ func TestPlanDispatchScopeHoldsBeforeSpecialDecisions(t *testing.T) {
 		}
 	}
 }
+
+func TestRoadmapScopeAdmitsNamedRoadmapClosure(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const named = "docs/tillr/roadmap.md"
+	const other = "docs/other/roadmap.md"
+	namedSplitChildID := item.SplitPartID("item-design-named", "p1")
+
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rows := []struct {
+			id      string
+			source  string
+			roadmap string
+			rank    string
+		}{
+			{id: "item-design-named", source: definition.IntakeSourceSyncDesign, roadmap: named, rank: "r-00010"},
+			{id: "item-design-named-leaf", source: definition.IntakeSourceSyncDesign, roadmap: named, rank: "r-00015"},
+			{id: "item-plan-named-prereq", source: definition.IntakeSourceSyncPlan, roadmap: other, rank: "r-00020"},
+			{id: namedSplitChildID, source: definition.IntakeSourceSplit, roadmap: "", rank: "r-00011"},
+			{id: "item-design-other", source: definition.IntakeSourceSyncDesign, roadmap: other, rank: "r-00030"},
+			{id: "item-request-ordinary", source: definition.IntakeSourceRequest, roadmap: "", rank: "r-00040"},
+			{id: "item-idea-ticket", source: definition.IntakeSourceIdea, roadmap: "", rank: "r-00050"},
+			{id: "item-doc-triage-ticket", source: definition.IntakeSourceDocTriage, roadmap: "", rank: "r-00060"},
+		}
+		for _, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, roadmap_file, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 0, ?, ?, 1)`,
+				r.id, r.id, r.rank, r.source, r.roadmap); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		// Upstream closure: the named design is blocked by a sync-plan item from the other roadmap.
+		if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-design-named', 'item-plan-named-prereq', 'blocked_by')`); err != nil {
+			return err
+		}
+		// Descendant closure: a split child of the named design.
+		stmt, err := json.Marshal(item.SplitStatement{Parts: []item.SplitPart{{Label: "p1", Title: "part 1"}}})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_splits (parent_id, statement) VALUES ('item-design-named', ?)`, stmt); err != nil {
+			return err
+		}
+		for _, lane := range []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6"} {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root:     dir,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
+		Seats:    map[string]string{"build": "pi"},
+	}
+	decide := func() map[string]Decision {
+		t.Helper()
+		decisions := make(map[string]Decision)
+		if err := st.ReadTx(ctx, func(r *store.Reader) error {
+			envs, err := Plan(r, Pass{Now: "2026-12-07T15:00:00Z"}, pol, nil)
+			if err != nil {
+				return err
+			}
+			for _, env := range envs {
+				var d Decision
+				if err := json.Unmarshal(env.Payload, &d); err != nil {
+					return err
+				}
+				decisions[d.ItemID] = d
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return decisions
+	}
+
+	// Focus on the named roadmap with no explicit sources: the interrupt doors plus that roadmap run.
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchRoadmapFocus, []string{named}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	got := decide()
+	if d := got["item-design-named-leaf"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-design-named-leaf = %+v, want dispatch (named roadmap)", d)
+	}
+	if d := got["item-design-named"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonBlocked {
+		t.Fatalf("item-design-named = %+v, want hold %s (admitted, waiting on its dependency)", d, drainmodel.ReasonBlocked)
+	}
+	if d := got[namedSplitChildID]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("named split child = %+v, want dispatch (descendant closure)", d)
+	}
+	if d := got["item-plan-named-prereq"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-plan-named-prereq = %+v, want dispatch (admitted dependency of the named design)", d)
+	}
+	for _, id := range []string{"item-request-ordinary", "item-idea-ticket", "item-doc-triage-ticket"} {
+		if d := got[id]; d.Action != drainmodel.ActionDispatch {
+			t.Fatalf("%s = %+v, want dispatch (interrupt door)", id, d)
+		}
+	}
+	if d := got["item-design-other"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceSyncDesign {
+		t.Fatalf("item-design-other = %+v, want hold %s: %s", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceSyncDesign)
+	}
+
+	// Clearing the roadmap focus restores every roadmap.
+	if _, err := runtimeconfig.Reset(ctx, storePath, []string{runtimeconfig.DispatchRoadmapFocus}, "whale", now.Add(time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	got = decide()
+	if d := got["item-design-other"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-design-other after clearing roadmap focus = %+v, want dispatch", d)
+	}
+}
+
+// A roadmap focus pauses other roadmaps even when their intake source is in the sources list:
+// sources seed only the focused roadmap's items and roadmap-less items.
+func TestRoadmapFocusPausesOtherRoadmapsDespiteSourcesNegativeControl(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const named = "docs/tillr/roadmap.md"
+	const other = "docs/other/roadmap.md"
+
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rows := []struct {
+			id      string
+			source  string
+			roadmap string
+			rank    string
+		}{
+			{id: "item-design-named", source: definition.IntakeSourceSyncDesign, roadmap: named, rank: "r-00010"},
+			{id: "item-request-other-roadmap", source: definition.IntakeSourceRequest, roadmap: other, rank: "r-00020"},
+			{id: "item-sync-design-other-roadmap", source: definition.IntakeSourceSyncDesign, roadmap: other, rank: "r-00030"},
+			{id: "item-request-ordinary", source: definition.IntakeSourceRequest, roadmap: "", rank: "r-00040"},
+		}
+		for _, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, roadmap_file, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 0, ?, ?, 1)`,
+				r.id, r.id, r.rank, r.source, r.roadmap); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		for _, lane := range []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6"} {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root:     dir,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
+		Seats:    map[string]string{"build": "pi"},
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceRequest, definition.IntakeSourceSyncDesign}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchRoadmapFocus, []string{named}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	decisions := make(map[string]Decision)
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		envs, err := Plan(r, Pass{Now: "2026-12-07T15:00:00Z"}, pol, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if d := decisions["item-design-named"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-design-named = %+v, want dispatch (focused roadmap)", d)
+	}
+	if d := decisions["item-request-ordinary"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-request-ordinary = %+v, want dispatch (roadmap-less item of a listed source)", d)
+	}
+	if d := decisions["item-request-other-roadmap"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceRequest {
+		t.Fatalf("item-request-other-roadmap = %+v, want hold %s: %s (other roadmap paused despite listed source)", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceRequest)
+	}
+	if d := decisions["item-sync-design-other-roadmap"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceSyncDesign {
+		t.Fatalf("item-sync-design-other-roadmap = %+v, want hold %s: %s (other roadmap paused despite listed source)", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceSyncDesign)
+	}
+}
+
+// Two focused roadmaps admit both; a third roadmap stays held by the dispatch scope.
+func TestRoadmapFocusTwoRoadmapsHeldByDispatchScope(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const roadmapA = "docs/a/roadmap.md"
+	const roadmapB = "docs/b/roadmap.md"
+	const roadmapC = "docs/c/roadmap.md"
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rows := []struct {
+			id      string
+			roadmap string
+			rank    string
+		}{
+			{id: "item-in-a", roadmap: roadmapA, rank: "r-00010"},
+			{id: "item-in-b", roadmap: roadmapB, rank: "r-00020"},
+			{id: "item-in-c", roadmap: roadmapC, rank: "r-00030"},
+		}
+		for _, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, roadmap_file, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 0, ?, ?, 1)`,
+				r.id, r.id, r.rank, definition.IntakeSourceSyncDesign, r.roadmap); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchRoadmapFocus, []string{roadmapA, roadmapB}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	held := make(map[string]string)
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		for _, id := range []string{"item-in-a", "item-in-b", "item-in-c"} {
+			reason, err := HeldByDispatchScope(r, id)
+			if err != nil {
+				return err
+			}
+			held[id] = reason
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held["item-in-a"] != "" || held["item-in-b"] != "" {
+		t.Fatalf("focused roadmap items held: a=%q b=%q, want none", held["item-in-a"], held["item-in-b"])
+	}
+	if held["item-in-c"] == "" {
+		t.Fatalf("item-in-c (roadmap %s outside focus) not held by dispatch scope", roadmapC)
+	}
+}
