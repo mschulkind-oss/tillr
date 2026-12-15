@@ -46,7 +46,7 @@ Correctness and quota use come before throughput. The wave numbers below identif
 
 ## Consumer follow-up by wave
 
-On 2026-12-15, the consumer review grouped 156 outstanding reports by primary outcome.
+On 2026-12-15, the consumer review grouped 157 outstanding reports by primary outcome.
 The numbers below count reports, not distinct bugs or new work items. Use the existing
 wave entries for implementation. A manual recovery or an answer to a question does not
 by itself establish that the product handles the case.
@@ -63,7 +63,7 @@ by itself establish that the product handles the case.
 | 2 · Intake and sync | 9 | Preserve configured roadmap paths, avoid duplicate items after graduation and reconcile simultaneous idea edits without a retry loop. |
 | 3 · External workflow contracts | 16 | Test packaged workflows in a plain directory without replacing untracked files. Verify custom output roots, large inputs, approval pauses and cached results. A skipped stage must still supply the artifacts its successors need. |
 | 3 · Audits and briefs | 5 | Turn recurring findings into small reproducible cases. Keep task and report formats consistent. Escalate a repeated finding even when the total number of findings falls. |
-| 5 · Runtime and release | 9 | Check standalone adapters, model routing, workspace copies, package size and release readiness. Verify native execution separately from support for running the drain. |
+| 5 · Runtime and release | 10 | Check standalone adapters, model routing, workspace copies, package size and release readiness. Verify native execution separately from support for running the drain. Confirm which repository-relative Pi inputs `matt-pi` preserves or replaces before changing the current consumers. |
 | 5 · Operator commands | 10 | Exercise initialization, structured item input and output, reopening work, watch help, event limits, quiet output and recovery hints on a fresh checkout. |
 | 5 · Dependency review | 15 | Review the twelve Go module updates for SQLite, TOML and `x/sys` together for version consistency. Check the three web updates for Vite, Vitest and React Query against the bundled UI. Verify each proposed change is still applicable before merging. |
 
