@@ -140,7 +140,7 @@ func RefuseObstacleStatement(ctx context.Context, tx *store.Tx, c item.Conflict,
 	c.Status = "raised"
 	c.WaitingOn = "design"
 	c.DesignRunID = ""
-	c.Text += fmt.Sprintf("\n\nDesign run %s wrote a malformed %s: %s. Fix it and resubmit.", runID, kind, strings.TrimSpace(errReason))
+	c.Text += fmt.Sprintf("\n\nDesign run %s wrote a malformed %s: %s. The design seat is dispatched again on the next pass with this reason in its brief; no retry command is accepted while it waits (tillr drain why).", runID, kind, strings.TrimSpace(errReason))
 	if err := item.RecordConflict(tx, c, at); err != nil {
 		return c, err
 	}

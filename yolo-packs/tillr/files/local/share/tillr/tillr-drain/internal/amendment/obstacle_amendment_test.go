@@ -183,6 +183,12 @@ func TestRecordObstacleNoAmendmentAndRefusal(t *testing.T) {
 		if refused.Status != "raised" || refused.WaitingOn != "design" || refused.DesignRunID != "" || !strings.Contains(refused.Text, "quote not found") {
 			t.Fatalf("unexpected refused conflict: %+v", refused)
 		}
+		// The correction is the design seat's resubmission, which the loop dispatches on its
+		// next pass. The retry face accepts no command while it waits, so the reason must not
+		// name one.
+		if !strings.Contains(refused.Text, "dispatched again on the next pass") || strings.Contains(refused.Text, "resubmit") {
+			t.Fatalf("refusal names no correction the loop accepts: %q", refused.Text)
+		}
 		answered, err := RecordObstacleNoAmendment(ctx, tx, refused, "run-d2", "request stands as written", now.Add(time.Minute))
 		if err != nil {
 			return err

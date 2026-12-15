@@ -497,6 +497,27 @@ printf 'RESULT: done\n'
 	if g := countMatching(lines(t, f.count), "gate"); g != 1 {
 		t.Fatalf("gate count = %d, want 1", g)
 	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("malformed amendment wedged the item in state %q", got)
+	}
+	s, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		conflict, ok := conflicts[itemID]
+		if !ok || !strings.Contains(conflict.Text, "The design seat is dispatched again on the next pass") || !strings.Contains(conflict.Text, "no retry command is accepted while it waits") {
+			t.Fatalf("malformed-amendment refusal does not name the accepted correction: %+v", conflict)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFiledRequestSeatObstacleRoutesToDesignAndAnswersOnItem(t *testing.T) {

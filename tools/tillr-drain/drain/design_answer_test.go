@@ -672,20 +672,28 @@ func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1", BodyRef: "briefs/item-a.md", Text: "# run report\nraised", Status: "raised", WaitingOn: tc.waitingOn, BlockedCriteria: []string{}}, l.cfg.Now())
 			})
+			l.cfg.Policy.Seats["design"] = "fixture"
 			var hold string
 			fixtureRead(t, f, func(r *store.Reader) error {
 				var err error
 				hold, err = unreadAnswerHold(r, "item-a")
 				return err
 			})
+			decision := decisionFor(t, l, "item-a").decision
 			if tc.wantHold {
 				if hold != ReasonNodeAnswerUnread+": scout2" {
 					t.Fatalf("a %s conflict released the genuine hold: %q", tc.waitingOn, hold)
+				}
+				if decision.Action != ActionHold {
+					t.Fatalf("a %s owner hold was bypassed by %+v", tc.waitingOn, decision)
 				}
 				return
 			}
 			if hold != "" {
 				t.Fatalf("a raised design conflict is still held as %q: the design seat never dispatches and the retry face refuses", hold)
+			}
+			if decision.Action != ActionDispatch || decision.Seat != "design" {
+				t.Fatalf("raised design conflict did not dispatch to the design seat: %+v", decision)
 			}
 		})
 	}

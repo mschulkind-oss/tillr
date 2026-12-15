@@ -165,6 +165,27 @@ func TestAnUnreadReaderHoldsNamedAndItsRetryKeepsThePassedReaders(t *testing.T) 
 	steps.firstHead = runGit(t, f.root, "rev-parse", "HEAD")
 	steps.writerAfter = 5
 	result := &LoopResult{}
+	if _, err := l.pass(context.Background(), result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	if steps.started != 5 {
+		t.Fatalf("in-process eligible pass started %d nodes, want the one unread reader", steps.started)
+	}
+
+	// Recreate the loop and its process-step adapter while keeping the same SQLite store.
+	// The answer was consumed on the eligible pass above; restart must continue the same
+	// attempt rather than dispatching the retry a second time.
+	restartedSteps := &parallelSteps{
+		workflowSteps: &workflowSteps{t: t, f: f, firstHead: steps.firstHead, marker: steps.marker},
+		started:       steps.started,
+		ended:         steps.ended,
+		writerAfter:   5,
+	}
+	restarted := f.loop(t, restartedSteps, l.cfg.Stage)
+	restarted.cfg.Lanes = l.cfg.Lanes
+	l = restarted
+	steps = restartedSteps
 	for i := 0; i < 6 && result.Landed == 0; i++ {
 		if _, err := l.pass(context.Background(), result); err != nil {
 			t.Fatal(err)
