@@ -2,13 +2,13 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Repair and verify the fixed receipt replay driver before generating schedules. Compare the bounded Quint model with a two-worker Go replay."
+next: "Challenge the 20 priority reports alongside replay integration and missed-wake repairs. Record the evidence for each before restart review."
 tags: [tillr, correctness, testing]
 ---
 
 # Reliability campaign: repair, simulate, fuzz, and prove
 
-**Revised:** 2026-12-14. This document tracks campaign scope, progress and completion
+**Revised:** 2026-12-15. This document tracks campaign scope, progress and completion
 criteria. The [controlled replay design](../design/drain-deterministic-simulation.md) and
 [build plan](../design/drain-deterministic-simulation-plan.md) govern implementation.
 
@@ -52,6 +52,48 @@ with its earliest effective safeguard.
 
 The existing set seeds both DST schedules and fuzz inputs. New discoveries extend coverage;
 they do not erase the original incident definitions or inflate their proof counts.
+
+### Priority extension: 20 reports awaiting verification
+
+On 2026-12-15 UTC the owner prioritized the first review tier from the Tillr board.
+These are reports, not 20 confirmed defects. Keep them separate from the original 18.
+The groups below name the failure to try to reproduce, not a shared verdict for the group.
+
+- **Gate and landing:** `TILLR-61-trunk-proof-disables-entire-go-test-check` and
+  `TILLR-129-tillr-gate-skips-go-affected-check` — introduce a known failing second case
+  and check which tests actually run. For `TILLR-65-candidates-stale-base-miss-new-gate-checks`
+  and `TILLR-27-rewrite-history-missing-worktree-mismatch`, change the gate definition or
+  remove the disposable checkout before recovery. Require current proof and preserve the candidate.
+- **Capacity and settlement:** `TILLR-102-workflow-restart-capacity-deadlock`,
+  `TILLR-99-run-link-missing-closed-conflict-deadlock`, `TILLR-110-lane-holds-unlanded-change-no-lane-loop`,
+  `TILLR-83-split-closing-triggers-blocked-with-running-attempt-fault` and
+  `TILLR-140-preserve-failed-ref-missing-refault-loop` — vary restart, release, closure and
+  missing evidence. Check both the affected item and whether unrelated ready work can run.
+- **Conflict and retry:** `TILLR-112-conflict-answer-ping-pong-no-breaker`,
+  `TILLR-22-conflict-answer-malformed-amendment-deadlock`, `TILLR-96-conflict-answer-pgr-landing-loop`
+  and `TILLR-232-request-design-fence-spin` — repeat unchanged answers or refusals, then
+  supply the missing prerequisite or corrected input. Count attempts and identify who can act next.
+- **Resources and monitoring:** `TILLR-77-wal-checkpoint-starvation-open-readers`,
+  `TILLR-72-watch-wait-owner-whale-misses-alerts` and `TILLR-92-drain-steady-state-cpu-and-io-optimizations`
+  — measure SQLite checkpoint progress with and without a held reader, alert delivery with a
+  waiting subscriber, and processor use and bytes read over comparable idle intervals.
+- **Worker and workflow contracts:** `TILLR-15-unread-report-repeats-infinite-loop`,
+  `TILLR-19-stalled-agy-run-no-timeout`, `TILLR-227-parallel-group-missing-ending-capability`
+  and `TILLR-85-principle-zero-retains-classify-write-paths` — exercise unreadable output,
+  silent workers, parallel completion and design promotion. Check the documented recovery
+  or alert, completion authority and permitted write paths, not just the exit status.
+
+For each report, C1 records the owning layer, tested revision, setup, expected and actual
+outcome, and a control that distinguishes failure from success. Use B5 for competing actions
+and B6 to vary legal orders and inputs. Use real Git, process, storage or measurement tests
+when the driver cannot observe the reported effect. Do not simulate the conclusion.
+
+A reproduced defect needs a failing permanent test before repair and a passing replay
+or equivalent check afterward. To rule a report out within a stated scope, show why the
+reported path cannot fail there and demonstrate that the check detects a broken safeguard.
+Record duplicates against the same evidence without counting another fix. Missing evidence,
+a timeout or a surviving mutation stays unresolved. At C2 list unresolved cases and their
+restart impact explicitly; a performance target alone is not a correctness prerequisite.
 
 ### A2: Stabilize the baseline
 
@@ -121,22 +163,34 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Design and build plan decided; fixed driver under repair.** The owner approved the
+**Fixed Git replay integrated; shared harness incomplete.** The owner approved the
 [controlled boundaries](../design/drain-deterministic-simulation.md#decision-ledger) on
-2026-12-14. [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
-requires replaying both ordinary and resumed Git receipt cases twice. The shared harness
-is not complete.
+2026-12-14. At `30145d6f2`, [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
+is in the tree. The [Task 2](../design/drain-deterministic-simulation-plan.md#task-2-preserve-failures-and-check-bounded-recovery)
+candidate passed independent review but is not integrated.
 
-The resumed receipt test (`TestResumeRestartAfterLandingReceipt` in the
-[settlement tests](../../tools/tillr-drain/drain/resume_settlement_test.go)) supplies a real
-child-process interruption. The non-Git `TestHookCompletionRestartAfterMove` in the
-[hook tests](../../tools/tillr-drain/drain/hook_completion_test.go) supplies a second consumer
-boundary. Neither is a general generated scheduler.
+On 2026-12-15 UTC, focused tests at `d6f6aca03` passed. To select the two receipt tests:
 
-1. Repair the fixed driver and verify that a fresh run reproduces the recorded choices and
-   observations. Reuse real planner, store and settlement logic with scripted workers.
+```sh
+go test -C tools/tillr-drain ./drain -count=1 -v -run '^(TestResumeRestartAfterLandingReceipt|TestDefaultReceiptRecovery)$'
+```
+
+The [fixed driver](../../tools/tillr-drain/drain/dst_receipt_test.go) compared two fresh
+executions each for ordinary (11 turns) and resumed (14 turns) work. Both removed the
+workflow and used a fixture gate. A child published a real Git landing and exited before
+settlement. The replacement settled once without another lander call. Seven changes to
+copied observations per case triggered the expected safety failures, including a spurious
+replacement call and a duplicate row. These controls did not disable production defenses.
+The separate [default workflow test](../../tools/tillr-drain/drain/default_receipt_recovery_test.go)
+kept the implicit single-worker workflow. The focused log left revision and Git version
+fields blank; the source comes from the enclosing verification run, not a replay archive.
+`just done --fast --since eaa5a06d09d6` could not judge that revision (exit 4), with
+failed checks and build and vet errors. These are not results for `30145d6f2` or hosted CI.
+
+1. Integrate and verify failure retention and bounded recovery checks before generating schedules.
 2. Record the source revision, choices, ordered trace and failed assertion for interruptions
-   between receipt publication and settlement. Extend the driver to non-Git completion.
+   between receipt publication and settlement. Extend the driver to the non-Git
+   `TestHookCompletionRestartAfterMove` in the [hook tests](../../tools/tillr-drain/drain/hook_completion_test.go).
 3. Add the cleanup-versus-dispatch and owner-hold-versus-auxiliary-review schedules from
    B1/B2. Replay each historical failure and its repaired version.
 4. Check safety after each action and recovery after faults stop and eligible participants
@@ -202,8 +256,8 @@ three original survivors from later failures in constructed histories.
 The initial Quint sample showed duplicate publication after removing a single receipt guard.
 The [refined model and direct Git test](#receipt-reuse-after-replacement) distinguish a
 second call from a second successful publication. Neither establishes how a replacement
-coordinator would finish with both receipt lookups disabled. Comparing the model with a
-two-worker Go replay and exploring further schedules remain open.
+coordinator would finish with both receipt lookups disabled. The [two-worker comparison](#two-worker-comparison)
+matched selected observations in one order. Parallel replay and further schedules remain open.
 
 **Done when:**
 
@@ -218,8 +272,9 @@ two-worker Go replay and exploring further schedules remain open.
 
 ### C2: Controlled rollout and attended restart
 
-**Blocked.** The local checks below do not establish exact-revision hosted CI, native macOS
-verification or deployment. Candidate results do not authorize rollout or restart.
+**Blocked.** The newly reproduced missed wake while the drain idles after document sync
+still needs repair and verification. Local checks do not establish exact-revision hosted CI,
+native macOS verification or deployment. Candidate results do not authorize rollout or restart.
 
 **Entry criteria:** remaining confirmed blockers repaired; B4/B5/B6 and C1 completion evidence
 reviewed; applicable local gates and exact-revision hosted CI green; preserved live work and
@@ -320,6 +375,41 @@ two successful records and two landing events. In a separate experiment, disabli
 `refused` / `already-on-trunk` (exit 1). The retry added one refusal and its event, not a
 third success. Neither B’s tip nor A’s marker moved. These direct calls bypassed the
 coordinator and did not exercise crash recovery or replacement scheduling.
+
+### Two-worker comparison
+
+On 2026-12-15 UTC, a temporary three-file Go test overlay at `d6f6aca03` compared the
+ordinary 11-turn replay with the saved A-first Quint trace with both lookups enabled.
+This was not a new Quint search or a committed two-worker test. The overlay used two
+real worker processes with the workflow removed. It ran on
+Linux/amd64 with Go 1.27.3 and Git 2.56.0:
+
+```sh
+GOMAXPROCS=1 go test -C tools/tillr-drain -overlay="$TRACE_DIR/overlay.json" -count=1 -parallel=1 -v -run '^TestResumeRestartAfterLandingReceipt$/^ordinary$' ./drain
+```
+
+Parallel settlement first diverged at turn 2: the two executions released lanes in opposite
+orders. Serial settlement without recording the pass then failed with `sql: no rows in result set`.
+Recording each pass with `observePass` before consuming its completion and running fixture
+gates serially gave two matching executions. This narrower schedule avoids the divergence.
+
+- **Per item:** A and B made disjoint changes from one base. The child published A and
+  exited normally before its verdict. After reaping, the replacement settled and released
+  A before claiming B. It called `Land` only for B. A’s receipt survived, B’s parent was
+  A’s squash and both changes remained. Each item had one successful publication, one
+  verdict and one examination.
+- **Aggregate only:** each execution queued and consumed two gate completions and two
+  landing completions. Both worker records repeat the same `Landed=2` total. The counts
+  do not identify which run supplied each consumed completion.
+- **Independent offline check:** `python3 -B check.py` compared Go turns 4–9 with
+  model states 0, 4, 5, 6, 7 and 14. For each saved execution it rejected two altered
+  copies: one reduced turn 10’s consumed count to one; the other added a second B
+  publication event. Neither control changed Go behavior.
+
+The match covers selected event order, calls, records and verdicts, not every transition.
+The check did not observe the internal scan, busy map, receipt lookup, returned settlement
+tip or a snapshot just after A finished. Completion consumption at turn 10 lies outside
+the model. This does not prove scheduler reachability or recovery in other orders.
 
 ## Related work retains its own completion criteria
 
