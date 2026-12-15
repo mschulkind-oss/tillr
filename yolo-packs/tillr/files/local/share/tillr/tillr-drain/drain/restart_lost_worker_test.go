@@ -173,6 +173,11 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 	s.cmd.Stdout, s.cmd.Stderr = out, out
 	if installRoot != "" {
 		s.cmd.Env = append(os.Environ(), "TILLR_INSTALL_ROOT="+installRoot)
+		if blockedSchema {
+			// The roller runs tillr-drain roll-failed by name. Without the fixture
+			// binary it writes the fallback file even when SQLite accepts the event.
+			s.cmd.Env = append(s.cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
 	}
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
