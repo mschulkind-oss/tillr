@@ -183,7 +183,7 @@ func AcceptRewrite(ctx context.Context, req AcceptRewriteRequest) (RewriteAccept
 			return err
 		}
 		if recorded != lost {
-			return usagef("the recorded lost tip is %s, not %s: name the tip the hold reports (trunk-rewritten: <lost> -> <current>)", recorded, lost)
+			return usagef("the recorded lost tip is %s, not %s: name the tip the hold reports (trunk-rewritten: <lost> -> <current>); next step: tillr-drain accept-rewrite --root <repository> --lost %s --current <replacement-commit-on-trunk> --by <who> --why <reason> --now <RFC3339>", recorded, lost, recorded)
 		}
 		if on, err := TrunkAncestor(ctx, req.Root, current, tip); err != nil {
 			return err

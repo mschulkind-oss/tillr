@@ -1035,6 +1035,8 @@ ancestor of the trunk:
 - **`tillr drain accept-rewrite`** accepts a rewrite it can prove kept the content: the same
   tree and commit count, or a patch match (`git cherry`) for every lost commit. Run it with
   the loop stopped.
+  A rewrite that changed content is refused; `tillr-drain accept-rewrite --help` carries the flags
+  and a worked example, and the refusal names the next command.
 - **`tillr drain rewrite-history --root <repository> --commit-map <path>`** carries `.tillr/state.db`,
   waiting candidates, worktrees, and `refs/tillr/*` across a content-scrubbing or root-rewriting
   trunk rewrite (including pruned empty commits and chained rewrites) using the `<old-sha> <new-sha>`
