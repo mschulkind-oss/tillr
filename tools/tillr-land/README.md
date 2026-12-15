@@ -33,7 +33,7 @@ The design that splits this surface into `--help`, this README and the compositi
 There is none. A landing is never held because of how many landings, or how many minutes,
 separate the trunk from `refs/tillr/green`:
 [a red proof](../../docs/reference/gate.md#a-red-proof) is answered by a revert or a fixer
-item instead. `Check` in [`redcap/cap.go`](../tillr-drain/redcap/cap.go) always answers no
+item instead. `Check` in [`redcap/cap.go`](../tillr/redcap/cap.go) always answers no
 hold, and the `red_cap` field of a landing refusal is never set. The package, the field and
 the `red-cap` reason remain in the code and can be removed.
 
