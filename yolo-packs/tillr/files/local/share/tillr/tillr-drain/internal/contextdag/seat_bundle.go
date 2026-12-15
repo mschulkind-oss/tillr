@@ -22,6 +22,9 @@ func SeatBundle(ctx context.Context, seat string, input RouteInput, baseSHA, hea
 	return resolvePlannedBundle(ctx, seat, input, cfg, PlanNodes(input, cfg), baseSHA, headSHA, warnings)
 }
 
+// ErrInvalidQueryParams identifies invalid parameters supplied to a Context DAG query.
+var ErrInvalidQueryParams = errors.New("invalid context query parameters")
+
 // UnknownNodeError refuses an expansion request whose node cannot be produced by the built-in
 // or repo-local DAG definition. ValidIDs gives a discoverable, non-guessing next step.
 type UnknownNodeError struct {
@@ -140,7 +143,7 @@ func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[strin
 	if nodeID == "topic-overview" {
 		topic := strings.TrimSpace(params["topic"])
 		if topic == "" {
-			return PlannedNode{}, false, errors.New("context topic-overview query requires --param topic=<tag>")
+			return PlannedNode{}, false, fmt.Errorf("context topic-overview query requires --param topic=<tag>: %w", ErrInvalidQueryParams)
 		}
 		plannedInput := input
 		plannedInput.ExplicitTags = []string{topic}
@@ -150,6 +153,17 @@ func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[strin
 				return pn, true, nil
 			}
 		}
+		cacheRoot := input.CacheRoot
+		if cacheRoot == "" {
+			cacheRoot = input.RepoRoot
+		}
+		store := NewStoreAt(input.RepoRoot, filepath.Join(cacheRoot, DefaultCacheDir))
+		if snap, found, err := store.Get(nodeID, paramsHash); err != nil {
+			return PlannedNode{}, false, err
+		} else if found {
+			return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, WatchPaths: snap.WatchPaths, Priority: 500, Required: true}, true, nil
+		}
+		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, Priority: 500, Required: true}, true, nil
 	}
 	if ov, ok := cfg.Nodes[nodeID]; ok {
 		kind := ov.Kind

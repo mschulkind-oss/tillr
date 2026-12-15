@@ -1,6 +1,7 @@
 package contextdag
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,41 @@ func TestContextQueryMatchesParameterizedSeatSection(t *testing.T) {
 	}
 	if !strings.Contains(query.Rendered, "cached topic body") || !strings.Contains(query.Rendered, "Delta since ") {
 		t.Fatalf("query did not return cached body plus delta:\n%s", query.Rendered)
+	}
+}
+
+func TestContextQueryTopicOverviewMissingParamIsInvalid(t *testing.T) {
+	repo := initTestGitRepo(t)
+	_, err := QueryNodeBundle(t.Context(), "classify", RouteInput{RepoRoot: repo}, "topic-overview", nil, "", "")
+	if err == nil {
+		t.Fatal("topic-overview query without topic was accepted")
+	}
+	if !errors.Is(err, ErrInvalidQueryParams) {
+		t.Fatalf("missing topic error = %v, want ErrInvalidQueryParams", err)
+	}
+	if !strings.Contains(err.Error(), "requires --param topic=<tag>") {
+		t.Fatalf("missing topic error = %q", err)
+	}
+}
+
+func TestContextQueryTopicOverviewMissReturnsNodeNotCached(t *testing.T) {
+	repo := initTestGitRepo(t)
+	topic := "uncached-topic"
+	params := map[string]string{"topic": topic}
+	_, err := QueryNodeBundle(t.Context(), "classify", RouteInput{RepoRoot: repo, ExplicitTags: []string{topic}}, "topic-overview", params, "", "")
+	if err == nil {
+		t.Fatal("uncached topic-overview query unexpectedly resolved")
+	}
+	var notCached *NodeNotCachedError
+	if !errors.As(err, &notCached) {
+		t.Fatalf("uncached topic-overview error = %T %v, want *NodeNotCachedError", err, err)
+	}
+	if notCached.NodeID != "topic-overview" {
+		t.Fatalf("not-cached node = %q, want topic-overview", notCached.NodeID)
+	}
+	var unknown *UnknownNodeError
+	if errors.As(err, &unknown) {
+		t.Fatalf("uncached topic-overview returned contradictory UnknownNodeError: %v", err)
 	}
 }
 

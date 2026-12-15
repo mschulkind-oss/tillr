@@ -283,7 +283,7 @@ func writeContextJSON(stdout, stderr io.Writer, value any) int {
 func failTo(w io.Writer, err error) int {
 	fmt.Fprintf(w, "tillr-drain: %v\n", err)
 	var unknown *contextdag.UnknownNodeError
-	if errors.Is(err, contextdag.ErrNodeNotCached) || errors.As(err, &unknown) {
+	if errors.Is(err, contextdag.ErrInvalidQueryParams) || errors.Is(err, contextdag.ErrNodeNotCached) || errors.As(err, &unknown) {
 		return record.ExitUsage
 	}
 	return drain.ExitCode(err)

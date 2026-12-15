@@ -123,6 +123,30 @@ func TestContextQueryRejectsUnknownNodeWithValidIDs(t *testing.T) {
 	}
 }
 
+func TestContextQueryTopicOverviewErrors(t *testing.T) {
+	root := initContextCommandRepo(t)
+
+	var out, errOut bytes.Buffer
+	if code := dispatchWithWriters([]string{"context", "query", "topic-overview", "--root", root}, &out, &errOut); code != record.ExitUsage {
+		t.Fatalf("missing topic code=%d stderr=%q, want %d", code, errOut.String(), record.ExitUsage)
+	}
+	if got := errOut.String(); !strings.Contains(got, "requires --param topic=<tag>") {
+		t.Fatalf("missing topic stderr=%q", got)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := dispatchWithWriters([]string{"context", "query", "topic-overview", "--root", root, "--param", "topic=uncached-topic"}, &out, &errOut); code != record.ExitUsage {
+		t.Fatalf("uncached topic code=%d stderr=%q, want %d", code, errOut.String(), record.ExitUsage)
+	}
+	if got := errOut.String(); !strings.Contains(got, `context node "topic-overview" is not cached for params`) {
+		t.Fatalf("uncached topic stderr=%q", got)
+	}
+	if got := errOut.String(); strings.Contains(got, "unknown context node") {
+		t.Fatalf("uncached topic returned UnknownNodeError: %q", got)
+	}
+}
+
 func TestContextCommandRejectsUnknownShowAndInvalidParam(t *testing.T) {
 	root := initContextCommandRepo(t)
 	var out, errOut bytes.Buffer
