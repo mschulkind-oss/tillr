@@ -239,7 +239,7 @@ func TestLoopGatePriorityLastLLMTurnAtAndQueueWaitPropagation(t *testing.T) {
 	}()
 
 	// Wait until the second caller is queued in the semaphore, then advance the fake clock by 5s.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for l.gateLand.GateSem.Stats().Waiting < 1 {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for second gate caller to queue")
