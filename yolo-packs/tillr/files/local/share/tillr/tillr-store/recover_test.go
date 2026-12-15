@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -40,7 +41,17 @@ func TestCrashWriterHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("ready")
-	select {}
+	// Keep the transaction open while the parent holds the pipe open.
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		if in.Text() != "ping" {
+			t.Fatalf("unexpected writer command: %q", in.Text())
+		}
+		fmt.Println("pong")
+	}
+	if err := in.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRecoverRealHotJournalAndSecondRunWritesNothing(t *testing.T) {
@@ -62,28 +73,45 @@ func TestRecoverRealHotJournalAndSecondRunWritesNothing(t *testing.T) {
 	cmd := exec.Command(exe, "-test.run=^TestCrashWriterHelper$")
 	cmd.Env = append(os.Environ(), "TILLR_CRASH_WRITER_DB="+path)
 	cmd.Stderr = os.Stderr
-	out, err := cmd.StdoutPipe()
+	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cmd.Start(); err != nil {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		in.Close()
 		t.Fatal(err)
 	}
+	// Start closes the pipes on failure; otherwise Wait closes both.
+	waited := false
 	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
+		if cmd.Process != nil && !waited {
 			cmd.Process.Kill()
 			cmd.Wait()
 		}
 	})
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
 	scan := bufio.NewScanner(out)
 	if !scan.Scan() || scan.Text() != "ready" {
-		t.Fatal("writer not ready")
+		t.Fatalf("writer not ready: %q (%v)", scan.Text(), scan.Err())
+	}
+	// A runtime deadlock after ready used to pass as a killed writer.
+	if _, err := fmt.Fprintln(in, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	if !scan.Scan() || scan.Text() != "pong" {
+		t.Fatalf("writer did not answer ping: %q (%v)", scan.Text(), scan.Err())
 	}
 	if err = cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Wait() == nil {
-		t.Fatal("writer not killed")
+	err = cmd.Wait()
+	waited = true
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("expected writer killed by SIGKILL, got %v", err)
 	}
 	if info, err := os.Stat(path + "-journal"); err != nil || info.Size() <= 512 {
 		t.Fatalf("journal: %v %v", info, err)
