@@ -31,6 +31,19 @@ func TestLandingCriterionNotMetInBrief(t *testing.T) {
 	}
 }
 
+func TestLandingCriterionCategoryAccepted(t *testing.T) {
+	t.Parallel()
+	crit := diffreview.Criterion{ID: "c1", Text: "Adds the option."}
+	raw := strings.Replace(criterionNotMetRaw, `"category":"criterion-not-met"`, `"category":"criterion"`, 1)
+	v, _, err := ValidateLanding([]byte(raw), landingIn(false, crit))
+	if err != nil {
+		t.Fatalf("criterion finding rejected: %v", err)
+	}
+	if len(v.Findings) != 1 || v.Findings[0].Category != "criterion" {
+		t.Fatalf("criterion finding not kept: %+v", v.Findings)
+	}
+}
+
 func TestLandingBogusCategoryRejected(t *testing.T) {
 	t.Parallel()
 	crit := diffreview.Criterion{ID: "c1", Text: "Adds the option."}

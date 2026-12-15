@@ -264,14 +264,21 @@ func TestReviewCheckPlanReadiness(t *testing.T) {
 		t.Error("brief incomplete")
 	}
 	ok := `{"outcome":"objection","findings":[{"task":"t1","check":"question-hold","question":"OQ-X1","why":"w"},{"task":"t2","check":"coverage","section":"## 4","why":"w"}]}`
+	coverageWithoutTask := `{"outcome":"objection","findings":[{"task":"","check":"coverage","section":"## 4","why":"uncovered settled section"}]}`
+	if _, err := ValidatePlan([]byte(coverageWithoutTask), in); err != nil {
+		t.Fatalf("coverage finding without task refused: %v", err)
+	}
 	v, err := ValidatePlan([]byte(ok), in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string]string{
-		"closed question": strings.Replace(ok, "OQ-X1", "OQ-Z", 1),
-		"no section":      strings.Replace(ok, `"section":"## 4",`, "", 1),
-		"taste check":     strings.Replace(ok, "coverage", "elegance", 1),
+		"closed question":            strings.Replace(ok, "OQ-X1", "OQ-Z", 1),
+		"no section":                 strings.Replace(ok, `"section":"## 4",`, "", 1),
+		"taste check":                strings.Replace(ok, "coverage", "elegance", 1),
+		"empty task without section": strings.Replace(coverageWithoutTask, `"section":"## 4",`, "", 1),
+		"empty task without why":     strings.Replace(coverageWithoutTask, `"why":"uncovered settled section"`, `"why":""`, 1),
+		"empty task on question":     strings.Replace(ok, `"task":"t1"`, `"task":""`, 1),
 	} {
 		if _, err := ValidatePlan([]byte(raw), in); err == nil {
 			t.Errorf("%s: accepted", name)

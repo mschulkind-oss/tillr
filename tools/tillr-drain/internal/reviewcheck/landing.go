@@ -15,7 +15,7 @@ const CategoryMissingTest = "missing-test"
 var landingCategories = map[string]bool{
 	"accidental": true, "removed-check": true, "secret": true, "bug": true,
 	CategoryMissingTest: true, "message-mismatch": true, "unrelated": true,
-	"criterion-not-met": true,
+	"criterion-not-met": true, "criterion": true,
 }
 
 // LandingInput is what the loop fills into the in-scope landing-review brief.

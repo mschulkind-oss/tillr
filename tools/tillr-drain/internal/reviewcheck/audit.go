@@ -96,11 +96,15 @@ func ValidatePlan(raw []byte, in PlanInput) (PlanVerdict, error) {
 		if !planChecks[f.Check] {
 			return v, fmt.Errorf("%s: check %q is not in the closed list", at, f.Check)
 		}
-		if strings.TrimSpace(f.Task) == "" || strings.TrimSpace(f.Why) == "" {
-			return v, fmt.Errorf("%s: task and why are required", at)
+		if strings.TrimSpace(f.Why) == "" {
+			return v, fmt.Errorf("%s: why is required", at)
 		}
-		if f.Check == CheckCoverage && strings.TrimSpace(f.Section) == "" {
-			return v, fmt.Errorf("%s: a coverage finding names the uncovered section", at)
+		if f.Check == CheckCoverage {
+			if strings.TrimSpace(f.Section) == "" {
+				return v, fmt.Errorf("%s: a coverage finding names the uncovered section", at)
+			}
+		} else if strings.TrimSpace(f.Task) == "" {
+			return v, fmt.Errorf("%s: task is required", at)
 		}
 		if f.Check == CheckQuestion && !open[f.Question] {
 			return v, fmt.Errorf("%s: question %q is not an open question of the topic", at, f.Question)
