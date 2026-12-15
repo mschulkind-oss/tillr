@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/reviewcheck"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -455,7 +457,7 @@ func TestComplianceReaderValidatesAndKeys(t *testing.T) {
 		Policies: []reviewrules.RulebookMatch{{Rulebook: designBook(), Files: []string{"docs/a.md"}}},
 		Files:    []reviewcheck.ComplianceFile{{Path: "docs/a.md", Content: "no header here\n"}},
 	}
-	r := ComplianceReader(in)
+	r := ComplianceReader(in, FingerprintContext{})
 	if r.Seat != reviewcheck.ReaderCompliance || !strings.Contains(r.Brief, "design-document-style") {
 		t.Fatalf("reader = %+v", r)
 	}
@@ -473,7 +475,7 @@ func TestComplianceReaderValidatesAndKeys(t *testing.T) {
 
 func TestLandingReaderCannotJudgeIsMalformed(t *testing.T) {
 	t.Parallel()
-	r := LandingReader(reviewcheck.LandingInput{ChangedPaths: []string{"tools/a.go"}})
+	r := LandingReader(reviewcheck.LandingInput{ChangedPaths: []string{"tools/a.go"}}, FingerprintContext{})
 	if _, err := r.Validate([]byte(`{"outcome":"cannot-judge","criteria":[],"findings":[],"paths":[{"path":"tools/a.go","read":false}]}`)); err == nil {
 		t.Fatal("cannot-judge is not a usable verdict")
 	}
@@ -485,12 +487,12 @@ func TestLandingReaderCannotJudgeIsMalformed(t *testing.T) {
 
 func TestPlanAndAuditReadersRepairByDesigner(t *testing.T) {
 	t.Parallel()
-	p := PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md"})
+	p := PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md"}, FingerprintContext{})
 	v, err := p.Validate([]byte(`{"outcome":"objection","findings":[{"task":"a1","check":"verify-command","section":"","question":"","why":"no verify"}]}`))
 	if err != nil || v.Objections[0].Actor != reviewcheck.ActorDesigner || !strings.HasPrefix(v.Key, "plan:") {
 		t.Fatalf("plan verdict = %+v err = %v", v, err)
 	}
-	a := AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md"})
+	a := AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md"}, FingerprintContext{})
 	if _, err := a.Validate([]byte(`{"outcome":"objection","findings":[{"category":"style","path":"p","claim":"c","checked":"k","actual":"a"}]}`)); err == nil {
 		t.Fatal("subjective audit categories are invalid")
 	}
@@ -647,15 +649,209 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 	})
 }
 
+func TestReaderInputKeyInvalidation(t *testing.T) {
+	baseFP := FingerprintContext{
+		BaseSHA:       "base-a",
+		HeadTree:      "tree-a",
+		CandidateDiff: "diff-a",
+		Preflight: CompliancePreflight{
+			CheckedPaths:   []string{"docs/a.md"},
+			AncestryChecks: []contextdag.SHAAncestryCheck{{SHA: "abc", IsAncestor: true}},
+			PackMirror:     contextdag.PackMirrorStatus{Checked: true, OK: true, Summary: "pass"},
+			RulingsRoadmap: "roadmap-a",
+		},
+	}
+	complianceInput := func() reviewcheck.ComplianceInput {
+		return reviewcheck.ComplianceInput{
+			BaseSHA: "base-a", HeadSHA: "head-a", VerdictPath: "verdict-a",
+			Policies: []reviewrules.RulebookMatch{{Rulebook: designBook(), Files: []string{"docs/a.md"}}},
+			Files:    []reviewcheck.ComplianceFile{{Path: "docs/a.md", Content: "# A\n", Diff: "diff-a"}},
+		}
+	}
+	landingInput := func() reviewcheck.LandingInput {
+		return reviewcheck.LandingInput{BriefInput: diffreview.BriefInput{
+			ItemTitle: "Title", Criteria: []diffreview.Criterion{{ID: "c1", Text: "first"}},
+			DiffPath: "diff-a", VerdictPath: "verdict-a", EvaluatorInstructions: "instruction-a",
+		}, ChangedPaths: []string{"tools/a.go"}, FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+	}
+	planInput := func() reviewcheck.PlanInput {
+		return reviewcheck.PlanInput{PlanPath: "docs/a-plan.md", PlanText: "plan-a", TopicPath: "docs/a.md", TopicText: "topic-a", VerdictPath: "verdict-a", FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+	}
+	auditInput := func() reviewcheck.AuditInput {
+		return reviewcheck.AuditInput{DocPath: "docs/a.md", DocText: "design-a", VerdictPath: "verdict-a", FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+	}
+
+	readers := []struct {
+		name  string
+		build func(FingerprintContext) Reader
+	}{
+		{"compliance", func(fp FingerprintContext) Reader { return ComplianceReader(complianceInput(), fp) }},
+		{"landing", func(fp FingerprintContext) Reader { return LandingReader(landingInput(), fp) }},
+		{"plan", func(fp FingerprintContext) Reader { return PlanReader(planInput(), fp) }},
+		{"audit", func(fp FingerprintContext) Reader { return AuditReader(auditInput(), fp) }},
+	}
+	for _, tc := range readers {
+		t.Run(tc.name+" invalidates BaseSHA", func(t *testing.T) {
+			changed := baseFP
+			changed.BaseSHA = "base-b"
+			if tc.build(baseFP).InputKey == tc.build(changed).InputKey {
+				t.Fatal("BaseSHA change did not invalidate InputKey")
+			}
+		})
+	}
+	for _, tc := range readers[1:] {
+		t.Run(tc.name+" invalidates whole tree", func(t *testing.T) {
+			changed := baseFP
+			changed.HeadTree = "tree-b"
+			if tc.build(baseFP).InputKey == tc.build(changed).InputKey {
+				t.Fatal("whole-tree change did not invalidate InputKey")
+			}
+		})
+		t.Run(tc.name+" invalidates candidate diff", func(t *testing.T) {
+			changed := baseFP
+			changed.CandidateDiff = "diff-b"
+			if tc.build(baseFP).InputKey == tc.build(changed).InputKey {
+				t.Fatal("candidate diff change did not invalidate InputKey")
+			}
+		})
+	}
+
+	c := complianceInput()
+	c.Files[0].Diff = "diff-b"
+	if ComplianceReader(complianceInput(), baseFP).InputKey == ComplianceReader(c, baseFP).InputKey {
+		t.Fatal("compliance file diff change did not invalidate InputKey")
+	}
+	overBudget := func(third string) reviewcheck.ComplianceInput {
+		c := complianceInput()
+		c.Files = []reviewcheck.ComplianceFile{
+			{Path: "docs/a.md", Content: strings.Repeat("a", 65*1024), Diff: "diff-a"},
+			{Path: "docs/b.md", Content: strings.Repeat("b", 65*1024), Diff: "diff-b"},
+			{Path: "docs/c.md", Content: third, Diff: "diff-c"},
+		}
+		return c
+	}
+	if ComplianceReader(overBudget("c-a"), baseFP).InputKey == ComplianceReader(overBudget("c-b"), baseFP).InputKey {
+		t.Fatal("over-budget compliance file change did not invalidate InputKey")
+	}
+	c = complianceInput()
+	c.Policies[0].Rulebook.Rules[0].Text = "changed instruction"
+	if ComplianceReader(complianceInput(), baseFP).InputKey == ComplianceReader(c, baseFP).InputKey {
+		t.Fatal("compliance prompt change did not invalidate InputKey")
+	}
+	l := landingInput()
+	l.EvaluatorInstructions = "instruction-b"
+	if LandingReader(landingInput(), baseFP).InputKey == LandingReader(l, baseFP).InputKey {
+		t.Fatal("landing prompt change did not invalidate InputKey")
+	}
+	l = landingInput()
+	l.Criteria[0].Text = "second"
+	if LandingReader(landingInput(), baseFP).InputKey == LandingReader(l, baseFP).InputKey {
+		t.Fatal("landing criteria change did not invalidate InputKey")
+	}
+	l = landingInput()
+	l.ProgramChanged = true
+	if LandingReader(landingInput(), baseFP).InputKey == LandingReader(l, baseFP).InputKey {
+		t.Fatal("landing ProgramChanged change did not invalidate InputKey")
+	}
+	p := planInput()
+	p.TopicText = "topic-b"
+	if PlanReader(planInput(), baseFP).InputKey == PlanReader(p, baseFP).InputKey {
+		t.Fatal("plan prompt change did not invalidate InputKey")
+	}
+	a := auditInput()
+	a.DocText = "design-b"
+	if AuditReader(auditInput(), baseFP).InputKey == AuditReader(a, baseFP).InputKey {
+		t.Fatal("audit prompt change did not invalidate InputKey")
+	}
+
+	preflights := []struct {
+		name   string
+		mutate func(*CompliancePreflight)
+	}{
+		{"checked paths", func(p *CompliancePreflight) { p.CheckedPaths = []string{"docs/b.md"} }},
+		{"missing paths", func(p *CompliancePreflight) { p.MissingPaths = []string{"docs/missing.md"} }},
+		{"ancestry", func(p *CompliancePreflight) { p.AncestryChecks[0].IsAncestor = false }},
+		{"pack mirror", func(p *CompliancePreflight) { p.PackMirror.OK = false }},
+		{"rulings roadmap", func(p *CompliancePreflight) { p.RulingsRoadmap = "roadmap-b" }},
+	}
+	for _, tc := range preflights {
+		t.Run("compliance preflight "+tc.name, func(t *testing.T) {
+			changed := baseFP
+			changed.Preflight.CheckedPaths = append([]string(nil), baseFP.Preflight.CheckedPaths...)
+			changed.Preflight.AncestryChecks = append([]contextdag.SHAAncestryCheck(nil), baseFP.Preflight.AncestryChecks...)
+			tc.mutate(&changed.Preflight)
+			if ComplianceReader(complianceInput(), baseFP).InputKey == ComplianceReader(complianceInput(), changed).InputKey {
+				t.Fatal("preflight change did not invalidate InputKey")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		key  func(bool) string
+	}{
+		{"landing", func(roadmap bool) string {
+			in := landingInput()
+			if roadmap {
+				in.RulingsRoadmap = "roadmap-b"
+			} else {
+				in.FactCheckReport = "preflight-b"
+			}
+			return LandingReader(in, baseFP).InputKey
+		}},
+		{"plan", func(roadmap bool) string {
+			in := planInput()
+			if roadmap {
+				in.RulingsRoadmap = "roadmap-b"
+			} else {
+				in.FactCheckReport = "preflight-b"
+			}
+			return PlanReader(in, baseFP).InputKey
+		}},
+		{"audit", func(roadmap bool) string {
+			in := auditInput()
+			if roadmap {
+				in.RulingsRoadmap = "roadmap-b"
+			} else {
+				in.FactCheckReport = "preflight-b"
+			}
+			return AuditReader(in, baseFP).InputKey
+		}},
+	} {
+		var original string
+		switch tc.name {
+		case "landing":
+			original = LandingReader(landingInput(), baseFP).InputKey
+		case "plan":
+			original = PlanReader(planInput(), baseFP).InputKey
+		case "audit":
+			original = AuditReader(auditInput(), baseFP).InputKey
+		}
+		if original == tc.key(false) || original == tc.key(true) {
+			t.Fatalf("%s preflight change did not invalidate InputKey", tc.name)
+		}
+	}
+
+	c = complianceInput()
+	c.HeadSHA, c.VerdictPath = "head-b", "verdict-b"
+	if ComplianceReader(complianceInput(), baseFP).InputKey != ComplianceReader(c, baseFP).InputKey {
+		t.Fatal("compliance run-specific head and verdict path invalidated InputKey")
+	}
+	l = landingInput()
+	l.DiffPath, l.VerdictPath = "diff-b", "verdict-b"
+	if LandingReader(landingInput(), baseFP).InputKey != LandingReader(l, baseFP).InputKey {
+		t.Fatal("landing run-specific paths invalidated InputKey")
+	}
+}
+
 func TestReadersPropagateFactCheckAndRulingsRoadmap(t *testing.T) {
 	fc := "### Deterministic Fact-Check Preflight (`fact_check_report`)\n- Paths checked: 2 (missing: 0)\n"
 	rr := "# docs:rulings-roadmap\n- Priority 1\n"
 
 	readers := []Reader{
-		ComplianceReader(reviewcheck.ComplianceInput{FactCheckReport: fc, RulingsRoadmap: rr}),
-		LandingReader(reviewcheck.LandingInput{FactCheckReport: fc, RulingsRoadmap: rr}),
-		PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md", FactCheckReport: fc, RulingsRoadmap: rr}),
-		AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md", FactCheckReport: fc, RulingsRoadmap: rr}),
+		ComplianceReader(reviewcheck.ComplianceInput{FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{Preflight: CompliancePreflight{RulingsRoadmap: rr}}),
+		LandingReader(reviewcheck.LandingInput{FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
+		PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md", FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
+		AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md", FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
 	}
 	for _, r := range readers {
 		if !strings.Contains(r.Brief, "Paths checked: 2") || !strings.Contains(r.Brief, "Priority 1") {

@@ -451,6 +451,167 @@ func TestPostGateReviewRouting(t *testing.T) {
 		}
 	})
 
+	t.Run("after an objection only changed reader inputs rerun", func(t *testing.T) {
+		for _, tc := range []struct {
+			name           string
+			secondFiles    map[string]string
+			wantCompliance bool
+		}{
+			{"unrelated repair keeps the passing compliance reader", map[string]string{"tools/x.go": "package x\n"}, false},
+			{"changed compliance input invalidates the passing reader", map[string]string{"notes/a.txt": "done\n"}, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newPGFixture(t, "item-a")
+				head := p.commit(t, "add note and code", map[string]string{
+					"notes/a.txt": "TODO fix\n",
+					"tools/x.go":  "package broken\n",
+				})
+				bug := `{"category":"bug","path":"tools/x.go","line":1,"what":"broken package","why":"needs repair"}`
+				ln := &launcher{t: t, verdicts: map[string]string{
+					"compliance": pgCompliancePass,
+					"landing":    pgLanding("objection", bug, "notes/a.txt", "tools/x.go"),
+				}}
+				p.l.cfg.PostGateReaders = ln.run
+				if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{}); err != nil || advance {
+					t.Fatalf("first postGateReview = %v, %v; want a return", advance, err)
+				}
+
+				head2 := p.commit(t, "repair the landing objection", tc.secondFiles)
+				ln.mu.Lock()
+				ln.verdicts = map[string]string{
+					"compliance": pgCompliancePass,
+					"landing":    pgLandingPass("notes/a.txt", "tools/x.go"),
+				}
+				ln.mu.Unlock()
+				if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-2", p.base, head2), &LoopResult{}); err != nil || !advance {
+					t.Fatalf("second postGateReview = %v, %v; want advance", advance, err)
+				}
+				routes := p.routes(t, "item-a")
+				if len(routes) != 2 || routes[1].Action != postgatereview.ActionAdvance {
+					t.Fatalf("routes = %+v, want the repaired head to advance", routes)
+				}
+				var complianceRuns, landingRuns int
+				ln.mu.Lock()
+				for _, s := range ln.sessions {
+					switch s.Reader {
+					case "compliance":
+						complianceRuns++
+					case "landing":
+						landingRuns++
+					}
+				}
+				ln.mu.Unlock()
+				wantRuns := 1
+				if tc.wantCompliance {
+					wantRuns = 2
+				}
+				if complianceRuns != wantRuns {
+					t.Fatalf("compliance runs = %d, want %d; routes=%+v", complianceRuns, wantRuns, routes)
+				}
+				if landingRuns != 2 {
+					t.Fatalf("landing runs = %d, want 2 because the candidate diff changed; routes=%+v", landingRuns, routes)
+				}
+				var wantReused []string
+				if !tc.wantCompliance {
+					wantReused = []string{"compliance"}
+				}
+				if !slices.Equal(routes[1].Reused, wantReused) {
+					t.Fatalf("reused readers = %v, want %v", routes[1].Reused, wantReused)
+				}
+			})
+		}
+	})
+
+	t.Run("a rebase invalidates passing readers even when the candidate diff is identical", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head1 := p.commit(t, "add note", map[string]string{"notes/a.txt": "done\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "landing": pgLandingPass("notes/a.txt")}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head1), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("first postGateReview = %v, %v; want advance", advance, err)
+		}
+		firstDiff := runGit(t, p.worktree, "diff", "--binary", p.base, head1)
+
+		runGit(t, p.worktree, "reset", "--hard", p.base)
+		base2 := p.commit(t, "move the base", map[string]string{"base-only.txt": "base\n"})
+		runGit(t, p.worktree, "cherry-pick", head1)
+		head2 := runGit(t, p.worktree, "rev-parse", "HEAD")
+		if secondDiff := runGit(t, p.worktree, "diff", "--binary", base2, head2); secondDiff != firstDiff {
+			t.Fatalf("fixture diffs differ after rebase:\nfirst: %s\nsecond: %s", firstDiff, secondDiff)
+		}
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-2", base2, head2), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("rebased postGateReview = %v, %v; want advance", advance, err)
+		}
+		ln.mu.Lock()
+		runs := len(ln.sessions)
+		ln.mu.Unlock()
+		if runs != 4 {
+			t.Fatalf("reader sessions = %d, want both readers rerun after BaseSHA changed", runs)
+		}
+		if routes := p.routes(t, "item-a"); len(routes) != 2 || len(routes[1].Reused) != 0 {
+			t.Fatalf("rebased routes = %+v, want no reused readers", routes)
+		}
+	})
+
+	t.Run("criteria changes invalidate a previously passing landing reader", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head1 := p.commit(t, "add note", map[string]string{"notes/a.txt": "TODO fix\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgNotesObjection, "landing": pgLandingPass("notes/a.txt")}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head1), &LoopResult{}); err != nil || advance {
+			t.Fatalf("first postGateReview = %v, %v; want repair", advance, err)
+		}
+		fixtureWrite(t, p.f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE item_criteria SET text='revised criterion' WHERE item_id='item-a' AND criterion_id='c1'`)
+			return err
+		})
+		head2 := p.commit(t, "repair note", map[string]string{"notes/a.txt": "done\n"})
+		ln.mu.Lock()
+		ln.verdicts = map[string]string{"compliance": pgCompliancePass, "landing": pgLandingPass("notes/a.txt")}
+		ln.mu.Unlock()
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-2", p.base, head2), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("criteria-changed postGateReview = %v, %v; want advance", advance, err)
+		}
+		var landingRuns int
+		ln.mu.Lock()
+		for _, s := range ln.sessions {
+			if s.Reader == "landing" {
+				landingRuns++
+			}
+		}
+		ln.mu.Unlock()
+		if landingRuns != 2 {
+			t.Fatalf("landing runs = %d, want 2 after criteria changed", landingRuns)
+		}
+	})
+
+	t.Run("an objection supersedes a prior pass so reverting to its key reruns", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		first := p.candidate("item-a", "run-item-a-1", p.base, "head-1")
+		if err := p.l.recordPostGate(ctx, first, postGateRoute{
+			ItemID: "item-a", RunID: first.RunID, HeadSHA: first.HeadSHA, Action: postgatereview.ActionAdvance,
+			Readers: []string{"landing"}, ReaderPasses: map[string]string{"landing": "prior-key"},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		second := p.candidate("item-a", "run-item-a-2", p.base, "head-2")
+		if err := p.l.recordPostGate(ctx, second, postGateRoute{
+			ItemID: "item-a", RunID: second.RunID, HeadSHA: second.HeadSHA, Action: postgatereview.ActionReturn,
+			Readers: []string{"landing"}, Keys: []string{"landing:changed"},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		third := p.candidate("item-a", "run-item-a-3", p.base, "head-3")
+		_, passes, _, err := p.l.postGateHistory(ctx, third)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, reused := reusablePostGateReaders([]postgatereview.Reader{{Name: "landing", InputKey: "prior-key"}}, passes)
+		if len(pending) != 1 || len(reused) != 0 {
+			t.Fatalf("reverted key produced pending=%d reused=%v, want rerun", len(pending), reused)
+		}
+	})
+
 	t.Run("early_cut runs compliance and the design fact audit without landing review", func(t *testing.T) {
 		p := newPGFixture(t, "item-design-x")
 		head := p.commit(t, "design", map[string]string{"docs/design/x.md": liveDesignDoc})

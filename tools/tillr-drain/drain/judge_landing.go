@@ -716,20 +716,22 @@ var postGateEventKinds = []string{
 
 // postGateRoute is the payload of postGateRouteKind: one routing decision for one head.
 type postGateRoute struct {
-	ItemID         string   `json:"item_id"`
-	RunID          string   `json:"run_id"`
-	HeadSHA        string   `json:"head_sha"`
-	Stage          string   `json:"stage"`
-	Action         string   `json:"action"`
-	Skipped        string   `json:"skipped,omitempty"`
-	Readers        []string `json:"readers,omitempty"`
-	Keys           []string `json:"keys,omitempty"`
-	Repeats        []string `json:"repeats,omitempty"`
-	Turns          []string `json:"turns,omitempty"`
-	Objection      string   `json:"objection,omitempty"`
-	WriterResponse string   `json:"writer_response,omitempty"`
-	Unreadable     []string `json:"unreadable,omitempty"`
-	Advisory       []string `json:"advisory,omitempty"`
+	ItemID         string            `json:"item_id"`
+	RunID          string            `json:"run_id"`
+	HeadSHA        string            `json:"head_sha"`
+	Stage          string            `json:"stage"`
+	Action         string            `json:"action"`
+	Skipped        string            `json:"skipped,omitempty"`
+	Readers        []string          `json:"readers,omitempty"`
+	ReaderPasses   map[string]string `json:"reader_passes,omitempty"`
+	Reused         []string          `json:"reused,omitempty"`
+	Keys           []string          `json:"keys,omitempty"`
+	Repeats        []string          `json:"repeats,omitempty"`
+	Turns          []string          `json:"turns,omitempty"`
+	Objection      string            `json:"objection,omitempty"`
+	WriterResponse string            `json:"writer_response,omitempty"`
+	Unreadable     []string          `json:"unreadable,omitempty"`
+	Advisory       []string          `json:"advisory,omitempty"`
 }
 
 // postGateStage names the commit point a gated candidate stands at. Early design landing
@@ -794,7 +796,7 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 		return true, nil
 	}
 	group := judgeRunID(c.RunID + "-pgr-" + shortSHA(c.HeadSHA))
-	prior, advanced, err := l.postGateHistory(ctx, c)
+	prior, priorPasses, advanced, err := l.postGateHistory(ctx, c)
 	if err != nil {
 		return false, err
 	}
@@ -830,6 +832,10 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 	for _, r := range readers {
 		route.Readers = append(route.Readers, r.Name)
+	}
+	pendingReaders, reused := reusablePostGateReaders(readers, priorPasses)
+	for _, name := range reused {
+		route.Reused = append(route.Reused, name)
 	}
 	var restartMu sync.Mutex
 	var restart error
@@ -891,7 +897,7 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	if err != nil {
 		return false, err
 	}
-	res, err := postgatereview.RunReaders(ctx, c.HeadSHA, readers, hooks)
+	res, err := postgatereview.RunReaders(ctx, c.HeadSHA, pendingReaders, hooks)
 	if handedOff {
 		if restoreErr := l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, group); restoreErr != nil {
 			return false, errors.Join(err, restoreErr)
@@ -909,6 +915,8 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	if err != nil {
 		return false, err
 	}
+	res.Verdicts = mergePostGateVerdicts(readers, reused, res.Verdicts)
+	route.ReaderPasses = postGateReaderPasses(readers, res.Verdicts)
 	var writerResponse string
 	if len(prior) > 0 {
 		writerResponse, _ = l.git(ctx, c.Worktree, "log", "-1", "--format=%B", c.HeadSHA)
@@ -954,11 +962,62 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 }
 
-// postGateHistory answers the objection keys recorded for the item's chain on earlier heads
-// and whether this head already advanced, so a pass replayed after a restart does not read
-// twice.
-func (l *Loop) postGateHistory(ctx context.Context, c Candidate) ([]string, bool, error) {
+func reusablePostGateReaders(readers []postgatereview.Reader, priorPasses map[string]string) ([]postgatereview.Reader, []string) {
+	var pending []postgatereview.Reader
+	var reused []string
+	for _, r := range readers {
+		if r.InputKey != "" && priorPasses[r.Name] == r.InputKey {
+			reused = append(reused, r.Name)
+			continue
+		}
+		pending = append(pending, r)
+	}
+	return pending, reused
+}
+
+func mergePostGateVerdicts(readers []postgatereview.Reader, reused []string, actual []postgatereview.Verdict) []postgatereview.Verdict {
+	byName := make(map[string]postgatereview.Verdict, len(actual)+len(reused))
+	for _, v := range actual {
+		byName[v.Reader] = v
+	}
+	for _, name := range reused {
+		for _, r := range readers {
+			if r.Name == name {
+				byName[name] = postgatereview.Verdict{Reader: name, Seat: r.Seat, Pass: true}
+				break
+			}
+		}
+	}
+	merged := make([]postgatereview.Verdict, 0, len(readers))
+	for _, r := range readers {
+		if v, ok := byName[r.Name]; ok {
+			merged = append(merged, v)
+		}
+	}
+	return merged
+}
+
+func postGateReaderPasses(readers []postgatereview.Reader, verdicts []postgatereview.Verdict) map[string]string {
+	keys := make(map[string]string, len(readers))
+	for _, r := range readers {
+		keys[r.Name] = r.InputKey
+	}
+	passes := make(map[string]string)
+	for _, v := range verdicts {
+		if v.Pass && keys[v.Reader] != "" {
+			passes[v.Reader] = keys[v.Reader]
+		}
+	}
+	return passes
+}
+
+// postGateHistory answers the objection keys and still-current reader passes recorded for
+// the item's earlier heads, plus whether this head already advanced. Only pass receipts
+// with a matching reader-input fingerprint are reusable; old rows without fingerprints
+// conservatively rerun.
+func (l *Loop) postGateHistory(ctx context.Context, c Candidate) ([]string, map[string]string, bool, error) {
 	var prior []string
+	passes := map[string]string{}
 	advanced := false
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq`, postGateRouteKind, c.ItemID)
@@ -982,10 +1041,18 @@ func (l *Loop) postGateHistory(ctx context.Context, c Candidate) ([]string, bool
 				continue
 			}
 			prior = append(prior, p.Keys...)
+			for _, name := range p.Readers {
+				delete(passes, name)
+			}
+			for name, key := range p.ReaderPasses {
+				if key != "" {
+					passes[name] = key
+				}
+			}
 		}
 		return rows.Err()
 	})
-	return prior, advanced, err
+	return prior, passes, advanced, err
 }
 
 // recordPostGate writes the readers' events and the routing decision in one transaction.
@@ -1121,9 +1188,17 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			candidateTexts = append(candidateTexts, f.After)
 		}
 	}
-	var candidateDiff string
+	var candidateDiff, headTree string
+	var err error
 	if c.Worktree != "" && c.BaseSHA != "" && c.HeadSHA != "" {
-		candidateDiff, _ = l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA)
+		candidateDiff, err = l.git(ctx, c.Worktree, "diff", "--binary", c.BaseSHA, c.HeadSHA)
+		if err != nil {
+			return nil, err
+		}
+		headTree, err = l.revParse(ctx, c.Worktree, c.HeadSHA+"^{tree}")
+		if err != nil {
+			return nil, err
+		}
 	}
 	fcRoot := c.Worktree
 	if fcRoot == "" {
@@ -1138,6 +1213,18 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 		CandidateTexts: candidateTexts,
 		CandidateDiff:  candidateDiff,
 	})
+	fingerprint := postgatereview.FingerprintContext{
+		BaseSHA:       c.BaseSHA,
+		HeadTree:      headTree,
+		CandidateDiff: candidateDiff,
+		Preflight: postgatereview.CompliancePreflight{
+			CheckedPaths:   fcReport.CheckedPaths,
+			MissingPaths:   fcReport.MissingPaths,
+			AncestryChecks: fcReport.AncestryChecks,
+			PackMirror:     fcReport.PackMirror,
+			RulingsRoadmap: fcReport.RulingsRoadmap,
+		},
+	}
 	var readers []postgatereview.Reader
 	if len(cls.Rulebooks) > 0 {
 		in := reviewcheck.ComplianceInput{
@@ -1159,7 +1246,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 				if !ok || content == "" {
 					content = show(c.HeadSHA, p)
 				}
-				diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA, "--", p)
+				diff, err := l.git(ctx, c.Worktree, "diff", "--binary", c.BaseSHA, c.HeadSHA, "--", p)
 				if err != nil {
 					return nil, err
 				}
@@ -1167,21 +1254,22 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			}
 		}
 		sort.Slice(in.Files, func(i, j int) bool { return in.Files[i].Path < in.Files[j].Path })
-		readers = append(readers, postgatereview.ComplianceReader(in))
+		readers = append(readers, postgatereview.ComplianceReader(in, fingerprint))
 	}
 	if cls.Landing.Triggered {
 		brief, reqSuffix, err := l.postGateLandingBrief(ctx, c)
 		if err != nil {
 			return nil, err
 		}
-		readers = append(readers, postgatereview.LandingReader(reviewcheck.LandingInput{
+		in := reviewcheck.LandingInput{
 			BriefInput:         brief,
 			ProgramChanged:     cls.Landing.ProgramChanged,
 			ChangedPaths:       changed,
 			FactCheckReport:    fcReport.Rendered,
 			RulingsRoadmap:     fcReport.RulingsRoadmap,
 			RequestWordsSuffix: reqSuffix,
-		}))
+		}
+		readers = append(readers, postgatereview.LandingReader(in, fingerprint))
 	}
 	if cls.PlanReadiness.Triggered {
 		for _, p := range cls.PlanReadiness.Files {
@@ -1191,15 +1279,16 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 				PlanPath: p, PlanText: after[p], TopicPath: topic, TopicText: topicText,
 				OpenQuestions: openQuestionIDs(topicText), VerdictPath: postGateVerdictToken,
 				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
-			}))
+			}, fingerprint))
 		}
 	}
 	if cls.DesignAudit.Triggered {
 		for _, p := range cls.DesignAudit.Files {
-			readers = append(readers, postgatereview.AuditReader(reviewcheck.AuditInput{
+			in := reviewcheck.AuditInput{
 				DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken,
 				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
-			}))
+			}
+			readers = append(readers, postgatereview.AuditReader(in, fingerprint))
 		}
 	}
 	return readers, nil
@@ -1267,7 +1356,7 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 		return in, "", err
 	}
 	in.CommitMessage = strings.TrimSpace(msg)
-	diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA)
+	diff, err := l.git(ctx, c.Worktree, "diff", "--binary", c.BaseSHA, c.HeadSHA)
 	if err != nil {
 		return in, "", err
 	}
