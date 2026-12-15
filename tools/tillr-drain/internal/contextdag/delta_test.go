@@ -13,7 +13,7 @@ import (
 func TestDeltaThresholdsBoundaries(t *testing.T) {
 	th := DefaultDeltaThresholds()
 
-	if exceeds, reason := th.Exceeds(DeltaStats{Files: 20, Lines: 400, Commits: 25}, time.Hour, true); exceeds {
+	if exceeds, reason := th.Exceeds(DeltaStats{Files: 1000, Lines: 400, Commits: 15}, 24*time.Hour, true); exceeds {
 		t.Fatalf("at exact pass-through boundary: got exceeds=true (%s), want false", reason)
 	}
 
@@ -25,13 +25,6 @@ func TestDeltaThresholdsBoundaries(t *testing.T) {
 		wantReason     string
 	}{
 		{
-			name:           "files_exceeded",
-			stats:          DeltaStats{Files: 21, Lines: 10, Commits: 1},
-			age:            time.Minute,
-			baseIsAncestor: true,
-			wantReason:     "files_exceeded",
-		},
-		{
 			name:           "lines_exceeded",
 			stats:          DeltaStats{Files: 1, Lines: 401, Commits: 1},
 			age:            time.Minute,
@@ -40,7 +33,7 @@ func TestDeltaThresholdsBoundaries(t *testing.T) {
 		},
 		{
 			name:           "commits_exceeded",
-			stats:          DeltaStats{Files: 1, Lines: 10, Commits: 26},
+			stats:          DeltaStats{Files: 1, Lines: 10, Commits: 16},
 			age:            time.Minute,
 			baseIsAncestor: true,
 			wantReason:     "commits_exceeded",
@@ -51,6 +44,13 @@ func TestDeltaThresholdsBoundaries(t *testing.T) {
 			age:            25 * time.Hour,
 			baseIsAncestor: true,
 			wantReason:     "age_exceeded",
+		},
+		{
+			name:           "age_at_boundary_passes",
+			stats:          DeltaStats{Files: 1, Lines: 10, Commits: 1},
+			age:            24 * time.Hour,
+			baseIsAncestor: true,
+			wantReason:     "",
 		},
 		{
 			name:           "history_rewrite",
@@ -64,6 +64,12 @@ func TestDeltaThresholdsBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			exceeds, reason := th.Exceeds(tc.stats, tc.age, tc.baseIsAncestor)
+			if tc.wantReason == "" {
+				if exceeds {
+					t.Fatalf("Exceeds = (true, %q), want (false, \"\")", reason)
+				}
+				return
+			}
 			if !exceeds || reason != tc.wantReason {
 				t.Fatalf("Exceeds = (%v, %q), want (true, %q)", exceeds, reason, tc.wantReason)
 			}
@@ -164,13 +170,13 @@ func TestDeltaDeterministicSyncRefresh(t *testing.T) {
 		t.Fatalf("Put failed: %v", err)
 	}
 
-	// Exceeds MaxFiles=2 -> deterministic leaf refreshes synchronously.
+	// Exceeds MaxLines=2 (3 changed lines) -> deterministic leaf refreshes synchronously.
 	for i := 0; i < 3; i++ {
 		writeRepoFile(t, repoRoot, fmt.Sprintf("pkg/f%d.go", i), "package pkg\n")
 	}
 	c2 := commitRepo(t, repoRoot, "add 3 files")
 
-	resolver := NewResolver(store, DeltaThresholds{MaxFiles: 2, MaxLines: 400, MaxCommits: 25})
+	resolver := NewResolver(store, DeltaThresholds{MaxLines: 2, MaxCommits: 25})
 	res, err := resolver.Resolve(ctx, ResolveRequest{
 		NodeID:  "repo:tree-and-packages",
 		Kind:    NodeKindDeterministic,
@@ -190,8 +196,8 @@ func TestDeltaDeterministicSyncRefresh(t *testing.T) {
 	if res.Mode != ResolveDeterministicSync {
 		t.Fatalf("Mode = %s, want %s", res.Mode, ResolveDeterministicSync)
 	}
-	if res.TriggerReason != "files_exceeded" {
-		t.Fatalf("TriggerReason = %q, want files_exceeded", res.TriggerReason)
+	if res.TriggerReason != "lines_exceeded" {
+		t.Fatalf("TriggerReason = %q, want lines_exceeded", res.TriggerReason)
 	}
 	if res.Snapshot.Body != "tree v2" || res.Snapshot.BaseSHA != c2 {
 		t.Fatalf("expected refreshed snapshot, got %+v", res.Snapshot)
@@ -245,7 +251,7 @@ func TestDeltaAsyncCompactionNonBlockingAndSingleWriter(t *testing.T) {
 	writeRepoFile(t, repoRoot, "docs/design/a.md", big.String())
 	c2 := commitRepo(t, repoRoot, "large design edit")
 
-	resolver := NewResolver(store, DeltaThresholds{MaxFiles: 20, MaxLines: 5, MaxCommits: 25})
+	resolver := NewResolver(store, DeltaThresholds{MaxLines: 5, MaxCommits: 25})
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -347,7 +353,7 @@ func TestDeltaAsyncCompactionFailurePreservesPreviousSnapshot(t *testing.T) {
 	writeRepoFile(t, repoRoot, "tools/x.go", "package x\n// a\n// b\n// c\n")
 	c2 := commitRepo(t, repoRoot, "edit x")
 
-	resolver := NewResolver(store, DeltaThresholds{MaxFiles: 20, MaxLines: 1, MaxCommits: 25})
+	resolver := NewResolver(store, DeltaThresholds{MaxLines: 1, MaxCommits: 25})
 	res, err := resolver.Resolve(ctx, ResolveRequest{
 		NodeID:   "topic:x",
 		Kind:     NodeKindLLMDigest,

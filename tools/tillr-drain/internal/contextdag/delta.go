@@ -13,12 +13,10 @@ import (
 )
 
 const (
-	// DefaultMaxDeltaFiles is the pass-through ceiling for changed watched files.
-	DefaultMaxDeltaFiles = 20
 	// DefaultMaxDeltaLines is the pass-through ceiling for changed lines in watched files.
 	DefaultMaxDeltaLines = 400
 	// DefaultMaxDeltaCommits is the pass-through ceiling for commits touching watched paths.
-	DefaultMaxDeltaCommits = 25
+	DefaultMaxDeltaCommits = 15
 	// DefaultMaxSnapshotAge is the default snapshot age ceiling before async compaction triggers.
 	DefaultMaxSnapshotAge = 24 * time.Hour
 	// DefaultStatOnlyCommits is the commit count above which delta summaries omit patch details.
@@ -39,7 +37,6 @@ const (
 
 // DeltaThresholds configures when a stale snapshot passes through vs. triggers compaction.
 type DeltaThresholds struct {
-	MaxFiles   int
 	MaxLines   int
 	MaxCommits int
 	MaxAge     time.Duration
@@ -49,7 +46,6 @@ type DeltaThresholds struct {
 // DefaultDeltaThresholds returns the settled default pass-through and compaction thresholds.
 func DefaultDeltaThresholds() DeltaThresholds {
 	return DeltaThresholds{
-		MaxFiles:   DefaultMaxDeltaFiles,
 		MaxLines:   DefaultMaxDeltaLines,
 		MaxCommits: DefaultMaxDeltaCommits,
 		MaxAge:     DefaultMaxSnapshotAge,
@@ -58,9 +54,6 @@ func DefaultDeltaThresholds() DeltaThresholds {
 }
 
 func (t DeltaThresholds) normalized() DeltaThresholds {
-	if t.MaxFiles <= 0 {
-		t.MaxFiles = DefaultMaxDeltaFiles
-	}
 	if t.MaxLines <= 0 {
 		t.MaxLines = DefaultMaxDeltaLines
 	}
@@ -78,9 +71,6 @@ func (t DeltaThresholds) Exceeds(stats DeltaStats, age time.Duration, baseIsAnce
 	t = t.normalized()
 	if !baseIsAncestor {
 		return true, "history_rewrite"
-	}
-	if stats.Files > t.MaxFiles {
-		return true, "files_exceeded"
 	}
 	if stats.Lines > t.MaxLines {
 		return true, "lines_exceeded"
