@@ -62,14 +62,14 @@ total throughput: keep lanes busy and avoid global serialization or unnecessary 
 - **Hand restarts:** The whale has standing permission to restart the keeper or loop whenever a
   restart clears a jam or picks up a critical build.
 - **Lane targets:** Never lower an owner-set lane target without asking. Current repository
-  target (updated 2026-12-03 during the pre-gate budget pivot): `3` ordinary lanes
-  (`tillr-drain scale`) and `2` express lanes (`.tillr.toml`), stepping up to `5` ordinary /
-  `2` express once pre-merge gating is in place.
+  target (updated 2026-12-03 during the pre-gate budget pivot): `3` ordinary lanes and `2`
+  express lanes, set with `tillr-drain scale` and held in machine-local `.tillr/state.db`;
+  step up to `5` ordinary / `2` express once pre-merge gating is in place.
 - **Seat profile failover:** If the active Claude quota exhausts, the whale may switch to the
   `gemini` seat profile and switch back at reset (until automatic quota profile switching lands).
 
-*Enforced by:* `.tillr.toml` (`[lanes] express`), saved `ordinary_lanes` scale target in the
-store, and operator convention.
+*Enforced by:* saved `ordinary_lanes` and `express_lanes` runtime targets in `.tillr/state.db`,
+plus operator convention. See [Machine-local lane counts](./tillr-machine-local-lane-counts.md).
 
 ### 1.5 Direct-fix threshold and debt-mode triage
 *Settled 2026-12-02.* The default rule (*"file a queue item instead of hand-fixing"*) applies

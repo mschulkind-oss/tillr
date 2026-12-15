@@ -153,7 +153,8 @@ Read:
 - `<root>/config/tillr/backend-policy.json` (or the `--policy` file), `gate-policy.json`,
   `deny-list.json`, `commands.json` and `workflows/` in the same directory, and
   `plan-guidance.md` when present.
-- `<root>/.tillr.toml`: the tables `lanes`, `push`, `roll`, `comments`, `workflows`,
+- `<root>/.tillr.toml`: shared repository settings in the tables `lanes` (protected paths and
+  environment only; lane counts are machine-local), `push`, `roll`, `comments`, `workflows`,
   `prose`, `sync`, `candidate_size`, `preservation` (untracked-file bounds of a lane save: 256 files, 2 MiB a file, 16 MiB in all) and `ci` (`[[ci.target]]`).
 - The installed `tillr-run` brief template (`$TILLR_INSTALL_ROOT/tillr-run/backends/brief-template.md`, or `tools/tillr-run/backends/brief-template.md` when run from tillr's source checkout; or the `--brief-template` file), from which staging renders each brief.
 - `bin/pi-forks.list` under the root, for [fork handling](#fork-handling).
@@ -303,10 +304,14 @@ names **express work**: a saved idea, a [filed request](#filed-requests) not fil
 item directory (`<lane root>/<item-id>/worktree`) outside the ordinary `--max-agents`
 (`--lanes`) running-agent limit, and no running work is stopped to make room.
 
-The `[lanes]` table of `.tillr.toml` parses `express = <n>` (default zero) and reserves no
-`express-*` directory, but a positive `n` caps concurrent express agents at `n`: an express
-item past the cap holds on `agent-limit` until one finishes, independently of the ordinary
-limit. Zero leaves express work uncapped. Review-comment work stays at its document's
+Express capacity is a machine-local runtime target, not a `.tillr.toml` setting. Use
+`tillr drain scale --root . --express N`; `scale` saves `express_lanes` in
+`<root>/.tillr/state.db` (`drain_runtime_config`) and names that path in its output. A positive
+`N` caps concurrent express agents; an express item past the cap holds on `agent-limit` until
+one finishes, independently of the ordinary limit. Zero stops new express starts. Without a
+saved target, express capacity defaults to `ceil(ordinary_lanes * 0.5)` with a floor of `1`
+(`DefaultExpressRatio = 0.5`, `DefaultExpressFloor = 1`). Repository-shared `[lanes] protected_paths` and
+`[lanes.env]` remain valid `.tillr.toml` settings. Review-comment work stays at its document's
 [desk](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md#the-desk), a lane assigned to that
 document, and never waits on the ordinary limit. A running comment desk borrows an idle
 express slot first (an `express-*` lane with named lanes, one of the `n` with item
@@ -350,8 +355,12 @@ passing them on every start or restart command.
 2. **Saved scale target** (`saved scale target`) in `.tillr/state.db` (`drain_runtime_config`,
    set by `tillr drain scale`). On an in-place `exec` restart (`TILLR_RESTART_REQUEST` set),
    the saved target outranks the inherited boot flags.
-3. **Repository `.tillr.toml`** (`.tillr.toml`), under `[drain] <snake_case>` (plus existing
-   aliases `[brief] template`, `[worktrees] max_count`, and `[worktrees] disk_budget_bytes`).
+3. **Repository `.tillr.toml`** (`.tillr.toml`), for shared settings under `[drain] <snake_case>`
+   (plus existing aliases `[brief] template`, `[worktrees] max_count`, and
+   `[worktrees] disk_budget_bytes`). Ordinary and express lane counts describe one machine;
+   use `tillr drain scale` to save their targets in `.tillr/state.db` rather than committing
+   them in `.tillr.toml`. Legacy `[drain] lanes` / `max_agents` and `[lanes] express` values
+   remain accepted for compatibility.
 4. **Environment variable** (`environment variable`), under `TILLR_DRAIN_<UPPER_SNAKE>`.
 5. **Built-in default** (`built-in default`).
 
@@ -1246,8 +1255,9 @@ agents reach the new limit; running items keep serving the work they hold.
 
 - `--express M` saves the express-agent limit (`express_lanes`). In item-worktree mode the loop
   stops new express starts at the limit, and `0` stops them all; express work already running,
-  workflows, and unlanded candidates finish. Without a saved value, `[lanes] express` applies
-  and `0` there still means uncapped.
+  workflows, and unlanded candidates finish. Without a saved value, express capacity defaults to
+  `ceil(ordinary_lanes * 0.5)` with a floor of `1` (`DefaultExpressRatio = 0.5`,
+  `DefaultExpressFloor = 1`).
 - `--pause` (with a running loop) asks the newest running single-worker runs above a lowered
   limit to pause their session, bounded by `roll.pause_timeout_seconds`. Each enters a durable
   scale-pause hold (the `scale_pauses` table, beside its `quota_pauses` row), so it stays

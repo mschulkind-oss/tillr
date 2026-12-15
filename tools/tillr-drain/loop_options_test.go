@@ -169,14 +169,13 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		}
 	})
 
-	// 3. .tillr.toml overrides environment variable (even if env var has an invalid value!).
-	t.Run("tillr_toml_overrides_env", func(t *testing.T) {
+	// 3. .tillr.toml configures shared policy; machine-local lane counts come from the environment or scale store.
+	t.Run("toml_policy_env_lane_count", func(t *testing.T) {
 		root, storePath, tmpl, runBin, itemBin, passStub, configDir, _ := setupLoopOptionTestRepo(t)
 		t.Setenv("TILLR_DRAIN_PROFILE", "nonexistent-env-profile")
 		t.Setenv("TILLR_DRAIN_LANES", "1")
 		tomlBody := `[drain]
 profile = "tomlprof"
-lanes = 4
 `
 		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
@@ -210,22 +209,21 @@ lanes = 4
 		if state.Ref != wantRef || state.Source != ".tillr.toml" || state.Profile != "tomlprof" {
 			t.Fatalf("PolicyState = %+v, want ref=%q source=.tillr.toml profile=tomlprof", state, wantRef)
 		}
-		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "4" || lanesOpt.Source != ".tillr.toml" {
-			t.Fatalf("unexpected lanes StartOption: %+v", lanesOpt)
+		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "1" || lanesOpt.Source != "environment variable" {
+			t.Fatalf("unexpected machine-local lanes StartOption: %+v", lanesOpt)
 		}
 		if profOpt, ok := findStartOption(state.StartOptions, "profile"); !ok || profOpt.Value != "tomlprof" || profOpt.Source != ".tillr.toml" {
 			t.Fatalf("unexpected profile StartOption: %+v", profOpt)
 		}
 	})
 
-	// 4. Saved scale target overrides .tillr.toml and environment variable; CLI option overrides saved scale target.
+	// 4. Saved scale target overrides environment variable; CLI option overrides saved scale target.
 	t.Run("saved_scale_target_and_cli_override", func(t *testing.T) {
 		root, storePath, tmpl, runBin, itemBin, passStub, configDir, _ := setupLoopOptionTestRepo(t)
 		t.Setenv("TILLR_DRAIN_PROFILE", "envprof")
 		t.Setenv("TILLR_DRAIN_LANES", "1")
 		tomlBody := `[drain]
 profile = "tomlprof"
-lanes = 4
 `
 		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
 			t.Fatal(err)
@@ -234,7 +232,7 @@ lanes = 4
 			t.Fatalf("scale exited %d:\n%s", sCode, sOut)
 		}
 
-		// Without --lanes on CLI, saved scale target (5) beats .tillr.toml (4) and env (1).
+		// Without --lanes on CLI, saved scale target (5) beats the machine-local env (1).
 		code, out := invoke(t,
 			"loop",
 			"--root", root,
@@ -264,7 +262,7 @@ lanes = 4
 			t.Fatalf("PolicyState.StartOptions did not record saved scale target: %+v", state.StartOptions)
 		}
 
-		// With --lanes 6 and --profile cliprof on CLI, CLI beats saved scale target, .tillr.toml, and env.
+		// With --lanes 6 and --profile cliprof on CLI, CLI beats saved scale target and env.
 		code, out = invoke(t,
 			"loop",
 			"--root", root,

@@ -1030,11 +1030,11 @@ const faceList = "probe-backend, workflow, context, why, workers, policy, profil
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
-	root := fs.String("root", "", "the repository whose running-agent limit should change")
-	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
-	maxAgents := fs.Int("max-agents", -1, "running-agent limit (0 stops new ordinary starts)")
-	lanes := fs.Int("lanes", -1, "alias for --max-agents")
-	express := fs.Int("express", -1, "express-agent limit (0 stops new express starts)")
+	root := fs.String("root", "", "the repository whose machine-local lane targets should change (default store: <root>/.tillr/state.db)")
+	path := fs.String("store", "", "the loop's store for machine-local targets (default: <root>/.tillr/state.db)")
+	maxAgents := fs.Int("max-agents", -1, "machine-local running-agent limit; saved in the selected store's drain_runtime_config (0 stops new ordinary starts)")
+	lanes := fs.Int("lanes", -1, "alias for --max-agents; machine-local and saved in drain_runtime_config")
+	express := fs.Int("express", -1, "machine-local express-agent limit; saved in drain_runtime_config (0 stops new express starts)")
 	pause := fs.Bool("pause", false, "pause the newest running workers above a lowered limit and hold them until there is room")
 	wait := fs.Bool("wait", false, "block until a running loop acknowledges the target on its next pass")
 	waitTimeout := fs.Duration("wait-timeout", time.Minute, "how long --wait blocks before giving up (the saved target is kept)")
@@ -1074,10 +1074,11 @@ func scaleFace(args []string) int {
 	}
 	out := struct {
 		drain.ScaleResult
-		Waited       bool `json:"waited"`
-		Acknowledged bool `json:"acknowledged"`
-		TimedOut     bool `json:"timed_out"`
-	}{ScaleResult: res}
+		Store        string `json:"store"`
+		Waited       bool   `json:"waited"`
+		Acknowledged bool   `json:"acknowledged"`
+		TimedOut     bool   `json:"timed_out"`
+	}{ScaleResult: res, Store: *path}
 	if *wait {
 		out.Waited = res.LoopPresent
 		ok, err := drain.WaitScale(ctx, *path, res, *waitTimeout, 250*time.Millisecond)
@@ -1093,10 +1094,10 @@ func scaleFace(args []string) int {
 		}
 	} else {
 		if req.Ordinary != nil {
-			fmt.Printf("loop: saved ordinary lane target %d; takes effect on the next pass or start\n", *req.Ordinary)
+			fmt.Printf("loop: saved machine-local ordinary lane target %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.Ordinary, *path)
 		}
 		if req.Express != nil {
-			fmt.Printf("loop: saved express lane target %d; takes effect on the next pass or start\n", *req.Express)
+			fmt.Printf("loop: saved machine-local express lane target %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.Express, *path)
 		}
 		if res.PauseQueued {
 			fmt.Println("loop: workers above a lowered target will be paused on the next pass and held until there is room")
@@ -1304,8 +1305,8 @@ func loopFace(args []string) int {
 	exitOnStalled := fs.Bool("exit-on-stalled", false, "exit with queue-stalled (exit 1) when nothing is dispatchable, no run is in flight, and admitted work remains held/stalled; the loop is a daemon by default")
 	root := fs.String("root", "", "the repository the loop stages lanes from and lands onto (loop requires Linux)")
 	path := fs.String("store", "", "the store to reap and plan from (default <root>/.tillr/state.db)")
-	maxAgents := fs.Int("max-agents", 2, "running-agent limit on a fresh start (replaces any saved scale target when set explicitly; express work runs outside the limit)")
-	laneCount := fs.Int("lanes", 2, "alias for --max-agents")
+	maxAgents := fs.Int("max-agents", 2, "machine-local running-agent limit on a fresh start (replaces any saved target; use `tillr-drain scale` to persist it in <root>/.tillr/state.db; express work runs outside the limit)")
+	laneCount := fs.Int("lanes", 2, "alias for --max-agents; lane counts are machine-local, not repository .tillr.toml settings (persist with `tillr-drain scale`)")
 	worktreeCount := fs.Int("worktree-count", 0, "worktree count bound (deprecated and ignored: worktrees are bounded by the disk budget only)")
 	worktreeDiskBudget := fs.Int64("worktree-disk-budget", 0, "worktree and scratch disk budget in bytes (0 uses .tillr.toml or 4 GiB * running-agent limit)")
 	maxConcurrentTriage := fs.Int("max-concurrent-triage", 2, "maximum concurrent alert triage runs dispatched outside build lanes (max_concurrent_triage)")

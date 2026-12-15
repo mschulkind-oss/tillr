@@ -39,15 +39,15 @@ what else should be changeable without a restart.
 
 What the tree does:
 
-- **The ordinary lane count is live; the express count is not.** `tillr drain scale --lanes N`
-  saves a target that the loop reads at each pass boundary. `[lanes] express` in `.tillr.toml`
-  is read once at startup.
+- **Both lane counts are machine-local runtime targets.** `tillr drain scale --lanes N` and
+  `--express N` save targets in `drain_runtime_config`; the loop reads them at pass boundaries.
+  Legacy ordinary and express lane-count keys remain accepted by `.tillr.toml` for compatibility, but operators should save machine-local targets with `tillr drain scale` in `.tillr/state.db` instead of committing them.
 - **Seat-to-backend routing reloads on file edits, with three gaps.** `refreshPolicy` in
   [`policy_reload.go`](../../tools/tillr-drain/internal/policy/policy_reload.go) hashes the active
   backend policy file each pass and reloads it when it changes. Which file the loop watches
   is fixed at startup; the policy schema in [`policy.go`](../../tools/tillr-drain/internal/policy/policy.go)
   has no concurrency limits; and the share count in
-  [`seat_shares.go`](../../tools/tillr-drain/drain/seat_shares.go) runs over the whole history
+  [`seat_shares.go`](../../tools/tillr-drain/internal/planner/seat_shares.go) runs over the whole history
   of `seat_dispatches`, so a changed ratio on a live store starves one backend until lifetime
   totals catch up.
 - **A restart re-passes the original command line.**
@@ -302,9 +302,9 @@ involved.
 | :--- | :--- | :--- |
 | **1** | An explicit command-line option (`--lanes N` / `--max-agents N`, `--policy`, `--profile`, and the other standing start flags) on a fresh `tillr-drain loop` start (no `TILLR_RESTART_REQUEST` handoff in the environment, not `--check`) | On that start; for options backed by `drain_runtime_config` (`ordinary_lanes` today; `seat_profile` once built), it also replaces the saved target so later passes, unflagged starts and in-place restarts inherit it (`D-LD10`, `D-LD11`). |
 | **2** | `drain_runtime_config` (saved scale target / operator runtime override, a deliberate later act) | Across every pass boundary, across an in-place `exec` restart (`TILLR_RESTART_REQUEST` set) even when inherited `argv` holds an earlier `--lanes` or `--policy`, across keeper relaunches after a crash, and on any start that omits the CLI option. |
-| **3** | `.tillr.toml` ([`settings.go`](../../tools/tillr/settings/settings.go)), including `[drain] <snake_case>` keys (with path keys resolved relative to `<root>`) | For settings neither a fresh-start CLI option nor `drain_runtime_config` sets; overrides `TILLR_DRAIN_*` (`D-LD11`). |
-| **4** | `TILLR_DRAIN_<OPTION>` environment variable (`os.LookupEnv`) | Standing per-machine / jail defaults when none of priorities 1–3 sets the option; an invalid active value refuses startup with exit 2 naming the variable and value (`D-LD11`). |
-| **5** | Built-in defaults | Two ordinary lanes, no express lanes, `<root>/config/tillr/backend-policy.json`, and each flag's compiled default. |
+| **3** | `.tillr.toml` ([`settings.go`](../../tools/tillr/settings/settings.go)), including shared `[drain] <snake_case>` keys (with path keys resolved relative to `<root>`) | For repository-shared settings neither a fresh-start CLI option nor `drain_runtime_config` sets; overrides `TILLR_DRAIN_*` (`D-LD11`). Legacy lane-count keys remain parsed for compatibility; do not commit machine-local targets here. |
+| **4** | `TILLR_DRAIN_<OPTION>` environment variable (`os.LookupEnv`) | Standing per-machine / jail defaults when none of priorities 1–3 sets the option; lane counts may use this machine-local source when no saved scale target exists; an invalid active value refuses startup with exit 2 naming the variable and value (`D-LD11`). |
+| **5** | Built-in defaults | Two ordinary lanes; express capacity is `ceil(ordinary_lanes * 0.5)` with floor `1` (`DefaultExpressRatio = 0.5`, `DefaultExpressFloor = 1`); `<root>/config/tillr/backend-policy.json`; and each flag's compiled default. |
 
 The keeper ([`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go)) and `tillr-drain keep --restart`
 (`just tillr-restart`) pass the environment (`TILLR_DRAIN_*`) through unchanged, pass an explicit
@@ -325,7 +325,7 @@ summarize it.
 $ tillr drain config
 ordinary_lanes   20        source: operator (via tillr drain scale)
                            status: 20 active, 0 draining
-express_lanes    2         source: .tillr.toml ([lanes] express)
+express_lanes    2         source: operator (via tillr drain scale)
 policy_path      config/tillr/backend-policy.json (sha256: 9f3c1a2e…)
 backend_caps     claude-designer=2 (2/2 active)
                            source: operator override
@@ -382,10 +382,11 @@ not an owner ruling — the owner may overturn it):
    `--rolling`, `--fixer-gate`, `--questions-cmd`, `--questions-index`) derives environment
    variable `TILLR_DRAIN_<UPPER_SNAKE>` and `.tillr.toml` key `[drain] <snake_case>`, with no
    per-option exception. Only `--check`, `--migrate-owner-questions`, `--now`, and `--root` are
-   excluded (one-shot modes, injected test clock, and checkout selector). Existing `[lanes] express`
-   stays in `[lanes]` (not a `loop` CLI flag), and existing `[brief] template` and `[worktrees]`
-   `max_count` / `disk_budget_bytes` remain `.tillr.toml`-rung aliases that refuse conflicting
-   values; conflicting `max-agents` and `lanes` values at the same rung also refuse with exit 2.
+   excluded (one-shot modes, injected test clock, and checkout selector). Lane counts are
+   machine-local and set through `tillr-drain scale`; shared `[lanes]` protections and environment
+   declarations stay in `.tillr.toml`, along with `[brief] template` and `[worktrees]` `max_count` /
+   `disk_budget_bytes` aliases. Conflicting `max-agents` and `lanes` values at the same rung also
+   refuse with exit 2.
 2. **Portable paths in `.tillr.toml` and strict env validation:** Path-valued `[drain]` keys in
    `.tillr.toml` (`policy`, `brief_template`, `store`, `questions_index` via `validRepoFilePath`,
    and `lane_root` via `cleanChecksDir`) forbid absolute paths, `..` traversal, and `.git`, and
@@ -405,7 +406,7 @@ force; an operator override in `drain_runtime_config` wins.
 
 | Surface | Class | Reason |
 | :--- | :--- | :--- |
-| `--lanes`, `[lanes] express` | Changeable while running | [Section 3](#3-live-lane-scaling-and-graceful-slot-retirement) |
+| `--lanes`, `--express` | Changeable while running | [Section 3](#3-live-lane-scaling-and-graceful-slot-retirement) |
 | `--policy` and the policy file's contents, shares and caps | Changeable while running | [Section 4](#4-changing-allocations-on-a-running-loop) |
 | `--backoff-base`, `--brief-template`, `--gate`, `--land`, `--verdict`, `--replay`, `--heavy-gate`, `--rolling` (non-empty only), `--fixer-gate`, `--questions-cmd` | Changeable while running | Each is a wait or a command used for the next subprocess; a step in flight finishes with what it started with. |
 | Every key of `.tillr.toml` and of `config/tillr/gate-policy.json` | Changeable while running | Each is consulted at a pass, staging, landing or proof boundary. |
@@ -460,16 +461,16 @@ The phases are ordered so each slice compiles and passes its module's suite on t
 | Phase | Scope and target files | Rests on | Done when |
 | :--- | :--- | :--- | :--- |
 | **1. Runtime config store, precedence and keeper sync** | [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) and [`tools/tillr-drain/internal/storelog/schema.go`](../../tools/tillr-drain/internal/storelog/schema.go) (the lane lifecycle column and `seat_shares` epochs), [`live_scale.go`](../../tools/tillr-drain/drain/live_scale.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [`main.go`](../../tools/tillr-drain/main.go) (a `config` read and reset face, and the lane count on the start line), [`tools/tillr-drain/keep/keep.go`](../../tools/tillr-drain/keep/keep.go) (read every runtime value from the store, and omit the boot-time `--lanes` on a crash relaunch) | `D-LD3`, `D-LD4`, `D-LD6`, `D-LD10`, `D-LD11` | Runtime values persist across an in-place `tillr drain restart`, an unflagged start and a `tillr-keep` crash relaunch; `tillr drain config [--json]` prints each effective value and its source |
-| **2. Lane scaling and graceful slot retirement** | [`main.go`](../../tools/tillr-drain/main.go) (the `scale` face), [`loop.go`](../../tools/tillr-drain/drain/loop.go) (an unbounded completion queue and slot reconciliation at the start of a pass), [`stage.go`](../../tools/tillr-drain/drain/stage.go), [`lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go), [`plan.go`](../../tools/tillr-drain/drain/plan.go) (eligibility by lifecycle, and the retirement preconditions the design lists), [`why.go`](../../tools/tillr-drain/why.go) | [OQ-LD1](#OQ-LD1) | Scaling ordinary or express lanes up stages or reactivates slots on the next pass; scaling down retires idle slots at once and holds busy slots in `draining` until every precondition clears, without deleting `lanes` rows or ending runs; `0` is allowed; a re-increase flips `draining` slots back to `active` first |
+| **2. Lane scaling and graceful slot retirement** | [`main.go`](../../tools/tillr-drain/main.go) (the `scale` face), [`loop.go`](../../tools/tillr-drain/drain/loop.go) (an unbounded completion queue and slot reconciliation at the start of a pass), [`stage.go`](../../tools/tillr-drain/drain/stage.go), [`lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go), [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) (eligibility by lifecycle, and the retirement preconditions the design lists), [`why.go`](../../tools/tillr-drain/why.go) | [OQ-LD1](#OQ-LD1) | Scaling ordinary or express lanes up stages or reactivates slots on the next pass; scaling down retires idle slots at once and holds busy slots in `draining` until every precondition clears, without deleting `lanes` rows or ending runs; `0` is allowed; a re-increase flips `draining` slots back to `active` first |
 | **3. Draining lanes in the view and the Observatory** | [`tools/tillr-view/lanes.go`](../../tools/tillr-view/lanes.go), [`serveread.go`](../../tools/tillr-view/serveread.go), [`LaneStrip.tsx`](../../tools/tillr-view/web/src/components/LaneStrip.tsx), and the header and status components and tests under [`tools/tillr-view/`](../../tools/tillr-view/) | [OQ-LD4](#OQ-LD4) | `retired` rows do not count toward the lane totals; `tillr view status`, `tillr view lanes` and the Observatory show target counts, active counts, and each `draining` lane with why it is still finishing |
-| **4. Policy switching, `seat_shares` epochs and concurrency caps** | [`policy.go`](../../tools/tillr-drain/internal/policy/policy.go), [`policy_reload.go`](../../tools/tillr-drain/internal/policy/policy_reload.go), [`seat_shares.go`](../../tools/tillr-drain/drain/seat_shares.go), [`plan.go`](../../tools/tillr-drain/drain/plan.go), [`parallel.go`](../../tools/tillr-drain/drain/parallel.go), [`main.go`](../../tools/tillr-drain/main.go) (the `policy set` and `alloc` faces) | [OQ-LD2](#OQ-LD2), [OQ-LD3](#OQ-LD3) | `tillr drain policy set <path>` swaps the active policy and refuses an invalid one; a `seat_shares` change counts from a fresh epoch; `backend_caps`, `seat_caps` and `work_caps` count claims made within a pass and parallel child runs, and `tillr drain why` names `backend-capped`, `seat-capped` or `work-capped` |
-| **5. Reload of `.tillr.toml` and `gate-policy.json` between passes, and operating documents** | [`settings.go`](../../tools/tillr/settings/settings.go), [`redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [the drain README](../../tools/tillr-drain/README.md), [the view README](../../tools/tillr-view/README.md) and the `tillr-operating` skill | `D-LD9` | Editing `.tillr.toml` or `config/tillr/gate-policy.json` takes effect at the next pass, an invalid file is refused with `drain.settings-refused` and the last valid values stay in force, and every new face answers `--help` |
+| **4. Policy switching, `seat_shares` epochs and concurrency caps** | [`policy.go`](../../tools/tillr-drain/internal/policy/policy.go), [`policy_reload.go`](../../tools/tillr-drain/internal/policy/policy_reload.go), [`seat_shares.go`](../../tools/tillr-drain/internal/planner/seat_shares.go), [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go), [`parallel.go`](../../tools/tillr-drain/drain/parallel.go), [`main.go`](../../tools/tillr-drain/main.go) (the `policy set` and `alloc` faces) | [OQ-LD2](#OQ-LD2), [OQ-LD3](#OQ-LD3) | `tillr drain policy set <path>` swaps the active policy and refuses an invalid one; a `seat_shares` change counts from a fresh epoch; `backend_caps`, `seat_caps` and `work_caps` count claims made within a pass and parallel child runs, and `tillr drain why` names `backend-capped`, `seat-capped` or `work-capped` |
+| **5. Reload of `.tillr.toml` and `gate-policy.json` between passes, and operating documents** | [`settings.go`](../../tools/tillr/settings/settings.go), [`redcap/policy.go`](../../tools/tillr/redcap/policy.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [the drain README](../../tools/tillr-drain/README.md), [the view README](../../tools/tillr-view/README.md) and the `tillr-operating` skill | `D-LD9` | Editing `.tillr.toml` or `config/tillr/gate-policy.json` takes effect at the next pass, an invalid file is refused with `drain.settings-refused` and the last valid values stay in force, and every new face answers `--help` |
 
 ### Checks for the planner
 
 - **Keep slot reconciliation behind one narrow interface** in `tools/tillr-drain/drain/`. When [item-owned worktrees](./tillr-vocabulary.md#3-what-a-lane-was-and-the-worktree-as-a-resource) replace numbered lanes, the runtime config table and the `scale`, `alloc` and `config` faces should carry over to the running-agent limit without a schema change.
 - **Read-only faces open stores that were never migrated.** [`lanestate/read.go`](../../tools/tillr-drain/lanestate/read.go), [`lanes.go`](../../tools/tillr-view/lanes.go) and [`serveread.go`](../../tools/tillr-view/serveread.go) open a store read-only and run no migration, so a query on a new column or table is guarded by schema introspection, and a store without the lifecycle column reads as every lane `active`.
-- **Phases 2 and 4 share files.** Both change [`plan.go`](../../tools/tillr-drain/drain/plan.go) and [`main.go`](../../tools/tillr-drain/main.go), so phase 4 follows phase 2. Phase 3 can run beside either once phase 1's schema is in.
+- **Phases 2 and 4 share files.** Both change [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) and [`main.go`](../../tools/tillr-drain/main.go), so phase 4 follows phase 2. Phase 3 can run beside either once phase 1's schema is in.
 - **A documented face must exist.** `FacesHelpError` in [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs) runs each documented `tillr drain <face>` with `--help`, so a slice that documents a new face ships with, or after, the face itself.
 
 ---

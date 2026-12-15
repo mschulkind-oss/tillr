@@ -3,8 +3,8 @@
 template = "config/tillr/brief-template.md"
 
 [lanes]
-# Reserves lanes for express items.
-express = 3
+# Machine-local lane counts are intentionally not stored in this tracked file.
+# Set ordinary and express limits with `tillr-drain scale`; they are saved in .tillr/state.db.
 
 [candidate_size]
 # Sets advisory thresholds recorded beside each verifier refusal; neither blocks landing.

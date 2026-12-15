@@ -42,7 +42,7 @@ func TestScaleFaceNeedsATargetAndAcceptsZeroForEitherPool(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &res); err != nil {
 			t.Fatalf("scale --json is not JSON: %v: %q", err, out)
 		}
-		if res["ordinary_lanes"] != float64(0) || res["express_lanes"] != float64(0) || res["loop_present"] != false || res["timed_out"] != false {
+		if res["ordinary_lanes"] != float64(0) || res["express_lanes"] != float64(0) || res["loop_present"] != false || res["timed_out"] != false || res["store"] != storePath {
 			t.Errorf("scale --json = %v", res)
 		}
 	}
@@ -55,6 +55,24 @@ func TestScaleFaceNeedsATargetAndAcceptsZeroForEitherPool(t *testing.T) {
 	}
 	if code, _ := runScaleFace(t, "--root", root, "--store", storePath, "--express", "-3"); code == 0 {
 		t.Error("a negative express target was accepted")
+	}
+}
+
+func TestScaleFaceNamesMachineLocalRuntimeStore(t *testing.T) {
+	root, storePath := configFixture(t)
+	code, out := runScaleFace(t, "--root", root, "--max-agents", "4", "--express", "2")
+	if code != 0 {
+		t.Fatalf("scale exit %d: %s", code, out)
+	}
+	if !strings.Contains(out, "machine-local") || !strings.Contains(out, storePath) || !strings.Contains(out, "drain_runtime_config") {
+		t.Fatalf("scale output does not identify local runtime storage: %q", out)
+	}
+	rows, err := runtimeconfig.Read(context.Background(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[runtimeconfig.OrdinaryLanes].Value != float64(4) || rows[runtimeconfig.ExpressLanes].Value != float64(2) {
+		t.Fatalf("saved machine-local targets = %+v", rows)
 	}
 }
 
