@@ -2,6 +2,8 @@ package drain
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,8 +11,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestGitLeanCharterLoadsAndValidates(t *testing.T) {
@@ -134,4 +138,159 @@ func TestGitLeanCharterLoadsAndValidates(t *testing.T) {
 			}
 		})
 	}
+}
+
+// gitLeanSteps validates each item state move against the stored definition, the way the
+// store's own item transitions do, instead of writing the state column unconditionally.
+type gitLeanSteps struct {
+	*defaultWorkflowSteps
+}
+
+func (s *gitLeanSteps) ItemState(ctx context.Context, id, runID, state string, waiting ...item.WaitingOn) error {
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.WriteTx(ctx, func(tx *store.Tx) error {
+		rd := tx.Reader()
+		def, err := definition.ForReader(rd)
+		if err != nil {
+			return err
+		}
+		var from string
+		if err := rd.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&from); err != nil {
+			return err
+		}
+		if !def.Parsed.Allows(from, state) {
+			return fmt.Errorf("git-lean definition forbids %s -> %s for %s", from, state, id)
+		}
+		_, err = tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, id)
+		return err
+	})
+}
+
+// gitLeanCharterFixture is the refusal-loop repository with the git-lean definition recorded in
+// the store, its brief template staged, the git-lean single-worker workflow committed in the
+// repository, and item-a queued on the build seat.
+func gitLeanCharterFixture(t *testing.T) (refusalLoopFixture, *Loop, *gitLeanSteps) {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	charterDir := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+	defContent, err := os.ReadFile(filepath.Join(charterDir, "definition.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
+	ctx := context.Background()
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, s, defContent); err != nil {
+		_ = s.Close()
+		t.Fatalf("definition.Set(git-lean): %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET seat='build', workflow='' WHERE item_id='item-a'`)
+		return err
+	})
+	workflowDir := filepath.Join(f.root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workflowBytes, err := os.ReadFile(filepath.Join(charterDir, "workflows", "single-worker@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workflowDir, "single-worker@v1.json"), workflowBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+	runGit(t, f.root, "commit", "-qm", "load git-lean single-worker workflow")
+
+	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(charterDir, "brief-template.md")}
+	steps := &gitLeanSteps{&defaultWorkflowSteps{&workflowSteps{t: t, f: f}}}
+	l := f.loop(t, steps, stage)
+	holdWALKeeper(t, f.storePath)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "scout": "fixture", "design": "fixture", "plan": "fixture", "review": "fixture"}
+	return f, l, steps
+}
+
+// TestGitLeanCharterEndToEndSingleWorker runs one item through the git-lean charter from
+// in-queue to landed: one work node, the gate as the judge, then the landing. No classify,
+// design, plan, scout or compliance run may be created.
+// Run, Gate, Land and ItemState are in-process stubs; the Loop.pass state machine that calls
+// them is the real one, so the sequencing and the stored definition are exercised for real.
+func TestGitLeanCharterEndToEndSingleWorker(t *testing.T) {
+	f, l, steps := gitLeanCharterFixture(t)
+	result := &LoopResult{}
+	for i := 0; i < 8; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 1 {
+		t.Fatalf("runs = %+v, want exactly one work node run", steps.runs)
+	}
+	req := steps.runs[0]
+	if req.NodeID != "work" || req.Workflow != singleWorkerWorkflow || req.Seat != "build" {
+		t.Fatalf("run = %+v, want work node on %s with seat build", req, singleWorkerWorkflow)
+	}
+	if steps.gates != 1 {
+		t.Fatalf("gates = %d, want 1 (judge before landing)", steps.gates)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("result.Landed = %d, want 1 (result=%+v)", result.Landed, result)
+	}
+	briefPath := filepath.Join(f.laneRoot, "lane-1", BriefFile)
+	brief, err := os.ReadFile(briefPath)
+	if err != nil {
+		t.Fatalf("brief not rendered at %s: %v", briefPath, err)
+	}
+	if strings.Contains(string(brief), "{{") {
+		t.Fatalf("brief %s still contains unexpanded placeholder:\n%s", briefPath, brief)
+	}
+	runGit(t, f.root, "cat-file", "-e", TrunkRef+":tools/item-a/result.txt")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		var state string
+		if err := tx.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if state != "landed" {
+			t.Fatalf("item-a state = %q, want landed", state)
+		}
+		rows, err := tx.Query(`SELECT node_id, outcome FROM node_runs WHERE item_id='item-a'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var nodes []string
+		for rows.Next() {
+			var nodeID, outcome string
+			if err := rows.Scan(&nodeID, &outcome); err != nil {
+				return err
+			}
+			if outcome != "passed" {
+				t.Fatalf("node %s outcome = %q, want passed", nodeID, outcome)
+			}
+			nodes = append(nodes, nodeID)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(nodes) != 1 || nodes[0] != "work" {
+			t.Fatalf("node_runs = %v, want [work] only", nodes)
+		}
+		return nil
+	})
 }
