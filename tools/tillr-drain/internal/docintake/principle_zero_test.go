@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,5 +285,156 @@ func TestScopePromotedRequestCriteria(t *testing.T) {
 		if !strings.Contains(note, want) {
 			t.Fatalf("deferred note missing %q:\n%s", want, note)
 		}
+	}
+}
+
+// TestValidateRequestRoadmapMatchesExistingMilestone covers the Principle-Zero roadmap
+// attachment check: a code-only candidate passes when the base roadmap already names the
+// request, and is still refused when no configured roadmap line names it.
+func TestValidateRequestRoadmapMatchesExistingMilestone(t *testing.T) {
+	ctx := context.Background()
+	gitFn := func(ctx context.Context, d string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	cases := []struct {
+		name        string
+		roadmapBody string
+		wantRefusal bool
+	}{
+		{
+			name:        "base roadmap names the request title",
+			roadmapBody: "# Roadmap\n\n## M1: Core\n- **Add feature Y** with `--json` output\n",
+		},
+		{
+			name:        "base roadmap names only a different request",
+			roadmapBody: "# Roadmap\n\n## M1: Core\n- Add feature Z\n",
+			wantRefusal: true,
+		},
+		{
+			name:        "base roadmap is empty",
+			roadmapBody: "# Roadmap\n",
+			wantRefusal: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			runGit(t, dir, "init", "-b", "main")
+			runGit(t, dir, "config", "user.name", "Test User")
+			runGit(t, dir, "config", "user.email", "test@example.com")
+			if err := os.MkdirAll(filepath.Join(dir, "docs/tillr"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "docs/tillr/roadmap.md"), []byte(tc.roadmapBody), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, dir, "add", ".")
+			runGit(t, dir, "commit", "-m", "init")
+			baseSHA := runGit(t, dir, "rev-parse", "HEAD")
+
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc y() {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, dir, "add", "main.go")
+			runGit(t, dir, "commit", "-m", "feat: code only")
+			codeOnlySHA := runGit(t, dir, "rev-parse", "HEAD")
+
+			storePath := filepath.Join(t.TempDir(), "state.db")
+			s, err := store.Open(ctx, storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.FileRequest(ctx, tx, item.RequestFiling{
+					Words:       []byte("Add feature Y.\n"),
+					Title:       "Add feature Y",
+					Seat:        "build",
+					Destination: item.Destination{To: "last"},
+					At:          time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC),
+					By:          "owner",
+					Via:         "cli",
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var itemID string
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT item_id FROM items WHERE title = 'Add feature Y'`).Scan(&itemID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			refusal, err := ValidateRequestForCandidate(ctx, dir, storePath, itemID, "design", dir, baseSHA, codeOnlySHA, gitFn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRefusal {
+				if !strings.HasPrefix(refusal, RequestRoadmapRefusal) {
+					t.Fatalf("expected %s refusal, got %q", RequestRoadmapRefusal, refusal)
+				}
+				return
+			}
+			if refusal != "" {
+				t.Fatalf("expected no refusal when base roadmap names the request, got %q", refusal)
+			}
+		})
+	}
+}
+
+func TestRoadmapTokens(t *testing.T) {
+	got := roadmapTokens("- **Principle-Zero `request-roadmap-missing`   false refusal**")
+	want := []string{"principle", "zero", "request", "roadmap", "missing", "false", "refusal"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("roadmapTokens() = %q, want %q", got, want)
+	}
+	if got := roadmapTokens("- [Add feature Y](../design/y.md)"); !slices.Equal(got, []string{"add", "feature", "y"}) {
+		t.Fatalf("roadmapTokens(link) = %q, want [add feature y]", got)
+	}
+}
+
+// TestRoadmapAttachesTitleMatching covers which roadmap lines attach a Principle-Zero request
+// title: whole-token matches on roadmap entry lines only, and never weak or prefix-only titles.
+func TestRoadmapAttachesTitleMatching(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		title   string
+		roadmap string
+		want    bool
+	}{
+		{name: "short punctuation title", title: "-", roadmap: "# Roadmap\n- -\n"},
+		{name: "short one-word title UI", title: "UI", roadmap: "# Roadmap\n- UI\n"},
+		{name: "short one-word title Add", title: "Add", roadmap: "# Roadmap\n- Add\n"},
+		{name: "mid-word prefix collision", title: "Add feature Y", roadmap: "# Roadmap\n- Add feature Year-round support\n"},
+		{name: "title only in YAML frontmatter", title: "Add feature Y", roadmap: "---\ntitle: Add feature Y\n---\n# Roadmap\n"},
+		{name: "title only in intro prose", title: "Add feature Y", roadmap: "# Roadmap\n\nWe will Add feature Y soon.\n"},
+		{name: "title only in fenced code block", title: "Add feature Y", roadmap: "# Roadmap\n```\n- Add feature Y\n```\n"},
+		{name: "table row names the title", title: "Add feature Y", roadmap: "| Milestone | Item |\n| --- | --- |\n| **Add feature Y** | ship it |\n", want: true},
+		{name: "linked list item names the title", title: "Add feature Y", roadmap: "# Roadmap\n- [Add feature Y](../design/y.md)\n", want: true},
+		{name: "numbered list item names the title", title: "Add feature Y", roadmap: "# Roadmap\n1. Add feature Y with `--json`\n", want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gitFn := func(ctx context.Context, dir string, args ...string) (string, error) {
+				if args[0] == "ls-tree" {
+					return "listing", nil
+				}
+				return tc.roadmap, nil
+			}
+			got, err := roadmapAttachesTitle(ctx, gitFn, "", "base", []string{"docs/tillr/roadmap.md"}, tc.title)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("roadmapAttachesTitle(%q) = %v, want %v", tc.title, got, tc.want)
+			}
+		})
 	}
 }

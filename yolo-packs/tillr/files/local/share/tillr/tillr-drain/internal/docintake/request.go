@@ -3,8 +3,10 @@ package docintake
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -164,10 +166,10 @@ func FormatDeferredRequestCriteria(deferred []Criterion) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func requestPromotionState(ctx context.Context, root, storePath, itemID, seat string, fallbackItemSeat bool) (bool, []string, error) {
+func requestPromotionState(ctx context.Context, root, storePath, itemID, seat string, fallbackItemSeat bool) (bool, string, []string, error) {
 	s, openErr := store.OpenRead(ctx, storePath)
 	if openErr != nil {
-		return false, nil, openErr
+		return false, "", nil, openErr
 	}
 	defer s.Close()
 	var meta struct {
@@ -191,13 +193,13 @@ func requestPromotionState(ctx context.Context, root, storePath, itemID, seat st
 		return nil
 	})
 	if readErr != nil {
-		return false, nil, readErr
+		return false, "", nil, readErr
 	}
 	if seat == "" && fallbackItemSeat {
 		seat = meta.Seat
 	}
 	if seat != "design" {
-		return false, nil, nil
+		return false, "", nil, nil
 	}
 	promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
 		ItemID:           itemID,
@@ -212,13 +214,13 @@ func requestPromotionState(ctx context.Context, root, storePath, itemID, seat st
 		WritePaths:       delivery.WritePaths,
 	})
 	if !promote {
-		return false, nil, nil
+		return false, "", nil, nil
 	}
 	var roadmaps []string
 	if cfg, cfgErr := settings.Read(root); cfgErr == nil {
 		roadmaps = cfg.Sync.Roadmaps
 	}
-	return true, roadmaps, nil
+	return true, meta.Title, roadmaps, nil
 }
 
 // RequestLandingContext returns the Principle-Zero promotion context (when the request
@@ -229,7 +231,7 @@ func RequestLandingContext(ctx context.Context, root, storePath, itemID, seat st
 	if err != nil || words == nil {
 		return "", "", err
 	}
-	promoted, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
+	promoted, _, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -247,23 +249,24 @@ func ValidateRequestForCandidate(ctx context.Context, root, storePath, itemID, s
 	if err != nil || words == nil {
 		return "", err
 	}
-	requireRoadmap, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
+	requireRoadmap, title, roadmaps, err := requestPromotionState(ctx, root, storePath, itemID, seat, true)
 	if err != nil {
 		return "", err
 	}
-	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, requireRoadmap, roadmaps, git)
+	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, requireRoadmap, title, roadmaps, git)
 }
 
 // ValidateRequest refuses a request candidate whose change adds, removes or edits an item
 // block in any Markdown file it changes. It reads pinned blobs, never the lane's loose files.
 func ValidateRequest(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
-	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, false, nil, git)
+	return ValidateRequestWithRoadmaps(ctx, storePath, itemID, worktree, baseSHA, headSHA, false, "", nil, git)
 }
 
 // ValidateRequestWithRoadmaps extends ValidateRequest for Principle-Zero-promoted requests:
 // when requireRoadmap is true and baseSHA != headSHA, at least one configured roadmap file
-// must be modified in the candidate diff so the work is attached to a roadmap milestone.
-func ValidateRequestWithRoadmaps(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, requireRoadmap bool, roadmaps []string, git Git) (string, error) {
+// must be modified in the candidate diff, or a configured roadmap at baseSHA must already
+// name the request title, so the work is attached to a roadmap milestone.
+func ValidateRequestWithRoadmaps(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, requireRoadmap bool, title string, roadmaps []string, git Git) (string, error) {
 	words, err := RequestWordsFor(ctx, storePath, itemID)
 	if err != nil || words == nil {
 		return "", err
@@ -311,10 +314,116 @@ func ValidateRequestWithRoadmaps(ctx context.Context, storePath, itemID, worktre
 			}
 		}
 		if !touchedRoadmap {
+			attached, err := roadmapAttachesTitle(ctx, git, worktree, baseSHA, roadmaps, title)
+			if err != nil {
+				return "", err
+			}
+			if attached {
+				return "", nil
+			}
 			return fmt.Sprintf("%s: Principle-Zero-promoted request must attach to a roadmap milestone in %s rather than leaving the work unmilestoned", RequestRoadmapRefusal, strings.Join(roadmaps, ", ")), nil
 		}
 	}
 	return "", nil
+}
+
+// roadmapAttachesTitle reports whether a configured roadmap at baseSHA already has a roadmap
+// entry (a heading, list item, or table row outside frontmatter and code fences) whose words
+// contain the request title as a whole-token sequence, so a Principle-Zero-promoted request for
+// that milestone needs no roadmap edit in its candidate. A title too short to identify one
+// milestone never matches.
+func roadmapAttachesTitle(ctx context.Context, git Git, worktree, baseSHA string, roadmaps []string, title string) (bool, error) {
+	want := roadmapTokens(title)
+	if !specificRoadmapTokens(want) {
+		return false, nil
+	}
+	for _, rm := range roadmaps {
+		body, err := BlobAt(ctx, git, worktree, baseSHA, rm)
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range roadmapEntries(string(body)) {
+			if containsTokenSequence(roadmapTokens(entry), want) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+var roadmapLinkTarget = regexp.MustCompile(`\]\([^)]*\)`)
+
+// roadmapTokens lowercases text, drops Markdown link targets, and splits on every
+// non-alphanumeric rune, so formatting and punctuation never reach the comparison.
+func roadmapTokens(text string) []string {
+	text = roadmapLinkTarget.ReplaceAllString(text, "]")
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// specificRoadmapTokens reports whether tokens name a milestone specifically enough to
+// match against: two or more words, or one word of at least eight characters.
+func specificRoadmapTokens(tokens []string) bool {
+	chars := 0
+	for _, token := range tokens {
+		chars += len(token)
+	}
+	return len(tokens) >= 2 || chars >= 8
+}
+
+// containsTokenSequence reports whether needle appears in haystack as consecutive whole tokens.
+func containsTokenSequence(haystack, needle []string) bool {
+	if len(needle) == 0 {
+		return false
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if slices.Equal(haystack[i:i+len(needle)], needle) {
+			return true
+		}
+	}
+	return false
+}
+
+var roadmapOrderedItem = regexp.MustCompile(`^\d+\. `)
+
+// roadmapEntries answers the milestone and entry lines of a roadmap: headings, list items,
+// and table rows. YAML frontmatter and fenced code blocks are skipped, and prose is not an entry.
+func roadmapEntries(body string) []string {
+	lines := strings.Split(body, "\n")
+	i := 0
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		i = 1
+		for i < len(lines) && strings.TrimSpace(lines[i]) != "---" {
+			i++
+		}
+		i++
+	}
+	var entries []string
+	fence := ""
+	for ; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") {
+			fence = "```"
+			continue
+		}
+		if strings.HasPrefix(trimmed, "~~~") {
+			fence = "~~~"
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "- ") ||
+			strings.HasPrefix(trimmed, "* ") || roadmapOrderedItem.MatchString(trimmed) ||
+			strings.HasPrefix(trimmed, "|") {
+			entries = append(entries, trimmed)
+		}
+	}
+	return entries
 }
 
 // BlobAt answers a file's bytes at a commit, or nil when the commit has no such file.
