@@ -417,6 +417,19 @@ func depFace(args []string) (record.Envelope, int) {
 // store cannot be opened. Exit 4: git could not list the tracked documents.
 func syncFace(args []string) int {
 	fs := newFlagSet("sync")
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintf(out, "Usage: tillr-item sync --store <db> [--root <repo>] [--roadmap <path>]... [flags]\n\n")
+		fmt.Fprintf(out, "Reads the tracked Markdown documents and writes each item block it finds. A block is\n")
+		fmt.Fprintf(out, "a line that starts with its opening comment, under a heading that gives the title:\n\n")
+		fmt.Fprintf(out, "  ### Make the queue easier to read\n")
+		fmt.Fprintf(out, "  <!-- tillr: item id=\"item-queue-readable\" paths=\"tools/tillr-item/\" blocked_by=\"item-queue-base\" -->\n\n")
+		fmt.Fprintf(out, "  - **c1:** the queue lists each item once, with its state\n\n")
+		fmt.Fprintf(out, "Each criterion is a list item starting with **c<n>:**. Limit the imported roadmaps with\n")
+		fmt.Fprintf(out, "--roadmap, or set [sync] roadmaps in .tillr.toml:\n\n")
+		fmt.Fprintf(out, "  [sync]\n  roadmaps = [\"docs/tillr/roadmap.md\"]\n\n")
+		fs.PrintDefaults()
+	}
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository root whose tracked docs/**/*.md are read")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: the wall clock)")

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,18 @@ import (
 
 func ideaFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("idea")
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintf(out, "Usage: tillr-item idea --store <db> (--to first|last | --before <item> | --after <item>) [--root <repo>] [flags] < words\n\n")
+		fmt.Fprintf(out, "Reads one idea from standard input and saves it as an item in the queue.\n")
+		fmt.Fprintf(out, "Saving needs the repository's .tillr.toml to carry an [intake] table; without it\n")
+		fmt.Fprintf(out, "the words are kept at <store dir>/intake/<id>.txt and the save refuses intake-not-configured:\n\n")
+		fmt.Fprintf(out, "  [intake]\n  dir = \"docs/ideas\"\n  paths = [\"docs/design/\", \"docs/tillr/roadmap.md\"]\n\n")
+		fmt.Fprintf(out, "Imported roadmap items are configured separately under [sync] roadmaps; see sync --help.\n")
+		fmt.Fprintf(out, "Keep the idea queue short: save an idea only when no open item already says it,\n")
+		fmt.Fprintf(out, "and place it with --to first or --before for work that should run next.\n\n")
+		fs.PrintDefaults()
+	}
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "repository containing .tillr.toml")
 	to := fs.String("to", "", "first or last")

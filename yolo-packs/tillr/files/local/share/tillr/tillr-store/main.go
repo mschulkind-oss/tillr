@@ -244,8 +244,18 @@ func initFace(args []string) (record.Envelope, int) {
 			return record.Envelope{}, definitionFailure(err)
 		}
 	}
-	return describe(s, "init")
+	env, code := describe(s, "init")
+	if code == record.ExitOK {
+		// stderr, not the JSON record: the record is the store's contract and stays as it was.
+		fmt.Fprintf(os.Stderr, initNextSteps, *path)
+	}
+	return env, code
 }
+
+// initNextSteps is the hint a created store prints on stderr. It names the two faces a
+// new store is used through first, with the store path filled in.
+const initNextSteps = "next: tillr-item sync --store %[1]s --root <repo> imports the repository's item blocks; " +
+	"tillr-item idea --store %[1]s --root <repo> --to last saves an idea\n"
 
 // seedFace imports a record bundle into a fixture store. Seeding a live store is the
 // one mistake that cannot be undone, so the refusal is exit 2 and nothing is written.

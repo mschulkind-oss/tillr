@@ -123,6 +123,12 @@ func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir strin
 	return IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config, DenyList{}, destination, at, by, via)
 }
 
+// intakeNotConfigured refuses an idea whose [intake] settings are missing. The message names
+// the saved words file and the .tillr.toml block to add, so the owner can save again unaided.
+func intakeNotConfigured(id, file string) error {
+	return Rejectionf("intake-not-configured", id, "add [intake] to .tillr.toml, for example dir = \"docs/ideas\" and paths = [\"docs/design/\", \"docs/tillr/roadmap.md\"]; words saved at %s; save the idea again after configuring", file)
+}
+
 // IdeaWithDenyList is Idea with a pre-read repository deny list checked against the
 // idea's declared paths before anything is written.
 func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir string, config settings.Intake, denyList DenyList, destination Destination, at time.Time, by, via string) (record.Envelope, error) {
@@ -134,7 +140,7 @@ func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, int
 			if err != nil {
 				return record.Envelope{}, err
 			}
-			return record.Envelope{}, Rejectionf("intake-not-configured", id, "set intake.dir and intake.paths; words saved at %s", file)
+			return record.Envelope{}, intakeNotConfigured(id, file)
 		}
 		return queuePosition(tx.Reader(), "item.idea", id, at)
 	}
@@ -171,7 +177,7 @@ func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, int
 		if err != nil {
 			return record.Envelope{}, err
 		}
-		return record.Envelope{}, Rejectionf("intake-not-configured", id, "set intake.dir and intake.paths; words saved at %s", file)
+		return record.Envelope{}, intakeNotConfigured(id, file)
 	}
 	tracked := filepath.ToSlash(filepath.Join(config.Dir, id+".txt"))
 	allowedPaths := append([]string{tracked}, config.Paths...)
