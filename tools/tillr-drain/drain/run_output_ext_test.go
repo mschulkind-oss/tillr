@@ -47,10 +47,13 @@ fi
 echo files > "`+ready+`.writing"
 mv "`+ready+`.writing" "`+ready+`"
 while [ ! -f "`+release+`" ]; do sleep 0.01; done
-"`+sibling(t, "run")+`" "$@"
+# run-pi calls pi-stop-at-gap via TILLR_RUN_BIN. If it re-enters this wrapper,
+# it publishes finished before exec has stored its record.
+export TILLR_RUN_BIN="`+sibling(t, "run")+`"
+"$TILLR_RUN_BIN" "$@"
 status=$?
 # Delay the payload to exercise a reader observing the publication boundary.
-{ sleep 0.1; echo "$status"; } > "`+finished+`.writing"
+{ sleep 0.1; echo "$1 $status"; } > "`+finished+`.writing"
 mv "`+finished+`.writing" "`+finished+`"
 exit "$status"`)
 	req := f.loop.policy.Backends["pi"].Request(f.item, "lane-1", f.runID, "pi")
@@ -60,6 +63,8 @@ exit "$status"`)
 	}
 	helper := exec.Command(os.Args[0], "-test.run=^TestRunOutputProcessHelper$")
 	helper.Env = append(os.Environ(), "RUN_OUTPUT_HELPER=1", "RUN_OUTPUT_REQUEST="+string(raw), "RUN_OUTPUT_BIN="+wrapper, "RUN_OUTPUT_STORE="+f.loop.store, "RUN_OUTPUT_LANES="+f.loop.laneRoot, "RUN_OUTPUT_ROOT="+f.loop.root)
+	// Exercise the fallback to RunBin when TestMain hasn't built a separate tillr-run.
+	helper.Env = append(helper.Env, "TILLR_DRAIN_SKIP_EAGER_BINS=1")
 	// The helper builds its own ProcessSteps. Give it the fixture environment
 	// without letting a host Pi installation mask a missing agent directory.
 	helper.Env = append(helper.Env, "PI_CODING_AGENT_DIR=", "TILLR_DEPLOYED_PI_AGENT_DIR=", "YOLO_SESSION_HOMES=")
@@ -69,6 +74,24 @@ exit "$status"`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = helper.Process.Kill(); writeFile(t, release, "release"); _ = helper.Wait() })
+	dir := drain.RunDir(f.loop.root, f.runID)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		for _, path := range []string{
+			filepath.Join(dir, drain.RunStderrFile),
+			filepath.Join(dir, drain.RunRecordFile),
+			filepath.Join(f.laneDir, f.runID+".log"),
+		} {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Log(err)
+				continue
+			}
+			t.Logf("%s: %s", filepath.Base(path), data)
+		}
+	})
 	waitForFileOrExit(t, ready, hangGuard, helper, nil)
 	if got := strings.TrimSpace(readText(t, ready)); got != "files" {
 		t.Fatalf("run inherited %s, want regular files and no pipes", got)
@@ -79,10 +102,8 @@ exit "$status"`)
 	_ = helper.Wait()
 	writeFile(t, release, "release")
 	waitForFile(t, finished, hangGuard)
-	if got := strings.TrimSpace(readText(t, finished)); got != "1" {
-		stderr := readText(t, filepath.Join(drain.RunDir(f.loop.root, f.runID), drain.RunStderrFile))
-		log, _ := os.ReadFile(filepath.Join(f.laneDir, f.runID+".log"))
-		t.Fatalf("run face exit %q, want fixture exit 1 (not a broken pipe)\nrun.stderr: %s\nlog: %s", got, stderr, log)
+	if got := strings.TrimSpace(readText(t, finished)); got != "exec 1" {
+		t.Fatalf("finished with %q, want exec with fixture exit 1 (not a broken pipe)", got)
 	}
 	s, err := store.OpenRead(context.Background(), f.loop.store)
 	if err != nil {
@@ -99,7 +120,7 @@ exit "$status"`)
 		t.Fatalf("run state %q, want exited after loop died", state)
 	}
 	// The launcher creates the file before starting the run. Only the run writes the record.
-	out := readText(t, filepath.Join(drain.RunDir(f.loop.root, f.runID), drain.RunRecordFile))
+	out := readText(t, filepath.Join(dir, drain.RunRecordFile))
 	env, err := record.Decode([]byte(out))
 	if err != nil || env.Kind != run.RecordKind {
 		t.Fatalf("want a run record after loop exit, got %q (decode error: %v)", out, err)
