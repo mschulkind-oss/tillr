@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -159,6 +160,8 @@ func TestGamma(t *testing.T) {}
 }
 
 func TestRunUncachedBoundsShardWorkersAcrossPackages(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	const src = `package fixture
 import "testing"
 func TestOne(t *testing.T) {}
@@ -192,6 +195,8 @@ func TestTwo(t *testing.T) {}
 }
 
 func TestShardsFailFastCancelsSiblings(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	t.Run("RunUncached cancels sibling shards when TILLR_GATE_FAIL_FAST=1", func(t *testing.T) {
 		mod := writePriorityTestModule(t, map[string]string{
 			"pkga/a_test.go": `package pkga

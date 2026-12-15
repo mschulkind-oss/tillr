@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +55,8 @@ func TestRunUncachedUnlinksPackageBinaries(t *testing.T) {
 }
 
 func TestRunCachedBoundsConcurrencyToMaxKOr4(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	root := requireTempDir(t)
 	mod := filepath.Join(root, "mod")
 	if err := os.MkdirAll(mod, 0o755); err != nil {

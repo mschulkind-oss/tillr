@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -882,6 +883,12 @@ type evidencePackage struct {
 	CachedShards int    `json:"cached_shards,omitempty"`
 }
 
+// shardWorkerLimit is the module-wide worker fan-out: max(k, 4), bounded by the
+// process CPU budget so a low GOMAXPROCS is never oversubscribed.
+func shardWorkerLimit(count int) int {
+	return min(max(count, 4), runtime.GOMAXPROCS(0))
+}
+
 // RunUncached compiles each test package once, discovers tests, and runs shards concurrently.
 func RunUncached(module string, count int, durations map[string]map[string]float64, scratch, timeout string, opts RunOptions) ([]TestEvent, error) {
 	opts = opts.normalized()
@@ -983,16 +990,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	pkgJobs := make([][]shardJob, len(packages))
 	pkgErrs := make([]error, len(packages))
 	if len(testNumbers) > 0 {
-		buildWorkers := count
-		if buildWorkers < 4 {
-			buildWorkers = 4
-		}
-		if buildWorkers > 8 {
-			buildWorkers = 8
-		}
-		if buildWorkers > len(testNumbers) {
-			buildWorkers = len(testNumbers)
-		}
+		buildWorkers := min(shardWorkerLimit(count), 8, len(testNumbers))
 		buildCh := make(chan int, len(testNumbers))
 		for _, number := range testNumbers {
 			buildCh <- number
@@ -1138,7 +1136,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		pending <- i
 	}
 	close(pending)
-	for range min(len(jobs), max(count, 4)) {
+	for range min(len(jobs), shardWorkerLimit(count)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

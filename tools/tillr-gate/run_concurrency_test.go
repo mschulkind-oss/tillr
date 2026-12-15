@@ -12,12 +12,16 @@ import (
 func TestRunPlanChecksBoundsIndependentConcurrencyByGOMAXPROCS(t *testing.T) {
 	for _, tc := range []struct{ procs, want int }{{1, 2}, {2, 2}, {4, 4}, {8, 8}, {16, 8}} {
 		t.Run(fmt.Sprintf("procs-%d", tc.procs), func(t *testing.T) {
-			checkPlanConcurrency(t, tc.procs, tc.want)
+			checkPlanConcurrency(t, tc.procs, tc.want, false)
 		})
 	}
 }
 
-func checkPlanConcurrency(t *testing.T, procs, limit int) {
+func TestRunPlanChecksSerializesGoButOverlapsOtherTools(t *testing.T) {
+	checkPlanConcurrency(t, 4, 3, true)
+}
+
+func checkPlanConcurrency(t *testing.T, procs, limit int, sharedGo bool) {
 	previous := runtime.GOMAXPROCS(procs)
 	defer runtime.GOMAXPROCS(previous)
 	root := scratch(t, "bounded-plan-root")
@@ -30,6 +34,19 @@ func checkPlanConcurrency(t *testing.T, procs, limit int) {
 		{CheckID: "check-e", Command: []string{"sh", "-c", "exit 0", "check-e"}},
 	}
 
+	goChecks := make(map[string]bool)
+	if sharedGo {
+		// A lightweight Go check and a heavy non-Go check can still overlap.
+		checks[3].Tools = []string{"go"}
+		checks[3].Tier = "fast"
+		checks[3].BudgetMS = 5000
+		checks[4].Tier = "heavy"
+		for i := range 3 {
+			checks[i].Tier = "heavy"
+			checks[i].Tools = []string{"sh", "go"}
+			goChecks[checks[i].CheckID] = true
+		}
+	}
 	for len(checks) <= limit {
 		id := fmt.Sprintf("extra-%d", len(checks))
 		checks = append(checks, PlanCheck{CheckID: id, Command: []string{"sh", "-c", "exit 0", id}})
@@ -72,6 +89,15 @@ func checkPlanConcurrency(t *testing.T, procs, limit int) {
 				entry := <-admitted
 				seen[entry.id]++
 				batch = append(batch, entry)
+			}
+			goCount := 0
+			for _, entry := range batch {
+				if goChecks[entry.id] {
+					goCount++
+				}
+			}
+			if goCount > 1 {
+				t.Errorf("%d Go coordinators admitted together, want at most one", goCount)
 			}
 			if len(batch) > peak {
 				peak = len(batch)

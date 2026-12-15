@@ -152,9 +152,7 @@ func runCachedGroupWithLandlock(
 	defer scratchCleanup()
 
 	env := BypassGitShimEnv(baseEnv, scratchDir)
-	if opts.Parallel {
-		delete(env, "GOMAXPROCS")
-	} else {
+	if !opts.Parallel {
 		env["GOMAXPROCS"] = "1"
 	}
 	userenv.Apply(env, scratchDir)
@@ -756,10 +754,8 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		plannedGroups[ip] = pkgJobCount
 	}
 
-	maxWorkers := count
-	if maxWorkers < 4 {
-		maxWorkers = 4
-	}
+	// Keep the k-or-4 fan-out, but never exceed the process CPU budget.
+	maxWorkers := shardWorkerLimit(count)
 
 	type compiledPkg struct {
 		binary string

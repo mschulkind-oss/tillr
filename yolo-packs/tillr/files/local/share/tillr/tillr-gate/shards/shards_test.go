@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -778,6 +779,8 @@ func TestMissingCompletionNamesShard(t *testing.T) {
 }
 
 func TestPackagesRunTheirShardsSideBySide(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	root := requireTempDir(t)
 	fakeBin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
@@ -1410,12 +1413,18 @@ print('{"Action":"pass","Package":"example.com/pkg"}')
 	if gomax != nil && *gomax == "1" {
 		t.Fatalf("parallel package must not get GOMAXPROCS=1")
 	}
+	if gomax == nil || *gomax != "7" {
+		t.Fatalf("parallel package must preserve inherited GOMAXPROCS=7, got %v", gomax)
+	}
 
 	durable := filepath.Join(root, "durable")
 	if err := os.MkdirAll(durable, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	baseEnv := map[string]string{"PATH": fakeBin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	baseEnv := map[string]string{
+		"PATH":       fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"GOMAXPROCS": "7",
+	}
 	if _, _, err := RunCachedGroup("example.com/pkg", root, []string{"TestOne"}, 0, "k1", durable, "10s", baseEnv, nil, false, "", "^TestOne$", RunOptions{Parallel: true}, nil); err != nil {
 		t.Fatalf("RunCachedGroup failed: %v", err)
 	}
@@ -1428,6 +1437,9 @@ print('{"Action":"pass","Package":"example.com/pkg"}')
 	}
 	if gomax != nil && *gomax == "1" {
 		t.Fatalf("parallel package must not get GOMAXPROCS=1")
+	}
+	if gomax == nil || *gomax != "7" {
+		t.Fatalf("parallel package must preserve inherited GOMAXPROCS=7, got %v", gomax)
 	}
 }
 

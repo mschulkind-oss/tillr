@@ -4,7 +4,7 @@
   "command": [
     "sh",
     "-c",
-    "cd tools/gate && CGO_ENABLED=0 GOFLAGS=-trimpath go test -run 'TestGateBudget' ./..."
+    "cd tools/gate && CGO_ENABLED=0 GOFLAGS=\"${GOFLAGS:+$GOFLAGS }-trimpath\" go test -run 'TestGateBudget' ./..."
   ],
   "scope": "tree",
   "tier": "heavy",
