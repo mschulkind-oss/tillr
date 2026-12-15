@@ -319,6 +319,25 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 	return envelope, failure
 }
 
+// launchOrder is the order the scheduler offers checks a worker slot. Fast gofmt
+// checks lead so a formatting failure surfaces before heavy checks spend CPU. Every
+// other check keeps its plan position, so the order is deterministic for one plan.
+// Outcomes stay indexed by plan position; only admission changes.
+func launchOrder(checks []PlanCheck) []int {
+	order := make([]int, len(checks))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		return isFastFormatCheck(checks[order[a]]) && !isFastFormatCheck(checks[order[b]])
+	})
+	return order
+}
+
+func isFastFormatCheck(check PlanCheck) bool {
+	return check.Tier == "fast" && slices.Contains(check.Tools, "gofmt")
+}
+
 func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, options RunOptions) ([]VerdictCheck, []error) {
 	n := len(checks)
 	outcomes := make([]VerdictCheck, n)
@@ -378,6 +397,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 		return true
 	}
 
+	order := launchOrder(checks)
 	var wg sync.WaitGroup
 	mu.Lock()
 	for doneCount < n {
@@ -393,7 +413,10 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 			break
 		}
 		startedAny := false
-		for i := 0; i < n && active < limit; i++ {
+		for _, i := range order {
+			if active >= limit {
+				break
+			}
 			if !canStart(i) {
 				continue
 			}
