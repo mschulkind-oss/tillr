@@ -1,20 +1,22 @@
 ---
 title: "Replay drain failures with deterministic simulation"
-status: in-review
-stage: DESIGN
-next: "Review the proposed replay boundary and evidence standard before planning the build."
+status: accepted
+stage: DECIDED
+next: "Complete the build plan against the merged tree, then implement fixed replay before schedule fuzzing."
 tags: [tillr, correctness]
 ---
 
 # Replay drain failures with deterministic simulation
 
-**Status:** 2026-12-14. Proposal for [reliability campaign B5 and B6](../tasks/reliability-campaign.md), pending owner approval. The shared driver does not exist yet.
+**Decision:** 2026-12-14. The owner approved controlled replay boundaries for
+[reliability campaign B5 and B6](../tasks/reliability-campaign.md) and authorized the build.
+The shared driver does not exist yet.
 
 A child process lands a change and exits before the drain settles the item. The next loop
 must finish the item without publishing it again. Can we replay that interruption, change
 which participant goes next, and distinguish a stranded item from a legitimate wait?
 
-**Proposal:** Share a test driver that replays an ordered list of actions at boundaries the
+**Approach:** Share a test driver that replays an ordered list of actions at boundaries the
 tests can control. Use the real planner, temporary store and settlement paths with
 [scripted workers](./tillr-scripted-fakes.md). Each scenario supplies its own effects and
 checks. Keep Git out of the driver and the Core checks.
@@ -160,23 +162,11 @@ confirmed defects to permanent cases. Report actual runs, boundaries reached, ex
 failures by kind. A clean result applies only to that search. This proposal neither makes
 fresh exploration a CI gate nor proves recovery under every interleaving.
 
-## Approval before build planning
+## Decision ledger
 
-1. 💬 **OQ-DST1: Use controlled replay boundaries for the first shared harness?**
+| Decision | Ruling | Reason |
+| :--- | :--- | :--- |
+| <a id="OQ-DST1"></a>[OQ-DST1](#OQ-DST1) | Controlled replay boundaries, approved by the owner on 2026-12-14. | Reuse real recovery paths, retain process/filesystem integration tests, and report uncontrolled behavior explicitly. Broader virtualization can follow demonstrated gaps. |
 
-   We have real recovery tests with fixed interruption points. We need generated variations
-   without replacing the operating-system behavior those tests observe.
-
-   - **A: Controlled replay driver.** Share named action boundaries and observations, retain
-     real process/Git tests, and report uncontrolled behavior outside the evidence scope.
-   - **B: Broader virtual scheduler first.** Control more timing before sharing the tests;
-     defer the first replay slice and validate the simulated effects against real ones.
-
-   <!-- vantage: question id=OQ-DST1 leaning="A: Controlled replay driver, with explicit evidence limits and retained integration tests." -->
-
-   _Leaning:_ A: Controlled replay driver, with explicit evidence limits and retained integration tests.
-
-   **Answer:**
-   > Pending owner approval.
-
-The [plan seed](./drain-deterministic-simulation-plan.md) holds notes for after approval.
+The [build plan](./drain-deterministic-simulation-plan.md) must be completed against the
+current tree before implementation starts.

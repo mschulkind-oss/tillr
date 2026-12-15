@@ -2,7 +2,7 @@
 title: "Drain replay and fuzzing: plan seed"
 status: draft
 stage: DESIGN
-next: "After owner approval, ground the build plan in the current test fixtures."
+next: "Ground the approved design in the merged tree and complete the build handoff before implementation."
 depends-on:
   - ./drain-deterministic-simulation.md
 tags: [tillr, correctness]
@@ -11,7 +11,8 @@ tags: [tillr, correctness]
 # Drain replay and fuzzing: plan seed
 
 **Status:** 2026-12-14. Notes from the [design proposal](./drain-deterministic-simulation.md).
-This is not a build handoff. The design still needs owner approval.
+The owner approved the design on 2026-12-14. This seed is not yet a build handoff;
+the planner must complete it against the merged tree before implementation.
 
 - [Prepared-candidate recovery](../../tools/tillr-drain/drain/recovery_landing_test.go)
   checks the tree and lease at verdict time. Its “seed B1” names a fixed sequence.

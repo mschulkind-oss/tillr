@@ -2,7 +2,7 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Preserve B4 interruption/restart coverage and obtain approval of the controlled replay design."
+next: "Build the approved controlled replay harness and integrate reviewed B4 interruption and B6 input-fuzz tests."
 tags: [tillr, correctness, testing]
 ---
 
@@ -113,10 +113,10 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Design proposal reviewed; owner approval pending; reusable harness not built.** Existing
+**Design approved; build planning active; reusable harness not built.** Existing
 controlled-order regressions and small offline models are starting material, not completion
-of this stage. The [controlled-boundary proposal](../design/drain-deterministic-simulation.md#OQ-DST1)
-requires approval before build planning.
+of this stage. The owner approved the [controlled-boundary design](../design/drain-deterministic-simulation.md#decision-ledger)
+and authorized its implementation on 2026-12-14.
 The resumed receipt test (`TestResumeRestartAfterLandingReceipt` in the
 [settlement tests](../../tools/tillr-drain/drain/resume_settlement_test.go)) supplies a real
 child-process interruption. The non-Git `TestHookCompletionRestartAfterMove` in the
@@ -231,8 +231,10 @@ at `f5ac7b377`. At that revision, `FuzzFogOfWar` passed all 13 seeds and one new
 `-fuzztime=60s -parallel=1`, `GOMAXPROCS=1`: 53,851 reported executions, 128 new interesting
 inputs, no new failure. Counters include coverage gathering and do not count unique histories.
 
-Active work is B4 interruption/restart coverage. The controlled replay design awaits
-approval. Integrate fixes serially and keep verification bound to an unchanged source revision.
+The owner approved the controlled replay design on 2026-12-14. Active work is its grounded
+build plan plus review of B4 interruption/restart and B6 input-fuzz candidates. Integrate
+fixes serially, push verified changes continuously, and keep verification bound to an
+unchanged source revision. Pushing does not authorize rollout or restart.
 
 ## Related work retains its own completion criteria
 
