@@ -66,6 +66,35 @@ func TestGitLeanCharterLoadsAndValidates(t *testing.T) {
 		t.Fatalf("stage[0] = %+v, want work/agent/build/write", wf.Stages[0])
 	}
 
+	judgePath := filepath.Join(charterDir, "workflows", "work-then-judge@v1.json")
+	out.Reset()
+	if !CheckWorkflows(root, judgePath, &out) {
+		t.Fatalf("CheckWorkflows(%s) failed:\n%s", judgePath, out.String())
+	}
+	if !strings.Contains(out.String(), "nodes=2 depth=2 fan-out=1 expansion-depth=0") {
+		t.Fatalf("unexpected CheckWorkflows summary: %s", out.String())
+	}
+	rawJudge, err := os.ReadFile(judgePath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", judgePath, err)
+	}
+	judgeWF, err := workflow.DecodeWorkflow(rawJudge, "work-then-judge@v1")
+	if err != nil {
+		t.Fatalf("DecodeWorkflow(%s): %v", judgePath, err)
+	}
+	if judgeWF.Name != "work-then-judge" || judgeWF.Version != 1 || len(judgeWF.Stages) != 2 || len(judgeWF.Edges) != 1 {
+		t.Fatalf("decoded workflow = %+v, want work and judge stages with 1 edge", judgeWF)
+	}
+	if judgeWF.Stages[0].ID != "work" || judgeWF.Stages[0].Seat != "build" || judgeWF.Stages[0].Access != "write" {
+		t.Fatalf("stage[0] = %+v, want work/build/write", judgeWF.Stages[0])
+	}
+	if judgeWF.Stages[1].ID != "judge" || judgeWF.Stages[1].Seat != "review" || judgeWF.Stages[1].Access != "read_only" {
+		t.Fatalf("stage[1] = %+v, want judge/review/read_only", judgeWF.Stages[1])
+	}
+	if judgeWF.Edges[0].From != "work" || judgeWF.Edges[0].To != "judge" {
+		t.Fatalf("edge[0] = %+v, want work -> judge", judgeWF.Edges[0])
+	}
+
 	for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
 		t.Run(capability, func(t *testing.T) {
 			tplPath := filepath.Join(root, filepath.FromSlash(def.BriefTemplate))
