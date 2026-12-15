@@ -127,6 +127,7 @@ Object when a criterion is not met, or when you can point at one of these:
 - secret: a credential, a token, or a name or e-mail address typed by hand
 - bug: code that is wrong, shown by the diff or by the code it touches
 - missing-test: behavior changed and no test changed with it
+- criterion-not-met: a criterion is marked not met; name its id in what
 - message-mismatch: the commit message says something the change does not do
 - unrelated: a change the item did not ask for and the message does not explain
 
