@@ -15,8 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-// TestPairCheckNonGit runs both controls in one disposable store. Both commands
-// succeed in both cases; only the external hook interprets missing evidence.
+// TestPairCheckNonGit runs all controls in one disposable store. Both commands
+// succeed even when evidence is missing or conflicting. Only the hook judges it.
 func TestPairCheckNonGit(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
@@ -76,11 +76,13 @@ func TestPairCheckNonGit(t *testing.T) {
 	cli("watch", "lint", ".", "--charter", "charter.json", "--workflows", "config/tillr/workflows")
 	cli("store", "init", "--store", db, "--definition", "charter.json")
 	cases := []struct {
-		item, state, verdict string
-		count                int
+		item, state, verdict               string
+		count, redeliveryUnits, duplicates int
 	}{
-		{"pair-full", "compared", "done", 2},
-		{"pair-missing", "inconclusive", "not-done", 1},
+		{"pair-full", "compared", "done", 2, 0, 0},
+		{"pair-missing", "inconclusive", "not-done", 1, 0, 0},
+		{"pair-duplicate", "compared", "done", 2, 5, 1},
+		{"pair-conflict", "inconclusive", "not-done", 2, 41, 0},
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, tc := range cases {
@@ -102,14 +104,15 @@ func TestPairCheckNonGit(t *testing.T) {
 	export := filepath.Join(base, "events.json")
 	cli("store", "events", "--store", db, "--since", "0", "--output", export)
 	type payload struct {
-		Item                          string `json:"item_id"`
-		Run                           string `json:"run_id"`
-		Exit                          *int   `json:"exit_code"`
-		By                            string `json:"lifecycle_by"`
-		Via                           string `json:"resolves_via"`
-		Node, Backend, State, Verdict string
-		Evidence                      []string
-		Criteria                      []struct{ State string }
+		Item                                  string `json:"item_id"`
+		Run                                   string `json:"run_id"`
+		Attempt                               int
+		Exit                                  *int   `json:"exit_code"`
+		By                                    string `json:"lifecycle_by"`
+		Via                                   string `json:"resolves_via"`
+		Node, Backend, State, Verdict, Reason string
+		Evidence                              []string
+		Criteria                              []struct{ State string }
 	}
 	var events []struct {
 		Kind    string
@@ -129,6 +132,9 @@ func TestPairCheckNonGit(t *testing.T) {
 		if !slices.Equal(kinds, want) {
 			t.Fatalf("%s: events %v, want %v", tc.item, kinds, want)
 		}
+		if got[0].Attempt != 1 || got[2].Attempt != 1 {
+			t.Fatalf("%s: expected one attempt, got %d and %d", tc.item, got[0].Attempt, got[2].Attempt)
+		}
 		if got[0].Run == got[2].Run {
 			t.Fatalf("%s: both arms allocated run %s", tc.item, got[0].Run)
 		}
@@ -136,14 +142,15 @@ func TestPairCheckNonGit(t *testing.T) {
 		type receipt struct {
 			Item, Node, Run string
 			Values          []int
-			Sum             int
+			Sum, Units      int
 		}
 		var receipts []receipt
 		for i, arm := range []struct {
 			node   string
 			values []int
+			units  int
 		}{
-			{"left", []int{1, 4}}, {"right", []int{2, 3}},
+			{"left", []int{1, 4}, 7}, {"right", []int{2, 3}, 5},
 		} {
 			node := arm.node
 			a, f := got[2*i], got[2*i+1]
@@ -152,7 +159,7 @@ func TestPairCheckNonGit(t *testing.T) {
 				t.Fatalf("%s: expected successful %s command: %+v %+v", tc.item, node, a, f)
 			}
 			out := filepath.Join(root, ".tillr", "loop", a.Run, "artifacts")
-			expected := receipt{tc.item, node, a.Run, arm.values, 5}
+			expected := receipt{tc.item, node, a.Run, arm.values, 5, arm.units}
 			var executed receipt
 			check(json.Unmarshal(read(filepath.Join(out, "execution.json")), &executed))
 			if !reflect.DeepEqual(executed, expected) {
@@ -169,11 +176,25 @@ func TestPairCheckNonGit(t *testing.T) {
 			} else if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatalf("expected absent %s, got %v", path, err)
 			}
+			path = filepath.Join(out, "redelivery.json")
+			if node == "right" && tc.redeliveryUnits != 0 {
+				var redelivery receipt
+				check(json.Unmarshal(read(path), &redelivery))
+				expected.Units = tc.redeliveryUnits
+				if !reflect.DeepEqual(redelivery, expected) {
+					t.Fatalf("redelivery %+v, want %+v", redelivery, expected)
+				}
+			} else if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("expected absent %s, got %v", path, err)
+			}
 		}
 
 		via := fmt.Sprintf("doc:.tillr/%s/decision.json", tc.item)
 		if got[4].Verdict != tc.verdict || !slices.Equal(got[4].Evidence, []string{via}) {
 			t.Fatalf("%s verdict: %+v", tc.item, got[4])
+		}
+		if tc.item == "pair-conflict" && got[4].Reason != "Conflicting receipt" {
+			t.Fatalf("%s verdict reason: %q", tc.item, got[4].Reason)
 		}
 		var shown struct{ Payload payload }
 		check(json.Unmarshal(cli("item", "show", "--store", db, "--item", tc.item), &shown))
@@ -184,15 +205,16 @@ func TestPairCheckNonGit(t *testing.T) {
 		}
 		dir := filepath.Join(root, ".tillr", tc.item)
 		var decision struct {
-			State    string
-			Receipts []receipt
+			State      string
+			Receipts   []receipt
+			Duplicates int
 		}
 		check(json.Unmarshal(read(filepath.Join(dir, "decision.json")), &decision))
-		if decision.State != tc.state || !reflect.DeepEqual(decision.Receipts, receipts) {
+		if decision.State != tc.state || decision.Duplicates != tc.duplicates || !reflect.DeepEqual(decision.Receipts, receipts) {
 			t.Fatalf("%s decision: %+v", tc.item, decision)
 		}
 		path := filepath.Join(dir, "comparison.json")
-		if tc.count == 2 {
+		if tc.state == "compared" {
 			var comparison []receipt
 			check(json.Unmarshal(read(path), &comparison))
 			if !reflect.DeepEqual(comparison, receipts) {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"time"
 )
@@ -18,6 +19,7 @@ type receipt struct {
 	Item, Node, Run string
 	Values          []int
 	Sum             int
+	Units           int // Synthetic fixture data, not Core spend.
 }
 
 var inputs = map[string][]int{"left": {1, 4}, "right": {2, 3}}
@@ -47,10 +49,19 @@ func main() {
 		}
 		check(os.MkdirAll(out, 0700))
 		values := inputs[node]
-		r := receipt{os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"), values, values[0] + values[1]}
+		r := receipt{os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"), values, values[0] + values[1], 7}
+		if node == "right" {
+			r.Units = 5
+		}
 		write(filepath.Join(out, "execution.json"), r)
 		if r.Item != "pair-missing" || node != "right" {
 			write(filepath.Join(out, "receipt.json"), r)
+		}
+		if node == "right" && (r.Item == "pair-duplicate" || r.Item == "pair-conflict") {
+			if r.Item == "pair-conflict" {
+				r.Units = 41
+			}
+			write(filepath.Join(out, "redelivery.json"), r)
 		}
 	case "complete-item":
 		complete()
@@ -69,7 +80,7 @@ func tillr(args ...string) []byte {
 
 // The hook receives only the last run. Join it to its own attempt before
 // reading either arm, so earlier attempts cannot supply missing evidence.
-func selectReceipts(store, item, run, dir string) []receipt {
+func selectReceipts(store, item, run, dir string) (receipts []receipt, duplicates int, conflict bool) {
 	export := filepath.Join(dir, "events.json")
 	tillr("store", "events", "--store", store, "--since", "0", "--output", export)
 	raw, err := os.ReadFile(export)
@@ -100,7 +111,6 @@ func selectReceipts(store, item, run, dir string) []receipt {
 		log.Fatal("expected left then right")
 	}
 
-	var receipts []receipt
 	for _, a := range pair {
 		var status struct {
 			Payload struct {
@@ -117,7 +127,8 @@ func selectReceipts(store, item, run, dir string) []receipt {
 			r.State != "exited" || r.Backend != "command" || r.Exit == nil || *r.Exit != 0 {
 			log.Fatalf("unsuccessful run: %+v", r)
 		}
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(store), "loop", a.Run, "artifacts", "receipt.json"))
+		out := filepath.Join(filepath.Dir(store), "loop", a.Run, "artifacts")
+		data, err := os.ReadFile(filepath.Join(out, "receipt.json"))
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -125,11 +136,27 @@ func selectReceipts(store, item, run, dir string) []receipt {
 		var got receipt
 		check(json.Unmarshal(data, &got))
 		values := inputs[a.Node]
-		if got.Item == item && got.Node == a.Node && got.Run == a.Run && slices.Equal(got.Values, values) && got.Sum == values[0]+values[1] {
-			receipts = append(receipts, got)
+		if got.Item != item || got.Node != a.Node || got.Run != a.Run ||
+			!slices.Equal(got.Values, values) || got.Sum != values[0]+values[1] {
+			continue
+		}
+		receipts = append(receipts, got)
+
+		// A second file for the same run is evidence, not another execution.
+		data, err = os.ReadFile(filepath.Join(out, "redelivery.json"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		check(err)
+		var redelivery receipt
+		check(json.Unmarshal(data, &redelivery))
+		if reflect.DeepEqual(got, redelivery) {
+			duplicates++
+		} else {
+			conflict = true
 		}
 	}
-	return receipts
+	return receipts, duplicates, conflict
 }
 
 func complete() {
@@ -142,15 +169,17 @@ func complete() {
 	check(flag.CommandLine.Parse(os.Args[2:]))
 	dir := filepath.Join(root, ".tillr", item)
 	check(os.MkdirAll(dir, 0700))
-	receipts := selectReceipts(store, item, run, dir)
+	receipts, duplicates, conflict := selectReceipts(store, item, run, dir)
 	state, verdict, reason := "inconclusive", "not-done", "Missing or mismatched receipt"
-	if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
+	if conflict {
+		reason = "Conflicting receipt"
+	} else if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
 		state, verdict, reason = "compared", "done", "Both sums agree"
 		write(filepath.Join(dir, "comparison.json"), receipts)
 	}
 
 	evidence := "doc:.tillr/" + item + "/decision.json"
-	write(filepath.Join(dir, "decision.json"), map[string]any{"state": state, "receipts": receipts})
+	write(filepath.Join(dir, "decision.json"), map[string]any{"state": state, "receipts": receipts, "duplicates": duplicates})
 	var shown struct {
 		Payload struct{ Criteria []struct{ Text string } }
 	}
