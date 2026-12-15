@@ -13,6 +13,10 @@
 # - Normal sync-design doc-stage completion (TILLR-10): a sync-design parent
 #   (item.intake_source == "sync-design") resolved by tillr-item/sync with a
 #   doc: pointer after its own child slices stamped the design doc BUILT/DONE.
+# - Pre-dispatch trunk preflight graduation (TILLR-187): a sync-design parent
+#   resolved by drain's pre-dispatch trunk preflight (item.update with
+#   lifecycle_by == "drain" and a commit: pointer) because the design doc was
+#   already graduated on the trunk before the worker ran.
 # - Pre-dispatch fixer proof (TILLR-28): a trunk fixer resolved as
 #   resolved-elsewhere with drain.fixer-proved (where pre-dispatch verification
 #   proved the trunk green after run.allocate without spawning a worker).
@@ -30,7 +34,7 @@ projections = ["items"]
 group_by = { any = ["item_id", "fixer_item", "object_id"] }
 pattern = "predicate_match"
 after = 'event.kind == "run.allocate"'
-match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and item.state == "resolved-elsewhere" and not (item.intake_source == "sync-design" and event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:")'
+match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and item.state == "resolved-elsewhere" and not (item.intake_source == "sync-design" and ((event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:") or (event.lifecycle_by == "drain" and event.resolves_via matches "^commit:")))'
 clear_when = 'event.kind == "drain.fixer-proved"'
 window = "24h"
 keep_on_terminal_item = true

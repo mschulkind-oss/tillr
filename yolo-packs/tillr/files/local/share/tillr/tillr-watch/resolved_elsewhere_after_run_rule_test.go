@@ -379,6 +379,57 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		}
 	})
 
+	t.Run("TILLR-187 sync-design pre-dispatch preflight graduation stays quiet while unexpected resolutions alert", func(t *testing.T) {
+		ctx, st, e, now := newHarness(t, []watch.Rule{rule})
+
+		// Exempt: sync-design parent with a prior run, resolved by drain's pre-dispatch trunk preflight via commit:.
+		const preflightDesign = "item-design-preflight-graduated"
+		seedItemWithSource(ctx, t, st, preflightDesign, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-preflight-graduated-a1-n1", preflightDesign, "lane-1", "design", t0.Add(time.Minute))
+		appendItemUpdateBy(ctx, t, st, preflightDesign, "resolved-elsewhere", "commit:5e6f7a8b9c0d", "pre-dispatch trunk preflight: design doc already graduated", "drain", t0.Add(2*time.Minute))
+
+		// Must still alert: sync-design parent resolved by drain via doc: pointer (not the preflight shape).
+		const drainDesignDoc = "item-design-drain-doc"
+		seedItemWithSource(ctx, t, st, drainDesignDoc, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-drain-doc-a1-n1", drainDesignDoc, "lane-2", "design", t0.Add(3*time.Minute))
+		appendItemUpdateBy(ctx, t, st, drainDesignDoc, "resolved-elsewhere", "doc:docs/design/other.md", "pre-dispatch trunk preflight: design doc already graduated", "drain", t0.Add(4*time.Minute))
+
+		// Must still alert: non-sync-design item resolved by drain's preflight via commit:.
+		const requestPreflight = "item-request-preflight"
+		seedItemWithSource(ctx, t, st, requestPreflight, "in-queue", "request", t0)
+		appendRunAllocate(ctx, t, st, "run-item-request-preflight-a1-n1", requestPreflight, "lane-3", "build", t0.Add(5*time.Minute))
+		appendItemUpdateBy(ctx, t, st, requestPreflight, "resolved-elsewhere", "commit:6f7a8b9c0d1e", "pre-dispatch trunk preflight: already on trunk", "drain", t0.Add(6*time.Minute))
+
+		// Must still alert: sync-design item resolved by a non-drain actor via commit: (not the preflight).
+		const designByOther = "item-design-by-other-commit"
+		seedItemWithSource(ctx, t, st, designByOther, "in-queue", "sync-design", t0)
+		appendRunAllocate(ctx, t, st, "run-item-design-by-other-commit-a1-n1", designByOther, "lane-4", "design", t0.Add(7*time.Minute))
+		appendItemUpdateBy(ctx, t, st, designByOther, "resolved-elsewhere", "commit:7a8b9c0d1e2f", "resolved by hand", "tillr-item/sync", t0.Add(8*time.Minute))
+
+		*now = t0.Add(10 * time.Minute)
+		res, err := e.EvaluateRules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 1 || res[0].Skipped != 0 {
+			t.Fatalf("eval results = %+v, want Skipped=0", res)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(notices))
+		for _, n := range notices {
+			got = append(got, n.Bundle.Subject)
+		}
+		slices.Sort(got)
+		want := []string{drainDesignDoc, requestPreflight, designByOther}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("TILLR-187 alert subjects = %v, want %v", got, want)
+		}
+	})
+
 	t.Run("all config rules evaluate cleanly together", func(t *testing.T) {
 		ctx, st, e, now := newHarness(t, allRules)
 		const itemID = "item-request-all-rules"
