@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +14,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-drain/internal/reviewcheck"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/store"
@@ -201,6 +206,205 @@ func (ln *launcher) readers() []string {
 	return out
 }
 
+type postGateQuotaSteps struct {
+	*recordingSteps
+	t     *testing.T
+	dir   string
+	reset time.Time
+	mu    sync.Mutex
+	seq   int
+}
+
+func (s *postGateQuotaSteps) Run(_ context.Context, req run.Request) (run.Record, string, error) {
+	s.mu.Lock()
+	s.seq++
+	seq := s.seq
+	s.mu.Unlock()
+	report := filepath.Join(s.dir, fmt.Sprintf("quota-%d.md", seq))
+	pgWrite(s.t, report, fmt.Sprintf("# run report\nrate limit kind: seven_day\nfraction: 1\nstatus: rejected\nreset: %d\n---\nquota exhausted\n", s.reset.Unix()))
+	exit := 1
+	return run.Record{
+		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+		State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}},
+	}, report, nil
+}
+
+func TestPostGateReviewQuotaRefusalIsBackendWindow(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ name, kind string }{{"5-hour", "five_hour"}, {"7-day", "seven_day"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPGFixture(t, "item-a")
+			head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+			p.l.cfg.PostGateReaders = func(ctx context.Context, _ Candidate, _ postgatereview.Session) ([]byte, error) {
+				report := filepath.Join(t.TempDir(), "quota-report.md")
+				reset := p.l.cfg.Now().Add(time.Hour).Unix()
+				pgWrite(t, report, fmt.Sprintf("# run report\nrate limit kind: %s\nfraction: 1\nstatus: rejected\nreset: %d\n---\n", tc.kind, reset))
+				rec := run.Record{RunID: "review-run", ItemID: "item-a", LaneID: "lane-1", Backend: "claude-build", State: run.StateExited, ExitCode: code(1), ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}}}
+				if err := p.l.recordBackendWindow(ctx, rec); err != nil {
+					return nil, err
+				}
+				return nil, &postGateQuotaError{backend: rec.Backend, runID: rec.RunID}
+			}
+			result := &LoopResult{}
+			advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), result)
+			if !errors.Is(err, errPostGateBackendHeld) || advance {
+				t.Fatalf("postGateReview = %v, %v; want the post-gate backend hold", advance, err)
+			}
+			p.requireClean(t, head)
+			if len(result.RefusedSteps) != 0 {
+				t.Fatalf("refusal counts = %v, want none: a quota hold is not a refused candidate", result.RefusedSteps)
+			}
+			if routes := p.routes(t, "item-a"); len(routes) != 0 {
+				t.Fatalf("quota refusal recorded verdict route: %+v", routes)
+			}
+			if events := p.eventKinds(t, "item-a"); slices.Contains(events, postgatereview.EventRetry) || slices.Contains(events, postgatereview.EventUnreadable) {
+				t.Fatalf("quota refusal charged a review retry: %v", events)
+			}
+			p.l.scale.mu.Lock()
+			defer p.l.scale.mu.Unlock()
+			if len(p.l.scale.extraRuns) != 0 {
+				t.Fatalf("review capacity not released: %+v", p.l.scale.extraRuns)
+			}
+		})
+	}
+}
+
+func TestPostGateReviewQuotaCandidatePreservationAndResume(t *testing.T) {
+	ctx := context.Background()
+	p := newPGFixture(t, "item-a", "item-b")
+	p.l.cfg.Policy.Seats = map[string]string{
+		reviewcheck.ReaderCompliance: "fixture",
+		reviewcheck.ReaderReview:     "fixture",
+	}
+	steps := &postGateQuotaSteps{
+		recordingSteps: &recordingSteps{},
+		t:              t,
+		dir:            t.TempDir(),
+		reset:          p.l.cfg.Now().Add(time.Hour),
+	}
+	p.l.cfg.Steps = steps
+	p.l.cfg.PostGateReaders = nil
+
+	headA := p.commit(t, "add item-a notes", map[string]string{"notes/a.txt": "clean a\n"})
+	candidateA := p.candidate("item-a", "run-item-a-writer", p.base, headA)
+	if advance, err := p.l.postGateReview(ctx, candidateA, &LoopResult{}); advance || !errors.Is(err, errPostGateBackendHeld) {
+		t.Fatalf("item-a postGateReview = (%v, %v), want retained backend hold", advance, err)
+	}
+	p.requireClean(t, headA)
+	if held, keep := retainLane(errPostGateBackendHeld); !held || keep {
+		t.Fatalf("quota hold retention = (%v, %v), want held/releasable", held, keep)
+	}
+
+	// A later reset (and a different owner run) is already present before item-b's
+	// refusal. The mutable backend row must not hide item-b's refusal request.
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE backend_windows SET reset_at=?, run_id='pre-existing-later-run', window_gen=window_gen+1 WHERE backend='fixture'`,
+			p.l.cfg.Now().Add(2*time.Hour).UnixMilli())
+		return err
+	})
+	headB := p.commit(t, "add item-b notes", map[string]string{"notes/b.txt": "clean b\n"})
+	candidateB := p.candidate("item-b", "run-item-b-writer", headA, headB)
+	if advance, err := p.l.postGateReview(ctx, candidateB, &LoopResult{}); advance || !errors.Is(err, errPostGateBackendHeld) {
+		t.Fatalf("item-b postGateReview = (%v, %v), want retained backend hold", advance, err)
+	}
+	p.requireClean(t, headB)
+
+	// Materialize the real reader runs so the circuit breaker sees the same terminal
+	// records that the post-gate runner produced, including every request for both items.
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT object_id,json_extract(payload,'$.item_id') FROM events
+			WHERE kind=? AND json_extract(payload,'$.writer_run_id') IN (?,?)`,
+			judgeRequestKind, candidateA.RunID, candidateB.RunID)
+		if err != nil {
+			return err
+		}
+		var readers [][2]string
+		for rows.Next() {
+			var runID, itemID string
+			if err := rows.Scan(&runID, &itemID); err != nil {
+				rows.Close()
+				return err
+			}
+			readers = append(readers, [2]string{runID, itemID})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		at := p.l.cfg.Now().UnixMilli()
+		for _, reader := range readers {
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq)
+				VALUES(?,?,'lane-1','fixture',?,1,?,?,'[]',0)`, reader[0], reader[1], run.StateExited, at, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	assertResume := func(label string, shut map[string]bool, held bool) {
+		t.Helper()
+		for _, c := range []Candidate{candidateA, candidateB} {
+			work := &pendingWork{Decision: Decision{ItemID: c.ItemID}, Candidate: &c}
+			fixtureRead(t, p.f, func(r *store.Reader) error {
+				reason, backend, got, err := candidateReviewBackendHold(r, work, "agent", p.l.cfg.Policy, shut)
+				if err != nil {
+					return err
+				}
+				if got != held || (held && (reason != ReasonBackendWindow || backend != "fixture")) {
+					t.Errorf("%s %s hold = (%q,%q,%v), want held=%v", label, c.ItemID, reason, backend, got, held)
+				}
+				return nil
+			})
+		}
+	}
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		shut, err := readShutBackends(r, p.l.cfg.Now())
+		if err != nil {
+			return err
+		}
+		assertResume("closed", shut, true)
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{"item-a", "item-b"})
+		if err != nil {
+			return err
+		}
+		for _, itemID := range []string{"item-a", "item-b"} {
+			if state := states[itemID]; state.Tripped || state.FailedAttempts != 0 {
+				t.Errorf("%s circuit breaker = %+v, want quota refusals acquitted", itemID, state)
+			}
+		}
+		return nil
+	})
+
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		return reopenBackendWindow(tx, "fixture", 2, p.l.cfg.Now())
+	})
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		shut, err := readShutBackends(r, p.l.cfg.Now())
+		if err != nil {
+			return err
+		}
+		assertResume("reopened", shut, false)
+		return nil
+	})
+
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE backend_windows SET closure_state='closed' WHERE backend='fixture'`)
+		return err
+	})
+	p.l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "alternate"}
+	p.l.cfg.Policy.Seats[reviewcheck.ReaderCompliance] = "alternate"
+	p.l.cfg.Policy.Seats[reviewcheck.ReaderReview] = "alternate"
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		shut, err := readShutBackends(r, p.l.cfg.Now())
+		if err != nil {
+			return err
+		}
+		assertResume("failed over", shut, false)
+		return nil
+	})
+}
+
 func TestPostGateReviewRouting(t *testing.T) {
 	ctx := context.Background()
 	for _, kind := range postGateEventKinds {
@@ -371,7 +575,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 		}
 	})
 
-	t.Run("a second malformed or dirty attempt holds the item judge-unreadable", func(t *testing.T) {
+	t.Run("negative control: malformed verdict without quota evidence stays judge-unreadable", func(t *testing.T) {
 		p := newPGFixture(t, "item-a")
 		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
 		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "landing": "not json"}}

@@ -74,6 +74,75 @@ func TestQuotaAlarmTracksReadingAtObservationTime(t *testing.T) {
 	read(at.Add(2*time.Minute), "quota reading is stale")
 }
 
+func TestPostGateReviewQuotaWindowCreatesReviewSeatAttribution(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "review-quota.db")
+	s, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, ddl := range []string{
+		`CREATE TABLE backend_windows (backend TEXT, kind TEXT, fraction REAL, status TEXT, reset_at INTEGER, run_id TEXT, closure_state TEXT, window_gen INTEGER)`,
+		`CREATE TABLE items (item_id TEXT, state TEXT)`,
+		`CREATE TABLE dispatches (item_id TEXT, lane_id TEXT, run_id TEXT, seat TEXT, action TEXT, reason TEXT, deferred_by TEXT, dispatched_at INTEGER)`,
+		`CREATE TABLE quota_pauses (run_id TEXT, item_id TEXT, lane_id TEXT, backend TEXT, state TEXT, paused_at INTEGER)`,
+		`CREATE TABLE lanes (lane_id TEXT, run_id TEXT)`,
+	} {
+		if _, err := db.Exec(ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO backend_windows (backend,kind,fraction,status,reset_at,run_id,closure_state,window_gen) VALUES ('claude-build','seven_day',1,'rejected',9999999999999,'review-run','closed',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1,'drain.judge.request','run','review-run','{"item_id":"item-a","seat":"review","request":{"lane_id":"lane-a"},"post_gate_reader":"landing"}')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO items (item_id,state) VALUES ('item-a','in-queue'),('item-expired','in-queue'),('item-closed','done')`,
+		`INSERT INTO backend_windows (backend,kind,fraction,status,reset_at,run_id,closure_state,window_gen) VALUES ('expired','seven_day',1,'rejected',999,'expired-run','closed',1)`,
+		`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (3,'drain.judge.request','run','expired-run','{"item_id":"item-expired","seat":"review","request":{"lane_id":"lane-expired"},"post_gate_reader":"landing"}')`,
+		`INSERT INTO backend_windows (backend,kind,fraction,status,reset_at,run_id,closure_state,window_gen) VALUES ('claude-build','seven_day',1,'rejected',9999999999999,'closed-run','closed',1)`,
+		`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (2,'drain.judge.request','run','closed-run','{"item_id":"item-closed","seat":"compliance","request":{"lane_id":"lane-c"},"post_gate_reader":"compliance"}')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err = store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		holds, err := readHolds(r, time.UnixMilli(1000))
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, h := range holds {
+			if h.Item == "item-closed" || h.Item == "item-expired" {
+				t.Fatalf("ineligible item held by a quota window: %+v", h)
+			}
+			found = found || (h.Item == "item-a" && h.Backends == "claude-build" && h.Reason == Window && h.Judge && h.Lane == "lane-a")
+		}
+		if !found {
+			t.Fatalf("review quota hold missing from alarm attribution: %+v", holds)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInfrastructureAndReadHoldsScopedToOpenItems(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "alarms-scoped.db")

@@ -2,6 +2,7 @@ package postgatereview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -42,6 +43,14 @@ type Hooks struct {
 	Restore func(ctx context.Context, reader, headSHA string) error
 }
 
+// Halt is a session error that ends the whole round at once, such as a backend quota
+// refusal. The round neither validates any verdict nor starts another attempt; the
+// runner cancels the other readers' sessions and returns the Halt.
+type Halt struct{ Err error }
+
+func (h *Halt) Error() string { return h.Err.Error() }
+func (h *Halt) Unwrap() error { return h.Err }
+
 // Event is one reader event for the loop to record.
 type Event struct {
 	Kind    string
@@ -75,6 +84,8 @@ type attemptOut struct {
 // failure is returned as an error, since the worktree can then no longer be trusted.
 func RunReaders(ctx context.Context, headSHA string, readers []Reader, h Hooks) (RunResult, error) {
 	var res RunResult
+	roundCtx, cancelRound := context.WithCancel(ctx)
+	defer cancelRound()
 	verdicts := make([]*Verdict, len(readers))
 	pending := make([]int, len(readers))
 	for i := range readers {
@@ -90,7 +101,7 @@ func RunReaders(ctx context.Context, headSHA string, readers []Reader, h Hooks) 
 				r := readers[i]
 				sess := Session{Reader: r.Name, Seat: r.Seat, HeadSHA: headSHA, Brief: r.Brief, Attempt: attempt, ReadOnly: true}
 				if h.Acquire != nil {
-					release, err := h.Acquire(ctx, sess)
+					release, err := h.Acquire(roundCtx, sess)
 					if err != nil {
 						outs[i] = attemptOut{err: err}
 						return
@@ -99,11 +110,20 @@ func RunReaders(ctx context.Context, headSHA string, readers []Reader, h Hooks) 
 						defer release()
 					}
 				}
-				raw, err := h.Run(ctx, sess)
+				raw, err := h.Run(roundCtx, sess)
+				if errors.As(err, new(*Halt)) {
+					cancelRound()
+				}
 				outs[i] = attemptOut{raw: raw, err: err}
 			}(i)
 		}
 		wg.Wait()
+		var halt *Halt
+		for _, i := range pending {
+			if errors.As(outs[i].err, &halt) {
+				break
+			}
+		}
 		states := make([]WorktreeState, len(readers))
 		for _, i := range pending {
 			st, err := h.Probe(ctx, readers[i].Name)
@@ -111,6 +131,17 @@ func RunReaders(ctx context.Context, headSHA string, readers []Reader, h Hooks) 
 				return res, fmt.Errorf("probe %s worktree: %w", readers[i].Name, err)
 			}
 			states[i] = st
+		}
+		if halt != nil {
+			// Only the worktrees are restored: no verdict is validated and no reader retried.
+			for _, i := range pending {
+				if st := states[i]; st.Head != headSHA || st.Dirty {
+					if err := h.Restore(ctx, readers[i].Name, headSHA); err != nil {
+						return res, fmt.Errorf("restore %s worktree to %s: %w", readers[i].Name, headSHA, err)
+					}
+				}
+			}
+			return res, halt
 		}
 		var retry []int
 		for _, i := range pending {

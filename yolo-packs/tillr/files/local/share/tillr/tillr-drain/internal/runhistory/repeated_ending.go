@@ -19,6 +19,8 @@ import (
 // design seat.
 const IdenticalRepeatPrefix = "Identical repeat:"
 
+const backendQuotaRefusedKind = "drain.backend-quota-refused"
+
 // ConflictAfterRestartPrefix opens the text of the conflict a squash conflict of a fresh
 // attempt raises for the operator after a conflict restart (D-JL12).
 const ConflictAfterRestartPrefix = "Conflict after restart:"
@@ -302,6 +304,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	// 2. Read refusal and gate-verdict events for those runs to classify failed attempts.
 	refusalStep := map[string]string{}
 	gateFailed := map[string]bool{}
+	quotaRefusedSeq := map[string]int64{}
+	finishSeq := map[string]int64{}
 	hasEvents, err := TableExists(r, "events")
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
@@ -312,23 +316,29 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			return nil, err
 		}
 		evRows, err := r.Query(
-			`SELECT kind, object_id, payload FROM events
+			`SELECT seq, kind, object_id, payload FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?)
+			    AND kind IN (?, ?, ?, ?, ?)
 			  ORDER BY seq`,
 			string(runIDsJSON), storelog.RefusalKind, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
+			run.FinishKind, backendQuotaRefusedKind,
 		)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
 		}
 		for evRows.Next() {
+			var seq int64
 			var kind, objID string
 			var raw []byte
-			if err := evRows.Scan(&kind, &objID, &raw); err != nil {
+			if err := evRows.Scan(&seq, &kind, &objID, &raw); err != nil {
 				evRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
 			switch kind {
+			case backendQuotaRefusedKind:
+				quotaRefusedSeq[objID] = seq
+			case run.FinishKind:
+				finishSeq[objID] = seq
 			case storelog.RefusalKind:
 				var p struct {
 					Step string `json:"step"`
@@ -582,13 +592,19 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		sRows.Close()
 	}
 
+	// Quota refusals are acquitted only when the latest quota event is newer than the
+	// latest finish. A resumed run can keep its run ID and later fail for its own reason.
+
 	// 4. Assemble attempts per item and evaluate.
 	byItem := map[string][]CircuitBreakerAttempt{}
 	for _, rr := range allRuns {
 		step := refusalStep[rr.runID]
 		failed := false
-		acquitted := false
+		acquitted := quotaRefusedSeq[rr.runID] > finishSeq[rr.runID]
 		switch {
+		case acquitted:
+			// Acquitted because the latest terminal ending is still the quota refusal.
+			failed = false
 		case step == "trunk-already-red":
 			// Acquitted because trunk was already red; do not charge the item's attempt budget.
 			failed = false

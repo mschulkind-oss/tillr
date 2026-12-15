@@ -301,6 +301,43 @@ func TestRunReadersSessionErrorRetries(t *testing.T) {
 	}
 }
 
+func TestRunReadersHaltShortCircuitsWithoutValidateOrRetry(t *testing.T) {
+	t.Parallel()
+	quota := errors.New("quota refused")
+	var validated, runs atomic.Int32
+	readers := []Reader{fakeReader("compliance", reviewcheck.ReaderCompliance, ""), fakeReader("landing", reviewcheck.ReaderReview, "")}
+	for i := range readers {
+		readers[i].Validate = func(raw []byte) (Verdict, error) {
+			validated.Add(1)
+			return Verdict{Pass: true}, nil
+		}
+	}
+	tree := &fakeTree{state: map[string]WorktreeState{}}
+	h := tree.hooks(nil)
+	h.Run = func(ctx context.Context, s Session) ([]byte, error) {
+		runs.Add(1)
+		if s.Reader == "landing" {
+			return nil, &Halt{Err: quota}
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	res, err := RunReaders(context.Background(), head, readers, h)
+	var halt *Halt
+	if !errors.As(err, &halt) || !errors.Is(err, quota) {
+		t.Fatalf("err = %v, want the Halt wrapping the quota refusal", err)
+	}
+	if len(res.Verdicts) != 0 || len(res.Unreadable) != 0 || len(res.Events) != 0 {
+		t.Fatalf("halted round recorded %+v, want nothing", res)
+	}
+	if validated.Load() != 0 {
+		t.Fatalf("Validate ran %d times on a halted round", validated.Load())
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("Run invoked %d times, want once per reader (2)", runs.Load())
+	}
+}
+
 func TestRunReadersRestoreFailureIsError(t *testing.T) {
 	t.Parallel()
 	readers := []Reader{fakeReader("landing", reviewcheck.ReaderReview, "")}

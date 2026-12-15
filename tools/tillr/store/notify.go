@@ -246,7 +246,7 @@ func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 		}
 
 	case "drain.backend-outcome", "backend.outcome", "drain.backend-probe",
-		"drain.quota-updated", "drain.backend-quota-reopened", notify.TopicBackendChanged:
+		"drain.quota-updated", "drain.backend-quota-refused", "drain.backend-quota-reopened", notify.TopicBackendChanged:
 		return []string{notify.TopicBackendChanged}
 
 	case "drain.candidate-ready", "drain.candidate", "drain.prepared-candidate", notify.TopicCandidateReady:

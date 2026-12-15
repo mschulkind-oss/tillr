@@ -31,6 +31,7 @@ func TestRetainLaneHoldClasses(t *testing.T) {
 		{"red cap", errRedCapHeld, false},
 		{"rewritten trunk", errTrunkRewritten, false},
 		{"trunk acquitted", errTrunkAcquittedHeld, false},
+		{"post-gate backend window", errPostGateBackendHeld, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			held, keep := retainLane(tc.err)

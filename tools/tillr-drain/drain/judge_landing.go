@@ -838,7 +838,7 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 		return fmt.Sprintf("%s#%d", s.Reader, s.Attempt)
 	}
 	hooks := postgatereview.Hooks{
-		Acquire: func(ctx context.Context, s postgatereview.Session) (func(), error) {
+		Acquire: func(rctx context.Context, s postgatereview.Session) (func(), error) {
 			var backend string
 			if pol := l.currentPolicy(); pol != nil {
 				if backends := pol.SeatList(s.Seat); len(backends) > 0 {
@@ -848,12 +848,12 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 			slug := postGateSlug(s.Reader)
 			runID := fmt.Sprintf("pgr:%s:%s:%d", c.RunID, slug, s.Attempt)
 			if l.cfg.PostGateReaders == nil && l.cfg.Store != "" {
-				if allocated, err := l.nextUnusedJudgeRunID(ctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh"); err == nil {
+				if allocated, err := l.nextUnusedJudgeRunID(rctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh"); err == nil {
 					runID = allocated
 					readerRunIDs.Store(readerKey(s), runID)
 				}
 			}
-			release, err := l.waitAcquireAdHocCapSlot(ctx, runID, c.LaneID, c.ItemID, backend, s.Seat, "post-gate-review")
+			release, err := l.waitAcquireAdHocCapSlot(rctx, runID, c.LaneID, c.ItemID, backend, s.Seat, "post-gate-review")
 			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
 				restartMu.Lock()
 				restart = err
@@ -861,12 +861,18 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 			}
 			return release, err
 		},
-		Run: func(ctx context.Context, s postgatereview.Session) ([]byte, error) {
+		Run: func(rctx context.Context, s postgatereview.Session) ([]byte, error) {
 			var preRunID string
 			if v, ok := readerRunIDs.LoadAndDelete(readerKey(s)); ok {
 				preRunID, _ = v.(string)
 			}
-			raw, err := l.runPostGateReader(ctx, c, group, s, preRunID)
+			raw, err := l.runPostGateReader(rctx, c, group, s, preRunID)
+			var quotaErr *postGateQuotaError
+			if errors.As(err, &quotaErr) {
+				// A quota refusal is not an unreadable verdict: it halts the round rather
+				// than retrying or charging a review attempt.
+				return nil, &postgatereview.Halt{Err: quotaErr}
+			}
 			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
 				restartMu.Lock()
 				restart = err
@@ -874,11 +880,11 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 			}
 			return raw, err
 		},
-		Probe: func(ctx context.Context, _ string) (postgatereview.WorktreeState, error) {
-			return l.probeLaneWorktree(ctx, c.Worktree)
+		Probe: func(rctx context.Context, _ string) (postgatereview.WorktreeState, error) {
+			return l.probeLaneWorktree(rctx, c.Worktree)
 		},
-		Restore: func(ctx context.Context, _, head string) error {
-			return l.restoreLaneWorktree(ctx, c, group, head)
+		Restore: func(rctx context.Context, _, head string) error {
+			return l.restoreLaneWorktree(rctx, c, group, head)
 		},
 	}
 	handedOff, err := l.handoffPostGateLaneLease(ctx, c, group)
@@ -887,12 +893,18 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 	res, err := postgatereview.RunReaders(ctx, c.HeadSHA, readers, hooks)
 	if handedOff {
-		if restoreErr := l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, group); restoreErr != nil && restart == nil && err == nil {
-			return false, restoreErr
+		if restoreErr := l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, group); restoreErr != nil {
+			return false, errors.Join(err, restoreErr)
 		}
 	}
 	if restart != nil {
-		return false, restart
+		return false, errors.Join(restart, err)
+	}
+	// The candidate stays pending and its lane berth is released; the pass holds it on
+	// backend-window until the refused review backend reopens.
+	var quotaErr *postGateQuotaError
+	if errors.As(err, &quotaErr) {
+		return false, fmt.Errorf("%w: %s", errPostGateBackendHeld, quotaErr.Error())
 	}
 	if err != nil {
 		return false, err
@@ -1350,6 +1362,19 @@ func (l *Loop) restorePostGateLaneLease(ctx context.Context, c Candidate, group 
 	})
 }
 
+// errPostGateBackendHeld holds a candidate whose post-gate review reader was refused
+// by a closed backend window. The candidate stays pending; its lane berth is released.
+var errPostGateBackendHeld = errors.New("post-gate review waits for an open review backend")
+
+type postGateQuotaError struct {
+	backend string
+	runID   string
+}
+
+func (e *postGateQuotaError) Error() string {
+	return fmt.Sprintf("post-gate review backend %s refused quota for run %s", e.backend, e.runID)
+}
+
 // runPostGateReader launches one fresh read-only reader session through the backend
 // policy, in the item's read-only group so concurrent readers share the lane's lease, and
 // answers the verdict it wrote to its declared output directory.
@@ -1422,6 +1447,12 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	rec, logPath, err := l.runRestartable(ctx, *req)
 	if err != nil {
 		return nil, err
+	}
+	if _, _, _, refused := refusedWindow(rec); refused {
+		if err := l.recordBackendWindow(ctx, rec); err != nil {
+			return nil, err
+		}
+		return nil, &postGateQuotaError{backend: rec.Backend, runID: rec.RunID}
 	}
 	raw, verdictSource, readErr := readPostGateVerdict(verdict, outputs, dir, rec, logPath)
 	if readErr != nil {

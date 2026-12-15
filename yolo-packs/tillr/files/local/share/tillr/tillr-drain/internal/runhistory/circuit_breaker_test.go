@@ -195,6 +195,109 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	}
 }
 
+func TestReadCircuitBreakerStatesAcquitsPostGateQuotaRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	// Four exited-1 runs would trip the 4-attempt ceiling. The last one is acquitted by
+	// its immutable refusal event even after another refusal overwrites backend_windows.
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 1; i <= 4; i++ {
+			ts := baseAt.Add(time.Duration(i) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq)
+				 VALUES (?, 'item-quota', 'lane-1', 'claude-build', ?, 1, ?, ?, '[]', ?)`,
+				"run-quota-"+string(rune('0'+i)), run.StateExited, ts, ts+1000, i,
+			); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, ?, 'run', 'run-quota-4', ?)`,
+			baseAt.Add(5*time.Minute).UnixMilli(), backendQuotaRefusedKind,
+			[]byte(`{"backend":"claude-build","finish_seq":4}`),
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`INSERT INTO backend_windows (backend, kind, fraction, status, reset_at, run_id, closure_state, window_gen)
+			 VALUES ('claude-build', 'seven_day', 1, 'rejected', ?, 'run-quota-other', 'closed', 1)`,
+			baseAt.Add(time.Hour).UnixMilli(),
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-quota"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got["item-quota"].Tripped || got["item-quota"].FailedAttempts != 3 {
+		t.Fatalf("item-quota = %+v, want the quota-refused run acquitted: 3 failed attempts, not tripped", got["item-quota"])
+	}
+}
+
+func TestReadCircuitBreakerStatesDoesNotAcquitQuotaResumedRunAfterLaterFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 15, 13, 0, 0, 0, time.UTC)
+	const runID = "run-quota-resumed"
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, ?, 'run', ?, ?)`,
+			baseAt.UnixMilli(), backendQuotaRefusedKind, runID,
+			[]byte(`{"backend":"claude-build","finish_seq":1}`),
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, ?, 'run', ?, ?)`,
+			baseAt.Add(time.Minute).UnixMilli(), run.FinishKind, runID,
+			[]byte(`{"state":"failed","exit_code":1}`),
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq)
+			 VALUES (?, 'item-quota-resumed', 'lane-1', 'claude-build', ?, 1, ?, ?, '[]', 2)`,
+			runID, run.StateExited, baseAt.UnixMilli(), baseAt.Add(time.Minute).UnixMilli(),
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-quota-resumed"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := got["item-quota-resumed"]
+	if state.FailedAttempts != 1 || state.TotalAttempts != 1 {
+		t.Fatalf("item-quota-resumed = %+v, want the resumed run's later failure counted", state)
+	}
+}
+
 func TestReadCircuitBreakerStatesRequestAmendmentsRFC3339Nano(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

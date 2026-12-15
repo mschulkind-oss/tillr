@@ -121,6 +121,28 @@ func RecordBackendWindow(ctx context.Context, storePath string, now func() time.
 			))`, rec.Backend, BackendQuotaReopenedKind, rec.RunID, run.FinishKind).Scan(&reopened); err != nil || reopened {
 			return err
 		}
+		var finishSeq int64
+		if err := tx.Reader().QueryRow(`SELECT coalesce(max(seq), 0) FROM events
+			WHERE object_type='run' AND object_id=? AND kind=?`, rec.RunID, run.FinishKind).Scan(&finishSeq); err != nil {
+			return err
+		}
+		var recorded bool
+		if err := tx.Reader().QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?
+			AND json_extract(payload, '$.finish_seq')=?
+		)`, rec.RunID, BackendQuotaRefusedKind, finishSeq).Scan(&recorded); err != nil {
+			return err
+		}
+		if !recorded {
+			refusal := struct {
+				Backend   string `json:"backend"`
+				ResetAt   int64  `json:"reset_at"`
+				FinishSeq int64  `json:"finish_seq"`
+			}{Backend: rec.Backend, ResetAt: reset.UnixMilli(), FinishSeq: finishSeq}
+			if err := runhistory.AppendEffectOn(tx, BackendQuotaRefusedKind, "run", rec.RunID, refusal, now()); err != nil {
+				return err
+			}
+		}
 		for _, peer := range peers {
 			if err := closeBackendWindowTx(tx, peer, kind, fraction, reset, rec.RunID, now()); err != nil {
 				return err
@@ -169,9 +191,15 @@ func closeBackendWindowTx(tx *store.Tx, backend, kind string, fraction float64, 
 	}
 }
 
-const BackendQuotaReopenedKind = "drain.backend-quota-reopened"
+const (
+	BackendQuotaRefusedKind  = "drain.backend-quota-refused"
+	BackendQuotaReopenedKind = "drain.backend-quota-reopened"
+)
 
 func init() {
+	if err := event.Register(BackendQuotaRefusedKind, drainmodel.Utility); err != nil {
+		panic(err)
+	}
 	if err := event.Register(BackendQuotaReopenedKind, drainmodel.Utility); err != nil {
 		panic(err)
 	}

@@ -108,5 +108,6 @@ table telemetry_samples
 event drain.revert
 event drain.graph-completed
 event drain.refusal
+event drain.backend-quota-refused
 event drain.gate-plan
 event drain.gate-verdict

@@ -154,7 +154,7 @@ func ReadStored(r *store.Reader) (*Stored, error) {
 	// Read holds only for the cases Read read them in: when nothing is active before the
 	// quota alarms, At needs them only if a quota alarm appears, so the read is kept either
 	// way and its error is reported only when At needs the holds.
-	s.holds, s.holdsErr = readHolds(r)
+	s.holds, s.holdsErr = readHolds(r, time.Time{})
 	return s, nil
 }
 
@@ -179,7 +179,13 @@ func (s *Stored) At(r *store.Reader, now time.Time, policy *Policy, current ...H
 	if s.holdsErr != nil {
 		return nil, s.holdsErr
 	}
-	return attribute(active, append(append([]Hold(nil), s.holds...), current...)), nil
+	holds := make([]Hold, 0, len(s.holds))
+	for _, hold := range s.holds {
+		if hold.ResetAt == 0 || hold.ResetAt > now.UnixMilli() {
+			holds = append(holds, hold)
+		}
+	}
+	return attribute(active, append(holds, current...)), nil
 }
 
 // The saved closes bit is the measured availability fact, not an inference from
@@ -498,9 +504,10 @@ func missingTable(err error, name string) bool {
 type Hold struct {
 	Item, Lane, Reason, Backends string
 	Judge                        bool
+	ResetAt                      int64
 }
 
-func readHolds(r *store.Reader) ([]Hold, error) {
+func readHolds(r *store.Reader, now time.Time) ([]Hold, error) {
 	// Old stores may lack dispatch metadata. Those stores cannot attribute a
 	// backend hold, but can still surface measured backend facts.
 	rows, err := r.Query(`WITH latest AS (
@@ -528,9 +535,51 @@ func readHolds(r *store.Reader) ([]Hold, error) {
 	if err != nil && !missingTable(err, "dispatches") && !missingTable(err, "items") && !strings.Contains(err.Error(), "no such column: d.") {
 		return nil, err
 	}
-	rows, err = r.Query(`SELECT p.item_id,coalesce(l.lane_id,''),p.backend FROM quota_pauses p
+	// Judge is set for a review-seat hold on the judge's own run. Post-gate readers
+	// journal their requests with a seat, so both kinds of run are attributed here.
+	rows, err = r.Query(`WITH jr AS MATERIALIZED (
+  SELECT object_id,payload FROM events WHERE kind='drain.judge.request' AND json_valid(payload)
+ ) SELECT p.item_id,coalesce(l.lane_id,''),p.backend,
+  EXISTS(SELECT 1 FROM jr j WHERE j.object_id=p.run_id
+    AND json_extract(j.payload,'$.seat')='review')
+  FROM quota_pauses p
+  JOIN items i ON i.item_id=p.item_id AND i.state IN ('in-queue','in-progress','blocked')
   LEFT JOIN lanes l ON l.lane_id=p.lane_id AND l.run_id=p.run_id WHERE p.state='waiting'`)
-	if missingTable(err, "quota_pauses") {
+	if err != nil && !missingTable(err, "quota_pauses") && !missingTable(err, "items") {
+		return nil, err
+	}
+	if err == nil {
+		for rows.Next() {
+			h := Hold{Reason: Window}
+			if err := rows.Scan(&h.Item, &h.Lane, &h.Backends, &h.Judge); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, h)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	hasClosure, err := hasBackendClosureColumn(r)
+	if err != nil || !hasClosure {
+		if missingTable(err, "backend_windows") {
+			return out, nil
+		}
+		return out, err
+	}
+	rows, err = r.Query(`WITH jr AS MATERIALIZED (
+  SELECT object_id,payload FROM events WHERE kind='drain.judge.request' AND json_valid(payload)
+ ) SELECT coalesce(json_extract(j.payload,'$.item_id'),''),
+  coalesce(json_extract(j.payload,'$.request.lane_id'),''),b.backend,
+  json_extract(j.payload,'$.seat')='review',b.reset_at
+  FROM backend_windows b JOIN jr j ON j.object_id=b.run_id
+  JOIN items i ON i.item_id=json_extract(j.payload,'$.item_id') AND i.state IN ('in-queue','in-progress','blocked')
+  WHERE b.closure_state='closed'
+    AND json_extract(j.payload,'$.seat') IN ('review','compliance')`)
+	if missingTable(err, "backend_windows") || missingTable(err, "items") {
 		return out, nil
 	}
 	if err != nil {
@@ -539,10 +588,12 @@ func readHolds(r *store.Reader) ([]Hold, error) {
 	defer rows.Close()
 	for rows.Next() {
 		h := Hold{Reason: Window}
-		if err := rows.Scan(&h.Item, &h.Lane, &h.Backends); err != nil {
+		if err := rows.Scan(&h.Item, &h.Lane, &h.Backends, &h.Judge, &h.ResetAt); err != nil {
 			return nil, err
 		}
-		out = append(out, h)
+		if now.IsZero() || h.ResetAt > now.UnixMilli() {
+			out = append(out, h)
+		}
 	}
 	return out, rows.Err()
 }

@@ -963,12 +963,55 @@ func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, loca
 	return l.finishCandidateOutcome(ctx, work, &c, stop, alreadyLanded, err)
 }
 
+// postGateReaderBackendShut names the closed review backend that refused a post-gate
+// reader of the writer run, or "" when none of those backends is shut now.
+func postGateReaderBackendShut(r *store.Reader, writerRunID, itemID string, policy *Policy, shut map[string]bool) (string, error) {
+	rows, err := r.Query(`WITH readers AS (
+  SELECT json_extract(payload,'$.seat') AS seat,
+         json_extract(payload,'$.request.backend') AS backend,
+         row_number() OVER (
+           PARTITION BY json_extract(payload,'$.post_gate_reader')
+           ORDER BY seq DESC
+         ) AS newest
+    FROM events
+   WHERE kind=? AND json_valid(payload)
+     AND json_extract(payload,'$.writer_run_id')=?
+     AND json_extract(payload,'$.post_gate_reader') IS NOT NULL
+ ) SELECT seat,backend FROM readers WHERE newest=1`, judgeRequestKind, writerRunID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seat, backend sql.NullString
+		if err := rows.Scan(&seat, &backend); err != nil {
+			return "", err
+		}
+		resolved, _, ok := resolveStepBackend(policy, itemID, seat.String, backend.String, shut)
+		if ok && shut[resolved] {
+			return resolved, nil
+		}
+	}
+	return "", rows.Err()
+}
+
 func candidateReviewBackendHold(r *store.Reader, work *pendingWork, judgeMode string, policy *Policy, shut map[string]bool) (string, string, bool, error) {
 	if work == nil || work.Candidate == nil || work.Candidate.Evaluator != nil || policy == nil {
 		return "", "", false, nil
 	}
 	c := work.Candidate
 	itemID := work.Decision.ItemID
+	// A post-gate reader refused by a closed window holds an unreviewed candidate
+	// until it reopens. Gated candidates have already finished that review.
+	if !work.Gated {
+		shutReader, err := postGateReaderBackendShut(r, c.RunID, itemID, policy, shut)
+		if err != nil {
+			return "", "", false, err
+		}
+		if shutReader != "" {
+			return ReasonBackendWindow, shutReader, true, nil
+		}
+	}
 	if c.Judge != nil {
 		workerHead := c.HeadSHA
 		if c.WorkerHeadSHA != "" {
