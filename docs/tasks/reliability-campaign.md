@@ -2,7 +2,7 @@
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
 status: accepted
 stage: DECIDED
-next: "Finish the owner-hold repair and settle the first shared replay harness from the existing production-path tests."
+next: "Diagnose the retained graph fuzz failure, complete B4 retry coverage, and obtain approval of the controlled replay design."
 tags: [tillr, correctness, testing]
 ---
 
@@ -67,9 +67,10 @@ failure from a product failure; neither counts as a passing campaign.
 
 ### B1: Ownership, dispatch and settlement
 
-**Active.** Snapshot/claim owner protections and resumed-candidate settlement are integrated.
-The auxiliary-review owner guard remains unmerged after review identified a pending candidate
-without a workflow that may repeatedly request judgment. Reproduction and repair are active.
+**Current repairs integrated and locally verified.** Snapshot/claim owner protections,
+resumed-candidate settlement and auxiliary-review owner guards are integrated. Independent
+review caught the no-workflow candidate judgment bypass; its regression now checks repeated
+holds, preservation of evidence and resumption after the owner answers.
 
 **Done when:** owner waits prevent unauthorized work; legitimate settlement and owner release
 still progress; repeated planning preserves pending evidence. Permanent regressions cover
@@ -97,9 +98,11 @@ legitimate rejudgment. Do not deduplicate all identical verdict content.
 
 ### B4: Reusable conformance kit and non-Git reference charter
 
-**Calibration complete; permanent kit pending.** Use original offline paired-evaluation
-fixtures with scripted baseline and treatment arms. A readiness audit separates existing
-behavior tests from cases that require a new Core contract.
+**Four permanent cases integrated and locally verified; broader kit unfinished.** The
+successful pair, missing receipt, identical duplicate and conflicting duplicate cases use
+original offline paired-evaluation fixtures and the public CLI. Retry/cost coverage is in
+progress. A readiness audit separates existing behavior tests from cases that require a
+new Core contract.
 
 **Done when:** committed, documented tests cover a missing arm, duplicate versus retry,
 conflicting records, all attempted synthetic costs, inconclusive versus tooling-fault,
@@ -109,8 +112,10 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Initial inventory complete; reusable harness not built.** Existing controlled-order
-regressions and small offline models are starting material, not completion of this stage.
+**Design proposal reviewed; owner approval pending; reusable harness not built.** Existing
+controlled-order regressions and small offline models are starting material, not completion
+of this stage. The [controlled-boundary proposal](../design/drain-deterministic-simulation.md#OQ-DST1)
+requires approval before build planning.
 The resumed receipt test (`TestResumeRestartAfterLandingReceipt` in the
 [settlement tests](../../tools/tillr-drain/drain/resume_settlement_test.go)) supplies a real
 child-process interruption. The non-Git `TestHookCompletionRestartAfterMove` in the
@@ -135,7 +140,11 @@ must not become a hidden dependency of Core-only tests.
 
 ### B6: Input and schedule fuzzing
 
-**Initial inventory complete; expanded targets and exploration pending.** Two existing
+**First bounded baseline failed; investigation active.** Both seed suites passed. One
+60-second planner run passed 68 executions; graph exploration failed after 716 executions
+when a generated `cut` action was undeclared in the fixture policy. The exact input is
+retained for diagnosis. This establishes a failing test, not yet a production defect or a
+completed exploration campaign. Expanded targets remain pending. Two existing
 action-sequence targets provide a starting point: `FuzzPlannerRetryMoverTotality` in the
 [planner retry tests](../../tools/tillr-drain/drain/planner_retry_fuzz_test.go) checks consistency
 between retry authority and the named next mover; `FuzzFogOfWar` in the
@@ -203,11 +212,19 @@ On 2026-12-14, the integrated cleanup regression command and
 tests and `just done --fast --since 334d5398b` passed at `58cbc7c6a`. These are local results;
 previous hosted CI was red and the repaired candidates need hosted verification.
 
-The DST/fuzz inventory and B4 readiness audit have returned. The first B4 permanent slice
-can preserve successful and missing-arm CLI cases without changing Core behavior; interruption
-and verdict-replay cases need separate claims. Owner-hold repair and pending-checkout query
-measurements continue. Integrate fixes serially and keep verification bound to an unchanged
-source revision.
+On 2026-12-14, owner-conflict regressions and `just done --fast --since 6f60881f1` passed at
+`894af5cc1`. The four permanent non-Git cases (`go test -C tools/tillr ./scenario -run
+'^TestPairCheckNonGit$' -count=1`) and `just done --fast --since 6fa0ea6ae` passed at
+`3e917197f`. Markdown checks and `just done --fast --since 3e917197f` passed for the replay
+proposal at `42190421c`.
+
+The first fuzz baseline at `6f60881f1` passed both seed suites, then ran each target with
+`-fuzztime=60s -parallel=1` and `GOMAXPROCS=1`. `FuzzFogOfWar` failed on input
+`e7f747dc85c5e4bd`; the graph run stopped after that failure. No unchanged retry erased it.
+
+Parallel work is B4 command-failure/retry coverage and diagnosis of the graph fuzz failure.
+The controlled replay design awaits approval. Integrate fixes serially and keep verification
+bound to an unchanged source revision.
 
 ## Related work retains its own completion criteria
 
