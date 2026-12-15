@@ -5,5 +5,5 @@
 // turn or an owner stop. It writes nothing to the store: the runner returns events and
 // the loop records them.
 //
-// tillr-arch: layer=3 imports=reviewcheck
+// tillr-arch: layer=3 imports=contextdag,diffreview,reviewcheck
 package postgatereview
