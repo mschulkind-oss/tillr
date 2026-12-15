@@ -238,6 +238,14 @@ type Pool struct {
 	Lockfiles     []string
 	DepsSyncCmd   []string
 	Tier2Dir      string
+	SharedDeps    []SharedDependency
+}
+
+// SharedDependency reuses one ignored directory from the main checkout in lane worktrees.
+// It is linked only when every lockfile is present and byte-identical in both checkouts.
+type SharedDependency struct {
+	Path      string
+	Lockfiles []string
 }
 
 // DefaultPool returns the safe defaults used when [pool] is absent.
@@ -1559,8 +1567,8 @@ func (s Settings) StartupLine() string {
 	if s.Hooks.Enabled() {
 		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
 	}
-	if s.Pool.EnabledSet || len(s.Pool.PreservePaths) > 0 || len(s.Pool.Lockfiles) > 0 || len(s.Pool.DepsSyncCmd) > 0 || s.Pool.Tier2Dir != "" {
-		line += fmt.Sprintf(" pool.enabled=%t pool.preserve_paths=%d pool.lockfiles=%d pool.deps_sync_cmd=%d", s.Pool.Enabled, len(s.Pool.PreservePaths), len(s.Pool.Lockfiles), len(s.Pool.DepsSyncCmd))
+	if s.Pool.EnabledSet || len(s.Pool.PreservePaths) > 0 || len(s.Pool.Lockfiles) > 0 || len(s.Pool.DepsSyncCmd) > 0 || s.Pool.Tier2Dir != "" || len(s.Pool.SharedDeps) > 0 {
+		line += fmt.Sprintf(" pool.enabled=%t pool.preserve_paths=%d pool.lockfiles=%d pool.deps_sync_cmd=%d pool.shared_deps=%d", s.Pool.Enabled, len(s.Pool.PreservePaths), len(s.Pool.Lockfiles), len(s.Pool.DepsSyncCmd), len(s.Pool.SharedDeps))
 		if s.Pool.Tier2Dir != "" {
 			line += fmt.Sprintf(" pool.tier2_dir=%s", strconv.Quote(s.Pool.Tier2Dir))
 		}
@@ -2292,8 +2300,14 @@ func parsePool(path string, values map[string]any) (Pool, error) {
 				return Pool{}, fmt.Errorf("%s: %s: expected a path string without NUL bytes", path, full)
 			}
 			p.Tier2Dir = strings.TrimSpace(str)
+		case "shared_deps":
+			deps, err := parseSharedDependencies(path, full, val)
+			if err != nil {
+				return Pool{}, err
+			}
+			p.SharedDeps = deps
 		default:
-			return Pool{}, fmt.Errorf("%s: %s: expected a known pool key (enabled, preserve_paths, lockfiles, deps_sync_cmd or tier2_dir)", path, full)
+			return Pool{}, fmt.Errorf("%s: %s: expected a known pool key (enabled, preserve_paths, lockfiles, deps_sync_cmd, tier2_dir or shared_deps)", path, full)
 		}
 	}
 	return p, nil
@@ -2323,6 +2337,49 @@ func parsePoolRelPaths(path, full string, val any) ([]string, error) {
 			seen[clean] = true
 			out = append(out, clean)
 		}
+	}
+	return out, nil
+}
+
+func parseSharedDependencies(path, full string, val any) ([]SharedDependency, error) {
+	rawList, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s: expected an array of shared dependency tables", path, full)
+	}
+	out := make([]SharedDependency, 0, len(rawList))
+	seen := make(map[string]bool, len(rawList))
+	for i, raw := range rawList {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a shared dependency table", path, full, i)
+		}
+		var dep SharedDependency
+		for _, key := range keys(entry) {
+			switch key {
+			case "path":
+				value, ok := entry[key].(string)
+				if !ok || strings.ContainsRune(value, '\x00') || !validRepoFilePath(strings.TrimSuffix(strings.TrimSpace(value), "/")) {
+					return nil, fmt.Errorf("%s: %s[%d].path: expected a clean repository-relative directory path", path, full, i)
+				}
+				dep.Path = filepath.ToSlash(filepath.Clean(strings.TrimSuffix(strings.TrimSpace(value), "/")))
+			case "lockfiles":
+				files, err := parsePoolRelPaths(path, fmt.Sprintf("%s[%d].lockfiles", full, i), entry[key])
+				if err != nil {
+					return nil, err
+				}
+				dep.Lockfiles = files
+			default:
+				return nil, fmt.Errorf("%s: %s[%d].%s: expected path or lockfiles", path, full, i, key)
+			}
+		}
+		if dep.Path == "" || len(dep.Lockfiles) == 0 {
+			return nil, fmt.Errorf("%s: %s[%d]: expected path and at least one lockfile", path, full, i)
+		}
+		if seen[dep.Path] {
+			return nil, fmt.Errorf("%s: %s[%d].path: duplicate shared dependency path %q", path, full, i, dep.Path)
+		}
+		seen[dep.Path] = true
+		out = append(out, dep)
 	}
 	return out, nil
 }

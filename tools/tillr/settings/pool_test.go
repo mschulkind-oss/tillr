@@ -18,7 +18,7 @@ func TestPoolDefaultsWhenOmitted(t *testing.T) {
 	if !got.Pool.Enabled || got.Pool.EnabledSet {
 		t.Fatalf("default Pool.Enabled = %v (set=%v), want true (set=false)", got.Pool.Enabled, got.Pool.EnabledSet)
 	}
-	if len(got.Pool.PreservePaths) != 0 || len(got.Pool.Lockfiles) != 0 || len(got.Pool.DepsSyncCmd) != 0 || got.Pool.Tier2Dir != "" {
+	if len(got.Pool.PreservePaths) != 0 || len(got.Pool.Lockfiles) != 0 || len(got.Pool.DepsSyncCmd) != 0 || got.Pool.Tier2Dir != "" || len(got.Pool.SharedDeps) != 0 {
 		t.Fatalf("unexpected non-empty defaults: %+v", got.Pool)
 	}
 }
@@ -67,6 +67,34 @@ tier2_dir = "/work/tillr-scratch"
 	}
 	if !reflect.DeepEqual(p, got.Pool) {
 		t.Fatalf("ReadPool = %+v, want %+v", p, got.Pool)
+	}
+}
+
+func TestPoolParsesSharedDependencies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tomlBody := `
+[[pool.shared_deps]]
+path = "node_modules/"
+lockfiles = ["package-lock.json"]
+
+[[pool.shared_deps]]
+path = "frontend/.venv"
+lockfiles = ["frontend/pyproject.toml", "frontend/uv.lock"]
+`
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadPool(dir)
+	if err != nil {
+		t.Fatalf("ReadPool: %v", err)
+	}
+	want := []SharedDependency{
+		{Path: "node_modules", Lockfiles: []string{"package-lock.json"}},
+		{Path: "frontend/.venv", Lockfiles: []string{"frontend/pyproject.toml", "frontend/uv.lock"}},
+	}
+	if !reflect.DeepEqual(got.SharedDeps, want) {
+		t.Fatalf("SharedDeps = %#v, want %#v", got.SharedDeps, want)
 	}
 }
 
@@ -125,6 +153,21 @@ func TestPoolRejectsInvalidConfig(t *testing.T) {
 			name:    "bad deps_sync_cmd type",
 			toml:    "[pool]\ndeps_sync_cmd = 123\n",
 			wantErr: "pool.deps_sync_cmd",
+		},
+		{
+			name:    "shared dependency path NUL",
+			toml:    "[[pool.shared_deps]]\npath = \"node\\u0000_modules\"\nlockfiles = [\"package-lock.json\"]\n",
+			wantErr: "pool.shared_deps[0].path",
+		},
+		{
+			name:    "shared dependency missing lockfiles",
+			toml:    "[[pool.shared_deps]]\npath = \"node_modules\"\n",
+			wantErr: "pool.shared_deps[0]",
+		},
+		{
+			name:    "shared dependency duplicate path",
+			toml:    "[[pool.shared_deps]]\npath = \"node_modules\"\nlockfiles = [\"package-lock.json\"]\n[[pool.shared_deps]]\npath = \"node_modules/\"\nlockfiles = [\"npm-shrinkwrap.json\"]\n",
+			wantErr: "duplicate shared dependency path",
 		},
 	}
 	for _, tc := range cases {

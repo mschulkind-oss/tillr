@@ -1010,6 +1010,15 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			return err
 		}
 	}
+	poolCfg, err := settings.ReadPool(s.Root)
+	if err != nil {
+		return Externalf("reading shared dependency settings: %v", err)
+	}
+	if len(poolCfg.SharedDeps) > 0 {
+		if err := reconcileSharedDependencies(ctx, s.Root, worktree, poolCfg.SharedDeps, s.GitEnv, s.LaneRoot); err != nil {
+			return Externalf("reusing shared dependencies in %s: %v", worktree, err)
+		}
+	}
 	if !isFork {
 		if actualHead, hErr := s.git(ctx, worktree, "rev-parse", "HEAD"); hErr == nil {
 			actualHead = strings.TrimSpace(actualHead)
