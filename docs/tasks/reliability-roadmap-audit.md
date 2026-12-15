@@ -20,6 +20,13 @@ cases together. Within a priority, take a reproduced failure before an untested 
 Promote any case immediately on work loss, unauthorized execution, false success, a crash loop,
 unbounded spend or no safe next action. A real risk outranks its source row's general priority.
 
+**Ship critical fixes as they are ready.** Give a reproduced P0 that blocks a consumer the
+next available repair and verification slot. Keep its failing regression, verify the fix and
+negative controls, and run the applicable gate. Push the smallest safe change and tell the
+consumer which revision to verify. Do not wait for unrelated cases or the full C1 audit.
+Keep broader replay, recovery checks and consumer confirmation open separately. A partial
+fix that can lose work or report false success is not ready to ship.
+
 For each distinct trigger use the [campaign evidence rules](./reliability-campaign.md#priority-extension-20-reports-awaiting-verification).
 Record the revision, owning layer, setup, ordered actions, expected and observed effects, negative
 control, permanent regression and disposition separately. Keep an unanswered case open even when

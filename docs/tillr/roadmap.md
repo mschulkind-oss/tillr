@@ -132,6 +132,21 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 
 ### Wave 3 Consumer Features & Ergonomics Index
 
+**High priority: compare DeepSeek providers on one seat.** Let the operator list provider
+and model choices for one role, such as `build`, and rotate through them in order. Reuse
+[shared seats](../reference/tillr-muse-backend.md) with `pick: round-robin` rather than
+adding another scheduler. Document a working example with two providers serving the same
+model. Keep single-choice policies unchanged.
+
+- Verify A → B → A across new assignments, including concurrent claims and a drain restart.
+  Resuming a run must not consume another turn. Show when a quota window delays a choice.
+- Report sample counts, elapsed time (median and 95th percentile), successes, failures,
+  retries, tokens and cost by seat, provider and model. Separate queue wait from execution.
+  Preserve the original choice and attribute each attempt to the provider that ran it.
+  Show unknown values as unknown. Test with two scripted providers, including a failure
+  and a retry, without paid calls. These are observations of different jobs, not a paired
+  comparison of identical inputs.
+
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
 | **Consumer efficiency wave & Context DAG** | High (`triaged`) | [Precomputed context DAG](../design/precomputed-context-and-incremental-digests.md) ([plan](../design/precomputed-context-and-incremental-digests-plan.md)) + [Proportionate ceremony](../design/proportionate-ceremony-and-drain-velocity.md) | Consumer efficiency audits (`flapboard`, `forms-auto-review`, `yolo-jail`, `forms-auto-qa`) showing 50-85% non-build overhead. Close out once remaining Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run, pre-stage quota check, AIMD gate-burst decoupling) land and `pc7` before/after eval confirms gains. |
