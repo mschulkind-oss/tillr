@@ -16,7 +16,7 @@ func tillrDrainSchema() discovery.Schema {
 			{
 				Name:    "loop",
 				Group:   "Loop & Control",
-				Short:   "Run the continuous drain loop for a repository",
+				Short:   "Run the continuous drain loop for a repository on Linux",
 				Usage:   "tillr-drain loop --root DIR [--store PATH] [--policy FILE] [--lanes N] [flags]",
 				Example: "tillr-drain loop --root . --policy policy.json --lanes 2",
 			},

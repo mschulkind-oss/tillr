@@ -39,8 +39,11 @@ The faces, each of which prints its own flags with `--help`:
 - `plan` computes one pass and writes its decisions to the file the caller names. It writes
   nothing else. `once` plans the same way, records the decisions in the store's `dispatches`
   table, and hands each run request to the `record-sink` runner.
-- `loop` is the unattended supervisor. `loop --check` validates flags, settings, policies,
-  step programs and any required store migration without starting a pass.
+- `loop` is the unattended supervisor. It requires Linux, even for `loop --check`, which
+  validates flags, settings, policies, step programs and any required store migration
+  without starting a pass. On other systems both exit 4 before writing startup state:
+  the loop cannot yet establish process ownership for recovery. On macOS, run the loop
+  in a Linux VM. You can still use `tillr-store init` and `tillr-store check` natively.
 - `why` explains every item's position and mover; `policy` prints the backend policy in
   force; `workflow check` validates workflow files.
 - `profile` reads the seat profiles in the per-user configuration directory and writes

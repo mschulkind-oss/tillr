@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1004,7 +1005,7 @@ const helpText = `Usage:
 Daily commands (in task order):
   plan       Compute one dispatch pass and write drain.decision records (read-only)
   once       Plan one pass, record dispatches, and hand requests to a runner
-  loop       Run the unattended drain loop that stages, runs, gates, and lands items
+  loop       Run the unattended drain loop on Linux to stage, run, gate, and land items
   why        Explain every item's queue position, hold, and mover
   retry      Authorize re-dispatch of a held or refused run
   boundary   Snapshot and check the write boundary around a run
@@ -1298,7 +1299,7 @@ func loopFace(args []string) int {
 	migrateOwner := fs.Bool("migrate-owner-questions", false, "convert existing owner decision reports into gated document questions, print each conversion or skipped report, then exit")
 	exitWhenDrained := fs.Bool("exit-when-drained", false, "exit with queue-drained when nothing is dispatchable and no run is in flight; the loop is a daemon by default")
 	exitOnStalled := fs.Bool("exit-on-stalled", false, "exit with queue-stalled (exit 1) when nothing is dispatchable, no run is in flight, and admitted work remains held/stalled; the loop is a daemon by default")
-	root := fs.String("root", "", "the repository the loop stages lanes from and lands onto")
+	root := fs.String("root", "", "the repository the loop stages lanes from and lands onto (loop requires Linux)")
 	path := fs.String("store", "", "the store to reap and plan from (default <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", 2, "running-agent limit on a fresh start (replaces any saved scale target when set explicitly; express work runs outside the limit)")
 	laneCount := fs.Int("lanes", 2, "alias for --max-agents")
@@ -1337,6 +1338,11 @@ func loopFace(args []string) int {
 	if *root == "" {
 		// Nowhere to write the record: the root is what names it.
 		return fail(drain.Usagef("loop needs --root <repository>"))
+	}
+	// Even --check constructs a loop and needs its process identity. Refuse
+	// before checkout authorization or startup fault recording can write state.
+	if runtime.GOOS != "linux" {
+		return fail(drain.Externalf("tillr-drain loop: process ownership and recovery are unsupported on %s; run the loop on a Linux host or in a Linux VM", runtime.GOOS))
 	}
 	absRoot, err := filepath.Abs(*root)
 	if err != nil {
