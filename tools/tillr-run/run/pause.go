@@ -149,7 +149,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return err, false, false, nil
 			default:
 			}
-			if obsErr := monitor.observe(); obsErr == nil && monitor.silence.noteProgress(monitor.revision) {
+			if obsErr := monitor.observe(); obsErr == nil && monitor.silence.noteProgress(monitor.silenceRevision()) {
 				continue
 			}
 			if ctx.Err() == nil {
@@ -225,7 +225,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			obsErr := monitor.observe()
 			if obsErr == nil {
-				monitor.silence.noteProgress(monitor.revision)
+				monitor.silence.noteProgress(monitor.silenceRevision())
 			}
 			if obsErr == nil && monitor.repeating != nil && ctx.Err() == nil {
 				select {

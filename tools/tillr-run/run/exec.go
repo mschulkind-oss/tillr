@@ -178,6 +178,9 @@ type ExecOptions struct {
 	// time.NewTimer. A test supplies one to trigger or observe silence bounds without
 	// waiting on real wall time.
 	SilenceAfter func(time.Duration) <-chan time.Time
+	// MaxIdleTimeout opts agy runs into an idle-heartbeat watchdog. Zero disables
+	// this additional watchdog; stream bytes and proc-exec.jsonl updates reset it.
+	MaxIdleTimeout time.Duration
 	// ToolCallStallThreshold is the number of consecutive identical or short-cycle
 	// normalized tool calls before the runner terminates a stuck worker. Zero uses
 	// DefaultToolCallStallThreshold (8); a negative value disables the detector.
@@ -931,18 +934,31 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	defer releaseReaper()
 	var note string
 	startedAt := time.Now().UTC()
+	heartbeatPath := ""
+	traceDir := lookupEnvValue(cmd.Env, "TILLR_TRACE_DIR")
+	if bufferedEnvelope {
+		if traceDir == "" && req.RunID != "" && repoRoot != "" {
+			traceDir = filepath.Join(repoRoot, ".tillr", "loop", req.RunID)
+		}
+		if traceDir != "" {
+			heartbeatPath = filepath.Join(traceDir, "proc-exec.jsonl")
+		}
+	}
 	monitor := &settledMonitor{
-		log:              logPath,
-		stderr:           errPath,
-		backendDir:       opts.BackendsDir,
-		adapter:          req.Command[0],
-		backend:          req.Backend,
-		durable:          durableDir,
-		workDir:          workDir,
-		pid:              cmd.Process.Pid,
-		bufferedEnvelope: bufferedEnvelope,
-		lastHead:         initialHead,
-		after:            opts.SettledAfter,
+		log:                 logPath,
+		stderr:              errPath,
+		backendDir:          opts.BackendsDir,
+		heartbeatPath:       heartbeatPath,
+		heartbeatSignature:  progressFileSignatureAt(heartbeatPath),
+		streamFreshnessOnly: opts.MaxIdleTimeout > 0 && bufferedEnvelope,
+		adapter:             req.Command[0],
+		backend:             req.Backend,
+		durable:             durableDir,
+		workDir:             workDir,
+		pid:                 cmd.Process.Pid,
+		bufferedEnvelope:    bufferedEnvelope,
+		lastHead:            initialHead,
+		after:               opts.SettledAfter,
 	}
 	monitor.initBufferedLiveness()
 	if monitor.after == nil {
@@ -954,7 +970,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	monitor.records = func() error { return workerRecords.sample(writeCtx, false) }
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
-	monitor.silence = newSilenceWatchdog(opts.SilenceTimeout, opts.SilenceAfter, 0)
+	silenceTimeout := opts.SilenceTimeout
+	if opts.MaxIdleTimeout > 0 && bufferedEnvelope {
+		silenceTimeout = opts.MaxIdleTimeout
+	}
+	monitor.silence = newSilenceWatchdog(silenceTimeout, opts.SilenceAfter, 0)
 	if req.Backend != "command" {
 		monitor.stallDetector = newToolCallStallDetector(opts.ToolCallStallThreshold)
 	}

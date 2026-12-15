@@ -2,6 +2,7 @@ package extract_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -60,6 +61,47 @@ func TestPartialTokenSumsLabeledPartial(t *testing.T) {
 			t.Fatalf("ClaudeDialect = tokens:%v partial:%v, want 10 partial:false", res.Tokens, res.PartialTokens)
 		}
 	})
+}
+
+func TestAgyDialectAccountsForMultiEnvelopeResumeStreams(t *testing.T) {
+	streams := []string{
+		`{"response":"old response","conversation_id":"old-session","usage":{"input_tokens":1,"output_tokens":2}}` + "\n" + `{
+  "response": "middle response",
+  "usage": {"thinking_tokens": 3}
+}` + "\n" + `{"response":"RESULT: done\n","conversation_id":"resumed-session","usage":{"cache_read_tokens":4}}`,
+		`{
+  "response": "old response",
+  "conversation_id": "old-session",
+  "usage": {"input_tokens": 1}
+}` + "\n" + `{"response":"middle response","usage":{"output_tokens":2,"thinking_tokens":3}}` + "\n" + `{
+  "response": "RESULT: done\n",
+  "conversation_id": "resumed-session",
+  "usage": {"cache_read_tokens": 4}
+}`,
+	}
+	for i, stream := range streams {
+		t.Run(fmt.Sprintf("stream-%d", i), func(t *testing.T) {
+			got := extract.AgyDialect(stream, &bytes.Buffer{})
+			if got.Unparseable != 0 || got.Events != 3 || got.Text != "RESULT: done\n" || got.Session != "resumed-session" {
+				t.Fatalf("AgyDialect = %+v, want 3 envelopes and latest response/session", got)
+			}
+			if got.Tokens == nil || *got.Tokens != 10 || got.PartialTokens {
+				t.Fatalf("tokens = %v partial=%v, want aggregate 10 with complete counters", got.Tokens, got.PartialTokens)
+			}
+		})
+	}
+}
+
+func TestAgyDialectRejectsMalformedMultiLineResumedEnvelope(t *testing.T) {
+	for _, stream := range []string{
+		`{"response":"valid"}` + "\n" + `{"response":`,
+		`{"response":"valid"}` + "\nwarning",
+	} {
+		got := extract.AgyDialect(stream, &bytes.Buffer{})
+		if got.Unparseable == 0 || got.Events != 0 {
+			t.Fatalf("AgyDialect(%q) = %+v, want rejected stream", stream, got)
+		}
+	}
 }
 
 func TestAgyIncompleteOnNoisyOutputOrDeniedActions(t *testing.T) {

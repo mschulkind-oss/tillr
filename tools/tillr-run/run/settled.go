@@ -27,6 +27,9 @@ type settledMonitor struct {
 	records                                            func() error
 	disabled                                           bool
 	log, stderr, backendDir, adapter, backend, durable string
+	heartbeatPath, heartbeatSignature                  string
+	freshnessRevision                                  int64
+	streamFreshnessOnly                                bool
 	workDir                                            string
 	pid                                                int
 	bufferedEnvelope                                   bool
@@ -99,6 +102,14 @@ func (m *settledMonitor) observe() error {
 	}
 	m.offset += int64(len(b))
 	m.revision += int64(len(b))
+	m.freshnessRevision += int64(len(b))
+	if m.heartbeatPath != "" {
+		if signature := progressFileSignatureAt(m.heartbeatPath); signature != "" && signature != m.heartbeatSignature {
+			m.heartbeatSignature = signature
+			m.revision++
+			m.freshnessRevision++
+		}
+	}
 	if m.bufferedEnvelope {
 		m.observeBufferedLiveness()
 	}
@@ -186,6 +197,13 @@ func (m *settledMonitor) observe() error {
 		}
 	}
 	return nil
+}
+
+func (m *settledMonitor) silenceRevision() int64 {
+	if m.streamFreshnessOnly {
+		return m.freshnessRevision
+	}
+	return m.revision
 }
 
 // initBufferedLiveness captures the baseline liveness signals (HEAD commit,

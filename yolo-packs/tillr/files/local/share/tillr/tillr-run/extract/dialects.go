@@ -692,16 +692,33 @@ func ClaudeDialect(streamText string) DialectResult {
 	}
 }
 
-func agyEnvelope(streamText string) map[string]any {
-	stripped := strings.TrimSpace(streamText)
-	if stripped == "" {
+func agyEnvelopes(streamText string) []map[string]any {
+	if strings.TrimSpace(streamText) == "" {
 		return nil
 	}
-	var val map[string]any
-	if err := json.Unmarshal([]byte(stripped), &val); err == nil && val != nil {
-		return val
+	// agy --resume appends complete envelopes to the prior stream. Decode values
+	// rather than lines: envelopes may be pretty-printed across multiple lines.
+	decoder := json.NewDecoder(strings.NewReader(streamText))
+	var envelopes []map[string]any
+	for {
+		var value map[string]any
+		err := decoder.Decode(&value)
+		if err == io.EOF {
+			return envelopes
+		}
+		if err != nil || value == nil {
+			return nil
+		}
+		envelopes = append(envelopes, value)
 	}
-	return nil
+}
+
+func agyEnvelope(streamText string) map[string]any {
+	envelopes := agyEnvelopes(streamText)
+	if len(envelopes) == 0 {
+		return nil
+	}
+	return envelopes[len(envelopes)-1]
 }
 
 var agyNow = time.Now
@@ -744,23 +761,29 @@ func agyQuotaWindow(envelope map[string]any, now time.Time) *WindowInfo {
 }
 
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
-	envelope := agyEnvelope(streamText)
-	if envelope == nil {
+	envelopes := agyEnvelopes(streamText)
+	if len(envelopes) == 0 {
 		return DialectResult{
 			Text:             "",
 			Unparseable:      1,
 			Events:           0,
-			IncompleteReason: "the stream is not a single JSON envelope",
+			IncompleteReason: "the stream is not a sequence of JSON envelopes",
 		}
 	}
-	usage := asMap(envelope["usage"])
+	envelope := envelopes[len(envelopes)-1]
 	var tokens int64
-	present := 0
-	if usage != nil {
-		for _, key := range agyUsageCounters {
-			if v, ok := asFloat(usage[key]); ok {
-				tokens += int64(v)
-				present++
+	presentCounters := make(map[string]bool)
+	var session string
+	for _, item := range envelopes {
+		if id, ok := asString(item["conversation_id"]); ok && id != "" {
+			session = id
+		}
+		if usage := asMap(item["usage"]); usage != nil {
+			for _, key := range agyUsageCounters {
+				if v, ok := asFloat(usage[key]); ok {
+					tokens += int64(v)
+					presentCounters[key] = true
+				}
 			}
 		}
 	}
@@ -783,18 +806,17 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 		fmt.Fprintf(stderr, "extract-report: %s\n", incompleteReason)
 	}
 
-	session, _ := asString(envelope["conversation_id"])
 	var tokensPtr *int64
-	if present > 0 {
+	if len(presentCounters) > 0 {
 		tokensPtr = &tokens
 	}
 	return DialectResult{
 		Text:             text,
 		Session:          session,
-		Events:           1,
+		Events:           len(envelopes),
 		Unparseable:      0,
 		Tokens:           tokensPtr,
-		PartialTokens:    present > 0 && present < len(agyUsageCounters),
+		PartialTokens:    len(presentCounters) > 0 && len(presentCounters) < len(agyUsageCounters),
 		Window:           window,
 		IncompleteReason: incompleteReason,
 	}

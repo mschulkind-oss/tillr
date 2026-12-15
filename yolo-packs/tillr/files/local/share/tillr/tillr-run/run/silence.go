@@ -86,7 +86,14 @@ func progressFileSignature(durableDir string) string {
 	if durableDir == "" {
 		return ""
 	}
-	info, err := os.Stat(filepath.Join(durableDir, "progress"))
+	return progressFileSignatureAt(filepath.Join(durableDir, "progress"))
+}
+
+func progressFileSignatureAt(path string) string {
+	if path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
 	if err != nil {
 		return ""
 	}

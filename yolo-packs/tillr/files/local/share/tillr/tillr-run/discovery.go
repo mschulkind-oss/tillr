@@ -17,7 +17,7 @@ func tillrRunSchema() discovery.Schema {
 				Name:    "exec",
 				Group:   "Run",
 				Short:   "Execute one run.request to a terminal run.record",
-				Usage:   "tillr-run exec --store PATH --lane-root DIR --input FILE [--resume] [--now RFC3339] [--backends-dir DIR]",
+				Usage:   "tillr-run exec --store PATH --lane-root DIR --input FILE [--resume] [--now RFC3339] [--backends-dir DIR] [--max-idle-timeout DURATION]",
 				Example: "tillr-run exec --store .tillr/state.db --lane-root .tillr/lanes --input req.json",
 			},
 			{

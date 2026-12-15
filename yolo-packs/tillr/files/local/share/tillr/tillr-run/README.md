@@ -87,6 +87,10 @@ on the child group, so the adapters (`run-pi`, `run-claude`, `run-agy`, `run-mus
 `${TILLR_RUN_BIN:-tillr-run} wall` only when `TILLR_RUN_EXEC_ID` is unset and `--timeout` is
 positive.
 
+`exec --max-idle-timeout DURATION` enables an additional idle watchdog for agy buffered
+runs; stream bytes or `proc-exec.jsonl` heartbeat updates reset it. The default `0` disables
+this watchdog. This is separate from the run wall and from the ordinary stream-silence bound.
+
 `exec --resume` continues a run instead of starting one. The run id is unchanged, so the
 `runs` row is one row and the resume is a `run.resume` event on it; the harness session
 staging pinned in the lane (`session-id`, which every adapter passes to its harness) is
