@@ -158,13 +158,18 @@ func TestShimStampsUTCInAnyHostZone(t *testing.T) {
 			t.Fatalf("mkdir: %v", err)
 		}
 		before := float64(time.Now().UnixNano()) / 1e9
-		res := runBash(t, "", shimEnv(t, loopDir, "run-shell-1", "TZ="+zone), "-c", "true")
+		// Bash 5+ reads its builtin clock even with EPOCHREALTIME in the
+		// environment. Older shells use this sample of the same UTC clock.
+		env := shimEnv(t, loopDir, "run-shell-1", "TZ="+zone, fmt.Sprintf("EPOCHREALTIME=%.6f", before))
+		res := runBash(t, "", env, "-c", "true")
 		if res.code != 0 {
 			t.Fatalf("TZ=%s failed (%d): %s", zone, res.code, res.stderr)
 		}
 		rows := shimRows(t, loopDir)
-		row := rows[len(rows)-1]
-		ts := row["ts"].(string)
+		if len(rows) != 1 {
+			t.Fatalf("TZ=%s got %d rows, want 1", zone, len(rows))
+		}
+		ts := rows[0]["ts"].(string)
 		if !strings.HasSuffix(ts, "Z") {
 			t.Fatalf("TZ=%s ts %q does not end with Z", zone, ts)
 		}
@@ -228,6 +233,29 @@ func TestShimStampIsUTCAcrossTheDateBoundaries(t *testing.T) {
 		want := time.Unix(ep, 0).UTC().Format("2006-01-02T15:04:05") + ".500Z"
 		if stamp != want {
 			t.Fatalf("epoch %d: got %q, want %q", ep, stamp, want)
+		}
+	}
+}
+
+func TestShimScriptKeepsRepeatedCommandsWithoutAClock(t *testing.T) {
+	loopDir := t.TempDir()
+	script := filepath.Join(loopDir, "repeat.sh")
+	// At EOF the DEBUG trap can see the last command again on entry to EXIT.
+	// Unlike bash -c, a script file reproduces this even on Bash 5.
+	if err := os.WriteFile(script, []byte("unset EPOCHREALTIME\nfalse; false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := runBash(t, "", shimEnv(t, loopDir, "run-repeat"), script)
+	if res.code != 1 || res.stdout != "" || res.stderr != "" {
+		t.Fatalf("script result = %+v", res)
+	}
+	rows := shimRows(t, loopDir)
+	if len(rows) != 3 || rows[0]["cmd"] != "unset EPOCHREALTIME" {
+		t.Fatalf("want unset followed by two failures, got %v", rows)
+	}
+	for _, row := range rows[1:] {
+		if row["cmd"] != "false" || row["exit_code"] != float64(1) || row["ts"] != "" || row["ts_end"] != "" || row["duration_ms"] != nil {
+			t.Fatalf("unexpected clockless command: %v", row)
 		}
 	}
 }

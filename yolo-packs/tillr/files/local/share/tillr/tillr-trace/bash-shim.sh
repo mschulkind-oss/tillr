@@ -48,8 +48,7 @@ fi
 __tillr_proc_cap=512
 __tillr_proc_pending=0
 __tillr_proc_seq=0
-# Set once a shell `exit` has been armed; see `__tillr_proc_begin`.
-__tillr_proc_armed_exit=0
+__tillr_proc_exit_stderr=
 
 # __tillr_proc_iso <EPOCHREALTIME> — sets __tillr_proc_ts to an ISO-8601 UTC stamp with
 # milliseconds, from the builtin clock and integer arithmetic alone. Empty when the shell
@@ -213,33 +212,16 @@ __tillr_proc_flush() {
 # shell's, and a non-zero one can skip the command it fired for.
 __tillr_proc_begin() {
     local rc=$?
-    __tillr_proc_flush "$rc" || true
-    # bash fires the DEBUG trap once for the `trap` command that installed it, inside the
-    # sourced file. That command is the shim's own plumbing, so it is dropped rather than
-    # recorded as work the run did.
-    case ${BASH_COMMAND:-} in
-        *__tillr_proc_begin*) __tillr_proc_pending=0; return 0 ;;
-    esac
-    # An `exit` reaches the shell's own teardown, which fires this trap one more time
-    # with `BASH_COMMAND` still naming the `exit`. That fire is not a command the run
-    # made, so it arms nothing: the row for the `exit` was already written by the fire
-    # that preceded it, and arming again wrote the same row twice. The `exit` spelling is
-    # the only one a fire can be recognised by: a shell that aborts under `set -e` (or on
-    # a fatal error) reaches teardown the same way, with the failed command's text in
-    # `BASH_COMMAND`, and no signal in the trap separates that fire from a repeated
-    # command — so such a shell can still write its final row twice. A duplicate row
-    # over-states one command; suppressing it by text alone could drop a real one.
-    if [ "${__tillr_proc_armed_exit:-0}" = 1 ]; then
-        __tillr_proc_pending=0
+    # The EXIT group's redirection expands before DEBUG fires for its first
+    # command. Leave the pending row for EXIT, even if BASH_COMMAND still
+    # names the last user command. Matching text would lose real repeats.
+    if [ -n "${__tillr_proc_exit_stderr:-}" ]; then
         return 0
     fi
+    __tillr_proc_flush "$rc" || true
     __tillr_proc_cmd=${BASH_COMMAND:-}
     __tillr_proc_start=${EPOCHREALTIME:-}
     __tillr_proc_pending=1
-    case ${__tillr_proc_cmd:-} in
-        exit|exit\ *|builtin\ exit|builtin\ exit\ *)
-            __tillr_proc_armed_exit=1 ;;
-    esac
     return 0
 }
 
@@ -255,5 +237,5 @@ __tillr_proc_exit() {
 # and that command is the shim's own plumbing, not the shell's work. Both bodies run
 # inside `{ ...; } 2>/dev/null` so that even the trap invocation's own `-x` line lands in
 # the redirect — a run's shell keeps its stderr byte for byte.
-trap '{ __tillr_proc_exit; } 2>/dev/null' EXIT
+trap '{ __tillr_proc_exit; } 2>"${__tillr_proc_exit_stderr:=/dev/null}"' EXIT
 trap '{ __tillr_proc_begin; } 2>/dev/null' DEBUG
