@@ -20,6 +20,7 @@ import (
 type receipt struct {
 	Item, Node, Run string
 	Values          []int
+	InputSHA256     string `json:"input_sha256,omitempty"`
 	Sum             int
 	Units           int // Synthetic fixture data, not Core spend.
 }
@@ -50,8 +51,7 @@ func main() {
 			log.Fatal("wrong command environment")
 		}
 		check(os.MkdirAll(out, 0700))
-		values := inputs[node]
-		r := receipt{os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"), values, values[0] + values[1], 7}
+		r := armReceipt(out, os.Getenv("TILLR_ITEM_ID"), node, os.Getenv("TILLR_RUN_ID"))
 		fail := false
 		if node == "right" {
 			r.Units = 5
@@ -152,9 +152,9 @@ func selectReceipts(store, item, run, dir string) (receipts []receipt, duplicate
 		check(err)
 		var got receipt
 		check(json.Unmarshal(data, &got))
-		values := inputs[a.Node]
+		values, digest := expectedInputs(dir, item, a.Node)
 		if got.Item != item || got.Node != a.Node || got.Run != a.Run ||
-			!slices.Equal(got.Values, values) || got.Sum != values[0]+values[1] {
+			got.InputSHA256 != digest || !slices.Equal(got.Values, values) || got.Sum != values[0]+values[1] {
 			continue
 		}
 		receipts = append(receipts, got)
@@ -198,7 +198,9 @@ func complete() {
 		publishPartial(dir, store, run, receipts[0])
 	} else if conflict {
 		reason = "Conflicting receipt"
-	} else if len(receipts) == 2 && receipts[0].Sum == receipts[1].Sum {
+	} else if len(receipts) == 2 && receipts[0].Sum != receipts[1].Sum {
+		reason = "Sums differ"
+	} else if len(receipts) == 2 {
 		state, verdict, reason = "compared", "done", "Both sums agree"
 		if item == "pair-publish" {
 			publish(dir, root, run, receipts)
