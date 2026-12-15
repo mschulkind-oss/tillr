@@ -2339,6 +2339,9 @@ func TestRunSelectedTestsUsesTmpdirNotDurableDir(t *testing.T) {
 	t.Setenv("YOLO_DURABLE_DIR", durable)
 	t.Setenv("TMPDIR", checkTmp)
 
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+
 	var seenTmp string
 	sel := &goaffected.Selection{
 		Selected: []goaffected.SelectedPackage{{

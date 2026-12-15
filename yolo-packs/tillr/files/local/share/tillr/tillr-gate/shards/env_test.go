@@ -479,6 +479,8 @@ func TestRunCachedUsesTmpdirNotDurableDir(t *testing.T) {
 	}
 	t.Setenv("YOLO_DURABLE_DIR", durable)
 	t.Setenv("TMPDIR", checkTmp)
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
 
 	evs, err := RunCached(mod, 2, map[string]map[string]float64{}, filepath.Join(checkTmp, "scratch"), "30s", RunOptions{Cache: true})
 	if err != nil {

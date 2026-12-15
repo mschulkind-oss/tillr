@@ -119,3 +119,32 @@ func TestGoAffectedTier1PlacementAndTier2Spillover(t *testing.T) {
 		}
 	})
 }
+
+// TestAcquireInvocationScratchUnderDurableTmpdirStaysOnTmpdir covers a runner whose
+// TMPDIR sits inside YOLO_DURABLE_DIR: with Tier-1 headroom, scratch must land under
+// TMPDIR and never under the durable root's .go-affected-scratch fallback.
+func TestAcquireInvocationScratchUnderDurableTmpdirStaysOnTmpdir(t *testing.T) {
+	durable := t.TempDir()
+	tmpdir := filepath.Join(durable, "check-tmp")
+	if err := os.MkdirAll(tmpdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+	t.Setenv("TMPDIR", tmpdir)
+	t.Setenv("TILLR_EPHEMERAL_DIR", "")
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+
+	sdir, _, rel, err := goaffected.AcquireInvocationScratch("", "durable-tmpdir-key")
+	if err != nil {
+		t.Fatalf("AcquireInvocationScratch: %v", err)
+	}
+	defer rel()
+	if !strings.HasPrefix(sdir, tmpdir+string(filepath.Separator)) {
+		t.Fatalf("AcquireInvocationScratch dir = %q, want under TMPDIR %q", sdir, tmpdir)
+	}
+	if strings.HasPrefix(sdir, filepath.Join(durable, ".go-affected-scratch")) {
+		t.Fatalf("AcquireInvocationScratch dir = %q, spilled to durable fallback", sdir)
+	}
+}

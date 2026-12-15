@@ -39,6 +39,8 @@ func setupLoopTestRepo(t *testing.T, testBody string) (repo string, tmpRoot stri
 	gocache := sharedGocache(t)
 	t.Setenv("GOCACHE", gocache)
 	t.Setenv("TMPDIR", tmpRoot)
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
 
 	item = goaffected.SelectedPackage{
 		Module:     "tools/tillr-looptest",
