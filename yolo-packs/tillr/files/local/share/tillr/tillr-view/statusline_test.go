@@ -635,3 +635,148 @@ func TestStatuslineCwdResolution(t *testing.T) {
 		t.Errorf("statusline --cwd %q exited %d, want %d", volumeRoot, code, record.ExitUsage)
 	}
 }
+
+func newEmptyStatuslineStore(t *testing.T) string {
+	t.Helper()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	return storePath
+}
+
+func TestStatuslineAnsiColorsStateSegments(t *testing.T) {
+	storePath := newEmptyStatuslineStore(t)
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	args := []string{"--store", storePath, "--now", now.Format(time.RFC3339)}
+
+	var plain bytes.Buffer
+	if code := statuslineFace(args, &plain); code != record.ExitOK {
+		t.Fatalf("plain statusline exited %d", code)
+	}
+	if strings.Contains(plain.String(), "\x1b") {
+		t.Fatalf("statusline without --ansi emitted escapes: %q", plain.String())
+	}
+
+	var colored bytes.Buffer
+	if code := statuslineFace(append(args, "--ansi"), &colored); code != record.ExitOK {
+		t.Fatalf("statusline --ansi exited %d", code)
+	}
+	if got := stripANSI(colored.String()); got != plain.String() {
+		t.Fatalf("--ansi text stripped = %q, want plain %q", got, plain.String())
+	}
+}
+
+func TestStyleStatuslineTextPaintsStateSegments(t *testing.T) {
+	got := styleStatuslineText("green 3m · 2 queued · ⚠ 1 alarm")
+	want := "\x1b[32mgreen 3m\x1b[0m · 2 queued · \x1b[33m⚠ 1 alarm\x1b[0m"
+	if got != want {
+		t.Fatalf("styleStatuslineText = %q, want %q", got, want)
+	}
+	if got := styleStatuslineText("tillr 2/12 lanes · cpu 10% (idle 90%)"); got != "tillr 2/12 lanes · cpu 10% (idle 90%)" {
+		t.Fatalf("plain segments were painted: %q", got)
+	}
+}
+
+func TestFitStatuslineWidthPlainText(t *testing.T) {
+	cases := []struct {
+		text  string
+		width int
+		want  string
+	}{
+		{"tillr idle", 10, "tillr idle"},
+		{"tillr idle", 20, "tillr idle"},
+		{"tillr idle", 5, "till…"},
+		{"tillr idle", 1, "…"},
+		{"⚠ 2 alarms", 4, "⚠ 2…"},
+	}
+	for _, tc := range cases {
+		got := fitStatuslineWidth(tc.text, tc.width)
+		if got != tc.want {
+			t.Fatalf("fitStatuslineWidth(%q, %d) = %q, want %q", tc.text, tc.width, got, tc.want)
+		}
+		if w := visibleWidth(got); w > tc.width {
+			t.Fatalf("fitStatuslineWidth(%q, %d) has visible width %d", tc.text, tc.width, w)
+		}
+	}
+}
+
+func TestFitStatuslineWidthCountsVisibleColumnsNotEscapes(t *testing.T) {
+	styled := "\x1b[31mred 5m\x1b[0m · tillr 1 lanes"
+	if w := visibleWidth(styled); w != 22 {
+		t.Fatalf("visibleWidth = %d, want 22", w)
+	}
+	if got := fitStatuslineWidth(styled, 22); got != styled {
+		t.Fatalf("text that fits was changed: %q", got)
+	}
+	got := fitStatuslineWidth(styled, 10)
+	if visible := stripANSI(got); visible != "red 5m · …" {
+		t.Fatalf("truncated visible text = %q, want %q", visible, "red 5m · …")
+	}
+	if !strings.HasPrefix(got, "\x1b[31m") || !strings.HasSuffix(got, ansiReset) {
+		t.Fatalf("truncated styled text lost its color envelope: %q", got)
+	}
+}
+
+func TestStatuslineWidthTruncatesFace(t *testing.T) {
+	storePath := newEmptyStatuslineStore(t)
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	code := statuslineFace([]string{"--store", storePath, "--now", now.Format(time.RFC3339), "--width", "5"}, &out)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --width 5 exited %d", code)
+	}
+	if got := strings.TrimSpace(out.String()); got != "till…" {
+		t.Fatalf("statusline --width 5 = %q, want %q", got, "till…")
+	}
+}
+
+func TestStatuslineRefusesInvalidWidthAndIncompatibleFlags(t *testing.T) {
+	storePath := newEmptyStatuslineStore(t)
+	cases := map[string][]string{
+		"zero width":        {"--width", "0"},
+		"negative width":    {"--width", "-3"},
+		"non-numeric width": {"--width", "wide"},
+		"ansi with json":    {"--ansi", "--json"},
+		"width with json":   {"--width", "20", "--json"},
+	}
+	for name, extra := range cases {
+		var out bytes.Buffer
+		args := append([]string{"--store", storePath}, extra...)
+		if code := statuslineFace(args, &out); code != record.ExitUsage {
+			t.Fatalf("%s: exit %d, want usage %d", name, code, record.ExitUsage)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s: wrote %q to stdout on refusal", name, out.String())
+		}
+	}
+}
+
+func TestStatuslineFastPathSkipsDiscoverySchemaAndLeavesStoreUnchanged(t *testing.T) {
+	if discoveryMetaRequested([]string{"statusline", "--store", "x"}) {
+		t.Fatal("statusline must not take the discovery schema path")
+	}
+	if !discoveryMetaRequested([]string{"__schema"}) || !discoveryMetaRequested([]string{"docs"}) {
+		t.Fatal("__schema and docs must take the discovery path")
+	}
+
+	storePath := newEmptyStatuslineStore(t)
+	before, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	if code := statuslineFace([]string{"--store", storePath, "--now", now.Format(time.RFC3339), "--ansi", "--width", "40"}, &out); code != record.ExitOK {
+		t.Fatalf("statusline exited %d", code)
+	}
+	after, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("statusline changed the store file")
+	}
+}

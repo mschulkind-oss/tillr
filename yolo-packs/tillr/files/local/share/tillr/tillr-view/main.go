@@ -56,11 +56,15 @@ func main() {
 // and its exit code together, so the exit is fixed where the outcome is known rather
 // than reconstructed here.
 func run(args []string) int {
-	if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
-		return code
-	}
-	if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
-		return code
+	// Only the discovery meta-commands need the schema, and building it reads this
+	// executable's build stamp (a digest of the whole binary), so every face skips it.
+	if discoveryMetaRequested(args) {
+		if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
+			return code
+		}
+		if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrViewSchema()); handled {
+			return code
+		}
 	}
 	if len(args) == 0 {
 		return usagef("a face is required: %s", faceList)

@@ -5,6 +5,12 @@ import (
 	"github.com/mschulkind-oss/tillr/discovery"
 )
 
+// discoveryMetaRequested reports whether args name a discovery meta-command (`__schema`
+// or `__docs`), the only invocations that answer from the schema.
+func discoveryMetaRequested(args []string) bool {
+	return len(args) > 0 && (args[0] == discovery.MetaSchema || args[0] == discovery.MetaDocs)
+}
+
 func tillrViewSchema() discovery.Schema {
 	return discovery.Schema{
 		SchemaVersion:        discovery.SchemaVersion,
@@ -24,8 +30,8 @@ func tillrViewSchema() discovery.Schema {
 				Name:    "statusline",
 				Group:   "Board",
 				Short:   "Render a compact one-line status summary",
-				Usage:   "tillr-view statusline --store PATH [--json]",
-				Example: "tillr-view statusline --store .tillr/state.db",
+				Usage:   "tillr-view statusline --store PATH [--json | --ansi] [--width N]",
+				Example: "tillr-view statusline --store .tillr/state.db --ansi --width 80",
 			},
 			{
 				Name:    "events",
