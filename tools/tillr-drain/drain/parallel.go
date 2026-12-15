@@ -278,7 +278,7 @@ func (l *Loop) stageParallel(ctx context.Context, d Decision, base string) (Deci
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return d, err
 		}
-		names := []string{BriefFile, SessionIDFile}
+		names := []string{BriefFile, SessionIDFile, endingCapabilityFile}
 		if !l.nonLanding {
 			names = append(names, FenceFile, BaseSHAFile)
 		}

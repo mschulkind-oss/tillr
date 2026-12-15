@@ -222,6 +222,65 @@ func parallelFixture(t *testing.T) (refusalLoopFixture, *Loop, *parallelSteps) {
 	return f, l, steps
 }
 
+func TestParallelGroupLeaderStagesEndingCapability(t *testing.T) {
+	f, l, _ := parallelFixture(t)
+	result := &LoopResult{}
+	if _, err := l.pass(context.Background(), result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+
+	var groupID, siblingRunID string
+	var outcomes []string
+	reader, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT group_id FROM read_only_runs LIMIT 1`).Scan(&groupID); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT run_id FROM read_only_runs WHERE group_id=? AND run_id<>? LIMIT 1`, groupID, groupID).Scan(&siblingRunID); err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT nr.outcome FROM read_only_runs ro JOIN node_runs nr USING(run_id) WHERE ro.group_id=?`, groupID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var outcome string
+			if err := rows.Scan(&outcome); err != nil {
+				return err
+			}
+			outcomes = append(outcomes, outcome)
+		}
+		return rows.Err()
+	}); err != nil {
+		reader.Close()
+		t.Fatal(err)
+	}
+	reader.Close()
+	laneDir := filepath.Join(f.laneRoot, "lane-1")
+	leaderCapability, err := os.ReadFile(filepath.Join(run.NodeDir(laneDir, groupID), endingCapabilityFile))
+	if err != nil {
+		t.Fatalf("parallel group leader %s has no ending capability: %v", groupID, err)
+	}
+	if string(leaderCapability) != run.EndingFooter+"\n" {
+		t.Fatalf("parallel group leader ending capability = %q, want %q", leaderCapability, run.EndingFooter+"\n")
+	}
+	// The sibling is the positive control: normal isolated-node staging already
+	// writes its declaration, distinguishing the missing leader copy from setup.
+	if _, err := os.Stat(filepath.Join(run.NodeDir(laneDir, siblingRunID), endingCapabilityFile)); err != nil {
+		t.Fatalf("parallel sibling %s has no ending capability: %v", siblingRunID, err)
+	}
+	for _, outcome := range outcomes {
+		if outcome != "passed" {
+			t.Fatalf("parallel reader outcomes = %v, want every exited-0 sibling settled as passed", outcomes)
+		}
+	}
+}
+
 func TestParallelReadersOverlapBeforeWriter(t *testing.T) {
 	_, l, steps := parallelFixture(t)
 	result := &LoopResult{}
