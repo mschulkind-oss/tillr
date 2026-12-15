@@ -1,6 +1,7 @@
 package reviewcheck
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -120,6 +121,73 @@ func TestReviewCheckComplianceKey(t *testing.T) {
 	c.Place = "OQ-3"
 	if ComplianceKey([]ComplianceFinding{a}) == ComplianceKey([]ComplianceFinding{c}) {
 		t.Error("place not in key")
+	}
+}
+
+// shippedDesignStyle loads the built-in design-document-style rulebook from the repository root.
+func shippedDesignStyle(t *testing.T) reviewrules.Rulebook {
+	t.Helper()
+	books, err := reviewrules.LoadLayered(filepath.Join("..", "..", "..", ".."), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range books {
+		if b.ID == "design-document-style" {
+			return b
+		}
+	}
+	t.Fatal("design-document-style is not a shipped rulebook")
+	return reviewrules.Rulebook{}
+}
+
+func ruleText(t *testing.T, rb reviewrules.Rulebook, id string) string {
+	t.Helper()
+	for _, r := range rb.Rules {
+		if r.ID == id {
+			return r.Text
+		}
+	}
+	t.Fatalf("design-document-style has no rule %s", id)
+	return ""
+}
+
+func TestComplianceShippedDesignStyleEnforcesWalkthroughAndProse(t *testing.T) {
+	t.Parallel()
+	rb := shippedDesignStyle(t)
+	walkthrough := ruleText(t, rb, "design-doc-open-question-walkthrough")
+	for _, want := range []string{"four beats", "who and what they have", "why that leaves a choice", "internal id"} {
+		if !strings.Contains(walkthrough, want) {
+			t.Errorf("walkthrough rule lacks %q: %s", want, walkthrough)
+		}
+	}
+	dash := ruleText(t, rb, "prose-style-no-em-dash")
+	if !strings.Contains(dash, "em-dash") {
+		t.Errorf("em-dash rule lacks em-dash: %s", dash)
+	}
+
+	// Positive control: the brief the drain sends the compliance seat carries both rules,
+	// and an objection quoting the em-dash rule against a dashed line validates.
+	const line = "The drain reads the queue, then it stops — quietly."
+	in := ComplianceInput{
+		BaseSHA: "aaa", HeadSHA: "bbb", VerdictPath: "v.json",
+		Policies: []reviewrules.RulebookMatch{{Rulebook: rb, Files: []string{"docs/design/topic.md"}}},
+		Files:    []ComplianceFile{{Path: "docs/design/topic.md", Content: line + "\n", Diff: "+" + line}},
+	}
+	b := ComplianceBrief(in)
+	for _, want := range []string{walkthrough, dash} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks rule text %q", want)
+		}
+	}
+	good := `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"prose-style-no-em-dash","rule_quote":"Human-facing prose uses no em-dashes","file":"docs/design/topic.md","place":"opening","line_quote":"The drain reads the queue, then it stops — quietly.","why":"em-dash in prose"}]}`
+	if _, err := ValidateCompliance([]byte(good), in); err != nil {
+		t.Fatalf("em-dash objection refused: %v", err)
+	}
+
+	// Negative control: a verdict whose rule quote is not in the shipped rule is refused.
+	bad := strings.Replace(good, "Human-facing prose uses no em-dashes", "Dashes are fine in prose", 1)
+	if _, err := ValidateCompliance([]byte(bad), in); err == nil {
+		t.Error("objection with a rule quote absent from the shipped rule was accepted")
 	}
 }
 
