@@ -152,6 +152,23 @@ func TestPairCheckPublicationCrash(t *testing.T) {
 	if !reflect.DeepEqual(after[:len(prefix)], paused) || after[7].Verdict != "done" || after[8].State != "compared" || after[8].By != "definition:pair-check" {
 		t.Fatalf("unexpected completion: %+v", after)
 	}
+	if !explainsPairReap(after[5].Evidence) {
+		t.Fatalf("reap of %s did not explain the lost examination owner: %s", right, after[5].Evidence)
+	}
+	via := "doc:.tillr/" + item + "/decision.json"
+	var evidence []string
+	check(json.Unmarshal(after[7].Evidence, &evidence))
+	if !slices.Equal(evidence, []string{via}) || after[8].Via != via {
+		t.Fatalf("verdict evidence %v, update resolves_via %q, want %q", evidence, after[8].Via, via)
+	}
+	var decision struct {
+		State    string
+		Receipts []pairReceipt
+	}
+	check(json.Unmarshal(p.read(filepath.Join(dir, "decision.json")), &decision))
+	if decision.State != "compared" || !reflect.DeepEqual(decision.Receipts, comparison) {
+		t.Fatalf("decision does not match published pair: %+v", decision)
+	}
 	if shown := show(); shown.State != "compared" || len(shown.Criteria) != 1 || shown.Criteria[0].State != "done" {
 		t.Fatalf("after restart: %+v", shown)
 	}
@@ -168,5 +185,34 @@ func TestPairCheckPublicationCrash(t *testing.T) {
 	check(err)
 	if !os.SameFile(original, current) || !bytes.Equal(cut, p.read(target)) {
 		t.Fatal("restart replaced or changed the published comparison")
+	}
+}
+
+func explainsPairReap(raw json.RawMessage) bool {
+	var explanation string
+	if json.Unmarshal(raw, &explanation) != nil {
+		return false
+	}
+	return strings.Contains(explanation, "examination lost its examiner") ||
+		strings.Contains(explanation, "examination lost its loop owner")
+}
+
+func TestPairCheckReapEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		want      bool
+	}{
+		{"missing", "", false},
+		{"malformed", `"examination lost its examiner`, false},
+		{"null", `null`, false},
+		{"array", `["examination lost its examiner"]`, false},
+		{"blank", `" \t "`, false},
+		{"unrelated", `"releasing examination claim"`, false},
+		{"examiner", `"in-progress examination lost its examiner"`, true},
+		{"owner", `"in-progress examination lost its loop owner"`, true},
+	} {
+		if got := explainsPairReap(json.RawMessage(tc.raw)); got != tc.want {
+			t.Errorf("%s: explainsPairReap(%q) = %t, want %t", tc.name, tc.raw, got, tc.want)
+		}
 	}
 }
