@@ -222,7 +222,7 @@ func runGoVet(root, base, head string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "go-vet: ok (%d modules)\n", len(vetTargets))
 		return 0
 	}
-	results := vetModulesParallelArgs(root, vetTargets, direct, args, env, 4)
+	results := vetModulesParallelArgs(root, vetTargets, direct, args, env, goVetWorkerLimit(len(vetTargets)))
 
 	failed := 0
 	for _, mod := range vetTargets {
@@ -484,10 +484,7 @@ func vetPackageArgsWithMains(root string, modules []string, dependents map[strin
 			ok    bool
 		}
 		scanned := make(map[string]scannedMod, len(toScan))
-		workers := 6
-		if workers > len(toScan) {
-			workers = len(toScan)
-		}
+		workers := min(6, runtime.GOMAXPROCS(0), len(toScan))
 		jobs := make(chan string, len(toScan))
 		for _, mod := range toScan {
 			jobs <- mod
@@ -910,7 +907,12 @@ func vetModulesParallel(root string, targets []string, direct map[string]map[str
 }
 
 // vetModulesParallelArgs vets each module with its entry in args, or ./... when it has none.
+func goVetWorkerLimit(count int) int {
+	return min(4, runtime.GOMAXPROCS(0), count)
+}
+
 func vetModulesParallelArgs(root string, targets []string, direct map[string]map[string]bool, args map[string][]string, env []string, maxWorkers int) map[string]vetModuleResult {
+	maxWorkers = min(maxWorkers, runtime.GOMAXPROCS(0), len(targets))
 	if maxWorkers < 1 {
 		maxWorkers = 1
 	}
@@ -954,7 +956,7 @@ func vetModulesParallelArgs(root string, targets []string, direct map[string]map
 			if len(vetArgs) == 0 {
 				vetArgs = []string{"./..."}
 			}
-			cmd := exec.Command("go", append([]string{"vet"}, vetArgs...)...)
+			cmd := exec.Command("go", append([]string{"vet", "-p=1"}, vetArgs...)...)
 			cmd.Dir = filepath.Join(root, filepath.FromSlash(mod))
 			cmd.Env = env
 			cmd.Stdout = &outBuf
@@ -1027,8 +1029,8 @@ func vetModulesWithWork(root string, modules, vetTargets []string, args map[stri
 			maxGoVer = goVer
 		}
 	}
-	vetArgs := make([]string, 0, len(vetTargets)+1)
-	vetArgs = append(vetArgs, "vet")
+	vetArgs := make([]string, 0, len(vetTargets)+2)
+	vetArgs = append(vetArgs, "vet", "-p=1")
 	for _, mod := range vetTargets {
 		mp := modPaths[mod]
 		if mp == "" {

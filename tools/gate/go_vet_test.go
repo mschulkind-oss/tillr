@@ -263,7 +263,7 @@ func TestVetModulesParallelRunsFirstModuleAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\nn=$(basename \"$PWD\")\necho \"start $n\" >> \"$VET_LOG\"\nsleep 0.2\necho \"end $n\" >> \"$VET_LOG\"\n"
+	script := "#!/bin/sh\n[ \"$1\" = vet ] && [ \"$2\" = -p=1 ] || exit 17\nn=$(basename \"$PWD\")\necho \"start $n\" >> \"$VET_LOG\"\nsleep 0.2\necho \"end $n\" >> \"$VET_LOG\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
