@@ -14,7 +14,9 @@ what a second invocation does to the first result.
 
 ## Run the example
 
-From the tillr repository root with the Go toolchain installed, run:
+Use a **Linux host or Linux VM** with the Go toolchain installed. Each end-to-end scenario
+runs `tillr drain loop`, which requires Linux to establish process ownership for recovery.
+This requirement applies even to `loop --check`. From the tillr repository root, run:
 
 ```sh
 (cd tools/tillr && go test ./scenario -run '^TestPairCheck' -count=1 -v)
@@ -28,10 +30,10 @@ registers it as both commands and the `complete-item` hook, and installs the
 `left` and then `right`. Each side (an **arm**) adds two integers and normally writes a
 **receipt**, a record of its inputs, result, run identity and synthetic cost.
 
-Look for `TestPairCheckNonGit`, `TestPairCheckInputPolicy` and
-`TestPairCheckPartialPublication`. On Linux, also check that `TestPairCheckPublicationCrash`
-runs. It uses `/proc` and abstract Unix sockets. Both publication tests need a filesystem
-that supports hard links.
+Look for `TestPairCheckNonGit`, `TestPairCheckInputPolicy`, `TestPairCheckPartialPublication`
+and `TestPairCheckPublicationCrash`. Both publication tests need a filesystem that supports
+hard links. The crash test also uses `/proc` and abstract Unix sockets. The same command
+runs `TestPairCheckReapEvidence`, a separate check of the recovery explanation.
 
 ## Build an independent check
 
