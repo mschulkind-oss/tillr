@@ -15,12 +15,14 @@ import (
 // RouteInput describes an item or subject being routed to Context DAG nodes.
 type RouteInput struct {
 	RepoRoot     string
+	CacheRoot    string // optional; defaults to RepoRoot
 	Seat         string
 	Title        string
 	Body         string
 	ExplicitTags []string
 	TouchedPaths []string
 	SourceDoc    string
+	StorePath    string
 }
 
 // PlannedNode is a Context DAG node selected for a seat by the topic router.

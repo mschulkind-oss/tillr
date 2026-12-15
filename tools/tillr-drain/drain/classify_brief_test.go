@@ -236,9 +236,42 @@ func TestSingleJobRequestWorkBriefContainsClassifyReport(t *testing.T) {
 	}
 }
 
+func TestClassifyBriefRoutesCachedTopicsFromWordsAndItemMetadata(t *testing.T) {
+	f, _ := generatedFixture(t)
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+	requestWords := []byte("Inspect docs/design/body.md before classifying.")
+	seedSeatTopicDigest(t, f.root, baseSHA, "cached body topic marker", contextdag.RouteInput{Body: string(requestWords)})
+	seedSeatTopicDigest(t, f.root, baseSHA, "cached source topic marker", contextdag.RouteInput{SourceDoc: "docs/design/source.md"})
+	seedSeatTopicDigest(t, f.root, baseSHA, "cached touched topic marker", contextdag.RouteInput{TouchedPaths: []string{"docs/design/touched.md"}})
+
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
+	values := briefValues{
+		{Placeholder: "ITEM_ID", Text: "item-context"}, {Placeholder: "TITLE", Text: "Context routing"},
+		{Placeholder: "TASK", Text: "fallback task"}, {Placeholder: "RUN_ID", Text: "run-context"},
+		{Placeholder: "BACKEND", Text: "fixture"}, {Placeholder: "BASE_SHA", Text: baseSHA},
+		{Placeholder: "TARGET", Text: f.root}, {Placeholder: "TARGET_KIND", Text: "trunk"},
+		{Placeholder: "DATE", Text: "2026-01-02"}, {Placeholder: "TIMEOUT_SECONDS", Text: "60"},
+	}
+	brief, err := stager.classifyBrief(StageSpec{
+		RunID: "run-context",
+		Node:  &WorkflowStage{ID: "classify", Seat: "classify", Access: "read", Prompt: "Classify delivery."},
+	}, stagedItem{
+		ItemID: "item-context", Title: "Context routing", DesignDoc: "docs/design/source.md",
+		AllowedPaths: []string{"docs/design/touched.md"},
+	}, values, requestWords, nil)
+	if err != nil {
+		t.Fatalf("classifyBrief: %v", err)
+	}
+	for _, marker := range []string{"cached body topic marker", "cached source topic marker", "cached touched topic marker"} {
+		if !strings.Contains(brief, marker) {
+			t.Fatalf("classify brief missing %q:\n%s", marker, brief)
+		}
+	}
+}
+
 func TestClassifyNoDecisionOutcome(t *testing.T) {
 	f, _ := generatedFixture(t)
-	section := contextdag.ClassifyContextSection(context.Background(), f.root, "deadbeef")
+	section := contextdag.ClassifyContextSection(context.Background(), contextdag.RouteInput{RepoRoot: f.root}, "deadbeef")
 	if !strings.Contains(section, contextdag.NoDecisionOutcome) {
 		t.Fatalf("classify context section lacks the no-decision bail-out:\n%s", section)
 	}

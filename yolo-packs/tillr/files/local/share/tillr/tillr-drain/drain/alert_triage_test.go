@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -626,6 +627,10 @@ func TestAlertTriageBriefIncludesEvidenceBundleContext(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	const topicMarker = "cached triage topic digest marker"
+	baseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	ep.VariablesJSON = `{"path":"docs/design/triage-context.md"}`
+	seedSeatTopicDigest(t, f.root, baseSHA, topicMarker, contextdag.RouteInput{Body: ep.VariablesJSON})
 	if err := l.stageTriageBrief(context.Background(), s, ep, "triage-ev", "run-ev-1", "pi-scout", 30000, l.cfg.Policy); err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +638,7 @@ func TestAlertTriageBriefIncludesEvidenceBundleContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"## Alert Evidence Bundle", "### Episode", ep.AlertID, "Recent events", "ops:open-defects", "repo:build-contract", "before any store or log CLI probing"} {
+	for _, want := range []string{"## Alert Evidence Bundle", "### Episode", ep.AlertID, "Recent events", "ops:open-defects", "repo:build-contract", "before any store or log CLI probing", topicMarker} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("triage brief missing %q", want)
 		}

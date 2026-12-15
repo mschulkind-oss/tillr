@@ -278,7 +278,16 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 	b.WriteString("\n## Scope and boundaries\n\nRead only: change no file in the target, create no commits, do not run tests or diagnose, do not search past sessions, and never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`, `.tillr/loop/`, or `.tillr/lanes/`) — all needed item context is already in this brief; inspect only repository source files. Write only the declared output file in the output directory above.\n\n")
 	b.WriteString("## Seats\n\nThis step runs on the `classify` seat (read-only).\n\n")
 	if s.Root != "" {
-		b.WriteString(contextdag.ClassifyContextSection(context.Background(), s.Root, v["BASE_SHA"]))
+		routeBody := v["TASK"]
+		if requestWords != nil {
+			routeBody = string(requestWords)
+		} else if ideaWords != nil {
+			routeBody = string(ideaWords)
+		}
+		b.WriteString(contextdag.ClassifyContextSection(context.Background(), contextdag.RouteInput{
+			RepoRoot: s.Root, Title: v["TITLE"], Body: routeBody, SourceDoc: recorded.DesignDoc,
+			TouchedPaths: recorded.AllowedPaths, StorePath: s.Store,
+		}, v["BASE_SHA"]))
 	}
 	b.WriteString("## Settled decisions\n\nNone.\n\n")
 	fmt.Fprintf(&b, "## Facts carried\n\n%s\n\n", strings.TrimSpace(facts))

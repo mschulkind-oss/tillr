@@ -1204,14 +1204,20 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 	if fcRoot == "" {
 		fcRoot = l.cfg.Root
 	}
+	cacheRoot := l.cfg.Root
+	if cacheRoot == "" {
+		cacheRoot = fcRoot
+	}
+	rulingsSnapshot, _ := contextdag.LoadOrBuildRulingsRoadmap(ctx, cacheRoot, cacheRoot, c.BaseSHA)
 	fcReport, _ := contextdag.BuildFactCheckReport(ctx, contextdag.FactCheckInput{
 		RepoRoot:       fcRoot,
-		CacheRoot:      l.cfg.Root,
+		CacheRoot:      cacheRoot,
 		BaseSHA:        c.BaseSHA,
 		HeadSHA:        c.HeadSHA,
 		ChangedPaths:   changed,
 		CandidateTexts: candidateTexts,
 		CandidateDiff:  candidateDiff,
+		RulingsRoadmap: rulingsSnapshot.Body,
 	})
 	fingerprint := postgatereview.FingerprintContext{
 		BaseSHA:       c.BaseSHA,
@@ -1225,6 +1231,22 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			RulingsRoadmap: fcReport.RulingsRoadmap,
 		},
 	}
+	// seatFacts appends the seat's linked design/topic digest to the fact-check preflight.
+	seatFactsMemo := make(map[string]string)
+	seatFacts := func(seat string) string {
+		if memo, ok := seatFactsMemo[seat]; ok {
+			return memo
+		}
+		digest := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
+			RepoRoot: cacheRoot, CacheRoot: cacheRoot, TouchedPaths: changed, StorePath: l.cfg.Store,
+		}, c.BaseSHA, c.BaseSHA).Rendered
+		facts := fcReport.Rendered
+		if strings.TrimSpace(digest) != "" {
+			facts += "\n## Linked context digests\n\n" + digest
+		}
+		seatFactsMemo[seat] = facts
+		return facts
+	}
 	var readers []postgatereview.Reader
 	if len(cls.Rulebooks) > 0 {
 		in := reviewcheck.ComplianceInput{
@@ -1232,7 +1254,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			HeadSHA:         c.HeadSHA,
 			Policies:        cls.Rulebooks,
 			VerdictPath:     postGateVerdictToken,
-			FactCheckReport: fcReport.Rendered,
+			FactCheckReport: seatFacts("compliance"),
 			RulingsRoadmap:  fcReport.RulingsRoadmap,
 		}
 		seen := map[string]bool{}
@@ -1265,11 +1287,15 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			BriefInput:         brief,
 			ProgramChanged:     cls.Landing.ProgramChanged,
 			ChangedPaths:       changed,
-			FactCheckReport:    fcReport.Rendered,
+			FactCheckReport:    seatFacts("review"),
 			RulingsRoadmap:     fcReport.RulingsRoadmap,
 			RequestWordsSuffix: reqSuffix,
 		}
 		readers = append(readers, postgatereview.LandingReader(in, fingerprint))
+	}
+	reviewFacts := fcReport.Rendered
+	if cls.Landing.Triggered || cls.PlanReadiness.Triggered || cls.DesignAudit.Triggered {
+		reviewFacts = seatFacts("review")
 	}
 	if cls.PlanReadiness.Triggered {
 		for _, p := range cls.PlanReadiness.Files {
@@ -1278,7 +1304,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			readers = append(readers, postgatereview.PlanReader(reviewcheck.PlanInput{
 				PlanPath: p, PlanText: after[p], TopicPath: topic, TopicText: topicText,
 				OpenQuestions: openQuestionIDs(topicText), VerdictPath: postGateVerdictToken,
-				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
+				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap,
 			}, fingerprint))
 		}
 	}
@@ -1286,7 +1312,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 		for _, p := range cls.DesignAudit.Files {
 			in := reviewcheck.AuditInput{
 				DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken,
-				FactCheckReport: fcReport.Rendered, RulingsRoadmap: fcReport.RulingsRoadmap,
+				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap,
 			}
 			readers = append(readers, postgatereview.AuditReader(in, fingerprint))
 		}

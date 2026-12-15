@@ -17,47 +17,11 @@ const (
 	evidenceMaxRuns   = 10
 )
 
-// ClassifyLeafIDs lists the deterministic leaves injected into classify briefs, in order.
-func ClassifyLeafIDs() []string {
-	return []string{LeafBuildContract, LeafTreeAndPackages, LeafDocsIndex, LeafIntakeRules}
-}
-
-// BuildLeafBundle builds the named deterministic leaves and packs them into the seat's byte budget.
-// A leaf that fails to build is skipped with a warning; the bundle never fails the seat.
-func BuildLeafBundle(ctx context.Context, seat string, leafIDs []string, opts LeafOptions, cfg Config) Bundle {
-	var entries []BundleEntry
-	var warnings []string
-	for i, id := range leafIDs {
-		if cfg.IsNodeDisabled(seat, id) {
-			continue
-		}
-		snap, err := BuildDeterministicLeaf(ctx, id, opts)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("skipped node %s: %v", id, err))
-			continue
-		}
-		entries = append(entries, BundleEntry{
-			NodeID:   id,
-			Priority: len(leafIDs) - i,
-			Required: true,
-			Content:  snap.Body,
-			BaseSHA:  snap.BaseSHA,
-		})
-	}
-	b := AssembleBundle(seat, cfg, entries)
-	b.Warnings = append(b.Warnings, warnings...)
-	return b
-}
-
 // ClassifyContextSection renders the "Precomputed context" brief section for the classify seat,
 // including tool-free single-shot guidance and the explicit "no-decision" bail-out.
 // It returns "" when no context could be built.
-func ClassifyContextSection(ctx context.Context, repoRoot, baseSHA string) string {
-	cfg, err := LoadConfig(repoRoot)
-	if err != nil {
-		cfg = DefaultConfig()
-	}
-	b := BuildLeafBundle(ctx, "classify", ClassifyLeafIDs(), LeafOptions{RepoRoot: repoRoot, BaseSHA: baseSHA}, cfg)
+func ClassifyContextSection(ctx context.Context, input RouteInput, baseSHA string) string {
+	b := SeatBundle(ctx, "classify", input, baseSHA, baseSHA)
 	if strings.TrimSpace(b.Rendered) == "" {
 		return ""
 	}
@@ -83,8 +47,8 @@ type AlertEvidenceInput struct {
 	EpisodeMetadata string
 }
 
-// BuildAlertEvidenceBundle renders the deterministic Alert Evidence Bundle for a triage seat:
-// the episode row, a recent runs/events excerpt, ops:open-defects, and repo:build-contract.
+// BuildAlertEvidenceBundle renders the Alert Evidence Bundle for a triage seat: the episode row,
+// a recent runs/events excerpt, and the seat bundle served through the context cache.
 // Missing tables or an absent store degrade to omitted sections; it never fails.
 func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string {
 	var b strings.Builder
@@ -94,13 +58,9 @@ func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string
 		b.WriteString("### Episode\n\n" + strings.TrimSpace(in.EpisodeMetadata) + "\n\n")
 	}
 	b.WriteString(alertStoreExcerpt(ctx, in))
-	opts := LeafOptions{RepoRoot: in.RepoRoot, BaseSHA: in.BaseSHA, StorePath: in.StorePath}
-	for _, id := range []string{LeafOpenDefects, LeafBuildContract} {
-		snap, err := BuildDeterministicLeaf(ctx, id, opts)
-		if err != nil || strings.TrimSpace(snap.Body) == "" {
-			continue
-		}
-		b.WriteString(strings.TrimRight(formatBundleSection(BundleEntry{NodeID: id, Content: snap.Body, BaseSHA: snap.BaseSHA}), "\n") + "\n\n")
+	evidence := SeatBundle(ctx, "triage", RouteInput{RepoRoot: in.RepoRoot, Body: in.EpisodeMetadata, StorePath: in.StorePath}, in.BaseSHA, in.BaseSHA)
+	if strings.TrimSpace(evidence.Rendered) != "" {
+		b.WriteString(evidence.Rendered + "\n")
 	}
 	return b.String()
 }

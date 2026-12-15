@@ -7,11 +7,29 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestPostGateReadersInjectFactCheckAndRulingsRoadmap(t *testing.T) {
+func seedSeatTopicDigest(t *testing.T, repoRoot, baseSHA, marker string, route contextdag.RouteInput) {
+	t.Helper()
+	route.RepoRoot = repoRoot
+	for _, node := range contextdag.PlanNodes(route, contextdag.DefaultConfig()) {
+		if node.NodeID != "topic-overview" || node.ParamsHash == "" {
+			continue
+		}
+		if _, err := contextdag.NewStore(repoRoot).Put(contextdag.Snapshot{
+			NodeID: node.NodeID, ParamsHash: node.ParamsHash, BaseSHA: baseSHA, Body: marker,
+		}); err != nil {
+			t.Fatalf("seed topic digest: %v", err)
+		}
+		return
+	}
+	t.Fatalf("route did not select a topic digest: %+v", route)
+}
+
+func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-pc6-review")
 
@@ -30,11 +48,13 @@ func TestPostGateReadersInjectFactCheckAndRulingsRoadmap(t *testing.T) {
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "base docs")
 	baseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	candidateRoot := filepath.Join(t.TempDir(), "candidate")
+	runGit(t, f.root, "worktree", "add", "--detach", candidateRoot, baseSHA)
 
-	writeForkFile(t, filepath.Join(f.root, "docs", "design", "x-plan.md"), "# Plan X\n\n### Task 1\n\nSee `docs/reference/operating-rulings.md`.\n")
-	runGit(t, f.root, "add", ".")
-	runGit(t, f.root, "commit", "-qm", "candidate change")
-	headSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(candidateRoot, "docs", "design", "x-plan.md"), "# Plan X\n\n### Task 1\n\nSee `docs/reference/operating-rulings.md`.\n")
+	runGit(t, candidateRoot, "add", ".")
+	runGit(t, candidateRoot, "commit", "-qm", "candidate change")
+	headSHA := runGit(t, candidateRoot, "rev-parse", "HEAD")
 
 	cls := reviewrules.Classification{
 		Rulebooks: []reviewrules.RulebookMatch{{
@@ -45,6 +65,10 @@ func TestPostGateReadersInjectFactCheckAndRulingsRoadmap(t *testing.T) {
 		PlanReadiness: reviewrules.Trigger{Triggered: true, Files: []string{"docs/design/x-plan.md"}},
 		DesignAudit:   reviewrules.Trigger{Triggered: true, Files: []string{"docs/design/x.md"}},
 	}
+	const topicMarker = "cached review topic digest marker"
+	seedSeatTopicDigest(t, f.root, baseSHA, topicMarker, contextdag.RouteInput{
+		TouchedPaths: []string{"docs/design/x-plan.md"},
+	})
 	cand := reviewrules.Candidate{
 		HeadSHA: headSHA,
 		Files: []reviewrules.FileChange{
@@ -55,7 +79,7 @@ func TestPostGateReadersInjectFactCheckAndRulingsRoadmap(t *testing.T) {
 
 	readers, err := l.postGateReaders(ctx, Candidate{
 		ItemID:   "item-pc6-review",
-		Worktree: f.root,
+		Worktree: candidateRoot,
 		BaseSHA:  baseSHA,
 		HeadSHA:  headSHA,
 	}, cls, cand)
@@ -66,11 +90,22 @@ func TestPostGateReadersInjectFactCheckAndRulingsRoadmap(t *testing.T) {
 		t.Fatalf("readers count = %d, want 4", len(readers))
 	}
 	for _, r := range readers {
-		for _, want := range []string{"## Fact-Check Preflight", "Paths checked:", "## Rulings & Roadmap Digest", "Ruling One", "Priority"} {
+		for _, want := range []string{"## Fact-Check Preflight", "Paths checked:", "## Rulings & Roadmap Digest", "Ruling One", "Priority", topicMarker} {
 			if !strings.Contains(r.Brief, want) {
 				t.Fatalf("reader %s brief missing %q:\n%s", r.Name, want, r.Brief)
 			}
 		}
+	}
+	if _, err := os.Stat(filepath.Join(candidateRoot, contextdag.DefaultCacheDir)); !os.IsNotExist(err) {
+		t.Fatalf("post-gate context dirtied candidate worktree cache: %v", err)
+	}
+	if snap, found, err := contextdag.NewStore(f.root).Get(contextdag.LeafRulingsRoadmap, ""); err != nil || !found {
+		t.Fatalf("trunk rulings snapshot missing: found=%v err=%v", found, err)
+	} else if snap.BaseSHA != baseSHA {
+		t.Fatalf("trunk rulings snapshot BaseSHA = %q, want trunk base %q (candidate %q)", snap.BaseSHA, baseSHA, headSHA)
+	}
+	if dirty := strings.TrimSpace(runGit(t, candidateRoot, "status", "--porcelain")); dirty != "" {
+		t.Fatalf("candidate worktree is dirty:\n%s", dirty)
 	}
 }
 
