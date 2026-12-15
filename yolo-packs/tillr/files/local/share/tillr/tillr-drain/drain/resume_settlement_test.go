@@ -3,13 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -85,10 +85,21 @@ func continuationDispatchFixture(t *testing.T, command string, orphaned bool) (r
 
 func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orphaned, keepWorkflow bool) (refusalLoopFixture, *Loop, *continuationSteps, Decision) {
 	t.Helper()
+	f, l, steps := continuationSetup(t, continuationRunBin(t))
+	plan, ok := continuationPlan(mustPlan(t, l))
+	if !ok || plan.decision.RunRequest == nil {
+		t.Fatalf("missing continuation dispatch for item-a: %+v", plan.decision)
+	}
+	d := dispatchContinuation(context.Background(), t, f, l, steps, plan, command, orphaned, keepWorkflow)
+	return f, l, steps, d
+}
+
+func continuationSetup(t *testing.T, runner string) (refusalLoopFixture, *Loop, *continuationSteps) {
+	t.Helper()
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
 	steps := &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}
-	useContinuationProcess(steps, continuationRunBin(t))
+	useContinuationProcess(steps, runner)
 	steps.process.Root = f.root
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -102,7 +113,21 @@ func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orpha
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
 	writeForkFile(t, filepath.Join(dir, BriefFile), "continue this attempt\n")
 	writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
-	plan := mustPlan(t, l)[0]
+	return f, l, steps
+}
+
+func continuationPlan(plans []plannedApplication) (plannedApplication, bool) {
+	for _, p := range plans {
+		if p.decision.ItemID == "item-a" {
+			return p, true
+		}
+	}
+	return plannedApplication{}, false
+}
+
+func dispatchContinuation(ctx context.Context, t *testing.T, f refusalLoopFixture, l *Loop, steps *continuationSteps, plan plannedApplication, command string, orphaned, keepWorkflow bool) Decision {
+	t.Helper()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	if !keepWorkflow {
 		plan.decision.Workflow = nil
 	}
@@ -114,11 +139,11 @@ func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orpha
 	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
 	plan.decision.RunRequest.Command = []string{continuationShell(t), "-c", command}
-	ok, _, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now())
+	ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("dispatch: %v / %v", ok, err)
 	}
-	if _, _, err := steps.Run(context.Background(), *plan.decision.RunRequest); err != nil {
+	if _, _, err := steps.Run(ctx, *plan.decision.RunRequest); err != nil {
 		t.Fatal(err)
 	}
 	if orphaned {
@@ -126,7 +151,7 @@ func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orpha
 			return appendEffect(tx, loopOrphanedKind, plan.decision.RunRequest.RunID, struct{}{}, steps.at)
 		})
 	}
-	return f, l, steps, plan.decision
+	return plan.decision
 }
 
 func settleContinuation(t *testing.T, l *Loop, result *LoopResult) {
@@ -345,134 +370,50 @@ func TestResumeReceiptPublisher(t *testing.T) {
 	}
 	p := pendingTerminalFixture{f: f, runID: os.Getenv("TILLR_TEST_RECEIPT_RUN")}
 	l := p.recoveryLandingLoop(t, os.Getenv("TILLR_TEST_RECEIPT_TOOLS"))
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
 	claim, err := l.claimCandidateLand(ctx, "item-a", p.runID, l.cfg.Now())
 	if err != nil || !claim.claimed {
 		t.Fatalf("land claim: %v / %v", claim.claimed, err)
 	}
+	owner, err := presence.CurrentOwner()
+	w := readContinuationWork(t, f)
+	if err != nil || owner == nil || w == nil || claim.work == nil ||
+		claim.work.Candidate == nil || claim.work.Candidate.RunID != p.runID {
+		t.Fatalf("publisher claim: owner=%+v work=%+v err=%v", owner, w, err)
+	}
+	if claim.decision.Workflow != nil {
+		if !w.Examining || w.Owner == nil || *w.Owner != *owner {
+			t.Fatalf("workflow publisher: examining=%t owner=%+v, want %+v", w.Examining, w.Owner, owner)
+		}
+	} else if w.Examiner == nil || *w.Examiner != *owner {
+		t.Fatalf("publisher examiner=%+v, want %+v", w.Examiner, owner)
+	}
+	if state, id, expiry := laneRow(t, f, "lane-1"); state != run.LaneStateLeased || id != p.runID || expiry != "" {
+		t.Fatalf("publisher lease: %s/%s/%s", state, id, expiry)
+	}
 	if out, err := l.cfg.Steps.Land(ctx, *claim.work.Candidate); err != nil || out.Result != LandLanded {
 		t.Fatalf("land: %+v / %v", out, err)
 	}
+	fmt.Printf("%s%d\n", receiptPublisherPrefix, os.Getpid())
 }
 
 func TestResumeRestartAfterLandingReceipt(t *testing.T) {
-	ctx := context.Background()
 	tools := buildRecoveryLandingTools(t)
-	const commit = "echo candidate > candidate.txt; git add candidate.txt; git commit -qm candidate"
-	for _, tc := range []struct {
-		name, command string
-		history       []string
-	}{
-		{"ordinary", commit, []string{candidateReadyKind, candidateGatedKind}},
-		{"resume", `[ "$TILLR_SESSION_MODE" = resume ] || kill -TERM $$; ` + commit, []string{examinationDoneKind, run.ResumeKind, candidateReadyKind, candidateGatedKind}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, tc.command, false, false)
-			id := d.RunRequest.RunID
-			if tc.name == "resume" {
-				settleContinuation(t, l, &LoopResult{})
-				if w := readContinuationWork(t, f); !w.Done || steps.gates != 0 || steps.lands != 0 {
-					t.Fatalf("first segment not examined without judgment: %+v", w)
-				}
-				steps.at = steps.at.Add(time.Second)
-				cfg := ResumeConfig{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Steps: steps, Now: func() time.Time { return steps.at }}
-				resumed, err := Resume(ctx, cfg, ResumeSpec{RunID: id, Request: d.RunRequest})
-				if err != nil || !resumed.Run.Resumed || resumed.Run.RunID != id {
-					t.Fatalf("resume: %+v / %v", resumed, err)
-				}
+	runner := continuationRunBin(t)
+	for _, name := range []string{"ordinary", "resume"} {
+		t.Run(name, func(t *testing.T) {
+			got := replayReceipt(t, tools, runner, name)
+			if got.Outcome != "pass" {
+				t.Fatalf("%s: %s at turn %d: %s", name, got.Outcome, got.Turn, got.Code)
 			}
-			// Schedule gate and land separately, with no background coordinator.
-			p := pendingTerminalFixture{f: f, runID: id}
-			l = p.recoveryLandingLoop(t, tools)
-			l.gateLand.Gate.Active = true
-			l.gateLand.Land.Active = true
-			var result LoopResult
-			settleContinuation(t, l, &result)
-			l.scanAndGate(ctx, &result)
-			l.examinations.Wait()
-			if stop, err := l.drainCompletions(ctx, &result); stop != "" || err != nil {
-				t.Fatalf("gate: %s / %v", stop, err)
+			want := 11
+			if name == "resume" {
+				want = 14
 			}
-			var history []string
-			for _, e := range eventsAfter(t, f.storePath, 0) {
-				if e.object == id {
-					switch e.kind {
-					case examinationDoneKind, run.ResumeKind, candidateReadyKind, candidateGatedKind:
-						history = append(history, e.kind)
-					}
-				}
+			if len(got.Turns) != want {
+				t.Fatalf("%s: got %d turns, want %d", name, len(got.Turns), want)
 			}
-			if !slices.Equal(history, tc.history) {
-				t.Fatalf("run %s: got %v, want %v", id, history, tc.history)
-			}
-			cmd := exec.Command(os.Args[0], "-test.run=^TestResumeReceiptPublisher$")
-			cmd.Env = append(os.Environ(),
-				"TILLR_DRAIN_SKIP_EAGER_BINS=1",
-				"TILLR_TEST_RECEIPT_ROOT="+f.root,
-				"TILLR_TEST_RECEIPT_STORE="+f.storePath,
-				"TILLR_TEST_RECEIPT_LANES="+f.laneRoot,
-				"TILLR_TEST_RECEIPT_RUN="+id,
-				"TILLR_TEST_RECEIPT_TOOLS="+tools)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("publish: %v / %s", err, out)
-			}
-			if w := readContinuationWork(t, f); w.Examiner == nil || w.Examiner.PID != cmd.Process.Pid {
-				t.Fatalf("examiner=%+v, want publisher %d", w.Examiner, cmd.Process.Pid)
-			}
-			if state, owner, expiry := laneRow(t, f, d.LaneID); state != run.LaneStateLeased || owner != id || expiry != "" {
-				t.Fatalf("claim: %s/%s/%s", state, owner, expiry)
-			}
-
-			l = p.recoveryLandingLoop(t, tools)
-			l.cfg.Steps = receiptRestartSteps{Steps: l.cfg.Steps, p: p, t: t}
-			if reaped, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); err != nil || !reaped {
-				t.Fatalf("reap: %v / %v", reaped, err)
-			}
-			if w := readContinuationWork(t, f); w.Done || w.Examiner != nil || !isCandidateLandEligible(w, id) {
-				t.Fatalf("not pending after reap: %+v", w)
-			}
-			if causes := laneReleases(t, f, id); len(causes) == 0 || causes[len(causes)-1] != laneReleaseReap {
-				t.Fatalf("lane releases: %v", causes)
-			}
-			tip := runGit(t, f.root, "rev-parse", TrunkRef)
-			check := func(want string, n int) {
-				t.Helper()
-				var state, after string
-				var verdicts, receipts, publications int
-				fixtureRead(t, f, func(r *store.Reader) error {
-					return r.QueryRow(`SELECT i.state, l.trunk_after,
-						(SELECT COUNT(*) FROM events WHERE kind='item.verdict'),
-						(SELECT COUNT(*) FROM landings),
-						(SELECT COUNT(*) FROM events WHERE kind='land.landing')
-						FROM landings l JOIN items i ON i.item_id=l.item_id
-						WHERE l.run_id=? AND l.item_id=? AND l.result='landed'`, id, d.ItemID).Scan(&state, &after, &verdicts, &receipts, &publications)
-				})
-				if state != want || verdicts != n || receipts != 1 || publications != 1 {
-					t.Fatalf("state=%s verdicts=%d receipts=%d publications=%d want %s/%d/1/1", state, verdicts, receipts, publications, want, n)
-				}
-				if after != tip || runGit(t, f.root, "rev-parse", TrunkRef) != tip {
-					t.Fatalf("receipt and trunk must still name %s", tip)
-				}
-				if state, owner := readLaneLease(t, f, d.LaneID); state != run.LaneStateIdle || owner != "" {
-					t.Fatalf("lane: %s/%s", state, owner)
-				}
-			}
-			reconcile := func() {
-				t.Helper()
-				if err := l.reconcileLandedItems(ctx, l.cfg.Now()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			check(StateInQueue, 0)
-			reconcile()
-			check(StateInQueue, 0)
-			l.scanAndLand(ctx, &result)
-			if stop, err := l.drainCompletions(ctx, &result); stop != "" || err != nil || result.Landed != 1 {
-				t.Fatalf("replacement: %s / %v / %+v", stop, err, result)
-			}
-			check(StateLanded, 1)
-			reconcile()
-			check(StateLanded, 1)
 		})
 	}
 }

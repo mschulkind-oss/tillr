@@ -27,7 +27,13 @@ type recoveryLandingSteps struct {
 }
 
 func (s *recoveryLandingSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
-	tree := runGit(s.t, c.Worktree, "rev-parse", c.HeadSHA+"^{tree}")
+	cmd := exec.CommandContext(ctx, "git", "-C", c.Worktree, "rev-parse", "--verify", c.HeadSHA+"^{tree}")
+	cmd.Env = clearGitRepoEnv(os.Environ())
+	out, err := cmd.Output()
+	if err != nil {
+		return GateOutcome{}, fmt.Errorf("gate tree for %s: %w", c.HeadSHA, err)
+	}
+	tree := strings.TrimSpace(string(out))
 	payload := map[string]any{"verdict_id": "fixture-verdict", "plan_id": "fixture-plan", "registry_digest": "sha256:fixture", "base_sha": c.BaseSHA, "tree_sha": tree, "result": "pass", "checks": []any{}}
 	raw, err := json.Marshal(payload)
 	if err != nil {
