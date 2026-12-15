@@ -209,6 +209,25 @@ func TestSeedRetirementDocumented(t *testing.T) {
 	}
 }
 
+func TestTillrDesignsSkillDiet(t *testing.T) {
+	root := repoRootForTest(t)
+	path := root + "/yolo-packs/tillr/skills/tillr-designs/SKILL.md"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read tillr-designs skill: %v", err)
+	}
+	const byteCeiling = 12 * 1024
+	if len(body) > byteCeiling {
+		t.Fatalf("tillr-designs skill is %d bytes; diet ceiling is %d bytes", len(body), byteCeiling)
+	}
+	text := string(body)
+	for _, required := range []string{"design-status.md", "`item` (`apply`", "`judge`", "Never read or write `state.db` with SQL"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("trimmed tillr-designs skill lost required guidance %q", required)
+		}
+	}
+}
+
 func TestWorkflowJudgeDocumented(t *testing.T) {
 	root := repoRootForTest(t)
 	if _, err := CheckWorkflowJudgeDocumented(root); err != nil {
