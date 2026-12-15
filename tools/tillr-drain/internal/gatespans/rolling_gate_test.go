@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -197,8 +196,8 @@ func TestJudgeHeavyBoundsConcurrencyUnderRapidHEADAdvances(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	activeDir := filepath.Join(stateDir, "active")
-	if err := os.MkdirAll(activeDir, 0o755); err != nil {
+	pidsDir := filepath.Join(stateDir, "pids")
+	if err := os.MkdirAll(pidsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	overlapFile := filepath.Join(stateDir, "overlap")
@@ -216,17 +215,30 @@ func TestJudgeHeavyBoundsConcurrencyUnderRapidHEADAdvances(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Supersession can kill a gate between publishing its PID and installing
+	// a cleanup trap. Leave the PID files behind on purpose: only a live gate
+	// or child at the next gate's entry constitutes overlap.
+	newest := worktrees[len(worktrees)-1]
 	gateBin := writeFakeRollingGate(t, stateDir, fmt.Sprintf(`
-if [ "$(ls -A %q 2>/dev/null | wc -l)" -gt 0 ]; then
-  echo "overlap:$$" >> %q
+set -eu
+state=%q
+for marker in "$state"/pids/*; do
+  [ -f "$marker" ] || continue
+  pid=${marker##*/}
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "overlap:$$ prior:$pid" >> "$state/overlap"
+  fi
+done
+if [ "${PWD##*/}" != %q ]; then
+  sleep 60 &
+  : > "$state/pids/$$"
+  : > "$state/pids/$!"
+  : > "$state/${PWD##*/}.ready"
+  wait
+  exit 1
 fi
-marker=%q/"$$"
-touch "$marker"
-trap 'rm -f "$marker"; exit 143' TERM INT
-sleep 0.15
-rm -f "$marker"
 printf '%%s\n' '%s'
-`, activeDir, overlapFile, activeDir, string(verdictJSON)))
+`, stateDir, filepath.Base(newest), string(verdictJSON)))
 
 	cfg := HeavyJudgeConfig{
 		LaneRoot:    laneRoot,
@@ -234,40 +246,45 @@ printf '%%s\n' '%s'
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	unownedCtx := context.WithValue(ctx, HeavyUnownedKey{}, true)
 
 	var wg sync.WaitGroup
-	var passed atomic.Int32
-	var superseded atomic.Int32
-	for _, wt := range worktrees {
+	defer wg.Wait()
+	defer cancel()
+	for _, wt := range worktrees[:len(worktrees)-1] {
+		done := make(chan struct{})
 		wg.Add(1)
-		go func(dir string) {
+		go func() {
 			defer wg.Done()
-			checks, err := JudgeHeavy(unownedCtx, cfg, dir, "unit")
-			if err != nil {
-				if heavyrun.IsHeavySuperseded(err) {
-					superseded.Add(1)
-					return
-				}
-				t.Errorf("unexpected error for %s: %v", dir, err)
-				return
+			defer close(done)
+			_, err := JudgeHeavy(unownedCtx, cfg, wt, "unit")
+			if !heavyrun.IsHeavySuperseded(err) {
+				t.Errorf("JudgeHeavy(%s) error = %v, want superseded", wt, err)
 			}
-			if len(checks) == 1 && checks[0].Result == "pass" {
-				passed.Add(1)
+		}()
+		// Advance HEAD as soon as this gate and its child can be observed.
+		ready := filepath.Join(stateDir, filepath.Base(wt)+".ready")
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
 			}
-		}(wt)
-		time.Sleep(25 * time.Millisecond)
+			select {
+			case <-done:
+				t.Fatalf("gate for %s exited before supersession", wt)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
 	}
-	wg.Wait()
+	checks, err := JudgeHeavy(unownedCtx, cfg, newest, "unit")
+	if err != nil || len(checks) != 1 || checks[0].Result != "pass" {
+		t.Errorf("JudgeHeavy(%s) = %+v, %v, want one passing check", newest, checks, err)
+	}
 
-	if overlap, err := os.ReadFile(overlapFile); err == nil && len(overlap) > 0 {
-		t.Fatalf("concurrent rolling check overlap detected:\n%s", string(overlap))
-	}
-	if passed.Load() == 0 {
-		t.Fatalf("expected at least the newest rolling check to pass (passed=%d superseded=%d)", passed.Load(), superseded.Load())
-	}
-	if superseded.Load() == 0 {
-		t.Fatalf("expected earlier rolling checks to be superseded (passed=%d superseded=%d)", passed.Load(), superseded.Load())
+	if overlap, err := os.ReadFile(overlapFile); err == nil {
+		t.Fatalf("concurrent rolling check overlap detected:\n%s", overlap)
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }
