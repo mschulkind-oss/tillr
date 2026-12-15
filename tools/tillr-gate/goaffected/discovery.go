@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
@@ -792,16 +791,11 @@ func loadTillrGraphForModules(resolvedRoot string, allModules, listModules []str
 		objs []GoListPackage
 	}
 	results := make([]listResult, len(listModules))
-	var wg sync.WaitGroup
-	for i, mod := range listModules {
-		wg.Add(1)
-		go func(idx int, m string) {
-			defer wg.Done()
-			ok, objs := listModulePackages(resolvedRoot, m, env, includeDeps)
-			results[idx] = listResult{mod: m, ok: ok, objs: objs}
-		}(i, mod)
-	}
-	wg.Wait()
+	runAffectedJobs(len(listModules), func(i int) {
+		mod := listModules[i]
+		ok, objs := listModulePackages(resolvedRoot, mod, env, includeDeps)
+		results[i] = listResult{mod: mod, ok: ok, objs: objs}
+	})
 
 	failedModules := make(map[string]bool)
 	pkgInfo := make(map[string]PkgInfo)

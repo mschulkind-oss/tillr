@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -18,12 +19,16 @@ func buildPackages(module string, pkgs []string, scratch string, runCmd goComman
 }
 
 func buildPackagesWithMains(module string, pkgs []string, mainDirs map[string]string, scratch string, runCmd goCommandFunc) (int, string, error) {
+	return buildPackagesWithTool(module, pkgs, mainDirs, scratch, runCmd, stableToolexecPath)
+}
+
+func buildPackagesWithTool(module string, pkgs []string, mainDirs map[string]string, scratch string, runCmd goCommandFunc, toolPath func() (string, error)) (int, string, error) {
 	if runCmd == nil {
 		runCmd = defaultGoCommand
 	}
 	env := buildEnvFrom(os.Environ())
 
-	toolexecPath, err := stableToolexecPath()
+	toolexecPath, err := toolPath()
 	if err != nil {
 		return 0, "", err
 	}
@@ -116,6 +121,10 @@ func sourceCycleModule(targets []string, revDeps map[string][]string, scheduled 
 // go.work.sum change, widens to the whole module (or every module for go.work files).
 // Whole-tree compilation is the separate `go-build-tree` check.
 func runGoBuildChange(root, base, head, scratch string, runCmd goCommandFunc, stdout, stderr io.Writer) int {
+	return runGoBuildChangeWithTool(root, base, head, scratch, runCmd, stableToolexecPath, stdout, stderr)
+}
+
+func runGoBuildChangeWithTool(root, base, head, scratch string, runCmd goCommandFunc, toolPath func() (string, error), stdout, stderr io.Writer) int {
 	if err := validateBaseHead(root, base, head); err != nil {
 		fmt.Fprintf(stderr, "go-build: %v\n", err)
 		return 4
@@ -189,10 +198,7 @@ func runGoBuildChange(root, base, head, scratch string, runCmd goCommandFunc, st
 		doneCh := make(chan modDone, len(buildTargets))
 		scheduled := make(map[string]bool, len(buildTargets))
 		inFlight := 0
-		maxWorkers := 4
-		if len(buildTargets) < maxWorkers {
-			maxWorkers = len(buildTargets)
-		}
+		maxWorkers := min(4, runtime.GOMAXPROCS(0), len(buildTargets))
 		launch := func(m string) {
 			scheduled[m] = true
 			inFlight++
@@ -201,7 +207,7 @@ func runGoBuildChange(root, base, head, scratch string, runCmd goCommandFunc, st
 				if len(pkgs) == 0 {
 					pkgs = []string{"./..."}
 				}
-				code, out, err := buildPackagesWithMains(filepath.Join(root, filepath.FromSlash(mod)), pkgs, mainDirs[mod], scratch, runCmd)
+				code, out, err := buildPackagesWithTool(filepath.Join(root, filepath.FromSlash(mod)), pkgs, mainDirs[mod], scratch, runCmd, toolPath)
 				doneCh <- modDone{mod: mod, res: modResult{code: code, out: out, err: err}}
 			}(m)
 		}

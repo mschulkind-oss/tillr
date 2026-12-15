@@ -1343,39 +1343,22 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			if bdErr == nil {
 				defer shardedBinCleanup()
 			}
-			compileWorkers := len(shardedTargets)
-			if compileWorkers > 16 {
-				compileWorkers = 16
-			}
-			compileCh := make(chan int, len(shardedTargets))
-			for idx := range shardedTargets {
-				compileCh <- idx
-			}
-			close(compileCh)
 			var compileMu sync.Mutex
-			var compileWG sync.WaitGroup
-			for w := 0; w < compileWorkers; w++ {
-				compileWG.Add(1)
-				go func() {
-					defer compileWG.Done()
-					for idx := range compileCh {
-						tgt := shardedTargets[idx]
-						if bdErr != nil {
-							compileMu.Lock()
-							compiledMap[tgt.ip] = compiledPkg{err: bdErr}
-							compileMu.Unlock()
-							continue
-						}
-						binPath := filepath.Join(binDir, fmt.Sprintf("pkg-%d.test", idx))
-						modDir := filepath.Join(resolvedRoot, filepath.FromSlash(tgt.module))
-						dig, cerr := compileGoAffectedTestBinary(modDir, tgt.ip, binPath, baseEnvMap)
-						compileMu.Lock()
-						compiledMap[tgt.ip] = compiledPkg{binary: binPath, digest: dig, err: cerr}
-						compileMu.Unlock()
-					}
-				}()
-			}
-			compileWG.Wait()
+			runAffectedJobs(len(shardedTargets), func(idx int) {
+				tgt := shardedTargets[idx]
+				if bdErr != nil {
+					compileMu.Lock()
+					compiledMap[tgt.ip] = compiledPkg{err: bdErr}
+					compileMu.Unlock()
+					return
+				}
+				binPath := filepath.Join(binDir, fmt.Sprintf("pkg-%d.test", idx))
+				modDir := filepath.Join(resolvedRoot, filepath.FromSlash(tgt.module))
+				dig, cerr := compileGoAffectedTestBinary(modDir, tgt.ip, binPath, baseEnvMap)
+				compileMu.Lock()
+				compiledMap[tgt.ip] = compiledPkg{binary: binPath, digest: dig, err: cerr}
+				compileMu.Unlock()
+			})
 
 			for i := range invocations {
 				if len(invocations[i].items) != 1 {
@@ -1704,31 +1687,11 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	results := make([]invResult, len(invocations))
-	if len(invocations) > 0 {
-		workers := len(invocations)
-		if workers > 16 {
-			workers = 16
-		}
-		jobs := make(chan int, len(invocations))
-		for i := range invocations {
-			jobs <- i
-		}
-		close(jobs)
-
-		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for idx := range jobs {
-					results[idx] = runOne(invocations[idx])
-					releasePkgLinkCache(invocations[idx])
-					flushInvocation(invocations[idx], results[idx])
-				}
-			}()
-		}
-		wg.Wait()
-	}
+	runAffectedJobs(len(invocations), func(idx int) {
+		results[idx] = runOne(invocations[idx])
+		releasePkgLinkCache(invocations[idx])
+		flushInvocation(invocations[idx], results[idx])
+	})
 
 	var outputs []string
 	pkgShards := make(map[string][]PackageTestResult)

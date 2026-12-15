@@ -445,6 +445,18 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 			}(i, checks[i])
 		}
 		if !startedAny && doneCount < n {
+			if active == 0 {
+				// No worker can complete a dependency or signal the condition.
+				for i := 0; i < n; i++ {
+					if !completed[i] {
+						outcomes[i] = notRunCheck(checks[i].CheckID, ResultError, options.measureLanding)
+						errs[i] = fmt.Errorf("check %q cannot be scheduled: unresolved dependencies with no active checks", checks[i].CheckID)
+						completed[i] = true
+						doneCount++
+					}
+				}
+				break
+			}
 			cond.Wait()
 		}
 	}
