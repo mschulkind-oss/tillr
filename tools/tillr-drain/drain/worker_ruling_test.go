@@ -499,6 +499,76 @@ func planAcrossOwnerHold(t *testing.T, f refusalLoopFixture, l *Loop, onlyItem s
 	return p
 }
 
+type ownerAuxiliaryReviewFixture struct {
+	f                  refusalLoopFixture
+	l                  *Loop
+	steps              *plannerFlawSteps
+	result             LoopResult
+	completion         runCompletion
+	base, itemID, head string
+	writer             ownerAuxiliaryRun
+	conflict           item.Conflict
+}
+
+type ownerAuxiliaryRun struct{ RunID, LaneID string }
+
+// ownerAuxiliaryReviewFixtureForDST builds the production two-lane build-verify
+// fixture through writer settlement while retaining its handoff for the caller.
+func ownerAuxiliaryReviewFixtureForDST(t *testing.T, rewrite bool) ownerAuxiliaryReviewFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := newRefusalLoopFixtureWithLanes(t, 2)
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	expansionFile(t, f.root, "build-verify", `"stages":[
+                {"id":"work","kind":"agent","seat":"build","access":"write"},
+                {"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],
+                "edges":[{"from_node":"work","to_node":"verify"}],
+                "exit":{"requires_nodes":["work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}`)
+	runGit(t, f.root, "commit", "-qm", "add build and verify workflow")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	steps := &plannerFlawSteps{workflowSteps: &workflowSteps{t: t, f: f}, onRun: func(req run.Request, laneDir, _, _ string) string {
+		if req.NodeID != "work" {
+			return "RESULT: done\n"
+		}
+		wt := filepath.Join(laneDir, WorktreeDir)
+		writeForkFile(t, filepath.Join(wt, "result.txt"), "built\n")
+		runGit(t, wt, "add", "result.txt")
+		runGit(t, wt, "commit", "-qm", "build result")
+		if rewrite {
+			return "RESULT: done\n"
+		}
+		return "LEFT-UNDONE: [{\"quote\":\"Update the design.\",\"reason\":\"other-seat\",\"evidence\":\"design owns the document\"}]\nRESULT: done\n"
+	}}
+	l := f.loop(t, steps, &itemContentStager{})
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.Policy.Seats["verify"] = "reviewer"
+	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture"}
+	runGit(t, l.lanePath("lane-1"), "reset", "--hard", base)
+	var itemID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{Title: "Build result", Words: []byte("Build the result. Update the design."), Workflow: "build-verify@v1", Destination: item.Destination{To: "last"}, Ordinary: true, At: l.cfg.Now()})
+		itemID = env.ID
+		return err
+	})
+	result := &LoopResult{}
+	graphPass(t, l, result)
+	if len(steps.runs) != 1 {
+		t.Fatalf("writer not dispatched: %+v %+v", result, decisionFor(t, l, itemID).decision)
+	}
+	if stop, err := l.pass(ctx, result); stop != "" || err != nil {
+		t.Fatalf("settle: %s %v", stop, err)
+	}
+	completion := receiveHandoffCompletion(t, l)
+	writer := steps.runs[0]
+	head := runGit(t, l.lanePath(writer.LaneID), "rev-parse", "HEAD")
+	if rewrite {
+		recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F2"}, "missing criterion")
+	}
+	return ownerAuxiliaryReviewFixture{f: f, l: l, steps: steps, result: *result, completion: completion, base: base, itemID: itemID, head: head, writer: ownerAuxiliaryRun{RunID: writer.RunID, LaneID: writer.LaneID}, conflict: item.Conflict{ConflictID: "conflict-a", ItemID: itemID, RunID: writer.RunID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}}
+}
+
 func TestOwnerConflictBeforeAuxiliaryReview(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
@@ -512,68 +582,15 @@ func TestOwnerConflictBeforeAuxiliaryReview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			f := newRefusalLoopFixtureWithLanes(t, 2)
-			if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0755); err != nil {
-				t.Fatal(err)
-			}
-			expansionFile(t, f.root, "build-verify", `"stages":[
-                {"id":"work","kind":"agent","seat":"build","access":"write"},
-                {"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],
-                "edges":[{"from_node":"work","to_node":"verify"}],
-                "exit":{"requires_nodes":["work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}`)
-			runGit(t, f.root, "commit", "-qm", "add build and verify workflow")
-			base := runGit(t, f.root, "rev-parse", TrunkRef)
-			steps := &plannerFlawSteps{workflowSteps: &workflowSteps{t: t, f: f}, onRun: func(req run.Request, laneDir, _, _ string) string {
-				if req.NodeID != "work" {
-					return "RESULT: done\n"
-				}
-				wt := filepath.Join(laneDir, WorktreeDir)
-				writeForkFile(t, filepath.Join(wt, "result.txt"), "built\n")
-				runGit(t, wt, "add", "result.txt")
-				runGit(t, wt, "commit", "-qm", "build result")
-				if tc.rewrite {
-					return "RESULT: done\n"
-				}
-				return `LEFT-UNDONE: [{"quote":"Update the design.","reason":"other-seat","evidence":"design owns the document"}]
-RESULT: done
-`
-			}}
-			l := f.loop(t, steps, &itemContentStager{})
-			l.cfg.Policy = splitTestDesignPolicy(t, "designer")
-			l.cfg.Policy.Seats["verify"] = "reviewer"
-			l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture"}
-			runGit(t, l.lanePath("lane-1"), "reset", "--hard", base)
-			var id string
-			fixtureWrite(t, f, func(tx *store.Tx) error {
-				env, err := item.FileRequest(ctx, tx, item.RequestFiling{
-					Title: "Build result", Words: []byte("Build the result. Update the design."),
-					Workflow: "build-verify@v1", Destination: item.Destination{To: "last"},
-					Ordinary: true, At: l.cfg.Now(),
-				})
-				id = env.ID
-				return err
-			})
-			result := &LoopResult{}
-			graphPass(t, l, result)
-			if len(steps.runs) != 1 {
-				t.Fatalf("writer not dispatched: %+v %+v", result, decisionFor(t, l, id).decision)
-			}
-			if stop, err := l.pass(ctx, result); stop != "" || err != nil {
-				t.Fatalf("settle: %s %v", stop, err)
-			}
-			// Settlement has advanced the graph and released its examination lease.
-			// Keep the completion out of the planner until the conflict is recorded.
-			completion := receiveHandoffCompletion(t, l)
+			x := ownerAuxiliaryReviewFixtureForDST(t, tc.rewrite)
+			f, l, result := x.f, x.l, &x.result
+			completion, base, id, head := x.completion, x.base, x.itemID, x.head
+			writer := x.writer
 			w := pendingForTest(t, f, id)
 			if !w.Ready || w.LaneReleased || w.Candidate != nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.NodeID != "verify" {
 				t.Fatalf("not ready for verify: %+v %+v", w, result)
 			}
-			writer := steps.runs[0]
-			head := runGit(t, l.lanePath(writer.LaneID), "rev-parse", "HEAD")
-			conflict := item.Conflict{ConflictID: "conflict-a", ItemID: id, RunID: writer.RunID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
-			if tc.rewrite {
-				recordTestRewriteCall(t, l, id, item.RewriteCallerOperator, []string{"F2"}, "missing criterion")
-			}
+			conflict := x.conflict
 			checkPending := func() {
 				t.Helper()
 				if err := l.readStore(ctx, func(r *store.Reader) error {

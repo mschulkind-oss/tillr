@@ -637,6 +637,49 @@ func TestWhyDeferralSummaryOriginAndNeedsOwner(t *testing.T) {
 	}
 }
 
+type ownerNoWorkflowFixture struct {
+	f                  refusalLoopFixture
+	l                  *Loop
+	base, head, itemID string
+	quote              string
+	conflict           item.Conflict
+}
+
+// noWorkflowOwnerFixtureForDST extracts the controlled pending candidate used by
+// the owner hold case: no workflow release is simulated or consumed.
+func noWorkflowOwnerFixtureForDST(t *testing.T) ownerNoWorkflowFixture {
+	t.Helper()
+	ctx := context.Background()
+	f, l, itemID := splitFixture(t)
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wt := l.lanePath("lane-1")
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, wt, "add", "work.txt")
+	runGit(t, wt, "commit", "-qm", "worker commit")
+	head := runGit(t, wt, "rev-parse", "HEAD")
+	runID := "run-worker-lu-1"
+	var quote string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		raw, err := item.RequestWords(r, itemID)
+		quote = strings.TrimSpace(strings.Split(string(raw), "\n")[0])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{ItemID: itemID, RunID: runID, HeadSHA: head, Entries: []item.LeftUndoneEntryInput{{Quote: quote, Reason: item.LeftUndoneReasonOtherSeat, Evidence: "design owns slice table"}}, At: l.cfg.Now()}); err != nil {
+			return err
+		}
+		req := &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"}
+		cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: wt, BaseSHA: base, HeadSHA: head, Request: req}
+		return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req}, Candidate: &cand}, l.cfg.Now())
+	})
+	return ownerNoWorkflowFixture{f: f, l: l, base: base, head: head, itemID: itemID, quote: quote, conflict: item.Conflict{ConflictID: "conflict-lu", ItemID: itemID, RunID: runID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}}
+}
+
 func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 	ctx := context.Background()
 	commitLane := func(t *testing.T, l *Loop, lane, file, body string) string {
@@ -649,57 +692,12 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		runGit(t, wt, "commit", "-qm", "worker commit")
 		return runGit(t, wt, "rev-parse", "HEAD")
 	}
-	wordsFor := func(t *testing.T, l *Loop, itemID string) string {
-		t.Helper()
-		var w string
-		if err := l.readStore(ctx, func(r *store.Reader) error {
-			raw, err := item.RequestWords(r, itemID)
-			w = string(raw)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(strings.Split(w, "\n")[0])
-	}
-
 	t.Run("every entry stands: records amendment and advances kept candidate to verify", func(t *testing.T) {
-		f, l, itemID := splitFixture(t)
-		l.cfg.Policy = splitTestDesignPolicy(t, "designer")
-		base := runGit(t, f.root, "rev-parse", TrunkRef)
-		head := commitLane(t, l, "lane-1", "work.txt", "done\n")
+		x := noWorkflowOwnerFixtureForDST(t)
+		f, l, itemID := x.f, x.l, x.itemID
+		base, head, quote := x.base, x.head, x.quote
 		runID := "run-worker-lu-1"
-		quote := wordsFor(t, l, itemID)
-
-		// Simulate candidate settled with a left-undone list.
-		s, err := store.Open(ctx, l.cfg.Store, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			if _, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
-				ItemID:  itemID,
-				RunID:   runID,
-				HeadSHA: head,
-				Entries: []item.LeftUndoneEntryInput{
-					{Quote: quote, Reason: item.LeftUndoneReasonOtherSeat, Evidence: "design owns slice table"},
-				},
-				At: l.cfg.Now(),
-			}); err != nil {
-				return err
-			}
-			req := &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"}
-			cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head, Request: req}
-			w := pendingWork{
-				Decision:  Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req},
-				Candidate: &cand,
-			}
-			return appendEffect(tx, dispatchStartedKind, runID, w, l.cfg.Now())
-		}); err != nil {
-			t.Fatal(err)
-		}
-		s.Close()
-
-		conflict := item.Conflict{ConflictID: "conflict-lu", ItemID: itemID, RunID: runID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
+		conflict := x.conflict
 		fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, conflict, l.cfg.Now()) })
 		before := countStoreEvents(t, f.storePath, dispatchStartedKind, "")
 		for range 2 {
