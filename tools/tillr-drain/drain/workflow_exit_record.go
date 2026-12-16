@@ -253,6 +253,9 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 		}, at)
 	})
 	if err == nil && closed {
+		if err := l.settleBlockingLandingCall(ctx, c.NoChange.RunID); err != nil {
+			return err
+		}
 		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, c.ItemID, "closed", "")
 	}
 	return err

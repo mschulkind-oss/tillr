@@ -194,7 +194,7 @@ func parallelRunIDs(d Decision) []string {
 }
 
 func (l *Loop) checkSurvivingRunProcesses(ctx context.Context, itemID, lane string, runIDs ...string) (laneOutcome, bool) {
-	runID, procs, err := procguard.FindSurvivingRunProcessesWithLaneRoot(ctx, l.cfg.Store, l.cfg.LaneRoot, runIDs...)
+	runID, procs, err := procguard.FindSurvivingRunProcessesWithLaneRoot(ctx, l.cfg.Store, l.cfg.LaneRoot, l.processCheckRunIDs(lane, runIDs)...)
 	if err != nil {
 		return laneOutcome{err: err}, true
 	}

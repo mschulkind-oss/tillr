@@ -77,7 +77,7 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		brief += noChangeMarkerLine + "\n"
 		if spec.Node.Access == "read_only" {
 			brief += "If reproductions establish that the repository needs no change, leave the target clean at base, write no proposal, and end your report with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change.\n"
-		} else if spec.EndingCapability == run.EndingCallSuspends {
+		} else if spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks {
 			brief += "If reproductions establish that the repository needs no change, leave the worktree clean at base and call `no_change` with `cause`, `evidence`, and `why_no_change`.\n"
 		} else {
 			brief += "If reproductions establish that the repository needs no change, leave the worktree clean at base and end your report with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change.\n"

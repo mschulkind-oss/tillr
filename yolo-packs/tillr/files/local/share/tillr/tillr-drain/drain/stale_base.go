@@ -64,6 +64,7 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 	}
 	at := l.cfg.Now().UTC()
 	released := false
+	var landingAnswers []*landingAnswerPublication
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
@@ -88,9 +89,11 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 				return err
 			}
 			if obstacleCall {
-				if err := l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at); err != nil {
+				publication, err := l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at)
+				if err != nil {
 					return err
 				}
+				landingAnswers = append(landingAnswers, publication)
 			}
 			f.stale.ConflictID = c.ConflictID
 			if err := recordStaleBase(tx, f.stale, at); err != nil {
@@ -102,6 +105,13 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 		}
 		return nil
 	})
+	if err == nil {
+		for _, publication := range landingAnswers {
+			if publishErr := publishLandingAnswer(publication); publishErr != nil {
+				return publishErr
+			}
+		}
+	}
 	if err == nil && released {
 		if _, rErr := l.refreshTrunkCache(ctx, trunk); rErr != nil {
 			l.reportf("loop: refreshing trunk cache after stale-base conflict release: %v\n", rErr)
@@ -146,6 +156,7 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	}
 	defer s.Close()
 	stale := false
+	var landingAnswer *landingAnswerPublication
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "stale-base"); err != nil {
 			return nil
@@ -166,7 +177,8 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 				return err
 			}
 			if obstacleCall {
-				if err := l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at); err != nil {
+				landingAnswer, err = l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at)
+				if err != nil {
 					return err
 				}
 			}
@@ -178,6 +190,11 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 		l.reportf("loop: %s reported blocked on a stale base: run %s on %s lacks %s; restaging\n", d.ItemID, finding.RunID, shortSHA(finding.BaseSHA), finding.Lacks)
 		return nil
 	})
+	if err == nil {
+		if publishErr := publishLandingAnswer(landingAnswer); publishErr != nil {
+			return false, publishErr
+		}
+	}
 	if err == nil && stale {
 		if _, rErr := l.refreshTrunkCache(ctx, trunk); rErr != nil {
 			l.reportf("loop: refreshing trunk cache after stale-base on %s: %v\n", d.ItemID, rErr)

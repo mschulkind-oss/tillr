@@ -26,13 +26,14 @@ import (
 )
 
 const (
-	landingOfferFile  = "landing-offer.json"
-	landingAnswerFile = "landing-answer.json"
-	callOffered       = "call.offered"
-	callAnswered      = "call.answered"
-	callLanded        = "call.landed"
-	callDelivered     = "call.delivered"
-	callClosed        = "call.closed"
+	landingOfferFile   = "landing-offer.json"
+	landingAnswerFile  = "landing-answer.json"
+	landingSettledFile = claude.LandingSettledFile
+	callOffered        = "call.offered"
+	callAnswered       = "call.answered"
+	callLanded         = "call.landed"
+	callDelivered      = "call.delivered"
+	callClosed         = "call.closed"
 )
 
 type landingOfferObstacle struct {
@@ -193,6 +194,24 @@ const (
 	landingOfferMissingCommit
 )
 
+func (l *Loop) pendingBlockingLandingOffer(lane, runID string) bool {
+	capability, err := stagedEndingCapability(RunDir(l.cfg.Root, runID))
+	if err != nil || capability != run.EndingCallBlocks {
+		return false
+	}
+	return claude.IsBlockingCallPending(run.DurableDir(l.laneDirPath(lane), runID))
+}
+
+func (l *Loop) processCheckRunIDs(lane string, runIDs []string) []string {
+	eligible := runIDs[:0]
+	for _, runID := range runIDs {
+		if !l.pendingBlockingLandingOffer(lane, runID) {
+			eligible = append(eligible, runID)
+		}
+	}
+	return eligible
+}
+
 func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Record, mainSHA string) (landingOfferIntake, error) {
 	if len(d.RunRequest.Command) == 0 || d.RunRequest.Backend == "command" || evaluatorNode(d) {
 		return landingOfferAbsent, nil
@@ -214,12 +233,18 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 			return landingOfferAbsent, err
 		}
 	}
-	procs, err := awaitSurvivingRunProcesses(ctx, l.cfg.Store, rec.RunID)
-	if err != nil {
-		return landingOfferAbsent, err
+	capability, capabilityErr := stagedEndingCapability(RunDir(l.cfg.Root, rec.RunID))
+	if capabilityErr != nil {
+		return landingOfferAbsent, capabilityErr
 	}
-	if len(procs) > 0 {
-		return landingOfferAbsent, &survivingProcessesError{RunID: rec.RunID, Step: "read landing offer", Processes: procs}
+	if capability != run.EndingCallBlocks {
+		procs, err := awaitSurvivingRunProcesses(ctx, l.cfg.Store, rec.RunID)
+		if err != nil {
+			return landingOfferAbsent, err
+		}
+		if len(procs) > 0 {
+			return landingOfferAbsent, &survivingProcessesError{RunID: rec.RunID, Step: "read landing offer", Processes: procs}
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -701,6 +726,9 @@ func (l *Loop) settleSurfaceWorkOffer(
 			if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
 				return laneOutcome{err: err}
 			}
+			if swCall.Capability == run.EndingCallBlocks {
+				return laneOutcome{}
+			}
 			contReq := request
 			contReq.SessionTurn = true
 			resumed, resumedLog, stop, err := l.runContinuation(ctx, lane, contReq, worktree, record, tick, at, result, watched, "surface_work refused")
@@ -728,6 +756,9 @@ func (l *Loop) settleSurfaceWorkOffer(
 		if err := l.closeSurfaceWorkCall(ctx, swCall.CallID, "parked-on-blocker"); err != nil {
 			return laneOutcome{err: err}
 		}
+		if err := writeLandingSettlement(swCall); err != nil {
+			return laneOutcome{err: err}
+		}
 		_ = os.Remove(filepath.Join(run.DurableDir(l.laneDirPath(lane), request.RunID), landingOfferFile))
 		_ = os.Remove(filepath.Join(RunDir(l.cfg.Root, request.RunID), landingOfferFile))
 		l.reportf("loop: %s %s\n", request.RunID, formatOutsideWorkSummary(item.OutsideWorkResult{}, 1))
@@ -747,6 +778,9 @@ func (l *Loop) settleSurfaceWorkOffer(
 		}
 		if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
 			return laneOutcome{err: err}
+		}
+		if swCall.Capability == run.EndingCallBlocks {
+			return laneOutcome{}
 		}
 		contReq := request
 		contReq.SessionTurn = true
@@ -788,6 +822,9 @@ func (l *Loop) settleSurfaceWorkOffer(
 	}
 	if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
 		return laneOutcome{err: err}
+	}
+	if swCall.Capability == run.EndingCallBlocks {
+		return laneOutcome{}
 	}
 	contReq := request
 	contReq.SessionTurn = true
@@ -1150,7 +1187,12 @@ func (l *Loop) offeredSuspendingCall(ctx context.Context, runID string) (bool, e
 
 // answerLandingRefusal answers the run's open landing call with the refusal, quoting ev,
 // which the caller read before its write (readRefusalEvidence). It reads no file.
-func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal refusalPayload, ev refusalEvidence, at time.Time) error {
+type landingAnswerPublication struct {
+	Call   landingCall
+	Answer landingAnswer
+}
+
+func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal refusalPayload, ev refusalEvidence, at time.Time) (*landingAnswerPublication, error) {
 	outcome := ""
 	switch refusal.Step {
 	case RefusalFence:
@@ -1188,7 +1230,7 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 			}
 		}
 		if choice.Kind == "" {
-			return nil
+			return nil, nil
 		}
 	}
 	var raw []byte
@@ -1200,14 +1242,14 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 		callOffered, writerID, callAnswered, callClosed,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var call landingCall
 	if err := json.Unmarshal(raw, &call); err != nil {
-		return err
+		return nil, err
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "ANSWER: %s\n", choice.Kind)
@@ -1296,12 +1338,47 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	answer.Text = text.String()
 	closed, err := judgmentSeen(tx, callClosed, "call", call.CallID)
 	if err != nil || closed != 0 {
-		return err
+		return nil, err
 	}
-	return appendLandingCallEvent(tx, callAnswered, call.CallID, answer, at)
+	landed, err := judgmentSeen(tx, callLanded, "call", call.CallID)
+	if err != nil {
+		return nil, err
+	}
+	if err := appendLandingCallEvent(tx, callAnswered, call.CallID, answer, at); err != nil {
+		return nil, err
+	}
+	if call.Capability != run.EndingCallBlocks || landed != 0 {
+		return nil, nil
+	}
+	return &landingAnswerPublication{Call: call, Answer: answer}, nil
 }
 
-// writeLandingArtifact publishes a complete record before Pi can open the session.
+func publishLandingAnswer(publication *landingAnswerPublication) error {
+	if publication == nil {
+		return nil
+	}
+	return writeLandingArtifact(publication.Call.Scratch, landingAnswerFile, publication.Answer)
+}
+
+type landingSettlement struct {
+	CallID string `json:"call_id"`
+	Text   string `json:"text"`
+}
+
+func writeLandingSettlement(call landingCall) error {
+	if call.Capability != run.EndingCallBlocks {
+		return nil
+	}
+	if strings.TrimSpace(call.CallID) == "" || strings.TrimSpace(call.Scratch) == "" {
+		return Externalf("cannot settle call-blocks run %s without a call id and durable directory", call.RunID)
+	}
+	return writeLandingArtifact(call.Scratch, landingSettledFile, landingSettlement{
+		CallID: call.CallID,
+		Text:   "Landing settled.",
+	})
+}
+
+// writeLandingArtifact publishes a complete record before the waiting call can consume it.
 func writeLandingArtifact(dir, name string, value any) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -1475,6 +1552,15 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 		return err
 	}
 	answer = landingAnswerForTurn(answer, d.RunRequest.RunID, dir)
+	if call.Capability == run.EndingCallBlocks {
+		returned := ReturnedEnding{}
+		if spec.Returned != nil {
+			returned = *spec.Returned
+		}
+		returned.Detail = answer.Text
+		spec.Returned = &returned
+		return nil
+	}
 	if call.Capability != run.EndingCallSuspends {
 		return nil
 	}

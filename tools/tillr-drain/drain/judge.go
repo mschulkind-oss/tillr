@@ -1899,13 +1899,20 @@ func (l *Loop) holdJudge(ctx context.Context, c Candidate, judgeID, reason, deta
 		return err
 	}
 	at := l.cfg.Now()
-	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", judgeID, payload, at, func(tx *store.Tx) error {
+	var landingAnswer *landingAnswerPublication
+	writeErr := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", judgeID, payload, at, func(tx *store.Tx) error {
 		if repeated {
 			return nil
 		}
 		// A judge's refusal carries no checks, so it quotes no file.
-		return l.answerLandingRefusal(tx, c, payload.refusalPayload, refusalEvidence{}, at)
+		var err error
+		landingAnswer, err = l.answerLandingRefusal(tx, c, payload.refusalPayload, refusalEvidence{}, at)
+		return err
 	})
+	if writeErr != nil {
+		return writeErr
+	}
+	return publishLandingAnswer(landingAnswer)
 }
 func judgeFailureDetail(r *store.Reader, id, reason string) (string, error) {
 	rows, err := r.Query(`SELECT COALESCE(json_extract(payload,'$.detail'),'') FROM events

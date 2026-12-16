@@ -588,7 +588,8 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	defer s.Close()
 	at := l.cfg.Now().UTC()
 	landing := p.Landing
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var landingAnswer *landingAnswerPublication
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var done int
 		if err := tx.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='landing' AND object_id=? AND json_extract(payload,'$.result')='reverted'`, RevertKind, landing).Scan(&done); err != nil {
 			return err
@@ -613,8 +614,13 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 		if err := recordLandingCallLanding(tx, p.RunID, p.Landing, at); err != nil {
 			return err
 		}
-		return l.answerLandingRefusal(tx, Candidate{RunID: p.RunID, HeadSHA: p.Revert, BaseSHA: p.Tip}, *ending, evidence, at)
-	})
+		var answerErr error
+		landingAnswer, answerErr = l.answerLandingRefusal(tx, Candidate{RunID: p.RunID, HeadSHA: p.Revert, BaseSHA: p.Tip}, *ending, evidence, at)
+		return answerErr
+	}); err != nil {
+		return err
+	}
+	return publishLandingAnswer(landingAnswer)
 }
 
 // returnReverted sends a reverted landing's item back to its worker.

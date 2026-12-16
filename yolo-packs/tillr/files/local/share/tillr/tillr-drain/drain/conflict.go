@@ -263,7 +263,8 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	l.attachMechanicReadings(ctx, &payload)
 	at := l.cfg.Now().UTC()
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
-	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+	var landingAnswer *landingAnswerPublication
+	err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
 		if repeated {
 			if candidate.HeadSHA != "" {
 				if _, err := item.RecordHold(tx, item.HoldRecord{
@@ -278,8 +279,14 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 			}
 			return nil
 		}
-		return l.answerLandingRefusal(tx, candidate, payload, evidence, at)
+		var err error
+		landingAnswer, err = l.answerLandingRefusal(tx, candidate, payload, evidence, at)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	return publishLandingAnswer(landingAnswer)
 }
 
 // conflictRepeatsIn answers whether a conflict with this key repeats an earlier conflict

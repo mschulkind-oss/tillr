@@ -21,7 +21,7 @@ func StagedEndingCapability(dir string) (string, error) {
 		return "", drainmodel.Externalf("reading %s: %v", path, err)
 	}
 	switch capability := strings.TrimSpace(string(raw)); capability {
-	case run.EndingFooter, run.EndingCallSuspends:
+	case run.EndingFooter, run.EndingCallSuspends, run.EndingCallBlocks:
 		return capability, nil
 	default:
 		return "", drainmodel.Externalf("invalid staged ending capability %q in %s", capability, path)

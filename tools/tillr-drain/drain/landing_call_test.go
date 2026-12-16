@@ -1480,7 +1480,8 @@ func TestAnswerLandingRefusalSkipsAlreadyAnsweredCalls(t *testing.T) {
 			}, now); err != nil {
 				return err
 			}
-			return l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "head"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+			_, err := l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "head"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+			return err
 		})
 
 		fixtureRead(t, f, func(r *store.Reader) error {
@@ -1526,7 +1527,8 @@ func TestAnswerLandingRefusalSkipsAlreadyAnsweredCalls(t *testing.T) {
 			}, now); err != nil {
 				return err
 			}
-			return l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "base"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+			_, err := l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "base"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+			return err
 		})
 	})
 }

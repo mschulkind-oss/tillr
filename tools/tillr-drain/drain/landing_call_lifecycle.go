@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -178,6 +179,37 @@ func (l *Loop) reconcileLandingCalls(ctx context.Context) error {
 	return nil
 }
 
+func (l *Loop) latestLandingCall(ctx context.Context, runID string) (landingCall, error) {
+	reader, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return landingCall{}, err
+	}
+	defer reader.Close()
+	var raw []byte
+	err = reader.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return landingCall{}, nil
+	}
+	if err != nil {
+		return landingCall{}, err
+	}
+	var call landingCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return landingCall{}, err
+	}
+	return call, nil
+}
+
+func (l *Loop) settleBlockingLandingCall(ctx context.Context, runID string) error {
+	call, err := l.latestLandingCall(ctx, runID)
+	if err != nil || call.CallID == "" {
+		return err
+	}
+	return writeLandingSettlement(call)
+}
+
 func (l *Loop) recordLandingCallLanded(ctx context.Context, runID, commit string) error {
 	if commit == "" {
 		return nil
@@ -198,6 +230,10 @@ func (l *Loop) recordLandingCallLanded(ctx context.Context, runID, commit string
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	return db.WriteTx(ctx, func(tx *store.Tx) error { return recordLandingCallLanding(tx, runID, commit, l.cfg.Now().UTC()) })
+	err = db.WriteTx(ctx, func(tx *store.Tx) error { return recordLandingCallLanding(tx, runID, commit, l.cfg.Now().UTC()) })
+	db.Close()
+	if err != nil {
+		return err
+	}
+	return l.settleBlockingLandingCall(ctx, runID)
 }

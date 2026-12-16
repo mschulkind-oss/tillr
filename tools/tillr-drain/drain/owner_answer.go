@@ -158,6 +158,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		if e != nil {
 			return e
 		}
+		var landingAnswer *landingAnswerPublication
 		e = writer.WriteTx(ctx, func(tx *store.Tx) error {
 			current, e := item.ReadConflicts(tx.Reader())
 			if e != nil {
@@ -211,13 +212,18 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 					return err
 				}
 				if obstacleCall {
-					return l.answerLandingRefusal(tx, Candidate{RunID: latest.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: fmt.Sprintf("Owner answered %s at %s", latest.QuestionRef, sha)}, refusalEvidence{}, l.cfg.Now().UTC())
+					var err error
+					landingAnswer, err = l.answerLandingRefusal(tx, Candidate{RunID: latest.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: fmt.Sprintf("Owner answered %s at %s", latest.QuestionRef, sha)}, refusalEvidence{}, l.cfg.Now().UTC())
+					return err
 				}
 			}
 			return nil
 		})
 		writer.Close()
 		if e != nil {
+			return e
+		}
+		if e := publishLandingAnswer(landingAnswer); e != nil {
 			return e
 		}
 		l.ownerAnswerBlobs[c.ConflictID] = blob

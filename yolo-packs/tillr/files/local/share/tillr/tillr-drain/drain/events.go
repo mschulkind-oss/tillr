@@ -460,6 +460,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
+	var landingAnswer *landingAnswerPublication
 	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
 		if signalA != nil {
 			return appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", candidate.ItemID, *signalA, at)
@@ -475,8 +476,13 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 				return err
 			}
 		}
-		return l.answerLandingRefusal(tx, candidate, payload, evidence, at)
+		var err error
+		landingAnswer, err = l.answerLandingRefusal(tx, candidate, payload, evidence, at)
+		return err
 	}); err != nil {
+		return err
+	}
+	if err := publishLandingAnswer(landingAnswer); err != nil {
 		return err
 	}
 	if step == RefusalFence && candidate.PieceScope == nil && candidate.ReadOnlyEscape == nil {

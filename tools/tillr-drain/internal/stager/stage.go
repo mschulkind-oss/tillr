@@ -546,7 +546,7 @@ func RenderBriefWithEnding(templatePath, itemID string, values BriefValues, capa
 	}
 	provided := values.ByName()
 	body := DropTemplateComments(string(raw))
-	if capability == run.EndingCallSuspends {
+	if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 		body, err = briefending.CallEndingBrief(body)
 		if err != nil {
 			return "", err
@@ -641,7 +641,7 @@ func UnprovedBaseNotice(baseSHA, greenSHA, capability string, overlapping ...hea
 		where = "the proved green commit is " + boundary.ShortSHA(greenSHA)
 	}
 	report := "naming the failing checks in `CHECKS:` and this base in `BASE:`, as described under Report shape"
-	if capability == run.EndingCallSuspends {
+	if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 		report = "calling `obstacle` with `kind: \"trunk\"`, the failing checks in `checks`, and this base in `base`"
 	}
 	detail := ""

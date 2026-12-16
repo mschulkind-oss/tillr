@@ -252,6 +252,7 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 	}
 	defer s.Close()
 	var ownerNotice *notify.OwnerEscalationNotice
+	var landingAnswer *landingAnswerPublication
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		// Recording a conflict moves the item to blocked, which item refuses for a
 		// terminal item. Such an item gets no conflict: its run is settled unjudged.
@@ -280,7 +281,9 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 				return err
 			}
 			if obstacleCall {
-				return l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, now)
+				var err error
+				landingAnswer, err = l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, now)
+				return err
 			}
 		}
 		if c.WaitingOn == "owner" && c.Status == "owner" {
@@ -294,8 +297,13 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 		}
 		return nil
 	})
-	if err == nil && ownerNotice != nil {
-		_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
+	if err == nil {
+		if publishErr := publishLandingAnswer(landingAnswer); publishErr != nil {
+			return publishErr
+		}
+		if ownerNotice != nil {
+			_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
+		}
 	}
 	return err
 }
@@ -931,6 +939,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 	}
 	defer s.Close()
 	var trunkTip string
+	var landingAnswer *landingAnswerPublication
 	if !l.nonLanding && l.cfg.Root != "" {
 		if tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()); err == nil && tip != "" {
 			trunkTip = tip
@@ -997,7 +1006,9 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				if file != "" {
 					detail += "\n" + item.DefinitionBodyContent(c.BodyRef, blockID, []byte(raw))
 				}
-				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, l.cfg.Now().UTC()); err != nil {
+				var err error
+				landingAnswer, err = l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, l.cfg.Now().UTC())
+				if err != nil {
 					return err
 				}
 			}
@@ -1007,6 +1018,9 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 		}
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := publishLandingAnswer(landingAnswer); err != nil {
 		return err
 	}
 	if trunkTip != "" {
@@ -1347,6 +1361,7 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 		if err != nil {
 			return laneOutcome{err: err}, true
 		}
+		var landingAnswer *landingAnswerPublication
 		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
 				return err
@@ -1363,7 +1378,8 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 			if obstacleCall {
 				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
 				detail := updated.AnswerDetail
-				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, at); err != nil {
+				landingAnswer, err = l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, at)
+				if err != nil {
 					return err
 				}
 			}
@@ -1376,12 +1392,16 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 			}
 			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "malformed amendment statement")}, true
 		}
+		if err := publishLandingAnswer(landingAnswer); err != nil {
+			return laneOutcome{err: err}, true
+		}
 		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "amendment recorded for conflict")}, true
 	case amendmentSettleNoChange:
 		s, err := store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
 			return laneOutcome{err: err}, true
 		}
+		var landingAnswer *landingAnswerPublication
 		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
 				return err
@@ -1396,7 +1416,8 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 			}
 			if obstacleCall {
 				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
-				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: updated.AnswerDetail}, refusalEvidence{}, at); err != nil {
+				landingAnswer, err = l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: updated.AnswerDetail}, refusalEvidence{}, at)
+				if err != nil {
 					return err
 				}
 			}
@@ -1405,6 +1426,9 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 		s.Close()
 		if writeErr != nil {
 			return laneOutcome{err: writeErr}, true
+		}
+		if err := publishLandingAnswer(landingAnswer); err != nil {
+			return laneOutcome{err: err}, true
 		}
 		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "no-amendment recorded for conflict")}, true
 	case amendmentSettleSplit:

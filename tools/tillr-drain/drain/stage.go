@@ -834,7 +834,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	} else if spec.Isolated {
 		metadataDir = run.NodeDir(laneDir, spec.RunID)
 	}
-	eligibleForCallSuspends := spec.EndingCapability == run.EndingCallSuspends && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
+	eligibleForCallEnding := (spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks) && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
 		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
 			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write"))
 	if spec.SessionID != "" {
@@ -869,12 +869,12 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				if err != nil {
 					return err
 				}
-			} else if eligibleForCallSuspends {
-				capability = run.EndingCallSuspends
+			} else if eligibleForCallEnding {
+				capability = spec.EndingCapability
 			}
 		}
-	} else if eligibleForCallSuspends {
-		capability = run.EndingCallSuspends
+	} else if eligibleForCallEnding {
+		capability = spec.EndingCapability
 	}
 	stagedUnprovedBase := trunkNotice != ""
 	if !isFork && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
@@ -933,7 +933,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		if err != nil {
 			return err
 		}
-		if capability == run.EndingCallSuspends {
+		if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 			// Node instructions and carried context belong before the closing contract.
 			at := strings.LastIndex(brief, "\n## Finishing\n")
 			brief, ending = brief[:at], brief[at:]
@@ -970,7 +970,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			if evidenceDigest != "" {
 				previous = "\n## Evidence\n\n" + evidenceDigest + "\n" + previous
 			}
-			if capability == run.EndingCallSuspends {
+			if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 				previous = strings.TrimSuffix(previous, "\n"+ObstacleContract+"\n")
 			}
 			brief += previous + liveLogsBrief(liveLogs)

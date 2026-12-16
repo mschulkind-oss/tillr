@@ -3681,8 +3681,10 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{}
 	}
 	lane := decision.LaneID
-	if out, held := l.checkSurvivingRunProcesses(ctx, decision.ItemID, lane, record.RunID); held {
-		return out
+	if !l.pendingBlockingLandingOffer(lane, record.RunID) {
+		if out, held := l.checkSurvivingRunProcesses(ctx, decision.ItemID, lane, record.RunID); held {
+			return out
+		}
 	}
 	if err := l.checkItemTerminal(ctx, decision.ItemID, "settle"); err != nil {
 		return laneOutcome{err: err}
