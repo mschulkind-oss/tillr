@@ -1501,3 +1501,54 @@ depends-on:
 		t.Fatalf("verdicts-withdrawn events = %d, want 0", n)
 	}
 }
+
+func TestLandedDecidedDesignWhoseCompanionTasksAreQueuedIsNotReopened(t *testing.T) {
+	s := syncStore(t)
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [Topic](design/topic.md)\n"),
+		doc("docs/design/topic.md", "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n"),
+		doc("docs/design/topic-plan.md", `---
+title: Topic Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - topic.md
+---
+## Tasks
+
+### Task s1: First slice
+- **After:** none
+- **Seat:** build
+- **Criteria:**
+  - **c1:** Slice builds.
+`),
+	}
+	idx := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{"docs/design/topic.md": "DECIDED", "docs/design/topic-plan.md": "DECIDED"},
+	)
+	syncWithIndex(t, s, idx, syncAt, docs...)
+
+	designID := "item-design-design-topic"
+	taskID := "item-topic-s1"
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, taskID); got != "in-queue" {
+		t.Fatalf("companion task %s state = %q, want in-queue", taskID, got)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, designID)
+		return err
+	}); err != nil {
+		t.Fatalf("land design: %v", err)
+	}
+
+	report := syncWithIndex(t, s, idx, syncAt.Add(time.Minute), docs...)
+	if len(report.Updated) != 0 {
+		t.Fatalf("updated = %v, want none: DECIDED design with queued companion tasks and no design work must stay landed", report.Updated)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "landed" {
+		t.Fatalf("design state = %q, want landed", got)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind=? AND object_id=?`, item.VerdictsWithdrawnKind, designID); n != 0 {
+		t.Fatalf("verdicts-withdrawn events = %d, want 0", n)
+	}
+}

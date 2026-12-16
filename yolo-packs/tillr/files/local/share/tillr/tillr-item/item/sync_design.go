@@ -687,13 +687,14 @@ type companionPlanSummary struct {
 	currentDecided          bool
 	hasUnheldUnfinishedTask bool
 	allTasksFinished        bool
+	allTasksQueued          bool
 }
 
 // companionPlanSettledDecided reports whether a DECIDED design's current companion plan has
-// every task finished. A finished design item then has no planning work left, so sync must
-// not reopen it on the design's ready stage alone.
+// every task filed and none waiting on an open design question. Such a design has no design or
+// planning work left, so sync must not reopen it on the design's ready stage alone.
 func companionPlanSettledDecided(role string, cp companionPlanSummary) bool {
-	return role == vantage.StageRoleReady && cp.currentDecided && cp.allTasksFinished
+	return role == vantage.StageRoleReady && cp.currentDecided && cp.allTasksQueued
 }
 
 type designMirrorDesired struct {
@@ -740,9 +741,11 @@ func summarizeCompanionPlan(
 	summary.currentDecided = true
 	if len(plan.tasks) > 0 {
 		summary.allTasksFinished = true
+		summary.allTasksQueued = true
 	}
 	for _, t := range plan.tasks {
-		if st, exists := held[t.payload.ItemID]; exists && finished(st.state) {
+		st, exists := held[t.payload.ItemID]
+		if exists && finished(st.state) {
 			continue
 		}
 		summary.allTasksFinished = false
@@ -777,9 +780,13 @@ func summarizeCompanionPlan(
 				break
 			}
 		}
-		if !heldOnOQ {
+		if heldOnOQ {
+			summary.allTasksQueued = false
+		} else {
 			summary.hasUnheldUnfinishedTask = true
-			break
+		}
+		if !exists {
+			summary.allTasksQueued = false
 		}
 	}
 	return summary, nil
