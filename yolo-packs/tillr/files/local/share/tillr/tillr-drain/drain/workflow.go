@@ -1678,6 +1678,24 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		return true, err
 	}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && len(leftUndone) > 0 && formatResumePrompt != nil && !offered && stage.Kind == "agent" {
+		reprompt, err := l.leftUndoneQuoteReprompt(ctx, d.ItemID, leftUndone)
+		if err != nil {
+			return true, err
+		}
+		if reprompt != "" {
+			if !rec.Resumed && d.RunRequest != nil {
+				rec.Resumed, err = l.continuationStarted(ctx, *d.RunRequest)
+				if err != nil {
+					return true, err
+				}
+			}
+			if !rec.Resumed {
+				*formatResumePrompt = reprompt
+				return true, nil
+			}
+		}
+	}
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase {
 		if isParallelWriterDecision(d) {
 			if err := l.pinNodeCommit(ctx, d.LaneID, d.ItemID, stage.ID, rec.RunID, head); err != nil {

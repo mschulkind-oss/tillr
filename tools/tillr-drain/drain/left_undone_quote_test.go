@@ -1,0 +1,87 @@
+package drain
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+)
+
+func TestLeftUndoneQuoteRepromptNamesFailingQuoteAndSavedWords(t *testing.T) {
+	ctx := context.Background()
+	_, l, parent := splitFixture(t)
+
+	prompt, err := l.leftUndoneQuoteReprompt(ctx, parent, []item.LeftUndoneEntryInput{
+		{Quote: "a sentence the request never said", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, `"a sentence the request never said"`) || !strings.Contains(prompt, "Keep this whitespace.") {
+		t.Fatalf("reprompt = %q, want the failing quote and the saved request words", prompt)
+	}
+
+	prompt, err = l.leftUndoneQuoteReprompt(ctx, parent, []item.LeftUndoneEntryInput{
+		{Quote: "Keep this whitespace.", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt != "" {
+		t.Fatalf("reprompt for a found quote = %q, want empty", prompt)
+	}
+}
+
+func TestLeftUndoneQuoteMismatchRepromptsOnceThenRefuses(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	wf := &Workflow{
+		Name:    "build",
+		Version: 1,
+		Stages:  []WorkflowStage{{ID: "work", Kind: "agent", Seat: "build", Access: "write"}},
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wt := l.lanePath("lane-1")
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("real work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, wt, "add", "work.txt")
+	runGit(t, wt, "commit", "-m", "work")
+	runID := "run-quote-lu-1"
+
+	req := run.Request{ItemID: parent, RunID: runID, LaneID: "lane-1", Backend: "builder", NodeID: "work"}
+	stamp := l.cfg.Now().Format(time.RFC3339)
+	rec := run.Record{RunID: runID, ItemID: parent, LaneID: "lane-1", Backend: "builder", State: run.StateExited, ExitCode: intPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit}
+	dec := Decision{
+		ItemID: parent, LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+		Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, Attempt: 1, RunRequest: &req,
+	}
+	log := "RESULT: done\nLEFT-UNDONE: [{\"quote\":\"a sentence the request never said\",\"reason\":\"other-seat\",\"evidence\":\"owned elsewhere\"}]\n"
+
+	var res LoopResult
+	var prompt string
+	handled, err := l.settleNodeFormat(ctx, dec, rec, log, base, &res, false, &prompt)
+	if err != nil || !handled {
+		t.Fatalf("first settle = (%v, %v), want (true, nil)", handled, err)
+	}
+	if !strings.Contains(prompt, `"a sentence the request never said"`) || !strings.Contains(prompt, "Keep this whitespace.") {
+		t.Fatalf("first settle prompt = %q, want a re-prompt naming the quote and the saved words", prompt)
+	}
+	if res.RefusedSteps[RefusalNodeOutput] != 0 {
+		t.Fatalf("first settle refused %+v, want the re-prompt instead", res.RefusedSteps)
+	}
+
+	rec.Resumed = true
+	handled, err = l.settleNodeFormat(ctx, dec, rec, log, base, &res, false, &prompt)
+	if err != nil || !handled {
+		t.Fatalf("second settle = (%v, %v), want (true, nil)", handled, err)
+	}
+	if res.RefusedSteps[RefusalNodeOutput] != 1 {
+		t.Fatalf("second settle RefusedSteps = %+v, want one %s refusal", res.RefusedSteps, RefusalNodeOutput)
+	}
+}
