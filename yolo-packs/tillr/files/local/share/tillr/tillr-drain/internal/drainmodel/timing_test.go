@@ -2,6 +2,7 @@ package drainmodel
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 type scratchParentKey struct {
@@ -23,7 +25,15 @@ type scratchParentState struct {
 	seq    int
 }
 
-var scratchParents sync.Map
+var (
+	scratchParents    sync.Map
+	sweptScratchRoots sync.Map
+)
+
+const (
+	scratchLiveLockName = ".tillr-live.lock"
+	scratchStaleGrace   = 10 * time.Minute
+)
 
 // scratchUnderDurable creates a numbered directory under a per-test parent inside the
 // runner's per-slot scratch directory ($GOTMPDIR, .go-affected-scratch in
@@ -32,6 +42,7 @@ var scratchParents sync.Map
 func scratchUnderDurable(t *testing.T) string {
 	t.Helper()
 	cleanRoot := filepath.Clean(scratchParentRoot())
+	sweepRootOnce(&sweptScratchRoots, cleanRoot, []string{"Test"})
 	key := scratchParentKey{t: t, root: cleanRoot}
 	val, _ := scratchParents.LoadOrStore(key, &scratchParentState{})
 	state := val.(*scratchParentState)
@@ -47,17 +58,14 @@ func scratchUnderDurable(t *testing.T) string {
 		}
 	}
 	if state.parent == "" {
-		if err := os.MkdirAll(cleanRoot, 0o755); err != nil {
-			t.Fatalf("cannot create the scratch root: %v", err)
-		}
-		parent, err := os.MkdirTemp(cleanRoot, sanitizeScratchPattern(t.Name())+"-")
+		parent, cleanup, err := mkdirTempLocked(cleanRoot, sanitizeScratchPattern(t.Name())+"-")
 		if err != nil {
 			t.Fatalf("cannot create the scratch parent: %v", err)
 		}
 		state.parent = parent
 		t.Cleanup(func() {
 			scratchParents.Delete(key)
-			_ = os.RemoveAll(parent)
+			cleanup()
 		})
 	}
 	state.seq++
@@ -127,6 +135,110 @@ func sanitizeScratchPattern(name string) string {
 		return "drain-timing"
 	}
 	return s
+}
+
+func removeAllForce(path string) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.RemoveAll(path); err == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			_ = os.Chmod(p, 0o700)
+			return nil
+		}
+		if d != nil && d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		} else {
+			_ = os.Chmod(p, 0o600)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
+}
+
+func mkdirTempLocked(root, pattern string) (string, func(), error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(root, pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	var lockFile *os.File
+	lockPath := filepath.Join(dir, scratchLiveLockName)
+	if f, lerr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600); lerr == nil {
+		if ferr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); ferr == nil {
+			lockFile = f
+		} else {
+			_ = f.Close()
+		}
+	}
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			if lockFile != nil {
+				_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+				_ = lockFile.Close()
+			}
+			_ = removeAllForce(dir)
+		})
+	}
+	return dir, cleanup, nil
+}
+
+func sweepStaleDirs(root string, prefixes []string, now time.Time, grace time.Duration) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		matched := false
+		for _, p := range prefixes {
+			if p != "" && strings.HasPrefix(name, p) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		path := filepath.Join(root, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		lockPath := filepath.Join(path, scratchLiveLockName)
+		f, lerr := os.OpenFile(lockPath, os.O_RDWR, 0)
+		if lerr != nil {
+			if os.IsNotExist(lerr) && now.Sub(info.ModTime()) >= grace {
+				_ = removeAllForce(path)
+			}
+			continue
+		}
+		if ferr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); ferr == nil {
+			_ = removeAllForce(path)
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		}
+		_ = f.Close()
+	}
+}
+
+func sweepRootOnce(swept *sync.Map, root string, prefixes []string) {
+	if swept == nil || root == "" || len(prefixes) == 0 {
+		return
+	}
+	cleanRoot := filepath.Clean(root)
+	if _, loaded := swept.LoadOrStore(cleanRoot, struct{}{}); loaded {
+		return
+	}
+	sweepStaleDirs(cleanRoot, prefixes, time.Now(), scratchStaleGrace)
 }
 
 func TestScratchUnderDurableUsesRunnerSlotScratch(t *testing.T) {
@@ -330,4 +442,70 @@ func TestScratchUnderDurableUsesRunnerSlotScratch(t *testing.T) {
 			t.Fatalf("fallback per-test parent %s remained after cleanup: %v", parent, err)
 		}
 	})
+}
+
+func TestScratchUnderDurableSweepsStaleAndRemovesReadOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "slot-0")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOTMPDIR", root)
+
+	activeDir, activeCleanup, err := mkdirTempLocked(root, "TestActiveOther-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer activeCleanup()
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(activeDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	deadDir := filepath.Join(root, "TestDeadLeaked-1")
+	if err := os.MkdirAll(filepath.Join(deadDir, "ro"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deadDir, "ro", "f"), []byte("x"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(deadDir, "ro"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deadDir, scratchLiveLockName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	freshDir := filepath.Join(root, "TestFreshLegacy-1")
+	if err := os.MkdirAll(freshDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var parentDir string
+	t.Run("sub", func(t *testing.T) {
+		dir := scratchUnderDurable(t)
+		parentDir = filepath.Dir(dir)
+		roSub := filepath.Join(dir, "ro-sub")
+		if err := os.MkdirAll(roSub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(roSub, "file"), []byte("locked"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(roSub, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if _, err := os.Stat(parentDir); !os.IsNotExist(err) {
+		t.Errorf("parentDir %s should be removed including read-only tree, stat err=%v", parentDir, err)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Errorf("activeDir %s should survive sweep: %v", activeDir, err)
+	}
+	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
+		t.Errorf("deadDir %s should be swept, stat err=%v", deadDir, err)
+	}
+	if _, err := os.Stat(freshDir); err != nil {
+		t.Errorf("freshDir %s should survive sweep: %v", freshDir, err)
+	}
 }

@@ -1,4 +1,4 @@
-// tillr-arch: layer=1 imports=drainmodel,telemetrydb
+// tillr-arch: layer=1 imports=drainmodel,telemetrydb,scratchclean
 
 // Package storelog owns the drain SQLite schema and column migrations,
 // schema-roll staging/activation helpers, busy-retry write transactions,

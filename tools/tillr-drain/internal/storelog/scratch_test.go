@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 )
 
 type scratchParentKey struct {
@@ -20,11 +22,15 @@ type scratchParentState struct {
 	seq    int
 }
 
-var scratchParents sync.Map
+var (
+	scratchParents    sync.Map
+	sweptScratchRoots sync.Map
+)
 
 func scratchUnderDurable(t *testing.T) string {
 	t.Helper()
 	cleanRoot := filepath.Clean(scratchParentRoot())
+	scratchclean.SweepRootOnce(&sweptScratchRoots, cleanRoot, []string{"Test"})
 	key := scratchParentKey{t: t, root: cleanRoot}
 	val, _ := scratchParents.LoadOrStore(key, &scratchParentState{})
 	state := val.(*scratchParentState)
@@ -40,17 +46,14 @@ func scratchUnderDurable(t *testing.T) string {
 		}
 	}
 	if state.parent == "" {
-		if err := os.MkdirAll(cleanRoot, 0o755); err != nil {
-			t.Fatalf("cannot create the scratch root: %v", err)
-		}
-		parent, err := os.MkdirTemp(cleanRoot, sanitizeScratchPattern(t.Name())+"-")
+		parent, cleanup, err := scratchclean.MkdirTempLocked(cleanRoot, sanitizeScratchPattern(t.Name())+"-")
 		if err != nil {
 			t.Fatalf("cannot create the scratch parent: %v", err)
 		}
 		state.parent = parent
 		t.Cleanup(func() {
 			scratchParents.Delete(key)
-			_ = os.RemoveAll(parent)
+			cleanup()
 		})
 	}
 	state.seq++

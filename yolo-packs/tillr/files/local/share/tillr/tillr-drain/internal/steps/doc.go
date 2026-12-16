@@ -1,4 +1,4 @@
-// tillr-arch: layer=4 imports=drainmodel,runhistory,gatespans
+// tillr-arch: layer=4 imports=drainmodel,runhistory,gatespans,scratchclean
 
 // Package steps holds the Layer-4 value types and standalone primitives of the
 // drain's gate, land and run steps: the gate outcome, the inherited-failure

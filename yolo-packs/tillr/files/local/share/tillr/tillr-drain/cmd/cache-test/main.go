@@ -13,7 +13,9 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -39,15 +41,11 @@ func run(runPattern string) error {
 	if scratch == "" {
 		return errors.New("YOLO_DURABLE_DIR must be set")
 	}
-	if err := os.MkdirAll(scratch, 0o755); err != nil {
-		return err
-	}
-
-	temp, err := os.MkdirTemp(scratch, "sibling-cache-")
+	temp, cleanup, err := prepareSiblingCacheTemp(scratch, time.Now(), scratchclean.DefaultStaleGrace)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	defer cleanup()
 
 	repo := filepath.Join(temp, "repo")
 	cloneCmd := exec.Command("git", "clone", "--quiet", "--local", source, repo)
@@ -294,4 +292,12 @@ func matchingPackageLines(lines []string, pkg string) []string {
 		}
 	}
 	return matched
+}
+
+func prepareSiblingCacheTemp(scratch string, now time.Time, grace time.Duration) (string, func(), error) {
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		return "", nil, err
+	}
+	_ = scratchclean.SweepStaleDirs(scratch, []string{"sibling-cache-"}, now, grace)
+	return scratchclean.MkdirTempLocked(scratch, "sibling-cache-")
 }

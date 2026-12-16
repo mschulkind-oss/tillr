@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 )
 
 func init() {
@@ -107,7 +110,10 @@ func loopHeld(t testing.TB, root string) *LoopLock {
 	return lock
 }
 
-var heldLoopLocks sync.Map
+var (
+	heldLoopLocks      sync.Map
+	sweptHeavyrunRoots sync.Map
+)
 
 func scratchUnderDurable(t *testing.T) string {
 	t.Helper()
@@ -115,14 +121,13 @@ func scratchUnderDurable(t *testing.T) string {
 	if root == "" {
 		root = filepath.Join("..", "..", "..", ".yolo", "durable")
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatalf("cannot create the scratch root: %v", err)
-	}
-	dir, err := os.MkdirTemp(root, "heavyrun-")
+	cleanRoot := filepath.Clean(root)
+	scratchclean.SweepRootOnce(&sweptHeavyrunRoots, cleanRoot, []string{"heavyrun-"})
+	dir, cleanup, err := scratchclean.MkdirTempLocked(cleanRoot, "heavyrun-")
 	if err != nil {
 		t.Fatalf("cannot create the scratch directory: %v", err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(cleanup)
 	return dir
 }
 
@@ -216,4 +221,69 @@ func TestHeavyJudgeReportsEachCheckAsItEnds(t *testing.T) {
 		t.Fatalf("lines=%q", lines)
 	}
 	HeavyProgressReport(context.Background(), "nothing %s", "here")
+}
+
+func TestHeavyrunScratchSweepsStaleAndRemovesReadOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "durable")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOLO_DURABLE_DIR", root)
+
+	activeDir, activeCleanup, err := scratchclean.MkdirTempLocked(root, "heavyrun-active-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer activeCleanup()
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(activeDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	deadDir := filepath.Join(root, "heavyrun-dead-1")
+	if err := os.MkdirAll(filepath.Join(deadDir, "ro"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deadDir, "ro", "f"), []byte("x"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(deadDir, "ro"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deadDir, scratchclean.LiveLockName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	freshDir := filepath.Join(root, "heavyrun-fresh-1")
+	if err := os.MkdirAll(freshDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var dir string
+	t.Run("sub", func(t *testing.T) {
+		dir = scratchUnderDurable(t)
+		roSub := filepath.Join(dir, "ro-sub")
+		if err := os.MkdirAll(roSub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(roSub, "file"), []byte("locked"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(roSub, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("dir %s should be removed including read-only tree, stat err=%v", dir, err)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Errorf("activeDir %s should survive sweep: %v", activeDir, err)
+	}
+	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
+		t.Errorf("deadDir %s should be swept, stat err=%v", deadDir, err)
+	}
+	if _, err := os.Stat(freshDir); err != nil {
+		t.Errorf("freshDir %s should survive sweep: %v", freshDir, err)
+	}
 }
