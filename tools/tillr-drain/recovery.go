@@ -89,6 +89,16 @@ func recoveryFace(face string, args []string) int {
 		if *gate == "" || *land == "" || *verdict == "" {
 			return fail(drain.Usagef("examine needs --gate, --land and --verdict: use the same programs as the loop"))
 		}
+		resolvedItemBin, err := resolveSiblingBin("item-bin", *itemBin, "tillr-item")
+		if err != nil {
+			return fail(err)
+		}
+		*itemBin = resolvedItemBin
+		resolvedRunBin, err := resolveSiblingBin("run-bin", *runBin, "tillr-run")
+		if err != nil {
+			return fail(err)
+		}
+		*runBin = resolvedRunBin
 		repositorySettings, err := settings.Read(*root)
 		if err != nil {
 			return fail(drain.Usagef("%v", err))

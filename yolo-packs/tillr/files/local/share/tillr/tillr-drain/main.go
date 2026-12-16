@@ -770,7 +770,7 @@ func resolveResumeRunBin(runBin string) (string, error) {
 	found, err := siblings.Resolve(runBin, self, "tillr-run", lookPath)
 	var partial *siblings.Error
 	if errors.As(err, &partial) {
-		return "", drain.Usagef("--run-bin: %s", partial.Msg)
+		return "", drain.Externalf("--run-bin: %s", partial.Msg)
 	}
 	if err != nil {
 		return runBin, nil

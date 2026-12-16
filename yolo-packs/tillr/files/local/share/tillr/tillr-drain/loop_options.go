@@ -408,10 +408,27 @@ func resolveProgramOption(flagName string, explicit map[string]bool, cliVal stri
 	found, err := siblings.Resolve(val, self, defVal, lookPath)
 	var partial *siblings.Error
 	if errors.As(err, &partial) {
-		return "", "", "", drain.Usagef("--%s: %s", flagName, partial.Msg)
+		return "", "", "", drain.Externalf("--%s: %s", flagName, partial.Msg)
 	}
 	if err == nil {
 		val = found
 	}
 	return val, src, detail, nil
+}
+
+// resolveSiblingBin resolves a bare default program name beside this executable (then PATH)
+// for a flag whose value is not an explicit override. An explicit value is kept as given, and
+// a bare default found nowhere is kept so the step that runs it reports the miss. A partial
+// bundle is refused with ExitExternal.
+func resolveSiblingBin(flagName, val, defVal string) (string, error) {
+	self, _ := selfExecutable()
+	found, err := siblings.Resolve(val, self, defVal, lookPath)
+	var partial *siblings.Error
+	if errors.As(err, &partial) {
+		return "", drain.Externalf("--%s: %s", flagName, partial.Msg)
+	}
+	if err != nil {
+		return val, nil
+	}
+	return found, nil
 }
