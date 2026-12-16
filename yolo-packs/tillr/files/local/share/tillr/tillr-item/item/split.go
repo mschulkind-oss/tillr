@@ -678,6 +678,13 @@ func checkSplitParentHolds(r *store.Reader, p itemPayload, blockedState string, 
 	return nil
 }
 
+// isGitLandingCharter reports whether a definition is a Git-landing charter. The
+// shipped git-lean charter is one (its README names it a minimal Git-landing charter),
+// so splitting keys on the charter, not on the placeholder name alone.
+func isGitLandingCharter(name string) bool {
+	return name == definition.GitLandingName || name == definition.GitLeanName
+}
+
 // FileSplit writes a statement in the caller's transaction. On any error the caller
 // must roll back. The parent receipt makes exact replays no-ops even after settlement.
 func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement SplitStatement, at time.Time) (map[string]string, error) {
@@ -726,7 +733,7 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 	if err != nil {
 		return nil, err
 	}
-	if d.Name != definition.GitLandingName || (p.State != d.Ready && p.State != d.Blocked) {
+	if !isGitLandingCharter(d.Name) || (p.State != d.Ready && p.State != d.Blocked) {
 		return nil, Rejectionf("split-state", parent, "only a queued or blocked Git-landing request may be split")
 	}
 	if err := checkSplitParentHolds(tx.Reader(), p, d.Blocked, false); err != nil {
@@ -1047,7 +1054,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 	if err != nil {
 		return nil, err
 	}
-	if d.Name != definition.GitLandingName || p.State != d.Blocked || p.WaitingOn == nil || p.WaitingOn.Source != SplitWaitSource {
+	if !isGitLandingCharter(d.Name) || p.State != d.Blocked || p.WaitingOn == nil || p.WaitingOn.Source != SplitWaitSource {
 		return nil, Rejectionf("split-state", parent, "only a blocked split parent waiting on %q may be extended", SplitWaitSource)
 	}
 	if err := checkSplitParentHolds(tx.Reader(), p, d.Blocked, true); err != nil {
