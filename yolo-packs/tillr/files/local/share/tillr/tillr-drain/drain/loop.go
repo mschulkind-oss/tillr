@@ -5248,13 +5248,25 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				ConflictID:  candidate.BlockConflict.ConflictID,
 				DesignRunID: candidate.RunID,
 			}
-			if _, hasCut := l.earlyCutPaths(ctx, req); hasCut && l.branchAnswerAddsTasksOrDependencies(ctx, branchCand) {
+			_, hasCut := l.earlyCutPaths(ctx, req)
+			addsTasks := l.branchAnswerAddsTasksOrDependencies(ctx, branchCand)
+			if addsTasks && hasCut {
 				c := *candidate.BlockConflict
 				c.Status, c.WaitingOn, c.DesignRunID, c.DesignBranchHeadSHA = "awaiting", "design", candidate.RunID, candidate.HeadSHA
 				if err := l.saveBlockConflict(ctx, c); err != nil {
 					return "", false, err
 				}
 				l.reportf("loop: holding %s (%s) until early cut lands new plan tasks/dependencies\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
+			} else if addsTasks {
+				// No early cut will land these plan tasks on trunk, so refuse the answer back to the
+				// design seat instead of filing items from an unlanded lane ref.
+				c := *candidate.BlockConflict
+				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
+				c.Text += "\nDesign run " + candidate.RunID + " added plan tasks or dependencies on " + shortSHA(candidate.HeadSHA) + " that no early cut lands on trunk; answer them on trunk"
+				if err := l.saveBlockConflict(ctx, c); err != nil {
+					return "", false, err
+				}
+				l.reportf("loop: refused branch design answer for %s (%s): no early cut lands its plan tasks\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
 			} else {
 				if err := l.recordBlockAnswer(ctx, branchCand); err != nil {
 					return "", false, err
