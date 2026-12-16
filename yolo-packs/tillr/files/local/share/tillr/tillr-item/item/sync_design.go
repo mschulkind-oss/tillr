@@ -689,6 +689,13 @@ type companionPlanSummary struct {
 	allTasksFinished        bool
 }
 
+// companionPlanSettledDecided reports whether a DECIDED design's current companion plan has
+// every task finished. A finished design item then has no planning work left, so sync must
+// not reopen it on the design's ready stage alone.
+func companionPlanSettledDecided(role string, cp companionPlanSummary) bool {
+	return role == vantage.StageRoleReady && cp.currentDecided && cp.allTasksFinished
+}
+
 type designMirrorDesired struct {
 	terminal  bool
 	state     string
@@ -1088,7 +1095,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			continue
 		}
 		if d.IsFinished(stored.State) {
-			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(role, cp) {
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
@@ -1270,7 +1277,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			continue
 		}
 		if reopenFinished {
-			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(role, cp) {
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
@@ -1703,7 +1710,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return finishReport(report), nil
 	}
 	if d.IsFinished(stored.State) {
-		if noChangeSettled(tx.Reader(), in.Root, stored, content) {
+		if noChangeSettled(tx.Reader(), in.Root, stored, content) || companionPlanSettledDecided(role, cp) {
 			report.Unchanged = append(report.Unchanged, id)
 			return finishReport(report), nil
 		}
