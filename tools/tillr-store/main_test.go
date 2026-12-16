@@ -77,6 +77,29 @@ func TestCheckReportsAFixtureStore(t *testing.T) {
 	}
 }
 
+func TestCheckReportsActiveGitLeanCharter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "board.sqlite3")
+	definitionPath := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json")
+	if code, out := run(t, "init", "--store", path, "--fixture", "--definition", definitionPath); code != 0 {
+		t.Fatalf("init exited %d: %s", code, out)
+	}
+	code, out := run(t, "check", "--store", path)
+	if code != 0 {
+		t.Fatalf("check exited %d: %s", code, out)
+	}
+	var record struct {
+		Payload struct {
+			Charter string `json:"charter"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(out, &record); err != nil {
+		t.Fatalf("check did not emit a record: %v\n%s", err, out)
+	}
+	if record.Payload.Charter != "git-lean" {
+		t.Fatalf("charter is %q, want git-lean", record.Payload.Charter)
+	}
+}
+
 // Seeding a live store is refused, and the refusal is exit 2 with nothing written.
 func TestSeedRefusesALiveStore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "board.sqlite3")
@@ -258,6 +281,7 @@ func TestCheckReportsEveryContractField(t *testing.T) {
 	var record struct {
 		Payload struct {
 			Action                  string         `json:"action"`
+			Charter                 string         `json:"charter"`
 			SchemaVersion           int            `json:"schema_version"`
 			SupportedRecordVersions []int          `json:"supported_record_versions"`
 			EventHeadSeq            int64          `json:"event_head_seq"`
@@ -272,6 +296,9 @@ func TestCheckReportsEveryContractField(t *testing.T) {
 	p := record.Payload
 	if p.Action != "check" {
 		t.Fatalf("action is %q, want %q", p.Action, "check")
+	}
+	if p.Charter != "git-landing" {
+		t.Fatalf("charter is %q, want git-landing", p.Charter)
 	}
 	if p.SchemaVersion != store.SchemaVersion {
 		t.Fatalf("schema_version is %d, want %d", p.SchemaVersion, store.SchemaVersion)
@@ -315,7 +342,7 @@ func TestTheReportPayloadCarriesExactlyTheContractKeys(t *testing.T) {
 	}
 
 	report := []string{
-		"action", "event_head_seq", "fixture", "integrity",
+		"action", "charter", "event_head_seq", "fixture", "integrity",
 		"schema_version", "supported_record_versions", "table_counts",
 	}
 	// check also reports the write-ahead log, so its size is visible without a tool that

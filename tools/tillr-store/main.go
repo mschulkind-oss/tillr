@@ -151,6 +151,7 @@ func run(args []string) int {
 // not have to know which face wrote the record.
 type report struct {
 	Action                  string         `json:"action"`
+	Charter                 string         `json:"charter,omitempty"`
 	SchemaVersion           int            `json:"schema_version"`
 	SupportedRecordVersions []int          `json:"supported_record_versions"`
 	EventHeadSeq            int64          `json:"event_head_seq"`
@@ -309,7 +310,7 @@ func recoverFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, storeFailure(err)
 	}
-	r := reportOf(snap, "recover")
+	r := reportOf(s, snap, "recover")
 	r.JournalFound = journal
 	if snap.SchemaVersion != store.SchemaVersion {
 		return envelope(r), record.ExitIncompatible
@@ -347,7 +348,7 @@ func checkFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, storeFailure(err)
 	}
-	r := reportOf(snap, "check")
+	r := reportOf(s, snap, "check")
 	r.Log = logOf(*path)
 	// An intact store is the positive decision; a damaged one is a negative decision
 	// rather than an error, because the utility ran and the answer is no.
@@ -416,7 +417,7 @@ func checkpointFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, storeFailure(err)
 	}
-	r := reportOf(snap, "checkpoint")
+	r := reportOf(s, snap, "checkpoint")
 	r.Log = logOf(*path)
 	switch {
 	case errors.Is(cycleErr, store.ErrOwnerRunning):
@@ -488,7 +489,7 @@ func eventsFace(args []string) (record.Envelope, int) {
 	if err := writeAtomically(*output, raw); err != nil {
 		return record.Envelope{}, internalf("writing %s: %v", *output, err)
 	}
-	r := reportOf(snap, "events")
+	r := reportOf(s, snap, "events")
 	count := len(snap.Events)
 	r.Since = since
 	r.EventCount = &count
@@ -531,11 +532,28 @@ func eventRecords(events []event.Event) []eventRecord {
 	return out
 }
 
+// charterOf reads the active declaration through the store reader used by all
+// definition-aware consumers. A missing or unreadable declaration is omitted rather
+// than changing the report face's answer.
+func charterOf(s *store.Store) string {
+	charter := ""
+	_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		rec, err := definition.ForReader(r)
+		if err == nil {
+			charter = rec.Name
+		}
+		return nil
+	})
+	return charter
+}
+
 // reportOf is the report one snapshot describes. Every field comes from the one read,
 // so the report describes the same moment as the events beside it.
-func reportOf(snap store.Snapshot, action string) report {
+func reportOf(s *store.Store, snap store.Snapshot, action string) report {
+	charter := charterOf(s)
 	return report{
 		Action:                  action,
+		Charter:                 charter,
 		SchemaVersion:           snap.SchemaVersion,
 		SupportedRecordVersions: []int{record.SupportedVersion},
 		EventHeadSeq:            snap.EventHeadSeq,
@@ -552,7 +570,7 @@ func describe(s *store.Store, action string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, storeFailure(err)
 	}
-	return envelope(reportOf(snap, action)), record.ExitOK
+	return envelope(reportOf(s, snap, action)), record.ExitOK
 }
 
 // schemaGate is the one place a face decides whether this binary can work with the
@@ -589,6 +607,7 @@ func schemaGate(ctx context.Context, path, action string) (record.Envelope, int)
 	}
 	r := report{
 		Action:                  action,
+		Charter:                 charterOf(s),
 		SchemaVersion:           version,
 		SupportedRecordVersions: []int{record.SupportedVersion},
 		TableCounts:             map[string]int{},

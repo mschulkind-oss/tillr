@@ -47,7 +47,7 @@ None. It is a `main` package.
 
 | Record | Payload fields |
 | :--- | :--- |
-| `store.report` | `action schema_version supported_record_versions event_head_seq table_counts fixture integrity`, and by face `since event_count next_since journal_found log checkpoint` |
+| `store.report` | `action`, optional `charter`, `schema_version supported_record_versions event_head_seq table_counts fixture integrity`, and by face `since event_count next_since journal_found log checkpoint` |
 | `store.definition` | `definition version content sha256 default` |
 | `store.inventory` | `rows` (`part name grain count bytes description`), `lane_totals`, `totals`, `largest_runs` |
 | the `events` file | an array of `seq kind object_type object_id revision payload at` |
