@@ -1,119 +1,76 @@
 ---
-title: "statemap liveness, bounded-retry, and non-retryable-error checks — implementation plan"
+title: "statemap liveness, bounded-retry, and non-retryable-error checks: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-09
+updated: 2026-12-16
 planning-actions: none
 depends-on:
   - statemap-liveness.md
   - statemap.md
-summary: "Surveyed at commit 713ba5c4cde0 (2026-12-09): zero open questions block build, and six sequential single-commit tasks (sml-1 through sml-6) extend tools/statemap (.sm parser, SM006–SM010 static checks, Go router codegen, SQLite trigger codegen, exporter/CLI/verify wiring) and retrofit all 15 existing .sm specs under tools/ with --liveness enabled in tools/gate/checks/statemap.json."
+summary: "Reconciled at commit da0075b28e9f (2026-12-16): sml-1 through sml-5, initial candland/heavy liveness updates, and --liveness gate enforcement in tools/gate/checks/statemap.json have landed on main; two remaining sequential single-commit tasks (sml-7 and sml-8) complete runtime lock, held, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs with zero open questions."
 ---
 
-# `statemap` liveness, bounded-retry, and non-retryable-error checks — implementation plan
+# `statemap` liveness, bounded-retry, and non-retryable-error checks: implementation plan
 
 **Design:** [`statemap-liveness.md`](./statemap-liveness.md)
-**Tree surveyed at:** `713ba5c4cde0` (2026-12-09)
+**Tree surveyed at:** `da0075b28e9f` (2026-12-16)
 
-All decisions in [`statemap-liveness.md`](./statemap-liveness.md#6-decision-ledger) (`D-SML1`–`D-SML7`) are designer decisions open to owner overturn. Tasks `sml-1` through `sml-6` wait on zero open questions and build sequentially.
+All decisions in [`statemap-liveness.md`](./statemap-liveness.md#6-decision-ledger) (`D-SML1`–`D-SML7`) are designer's decisions open to owner overturn. Tasks `sml-7` and `sml-8` wait on zero open questions and build sequentially. Once both land, [`statemap-liveness.md`](./statemap-liveness.md) and this plan are ready to advance to `stage: BUILT`.
 
 ## Ground truth on HEAD
 
-- **`tools/statemap` module layout:** `spec/` (`model.go`, `parser.go`), `check/` (`check.go`), `codegen/` (`codegen.go`, `sql.go`), `export/` (`export.go`), `verify/` (`verify.go`), `cmd/statemap/main.go`, and `cmd/statemap-repo-check/main.go`. `tools/statemap/go.mod` has zero external `require` dependencies.
-- **No `bounded` codegen exists:** `rg -n 'Bounded' tools/statemap/codegen/codegen.go tools/statemap/codegen/sql.go` returns exit `1` (zero matches) on 2026-12-09.
-- **15 tracked `.sm` specs under `tools/`:** `fd -e sm . tools/ | sort` returns 7 router-mode specs and 8 storage-mode specs; `rg -n 'bounded ' tools/ --glob '*.sm'` finds zero `bounded` transition directives on 2026-12-09.
-- **Gate check:** [`tools/gate/checks/statemap.json`](../../tools/gate/checks/statemap.json) runs `go run -C tools/statemap ./cmd/statemap-repo-check` with a 500 ms fast budget.
+- **Core `tools/statemap` liveness support is landed:** `spec/model.go` and `spec/parser.go` (`68e92c94`), `check/check.go` and `check/liveness.go` (`ece59498`), `codegen/codegen.go` (`bf86d475`), `codegen/sql.go` (`ac51bdf2`), and `export/verify/cmd` (`c466e49d`, `dea0b38d`) are all on `main` with zero external dependencies in `tools/statemap/go.mod`.
+- **Gate check already runs `--liveness`:** [`tools/gate/checks/statemap.json`](../../tools/gate/checks/statemap.json) invokes `go run -C tools/statemap ./cmd/statemap-repo-check --liveness` (`e683fdfe`), which exits `0` at `da0075b28e9f` (2026-12-16).
+- **16 tracked `.sm` specs under `tools/`:** `fd -e sm . tools/ | sort` on 2026-12-16 returns 8 router-mode specs (the 7 original router specs plus `tools/tillr-drain/internal/checkloop/check-round.sm` added in `a2d0bc18`) and 8 storage-mode specs.
+- **Remaining runtime-enforcement gap:** `rg -n 'locks=' tools/ --glob '*.sm'` returns exit `1` (zero matches) on 2026-12-16; only two states across all 16 specs declare `held` (`candidate_held` in `candidate-landing.sm` and `round_held` in `check-round.sm`); `hold-lifecycle.sm` has no `error ... non_retryable` / `error_field` declarations; and `lane-lease.sm` still uses 24 prose `witness "lease_epoch_incremented"` edges without a timed lock-holding `leased` state.
+
+## Landed baseline
+
+The original six plan slices (`sml-1`–`sml-5` plus partial `sml-6`) are already on `main` and are not re-queued:
+
+- **`sml-1` (`68e92c94`):** `.sm` AST and parser extensions in `tools/statemap/spec/`.
+- **`sml-2` (`ece59498`):** Static rules `SM006`–`SM010` and `CheckWithOptions` in `tools/statemap/check/`.
+- **`sml-3` (`bf86d475`):** Go router codegen (`IsHeld()`, `HeldLocks()`, `ErrorClass`, non-retryable `on_error` precedence, runtime `bounded` escalation) in `tools/statemap/codegen/codegen.go`.
+- **`sml-4` (`ac51bdf2`):** Opt-in SQLite `retry_column` and `error_column` trigger codegen in `tools/statemap/codegen/sql.go`.
+- **`sml-5` (`c466e49d`, `dea0b38d`):** Markdown/Mermaid annotation export, `verify.Options.Liveness`, and `--liveness` CLI flags.
+- **Partial `sml-6` (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `TILLR-34` non-retryable trunk-refusal routing (`trunk_rewritten`, `trunk_worktree_uncommitted`), terminal conflict handoff, and structured split witnesses (`PartCount > prev`, `RefusalSeq > prev`) in `candidate-landing.sm`; unsupported cycle cleanup in `heavy-proof.sm`; and `--liveness` activation in `tools/gate/checks/statemap.json`.
 
 ## Map and traps
 
 - **Zero external dependencies ([D-SM2](./statemap.md#D-SM2)):** `tools/statemap/go.mod` must remain strictly Go stdlib only.
-- **Working directory with `go -C tools/statemap run`:** `-C tools/statemap` changes the working directory to `tools/statemap` before opening positional file arguments. Always pass `"$PWD/$f"` when invoking `statemap` on repo-root-relative paths from the repo root.
-- **Single-package `go test` invocations:** Avoid multi-package `...` wildcards in lane verification commands; run one package per `go test` invocation with `-timeout 60s`.
-- **Drain architecture rules (`TestArchitecture` in `tools/tillr-drain/architecture_test.go`):** In `sml-6`, do not add new domain `.go` files to `tools/tillr-drain/drain/` and do not add fields or mutexes to `struct Loop`. Verify `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'`.
+- **`SM007` lock-holding rule (`tools/statemap/check/liveness.go`):** Every `locks=<resource>` state must be a `wait` state with a positive `timeout` and an `escalate` target holding zero locks. Do not attach `locks=` to ordinary non-wait states or invent fake wait states in `candidate-landing.sm` (per `dba1f548`, each landing attempt ends at conflict handoff).
+- **`SM009` error wire values (`tools/statemap/codegen/codegen.go`):** `errorWireValue` converts underscores in `.sm` error names to hyphens in Go `ErrorClass` string constants (for example, `error exec_setup_refused` generates `ErrorExecSetupRefused ErrorClass = "exec-setup-refused"`).
+- **`SM010` structured witness matching (`tools/statemap/check/liveness.go`):** `structuredWitness` matches `^([\pL_][\pL\p{Nd}_]*)\s*(?:>|!=)\s*prev$` against fields declared on the transition's `event` `input` block (not `output`). Adding `locks=lane_lock` / `wait` to `leased` in `lane-lease.sm` activates `SM010` on its entire SCC, so all 9 cyclic events must carry `LeaseEpoch int64` on `input`.
+- **Single-package and targeted `go test` invocations (`go/whole-suite`):** Avoid multi-package `...` wildcards in lane verification commands, and narrow any package with more than 25 tests (such as `tools/tillr-roll/roll`, which has 40 tests) with `-run` so `tillr-shim (go/whole-suite)` does not refuse the run. Run one package per `go test` invocation with `-timeout 60s`.
+- **Drain architecture rules (`TestArchitecture` in `tools/tillr-drain/architecture_test.go`):** Do not add new domain `.go` files to `tools/tillr-drain/drain/` and do not add fields or mutexes to `struct Loop`.
 - **Pack mirror and formatting:** Any commit touching `tools/tillr*` must run `just format` after staging new files and `just pack-sync` so pack mirrors (the derived pack copy of `tools/tillr*`) stay in sync.
 
 ## Tasks
 
-### Task sml-1: Extend .sm AST and parser for locks, held states, error classes, and bounded-retry fields
+### Task sml-7: Retrofit locks, held sinks, and non-retryable fault routing across candland, alertrouting, holdlifecycle, heavy, and roll
 
-Add `State.Locks`, `State.Held`, `ErrorClass`, `Machine.Errors`, `Event.ErrorField`, `Transition.OnError`, `BoundedSpec.EscalateEffect`, `StorageConfig.RetryColumns`, and `StorageConfig.ErrorColumn` to `tools/statemap/spec/model.go` and parse them in `tools/statemap/spec/parser.go` ([Section 2](./statemap-liveness.md#2-sm-dsl-extensions), [`D-SML1`](./statemap-liveness.md#D-SML1)–[`D-SML3`](./statemap-liveness.md#D-SML3)). Run `just format`.
+Complete the remaining `locks=`, `held`, and `on_error` annotations and generated-router tests across five router-mode `.sm` specs per [Section 5](./statemap-liveness.md#5-retrofit-status-and-remaining-plan-for-tillrs-16-tracked-sm-specs) ([`D-SML2`](./statemap-liveness.md#D-SML2), [`D-SML3`](./statemap-liveness.md#D-SML3)), regenerate their `zz_generated_transitions.go` and exported `docs/reference/*-transitions.md` files, and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
-- **Workflow:** `planned-build@v1`
+- **Workflow:** `work-then-judge@v1`
 - **After:** none
 - **Waits on questions:** none
-- **Verify:** `go -C tools/statemap test -timeout 60s ./spec -v`
+- **Verify:** `go -C tools/statemap run ./cmd/statemap-repo-check --liveness && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./internal/candland && go -C tools/tillr-drain test -timeout 60s ./internal/holdlifecycle && go -C tools/tillr-drain test -timeout 60s ./internal/alertrouting && go -C tools/tillr test -timeout 60s ./heavy && go -C tools/tillr-roll test -timeout 60s ./roll -run '^TestLifecycle'`
 - **Criteria:**
-  - **c1:** `tools/statemap/spec/parser.go` parses `locks=<csv>` and `held` on `state` declarations (inline and indented), top-level `error <name> <non_retryable|retryable> [escalate=<state>]` stanzas (with `code` and `rationale:`), `error_field <Field>` on `event`, `on_error <name>` and `bounded <counter> max=<N> escalate=<state> [escalate_effect=<Effect>]` on transitions, and `retry_column`/`error_column` in `storage:` blocks with exact `file:line` error diagnostics.
-  - **c2:** Existing `.sm` specs parse identically with zero regressions, and table-driven tests in `tools/statemap/spec/parser_test.go` cover valid forms and malformed syntax errors for every new directive.
-  - **c3:** `tools/statemap/go.mod` retains zero external `require` directives.
+  - **c1:** Update the five router specs honestly without inventing fake wait states or artificial retry ceilings: mark `split_held` as `held` in `tools/tillr-drain/internal/candland/candidate-landing.sm`; add `locks=triage_claim` on `claimed` and `held` on `escalated` in `tools/tillr-drain/internal/alertrouting/alert-triage.sm`; add `locks=heavy_lock,heavy_running_lock` on `running` and `held` on `faulted` in `tools/tillr/heavy/heavy-proof.sm`; mark `failed` as `held` in `tools/tillr-roll/roll/roll-lifecycle.sm`; and in `tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm` mark `transient_fault_held`, `candidate_fault_held`, `triage_fault_held`, and `non_retryable_fault_held` as `held`, declare `error_field FaultReason` on `raise_fault`, and declare `non_retryable` errors `exec_setup_refused`, `preserve_failed`, `decision_collision`, and `host_boundary_violation` escalating to `non_retryable_fault_held` via `on_error` edges while keeping `IsNonRetryableFaultReason` as the catch-all guard.
+  - **c2:** Regenerate all affected `zz_generated_transitions.go` and `docs/reference/*-transitions.md` artifacts with zero drift under `go -C tools/statemap run ./cmd/statemap-repo-check --liveness`, and add unit tests asserting `IsHeld()` and `HeldLocks()` on the updated states (using a `TestLifecycle`-prefixed test name in `tools/tillr-roll/roll/lifecycle_test.go` so `-run '^TestLifecycle'` executes it) plus non-retryable `on_error` precedence (`ErrorClass` returned before ordinary guards) in `tools/tillr-drain/internal/holdlifecycle/hold_lifecycle_test.go`.
+  - **c3:** `TestArchitecture` in `tools/tillr-drain` passes with zero new domain files in `drain/` and zero new fields or mutexes on `struct Loop`, all five targeted package test commands pass, and `just format` + `just pack-sync` leave pack mirrors clean.
 
-### Task sml-2: Implement static liveness, lock, bounded-retry, and non-retryable-error checks (SM006–SM010)
+### Task sml-8: Model lane_lock ownership and monotonic LeaseEpoch witness enforcement in lane-lease.sm
 
-Add `CheckWithOptions(m *spec.Machine, opts Options) Result` (keeping `Check(m)` as default `Liveness: false`) and rules `SM006`–`SM010` to `tools/statemap/check/check.go` ([Section 3](./statemap-liveness.md#3-static-verification-rules-sm006sm010), [`D-SML4`](./statemap-liveness.md#D-SML4), [`D-SML5`](./statemap-liveness.md#D-SML5), [`D-SML7`](./statemap-liveness.md#D-SML7)). Run `just format`.
+Retrofit `tools/tillr-drain/internal/lanelease/lane-lease.sm` so active worker leases (`leased`) declare timed `locks=lane_lock` ownership and every cyclic transition in the lane-lease SCC replaces prose `witness "lease_epoch_incremented"` with structured `witness "LeaseEpoch > prev"` enforced at runtime against `TxHandlers.Epoch` ([Section 5](./statemap-liveness.md#5-retrofit-status-and-remaining-plan-for-tillrs-16-tracked-sm-specs), [`D-SML2`](./statemap-liveness.md#D-SML2), [`D-SML7`](./statemap-liveness.md#D-SML7)). Regenerate Go and Markdown artifacts and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
-- **Workflow:** `planned-build@v1`
-- **After:** sml-1
+- **Workflow:** `work-then-judge@v1`
+- **After:** sml-7
 - **Waits on questions:** none
-- **Verify:** `go -C tools/statemap test -timeout 60s ./check -v`
+- **Verify:** `go -C tools/statemap run ./cmd/statemap-repo-check --liveness && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./internal/lanelease -v && go -C tools/tillr-drain test -timeout 60s ./drain -run '^TestPostGateReadOnlyGroupHandoffRestoreParityWithStatePartition$'`
 - **Criteria:**
-  - **c1:** `SM006` rejects sink SCCs with no path to a `terminal` or `human_wait` state (router mode) or `terminal`/`reclaimable` state (storage mode with terminal/reclaimable states).
-  - **c2:** `SM007` enforces that every `locks=<resource>` state is a timed `wait` state escalating to a lock-free state, has no unbounded cycle holding `<resource>`, and can reach a lock-free state; `SM008` validates `bounded` counter typing against event `input` integer fields or `storage.retry_column` and ensures `escalate` exits the retry SCC.
-  - **c3:** `SM009` enforces that every `non_retryable` error escalates to a lock-free `held` or `terminal` state, never self-loops or retries, and is handled on every lock-holding or retryable state receiving an `error_field` event; `SM010` (under `Options{Liveness: true}`) rejects prose-only `witness` bypasses on `wait`/lock-holding cycles. Table-driven tests in `tools/statemap/check/check_test.go` include a minimal `TILLR-34` reproduction (`ReasonTrunkRewritten` spinning while holding `lane_lock`) caught statically by `SM007`/`SM009`.
-
-### Task sml-3: Extend Go router codegen with lock metadata, ErrorClass precedence, and runtime bounded escalation
-
-Update `tools/statemap/codegen/codegen.go` to emit `State.IsHeld()`, `State.HeldLocks()`, `ErrorClass` enum/helpers, `TransitionResult.Escalated` / `TransitionResult.ErrorClass`, non-retryable `on_error` precedence before retry guards in `Step()`, and runtime `in.<Counter> >= <N>` escalation (with optional `escalate_effect` on `Handlers`) ([Section 4.1](./statemap-liveness.md#41-go-router-codegen-toolsstatemapcodegencodegengo), [`D-SML3`](./statemap-liveness.md#D-SML3), [`D-SML4`](./statemap-liveness.md#D-SML4)). Run `just format`.
-
-- **Seat:** `build`
-- **Workflow:** `planned-build@v1`
-- **After:** sml-2
-- **Waits on questions:** none
-- **Verify:** `go -C tools/statemap test -timeout 60s ./codegen -v`
-- **Criteria:**
-  - **c1:** Generated router Go code compiles cleanly (`go/format.Source`), emits `IsHeld()`, `HeldLocks()`, and (when `Errors` is non-empty) `ErrorClass` constants plus `IsNonRetryable()` and `EscalateState()`, and adds `Escalated` and `ErrorClass` fields to `TransitionResult`.
-  - **c2:** In `Step()`, declared `non_retryable` `on_error` branches are dispatched before retryable/guarded edges on `(state, event)`, and `bounded <Counter> max=<N> escalate=<state>` edges automatically return `To: State<Escalate>` with `Escalated: true` (invoking `escalate_effect` when declared) once `in.<Counter> >= <N>`.
-  - **c3:** End-to-end tests in `tools/statemap/codegen/codegen_test.go` compile and execute generated Go code proving `ReasonTrunkRewritten` escalates immediately to `held`, `RetryCount == max` escalates with `Escalated == true`, and existing router specs without new annotations remain backward-compatible.
-
-### Task sml-4: Extend SQLite DDL and trigger codegen for retry_column bounds and non-retryable errors
-
-Update `tools/statemap/codegen/sql.go` to emit `CHECK` column metadata and `BEFORE UPDATE` `RAISE(ABORT)` triggers for declared `retry_column` bounds and `error_column` non-retryable errors ([Section 4.2](./statemap-liveness.md#42-sqlite-codegen-toolsstatemapcodegensqlgo), [`D-SML6`](./statemap-liveness.md#D-SML6)). Run `just format`.
-
-- **Seat:** `build`
-- **Workflow:** `planned-build@v1`
-- **After:** sml-3
-- **Waits on questions:** none
-- **Verify:** `go -C tools/statemap test -timeout 60s ./codegen -v`
-- **Criteria:**
-  - **c1:** Storage-mode specs without `retry_column` or `error_column` generate byte-identical Go and SQL output.
-  - **c2:** Storage-mode specs declaring `retry_column` + `bounded` emit `CHECK (<col> >= 0 AND <col> <= <N>)` metadata and a `<table>_sm_retry_bound_<col>` `BEFORE UPDATE` trigger aborting retries past `<N>` without escalating; specs declaring `error_column` + `non_retryable` emit a `<table>_sm_non_retryable` `BEFORE UPDATE` trigger enforcing transition to the declared `escalate` state.
-  - **c3:** Unit tests in `tools/statemap/codegen/codegen_test.go` verify deterministic SQL output and trigger SQL syntax for both positive and negative cases.
-
-### Task sml-5: Wire liveness annotations into Markdown export, verify, and CLI subcommands
-
-Update `tools/statemap/export/export.go`, `tools/statemap/verify/verify.go`, `tools/statemap/cmd/statemap/main.go`, and `tools/statemap/cmd/statemap-repo-check/main.go` to render lock/held/error/bounded annotations in Markdown/Mermaid and expose `--liveness` on `check`, `verify`, and `statemap-repo-check` ([Section 4.3](./statemap-liveness.md#43-export-verify-and-cli-wiring), [`D-SML7`](./statemap-liveness.md#D-SML7)). Run `just format`.
-
-- **Seat:** `build`
-- **Workflow:** `planned-build@v1`
-- **After:** sml-4
-- **Waits on questions:** none
-- **Verify:** `go -C tools/statemap test -timeout 60s ./export -v && go -C tools/statemap test -timeout 60s ./verify -v && go -C tools/statemap test -timeout 60s ./cmd/statemap -v && go -C tools/statemap test -timeout 60s ./cmd/statemap-repo-check -v`
-- **Criteria:**
-  - **c1:** `export.RenderMarkdown` renders `locks=...`, `held`, the `Error Classes` table (when errors are declared), and `on_error`/`escalate_effect` details deterministically while keeping exported Markdown valid under `uvx vantage-check`.
-  - **c2:** `statemap check --liveness`, `statemap verify --liveness`, and `statemap-repo-check --liveness` (plus `"liveness": true` in `.statemap.json`) activate `SM010` and return exit `1` on violations.
-  - **c3:** Unit tests across `tools/statemap/export`, `tools/statemap/verify`, `tools/statemap/cmd/statemap`, and `tools/statemap/cmd/statemap-repo-check` verify `--liveness` flag handling, `.statemap.json` parsing, and Markdown export golden output.
-
-### Task sml-6: Retrofit all 15 existing .sm specs under tools/ and enable --liveness in the gate
-
-Apply `locks=`, `held`, `error ... non_retryable`, and `bounded` (or structured monotonic witness) annotations across all 15 `.sm` specs under `tools/` per [Section 5](./statemap-liveness.md#5-retrofit-plan-for-tillrs-15-existing-sm-specs) (starting with `tools/tillr-drain/internal/candland/candidate-landing.sm` to model `TILLR-34` / `ReasonTrunkRewritten`), regenerate their `zz_generated_*.go`, `.sql`, and exported Markdown files, update any impacted Go handlers/tests, enable `--liveness` in `tools/gate/checks/statemap.json`, run `just format`, and run `just pack-sync` so pack mirrors match.
-
-- **Seat:** `build`
-- **Workflow:** `planned-build@v1`
-- **After:** sml-5
-- **Waits on questions:** none
-- **Verify:** `for f in $(fd -e sm . tools/ | sort); do go -C tools/statemap run ./cmd/statemap check --liveness "$PWD/$f" || exit 1; done && go -C tools/statemap run ./cmd/statemap-repo-check --liveness && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./internal/candland && go -C tools/tillr-drain test -timeout 60s ./internal/holdlifecycle && go -C tools/tillr-drain test -timeout 60s ./internal/lanelease && go -C tools/tillr-drain test -timeout 60s ./internal/alertrouting`
-- **Criteria:**
-  - **c1:** All 15 `.sm` specs under `tools/` pass `statemap check --liveness` and `statemap-repo-check --liveness` with zero findings and zero Go/SQL/Markdown drift.
-  - **c2:** `tools/tillr-drain/internal/candland/candidate-landing.sm` declares `locks=lane_lock`, `held`, `error trunk_rewritten non_retryable escalate=candidate_held`, and typed `bounded` retry counters; unit tests in `tools/tillr-drain/internal/candland` prove `ReasonTrunkRewritten` escalates directly to `candidate_held` and retry exhaustion escalates cleanly without spinning.
-  - **c3:** `tools/gate/checks/statemap.json` runs `./cmd/statemap-repo-check --liveness`, `TestArchitecture` in `tools/tillr-drain` passes with zero new domain files in `drain/` and zero new fields/mutexes on `struct Loop`, and `just pack-sync` + `just fast-checks` pass.
+  - **c1:** In `tools/tillr-drain/internal/lanelease/lane-lease.sm`, declare `state leased wait owner=drain timeout=30m escalate=free locks=lane_lock`, add `LeaseEpoch int64` to the `input` block of the 9 cyclic events (`lease`, `retain_candidate`, `claim_examination`, `handoff_read_only_group`, `restore_examination`, `preserve`, `release`, `begin_reclaim`, `abort_reclaim`), and replace all 24 prose `witness "lease_epoch_incremented"` lines with `witness "LeaseEpoch > prev"` so `statemap-repo-check --liveness` passes `SM007` and `SM010` with zero findings and zero drift across `zz_generated_transitions.go` and `docs/reference/lane-lease-transitions.md`.
+  - **c2:** In `tools/tillr-drain/internal/lanelease/tx_handlers.go`, enforce `in.LeaseEpoch > h.Epoch` in the cyclic transition guards (returning `false` when a caller supplies a stale or non-increasing epoch), and update the `lanelease.Step` call sites in `tools/tillr-drain/drain/held_lane.go`, `tools/tillr-drain/drain/judge_landing.go`, and `tools/tillr-drain/internal/lanelease/lane_lease_test.go` to pass `h.Epoch + 1` from `lanelease.ReadTxSnapshot`.
+  - **c3:** Unit tests in `tools/tillr-drain/internal/lanelease/lane_lease_test.go` prove `StateLeased.HeldLocks()` returns `[]string{"lane_lock"}`, non-leased states return `nil` held locks, and `Step()` refuses cyclic transitions with `LeaseEpoch <= h.Epoch`; `TestPostGateReadOnlyGroupHandoffRestoreParityWithStatePartition` and `TestArchitecture` pass, and `just format` + `just pack-sync` leave pack mirrors clean.

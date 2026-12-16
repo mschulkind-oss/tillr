@@ -2,18 +2,18 @@
 title: "statemap liveness, bounded-retry, and non-retryable-error checks"
 status: accepted
 stage: DECIDED
-updated: 2026-12-09
+updated: 2026-12-16
 depends-on:
   - statemap.md
   - tillr-state-machines.md
-summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like TILLR-34 (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and specifies a retrofit slice across tillr's 15 existing .sm specs."
+summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like TILLR-34 (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and tracks the remaining runtime-enforcement retrofit across tillr's 16 tracked .sm specs."
 ---
 
 # `statemap`: liveness, bounded-retry, and non-retryable-error checks
 
 **Companion plan:** [`statemap-liveness-plan.md`](./statemap-liveness-plan.md)
 **Reads with:** [`statemap.md`](./statemap.md) (baseline `.sm` DSL, `SM001`–`SM005`, Go router and Markdown export) and [`tillr-state-machines.md`](./tillr-state-machines.md) (SQLite entity-table enforcement)
-**Status:** Grounded against `HEAD` (`713ba5c4cde0`, 2026-12-09). All decisions [`D-SML1`](#D-SML1) through [`D-SML7`](#D-SML7) are designer decisions open to owner overturn; zero open questions block the six tasks in [`statemap-liveness-plan.md`](./statemap-liveness-plan.md).
+**Status:** Reconciled against `HEAD` (`da0075b28e9f`, 2026-12-16). Core `tools/statemap` support (`sml-1`–`sml-5`: `68e92c94`, `ece59498`, `bf86d475`, `ac51bdf2`, `c466e49d`, `dea0b38d`) and the `--liveness` gate plus initial `candland`/`heavy` fixes (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`) have landed on `main`. Two remaining runtime-enforcement tasks (`sml-7` and `sml-8`) in [`statemap-liveness-plan.md`](./statemap-liveness-plan.md) complete the retrofit across `tillr`'s 16 tracked `.sm` specs before this design advances to `stage: BUILT`. All decisions [`D-SML1`](#D-SML1) through [`D-SML7`](#D-SML7) are designer's decisions open to owner overturn; zero open questions block `sml-7` or `sml-8`.
 
 ---
 
@@ -23,9 +23,9 @@ After migrating 15 state machines under `tools/` to `.sm` specs (7 router-mode a
 
 When `tools/tillr-land/land/landing.go` refused a landing with `ResultRefused` and `ReasonTrunkRewritten` (`"trunk-rewritten"`), `(*Loop).landCandidate` in `tools/tillr-drain/drain/loop.go` returned `errTrunkRewritten` whenever `readTrunkHistory` reported `h.Lost == ""` instead of calling `holdItemFault`. On each subsequent tick, `(*Loop).findLandableCandidates` (`func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandidate, error)`) and `(*Loop).claimCandidateLand` (`func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at time.Time) (landClaim, error)`) in `tools/tillr-drain/drain/judge_landing.go` re-selected and re-claimed the same gated candidate. Because `ReasonTrunkRewritten` is non-retryable, the item spun in an unbounded retry loop while holding a lane lock instead of transitioning directly to a `held` state.
 
-### Five blind spots verified on HEAD
+### Five blind spots verified at initial survey (`713ba5c4cde0`)
 
-Inspecting `tools/statemap` and all 15 tracked `.sm` specs at `713ba5c4cde0` (2026-12-09) confirms five structural gaps:
+Inspecting `tools/statemap` and all 15 tracked `.sm` specs at `713ba5c4cde0` (2026-12-09) confirmed five structural gaps (gaps 1–4 are now closed in `tools/statemap` by `68e92c94`, `ece59498`, `bf86d475`, `ac51bdf2`, and `c466e49d`; gap 5's runtime retrofit finishes in `sml-7` and `sml-8`):
 
 1. **No sink-SCC liveness check:** `check.Check` in `tools/statemap/check/check.go` verifies `SM001` (every non-terminal state has out-degree > 0) and `SM005` (every state is reachable from `initial`), but never checks backward reachability to a `terminal` or `human_wait` state. A non-terminal state trapped in a closed cycle (a livelock) passes `statemap check`.
 2. **No lock-holding state semantics:** States that hold an external lock or lease (such as a claimed lane or landing claim) cannot declare resource ownership in `.sm`. Static verification cannot reject unbounded retries or missing lock-release escalation paths from lock-holding states.
@@ -35,7 +35,7 @@ Inspecting `tools/statemap` and all 15 tracked `.sm` specs at `713ba5c4cde0` (20
 
 ### Scope boundary
 
-This design covers single-machine liveness, lock-holding bounds, typed bounded retries, and non-retryable error routing in `tools/statemap`, plus their retrofit onto `tillr`'s 15 existing `.sm` specs. Cross-entity multi-machine invariants and generated exhaustive transition-matrix tests are specified by sibling designs.
+This design covers single-machine liveness, lock-holding bounds, typed bounded retries, and non-retryable error routing in `tools/statemap`, plus their honest runtime retrofit onto `tillr`'s 16 tracked `.sm` specs (the 15 original specs plus `tools/tillr-drain/internal/checkloop/check-round.sm`, added in `a2d0bc18`). Cross-entity multi-machine invariants and generated exhaustive transition-matrix tests are specified by sibling designs.
 
 ---
 
@@ -47,8 +47,8 @@ All syntax extensions are additive, line-oriented, and parsed with Go stdlib onl
 
 A `state` declaration gains two optional attributes (inline on the `state` header or indented in the state body):
 
-- `locks=<resource>` — declares that entering this state holds the named lock or lease (repeatable or comma-separated, e.g., `locks=lane_lock` or `locks=lane_lock,trunk_lock`). Stored as `State.Locks []string` in `tools/statemap/spec/model.go`.
-- `held` — marks an operator- or owner-intervention sink state (typically `terminal` or `human_wait`) that non-retryable errors and exhausted retries escalate into. Stored as `State.Held bool`.
+- `locks=<resource>`: declares that entering this state holds the named lock or lease (repeatable or comma-separated, e.g., `locks=lane_lock` or `locks=lane_lock,trunk_lock`). Stored as `State.Locks []string` in `tools/statemap/spec/model.go`.
+- `held`: marks an operator- or owner-intervention sink state (typically `terminal` or `human_wait`) that non-retryable errors and exhausted retries escalate into. Stored as `State.Held bool`.
 
 ### 2.2 Machine-scoped error declarations: `error` and `on_error`
 
@@ -138,7 +138,7 @@ If an author accidentally routes `on_error trunk_rewritten` back to `candidate_r
 
 ### Why `SM006`–`SM010` stay green across incremental build slices
 
-`SM006`–`SM009` run unconditionally as soon as `sml-2` lands, and all 15 existing `.sm` specs pass them because none contain livelock sink SCCs or opt-in `locks=`, `error ... non_retryable`, or `bounded` directives yet. `SM010` stays behind `--liveness` until `sml-6` retrofits all 15 specs and enables strict liveness in CI.
+`SM006`–`SM010` are live in `tools/statemap/check/liveness.go` (`ece59498`), and `tools/gate/checks/statemap.json` invokes `./cmd/statemap-repo-check --liveness` (`e683fdfe`). At `HEAD` (`da0075b28e9f`, 2026-12-16), `go run -C tools/statemap ./cmd/statemap-repo-check --liveness` exits `0` across all 16 tracked specs, while `rg -n 'locks=' tools/ --glob '*.sm'` returns exit `1` (zero matches) and `rg -n 'bounded ' tools/ --glob '*.sm'` returns exit `1` (zero matches). Tasks `sml-7` and `sml-8` add the remaining honest `locks=`, `held`, `on_error`, and structured monotonic witness (`LeaseEpoch > prev`) annotations so every spec stays green under `--liveness` on each commit.
 
 ---
 
@@ -149,8 +149,8 @@ If an author accidentally routes `on_error trunk_rewritten` back to `candidate_r
 For router-mode specs, `GenerateGo` adds compile-time and runtime enforcement while preserving backward compatibility for callers that do not use the new features:
 
 1. **State helpers:**
-   - `func (s State) IsHeld() bool` — reports whether `s` is declared `held`.
-   - `func (s State) HeldLocks() []string` — returns a fresh slice of lock names declared via `locks=...` (nil when none).
+   - `func (s State) IsHeld() bool`: reports whether `s` is declared `held`.
+   - `func (s State) HeldLocks() []string`: returns a fresh slice of lock names declared via `locks=...` (nil when none).
 2. **ErrorClass enum (emitted when `len(m.Errors) > 0`):**
    - `type ErrorClass string` with exported `Error<Name>` constants.
    - `func (e ErrorClass) IsNonRetryable() bool` and `func (e ErrorClass) EscalateState() State`.
@@ -202,27 +202,31 @@ For storage-mode specs, `GenerateSQLDDL` and `GenerateSQL` remain **byte-identic
 
 ---
 
-## 5. Retrofit Plan for `tillr`'s 15 Existing `.sm` Specs
+## 5. Retrofit Status and Remaining Plan for `tillr`'s 16 Tracked `.sm` Specs
 
-Every tracked `.sm` spec under `tools/` (7 router-mode, 8 storage-mode, verified via `fd -e sm . tools/ | sort` on 2026-12-09) is covered in retrofit task `sml-6`:
+Every tracked `.sm` spec under `tools/` (8 router-mode, 8 storage-mode, verified via `fd -e sm . tools/ | sort` at `da0075b28e9f` on 2026-12-16) is accounted for below. Earlier 2026-12-14 commits (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`) enabled `--liveness` in `tools/gate/checks/statemap.json` and completed the `TILLR-34` non-retryable routing in `candland`, while exposing places where the initial 2026-12-09 plan assumed wait states or retry loops that do not exist in production code:
 
-| # | Spec path | Mode | Planned liveness / bounded-retry / non-retryable retrofit |
+- **`candidate-landing.sm` conflict handoff (`dba1f548`) and split progress (`7010acfa`):** Each landing attempt ends at conflict handoff (`candidate_early_conflict_pending` and `candidate_final_conflict_pending` are `terminal`), and split extensions enforce monotonic progress (`PartCount > prev`, `RefusalSeq > prev`) rather than a fixed retry counter. This design does **not** add fictitious wait states or artificial `bounded` retry counts to `candidate-landing.sm`; `lane_lock` ownership belongs in `lane-lease.sm`, and `(*Loop).landCandidate` already releases the lane lock on `StateCandidateHeld` (verified by `TestTrunkRewrittenRefusalStopsRetryingStepLandAndReleasesLaneLock` in `tools/tillr-drain/drain/trunk_history_test.go`).
+- **Honest `bounded` scope:** `tools/statemap` statically verifies (`SM008`) and generates Go (`in.<Counter> >= <N>`) and SQLite (`retry_column` `CHECK` + `BEFORE UPDATE` trigger) enforcement for `bounded` transitions (`68e92c94`–`ac51bdf2`), ready for any router or storage spec whose production logic enforces a fixed retry ceiling. None of the 16 existing specs use an in-router retry counter today, so no synthetic retry ceilings are fabricated onto specs that model single-attempt handoffs or monotonic witnesses.
+
+| # | Spec path | Mode | Status at `da0075b28e9f` & remaining retrofit |
 | :--- | :--- | :--- | :--- |
-| 1 | `tools/tillr-drain/internal/candland/candidate-landing.sm` | router | Primary `TILLR-34` target: add `locks=lane_lock` on conflict/landing wait states, mark `candidate_held` and `split_held` as `held`, declare `error trunk_rewritten non_retryable escalate=candidate_held` and `error trunk_worktree_uncommitted non_retryable escalate=candidate_held`, bind `error_field LandReason` on `resolve_land_outcome`, and replace prose `witness` on conflict-requeue and split-extend loops with typed `bounded` retry counters. |
-| 2 | `tools/tillr-drain/internal/lanelease/lane-lease.sm` | router | Add `locks=lane_lock` on leased states, verify lock-release escalation paths under `SM007`, and convert retry loops to `bounded` or structured monotonic witnesses under `SM010`. |
-| 3 | `tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm` | router | Mark held sink states `held`, declare non-retryable escalation errors where applicable, and convert self-loop/cycle witnesses to `bounded` or structured witnesses under `SM010`. |
-| 4 | `tools/tillr-drain/internal/alertrouting/alert-triage.sm` | router | Mark `escalated` as `held` and verify clean pass under `SM006`–`SM010`. |
-| 5 | `tools/tillr-roll/roll/roll-lifecycle.sm` | router | Mark held/aborted sink states `held`, declare non-retryable roll errors, and verify clean pass under `SM006`–`SM010`. |
-| 6 | `tools/tillr/heavy/heavy-proof.sm` | router | Convert retry/backoff self-loops and cycles to `bounded` counters or structured monotonic witnesses so `SM006`–`SM010` pass. |
-| 7 | `tools/tillr/watch/watch-episode.sm` | router | Mark escalated sink state `held` and convert retry/poll loop witnesses to `bounded` or structured witnesses under `SM010`. |
-| 8 | `tools/tillr-drain/schema/backend-closure-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness` (no DDL change unless retry column is needed). |
-| 9 | `tools/tillr-drain/schema/trunk-proof-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 10 | `tools/tillr-item/item/hold-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 11 | `tools/tillr-item/item/item-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 12 | `tools/tillr-land/schema/candidate-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 13 | `tools/tillr-land/schema/landing-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 14 | `tools/tillr-run/run/lane-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
-| 15 | `tools/tillr-run/run/run-store.sm` | storage | Verify `SM006` liveness and clean pass under `--liveness`. |
+| 1 | `tools/tillr-drain/internal/candland/candidate-landing.sm` | router | **Mostly landed** (`3258c16f`, `dba1f548`, `7010acfa`): `trunk_rewritten` and `trunk_worktree_uncommitted` `non_retryable` errors, `candidate_held` `held`, `error_field LandReason`, terminal conflict handoff states, and structured split witnesses (`PartCount > prev`, `RefusalSeq > prev`). **Remaining (`sml-7`):** mark `split_held` as `held`. |
+| 2 | `tools/tillr-drain/internal/lanelease/lane-lease.sm` | router | **Remaining (`sml-8`):** declare `state leased wait owner=drain timeout=30m escalate=free locks=lane_lock`, add `LeaseEpoch int64` to cyclic event inputs, replace prose `witness "lease_epoch_incremented"` edges with structured `witness "LeaseEpoch > prev"`, and enforce `in.LeaseEpoch > h.Epoch` in `TxHandlers`. |
+| 3 | `tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm` | router | **Remaining (`sml-7`):** mark `transient_fault_held`, `candidate_fault_held`, `triage_fault_held`, and `non_retryable_fault_held` as `held`; bind `error_field FaultReason` on `raise_fault` with `non_retryable` `error` classes (`exec_setup_refused`, `preserve_failed`, `decision_collision`, `host_boundary_violation`) escalating to `non_retryable_fault_held` before ordinary guards (keeping `IsNonRetryableFaultReason` as fallback). |
+| 4 | `tools/tillr-drain/internal/alertrouting/alert-triage.sm` | router | **Remaining (`sml-7`):** add `locks=triage_claim` on `claimed` (`wait owner=seat:triage timeout=15m escalate=escalated`) and mark `escalated` as `held`. |
+| 5 | `tools/tillr-roll/roll/roll-lifecycle.sm` | router | **Remaining (`sml-7`):** mark `failed` as `held`. |
+| 6 | `tools/tillr/heavy/heavy-proof.sm` | router | **Partially landed** (`3c9427aa` removed 7 unsupported cycle edges). **Remaining (`sml-7`):** add `locks=heavy_lock,heavy_running_lock` on `running` (`wait owner=drain timeout=30m escalate=faulted`, matching its existing rationale) and mark `faulted` as `held`. |
+| 7 | `tools/tillr/watch/watch-episode.sm` | router | **Done (verified under `--liveness`):** passes `SM006`–`SM010` with zero findings; has no escalated sink state (escalation lives in `alert-triage.sm`) and `holding` explicitly carries no wall-clock ceiling while the linked fix item is active. |
+| 8 | `tools/tillr-drain/internal/checkloop/check-round.sm` | router | **Done** (`a2d0bc18`): already declares `state round_held terminal held` and passes `SM006`–`SM010` under `--liveness` with zero findings. |
+| 9 | `tools/tillr-drain/schema/backend-closure-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist on this table ([`D-SML6`](#D-SML6)). |
+| 10 | `tools/tillr-drain/schema/trunk-proof-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 11 | `tools/tillr-item/item/hold-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 12 | `tools/tillr-item/item/item-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 13 | `tools/tillr-land/schema/candidate-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 14 | `tools/tillr-land/schema/landing-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 15 | `tools/tillr-run/run/lane-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
+| 16 | `tools/tillr-run/run/run-store.sm` | storage | **Done (verified under `--liveness`):** passes `SM006`–`SM010`; no retry/error columns exist ([`D-SML6`](#D-SML6)). |
 
 ---
 
@@ -244,11 +248,18 @@ All entries below are **designer's decisions**, which the owner may overturn.
 
 ## 7. Build Order
 
-The [companion implementation plan](./statemap-liveness-plan.md) stages six sequential single-commit tasks (`sml-1` through `sml-6`), with zero open-question waits:
+The [companion implementation plan](./statemap-liveness-plan.md) records the landed baseline and stages the two remaining sequential single-commit tasks (`sml-7` and `sml-8`), with zero open-question waits:
 
-1. **`sml-1`:** `.sm` AST and parser extensions (`locks=`, `held`, `error ... non_retryable`, `on_error`, `error_field`, `escalate_effect`, `retry_column`, `error_column`) in `tools/statemap/spec`.
-2. **`sml-2`:** Static liveness, lock, bounded-retry, and non-retryable-error rules (`SM006`–`SM010`) in `tools/statemap/check`.
-3. **`sml-3`:** Go router codegen extensions (`IsHeld()`, `HeldLocks()`, `ErrorClass`, non-retryable precedence and runtime `bounded` escalation in `Step()`) in `tools/statemap/codegen/codegen.go`.
-4. **`sml-4`:** SQLite DDL/trigger codegen extensions (`retry_column` `CHECK`/trigger and `error_column` non-retryable trigger) in `tools/statemap/codegen/sql.go`.
-5. **`sml-5`:** Markdown exporter (`tools/statemap/export`), repo verifier (`tools/statemap/verify`), and CLI wiring (`tools/statemap/cmd/statemap`, `tools/statemap/cmd/statemap-repo-check`) for `--liveness` and new annotations.
-6. **`sml-6`:** Retrofit all 15 existing `.sm` specs under `tools/` (including `candidate-landing.sm` for `TILLR-34`), regenerate Go/SQL/Markdown outputs, update pack mirrors (the derived pack copy of `tools/tillr*` updated by `just pack-sync`), and enable `--liveness` in `tools/gate/checks/statemap.json`.
+**Landed on `main` (verified at `da0075b28e9f`):**
+
+1. **`sml-1` (`68e92c94`):** `.sm` AST and parser extensions (`locks=`, `held`, `error ... non_retryable`, `on_error`, `error_field`, `escalate_effect`, `retry_column`, `error_column`) in `tools/statemap/spec`.
+2. **`sml-2` (`ece59498`):** Static liveness, lock, bounded-retry, and non-retryable-error rules (`SM006`–`SM010`) in `tools/statemap/check`.
+3. **`sml-3` (`bf86d475`):** Go router codegen extensions (`IsHeld()`, `HeldLocks()`, `ErrorClass`, non-retryable precedence and runtime `bounded` escalation in `Step()`) in `tools/statemap/codegen/codegen.go`.
+4. **`sml-4` (`ac51bdf2`):** SQLite DDL/trigger codegen extensions (`retry_column` `CHECK`/trigger and `error_column` non-retryable trigger) in `tools/statemap/codegen/sql.go`.
+5. **`sml-5` (`c466e49d`, `dea0b38d`):** Markdown exporter (`tools/statemap/export`), repo verifier (`tools/statemap/verify`), and CLI wiring (`tools/statemap/cmd/statemap`, `tools/statemap/cmd/statemap-repo-check`) for `--liveness` and new annotations.
+6. **Partial `sml-6` (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `TILLR-34` non-retryable trunk refusal routing and structured split witnesses in `candidate-landing.sm`, cycle cleanup in `heavy-proof.sm`, and `--liveness` enforcement in `tools/gate/checks/statemap.json`.
+
+**Remaining build tasks before advancing to `stage: BUILT`:**
+
+7. **`sml-7`:** Retrofit `locks=`, `held`, and `on_error` metadata and runtime tests across `candidate-landing.sm` (`split_held`), `alert-triage.sm` (`claimed`, `escalated`), `heavy-proof.sm` (`running`, `faulted`), `roll-lifecycle.sm` (`failed`), and `hold-lifecycle.sm` (fault-held states and non-retryable `raise_fault` errors).
+8. **`sml-8`:** Model `lane_lock` ownership (`leased` as timed `wait ... locks=lane_lock`) and structured monotonic `LeaseEpoch > prev` witness enforcement in `lane-lease.sm`, `TxHandlers`, and drain callers.
