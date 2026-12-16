@@ -3,7 +3,7 @@
 .trace-page {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
-  min-height: calc(100dvh - 88px);
+  min-height: calc(100dvh - 40px);
   background: var(--bg);
   color: var(--ink-1);
 }

@@ -1374,18 +1374,22 @@ type contextReadAgg struct {
 func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string, nowMS int64) {
 	reader := bufio.NewReaderSize(r, 1<<20)
 	var (
-		sessionCwd    string
-		turnIndex     int
-		cumCost       float64
-		modelWindows  []msInterval
-		toolWindows   []msInterval
-		firstClockMS  int64
-		lastClockMS   int64
-		sawTurnEnd    bool
-		readAggs      = make(map[string]*contextReadAgg)
-		toolByID      = make(map[string]*traceToolCallDetail)
-		toolSpanByID  = make(map[string]int) // index in resp.Spans
-		toolTurnByID  = make(map[string]int)
+		sessionCwd   string
+		turnIndex    int
+		cumCost      float64
+		modelWindows []msInterval
+		toolWindows  []msInterval
+		firstClockMS int64
+		lastClockMS  int64
+		// prevEventMS is the end of the last event that handed control to the model: the run
+		// start, a user message, or a tool result. Pi stamps each assistant message only once,
+		// at its end, so an LLM turn with no request start runs from here to its timestamp.
+		prevEventMS  = resp.StartedAtMS
+		sawTurnEnd   bool
+		readAggs     = make(map[string]*contextReadAgg)
+		toolByID     = make(map[string]*traceToolCallDetail)
+		toolSpanByID = make(map[string]int) // index in resp.Spans
+		toolTurnByID = make(map[string]int)
 	)
 
 	recordClock := func(ms int64) {
@@ -1426,6 +1430,9 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 	}
 
 	processToolResult := func(turnIdx int, tr piStreamMsg) {
+		if tr.Timestamp > prevEventMS {
+			prevEventMS = tr.Timestamp
+		}
 		resText := tr.Content.Text
 		if resText == "" && len(tr.Content.Blocks) > 0 {
 			resText = blocksText(tr.Content.Blocks)
@@ -1493,6 +1500,9 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		}
 		if endMS == 0 && startMS > 0 && durMS > 0 {
 			endMS = startMS + durMS
+		}
+		if startMS == 0 && durMS == 0 && prevEventMS > 0 && endMS >= prevEventMS {
+			startMS = prevEventMS
 		}
 		if durMS == 0 && startMS > 0 && endMS > startMS {
 			durMS = endMS - startMS
@@ -1617,6 +1627,9 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		for _, tr := range toolResults {
 			processToolResult(turnIndex, tr)
 		}
+		if endMS > prevEventMS {
+			prevEventMS = endMS
+		}
 	}
 
 	for {
@@ -1666,6 +1679,8 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 							}
 						} else if ev.Message.Role == "assistant" && !sawTurnEnd {
 							processAssistantTurn(ev.Message, nil)
+						} else if ev.Message.Role == "user" && ev.Message.Timestamp > prevEventMS {
+							prevEventMS = ev.Message.Timestamp
 						}
 					}
 				}

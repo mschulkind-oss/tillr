@@ -145,6 +145,52 @@ func TestTraceRunLogParser(t *testing.T) {
 	}
 }
 
+func TestTraceModelThinkFromPreviousEvent(t *testing.T) {
+	// Pi stamps each assistant message once, at its end, with no request start or duration.
+	// Each LLM turn therefore runs from the previous event's end: the user message, then the
+	// tool result that handed control back to the model.
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "run-untimed.log")
+	lines := []string{
+		`{"type":"session","cwd":` + traceJSONString(tmp) + `}`,
+		`{"type":"message","message":{"role":"user","timestamp":2000,"content":[{"type":"text","text":"fix it"}]}}`,
+		`{"type":"turn_end","message":{"role":"assistant","model":"claude-haiku-5.5","timestamp":9000,"usage":{"input":1000,"output":100,"cacheRead":0,"cacheWrite":0,"totalTokens":1100},"content":[{"type":"toolCall","id":"tc-1","name":"bash","arguments":{"command":"go test ./..."}}]},"toolResults":[{"role":"toolResult","toolCallId":"tc-1","toolName":"bash","timestamp":10000,"durationMs":1000,"content":[{"type":"text","text":"ok"}]}]}`,
+		`{"type":"turn_end","message":{"role":"assistant","model":"claude-haiku-5.5","timestamp":13000,"usage":{"input":1200,"output":50,"cacheRead":0,"cacheWrite":0,"totalTokens":1250},"content":[{"type":"text","text":"done"}]},"toolResults":[]}`,
+	}
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := storeRun{
+		RunID:        "run-untimed",
+		ItemID:       "item-1",
+		Backend:      "pi",
+		Seat:         "build",
+		Node:         "work",
+		State:        "exited",
+		StartedAtMS:  1000,
+		FinishedAtMS: 13000,
+	}
+	resp := parseTraceRunLog(run, runUsage{}, logPath, tmp, 13000)
+
+	// Turn 1 thinks from the user message (2000) to its end (9000); turn 2 from the tool
+	// result (10000) to its end (13000). The gap 1000..2000 is run setup, the only overhead.
+	if got := resp.TimeBreakdown.ModelThinkMS; got != 10000 {
+		t.Fatalf("ModelThinkMS = %d, want 10000 (7000 + 3000)", got)
+	}
+	if got := resp.TimeBreakdown.ToolWaitMS; got != 1000 {
+		t.Fatalf("ToolWaitMS = %d, want 1000", got)
+	}
+	if got := resp.TimeBreakdown.OverheadMS; got != 1000 {
+		t.Fatalf("OverheadMS = %d, want 1000 (run start to first user message)", got)
+	}
+	if resp.TimeBreakdown.ModelThinkMS <= resp.TimeBreakdown.ToolWaitMS {
+		t.Fatalf("model think %d should dominate tool wait %d for an untimed log", resp.TimeBreakdown.ModelThinkMS, resp.TimeBreakdown.ToolWaitMS)
+	}
+	if len(resp.Spans) == 0 || resp.Spans[0].Kind != "llm_turn" || resp.Spans[0].DurationMS != 7000 {
+		t.Fatalf("first LLM span = %+v, want llm_turn with duration 7000", resp.Spans[0])
+	}
+}
+
 func TestTraceHTTPEndpoints(t *testing.T) {
 	h := newServeHarness(t)
 	perfExec(t, h, `DELETE FROM runs`)

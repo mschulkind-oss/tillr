@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isNonLandingStore } from "../models/board";
+import { loopAlive } from "../models/loop";
 import type { ApiEnvelope, PassRow, SnapshotData } from "../models/types";
 import { LoopSummary } from "./Home";
 import { BackendAlarms } from "./BackendAlarms";
@@ -23,6 +24,11 @@ const INTERNALS_NAV: ReadonlyArray<readonly [string, string]> = [
   ["Designs", "/internals/designs"],
   ["Admin", "/internals/admin"],
 ];
+
+/** The Trace & Cost page keeps a single compact top bar; the other pages keep the full header. */
+function isCompactRoute(path: string): boolean {
+  return path === "/trace" || path.startsWith("/trace/");
+}
 
 function isPrimaryActive(url: string, path: string): boolean {
   if (url === "/") return path === "/";
@@ -78,9 +84,59 @@ export function ObservatoryShell({ children, route, snapshot, snapshotError, pas
   const nonLanding = isNonLandingStore(snapshot?.data);
   const navItems = nonLanding ? PRIMARY_NAV.filter(([, url]) => url !== "/trunk") : PRIMARY_NAV;
   const internalsActive = INTERNALS_NAV.some(([, url]) => routePath === url || routePath.startsWith(`${url}/`));
+  const compact = isCompactRoute(routePath);
+  const alarmCount = snapshot?.data.alarms?.length ?? 0;
+  const drain = snapshot?.data.drain_summary;
+  const loopState = snapshot == null ? "no snapshot" : loopAlive(drain, clock) ? "RUNNING" : "STOPPED";
+  const configuredLanes = drain?.session?.lanes?.length;
+  const runningLabel = configuredLanes ? `${drain?.running_runs ?? 0}/${configuredLanes}` : `${drain?.running_runs ?? 0}`;
 
   return <Glossary className="observatory-shell">
     <div className="observatory-shell__sticky">
+      {compact ? <>
+      <header className="observatory-nav observatory-nav--compact">
+        <strong>tillr</strong>
+        <nav aria-label="Observatory">{navItems.map(([label, url]) => <a key={url} href={url}
+          aria-current={isPrimaryActive(url, routePath) ? "page" : undefined}>{label}</a>)}</nav>
+        <div className="observatory-internals" ref={internalsRef}>
+          <button
+            type="button"
+            className="observatory-internals__toggle"
+            aria-expanded={internalsOpen}
+            aria-haspopup="menu"
+            data-active={internalsActive ? "true" : undefined}
+            onClick={() => setInternalsOpen(open => !open)}
+          >
+            Internals ▾
+          </button>
+          {internalsOpen ? (
+            <div className="observatory-internals__menu" role="menu" aria-label="Internals">
+              {INTERNALS_NAV.map(([label, url]) => (
+                <a
+                  key={url}
+                  href={url}
+                  role="menuitem"
+                  aria-current={routePath === url || routePath.startsWith(`${url}/`) ? "page" : undefined}
+                  onClick={() => setInternalsOpen(false)}
+                >
+                  {label}
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <span className="observatory-status-pill" data-state={loopState.toLowerCase().replace(" ", "-")}>
+          {loopState === "RUNNING" ? `RUNNING · ${runningLabel}` : loopState}
+        </span>
+        {alarmCount > 0 ? <details className="observatory-alarm-pill">
+          <summary>{alarmCount} {alarmCount === 1 ? "alarm" : "alarms"}</summary>
+          <BackendAlarms alarms={snapshot?.data.alarms} />
+        </details> : null}
+        <button type="button" onClick={onPause}>{paused ? "Resume" : "Pause"}</button>
+        <button type="button" onClick={onRefresh}>Refresh</button>
+      </header>
+      {snapshotError && !snapshotMismatch ? <p role="alert">Snapshot refused: {snapshotError.message}</p> : null}
+      </> : <>
       <BackendAlarms alarms={snapshot?.data.alarms} />
       <header className="observatory-nav">
         <strong>tillr</strong>
@@ -120,6 +176,7 @@ export function ObservatoryShell({ children, route, snapshot, snapshotError, pas
       </header>
       {snapshotError && !snapshotMismatch ? <p role="alert">Snapshot refused: {snapshotError.message}</p> : null}
       <LoopSummary drain={snapshot?.data.drain_summary} readError={snapshotMismatch ? null : snapshotError} snapshot={snapshot?.data} passes={passes} error={summaryError} now={clock} />
+      </>}
     </div>
     {children}
   </Glossary>;

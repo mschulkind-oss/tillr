@@ -3022,6 +3022,63 @@ kbd {
   background: var(--surface-2);
 }
 
+/* Compact Trace & Cost top bar: one ~40px row, alarm text only on demand. */
+.observatory-nav--compact {
+  flex-wrap: nowrap;
+  min-height: 40px;
+  gap: var(--s2);
+  padding: 0 var(--s3);
+  font-size: 0.875rem;
+}
+.observatory-nav--compact > .observatory-status-pill,
+.observatory-nav--compact > .observatory-alarm-pill {
+  margin-left: auto;
+}
+.observatory-nav--compact > .observatory-status-pill + .observatory-alarm-pill {
+  margin-left: 0;
+}
+.observatory-status-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.observatory-status-pill[data-state="running"] {
+  color: var(--ink-1);
+  border-color: var(--state-moving);
+}
+.observatory-alarm-pill {
+  position: relative;
+}
+.observatory-alarm-pill > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--state-cause);
+  color: var(--state-cause);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.observatory-alarm-pill > summary::-webkit-details-marker {
+  display: none;
+}
+.observatory-alarm-pill > .backend-alarms {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  width: min(36rem, 90vw);
+  padding: var(--s2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: var(--surface-1);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+}
+
 /* ── Tier 1 partial / estimated indicator (D-OCR4) ──────────────────────── */
 .partial-indicator {
   display: inline-flex;

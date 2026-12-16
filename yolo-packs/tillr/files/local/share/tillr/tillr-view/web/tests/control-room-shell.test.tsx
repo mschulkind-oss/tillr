@@ -257,6 +257,30 @@ describe("Control Room shell & navigation (ocr5)", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
+  test("ObservatoryShell on /trace renders one compact bar with alarms behind a toggle", () => {
+    const { container } = render(
+      <ObservatoryShell
+        route="/trace"
+        snapshot={envelope(snapshotData)}
+        snapshotError={null}
+        live
+        paused={false}
+        onPause={() => {}}
+        onRefresh={() => {}}
+      >
+        <main>body</main>
+      </ObservatoryShell>,
+    );
+
+    expect(container.querySelector(".observatory-nav--compact")).not.toBeNull();
+    expect(container.querySelector(".observatory-nav__freshness")).toBeNull();
+    expect(container.querySelector(".loop-band")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a")[3].getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+    expect(container.querySelector(".observatory-status-pill")?.textContent).toMatch(/^(STOPPED|RUNNING)/);
+  });
+
   test("redirects /items -> /queue and /questions -> /queue?tab=owner-blocked in place", async () => {
     vi.stubGlobal("WebSocket", SilentSocket);
     vi.stubGlobal("fetch", stubAppFetch());
