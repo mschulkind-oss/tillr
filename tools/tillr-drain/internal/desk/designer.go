@@ -129,7 +129,7 @@ func FailedDesignerResume(d ResumeFacts, rec run.Record) (bool, error) {
 	if (!strings.HasPrefix(d.DesignerReason, "resumed-") && !workerTurn && !designTurn && !quotaTurn) || rec.ExitCode == nil || *rec.ExitCode == 0 || rec.State != run.StateExited {
 		return false, nil
 	}
-	if (workerTurn || designTurn || quotaTurn) && rec.EndCause != run.EndNormalExit {
+	if (workerTurn || designTurn || quotaTurn) && rec.EndCause != run.EndNormalExit && !(infraTurn && rec.EndCause == run.EndProviderError) {
 		return false, nil
 	}
 	sessionID := d.DesignerSessionID
@@ -223,6 +223,14 @@ func FailedDesignerResume(d ResumeFacts, rec run.Record) (bool, error) {
 }
 
 // MissingDesignSessionDiagnostic matches explicit harness diagnostics, not the absence of a model response.
+// Pi opens a session by its `<timestamp>_<session-id>.jsonl` transcript; an ENOENT on that file
+// is the same missing session.
 func MissingDesignSessionDiagnostic(line, id string) bool {
-	return id != "" && (strings.Contains(line, "No session found matching '"+id+"'") || strings.Contains(line, "No conversation found with session ID: "+id))
+	if id == "" {
+		return false
+	}
+	if strings.Contains(line, "No session found matching '"+id+"'") || strings.Contains(line, "No conversation found with session ID: "+id) {
+		return true
+	}
+	return strings.Contains(line, "ENOENT") && strings.Contains(line, "_"+id+".jsonl")
 }
