@@ -10,6 +10,7 @@ example gate.verdict.error verdict/error.json
 example gate.verdict.stalled verdict/stalled.json
 example gate.verdict.pass-inherited verdict/pass-inherited.json
 package gate readers/gate.txt
+package checkdecl readers/checkdecl.txt
 exit-codes gate exit-codes.txt
 places gate places.txt
 face change faces/change.json

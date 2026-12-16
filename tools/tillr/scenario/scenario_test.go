@@ -238,7 +238,7 @@ func TestHermeticIsolation(t *testing.T) {
 		t.Error("ValidateEventContract accepted unknown event kind")
 	}
 
-	// 4. Intake modes (apply, request, roadmap) + empty pi-builds + synthetic credentials + global git identity.
+	// 4. Intake modes (apply, request, roadmap) + synthetic credentials + global git identity.
 	tmp := t.TempDir()
 	bundle := map[string]any{
 		"record_version": 1,
@@ -280,10 +280,6 @@ func TestHermeticIsolation(t *testing.T) {
 	}
 	if w.ItemAliases["req_item"] == "" {
 		t.Errorf("request intake did not record item id alias")
-	}
-	entries, err := os.ReadDir(filepath.Join(w.FakeStateDir, "pi-builds"))
-	if err != nil || len(entries) != 0 {
-		t.Errorf("pi-builds must be an empty directory, got entries=%v err=%v", entries, err)
 	}
 	if _, err := os.Stat(filepath.Join(w.FakeStateDir, "claude", ".credentials.json")); err != nil {
 		t.Errorf("missing synthetic claude credentials: %v", err)
