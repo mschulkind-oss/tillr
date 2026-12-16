@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -229,7 +230,7 @@ func isClassifyNode(spec StageSpec) bool {
 // classifyBrief renders a short, read-only brief for the classify node instead of the
 // full build brief, keeping the classify task, fork list (when present), and item words
 // while omitting build/commit instructions and carrying all ten sections preflight checks.
-func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values briefValues, requestWords, ideaWords []byte) (string, error) {
+func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values briefValues, requestWords, ideaWords []byte, durableDir string) (string, error) {
 	v := values.ByName()
 	dir := nodeOutputsDir(s.Root, spec.RunID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -258,6 +259,10 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 			facts = ""
 		}
 		facts += repeatedCallBrief(*spec.RepeatedCall)
+	}
+	facts, err := boundedoutput.Bound(facts, filepath.Join(durableDir, "facts-carried.log"))
+	if err != nil {
+		return "", Externalf("bounding classify Facts carried: %v", err)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s — %s\n\n", v["ITEM_ID"], v["TITLE"])

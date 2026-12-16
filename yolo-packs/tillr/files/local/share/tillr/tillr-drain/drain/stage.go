@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
@@ -898,19 +899,27 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 		}
 	}
+	classifyOnly := isClassifyNode(spec)
 	for i := range values {
-		if values[i].Placeholder == "FACTS" && earlier != "" {
-			if strings.HasPrefix(values[i].Text, "None carried:") {
-				values[i].Text = strings.TrimSpace(earlier)
-			} else if strings.HasPrefix(earlier, "\n") {
-				values[i].Text += earlier
-			} else {
-				values[i].Text = strings.TrimRight(values[i].Text, "\n") + "\n\n" + strings.TrimSpace(earlier)
+		if values[i].Placeholder == "FACTS" {
+			if earlier != "" {
+				if strings.HasPrefix(values[i].Text, "None carried:") {
+					values[i].Text = strings.TrimSpace(earlier)
+				} else if strings.HasPrefix(earlier, "\n") {
+					values[i].Text += earlier
+				} else {
+					values[i].Text = strings.TrimRight(values[i].Text, "\n") + "\n\n" + strings.TrimSpace(earlier)
+				}
+			}
+			if !classifyOnly {
+				values[i].Text, err = boundedoutput.Bound(values[i].Text, filepath.Join(durableDir, "facts-carried.log"))
+				if err != nil {
+					return Externalf("bounding Facts carried: %v", err)
+				}
 			}
 		}
 	}
 	var brief, ending string
-	classifyOnly := isClassifyNode(spec)
 	var methodSel workingMethodsSelectResult
 	if !classifyOnly {
 		if s.Store != "" {
@@ -1046,7 +1055,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	fence := fenceText(recorded.AllowedPaths)
 	var depNoticeIDs []string
 	if classifyOnly {
-		brief, err = s.classifyBrief(spec, recorded, values, requestWords, ideaWords)
+		brief, err = s.classifyBrief(spec, recorded, values, requestWords, ideaWords, durableDir)
 		if err != nil {
 			return err
 		}

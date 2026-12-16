@@ -8,7 +8,44 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 )
+
+func TestStageFactsCarriedCapsPromptAndKeepsFullLog(t *testing.T) {
+	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+	spec := f.spec("lane-1")
+	spec.BaseAdvanceNote = strings.Repeat("界", 4096/len("界")+100) + "\nunique-facts-tail"
+	if err := f.stager().Stage(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	brief, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", drain.BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factsStart := strings.Index(string(brief), "## Facts carried\n\n")
+	if factsStart < 0 {
+		t.Fatal("staged brief missing Facts carried")
+	}
+	facts := string(brief)[factsStart+len("## Facts carried\n\n"):]
+	if method := strings.Index(facts, "\n\n## Method"); method >= 0 {
+		facts = facts[:method]
+	}
+	logPath := filepath.Join(f.laneRoot, "lane-1", "scratch", spec.RunID, "facts-carried.log")
+	pointer := "[truncated; full output: " + logPath + "]"
+	if !strings.Contains(facts, pointer) {
+		t.Fatalf("Facts carried lacks full log pointer %q", pointer)
+	}
+	if len(facts) > boundedoutput.MaxBytes {
+		t.Fatalf("Facts carried is %d bytes, want <= %d", len(facts), boundedoutput.MaxBytes)
+	}
+	full, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(full), "unique-facts-tail") {
+		t.Fatal("Facts carried log did not preserve the full facts")
+	}
+}
 
 // TestStageEvidenceFactsCarried: staging writes the run's evidence snapshot and a bounded log
 // under its scratch directory and renders the trust contract and digest in "Facts carried"

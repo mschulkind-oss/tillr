@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/claude"
@@ -1188,8 +1189,10 @@ func (l *Loop) offeredSuspendingCall(ctx context.Context, runID string) (bool, e
 // answerLandingRefusal answers the run's open landing call with the refusal, quoting ev,
 // which the caller read before its write (readRefusalEvidence). It reads no file.
 type landingAnswerPublication struct {
-	Call   landingCall
-	Answer landingAnswer
+	Call          landingCall
+	Answer        landingAnswer
+	Refusal       boundedoutput.Plan
+	PublishAnswer bool
 }
 
 func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal refusalPayload, ev refusalEvidence, at time.Time) (*landingAnswerPublication, error) {
@@ -1237,9 +1240,9 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	err := tx.QueryRow(
 		`SELECT o.payload FROM events o
 		 WHERE o.kind=? AND o.object_type='call' AND json_extract(o.payload,'$.run_id')=?
-		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN (?,?))
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind=?)
 		 ORDER BY o.seq DESC LIMIT 1`,
-		callOffered, writerID, callAnswered, callClosed,
+		callOffered, writerID, callAnswered,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -1249,6 +1252,28 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	}
 	var call landingCall
 	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	closed, err := judgmentSeen(tx, callClosed, "call", call.CallID)
+	if err != nil {
+		return nil, err
+	}
+	if closed != 0 {
+		return nil, nil
+	}
+	scratch := strings.TrimSpace(call.Scratch)
+	if scratch == "" {
+		if strings.TrimSpace(call.RunID) == "" {
+			return nil, fmt.Errorf("landing call %q has no durable scratch directory or run id", call.CallID)
+		}
+		scratch = RunDir(l.cfg.Root, call.RunID)
+	}
+	if !filepath.IsAbs(scratch) {
+		return nil, fmt.Errorf("landing call %q has non-absolute durable scratch directory %q", call.CallID, scratch)
+	}
+	call.Scratch = scratch
+	landed, err := judgmentSeen(tx, callLanded, "call", call.CallID)
+	if err != nil {
 		return nil, err
 	}
 	var text strings.Builder
@@ -1335,26 +1360,49 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 			fmt.Fprintf(&text, "%s\n[Full log: %s]\n%s\n", string(chars[:5000]), check.LogRef, string(chars[len(chars)-25000:]))
 		}
 	}
-	answer.Text = text.String()
-	closed, err := judgmentSeen(tx, callClosed, "call", call.CallID)
-	if err != nil || closed != 0 {
-		return nil, err
+	logID := sanitizeLandingCallID(call.CallID)
+	if logID == "" {
+		return nil, fmt.Errorf("landing call %q has no usable call id for its refusal log", call.CallID)
 	}
-	landed, err := judgmentSeen(tx, callLanded, "call", call.CallID)
+	refusalPlan, err := boundedoutput.Prepare(text.String(), filepath.Join(call.Scratch, "landing-refusal-"+logID+".log"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bounding landing refusal for call %s: %w", call.CallID, err)
 	}
+	answer.Text = refusalPlan.Text
 	if err := appendLandingCallEvent(tx, callAnswered, call.CallID, answer, at); err != nil {
 		return nil, err
 	}
-	if call.Capability != run.EndingCallBlocks || landed != 0 {
+	publication := &landingAnswerPublication{
+		Call: call, Answer: answer, Refusal: refusalPlan,
+		PublishAnswer: call.Capability == run.EndingCallBlocks && landed == 0,
+	}
+	if !publication.PublishAnswer && !refusalPlan.Truncated {
 		return nil, nil
 	}
-	return &landingAnswerPublication{Call: call, Answer: answer}, nil
+	return publication, nil
+}
+
+func sanitizeLandingCallID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, "-%x-", r)
+		}
+	}
+	return b.String()
 }
 
 func publishLandingAnswer(publication *landingAnswerPublication) error {
 	if publication == nil {
+		return nil
+	}
+	if err := publication.Refusal.Persist(); err != nil {
+		return err
+	}
+	if !publication.PublishAnswer {
 		return nil
 	}
 	return writeLandingArtifact(publication.Call.Scratch, landingAnswerFile, publication.Answer)

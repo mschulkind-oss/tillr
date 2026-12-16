@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -136,6 +137,10 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 		}
 	}
 	facts = appendLaneEnvFacts(s.Root, durableDir, facts)
+	facts, err = boundedoutput.Bound(facts, filepath.Join(durableDir, "facts-carried.log"))
+	if err != nil {
+		return Externalf("bounding Facts carried: %v", err)
+	}
 	values := briefValues{
 		{Placeholder: "ITEM_ID", Text: recorded.ItemID, Field: "item_id"},
 		{Placeholder: "TITLE", Text: recorded.Title, Field: "title"},

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -258,7 +259,7 @@ func TestClassifyBriefRoutesCachedTopicsFromWordsAndItemMetadata(t *testing.T) {
 	}, stagedItem{
 		ItemID: "item-context", Title: "Context routing", DesignDoc: "docs/design/source.md",
 		AllowedPaths: []string{"docs/design/touched.md"},
-	}, values, requestWords, nil)
+	}, values, requestWords, nil, filepath.Join(f.laneRoot, "lane-1", "scratch", "run-context"))
 	if err != nil {
 		t.Fatalf("classifyBrief: %v", err)
 	}
@@ -266,6 +267,38 @@ func TestClassifyBriefRoutesCachedTopicsFromWordsAndItemMetadata(t *testing.T) {
 		if !strings.Contains(brief, marker) {
 			t.Fatalf("classify brief missing %q:\n%s", marker, brief)
 		}
+	}
+}
+
+func TestClassifyBriefCapsFactsCarriedAndKeepsFullLog(t *testing.T) {
+	f, _ := generatedFixture(t)
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
+	durableDir := filepath.Join(f.laneRoot, "lane-1", "scratch", "run-capped")
+	detail := strings.Repeat("界", boundedoutput.MaxBytes/len("界")+100) + "unique-classify-tail"
+	values := briefValues{
+		{Placeholder: "ITEM_ID", Text: "item-capped"}, {Placeholder: "TITLE", Text: "Capped facts"},
+		{Placeholder: "TASK", Text: "classify"}, {Placeholder: "RUN_ID", Text: "run-capped"},
+		{Placeholder: "BACKEND", Text: "fixture"}, {Placeholder: "BASE_SHA", Text: "deadbeef"},
+		{Placeholder: "TARGET", Text: f.root}, {Placeholder: "TARGET_KIND", Text: "trunk"},
+		{Placeholder: "DATE", Text: "2026-01-02"}, {Placeholder: "TIMEOUT_SECONDS", Text: "60"},
+	}
+	brief, err := stager.classifyBrief(StageSpec{
+		RunID: "run-capped", Node: &WorkflowStage{ID: "classify", Seat: "classify", Access: "read", Prompt: "Classify delivery."},
+		Returned: &ReturnedEnding{RunID: "run-before", Cause: RefusalGate, Detail: detail},
+	}, stagedItem{ItemID: "item-capped", Title: "Capped facts"}, values, nil, nil, durableDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := strings.SplitN(strings.SplitN(brief, "## Facts carried\n\n", 2)[1], "\n\n## Method", 2)[0]
+	if len(facts) > boundedoutput.MaxBytes {
+		t.Fatalf("classify Facts carried is %d bytes, want <= %d", len(facts), boundedoutput.MaxBytes)
+	}
+	log, err := os.ReadFile(filepath.Join(durableDir, "facts-carried.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "unique-classify-tail") {
+		t.Fatal("classify facts log did not preserve full output")
 	}
 }
 

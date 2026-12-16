@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-run/claude"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -120,6 +122,112 @@ func TestCallBlocksLandingAnswerIncludesMatchingCallAndKind(t *testing.T) {
 			}
 			if leftovers, err := filepath.Glob(filepath.Join(call.Scratch, ".landing-*")); err != nil || len(leftovers) != 0 {
 				t.Fatalf("answer publish left temporary files %v, err=%v", leftovers, err)
+			}
+		})
+	}
+}
+
+func TestCallBlocksLandingRefusalCapsToolOutputAndKeepsFullLog(t *testing.T) {
+	f, l := callBlocksFixture(t)
+	call := seedCallBlocksOffer(t, f, l, "run-capped", "call-capped", run.EndingCallBlocks)
+	detail := strings.Repeat("界", boundedoutput.MaxBytes/len("界")+100)
+	db, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var publication *landingAnswerPublication
+	err = db.WriteTx(context.Background(), func(tx *store.Tx) error {
+		var answerErr error
+		publication, answerErr = l.answerLandingRefusal(tx, Candidate{ItemID: call.ItemID, RunID: call.RunID}, refusalPayload{Step: RefusalGate, Detail: detail}, refusalEvidence{}, l.cfg.Now().UTC())
+		return answerErr
+	})
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := publishLandingAnswer(publication); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(call.Scratch, "landing-refusal-call-capped.log")
+	if publication == nil || publication.Answer.Text == "" || strings.Contains(publication.Answer.Text, detail) {
+		t.Fatalf("landing refusal was not bounded: %+v", publication)
+	}
+	if !strings.Contains(publication.Answer.Text, "full output: "+logPath) || !utf8.ValidString(publication.Answer.Text) {
+		t.Fatalf("bounded landing refusal lacks a full-path pointer or valid UTF-8: %q", publication.Answer.Text)
+	}
+	if len(publication.Answer.Text) > boundedoutput.MaxBytes {
+		t.Fatalf("land tool output is %d bytes, want <= %d", len(publication.Answer.Text), boundedoutput.MaxBytes)
+	}
+	full, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(full), detail) {
+		t.Fatal("landing refusal log did not preserve the full tool output")
+	}
+}
+
+func TestCallBlocksLandingRefusalHandlesMissingScratchAndClosedCall(t *testing.T) {
+	f, l := callBlocksFixture(t)
+	for _, tc := range []struct {
+		name   string
+		closed bool
+	}{
+		{name: "missing-scratch"},
+		{name: "already-closed", closed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runID, callID := "run-"+tc.name, "call-"+tc.name
+			call := landingCall{
+				landingOffer: landingOffer{CallID: callID, Tool: "land", Commit: "candidate", Base: "base"},
+				ItemID:       "item-a", RunID: runID, SessionID: "session", Worktree: l.laneTarget("lane-1"),
+				Adapter: "fixture", Capability: run.EndingCallBlocks, Tool: "land",
+			}
+			db, err := store.Open(context.Background(), f.storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+				if err := appendLandingCallEvent(tx, callOffered, callID, call, l.cfg.Now().UTC()); err != nil {
+					return err
+				}
+				if tc.closed {
+					return appendLandingCallEvent(tx, callClosed, callID, map[string]string{"reason": "proven"}, l.cfg.Now().UTC())
+				}
+				return nil
+			}); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			var publication *landingAnswerPublication
+			if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+				var answerErr error
+				publication, answerErr = l.answerLandingRefusal(tx, Candidate{ItemID: call.ItemID, RunID: call.RunID}, refusalPayload{Step: RefusalGate, Detail: "refused"}, refusalEvidence{}, l.cfg.Now().UTC())
+				return answerErr
+			}); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			db.Close()
+			runDir := RunDir(f.root, runID)
+			if tc.closed {
+				if publication != nil {
+					t.Fatalf("closed call produced publication: %+v", publication)
+				}
+				if _, err := os.Stat(runDir); !os.IsNotExist(err) {
+					t.Fatalf("closed call touched fallback directory %s: %v", runDir, err)
+				}
+				return
+			}
+			if publication == nil || publication.Call.Scratch != runDir {
+				t.Fatalf("missing scratch did not resolve to %s: %+v", runDir, publication)
+			}
+			if err := publishLandingAnswer(publication); err != nil {
+				t.Fatal(err)
+			}
+			answer := readCallBlocksTerminal[landingAnswer](t, filepath.Join(runDir, landingAnswerFile))
+			if answer.CallID != callID {
+				t.Fatalf("fallback answer call id = %q, want %q", answer.CallID, callID)
 			}
 		})
 	}
