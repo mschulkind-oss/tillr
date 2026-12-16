@@ -1651,6 +1651,9 @@ type ActiveRun struct {
 	Backend string
 	Seat    string
 	Pool    string
+	// ReplacesRunID names an exited parent run whose backend and seat occupancy
+	// this run takes over; the snapshot drops the parent while this run is active.
+	ReplacesRunID string
 }
 
 // OccupancySnapshot holds live agent occupancy grouped by pool, backend, and seat.
@@ -1771,6 +1774,9 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 			return OccupancySnapshot{}, err
 		}
 	}
+	// Insert every extra run before any replacement is applied, so the result
+	// does not depend on the order of extraActive.
+	var inserted []ActiveRun
 	for _, extra := range extraActive {
 		if extra.RunID == "" {
 			continue
@@ -1779,11 +1785,28 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 			continue
 		}
 		snap.Runs[extra.RunID] = extra
+		inserted = append(inserted, extra)
 		if extra.Backend != "" {
 			snap.ByBackend[extra.Backend]++
 		}
 		if extra.Seat != "" {
 			snap.BySeat[extra.Seat]++
+		}
+	}
+	for _, extra := range inserted {
+		if extra.ReplacesRunID == "" || extra.ReplacesRunID == extra.RunID {
+			continue
+		}
+		parent, ok := snap.Runs[extra.ReplacesRunID]
+		if !ok {
+			continue
+		}
+		delete(snap.Runs, extra.ReplacesRunID)
+		if parent.Backend != "" {
+			snap.ByBackend[parent.Backend]--
+		}
+		if parent.Seat != "" {
+			snap.BySeat[parent.Seat]--
 		}
 	}
 	return snap, nil

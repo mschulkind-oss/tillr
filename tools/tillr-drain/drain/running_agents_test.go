@@ -1563,12 +1563,12 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.BackendCaps, map[string]any{backend: 1}, "owner", at, false); err != nil {
 			t.Fatal(err)
 		}
-		okSlot, hold, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-1", "triage-1", "alrt-1", backend, "triage", "triage")
+		okSlot, hold, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-1", "triage-1", "alrt-1", backend, "triage", "triage", "")
 		if err != nil || !okSlot || hold != "" {
 			t.Fatalf("tryAcquireAdHocCapSlot(first) = (%v, %q, %v), want (true, '', nil)", okSlot, hold, err)
 		}
 		// Second ad-hoc run on same backend must be refused by the same cap check.
-		okSecond, holdSecond, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-2", "triage-2", "alrt-2", backend, "triage", "triage")
+		okSecond, holdSecond, err := l.tryAcquireAdHocCapSlot(context.Background(), "triage-2", "triage-2", "alrt-2", backend, "triage", "triage", "")
 		if err != nil || okSecond || holdSecond == "" {
 			t.Fatalf("tryAcquireAdHocCapSlot(second) = (%v, %q, %v), want (false, cap hold, nil)", okSecond, holdSecond, err)
 		}
@@ -1591,7 +1591,7 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.SeatCaps, map[string]any{seat: 1}, "owner", at, false); err != nil {
 			t.Fatal(err)
 		}
-		okSeat, _, err := l.tryAcquireAdHocCapSlot(context.Background(), "pgr-1", "item-other", "item-other", "other-backend", seat, "post-gate-review")
+		okSeat, _, err := l.tryAcquireAdHocCapSlot(context.Background(), "pgr-1", "item-other", "item-other", "other-backend", seat, "post-gate-review", "")
 		if err != nil || !okSeat {
 			t.Fatalf("tryAcquireAdHocCapSlot(seat) = (%v, %v), want true", okSeat, err)
 		}

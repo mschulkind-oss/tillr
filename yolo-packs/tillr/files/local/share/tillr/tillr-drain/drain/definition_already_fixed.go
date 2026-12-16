@@ -152,6 +152,11 @@ func (l *Loop) closingCheckAlreadyOnTrunk(ctx context.Context, d Decision, obs O
 	}
 	req := *pol.Request(d.ItemID, splitclosing.LaneID(runID), runID, backends[0])
 	req.Seat = "verify"
+	release, err := l.waitAcquireAdHocCapSlot(ctx, runID, splitclosing.LaneID(runID), d.ItemID, req.Backend, req.Seat, "already-on-trunk", d.RunRequest.RunID)
+	if err != nil {
+		return claimCheck{}, err
+	}
+	defer release()
 	rec, _, runErr := l.runRestartable(ctx, req)
 	if errors.Is(runErr, errRestartPending) {
 		return claimCheck{}, runErr

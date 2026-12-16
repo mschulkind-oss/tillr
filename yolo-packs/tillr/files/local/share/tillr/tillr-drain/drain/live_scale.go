@@ -163,6 +163,8 @@ type scaleState struct {
 	aimdLastEval       time.Time
 	aimdReadPSI        func() aimd.PSIReadings
 	prePauseCompactor  *prepausecompact.Compactor
+	// onAdHocCapWait is a test hook called each time waitAcquireAdHocCapSlot finds no open cap slot.
+	onAdHocCapWait func(runID string)
 }
 
 const (
@@ -411,8 +413,9 @@ func (l *Loop) extraActiveRunsLocked() []internalplanner.ActiveRun {
 // tryAcquireAdHocCapSlot checks backend_caps and seat_caps against the current
 // occupancy snapshot and, when open, reserves runID in l.scale.extraRuns so
 // concurrent dispatches (planner, applyPlanRecorded, alert triage, post-gate
-// review readers) observe the slot immediately.
-func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool string) (bool, string, error) {
+// review readers) observe the slot immediately. A non-empty replacesRunID names
+// an exited parent run whose backend and seat occupancy the slot takes over.
+func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool, replacesRunID string) (bool, string, error) {
 	l.scale.mu.Lock()
 	defer l.scale.mu.Unlock()
 
@@ -447,12 +450,21 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 			if _, exists := snap.Runs[runID]; exists {
 				return nil
 			}
-			if needBackend && snap.ByBackend[backend] >= backendCaps[backend] {
-				capHold = fmt.Sprintf("backend cap %s (%d/%d)", backend, snap.ByBackend[backend], backendCaps[backend])
+			byBackend, bySeat := snap.ByBackend[backend], snap.BySeat[seat]
+			if parent, ok := snap.Runs[replacesRunID]; ok && replacesRunID != "" {
+				if parent.Backend == backend && backend != "" {
+					byBackend--
+				}
+				if parent.Seat == seat && seat != "" {
+					bySeat--
+				}
+			}
+			if needBackend && byBackend >= backendCaps[backend] {
+				capHold = fmt.Sprintf("backend cap %s (%d/%d)", backend, byBackend, backendCaps[backend])
 				return nil
 			}
-			if needSeat && snap.BySeat[seat] >= seatCaps[seat] {
-				capHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, snap.BySeat[seat], seatCaps[seat])
+			if needSeat && bySeat >= seatCaps[seat] {
+				capHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, bySeat, seatCaps[seat])
 				return nil
 			}
 			return nil
@@ -470,12 +482,13 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 		l.scale.extraRuns = map[string]internalplanner.ActiveRun{}
 	}
 	l.scale.extraRuns[runID] = internalplanner.ActiveRun{
-		RunID:   runID,
-		LaneID:  laneID,
-		ItemID:  itemID,
-		Backend: backend,
-		Seat:    seat,
-		Pool:    pool,
+		RunID:         runID,
+		LaneID:        laneID,
+		ItemID:        itemID,
+		Backend:       backend,
+		Seat:          seat,
+		Pool:          pool,
+		ReplacesRunID: replacesRunID,
 	}
 	return true, "", nil
 }
@@ -494,14 +507,17 @@ func (l *Loop) releaseAdHocCapSlot(runID string) {
 }
 
 // waitAcquireAdHocCapSlot waits until a backend/seat cap slot opens for runID or ctx ends.
-func (l *Loop) waitAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool string) (func(), error) {
+func (l *Loop) waitAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool, replacesRunID string) (func(), error) {
 	for {
-		ok, _, err := l.tryAcquireAdHocCapSlot(ctx, runID, laneID, itemID, backend, seat, pool)
+		ok, _, err := l.tryAcquireAdHocCapSlot(ctx, runID, laneID, itemID, backend, seat, pool, replacesRunID)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
 			return func() { l.releaseAdHocCapSlot(runID) }, nil
+		}
+		if l.scale.onAdHocCapWait != nil {
+			l.scale.onAdHocCapWait(runID)
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
 		select {

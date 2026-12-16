@@ -859,7 +859,7 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 					readerRunIDs.Store(readerKey(s), runID)
 				}
 			}
-			release, err := l.waitAcquireAdHocCapSlot(rctx, runID, c.LaneID, c.ItemID, backend, s.Seat, "post-gate-review")
+			release, err := l.waitAcquireAdHocCapSlot(rctx, runID, c.LaneID, c.ItemID, backend, s.Seat, "post-gate-review", "")
 			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
 				restartMu.Lock()
 				restart = err

@@ -1042,7 +1042,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 
 		seq := l.triageRT.seq.Add(1)
 		runID := fmt.Sprintf("triage-%s-%d-%d", ep.AlertID, now.UnixMilli(), seq)
-		capOK, _, capErr := l.tryAcquireAdHocCapSlot(ctx, runID, slot, ep.AlertID, backendName, item.SeatTriage, "triage")
+		capOK, _, capErr := l.tryAcquireAdHocCapSlot(ctx, runID, slot, ep.AlertID, backendName, item.SeatTriage, "triage", "")
 		if capErr != nil {
 			l.releaseTriageSlot(slot)
 			l.reportf("loop: alert triage cap check failed for %s: %v\n", ep.AlertID, capErr)
@@ -1587,8 +1587,19 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		}
 		seq := l.triageRT.seq.Add(1)
 		runID := fmt.Sprintf("ow-triage-%s-%d-%d", sourceID, now.UnixMilli(), seq)
+		capOK, _, capErr := l.tryAcquireAdHocCapSlot(ctx, runID, slot, sourceID, backendName, item.SeatTriage, "triage", "")
+		if capErr != nil {
+			l.releaseTriageSlot(slot)
+			l.reportf("loop: outside-work triage cap check failed for %s: %v\n", sourceID, capErr)
+			return
+		}
+		if !capOK {
+			l.releaseTriageSlot(slot)
+			return
+		}
 		claimed, err := claimOutsideWorkTriage(ctx, l.cfg.Store, sourceID, runID, now)
 		if err != nil || len(claimed) == 0 {
+			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			if err != nil {
 				l.reportf("loop: outside-work triage claim failed for %s: %v\n", sourceID, err)
@@ -1601,6 +1612,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		req.MaxTurns = l.resolveTriageMaxTurns(req.MaxTurns)
 		laneDir := filepath.Join(l.cfg.LaneRoot, slot)
 		if err := stageOutsideWorkTriageBrief(ctx, l.cfg.Store, l.cfg.Root, laneDir, runID, sourceID, backendName, req.TimeoutMS, seatLines(policy), now, claimed); err != nil {
+			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			_ = failOutsideWorkTriage(ctx, l.cfg.Store, sourceID, runID, fmt.Sprintf("outside-work triage brief staging failed: %v", err), now)
 			continue

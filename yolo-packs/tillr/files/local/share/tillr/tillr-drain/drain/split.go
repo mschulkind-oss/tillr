@@ -786,7 +786,14 @@ func (l *Loop) startSplitClosingRun(ctx context.Context, req run.Request) error 
 	l.mu.Unlock()
 
 	go func() {
-		rec, _, runErr := l.runRestartable(runCtx, req)
+		var rec run.Record
+		release, runErr := l.waitAcquireAdHocCapSlot(runCtx, req.RunID, req.LaneID, req.ItemID, req.Backend, req.Seat, "split-closing", "")
+		if runErr == nil {
+			func() {
+				defer release()
+				rec, _, runErr = l.runRestartable(runCtx, req)
+			}()
+		}
 		l.mu.Lock()
 		delete(l.splitClosing.active, req.RunID)
 		if !errors.Is(runErr, errRestartPending) && runCtx.Err() == nil {
