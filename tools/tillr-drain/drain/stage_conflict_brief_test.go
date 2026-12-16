@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
 )
 
 // A conflict-fix brief for a candidate the loop retired names the pinned prepared head as
@@ -60,5 +62,46 @@ func TestConflictFactsTellsWorkerToTestResolvedFilesAndKeepVerification(t *testi
 	}
 	if got := values.ByName()["VERIFICATION"]; got == "" {
 		t.Fatal("conflict-fix brief cleared VERIFICATION")
+	}
+}
+
+// A filed-request conflict brief keeps the stored c5+ criteria in FACTS: the value replaces the
+// "None carried:" placeholder, so later FACTS merges append to it instead of replacing it.
+func TestAFiledRequestConflictBriefKeepsStoredC5PlusCriteriaInFacts(t *testing.T) {
+	t.Parallel()
+	criteria := []amendmentCriterion{
+		{CriterionID: "c1", Text: "first"},
+		{CriterionID: "c2", Text: "second"},
+		{CriterionID: "c3", Text: "third"},
+		{CriterionID: "c4", Text: "fourth"},
+		{CriterionID: "c5", Text: "Obstacle amendment keeps stored criterion five"},
+		{CriterionID: "c6", Text: "Obstacle amendment keeps stored criterion six"},
+	}
+	conflict := item.Conflict{ConflictID: "conflict-1", WaitingOn: "design"}
+	stored := obstacleBriefFacts(conflict, criteria, nil, nil)
+	recorded := stagedItem{ItemID: "item-request-a", Title: "t"}
+	for _, c := range criteria {
+		recorded.Criteria = append(recorded.Criteria, struct {
+			CriterionID string `json:"criterion_id"`
+			Text        string `json:"text"`
+		}{CriterionID: c.CriterionID, Text: c.Text})
+	}
+	values, err := briefValuesFor(recorded, StageSpec{
+		RunID:                  "run-a-obstacle",
+		Backend:                "fixture",
+		BlockConflict:          &conflict,
+		ObstacleAmendmentFacts: stored,
+	}, "/wt", "lane worktree", "base", "/tmp/durable", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := values.ByName()["FACTS"]
+	for _, want := range []string{"c5: Obstacle amendment keeps stored criterion five", "c6: Obstacle amendment keeps stored criterion six"} {
+		if !strings.Contains(facts, want) {
+			t.Fatalf("FACTS dropped %q:\n%s", want, facts)
+		}
+	}
+	if strings.HasPrefix(facts, "None carried:") {
+		t.Fatalf("FACTS still opens with the placeholder, so a later merge would replace it:\n%s", facts)
 	}
 }

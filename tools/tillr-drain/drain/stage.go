@@ -1993,10 +1993,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 			criteria = "The recorded conflict is answered with amendment-statement.json, split-statement.json, NO-AMENDMENT: <reason>, or OBSTACLE: owner (editing docs/ only when a design decision is missing or changes). No item block is added, edited or removed."
 			settled = strings.Replace(settled, "when the block stands as written", "when the request stands as written", 1) + "\n\n" + obstacleBriefSettled(durableDir)
 			if spec.ObstacleAmendmentFacts != "" {
-				if facts != "" {
-					facts += "\n\n"
-				}
-				facts += spec.ObstacleAmendmentFacts
+				// The stored facts replace the placeholder: appending to "None carried:" would make the
+				// later FACTS merges treat the value as empty and drop the stored criteria.
+				facts = spec.ObstacleAmendmentFacts
 			}
 		} else if c.TriageVersion == "" && len(recorded.AllowedPaths) > 1 {
 			task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend the item's block, or the design document under docs/ that the conflict names, so it answers the conflict; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(filepath.Dir(target), "conflict.json"))
