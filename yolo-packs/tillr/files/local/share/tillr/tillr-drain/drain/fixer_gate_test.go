@@ -890,7 +890,7 @@ func TestFixerGateRefusalSplitting(t *testing.T) {
 		})
 	})
 
-	t.Run("Case 1 intersecting: pre-existing T_new splits and holds candidate behind new fixer", func(t *testing.T) {
+	t.Run("Case 1 intersecting: pre-existing T_new splits and lands pass-inherited without waiting on new fixer", func(t *testing.T) {
 		f, l := passFixture(t)
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
 		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{testA}, []string{testA}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}}, "", "")
@@ -916,15 +916,27 @@ func TestFixerGateRefusalSplitting(t *testing.T) {
 		var gate GateOutcome
 		var res LoopResult
 		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
-		if err != nil || accepted || !c.TrunkAcquitted || res.TrunkAcquitted != 1 || res.Rejected != 0 {
-			t.Fatalf("settleFixerGate = (accepted=%v, acq=%v, resAcq=%d, rej=%d, err=%v), want (false, true, 1, 0, nil)", accepted, c.TrunkAcquitted, res.TrunkAcquitted, res.Rejected, err)
+		if err != nil || !accepted || gate.Outcome != GatePassedInherited || c.TrunkAcquitted || c.TrunkFixer != nil || res.Rejected != 0 {
+			t.Fatalf("settleFixerGate = (accepted=%v, outcome=%q, acq=%v, trunkFixer=%+v, rej=%d, err=%v), want (true, %q, false, nil, 0, nil)", accepted, gate.Outcome, c.TrunkAcquitted, c.TrunkFixer, res.Rejected, err, GatePassedInherited)
 		}
-		if c.TrunkFixer == nil || c.TrunkFixer.FixerID == "" || c.TrunkFixer.FixerID == fixerID {
-			t.Fatalf("c.TrunkFixer = %+v, want new fixer id != %q", c.TrunkFixer, fixerID)
+		if steps.blockedItem == fixerID {
+			t.Fatalf("ItemState(%q, %q, %+v) was set; intersecting split must not hold the fixer", steps.blockedItem, steps.blockedState, steps.blockedWait)
 		}
-		if steps.blockedItem != fixerID || steps.blockedState != StateBlocked || steps.blockedWait.Waiter != "item:"+c.TrunkFixer.FixerID {
-			t.Fatalf("ItemState = (%q, %q, %+v), want (%q, %q, item:%s)", steps.blockedItem, steps.blockedState, steps.blockedWait, fixerID, StateBlocked, c.TrunkFixer.FixerID)
-		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var splitFound bool
+			rows, err := r.Query(`SELECT item_id FROM items WHERE item_id LIKE 'fixer-main-%' AND item_id != ? AND state = ?`, fixerID, StateInQueue)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				splitFound = true
+			}
+			if !splitFound {
+				t.Errorf("expected a new scoped fixer in queue for %s", testB)
+			}
+			return rows.Err()
+		})
 	})
 
 	t.Run("Case 2: unpinnable whole-suite fixer narrows to two packages and resolves parent elsewhere", func(t *testing.T) {

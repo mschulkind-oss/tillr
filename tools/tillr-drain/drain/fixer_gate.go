@@ -1088,12 +1088,7 @@ func (l *Loop) settleFixerPhase2Refusal(ctx context.Context, c *Candidate, gate 
 				}
 			}
 		}
-		checkReads := gate.CheckReads
-		if checkReads == nil {
-			checkReads = gate.CheckWatches
-		}
-		intersecting := intersectingRedPaths(decision.NewCases, checkReads, changedPaths)
-		if len(intersecting) == 0 && len(changedPaths) > 0 {
+		if len(changedPaths) > 0 {
 			if err := l.promoteVerdictPassInherited(ctx, *c, redSHA, decision.NewCases); err != nil {
 				return "", false, err
 			}
@@ -1104,12 +1099,7 @@ func (l *Loop) settleFixerPhase2Refusal(ctx context.Context, c *Candidate, gate 
 		if err := l.recordTrunkRefusal(ctx, *c, redSHA, decision.NewCases, firstID); err != nil {
 			return "", false, err
 		}
-		reason := "trunk-already-red: " + strings.Join(decision.NewCases, ", ")
-		if len(intersecting) > 0 {
-			reason += " (fixer " + firstID + "; paths: " + strings.Join(intersecting, ", ") + ")"
-		} else {
-			reason += " (fixer " + firstID + ")"
-		}
+		reason := "trunk-already-red: " + strings.Join(decision.NewCases, ", ") + " (fixer " + firstID + ")"
 		if err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + firstID, Reason: reason}); err != nil {
 			return "", false, err
 		}
