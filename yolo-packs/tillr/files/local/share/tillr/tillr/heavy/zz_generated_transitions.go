@@ -52,11 +52,16 @@ func (s State) IsTerminal() bool {
 }
 
 func (s State) IsHeld() bool {
+	if s == StateFaulted {
+		return true
+	}
 	return false
 }
 
 func (s State) HeldLocks() []string {
 	switch s {
+	case StateRunning:
+		return []string{"heavy_lock", "heavy_running_lock"}
 	}
 	return nil
 }

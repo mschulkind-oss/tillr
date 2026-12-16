@@ -122,3 +122,23 @@ func TestAlertTriageTerminalMonotonicity(t *testing.T) {
 		t.Fatalf("got to=%s failureCalls=%d, want escalated/1", res.To, h.recordFailureCalls)
 	}
 }
+
+func TestAlertTriageHeldStatesAndLocks(t *testing.T) {
+	if locks := StateClaimed.HeldLocks(); len(locks) != 1 || locks[0] != "triage_claim" {
+		t.Fatalf("StateClaimed.HeldLocks() = %v, want [triage_claim]", locks)
+	}
+	if StateClaimed.IsHeld() {
+		t.Fatalf("StateClaimed.IsHeld() = true, want false")
+	}
+	if !StateEscalated.IsHeld() {
+		t.Fatalf("StateEscalated.IsHeld() = false, want true")
+	}
+	for _, st := range []State{StateEligible, StateSettled} {
+		if st.IsHeld() {
+			t.Fatalf("state %q IsHeld() = true, want false", st)
+		}
+		if locks := st.HeldLocks(); locks != nil {
+			t.Fatalf("state %q HeldLocks() = %v, want nil", st, locks)
+		}
+	}
+}

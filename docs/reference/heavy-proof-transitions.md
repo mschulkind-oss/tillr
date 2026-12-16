@@ -12,6 +12,12 @@ compile-time checked Go Handlers/Step router.
 stateDiagram-v2
     [*] --> unjudged
     state "running (wait: owner=drain, timeout=30m)" as running
+    note right of running
+        locks=heavy_lock,heavy_running_lock
+    end note
+    note right of faulted
+        held
+    end note
     [*] --> wm_unknown
     [*] --> green_ref_absent
     [*] --> release_inactive
@@ -98,12 +104,12 @@ stateDiagram-v2
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
 | `unjudged` | initial | — | — | This attempt has not yet started or reused a verdict. |
-| `running` | wait | drain | `30m` -> `faulted` | A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip. |
+| `running` | wait, locks=heavy_lock,heavy_running_lock | drain | `30m` -> `faulted` | A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip. |
 | `green` | normal | — | — | The trunk proof run passed at the judged tip. |
 | `red` | normal | — | — | The trunk proof run failed on one or more required checks at the judged tip. |
 | `unknown` | normal | — | — | The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check). |
 | `superseded` | normal | — | — | The in-flight trunk proof was cancelled because the trunk tip advanced while running. |
-| `faulted` | normal | — | — | The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation. |
+| `faulted` | held | — | — | The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation. |
 | `wm_unknown` | initial | — | — | Per-check watermark (the persisted per-check verdict record in check-watermarks.json) has no green or red verdict yet, or was marked unknown. |
 | `wm_green` | normal | — | — | Per-check watermark is green at GreenCommit, with its effective read scope (the union of declared and observed path patterns the check reads) recorded. |
 | `wm_red` | normal | — | — | Per-check watermark is red since RedSinceCommit, with its observed and effective read scope (the path patterns the check reads) recorded. |

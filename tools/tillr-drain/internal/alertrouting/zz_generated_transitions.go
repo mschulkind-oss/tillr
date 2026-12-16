@@ -39,11 +39,16 @@ func (s State) IsTerminal() bool {
 }
 
 func (s State) IsHeld() bool {
+	if s == StateEscalated {
+		return true
+	}
 	return false
 }
 
 func (s State) HeldLocks() []string {
 	switch s {
+	case StateClaimed:
+		return []string{"triage_claim"}
 	}
 	return nil
 }

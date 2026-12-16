@@ -9,13 +9,13 @@ machine alert_triage
 state eligible initial
   rationale: Alert episode is eligible for triage dispatch by tillr-drain.
 
-state claimed wait owner=seat:triage timeout=15m escalate=escalated
+state claimed wait owner=seat:triage timeout=15m escalate=escalated locks=triage_claim
   rationale: Triage run has been claimed and launched on seat:triage; stale claims escalate via recoverStaleTriageClaims.
 
 state settled terminal
   rationale: Alert episode was settled cleanly by the triage agent; no outgoing transitions are permitted.
 
-state escalated terminal
+state escalated terminal held
   rationale: Alert episode was escalated to operator-session (whale); no outgoing transitions are permitted.
 
 event claim

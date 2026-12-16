@@ -306,3 +306,22 @@ func TestHeavyProofStatemapWatermarkAndTerminalImmutability(t *testing.T) {
 		t.Fatalf("expected error transitioning out of terminal retired state")
 	}
 }
+
+func TestHeavyProofHeldStatesAndLocks(t *testing.T) {
+	locks := StateRunning.HeldLocks()
+	if len(locks) != 2 || locks[0] != "heavy_lock" || locks[1] != "heavy_running_lock" {
+		t.Fatalf("StateRunning.HeldLocks() = %v, want [heavy_lock heavy_running_lock]", locks)
+	}
+	if StateRunning.IsHeld() {
+		t.Fatalf("StateRunning.IsHeld() = true, want false")
+	}
+	if !StateFaulted.IsHeld() {
+		t.Fatalf("StateFaulted.IsHeld() = false, want true")
+	}
+	if StateGreen.IsHeld() {
+		t.Fatalf("StateGreen.IsHeld() = true, want false")
+	}
+	if l := StateFaulted.HeldLocks(); l != nil {
+		t.Fatalf("StateFaulted.HeldLocks() = %v, want nil", l)
+	}
+}

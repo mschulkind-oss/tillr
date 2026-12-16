@@ -11,9 +11,25 @@ explains the resulting hold or retry state.
 ```mermaid
 stateDiagram-v2
     [*] --> unheld
+    note right of transient_fault_held
+        held
+    end note
+    note right of candidate_fault_held
+        held
+    end note
+    note right of triage_fault_held
+        held
+    end note
+    note right of non_retryable_fault_held
+        held
+    end note
     unheld --> transient_fault_held: raise_fault [IsTransientFaultReason]
     unheld --> candidate_fault_held: raise_fault [IsCandidateFaultReason]
     unheld --> triage_fault_held: raise_fault [IsTriageFaultReason]
+    unheld --> non_retryable_fault_held: raise_fault on_error exec_setup_refused
+    unheld --> non_retryable_fault_held: raise_fault on_error preserve_failed
+    unheld --> non_retryable_fault_held: raise_fault on_error decision_collision
+    unheld --> non_retryable_fault_held: raise_fault on_error host_boundary_violation
     unheld --> non_retryable_fault_held: raise_fault [IsNonRetryableFaultReason]
     unheld --> retry_authorized: authorize_retry [CanAuthorizeUnheldRetry]
     transient_fault_held --> retry_authorized: authorize_retry [TransientFaultMatchesRetryRun]
@@ -53,13 +69,22 @@ stateDiagram-v2
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
 | `unheld` | initial | — | — | Item has no active fault hold in item_faults. |
-| `transient_fault_held` | normal | — | — | Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes. |
-| `candidate_fault_held` | normal | — | — | Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone. |
-| `triage_fault_held` | normal | — | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
-| `non_retryable_fault_held` | normal | — | — | Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal. |
+| `transient_fault_held` | held | — | — | Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes. |
+| `candidate_fault_held` | held | — | — | Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone. |
+| `triage_fault_held` | held | — | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
+| `non_retryable_fault_held` | held | — | — | Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal. |
 | `retry_authorized` | normal | — | — | Item has an active, unrefused operator retry authorization ready to plan or dispatch. |
 | `retry_refused` | normal | — | — | Item has a retry authorization whose acknowledgment does not match the store record (retry-judged or retry-unjudged). |
 | `cleared` | terminal | — | — | Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted. |
+
+## Error Classes
+
+| Error | Retry policy | Escalate | Code | Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| `exec_setup_refused` | non_retryable | `non_retryable_fault_held` | — | — |
+| `preserve_failed` | non_retryable | `non_retryable_fault_held` | — | — |
+| `decision_collision` | non_retryable | `non_retryable_fault_held` | — | — |
+| `host_boundary_violation` | non_retryable | `non_retryable_fault_held` | — | — |
 
 ## Transitions
 
@@ -72,6 +97,10 @@ Classifies an item fault reason into its lifecycle hold state when raised.
 | `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsTransientFaultReason` | — | — | `transient_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
 | `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsCandidateFaultReason` | — | — | `candidate_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
 | `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsTriageFaultReason` | — | — | `triage_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` on_error `exec_setup_refused` | — | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` on_error `preserve_failed` | — | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` on_error `decision_collision` | — | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` on_error `host_boundary_violation` | — | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
 | `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsNonRetryableFaultReason` | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
 
 ### operator_retry_and_regate

@@ -11,6 +11,12 @@ errors, non-zero exit codes, or timeouts (2026-12-05 Bug 4).
 stateDiagram-v2
     [*] --> eligible
     state "claimed (wait: owner=seat:triage, timeout=15m)" as claimed
+    note right of claimed
+        locks=triage_claim
+    end note
+    note right of escalated
+        held
+    end note
     eligible --> claimed: claim [HasRunnableTriageSeat]
     claimed --> escalated: finish [EpisodeSettledRepeatFlood]
     claimed --> settled: finish [EpisodeAlreadySettled]
@@ -26,9 +32,9 @@ stateDiagram-v2
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
 | `eligible` | initial | — | — | Alert episode is eligible for triage dispatch by tillr-drain. |
-| `claimed` | wait | seat:triage | `15m` -> `escalated` | Triage run has been claimed and launched on seat:triage; stale claims escalate via recoverStaleTriageClaims. |
+| `claimed` | wait, locks=triage_claim | seat:triage | `15m` -> `escalated` | Triage run has been claimed and launched on seat:triage; stale claims escalate via recoverStaleTriageClaims. |
 | `settled` | terminal | — | — | Alert episode was settled cleanly by the triage agent; no outgoing transitions are permitted. |
-| `escalated` | terminal | — | — | Alert episode was escalated to operator-session (whale); no outgoing transitions are permitted. |
+| `escalated` | terminal, held | — | — | Alert episode was escalated to operator-session (whale); no outgoing transitions are permitted. |
 
 ## Transitions
 

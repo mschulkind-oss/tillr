@@ -54,6 +54,9 @@ func (s State) IsHeld() bool {
 	if s == StateCandidateHeld {
 		return true
 	}
+	if s == StateSplitHeld {
+		return true
+	}
 	return false
 }
 

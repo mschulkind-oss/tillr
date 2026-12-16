@@ -412,3 +412,17 @@ func TestCandidateLandingRouterConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCandidateLandingHeldStates(t *testing.T) {
+	for _, st := range []State{StateCandidateHeld, StateSplitHeld} {
+		if !st.IsHeld() {
+			t.Fatalf("state %q IsHeld() = false, want true", st)
+		}
+		if locks := st.HeldLocks(); locks != nil {
+			t.Fatalf("state %q HeldLocks() = %v, want nil", st, locks)
+		}
+	}
+	if StateSplitLanded.IsHeld() {
+		t.Fatalf("state %q IsHeld() = true, want false", StateSplitLanded)
+	}
+}

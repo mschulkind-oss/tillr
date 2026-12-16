@@ -10,7 +10,7 @@ machine heavy_proof
 state unjudged initial
   rationale: This attempt has not yet started or reused a verdict.
 
-state running wait owner=drain timeout=30m escalate=faulted
+state running wait owner=drain timeout=30m escalate=faulted locks=heavy_lock,heavy_running_lock
   rationale: A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip.
 
 state green
@@ -25,7 +25,7 @@ state unknown
 state superseded
   rationale: The in-flight trunk proof was cancelled because the trunk tip advanced while running.
 
-state faulted
+state faulted held
   rationale: The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation.
 
 state wm_unknown initial

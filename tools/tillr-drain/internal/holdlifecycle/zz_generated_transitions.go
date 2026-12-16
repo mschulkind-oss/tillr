@@ -43,6 +43,18 @@ func (s State) IsTerminal() bool {
 }
 
 func (s State) IsHeld() bool {
+	if s == StateTransientFaultHeld {
+		return true
+	}
+	if s == StateCandidateFaultHeld {
+		return true
+	}
+	if s == StateTriageFaultHeld {
+		return true
+	}
+	if s == StateNonRetryableFaultHeld {
+		return true
+	}
 	return false
 }
 
@@ -50,6 +62,43 @@ func (s State) HeldLocks() []string {
 	switch s {
 	}
 	return nil
+}
+
+type ErrorClass string
+
+const (
+	ErrorExecSetupRefused      ErrorClass = "exec-setup-refused"
+	ErrorPreserveFailed        ErrorClass = "preserve-failed"
+	ErrorDecisionCollision     ErrorClass = "decision-collision"
+	ErrorHostBoundaryViolation ErrorClass = "host-boundary-violation"
+)
+
+func (e ErrorClass) IsNonRetryable() bool {
+	switch e {
+	case ErrorExecSetupRefused:
+		return true
+	case ErrorPreserveFailed:
+		return true
+	case ErrorDecisionCollision:
+		return true
+	case ErrorHostBoundaryViolation:
+		return true
+	}
+	return false
+}
+
+func (e ErrorClass) EscalateState() State {
+	switch e {
+	case ErrorExecSetupRefused:
+		return StateNonRetryableFaultHeld
+	case ErrorPreserveFailed:
+		return StateNonRetryableFaultHeld
+	case ErrorDecisionCollision:
+		return StateNonRetryableFaultHeld
+	case ErrorHostBoundaryViolation:
+		return StateNonRetryableFaultHeld
+	}
+	return ""
 }
 
 // Event identifies a transition trigger.
@@ -216,7 +265,7 @@ type TransitionResult struct {
 	Actor      string
 	Output     any
 	Escalated  bool
-	ErrorClass string
+	ErrorClass ErrorClass
 }
 
 // Handlers binds compile-time-checked guard predicates and transition effects.
@@ -386,6 +435,18 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			in, err := asRaiseFaultInput(input)
 			if err != nil {
 				return TransitionResult{}, err
+			}
+			if ErrorClass(in.FaultReason) == ErrorExecSetupRefused {
+				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "", Effect: "", Actor: "drain", ErrorClass: ErrorExecSetupRefused}, nil
+			}
+			if ErrorClass(in.FaultReason) == ErrorPreserveFailed {
+				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "", Effect: "", Actor: "drain", ErrorClass: ErrorPreserveFailed}, nil
+			}
+			if ErrorClass(in.FaultReason) == ErrorDecisionCollision {
+				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "", Effect: "", Actor: "drain", ErrorClass: ErrorDecisionCollision}, nil
+			}
+			if ErrorClass(in.FaultReason) == ErrorHostBoundaryViolation {
+				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "", Effect: "", Actor: "drain", ErrorClass: ErrorHostBoundaryViolation}, nil
 			}
 			if ok, err := h.IsTransientFaultReason(ctx, in); err != nil {
 				return TransitionResult{}, err

@@ -7,19 +7,27 @@ machine hold_lifecycle
     hold, when a dispatch transaction clears a superseded fault, and how why
     explains the resulting hold or retry state.
 
+error exec_setup_refused non_retryable escalate=non_retryable_fault_held
+
+error preserve_failed non_retryable escalate=non_retryable_fault_held
+
+error decision_collision non_retryable escalate=non_retryable_fault_held
+
+error host_boundary_violation non_retryable escalate=non_retryable_fault_held
+
 state unheld initial
   rationale: Item has no active fault hold in item_faults.
 
-state transient_fault_held
+state transient_fault_held held
   rationale: Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes.
 
-state candidate_fault_held
+state candidate_fault_held held
   rationale: Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone.
 
-state triage_fault_held
+state triage_fault_held held
   rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
 
-state non_retryable_fault_held
+state non_retryable_fault_held held
   rationale: Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal.
 
 state retry_authorized
@@ -32,6 +40,7 @@ state cleared terminal
   rationale: Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted.
 
 event raise_fault
+  error_field FaultReason
   input  { ItemID string, FaultReason string, FaultRunID string }
   output { State State }
 
@@ -75,6 +84,26 @@ subsystem fault_classification
 
   from unheld on raise_fault -> triage_fault_held
     guard  IsTriageFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> non_retryable_fault_held
+    on_error exec_setup_refused
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> non_retryable_fault_held
+    on_error preserve_failed
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> non_retryable_fault_held
+    on_error decision_collision
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> non_retryable_fault_held
+    on_error host_boundary_violation
     actor  drain
     code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
 

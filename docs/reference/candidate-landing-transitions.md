@@ -22,6 +22,9 @@ stateDiagram-v2
     state "split_checking (wait: owner=seat:review, timeout=30m)" as split_checking
     state "split_extending (wait: owner=seat:design, timeout=30m)" as split_extending
     state "split_defective_extending (wait: owner=seat:design, timeout=30m)" as split_defective_extending
+    note right of split_held
+        held
+    end note
     candidate_ready --> candidate_gated: route_post_gate [IsEarlyCutOrDesignStage]
     candidate_ready --> candidate_gated: route_post_gate [IsFinalMergeStage]
     candidate_ready --> candidate_refused: gate_refused [IsEarlyCandidate]
@@ -91,7 +94,7 @@ stateDiagram-v2
 | `split_extending` | wait | seat:design | `30m` -> `split_held` | Design extension run (RunKindExtend) is extending the split statement for missing work. |
 | `split_defective_extending` | wait | seat:design | `30m` -> `split_held` | Design defective-part repair run (RunKindDefectiveExtend) is replacing defective required parts. |
 | `split_extend_refused` | normal | — | — | First invalid extension output recorded drain.split-closing-refused; next pass retries extension before holding on repeat. |
-| `split_held` | terminal | — | — | Split parent closing is held (drain.split-closing-held recorded for loop, operator, owner, or blocking item). |
+| `split_held` | terminal, held | — | — | Split parent closing is held (drain.split-closing-held recorded for loop, operator, owner, or blocking item). |
 | `split_landed` | terminal | — | — | Split parent closing check passed, closing-check.json and drain.graph-completed recorded, and item state set to landed. |
 
 ## Error Classes

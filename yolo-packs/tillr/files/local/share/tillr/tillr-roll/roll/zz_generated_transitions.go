@@ -47,6 +47,9 @@ func (s State) IsTerminal() bool {
 }
 
 func (s State) IsHeld() bool {
+	if s == StateFailed {
+		return true
+	}
 	return false
 }
 

@@ -40,7 +40,7 @@ state awaiting_restart wait owner=roller timeout=5s escalate=failed
 state rolled terminal
   rationale: Commit roll completed with status 0, report printed, and any pending watch retirement published or committed.
 
-state failed terminal
+state failed terminal held
   rationale: Commit roll failed at a named step or restart report check; live binaries and watch retirement backup are preserved and RollFailedError is returned.
 
 event check_store

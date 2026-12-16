@@ -59,7 +59,7 @@ state split_defective_extending wait owner=seat:design timeout=30m escalate=spli
 state split_extend_refused
   rationale: First invalid extension output recorded drain.split-closing-refused; next pass retries extension before holding on repeat.
 
-state split_held terminal
+state split_held terminal held
   rationale: Split parent closing is held (drain.split-closing-held recorded for loop, operator, owner, or blocking item).
 
 state split_landed terminal

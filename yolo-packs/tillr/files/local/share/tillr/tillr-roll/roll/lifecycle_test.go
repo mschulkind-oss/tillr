@@ -369,3 +369,21 @@ func TestLifecycleFailureTransitionPreservesStep(t *testing.T) {
 		t.Fatalf("captured failure = (%q, %q), want (test tillr-roll, test failed)", session.failStep, session.failDetail)
 	}
 }
+
+func TestLifecycleHeldStates(t *testing.T) {
+	t.Parallel()
+	if !StateFailed.IsHeld() {
+		t.Fatal("StateFailed must be held")
+	}
+	if locks := StateFailed.HeldLocks(); locks != nil {
+		t.Fatalf("StateFailed.HeldLocks() = %v, want nil", locks)
+	}
+	for _, st := range []State{StateInitialized, StateAwaitingRestart, StateRolled} {
+		if st.IsHeld() {
+			t.Fatalf("state %q must not be held", st)
+		}
+		if locks := st.HeldLocks(); locks != nil {
+			t.Fatalf("state %q HeldLocks() = %v, want nil", st, locks)
+		}
+	}
+}

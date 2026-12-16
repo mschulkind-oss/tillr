@@ -317,3 +317,84 @@ func TestExplainStatusAndConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestHoldLifecycleHeldStates(t *testing.T) {
+	t.Parallel()
+	for _, st := range []State{
+		StateTransientFaultHeld,
+		StateCandidateFaultHeld,
+		StateTriageFaultHeld,
+		StateNonRetryableFaultHeld,
+	} {
+		if !st.IsHeld() {
+			t.Fatalf("state %q must be held", st)
+		}
+		if locks := st.HeldLocks(); locks != nil {
+			t.Fatalf("state %q HeldLocks() = %v, want nil", st, locks)
+		}
+	}
+	for _, st := range []State{StateUnheld, StateRetryAuthorized, StateRetryRefused, StateCleared} {
+		if st.IsHeld() {
+			t.Fatalf("state %q must not be held", st)
+		}
+	}
+}
+
+// guardSpyHandlers reports every fault reason as transient, candidate, triage,
+// and non-retryable, and records each guard call so a test can prove that an
+// ErrorClass match returns before any ordinary guard is consulted.
+type guardSpyHandlers struct {
+	DefaultHandlers
+	calls int
+}
+
+func (h *guardSpyHandlers) IsTransientFaultReason(context.Context, RaiseFaultInput) (bool, error) {
+	h.calls++
+	return true, nil
+}
+
+func (h *guardSpyHandlers) IsCandidateFaultReason(context.Context, RaiseFaultInput) (bool, error) {
+	h.calls++
+	return true, nil
+}
+
+func (h *guardSpyHandlers) IsTriageFaultReason(context.Context, RaiseFaultInput) (bool, error) {
+	h.calls++
+	return true, nil
+}
+
+func (h *guardSpyHandlers) IsNonRetryableFaultReason(context.Context, RaiseFaultInput) (bool, error) {
+	h.calls++
+	return true, nil
+}
+
+func TestHoldLifecycleNonRetryableErrorPrecedence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		reason string
+		want   ErrorClass
+	}{
+		{"exec-setup-refused", ErrorExecSetupRefused},
+		{"preserve-failed", ErrorPreserveFailed},
+		{"decision-collision", ErrorDecisionCollision},
+		{"host-boundary-violation", ErrorHostBoundaryViolation},
+	}
+	for _, tc := range cases {
+		h := &guardSpyHandlers{}
+		res, err := Step(ctx, StateUnheld, EventRaiseFault, RaiseFaultInput{ItemID: "item-1", FaultReason: tc.reason}, h)
+		if err != nil {
+			t.Fatalf("Step(%q) err = %v", tc.reason, err)
+		}
+		if res.To != StateNonRetryableFaultHeld {
+			t.Fatalf("Step(%q) To = %s, want %s", tc.reason, res.To, StateNonRetryableFaultHeld)
+		}
+		if res.ErrorClass != tc.want {
+			t.Fatalf("Step(%q) ErrorClass = %q, want %q", tc.reason, res.ErrorClass, tc.want)
+		}
+		if h.calls != 0 {
+			t.Fatalf("Step(%q) consulted %d ordinary guards before ErrorClass, want 0", tc.reason, h.calls)
+		}
+	}
+
+}

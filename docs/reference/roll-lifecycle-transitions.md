@@ -12,6 +12,9 @@ retirement, restart confirmation, and failure reporting.
 stateDiagram-v2
     [*] --> initialized
     state "awaiting_restart (wait: owner=roller, timeout=5s)" as awaiting_restart
+    note right of failed
+        held
+    end note
     initialized --> store_checked: check_store
     store_checked --> checked_out: checkout
     checked_out --> verified: verify [SkipVerification]
@@ -57,7 +60,7 @@ stateDiagram-v2
 | `installed` | normal | — | — | All staged binaries are installed in live/, tillr-watch has been moved aside when absent from the commit, and tillr-roll.commit is stamped. |
 | `awaiting_restart` | wait | roller | `5s` -> `failed` | Role restarts have been requested (sequentially for schema-roll or in parallel for standard install) and the roller is polling build-facts for confirmation up to the 5s deadline. |
 | `rolled` | terminal | — | — | Commit roll completed with status 0, report printed, and any pending watch retirement published or committed. |
-| `failed` | terminal | — | — | Commit roll failed at a named step or restart report check; live binaries and watch retirement backup are preserved and RollFailedError is returned. |
+| `failed` | terminal, held | — | — | Commit roll failed at a named step or restart report check; live binaries and watch retirement backup are preserved and RollFailedError is returned. |
 
 ## Transitions
 
