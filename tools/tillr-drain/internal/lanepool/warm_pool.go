@@ -93,11 +93,15 @@ type WarmPool struct {
 	slotLocks map[string]*os.File
 	leaseGen  map[string]uint64
 	nextGen   uint64
-	closed    bool
-	notify    chan struct{}
-	created   atomic.Int64
-	synced    atomic.Int64
-	retried   atomic.Int64
+	// epoch advances under mu on every slot lease transition (claim, release,
+	// reclaim, link note). lockWithReferrers uses it to detect that a directory walk
+	// raced a lease change and must repeat.
+	epoch   uint64
+	closed  bool
+	notify  chan struct{}
+	created atomic.Int64
+	synced  atomic.Int64
+	retried atomic.Int64
 }
 
 // NewWarmPool constructs a WarmPool for cfg.
@@ -141,6 +145,7 @@ func (p *WarmPool) NoteLinked(slotPath string) {
 	}
 	clean := canonicalSlotPath(slotPath)
 	p.mu.Lock()
+	p.epoch++
 	if p.inUse[clean] {
 		p.linked[clean] = true
 	}
@@ -292,7 +297,7 @@ func (p *WarmPool) ReuseSlot(ctx context.Context, slotPath, branch, rev string) 
 	tier2Root := p.Tier2Root()
 	clean := canonicalSlotPath(slotPath)
 
-	p.mu.Lock()
+	referrers, scanOK := p.lockWithReferrers()
 	if p.closed {
 		p.mu.Unlock()
 		return fmt.Errorf("warm lane pool is closed")
@@ -301,7 +306,6 @@ func (p *WarmPool) ReuseSlot(ctx context.Context, slotPath, branch, rev string) 
 		p.mu.Unlock()
 		return fmt.Errorf("warm lane slot %s is currently busy", clean)
 	}
-	referrers, scanOK := p.slotReferrers()
 	if !scanOK {
 		p.mu.Unlock()
 		return fmt.Errorf("cannot verify warm lane slot %s referrers: lane root scan failed", clean)
@@ -323,6 +327,7 @@ func (p *WarmPool) ReuseSlot(ctx context.Context, slotPath, branch, rev string) 
 		return canonicalSlotPath(dir) == clean
 	})
 	p.nextGen++
+	p.epoch++
 	gen := p.nextGen
 	p.leaseGen[clean] = gen
 	p.inUse[clean] = true
@@ -360,7 +365,7 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 	}
 	clean := canonicalSlotPath(slotPath)
 
-	p.mu.Lock()
+	referrers, scanOK := p.lockWithReferrers()
 	if checkGen && p.leaseGen[clean] != gen {
 		p.mu.Unlock()
 		return
@@ -369,9 +374,9 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 		p.mu.Unlock()
 		return
 	}
-	referrers, scanOK := p.slotReferrers()
 	if !scanOK || len(referrers[clean]) > 0 {
 		p.inUse[clean] = true
+		p.epoch++
 		if len(referrers[clean]) > 0 {
 			p.linked[clean] = true
 		}
@@ -386,6 +391,7 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 	// Acquire can claim, reclaim, or remove it mid-detach.
 	activeGen := p.leaseGen[clean]
 	p.inUse[clean] = true
+	p.epoch++
 	p.detaching[clean] = true
 	p.mu.Unlock()
 
@@ -403,15 +409,15 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 		}
 	}
 
-	p.mu.Lock()
+	referrers, scanOK = p.lockWithReferrers()
 	delete(p.detaching, clean)
 	if p.leaseGen[clean] != activeGen {
 		p.mu.Unlock()
 		return
 	}
-	referrers, scanOK = p.slotReferrers()
 	if !scanOK || len(referrers[clean]) > 0 {
 		p.inUse[clean] = true
+		p.epoch++
 		if len(referrers[clean]) > 0 {
 			p.linked[clean] = true
 		}
@@ -420,6 +426,7 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 	}
 	if p.closed {
 		delete(p.inUse, clean)
+		p.epoch++
 		delete(p.linked, clean)
 		delete(p.leaseGen, clean)
 		p.unlockSlotLocked(clean)
@@ -433,6 +440,7 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 	}
 	if len(p.idle)+otherInUse >= p.maxSlots {
 		delete(p.inUse, clean)
+		p.epoch++
 		delete(p.linked, clean)
 		delete(p.leaseGen, clean)
 		p.removing[clean] = true
@@ -448,6 +456,7 @@ func (p *WarmPool) releaseInternal(ctx context.Context, slotPath string, gen uin
 		return
 	}
 	delete(p.inUse, clean)
+	p.epoch++
 	delete(p.linked, clean)
 	delete(p.leaseGen, clean)
 	p.unlockSlotLocked(clean)
@@ -480,8 +489,7 @@ func (p *WarmPool) DestroyIdle(ctx context.Context) {
 	if p == nil {
 		return
 	}
-	p.mu.Lock()
-	referrers, scanOK := p.slotReferrers()
+	referrers, scanOK := p.lockWithReferrers()
 	if !scanOK {
 		p.mu.Unlock()
 		return
@@ -505,6 +513,9 @@ func (p *WarmPool) DestroyIdle(ctx context.Context) {
 		p.removing[dir] = true
 		toRemove = append(toRemove, dir)
 	}
+	if len(kept) != len(p.idle) {
+		p.epoch++
+	}
 	p.idle = kept
 	p.mu.Unlock()
 	for _, dir := range toRemove {
@@ -525,11 +536,17 @@ func (p *WarmPool) IsLeased(slotPath string) bool {
 	}
 	clean := canonicalSlotPath(slotPath)
 	p.mu.Lock()
+	if p.inUse[clean] || p.slotLocks[clean] != nil {
+		p.mu.Unlock()
+		return true
+	}
+	p.mu.Unlock()
+	referrers, scanOK := p.lockWithReferrers()
 	defer p.mu.Unlock()
 	if p.inUse[clean] || p.slotLocks[clean] != nil {
 		return true
 	}
-	if referrers, scanOK := p.slotReferrers(); !scanOK || len(referrers[clean]) > 0 {
+	if !scanOK || len(referrers[clean]) > 0 {
 		return true
 	}
 	tier2Root := p.Tier2Root()
@@ -567,7 +584,7 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 		}
 	}()
 	for {
-		p.mu.Lock()
+		referrers, scanOK := p.lockWithReferrers()
 		if p.closed {
 			p.mu.Unlock()
 			return "", false, 0, fmt.Errorf("warm lane pool is closed")
@@ -576,7 +593,6 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 			p.mu.Unlock()
 			return "", false, 0, err
 		}
-		referrers, scanOK := p.slotReferrers()
 		for dir, refs := range referrers {
 			if len(refs) > 0 {
 				p.linked[dir] = true
@@ -587,6 +603,7 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 		for len(p.idle) > 0 {
 			dir := p.idle[len(p.idle)-1]
 			p.idle = p.idle[:len(p.idle)-1]
+			p.epoch++
 			if len(referrers[dir]) > 0 || p.inUse[dir] || p.preparing[dir] || p.detaching[dir] || p.removing[dir] || p.slotLocks[dir] != nil {
 				if len(referrers[dir]) > 0 {
 					p.inUse[dir] = true
@@ -603,6 +620,7 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 				continue
 			}
 			p.nextGen++
+			p.epoch++
 			gen = p.nextGen
 			p.leaseGen[dir] = gen
 			p.inUse[dir] = true
@@ -618,6 +636,7 @@ func (p *WarmPool) claimSlot(ctx context.Context, tier2Root string) (slotPath st
 				return "", false, 0, pickErr
 			}
 			p.nextGen++
+			p.epoch++
 			gen = p.nextGen
 			p.leaseGen[dir] = gen
 			p.inUse[dir] = true
@@ -648,9 +667,8 @@ func (p *WarmPool) ReclaimOrphaned() int {
 	if p == nil {
 		return 0
 	}
-	p.mu.Lock()
+	referrers, scanOK := p.lockWithReferrers()
 	defer p.mu.Unlock()
-	referrers, scanOK := p.slotReferrers()
 	for dir, refs := range referrers {
 		if len(refs) > 0 {
 			p.linked[dir] = true
@@ -689,11 +707,16 @@ func (p *WarmPool) HeldSlotReferrers() map[string][]string {
 		return out
 	}
 	p.mu.Lock()
+	if len(p.inUse) == 0 && len(p.slotLocks) == 0 {
+		p.mu.Unlock()
+		return out
+	}
+	p.mu.Unlock()
+	referrers, scanOK := p.lockWithReferrers()
 	defer p.mu.Unlock()
 	if len(p.inUse) == 0 && len(p.slotLocks) == 0 {
 		return out
 	}
-	referrers, scanOK := p.slotReferrers()
 	if !scanOK {
 		return out
 	}
@@ -753,6 +776,7 @@ func (p *WarmPool) reclaimOrphanedSlotsLocked(referrers map[string][]string, sca
 		reclaimed++
 	}
 	if reclaimed > 0 {
+		p.epoch++
 		p.broadcastWaiterLocked()
 	}
 	return reclaimed
@@ -777,15 +801,15 @@ func (p *WarmPool) pickFreeSlotPathLocked(tier2Root string, referrers map[string
 
 func (p *WarmPool) unclaimOnError(ctx context.Context, slotPath string, fromIdle bool, gen uint64) {
 	clean := canonicalSlotPath(slotPath)
-	p.mu.Lock()
+	referrers, scanOK := p.lockWithReferrers()
 	delete(p.preparing, clean)
 	if gen != 0 && p.leaseGen[clean] != gen {
 		p.mu.Unlock()
 		return
 	}
-	referrers, scanOK := p.slotReferrers()
 	if !scanOK || len(referrers[clean]) > 0 {
 		p.inUse[clean] = true
+		p.epoch++
 		if len(referrers[clean]) > 0 {
 			p.linked[clean] = true
 		}
@@ -801,6 +825,7 @@ func (p *WarmPool) unclaimOnError(ctx context.Context, slotPath string, fromIdle
 		// If we failed before the slot was usable, remove any half-created worktree.
 		if _, err := os.Stat(filepath.Join(clean, ".git")); err != nil {
 			shouldRemove = true
+			p.epoch++
 			delete(p.inUse, clean)
 			delete(p.linked, clean)
 			delete(p.leaseGen, clean)
@@ -808,6 +833,7 @@ func (p *WarmPool) unclaimOnError(ctx context.Context, slotPath string, fromIdle
 		}
 	}
 	if !shouldRemove {
+		p.epoch++
 		delete(p.inUse, clean)
 		delete(p.linked, clean)
 		delete(p.leaseGen, clean)
@@ -860,11 +886,40 @@ func (p *WarmPool) candidateLaneRoots(tier2Root string) []string {
 	return roots
 }
 
+// maxUnlockedReferrerScans bounds the unlocked lane-root walks lockWithReferrers
+// runs before it falls back to walking under p.mu.
+const maxUnlockedReferrerScans = 8
+
+// lockWithReferrers acquires p.mu and returns the lane-symlink referrers
+// consistent with the lease state seen under that lock. The directory walk runs
+// without p.mu, so steady-state callers never walk item dirs while holding it.
+// If a lease claim or link note advanced epoch during an unlocked walk, the walk
+// is repeated. After maxUnlockedReferrerScans such retries the final walk runs
+// with p.mu held, so sustained epoch churn cannot livelock the caller.
+func (p *WarmPool) lockWithReferrers() (map[string][]string, bool) {
+	for attempt := 1; attempt < maxUnlockedReferrerScans; attempt++ {
+		p.mu.Lock()
+		epoch := p.epoch
+		p.mu.Unlock()
+		referrers, scanOK := p.slotReferrers()
+		p.mu.Lock()
+		if p.epoch == epoch {
+			return referrers, scanOK
+		}
+		p.mu.Unlock()
+	}
+	p.mu.Lock()
+	referrers, scanOK := p.slotReferrers()
+	return referrers, scanOK
+}
+
 // slotReferrers scans all candidate lane roots (.tillr/lanes, .tillr/items,
 // explicit LaneRoot, and the parent directory of .pool-lanes) for any
 // <item>/worktree or <item>/nodes/<node>/worktree symlinks pointing into this
 // pool's Tier-2 root. It returns the sorted list of symlink paths per canonical
 // slot path and scanOK=false if any existing lane root could not be read.
+// It reads only immutable config and the filesystem, so it must run without p.mu
+// held; callers that decide on lease state use lockWithReferrers.
 func (p *WarmPool) slotReferrers() (map[string][]string, bool) {
 	out := map[string][]string{}
 	if p == nil {
