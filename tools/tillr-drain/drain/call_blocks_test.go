@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/claude"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -227,4 +228,103 @@ func TestCallBlocksSettlementNotWrittenForOtherCapabilities(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCallBlocksDrainToRunAwaitRoundTrip(t *testing.T) {
+	type awaitResult struct {
+		resp claude.LandingResponse
+		err  error
+	}
+
+	t.Run("settled", func(t *testing.T) {
+		f, l := callBlocksFixture(t)
+		call := seedCallBlocksOffer(t, f, l, "run-roundtrip-settled", "call-roundtrip-settled", run.EndingCallBlocks)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+
+		ch := make(chan awaitResult, 1)
+		go func() {
+			resp, err := claude.AwaitLandingResponse(ctx, call.Scratch, call.CallID, time.Millisecond)
+			ch <- awaitResult{resp: resp, err: err}
+		}()
+
+		if err := l.settleBlockingLandingCall(ctx, call.RunID); err != nil {
+			t.Fatalf("settleBlockingLandingCall: %v", err)
+		}
+
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				t.Fatalf("AwaitLandingResponse: %v", res.err)
+			}
+			if res.resp.CallID != call.CallID {
+				t.Fatalf("CallID = %q, want %q", res.resp.CallID, call.CallID)
+			}
+			if res.resp.Outcome != claude.LandingResponseSettled {
+				t.Fatalf("Outcome = %q, want %q", res.resp.Outcome, claude.LandingResponseSettled)
+			}
+			if res.resp.IsError {
+				t.Fatalf("IsError = true, want false")
+			}
+			if res.resp.Text != "Landing settled." {
+				t.Fatalf("Text = %q, want %q", res.resp.Text, "Landing settled.")
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for AwaitLandingResponse: %v", ctx.Err())
+		}
+	})
+
+	t.Run("refusal", func(t *testing.T) {
+		f, l := callBlocksFixture(t)
+		call := seedCallBlocksOffer(t, f, l, "run-roundtrip-refused", "call-roundtrip-refused", run.EndingCallBlocks)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+
+		ch := make(chan awaitResult, 1)
+		go func() {
+			resp, err := claude.AwaitLandingResponse(ctx, call.Scratch, call.CallID, time.Millisecond)
+			ch <- awaitResult{resp: resp, err: err}
+		}()
+
+		db, err := store.Open(ctx, f.storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var publication *landingAnswerPublication
+		err = db.WriteTx(ctx, func(tx *store.Tx) error {
+			var answerErr error
+			publication, answerErr = l.answerLandingRefusal(tx, Candidate{ItemID: call.ItemID, RunID: call.RunID}, refusalPayload{Step: RefusalGate, Detail: "gate refused"}, refusalEvidence{}, l.cfg.Now().UTC())
+			return answerErr
+		})
+		db.Close()
+		if err != nil {
+			t.Fatalf("answerLandingRefusal: %v", err)
+		}
+		if err := publishLandingAnswer(publication); err != nil {
+			t.Fatalf("publishLandingAnswer: %v", err)
+		}
+
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				t.Fatalf("AwaitLandingResponse: %v", res.err)
+			}
+			if res.resp.CallID != call.CallID {
+				t.Fatalf("CallID = %q, want %q", res.resp.CallID, call.CallID)
+			}
+			if res.resp.Outcome != claude.LandingResponseAnswer {
+				t.Fatalf("Outcome = %q, want %q", res.resp.Outcome, claude.LandingResponseAnswer)
+			}
+			if !res.resp.IsError {
+				t.Fatalf("IsError = false, want true")
+			}
+			if !strings.Contains(res.resp.Text, "gate refused") {
+				t.Fatalf("Text = %q, want substring %q", res.resp.Text, "gate refused")
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for AwaitLandingResponse: %v", ctx.Err())
+		}
+	})
 }
