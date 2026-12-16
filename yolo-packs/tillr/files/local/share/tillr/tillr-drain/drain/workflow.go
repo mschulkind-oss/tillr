@@ -1192,6 +1192,19 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return false, nil
 	}
 	if !l.nonLanding && effectiveAccess == "write" {
+		if nodeBase != "" && head != "" && target != "" && nodeBase != head {
+			if onHead, ancErr := containsCommit(ctx, target, nodeBase, head); ancErr == nil && !onHead {
+				if base != "" {
+					if baseOnHead, bErr := containsCommit(ctx, target, base, head); bErr == nil && baseOnHead {
+						nodeBase = base
+					} else if diffBase, dbErr := l.fenceDiffBase(ctx, Candidate{Worktree: target, BaseSHA: nodeBase, HeadSHA: head}); dbErr == nil && diffBase != "" {
+						nodeBase = diffBase
+					}
+				} else if diffBase, dbErr := l.fenceDiffBase(ctx, Candidate{Worktree: target, BaseSHA: nodeBase, HeadSHA: head}); dbErr == nil && diffBase != "" {
+					nodeBase = diffBase
+				}
+			}
+		}
 		seat := stage.Seat
 		if seat == "" {
 			seat = d.Seat
@@ -1541,10 +1554,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if isConflictAnswerNode(d, "check") {
-		checkBase := base
-		if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
-			checkBase = l.conflictAnswerDiffBase(ctx, target, base, d.BlockConflict.ObjectorHeadSHA, head)
-		}
+		checkBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)
 		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, outputErr)
 		if verdictErr != nil {
 			if !rec.Resumed && d.RunRequest != nil {
@@ -2182,6 +2192,23 @@ func (l *Loop) conflictAnswerDiffBase(ctx context.Context, target, base, objecto
 	return objectorOrNodeBase
 }
 
+func (l *Loop) conflictAnswerSettlementBase(ctx context.Context, d Decision, target, base, head string) string {
+	if d.DesignContinuationHead != "" && target != "" && head != "" {
+		if onHead, err := containsCommit(ctx, target, d.DesignContinuationHead, head); err == nil && onHead {
+			return d.DesignContinuationHead
+		}
+	}
+	if d.BlockConflict != nil && d.BlockConflict.TriageVersion == "" && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
+		if target != "" && head != "" {
+			if onHead, err := containsCommit(ctx, target, d.BlockConflict.ObjectorHeadSHA, head); err != nil || !onHead {
+				return base
+			}
+		}
+		return l.conflictAnswerDiffBase(ctx, target, base, d.BlockConflict.ObjectorHeadSHA, head)
+	}
+	return base
+}
+
 func (l *Loop) tryApplyConflictCorrections(ctx context.Context, d Decision, rec run.Record, target, base, head string, verdict conflictcheck.Verdict) (bool, string, error) {
 	if l.nonLanding || len(verdict.Corrections) == 0 {
 		return false, "", nil
@@ -2292,10 +2319,7 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 	if err != nil {
 		return true, err
 	}
-	candBase := base
-	if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
-		candBase = l.conflictAnswerDiffBase(ctx, target, base, d.BlockConflict.ObjectorHeadSHA, head)
-	}
+	candBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)
 	cand := Candidate{
 		ItemID:                d.ItemID,
 		LaneID:                d.LaneID,

@@ -626,11 +626,7 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 	}
 	commitBase := nodeBase
 	if commitBase == "" || commitBase == base {
-		if d.DesignContinuationHead != "" {
-			commitBase = d.DesignContinuationHead
-		} else if d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
-			commitBase = d.BlockConflict.ObjectorHeadSHA
-		}
+		commitBase = l.conflictAnswerSettlementBase(ctx, d, target, base, head)
 	}
 	noNewCommit := head == "" || commitBase == "" || head == base || head == commitBase ||
 		(d.DesignContinuationHead != "" && head == d.DesignContinuationHead) ||

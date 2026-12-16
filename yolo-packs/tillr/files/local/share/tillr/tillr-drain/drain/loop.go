@@ -2753,6 +2753,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					spec.KeptItemBaseSHA = mainSHA
 				}
 			}
+		} else if decision.Workflow != nil && decision.Workflow.Name == "conflict-answer" && decision.BlockConflict != nil &&
+			decision.DesignContinuationHead == "" && decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA &&
+			(decision.BlockConflict.TriageVersion != "" || conflictAnswerSkipsObjectorHead(decision)) {
+			decision.NodeBaseSHA = ""
 		} else if decision.ConflictID != "" && decision.BlockConflict == nil && l.cfg.Store != "" {
 			if conflict, ok, err := l.conflictForItem(ctx, request.ItemID); err != nil {
 				if holdErr := failStage("read answered conflict", err); holdErr != nil {
@@ -3318,7 +3322,8 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 							decision.NodeBaseSHA = head
 						}
 					} else {
-						if spec.preservedConflict != nil || decision.NodeBaseSHA == "" || (decision.NodeIndex == 0 && !request.SessionTurn && !resumeCommitted && spec.KeptHeadSHA == "") || revertedSession {
+						if spec.preservedConflict != nil || decision.NodeBaseSHA == "" || (decision.NodeIndex == 0 && !request.SessionTurn && !resumeCommitted && spec.KeptHeadSHA == "") || revertedSession ||
+							(decision.Workflow.Name == "conflict-answer" && decision.BlockConflict != nil && spec.KeptHeadSHA == "" && spec.DesignContinuationHead == "" && !request.SessionTurn && !resumeCommitted && decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA) {
 							decision.NodeBaseSHA = l.laneBase(decision.LaneID)
 						}
 						var baseErr error
@@ -4203,13 +4208,8 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	skipOwnerQuestionFallback := false
 	if decision.BlockConflict != nil && (designNextActor(log) == DesignNextOwner || isOwnerObstacleReport(log)) {
 		target := l.laneTarget(lane)
-		nodeBase := l.settleBase(lane, mainSHA)
-		if decision.DesignContinuationHead != "" {
-			nodeBase = decision.DesignContinuationHead
-		} else if decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) {
-			nodeBase = decision.BlockConflict.ObjectorHeadSHA
-		}
 		headSHA := l.headOf(ctx, lane)
+		nodeBase := l.conflictAnswerSettlementBase(ctx, decision, target, l.settleBase(lane, mainSHA), headSHA)
 		qFile := ""
 		if recoveredOwnerQuestion && decision.BlockConflict.QuestionRef != "" {
 			qFile, _, _ = strings.Cut(decision.BlockConflict.QuestionRef, "#")
@@ -6797,7 +6797,7 @@ func (l *Loop) isMechanicCandidate(ctx context.Context, c Candidate) bool {
 // node's unlanded commit, which must remain its base rather than counting that
 // earlier node's changes. A separate fork repository keeps its own staged base.
 func (l *Loop) fenceDiffBase(ctx context.Context, c Candidate) (string, error) {
-	if c.BaseSHA == c.HeadSHA {
+	if c.BaseSHA == "" || c.HeadSHA == "" || c.BaseSHA == c.HeadSHA {
 		return c.BaseSHA, nil
 	}
 	if same, ok := l.sharesRepository(ctx, c.Worktree); !ok || !same {
@@ -6807,12 +6807,31 @@ func (l *Loop) fenceDiffBase(ctx context.Context, c Candidate) (string, error) {
 	if !strings.HasPrefix(trunkRef, "refs/") {
 		trunkRef = "refs/heads/" + trunkRef
 	}
+	baseOnHead, err := containsCommit(ctx, c.Worktree, c.BaseSHA, c.HeadSHA)
+	if err != nil {
+		return "", err
+	}
 	out, err := l.git(ctx, c.Worktree, "merge-base", "--all", c.HeadSHA, trunkRef)
 	if err != nil {
 		return "", err
 	}
 	shared := strings.TrimSpace(out)
-	if shared == "" || shared == c.BaseSHA || strings.Contains(shared, "\n") {
+	singleShared := shared != "" && !strings.Contains(shared, "\n")
+	if !baseOnHead {
+		if singleShared {
+			return shared, nil
+		}
+		mbOut, mbErr := l.git(ctx, c.Worktree, "merge-base", c.BaseSHA, c.HeadSHA)
+		if mbErr != nil {
+			return "", mbErr
+		}
+		mb := strings.TrimSpace(mbOut)
+		if mb == "" {
+			return "", fmt.Errorf("merge-base %s %s returned empty", c.BaseSHA, c.HeadSHA)
+		}
+		return mb, nil
+	}
+	if !singleShared || shared == c.BaseSHA {
 		return c.BaseSHA, nil
 	}
 	// If HEAD itself is already on trunk, there are no unlanded commits in the
@@ -6821,13 +6840,6 @@ func (l *Loop) fenceDiffBase(ctx context.Context, c Candidate) (string, error) {
 		return shared, nil
 	}
 	if baseOnShared, ancErr := containsCommit(ctx, c.Worktree, c.BaseSHA, shared); ancErr == nil && baseOnShared {
-		return shared, nil
-	}
-	// If base_sha is not an ancestor of HEAD (for example, a stale unlanded or
-	// rewritten base while the worktree moved onto trunk), diff from the trunk
-	// merge-base so already-landed trunk commits are excluded while any real
-	// lane commit on top of trunk is still checked.
-	if baseOnHead, ancErr := containsCommit(ctx, c.Worktree, c.BaseSHA, c.HeadSHA); ancErr == nil && !baseOnHead {
 		return shared, nil
 	}
 	return c.BaseSHA, nil

@@ -2368,7 +2368,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {
 						if decision.DesignContinuationHead != "" {
 							decision.NodeBaseSHA = decision.DesignContinuationHead
-						} else if conflictAnswerSkipsObjectorHead(decision) {
+						} else if conflictAnswerSkipsObjectorHead(decision) || decision.BlockConflict.TriageVersion != "" {
 							decision.NodeBaseSHA = ""
 						} else {
 							decision.NodeBaseSHA = decision.BlockConflict.ObjectorHeadSHA
@@ -2386,7 +2386,13 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						(gateBuildReturn(decision.Returned) && !decision.RunRequest.SessionTurn) {
 						// Per-node checks measure the repair commit atop the candidate; the
 						// whole item still diffs against its own base.
-						decision.NodeBaseSHA = decision.Returned.WorkerSession.HeadSHA
+						staleConflictObjector := conflictWorkflow && decision.BlockConflict != nil &&
+							decision.Returned.WorkerSession != nil &&
+							decision.Returned.WorkerSession.HeadSHA == decision.BlockConflict.ObjectorHeadSHA &&
+							(decision.BlockConflict.TriageVersion != "" || conflictAnswerSkipsObjectorHead(decision))
+						if !staleConflictObjector {
+							decision.NodeBaseSHA = decision.Returned.WorkerSession.HeadSHA
+						}
 					}
 					oldRunID := decision.RunRequest.RunID
 					request := *decision.RunRequest

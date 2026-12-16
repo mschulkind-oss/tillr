@@ -454,11 +454,12 @@ func writeNestedFile(t *testing.T, path, content string) {
 	writeForkFile(t, path, content)
 }
 
-func latestRefusalDetail(t *testing.T, storePath string) string {
+func latestRefusalPayload(t *testing.T, storePath string) (refusalPayload, bool) {
 	t.Helper()
 	s := openFixture(t, storePath)
 	defer s.Close()
-	var detail string
+	var payload refusalPayload
+	var found bool
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, RefusalKind)
 		if err != nil {
@@ -470,14 +471,529 @@ func latestRefusalDetail(t *testing.T, storePath string) string {
 			if err := rows.Scan(&raw); err != nil {
 				return err
 			}
-			var p refusalPayload
-			if err := json.Unmarshal(raw, &p); err == nil {
-				detail = p.Detail
+			if err := json.Unmarshal(raw, &payload); err == nil {
+				found = true
 			}
 		}
 		return rows.Err()
 	}); err != nil {
-		t.Fatalf("read refusal detail: %v", err)
+		t.Fatalf("read refusal payload: %v", err)
 	}
-	return detail
+	return payload, found
+}
+
+func latestRefusalDetail(t *testing.T, storePath string) string {
+	t.Helper()
+	p, ok := latestRefusalPayload(t, storePath)
+	if !ok {
+		return ""
+	}
+	return p.Detail
+}
+
+func TestConflictAnswerStageNodeBaseSHAWithTriageVersion(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Create a sibling objector commit off baseSHA touching an out-of-scope file, then
+	// return lane-1 to baseSHA (as triage node 0 leaves it when TriageVersion != "").
+	lane := l.lanePath("lane-1")
+	runGit(t, lane, "checkout", "-qb", "sibling-obj", baseSHA)
+	writeNestedFile(t, filepath.Join(lane, "tools", "other", "objector_only.go"), "package other\n")
+	runGit(t, lane, "add", "tools/other/objector_only.go")
+	runGit(t, lane, "commit", "-qm", "wip: sibling objector commit")
+	objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+	runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+
+	wf := &Workflow{
+		Name: "conflict-answer", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "triage", Kind: "agent", Seat: "design", Access: "read_only"},
+			{ID: "answer", Kind: "agent", Seat: "design", Access: "write"},
+			{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
+		},
+	}
+	// Simulate a decision carrying stale NodeBaseSHA=objectorHead while TriageVersion != ""
+	// (so stageDispatches checks out baseSHA, not objectorHead).
+	d := Decision{
+		Action:      ActionDispatch,
+		ItemID:      "item-a",
+		LaneID:      "lane-1",
+		Workflow:    wf,
+		NodeIndex:   1,
+		NodeBaseSHA: objectorHead,
+		Attempt:     2,
+		Reason:      ReasonConflictDesign,
+		ConflictID:  "conflict-item-a",
+		BlockConflict: &item.Conflict{
+			ConflictID:      "conflict-item-a",
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1",
+			Text:            "needs design clarification",
+			Status:          "raised",
+			WaitingOn:       "design",
+			TriageVersion:   "v1",
+			ObjectorHeadSHA: objectorHead,
+			LastTakeInSHA:   baseSHA,
+		},
+		RunRequest: &run.Request{
+			RunID: "run-item-a-a2-n2", ItemID: "item-a", LaneID: "lane-1",
+			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC())
+	})
+	planned := decisionFor(t, l, "item-a")
+	if planned.decision.NodeBaseSHA != "" {
+		t.Fatalf("planned NodeBaseSHA = %s, want empty when TriageVersion != \"\" (not sibling objectorHead %s)", planned.decision.NodeBaseSHA, objectorHead)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: baseSHA}, l.cfg.Now())
+	})
+
+	staged, err := l.stageDispatches(ctx, []Decision{d}, baseSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged %d decisions, want 1", len(staged))
+	}
+	if staged[0].NodeBaseSHA != baseSHA {
+		t.Fatalf("staged[0].NodeBaseSHA = %s, want checked-out baseSHA %s (not sibling objectorHead %s)", staged[0].NodeBaseSHA, baseSHA, objectorHead)
+	}
+	if got := l.headOf(ctx, "lane-1"); got != baseSHA {
+		t.Fatalf("l.headOf(lane-1) = %s, want baseSHA %s (objectorHead=%s)", got, baseSHA, objectorHead)
+	}
+}
+
+func TestConflictAnswerSiblingObjectorWriteScopeAndSettlement(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("sibling objector_head_sha with in-scope answer does not trigger boundary-scope-escape", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		// Sibling objector commit branched off baseSHA touching an out-of-scope file.
+		lane := l.lanePath("lane-1")
+		runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+		writeNestedFile(t, filepath.Join(lane, "tools", "other", "objector_only.go"), "package other\n")
+		runGit(t, lane, "add", "tools/other/objector_only.go")
+		runGit(t, lane, "commit", "-qm", "wip: sibling objector commit")
+		objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+		// Answer node starts on baseSHA and commits only inside briefs/.
+		runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+		writeNestedFile(t, filepath.Join(lane, "briefs", "item-a.md"),
+			"# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified atop baseSHA\n")
+		runGit(t, lane, "add", "briefs/item-a.md")
+		runGit(t, lane, "commit", "-qm", "docs: conflict-answer atop baseSHA")
+		answerHead := runGit(t, lane, "rev-parse", "HEAD")
+
+		// fenceDiffBase must resolve sibling objectorHead to baseSHA, never objectorHead.
+		cand := Candidate{
+			ItemID:   "item-a",
+			LaneID:   "lane-1",
+			RunID:    "run-item-a-a2-n2",
+			Worktree: lane,
+			BaseSHA:  objectorHead,
+			HeadSHA:  answerHead,
+		}
+		gotDiffBase, err := l.fenceDiffBase(ctx, cand)
+		if err != nil {
+			t.Fatalf("fenceDiffBase: %v", err)
+		}
+		if gotDiffBase != baseSHA {
+			t.Fatalf("fenceDiffBase = %s, want baseSHA %s (not sibling objectorHead %s)", gotDiffBase, baseSHA, objectorHead)
+		}
+
+		// conflictAnswerSettlementBase must return baseSHA for sibling objectorHead or TriageVersion != "".
+		wf := &Workflow{
+			Name: "conflict-answer", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "answer", Kind: "agent", Seat: "design", Access: "write", WriteScope: WorkflowScope{Paths: []string{"briefs/item-a.md"}}},
+				{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
+			},
+		}
+		d := Decision{
+			Action:      ActionDispatch,
+			ItemID:      "item-a",
+			LaneID:      "lane-1",
+			Workflow:    wf,
+			NodeIndex:   0,
+			NodeBaseSHA: objectorHead,
+			Attempt:     2,
+			ConflictID:  "conflict-item-a",
+			BlockConflict: &item.Conflict{
+				ConflictID:      "conflict-item-a",
+				ItemID:          "item-a",
+				RunID:           "run-item-a-a1",
+				Text:            "needs design clarification",
+				Status:          "raised",
+				WaitingOn:       "design",
+				ObjectorHeadSHA: objectorHead,
+				LastTakeInSHA:   baseSHA,
+			},
+			RunRequest: &run.Request{RunID: "run-item-a-a2-n2", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", WorkingDir: WorktreeDir},
+		}
+		if got := l.conflictAnswerSettlementBase(ctx, d, lane, baseSHA, answerHead); got != baseSHA {
+			t.Fatalf("conflictAnswerSettlementBase(sibling) = %s, want %s", got, baseSHA)
+		}
+
+		laneDir := l.laneDirPath("lane-1")
+		writeNestedFile(t, filepath.Join(l.nodeMetaDir(d), FenceFile), "briefs/item-a.md\n")
+		writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+		writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+		seedRunRecordFiles(t, f.root, laneDir, d.RunRequest.RunID, "", baseSHA)
+		reportPath := filepath.Join(t.TempDir(), "answer-report.md")
+		at := l.cfg.Now().UTC()
+		writeForkFile(t, reportPath, "Clarified.\nRESULT: done\n")
+		rec := run.Record{
+			RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+			State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+				return err
+			}
+			if err := item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+			return applyTerminal(tx, rec)
+		})
+
+		var result LoopResult
+		handled, err := l.settleNode(ctx, d, rec, "Clarified.\nRESULT: done\n", baseSHA, &result, false)
+		if err != nil {
+			t.Fatalf("settleNode: %v", err)
+		}
+		if !handled {
+			t.Fatal("expected answer node settlement to advance to check node (handled=true)")
+		}
+		if detail := latestRefusalDetail(t, f.storePath); detail != "" {
+			t.Fatalf("clean in-scope answer was refused: %q", detail)
+		}
+	})
+
+	t.Run("real out-of-scope edit by answer node is still refused with ancestor nodeBase", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		// Sibling objector commit off baseSHA touching tools/other/objector_only.go.
+		lane := l.lanePath("lane-1")
+		runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+		writeNestedFile(t, filepath.Join(lane, "tools", "other", "objector_only.go"), "package other\n")
+		runGit(t, lane, "add", "tools/other/objector_only.go")
+		runGit(t, lane, "commit", "-qm", "wip: sibling objector commit")
+		objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+		// Answer node starts on baseSHA and commits an out-of-scope file tools/escaped/bad.go.
+		runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+		writeNestedFile(t, filepath.Join(lane, "tools", "escaped", "bad.go"), "package bad\n")
+		runGit(t, lane, "add", "tools/escaped/bad.go")
+		runGit(t, lane, "commit", "-qm", "bad: out-of-scope edit")
+
+		d := Decision{
+			Action:      ActionDispatch,
+			ItemID:      "item-a",
+			LaneID:      "lane-1",
+			Workflow:    &Workflow{Name: "conflict-answer", Version: 1, Stages: []WorkflowStage{{ID: "answer", Kind: "agent", Seat: "design", Access: "write", WriteScope: WorkflowScope{Paths: []string{"briefs/item-a.md"}}}}},
+			NodeIndex:   0,
+			NodeBaseSHA: objectorHead,
+			Attempt:     2,
+			ConflictID:  "conflict-item-a",
+			BlockConflict: &item.Conflict{
+				ConflictID:      "conflict-item-a",
+				ItemID:          "item-a",
+				RunID:           "run-item-a-a1",
+				Text:            "needs design clarification",
+				Status:          "raised",
+				WaitingOn:       "design",
+				TriageVersion:   "v1",
+				ObjectorHeadSHA: objectorHead,
+				LastTakeInSHA:   baseSHA,
+			},
+			RunRequest: &run.Request{RunID: "run-item-a-a2-n2", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", WorkingDir: WorktreeDir},
+		}
+		laneDir := l.laneDirPath("lane-1")
+		writeNestedFile(t, filepath.Join(l.nodeMetaDir(d), FenceFile), "briefs/item-a.md\n")
+		writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+		writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+		seedRunRecordFiles(t, f.root, laneDir, d.RunRequest.RunID, "", baseSHA)
+		reportPath := filepath.Join(t.TempDir(), "answer-report.md")
+		at := l.cfg.Now().UTC()
+		writeForkFile(t, reportPath, "Edited bad file.\nRESULT: done\n")
+		rec := run.Record{
+			RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+			State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+				return err
+			}
+			if err := item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+			return applyTerminal(tx, rec)
+		})
+
+		var result LoopResult
+		handled, err := l.settleNode(ctx, d, rec, "Edited bad file.\nRESULT: done\n", baseSHA, &result, false)
+		if err != nil {
+			t.Fatalf("settleNode: %v", err)
+		}
+		if !handled {
+			t.Fatal("expected settleNode to refuse real out-of-scope edit")
+		}
+		p, ok := latestRefusalPayload(t, f.storePath)
+		if !ok {
+			t.Fatal("expected refusal payload in store")
+		}
+		if !strings.Contains(p.Detail, ScopeEscape) || !strings.Contains(p.Detail, "tools/escaped/bad.go") {
+			t.Fatalf("refusal detail = %q, want %s naming tools/escaped/bad.go", p.Detail, ScopeEscape)
+		}
+		if strings.Contains(p.Detail, "tools/other/objector_only.go") {
+			t.Fatalf("refusal detail falsely blamed sibling objector file: %q", p.Detail)
+		}
+		if p.WorkerSession == nil {
+			t.Fatal("expected refusal payload to persist WorkerSession")
+		}
+		if p.WorkerSession.NodeBaseSHA != baseSHA || p.WorkerSession.HeadSHA != baseSHA {
+			t.Fatalf("WorkerSession = (NodeBaseSHA=%s, HeadSHA=%s), want both %s", p.WorkerSession.NodeBaseSHA, p.WorkerSession.HeadSHA, baseSHA)
+		}
+	})
+}
+
+func TestSettleNodeFormatNonAncestorNodeBase(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name  string
+		amend bool
+	}{
+		{name: "read_only git reset --hard is still refused", amend: false},
+		{name: "read_only git commit --amend is still refused", amend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, false)
+			l.cfg.Lanes = []string{"lane-1"}
+			baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+			lane := l.lanePath("lane-1")
+			runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+			writeNestedFile(t, filepath.Join(lane, "tools", "item-a", "a.go"), "package a\n")
+			runGit(t, lane, "add", "tools/item-a/a.go")
+			runGit(t, lane, "commit", "-qm", "wip: prior commit")
+			nodeBase := runGit(t, lane, "rev-parse", "HEAD")
+
+			if tc.amend {
+				writeNestedFile(t, filepath.Join(lane, "tools", "item-a", "a.go"), "package a\n// amended\n")
+				runGit(t, lane, "add", "tools/item-a/a.go")
+				runGit(t, lane, "commit", "-qm", "amended", "--amend")
+			} else {
+				runGit(t, lane, "reset", "--hard", baseSHA)
+			}
+
+			d := Decision{
+				Action:      ActionDispatch,
+				ItemID:      "item-a",
+				LaneID:      "lane-1",
+				Workflow:    &Workflow{Name: "build-review", Version: 1, Stages: []WorkflowStage{{ID: "review", Kind: "agent", Seat: "review", Access: "read_only"}}},
+				NodeIndex:   0,
+				NodeBaseSHA: nodeBase,
+				Attempt:     1,
+				RunRequest:  &run.Request{RunID: "run-item-a-ro", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", WorkingDir: WorktreeDir},
+			}
+			laneDir := l.laneDirPath("lane-1")
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+			seedRunRecordFiles(t, f.root, laneDir, d.RunRequest.RunID, "", baseSHA)
+			reportPath := filepath.Join(t.TempDir(), "ro-report.md")
+			at := l.cfg.Now().UTC()
+			writeForkFile(t, reportPath, "Reviewed.\nRESULT: done\n")
+			rec := run.Record{
+				RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+				StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return applyTerminal(tx, rec)
+			})
+
+			var result LoopResult
+			handled, err := l.settleNode(ctx, d, rec, "Reviewed.\nRESULT: done\n", baseSHA, &result, false)
+			if err != nil || !handled {
+				t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			p, ok := latestRefusalPayload(t, f.storePath)
+			if !ok || p.Step != RefusalFence {
+				t.Fatalf("refusal = %+v (ok=%v), want Step=%s", p, ok, RefusalFence)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		rebase bool
+	}{
+		{name: "write rebase onto newer trunk with out-of-scope file is still fenced", rebase: true},
+		{name: "write amend with out-of-scope file is still fenced", rebase: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, false)
+			l.cfg.Lanes = []string{"lane-1"}
+			baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+			lane := l.lanePath("lane-1")
+			runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+			writeNestedFile(t, filepath.Join(lane, "tools", "item-a", "a.go"), "package a\n")
+			runGit(t, lane, "add", "tools/item-a/a.go")
+			runGit(t, lane, "commit", "-qm", "wip: in-scope commit")
+			nodeBase := runGit(t, lane, "rev-parse", "HEAD")
+
+			if tc.rebase {
+				// Advance trunk in f.root so baseSHA is no longer an ancestor of rebased head.
+				writeNestedFile(t, filepath.Join(f.root, "README.md"), "trunk advance\n")
+				runGit(t, f.root, "add", "README.md")
+				runGit(t, f.root, "commit", "-qm", "chore: advance trunk")
+				newTrunk := runGit(t, f.root, "rev-parse", TrunkRef)
+				runGit(t, lane, "checkout", "-q", "--detach", newTrunk)
+				writeNestedFile(t, filepath.Join(lane, "tools", "item-a", "a.go"), "package a\n")
+				writeNestedFile(t, filepath.Join(lane, "tools", "escaped", "bad.go"), "package bad\n")
+				runGit(t, lane, "add", "tools/item-a/a.go", "tools/escaped/bad.go")
+				runGit(t, lane, "commit", "-qm", "rebased with out-of-scope file")
+			} else {
+				writeNestedFile(t, filepath.Join(lane, "tools", "escaped", "bad.go"), "package bad\n")
+				runGit(t, lane, "add", "tools/escaped/bad.go")
+				runGit(t, lane, "commit", "-qm", "amended with out-of-scope file", "--amend")
+			}
+
+			d := Decision{
+				Action:      ActionDispatch,
+				ItemID:      "item-a",
+				LaneID:      "lane-1",
+				Workflow:    &Workflow{Name: "build-review", Version: 1, Stages: []WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/item-a/"}}}}},
+				NodeIndex:   0,
+				NodeBaseSHA: nodeBase,
+				Attempt:     1,
+				RunRequest:  &run.Request{RunID: "run-item-a-write", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", WorkingDir: WorktreeDir},
+			}
+			laneDir := l.laneDirPath("lane-1")
+			writeNestedFile(t, filepath.Join(l.nodeMetaDir(d), FenceFile), "tools/item-a/\n")
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+			seedRunRecordFiles(t, f.root, laneDir, d.RunRequest.RunID, "", baseSHA)
+			reportPath := filepath.Join(t.TempDir(), "write-report.md")
+			at := l.cfg.Now().UTC()
+			writeForkFile(t, reportPath, "Done.\nRESULT: done\n")
+			rec := run.Record{
+				RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+				StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return applyTerminal(tx, rec)
+			})
+
+			var result LoopResult
+			handled, err := l.settleNode(ctx, d, rec, "Done.\nRESULT: done\n", baseSHA, &result, false)
+			if err != nil || !handled {
+				t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			detail := latestRefusalDetail(t, f.storePath)
+			if !strings.Contains(detail, ScopeEscape) || !strings.Contains(detail, "tools/escaped/bad.go") {
+				t.Fatalf("refusal detail = %q, want %s naming tools/escaped/bad.go", detail, ScopeEscape)
+			}
+		})
+	}
+}
+
+func TestSettleWorkflowOwnerQuestionSiblingObjector(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	lane := l.lanePath("lane-1")
+	runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+	writeNestedFile(t, filepath.Join(lane, "tools", "other", "objector_only.go"), "package other\n")
+	runGit(t, lane, "add", "tools/other/objector_only.go")
+	runGit(t, lane, "commit", "-qm", "wip: sibling objector commit")
+	objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+	// Answer node starts on baseSHA and commits an owner question inside docs/ (a document_path).
+	runGit(t, lane, "checkout", "-q", "--detach", baseSHA)
+	writeNestedFile(t, filepath.Join(lane, "docs", "design", "item-a.md"),
+		"# Clarify item-a\n\n<!-- vantage:question id=\"q-owner-1\" status=\"open\" -->\nShould item-a proceed?\n")
+	runGit(t, lane, "add", "docs/design/item-a.md")
+	runGit(t, lane, "commit", "-qm", "docs: add owner question")
+
+	d := Decision{
+		Action:      ActionDispatch,
+		ItemID:      "item-a",
+		LaneID:      "lane-1",
+		Workflow:    &Workflow{Name: "conflict-answer", Version: 1, Stages: []WorkflowStage{{ID: "answer", Kind: "agent", Seat: "design", Access: "write", WriteScope: WorkflowScope{Paths: []string{"docs/design/item-a.md"}}}}},
+		NodeIndex:   0,
+		NodeBaseSHA: baseSHA,
+		Attempt:     2,
+		ConflictID:  "conflict-item-a",
+		BlockConflict: &item.Conflict{
+			ConflictID:      "conflict-item-a",
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1",
+			Text:            "needs owner ruling",
+			Status:          "raised",
+			WaitingOn:       "design",
+			ObjectorHeadSHA: objectorHead,
+			LastTakeInSHA:   baseSHA,
+		},
+		RunRequest: &run.Request{RunID: "run-item-a-owner-q", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", WorkingDir: WorktreeDir},
+	}
+	laneDir := l.laneDirPath("lane-1")
+	writeNestedFile(t, filepath.Join(l.nodeMetaDir(d), FenceFile), "docs/design/item-a.md\n")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+	seedRunRecordFiles(t, f.root, laneDir, d.RunRequest.RunID, "", baseSHA)
+	report := "Asking owner.\nNEXT-ACTOR: owner\nRESULT: blocked\n"
+	reportPath := filepath.Join(t.TempDir(), "owner-q-report.md")
+	at := l.cfg.Now().UTC()
+	writeForkFile(t, reportPath, report)
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+		StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		return applyTerminal(tx, rec)
+	})
+
+	var result LoopResult
+	handled, err := l.settleNode(ctx, d, rec, report, baseSHA, &result, false)
+	if err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+	if detail := latestRefusalDetail(t, f.storePath); detail != "" {
+		t.Fatalf("sibling ObjectorHeadSHA caused false refusal: %q", detail)
+	}
 }
