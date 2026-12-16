@@ -39,7 +39,7 @@
     {"from": "closed", "to": "blocked"},
     {"from": "closed", "to": "in-queue"}
   ],
-  "prerequisites": [],
+  "prerequisites": ["owner-clean"],
   "completes": "landing",
   "retention": "keep",
   "brief_template": "config/tillr/charters/git-lean/brief-template.md",

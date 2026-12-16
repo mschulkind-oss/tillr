@@ -51,6 +51,17 @@ func TestHoldEnabledFollowsLandingAndPrerequisites(t *testing.T) {
 	}
 }
 
+func TestGitLeanEnablesTrunkPathDirtyHold(t *testing.T) {
+	t.Parallel()
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !HoldEnabled(d, drainmodel.ReasonTrunkPathDirty+": a.txt") {
+		t.Fatalf("the built-in git-lean charter must enable %s; prerequisites = %v", drainmodel.ReasonTrunkPathDirty, d.Prerequisites)
+	}
+}
+
 func TestRequireHoldNeedsTheDefinitionOnlyThroughHoldEnabled(t *testing.T) {
 	t.Parallel()
 	if HasPrerequisite(definition.Definition{}, "x") {
