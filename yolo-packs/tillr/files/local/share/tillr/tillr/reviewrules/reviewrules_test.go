@@ -411,6 +411,25 @@ func TestShippedAndRepoRulebooks(t *testing.T) {
 		}
 	}
 
+	// Go mirrors that `just pack-sync` writes under the tillr and statemap packs are excluded from
+	// repo-pack-and-scope-rules, while a non-Go mirror file and a Go file elsewhere in the
+	// pack still match.
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"yolo-packs/tillr/files/local/share/tillr/tillr/cmd/git-identity/main.go", nil},
+		{"yolo-packs/tillr/files/local/share/tillr/tillr/go.mod", []string{"repo-pack-and-scope-rules"}},
+		{"yolo-packs/statemap/files/local/share/statemap/cmd/statemap/main.go", nil},
+		{"yolo-packs/statemap/files/local/share/statemap/go.mod", []string{"repo-pack-and-scope-rules"}},
+		{"yolo-packs/tillr/skills/tillr-operating/helper.go", []string{"repo-pack-and-scope-rules"}},
+	} {
+		got := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{{Path: tc.path, After: "package main"}}})
+		if !reflect.DeepEqual(matchedIDs(got), tc.want) && !(len(tc.want) == 0 && len(got.Rulebooks) == 0) {
+			t.Errorf("%s matched %v, want %v", tc.path, matchedIDs(got), tc.want)
+		}
+	}
+
 	// A mixed commit bundles every matching policy into one run.
 	mixed := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{
 		{Path: "AGENTS.md", After: "rules"},
