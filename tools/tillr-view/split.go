@@ -1011,7 +1011,22 @@ func splitSnapshotDecorations(r *store.Reader) (map[string]string, map[string]*w
 	if len(splits) == 0 {
 		return nil, nil, nil
 	}
-	meta, err := readSplitItemMeta(r)
+	idSet := map[string]bool{}
+	var splitIDs []string
+	for parentID, st := range splits {
+		if !idSet[parentID] {
+			idSet[parentID] = true
+			splitIDs = append(splitIDs, parentID)
+		}
+		for _, p := range st.Parts {
+			pid := splitPartID(parentID, p.Label)
+			if !idSet[pid] {
+				idSet[pid] = true
+				splitIDs = append(splitIDs, pid)
+			}
+		}
+	}
+	meta, err := readSplitItemMetaFor(r, splitIDs)
 	if err != nil {
 		return nil, nil, err
 	}

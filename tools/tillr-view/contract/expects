@@ -117,9 +117,11 @@ symbol shadowpartition BucketReady
 symbol shadowpartition BucketSettling
 symbol shadowpartition BucketTerminal
 symbol shadowpartition Diagnose
+symbol shadowpartition DiagnoseForItems
 symbol shadowpartition Diagnostic
 symbol shadowpartition Partition
 symbol shadowpartition PartitionSnapshot
+symbol shadowpartition PartitionSnapshotForItems
 symbol spend Read
 symbol statedending ClassifyNodeOutcome
 symbol stop Explain

@@ -47,8 +47,18 @@ func AssessSnapshot(r Reader) (BlastRadius, error) { return statepartition.Asses
 // Diagnose reads one snapshot through r and answers its diagnostic without writing.
 func Diagnose(r Reader, source string) (Diagnostic, error) { return statepartition.Diagnose(r, source) }
 
+// DiagnoseForItems reads a scoped snapshot for itemIDs and answers its diagnostic without writing.
+func DiagnoseForItems(r Reader, source string, itemIDs []string) (Diagnostic, error) {
+	return statepartition.DiagnoseForItems(r, source, itemIDs)
+}
+
 // PartitionSnapshot reads one snapshot through r and places every item in it.
 func PartitionSnapshot(r Reader) (Partition, error) { return statepartition.PartitionSnapshot(r) }
+
+// PartitionSnapshotForItems reads a scoped snapshot for itemIDs and places them without scanning finished history.
+func PartitionSnapshotForItems(r Reader, itemIDs []string) (Partition, error) {
+	return statepartition.PartitionSnapshotForItems(r, itemIDs)
+}
 
 // ReconcileSnapshot reads one snapshot through r and answers its contradictory tuples.
 func ReconcileSnapshot(r Reader) ([]Fault, error) { return statepartition.ReconcileSnapshot(r) }

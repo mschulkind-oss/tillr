@@ -39,6 +39,7 @@ type Materializer func(ctx context.Context, tx *Tx, env record.Envelope) (record
 var (
 	registryMu                sync.RWMutex
 	registeredDDL             []ownerDDL
+	registeredPostColumnDDL   []ownerDDL
 	registeredColumns         []ownerColumn
 	registeredColumnBackfills []ownerColumnBackfill
 	registeredTableBackfills  []ownerTableBackfill
@@ -69,6 +70,42 @@ func RegisterDDL(owner, ddl string) error {
 	}
 	registeredDDL = append(registeredDDL, ownerDDL{owner: owner, ddl: ddl})
 	return nil
+}
+
+// RegisterPostColumnDDL adds one owner's DDL (typically indexes referencing columns
+// added via RegisterColumn) to run after addMissingColumns() in migrate(). Two owners
+// registering different DDL under the same owner name is refused; registering the
+// identical DDL again under the same owner is a no-op.
+func RegisterPostColumnDDL(owner, ddl string) error {
+	if owner == "" || ddl == "" {
+		return fmt.Errorf("store: a post-column DDL registration needs an owner and a statement")
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, existing := range registeredPostColumnDDL {
+		if existing.owner != owner {
+			continue
+		}
+		if existing.ddl == ddl {
+			return nil
+		}
+		return fmt.Errorf("store: post-column owner %q is already registered with a different DDL", owner)
+	}
+	registeredPostColumnDDL = append(registeredPostColumnDDL, ownerDDL{owner: owner, ddl: ddl})
+	return nil
+}
+
+func postColumnMigrations() []string {
+	registryMu.RLock()
+	owners := make([]ownerDDL, len(registeredPostColumnDDL))
+	copy(owners, registeredPostColumnDDL)
+	registryMu.RUnlock()
+	sort.Slice(owners, func(i, j int) bool { return owners[i].owner < owners[j].owner })
+	list := make([]string, 0, len(owners))
+	for _, owner := range owners {
+		list = append(list, owner.ddl)
+	}
+	return list
 }
 
 // ownerColumn is one column an owner added to a table that already existed when the

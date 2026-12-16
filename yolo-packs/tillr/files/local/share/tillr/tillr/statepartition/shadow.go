@@ -47,6 +47,20 @@ func Diagnose(r Reader, source string) (Diagnostic, error) {
 	if err != nil {
 		return Diagnostic{}, err
 	}
+	return diagnosticOfPartition(source, p), nil
+}
+
+// DiagnoseForItems reads a scoped snapshot for itemIDs through r and answers its
+// diagnostic without scanning finished history. It writes nothing.
+func DiagnoseForItems(r Reader, source string, itemIDs []string) (Diagnostic, error) {
+	p, err := PartitionSnapshotForItems(r, itemIDs)
+	if err != nil {
+		return Diagnostic{}, err
+	}
+	return diagnosticOfPartition(source, p), nil
+}
+
+func diagnosticOfPartition(source string, p Partition) Diagnostic {
 	d := Diagnostic{Source: source, Faults: p.Faults, Counts: map[string]int{}}
 	if d.Faults == nil {
 		d.Faults = []Fault{}
@@ -54,7 +68,7 @@ func Diagnose(r Reader, source string) (Diagnostic, error) {
 	for _, pl := range p.Placements {
 		d.Counts[pl.Bucket]++
 	}
-	return d, nil
+	return d
 }
 
 // Digest identifies the faults of d, so an unchanged mismatch is recorded once.

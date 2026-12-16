@@ -26,6 +26,10 @@ func boardCountsOf(items []storeItem, runs []storeRun, candidates []storeCandida
 }
 
 func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *readiness.History) boardCounts {
+	return boardCountsOfWithPartitionStates(part, items, runs, candidates, attempts, edges, holds, history, itemStates(items), itemFindings(items))
+}
+
+func boardCountsOfWithPartitionStates(part shadowpartition.Partition, items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *readiness.History, stateOf map[string]string, findingOf map[string]bool) boardCounts {
 	counts := boardCounts{ByState: map[string]int{}}
 	runsByItem := map[string][]storeRun{}
 	for _, run := range runs {
@@ -35,7 +39,6 @@ func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeIte
 		}
 	}
 	enqueued := enqueuedCandidates(candidates, attempts)
-	stateOf := itemStates(items)
 	for _, it := range items {
 		var enqueuedCandidate *storeCandidate
 		if c, ok := enqueued[it.ItemID]; ok {
@@ -54,7 +57,7 @@ func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeIte
 		// are allowed to differ, and the header should say what the queue will actually do.
 		// A question hold and a retry hold are the planner's own reasons not to dispatch, so
 		// both are excluded -- the second through the planner's mayBeARetry rule.
-		if history != nil && history.Dispatchable(readinessItem(it), stateOf, readinessEdges(edges), hold, itemFindings(items)) {
+		if history != nil && history.Dispatchable(readinessItem(it), stateOf, readinessEdges(edges), hold, findingOf) {
 			counts.Dispatchable++
 		}
 		counts.ByState[projected.State]++

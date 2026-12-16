@@ -8,9 +8,11 @@ BucketReady
 BucketSettling
 BucketTerminal
 Diagnose
+DiagnoseForItems
 Diagnostic
 Partition
 PartitionSnapshot
+PartitionSnapshotForItems
 ReconcileSnapshot
 ScopeItem
 ScopeShared

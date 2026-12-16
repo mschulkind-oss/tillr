@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -343,5 +345,381 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 	}
 	if snapDur > 200*time.Millisecond {
 		t.Fatalf("GET /api/v1/snapshot took %s (>200ms budget) on 50k events", snapDur)
+	}
+}
+
+func TestSnapshotActiveQueriesUsePartialAndCoveringIndexesAfterAnalyze(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newServeHarness(t)
+	storePath := h.store
+
+	ms, err := store.OpenMigrated(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open("sqlite", "file:"+storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Ensure run/land indexes exist and seed enough terminal vs active rows so
+	// ANALYZE statistics reflect a mature store.
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS runs_item_started ON runs (item_id, started_at)`,
+		`CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping')`,
+		`CREATE INDEX IF NOT EXISTS candidates_item ON candidates (item_id)`,
+		`CREATE INDEX IF NOT EXISTS landing_attempts_candidate ON landing_attempts (candidate_id)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'landed', 1000)`, fmt.Sprintf("hist-item-%d", i), "Hist"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, ?, 'lane-1', 'codex', 'finished', ?, ?)`, fmt.Sprintf("hist-run-%d", i), fmt.Sprintf("hist-item-%d", i), 1000+i, 2000+i); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES (?, ?, 'lane-1', ?, 'dispatch', 'ready', ?)`, fmt.Sprintf("hist-disp-%d", i), fmt.Sprintf("hist-item-%d", i), fmt.Sprintf("hist-run-%d", i), 1000+i); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at) VALUES (?, ?, 'main', 'b0', 'h0', 't0', 'landed', ?)`, fmt.Sprintf("hist-cand-%d", i), fmt.Sprintf("hist-item-%d", i), 1000+i); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO landing_attempts (attempt_id, candidate_id, verdict_id, result, trunk_before, trunk_after) VALUES (?, ?, 'v0', 'landed', 'b0', 'b1')`, fmt.Sprintf("hist-att-%d", i), fmt.Sprintf("hist-cand-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO items (item_id, title, state, updated_at) VALUES ('act-1', 'Active', 'in-queue', 2000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('act-run-1', 'act-1', 'lane-1', 'codex', 'running', 3000, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	cases := []struct {
+		name      string
+		query     string
+		args      []any
+		wantIndex string
+		forbidTbl string
+	}{
+		{
+			name:      "readActiveItems uses items_active partial index",
+			query:     `SELECT item_id, title, COALESCE(body_ref, ''), state, COALESCE(design_doc, ''), updated_at, COALESCE(allowed_paths, ''), COALESCE(rank, '') FROM items WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere') ORDER BY item_id`,
+			wantIndex: "USING INDEX items_active",
+			forbidTbl: "items",
+		},
+		{
+			name:      "readItemStateCounts uses items_state covering index",
+			query:     `SELECT state, COUNT(*) FROM items GROUP BY state`,
+			wantIndex: "USING COVERING INDEX items_state",
+			forbidTbl: "items",
+		},
+		{
+			name:      "readLiveRuns uses runs_live partial index",
+			query:     `SELECT run_id, COALESCE(item_id, ''), lane_id, backend, state, started_at, finished_at FROM runs WHERE state IN ('staged', 'running', 'stopping') ORDER BY started_at, run_id`,
+			wantIndex: "USING INDEX runs_live",
+			forbidTbl: "runs",
+		},
+		{
+			name:      "readRunsForItems uses runs_item_started",
+			query:     `SELECT run_id, COALESCE(item_id, ''), lane_id, backend, state, started_at, finished_at FROM runs WHERE item_id IN (?, ?) ORDER BY started_at, run_id`,
+			args:      []any{"act-1", "act-2"},
+			wantIndex: "USING INDEX runs_item_started",
+			forbidTbl: "runs",
+		},
+		{
+			name:      "readDispatchesForItems uses dispatches_item",
+			query:     `SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''), action, reason, dispatched_at, COALESCE(pass_id, '') FROM dispatches WHERE item_id IN (?, ?) ORDER BY dispatched_at, rowid`,
+			args:      []any{"act-1", "act-2"},
+			wantIndex: "USING INDEX dispatches_item",
+			forbidTbl: "dispatches",
+		},
+		{
+			name:      "readCandidatesForItems uses candidates_item",
+			query:     `SELECT candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at FROM candidates WHERE item_id IN (?, ?) ORDER BY enqueued_at, candidate_id`,
+			args:      []any{"act-1", "act-2"},
+			wantIndex: "USING INDEX candidates_item",
+			forbidTbl: "candidates",
+		},
+		{
+			name:      "readAttemptsForCandidates uses landing_attempts_candidate",
+			query:     `SELECT attempt_id, candidate_id, verdict_id, result, COALESCE(reason, ''), trunk_before, trunk_after FROM landing_attempts WHERE candidate_id IN (?, ?) ORDER BY event_seq, attempt_id`,
+			args:      []any{"c-1", "c-2"},
+			wantIndex: "USING INDEX landing_attempts_candidate",
+			forbidTbl: "landing_attempts",
+		},
+	}
+
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		for _, tc := range cases {
+			rows, err := r.Query("EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+			if err != nil {
+				return fmt.Errorf("%s: %w", tc.name, err)
+			}
+			var plan []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					rows.Close()
+					return err
+				}
+				plan = append(plan, detail)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			joined := strings.Join(plan, "; ")
+			for _, step := range plan {
+				if strings.HasPrefix(step, "SCAN "+tc.forbidTbl) && !strings.Contains(step, "USING INDEX") && !strings.Contains(step, "USING COVERING INDEX") {
+					t.Errorf("%s: bare table scan %q in plan %q", tc.name, step, joined)
+				}
+			}
+			if !strings.Contains(joined, tc.wantIndex) {
+				t.Errorf("%s: plan = %q, want %q", tc.name, joined, tc.wantIndex)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSnapshotScalesOActiveItemsWith10kTerminalItems(t *testing.T) {
+	ctx := context.Background()
+	h := newServeHarness(t)
+	storePath := h.store
+	dir := filepath.Dir(storePath)
+	loopDir := h.loopDir
+	laneRoot := filepath.Join(dir, "items")
+
+	ms, err := store.OpenMigrated(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open("sqlite", "file:"+storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS runs_item_started ON runs (item_id, started_at)`,
+		`CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping')`,
+		`CREATE INDEX IF NOT EXISTS candidates_item ON candidates (item_id)`,
+		`CREATE INDEX IF NOT EXISTS landing_attempts_candidate ON landing_attempts (candidate_id)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DELETE FROM landing_attempts`,
+		`DELETE FROM candidates`,
+		`DELETE FROM item_edges`,
+		`DELETE FROM dispatches`,
+		`DELETE FROM runs`,
+		`DELETE FROM lanes`,
+		`DELETE FROM items`,
+		`DELETE FROM drain_sessions`,
+		`DELETE FROM events`,
+	} {
+		_, _ = tx.Exec(stmt)
+	}
+
+	itemStmt, err := tx.Prepare(`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, 'docs/plan.md', ?, '', ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runStmt, err := tx.Prepare(`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, exit_code, started_at, finished_at, usage_tokens, usage_cost_usd, event_seq) VALUES (?, ?, 'lane-01', 'codex', 'codex', 'exited', 0, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispStmt, err := tx.Prepare(`INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES (?, ?, 'lane-01', ?, 'dispatch', 'ready', ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 10,000 terminal items: 9,500 landed, 300 closed, 200 resolved-elsewhere,
+	// with 10,000 terminal runs carrying known spend.
+	const totalTerminal = 10_000
+	for i := 0; i < totalTerminal; i++ {
+		itemID := fmt.Sprintf("term-%05d", i)
+		state := "landed"
+		if i >= 9500 && i < 9800 {
+			state = "closed"
+		} else if i >= 9800 {
+			state = "resolved-elsewhere"
+		}
+		if _, err := itemStmt.Exec(itemID, "Terminal item", state, nowMS-100_000); err != nil {
+			t.Fatal(err)
+		}
+		runID := fmt.Sprintf("run-term-%05d", i)
+		var cost any = 0.01
+		var tokens any = 100
+		if i == 0 {
+			// 1 run with nil cost & nil tokens -> unreported=1, cost_unreported=1.
+			cost = nil
+			tokens = nil
+		}
+		if _, err := runStmt.Exec(runID, itemID, nowMS-200_000+int64(i), nowMS-150_000+int64(i), tokens, cost, int64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dispStmt.Exec(fmt.Sprintf("disp-term-%05d", i), itemID, runID, nowMS-200_000+int64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	itemStmt.Close()
+	runStmt.Close()
+	dispStmt.Close()
+
+	// Seed 5 active items, including one blocked on a closed terminal item and one
+	// with an after edge to a landed terminal item.
+	for i := 1; i <= 5; i++ {
+		itemID := fmt.Sprintf("active-%02d", i)
+		if _, err := tx.Exec(
+			`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, 'docs/plan.md', 'in-queue', ?, ?)`,
+			itemID, fmt.Sprintf("Active %d", i), fmt.Sprintf("r%02d", i), nowMS,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// active-01 is blocked by closed item term-09500 -> must project as blocked!
+	if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('active-01', 'term-09500', 'blocked_by')`); err != nil {
+		t.Fatal(err)
+	}
+	// active-02 has an 'after' edge on landed item term-00001 -> must project as in_queue!
+	if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('active-02', 'term-00001', 'after')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newServer(ctx, storePath, loopDir, laneRoot, "", dir, "", nil)
+	defer srv.close()
+	handler := srv.routes()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/snapshot?now="+now.Format(time.RFC3339), nil)
+	rec := httptest.NewRecorder()
+	t0 := time.Now()
+	handler.ServeHTTP(rec, req)
+	dur := time.Since(t0)
+	t.Logf("cold GET /api/v1/snapshot with 10,000 terminal items + 5 active items took %s", dur)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/snapshot status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if dur > 200*time.Millisecond {
+		t.Fatalf("GET /api/v1/snapshot took %s (>200ms budget) on 10k terminal items", dur)
+	}
+
+	var env struct {
+		Data struct {
+			FinishedByState map[string]int `json:"finished_by_state"`
+			Counts          boardCounts    `json:"counts"`
+			DrainSummary    drainSummary   `json:"drain_summary"`
+			Items           []itemView     `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+
+	// Verify finished_by_state accuracy.
+	if env.Data.FinishedByState["landed"] != 9500 || env.Data.FinishedByState["closed"] != 300 || env.Data.FinishedByState["resolved-elsewhere"] != 200 {
+		t.Fatalf("finished_by_state = %+v, want landed=9500 closed=300 resolved-elsewhere=200", env.Data.FinishedByState)
+	}
+	// Verify counts accuracy (active + terminal).
+	if env.Data.Counts.ByState["landed"] != 9500 || env.Data.Counts.ByState["closed"] != 300 || env.Data.Counts.ByState["resolved_elsewhere"] != 200 {
+		t.Fatalf("counts.by_state terminal = %+v, want landed=9500 closed=300 resolved_elsewhere=200", env.Data.Counts.ByState)
+	}
+	if env.Data.Counts.Blocked != 1 || env.Data.Counts.ByState["blocked"] != 1 || env.Data.Counts.ByState["in_queue"] != 4 {
+		t.Fatalf("counts active = %+v, want blocked=1 in_queue=4", env.Data.Counts)
+	}
+	// Verify items list is bounded to active items only.
+	if len(env.Data.Items) != 5 {
+		t.Fatalf("len(items) = %d, want 5 active items", len(env.Data.Items))
+	}
+	// Verify blocker projection against terminal items.
+	byID := map[string]itemView{}
+	for _, it := range env.Data.Items {
+		byID[it.ItemID] = it
+	}
+	if byID["active-01"].Projected.State != "blocked" {
+		t.Fatalf("active-01 projected = %+v, want blocked (closed blocker term-09500)", byID["active-01"].Projected)
+	}
+	if byID["active-02"].Projected.State != "in_queue" {
+		t.Fatalf("active-02 projected = %+v, want in_queue (landed after-edge term-00001)", byID["active-02"].Projected)
+	}
+	// Verify spend accuracy (unreported_runs=1 on wire; total_cost_usd/cost_unreported_runs
+	// are stripped by marshalClean on the HTTP surface, so verify readGlobalSpendSummary directly).
+	if env.Data.DrainSummary.UnreportedRuns != 1 {
+		t.Fatalf("unreported_runs = %d, want 1", env.Data.DrainSummary.UnreportedRuns)
+	}
+	if env.Data.DrainSummary.Dispatched != totalTerminal {
+		t.Fatalf("dispatched = %d, want %d", env.Data.DrainSummary.Dispatched, totalTerminal)
+	}
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		totalCost, costSeen, unreported, costUnreported, err := readGlobalSpendSummary(r)
+		if err != nil {
+			return err
+		}
+		if !costSeen || math.Abs(totalCost-99.99) > 1e-6 {
+			t.Fatalf("readGlobalSpendSummary totalCost=%v costSeen=%v, want 99.99, true", totalCost, costSeen)
+		}
+		if unreported != 1 || costUnreported != 1 {
+			t.Fatalf("readGlobalSpendSummary unreported=(%d,%d), want (1,1)", unreported, costUnreported)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

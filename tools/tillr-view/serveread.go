@@ -266,6 +266,297 @@ func definitionFinished(r *store.Reader) map[string]bool {
 
 // finishedByStateOf counts items in each charter-declared finished state, seeded with 0
 // for every state in finished so zero-count outcomes remain countable.
+// readItemStateCounts aggregates item counts by raw state using a covering index
+// scan on items_state instead of loading all terminal item rows.
+func readItemStateCounts(r *store.Reader) (map[string]int, error) {
+	counts := map[string]int{}
+	rows, err := r.Query(`SELECT state, COUNT(*) FROM items GROUP BY state`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return nil, err
+		}
+		counts[state] = n
+	}
+	return counts, rows.Err()
+}
+
+func finishedByStateFromCounts(finished []string, stateCounts map[string]int) map[string]int {
+	counts := make(map[string]int, len(finished))
+	for _, state := range finished {
+		if state != "" {
+			counts[state] = stateCounts[state]
+		}
+	}
+	return counts
+}
+
+func readItemsByIDs(r *store.Reader, itemIDs []string) ([]storeItem, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	var items []storeItem
+	const chunk = 200
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		part, err := readItemsWhere(r, `WHERE item_id IN (`+placeholders+`)`, args)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, part...)
+	}
+	return enrichSnapshotItems(r, items)
+}
+
+// finishedByStateFromDB counts items in each charter-declared finished state using
+// a covering index scan on items_state instead of loading all terminal item rows.
+func finishedByStateFromDB(r *store.Reader, finished []string) (map[string]int, error) {
+	counts := make(map[string]int, len(finished))
+	for _, state := range finished {
+		if state != "" {
+			counts[state] = 0
+		}
+	}
+	rows, err := r.Query(`SELECT state, COUNT(*) FROM items GROUP BY state`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return nil, err
+		}
+		if _, ok := counts[state]; ok {
+			counts[state] += n
+		}
+	}
+	return counts, rows.Err()
+}
+
+// readActiveItems reads non-terminal items using the literal partial-index predicate
+// matching items_active, plus any extraItemIDs (e.g., terminal items with a live run).
+func readActiveItems(r *store.Reader, extraItemIDs []string) ([]storeItem, error) {
+	items, err := readItemsWhere(r, `WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`, nil)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(items))
+	for _, it := range items {
+		seen[it.ItemID] = true
+	}
+	var missing []string
+	for _, id := range extraItemIDs {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		const chunk = 200
+		for start := 0; start < len(missing); start += chunk {
+			end := start + chunk
+			if end > len(missing) {
+				end = len(missing)
+			}
+			batch := missing[start:end]
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			extra, err := readItemsWhere(r, `WHERE item_id IN (`+placeholders+`)`, args)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, extra...)
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].ItemID < items[j].ItemID })
+	}
+	return enrichSnapshotItems(r, items)
+}
+
+func readItemsWhere(r *store.Reader, whereClause string, args []any) ([]storeItem, error) {
+	rows, err := r.Query(`SELECT item_id, title, COALESCE(body_ref, ''), state,
+		COALESCE(design_doc, ''), updated_at, COALESCE(allowed_paths, ''), COALESCE(rank, '') FROM items `+whereClause+` ORDER BY item_id`, args...)
+	if isMissingColumn(err) {
+		rows, err = r.Query(`SELECT item_id, title, COALESCE(body_ref, ''), state,
+			COALESCE(design_doc, ''), updated_at, COALESCE(allowed_paths, '') FROM items `+whereClause+` ORDER BY item_id`, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []storeItem
+		for rows.Next() {
+			var it storeItem
+			var paths string
+			if err := rows.Scan(&it.ItemID, &it.Title, &it.BodyRef, &it.State, &it.DesignDoc,
+				&it.UpdatedAtMS, &paths); err != nil {
+				return nil, err
+			}
+			if it.AllowedPaths, err = decodeAllowedPaths(paths); err != nil {
+				return nil, fmt.Errorf("item %s: %w", it.ItemID, err)
+			}
+			out = append(out, it)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		rows.Close()
+		if err := fillItemIntakeSources(r, out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storeItem
+	for rows.Next() {
+		var it storeItem
+		var paths string
+		if err := rows.Scan(&it.ItemID, &it.Title, &it.BodyRef, &it.State, &it.DesignDoc,
+			&it.UpdatedAtMS, &paths, &it.Rank); err != nil {
+			return nil, err
+		}
+		if it.AllowedPaths, err = decodeAllowedPaths(paths); err != nil {
+			return nil, fmt.Errorf("item %s: %w", it.ItemID, err)
+		}
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := fillItemIntakeSources(r, out); err != nil {
+		return nil, err
+	}
+	if err := fillItemFindings(r, out); err != nil {
+		return nil, err
+	}
+	if err := fillItemKinds(r, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func enrichSnapshotItems(r *store.Reader, items []storeItem) ([]storeItem, error) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	if err := fillItemKinds(r, items); err != nil {
+		return nil, err
+	}
+	if err := fillItemCategoriesAndMilestones(r, items); err != nil {
+		return nil, err
+	}
+	finished := definitionFinished(r)
+	def, hasDef := definitionForReader(r)
+	ids := make([]string, len(items))
+	var blockedIDs []string
+	for i := range items {
+		ids[i] = items[i].ItemID
+		if hasDef {
+			items[i].Finished = lifecycleFor(def, items[i].Kind).IsFinished(items[i].State)
+		} else {
+			items[i].Finished = finished[items[i].State]
+		}
+		if items[i].State == "blocked" {
+			blockedIDs = append(blockedIDs, items[i].ItemID)
+		}
+	}
+	owed, err := ownercriteria.ReadOwnerCriteriaForItems(r, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].OwnerOwed = owed[items[i].ItemID]
+	}
+	if len(blockedIDs) > 0 {
+		waiting, err := itemmeta.ReadBlockedWaitingOnForItems(r, blockedIDs)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
+		}
+	}
+	express, err := readExpressItemSetFor(r, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Express = express[items[i].ItemID]
+	}
+	return items, nil
+}
+
+func readItemStatesAndFindingsByIDs(r *store.Reader, itemIDs []string) (map[string]string, map[string]bool, error) {
+	states := map[string]string{}
+	findings := map[string]bool{}
+	if len(itemIDs) == 0 {
+		return states, findings, nil
+	}
+	hasFinding, err := hasItemsColumn(r, "finding")
+	if err != nil {
+		return nil, nil, err
+	}
+	findingExpr := "''"
+	if hasFinding {
+		findingExpr = "COALESCE(finding, '')"
+	}
+	const chunk = 200
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id, state, `+findingExpr+` FROM items WHERE item_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var id, state, finding string
+			if err := rows.Scan(&id, &state, &finding); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			states[id] = state
+			if finding != "" {
+				findings[id] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		rows.Close()
+	}
+	return states, findings, nil
+}
+
 func finishedByStateOf(finished []string, items []storeItem) map[string]int {
 	counts := make(map[string]int, len(finished))
 	for _, state := range finished {
@@ -332,18 +623,28 @@ func readOpenItems(r *store.Reader) ([]storeItem, error) {
 	if len(finishedStates) == 0 {
 		return readItems(r)
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(finishedStates)), ",")
-	args := make([]any, len(finishedStates))
-	for i, s := range finishedStates {
-		args[i] = s
+	// Use literal SQL predicate matching the items_active partial index when the
+	// charter's finished set includes the three standard terminal states, then filter
+	// any additional custom finished states in Go.
+	whereClause := ""
+	var args []any
+	if finished["landed"] && finished["closed"] && finished["resolved-elsewhere"] {
+		whereClause = `WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`
+	} else {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(finishedStates)), ",")
+		args = make([]any, len(finishedStates))
+		for i, s := range finishedStates {
+			args[i] = s
+		}
+		whereClause = `WHERE state NOT IN (` + placeholders + `)`
 	}
 	rows, err := r.Query(`SELECT item_id, title, COALESCE(body_ref, ''), state,
 		COALESCE(design_doc, ''), updated_at, COALESCE(allowed_paths, ''), COALESCE(rank, '') FROM items
-		WHERE state NOT IN (`+placeholders+`) ORDER BY item_id`, args...)
+		`+whereClause+` ORDER BY item_id`, args...)
 	if isMissingColumn(err) {
 		rows, err = r.Query(`SELECT item_id, title, COALESCE(body_ref, ''), state,
 			COALESCE(design_doc, ''), updated_at, COALESCE(allowed_paths, '') FROM items
-			WHERE state NOT IN (`+placeholders+`) ORDER BY item_id`, args...)
+			`+whereClause+` ORDER BY item_id`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -359,7 +660,9 @@ func readOpenItems(r *store.Reader) ([]storeItem, error) {
 			if it.AllowedPaths, err = decodeAllowedPaths(paths); err != nil {
 				return nil, fmt.Errorf("item %s: %w", it.ItemID, err)
 			}
-			items = append(items, it)
+			if !finished[it.State] {
+				items = append(items, it)
+			}
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -381,7 +684,9 @@ func readOpenItems(r *store.Reader) ([]storeItem, error) {
 		if it.AllowedPaths, err = decodeAllowedPaths(paths); err != nil {
 			return nil, fmt.Errorf("item %s: %w", it.ItemID, err)
 		}
-		items = append(items, it)
+		if !finished[it.State] {
+			items = append(items, it)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -414,21 +719,36 @@ func fillItemFindings(r *store.Reader, items []storeItem) error {
 	if err != nil || !hasFinding {
 		return err
 	}
-	rows, err := r.Query(`SELECT item_id FROM items WHERE COALESCE(finding, '') != ''`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	found := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	const batchSize = 200
+	for start := 0; start < len(items); start += batchSize {
+		end := start + batchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batch := items[start:end]
+		args := make([]any, len(batch))
+		for i, it := range batch {
+			args[i] = it.ItemID
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND COALESCE(finding, '') != ''`, args...)
+		if err != nil {
 			return err
 		}
-		found[id] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			found[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
 	}
 	for i := range items {
 		if found[items[i].ItemID] {
@@ -446,21 +766,36 @@ func fillItemKinds(r *store.Reader, items []storeItem) error {
 	if err != nil || !hasKind {
 		return err
 	}
-	rows, err := r.Query(`SELECT item_id, COALESCE(kind, '') FROM items WHERE COALESCE(kind, '') != ''`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	kinds := map[string]string{}
-	for rows.Next() {
-		var id, kind string
-		if err := rows.Scan(&id, &kind); err != nil {
+	const batchSize = 200
+	for start := 0; start < len(items); start += batchSize {
+		end := start + batchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batch := items[start:end]
+		args := make([]any, len(batch))
+		for i, it := range batch {
+			args[i] = it.ItemID
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id, COALESCE(kind, '') FROM items WHERE item_id IN (`+placeholders+`) AND COALESCE(kind, '') != ''`, args...)
+		if err != nil {
 			return err
 		}
-		kinds[id] = kind
-	}
-	if err := rows.Err(); err != nil {
-		return err
+		for rows.Next() {
+			var id, kind string
+			if err := rows.Scan(&id, &kind); err != nil {
+				rows.Close()
+				return err
+			}
+			kinds[id] = kind
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
 	}
 	for i := range items {
 		if k, ok := kinds[items[i].ItemID]; ok {
@@ -706,28 +1041,41 @@ func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
 	}
 	storedByID := make(map[string]string, len(items))
 	workflowByID := make(map[string]string, len(items))
-	metaRows, err := r.Query(`SELECT item_id, ` + intakeExpr + `, ` + wfExpr + ` FROM items`)
-	if err != nil {
-		return err
-	}
-	for metaRows.Next() {
-		var id, stored, wf string
-		if err := metaRows.Scan(&id, &stored, &wf); err != nil {
+	const batchSize = 200
+	for start := 0; start < len(items); start += batchSize {
+		end := start + batchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batch := items[start:end]
+		args := make([]any, len(batch))
+		for i, it := range batch {
+			args[i] = it.ItemID
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		metaRows, err := r.Query(`SELECT item_id, `+intakeExpr+`, `+wfExpr+` FROM items WHERE item_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return err
+		}
+		for metaRows.Next() {
+			var id, stored, wf string
+			if err := metaRows.Scan(&id, &stored, &wf); err != nil {
+				metaRows.Close()
+				return err
+			}
+			if stored != "" {
+				storedByID[id] = stored
+			}
+			if wf != "" {
+				workflowByID[id] = wf
+			}
+		}
+		if err := metaRows.Err(); err != nil {
 			metaRows.Close()
 			return err
 		}
-		if stored != "" {
-			storedByID[id] = stored
-		}
-		if wf != "" {
-			workflowByID[id] = wf
-		}
-	}
-	if err := metaRows.Err(); err != nil {
 		metaRows.Close()
-		return err
 	}
-	metaRows.Close()
 
 	var missingIdx []int
 	for i := range items {
@@ -1182,6 +1530,52 @@ func readEdges(r *store.Reader, itemID string) ([]storeEdge, error) {
 }
 
 // readAllEdges answers every scheduling edge in the store, keyed by item_id.
+func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]storeEdge, error) {
+	out := map[string][]storeEdge{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	hasKind, err := hasItemEdgesKindColumn(r)
+	if err != nil {
+		return nil, err
+	}
+	const chunk = 200
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		query := `SELECT item_id, blocked_by, '` + edgeKindBlockedBy + `' FROM item_edges WHERE item_id IN (` + placeholders + `) ORDER BY item_id, blocked_by`
+		if hasKind {
+			query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') FROM item_edges WHERE item_id IN (` + placeholders + `) AND COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') != '` + edgeKindDerivedFrom + `' ORDER BY item_id, blocked_by`
+		}
+		rows, err := r.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var e storeEdge
+			if err := rows.Scan(&e.ItemID, &e.BlockedBy, &e.Kind); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[e.ItemID] = append(out[e.ItemID], e)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 func readAllEdges(r *store.Reader) (map[string][]storeEdge, error) {
 	hasKind, err := hasItemEdgesKindColumn(r)
 	if err != nil {
@@ -1404,6 +1798,110 @@ func readRuns(r *store.Reader) ([]storeRun, error) {
 		out = append(out, run)
 	}
 	return out, rows.Err()
+}
+
+// readLiveRuns reads only non-terminal runs using the literal partial-index predicate
+// matching runs_live.
+func readLiveRuns(r *store.Reader) ([]storeRun, error) {
+	rows, err := queryRuns(r, `SELECT `+runsSelectColumns+` FROM runs WHERE state IN ('staged', 'running', 'stopping') ORDER BY started_at, run_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storeRun
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
+// readRecentRuns reads the newest limit runs in ascending started_at order.
+func readRecentRuns(r *store.Reader, limit int) ([]storeRun, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := queryRuns(r, `SELECT `+runsSelectColumns+` FROM runs ORDER BY started_at DESC, run_id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storeRun
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Reverse to ascending order matching readRuns tail slice.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+// readGlobalSpendSummary aggregates total_cost_usd, cost_unreported_runs, and
+// unreported_runs across all runs without loading every terminal run into Go.
+func readGlobalSpendSummary(r *store.Reader) (totalCost float64, costSeen bool, unreported int, costUnreported int, err error) {
+	var costCount int
+	err = r.QueryRow(`SELECT COALESCE(SUM(usage_cost_usd), 0), COUNT(usage_cost_usd) FROM runs`).Scan(&totalCost, &costCount)
+	if err != nil {
+		if isMissingColumn(err) {
+			// Legacy store without usage_cost_usd: count all runs as unreported unless not-applicable.
+			if err2 := r.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&costUnreported); err2 != nil {
+				return 0, false, 0, 0, err2
+			}
+			return 0, false, costUnreported, costUnreported, nil
+		}
+		return 0, false, 0, 0, err
+	}
+	costSeen = costCount > 0
+
+	rows, err := r.Query(`SELECT run_id, usage_tokens, event_seq FROM runs WHERE usage_cost_usd IS NULL`)
+	if isMissingColumn(err) {
+		rows, err = r.Query(`SELECT run_id, NULL, event_seq FROM runs WHERE usage_cost_usd IS NULL`)
+	}
+	if err != nil {
+		return 0, false, 0, 0, err
+	}
+	defer rows.Close()
+	var nilCostRuns []storeRun
+	for rows.Next() {
+		var run storeRun
+		var tok sql.NullInt64
+		if err := rows.Scan(&run.RunID, &tok, &run.EventSeq); err != nil {
+			return 0, false, 0, 0, err
+		}
+		if tok.Valid {
+			v := tok.Int64
+			run.UsageTokens = &v
+		}
+		nilCostRuns = append(nilCostRuns, run)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, false, 0, 0, err
+	}
+	notApplicable, err := readSpendNotApplicableFor(r, nilCostRuns)
+	if err != nil {
+		return 0, false, 0, 0, err
+	}
+	for _, run := range nilCostRuns {
+		if notApplicable[run.RunID] {
+			continue
+		}
+		costUnreported++
+		if run.UsageTokens == nil {
+			unreported++
+		}
+	}
+	return totalCost, costSeen, unreported, costUnreported, nil
 }
 
 func readRunsForItems(r *store.Reader, itemIDs []string) ([]storeRun, error) {
@@ -1748,6 +2246,122 @@ func readAttemptsForCandidates(r *store.Reader, candidateIDs []string) ([]storeA
 	}
 	return out, nil
 }
+func readAttemptResultCounts(r *store.Reader) (map[string]int, error) {
+	out := map[string]int{}
+	rows, err := r.Query(`SELECT result, COUNT(*) FROM landing_attempts GROUP BY result`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var res string
+		var n int
+		if err := rows.Scan(&res, &n); err != nil {
+			return nil, err
+		}
+		out[res] = n
+	}
+	return out, rows.Err()
+}
+
+func readDispatchActionCounts(r *store.Reader) (map[string]int, error) {
+	out := map[string]int{}
+	rows, err := r.Query(`SELECT action, COUNT(*) FROM dispatches GROUP BY action`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var action string
+		var n int
+		if err := rows.Scan(&action, &n); err != nil {
+			return nil, err
+		}
+		out[action] = n
+	}
+	return out, rows.Err()
+}
+
+func readLastDispatch(r *store.Reader) (*storeDispatch, error) {
+	rows, err := r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),
+		action, reason, dispatched_at, COALESCE(pass_id, '') FROM dispatches ORDER BY dispatched_at DESC, rowid DESC LIMIT 1`)
+	legacy := isMissingColumn(err)
+	if legacy {
+		rows, err = r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),
+		 action, reason, dispatched_at FROM dispatches ORDER BY dispatched_at DESC, decision_id DESC LIMIT 1`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	var d storeDispatch
+	columns := []any{&d.DecisionID, &d.ItemID, &d.LaneID, &d.RunID, &d.Action, &d.Reason, &d.DispatchedMS}
+	if !legacy {
+		columns = append(columns, &d.PassID)
+	}
+	if err := rows.Scan(columns...); err != nil {
+		return nil, err
+	}
+	return &d, rows.Err()
+}
+
+func readDispatchesForItems(r *store.Reader, itemIDs []string) ([]storeDispatch, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	var out []storeDispatch
+	const chunk = 200
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),
+			action, reason, dispatched_at, COALESCE(pass_id, '') FROM dispatches WHERE item_id IN (`+placeholders+`) ORDER BY dispatched_at, rowid`, args...)
+		legacy := isMissingColumn(err)
+		if legacy {
+			rows, err = r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),
+			 action, reason, dispatched_at FROM dispatches WHERE item_id IN (`+placeholders+`) ORDER BY dispatched_at, decision_id`, args...)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var d storeDispatch
+			columns := []any{&d.DecisionID, &d.ItemID, &d.LaneID, &d.RunID, &d.Action, &d.Reason, &d.DispatchedMS}
+			if !legacy {
+				columns = append(columns, &d.PassID)
+			}
+			if err := rows.Scan(columns...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DispatchedMS != out[j].DispatchedMS {
+			return out[i].DispatchedMS < out[j].DispatchedMS
+		}
+		return out[i].DecisionID < out[j].DecisionID
+	})
+	return out, nil
+}
+
 func readAllDispatches(r *store.Reader) ([]storeDispatch, error) {
 	rows, err := r.Query(`SELECT decision_id, item_id, COALESCE(lane_id, ''), COALESCE(run_id, ''),
 		action, reason, dispatched_at, COALESCE(pass_id, '') FROM dispatches ORDER BY dispatched_at, rowid`)
@@ -2845,6 +3459,34 @@ func readLiveProofSnapshot(r *store.Reader, root string, items []storeItem, edge
 	itemByID := map[string]storeItem{}
 	for _, it := range items {
 		itemByID[it.ItemID] = it
+	}
+	var missingCriteriaItems []string
+	for itemID := range criteriaByItem {
+		if _, ok := itemByID[itemID]; !ok {
+			missingCriteriaItems = append(missingCriteriaItems, itemID)
+		}
+	}
+	if len(missingCriteriaItems) > 0 {
+		const chunk = 200
+		for start := 0; start < len(missingCriteriaItems); start += chunk {
+			end := start + chunk
+			if end > len(missingCriteriaItems) {
+				end = len(missingCriteriaItems)
+			}
+			batch := missingCriteriaItems[start:end]
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			extra, err := readItemsWhere(r, `WHERE item_id IN (`+placeholders+`)`, args)
+			if err != nil {
+				return snap, err
+			}
+			for _, it := range extra {
+				itemByID[it.ItemID] = it
+			}
+		}
 	}
 
 	// Read drain.live-run and drain.live-env-error / drain.live-env-ok events if any.

@@ -128,6 +128,11 @@ func migrate(ctx context.Context, tx migrationsExec) error {
 	if err := addMissingColumns(ctx, tx); err != nil {
 		return err
 	}
+	for _, ddl := range postColumnMigrations() {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("store: applying post-column schema: %w", err)
+		}
+	}
 	if err := dropRunLaneForeignKeys(ctx, tx); err != nil {
 		return err
 	}

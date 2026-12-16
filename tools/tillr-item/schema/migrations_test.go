@@ -2,6 +2,7 @@ package schema_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	_ "github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
+	_ "modernc.org/sqlite"
 )
 
 // The occupied-states check is the item owner's; definition.SetTx delegates to it,
@@ -132,4 +134,50 @@ func TestSetChecksPerKindOccupiedStates(t *testing.T) {
 			t.Fatalf("Set with finding in bug-only state = %v, want OccupiedStatesError naming f-bad", err)
 		}
 	})
+}
+
+func TestLegacyPreRankStoreMigratesItemsActiveIndex(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Create a pre-rank store (schema version 4 shape: items without rank).
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		`INSERT INTO schema_migrations (version, applied_at) VALUES (4, 1000)`,
+		`CREATE TABLE items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, body_ref TEXT, state TEXT NOT NULL, design_doc TEXT, updated_at INTEGER NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0, allowed_paths TEXT NOT NULL DEFAULT '')`,
+		`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-old-1', 'Old active', 'in-queue', 1000), ('item-old-2', 'Old landed', 'landed', 1000)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatalf("seeding legacy store (%s): %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenMigrated must add missing columns (including rank) before creating items_active.
+	s, err := store.OpenMigrated(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenMigrated on pre-rank store failed: %v", err)
+	}
+	defer s.Close()
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var idxCount int
+		if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='index' AND name='items_active'`).Scan(&idxCount); err != nil {
+			return err
+		}
+		if idxCount != 1 {
+			t.Fatalf("items_active index count = %d, want 1", idxCount)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

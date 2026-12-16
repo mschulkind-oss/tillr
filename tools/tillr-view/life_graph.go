@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/store"
@@ -133,8 +134,58 @@ type lifeInput struct {
 
 // readGraphstoreItems reads every stored item graph; a store with no graph tables
 // answers nothing, and every item then draws as one node.
+func readGraphstoreItemsFor(r *store.Reader, itemIDs []string) (map[string]graphstore.ItemView, error) {
+	if len(itemIDs) == 0 {
+		return map[string]graphstore.ItemView{}, nil
+	}
+	return readGraphstoreItems(r, itemIDs...)
+}
+
 func readGraphstoreItems(r *store.Reader, only ...string) (map[string]graphstore.ItemView, error) {
 	out := map[string]graphstore.ItemView{}
+	if len(only) > 1 {
+		const chunk = 200
+		for start := 0; start < len(only); start += chunk {
+			end := start + chunk
+			if end > len(only) {
+				end = len(only)
+			}
+			batch := only[start:end]
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			rows, err := r.Query(`SELECT item_id,revision,graph,definition FROM gs_items WHERE item_id IN (`+placeholders+`)`, args...)
+			if isMissingTable(err) {
+				return out, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var id string
+				var rev int64
+				var g, d []byte
+				if err := rows.Scan(&id, &rev, &g, &d); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				v, err := decodeItemView(id, rev, g, d)
+				if err != nil {
+					rows.Close()
+					return nil, err
+				}
+				out[id] = v
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+		return out, nil
+	}
 	query, args := `SELECT item_id,revision,graph,definition FROM gs_items`, []any{}
 	if len(only) == 1 {
 		query, args = query+` WHERE item_id=?`, []any{only[0]}

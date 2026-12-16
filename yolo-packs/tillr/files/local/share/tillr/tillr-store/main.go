@@ -59,8 +59,9 @@ const version = "0.1.0"
 // rather than in the run leaf because a store whose runs table predates a column must stay
 // migratable, and here rather than only in the drain loop so init output keeps the index.
 func init() {
-	if err := store.RegisterDDL("run-indexes", `
+	if err := store.RegisterPostColumnDDL("run-indexes", `
 CREATE INDEX IF NOT EXISTS runs_item_started ON runs (item_id, started_at);
+CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping');
 `); err != nil {
 		panic(err)
 	}

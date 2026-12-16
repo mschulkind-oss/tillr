@@ -284,6 +284,11 @@ func init() {
 	if err := store.RegisterColumn("item", "items", "rank", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterPostColumnDDL("item-active-indexes", `
+CREATE INDEX IF NOT EXISTS items_active ON items (state, rank, item_id) WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere');
+`); err != nil {
+		panic(err)
+	}
 	// items.Seat is the role the item asks for (seat.go): the column the seat vocabulary is
 	// stored in, added to a table that predates it by the same hook and defaulted to '' so an
 	// item that names no seat reads as one that asks for none.

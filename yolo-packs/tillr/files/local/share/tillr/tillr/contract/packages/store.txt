@@ -28,6 +28,7 @@ RegisterColumn
 RegisterColumnBackfill
 RegisterDDL
 RegisterMaterializer
+RegisterPostColumnDDL
 RegisterTableBackfill
 RegisterVersionMigration
 ReportIO

@@ -127,6 +127,10 @@ func readRunningAgentLimit(r *store.Reader, session *loopSession) (*int, error) 
 }
 
 func readExpressItemSet(r *store.Reader) (map[string]bool, error) {
+	return readExpressItemSetFor(r, nil)
+}
+
+func readExpressItemSetFor(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	var hasExpress bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='express')`).Scan(&hasExpress); err != nil {
@@ -135,19 +139,52 @@ func readExpressItemSet(r *store.Reader) (map[string]bool, error) {
 	if !hasExpress {
 		return out, nil
 	}
-	rows, err := r.Query(`SELECT item_id FROM items WHERE express = 1`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	if len(itemIDs) == 0 {
+		rows, err := r.Query(`SELECT item_id FROM items WHERE express = 1`)
+		if err != nil {
 			return nil, err
 		}
-		out[id] = true
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			out[id] = true
+		}
+		return out, rows.Err()
 	}
-	return out, rows.Err()
+	const batchSize = 200
+	for start := 0; start < len(itemIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND express = 1`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
 }
 
 func readStartedNodeKindsFor(r *store.Reader, runIDs []string) map[string]string {

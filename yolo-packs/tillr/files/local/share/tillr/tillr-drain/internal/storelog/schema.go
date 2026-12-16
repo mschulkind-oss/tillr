@@ -19,8 +19,9 @@ import (
 func init() {
 	// The index drain's read faces rely on belongs here, with the run package this file
 	// links: a process that links only the leaf schema has no runs table to index.
-	if err := store.RegisterDDL("run-indexes", `
+	if err := store.RegisterPostColumnDDL("run-indexes", `
 CREATE INDEX IF NOT EXISTS runs_item_started ON runs (item_id, started_at);
+CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping');
 `); err != nil {
 		panic(err)
 	}

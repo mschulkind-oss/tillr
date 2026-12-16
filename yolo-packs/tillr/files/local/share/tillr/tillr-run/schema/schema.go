@@ -109,4 +109,9 @@ func init() {
 			panic(err)
 		}
 	}
+	if err := store.RegisterPostColumnDDL("run-live-indexes", `
+CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping');
+`); err != nil {
+		panic(err)
+	}
 }

@@ -24,6 +24,18 @@ func shadowStatePartition(r *store.Reader, logf func(string)) {
 	if err != nil {
 		return
 	}
+	logShadowDiagnostic(d, logf)
+}
+
+func shadowStatePartitionForItems(r *store.Reader, itemIDs []string, logf func(string)) {
+	d, err := shadowpartition.DiagnoseForItems(r, "view", itemIDs)
+	if err != nil {
+		return
+	}
+	logShadowDiagnostic(d, logf)
+}
+
+func logShadowDiagnostic(d shadowpartition.Diagnostic, logf func(string)) {
 	digest := d.Digest()
 	shadowMu.Lock()
 	changed := digest != shadowDigest

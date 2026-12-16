@@ -1265,13 +1265,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	items, err := readItems(r)
+	out.Charter = declared.Name
+	out.Completes = declared.Parsed.Completes
+	allStateCounts, err := readItemStateCounts(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	out.Charter = declared.Name
-	out.Completes = declared.Parsed.Completes
-	out.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), items)
+	out.FinishedByState = finishedByStateFromCounts(declared.Parsed.AllFinished(), allStateCounts)
 	stored, err := alarms.ReadStored(r)
 	if err != nil {
 		return nil, unreadable(err)
@@ -1288,8 +1288,44 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		laneRows = nil
 	}
-	runs, _ := readRuns(r)
-	runs = reconcileDeadRuns(runs, dead)
+	liveStoreRuns, _ := readLiveRuns(r)
+	liveStoreRuns = reconcileDeadRuns(liveStoreRuns, dead)
+	var extraItemIDs []string
+	for _, run := range liveStoreRuns {
+		if run.ItemID != "" {
+			extraItemIDs = append(extraItemIDs, run.ItemID)
+		}
+	}
+	items, err := readActiveItems(r, extraItemIDs)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	activeItemIDs := make([]string, len(items))
+	for i, it := range items {
+		activeItemIDs[i] = it.ItemID
+	}
+	itemRuns, _ := readRunsForItems(r, activeItemIDs)
+	itemRuns = reconcileDeadRuns(itemRuns, dead)
+	runs := make([]storeRun, 0, len(itemRuns)+len(liveStoreRuns))
+	seenRunIDs := make(map[string]bool, len(itemRuns)+len(liveStoreRuns))
+	for _, run := range itemRuns {
+		if !seenRunIDs[run.RunID] {
+			seenRunIDs[run.RunID] = true
+			runs = append(runs, run)
+		}
+	}
+	for _, run := range liveStoreRuns {
+		if !seenRunIDs[run.RunID] {
+			seenRunIDs[run.RunID] = true
+			runs = append(runs, run)
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].StartedAtMS != runs[j].StartedAtMS {
+			return runs[i].StartedAtMS < runs[j].StartedAtMS
+		}
+		return runs[i].RunID < runs[j].RunID
+	})
 	// The attempt history is the planner's, and it is read from the table rather than from
 	// the leases below: a retry is a second attempt at finished work, so a run a lease
 	// projects is not evidence the item has run before. Scope to queued items so snapshot
@@ -1306,8 +1342,21 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// lease. Measured 2026-11-14 during the first real drain: lane-1 `leased` on
 	// run-item-obs-filter-20261114T063154Z, `runs_live: 0`, `running_runs: 0`.
 	allocations, allocErr := readAllocationsFor(r, activeAllocationRunIDs(laneRows, runs))
+	var projectedLiveRuns []storeRun
 	if allocErr == nil {
-		runs = append(runs, liveRuns(laneRows, runs, allocations)...)
+		projectedLiveRuns = liveRuns(laneRows, runs, allocations)
+		runs = append(runs, projectedLiveRuns...)
+	}
+	recentRuns, _ := readRecentRuns(r, 10)
+	recentRuns = reconcileDeadRuns(recentRuns, dead)
+	recentSeen := make(map[string]bool, len(recentRuns))
+	for _, rr := range recentRuns {
+		recentSeen[rr.RunID] = true
+	}
+	for _, lr := range projectedLiveRuns {
+		if !recentSeen[lr.RunID] {
+			recentRuns = append(recentRuns, lr)
+		}
 	}
 	var missingSeatRunIDs []string
 	seenMissingSeat := map[string]bool{}
@@ -1315,6 +1364,12 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		if runs[i].Seat == "" && runs[i].RunID != "" && !seenMissingSeat[runs[i].RunID] {
 			seenMissingSeat[runs[i].RunID] = true
 			missingSeatRunIDs = append(missingSeatRunIDs, runs[i].RunID)
+		}
+	}
+	for i := range recentRuns {
+		if recentRuns[i].Seat == "" && recentRuns[i].RunID != "" && !seenMissingSeat[recentRuns[i].RunID] {
+			seenMissingSeat[recentRuns[i].RunID] = true
+			missingSeatRunIDs = append(missingSeatRunIDs, recentRuns[i].RunID)
 		}
 	}
 	for id, a := range allocations {
@@ -1332,19 +1387,23 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 					runs[i].Seat = dispatchedSeats[runs[i].RunID]
 				}
 			}
+			for i := range recentRuns {
+				if recentRuns[i].Seat == "" {
+					recentRuns[i].Seat = dispatchedSeats[recentRuns[i].RunID]
+				}
+			}
 		}
 	}
-	candidates, _ := readCandidates(r)
-	attempts, _ := readAllAttempts(r)
-	dispatches, _ := readAllDispatches(r)
-	byResult := map[string]int{}
-	for _, a := range attempts {
-		byResult[a.Result]++
+	candidates, _ := readCandidatesForItems(r, activeItemIDs)
+	candidateIDs := make([]string, len(candidates))
+	for i, c := range candidates {
+		candidateIDs[i] = c.CandidateID
 	}
-	actionCounts := map[string]int{}
-	for _, d := range dispatches {
-		actionCounts[d.Action]++
-	}
+	attempts, _ := readAttemptsForCandidates(r, candidateIDs)
+	dispatches, _ := readDispatchesForItems(r, activeItemIDs)
+	byResult, _ := readAttemptResultCounts(r)
+	actionCounts, _ := readDispatchActionCounts(r)
+	lastDecisionRow, _ := readLastDispatch(r)
 
 	runsByID := map[string]storeRun{}
 	for _, run := range runs {
@@ -1392,28 +1451,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 			return naturalLaneLess(out.Lanes[i].LaneID, out.Lanes[j].LaneID)
 		})
 	}
-	notApplicable, err := readSpendNotApplicableFor(r, runs)
+	totalCost, costSeen, unreported, costUnreported, err := readGlobalSpendSummary(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
 	runsByItem := map[string][]storeRun{}
-	var totalCost float64
-	var unreported, costUnreported int
-	costSeen := false
 	for _, run := range runs {
-		if !notApplicable[run.RunID] {
-			if run.CostUSD == nil {
-				costUnreported++
-			}
-			if run.CostUSD == nil && run.UsageTokens == nil {
-				unreported++
-			}
-		}
 		runsByItem[run.ItemID] = append(runsByItem[run.ItemID], run)
-		if run.CostUSD != nil {
-			totalCost += *run.CostUSD
-			costSeen = true
-		}
 	}
 	enqueued := enqueuedCandidates(candidates, attempts)
 	lastDispatch := map[string]dispatchView{}
@@ -1427,7 +1471,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// The scheduling edges are what a blocked item waits on, so they are read here and
 	// handed to the projection: an item shown as blocked with nothing it waits on would
 	// be a state with no cause.
-	edgesByItem, err := readAllEdges(r)
+	edgesByItem, err := readEdgesForItems(r, activeItemIDs)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1436,14 +1480,63 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	sort.SliceStable(items, func(i, j int) bool {
 		return rankBefore(items[i].Rank, items[i].ItemID, items[j].Rank, items[j].ItemID)
 	})
-	part, partErr := shadowpartition.PartitionSnapshot(r)
+	states := itemStates(items)
+	findings := itemFindings(items)
+	var missingBlockerIDs []string
+	seenMissingBlocker := map[string]bool{}
+	for _, edges := range edgesByItem {
+		for _, edge := range edges {
+			if edge.BlockedBy != "" && states[edge.BlockedBy] == "" && !seenMissingBlocker[edge.BlockedBy] {
+				seenMissingBlocker[edge.BlockedBy] = true
+				missingBlockerIDs = append(missingBlockerIDs, edge.BlockedBy)
+			}
+		}
+	}
+	for _, it := range items {
+		if depID, ok := strings.CutPrefix(it.Waiter, "item:"); ok && depID != "" && states[depID] == "" && !seenMissingBlocker[depID] {
+			seenMissingBlocker[depID] = true
+			missingBlockerIDs = append(missingBlockerIDs, depID)
+		}
+	}
+	if len(missingBlockerIDs) > 0 {
+		extraStates, extraFindings, err := readItemStatesAndFindingsByIDs(r, missingBlockerIDs)
+		if err != nil {
+			return nil, unreadable(err)
+		}
+		for id, st := range extraStates {
+			states[id] = st
+		}
+		for id, f := range extraFindings {
+			if f {
+				findings[id] = true
+			}
+		}
+	}
+	part, partErr := shadowpartition.PartitionSnapshotForItems(r, activeItemIDs)
 	if partErr != nil {
 		part = shadowpartition.Partition{}
 	}
 	// The four figures are boardCountsOf's, not this loop's: the same function answers
 	// `tillr view status --store`, so the two faces cannot disagree (§5.6).
-	counts := boardCountsOfWithPartition(part, items, runs, candidates, attempts, edgesByItem, holds, history)
-	shadowStatePartition(r, logShadow)
+	counts := boardCountsOfWithPartitionStates(part, items, runs, candidates, attempts, edgesByItem, holds, history, states, findings)
+	// Add counts for terminal items omitted from the active-items query so counts.by_state
+	// stays accurate without loading all terminal rows into Go.
+	loadedTerminal := map[string]int{}
+	for _, it := range items {
+		if terminalItemStates[it.State] {
+			loadedTerminal[it.State]++
+		}
+	}
+	for rawState, projState := range map[string]string{
+		"landed":             "landed",
+		"closed":             "closed",
+		"resolved-elsewhere": "resolved_elsewhere",
+	} {
+		if rem := allStateCounts[rawState] - loadedTerminal[rawState]; rem > 0 {
+			counts.ByState[projState] += rem
+		}
+	}
+	shadowStatePartitionForItems(r, activeItemIDs, logShadow)
 	allCalls, err := readLandingCalls(r)
 	if err != nil {
 		return nil, unreadable(err)
@@ -1463,12 +1556,41 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		counts.SuspectWorkingMethods = wmCounts.Suspect
 	}
 	places := itemPlaces(items)
-	states := itemStates(items)
-	findings := itemFindings(items)
 	unblocksCounts := unblocksCountsForItems(declared.Parsed, items, edgesByItem)
 	splitProgress, splitParts, err := splitSnapshotDecorations(r)
 	if err != nil {
 		return nil, unreadable(err)
+	}
+	if len(splitParts) > 0 {
+		existing := make(map[string]bool, len(items))
+		for _, it := range items {
+			existing[it.ItemID] = true
+		}
+		var missingSplitParts []string
+		for pid := range splitParts {
+			if !existing[pid] {
+				missingSplitParts = append(missingSplitParts, pid)
+			}
+		}
+		if len(missingSplitParts) > 0 {
+			sort.Strings(missingSplitParts)
+			extraParts, err := readItemsByIDs(r, missingSplitParts)
+			if err != nil {
+				return nil, unreadable(err)
+			}
+			if len(extraParts) > 0 {
+				items = append(items, extraParts...)
+				sort.SliceStable(items, func(i, j int) bool {
+					return rankBefore(items[i].Rank, items[i].ItemID, items[j].Rank, items[j].ItemID)
+				})
+				for _, it := range extraParts {
+					states[it.ItemID] = it.State
+					if it.HasFinding {
+						findings[it.ItemID] = true
+					}
+				}
+			}
+		}
 	}
 	deferralSummaries, deferralOrigins, err := readAllItemDeferrals(r)
 	if err != nil {
@@ -1477,6 +1599,37 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	liveProofs, err := readLiveProofSnapshot(r, s.root, items, edgesByItem)
 	if err != nil {
 		return nil, unreadable(err)
+	}
+	if len(liveProofs.OwedByItem) > 0 {
+		existing := make(map[string]bool, len(items))
+		for _, it := range items {
+			existing[it.ItemID] = true
+		}
+		var missingOwed []string
+		for id := range liveProofs.OwedByItem {
+			if !existing[id] {
+				missingOwed = append(missingOwed, id)
+			}
+		}
+		if len(missingOwed) > 0 {
+			sort.Strings(missingOwed)
+			extraOwed, err := readItemsByIDs(r, missingOwed)
+			if err != nil {
+				return nil, unreadable(err)
+			}
+			if len(extraOwed) > 0 {
+				items = append(items, extraOwed...)
+				sort.SliceStable(items, func(i, j int) bool {
+					return rankBefore(items[i].Rank, items[i].ItemID, items[j].Rank, items[j].ItemID)
+				})
+				for _, it := range extraOwed {
+					states[it.ItemID] = it.State
+					if it.HasFinding {
+						findings[it.ItemID] = true
+					}
+				}
+			}
+		}
 	}
 	out.OwedProofs = liveProofs.QueueOwed
 	out.Items = make([]itemView, 0, len(items))
@@ -1555,7 +1708,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		out.Items = append(out.Items, view)
 	}
 	out.Counts = counts
-	storedGraphs, err := readGraphstoreItems(r)
+	storedGraphs, err := readGraphstoreItemsFor(r, activeItemIDs)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -1666,8 +1819,8 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if costSeen {
 		out.Drain.TotalCostUSD = &totalCost
 	}
-	if len(dispatches) > 0 {
-		last := dispatchViews(dispatches[len(dispatches)-1:])[0]
+	if lastDecisionRow != nil {
+		last := dispatchViews([]storeDispatch{*lastDecisionRow})[0]
 		out.Drain.LastDecision = &last
 	}
 	// The gate's own wall time, per tick and as a trend. A store written by a drain that had
@@ -1681,12 +1834,12 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		}
 	}
 
-	out.RecentRuns = make([]runSummary, 0, len(runs))
+	out.RecentRuns = make([]runSummary, 0, len(recentRuns))
 	start := 0
-	if len(runs) > 10 {
-		start = len(runs) - 10
+	if len(recentRuns) > 10 {
+		start = len(recentRuns) - 10
 	}
-	for _, run := range runs[start:] {
+	for _, run := range recentRuns[start:] {
 		out.RecentRuns = append(out.RecentRuns, summarizeRun(run))
 	}
 	countsRaw, err := marshalClean(out.Counts)
