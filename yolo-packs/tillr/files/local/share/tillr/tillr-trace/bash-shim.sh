@@ -36,6 +36,15 @@
 # honest lane and never evidence about a hostile one. No nonce would help — the run's
 # environment is where a nonce would have to live.
 
+# Re-source protection.  Bash can inherit BASH_ENV through a wrapper and source this
+# file again in the same shell, or through a shell function/seat shim.  BASHPID differs
+# for a nested bash, so nested shells still get their own trap and trace.
+__tillr_proc_shell=${BASHPID:-$$}
+if [ "${__TILLR_PROC_SHIM_SHELL:-}" = "$__tillr_proc_shell" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+__TILLR_PROC_SHIM_SHELL=$__tillr_proc_shell
+
 if [ -n "${TILLR_SEAT_BASH_ENV:-}" ] && [ -r "${TILLR_SEAT_BASH_ENV:-}" ]; then
     . "$TILLR_SEAT_BASH_ENV"
 fi
@@ -211,15 +220,17 @@ __tillr_proc_flush() {
 # the EXIT trap writes the last one. Returning 0 matters: a DEBUG trap's status is the
 # shell's, and a non-zero one can skip the command it fired for.
 __tillr_proc_begin() {
-    local rc=$?
-    # The EXIT group's redirection expands before DEBUG fires for its first
-    # command. Leave the pending row for EXIT, even if BASH_COMMAND still
-    # names the last user command. Matching text would lose real repeats.
+    local rc=${1:-0} cmd=${2:-}
+    # The EXIT group's redirection used to be marked by a global stderr variable.
+    # Keep the EXIT guard explicit and fail-open here; it only suppresses a flush.
     if [ -n "${__tillr_proc_exit_stderr:-}" ]; then
         return 0
     fi
+    case $cmd in
+        *'__tillr_proc_'*|*'__TILLR_PROC_'*) return 0 ;;
+    esac
     __tillr_proc_flush "$rc" || true
-    __tillr_proc_cmd=${BASH_COMMAND:-}
+    __tillr_proc_cmd=$cmd
     __tillr_proc_start=${EPOCHREALTIME:-}
     __tillr_proc_pending=1
     return 0
@@ -227,7 +238,7 @@ __tillr_proc_begin() {
 
 # The EXIT trap writes the final command and returns the shell's own status unchanged.
 __tillr_proc_exit() {
-    local rc=$?
+    local rc=${1:-0}
     __tillr_proc_flush "$rc" || true
     return "$rc"
 }
@@ -237,5 +248,9 @@ __tillr_proc_exit() {
 # and that command is the shim's own plumbing, not the shell's work. Both bodies run
 # inside `{ ...; } 2>/dev/null` so that even the trap invocation's own `-x` line lands in
 # the redirect — a run's shell keeps its stderr byte for byte.
-trap '{ __tillr_proc_exit; } 2>"${__tillr_proc_exit_stderr:=/dev/null}"' EXIT
-trap '{ __tillr_proc_begin; } 2>/dev/null' DEBUG
+# Capture $? before any trap-internal assignment or builtin.  The active sentinel
+# prevents set -T/-E/functrace and BASH_ENV re-entry from tracing the shim itself or
+# recursively invoking DEBUG for the trap's helper functions.  DEBUG always ends with
+# status 0 so it cannot turn a failing command into a trap failure or skip real work.
+trap '{ __tillr_proc_exit_rc=$?; __tillr_proc_exit_stderr=1; __tillr_proc_active=1; __tillr_proc_exit "$__tillr_proc_exit_rc"; __tillr_proc_active=0; } 2>"${__tillr_proc_exit_stderr:=/dev/null}"' EXIT
+trap '{ __tillr_proc_debug_rc=$?; __tillr_proc_debug_cmd=${BASH_COMMAND:-}; if [ "${__tillr_proc_active:-0}" = 1 ]; then :; elif [ -n "${__tillr_proc_exit_stderr:-}" ]; then :; else __tillr_proc_active=1; __tillr_proc_begin "$__tillr_proc_debug_rc" "$__tillr_proc_debug_cmd"; __tillr_proc_active=0; fi; } 2>/dev/null' DEBUG

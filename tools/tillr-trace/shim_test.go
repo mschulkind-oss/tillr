@@ -298,6 +298,98 @@ func TestShimWritesOneRowPerCommandIncludingTheLast(t *testing.T) {
 	}
 }
 
+func TestShimStrictModeAndFunctraceStaySafeAndTraceRealCommands(t *testing.T) {
+	work := t.TempDir()
+	loopDir := filepath.Join(work, "strict-loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := filepath.Join(work, "nix-wrapper.sh")
+	wrapperBody := `#!/usr/bin/env bash
+set -Eeuo pipefail
+strict_wrapper() {
+    local required=${1:?}
+    printf 'wrapped:%s\n' "$required"
+    if false; then
+        printf 'unreachable\n'
+    fi
+}
+strict_wrapper "${1:?missing argument}"
+bash -c 'set -Eeuo pipefail; printf "nested:%s\n" "${1:?missing nested}"' bash nested
+exit 7
+`
+	if err := os.WriteFile(wrapper, []byte(wrapperBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res := runBash(t, work, shimEnv(t, loopDir, "run-strict"), wrapper, "argument")
+	if res.code != 7 {
+		t.Fatalf("strict/Nix wrapper exit = %d, want 7; stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	if res.stdout != "wrapped:argument\nnested:nested\n" {
+		t.Fatalf("strict/Nix wrapper stdout = %q", res.stdout)
+	}
+	if res.stderr != "" {
+		t.Fatalf("strict/Nix wrapper stderr = %q, want empty", res.stderr)
+	}
+
+	rows := shimRows(t, loopDir)
+	var cmds []string
+	for _, row := range rows {
+		cmds = append(cmds, row["cmd"].(string))
+		cmd, _ := row["cmd"].(string)
+		if strings.Contains(cmd, "__tillr_proc_") || strings.Contains(cmd, "__TILLR_PROC_") {
+			t.Fatalf("shim internals leaked into proc-exec: %v", rows)
+		}
+	}
+	if !slices.Contains(cmds, `strict_wrapper "${1:?missing argument}"`) &&
+		!slices.Contains(cmds, "strict_wrapper ${1:?missing argument}") {
+		// Keep this test focused on real wrapper work rather than Bash quoting
+		// differences across wrapper versions.
+		found := false
+		for _, cmd := range cmds {
+			if strings.Contains(cmd, "strict_wrapper") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing wrapper command trace: %v", cmds)
+		}
+	}
+	foundNested := false
+	for _, cmd := range cmds {
+		if strings.Contains(cmd, "nested:") || strings.Contains(cmd, "bash -c") {
+			foundNested = true
+		}
+	}
+	if !foundNested {
+		t.Fatalf("missing nested shell trace: %v", cmds)
+	}
+
+	// A strict shell may observe a negative command inside an if/! and must
+	// continue.  The shim's own functions must not turn that negative status
+	// into a set -e exit or a reported shim command.
+	successDir := filepath.Join(work, "strict-success-loop")
+	if err := os.MkdirAll(successDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	success := runBash(t, "", shimEnv(t, successDir, "run-strict-success"), "-c",
+		`set -Eeuo pipefail
+if false; then echo unreachable; fi
+printf 'ok:%s\n' "${VALUE:-safe}"
+printf 'pipe:%s\n' "$(printf x | cat)"
+`)
+	if success.code != 0 || success.stdout != "ok:safe\npipe:x\n" || success.stderr != "" {
+		t.Fatalf("strict success result = %+v", success)
+	}
+	for _, row := range shimRows(t, successDir) {
+		if strings.Contains(row["cmd"].(string), "__tillr_proc_") {
+			t.Fatalf("shim internals traced: %v", row)
+		}
+	}
+}
+
 func TestShimAddsNoTraceLinesToAnXShell(t *testing.T) {
 	work := t.TempDir()
 	loopDir := filepath.Join(work, "xtrace-loop")
