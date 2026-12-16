@@ -9,8 +9,34 @@ import (
 const (
 	EndingFooter          = "footer"
 	EndingCallSuspends    = "call-suspends"
+	EndingCallBlocks      = "call-blocks"
 	EndingCallThenMessage = "call-then-message"
 )
+
+// IsEndingCapability reports whether capability is a recognized ending mode.
+func IsEndingCapability(capability string) bool {
+	switch capability {
+	case EndingFooter, EndingCallSuspends, EndingCallBlocks, EndingCallThenMessage:
+		return true
+	default:
+		return false
+	}
+}
+
+// SupportsCallBlocks reports whether a capability keeps the ending call live until settlement.
+func SupportsCallBlocks(capability string) bool {
+	return capability == EndingCallBlocks
+}
+
+// IsCallEnding reports whether a capability delivers a landing call as an ending interaction.
+func IsCallEnding(capability string) bool {
+	switch capability {
+	case EndingCallSuspends, EndingCallBlocks, EndingCallThenMessage:
+		return true
+	default:
+		return false
+	}
+}
 
 // ReadEndingCapability reads the declaration beside the adapter, never from policy.
 func ReadEndingCapability(backendsDir, adapter string) (string, error) {
@@ -23,9 +49,9 @@ func ReadEndingCapability(backendsDir, adapter string) (string, error) {
 	if err != nil {
 		return "", Usagef("reading adapter ending-capability at %s: %v", path, err)
 	}
-	switch capability := strings.TrimSuffix(string(raw), "\n"); capability {
-	case EndingFooter, EndingCallSuspends, EndingCallThenMessage:
+	capability := strings.TrimSuffix(string(raw), "\n")
+	if IsEndingCapability(capability) {
 		return capability, nil
 	}
-	return "", Usagef("%s holds %q: want one line, footer, call-suspends or call-then-message", path, raw)
+	return "", Usagef("%s holds %q: want one line, footer, call-suspends, call-blocks or call-then-message", path, raw)
 }

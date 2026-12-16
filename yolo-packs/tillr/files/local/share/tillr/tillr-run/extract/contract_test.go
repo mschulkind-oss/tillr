@@ -122,12 +122,12 @@ func TestContractObstacleFields(t *testing.T) {
 }
 
 func TestContractAdapterPlaces(t *testing.T) {
-	checkContractFile(t, "places/ending-capability.txt", strings.Join([]string{run.EndingFooter, run.EndingCallSuspends, run.EndingCallThenMessage}, "\n")+"\n")
+	checkContractFile(t, "places/ending-capability.txt", strings.Join([]string{run.EndingFooter, run.EndingCallSuspends, run.EndingCallBlocks, run.EndingCallThenMessage}, "\n")+"\n")
 	checkContractFile(t, "places/pause-kind.txt", strings.Join([]string{run.PauseAtGap, run.PauseWhereItStands, run.PauseCannotResume}, "\n")+"\n")
 	// Each shipped adapter's declarations are members of the closed sets.
 	for _, dir := range []string{"agy", "claude", "muse", "native", "pi"} {
 		for place, set := range map[string][]string{
-			"ending-capability": {run.EndingFooter, run.EndingCallSuspends, run.EndingCallThenMessage},
+			"ending-capability": {run.EndingFooter, run.EndingCallSuspends, run.EndingCallBlocks, run.EndingCallThenMessage},
 			"pause-kind":        {run.PauseAtGap, run.PauseWhereItStands, run.PauseCannotResume},
 		} {
 			raw, err := os.ReadFile(filepath.Join("..", "backends", dir, place))
