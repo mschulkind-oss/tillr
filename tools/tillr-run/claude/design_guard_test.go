@@ -26,7 +26,11 @@ const testDesignPolicy = `{
       "git diff",
       "git add",
       "git commit",
-      "git hash-object"
+      "git hash-object",
+      "git merge",
+      "git rebase",
+      "git rev-parse",
+      "git cherry-pick"
     ],
     "shell_warn_at": 6,
     "shell_cap": 10,
@@ -104,6 +108,13 @@ func TestClaudeDesignGuardHooksAndScoutFallback(t *testing.T) {
 	_, deniedShell := callGuardHook(t, "pre-tool-use", policyPath, statePath, markerPath, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "rg bar"}})
 	if !strings.Contains(deniedShell, `"permissionDecision":"deny"`) || !strings.Contains(deniedShell, "Agent tool in parallel") {
 		t.Fatalf("expected shell denial at 11 with scout syntax, got %q", deniedShell)
+	}
+	// Worktree integration stays uncapped after the shell cap is reached.
+	for _, cmd := range []string{"git merge --no-edit origin/main", "git rebase --continue"} {
+		_, pre := callGuardHook(t, "pre-tool-use", policyPath, statePath, markerPath, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+		if pre != "" {
+			t.Fatalf("uncapped command %q denied after shell cap: %s", cmd, pre)
+		}
 	}
 
 	// Read warns at 15, denies after 30, +15 after completed scout.

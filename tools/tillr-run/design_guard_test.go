@@ -32,7 +32,11 @@ const stagedDesignGuardPolicy = `{
       "git diff",
       "git add",
       "git commit",
-      "git hash-object"
+      "git hash-object",
+      "git merge",
+      "git rebase",
+      "git rev-parse",
+      "git cherry-pick"
     ],
     "shell_warn_at": 6,
     "shell_cap": 10,
@@ -135,6 +139,10 @@ assert.equal(isUncappedCommand("tools/gate/repo-gate documents", uncapped), true
 assert.equal(isUncappedCommand("git status && git diff --stat", uncapped), true);
 assert.equal(isUncappedCommand("git add docs/a.md && git commit -m \"docs: update; note\"", uncapped), true);
 assert.equal(isUncappedCommand("git hash-object docs/a.md", uncapped), true);
+assert.equal(isUncappedCommand("git merge --no-edit origin/main", uncapped), true);
+assert.equal(isUncappedCommand("git rebase main", uncapped), true);
+assert.equal(isUncappedCommand("git rev-parse HEAD", uncapped), true);
+assert.equal(isUncappedCommand("git cherry-pick abc123", uncapped), true);
 assert.equal(isUncappedCommand("git status | rg foo", uncapped), false);
 assert.equal(isUncappedCommand("rg foo docs/", uncapped), false);
 assert.equal(isScoutFailureOrEmpty({ content: [{ type: "text", text: "result" }], details: { results: [{ exitCode: 0 }] } }), false);
@@ -177,6 +185,9 @@ assert.equal(isScoutFailureOrEmpty({ content: [{ type: "text", text: "result" }]
   // Uncapped commands still pass even after 10 search calls.
   assert.equal(g.onToolCall("bash", { command: "uvx vantage-check docs/a.md" }), undefined);
   assert.equal(g.onToolCall("bash", { command: "git commit -m \"ok\"" }), undefined);
+  // Worktree integration stays uncapped after 10 search calls.
+  assert.equal(g.onToolCall("bash", { command: "git merge --no-edit origin/main" }), undefined);
+  assert.equal(g.onToolCall("bash", { command: "git rebase --continue" }), undefined);
 
   for (let i = 1; i <= 30; i++) {
     assert.equal(g.onToolCall("read", { path: "f" }), undefined);

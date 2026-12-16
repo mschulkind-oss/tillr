@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +82,19 @@ func TestSubagentPolicyOnlyDesignAndReadOnlyPlan(t *testing.T) {
 	p.SeatLists, p.Seats = nil, map[string]string{"design": "d"}
 	if _, ok := CompileSubagentPolicy(p, "design", "write"); ok {
 		t.Error("no scout seat must stage nothing")
+	}
+}
+
+func TestSubagentPolicyDesignUncappedCommandsAllowWorktreeIntegration(t *testing.T) {
+	t.Parallel()
+	p := subagentTestPolicy(t)
+	s, ok := CompileSubagentPolicy(p, "design", "write")
+	if !ok || s.ParentLimits == nil {
+		t.Fatal("design run staged no parent_limits")
+	}
+	for _, prefix := range []string{"git merge", "git rebase", "git rev-parse", "git cherry-pick"} {
+		if !slices.Contains(s.ParentLimits.UncappedCommands, prefix) {
+			t.Errorf("uncapped_commands %v missing %q", s.ParentLimits.UncappedCommands, prefix)
+		}
 	}
 }

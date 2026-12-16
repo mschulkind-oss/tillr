@@ -25,7 +25,7 @@ var ReadOnlySubagentRoles = []string{"scout", "researcher", "evidence-auditor"}
 // from a design-seat parent session under OQ-RD2 Option B.
 var DesignStrippedTools = []string{"grep", "find", "ls", "codemode", "background_task"}
 
-// DesignUncappedCommands are the check, gate, and git-bookkeeping shell prefixes that do
+// DesignUncappedCommands are the check, gate, git-bookkeeping, and worktree-integration shell prefixes that do
 // not count against the design-seat parent's non-check shell budget.
 var DesignUncappedCommands = []string{
 	"uvx vantage-check",
@@ -42,6 +42,10 @@ var DesignUncappedCommands = []string{
 	"git add",
 	"git commit",
 	"git hash-object",
+	"git merge",
+	"git rebase",
+	"git rev-parse",
+	"git cherry-pick",
 }
 
 // DesignParentLimitDefaults are the OQ-RD2 Option B parent call budgets for design runs.
