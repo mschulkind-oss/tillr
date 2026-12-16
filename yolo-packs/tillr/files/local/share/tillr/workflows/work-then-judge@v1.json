@@ -1,0 +1,26 @@
+{
+  "name": "work-then-judge",
+  "version": 1,
+  "stages": [
+    {
+      "id": "work",
+      "kind": "agent",
+      "seat": "build",
+      "access": "write",
+      "timeout_ms": 2700000
+    },
+    {
+      "id": "judge",
+      "kind": "agent",
+      "seat": "review",
+      "access": "read_only",
+      "timeout_ms": 2700000
+    }
+  ],
+  "edges": [
+    {
+      "from_node": "work",
+      "to_node": "judge"
+    }
+  ]
+}

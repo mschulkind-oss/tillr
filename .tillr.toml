@@ -1,10 +1,19 @@
 [charter]
-# Runs this repository on the shipped git-lean charter (single-pass build + review, no separate verify/land ceremony).
+# Runs this repository on the shipped git-lean charter (single-pass build + review, no plan/verify/compliance ceremony).
 path = "config/tillr/charters/git-lean"
+workflows = "config/tillr/charters/git-lean/workflows"
+
+[workflows.default]
+# Route all ordinary work through the lean two-node build -> judge workflow.
+build = "work-then-judge@v1"
+docs = "work-then-judge@v1"
+tricky = "work-then-judge@v1"
+plan = "work-then-judge@v1"
+design = "work-then-judge@v1"
 
 [brief]
-# Uses this repository's own brief template with its pack-mirror and test-runner rules.
-template = "config/tillr/brief-template.md"
+# Uses the git-lean charter brief template.
+template = "config/tillr/charters/git-lean/brief-template.md"
 
 [lanes]
 # Machine-local lane counts are intentionally not stored in this tracked file.
