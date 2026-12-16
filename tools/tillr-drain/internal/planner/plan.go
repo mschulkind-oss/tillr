@@ -2392,7 +2392,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					request := *decision.RunRequest
 					request.RunID += "-n" + strconv.Itoa(resumeNode+1)
 					p.renameClaimedAgentSlot(oldRunID, request.RunID)
-					if request.SessionTurn && decision.Returned != nil && decision.Returned.Cause == runhistory.RefusalPlanOutput && p.DocumentRoot != "" {
+					if request.SessionTurn && decision.Returned != nil && (decision.Returned.Cause == runhistory.RefusalPlanOutput || decision.Returned.Cause == runhistory.RefusalClassifyNoDecision) && p.DocumentRoot != "" {
 						if strings.Contains(decision.Returned.Detail, amendment.FlawCallFile) {
 							outPath := filepath.Join(nodeOutputsDir(p.DocumentRoot, request.RunID), amendment.FlawCallFile)
 							request.ResumePrompt += "\nWrite a valid `" + amendment.FlawCallFile + "` file naming flaws from `config/tillr/request-flaws.json` at: " + outPath + " (or omit it if no flaw applies; any other outputs from your previous turn are already preserved). End with RESULT: done.\n"
@@ -4605,6 +4605,8 @@ func (p *planner) retryHoldReason(itemID string) string {
 		return runhistory.RefusalPlanWrong
 	case runhistory.RefusalPlanOutput:
 		return runhistory.RefusalPlanOutput
+	case runhistory.RefusalClassifyNoDecision:
+		return runhistory.RefusalClassifyNoDecision
 	case runhistory.RefusalNodeOutput:
 		return docintake.ReasonNodeOutputMissing
 	case runhistory.RefusalReportMissing:

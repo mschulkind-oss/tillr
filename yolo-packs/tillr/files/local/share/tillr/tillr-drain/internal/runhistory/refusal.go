@@ -39,6 +39,9 @@ const (
 	// RefusalPlanOutput means a plan or classification step wrote a delivery output that
 	// could not be parsed; it returns to the same session with the parse error and shape.
 	RefusalPlanOutput = "plan-output-unparseable"
+	// RefusalClassifyNoDecision records a valid classify response that explicitly declines
+	// to decide; it returns to classify with expanded context and is not a parse alert.
+	RefusalClassifyNoDecision = "classify-no-decision"
 	// RefusalStaging is the step that refused before anything ran: the item's own record
 	// could not be rendered into a brief.
 	RefusalStaging = "staging"
@@ -95,7 +98,7 @@ func FormatRepeatedRefusalLine(report *RepeatedRefusal) string {
 
 // RefusalStepsWords is the steps breakdown as one phrase: `fence=2`, `gate=1, fence=1`.
 func RefusalStepsWords(steps map[string]int) string {
-	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch}
+	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch}
 	parts := make([]string, 0, len(order))
 	for _, step := range order {
 		if steps[step] > 0 {
@@ -109,7 +112,7 @@ func RefusalStepsWords(steps map[string]int) string {
 }
 
 // ConcludingRefusals are the refusal steps that end their run's examination.
-var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalDesignZeroOQStageMismatch}
+var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalDesignZeroOQStageMismatch}
 
 // maxShardRefusalCauses bounds the number of package/test cause keys emitted for a
 // single go-test-* shard check so a broad regression cannot fan out unboundedly.

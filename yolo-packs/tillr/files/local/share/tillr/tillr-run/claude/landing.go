@@ -975,14 +975,14 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}, nil
 	}
 
-	head, err := headOf(req.CWD)
-	if err != nil {
-		return nil, err
-	}
 	refusedList, _ := state["refused"].([]any)
 
 	switch req.Tool {
 	case "land":
+		head, err := headOf(req.CWD)
+		if err != nil {
+			return nil, err
+		}
 		if head == effectiveBase {
 			// When the node base was pinned at HEAD (e.g. after a restage or between-node
 			// rebase) while the item's own base (item_base_sha) is still behind HEAD,
@@ -1064,6 +1064,10 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		return offer, nil
 
 	case "no_change":
+		head, err := headOf(req.CWD)
+		if err != nil {
+			return nil, err
+		}
 		parsed, err := validateNoChange(toolInput)
 		if err != nil {
 			return nil, err
@@ -1141,13 +1145,15 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 				return nil, &RefusalError{guard}
 			}
 		}
-		if parsed["kind"] == "seat" && head == effectiveBase {
-			dirty, err := dirtyPaths(req.CWD)
-			if err != nil {
-				return nil, err
-			}
-			if len(dirty) == 0 {
-				return nil, &RefusalError{"A seat obstacle needs an attempt: make a change or commit first, then report what you tried."}
+		if parsed["kind"] == "seat" {
+			if head, err := headOf(req.CWD); err == nil && head == effectiveBase {
+				dirty, err := dirtyPaths(req.CWD)
+				if err != nil {
+					return nil, err
+				}
+				if len(dirty) == 0 {
+					return nil, &RefusalError{"A seat obstacle needs an attempt: make a change or commit first, then report what you tried."}
+				}
 			}
 		}
 		return map[string]any{

@@ -68,6 +68,7 @@ type malformedDeliveryPlanSteps struct {
 	*workflowSteps
 	requests     []run.Request
 	sessions     []string
+	firstOutput  string
 	commitSHA    string
 	landedHeads  []string
 	sawPreserved bool
@@ -92,7 +93,11 @@ func (s *malformedDeliveryPlanSteps) Run(ctx context.Context, req run.Request) (
 		// Turn 1: the read-only planner commits nothing and writes the bare JSON
 		// string "repo" as its delivery output.
 		s.commitSHA = strings.TrimSpace(runGit(s.t, target, "rev-parse", "HEAD"))
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `"repo"`)
+		firstOutput := s.firstOutput
+		if firstOutput == "" {
+			firstOutput = `"repo"`
+		}
+		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), firstOutput)
 	} else {
 		// Turn 2: same session resumes on the unchanged HEAD, then writes the
 		// corrected delivery JSON object.
@@ -131,7 +136,86 @@ func (s *malformedDeliveryPlanSteps) Land(ctx context.Context, c Candidate) (Lan
 	return s.workflowSteps.Land(ctx, c)
 }
 
-func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
+func TestClassifyNoDecisionRecordsDistinctNonAlertingStep(t *testing.T) {
+	f, l, baseSteps := workflowLoopFixture(t, "")
+	declareWorkerResumeFixture(t, l)
+	l.cfg.Policy.Seats["plan"] = "fixture"
+	l.cfg.Policy.Seats["verify"] = "fixture"
+	l.cfg.Policy.Seats["build"] = "fixture"
+
+	raw, err := os.ReadFile("../../../config/tillr/workflows/planned-build@v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"config/tillr/workflows", "bin"} {
+		if err := os.MkdirAll(filepath.Join(f.root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), string(raw))
+	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "upstream/pi patch/pi\n")
+	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
+	runGit(t, f.root, "add", "config/tillr/workflows/planned-build@v1.json", "bin/pi-forks.list", ".gitignore")
+	runGit(t, f.root, "commit", "-qm", "add workflow and fork catalog")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-b'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET workflow='planned-build@v1', seat='build', allowed_paths='["tools/item-a/"]' WHERE item_id='item-a'`)
+		return err
+	})
+
+	steps := &malformedDeliveryPlanSteps{workflowSteps: baseSteps, firstOutput: `{"outcome":"no-decision","reason":"cross-package ambiguity"}`}
+	l.cfg.Steps = steps
+	var result LoopResult
+	graphPass(t, l, &result)
+	graphPass(t, l, &result)
+	if result.RefusedSteps[RefusalClassifyNoDecision] != 1 || result.RefusedSteps[RefusalPlanOutput] != 0 {
+		t.Fatalf("no-decision refusal steps = %+v, want only %s", result.RefusedSteps, RefusalClassifyNoDecision)
+	}
+	var recordedStep string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return tx.Reader().QueryRow(`SELECT json_extract(payload,'$.step') FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, RefusalKind).Scan(&recordedStep)
+	})
+	if recordedStep != RefusalClassifyNoDecision {
+		t.Fatalf("recorded refusal step = %q, want %q", recordedStep, RefusalClassifyNoDecision)
+	}
+
+	// The no-decision turn returns to the same planner session, not a run-link-missing hold.
+	var next *Decision
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			d := p.decision
+			next = &d
+			break
+		}
+	}
+	if next == nil {
+		t.Fatal("missing next plan decision for item-a")
+	}
+	if next.Action != ActionDispatch || next.Reason != ReasonReturned || next.Returned == nil || next.Returned.Cause != RefusalClassifyNoDecision {
+		t.Fatalf("no-decision item must return to planner: action=%s reason=%s returned=%+v", next.Action, next.Reason, next.Returned)
+	}
+	if next.RunRequest == nil || !next.RunRequest.SessionTurn || next.WorkerSessionReason != "resumed-worker" {
+		t.Fatalf("expected resumed planner session turn, got sessionTurn=%v reason=%q", next.RunRequest != nil && next.RunRequest.SessionTurn, next.WorkerSessionReason)
+	}
+	if want := filepath.Join(nodeOutputsDir(f.root, next.RunRequest.RunID), deliveryOutput); !strings.Contains(next.RunRequest.ResumePrompt, want) {
+		t.Fatalf("resume prompt missing delivery output %q:\n%s", want, next.RunRequest.ResumePrompt)
+	}
+
+	// Pass 2 settles the resumed planner's corrected delivery without a new refusal.
+	var secondResult LoopResult
+	graphPass(t, l, &secondResult)
+	graphPass(t, l, &secondResult)
+	if len(steps.requests) != 2 || !steps.requests[1].SessionTurn {
+		t.Fatalf("want a resumed second planner turn, got %d requests", len(steps.requests))
+	}
+	if secondResult.RefusedSteps[RefusalClassifyNoDecision] != 0 || secondResult.RefusedSteps[RefusalPlanOutput] != 0 {
+		t.Fatalf("resumed pass must settle cleanly, got refusals %+v", secondResult.RefusedSteps)
+	}
+}
+
+func TestPlanOutputMalformedDeliveryReturnsToSameSession(t *testing.T) {
 	f, l, baseSteps := workflowLoopFixture(t, "")
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Policy.Seats["plan"] = "fixture"

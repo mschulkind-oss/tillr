@@ -477,6 +477,98 @@ func TestTheStagedAnswerForThisCallIsAllowedThroughToTheServer(t *testing.T) {
 	}
 }
 
+// newUnresolvableHeadFixture returns a landing fixture whose cwd cannot resolve HEAD: either
+// a plain directory (not a repository) or a repository initialised with no commits.
+func newUnresolvableHeadFixture(t *testing.T, initRepo bool) *landingFixture {
+	t.Helper()
+	t.Setenv("BOARD_DRAIN_BRIEF", "")
+	t.Setenv("TILLR_PAUSE_REQUEST", "")
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	durable := filepath.Join(root, "durable")
+	for _, dir := range []string{repo, durable} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transcript := filepath.Join(root, "session.jsonl")
+	if err := os.WriteFile(transcript, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	f := &landingFixture{t: t, root: root, repo: repo, durable: durable, transcript: transcript}
+	if initRepo {
+		f.sh("git", "init", "-q")
+	}
+	return f
+}
+
+func TestObstacleWithUnresolvableHeadIsJudgedWithoutGitFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		initRepo bool
+	}{{"non-git-dir", false}, {"unborn-head", true}} {
+		t.Run(tc.name+"/owner", func(t *testing.T) {
+			f := newUnresolvableHeadFixture(t, tc.initRepo)
+			decision, reason := f.pre(obstacleTool, "owner-clean", map[string]any{"kind": "owner", "question": "Which?"})
+			if decision != "defer" {
+				t.Fatalf("owner obstacle: decision=%q reason=%q, want defer", decision, reason)
+			}
+			if offer := f.offer(); offer["tool"] != "obstacle" || offer["obstacle"].(map[string]any)["kind"] != "owner" {
+				t.Fatalf("owner obstacle offer = %#v", offer)
+			}
+		})
+		t.Run(tc.name+"/seat", func(t *testing.T) {
+			f := newUnresolvableHeadFixture(t, tc.initRepo)
+			if decision, reason := f.pre(obstacleTool, "seat-clean", map[string]any{"kind": "seat", "tried": "t", "missing": "m"}); decision != "defer" {
+				t.Fatalf("seat obstacle: decision=%q reason=%q, want defer (no effectiveBase match without HEAD)", decision, reason)
+			}
+		})
+		t.Run(tc.name+"/invalid-payload", func(t *testing.T) {
+			f := newUnresolvableHeadFixture(t, tc.initRepo)
+			if decision, reason := f.pre(obstacleTool, "owner-invalid", map[string]any{"kind": "owner"}); decision != "deny" || !strings.Contains(reason, "missing required field(s): question") {
+				t.Fatalf("invalid owner obstacle: decision=%q reason=%q, want missing QUESTION denial", decision, reason)
+			}
+		})
+		t.Run(tc.name+"/land", func(t *testing.T) {
+			f := newUnresolvableHeadFixture(t, tc.initRepo)
+			// Land cannot judge a candidate without HEAD, so the hook fails closed: exit 2 blocks the call.
+			event := map[string]any{
+				"tool_name":       landTool,
+				"tool_use_id":     "land-1",
+				"tool_input":      map[string]any{},
+				"cwd":             f.repo,
+				"transcript_path": f.transcript,
+			}
+			if code, stdout, _ := f.call("pre-tool-use", event); code != 2 || strings.TrimSpace(stdout) != "" {
+				t.Fatalf("land without HEAD: exit=%d stdout=%q, want blocked exit 2 with no decision", code, stdout)
+			}
+		})
+		t.Run(tc.name+"/no-change", func(t *testing.T) {
+			f := newUnresolvableHeadFixture(t, tc.initRepo)
+			finding := map[string]any{"cause": "sibling fix", "evidence": "go test passed", "why_no_change": "already green"}
+			event := map[string]any{
+				"tool_name":       noChangeTool,
+				"tool_use_id":     "nc-1",
+				"tool_input":      finding,
+				"cwd":             f.repo,
+				"transcript_path": f.transcript,
+			}
+			if code, stdout, _ := f.call("pre-tool-use", event, "--allow-no-change"); code != 2 || strings.TrimSpace(stdout) != "" {
+				t.Fatalf("no_change without HEAD: exit=%d stdout=%q, want blocked exit 2 with no decision", code, stdout)
+			}
+		})
+	}
+}
+
+func TestSeatObstacleOnCleanWorktreeAtEffectiveBaseIsDenied(t *testing.T) {
+	f := newLandingFixture(t)
+
+	decision, reason := f.pre(obstacleTool, "seat-clean", map[string]any{"kind": "seat", "tried": "t", "missing": "m"})
+	if decision != "deny" || !strings.Contains(reason, "needs an attempt") {
+		t.Fatalf("seat obstacle on clean worktree at base: decision=%q reason=%q, want attempt denial", decision, reason)
+	}
+}
+
 func TestObstacleIsValidatedAndDeferredInThePiOfferShape(t *testing.T) {
 	f := newLandingFixture(t)
 	d, r := f.pre(obstacleTool, "toolu_1", map[string]any{"kind": "fence", "evidence": "e"})

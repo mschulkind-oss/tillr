@@ -248,6 +248,11 @@ func TestComputeRefusalCauses(t *testing.T) {
 			want:    []RefusalCause{{Cause: "verify-no-verdict"}},
 		},
 		{
+			name:    "classify no-decision is a deliberate outcome and counts nothing",
+			payload: refusalPayload{Step: RefusalClassifyNoDecision, Detail: "cross-package ambiguity"},
+			want:    []RefusalCause{},
+		},
+		{
 			name:    "verify-not-done without feedback counts nothing",
 			payload: refusalPayload{Step: RefusalVerifyNotDone},
 			want:    []RefusalCause{},

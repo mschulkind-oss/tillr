@@ -228,6 +228,7 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 		RefusalReverted,
 		RefusalLiveRun,
 		RefusalPlanOutput,
+		RefusalClassifyNoDecision,
 		ReasonJudgeUnreadable,
 		ReasonJudgeBlocked,
 		ReasonJudgeDefective,
@@ -323,7 +324,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			if candidate.VerifyReplan {
 				payload.Replan = true
 			}
-		case RefusalPlanOutput:
+		case RefusalPlanOutput, RefusalClassifyNoDecision:
 			var err error
 			payload.WorkerSession, err = l.capturePlanSession(ctx, candidate)
 			if err != nil {

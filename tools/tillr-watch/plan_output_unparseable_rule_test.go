@@ -83,6 +83,8 @@ func TestDrainPlanOutputUnparseableRule(t *testing.T) {
 	// Unrelated refusals do not open an alert.
 	appendRefusal("run-1", "item-other", wire.RefusalNodeOutput, "node-output-missing: first.findings: file missing")
 	appendRefusal("run-2", "item-other", wire.RefusalGate, "gate failed")
+	// A classify no-decision is a deliberate outcome, not an unparseable plan output: it must not alert.
+	appendRefusal("run-4", "item-a", "classify-no-decision", "cross-package ambiguity")
 	if notices := evaluatePending(); len(notices) != 0 {
 		t.Fatalf("unrelated refusals opened notices: %+v", notices)
 	}

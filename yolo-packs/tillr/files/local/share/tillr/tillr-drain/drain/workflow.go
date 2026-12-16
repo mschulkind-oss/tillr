@@ -1547,8 +1547,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		refusalStep := RefusalNodeOutput
 		var parseErr deliveryParseError
+		var noDecision *boundary.NoDecisionError
 		var flawErr plannerFlawCallError
-		if (errors.As(outputErr, &parseErr) && classificationNode(stage)) || errors.As(outputErr, &flawErr) {
+		if errors.As(outputErr, &noDecision) && classificationNode(stage) {
+			refusalStep = RefusalClassifyNoDecision
+		} else if (errors.As(outputErr, &parseErr) && classificationNode(stage)) || errors.As(outputErr, &flawErr) {
 			refusalStep = RefusalPlanOutput
 		}
 		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: outputErr.Error()}

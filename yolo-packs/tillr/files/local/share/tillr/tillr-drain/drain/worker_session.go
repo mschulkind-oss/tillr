@@ -661,7 +661,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 			spec.KeptHeadSHA, spec.KeptItemBaseSHA = s.HeadSHA, spec.BaseSHA
 		}
 	}
-	if d.Returned.Cause == RefusalPlanOutput && d.Returned.RunID != "" && d.RunRequest != nil {
+	if (d.Returned.Cause == RefusalPlanOutput || d.Returned.Cause == RefusalClassifyNoDecision) && d.Returned.RunID != "" && d.RunRequest != nil {
 		skipFile := deliveryOutput
 		if strings.Contains(d.Returned.Detail, flawCallFile) {
 			skipFile = flawCallFile

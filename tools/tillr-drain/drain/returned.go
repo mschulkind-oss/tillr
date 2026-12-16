@@ -62,6 +62,8 @@ func returnedBrief(e ReturnedEnding) string {
 		b.WriteString("The judge refused its candidate.")
 	case RefusalPlanWrong:
 		b.WriteString("The build step reported that it cannot meet the verifier's findings within the plan; revise the plan so the work can be built.")
+	case RefusalClassifyNoDecision:
+		b.WriteString("Classify explicitly declined to choose a delivery. Reconsider the available context and write a valid delivery decision if it is now clear; otherwise explain what additional context is needed.")
 	case RefusalPlanOutput:
 		if strings.Contains(e.Detail, flawCallFile) {
 			b.WriteString("Its `" + flawCallFile + "` output was invalid. Write `" + flawCallFile + "` again as `{flaws: [{flaw, quote, evidence}]}` naming flaws from `config/tillr/request-flaws.json` (or omit it if no flaw applies).")

@@ -4296,7 +4296,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 	}
 	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && headSHA == decision.BlockConflict.ObjectorHeadSHA)
-	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput {
+	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput && decision.Returned.Cause != RefusalClassifyNoDecision {
 		previous := decision.Returned.WorkerSession.HeadSHA
 		// An evaluator can ask for evidence without asking for a code change, and a resumed
 		// gate worker can re-offer an intact candidate with flake claims.
