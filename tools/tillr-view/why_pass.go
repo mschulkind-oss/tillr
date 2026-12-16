@@ -330,6 +330,27 @@ func whyPassRecordedRow(it storeItem, place int, d readiness.ItemDecision) whyPa
 		reason = d.Reason
 	}
 	row.HumanPhrase = holdrules.For(reason).HumanPhrase
+	switch {
+	case reason == "report-missing" || strings.HasPrefix(reason, "report-missing:"):
+		row.Why = "worker exited without writing its summary report"
+		if _, rest, ok := strings.Cut(reason, ":"); ok && strings.TrimSpace(rest) != "" {
+			row.Why += ": " + strings.TrimSpace(rest)
+		}
+		if d.RunID != "" {
+			row.Mover = fmt.Sprintf("drain; authorize a retry: tillr drain retry --item %s --run %s", it.ItemID, d.RunID)
+		} else {
+			row.Mover = fmt.Sprintf("drain; authorize a retry: tillr drain retry --item %s --run <its latest finished run>", it.ItemID)
+		}
+	case reason == "classify-no-decision" || strings.HasPrefix(reason, "classify-no-decision:"):
+		row.Class = "waits on work"
+		row.Where = "queue"
+		row.HumanPhrase = "Classification declined to decide; retrying with expanded context"
+		row.Why = "classification declined to decide; retrying with expanded context"
+		if _, rest, ok := strings.Cut(reason, ":"); ok && strings.TrimSpace(rest) != "" {
+			row.Why += ": " + strings.TrimSpace(rest)
+		}
+		row.Mover = "drain; retry classification with expanded context"
+	}
 	row.LaneID, row.RunID = d.LaneID, d.RunID
 	row.Since = time.UnixMilli(hold.SinceMS).UTC().Format(time.RFC3339Nano)
 	row.Decision = &whyPassDecision{DecisionID: d.DecisionID, Action: d.Action, Reason: d.Reason, Position: hold.Position,

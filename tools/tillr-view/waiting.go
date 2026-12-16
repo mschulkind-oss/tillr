@@ -226,7 +226,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return e
 				}
 				rows, e = enrichWaitingLiveProofs(r, rows, *root, now)
-				return e
+				if e != nil {
+					return e
+				}
+				normalizeWaitingRefusalRows(r, rows)
+				return nil
 			})
 			s.Close()
 		}
@@ -743,6 +747,11 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				if hv.MissingTarget != "" {
 					row.MissingTarget = hv.MissingTarget
 				}
+				latestRunID := ""
+				if latestRun != nil {
+					latestRunID = latestRun.RunID
+				}
+				normalizeWaitingRefusalRow(r, &row, latestRunID)
 				if last.Reason == "question-open" {
 					var excluded []string
 					for other, conflict := range conflicts {
@@ -1406,7 +1415,7 @@ func waitingRecordedStage(r *store.Reader, itemID string, run *storeRun) (string
 		err := r.QueryRow(`SELECT COALESCE(MAX(CASE
    WHEN kind IN ('gate.verdict','drain.gate-verdict') THEN 4
    WHEN kind = 'drain.refusal' THEN CASE json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.step')
-    WHEN 'no-op' THEN 1 WHEN 'fence' THEN 2
+    WHEN 'no-op' THEN 1 WHEN 'report-missing' THEN 1 WHEN 'fence' THEN 2
     WHEN 'words-missing' THEN 2 WHEN 'words-altered' THEN 2 WHEN 'idea-no-outcome' THEN 2
     WHEN 'eval-failed' THEN 3 WHEN 'judge-unreadable' THEN 3 WHEN 'gate' THEN 4
     WHEN 'land' THEN 5 WHEN 'conflict' THEN 5 ELSE 0 END
@@ -1518,6 +1527,64 @@ func normalizeWaitingMover(row *waitingRow) {
 		action = "resolve the whale-held conflict or escalate it to the owner"
 	}
 	row.Mover = actor + "; " + action
+}
+
+func normalizeWaitingRefusalRows(r *store.Reader, rows []waitingRow) {
+	for i := range rows {
+		normalizeWaitingRefusalRow(r, &rows[i], "")
+	}
+}
+
+func normalizeWaitingRefusalRow(r *store.Reader, row *waitingRow, latestRunID string) {
+	switch {
+	case row.Why == "report-missing" || strings.HasPrefix(row.Why, "report-missing:"):
+		runID := latestRunID
+		if runID == "" && row.RunID != "" {
+			runID = row.RunID
+		}
+		if runID == "" && row.Cause != nil && row.Cause.RunID != "" {
+			runID = row.Cause.RunID
+		}
+		if runID == "" && r != nil && row.ItemID != "" {
+			_ = r.QueryRow(`SELECT run_id FROM runs WHERE item_id = ? ORDER BY started_at DESC, event_seq DESC, run_id DESC LIMIT 1`, row.ItemID).Scan(&runID)
+		}
+		detail := ""
+		if _, rest, ok := strings.Cut(row.Why, ":"); ok {
+			detail = strings.TrimSpace(rest)
+		}
+		if detail == "" && row.Cause != nil && row.Cause.Error != "" {
+			detail = row.Cause.Error
+		}
+		if detail == "" && r != nil && row.ItemID != "" {
+			_ = r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'), '') FROM events
+ WHERE kind='drain.refusal' AND json_valid(payload) AND json_extract(payload,'$.item_id')=?
+ AND json_extract(payload,'$.step')='report-missing' ORDER BY seq DESC LIMIT 1`, row.ItemID).Scan(&detail)
+			detail = strings.TrimSpace(detail)
+		}
+		row.HumanPhrase = holdrules.For("report-missing").HumanPhrase
+		row.Why = "worker exited without writing its summary report"
+		if detail != "" {
+			row.Why += ": " + detail
+		}
+		if runID != "" {
+			row.Mover = fmt.Sprintf("drain; authorize a retry: tillr drain retry --item %s --run %s", row.ItemID, runID)
+		} else {
+			row.Mover = fmt.Sprintf("drain; authorize a retry: tillr drain retry --item %s --run <its latest finished run>", row.ItemID)
+		}
+	case row.Why == "classify-no-decision" || strings.HasPrefix(row.Why, "classify-no-decision:"):
+		detail := ""
+		if _, rest, ok := strings.Cut(row.Why, ":"); ok {
+			detail = strings.TrimSpace(rest)
+		}
+		row.Class = "waits on work"
+		row.Where = "queue"
+		row.HumanPhrase = "Classification declined to decide; retrying with expanded context"
+		row.Why = "classification declined to decide; retrying with expanded context"
+		if detail != "" {
+			row.Why += ": " + detail
+		}
+		row.Mover = "drain; retry classification with expanded context"
+	}
 }
 
 type waitingQuietState struct {
