@@ -957,6 +957,7 @@ func (l *Loop) resolveProvedTestFixes(ctx context.Context, proofs []checkProof) 
 	at := l.cfg.Now().UTC()
 	var closed []string
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		closed = closed[:0]
 		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
 			return err
@@ -1071,7 +1072,7 @@ func disabledTestNamesMatch(selector string, tests []string) bool {
 			return true
 		}
 		if parsed, ok := disabledtests.ParseGoSelector(selector); ok {
-			if parsed.Test == test || parsed.Top() == test {
+			if parsed.Test == test || parsed.Top() == test || strings.HasPrefix(test, parsed.Test+"/") {
 				return true
 			}
 		}

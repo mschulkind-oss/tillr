@@ -626,6 +626,35 @@ func TestSingleFailingTestNames(t *testing.T) {
 	}
 }
 
+func TestDisabledTestNamesMatch(t *testing.T) {
+	cases := []struct {
+		name     string
+		selector string
+		tests    []string
+		want     bool
+	}{
+		{
+			name:     "parent disables subtest",
+			selector: "go-test:mod:pkg:TestFoo",
+			tests:    []string{"TestFoo/sub"},
+			want:     true,
+		},
+		{
+			name:     "non-matching prefix",
+			selector: "go-test:mod:pkg:TestFoo",
+			tests:    []string{"TestFooBar"},
+			want:     false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := disabledTestNamesMatch(tc.selector, tc.tests); got != tc.want {
+				t.Fatalf("disabledTestNamesMatch(%q, %v) = %v, want %v", tc.selector, tc.tests, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestItemFixesTest(t *testing.T) {
 	cases := []struct {
 		name     string
