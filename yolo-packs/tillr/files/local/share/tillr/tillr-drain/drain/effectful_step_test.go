@@ -134,8 +134,12 @@ func TestEffectfulPassStepsEnumerated(t *testing.T) {
 			t.Fatalf("duplicate effectfulStepFaultRows entry %q", row.Name)
 		}
 		rowByName[row.Name] = row
-		if _, ok := byName[row.Name]; !ok {
+		step, ok := byName[row.Name]
+		if !ok {
 			t.Errorf("fault-injection row %q has no entry in effectfulPassSteps", row.Name)
+		} else if row.HoldReason != step.HoldReason && !slices.Contains(step.AltHoldReasons, row.HoldReason) {
+			t.Errorf("fault-injection row %q expects hold reason %q but effectfulPassSteps declares %q (alternates %v)",
+				row.Name, row.HoldReason, step.HoldReason, step.AltHoldReasons)
 		}
 	}
 	for name := range byName {

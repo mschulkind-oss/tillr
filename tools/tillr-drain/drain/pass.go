@@ -5317,6 +5317,10 @@ type effectfulPassStep struct {
 	Category   string
 	Phases     []string
 	HoldReason string
+	// AltHoldReasons are the other hold reasons this step's failures can take. The
+	// record step holds stage-failed when the failing plan is a dispatch (the
+	// applyReadyPlan record-failure branch), not the settle-failed default.
+	AltHoldReasons []string
 }
 
 // effectfulPassSteps enumerates every effectful pass step in tools/tillr-drain/drain/.
@@ -5387,7 +5391,8 @@ var effectfulPassSteps = []effectfulPassStep{
 			"post_land",
 			"record_resumed_build",
 		},
-		HoldReason: ReasonSettleFailed,
+		HoldReason:     ReasonSettleFailed,
+		AltHoldReasons: []string{ReasonStageFailed},
 	},
 	{
 		Name:     "start_gate",
