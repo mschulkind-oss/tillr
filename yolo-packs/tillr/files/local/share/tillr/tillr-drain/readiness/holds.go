@@ -64,7 +64,7 @@ type PassHold struct {
 
 var postRunHoldReasons = map[string]bool{
 	"boundary-scope-escape": true, "candidate-no-op": true, "conflict-exhausted": true,
-	"gate-failed": true, "run-unjudged": true, "run-link-missing": true,
+	"gate-failed": true, "report-missing": true, "run-unjudged": true, "run-link-missing": true,
 }
 
 func isMissingColumn(err error) bool {

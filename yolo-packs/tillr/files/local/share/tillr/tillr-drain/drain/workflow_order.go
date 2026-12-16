@@ -181,15 +181,23 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		return ReasonRunUnjudged, nil
 	}
 	if outcome == "refused" {
-		// A build step that reported the plan wrong refused nothing about its checkout: the
-		// item goes back to the plan step (RefusalPlanWrong) rather than holding.
 		var step string
 		err := r.QueryRow(`SELECT json_extract(payload,'$.step') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&step)
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
 		}
-		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest {
+		// A build step that reported the plan wrong refused nothing about its checkout: the
+		// item goes back to the plan step (RefusalPlanWrong) rather than holding. A first
+		// report-missing refusal returns to its builder (D-JL38); a repeat escalates through
+		// readRepeatedEnding.
+		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest || step == RefusalReportMissing {
 			return "", nil
+		}
+		// An identical repeat of the refusal raised its conflict for this run (the design
+		// seat's, or the owner's when no design seat exists): that conflict is the hold,
+		// named as the conflict, not as the refusal it repeats.
+		if repeat, err := repeatConflictOpen(r, id, runID); err != nil || repeat {
+			return "", err
 		}
 		if step == RefusalNodeOutput {
 			raised, err := conflictRaisedForDesign(r, id)
@@ -246,13 +254,24 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if raised {
 			return "", nil
 		}
-		// An identical repeat of the refusal raised its conflict for this run (the design
-		// seat's, or the owner's when no design seat exists): that conflict is the hold,
-		// named as the conflict, not as the boundary report it repeats.
-		if repeat, err := repeatConflictOpen(r, id, runID); err != nil || repeat {
-			return "", err
+		switch step {
+		case "", RefusalFence:
+			return ReasonBoundaryScopeEscape, nil
+		case RefusalGate:
+			return ReasonGateFailed, nil
+		case RefusalVerifyNotDone:
+			// An amended split call for this run is the planner's next step, not a hold.
+			amended, err := readAmendedSplitCalls(r, []string{id})
+			if err != nil {
+				return "", err
+			}
+			if ac, ok := amended[id]; ok && ac.Call.RunID == runID {
+				return "", nil
+			}
+			return RefusalVerifyNotDone, nil
+		default:
+			return step, nil
 		}
-		return ReasonBoundaryScopeEscape, nil
 	}
 	if outcome == "fault" {
 		return ReasonCommandFault, nil

@@ -59,6 +59,7 @@ const (
 	ReasonCandidateNoOp             = "candidate-no-op"
 	ReasonRunUnjudged               = "run-unjudged"
 	ReasonGateFailed                = "gate-failed"
+	ReasonReportMissing             = "report-missing"
 	ReasonGateReplay                = "gate-replay"
 	ReasonLandRefused               = "land-refused"
 	ReasonNoPolicy                  = "no-policy"

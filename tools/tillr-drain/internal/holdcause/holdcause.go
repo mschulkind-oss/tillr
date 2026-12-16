@@ -32,7 +32,7 @@ type Statement struct {
 	Reason string `json:"reason"`
 	// RunID is the held run. It is context only: the normalized error never carries it.
 	RunID string `json:"run_id,omitempty"`
-	// Stage is the stage that failed: fence, no-op, land, gate, run or run-link.
+	// Stage is the stage that failed: fence, no-op, land, gate, run, run-link or report.
 	Stage string `json:"stage"`
 	// Error is the failure's message with run ids, lane and worktree paths, timestamps
 	// and temporary directories removed.
@@ -48,10 +48,11 @@ var stages = map[string]string{
 	drainmodel.ReasonGateFailed:          "gate",
 	drainmodel.ReasonRunUnjudged:         "run",
 	drainmodel.ReasonRunLinkMissing:      "run-link",
+	drainmodel.ReasonReportMissing:       "report",
 }
 
 // Stage answers the stage a post-run hold reason fails at, and whether the reason is one
-// of the six post-run holds. A reason may carry a ": detail" suffix.
+// of the seven post-run holds. A reason may carry a ": detail" suffix.
 func Stage(reason string) (string, bool) {
 	base, _, _ := strings.Cut(reason, ":")
 	s, ok := stages[base]

@@ -105,7 +105,7 @@ var Rules = map[string]Rule{
 	"idea-no-outcome":       {"needs a cause", "fence", "add item blocks carrying from the idea and authorize a retry", HandlerDesigner, "seat:designer", "Idea has no actionable work items yet"},
 	"Vantage not answering": {"needs a cause", "queue", "check Vantage availability", HandlerWhale, "rung:whale", "Design question index is not responding"},
 	"node-output-missing":   {"needs a cause", "lane", "inspect the named node's output declarations and saved artifacts", HandlerWhale, "rung:whale", "A step finished without producing its expected output"},
-	"report-missing":        {"needs a cause", "lane", "the run returns to its builder with a refusal naming the missing report", HandlerWorker, "seat:worker", "Worker finished without writing its summary report"},
+	"report-missing":        {"needs a cause", "lane", "authorize a retry: `tillr drain retry --item <item> --run <its latest finished run>`; the builder's refusal names the missing report", HandlerWorker, "seat:worker", "Worker finished without writing its summary report"},
 	"owner-only-owed":       {"needs you", "queue", "the owner", HandlerOwner, "rung:owner:decision", "Waiting on your decision"},
 	"workflow-invalid":      {"needs you", "queue", "correct the named workflow file and run `tillr drain workflow check`", HandlerWhale, "rung:whale", "Workflow configuration has an error"},
 	"node-failed":           {"needs you", "lane", "inspect the named node and authorize a retry", HandlerWhale, "rung:whale", "A workflow step failed"},

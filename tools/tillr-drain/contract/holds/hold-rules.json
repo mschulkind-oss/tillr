@@ -987,7 +987,7 @@
     "reason": "report-missing",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "the run returns to its builder with a refusal naming the missing report",
+    "mover": "authorize a retry: `tillr drain retry --item \u003citem\u003e --run \u003cits latest finished run\u003e`; the builder's refusal names the missing report",
     "handler_kind": "worker",
     "handler_id": "seat:worker"
   },

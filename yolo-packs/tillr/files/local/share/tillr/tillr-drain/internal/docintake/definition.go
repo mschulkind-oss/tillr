@@ -26,7 +26,7 @@ const (
 	ReasonNodeAnswerUnread   = "node-answer-unread"
 	ReasonVantageUnavailable = "Vantage not answering"
 	ReasonNodeOutputMissing  = "node-output-missing"
-	ReasonReportMissing      = "report-missing"
+	ReasonReportMissing      = drainmodel.ReasonReportMissing
 	ReasonAwaitsRewrite      = "awaits-rewrite"
 	ReasonProseCriteriaCount = "prose-criteria-count"
 	ReasonIcebox             = "icebox"
