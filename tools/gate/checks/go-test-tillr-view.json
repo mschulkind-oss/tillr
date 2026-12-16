@@ -13,6 +13,7 @@
     "tools/gate/checks/go-test-tillr-view.json",
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
+    "tools/tillr-cli/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
     "tools/tillr-loop/",

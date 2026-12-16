@@ -1627,6 +1627,7 @@
   "github.com/mschulkind-oss/tillr-view": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-cli": [
+        "TestNotifyRelayColdStartsSerializeAcrossServers",
         "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
       ],
       "github.com/mschulkind-oss/tillr-drain": [

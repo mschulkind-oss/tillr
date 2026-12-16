@@ -729,12 +729,36 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 	}
 }
 
+// notifyRuntimeDir returns a short directory for a case's notify socket and
+// sets TILLR_NOTIFY_DIR to it. A Unix socket path holds at most 108 bytes on
+// Linux, so it nests under the inherited TILLR_NOTIFY_DIR when that is short,
+// else under os.TempDir() when that is short, else under /tmp.
+func notifyRuntimeDir(t *testing.T) string {
+	t.Helper()
+	base := os.Getenv("TILLR_NOTIFY_DIR")
+	if base == "" || len(base) > 40 {
+		base = os.TempDir()
+	}
+	if len(base) > 40 {
+		base = "/tmp"
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "tn-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TILLR_NOTIFY_DIR", dir)
+	return dir
+}
+
 // TestNotifyRelayColdStartsSerializeAcrossServers verifies cross-process callers share
 // one detached relay startup and all subscribe without blocking indefinitely.
 func TestNotifyRelayColdStartsSerializeAcrossServers(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	notifyDir := filepath.Join(t.TempDir(), "n")
-	t.Setenv("TILLR_NOTIFY_DIR", notifyDir)
+	notifyRuntimeDir(t)
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	counter := filepath.Join(t.TempDir(), "starts")
 	bin := sharedCliBinary.Path(t)
@@ -808,7 +832,7 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\'
 
 func TestNotifyRelayStartupFailureReapsChild(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("TILLR_NOTIFY_DIR", filepath.Join(t.TempDir(), "n"))
+	notifyRuntimeDir(t)
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
 	launcher := filepath.Join(t.TempDir(), "tillr-launcher")
 	// The stub leaves a background descendant behind; the group kill must reap it too.
