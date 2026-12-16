@@ -123,7 +123,9 @@ While `evaluateItemQuietState` reports `QuietActive == true`:
 | :--- | :--- | :--- | :--- |
 | `state == "in-queue"` and (`activeLease` or `now - lastActivityAt < FixStallAfter`) | `true` | `""` | Reminders and `reopenSettledOpenItem` paused; observations still counted. |
 | `state == "in-queue"` and `!activeLease` and `now - lastActivityAt >= FixStallAfter` | `false` | `"linked-item-stalled"` | Ends quiet immediately; emits one-shot `watch.alert.reopened` with item ID and idle duration. |
-| `state == "blocked"` | `false` | `"linked-item-blocked"` | Ends quiet immediately; emits one-shot `watch.alert.reopened` naming `item_id` and `waiting_on`. |
+| `state == "blocked"` and `waiting_on` JSON names waiter `design`, and (`activeLease` or `now - lastActivityAt < FixStallAfter`) | `true` | `""` | Quiet while the automated design seat works the item; reminders paused. |
+| `state == "blocked"` and `waiting_on` JSON names waiter `design`, and no active lease and `now - lastActivityAt >= FixStallAfter` | `false` | `"linked-item-stalled"` | Ends quiet; emits one-shot `watch.alert.reopened` with item ID and idle duration. |
+| `state == "blocked"` otherwise (waiter `owner`, empty, or non-JSON) | `false` | `"linked-item-blocked"` | Ends quiet immediately; emits one-shot `watch.alert.reopened` naming `item_id` and `waiting_on`. |
 | `state == "not-started"` and `now - item.UpdatedAt < UnqueuedGrace` | `false` | Preserves prior `quiet_wake_cause` | Grace period for `tillr item request --alert` before queueing; does not emit a wake. |
 | `state == "not-started"` and `now - item.UpdatedAt >= UnqueuedGrace` | `false` | `"linked-item-not-started"` | Ends quiet; wakes because the linked fix was never queued. |
 | `state == "closed"` | `false` | `"linked-item-closed"` | Ends quiet immediately; if firing, reopens as `open` / `uninvestigated` ([`D-AW15`](../tillr-watch-alert-workflow.md#D-AW15)). |

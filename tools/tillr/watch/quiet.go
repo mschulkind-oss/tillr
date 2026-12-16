@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -192,6 +193,24 @@ func evaluateItemQuietState(item QuietItem, activeLease bool, lastActivityAt tim
 		return dec
 
 	case "blocked":
+		if waitsOnDesignSeat(item.WaitingOn) {
+			recentActivity := !lastActivityAt.IsZero() && now.Sub(lastActivityAt) < cfg.FixStallAfter
+			if activeLease || recentActivity {
+				dec.QuietActive = true
+				dec.QuietReason = QuietReasonActiveFixItem
+				dec.WakeCause = ""
+				dec.NextWakeCause = ""
+				dec.ShouldEmitWake = false
+				return dec
+			}
+			if !lastActivityAt.IsZero() {
+				dec.IdleDuration = now.Sub(lastActivityAt)
+			}
+			dec.WakeCause = "linked-item-stalled"
+			dec.NextWakeCause = dec.WakeCause
+			dec.ShouldEmitWake = ep.QuietWakeCause == ""
+			return dec
+		}
 		dec.WakeCause = "linked-item-blocked"
 		dec.NextWakeCause = dec.WakeCause
 		dec.ShouldEmitWake = ep.QuietWakeCause == ""
@@ -236,6 +255,18 @@ func evaluateItemQuietState(item QuietItem, activeLease bool, lastActivityAt tim
 	default:
 		return dec
 	}
+}
+
+// waitsOnDesignSeat reports whether a blocked item's waiting_on JSON names the
+// automated design seat as its waiter. Empty or non-JSON values name no seat.
+func waitsOnDesignSeat(waitingOn string) bool {
+	var w struct {
+		Waiter string `json:"waiter"`
+	}
+	if err := json.Unmarshal([]byte(waitingOn), &w); err != nil {
+		return false
+	}
+	return w.Waiter == "design"
 }
 
 // governingFixItemID returns trackingItemID if non-empty, otherwise the newest

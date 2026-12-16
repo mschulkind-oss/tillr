@@ -48,6 +48,43 @@ func TestEvaluateItemQuietStateUnit(t *testing.T) {
 		}
 	})
 
+	t.Run("blocked on design seat stays quiet with active lease or recent activity", func(t *testing.T) {
+		waiting := `{"waiter":"design","reason":"open-questions"}`
+		item := QuietItem{ItemID: "item-1", Exists: true, State: "blocked", WaitingOn: waiting}
+		for _, tc := range []struct {
+			name       string
+			lease      bool
+			activityAt time.Time
+		}{
+			{"active lease", true, now.Add(-10 * time.Hour)},
+			{"recent activity", false, now.Add(-30 * time.Minute)},
+		} {
+			dec := evaluateItemQuietState(item, tc.lease, tc.activityAt, openEp, now, cfg)
+			if !dec.QuietActive || dec.QuietReason != QuietReasonActiveFixItem || dec.WakeCause != "" || dec.ShouldEmitWake {
+				t.Fatalf("%s: got %+v", tc.name, dec)
+			}
+		}
+	})
+
+	t.Run("blocked on design seat past fix_stall_after without lease wakes linked-item-stalled", func(t *testing.T) {
+		waiting := `{"waiter":"design","reason":"open-questions"}`
+		item := QuietItem{ItemID: "item-1", Exists: true, State: "blocked", WaitingOn: waiting}
+		dec := evaluateItemQuietState(item, false, now.Add(-2*time.Hour), openEp, now, cfg)
+		if dec.QuietActive || dec.WakeCause != "linked-item-stalled" || !dec.ShouldEmitWake || dec.NextWakeCause != "linked-item-stalled" {
+			t.Fatalf("got %+v", dec)
+		}
+	})
+
+	t.Run("blocked on owner, empty, or non-JSON waiter still wakes linked-item-blocked", func(t *testing.T) {
+		for _, waiting := range []string{`{"waiter":"owner","reason":"decision"}`, "", "owner-decision"} {
+			item := QuietItem{ItemID: "item-1", Exists: true, State: "blocked", WaitingOn: waiting}
+			dec := evaluateItemQuietState(item, true, now.Add(-30*time.Minute), openEp, now, cfg)
+			if dec.QuietActive || dec.WakeCause != "linked-item-blocked" || !dec.ShouldEmitWake {
+				t.Fatalf("waiting_on %q: got %+v", waiting, dec)
+			}
+		}
+	})
+
 	t.Run("not-started within unqueued_grace does not wake", func(t *testing.T) {
 		item := QuietItem{ItemID: "item-1", Exists: true, State: "not-started", UpdatedAt: now.Add(-5 * time.Minute)}
 		dec := evaluateItemQuietState(item, false, now.Add(-5*time.Minute), openEp, now, cfg)
