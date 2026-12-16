@@ -2,7 +2,7 @@
 title: "Live Drain Capacity and Allocation Changes"
 status: accepted
 stage: DECIDED
-next: "Build the remaining slices: express scaling, the lane lifecycle and graceful retirement, the pause option, concurrency caps, share epochs, settings reload, and the config read face."
+next: "Build the remaining slices: the cap-setting CLI face, Observatory scale and cap write controls, and the lanes lifecycle column."
 related:
   - ../reference/tillr-restart.md
   - ./tillr-vocabulary.md
@@ -12,17 +12,19 @@ related:
 
 # Live Drain Capacity and Allocation Changes
 
-**Status:** Partly built. Built: `tillr drain scale --lanes N`, the `ordinary_lanes` row of
-`drain_runtime_config`, the `drain.config-changed` event, `.tillr.toml` reload between passes
-(`refreshSettings` in [`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go)),
-and the startup lane-count line with fresh-start flag replacement (`Scale` and
-`refreshLaneCount` in [`live_scale.go`](../../tools/tillr-drain/drain/live_scale.go)). Not
-built: uniform `TILLR_DRAIN_<OPTION>` and `[drain] <option>` start defaults (`D-LD11`;
-`rg 'TILLR_DRAIN_LANES|TILLR_DRAIN_POLICY' tools -g '!*.md'` returns nothing), express
-scaling, concurrency caps, share epochs, and the `config` read face
-(`rg 'express_lanes|seat_share_epochs|backend_caps|seat_caps|work_caps|policy_path' tools config -g '!*.md'`
-returns nothing, and `scaleFace` in [`main.go`](../../tools/tillr-drain/main.go) takes no
-`--express`, `--pause` or `--wait`).
+**Status:** Partly built. Built: `tillr drain scale` (`--lanes`, `--express`, `--pause`, `--wait`),
+`ordinary_lanes`, `express_lanes`, `seat_profile`, `backend_caps`, `seat_caps`, `work_caps`,
+and `seat_share_epochs` in `drain_runtime_config`, `drain.config-changed` events,
+`.tillr.toml` reload between passes (`refreshSettings` in
+[`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go)), the startup
+lane-count line with fresh-start flag replacement (`Scale` and `refreshLaneCount` in
+[`live_scale.go`](../../tools/tillr-drain/drain/live_scale.go)), uniform
+`TILLR_DRAIN_<OPTION>` and `[drain] <option>` start defaults (`D-LD11`), `tillr drain
+profile` (`list`, `show`, `use`), and `tillr drain config` (`--json`, `--reset`).
+Not built: the cap-setting CLI face (`tillr drain alloc`), Observatory scale and cap write
+controls ([`OQ-LD4`](#OQ-LD4)), and the `lanes` `lifecycle` column (`active`, `draining`, `retired`).
+See [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) for the `seat_profile` key that
+replaced the sketched `policy_path` key.
 
 **Needs your ruling:** None. Eight designer's decisions (`D-LD4` to `D-LD11`) in
 [Section 7](#7-decision-ledger) may be overturned by the owner.
@@ -216,13 +218,15 @@ or a kind of work may hold).
 
 1. **Switching or editing the policy.**
    - Editing the active policy file reloads it on the next pass.
-   - `tillr drain policy set <path>` stores `policy_path` in `drain_runtime_config`, in place
-     of the file `PolicyStateFile` names; a start that finds that file migrates it once and
-     warns. `tillr drain policy show` prints the active path, its digest, and the resolved
-     seats, shares and caps.
-   - **Validation before activation.** `policy set` refuses an invalid policy synchronously.
-     A bad edit to the watched file leaves the previous valid policy in force and records a
-     `drain.policy-refused` event that the status faces show.
+   - `tillr drain profile use <name>` (or `use --file <path>`) stores `seat_profile` in
+     `drain_runtime_config`, taking the place of the sketched `policy_path` key and
+     `tillr drain policy set <path>` (`D-DSP4`). `tillr drain policy` prints the accepted
+     snapshot, and `tillr drain profile show` prints the active or named profile's seats,
+     shares, and caps.
+   - **Validation before activation.** `profile use` refuses an invalid or held profile
+     synchronously. A bad edit to the active profile leaves the previous valid policy in
+     force and records `refusal` on `PolicyState` (`tillr view status` appends
+     `[reload refused]` and `tillr view waiting` shows the `backend-policy` warning row).
 2. **In-flight runs and warm sessions.** A run never changes backend or model mid-run;
    routing applies at each new claim. A worker returned after its seat's route changed starts
    fresh on the new route (`workerSessionReason` in
@@ -287,7 +291,8 @@ CREATE TABLE IF NOT EXISTS drain_runtime_config (
 );
 ```
 
-Keys: `ordinary_lanes` and `express_lanes` (integers, zero or more), `policy_path`, and
+Keys: `ordinary_lanes` and `express_lanes` (integers, zero or more), `seat_profile` (profile
+name, ordered list, or `--file` path; replacing the sketched `policy_path`), and
 `backend_caps`, `seat_caps`, `work_caps` (maps of per-key overrides; a `null` value clears the
 baseline cap for that key on this checkout).
 
@@ -300,7 +305,7 @@ involved.
 
 | Priority | Source | When it wins |
 | :--- | :--- | :--- |
-| **1** | An explicit command-line option (`--lanes N` / `--max-agents N`, `--policy`, `--profile`, and the other standing start flags) on a fresh `tillr-drain loop` start (no `TILLR_RESTART_REQUEST` handoff in the environment, not `--check`) | On that start; for options backed by `drain_runtime_config` (`ordinary_lanes` today; `seat_profile` once built), it also replaces the saved target so later passes, unflagged starts and in-place restarts inherit it (`D-LD10`, `D-LD11`). |
+| **1** | An explicit command-line option (`--lanes N` / `--max-agents N`, `--policy`, `--profile`, and the other standing start flags) on a fresh `tillr-drain loop` start (no `TILLR_RESTART_REQUEST` handoff in the environment, not `--check`) | On that start; for options backed by `drain_runtime_config` (`ordinary_lanes` and `seat_profile`), it also replaces the saved target so later passes, unflagged starts and in-place restarts inherit it (`D-LD10`, `D-LD11`). |
 | **2** | `drain_runtime_config` (saved scale target / operator runtime override, a deliberate later act) | Across every pass boundary, across an in-place `exec` restart (`TILLR_RESTART_REQUEST` set) even when inherited `argv` holds an earlier `--lanes` or `--policy`, across keeper relaunches after a crash, and on any start that omits the CLI option. |
 | **3** | `.tillr.toml` ([`settings.go`](../../tools/tillr/settings/settings.go)), including shared `[drain] <snake_case>` keys (with path keys resolved relative to `<root>`) | For repository-shared settings neither a fresh-start CLI option nor `drain_runtime_config` sets; overrides `TILLR_DRAIN_*` (`D-LD11`). Legacy lane-count keys remain parsed for compatibility; do not commit machine-local targets here. |
 | **4** | `TILLR_DRAIN_<OPTION>` environment variable (`os.LookupEnv`) | Standing per-machine / jail defaults when none of priorities 1–3 sets the option; lane counts may use this machine-local source when no saved scale target exists; an invalid active value refuses startup with exit 2 naming the variable and value (`D-LD11`). |
@@ -326,7 +331,7 @@ $ tillr drain config
 ordinary_lanes   20        source: operator (via tillr drain scale)
                            status: 20 active, 0 draining
 express_lanes    2         source: operator (via tillr drain scale)
-policy_path      config/tillr/backend-policy.json (sha256: 9f3c1a2e…)
+seat_profile     copilot-gemini  source: operator (via tillr drain profile use)
 backend_caps     claude-designer=2 (2/2 active)
                            source: operator override
 seat_caps        (none)

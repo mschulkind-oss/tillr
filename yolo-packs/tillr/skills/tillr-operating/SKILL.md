@@ -284,7 +284,16 @@ its hold reason, mover, and landed-item costs. `tillr drain plan` reads a pass i
 and writes the resulting `drain.decision` records without mutating the store (answering `0`
 even when zero items are dispatchable; `tillr drain once` records and dispatches one pass).
 `tillr drain policy` and `tillr drain workflow` validate and print the effective backend
-policy and workflow definitions. `tillr drain method` (`list`, `record`, `promote`, and
+policy and workflow definitions. `tillr drain profile` (`list`, `show`, `use`) inspects
+and switches per-user seat profiles (`backend-policy.<name>.json` in `$TILLR_CONFIG_DIR`,
+`$XDG_CONFIG_HOME/tillr`, or `$HOME/.config/tillr`), and `tillr drain config` (`--json`,
+`--reset`) reads or clears live `drain_runtime_config` overrides (`ordinary_lanes`,
+`seat_profile`, and caps). When `config/tillr/seats.json` exists, it supplies the
+repository's canonical `read_only_seats` and `seat_purposes`. Startup resolves the active
+policy across seven rungs (CLI option > `seat_profile` in `drain_runtime_config` >
+`.tillr.toml` `[drain]` > `TILLR_DRAIN_*` > `<config-dir>/drain.json` > `sole-profile` >
+`<root>/config/tillr/backend-policy.json` when not marked `"example": true`), refusing
+`"example": true` or `hold` blocks on dispatching faces. `tillr drain method` (`list`, `record`, `promote`, and
 `retire`) inspects, records, promotes to `[working_methods] file`, and retires recorded
 working methods; `tillr view status` and Observatory surface `unshared_working_methods`
 alongside `candidate` and `suspect` counts. Flagless `[working_methods]` defaults

@@ -50,13 +50,17 @@ The faces, each of which prints its own flags with `--help`:
   cached body plus live delta a seat receives, and `context compact [<node_id>]` enqueues
   an explicit refresh. Each subcommand supports `--help`, and status/show/compact support
   `--json`.
-- `profile` reads the seat profiles in the per-user configuration directory and writes
-  nothing. Bare `profile` is `profile list`, which names the directory and which of
-  `$TILLR_CONFIG_DIR`, `$XDG_CONFIG_HOME` or `$HOME` chose it, validates every
-  `backend-policy.<name>.json` file in full, and marks each `active`, `ready`, `held` or
-  `invalid` beside its summary (malformed file names are listed as ignored). `profile show
-  [<name>]` prints the active profile, or the named one even when held, with its seat
-  routing, escalation ladders and quota settings; both take `--json`.
+- `profile` manages seat profiles in the per-user configuration directory. Bare `profile` is
+  `profile list`, which names the directory and which of `$TILLR_CONFIG_DIR`,
+  `$XDG_CONFIG_HOME` or `$HOME` chose it, validates every `backend-policy.<name>.json`
+  file in full, and marks each `active`, `ready`, `held` or `invalid` beside its summary
+  (malformed file names are listed as ignored). `profile show [<name>]` prints the active
+  profile, or the named one even when held, with its seat routing, escalation ladders and
+  quota settings; both `list` and `show` are read-only and take `--json`.
+  `profile use <name> [<name>...]` (or `profile use --file <path>`) validates the target
+  profile(s) or file (refusing held, example, or invalid targets with exit 2 without touching
+  the store), records `seat_profile` in `drain_runtime_config` in `.tillr/state.db` with a
+  `drain.config-changed` event, and switches a running loop at the next pass boundary.
 - `retry`, `clear-fault`, `acquit`, `answer-condition`, `examine` and `set-aside` are the operator's acts on a
   held item. `answer-condition` records one clearing fact for a named outside condition and releases every item waiting on it in one transaction. `split` files a design seat's division of a request into parts.
 - `method` manages recorded working methods (`method list`, `method record`,
@@ -323,9 +327,11 @@ desks still start, bounded only by `comments.max_running`.
 Each seat names one backend unless it gives explicit shares to every backend it lists. An
 unshared multi-backend list is refused with the seat's name. The keys `preference`,
 `max_failovers` and `red_cap` are accepted and ignored
-(`TestLegacyPreferenceAndFailoverBudgetAreIgnored`). `read_only_seats` and `seat_purposes`
-reference seats already mapped in `seats`; workflow loading refuses an `access: write` node
-on a read-only seat with `workflow-read-only-seat-writes`.
+(`TestLegacyPreferenceAndFailoverBudgetAreIgnored`). `read_only_seats` and `seat_purposes` come from `<root>/config/tillr/seats.json` when that
+catalog exists (ignoring any inline blocks in the policy file, requiring every catalog seat
+to be mapped in `seats`, and marking any extra mapped seat as unused); without
+`config/tillr/seats.json`, the policy carries both blocks inline. Workflow loading refuses an
+`access: write` node on a read-only seat with `workflow-read-only-seat-writes`.
 
 At the start of each pass `loop` reads its `--policy` file and compares its SHA-256 with the
 previous reading. The startup checks must pass before the new content becomes the policy in
@@ -350,11 +356,13 @@ passing them on every start or restart command.
 ### Order of precedence (highest first)
 
 1. **Command-line option** (`option`) on a fresh start (`--policy`, `--profile`, `--profiles`,
-   `--lanes`, `--max-agents`, and the rest). On a fresh start, `--lanes` / `--max-agents` also updates
-   the saved scale target in `drain_runtime_config`.
-2. **Saved scale target** (`saved scale target`) in `.tillr/state.db` (`drain_runtime_config`,
-   set by `tillr drain scale`). On an in-place `exec` restart (`TILLR_RESTART_REQUEST` set),
-   the saved target outranks the inherited boot flags.
+   `--lanes`, `--max-agents`, and the rest). On a fresh start, `--lanes` / `--max-agents` also
+   updates `ordinary_lanes` and `--policy` / `--profile` / `--profiles` updates `seat_profile`
+   in `drain_runtime_config`.
+2. **Saved runtime target** (`saved scale target` / `operator` `seat_profile`) in `.tillr/state.db`
+   (`drain_runtime_config`, set by `tillr drain scale` and `tillr drain profile use`). On an
+   in-place `exec` restart (`TILLR_RESTART_REQUEST` set), the saved target outranks the
+   inherited boot flags.
 3. **Repository `.tillr.toml`** (`.tillr.toml`), for shared settings under `[drain] <snake_case>`
    (plus existing aliases `[brief] template`, `[worktrees] max_count`, and
    `[worktrees] disk_budget_bytes`). Ordinary and express lane counts describe one machine;
@@ -374,13 +382,20 @@ exit 2. When a higher rung sets an option, lower rungs for that option are not c
 `TILLR_DRAIN_<OPTION>` variable or `.tillr.toml` key with a value the option would refuse stops
 the start with exit 2 and names the source and the value; it is never skipped.
 
-For the policy, two per-user rungs sit between the environment and
-`<root>/config/tillr/backend-policy.json`. `<config-dir>/drain.json` (`user-default`) holds
-`{"profile": "<name>"}` or `{"profiles": ["<name>", ...]}`; a malformed file or a missing, held or
-example target stops the start with exit 2, and an absent file skips the rung. When it names
-nothing, the one valid, non-held, non-example `backend-policy.<name>.json` in `<config-dir>`
-(`sole-profile`) is taken; zero or two or more such files skip the rung. Both rungs only read
-`<config-dir>`. A start prints one stderr line naming the policy file, the rung that chose it, and
+For the policy, `loop` resolves a seven-rung lookup order:
+
+1. Command-line option (`--policy`, `--profiles`, `--profile`).
+2. Stored `seat_profile` in `drain_runtime_config`.
+3. Repository `.tillr.toml` (`[drain] policy`, `profiles`, `profile`).
+4. `TILLR_DRAIN_*` environment variables (`TILLR_DRAIN_POLICY`, `TILLR_DRAIN_PROFILES`, `TILLR_DRAIN_PROFILE`).
+5. `<config-dir>/drain.json` (`user-default`), holding `{"profile": "<name>"}` or
+   `{"profiles": ["<name>", ...]}`; a malformed file or a missing, held or example target
+   stops the start with exit 2, and an absent file skips the rung.
+6. The sole valid, non-held, non-example `backend-policy.<name>.json` in `<config-dir>`
+   (`sole-profile`); zero or two or more such files skip the rung.
+7. `<root>/config/tillr/backend-policy.json`.
+
+Both per-user rungs (5 and 6) only read `<config-dir>`. A start prints one stderr line naming the policy file, the rung that chose it, and
 the rungs above it that named nothing (`--check` prints it too). With no usable policy, or when an
 active rung fails, the start exits 2 and lists every rung with what it found.
 

@@ -53,12 +53,12 @@ $ just done               # the full local gate (run outside lanes)
 
 ## Running the loop
 
-A **backend policy** is a JSON file that maps each **seat** (the role a run plays, such as `build`, `design`, `plan`, `review`, or `verify`) to an adapter program and model. Without `--policy`, the loop reads [`config/tillr/backend-policy.json`](config/tillr/backend-policy.json), which uses placeholder model names so no run starts on it as shipped. Copy it outside the repository, insert models your credentials can reach, and pass your copy with `--policy`:
+A **backend policy** is a JSON file that maps each **seat** (declared in [`config/tillr/seats.json`](config/tillr/seats.json), such as `build`, `design`, `plan`, `review`, or `verify`) to an adapter program and model. [`config/tillr/backend-policy.json`](config/tillr/backend-policy.json) is marked `"example": true` with placeholder model names, so the loop refuses to dispatch on it as shipped. Copy it into `~/.config/tillr/backend-policy.<name>.json`, remove `"example": true`, put in models your credentials can reach, and run with `--profile <name>` (or omit `--profile` when it is the only ready profile in `~/.config/tillr/`, and use `tillr drain profile` to list, show, and switch profiles):
 
 ```console
 $ export PATH="$YOLO_DURABLE_DIR/bin:$PATH"   # where `just tillr-build` writes binaries
 $ tillr store init --store .tillr/state.db
-$ just tillr-keep -- --policy ~/.config/tillr/my-policy.json --lanes 1
+$ just tillr-keep -- --profile <name> --lanes 1
 ```
 
 Use `tillr drain probe-backend` to verify a backend before the loop depends on it. The `pi` adapter also requires a `pi` binary that lists `parked-tool-calls` in `pi --features`; see [the pi backend README](tools/tillr-run/backends/pi/README.md#required-pi-features) and the [user guide](docs/guide.md) for setup details.

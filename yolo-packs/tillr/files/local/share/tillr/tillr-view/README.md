@@ -268,6 +268,15 @@ start time. Counts compare `refs/tillr/green` (proven) and the configured landin
 An unreadable count is null, not zero. `status --text` and the observatory header
 pill label both counts when a push is held or unpublished commits remain.
 
+Store-backed `status` and `/api/v1/snapshot` also include the active seat profile
+(`profile`, `profiles`, `profile_index`, `source`, `summary`, and `refusal`) from the
+loop's policy snapshot: `status --text` prints `profile: <name>` (or `profile: custom
+(<path>)` for a path-selected `--policy` file) and appends `[reload refused]` when a live
+reload failed, while the observatory header pill shows the active profile and its `summary`
+and the `backend-policy` waiting row names the active profile on reload refusal. Seats come
+from `config/tillr/seats.json` when present; operators inspect and switch profiles with
+`tillr drain profile` (`list`, `show`, `use`) and `tillr drain config` (`--json`, `--reset`).
+
 ### What the waiting face names
 
 For agent reviews, the waiting face recognizes `judge-unreadable`, `eval-failed`,
