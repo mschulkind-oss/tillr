@@ -66,7 +66,6 @@ func TestWatchCLISettleExternalFix(t *testing.T) {
 	if c, _, e := invoke("seen", "--through", "3"); c != 0 {
 		t.Fatalf("seen: %d %s", c, e)
 	}
-	time.Sleep(5 * time.Millisecond)
 	_, before, _ := invoke("wait", "--rules", rulesDir, "--no-shipped-rules", "--timeout", "2s", "--unsettled-remind-after", "1ms")
 	if !strings.Contains(before, "UNSETTLED [alert "+alertID) {
 		t.Fatalf("control: investigated alert does not remind:\n%s", before)
@@ -182,7 +181,6 @@ func TestWatchCLISettleNoChange(t *testing.T) {
 	if c, _, e := invoke("seen", "--through", "3"); c != 0 {
 		t.Fatalf("seen: %d %s", c, e)
 	}
-	time.Sleep(5 * time.Millisecond)
 	_, waitOut, _ := invoke("wait", "--rules", rulesDir, "--no-shipped-rules", "--timeout", "2s", "--unsettled-remind-after", "1ms")
 	if strings.Contains(waitOut, "UNSETTLED [alert "+alertID) {
 		t.Fatalf("settled no-change alert still reminds:\n%s", waitOut)
