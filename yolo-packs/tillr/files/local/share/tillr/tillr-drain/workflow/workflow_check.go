@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 // WorkflowRules lists the loader's refusal names; the command prints them in help.
@@ -685,6 +686,42 @@ func RequiredWorkflowNodes(w *Workflow) []string {
 	return ids
 }
 
+func workflowIRSize(w *workflowir.Workflow) (nodes, depth, fanout int) {
+	incoming := map[string][]string{}
+	outgoing := map[string]map[string]bool{}
+	for _, edge := range w.Edges {
+		incoming[edge.To] = append(incoming[edge.To], edge.From)
+		if outgoing[edge.From] == nil {
+			outgoing[edge.From] = map[string]bool{}
+		}
+		outgoing[edge.From][edge.To] = true
+		if len(outgoing[edge.From]) > fanout {
+			fanout = len(outgoing[edge.From])
+		}
+	}
+	levels := map[string]int{}
+	var level func(string) int
+	level = func(id string) int {
+		if levels[id] != 0 {
+			return levels[id]
+		}
+		value := 1
+		for _, from := range incoming[id] {
+			if candidate := level(from) + 1; candidate > value {
+				value = candidate
+			}
+		}
+		levels[id] = value
+		return value
+	}
+	for _, stage := range w.Stages {
+		if candidate := level(stage.ID); candidate > depth {
+			depth = candidate
+		}
+	}
+	return len(w.Stages), depth, fanout
+}
+
 // WorkflowSize counts executable nodes, longest dependency path (in nodes), and
 // greatest number of outgoing edges at any node. Expansion has already finished.
 func WorkflowSize(w *Workflow) (nodes, depth, fanout int) {
@@ -749,23 +786,41 @@ func CheckWorkflows(root, target string, out io.Writer) bool {
 	}
 	paths := []string{target}
 	if info.IsDir() {
+		entries, readErr := os.ReadDir(target)
+		if readErr != nil {
+			fmt.Fprintf(out, "%s stage=graph workflow-file: %v\n", target, readErr)
+			return false
+		}
 		paths = nil
-		err = filepath.WalkDir(target, func(p string, entry os.DirEntry, err error) error {
-			if err != nil {
-				return err
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
 			}
-			if !entry.IsDir() && strings.HasSuffix(p, ".json") {
-				paths = append(paths, p)
+			ext := filepath.Ext(entry.Name())
+			if ext == ".json" || ext == ".toml" {
+				paths = append(paths, filepath.Join(target, entry.Name()))
 			}
-			return nil
-		})
-		if err != nil {
-			fmt.Fprintf(out, "%s stage=graph workflow-file: %v\n", target, err)
+		}
+		if len(paths) == 0 {
+			fmt.Fprintf(out, "%s stage=graph workflow-file: directory contains no .json or .toml workflow files\n", target)
 			return false
 		}
 	}
 	ok := true
 	for _, p := range paths {
+		if filepath.Ext(p) == ".toml" {
+			w, err := workflowir.CompileFile(p, workflowir.CompileOptions{})
+			if err != nil {
+				ok = false
+				for _, line := range strings.Split(err.Error(), "\n") {
+					writeWorkflowFinding(out, p, line)
+				}
+				continue
+			}
+			nodes, depth, fanout := workflowIRSize(w)
+			fmt.Fprintf(out, "%s nodes=%d depth=%d fan-out=%d expansion-depth=0\n", p, nodes, depth, fanout)
+			continue
+		}
 		cases, err := WorkflowCheckArguments(root, p)
 		if err != nil {
 			ok = false

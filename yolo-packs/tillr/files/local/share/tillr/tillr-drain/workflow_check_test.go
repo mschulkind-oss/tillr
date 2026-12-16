@@ -46,6 +46,71 @@ func TestWorkflowCheckCommand(t *testing.T) {
 	}
 }
 
+func TestWorkflowCheckDirectory(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Clean(filepath.Join(wd, "..", "..")), "config", "tillr", "charters", "git-lean", "workflows")
+	code, out := invoke(t, "workflow", "check", dir)
+	if code != 0 {
+		t.Fatalf("code=%d %s", code, out)
+	}
+	first := filepath.Join(dir, "single-worker@v1.json")
+	second := filepath.Join(dir, "work-then-judge@v1.json")
+	text := string(out)
+	firstAt, secondAt := strings.Index(text, first), strings.Index(text, second)
+	if firstAt < 0 || secondAt < 0 || firstAt >= secondAt {
+		t.Fatalf("workflow summaries are not in sorted file order:\n%s", text)
+	}
+	if strings.Count(text, " nodes=") != 2 {
+		t.Fatalf("expected one summary per workflow file:\n%s", text)
+	}
+}
+
+func TestWorkflowCheckDirectoryTOML(t *testing.T) {
+	dir := scratch(t, "workflow-check-toml")
+	path := filepath.Join(dir, "review@v1.toml")
+	workflow := `workflow = "review"
+version = 1
+
+[[steps]]
+id = "review"
+kind = "agent"
+seat = "review"
+access = "read_only"
+`
+	if err := os.WriteFile(path, []byte(workflow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := invoke(t, "workflow", "check", dir)
+	if code != 0 || !strings.Contains(string(out), path+" nodes=1 depth=1 fan-out=0 expansion-depth=0") {
+		t.Fatalf("code=%d %s", code, out)
+	}
+}
+
+func TestWorkflowCheckDirectoryErrors(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		dir := scratch(t, "workflow-check-empty")
+		code, out := invoke(t, "workflow", "check", dir)
+		if code != 2 || !strings.Contains(string(out), dir) || !strings.Contains(string(out), "no .json or .toml workflow files") {
+			t.Fatalf("code=%d %s", code, out)
+		}
+	})
+
+	t.Run("malformed workflow", func(t *testing.T) {
+		dir := scratch(t, "workflow-check-malformed")
+		path := filepath.Join(dir, "broken@v1.json")
+		if err := os.WriteFile(path, []byte(`{"name":`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out := invoke(t, "workflow", "check", dir)
+		if code == 0 || !strings.Contains(string(out), path) || !strings.Contains(string(out), "workflow-json") {
+			t.Fatalf("code=%d %s", code, out)
+		}
+	})
+}
+
 func TestWorkflowCheckFindsCommandRegistryOutsideGitRepo(t *testing.T) {
 	parent := scratch(t, "workflow-check-nongit")
 	t.Setenv("GIT_CEILING_DIRECTORIES", parent)

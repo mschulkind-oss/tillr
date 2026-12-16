@@ -12,13 +12,13 @@ import (
 
 func workflowFace(args []string) int {
 	help := func() {
-		fmt.Printf("Usage: tillr drain workflow check <file-or-directory>\nReports executable nodes, depth (longest dependency path in nodes), and fan-out (most direct successors).\nRules: %s\n", drain.WorkflowRules)
+		fmt.Printf("Usage: tillr drain workflow check <path>...\nReports executable nodes, depth (longest dependency path in nodes), and fan-out (most direct successors).\nRules: %s\n", drain.WorkflowRules)
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		help()
 		return 0
 	}
-	if len(args) != 2 || args[0] != "check" {
+	if len(args) < 2 || args[0] != "check" {
 		help()
 		return 2
 	}
@@ -26,20 +26,51 @@ func workflowFace(args []string) int {
 		help()
 		return 0
 	}
-	target, err := filepath.Abs(args[1])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	var targets []string
+	for _, arg := range args[1:] {
+		target, err := filepath.Abs(arg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		info, statErr := os.Stat(target)
+		if statErr != nil || !info.IsDir() {
+			targets = append(targets, target)
+			continue
+		}
+		files, err := os.ReadDir(target)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s stage=graph workflow-file: %v\n", target, err)
+			return 1
+		}
+		found := 0
+		for _, file := range files {
+			if file.IsDir() {
+				continue
+			}
+			ext := filepath.Ext(file.Name())
+			if ext == ".json" || ext == ".toml" {
+				targets = append(targets, filepath.Join(target, file.Name()))
+				found++
+			}
+		}
+		if found == 0 {
+			fmt.Fprintf(os.Stderr, "%s stage=graph workflow-file: directory contains no .json or .toml workflow files\n", target)
+			return 2
+		}
 	}
-	// Find the target's root, not the process cwd (the gate runs the binary
-	// from its module). Non-Git roots resolve by walking up to the nearest
-	// command registry or tillr layout before falling back to Git or the file's directory.
-	directory := filepath.Dir(target)
-	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		directory = target
+
+	ok := true
+	for _, target := range targets {
+		// Find the target's root, not the process cwd (the gate runs the binary
+		// from its module). Non-Git roots resolve by walking up to the nearest
+		// command registry or tillr layout before falling back to Git or the file's directory.
+		root := workflowRoot(filepath.Dir(target))
+		if !drain.CheckWorkflows(root, target, os.Stdout) {
+			ok = false
+		}
 	}
-	root := workflowRoot(directory)
-	if drain.CheckWorkflows(root, target, os.Stdout) {
+	if ok {
 		return 0
 	}
 	return 1
