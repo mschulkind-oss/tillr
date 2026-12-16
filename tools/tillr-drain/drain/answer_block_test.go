@@ -612,3 +612,203 @@ func TestHoldExaminationFailureMapsAnswerDefinitionErrorToDefinitionSyncFailed(t
 		t.Fatalf("held = (%v, %+v), want ReasonDefinitionSyncFailed", held, fault)
 	}
 }
+
+// A judge's defective verdict on one criterion of a two-criterion item routes the item to the
+// design seat (routeDefectiveToDesign). The landed answer amends the defective criterion, and
+// its sync applies the amended block without definition-frozen, withdrawing the verdicts first.
+func TestALandedAnswerToADefectiveVerdictSyncsWithoutDefinitionFrozen(t *testing.T) {
+	f, l, _, _ := designAnswerFixture(t)
+	ctx := context.Background()
+	doc := "# Doc\n\n### Build item a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** the first criterion\n- **c2:** the second criterion\n"
+	syncBriefs(t, f, doc)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'done' WHERE item_id = 'item-a' AND criterion_id = 'c1'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'defective' WHERE item_id = 'item-a' AND criterion_id = 'c2'`); err != nil {
+			return err
+		}
+		if _, err := item.Close(ctx, tx, "item-a", "defective: c2: the second criterion is wrong", "judge", l.cfg.Now()); err != nil {
+			return err
+		}
+		return routeDefectiveToDesign(ctx, tx, Candidate{ItemID: "item-a", Judge: &JudgeReceipt{Request: run.Request{RunID: "run-item-a-a3"}}},
+			item.JudgeEntry{CriterionID: "c2", Reason: "the second criterion is wrong"}, item.JudgeOptions{Actor: "judge", At: l.cfg.Now()})
+	})
+	head := commitBriefs(t, f, strings.Replace(doc, "the second criterion", "the revised second criterion", 1))
+	answer := landedAnswer(t, head, "item-a")
+	answer.BlockConflict.BlockedCriteria = []string{"c2"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := item.RecordConflict(tx, *answer.BlockConflict, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := recordFixtureLanding(tx, "item-a", answer.RunID, head, 50); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationDoneKind, answer.RunID, struct{}{}, l.cfg.Now().UTC())
+	})
+	if err := l.answerBlock(ctx, answer); err != nil {
+		t.Fatal(err)
+	}
+	if fault, held := faultOf(t, f, "item-a"); held {
+		t.Fatalf("the landed answer to a defective verdict was held: %+v", fault)
+	}
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "answered" || c.AnswerHead != head {
+		t.Fatalf("the conflict was not answered: %+v", c)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var text string
+		var standing int
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = 'item-a' AND criterion_id = 'c2'`).Scan(&text); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM item_criteria WHERE item_id = 'item-a' AND state != ''`).Scan(&standing); err != nil {
+			return err
+		}
+		if !strings.Contains(text, "revised second criterion") || standing != 0 {
+			t.Errorf("criterion c2 text %q with %d verdicts standing; want the amended text and none standing", text, standing)
+		}
+		return nil
+	})
+}
+
+// An item held definition-sync-failed by a landed defective-verdict answer recovers at the next
+// document sync: the pre-sync pass withdraws its defective verdicts, the amended block then syncs
+// with no frozen definition, and the hold clears with the conflict answered.
+func TestAHeldDefectiveVerdictAnswerRecoversAtTheNextDocumentSync(t *testing.T) {
+	f, l, _, _ := designAnswerFixture(t)
+	ctx := context.Background()
+	doc := "# Doc\n\n### Build item a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** the first criterion\n- **c2:** the second criterion\n"
+	syncBriefs(t, f, doc)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'done' WHERE item_id = 'item-a' AND criterion_id = 'c1'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'defective' WHERE item_id = 'item-a' AND criterion_id = 'c2'`); err != nil {
+			return err
+		}
+		if _, err := item.Close(ctx, tx, "item-a", "defective: c2: the second criterion is wrong", "judge", l.cfg.Now()); err != nil {
+			return err
+		}
+		return routeDefectiveToDesign(ctx, tx, Candidate{ItemID: "item-a", Judge: &JudgeReceipt{Request: run.Request{RunID: "run-item-a-a3"}}},
+			item.JudgeEntry{CriterionID: "c2", Reason: "the second criterion is wrong"}, item.JudgeOptions{Actor: "judge", At: l.cfg.Now()})
+	})
+	head := commitBriefs(t, f, strings.Replace(doc, "the second criterion", "the revised second criterion", 1))
+	answer := landedAnswer(t, head, "item-a")
+	answer.BlockConflict.BlockedCriteria = []string{"c2"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := item.RecordConflict(tx, *answer.BlockConflict, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := recordFixtureLanding(tx, "item-a", answer.RunID, head, 50); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationDoneKind, answer.RunID, struct{}{}, l.cfg.Now().UTC())
+	})
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a"}, ReasonDefinitionSyncFailed, "the frozen defective verdict"); err != nil {
+		t.Fatal(err)
+	}
+	if fault, held := faultOf(t, f, "item-a"); !held || fault.Reason != ReasonDefinitionSyncFailed {
+		t.Fatalf("the answer was not held: %+v", fault)
+	}
+	if err := l.withdrawAnsweredDefectiveVerdicts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Once withdrawn, the pass finds nothing left to withdraw, so repeat passes stay read-only.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		held, err := landedDefectiveAnswers(r)
+		if err != nil || len(held) != 0 {
+			t.Errorf("landedDefectiveAnswers after withdrawal = %v, %v; want none", held, err)
+		}
+		return err
+	})
+	// The next document sync finds no defective verdict standing, so the amended block applies.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Partial: true, Documents: []item.SyncDocument{{Path: "briefs/item-a.md", Content: []byte(strings.Replace(doc, "the second criterion", "the revised second criterion", 1))}}, At: l.cfg.Now().UTC()})
+		if err != nil {
+			return err
+		}
+		if len(report.Frozen) != 0 || len(report.Findings) != 0 {
+			t.Errorf("the amended block was frozen or found: frozen=%v findings=%v", report.Frozen, report.Findings)
+		}
+		return nil
+	})
+	if err := l.settleDefinitionHolds(ctx, SyncOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	if fault, held := faultOf(t, f, "item-a"); held {
+		t.Fatalf("the held answer's hold stands: %+v", fault)
+	}
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "answered" || c.AnswerHead != head {
+		t.Fatalf("the held answer was not recorded: %+v", c)
+	}
+}
+
+// A landed conflict answer on a companion *-plan.md task whose criterion carries a defective
+// verdict (routeDefectiveToDesign) amends that criterion. The answer withdraws the defective
+// verdict before it syncs, so the amended task applies without definition-frozen.
+func TestALandedDefectiveVerdictAnswerOnACompanionPlanTaskSyncsWithoutDefinitionFrozen(t *testing.T) {
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"config":{"stages":{"DESIGN":"open","DECIDED":"ready"}},"documents":[{"path":"docs/design/foo.md","stage":"DESIGN","status":"in-review","questions":[]},{"path":"docs/design/foo-plan.md","stage":"DECIDED","status":"accepted","questions":[]}]}}'`}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **After:** none\n- **Waits on questions:** none\n- **Criteria:**\n  - **c1:** the defective criterion\n")
+	runGit(t, f.root, "add", "docs/design/foo.md", "docs/design/foo-plan.md")
+	runGit(t, f.root, "commit", "-qm", "land companion plan defective answer")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	c := item.Conflict{
+		ConflictID:      "conflict-run-item-foo-t1-a3",
+		ItemID:          "item-foo-t1",
+		RunID:           "run-item-foo-t1-a2",
+		Text:            "a defective verdict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     "run-item-foo-t1-a3",
+		BodyRef:         "docs/design/foo-plan.md#task-t1-build-it",
+		BlockedCriteria: []string{"c1"},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "docs/design/foo.md", "item-foo-t1"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'defective' WHERE item_id = 'item-foo-t1' AND criterion_id = 'c1'`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	if err := l.answerBlock(ctx, Candidate{
+		ItemID:        "item-foo-t1",
+		RunID:         c.DesignRunID,
+		LaneID:        "lane-1",
+		BaseSHA:       head,
+		HeadSHA:       head,
+		BlockConflict: &c,
+	}); err != nil {
+		t.Fatalf("companion plan defective-verdict answer failed: %v", err)
+	}
+	if fault, held := faultOf(t, f, "item-foo-t1"); held {
+		t.Fatalf("the landed answer to a defective verdict was held: %+v", fault)
+	}
+	if got, _ := conflictOf(t, f, "item-foo-t1"); got.Status != "answered" || got.AnswerHead != head {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var text string
+		var standing int
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = 'item-foo-t1' AND criterion_id = 'c1'`).Scan(&text); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM item_criteria WHERE item_id = 'item-foo-t1' AND state != ''`).Scan(&standing); err != nil {
+			return err
+		}
+		if text != "the defective criterion" || standing != 0 {
+			t.Errorf("criterion c1 = %q with %d verdicts standing; want the amended text and none standing", text, standing)
+		}
+		return nil
+	})
+}

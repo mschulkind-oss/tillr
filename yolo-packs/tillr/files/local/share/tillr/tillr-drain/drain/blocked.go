@@ -1202,6 +1202,13 @@ func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflic
 }
 
 func (l *Loop) syncAnswerBlockReport(ctx context.Context, tx *store.Tx, c item.Conflict, blockID, file, raw string) (item.SyncReport, error) {
+	// A defective verdict routed this item to the design seat (routeDefectiveToDesign), and the
+	// answer that amends its criterion lands while that verdict stands. Withdraw the defective
+	// verdicts in this transaction first, so sync does not refuse the answer as definition-frozen.
+	// A rolled-back preview or a failed sync discards the withdrawal with the rest.
+	if _, err := withdrawDefectiveVerdicts(ctx, tx, l.cfg.Now().UTC(), c.ItemID, blockID); err != nil {
+		return item.SyncReport{}, err
+	}
 	docs := []item.SyncDocument{{Path: file, Content: []byte(raw)}}
 	if parent := item.CompanionParentPath(file); parent != "" && l.cfg.Root != "" {
 		if parentRaw, err := os.ReadFile(filepath.Join(l.cfg.Root, filepath.FromSlash(parent))); err == nil {

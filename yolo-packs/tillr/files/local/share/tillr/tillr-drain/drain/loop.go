@@ -1841,6 +1841,10 @@ func (l *Loop) syncDocuments(ctx context.Context, result *LoopResult) error {
 	if err := l.withdrawRevertedVerdicts(ctx); err != nil {
 		return err
 	}
+	// A landed defective-verdict answer would be frozen by its item's defective state.
+	if err := l.withdrawAnsweredDefectiveVerdicts(ctx); err != nil {
+		return err
+	}
 	outcome, err := l.cfg.Steps.Sync(ctx)
 	if err != nil {
 		if l.cfg.Root != "" {
