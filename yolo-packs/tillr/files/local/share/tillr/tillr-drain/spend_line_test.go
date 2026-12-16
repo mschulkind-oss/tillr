@@ -81,17 +81,26 @@ func loopFaceOutcome(t *testing.T, args []string) (int, string) {
 	}
 	saved := os.Stderr
 	os.Stderr = w
+	type readResult struct {
+		body []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		body, readErr := io.ReadAll(r)
+		done <- readResult{body: body, err: readErr}
+	}()
 	code := loopFace(args)
 	os.Stderr = saved
 	if err := w.Close(); err != nil {
 		t.Fatalf("closing the captured stderr failed: %v", err)
 	}
-	body, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("reading the captured stderr failed: %v", err)
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("reading the captured stderr failed: %v", res.err)
 	}
 	if err := r.Close(); err != nil {
 		t.Fatalf("closing the read end failed: %v", err)
 	}
-	return code, string(body)
+	return code, string(res.body)
 }

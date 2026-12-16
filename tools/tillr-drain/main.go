@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -38,6 +39,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-drain/keep"
@@ -1369,6 +1371,7 @@ func loopFace(args []string) int {
 	questionsIndex := fs.String("questions-index", "", "saved Vantage index JSON for the advisory start view (default <store>.questions-index.json on landing loops)")
 	toolName := fs.String("tool", "", "the [tools.<name>] profile from .tillr.toml whose roadmaps, design_dirs and owns the drain uses; an unknown name refuses startup")
 	scopeLockDirFlag := fs.String("scope-lock-dir", "", "the directory of cooperative [scope] owns leases (default <git-common-dir>/tillr-scope-locks)")
+	dispatchScopeFlag := fs.String("dispatch-scope", "", "initial dispatch scope to persist before the first pass: all, requests, interrupt, none, only:<id,...>, or sources:<door,...> (empty keeps the store's existing scope; fresh stores default to all)")
 	if err := parseFlags(fs, args); err != nil {
 		if err.Error() == "flag provided but not defined: -stay" {
 			return fail(drain.Usagef("--stay was removed: the loop is a daemon by default; use --exit-when-drained to exit instead of waiting"))
@@ -1433,6 +1436,15 @@ func loopFace(args []string) int {
 	var startOpts []drain.StartOption
 	recordOpt := func(name, val, src, detail string) {
 		startOpts = append(startOpts, drain.StartOption{Name: name, Value: val, Source: src, Detail: detail})
+	}
+	var parsedDispatchScope *loopDispatchScopeSpec
+	if explicitSteps["dispatch-scope"] || strings.TrimSpace(*dispatchScopeFlag) != "" {
+		spec, parseErr := parseLoopDispatchScopeSpec(*dispatchScopeFlag)
+		if parseErr != nil {
+			return failStartup(drain.Usagef("--dispatch-scope: %v", parseErr))
+		}
+		parsedDispatchScope = &spec
+		recordOpt("dispatch-scope", strings.TrimSpace(*dispatchScopeFlag), "option", "--dispatch-scope")
 	}
 
 	exitWhenDrainedVal, exitWhenDrainedSrc, exitWhenDrainedDetail, err := resolveBoolOption(
@@ -2037,6 +2049,11 @@ func loopFace(args []string) int {
 		}
 		return record.ExitOK
 	}
+	if parsedDispatchScope != nil {
+		if err := applyLoopDispatchScope(context.Background(), *path, *parsedDispatchScope, at()); err != nil {
+			return failStartup(err)
+		}
+	}
 	// Signals stop supervision only. Detached run faces retain their own lifetime;
 	// the explicit stop --end-runs request is the only drain path that ends them.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -2552,4 +2569,130 @@ func splitCommaList(raw string) []string {
 		}
 	}
 	return out
+}
+
+type loopDispatchScopeSpec struct {
+	clearAll   bool
+	sources    []string
+	setOnlyIDs bool
+	onlyIDs    []string
+	rules      *runtimeconfig.DispatchScopeRulesConfig
+	resetRules bool
+}
+
+func parseLoopDispatchScopeSpec(raw string) (loopDispatchScopeSpec, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return loopDispatchScopeSpec{}, fmt.Errorf("empty spec (expected all, requests, interrupt, none, only:<id,...>, or sources:<door,...>)")
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "all":
+		return loopDispatchScopeSpec{clearAll: true}, nil
+	case "requests":
+		return loopDispatchScopeSpec{
+			sources:    append([]string(nil), runtimeconfig.RequestIntakeSources...),
+			resetRules: true,
+		}, nil
+	case "interrupt":
+		return loopDispatchScopeSpec{
+			sources:    append([]string(nil), runtimeconfig.InterruptIntakeSources...),
+			resetRules: true,
+		}, nil
+	case "none":
+		fl := false
+		return loopDispatchScopeSpec{
+			sources: []string{},
+			rules: &runtimeconfig.DispatchScopeRulesConfig{
+				SafetyRepairs: &fl,
+				UpstreamDeps:  &fl,
+				SplitChildren: &fl,
+				Followups:     &fl,
+			},
+		}, nil
+	}
+	if strings.HasPrefix(lower, "only:") {
+		ids := splitCommaList(trimmed[len("only:"):])
+		if len(ids) == 0 {
+			return loopDispatchScopeSpec{}, fmt.Errorf("only:<id,...> requires at least one item or alert triage ID")
+		}
+		fl := false
+		return loopDispatchScopeSpec{
+			sources:    []string{},
+			setOnlyIDs: true,
+			onlyIDs:    ids,
+			rules: &runtimeconfig.DispatchScopeRulesConfig{
+				SafetyRepairs: &fl,
+				UpstreamDeps:  &fl,
+				SplitChildren: &fl,
+				Followups:     &fl,
+			},
+		}, nil
+	}
+	if strings.HasPrefix(lower, "sources:") {
+		doors := splitCommaList(trimmed[len("sources:"):])
+		if len(doors) == 0 {
+			return loopDispatchScopeSpec{}, fmt.Errorf("sources:<door,...> requires at least one intake_source name or 'none'")
+		}
+		if len(doors) == 1 && strings.EqualFold(doors[0], "none") {
+			fl := false
+			return loopDispatchScopeSpec{
+				sources: []string{},
+				rules: &runtimeconfig.DispatchScopeRulesConfig{
+					SafetyRepairs: &fl,
+					UpstreamDeps:  &fl,
+					SplitChildren: &fl,
+					Followups:     &fl,
+				},
+			}, nil
+		}
+		for _, door := range doors {
+			if strings.EqualFold(door, "none") {
+				return loopDispatchScopeSpec{}, fmt.Errorf("'none' cannot be combined with other intake_source names")
+			}
+			if !definition.ValidIntakeSource(door) {
+				return loopDispatchScopeSpec{}, fmt.Errorf("unknown intake_source %q", door)
+			}
+		}
+		return loopDispatchScopeSpec{
+			sources:    doors,
+			resetRules: true,
+		}, nil
+	}
+	return loopDispatchScopeSpec{}, fmt.Errorf("unknown spec %q (expected all, requests, interrupt, none, only:<id,...>, or sources:<door,...>)", trimmed)
+}
+
+func applyLoopDispatchScope(ctx context.Context, storePath string, spec loopDispatchScopeSpec, at time.Time) error {
+	operator, err := user.Current()
+	if err != nil {
+		return err
+	}
+	actor := operator.Username
+	if spec.clearAll {
+		if _, err := runtimeconfig.Reset(ctx, storePath, runtimeconfig.Groups["dispatch"], actor, at, false); err != nil {
+			return err
+		}
+		return nil
+	}
+	if spec.setOnlyIDs {
+		if _, err := runtimeconfig.SetDispatchScopeUnpaused(ctx, storePath, spec.onlyIDs, actor, at, false); err != nil {
+			return err
+		}
+		if _, err := runtimeconfig.Reset(ctx, storePath, []string{runtimeconfig.DispatchRoadmapFocus}, actor, at, false); err != nil {
+			return err
+		}
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, spec.sources, actor, at, false); err != nil {
+		return err
+	}
+	if spec.rules != nil {
+		if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchScopeRules, spec.rules, actor, at, false); err != nil {
+			return err
+		}
+	} else if spec.resetRules {
+		if _, err := runtimeconfig.Reset(ctx, storePath, []string{runtimeconfig.DispatchScopeRules}, actor, at, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }

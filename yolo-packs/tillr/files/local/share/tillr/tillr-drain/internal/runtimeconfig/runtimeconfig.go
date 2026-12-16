@@ -36,6 +36,7 @@ const (
 	DispatchIntakeSources = "dispatch_intake_sources"
 	DispatchScopeUnpaused = "dispatch_scope_unpaused"
 	DispatchRoadmapFocus  = "dispatch_roadmap_focus"
+	DispatchScopeRules    = "dispatch_scope_rules"
 )
 
 // InterruptIntakeSources is the canonical intake_source filter for interrupt-driven mode,
@@ -48,8 +49,14 @@ var InterruptIntakeSources = []string{
 	definition.IntakeSourceDocTriage,
 }
 
+// RequestIntakeSources is the intake_source filter for requests-only mode, admitting
+// owner/operator requests (both express and ordinary) while pausing roadmap syncs and side doors.
+var RequestIntakeSources = []string{
+	definition.IntakeSourceRequest,
+}
+
 // Keys lists every operator-settable key in display order.
-var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused, DispatchRoadmapFocus}
+var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused, DispatchRoadmapFocus, DispatchScopeRules}
 
 // Groups maps a `config --reset` group name to the keys it clears.
 var Groups = map[string][]string{
@@ -57,7 +64,7 @@ var Groups = map[string][]string{
 	"express":  {ExpressLanes},
 	"policy":   {PolicyPath, SeatProfile},
 	"alloc":    {BackendCaps, SeatCaps, WorkCaps},
-	"dispatch": {DispatchIntakeSources, DispatchRoadmapFocus},
+	"dispatch": {DispatchIntakeSources, DispatchRoadmapFocus, DispatchScopeRules},
 	"all":      Keys,
 }
 
@@ -78,6 +85,55 @@ type ExpressBonusSpec struct {
 	Ratio *float64 `json:"ratio,omitempty"`
 	Count *int     `json:"count,omitempty"`
 	Floor *int     `json:"floor,omitempty"`
+}
+
+// DispatchScopeRulesConfig stores explicit overrides for pool-entry expansion rules.
+// Omitted fields fall back to the active scope mode's default (false in explicit-pool-only
+// mode, true in door/roadmap-scoped modes).
+type DispatchScopeRulesConfig struct {
+	SafetyRepairs *bool `json:"safety_repairs,omitempty"`
+	UpstreamDeps  *bool `json:"upstream_deps,omitempty"`
+	SplitChildren *bool `json:"split_children,omitempty"`
+	Followups     *bool `json:"followups,omitempty"`
+}
+
+// ResolvedDispatchScopeRules is the effective boolean set of pool-entry expansion rules.
+type ResolvedDispatchScopeRules struct {
+	SafetyRepairs bool `json:"safety_repairs"`
+	UpstreamDeps  bool `json:"upstream_deps"`
+	SplitChildren bool `json:"split_children"`
+	Followups     bool `json:"followups"`
+}
+
+// DefaultDispatchScopeRules returns the rule set with every rule set to allOn.
+func DefaultDispatchScopeRules(allOn bool) ResolvedDispatchScopeRules {
+	return ResolvedDispatchScopeRules{
+		SafetyRepairs: allOn,
+		UpstreamDeps:  allOn,
+		SplitChildren: allOn,
+		Followups:     allOn,
+	}
+}
+
+// ResolveDispatchScopeRules resolves stored overrides against defaultOn.
+func ResolveDispatchScopeRules(cfg *DispatchScopeRulesConfig, defaultOn bool) ResolvedDispatchScopeRules {
+	out := DefaultDispatchScopeRules(defaultOn)
+	if cfg == nil {
+		return out
+	}
+	if cfg.SafetyRepairs != nil {
+		out.SafetyRepairs = *cfg.SafetyRepairs
+	}
+	if cfg.UpstreamDeps != nil {
+		out.UpstreamDeps = *cfg.UpstreamDeps
+	}
+	if cfg.SplitChildren != nil {
+		out.SplitChildren = *cfg.SplitChildren
+	}
+	if cfg.Followups != nil {
+		out.Followups = *cfg.Followups
+	}
+	return out
 }
 
 const (
@@ -131,8 +187,8 @@ func Validate(key string, valueJSON []byte) error {
 		}
 	case DispatchIntakeSources:
 		var sources []string
-		if err := json.Unmarshal(valueJSON, &sources); err != nil || len(sources) == 0 {
-			return fmt.Errorf("%s must be a non-empty array of intake_source names, got %s", key, valueJSON)
+		if err := json.Unmarshal(valueJSON, &sources); err != nil || sources == nil {
+			return fmt.Errorf("%s must be an array of intake_source names, got %s", key, valueJSON)
 		}
 		seen := make(map[string]bool, len(sources))
 		for i, src := range sources {
@@ -143,6 +199,20 @@ func Validate(key string, valueJSON []byte) error {
 				return fmt.Errorf("%s[%d]: duplicate intake_source %q", key, i, src)
 			}
 			seen[src] = true
+		}
+	case DispatchScopeRules:
+		trimmed := bytes.TrimSpace(valueJSON)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return fmt.Errorf("%s must be a JSON object of rule booleans, got %s", key, valueJSON)
+		}
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		var cfg DispatchScopeRulesConfig
+		if err := dec.Decode(&cfg); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		if dec.More() {
+			return fmt.Errorf("%s: trailing data after JSON object", key)
 		}
 	case DispatchRoadmapFocus:
 		var roadmaps []string
@@ -320,24 +390,99 @@ func Read(ctx context.Context, storePath string) (map[string]Row, error) {
 	return rows, err
 }
 
+// ReadDispatchIntakeSourcesPresenceFromReader reads the stored dispatch_intake_sources override
+// inside an existing read transaction, distinguishing an absent row (set=false) from an explicit
+// empty array [] (set=true, sources=[]).
+func ReadDispatchIntakeSourcesPresenceFromReader(r *store.Reader) ([]string, bool, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
+		return nil, false, err
+	}
+	var raw string
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchIntakeSources).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	var sources []string
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return nil, false, fmt.Errorf("decoding %s: %w", DispatchIntakeSources, err)
+	}
+	if sources == nil {
+		sources = []string{}
+	}
+	return sources, true, nil
+}
+
+// ReadDispatchIntakeSourcesPresence reads the stored dispatch_intake_sources override from
+// storePath, distinguishing an absent row (set=false) from an explicit empty array [].
+func ReadDispatchIntakeSourcesPresence(ctx context.Context, storePath string) ([]string, bool, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer s.Close()
+	var sources []string
+	var set bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		sources, set, readErr = ReadDispatchIntakeSourcesPresenceFromReader(r)
+		return readErr
+	})
+	return sources, set, err
+}
+
 // ReadDispatchIntakeSourcesFromReader reads the stored dispatch_intake_sources override inside
 // an existing read transaction. Missing tables or absent rows return nil, nil.
 func ReadDispatchIntakeSourcesFromReader(r *store.Reader) ([]string, error) {
+	sources, set, err := ReadDispatchIntakeSourcesPresenceFromReader(r)
+	if err != nil || !set {
+		return nil, err
+	}
+	return sources, nil
+}
+
+// ReadDispatchScopeRulesFromReader reads the stored dispatch_scope_rules override inside an
+// existing read transaction. Missing tables or absent rows return nil, nil.
+func ReadDispatchScopeRulesFromReader(r *store.Reader) (*DispatchScopeRulesConfig, error) {
 	var exists bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
 		return nil, err
 	}
 	var raw string
-	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchIntakeSources).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, DispatchScopeRules).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	var sources []string
-	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
-		return nil, fmt.Errorf("decoding %s: %w", DispatchIntakeSources, err)
+	var cfg DispatchScopeRulesConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", DispatchScopeRules, err)
 	}
-	return sources, nil
+	return &cfg, nil
+}
+
+// ReadDispatchScopeRules reads the stored dispatch_scope_rules override from storePath.
+// Missing stores, tables, or rows return nil, nil.
+func ReadDispatchScopeRules(ctx context.Context, storePath string) (*DispatchScopeRulesConfig, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer s.Close()
+	var cfg *DispatchScopeRulesConfig
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		cfg, readErr = ReadDispatchScopeRulesFromReader(r)
+		return readErr
+	})
+	return cfg, err
 }
 
 // ReadDispatchRoadmapFocusFromReader reads the stored dispatch_roadmap_focus override inside
@@ -378,6 +523,21 @@ func ReadDispatchRoadmapFocus(ctx context.Context, storePath string) ([]string, 
 		return readErr
 	})
 	return roadmaps, err
+}
+
+// EffectiveDispatchScope resolves whether a dispatch-scope filter is active, which intake_source
+// doors are admitted, and the effective pool-entry expansion rules. When dispatch_intake_sources is
+// explicitly set to [] without a roadmap focus, scope is active with zero automatic doors and
+// unset rules default to false.
+func EffectiveDispatchScope(storedSources []string, sourcesSet bool, roadmaps []string, storedRules *DispatchScopeRulesConfig) (active bool, sources []string, rules ResolvedDispatchScopeRules) {
+	if sourcesSet {
+		defaultOn := len(storedSources) > 0 || len(roadmaps) > 0
+		return true, storedSources, ResolveDispatchScopeRules(storedRules, defaultOn)
+	}
+	if len(roadmaps) > 0 {
+		return true, slices.Clone(InterruptIntakeSources), ResolveDispatchScopeRules(storedRules, true)
+	}
+	return false, nil, DefaultDispatchScopeRules(true)
 }
 
 // EffectiveDispatchIntakeSources returns the intake_source doors that scope dispatch. A stored
@@ -452,6 +612,23 @@ func ReadDispatchScopeUnpaused(ctx context.Context, storePath string) ([]string,
 		return readErr
 	})
 	return targets, err
+}
+
+// SetDispatchScopeUnpaused replaces dispatch_scope_unpaused with targets (or clears it when empty).
+func SetDispatchScopeUnpaused(ctx context.Context, storePath string, targets []string, actor string, at time.Time, loopPresent bool) (bool, error) {
+	if len(targets) == 0 {
+		return mutateDispatchScopeUnpaused(ctx, storePath, actor, at, loopPresent, func([]string) []string {
+			return nil
+		})
+	}
+	clean, err := normalizeScopeTargets(targets)
+	if err != nil {
+		return false, err
+	}
+	sort.Strings(clean)
+	return mutateDispatchScopeUnpaused(ctx, storePath, actor, at, loopPresent, func([]string) []string {
+		return clean
+	})
 }
 
 // UnpauseDispatchScopeTargets adds one or more item or alert triage IDs to dispatch_scope_unpaused

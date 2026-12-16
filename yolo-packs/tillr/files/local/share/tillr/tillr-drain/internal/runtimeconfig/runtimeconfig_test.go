@@ -17,15 +17,19 @@ func TestValidateRuntimeConfigKeys(t *testing.T) {
 		BackendCaps: `{"claude":2,"codex":null}`, SeatCaps: `{}`, WorkCaps: `{"fixer":1}`, SeatProfile: `{"profile":"x"}`,
 		DispatchIntakeSources: `["request","idea","generated","alert-triage"]`,
 		DispatchScopeUnpaused: `["heavy-repair-1","alrt-1"]`,
+		DispatchScopeRules:    `{"safety_repairs":false,"upstream_deps":true}`,
 	}
 	for k, v := range good {
 		if err := Validate(k, []byte(v)); err != nil {
 			t.Errorf("Validate(%s, %s) = %v, want nil", k, v, err)
 		}
 	}
+	if err := Validate(DispatchIntakeSources, []byte(`[]`)); err != nil {
+		t.Errorf("Validate(%s, []) = %v, want nil", DispatchIntakeSources, err)
+	}
 	bad := map[string]string{
 		OrdinaryLanes: `-1`, ExpressLanes: `"x"`, PolicyPath: `""`, BackendCaps: `{"a":-1}`, SeatCaps: `[1]`, WorkCaps: `null`,
-		DispatchIntakeSources: `[]`, DispatchScopeUnpaused: `null`, "bogus": `1`,
+		DispatchIntakeSources: `null`, DispatchScopeUnpaused: `null`, DispatchScopeRules: `null`, "bogus": `1`,
 	}
 	for k, v := range bad {
 		if err := Validate(k, []byte(v)); err == nil {
@@ -51,8 +55,8 @@ func TestResetGroupsCoverTheKeySet(t *testing.T) {
 	if got := Groups["alloc"]; len(got) != 3 {
 		t.Fatalf("alloc = %v, want backend_caps+seat_caps+work_caps", got)
 	}
-	if got := Groups["dispatch"]; !slices.Equal(got, []string{DispatchIntakeSources, DispatchRoadmapFocus}) {
-		t.Fatalf("dispatch = %v, want [%s %s]", got, DispatchIntakeSources, DispatchRoadmapFocus)
+	if got := Groups["dispatch"]; !slices.Equal(got, []string{DispatchIntakeSources, DispatchRoadmapFocus, DispatchScopeRules}) {
+		t.Fatalf("dispatch = %v, want [%s %s %s]", got, DispatchIntakeSources, DispatchRoadmapFocus, DispatchScopeRules)
 	}
 }
 
@@ -284,5 +288,89 @@ func TestSetReadAndResetDispatchRoadmapFocus(t *testing.T) {
 	}
 	if !slices.Equal(cleared, []string{DispatchRoadmapFocus}) {
 		t.Fatalf("cleared = %v, want [%s]", cleared, DispatchRoadmapFocus)
+	}
+}
+
+func TestDispatchScopeEmptySourcesRulesAndEffectiveScope(t *testing.T) {
+	_ = event.Register(ChangedKind, "tillr-drain")
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	sources, set, err := ReadDispatchIntakeSourcesPresence(ctx, storePath)
+	if err != nil || set || len(sources) != 0 {
+		t.Fatalf("initial Presence = (%v, %v, %v), want (nil, false, nil)", sources, set, err)
+	}
+
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	if _, err := Set(ctx, storePath, DispatchIntakeSources, []string{}, "whale", at, false); err != nil {
+		t.Fatalf("Set empty DispatchIntakeSources: %v", err)
+	}
+	sources, set, err = ReadDispatchIntakeSourcesPresence(ctx, storePath)
+	if err != nil || !set || len(sources) != 0 {
+		t.Fatalf("after Set [] Presence = (%v, %v, %v), want ([], true, nil)", sources, set, err)
+	}
+	if err := Validate(DispatchIntakeSources, []byte(`null`)); err == nil {
+		t.Fatal("Validate(DispatchIntakeSources, null) = nil, want error")
+	}
+
+	if err := Validate(DispatchScopeRules, []byte(`{"unknown":true}`)); err == nil {
+		t.Fatal("Validate(DispatchScopeRules, unknown field) = nil, want error")
+	}
+	if err := Validate(DispatchScopeRules, []byte(`null`)); err == nil {
+		t.Fatal("Validate(DispatchScopeRules, null) = nil, want error")
+	}
+	tr := true
+	fl := false
+	if _, err := Set(ctx, storePath, DispatchScopeRules, DispatchScopeRulesConfig{SafetyRepairs: &tr}, "whale", at.Add(time.Second), false); err != nil {
+		t.Fatalf("Set DispatchScopeRules: %v", err)
+	}
+	rules, err := ReadDispatchScopeRules(ctx, storePath)
+	if err != nil || rules == nil || rules.SafetyRepairs == nil || !*rules.SafetyRepairs || rules.UpstreamDeps != nil {
+		t.Fatalf("ReadDispatchScopeRules = (%+v, %v)", rules, err)
+	}
+
+	// SetDispatchScopeUnpaused replaces and clears.
+	changed, err := SetDispatchScopeUnpaused(ctx, storePath, []string{"b", "a", "b"}, "whale", at.Add(2*time.Second), false)
+	if err != nil || !changed {
+		t.Fatalf("SetDispatchScopeUnpaused = (%v, %v), want (true, nil)", changed, err)
+	}
+	gotUnpaused, err := ReadDispatchScopeUnpaused(ctx, storePath)
+	if err != nil || !slices.Equal(gotUnpaused, []string{"a", "b"}) {
+		t.Fatalf("ReadDispatchScopeUnpaused = (%v, %v), want [a b]", gotUnpaused, err)
+	}
+	changed, err = SetDispatchScopeUnpaused(ctx, storePath, nil, "whale", at.Add(3*time.Second), false)
+	if err != nil || !changed {
+		t.Fatalf("SetDispatchScopeUnpaused(nil) = (%v, %v), want (true, nil)", changed, err)
+	}
+	gotUnpaused, err = ReadDispatchScopeUnpaused(ctx, storePath)
+	if err != nil || len(gotUnpaused) != 0 {
+		t.Fatalf("ReadDispatchScopeUnpaused after clear = (%v, %v), want empty", gotUnpaused, err)
+	}
+
+	// EffectiveDispatchScope matrix.
+	active, effSources, effRules := EffectiveDispatchScope(nil, false, nil, nil)
+	if active || len(effSources) != 0 || effRules != DefaultDispatchScopeRules(true) {
+		t.Fatalf("all mode = (%v, %v, %+v)", active, effSources, effRules)
+	}
+	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, nil)
+	if !active || len(effSources) != 0 || effRules != DefaultDispatchScopeRules(false) {
+		t.Fatalf("only/none mode = (%v, %v, %+v)", active, effSources, effRules)
+	}
+	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, &DispatchScopeRulesConfig{SafetyRepairs: &tr})
+	if !active || !effRules.SafetyRepairs || effRules.UpstreamDeps || effRules.SplitChildren || effRules.Followups {
+		t.Fatalf("only/none with safety_repairs override = (%v, %+v)", active, effRules)
+	}
+	active, effSources, effRules = EffectiveDispatchScope(RequestIntakeSources, true, nil, &DispatchScopeRulesConfig{UpstreamDeps: &fl})
+	if !active || !slices.Equal(effSources, RequestIntakeSources) || !effRules.SafetyRepairs || effRules.UpstreamDeps || !effRules.SplitChildren || !effRules.Followups {
+		t.Fatalf("requests with deps=false = (%v, %v, %+v)", active, effSources, effRules)
+	}
+	active, effSources, effRules = EffectiveDispatchScope(nil, false, []string{"docs/roadmap.md"}, nil)
+	if !active || !slices.Equal(effSources, InterruptIntakeSources) || effRules != DefaultDispatchScopeRules(true) {
+		t.Fatalf("roadmap focus = (%v, %v, %+v)", active, effSources, effRules)
 	}
 }

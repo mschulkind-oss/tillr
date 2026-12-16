@@ -819,7 +819,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
+	var dispatchScopeActive bool
 	var dispatchSources []string
+	var dispatchRules runtimeconfig.ResolvedDispatchScopeRules
 	var dispatchRoadmaps []string
 	var dispatchRoadmapLinks map[string][]string
 	var dispatchUnpaused []string
@@ -848,7 +850,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
 			return storelog.ReadFailure(err)
 		}
-		storedSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+		storedSources, sourcesSet, err := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -860,8 +862,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		dispatchSources = runtimeconfig.EffectiveDispatchIntakeSources(storedSources, dispatchRoadmaps)
-		if len(dispatchSources) > 0 {
+		storedRules, err := runtimeconfig.ReadDispatchScopeRulesFromReader(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		dispatchScopeActive, dispatchSources, dispatchRules = runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, dispatchRoadmaps, storedRules)
+		if dispatchScopeActive {
 			dispatchUnpaused, err = runtimeconfig.ReadDispatchScopeUnpausedFromReader(r)
 			if err != nil {
 				return storelog.ReadFailure(err)
@@ -947,7 +953,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var dispatchScopeSet map[string]bool
 	var dispatchUnpausedSet map[string]bool
 	var admittedByDispatchScope map[string]bool
-	if len(dispatchSources) > 0 {
+	if dispatchScopeActive {
 		dispatchScopeSet = make(map[string]bool, len(dispatchSources))
 		for _, src := range dispatchSources {
 			dispatchScopeSet[src] = true
@@ -958,7 +964,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				dispatchUnpausedSet[id] = true
 			}
 		}
-		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), dispatchUnpausedSet, edges, splitParts, followups)
+		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeActive, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), dispatchUnpausedSet, dispatchRules, edges, splitParts, followups)
 	}
 	var conditionConfigs map[string]settings.Condition
 	if len(conditionWaits) > 0 && root != "" {
@@ -1113,6 +1119,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			liveFailed:              liveFailed,
 			releaseMode:             releaseState.Enabled,
 			releaseCutoff:           releaseState.Cutoff,
+			dispatchScopeActive:     dispatchScopeActive,
 			dispatchIntakeSources:   dispatchScopeSet,
 			admittedByDispatchScope: admittedByDispatchScope,
 			DesignHistory:           designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
@@ -2598,6 +2605,7 @@ type Planner struct {
 	charterSyncError        string
 	releaseMode             bool
 	releaseCutoff           *heavy.ReleaseCutoff
+	dispatchScopeActive     bool
 	dispatchIntakeSources   map[string]bool
 	admittedByDispatchScope map[string]bool
 	// An open review batch holds new build dispatches for its document; workers
@@ -2930,14 +2938,16 @@ func computeDispatchScopeAdmitted(
 	def definition.Definition,
 	items []ItemRow,
 	states map[string]string,
+	scopeActive bool,
 	dispatchScopeSet map[string]bool,
 	roadmapSet map[string]bool,
 	unpausedSet map[string]bool,
+	rules runtimeconfig.ResolvedDispatchScopeRules,
 	edges map[string][]itemEdge,
 	splitParts map[string]item.SplitPartMembership,
 	followups map[string][]string,
 ) map[string]bool {
-	if len(dispatchScopeSet) == 0 {
+	if !scopeActive {
 		return nil
 	}
 	admitted := make(map[string]bool)
@@ -2971,7 +2981,7 @@ func computeDispatchScopeAdmitted(
 			admit(it.ItemID)
 			continue
 		}
-		if isSafetyRepairItem(it.ItemID) {
+		if rules.SafetyRepairs && isSafetyRepairItem(it.ItemID) {
 			admit(it.ItemID)
 			continue
 		}
@@ -2987,16 +2997,22 @@ func computeDispatchScopeAdmitted(
 		cur := queue[0]
 		queue = queue[1:]
 
-		for _, edge := range edges[cur] {
-			if edge.Kind == "" || edge.Kind == item.EdgeKindBlockedBy || edge.Kind == item.EdgeKindAfter {
-				admit(edge.Target)
+		if rules.UpstreamDeps {
+			for _, edge := range edges[cur] {
+				if edge.Kind == "" || edge.Kind == item.EdgeKindBlockedBy || edge.Kind == item.EdgeKindAfter {
+					admit(edge.Target)
+				}
 			}
 		}
-		for _, childID := range splitChildren[cur] {
-			admit(childID)
+		if rules.SplitChildren {
+			for _, childID := range splitChildren[cur] {
+				admit(childID)
+			}
 		}
-		for _, targetID := range followups[cur] {
-			admit(targetID)
+		if rules.Followups {
+			for _, targetID := range followups[cur] {
+				admit(targetID)
+			}
 		}
 	}
 	return admitted
@@ -3018,7 +3034,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	if r == nil || itemID == "" {
 		return "", nil
 	}
-	storedSources, err := runtimeconfig.ReadDispatchIntakeSourcesFromReader(r)
+	storedSources, sourcesSet, err := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(r)
 	if err != nil {
 		return "", storelog.ReadFailure(err)
 	}
@@ -3030,8 +3046,12 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	if err != nil {
 		return "", storelog.ReadFailure(err)
 	}
-	dispatchSources := runtimeconfig.EffectiveDispatchIntakeSources(storedSources, dispatchRoadmaps)
-	if len(dispatchSources) == 0 {
+	storedRules, err := runtimeconfig.ReadDispatchScopeRulesFromReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	scopeActive, dispatchSources, rules := runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, dispatchRoadmaps, storedRules)
+	if !scopeActive {
 		return "", nil
 	}
 	dispatchUnpaused, err := runtimeconfig.ReadDispatchScopeUnpausedFromReader(r)
@@ -3089,7 +3109,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 			unpausedSet[id] = true
 		}
 	}
-	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), unpausedSet, edges, splitParts, followups)
+	admitted := computeDispatchScopeAdmitted(def, items, states, scopeActive, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), unpausedSet, rules, edges, splitParts, followups)
 	if admitted[itemID] {
 		return "", nil
 	}
@@ -3097,7 +3117,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 }
 
 func (p *planner) heldByDispatchScope(item ItemRow) string {
-	if len(p.dispatchIntakeSources) == 0 {
+	if !p.dispatchScopeActive {
 		return ""
 	}
 	if p.admittedByDispatchScope[item.ItemID] {

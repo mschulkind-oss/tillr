@@ -239,8 +239,13 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 		out[len(out)-1].Status = settledStatus(live)
 	}
 	add(configSetting{Key: runtimeconfig.DispatchIntakeSources, Value: "all", Source: sourceBuiltinDefault})
+	if items, ok := out[len(out)-1].Value.([]any); ok && len(items) == 0 {
+		out[len(out)-1].Value = "none"
+	}
 	out[len(out)-1].Status = settledStatus(live)
 	add(configSetting{Key: runtimeconfig.DispatchRoadmapFocus, Value: "all", Source: sourceBuiltinDefault})
+	out[len(out)-1].Status = settledStatus(live)
+	add(configSetting{Key: runtimeconfig.DispatchScopeRules, Value: runtimeconfig.DefaultDispatchScopeRules(true), Source: sourceBuiltinDefault})
 	out[len(out)-1].Status = settledStatus(live)
 	return out, nil
 }

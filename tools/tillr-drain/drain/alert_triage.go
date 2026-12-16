@@ -925,7 +925,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				}
 			}
 			if len(eligible) > 0 {
-				dispatchSources, qErr = runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
+				storedSources, sourcesSet, qErr := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(rd)
 				if qErr != nil {
 					return qErr
 				}
@@ -933,8 +933,9 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				if qErr != nil {
 					return qErr
 				}
-				dispatchSources = runtimeconfig.EffectiveDispatchIntakeSources(dispatchSources, dispatchRoadmaps)
-				if len(dispatchSources) > 0 && !slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
+				var scopeActive bool
+				scopeActive, dispatchSources, _ = runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, dispatchRoadmaps, nil)
+				if scopeActive && !slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 					dispatchUnpaused, qErr = runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)
 					if qErr != nil {
 						return qErr
@@ -1549,7 +1550,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		return
 	}
 	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
-		storedSources, readErr := runtimeconfig.ReadDispatchIntakeSourcesFromReader(rd)
+		storedSources, sourcesSet, readErr := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(rd)
 		if readErr != nil {
 			return readErr
 		}
@@ -1557,8 +1558,8 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		if readErr != nil {
 			return readErr
 		}
-		dispatchSources := runtimeconfig.EffectiveDispatchIntakeSources(storedSources, roadmaps)
-		if len(dispatchSources) == 0 || slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
+		scopeActive, dispatchSources, _ := runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, roadmaps, nil)
+		if !scopeActive || slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 			return nil
 		}
 		unpaused, readErr := runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)

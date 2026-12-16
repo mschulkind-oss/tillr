@@ -195,3 +195,78 @@ func TestDispatchScopeFaceAllClearsRoadmapFocus(t *testing.T) {
 		t.Fatalf("--all output = %+v, want mode=all with roadmap focus and sources cleared", st)
 	}
 }
+
+func TestDispatchScopeFaceOnlyRequestsAndRules(t *testing.T) {
+	root, storePath := configFixture(t)
+
+	// --only sets mode=only, sources=[], unpaused=[a,b], and defaults all rules to false.
+	code, raw := runDispatchScopeFace(t, "--root", root, "--store", storePath, "--only", "item-b,item-a", "--json")
+	if code != 0 {
+		t.Fatalf("--only exit %d: %s", code, raw)
+	}
+	var st dispatchScopeOutput
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != "only" || len(st.Sources) != 0 || !slices.Equal(st.Unpaused, []string{"item-a", "item-b"}) {
+		t.Fatalf("--only output = %+v", st)
+	}
+	if st.Rules.SafetyRepairs || st.Rules.UpstreamDeps || st.Rules.SplitChildren || st.Rules.Followups {
+		t.Fatalf("--only default rules = %+v, want all false", st.Rules)
+	}
+
+	// --add and --remove mutate the explicit pool without changing mode.
+	if code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--add", "item-c", "--json"); code != 0 {
+		t.Fatalf("--add exit %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if !slices.Equal(st.Unpaused, []string{"item-a", "item-b", "item-c"}) || st.Mode != "only" {
+		t.Fatalf("after --add = %+v", st)
+	}
+	if code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--remove", "item-b", "--json"); code != 0 {
+		t.Fatalf("--remove exit %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if !slices.Equal(st.Unpaused, []string{"item-a", "item-c"}) || st.Mode != "only" {
+		t.Fatalf("after --remove = %+v", st)
+	}
+
+	// --sources none with --deps=true enables only upstream_deps.
+	if code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--sources", "none", "--deps=true", "--json"); code != 0 {
+		t.Fatalf("--sources none --deps=true exit %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if st.Mode != "only" || !st.Rules.UpstreamDeps || st.Rules.SafetyRepairs || st.Rules.SplitChildren || st.Rules.Followups {
+		t.Fatalf("--sources none --deps=true = %+v", st)
+	}
+
+	// --requests sets sources=[request] and defaults rules to true unless overridden.
+	if code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--requests", "--splits=false", "--json"); code != 0 {
+		t.Fatalf("--requests exit %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if st.Mode != "scoped" || !slices.Equal(st.Sources, []string{"request"}) || !st.Rules.SafetyRepairs || !st.Rules.UpstreamDeps || st.Rules.SplitChildren || !st.Rules.Followups {
+		t.Fatalf("--requests --splits=false = %+v", st)
+	}
+
+	// --all clears sources, rules, and roadmaps.
+	if code, raw = runDispatchScopeFace(t, "--root", root, "--store", storePath, "--all", "--json"); code != 0 {
+		t.Fatalf("--all exit %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if st.Mode != "all" || !st.Rules.SafetyRepairs || !st.Rules.SplitChildren {
+		t.Fatalf("--all = %+v", st)
+	}
+
+	// Invalid combinations must fail.
+	for _, bad := range [][]string{
+		{"--root", root, "--store", storePath, "--requests", "--only", "a"},
+		{"--root", root, "--store", storePath, "--sources", "none,request"},
+		{"--root", root, "--store", storePath, "--all", "--deps=false"},
+		{"--root", root, "--store", storePath, "--only", ""},
+	} {
+		if c, out := runDispatchScopeFace(t, bad...); c == 0 {
+			t.Fatalf("expected failure for %v, got exit 0: %s", bad, out)
+		}
+	}
+}

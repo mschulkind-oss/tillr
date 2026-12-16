@@ -3,8 +3,10 @@ package planner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -438,6 +440,7 @@ func TestPlanDispatchScopeHoldsBeforeSpecialDecisions(t *testing.T) {
 	t.Parallel()
 	p := &planner{
 		At:                      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		dispatchScopeActive:     true,
 		dispatchIntakeSources:   map[string]bool{definition.IntakeSourceRequest: true},
 		admittedByDispatchScope: map[string]bool{},
 		Conflicts: map[string]item.Conflict{
@@ -871,5 +874,164 @@ func TestRoadmapFocusHoldsOtherRoadmapDocTriageDesk(t *testing.T) {
 	}
 	if d := decisions["doc-triage-other"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceDocTriage {
 		t.Fatalf("doc-triage-other = %+v, want hold %s: %s (other roadmap paused despite listed source)", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceDocTriage)
+	}
+}
+
+func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+	splitChildID := item.SplitPartID("req-ordinary", "p1")
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rows := []struct {
+			id      string
+			source  string
+			express int
+		}{
+			{"req-express", definition.IntakeSourceRequest, 1},
+			{"req-ordinary", definition.IntakeSourceRequest, 0},
+			{"req-other", definition.IntakeSourceRequest, 1},
+			{"fixer-main-1", definition.IntakeSourceGenerated, 0},
+			{"dep-1", definition.IntakeSourceSyncPlan, 0},
+			{splitChildID, definition.IntakeSourceSplit, 0},
+			{"followup-1", definition.IntakeSourceSyncDesign, 0},
+		}
+		for i, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, ?, ?, 1)`, r.id, r.id, fmt.Sprintf("r-%05d", i+1), r.express, r.source); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('req-ordinary', 'dep-1', 'blocked_by')`); err != nil {
+			return err
+		}
+		stmt, _ := json.Marshal(item.SplitStatement{Parts: []item.SplitPart{{Label: "p1", Title: "part 1"}}})
+		if _, err := tx.Exec(`INSERT INTO item_splits (parent_id, statement) VALUES ('req-ordinary', ?)`, string(stmt)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_followups (followup_link_id, source_item_id, source_run_id, entry_hash, title, words, disposition, target_item_id, created_at, updated_at) VALUES ('fl-only-1', 'req-ordinary', 'run-1', 'h1', 'followup 1', X'00', 'filed', 'followup-1', '2026-12-16T15:00:00Z', '2026-12-16T15:00:00Z')`); err != nil {
+			return err
+		}
+		for _, lane := range []string{"lane-1", "lane-2", "lane-3", "lane-4"} {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root:     dir,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
+		Seats:    map[string]string{"build": "pi"},
+	}
+
+	planAndHeld := func() (map[string]Decision, map[string]string) {
+		decisions := make(map[string]Decision)
+		held := make(map[string]string)
+		if err := st.ReadTx(ctx, func(r *store.Reader) error {
+			envs, err := Plan(r, Pass{Now: "2026-12-16T15:00:00Z", AvailableLanes: &[]string{"lane-1", "lane-2", "lane-3", "lane-4"}}, pol, nil)
+			if err != nil {
+				return err
+			}
+			for _, env := range envs {
+				var d Decision
+				if err := json.Unmarshal(env.Payload, &d); err != nil {
+					return err
+				}
+				decisions[d.ItemID] = d
+			}
+			for _, id := range []string{"req-express", "req-ordinary", "req-other", "fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+				reason, err := HeldByDispatchScope(r, id)
+				if err != nil {
+					return err
+				}
+				held[id] = reason
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return decisions, held
+	}
+
+	// Explicit pool mode: sources=[], unpaused=[req-express, req-ordinary], rules default false.
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, []string{}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.SetDispatchScopeUnpaused(ctx, storePath, []string{"req-express", "req-ordinary"}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	decisions, held := planAndHeld()
+	if d := decisions["req-express"]; d.Action != drainmodel.ActionDispatch {
+		t.Fatalf("req-express = %+v, want dispatch", d)
+	}
+	// req-ordinary is blocked by dep-1 (not intake-source-paused), proving it IS admitted to the pool!
+	if d := decisions["req-ordinary"]; d.Reason == drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceRequest {
+		t.Fatalf("req-ordinary = %+v, must be admitted to the pool", d)
+	}
+	for _, paused := range []string{"req-other", "fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+		if d := decisions[paused]; d.Action != drainmodel.ActionHold || !strings.HasPrefix(d.Reason, drainmodel.ReasonIntakeSourcePaused) {
+			t.Fatalf("%s = %+v, want intake-source-paused", paused, d)
+		}
+		if held[paused] == "" {
+			t.Fatalf("HeldByDispatchScope(%s) = empty, want intake-source-paused", paused)
+		}
+	}
+	if held["req-express"] != "" || held["req-ordinary"] != "" {
+		t.Fatalf("HeldByDispatchScope for admitted items = (%q, %q), want empty", held["req-express"], held["req-ordinary"])
+	}
+
+	// Enable upstream_deps + split_children + followups + safety_repairs one by one / together.
+	tr := true
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchScopeRules, runtimeconfig.DispatchScopeRulesConfig{
+		SafetyRepairs: &tr,
+		UpstreamDeps:  &tr,
+		SplitChildren: &tr,
+		Followups:     &tr,
+	}, "whale", now.Add(time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	_, held = planAndHeld()
+	for _, admitted := range []string{"fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+		if held[admitted] != "" {
+			t.Fatalf("HeldByDispatchScope(%s) with all rules enabled = %q, want empty", admitted, held[admitted])
+		}
+	}
+	if held["req-other"] == "" {
+		t.Fatal("req-other must still be paused when sources=[] even with all expansion rules enabled")
+	}
+
+	// Requests preset with upstream_deps disabled: req-other & fixer-1 admitted, dep-1 paused.
+	fl := false
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, runtimeconfig.RequestIntakeSources, "whale", now.Add(2*time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchScopeRules, runtimeconfig.DispatchScopeRulesConfig{
+		UpstreamDeps: &fl,
+	}, "whale", now.Add(2*time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	_, held = planAndHeld()
+	if held["req-other"] != "" || held["fixer-main-1"] != "" {
+		t.Fatalf("requests mode held = (req-other:%q, fixer-main-1:%q), want empty", held["req-other"], held["fixer-main-1"])
+	}
+	if held["dep-1"] == "" {
+		t.Fatal("dep-1 must be paused when upstream_deps=false in requests mode")
 	}
 }

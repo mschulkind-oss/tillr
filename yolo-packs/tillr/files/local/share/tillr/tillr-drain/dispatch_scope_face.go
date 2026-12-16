@@ -24,9 +24,10 @@ import (
 )
 
 type dispatchScopeOutput struct {
-	Mode     string   `json:"mode"`
-	Sources  []string `json:"sources,omitempty"`
-	Roadmaps []string `json:"roadmaps,omitempty"`
+	Mode     string                                   `json:"mode"`
+	Sources  []string                                 `json:"sources,omitempty"`
+	Rules    runtimeconfig.ResolvedDispatchScopeRules `json:"rules"`
+	Roadmaps []string                                 `json:"roadmaps,omitempty"`
 	// LinkedRoadmaps are the child roadmaps reached from Roadmaps through synced links.
 	LinkedRoadmaps []string `json:"linked_roadmaps,omitempty"`
 	Unpaused       []string `json:"unpaused,omitempty"`
@@ -102,14 +103,22 @@ func dispatchScopeFace(args []string) int {
 	root := fs.String("root", ".", "the repository whose dispatch intake-source filter should be read or changed")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause unreferenced roadmap sync-design/sync-plan/sync-block items and slow-check-* drift items; run request, idea, comment, doc-triage, safety repairs, and their transitive dependency/descendant closure)")
-	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors")
-	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter and the roadmap focus so all doors and roadmaps dispatch")
+	requests := fs.Bool("requests", false, "run in requests-only mode (admit intake_source=request items, both express and ordinary, while pausing roadmap syncs and side doors)")
+	onlyCSV := fs.String("only", "", "comma-separated list of item or alert triage IDs to run exclusively (sets sources to none, replaces unpaused pool, clears roadmap focus, defaults unset rules to false)")
+	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors, or 'none' for zero automatic doors")
+	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter, rules, and roadmap focus so all doors and roadmaps dispatch")
 	var roadmapFlags repeatedFlag
 	fs.Var(&roadmapFlags, "roadmap", "repeatable roadmap path: admit open items synced from it with their dependency/descendant closure, pausing other roadmaps (sources default to the interrupt doors when unset)")
 	clearRoadmaps := fs.Bool("clear-roadmaps", false, "clear the roadmap focus so every roadmap's items dispatch again")
 	unpauseCSV := fs.String("unpause", "", "comma-separated list of item IDs or alert triage IDs to manually unpause without widening dispatch_intake_sources")
+	addCSV := fs.String("add", "", "alias for --unpause")
 	repauseCSV := fs.String("repause", "", "comma-separated list of item IDs or alert triage IDs to remove from manual scope unpause")
-	status := fs.Bool("status", false, "print the active dispatch intake-source filter")
+	removeCSV := fs.String("remove", "", "alias for --repause")
+	safetyRepairsFlag := fs.Bool("safety-repairs", true, "pool-entry rule: admit trunk safety repairs (fixer-*, defect-*, flaky-repair-*, remote-sync-*, release-stabilization)")
+	depsFlag := fs.Bool("deps", true, "pool-entry rule: admit transitive upstream blocked_by/after dependencies of admitted items")
+	splitsFlag := fs.Bool("splits", true, "pool-entry rule: admit split children of admitted parents")
+	followupsFlag := fs.Bool("followups", true, "pool-entry rule: admit followup targets of admitted items")
+	status := fs.Bool("status", false, "print the active dispatch scope filter and rules")
 	asJSON := fs.Bool("json", false, "emit the result as JSON")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
@@ -117,8 +126,25 @@ func dispatchScopeFace(args []string) int {
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 
+	hasRuleFlag := setFlags["safety-repairs"] || setFlags["deps"] || setFlags["splits"] || setFlags["followups"]
+	hasAdd := setFlags["unpause"] || setFlags["add"]
+	hasRemove := setFlags["repause"] || setFlags["remove"]
+
+	if setFlags["unpause"] && setFlags["add"] {
+		return fail(drain.Usagef("dispatch-scope: --unpause and --add are aliases; pass only one"))
+	}
+	if setFlags["repause"] && setFlags["remove"] {
+		return fail(drain.Usagef("dispatch-scope: --repause and --remove are aliases; pass only one"))
+	}
+
 	scopeMutations := 0
 	if *interrupt {
+		scopeMutations++
+	}
+	if *requests {
+		scopeMutations++
+	}
+	if setFlags["only"] {
 		scopeMutations++
 	}
 	if setFlags["sources"] {
@@ -128,32 +154,35 @@ func dispatchScopeFace(args []string) int {
 		scopeMutations++
 	}
 	if scopeMutations > 1 {
-		return fail(drain.Usagef("dispatch-scope: --interrupt, --sources, and --all are mutually exclusive"))
+		return fail(drain.Usagef("dispatch-scope: --interrupt, --requests, --only, --sources, and --all are mutually exclusive"))
 	}
-	if setFlags["unpause"] && setFlags["repause"] {
-		return fail(drain.Usagef("dispatch-scope: --unpause and --repause are mutually exclusive"))
+	if hasAdd && hasRemove {
+		return fail(drain.Usagef("dispatch-scope: --unpause/--add and --repause/--remove are mutually exclusive"))
 	}
-	if *all && (setFlags["unpause"] || setFlags["repause"]) {
-		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --unpause or --repause"))
+	if *all && (hasAdd || hasRemove || setFlags["roadmap"] || *clearRoadmaps || hasRuleFlag) {
+		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --unpause/--add, --repause/--remove, --roadmap, --clear-roadmaps, or rule flags"))
+	}
+	if setFlags["only"] && (hasAdd || hasRemove || setFlags["roadmap"]) {
+		return fail(drain.Usagef("dispatch-scope: --only cannot be combined with --unpause/--add, --repause/--remove, or --roadmap"))
 	}
 	if setFlags["roadmap"] && *clearRoadmaps {
 		return fail(drain.Usagef("dispatch-scope: --roadmap and --clear-roadmaps are mutually exclusive"))
 	}
-	if *all && (setFlags["roadmap"] || *clearRoadmaps) {
-		return fail(drain.Usagef("dispatch-scope: --all cannot be combined with --roadmap or --clear-roadmaps"))
-	}
 	mutations := scopeMutations
-	if setFlags["unpause"] {
+	if hasAdd {
 		mutations++
 	}
-	if setFlags["repause"] {
+	if hasRemove {
 		mutations++
 	}
 	if setFlags["roadmap"] || *clearRoadmaps {
 		mutations++
 	}
+	if hasRuleFlag {
+		mutations++
+	}
 	if *status && mutations > 0 {
-		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with --interrupt, --sources, --all, --unpause, --repause, --roadmap, or --clear-roadmaps"))
+		return fail(drain.Usagef("dispatch-scope: --status cannot be combined with mutation flags"))
 	}
 	var roadmapTargets []string
 	for _, given := range roadmapFlags {
@@ -174,6 +203,29 @@ func dispatchScopeFace(args []string) int {
 	live, _ := drain.HasLiveLoop(ctx, *path, at)
 	changed := false
 
+	applyExplicitRuleFlags := func(cfg *runtimeconfig.DispatchScopeRulesConfig) *runtimeconfig.DispatchScopeRulesConfig {
+		if cfg == nil {
+			cfg = &runtimeconfig.DispatchScopeRulesConfig{}
+		}
+		if setFlags["safety-repairs"] {
+			v := *safetyRepairsFlag
+			cfg.SafetyRepairs = &v
+		}
+		if setFlags["deps"] {
+			v := *depsFlag
+			cfg.UpstreamDeps = &v
+		}
+		if setFlags["splits"] {
+			v := *splitsFlag
+			cfg.SplitChildren = &v
+		}
+		if setFlags["followups"] {
+			v := *followupsFlag
+			cfg.Followups = &v
+		}
+		return cfg
+	}
+
 	if mutations > 0 {
 		operator, err := user.Current()
 		if err != nil {
@@ -193,14 +245,46 @@ func dispatchScopeFace(args []string) int {
 			if _, statErr := os.Stat(*path); statErr != nil {
 				return fail(fmt.Errorf("dispatch-scope: store %s: %w (initialize the store first with `tillr store init`)", *path, statErr))
 			}
-			if *interrupt || setFlags["sources"] {
+			zeroDoorsMode := false
+			if *interrupt || *requests || setFlags["sources"] || setFlags["only"] {
 				var target []string
-				if *interrupt {
+				switch {
+				case *interrupt:
 					target = append([]string(nil), runtimeconfig.InterruptIntakeSources...)
-				} else {
-					target = splitCSVTargets(*sourcesCSV)
-					if len(target) == 0 {
-						return fail(drain.Usagef("dispatch-scope: --sources requires at least one intake_source name"))
+				case *requests:
+					target = append([]string(nil), runtimeconfig.RequestIntakeSources...)
+				case setFlags["only"]:
+					onlyTargets := splitCSVTargets(*onlyCSV)
+					if len(onlyTargets) == 0 {
+						return fail(drain.Usagef("dispatch-scope: --only requires at least one item or alert triage ID"))
+					}
+					target = []string{}
+					zeroDoorsMode = true
+					c, err := runtimeconfig.SetDispatchScopeUnpaused(ctx, *path, onlyTargets, operator.Username, at, live)
+					if err != nil {
+						return fail(err)
+					}
+					changed = changed || c
+					cleared, err := runtimeconfig.Reset(ctx, *path, []string{runtimeconfig.DispatchRoadmapFocus}, operator.Username, at, live)
+					if err != nil {
+						return fail(err)
+					}
+					changed = changed || len(cleared) > 0
+				default:
+					rawSources := splitCSVTargets(*sourcesCSV)
+					if len(rawSources) == 0 {
+						return fail(drain.Usagef("dispatch-scope: --sources requires at least one intake_source name or 'none'"))
+					}
+					if len(rawSources) == 1 && strings.EqualFold(rawSources[0], "none") {
+						target = []string{}
+						zeroDoorsMode = true
+					} else {
+						for _, s := range rawSources {
+							if strings.EqualFold(s, "none") {
+								return fail(drain.Usagef("dispatch-scope: 'none' cannot be combined with other intake_source names"))
+							}
+						}
+						target = rawSources
 					}
 				}
 				c, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchIntakeSources, target, operator.Username, at, live)
@@ -208,11 +292,62 @@ func dispatchScopeFace(args []string) int {
 					return fail(err)
 				}
 				changed = changed || c
+
+				if zeroDoorsMode {
+					fl := false
+					cfg := &runtimeconfig.DispatchScopeRulesConfig{
+						SafetyRepairs: &fl,
+						UpstreamDeps:  &fl,
+						SplitChildren: &fl,
+						Followups:     &fl,
+					}
+					cfg = applyExplicitRuleFlags(cfg)
+					rc, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchScopeRules, cfg, operator.Username, at, live)
+					if err != nil {
+						return fail(err)
+					}
+					changed = changed || rc
+				} else if hasRuleFlag {
+					tr := true
+					cfg := &runtimeconfig.DispatchScopeRulesConfig{
+						SafetyRepairs: &tr,
+						UpstreamDeps:  &tr,
+						SplitChildren: &tr,
+						Followups:     &tr,
+					}
+					cfg = applyExplicitRuleFlags(cfg)
+					rc, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchScopeRules, cfg, operator.Username, at, live)
+					if err != nil {
+						return fail(err)
+					}
+					changed = changed || rc
+				} else {
+					cleared, err := runtimeconfig.Reset(ctx, *path, []string{runtimeconfig.DispatchScopeRules}, operator.Username, at, live)
+					if err != nil {
+						return fail(err)
+					}
+					changed = changed || len(cleared) > 0
+				}
+			} else if hasRuleFlag {
+				existing, err := runtimeconfig.ReadDispatchScopeRules(ctx, *path)
+				if err != nil {
+					return fail(err)
+				}
+				cfg := applyExplicitRuleFlags(existing)
+				rc, err := runtimeconfig.Set(ctx, *path, runtimeconfig.DispatchScopeRules, cfg, operator.Username, at, live)
+				if err != nil {
+					return fail(err)
+				}
+				changed = changed || rc
 			}
-			if setFlags["unpause"] {
-				targets := splitCSVTargets(*unpauseCSV)
+			if hasAdd {
+				rawAdd := *unpauseCSV
+				if setFlags["add"] {
+					rawAdd = *addCSV
+				}
+				targets := splitCSVTargets(rawAdd)
 				if len(targets) == 0 {
-					return fail(drain.Usagef("dispatch-scope: --unpause requires at least one item or alert triage ID"))
+					return fail(drain.Usagef("dispatch-scope: --unpause/--add requires at least one item or alert triage ID"))
 				}
 				c, err := runtimeconfig.UnpauseDispatchScopeTargets(ctx, *path, targets, operator.Username, at, live)
 				if err != nil {
@@ -220,10 +355,14 @@ func dispatchScopeFace(args []string) int {
 				}
 				changed = changed || c
 			}
-			if setFlags["repause"] {
-				targets := splitCSVTargets(*repauseCSV)
+			if hasRemove {
+				rawRemove := *repauseCSV
+				if setFlags["remove"] {
+					rawRemove = *removeCSV
+				}
+				targets := splitCSVTargets(rawRemove)
 				if len(targets) == 0 {
-					return fail(drain.Usagef("dispatch-scope: --repause requires at least one item or alert triage ID"))
+					return fail(drain.Usagef("dispatch-scope: --repause/--remove requires at least one item or alert triage ID"))
 				}
 				c, err := runtimeconfig.RepauseDispatchScopeTargets(ctx, *path, targets, operator.Username, at, live)
 				if err != nil {
@@ -248,11 +387,15 @@ func dispatchScopeFace(args []string) int {
 		}
 	}
 
-	current, err := runtimeconfig.ReadDispatchIntakeSources(ctx, *path)
+	current, sourcesSet, err := runtimeconfig.ReadDispatchIntakeSourcesPresence(ctx, *path)
 	if err != nil {
 		return fail(err)
 	}
 	roadmaps, err := runtimeconfig.ReadDispatchRoadmapFocus(ctx, *path)
+	if err != nil {
+		return fail(err)
+	}
+	storedRules, err := runtimeconfig.ReadDispatchScopeRules(ctx, *path)
 	if err != nil {
 		return fail(err)
 	}
@@ -264,18 +407,24 @@ func dispatchScopeFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	effective := runtimeconfig.EffectiveDispatchIntakeSources(current, roadmaps)
+	active, effective, rules := runtimeconfig.EffectiveDispatchScope(current, sourcesSet, roadmaps, storedRules)
+	mode := "all"
+	if active {
+		if len(effective) == 0 && len(roadmaps) == 0 {
+			mode = "only"
+		} else {
+			mode = "scoped"
+		}
+	}
 	out := dispatchScopeOutput{
-		Mode:           "all",
+		Mode:           mode,
 		Sources:        effective,
+		Rules:          rules,
 		Roadmaps:       roadmaps,
 		LinkedRoadmaps: linked,
 		Unpaused:       unpaused,
 		Changed:        changed,
 		LoopPresent:    live,
-	}
-	if len(effective) > 0 {
-		out.Mode = "scoped"
 	}
 
 	if *asJSON {
@@ -287,10 +436,15 @@ func dispatchScopeFace(args []string) int {
 		return record.ExitOK
 	}
 
-	if out.Mode == "all" {
+	switch out.Mode {
+	case "all":
 		fmt.Println("dispatch-scope: all intake sources enabled (no filter active)")
-	} else {
-		fmt.Printf("dispatch-scope: scoped to %s (safety repairs and dependency/descendant closure enabled)\n", strings.Join(out.Sources, ", "))
+	case "only":
+		fmt.Printf("dispatch-scope: explicit pool only (no automatic doors; rules: safety-repairs=%v deps=%v splits=%v followups=%v)\n",
+			rules.SafetyRepairs, rules.UpstreamDeps, rules.SplitChildren, rules.Followups)
+	default:
+		fmt.Printf("dispatch-scope: scoped to %s (rules: safety-repairs=%v deps=%v splits=%v followups=%v)\n",
+			strings.Join(out.Sources, ", "), rules.SafetyRepairs, rules.UpstreamDeps, rules.SplitChildren, rules.Followups)
 	}
 	if len(out.Roadmaps) > 0 {
 		fmt.Printf("dispatch-scope: roadmap focus: %s (other roadmaps paused)\n", strings.Join(out.Roadmaps, ", "))

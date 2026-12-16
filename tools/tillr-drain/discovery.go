@@ -261,9 +261,9 @@ func tillrDrainSchema() discovery.Schema {
 			{
 				Name:    "dispatch-scope",
 				Group:   "Policy & Config",
-				Short:   "Set or inspect dispatch scope filters",
+				Short:   "Set or inspect dispatch scope filters, explicit item pools, and entry rules",
 				Usage:   "tillr-drain dispatch-scope (--root DIR | --store PATH) [flags]",
-				Example: "tillr-drain dispatch-scope --root .",
+				Example: "tillr-drain dispatch-scope --root . --only item-a,item-b",
 			},
 			{
 				Name:    "release-mode",
