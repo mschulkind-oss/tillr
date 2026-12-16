@@ -49,7 +49,7 @@ func TestFinalReportFromCommitOffer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, note := readSpend(context.Background(), backends, "pi/run-pi", "pi", dir, stream, nil, true)
+			_, note := readSpend(context.Background(), backends, "pi/run-pi", "pi", dir, stream, nil, "", true)
 			report, err := os.ReadFile(filepath.Join(dir, "report.md"))
 			if err != nil || !strings.Contains(string(report), tc.want) {
 				t.Fatalf("report = %s\nerror = %v; extraction note: %s", report, err, note)
@@ -76,7 +76,7 @@ func TestMalformedOrUnreadableOfferMarksReportIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, note := readSpend(context.Background(), backends, "pi/run-pi", "pi", dir, stream, nil, true)
+	_, note := readSpend(context.Background(), backends, "pi/run-pi", "pi", dir, stream, nil, "", true)
 	report, err := os.ReadFile(filepath.Join(dir, "report.md"))
 	if err != nil {
 		t.Fatal(err)

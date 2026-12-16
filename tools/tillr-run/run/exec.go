@@ -1165,7 +1165,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	// Final accounting must survive every cancellation of the face. readSpend still
 	// applies its own bounded timeout to this detached context.
-	payload.Usage, note = readSpend(context.WithoutCancel(ctx), opts.BackendsDir, req.Command[0], req.Backend, durableDir, logPath, payload.ExitCode, true)
+	payload.Usage, note = readSpend(context.WithoutCancel(ctx), opts.BackendsDir, req.Command[0], req.Backend, durableDir, logPath, payload.ExitCode, spendOutputsDir(access, env), true)
 	if payload.Usage != nil && payload.Usage.Details != nil && payload.Usage.Details.ScoutFallback {
 		payload.ScoutFallback = true
 	} else if _, err := os.Stat(filepath.Join(laneDir, "scout-fallback")); err == nil {
@@ -1252,6 +1252,15 @@ func withoutEnv(env []string, key string) []string {
 // hostage.
 const SpendExtractorTimeout = 60 * time.Second
 
+// spendOutputsDir is the artifacts directory whose verdict.json the final spend extraction
+// may read. Only a read-only run can settle on a judge verdict; a write run keeps its footer.
+func spendOutputsDir(access string, env []string) string {
+	if access != AccessReadOnly {
+		return ""
+	}
+	return lookupEnvValue(env, "TILLR_OUTPUTS_DIR")
+}
+
 // readSpend runs the adapter's extractor over the run's log and answers the spend it
 // reports, plus a note when the spend could not be read at all.
 //
@@ -1270,7 +1279,10 @@ const SpendExtractorTimeout = 60 * time.Second
 // why, and the record says the spend is unknown. The extractor's own non-zero exit is not
 // by itself a failure: exit 4 is "the report is incomplete", and an incomplete report
 // still carries the header and still writes the file.
-func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logPath string, exitCode *int, final ...bool) (*Usage, string) {
+//
+// outputsDir is the run's artifacts directory. The final extraction reads its verdict.json,
+// so an exit-0 agy judge that omitted the RESULT footer still settles as submitted.
+func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logPath string, exitCode *int, outputsDir string, final ...bool) (*Usage, string) {
 	if backend == "command" {
 		return nil, ""
 	}
@@ -1304,6 +1316,9 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 		offer := filepath.Join(laneDir, "landing-offer.json")
 		if _, err := os.Stat(offer); err == nil || !os.IsNotExist(err) {
 			args = append(args, "--landing-offer", offer)
+		}
+		if outputsDir != "" {
+			args = append(args, "--verdict-file", filepath.Join(outputsDir, "verdict.json"))
 		}
 	}
 	out, runErr := exec.CommandContext(extractCtx, extractor, append(args, logPath)...).CombinedOutput()

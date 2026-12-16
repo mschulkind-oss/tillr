@@ -399,7 +399,7 @@ func (m *settledMonitor) reportReady(ctx context.Context) bool {
 		m.ready = false
 		return false
 	}
-	readSpend(ctx, m.backendDir, m.adapter, m.backend, dir, probeLog, nil)
+	readSpend(ctx, m.backendDir, m.adapter, m.backend, dir, probeLog, nil, "")
 	b, err := os.ReadFile(filepath.Join(dir, "report.md"))
 	m.ready = err == nil && resultFooter(b)
 	return m.ready

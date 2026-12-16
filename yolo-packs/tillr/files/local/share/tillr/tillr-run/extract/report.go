@@ -597,6 +597,7 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	exitCode := fs.String("exit-code", Unknown, "the harness's exit code, as staging saw it")
 	outPath := fs.String("out", "", "report path; default stdout")
 	landingOffer := fs.String("landing-offer", "", "commit offer artifact from the finished run")
+	verdictFile := fs.String("verdict-file", "", "judge verdict artifact (artifacts/verdict.json) from the finished run")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -694,6 +695,10 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if *verdictFile != "" && *dialectName == "agy" && *exitCode == "0" && FooterResult(text) == "" && found.IncompleteReason == "" && found.Ended == nil && found.Window == nil && found.Unparseable == 0 && found.Events > 0 && agyEnvelopeHealthy(streamText, found) && judgeVerdictAccepted(*verdictFile) {
+		text = strings.TrimRight(text, "\n") + "\n\nRESULT: done\n"
+	}
+
 	chosenModel := *model
 	if chosenModel == "" {
 		chosenModel = found.Model
@@ -774,6 +779,48 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitIncomplete
 	}
 	return footerResultExit[result]
+}
+
+// judgeVerdictAccepted reports whether a finished agy run left a judge verdict that the
+// footer would have certified: a JSON object whose `outcome` (post-gate readers) or `verdict`
+// (workflow judges and checks) key, when present, is a string from that judge schema's value
+// set. At least one of the keys must be present, and every present key must be valid.
+func judgeVerdictAccepted(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return false
+	}
+	outcome, hasOutcome := obj["outcome"]
+	verdict, hasVerdict := obj["verdict"]
+	if !hasOutcome && !hasVerdict {
+		return false
+	}
+	if hasOutcome && !judgeValueIn(outcome, judgeOutcomeValues) {
+		return false
+	}
+	if hasVerdict && !judgeValueIn(verdict, judgeVerdictValues) {
+		return false
+	}
+	return true
+}
+
+var (
+	judgeOutcomeValues = map[string]bool{"pass": true, "objection": true, "cannot-judge": true}
+	judgeVerdictValues = map[string]bool{"pass": true, "contradiction": true, "objection": true, "cannot-judge": true}
+)
+
+// judgeValueIn reports whether raw is a JSON string whose trimmed value is in allowed. A
+// null, number, array, or object is not a verdict value.
+func judgeValueIn(raw json.RawMessage, allowed map[string]bool) bool {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false
+	}
+	return allowed[strings.TrimSpace(value)]
 }
 
 func hasScoutFallback(streamPath, streamText string) bool {

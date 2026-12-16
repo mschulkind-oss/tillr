@@ -105,6 +105,10 @@ candidate are unaffected.
 - **`status: SUCCESS`, empty `response`, real usage, non-empty `denied_actions`** — a tool
   call the run could not ask permission for. The extractor names the denied actions on
   stderr.
+- **`status: SUCCESS` with no `RESULT:` line, exit 0, and a judge verdict** — a judge that wrote
+  `artifacts/verdict.json` (a JSON object with an `outcome` or `verdict` key) is complete: the
+  extractor takes `--verdict-file` and certifies the run. Any other exit-0 run without the
+  footer, or a missing, malformed or keyless verdict, stays `complete: no`.
 - **An envelope that is not JSON at all** — a harness that died before answering. The
   extractor writes a report with `complete: no` and exits 4.
 - **A truncated answer** is a partial `response`, not a partial object: the whole envelope

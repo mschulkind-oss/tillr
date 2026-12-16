@@ -760,6 +760,26 @@ func agyQuotaWindow(envelope map[string]any, now time.Time) *WindowInfo {
 	}
 }
 
+// agyEnvelopeHealthy reports whether the final agy envelope is a clean finish. A harness
+// error, a status other than SUCCESS, or a print timeout (no response and no tokens) leaves
+// nothing a judge verdict can certify.
+func agyEnvelopeHealthy(streamText string, found DialectResult) bool {
+	envelopes := agyEnvelopes(streamText)
+	if len(envelopes) == 0 {
+		return false
+	}
+	envelope := envelopes[len(envelopes)-1]
+	status, _ := asString(envelope["status"])
+	if status != "" && !strings.EqualFold(status, "SUCCESS") {
+		return false
+	}
+	if errMsg, _ := asString(envelope["error"]); errMsg != "" {
+		return false
+	}
+	printTimeout := strings.TrimSpace(found.Text) == "" && (found.Tokens == nil || *found.Tokens == 0)
+	return !printTimeout
+}
+
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 	envelopes := agyEnvelopes(streamText)
 	if len(envelopes) == 0 {
