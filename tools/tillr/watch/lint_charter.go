@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 )
 
 type charterData struct {
@@ -26,6 +28,11 @@ func loadAndLintCharter(absRoot, charterPath string, fc *findingCollector) chart
 	if charterPath != "" {
 		info, err := os.Stat(charterPath)
 		if err != nil {
+			if os.IsNotExist(err) {
+				if name := strings.TrimSpace(charterPath); definition.IsBuiltin(name) {
+					return loadBuiltinCharterData(name, fc)
+				}
+			}
 			fc.add(charterPath, CodeWatchLintInput, fmt.Sprintf("charter %q: %v", charterPath, err))
 			return charterData{source: charterPath}
 		}
@@ -50,13 +57,32 @@ func loadAndLintCharter(absRoot, charterPath string, fc *findingCollector) chart
 		return charterData{source: defaultPath}
 	}
 
-	def, err := definition.GitLanding()
-	if err != nil {
-		fc.add("builtin:"+definition.GitLandingName, CodeWatchLintCharterSchema, err.Error())
-		return charterData{source: "builtin:" + definition.GitLandingName}
+	if cfg, cfgErr := settings.Read(absRoot); cfgErr == nil {
+		if resolved, resErr := setupcheck.ResolveCharter(absRoot, cfg); resErr == nil && resolved.Configured {
+			if resolved.Builtin {
+				return loadBuiltinCharterData(resolved.Name, fc)
+			}
+			if _, statErr := os.Stat(resolved.DefinitionPath); statErr == nil {
+				return readCharterFile(resolved.DefinitionPath, fc)
+			}
+		}
+	}
+
+	return loadBuiltinCharterData(definition.GitLandingName, fc)
+}
+
+func loadBuiltinCharterData(name string, fc *findingCollector) charterData {
+	def, ok, err := definition.BuiltinDefinition(name)
+	if !ok || err != nil {
+		msg := "unknown built-in charter"
+		if err != nil {
+			msg = err.Error()
+		}
+		fc.add("builtin:"+name, CodeWatchLintCharterSchema, msg)
+		return charterData{source: "builtin:" + name}
 	}
 	return charterData{
-		source: "builtin:" + definition.GitLandingName,
+		source: "builtin:" + name,
 		def:    def,
 		valid:  true,
 	}

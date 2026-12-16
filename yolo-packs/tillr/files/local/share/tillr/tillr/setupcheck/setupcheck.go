@@ -329,28 +329,46 @@ func resolveWorkflowsDir() (string, error) {
 	return "", fmt.Errorf("installed workflows directory %s: %w", dir, err)
 }
 
-// ResolveWorkflowFile resolves ref (<name>@v<N>) against root/config/tillr/workflows first,
-// falling back to the tillr installation when no file exists in the operated repository.
-// It returns the resolved path and whether it came from root.
-func ResolveWorkflowFile(root, ref string) (string, bool, error) {
+// ResolveWorkflow resolves ref (<name>@v<N>) in order:
+//  1. Configured or built-in charter workflows directory (from .tillr.toml [charter])
+//  2. <root>/config/tillr/workflows/<ref>.json
+//  3. Installed or checkout workflows fallback
+func ResolveWorkflow(root, ref string) (string, WorkflowOrigin, error) {
 	if !workflowRefShape.MatchString(ref) {
-		return "", false, fmt.Errorf("workflow-reference: %q", ref)
+		return "", "", fmt.Errorf("workflow-reference: %q", ref)
+	}
+	if charterPath, origin, found, err := ResolveCharterWorkflowFile(root, ref); err != nil {
+		return "", "", err
+	} else if found {
+		return charterPath, origin, nil
 	}
 	if root != "" {
 		repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
 		if _, err := os.Stat(repoPath); err == nil {
-			return repoPath, true, nil
+			return repoPath, WorkflowOriginRepo, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", false, err
+			return "", "", err
 		}
 	}
 	dir, err := resolveWorkflowsDir()
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	installedPath := filepath.Join(dir, ref+".json")
 	if _, err := os.Stat(installedPath); err != nil {
+		return "", "", err
+	}
+	return installedPath, WorkflowOriginInstall, nil
+}
+
+// ResolveWorkflowFile resolves ref (<name>@v<N>) against charter workflows first,
+// then root/config/tillr/workflows, falling back to the tillr installation when no
+// file exists in the operated repository. It returns the resolved path and whether
+// it came from the repository or its charter (false means the installation fallback).
+func ResolveWorkflowFile(root, ref string) (string, bool, error) {
+	p, origin, err := ResolveWorkflow(root, ref)
+	if err != nil {
 		return "", false, err
 	}
-	return installedPath, false, nil
+	return p, origin != WorkflowOriginInstall, nil
 }

@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -169,14 +168,11 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		refuse("proposal-workflow-not-allowed", fmt.Errorf("%s is not a valid workflow reference", p.Workflow))
 	}
 	if rule == "" {
-		innerPath, fromRepo, err := item.ResolveWorkflowFile(l.cfg.Root, p.Workflow)
+		innerPath, origin, err := setupcheck.ResolveWorkflow(l.cfg.Root, p.Workflow)
 		if err != nil {
 			refuse("proposal-workflow-untracked", err)
-		} else if fromRepo {
-			rel := filepath.Join("config/tillr/workflows", p.Workflow+".json")
-			if err := exec.Command("git", "-C", l.cfg.Root, "ls-files", "--error-unmatch", "--", rel).Run(); err != nil {
-				refuse("proposal-workflow-untracked", err)
-			}
+		} else if _, err := setupcheck.CheckWorkflowGitTracked(l.cfg.Root, innerPath, origin); err != nil {
+			refuse("proposal-workflow-untracked", err)
 		}
 		if rule == "" {
 			inner, err := expandWorkflow(l.cfg.Root, innerPath, l.cfg.Policy, map[string]bool{}, p.Args, nil)

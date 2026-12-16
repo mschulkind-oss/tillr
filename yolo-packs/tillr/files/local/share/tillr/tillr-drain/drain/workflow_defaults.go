@@ -3,7 +3,6 @@ package drain
 import (
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -36,16 +36,16 @@ func loadDefaultWorkflow(root, seat, ref string, policy *Policy) (*Workflow, err
 	if !item.WorkflowRefValid(ref) {
 		return nil, fmt.Errorf("%s: workflow-reference: %q", key, ref)
 	}
-	_, fromRepo, err := item.ResolveWorkflowFile(root, ref)
+	wfPath, origin, err := setupcheck.ResolveWorkflow(root, ref)
 	if err != nil {
 		path := filepath.Join("config", "tillr", "workflows", ref+".json")
 		return nil, fmt.Errorf("%s: workflow-missing-reference: %s: no tracked workflow defines %s", key, path, ref)
 	}
-	if fromRepo {
-		path := filepath.Join("config", "tillr", "workflows", ref+".json")
-		if err := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", path).Run(); err != nil {
-			return nil, fmt.Errorf("%s: workflow-missing-reference: %s: no tracked workflow defines %s", key, path, ref)
+	if rel, err := setupcheck.CheckWorkflowGitTracked(root, wfPath, origin); err != nil {
+		if rel == "" {
+			rel = filepath.Join("config", "tillr", "workflows", ref+".json")
 		}
+		return nil, fmt.Errorf("%s: workflow-missing-reference: %s: no tracked workflow defines %s", key, rel, ref)
 	}
 	var w *Workflow
 	if ref == singleWorkerWorkflow {
@@ -114,6 +114,20 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 	selected, source, graph := stored.selected, stored.source, stored.graph
 	var err error
 	if source != "" {
+		if (source == "default" || source == "implicit") && row.State != StateInProgress {
+			currentDefault := row.KindDefaultWorkflow
+			if currentDefault == "" {
+				currentDefault = defaults[row.Seat]
+			}
+			if currentDefault != "" && currentDefault != selected {
+				if currentDefault == singleWorkerWorkflow {
+					w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+					return w, currentDefault, "default", err
+				}
+				w, err := loadDefaultWorkflow(root, row.Seat, currentDefault, policy)
+				return w, currentDefault, "default", err
+			}
+		}
 		if graph == "" {
 			if selected == "" || selected == singleWorkerWorkflow {
 				w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
@@ -204,8 +218,14 @@ func recordWorkflowSelection(tx *store.Tx, d Decision) error {
 		revised = graph
 	}
 	_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph,judge_graph,judge_attempt) VALUES(?,?,?,?,?,?)
-ON CONFLICT(item_id) DO UPDATE SET judge_graph=excluded.judge_graph,judge_attempt=excluded.judge_attempt
-WHERE workflow_selections.judge_attempt <> excluded.judge_attempt AND (workflow_selections.judge_graph <> '' OR excluded.judge_graph <> '')`,
+ON CONFLICT(item_id) DO UPDATE SET
+	workflow=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.workflow ELSE workflow_selections.workflow END,
+	source=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.source ELSE workflow_selections.source END,
+	graph=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.graph ELSE workflow_selections.graph END,
+	judge_graph=excluded.judge_graph,
+	judge_attempt=excluded.judge_attempt
+WHERE (workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow)
+   OR (workflow_selections.judge_attempt <> excluded.judge_attempt AND (workflow_selections.judge_graph <> '' OR excluded.judge_graph <> ''))`,
 		d.ItemID, d.SelectedWorkflow, d.WorkflowSource, graph, revised, d.Attempt)
 	return err
 }

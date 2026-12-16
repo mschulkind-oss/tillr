@@ -1,0 +1,14 @@
+{
+  "name": "single-worker",
+  "version": 1,
+  "stages": [
+    {
+      "id": "work",
+      "kind": "agent",
+      "seat": "build",
+      "access": "write",
+      "timeout_ms": 2700000
+    }
+  ],
+  "edges": []
+}

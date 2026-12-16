@@ -55,7 +55,14 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	}
 	template := def.BriefTemplate
 	if !filepath.IsAbs(template) {
-		template = filepath.Join(s.Root, template)
+		candidate := filepath.Join(s.Root, template)
+		if _, err := os.Stat(candidate); err == nil {
+			template = candidate
+		} else if builtinPath, ok, bErr := definition.BuiltinBriefTemplateFile(def.Name); ok && bErr == nil {
+			template = builtinPath
+		} else {
+			template = candidate
+		}
 	}
 	recorded, err := s.readItem(ctx, spec.ItemID)
 	if err != nil {

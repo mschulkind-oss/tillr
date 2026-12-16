@@ -88,7 +88,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		checkDoctorStore(storePath),
 		settingsRes,
 		checkDoctorPolicy(root, policyPath),
-		checkDoctorBriefTemplate(briefPath),
+		checkDoctorBriefTemplate(root, briefPath, cfg, settingsRes.ok),
 		checkDoctorCharter(root, cfg, settingsRes.ok),
 		checkDoctorDefaultWorkflow(root, cfg, settingsRes.ok),
 		checkDoctorReview(root, cfg, settingsRes.ok),
@@ -550,7 +550,7 @@ func parseDoctorSeatBackends(raw json.RawMessage) ([]string, error) {
 	return names, nil
 }
 
-func checkDoctorBriefTemplate(briefPath string) doctorCheckResult {
+func checkDoctorBriefTemplate(root, briefPath string, cfg settings.Settings, settingsOK bool) doctorCheckResult {
 	if briefPath != "" {
 		info, err := os.Stat(briefPath)
 		if err != nil {
@@ -574,6 +574,23 @@ func checkDoctorBriefTemplate(briefPath string) doctorCheckResult {
 		}
 	}
 
+	if settingsOK {
+		if resolved, ok, err := setupcheck.ResolveCharterBriefTemplate(root, cfg); ok {
+			if err != nil {
+				return doctorCheckResult{
+					name:   "brief-template",
+					detail: err.Error(),
+					fix:    "set TILLR_INSTALL_ROOT or pass --brief-template <path>",
+				}
+			}
+			return doctorCheckResult{
+				name:   "brief-template",
+				ok:     true,
+				detail: resolved,
+			}
+		}
+	}
+
 	resolved, err := setupcheck.ResolveBriefTemplate()
 	if err != nil {
 		return doctorCheckResult{
@@ -589,54 +606,34 @@ func checkDoctorBriefTemplate(briefPath string) doctorCheckResult {
 	}
 }
 
-func resolveDoctorCharterPaths(root string, cfg settings.Settings) (charterDir, definitionPath string, configured bool) {
-	name := strings.TrimSpace(cfg.CharterName)
-	charterPath := strings.TrimSpace(cfg.CharterPath)
-	if name == "" && charterPath == "" {
-		return "", "", false
-	}
-	if charterPath != "" {
-		resolved := charterPath
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(root, filepath.FromSlash(resolved))
-		}
-		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
-			charterDir = resolved
-			definitionPath = filepath.Join(charterDir, "definition.json")
-		} else if err == nil {
-			definitionPath = resolved
-			charterDir = filepath.Dir(resolved)
-		} else if filepath.Ext(resolved) == "" {
-			charterDir = resolved
-			definitionPath = filepath.Join(charterDir, "definition.json")
-		} else {
-			definitionPath = resolved
-			charterDir = filepath.Dir(resolved)
-		}
-		return charterDir, definitionPath, true
-	}
-	charterDir = filepath.Join(root, "config", "tillr", "charters", filepath.FromSlash(name))
-	definitionPath = filepath.Join(charterDir, "definition.json")
-	return charterDir, definitionPath, true
-}
-
 func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, settingsOK bool) string {
 	if !settingsOK {
 		return ""
 	}
-	_, definitionPath, configured := resolveDoctorCharterPaths(root, cfg)
+	resolved, err := setupcheck.ResolveCharter(root, cfg)
+	if err != nil {
+		return ""
+	}
 	cfgCharter := definition.GitLandingName
-	if configured {
-		definitionFile, err := os.Open(definitionPath)
-		if err != nil {
-			return ""
+	if resolved.Configured {
+		if resolved.Builtin {
+			cfgDef, ok, readErr := definition.BuiltinDefinition(resolved.Name)
+			if !ok || readErr != nil {
+				return ""
+			}
+			cfgCharter = cfgDef.Name
+		} else {
+			definitionFile, err := os.Open(resolved.DefinitionPath)
+			if err != nil {
+				return ""
+			}
+			cfgDef, readErr := definition.Read(definitionFile)
+			closeErr := definitionFile.Close()
+			if readErr != nil || closeErr != nil {
+				return ""
+			}
+			cfgCharter = cfgDef.Name
 		}
-		cfgDef, readErr := definition.Read(definitionFile)
-		closeErr := definitionFile.Close()
-		if readErr != nil || closeErr != nil {
-			return ""
-		}
-		cfgCharter = cfgDef.Name
 	}
 	info, err := os.Stat(storePath)
 	if err != nil || info.IsDir() {
@@ -652,7 +649,7 @@ func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, se
 	if err != nil || storeRec.Name == "" || cfgCharter == "" || storeRec.Name == cfgCharter {
 		return ""
 	}
-	if !configured {
+	if !resolved.Configured {
 		return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml uses the built-in %s charter — re-initialize or migrate the store", storeRec.Name, cfgCharter)
 	}
 	return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml configures %s — re-initialize or migrate the store", storeRec.Name, cfgCharter)
@@ -677,8 +674,15 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 			fix:    filepath.Join(root, ".tillr.toml"),
 		}
 	}
-	charterDir, definitionPath, configured := resolveDoctorCharterPaths(root, cfg)
-	if !configured {
+	resolved, err := setupcheck.ResolveCharter(root, cfg)
+	if err != nil {
+		return doctorCheckResult{
+			name:   "charter",
+			detail: fmt.Sprintf("charter %q: %v", charterLabel(name, charterPath), err),
+			fix:    filepath.Join(root, ".tillr.toml"),
+		}
+	}
+	if !resolved.Configured {
 		return doctorCheckResult{
 			name:   "charter",
 			ok:     true,
@@ -686,6 +690,34 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 		}
 	}
 
+	if resolved.Builtin {
+		if _, ok, readErr := definition.BuiltinDefinition(resolved.Name); !ok || readErr != nil {
+			return doctorCheckResult{
+				name:   "charter",
+				detail: fmt.Sprintf("built-in charter %q: invalid definition: %v", resolved.Name, readErr),
+				fix:    filepath.Join(root, ".tillr.toml"),
+			}
+		}
+		if resolved.WorkflowsDir == "" {
+			return doctorCheckResult{
+				name:   "charter",
+				ok:     true,
+				detail: fmt.Sprintf("%s (built-in)", resolved.Name),
+			}
+		}
+		jsonWorkflowCount, workflowCount, wfErr := validateDoctorCharterWorkflows(charterLabel(name, charterPath), resolved.WorkflowsDir)
+		if wfErr != nil {
+			return *wfErr
+		}
+		return doctorCheckResult{
+			name:   "charter",
+			ok:     true,
+			detail: fmt.Sprintf("%s (built-in; %d JSON workflow(s) valid; %d total workflow definition(s))", resolved.Name, jsonWorkflowCount, workflowCount),
+		}
+	}
+
+	charterDir := resolved.CharterDir
+	definitionPath := resolved.DefinitionPath
 	info, err := os.Stat(charterDir)
 	if err != nil {
 		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q directory %s: %v", charterLabel(name, charterPath), charterDir, err), fix: charterDir}
@@ -707,22 +739,29 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q definition %s: %v", charterLabel(name, charterPath), definitionPath, closeErr), fix: definitionPath}
 	}
 
-	wfDir := workflowsDir
-	if wfDir == "" {
-		wfDir = filepath.Join(charterDir, "workflows")
-	} else if !filepath.IsAbs(wfDir) {
-		wfDir = filepath.Join(root, filepath.FromSlash(wfDir))
+	jsonWorkflowCount, workflowCount, wfErr := validateDoctorCharterWorkflows(charterLabel(name, charterPath), resolved.WorkflowsDir)
+	if wfErr != nil {
+		return *wfErr
 	}
+
+	return doctorCheckResult{
+		name:   "charter",
+		ok:     true,
+		detail: fmt.Sprintf("%s (%s; %d JSON workflow(s) valid; %d total workflow definition(s))", charterLabel(name, charterPath), definitionPath, jsonWorkflowCount, workflowCount),
+	}
+}
+
+func validateDoctorCharterWorkflows(label, wfDir string) (int, int, *doctorCheckResult) {
 	wfInfo, err := os.Stat(wfDir)
 	if err != nil {
-		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s: %v", charterLabel(name, charterPath), wfDir, err), fix: wfDir}
+		return 0, 0, &doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s: %v", label, wfDir, err), fix: wfDir}
 	}
 	if !wfInfo.IsDir() {
-		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s is not a directory", charterLabel(name, charterPath), wfDir), fix: wfDir}
+		return 0, 0, &doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s is not a directory", label, wfDir), fix: wfDir}
 	}
 	entries, err := os.ReadDir(wfDir)
 	if err != nil {
-		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s: %v", charterLabel(name, charterPath), wfDir, err), fix: wfDir}
+		return 0, 0, &doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s: %v", label, wfDir, err), fix: wfDir}
 	}
 	workflowCount := 0
 	jsonWorkflowCount := 0
@@ -741,18 +780,13 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 		wfPath := filepath.Join(wfDir, entry.Name())
 		ref := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		if _, err := workflow.CompileFile(wfPath, workflow.CompileOptions{Ref: ref}); err != nil {
-			return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow %s: invalid %s: %v", charterLabel(name, charterPath), wfPath, strings.TrimPrefix(ext, "."), err), fix: wfPath}
+			return 0, 0, &doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow %s: invalid %s: %v", label, wfPath, strings.TrimPrefix(ext, "."), err), fix: wfPath}
 		}
 	}
 	if jsonWorkflowCount == 0 {
-		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s contains no JSON workflow definitions", charterLabel(name, charterPath), wfDir), fix: wfDir}
+		return 0, 0, &doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s contains no JSON workflow definitions", label, wfDir), fix: wfDir}
 	}
-
-	return doctorCheckResult{
-		name:   "charter",
-		ok:     true,
-		detail: fmt.Sprintf("%s (%s; %d JSON workflow(s) valid; %d total workflow definition(s))", charterLabel(name, charterPath), definitionPath, jsonWorkflowCount, workflowCount),
-	}
+	return jsonWorkflowCount, workflowCount, nil
 }
 
 func charterLabel(name, charterPath string) string {

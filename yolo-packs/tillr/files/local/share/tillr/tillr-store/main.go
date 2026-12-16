@@ -216,9 +216,17 @@ func initFace(args []string) (record.Envelope, int) {
 
 	// Validate before any directory or store is created.
 	var content []byte
+	var setDefinition bool
 	if *definitionPath != "" {
 		var err error
 		content, err = readDefinitionFile(*definitionPath)
+		if err != nil {
+			return record.Envelope{}, usagef("%v", err)
+		}
+		setDefinition = true
+	} else {
+		var err error
+		content, setDefinition, err = resolveInitCharterFromSettings(*path)
 		if err != nil {
 			return record.Envelope{}, usagef("%v", err)
 		}
@@ -241,7 +249,7 @@ func initFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, openFailure(err)
 	}
 	defer s.Close()
-	if *definitionPath != "" {
+	if setDefinition {
 		if _, err := definition.Set(ctx, s, content); err != nil {
 			return record.Envelope{}, definitionFailure(err)
 		}

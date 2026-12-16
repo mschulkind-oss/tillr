@@ -39,28 +39,10 @@ func ResolveWorkflowsDir() (string, error) {
 	return "", fmt.Errorf("installed workflows directory %s: %w", dir, err)
 }
 
-// ResolveWorkflowFile resolves ref (<name>@v<N>) against root/config/tillr/workflows first,
-// falling back to the tillr installation when no file exists in the operated repository.
-// It returns the resolved path and whether it came from root.
+// ResolveWorkflowFile resolves ref (<name>@v<N>) against charter workflows first,
+// then root/config/tillr/workflows, falling back to the tillr installation when no
+// file exists in the operated repository. It returns the resolved path and whether
+// it came from the repository or its charter.
 func ResolveWorkflowFile(root, ref string) (string, bool, error) {
-	if !WorkflowRefValid(ref) {
-		return "", false, fmt.Errorf("workflow-reference: %q", ref)
-	}
-	if root != "" {
-		repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
-		if _, err := os.Stat(repoPath); err == nil {
-			return repoPath, true, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", false, err
-		}
-	}
-	dir, err := ResolveWorkflowsDir()
-	if err != nil {
-		return "", false, err
-	}
-	installedPath := filepath.Join(dir, ref+".json")
-	if _, err := os.Stat(installedPath); err != nil {
-		return "", false, err
-	}
-	return installedPath, false, nil
+	return setupcheck.ResolveWorkflowFile(root, ref)
 }

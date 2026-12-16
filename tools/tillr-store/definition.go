@@ -6,23 +6,85 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // readDefinitionFile does all file work and validation before a writable open.
+// It also accepts a built-in charter name (such as "git-lean") when no file exists
+// at that path.
 func readDefinitionFile(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if builtinRaw, ok := definition.BuiltinDefinitionBytes(strings.TrimSpace(path)); ok {
+				if _, readErr := definition.Read(bytes.NewReader(builtinRaw)); readErr != nil {
+					return nil, readErr
+				}
+				return builtinRaw, nil
+			}
+		}
 		return nil, err
 	}
 	if _, err := definition.Read(bytes.NewReader(raw)); err != nil {
 		return nil, err
 	}
 	return raw, nil
+}
+
+// resolveInitCharterFromSettings checks whether the store sits at <root>/.tillr/<file>
+// inside a repository whose .tillr.toml configures a charter (including built-in names
+// like git-lean) and returns its validated definition JSON bytes when one should be
+// recorded at init time.
+func resolveInitCharterFromSettings(storePath string) ([]byte, bool, error) {
+	absStore, err := filepath.Abs(storePath)
+	if err != nil {
+		return nil, false, nil
+	}
+	storeDir := filepath.Dir(absStore)
+	if filepath.Base(storeDir) != ".tillr" {
+		return nil, false, nil
+	}
+	repoRoot := filepath.Dir(storeDir)
+	if _, err := os.Stat(filepath.Join(repoRoot, ".tillr.toml")); err != nil {
+		return nil, false, nil
+	}
+	cfg, err := settings.Read(repoRoot)
+	if err != nil {
+		return nil, false, err
+	}
+	resolved, err := setupcheck.ResolveCharter(repoRoot, cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	if !resolved.Configured {
+		return nil, false, nil
+	}
+	if resolved.Builtin {
+		if resolved.Name == definition.GitLandingName {
+			return nil, false, nil
+		}
+		raw, ok := definition.BuiltinDefinitionBytes(resolved.Name)
+		if !ok {
+			return nil, false, nil
+		}
+		if _, err := definition.Read(bytes.NewReader(raw)); err != nil {
+			return nil, false, err
+		}
+		return raw, true, nil
+	}
+	raw, err := readDefinitionFile(resolved.DefinitionPath)
+	if err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
 }
 
 func definitionFailure(err error) int {

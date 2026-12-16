@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -130,11 +131,23 @@ func recoveryFace(face string, args []string) int {
 		steps.ItemBin, steps.RunBin = *itemBin, *runBin
 		steps.ReplayProgram, steps.FixerGateProgram = *replay, *fixerGate
 		if *template == "" {
-			resolved, err := run.ResolveBriefTemplate()
-			if err != nil {
-				return fail(drain.Usagef("--brief-template: %v", err))
+			if resolved, ok, err := setupcheck.ResolveCharterBriefTemplate(*root, repositorySettings); ok {
+				if err != nil {
+					return fail(drain.Usagef("--brief-template: %v", err))
+				}
+				*template = resolved
+			} else if storeTpl, ok, err := resolveStoreBuiltinBriefTemplate(ctx, *path); ok {
+				if err != nil {
+					return fail(drain.Usagef("--brief-template: %v", err))
+				}
+				*template = storeTpl
+			} else {
+				resolved, err := run.ResolveBriefTemplate()
+				if err != nil {
+					return fail(drain.Usagef("--brief-template: %v", err))
+				}
+				*template = resolved
 			}
-			*template = resolved
 		}
 		stager.Template = *template
 		questions = commandFields(*questionsCmd)

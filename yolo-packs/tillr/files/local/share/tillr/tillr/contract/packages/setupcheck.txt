@@ -1,3 +1,14 @@
 CheckAdapter
+CheckWorkflowGitTracked
 ResolveBriefTemplate
+ResolveCharter
+ResolveCharterBriefTemplate
+ResolveCharterWorkflowFile
+ResolveWorkflow
 ResolveWorkflowFile
+ResolvedCharter
+WorkflowOrigin
+WorkflowOriginBuiltinCharter
+WorkflowOriginCharter
+WorkflowOriginInstall
+WorkflowOriginRepo

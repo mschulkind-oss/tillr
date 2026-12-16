@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
@@ -338,18 +337,14 @@ func ExpandWorkflowWithWatch(root, p string, policy *SeatPolicy, stack map[strin
 		}
 		if stage.Kind == "workflow" {
 			composed[stage.ID] = true
-			innerPath, fromRepo, err := item.ResolveWorkflowFile(root, stage.Workflow)
+			innerPath, origin, err := setupcheck.ResolveWorkflow(root, stage.Workflow)
 			if err != nil {
 				findings = append(findings, fmt.Errorf("workflow-missing-reference: %s: no tracked workflow defines %s", stage.ID, stage.Workflow))
 				continue
 			}
-			if fromRepo {
-				rel := filepath.Join("config", "tillr", "workflows", stage.Workflow+".json")
-				tracked := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", rel)
-				if err := tracked.Run(); err != nil {
-					findings = append(findings, fmt.Errorf("workflow-missing-reference: %s: no tracked workflow defines %s", stage.ID, stage.Workflow))
-					continue
-				}
+			if _, err := setupcheck.CheckWorkflowGitTracked(root, innerPath, origin); err != nil {
+				findings = append(findings, fmt.Errorf("workflow-missing-reference: %s: no tracked workflow defines %s", stage.ID, stage.Workflow))
+				continue
 			}
 			inner, innerIDs, innerSeats, err := ExpandWorkflowWithWatch(root, innerPath, policy, stack, stage.Args, symbols)
 			if err != nil {

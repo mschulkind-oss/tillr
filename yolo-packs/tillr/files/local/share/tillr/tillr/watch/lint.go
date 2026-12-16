@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/mschulkind-oss/tillr/definition"
 )
 
 const (
@@ -87,7 +85,7 @@ func (c *findingCollector) formatSource(path string) string {
 	if path == "" {
 		return "."
 	}
-	if strings.HasPrefix(path, "shipped:") || path == "builtin:"+definition.GitLandingName {
+	if strings.HasPrefix(path, "shipped:") || strings.HasPrefix(path, "builtin:") {
 		return path
 	}
 	absPath := path

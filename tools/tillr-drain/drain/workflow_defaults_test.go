@@ -413,3 +413,107 @@ func TestSelectWorkflowRefreshesSingleWorkerSeatOnReopen(t *testing.T) {
 		t.Fatalf("scouted-design seats = %+v, err=%v, want preserved design seat", w, err)
 	}
 }
+
+func TestSelectWorkflowRefreshesDefaultAndPreservesExplicit(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.Policy.Seats["build"] = "fixture"
+	l.cfg.Policy.Seats["scout"] = "fixture"
+
+	oldGraph := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[{"from":"plan","to":"work"}]}`
+	singleGraph := `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`
+	queuedRow := itemRow{ItemID: "item-a", Seat: "build", State: StateInQueue}
+
+	// (a) Stored "default" or "implicit" selections re-route when [workflows.default] changes.
+	for _, tc := range []struct {
+		name           string
+		stored         storedWorkflowSelection
+		newDefault     string
+		wantName       string
+		wantStageCount int
+	}{
+		{
+			name:           "default_to_new_workflow",
+			stored:         storedWorkflowSelection{selected: "planned-build@v1", source: "default", graph: oldGraph},
+			newDefault:     "scout-then-build@v1",
+			wantName:       "scout-then-build",
+			wantStageCount: 2,
+		},
+		{
+			name:           "implicit_to_new_workflow",
+			stored:         storedWorkflowSelection{selected: singleWorkerWorkflow, source: "implicit", graph: singleGraph},
+			newDefault:     "scout-then-build@v1",
+			wantName:       "scout-then-build",
+			wantStageCount: 2,
+		},
+		{
+			name:           "default_to_single_worker",
+			stored:         storedWorkflowSelection{selected: "planned-build@v1", source: "default", graph: oldGraph},
+			newDefault:     singleWorkerWorkflow,
+			wantName:       "single-worker",
+			wantStageCount: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, selected, source, err := selectWorkflowFromStored(tc.stored, f.root, queuedRow, map[string]string{"build": tc.newDefault}, l.cfg.Policy)
+			if err != nil || w == nil {
+				t.Fatalf("selectWorkflowFromStored = (%v, %q, %q, %v), want %s", w, selected, source, err, tc.newDefault)
+			}
+			if selected != tc.newDefault || source != "default" || w.Name != tc.wantName || len(w.Stages) != tc.wantStageCount {
+				t.Fatalf("got (name=%q stages=%d selected=%q source=%q), want (name=%q stages=%d selected=%q source=default)",
+					w.Name, len(w.Stages), selected, source, tc.wantName, tc.wantStageCount, tc.newDefault)
+			}
+		})
+	}
+
+	// (b) Explicit stored selections stay pinned even when [workflows.default] changes.
+	for _, explicitSource := range []string{"override", "block", "request", "item", "manual"} {
+		t.Run("explicit_"+explicitSource, func(t *testing.T) {
+			w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{
+				selected: "planned-build@v1",
+				source:   explicitSource,
+				graph:    oldGraph,
+			}, f.root, queuedRow, map[string]string{"build": "scout-then-build@v1"}, l.cfg.Policy)
+			if err != nil || w == nil {
+				t.Fatalf("selectWorkflowFromStored = (%v, %q, %q, %v), want pinned planned-build@v1", w, selected, source, err)
+			}
+			if selected != "planned-build@v1" || source != explicitSource || w.Name != "planned-build" {
+				t.Fatalf("explicit selection drifted: (name=%q selected=%q source=%q), want (planned-build, planned-build@v1, %q)",
+					w.Name, selected, source, explicitSource)
+			}
+		})
+	}
+
+	// (c) In-flight items stay pinned even when source is "default".
+	inFlightRow := itemRow{ItemID: "item-a", Seat: "build", State: StateInProgress}
+	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{
+		selected: "planned-build@v1",
+		source:   "default",
+		graph:    oldGraph,
+	}, f.root, inFlightRow, map[string]string{"build": "scout-then-build@v1"}, l.cfg.Policy)
+	if err != nil || w == nil || selected != "planned-build@v1" || source != "default" || w.Name != "planned-build" {
+		t.Fatalf("in-flight item drifted: (%v, %q, %q, %v), want pinned planned-build@v1", w, selected, source, err)
+	}
+
+	// (d) recordWorkflowSelection updates a stored default/implicit row when re-routed,
+	// without overwriting an explicit row.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-a','planned-build@v1','default',?)`, oldGraph); err != nil {
+			return err
+		}
+		newW, err := loadDefaultWorkflow(f.root, "build", "scout-then-build@v1", l.cfg.Policy)
+		if err != nil {
+			return err
+		}
+		if err := recordWorkflowSelection(tx, Decision{ItemID: "item-a", SelectedWorkflow: "scout-then-build@v1", WorkflowSource: "default", Workflow: newW, Attempt: 1}); err != nil {
+			return err
+		}
+		wf, src, _, err := item.ReadWorkflowSelection(tx.Reader(), "item-a")
+		if err != nil {
+			return err
+		}
+		if wf != "scout-then-build@v1" || src != "default" {
+			t.Fatalf("updated default selection = (%q, %q), want (scout-then-build@v1, default)", wf, src)
+		}
+		return nil
+	})
+}

@@ -1767,12 +1767,24 @@ func loopFace(args []string) int {
 	}
 	briefFromInstall := false
 	if *briefTemplate == "" {
-		briefFromInstall = true
-		resolved, err := run.ResolveBriefTemplate()
-		if err != nil {
-			return failStartup(formatInstallSupportError(err))
+		if resolved, ok, err := setupcheck.ResolveCharterBriefTemplate(*root, repositorySettings); ok {
+			if err != nil {
+				return failStartup(err)
+			}
+			*briefTemplate = resolved
+		} else if storeTpl, ok, err := resolveStoreBuiltinBriefTemplate(context.Background(), *path); ok {
+			if err != nil {
+				return failStartup(err)
+			}
+			*briefTemplate = storeTpl
+		} else {
+			briefFromInstall = true
+			resolved, err := run.ResolveBriefTemplate()
+			if err != nil {
+				return failStartup(formatInstallSupportError(err))
+			}
+			*briefTemplate = resolved
 		}
-		*briefTemplate = resolved
 	}
 	var policy *drain.Policy
 	adaptersFromInstall := false
@@ -2157,6 +2169,24 @@ func storeHooks(ctx context.Context, path string) (*definition.Hooks, bool, erro
 		return nil, false, drain.Usagef("store definition: %v", err)
 	}
 	return declaration.Parsed.Hooks, declaration.Parsed.Completes != "landing", nil
+}
+
+// resolveStoreBuiltinBriefTemplate returns the materialized built-in brief template
+// when the store records a built-in charter that bundles one (such as git-lean).
+func resolveStoreBuiltinBriefTemplate(ctx context.Context, path string) (string, bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", false, nil
+	}
+	s, err := store.OpenRead(ctx, path)
+	if err != nil {
+		return "", false, nil
+	}
+	defer s.Close()
+	declaration, err := definition.ForStore(ctx, s)
+	if err != nil {
+		return "", false, nil
+	}
+	return definition.BuiltinBriefTemplateFile(declaration.Name)
 }
 
 // spendLine reports the spend accumulated during the loop. It is a measurement and never a budget:
