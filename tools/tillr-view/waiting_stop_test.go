@@ -47,7 +47,7 @@ func TestWaitingHistoryStoredWaitMissingReason(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":""}' WHERE item_id='item-seed-02'`)
 	row := historyItem(t, h, "item-seed-02")
-	if row.Class != "needs you" || row.Why != "waiting reason not recorded" || row.Mover != "drain; resolve the recorded hold; end cause not recorded" {
+	if row.Class != "needs you" || row.Why != "waiting reason not recorded" || row.Mover != "owner; resolve the recorded hold; end cause not recorded" {
 		t.Fatalf("empty stored reason: %+v", row)
 	}
 }

@@ -461,7 +461,7 @@ func TestWaitingBlockedWaiterParity(t *testing.T) {
 	want := map[string]struct {
 		class, where, why, mover, source string
 	}{
-		"item-wait-owner":  {"needs you", "queue", "owner ruling needed", "drain; resolve the recorded hold", "store"},
+		"item-wait-owner":  {"needs you", "queue", "owner ruling needed", "owner; resolve the recorded hold", "store"},
 		"item-wait-design": {"waits on work", "queue", "design answer needed", "design seat; resolve the recorded planning hold", "store"},
 		"item-wait-item":   {"waits on work", "queue", "waits on item-dep-open", "drain; item:item-dep-open", "store"},
 	}

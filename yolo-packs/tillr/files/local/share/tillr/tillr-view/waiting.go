@@ -897,7 +897,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				row.ClassSource = "store"
 				row.Since = time.UnixMilli(item.UpdatedAtMS).UTC().Format(time.RFC3339Nano)
 				if item.Waiter == "owner" {
-					actor := "operator"
+					actor := "owner"
 					if c.Mover != "" {
 						actor = c.Mover
 					}
