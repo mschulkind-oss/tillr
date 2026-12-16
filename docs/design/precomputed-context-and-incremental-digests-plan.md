@@ -2,11 +2,11 @@
 title: "Precomputed context DAG and incremental digests — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-12
+updated: 2026-12-16
 planning-actions: none
 depends-on:
   - precomputed-context-and-incremental-digests.md
-summary: "Tasks pc1 through pc7 landed (Tier-2 cache, zero-config leaves, git-delta compaction, topic router, seat injections, evaluation harness); a completion audit found gaps in live cache use, thresholds, topic tags, digest generation, observability, store-event and upstream-hash staleness, the seat-facing expansion surface and triage evidence, which tasks pc8 through pc15 close."
+summary: "Tasks pc1 through pc7 landed (Tier-2 cache, zero-config leaves, git-delta compaction, topic router, seat injections, evaluation harness); a completion audit added pc8 through pc16, and a 2026-12-16 reconciliation aligned pc3 with OQ-PC4, fixed pc9/pc13 After ordering and pc12 verify temp-dir hygiene, and added pc17 (epic/milestone slug inheritance) and pc18 (triage no-decision bail-out)."
 vantage:
   status-chip: true
 ---
@@ -36,6 +36,8 @@ Tasks `pc1` through `pc7` have landed, but an audit of the tree against [`precom
 - **No store-event or upstream-hash staleness.** `rg -n 'DepHashes|EventSeq' tools/tillr-drain/internal/contextdag -g '!*_test.go'` (2026-12-12) finds only the `DepHashes` field in `store.go`; nothing compares it and `base_event_seq` does not exist, so a store-backed leaf or a digest whose upstream leaf changed would be served as fresh.
 - **No seat-facing context-expansion surface.** The [`OQ-PC3`](./precomputed-context-and-incremental-digests.md#OQ-PC3) ruling requires a targeted expansion surface when preloaded context is not enough; `pc5` only adds the `no-decision` bail-out and no task builds the surface.
 - **Triage evidence is incomplete.** `BuildAlertEvidenceBundle` lacks the failing log tail, attempt count, five most recent trunk commits and matched topic digest.
+
+**Reconciliation addendum (2026-12-16):** `pc3` has been aligned to the settled [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) thresholds (`> 15` matching commits, `> 400` changed lines, snapshot age `> 24h`, changed-file count as a non-trigger, `--stat`-only above `50` commits; already encoded in [`delta.go`](../../tools/tillr-drain/internal/contextdag/delta.go) by `a02dc26c` and `5c24b0af`). Two remaining coverage gaps against [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) are tracked in [`pc17`](#task-pc17-inherit-epic-and-milestone-slugs-on-synced-items) (epic/milestone slug inheritance for synced items) and [`pc18`](#task-pc18-add-explicit-no-decision-bail-out-outcome-for-triage) (explicit `"no-decision"` bail-out for `triage`).
 
 ## Tasks
 
@@ -74,10 +76,10 @@ Implement built-in, zero-config deterministic context leaf builders in `tools/ti
 
 ### Task pc3: Implement incremental git-delta pass-through and async compaction
 
-Add incremental delta resolution in `tools/tillr-drain/internal/contextdag/` ([`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4)):
-- When a cached snapshot at `base_sha` is stale relative to `head_sha`, compute the `watch_paths`-filtered diff stats (`commits`, `files`, `lines`).
-- **Pass-through (`<= 20` files, `<= 400` changed lines, `<= 25` commits):** return the cached snapshot paired with the bounded `base_sha..head_sha` delta immediately without blocking on a rebuild.
-- **Compaction trigger (`> 20` files, `> 400` lines, or `> 25` commits):** synchronously regenerate deterministic leaves or enqueue a non-blocking async compaction refresh for LLM digests while serving the latest available snapshot + delta notice so dispatches never stall on compaction.
+Add incremental delta resolution in `tools/tillr-drain/internal/contextdag/` matching the settled [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) ruling (the initial implementation landed in `a02dc26c` and `pc8` aligned its thresholds to [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) in `5c24b0af` in [`delta.go`](../../tools/tillr-drain/internal/contextdag/delta.go) and [`delta_test.go`](../../tools/tillr-drain/internal/contextdag/delta_test.go); do not reintroduce the superseded 20-file / 25-commit thresholds):
+- When a cached snapshot at `base_sha` is stale relative to `head_sha`, compute the `watch_paths`-filtered diff stats (`commits`, `files`, `lines`). Changed-file count (`DeltaStats.Files`) is recorded for reporting only and is not a compaction trigger; summaries switch to `--stat`-only mode above `50` commits (`DefaultStatOnlyCommits = 50`).
+- **Pass-through (`<= 15` `watch_paths`-matching commits, `<= 400` changed lines, and snapshot age `<= 24h`, with `base_sha` an ancestor of `head_sha`):** return the cached snapshot paired with the bounded `base_sha..head_sha` delta immediately without blocking on a rebuild (`DefaultMaxDeltaCommits = 15`, `DefaultMaxDeltaLines = 400`, `DefaultMaxSnapshotAge = 24 * time.Hour`, `DeltaThresholds.Exceeds`).
+- **Compaction trigger (`> 15` matching commits, `> 400` changed lines, snapshot age `> 24h`, or a history rewrite where `base_sha` is not an ancestor of `head_sha`):** synchronously regenerate deterministic leaves or enqueue a non-blocking async compaction refresh for LLM digests while serving the latest available snapshot + delta notice so dispatches never stall on compaction.
 
 - **Seat:** `build`
 - **Workflow:** `single-worker@v1`
@@ -85,9 +87,9 @@ Add incremental delta resolution in `tools/tillr-drain/internal/contextdag/` ([`
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test -v ./internal/contextdag -run 'Delta|Compact' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
-  - **c1:** Small deltas (`<= 20` files, `<= 400` lines, `<= 25` commits) pass through alongside the cached snapshot with zero rebuild wait.
-  - **c2:** Deltas exceeding thresholds trigger deterministic refresh or non-blocking async compaction without stalling caller dispatch.
-  - **c3:** Unit tests verify pass-through thresholds and async compaction scheduling; `just format`, `just pack-sync`, and `TestArchitecture` pass.
+  - **c1:** Small deltas (`<= 15` `watch_paths`-matching commits, `<= 400` changed lines, snapshot age `<= 24h`, with `base_sha` an ancestor of `head_sha`) pass through alongside the cached snapshot with zero rebuild wait, regardless of changed-file count.
+  - **c2:** Deltas exceeding those thresholds (`> 15` matching commits, `> 400` changed lines, snapshot age `> 24h`, or non-ancestor `base_sha`) trigger deterministic refresh or non-blocking async compaction without stalling caller dispatch, and deltas above `50` commits use `--stat`-only summary mode.
+  - **c3:** Unit tests verify the [`OQ-PC4`](./precomputed-context-and-incremental-digests.md#OQ-PC4) pass-through boundaries (including changed-file count as a non-trigger), `--stat`-only mode, history-rewrite handling, and async compaction scheduling; `just format`, `just pack-sync`, and `TestArchitecture` pass.
 
 ### Task pc4: Add convention-over-configuration topic router and layered config overrides
 
@@ -193,7 +195,7 @@ Add one `contextdag` entry point (for example `SeatBundle(ctx, seat, RouteInput,
 
 - **Seat:** build
 - **Workflow:** single-worker@v1
-- **After:** pc8
+- **After:** pc5, pc8
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'SeatBundle|Resolve' -timeout 120s`, `go -C tools/tillr-drain test ./drain -run 'Classify|Triage.*Context|ReviewContext' -timeout 300s` and TestArchitecture
 - **Criteria:**
@@ -251,7 +253,7 @@ There is no umbrella `tillr` binary, so the design's `tillr context ...` surface
 - **Workflow:** single-worker@v1
 - **After:** pc11
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run 'ContextCommand|ContextStatus|ContextShow' -timeout 120s`, `go -C tools/tillr-view test . -run 'Running.*Context' -timeout 120s`, then build the binary from this worktree (`go -C tools/tillr-drain build -o $TMPDIR/tillr-drain .`) and run `goldfish check $TMPDIR/tillr-drain --level 1`, and TestArchitecture
+- **Verify:** `go -C tools/tillr-drain test . -run 'ContextCommand|ContextStatus|ContextShow' -timeout 120s && go -C tools/tillr-view test . -run 'Running.*Context' -timeout 120s && (set -eu; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; go -C tools/tillr-drain build -o "$d/tillr-drain" . && goldfish check "$d/tillr-drain" --level 1) && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
   - **c1:** `status --json` carries every named field.
   - **c2:** `show` output is byte-identical to what the `pc9` entry point injects.
@@ -263,7 +265,7 @@ Add to `BuildAlertEvidenceBundle` a bounded failing log tail for the episode's s
 
 - **Seat:** build
 - **Workflow:** single-worker@v1
-- **After:** pc9
+- **After:** pc5, pc9
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/contextdag -run 'AlertEvidence' -timeout 120s`, `go -C tools/tillr-drain test ./drain -run 'Triage.*Context' -timeout 300s` and TestArchitecture
 - **Criteria:**
@@ -282,3 +284,43 @@ Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and
 - **Criteria:**
   - **c1:** The query command returns the same bytes `pc9` would inject for that node and parameters, and a refusal naming valid node ids for an unknown node.
   - **c2:** The four seat briefs name the command as the expansion path; `just format`, `just pack-sync` and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc17: Inherit epic and milestone slugs on synced items
+
+Extend document topic inheritance in `tools/tillr-item/item/` (`topics.go`, `sync.go`, `sync_design.go`, `companion_plan.go`) so items synced from `docs/tillr/roadmap.md` (or configured roadmaps), design documents, and companion plans inherit both frontmatter `tags` and the epic/milestone slug of their source document ([Section 2 item 1](./precomputed-context-and-incremental-digests.md#2-topics-tags-and-epics-for-context-preloading)).
+
+**Designer's mechanism (2026-12-16; the owner may overturn it).**
+- **Roadmap items** (`parseItemBlocks` / `parseItemBlocksScoped` in `sync.go`): merge frontmatter `tags`, any frontmatter `epic` values (`frontmatterValues(content, "epic")`), and the normalized slug (`headingSlug`) of the enclosing level-2 roadmap heading (`syncBlock.milestone`) when non-empty.
+- **Design mirror items** (`planExistingDesignMirrorTransition` / `planDesignMirror` in `sync_design.go`): merge frontmatter `tags`, any frontmatter `epic` values, the document's slug (`companionSlug(target)`), and the normalized slug (`headingSlug`) of its linked roadmap milestone (`routedDesigns.milestoneByTarget[target]`) when non-empty.
+- **Companion plan tasks** (`parseCompanionPlan` in `companion_plan.go`): merge the plan's frontmatter `tags` (and the parent design's frontmatter `tags` / `epic` when available), the design/epic slug (`companionSlug(parent)`), and the normalized slug of the parent design's linked roadmap milestone (`routedDesigns.milestoneByTarget[parent]`) when non-empty.
+- Validate, deduplicate, and sort all derived tags through `NormalizeTopics` (omitting empty slugs) and persist them exclusively under `TopicSourceDoc` via `ReplaceItemTopics` so `TopicSourceExplicit` and `TopicSourceClassify` rows survive resyncs unchanged.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc10
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-item test -v ./item -run 'Topic|Milestone|Epic' -timeout 120s && go -C tools/tillr-drain test -v ./internal/contextdag -run 'Router|Topic' -timeout 120s && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
+- **Criteria:**
+  - **c1:** Items synced from a roadmap inherit frontmatter `tags`, any frontmatter `epic`, and the normalized slug of their enclosing level-2 milestone heading under `TopicSourceDoc`.
+  - **c2:** Items synced from a design doc or companion plan inherit frontmatter `tags`, the document's epic/design slug (`companionSlug` / frontmatter `epic`), and any linked roadmap milestone slug under `TopicSourceDoc`.
+  - **c3:** Resyncs replace only `TopicSourceDoc` rows while preserving `TopicSourceExplicit` and `TopicSourceClassify` rows; unit tests, `just format`, `just pack-sync`, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
+
+### Task pc18: Add explicit no-decision bail-out outcome for triage
+
+Add explicit `"no-decision"` bail-out support for the `triage` seat as required by [Section 5 (triage row)](./precomputed-context-and-incremental-digests.md#5-seat-specific-preloading-and-strict-turn-caps) and settled [`OQ-PC3`](./precomputed-context-and-incremental-digests.md#OQ-PC3).
+
+**Designer's mechanism (2026-12-16; the owner may overturn it).**
+- Extend `watch.RecordTriageOptions` and `validateRecordTriageOptions` (`tools/tillr/watch/triage.go`) plus `runRecordTriage` (`tools/tillr-watch/triage.go`) to accept `--outcome no-decision` (normalizing `needs-more-context` to `no-decision`, matching `NoDecisionOutcome` in `tools/tillr-drain/internal/contextdag/seat_inject.go` and `IsNoDecision` in `tools/tillr-drain/internal/boundary/delivery.go`) with a required non-empty `--finding` naming the missing context. Keep `expected` strictly refused (`ErrInvalidTriageOutcome`; no evidence-only dismissal).
+- Recording `no-decision` persists `triage_outcome = "no-decision"` and `triage_finding` without dismissing or resolving the alert episode. In `tools/tillr-drain/drain/alert_triage.go`, handle a `no-decision` outcome as a bounded bail-out (not a crash and not a silent dismissal): surface the episode and its missing-context finding for `operator-session` attention without filing a speculative item or entering a retry loop.
+- Update `BuildAlertEvidenceBundle` (`tools/tillr-drain/internal/contextdag/seat_inject.go`) and [`brief-template-triage.md`](../../tools/tillr-run/backends/brief-template-triage.md) to instruct `triage`: when the Alert Evidence Bundle and targeted `tillr-drain context query <node_id> [--param k=v]` expansion still leave root cause or item match unresolved, do not guess and do not run broad shell archaeology — record `--outcome no-decision --finding "<missing context>"` via `tillr watch record-triage`.
+- Drain rules: add no new domain `.go` file in `drain/` (put reusable logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
+
+- **Seat:** build
+- **Workflow:** single-worker@v1
+- **After:** pc5, pc15
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test -v ./watch -run 'Triage.*NoDecision|RecordTriage' -timeout 120s && go -C tools/tillr-watch test -v . -run 'Triage' -timeout 120s && go -C tools/tillr-drain test -v ./internal/contextdag ./drain -run 'Triage.*NoDecision|Triage.*Context|AlertEvidence' -timeout 300s && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
+- **Criteria:**
+  - **c1:** `watch.Evaluator.RecordTriage` and `tillr watch record-triage` accept `--outcome no-decision` (and alias `needs-more-context`) with a required non-empty `--finding`, while still refusing `expected` with `ErrInvalidTriageOutcome`.
+  - **c2:** `BuildAlertEvidenceBundle` and [`brief-template-triage.md`](../../tools/tillr-run/backends/brief-template-triage.md) document the `"no-decision"` bail-out alongside targeted context expansion, and `alert_triage.go` handles a `no-decision` triage result without speculative filing, silent dismissal, or retry loops.
+  - **c3:** Unit tests across `tools/tillr/watch`, `tools/tillr-watch`, `tools/tillr-drain/internal/contextdag`, and `tools/tillr-drain/drain` verify `no-decision` recording, alias normalization, `expected` refusal, prompt assembly, and drain handling; `just format`, `just pack-sync`, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` pass.
