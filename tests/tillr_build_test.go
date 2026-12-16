@@ -10,29 +10,50 @@ import (
 	"testing"
 )
 
-func loadBuildModules(t *testing.T, repoRoot string) []string {
+// loadBuildManifest reads the single module home, tools/tillr/modules/modules.json.
+func loadBuildManifest(t *testing.T, repoRoot string) []buildManifestModule {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "tools", "tillr", "modules", "modules.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var manifest struct {
-		Modules []struct {
-			Name       string `json:"name"`
-			CoreBinary bool   `json:"core_binary"`
-		} `json:"modules"`
+		Modules []buildManifestModule `json:"modules"`
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
+	return manifest.Modules
+}
+
+type buildManifestModule struct {
+	Name       string `json:"name"`
+	Binary     string `json:"binary"`
+	CoreBinary bool   `json:"core_binary"`
+}
+
+func loadBuildModules(t *testing.T, repoRoot string) []string {
+	t.Helper()
 	var out []string
-	for _, m := range manifest.Modules {
+	for _, m := range loadBuildManifest(t, repoRoot) {
 		if m.CoreBinary {
 			out = append(out, m.Name)
 		}
 	}
 	if len(out) == 0 {
 		t.Fatal("modules.json yielded no core_binary modules")
+	}
+	return out
+}
+
+// loadBuildBinaries maps each core binary module to the executable its build installs.
+func loadBuildBinaries(t *testing.T, repoRoot string) map[string]string {
+	t.Helper()
+	out := make(map[string]string)
+	for _, m := range loadBuildManifest(t, repoRoot) {
+		if m.CoreBinary {
+			out[m.Name] = m.Binary
+		}
 	}
 	return out
 }
@@ -46,6 +67,7 @@ type greenBuildFixture struct {
 	env      []string
 	green    string
 	modules  []string
+	binaries map[string]string
 }
 
 func newGreenBuildFixture(t *testing.T) *greenBuildFixture {
@@ -111,6 +133,7 @@ func newGreenBuildFixture(t *testing.T) *greenBuildFixture {
 		out:      out,
 		env:      env,
 		modules:  loadBuildModules(t, repoRoot),
+		binaries: loadBuildBinaries(t, repoRoot),
 	}
 	f.git("init", "-q", "-b", "main")
 	buildGoBytes, err := os.ReadFile(filepath.Join(repoRoot, "tools", "tillr-drain", "drain", "build.go"))
@@ -246,10 +269,7 @@ func TestBuildUsesGreenNotTipOrDirtySources(t *testing.T) {
 		t.Fatal("repo state changed")
 	}
 	for _, mod := range f.modules {
-		name := mod
-		if mod == "tillr-cli" {
-			name = "tillr"
-		}
+		name := f.binaries[mod]
 		got, err := exec.Command(filepath.Join(f.out, "bin", name)).Output()
 		if err != nil || strings.TrimSpace(string(got)) != "older" {
 			t.Fatalf("%s: got %q err=%v", name, got, err)
@@ -325,10 +345,7 @@ func TestFailedBuildPreservesExistingPrograms(t *testing.T) {
 	binDir := filepath.Join(f.out, "bin")
 	_ = os.MkdirAll(binDir, 0o755)
 	for _, mod := range f.modules {
-		name := mod
-		if mod == "tillr-cli" {
-			name = "tillr"
-		}
+		name := f.binaries[mod]
 		_ = os.WriteFile(filepath.Join(binDir, name), []byte("previous install"), 0o644)
 	}
 	code, out := f.build()
@@ -382,10 +399,7 @@ func TestLegacyGreenPreservesVCSAndPlannerGuard(t *testing.T) {
 		t.Fatalf("legacy build failed (%d): %s", code, out)
 	}
 	for _, mod := range f.modules {
-		name := mod
-		if mod == "tillr-cli" {
-			name = "tillr"
-		}
+		name := f.binaries[mod]
 		info, err := exec.Command("go", "version", "-m", filepath.Join(f.out, "bin", name)).Output()
 		if err != nil || !strings.Contains(string(info), "vcs.revision="+green) || !strings.Contains(string(info), "vcs.modified=false") {
 			t.Fatalf("%s version -m: %v\n%s", name, err, info)

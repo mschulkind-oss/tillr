@@ -34,12 +34,16 @@ var ProgramModules = buildProgramModules()
 
 func buildProgramModules() map[string]string {
 	m := map[string]string{
-		"tillr":      "tillr-cli",
 		"tillr-loop": "tillr-loop",
 	}
 	sourceOnly := make(map[string]bool, len(SourceOnlyModules))
 	for _, s := range SourceOnlyModules {
 		sourceOnly[s] = true
+	}
+	for _, mod := range modules.All() {
+		if mod.Binary != "" && mod.Mirrored {
+			m[mod.Binary] = mod.Name
+		}
 	}
 	for _, mod := range Modules {
 		if !sourceOnly[mod] {
