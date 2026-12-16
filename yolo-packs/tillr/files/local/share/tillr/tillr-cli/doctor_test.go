@@ -308,7 +308,7 @@ func TestDoctorCharterValidation(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(charterDst, "workflows")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows_dir = \"custom-workflows\"\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows = \"custom-workflows\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
@@ -317,6 +317,30 @@ func TestDoctorCharterValidation(t *testing.T) {
 		}
 		if !strings.Contains(stdout, "ok   charter:") {
 			t.Fatalf("explicit workflows_dir did not pass cleanly:\n%s", stdout)
+		}
+	})
+
+	t.Run("configured workflows directory with no JSON fails", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		emptyDir := filepath.Join(root, "empty-workflows")
+		if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(emptyDir, "notes.txt"), []byte("not a workflow"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows = \"empty-workflows\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, emptyDir) || !strings.Contains(stdout, "no JSON workflow definitions") {
+			t.Fatalf("empty workflows diagnostic is not actionable:\n%s", stdout)
 		}
 	})
 
@@ -347,7 +371,7 @@ func TestDoctorCharterValidation(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
 		}
-		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, "name or path") || !strings.Contains(stdout, "workflows_dir") {
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, "name or path") || !strings.Contains(stdout, "[charter] workflows") {
 			t.Fatalf("standalone workflows_dir diagnostic is not actionable:\n%s", stdout)
 		}
 	})

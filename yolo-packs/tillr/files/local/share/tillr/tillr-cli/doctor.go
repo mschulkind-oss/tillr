@@ -510,7 +510,7 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 	if workflowsDir != "" && name == "" && charterPath == "" {
 		return doctorCheckResult{
 			name:   "charter",
-			detail: "[charter] workflows_dir is configured without charter name or path; set [charter].name or [charter].path",
+			detail: "[charter] workflows is configured without charter name or path; set [charter].name or [charter].path",
 			fix:    filepath.Join(root, ".tillr.toml"),
 		}
 	}
@@ -588,6 +588,7 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s: %v", charterLabel(name, charterPath), wfDir, err), fix: wfDir}
 	}
 	workflowCount := 0
+	jsonWorkflowCount := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -597,20 +598,23 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 			continue
 		}
 		workflowCount++
+		if ext == ".json" {
+			jsonWorkflowCount++
+		}
 		wfPath := filepath.Join(wfDir, entry.Name())
 		ref := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		if _, err := workflow.CompileFile(wfPath, workflow.CompileOptions{Ref: ref}); err != nil {
 			return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow %s: invalid %s: %v", charterLabel(name, charterPath), wfPath, strings.TrimPrefix(ext, "."), err), fix: wfPath}
 		}
 	}
-	if workflowCount == 0 {
-		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s contains no JSON/TOML workflow definitions", charterLabel(name, charterPath), wfDir), fix: wfDir}
+	if jsonWorkflowCount == 0 {
+		return doctorCheckResult{name: "charter", detail: fmt.Sprintf("charter %q workflow directory %s contains no JSON workflow definitions", charterLabel(name, charterPath), wfDir), fix: wfDir}
 	}
 
 	return doctorCheckResult{
 		name:   "charter",
 		ok:     true,
-		detail: fmt.Sprintf("%s (%s; %d workflow definition(s) valid)", charterLabel(name, charterPath), definitionPath, workflowCount),
+		detail: fmt.Sprintf("%s (%s; %d JSON workflow(s) valid; %d total workflow definition(s))", charterLabel(name, charterPath), definitionPath, jsonWorkflowCount, workflowCount),
 	}
 }
 
