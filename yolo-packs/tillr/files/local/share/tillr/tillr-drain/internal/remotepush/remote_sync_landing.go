@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 func ReplayRemoteSyncSuffix(ctx context.Context, trunk *land.Trunk, root string, st remotesync.RemoteSyncState, repair, before string) (*fixer.RewriteAbsorption, *remotesync.RemoteSyncState, error) {
@@ -39,7 +40,7 @@ func ReplayRemoteSyncSuffix(ctx context.Context, trunk *land.Trunk, root string,
 		old, parent := f[0], f[1]
 		previous = old
 		mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+parent, known.Tip, old)
-		mt.Env = boundary.BoundaryGitEnv()
+		subprocenv.Git(nil, "").Apply(mt)
 		var stderr strings.Builder
 		mt.Stderr = &stderr
 		out, err := mt.Output()
@@ -93,9 +94,9 @@ func CommitReplay(ctx context.Context, trunk *land.Trunk, root, tree, parent, ol
 		return "", err
 	}
 	ct := exec.CommandContext(ctx, "git", "-C", root, "commit-tree", tree, "-p", parent)
-	ct.Env = append(boundary.BoundaryGitEnv(),
+	subprocenv.Git(nil, "").WithMergeRaw(
 		"GIT_AUTHOR_NAME="+author[0], "GIT_AUTHOR_EMAIL="+author[1], "GIT_AUTHOR_DATE="+author[2],
-		"GIT_COMMITTER_NAME="+identity.Name, "GIT_COMMITTER_EMAIL="+identity.Email)
+		"GIT_COMMITTER_NAME="+identity.Name, "GIT_COMMITTER_EMAIL="+identity.Email).Apply(ct)
 	ct.Stdin = strings.NewReader(msg)
 	var stderr strings.Builder
 	ct.Stderr = &stderr

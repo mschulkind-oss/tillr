@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // The lane conditions a staging refusal names. A lane-owned refusal is about the lane's own
@@ -120,7 +121,7 @@ func LaneWorktreeClean(ctx context.Context, worktree, target string) bool {
 	}
 	cleanDir := func(dir string) bool {
 		cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain", "--untracked-files=all")
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		subprocenv.Git(nil, "").WithSet("GIT_OPTIONAL_LOCKS", "0").Apply(cmd)
 		out, err := cmd.Output()
 		return err == nil && strings.TrimSpace(string(out)) == ""
 	}
@@ -180,7 +181,7 @@ func LoadLaneConditionEvents(ctx context.Context, storePath string) (map[string]
 func LaneFingerprint(ctx context.Context, root, worktree, branch string, branchHolder func(ctx context.Context, repo, branch, target string) (string, error)) string {
 	read := func(dir string, args ...string) string {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		subprocenv.Git(nil, "").WithSet("GIT_OPTIONAL_LOCKS", "0").Apply(cmd)
 		out, err := cmd.Output()
 		if err != nil {
 			return "error"

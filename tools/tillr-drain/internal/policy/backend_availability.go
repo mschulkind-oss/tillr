@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const BackendProbeKind = "drain.backend-probe"
@@ -133,6 +134,7 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
+	subprocenv.WorkerIsolated(nil).Apply(cmd)
 	var out limitedBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

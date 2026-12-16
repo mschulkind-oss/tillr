@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +56,27 @@ func seedWorkerStart(t *testing.T, tx *store.Tx, laneID, itemID, runID string, o
 	}
 }
 
+// waitForExec blocks until pid has exec'd program, so its environment marker is
+// visible in /proc. Before exec the child still shows the parent's argv.
+func waitForExec(t *testing.T, pid int, program string) {
+	t.Helper()
+	const hangGuard = 5 * time.Minute
+	deadline := time.Now().Add(hangGuard)
+	for {
+		raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+		if err == nil {
+			argv0, _, _ := strings.Cut(string(raw), "\x00")
+			if filepath.Base(argv0) == program {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d did not exec %s within %s", pid, program, hangGuard)
+		}
+		runtime.Gosched()
+	}
+}
+
 func startMarkedProcess(t *testing.T, storePath, runID string) *exec.Cmd {
 	t.Helper()
 	identity, err := ProcessStoreIdentity(storePath)
@@ -68,6 +91,7 @@ func startMarkedProcess(t *testing.T, storePath, runID string) *exec.Cmd {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting marked process: %v", err)
 	}
+	waitForExec(t, cmd.Process.Pid, "sleep")
 	t.Cleanup(func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()

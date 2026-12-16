@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // Outcome classifies a single live-check execution.
@@ -78,6 +79,7 @@ func DefaultRunner(gateProgram string) RunFunc {
 			args = append(args, "--checks", req.ChecksDir)
 		}
 		cmd := exec.CommandContext(ctx, gateProgram, args...)
+		subprocenv.WorkerIsolated(nil).Apply(cmd)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

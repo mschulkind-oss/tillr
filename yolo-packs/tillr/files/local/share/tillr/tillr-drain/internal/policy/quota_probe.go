@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/quota"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // QuotaProbeInterval is the maximum age of a reading used for new dispatches.
@@ -235,6 +236,7 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 		probeCtx, cancel := context.WithTimeout(ctx, quotaCommandTimeout)
 		cmd := exec.CommandContext(probeCtx, pool.quota[0], pool.quota[1:]...)
 		cmd.Dir = root
+		subprocenv.WorkerIsolated(nil).Apply(cmd)
 		var output quotaBuffer
 		var stderr limitedBuffer
 		cmd.Stdout = &output

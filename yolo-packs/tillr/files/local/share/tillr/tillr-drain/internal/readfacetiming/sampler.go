@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -179,6 +180,7 @@ func sampleOne(ctx context.Context, face string, cfg Config, ceiling time.Durati
 	defer cancel()
 
 	cmd := exec.CommandContext(sampleCtx, binPath, args...)
+	subprocenv.Tool(nil).Apply(cmd)
 	if cfg.Root != "" {
 		cmd.Dir = cfg.Root
 	}

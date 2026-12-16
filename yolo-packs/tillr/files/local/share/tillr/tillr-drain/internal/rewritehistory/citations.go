@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // Citation is a tracked Markdown line that names a commit the rewrite orphaned.
@@ -74,6 +76,7 @@ func (r Repo) ScanOrphanedDocCitations(ctx context.Context, tree string, rewritt
 	catCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(catCtx, "git", "-C", r.Dir, "cat-file", "--batch")
+	subprocenv.Git(nil, "").Apply(cmd)
 	cmd.Stdin = strings.NewReader(stdin.String())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

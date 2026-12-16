@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // ReplayRange re-applies each commit of from..to, in first-parent order, onto onto without
@@ -75,9 +76,9 @@ func recommit(ctx context.Context, repo, commit, tree, parent string) (string, e
 	}
 	_, message, _ := strings.Cut(raw, "\n\n")
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "commit-tree", tree, "-p", parent)
-	cmd.Env = append(os.Environ(),
+	subprocenv.Git(nil, "").WithMergeRaw(
 		"GIT_AUTHOR_NAME="+f[0], "GIT_AUTHOR_EMAIL="+f[1], "GIT_AUTHOR_DATE=@"+f[2],
-		"GIT_COMMITTER_NAME="+f[3], "GIT_COMMITTER_EMAIL="+f[4], "GIT_COMMITTER_DATE=@"+f[5])
+		"GIT_COMMITTER_NAME="+f[3], "GIT_COMMITTER_EMAIL="+f[4], "GIT_COMMITTER_DATE=@"+f[5]).Apply(cmd)
 	cmd.Stdin = strings.NewReader(message)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

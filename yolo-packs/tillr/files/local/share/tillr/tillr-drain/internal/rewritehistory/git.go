@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // Repo is a Git repository, named by any directory inside it.
@@ -36,7 +37,7 @@ type gitResult struct {
 
 func (r Repo) git(ctx context.Context, env []string, stdin string, args ...string) (gitResult, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir}, args...)...)
-	cmd.Env = append(cmd.Environ(), env...)
+	subprocenv.Git(nil, "").WithMergeRaw(env...).Apply(cmd)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -771,7 +772,7 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	defer os.Remove(name)
 	withIndex := func(index string, args ...string) (string, error) {
 		cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target}, args...)...)
-		cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+		subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0").Apply(cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -845,7 +846,7 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 // addPaths stages exactly paths (never a pathspec pattern) into the index file.
 func (h RepoHost) addPaths(ctx context.Context, target, index string, paths []string) (string, error) {
 	cmd := gitCommandContext(ctx, h.GitEnv, "-C", target, "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul")
-	cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+	subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0").Apply(cmd)
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1144,7 +1145,7 @@ func (h RepoHost) ApplyPreservedDiff(ctx context.Context, target, from, to strin
 		args = append(args, "--index")
 	}
 	cmd := gitCommandContext(ctx, h.GitEnv, args...)
-	cmd.Env = append(append(os.Environ(), h.GitEnv...), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_OPTIONAL_LOCKS=0", "LC_ALL=C").Apply(cmd)
 	cmd.Stdin = strings.NewReader(patch)
 	var stderrBuf strings.Builder
 	cmd.Stderr = &stderrBuf

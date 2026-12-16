@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // RetryPinLimit bounds obsolete examined attempts, not live or retained candidates.
@@ -360,9 +361,7 @@ func gitCommandContext(ctx context.Context, gitEnv []string, args ...string) *ex
 		}
 	}
 	cmd := exec.CommandContext(ctx, gitBin, args...)
-	if len(gitEnv) > 0 {
-		cmd.Env = append(os.Environ(), gitEnv...)
-	}
+	subprocenv.Git(nil, "").WithMergeRaw(gitEnv...).Apply(cmd)
 	return cmd
 }
 

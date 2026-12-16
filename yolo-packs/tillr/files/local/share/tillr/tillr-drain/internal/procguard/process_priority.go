@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -114,7 +115,7 @@ func execWithNice(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-exec-nice: lookpath %s: %v\n", argv[0], err)
 		return 127
 	}
-	if err := syscall.Exec(bin, argv, os.Environ()); err != nil {
+	if err := syscall.Exec(bin, argv, subprocenv.Tool(nil).Build()); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-exec-nice: exec %s: %v\n", bin, err)
 		return 126
 	}
@@ -578,11 +579,7 @@ func (p *ProcessPriority) ApplyHeavyToCmd(ctx context.Context, cmd *exec.Cmd) er
 		if !ok {
 			return nil
 		}
-		env := cmd.Env
-		if env == nil {
-			env = os.Environ()
-		}
-		cmd.Env = append(WithoutProcessEnv(env, heavyrun.HeavyNiceEnv), fmt.Sprintf("%s=%d", heavyrun.HeavyNiceEnv, target))
+		subprocenv.FromBase(cmd.Env).WithStrip(heavyrun.HeavyNiceEnv).WithSet(heavyrun.HeavyNiceEnv, strconv.Itoa(target)).Apply(cmd)
 		return nil
 	default:
 		return nil

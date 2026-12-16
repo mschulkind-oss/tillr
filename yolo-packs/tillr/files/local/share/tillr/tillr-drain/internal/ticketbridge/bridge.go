@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -94,6 +95,7 @@ func (s *Supervisor) run(ctx context.Context) {
 			args = append(args, "--store", s.opts.Store)
 		}
 		cmd := exec.Command(s.bridgeBin, args...)
+		subprocenv.Tool(nil).Apply(cmd)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 		s.mu.Lock()

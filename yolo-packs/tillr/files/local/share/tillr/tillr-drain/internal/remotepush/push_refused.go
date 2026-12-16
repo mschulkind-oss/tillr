@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // RefusedPushError marks a push the remote refused because it has moved.
@@ -45,7 +45,7 @@ func NFFDetail(detail string) *PushStateError {
 func PushCommand(ctx context.Context, root string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"push", "--porcelain"}, args...)...)
 	cmd.Dir = root
-	cmd.Env = append(append(os.Environ(), heavy.GitEnv(ctx)...), "LC_ALL=C")
+	subprocenv.Git(nil, "").WithMergeRaw(heavy.GitEnv(ctx)...).WithMergeRaw("LC_ALL=C").Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

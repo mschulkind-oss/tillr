@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // GitFunc runs a git command in dir and returns stdout.
@@ -187,17 +188,16 @@ func CommitTreeWithRepoIdentity(ctx context.Context, dir, treeSHA, parentSHA, au
 		return "", fmt.Errorf("join commit-tree: git user.email is not configured")
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "commit-tree", treeSHA, "-p", parentSHA)
-	env := os.Environ()
-	env = append(env,
+	spec := subprocenv.Git(nil, "").WithMergeRaw(
 		"GIT_AUTHOR_NAME="+strings.TrimSpace(name),
 		"GIT_AUTHOR_EMAIL="+strings.TrimSpace(email),
 		"GIT_COMMITTER_NAME="+strings.TrimSpace(name),
 		"GIT_COMMITTER_EMAIL="+strings.TrimSpace(email),
 	)
 	if strings.TrimSpace(authorDate) != "" {
-		env = append(env, "GIT_AUTHOR_DATE="+strings.TrimSpace(authorDate))
+		spec = spec.WithMergeRaw("GIT_AUTHOR_DATE=" + strings.TrimSpace(authorDate))
 	}
-	cmd.Env = env
+	spec.Apply(cmd)
 	cmd.Stdin = strings.NewReader(message)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -227,6 +227,7 @@ func FormatReconcilePrompt(ctx context.Context, root, base string, changed []Sib
 
 func runGitAllowConflict(ctx context.Context, dir string, args ...string) (string, int, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	subprocenv.Git(nil, "").Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -251,7 +252,7 @@ func restoreMirrorPathsInTree(ctx context.Context, repo, conflictedTree, baseSHA
 
 	runIdx := func(stdin string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+indexPath)
+		subprocenv.Git(nil, "").WithMergeRaw("GIT_INDEX_FILE=" + indexPath).Apply(cmd)
 		if stdin != "" {
 			cmd.Stdin = strings.NewReader(stdin)
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const DirtyHeldKind = "drain.trunk-path-dirty"
@@ -44,7 +45,7 @@ func DirtyHoldPaths(ctx context.Context, root, baseRef, baseSHA, headSHA, runID 
 	}
 	trunk = strings.TrimSpace(trunk)
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--merge-base="+baseSHA, trunk, headSHA)
-	cmd.Env = boundary.BoundaryGitEnv()
+	subprocenv.Git(nil, "").Apply(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

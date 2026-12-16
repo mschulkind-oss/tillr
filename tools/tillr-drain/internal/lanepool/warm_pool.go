@@ -21,6 +21,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // WarmPoolConfig configures a durable Tier-2 warm lane worktree pool for one repository.
@@ -40,7 +41,7 @@ type WarmPoolConfig struct {
 	GitEnv []string
 
 	// SyncEnv optionally sets the base environment for deps_sync_cmd subprocesses.
-	// When nil, os.Environ() is used.
+	// When nil, the host environment (subprocenv.FromHost) is used.
 	SyncEnv []string
 
 	// WithRegistryLock optionally serializes git worktree registry mutations.
@@ -1297,7 +1298,7 @@ func (p *WarmPool) prepareSlot(ctx context.Context, tier2Root, slotPath, branch,
 		stateFile := slotStateFilePath(tier2Root, filepath.Base(slotPath))
 		baseEnv := p.cfg.SyncEnv
 		if baseEnv == nil {
-			baseEnv = os.Environ()
+			baseEnv = subprocenv.FromHost().Build()
 		}
 		syncEnv := SharedCacheEnv(baseEnv, p.getenv(detachedpool.ScratchDirEnv), p.cfg.LaneRoot, p.cfg.Tier2Dir)
 		ran, retried, err := SyncDeps(ctx, slotPath, stateFile, p.cfg.PreservePaths, p.cfg.Lockfiles, p.cfg.DepsSyncCmd, syncEnv)
@@ -1528,9 +1529,7 @@ func allPreservePathsExist(worktree string, preservePaths []string) bool {
 func runDepsSyncCmd(ctx context.Context, worktree string, argv []string, env []string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = worktree
-	if len(env) > 0 {
-		cmd.Env = env
-	}
+	subprocenv.Tool(env).Apply(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -1678,10 +1677,10 @@ func (p *WarmPool) gitOutput(ctx context.Context, dir string, args ...string) (s
 	return runGitCommand(ctx, dir, p.cfg.GitEnv, args...)
 }
 
-// slotGitEnv returns an environment slice with GIT_CEILING_DIRECTORIES set so
-// git commands targeting slotPath can never ascend past slotPath into a parent
+// slotGitSpec returns the Git profile for commands targeting slotPath, with
+// GIT_CEILING_DIRECTORIES set so git can never ascend past slotPath into a parent
 // repository (such as RepoRoot/.git when slots live under <repo>/.tillr/items/.pool-lanes).
-func slotGitEnv(slotPath, repoRoot string, extraEnv []string) []string {
+func slotGitSpec(slotPath, repoRoot string, extraEnv []string) subprocenv.SubprocessEnvSpec {
 	var ceilings []string
 	seen := map[string]bool{}
 	addCeiling := func(dir string) {
@@ -1721,21 +1720,15 @@ func slotGitEnv(slotPath, repoRoot string, extraEnv []string) []string {
 		}
 	}
 
-	rawEnv := append(os.Environ(), extraEnv...)
-	out := make([]string, 0, len(rawEnv)+1)
-	for _, kv := range rawEnv {
+	spec := subprocenv.Git(nil, "").WithMergeRaw(extraEnv...)
+	for _, kv := range spec.Build() {
 		if val, ok := strings.CutPrefix(kv, "GIT_CEILING_DIRECTORIES="); ok {
 			for _, existing := range filepath.SplitList(val) {
 				addCeiling(existing)
 			}
-			continue
 		}
-		out = append(out, kv)
 	}
-	if len(ceilings) > 0 {
-		out = append(out, "GIT_CEILING_DIRECTORIES="+strings.Join(ceilings, string(os.PathListSeparator)))
-	}
-	return out
+	return spec.WithGitCeiling(strings.Join(ceilings, string(os.PathListSeparator)))
 }
 
 // verifyLinkedWorktree fails closed unless slotPath is a real linked git worktree:
@@ -1809,22 +1802,18 @@ func verifyLinkedWorktree(ctx context.Context, slotPath, repoRoot string, gitEnv
 }
 
 func runSlotGit(ctx context.Context, slotPath, repoRoot string, gitEnv []string, args ...string) (string, error) {
-	return runGitCommandWithEnv(ctx, slotPath, slotGitEnv(slotPath, repoRoot, gitEnv), args...)
+	return runGitCommandWithSpec(ctx, slotPath, slotGitSpec(slotPath, repoRoot, gitEnv), args...)
 }
 
 func runGitCommand(ctx context.Context, dir string, extraEnv []string, args ...string) (string, error) {
-	var env []string
-	if len(extraEnv) > 0 {
-		env = append(os.Environ(), extraEnv...)
-	}
-	return runGitCommandWithEnv(ctx, dir, env, args...)
+	return runGitCommandWithSpec(ctx, dir, subprocenv.Git(nil, "").WithMergeRaw(extraEnv...), args...)
 }
 
-func runGitCommandWithEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+// runGitCommandWithSpec runs git under spec, which must already be a Git
+// profile. Its overrides are applied as built, so intentional entries survive.
+func runGitCommandWithSpec(ctx context.Context, dir string, spec subprocenv.SubprocessEnvSpec, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	if len(env) > 0 {
-		cmd.Env = env
-	}
+	spec.Apply(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

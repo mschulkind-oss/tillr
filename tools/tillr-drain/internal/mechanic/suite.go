@@ -14,7 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
-	"github.com/mschulkind-oss/tillr/goflags"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // SuiteRunLimitPerRun is the hard per-mechanic-run cap on mechanic-suite invocations.
@@ -130,7 +130,9 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteResult, error) {
 	if commitRef == "" {
 		commitRef = "HEAD"
 	}
-	shaOut, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "--verify", commitRef+"^{commit}").CombinedOutput()
+	shaCmd := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "--verify", commitRef+"^{commit}")
+	subprocenv.Git(nil, "").Apply(shaCmd)
+	shaOut, err := shaCmd.CombinedOutput()
 	if err != nil {
 		return SuiteResult{}, refuse(priorUsage, fmt.Sprintf("cannot resolve commit %q in %s: %v (%s)", commitRef, repoDir, err, strings.TrimSpace(string(shaOut))))
 	}
@@ -182,7 +184,7 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteResult, error) {
 		cmd = exec.CommandContext(ctx, gateBin, "shards", module, "--scratch", scratchDir)
 		cmd.Dir = worktreeDir
 	}
-	cmd.Env = suiteSubprocessEnv(os.Environ(), scratchDir)
+	suiteSpec(nil, scratchDir).Apply(cmd)
 
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
@@ -317,46 +319,17 @@ func resolveGateBin(explicit string) string {
 	return "tillr-gate"
 }
 
+// suiteSubprocessEnv is the worker-isolated suite profile: it strips worker
+// identity, shim hooks, and shim PATH entries, then pins GOMAXPROCS and TMPDIR
+// and applies the trimpath gate. A nil base reads the host environment.
 func suiteSubprocessEnv(base []string, scratchDir string) []string {
-	strip := map[string]bool{
-		"TILLR_RUN_ID":       true,
-		"TILLR_RUN_EXEC_ID":  true,
-		"TILLR_SQLITE_TRACE": true,
-	}
-	out := make([]string, 0, len(base)+2)
-	for _, e := range base {
-		k, v, ok := strings.Cut(e, "=")
-		if !ok || strip[k] {
-			continue
-		}
-		if k == "PATH" {
-			v = stripShimPATH(v)
-		}
-		out = append(out, k+"="+v)
-	}
-	out = setEnvValue(out, "GOMAXPROCS", "1")
-	out = setEnvValue(out, "TMPDIR", scratchDir)
-	return goflags.EnsureTrimpathSlice(out)
+	return suiteSpec(base, scratchDir).Build()
 }
 
-func setEnvValue(env []string, key, val string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, e := range env {
-		if strings.HasPrefix(e, prefix) {
-			if !replaced {
-				out = append(out, prefix+val)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, e)
-	}
-	if !replaced {
-		out = append(out, prefix+val)
-	}
-	return out
+func suiteSpec(base []string, scratchDir string) subprocenv.SubprocessEnvSpec {
+	spec := subprocenv.WorkerIsolated(base).WithSet("GOMAXPROCS", "1").WithSet("TMPDIR", scratchDir)
+	spec.EnsureTrimpath = true
+	return spec
 }
 
 func minLen(a, b int) int {
