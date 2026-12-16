@@ -247,6 +247,102 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, ".tillr.toml"),
 			},
 		},
+		{
+			name:        "tillr-bridge git-lean charter test reads config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-bridge",
+			activeTests: []string{"TestSyncCleanlyAgainstGitLeanCharterStore"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-cli doctor charter tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-cli",
+			activeTests: []string{"TestDoctorCharterStoreMismatchWarning", "TestDoctorCharterValidation", "TestDoctorGitLeanCharterEndToEnd"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-drain workflow check directory test reads config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-drain",
+			activeTests: []string{"TestWorkflowCheckDirectory"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-loop hook flag parity test reads tillr-drain internal/scratchclean",
+			importPath:  "github.com/mschulkind-oss/tillr-loop/loop",
+			activeTests: []string{"TestHookDispatchMatchesDrainFlagCases"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-drain/internal/scratchclean"),
+			},
+		},
+		{
+			name:        "tillr-store charter tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-store",
+			activeTests: []string{"TestInitReportsDefinitionCharter", "TestCheckReportsActiveGitLeanCharter"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-trace git-lean test reads config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-trace",
+			activeTests: []string{"TestGitLeanCharterStoreInspectsCleanly"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-view git-lean charter tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-view",
+			activeTests: []string{"TestSnapshotCharterGitLeanAndDefault", "TestStatuslineGitLeanCharter", "TestWaitingGitLeanCharterRendersQueuedBlockedClosed"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-watch git-lean charter tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-watch",
+			activeTests: []string{"TestShippedRulesLintCleanAgainstGitLeanCharter", "TestShippedRulesEvaluateCleanOnEmptyGitLeanStore", "TestGitLeanCharterLintRejectsUnknownCharterOperand"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-drain/drain git-lean charter tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/drain",
+			activeTests: []string{"TestGitLeanCharterLoadsAndValidates"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr-drain/internal/reviewcheck design-style test reads config/tillr/compliance",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/internal/reviewcheck",
+			activeTests: []string{"TestComplianceShippedDesignStyleEnforcesWalkthroughAndProse"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/compliance"),
+			},
+		},
+		{
+			name:        "tillr-item/item git-lean lifecycle test reads config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr-item/item",
+			activeTests: []string{"TestGitLeanCharterLifecycle"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
+		{
+			name:        "tillr/definition git-lean tests read config/tillr/charters",
+			importPath:  "github.com/mschulkind-oss/tillr/definition",
+			activeTests: []string{"TestGitLeanShippedDefinition", "TestGitLeanDefinitionValidationRejectsUndeclaredTransitionTarget"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, ok := graph.PkgInfo[tc.importPath]

@@ -1,4 +1,15 @@
 {
+  "github.com/mschulkind-oss/tillr-bridge": {
+    "builds": [],
+    "read_tests": {
+      "config/tillr/charters/": [
+        "TestSyncCleanlyAgainstGitLeanCharterStore"
+      ]
+    },
+    "reads": [
+      "config/tillr/charters/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-cli": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-watch": [
@@ -9,11 +20,17 @@
       "github.com/mschulkind-oss/tillr-watch"
     ],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestDoctorCharterStoreMismatchWarning",
+        "TestDoctorCharterValidation",
+        "TestDoctorGitLeanCharterEndToEnd"
+      ],
       "tools/tillr-watch/rules/": [
         "TestDoctorAcceptsProducerWatchRules"
       ]
     },
     "reads": [
+      "config/tillr/charters/",
       "tools/tillr-watch/rules/"
     ]
   },
@@ -91,6 +108,9 @@
       "config/tillr/brief-template.md": [
         "TestRepoBriefTellsDrainWorkersToRunArchitectureTest"
       ],
+      "config/tillr/charters/": [
+        "TestWorkflowCheckDirectory"
+      ],
       "config/tillr/seats.json": [
         "TestPolicyFaceAcceptsEveryShippedPolicy",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
@@ -146,6 +166,7 @@
     "reads": [
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
+      "config/tillr/charters/",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
       "mise.toml",
@@ -185,6 +206,7 @@
       ".justfile",
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
+      "config/tillr/charters/",
       "config/tillr/commands.json",
       "config/tillr/deny-list.json",
       "config/tillr/gate-policy.json",
@@ -318,6 +340,17 @@
     "reads": [
       "mise.toml",
       "tools/tillr-run/backends/"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr-drain/internal/reviewcheck": {
+    "builds": [],
+    "read_tests": {
+      "config/tillr/compliance/": [
+        "TestComplianceShippedDesignStyleEnforcesWalkthroughAndProse"
+      ]
+    },
+    "reads": [
+      "config/tillr/compliance/"
     ]
   },
   "github.com/mschulkind-oss/tillr-drain/keep": {
@@ -936,6 +969,9 @@
       ".vantage.toml": [
         "TestSyncOverThisRepositorysDocuments"
       ],
+      "config/tillr/charters/": [
+        "TestGitLeanCharterLifecycle"
+      ],
       "config/tillr/request-flaws.json": [
         "TestFlawCatalogIsTheTrackedConfigAndHasSevenFlaws"
       ],
@@ -988,6 +1024,7 @@
     },
     "reads": [
       ".vantage.toml",
+      "config/tillr/charters/",
       "config/tillr/request-flaws.json",
       "config/tillr/workflows/",
       "docs/",
@@ -1042,6 +1079,9 @@
       "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
+      "github.com/mschulkind-oss/tillr-drain/internal/scratchclean": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "github.com/mschulkind-oss/tillr-drain/internal/testinputs": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
@@ -1088,6 +1128,7 @@
       "github.com/mschulkind-oss/tillr-drain/drain",
       "github.com/mschulkind-oss/tillr-drain/internal/dst",
       "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory",
+      "github.com/mschulkind-oss/tillr-drain/internal/scratchclean",
       "github.com/mschulkind-oss/tillr-drain/internal/testinputs",
       "github.com/mschulkind-oss/tillr-gate",
       "github.com/mschulkind-oss/tillr-loop",
@@ -1563,11 +1604,23 @@
       "github.com/mschulkind-oss/tillr-land",
       "github.com/mschulkind-oss/tillr-run",
       "github.com/mschulkind-oss/tillr-view"
+    ],
+    "read_tests": {
+      "config/tillr/charters/": [
+        "TestCheckReportsActiveGitLeanCharter",
+        "TestInitReportsDefinitionCharter"
+      ]
+    },
+    "reads": [
+      "config/tillr/charters/"
     ]
   },
   "github.com/mschulkind-oss/tillr-trace": {
     "builds": [],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestGitLeanCharterStoreInspectsCleanly"
+      ],
       "tools/tillr-drain/contract/": [
         "TestAToolResultShapedAsTextIsStillARow",
         "TestBashShimRecordsACommandAndKeepsTheExitCode",
@@ -1617,6 +1670,7 @@
       ]
     },
     "reads": [
+      "config/tillr/charters/",
       "tools/tillr-drain/contract/",
       "tools/tillr-gate/contract/",
       "tools/tillr-run/contract/"
@@ -1654,6 +1708,11 @@
       "github.com/mschulkind-oss/tillr-run"
     ],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestSnapshotCharterGitLeanAndDefault",
+        "TestStatuslineGitLeanCharter",
+        "TestWaitingGitLeanCharterRendersQueuedBlockedClosed"
+      ],
       "config/tillr/workflows/": [
         "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
         "TestShippedLauncherTableFaceSkipsFrontEndBuildWithoutNodeModules",
@@ -1724,6 +1783,7 @@
       ]
     },
     "reads": [
+      "config/tillr/charters/",
       "config/tillr/workflows/",
       "tools/gate/go-test-edges.json",
       "tools/tillr-drain/",
@@ -1840,6 +1900,11 @@
       "github.com/mschulkind-oss/tillr-store"
     ],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestGitLeanCharterLintRejectsUnknownCharterOperand",
+        "TestShippedRulesEvaluateCleanOnEmptyGitLeanStore",
+        "TestShippedRulesLintCleanAgainstGitLeanCharter"
+      ],
       "tools/tillr/examples/": [
         "TestDrainRepeatedItemConflictsRule",
         "TestShippedRulesCoexistenceAndRecordedVerdictEvalWithoutRoot",
@@ -1852,6 +1917,7 @@
     "reads": [
       ".tillr.toml",
       "config/tillr/backend-policy.json",
+      "config/tillr/charters/",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
       "tools/tillr/examples/",
@@ -2003,6 +2069,10 @@
   "github.com/mschulkind-oss/tillr/definition": {
     "builds": [],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestGitLeanDefinitionValidationRejectsUndeclaredTransitionTarget",
+        "TestGitLeanShippedDefinition"
+      ],
       "tools/tillr-bridge/": [
         "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
       ],
@@ -2047,6 +2117,7 @@
       ]
     },
     "reads": [
+      "config/tillr/charters/",
       "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",

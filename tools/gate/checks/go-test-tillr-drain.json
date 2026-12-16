@@ -14,6 +14,7 @@
     ".tillr.toml",
     "config/tillr/backend-policy.json",
     "config/tillr/brief-template.md",
+    "config/tillr/charters/",
     "config/tillr/commands.json",
     "config/tillr/deny-list.json",
     "config/tillr/gate-policy.json",
