@@ -228,7 +228,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		if !schemaSupported(version) {
 			return schemaMismatch{version: version}
 		}
-		session, active, _, _, err := readLoopSessionState(r, now)
+		session, active, sessionState, note, err := readLoopSessionState(r, now)
 		if err != nil {
 			return err
 		}
@@ -244,7 +244,11 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			Source:        sourceStore,
 		}, domain, verdicts, stop, 0, laneRoot)
 		if !active {
-			stopReason = running.Loop.StopReason
+			if sessionState == sessionStateOwnerDead && note != "" {
+				stopReason = note
+			} else {
+				stopReason = running.Loop.StopReason
+			}
 		}
 		if err := reconcileRunningOrphans(&running, domain, storePath); err != nil {
 			return err
@@ -522,7 +526,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	var parts []string
 
 	if !loopActive && p.RunningLanes == 0 {
-		if stopReason == "paused" {
+		if strings.HasPrefix(stopReason, "keeper dead") {
+			parts = append(parts, stopReason)
+		} else if stopReason == "paused" {
 			parts = append(parts, "tillr paused")
 		} else {
 			parts = append(parts, "tillr idle")
@@ -552,6 +558,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
 	} else {
 		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+	}
+	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") {
+		parts = append(parts, stopReason)
 	}
 	if p.Queued > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued", p.Queued))

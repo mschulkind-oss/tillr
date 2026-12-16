@@ -3,6 +3,8 @@ package remotepush
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -187,5 +189,72 @@ func TestOpenRemoteSyncStagesAndReadConflict(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("ReadTx: %v", err)
+	}
+}
+
+func TestPushCommandNFFClassification(t *testing.T) {
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	runGitTest(t, dir, "init", "--bare", remote)
+
+	workA := filepath.Join(dir, "workA")
+	runGitTest(t, dir, "clone", remote, workA)
+	runGitTest(t, workA, "config", "user.name", "Test")
+	runGitTest(t, workA, "config", "user.email", "test@example.com")
+	runGitTest(t, workA, "checkout", "-B", "main")
+	if err := os.WriteFile(filepath.Join(workA, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workA, "add", "a.txt")
+	runGitTest(t, workA, "commit", "-m", "init")
+	runGitTest(t, workA, "push", "-u", "origin", "main")
+
+	workB := filepath.Join(dir, "workB")
+	runGitTest(t, dir, "clone", "-b", "main", remote, workB)
+	runGitTest(t, workB, "config", "user.name", "Test")
+	runGitTest(t, workB, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(workB, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workB, "add", "b.txt")
+	runGitTest(t, workB, "commit", "-m", "remote advance")
+	runGitTest(t, workB, "push", "origin", "main")
+
+	if err := os.WriteFile(filepath.Join(workA, "c.txt"), []byte("c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workA, "add", "c.txt")
+	runGitTest(t, workA, "commit", "-m", "local advance")
+
+	err := PushCommand(context.Background(), workA, "origin", "refs/heads/main:refs/heads/main")
+	var refused *RefusedPushError
+	if !errors.As(err, &refused) {
+		t.Fatalf("PushCommand on NFF = %T (%v), want *RefusedPushError", err, err)
+	}
+	if !IsNFFPushOutput(err.Error()) {
+		t.Fatalf("RefusedPushError.Error() = %q, want IsNFFPushOutput=true", err.Error())
+	}
+
+	// Simulate a non-porcelain lock-ref failure via pre-push hook -> PushKindNFF with hint.
+	hookPath := filepath.Join(workA, ".git", "hooks", "pre-push")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho \"error: cannot lock ref 'refs/heads/main': reference exists\" >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err = PushCommand(context.Background(), workA, "origin", "refs/heads/main:refs/heads/main")
+	var state *PushStateError
+	if !errors.As(err, &state) || state.Kind != PushKindNFF {
+		t.Fatalf("PushCommand on lock-ref = %T (%v), want *PushStateError(%q)", err, err, PushKindNFF)
+	}
+	if !strings.Contains(state.Detail, "Pull and rebase") {
+		t.Fatalf("PushKindNFF detail missing pull/rebase hint: %q", state.Detail)
+	}
+
+	// Non-NFF hook failure stays PushKindFailed.
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho \"fatal: could not read Username\" >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err = PushCommand(context.Background(), workA, "origin", "refs/heads/main:refs/heads/main")
+	if !errors.As(err, &state) || state.Kind != PushKindFailed {
+		t.Fatalf("PushCommand on non-NFF = %T (%v), want *PushStateError(%q)", err, err, PushKindFailed)
 	}
 }

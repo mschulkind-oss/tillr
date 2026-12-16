@@ -5,14 +5,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -778,5 +781,98 @@ func TestStatuslineFastPathSkipsDiscoverySchemaAndLeavesStoreUnchanged(t *testin
 	}
 	if !bytes.Equal(before, after) {
 		t.Fatal("statusline changed the store file")
+	}
+}
+
+func TestStatuslineKeeperDeadWithRunningLanesAndLivenessCases(t *testing.T) {
+	// Direct formatStatuslineText check when RunningLanes > 0 and !loopActive.
+	got := formatStatuslineText(statuslinePayload{RunningLanes: 1, TargetLanes: 2}, false, "keeper dead (pid 1234)", statuslineTrunk{}, false, time.Now())
+	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 lanes") {
+		t.Fatalf("formatStatuslineText with RunningLanes>0 = %q, want both lane count and keeper dead", got)
+	}
+
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	live := *here
+	dead := *here
+	dead.PID = cmd.Process.Pid
+	reused := *here
+	reused.Start = here.Start + "-reused"
+	zeroPID := *here
+	zeroPID.PID = 0
+	emptyStart := *here
+	emptyStart.Start = ""
+	boot, ns, _ := strings.Cut(here.Domain, ":")
+	foreignSameBoot := *here
+	foreignSameBoot.Domain = boot + ":" + ns + "-other"
+	foreignDiffBoot := *here
+	foreignDiffBoot.Domain = "other-boot:" + ns
+
+	cases := []struct {
+		name         string
+		owner        presence.Owner
+		runningLanes int
+		wantDead     bool
+	}{
+		{"live PID", live, 1, false},
+		{"dead PID with 0 lanes", dead, 0, true},
+		{"dead PID with running lanes", dead, 1, true},
+		{"reused PID", reused, 1, true},
+		{"zero PID", zeroPID, 0, false},
+		{"empty Start", emptyStart, 0, false},
+		{"foreign same boot", foreignSameBoot, 0, false},
+		{"foreign different boot", foreignDiffBoot, 1, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRunningHarness(t)
+			db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			if tc.runningLanes == 0 {
+				if _, err := db.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL, leased_until = NULL`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nowMS := h.now.UnixMilli()
+			rawOwner, err := json.Marshal(tc.owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at, ended_at, loop_owner) VALUES ('s1', ?, ?, ?, NULL, ?)`,
+				nowMS-5000, nowMS, nowMS+60_000, string(rawOwner)); err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			code := statuslineFace([]string{
+				"--store", h.store,
+				"--loop-dir", h.loopDir,
+				"--lane-root", h.laneRoot,
+				"--now", h.now.Format(time.RFC3339),
+			}, &out)
+			if code != record.ExitOK {
+				t.Fatalf("statusline exited %d", code)
+			}
+			text := strings.TrimSpace(out.String())
+			hasDead := strings.Contains(text, fmt.Sprintf("keeper dead (pid %d)", tc.owner.PID))
+			if tc.wantDead && !hasDead {
+				t.Fatalf("statusline = %q, want keeper dead", text)
+			}
+			if !tc.wantDead && strings.Contains(text, "keeper dead") {
+				t.Fatalf("statusline = %q, did not want keeper dead", text)
+			}
+		})
 	}
 }

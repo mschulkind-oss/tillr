@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -557,5 +558,87 @@ func TestSweepStaleLoopPresence(t *testing.T) {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("expected active/needed presence file %s to remain, stat err = %v", kept, err)
 		}
+	}
+}
+
+func TestOwnerDeadAndSessionOwnerGone(t *testing.T) {
+	path, s := openPresenceTestStore(t)
+	here, err := CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if dead, err := OwnerDead(here, here); err != nil || dead {
+		t.Fatalf("OwnerDead(live) = (%v, %v), want (false, nil)", dead, err)
+	}
+
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	deadOwner := *here
+	deadOwner.PID = cmd.Process.Pid
+	if dead, err := OwnerDead(&deadOwner, here); err != nil || !dead {
+		t.Fatalf("OwnerDead(dead) = (%v, %v), want (true, nil)", dead, err)
+	}
+
+	reusedOwner := *here
+	reusedOwner.Start = here.Start + "-reused"
+	if dead, err := OwnerDead(&reusedOwner, here); err != nil || !dead {
+		t.Fatalf("OwnerDead(reused) = (%v, %v), want (true, nil)", dead, err)
+	}
+
+	zeroPID := *here
+	zeroPID.PID = 0
+	if dead, err := OwnerDead(&zeroPID, here); err != nil || dead {
+		t.Fatalf("OwnerDead(zero PID) = (%v, %v), want (false, nil)", dead, err)
+	}
+
+	emptyStart := *here
+	emptyStart.Start = ""
+	if dead, err := OwnerDead(&emptyStart, here); err != nil || dead {
+		t.Fatalf("OwnerDead(empty Start) = (%v, %v), want (false, nil)", dead, err)
+	}
+
+	foreignSameBoot := *here
+	boot, ns, _ := cutDomain(here.Domain)
+	foreignSameBoot.Domain = boot + ":" + ns + "-other"
+	if dead, err := OwnerDead(&foreignSameBoot, here); err != nil || dead {
+		t.Fatalf("OwnerDead(foreign) = (%v, %v), want (false, nil)", dead, err)
+	}
+
+	foreignDiffBoot := *here
+	foreignDiffBoot.Domain = "other-boot:" + ns
+	foreignZeroPID := foreignDiffBoot
+	foreignZeroPID.PID = 0
+
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		if SessionOwnerGone(r, path, *here) {
+			t.Fatal("SessionOwnerGone(live) = true, want false")
+		}
+		if !SessionOwnerGone(r, path, deadOwner) {
+			t.Fatal("SessionOwnerGone(dead) = false, want true")
+		}
+		if !SessionOwnerGone(r, path, reusedOwner) {
+			t.Fatal("SessionOwnerGone(reused) = false, want true")
+		}
+		if SessionOwnerGone(r, path, zeroPID) {
+			t.Fatal("SessionOwnerGone(zero PID) = true, want false")
+		}
+		if SessionOwnerGone(r, path, emptyStart) {
+			t.Fatal("SessionOwnerGone(empty Start) = true, want false")
+		}
+		if SessionOwnerGone(r, path, foreignSameBoot) {
+			t.Fatal("SessionOwnerGone(foreign same boot without presence file) = true, want false")
+		}
+		if !SessionOwnerGone(r, path, foreignDiffBoot) {
+			t.Fatal("SessionOwnerGone(foreign different boot) = false, want true")
+		}
+		if SessionOwnerGone(r, path, foreignZeroPID) {
+			t.Fatal("SessionOwnerGone(foreign zero PID) = true, want false")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

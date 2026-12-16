@@ -112,7 +112,7 @@ func ProcessGone(err error) bool {
 
 // OwnerDead answers whether owner (in the same Domain and UID as here) is dead.
 func OwnerDead(owner, here *Owner) (bool, error) {
-	if owner == nil || here == nil || owner.Domain != here.Domain || owner.UID != here.UID {
+	if owner == nil || here == nil || owner.PID <= 0 || owner.Start == "" || owner.Domain != here.Domain || owner.UID != here.UID {
 		return false, nil
 	}
 	start, err := ProcessStart(owner.PID)
@@ -456,6 +456,9 @@ func ForeignRunLive(paths []string, hasLocator bool, ownerDomain, hereDomain str
 
 // SessionOwnerGone answers whether a drain session owner is proven gone.
 func SessionOwnerGone(r *store.Reader, storePath string, owner Owner) bool {
+	if owner.PID <= 0 {
+		return false
+	}
 	here, err := CurrentOwner()
 	if err != nil || here == nil {
 		return false

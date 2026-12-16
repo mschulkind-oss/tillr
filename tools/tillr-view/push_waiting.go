@@ -125,6 +125,9 @@ func (e pushEvent) pushRow() (class, mover, why string, ok bool) {
 	case "remote-sync-worktree-dirty":
 		return "needs you", fmt.Sprintf("operator; commit, stash, or restore clashing paths in the %s checkout", branch),
 			fmt.Sprintf("cannot reset %s to rebased tip %s because the %s checkout has uncommitted edits on clashing paths or %s is checked out in another worktree", branch, shortSHA(e.provedTip()), branch, branch) + counts, true
+	case "remote-sync-non-fast-forward":
+		return "needs you", fmt.Sprintf("operator; pull and rebase %s onto %s, then rerun tillr drain push", branch, dest),
+			fmt.Sprintf("remote %s moved ahead of %s (%s); pull and rebase before pushing", dest, branch, detail) + counts, true
 	case "remote-rewritten":
 		return "needs you", fmt.Sprintf("operator; reconcile force-pushed %s (%s -> %s)", dest, shortSHA(e.PreviousRemoteTip), remoteTip),
 			fmt.Sprintf("remote rewound or rewrote %s to %s; autopush stopped to avoid re-publishing dropped commits", shortSHA(e.PreviousRemoteTip), remoteTip) + counts, true

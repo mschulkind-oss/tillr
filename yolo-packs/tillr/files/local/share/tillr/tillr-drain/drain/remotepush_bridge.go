@@ -17,6 +17,7 @@ const (
 	pushKindProving         = remotepush.PushKindProving
 	pushKindHeldDisabled    = remotepush.PushKindHeldDisabled
 	pushKindWorktreeDirty   = remotepush.PushKindWorktreeDirty
+	pushKindNFF             = remotepush.PushKindNFF
 	remoteRollPending       = remotepush.RemoteRollPending
 	remoteRollClaimed       = remotepush.RemoteRollClaimed
 	pushKindConflictCleared = remotepush.PushKindConflictCleared
@@ -72,6 +73,14 @@ func awaitingRebasedProof(tip string) string {
 
 func pushCounts(ctx context.Context, root, remoteTip string) (green, main int) {
 	return remotepush.PushCounts(ctx, root, remoteTip)
+}
+
+func isNFFPushOutput(output string) bool {
+	return remotepush.IsNFFPushOutput(output)
+}
+
+func nffDetail(detail string) *pushStateError {
+	return remotepush.NFFDetail(detail)
 }
 
 func pushCommand(ctx context.Context, root string, args ...string) error {

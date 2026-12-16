@@ -48,6 +48,29 @@ func (p *pushFixture) remoteCommit(t *testing.T, name, body string) string {
 	return runGit(t, p.other, "rev-parse", "HEAD")
 }
 
+func TestPushRemoteSyncNFFClassification(t *testing.T) {
+	positive := []string{
+		"!\trefs/heads/main\t[rejected] (non-fast-forward)",
+		"error: failed to push some refs\n[rejected] (fetch first)",
+		"error: cannot lock ref 'refs/heads/main': reference exists",
+	}
+	for _, output := range positive {
+		if !isNFFPushOutput(output) {
+			t.Fatalf("NFF output not classified: %q", output)
+		}
+	}
+	negative := []string{
+		"error: src refspec main does not match any",
+		"fatal: unable to access 'https://example.invalid/repo': Could not resolve host",
+		"error: cannot spawn hook",
+	}
+	for _, output := range negative {
+		if isNFFPushOutput(output) {
+			t.Fatalf("non-NFF output classified: %q", output)
+		}
+	}
+}
+
 func (p *pushFixture) refused(t *testing.T) error {
 	t.Helper()
 	err := pushTrunk(context.Background(), p.f.root, settings.Push{})

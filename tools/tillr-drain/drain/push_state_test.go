@@ -373,3 +373,60 @@ func TestPushClassificationAndStructuredState(t *testing.T) {
 		t.Errorf("a new failure inherited the old timestamp: %+v", later)
 	}
 }
+
+func TestClassifyPushFailureNFFAndDirtyWorktree(t *testing.T) {
+	l := &Loop{}
+	ctx := context.Background()
+
+	cases := []struct {
+		name     string
+		err      error
+		wantKind string
+		wantHint bool
+	}{
+		{
+			name:     "refused push error",
+			err:      &refusedPushError{Detail: "git: exit status 1: !\trefs/heads/main\t[rejected] (non-fast-forward)"},
+			wantKind: pushKindNFF,
+			wantHint: true,
+		},
+		{
+			name:     "pushKindFailed with NFF stderr",
+			err:      &pushStateError{Kind: pushKindFailed, Detail: "error: cannot lock ref 'refs/heads/main': reference exists"},
+			wantKind: pushKindNFF,
+			wantHint: true,
+		},
+		{
+			name:     "untyped NFF error",
+			err:      errors.New("error: failed to push some refs\n[rejected] (fetch first)"),
+			wantKind: pushKindNFF,
+			wantHint: true,
+		},
+		{
+			name:     "explicit dirty worktree preserved",
+			err:      &pushStateError{Kind: pushKindWorktreeDirty, Detail: "local uncommitted changes on clashing path", Escalated: "operator"},
+			wantKind: pushKindWorktreeDirty,
+			wantHint: false,
+		},
+		{
+			name:     "non-NFF failure stays push-failed",
+			err:      &pushStateError{Kind: pushKindFailed, Detail: "fatal: could not read Username"},
+			wantKind: pushKindFailed,
+			wantHint: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, state := l.classifyPushFailure(ctx, tc.err)
+			if kind != tc.wantKind {
+				t.Fatalf("classifyPushFailure() kind = %q, want %q", kind, tc.wantKind)
+			}
+			if tc.wantHint {
+				if state == nil || !strings.Contains(state.Detail, "Pull and rebase") || state.Escalated != "operator" {
+					t.Fatalf("classifyPushFailure() state = %+v, want pull/rebase hint and operator escalation", state)
+				}
+			}
+		})
+	}
+}

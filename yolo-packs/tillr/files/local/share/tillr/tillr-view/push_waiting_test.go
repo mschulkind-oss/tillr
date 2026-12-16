@@ -45,6 +45,8 @@ func TestWaitingStructuredPushStates(t *testing.T) {
 			"t", "needs you", "operator; rebase main onto origin/main (rrrrrrrrrrrr)", "c", ""},
 		{"dirty", `{"action":"push","kind":"remote-sync-worktree-dirty","detail":"d","rebased_tip":"bbbbbbbbbbbbbbbbbb"}`,
 			"t", "needs you", "operator; commit, stash, or restore clashing paths in the main checkout", "cannot reset main to rebased tip bbbbbbbbbbbb", ""},
+		{"non-fast-forward", `{"action":"push","kind":"remote-sync-non-fast-forward","detail":"! refs/heads/main [rejected] (non-fast-forward)","remote":"origin","ref":"refs/heads/main"}`,
+			"t", "needs you", "operator; pull and rebase main onto origin/main, then rerun tillr drain push", "remote origin/main moved ahead of main", ""},
 		{"rewritten", `{"action":"push","kind":"remote-rewritten","detail":"d","remote":"origin","ref":"main","remote_tip":"` + R + `","previous_remote_tip":"pppp"}`,
 			"t", "needs you", "operator; reconcile force-pushed origin/main (pppp -> rrrrrrrrrrrr)", "", ""},
 		{"patch held", `{"action":"push","kind":"push-patch-move-held","detail":"d"}`,

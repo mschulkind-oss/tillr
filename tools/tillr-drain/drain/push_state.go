@@ -19,14 +19,24 @@ import (
 // A local pre-push rejection emits no status for the ref, just like a transport
 // failure. Consult the store, not the hook's human-readable output, for the hold.
 func (l *Loop) classifyPushFailure(ctx context.Context, failure error) (string, *pushStateError) {
-	var state *pushStateError
-	if !errors.As(failure, &state) {
+	if failure == nil {
 		return pushKindFailed, nil
 	}
-	if state.Kind == pushKindFailed && state.NoRefLine && l.patchMoveHeld(ctx) {
-		return pushKindPatchMoveHeld, state
+	var state *pushStateError
+	if errors.As(failure, &state) {
+		if state.Kind == pushKindFailed && state.NoRefLine && l.patchMoveHeld(ctx) {
+			return pushKindPatchMoveHeld, state
+		}
+		if state.Kind == pushKindFailed && isNFFPushOutput(failure.Error()) {
+			return pushKindNFF, nffDetail(state.Detail)
+		}
+		return state.Kind, state
 	}
-	return state.Kind, state
+	var refused *refusedPushError
+	if errors.As(failure, &refused) || isNFFPushOutput(failure.Error()) {
+		return pushKindNFF, nffDetail(failure.Error())
+	}
+	return pushKindFailed, nil
 }
 
 func (l *Loop) patchMoveHeld(ctx context.Context) bool {

@@ -25,6 +25,7 @@ const (
 	PushKindProving        = "remote-sync-proving"
 	PushKindHeldDisabled   = "push-held-disabled"
 	PushKindWorktreeDirty  = "remote-sync-worktree-dirty"
+	PushKindNFF            = "remote-sync-non-fast-forward"
 )
 
 const (

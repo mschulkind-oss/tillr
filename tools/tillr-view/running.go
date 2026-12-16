@@ -845,6 +845,9 @@ func loopLine(p runningPayload) string {
 			time.UnixMilli(s.StartedAtMS).UTC().Format(time.RFC3339Nano),
 			time.UnixMilli(s.RefreshedAtMS).UTC().Format(time.RFC3339Nano))
 	}
+	if p.Loop.SessionState == sessionStateOwnerDead && p.Loop.SessionNote != "" {
+		return "loop: " + p.Loop.SessionNote
+	}
 	if p.Loop.StopReason != "" {
 		if p.Loop.RecordedAt != nil {
 			return fmt.Sprintf("loop: %s (at %s)", p.Loop.StopReason, p.Loop.RecordedAt.UTC().Format(time.RFC3339))

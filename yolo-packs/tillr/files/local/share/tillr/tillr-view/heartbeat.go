@@ -106,14 +106,14 @@ func readLoopSessionClocks(r *store.Reader, now time.Time) (*loopSession, bool, 
 	var owner presence.Owner
 	ownerAlive := false
 	if len(rawOwner) > 0 {
-		if json.Unmarshal(rawOwner, &owner) == nil {
+		if json.Unmarshal(rawOwner, &owner) == nil && owner.PID > 0 {
 			storePath := readerStorePath(r)
 			if presence.SessionOwnerGone(r, storePath, owner) {
 				endedAt := session.RefreshedAtMS
 				session.EndedAtMS = &endedAt
-				note := "drain exited (owner process not running)"
+				note := "keeper dead"
 				if owner.PID > 0 {
-					note = fmt.Sprintf("drain exited (PID %d not running)", owner.PID)
+					note = fmt.Sprintf("keeper dead (pid %d)", owner.PID)
 				}
 				return &session, false, sessionStateOwnerDead, note, nil
 			}

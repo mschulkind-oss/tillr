@@ -19,6 +19,26 @@ func (e *RefusedPushError) Error() string { return e.Detail }
 
 var RefusedLine = regexp.MustCompile(`(?m)^!\t[^\t]*\t\[rejected\] \((fetch first|non-fast-forward|stale info)\)`)
 
+// IsNFFPushOutput answers whether git reported a remote advance or ref lock that
+// requires a pull/rebase rather than a local worktree repair.
+func IsNFFPushOutput(output string) bool {
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "cannot lock ref") {
+		return true
+	}
+	return strings.Contains(lower, "[rejected]") &&
+		(strings.Contains(lower, "non-fast-forward") ||
+			strings.Contains(lower, "fetch first") ||
+			strings.Contains(lower, "stale info"))
+}
+
+// NFFDetail builds a PushStateError for non-fast-forward push rejections with
+// a pull/rebase operator hint.
+func NFFDetail(detail string) *PushStateError {
+	hint := "remote-sync-non-fast-forward: the remote branch moved. Pull and rebase the local trunk on the remote, then rerun the push; do not reset or restore the worktree."
+	return &PushStateError{Kind: PushKindNFF, Detail: hint + "\n" + detail, Escalated: "operator"}
+}
+
 // PushCommand runs `git push --porcelain` and answers a *RefusedPushError when the porcelain
 // status for the ref says the remote moved. Server declines, hook failures and
 // transport failures do not trigger replay.
@@ -40,6 +60,8 @@ func PushCommand(ctx context.Context, root string, args ...string) error {
 	switch {
 	case RefusedLine.MatchString(stdout.String()):
 		return &RefusedPushError{Detail: detail}
+	case IsNFFPushOutput(stdout.String() + "\n" + stderr.String()):
+		return NFFDetail(detail)
 	case RemoteRejectedLine.MatchString(stdout.String()):
 		return &PushStateError{Kind: PushKindRemoteDeclined, Detail: detail, Escalated: "operator"}
 	default:

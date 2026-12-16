@@ -812,7 +812,7 @@ func TestRunningSessionStatesAndNotes(t *testing.T) {
 	if p.Loop.Active || p.Loop.SessionState != sessionStateOwnerDead {
 		t.Fatalf("dead owner: active=%v session_state=%q, want false / %q", p.Loop.Active, p.Loop.SessionState, sessionStateOwnerDead)
 	}
-	wantNote := fmt.Sprintf("drain exited (PID %d not running)", deadOwner.PID)
+	wantNote := fmt.Sprintf("keeper dead (pid %d)", deadOwner.PID)
 	if p.Loop.SessionNote != wantNote {
 		t.Fatalf("dead owner session_note = %q, want %q", p.Loop.SessionNote, wantNote)
 	}
@@ -1302,5 +1302,78 @@ func TestRunningWorkerPIDLivenessAndStageWedge(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rendered running output missing %q:\n%s", want, text)
 		}
+	}
+}
+
+func TestReadLoopSessionClocksOwnerLiveness(t *testing.T) {
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	live := *here
+	dead := *here
+	dead.PID = cmd.Process.Pid
+	reused := *here
+	reused.Start = here.Start + "-reused"
+	zeroPID := *here
+	zeroPID.PID = 0
+	emptyStart := *here
+	emptyStart.Start = ""
+	boot, ns, _ := strings.Cut(here.Domain, ":")
+	foreignSameBoot := *here
+	foreignSameBoot.Domain = boot + ":" + ns + "-other"
+	foreignDiffBoot := *here
+	foreignDiffBoot.Domain = "other-boot:" + ns
+
+	cases := []struct {
+		name       string
+		owner      presence.Owner
+		wantActive bool
+		wantState  string
+		wantNote   string
+	}{
+		{"live PID", live, true, sessionStateActive, "the loop session heartbeat is current"},
+		{"dead PID", dead, false, sessionStateOwnerDead, fmt.Sprintf("keeper dead (pid %d)", dead.PID)},
+		{"reused PID", reused, false, sessionStateOwnerDead, fmt.Sprintf("keeper dead (pid %d)", reused.PID)},
+		{"zero PID", zeroPID, true, sessionStateActive, "the loop session heartbeat is current"},
+		{"empty Start", emptyStart, true, sessionStateActive, "the loop session heartbeat is current"},
+		{"foreign same boot", foreignSameBoot, true, sessionStateActive, "the loop session heartbeat is current"},
+		{"foreign different boot", foreignDiffBoot, false, sessionStateOwnerDead, fmt.Sprintf("keeper dead (pid %d)", foreignDiffBoot.PID)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRunningHarness(t)
+			db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			nowMS := h.now.UnixMilli()
+			rawOwner, err := json.Marshal(tc.owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at, ended_at, loop_owner) VALUES ('s1', ?, ?, ?, NULL, ?)`,
+				nowMS-5000, nowMS, nowMS+60_000, string(rawOwner)); err != nil {
+				t.Fatal(err)
+			}
+			p, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Loop.Active != tc.wantActive || p.Loop.SessionState != tc.wantState {
+				t.Fatalf("got active=%v state=%q, want active=%v state=%q", p.Loop.Active, p.Loop.SessionState, tc.wantActive, tc.wantState)
+			}
+			if p.Loop.SessionNote != tc.wantNote {
+				t.Fatalf("got note=%q, want %q", p.Loop.SessionNote, tc.wantNote)
+			}
+		})
 	}
 }
