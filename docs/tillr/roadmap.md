@@ -649,8 +649,12 @@ longer exists. Both are removed, and the first needs a seam to move behind.
    what the adapter requires. The drain's `probePiEndingCapability` asks the same question and
    chooses the report footer for a pi without the feature, a choice the adapter's refusal now
    makes unreachable.
-   - **Outcome:** a compatibility mode, chosen deliberately, runs a pi without the feature on
-     the report footer and states what is reduced, skipping `$PI_CODING_AGENT_DIR/yolo-patched/{pi-subagents,pi-background-tasks}` and `yolo-packs/matt/pack.json` when absent; the refusal stays the default.
+   - **Design direction:** [A blocking MCP call can replace harness-specific landing suspension](../design/blocking-mcp-landing-tool.md) proposes `call-blocks`, where a stock MCP ending tool blocks on drain settlement, returns refusals in the live session, and a stock hook ends a successful run. Coexist with `call-suspends` until stock Pi and Claude Code pass on `git-lean`, then retire the private `parked-tool-calls` feature gate.
+   - **Outcome:** stock harnesses can run without source forks. Pi without `parked-tool-calls`
+     uses the blocking MCP form when its stock hook probe passes; `footer` remains the fallback
+     for a backend without the required MCP or stop contract. The reduced-mode rules stay
+     explicit, including any absent `$PI_CODING_AGENT_DIR/yolo-patched/{pi-subagents,pi-background-tasks}`
+     or `yolo-packs/matt/pack.json` support.
    - **Shrink the fork:** every behavior tillr can provide itself leaves the fork, and what
      remains is offered upstream. Three things the adapter uses are in neither upstream pi nor
      the fork, and each needs one of: a named required feature, a replacement inside tillr, or
