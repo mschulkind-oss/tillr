@@ -139,6 +139,7 @@ func (s *TillrStoreSource) Project(ctx context.Context, names []string) (map[str
 					if f.value.kind.Valid {
 						entry["item.kind"] = f.value.kind.String
 					}
+					entry["item.split_parts_landed"] = f.value.splitPartsLanded
 					if f.value.intakeSource.Valid {
 						entry["item.intake_source"] = f.value.intakeSource.String
 					}
@@ -266,14 +267,15 @@ func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error
 	out := make(map[string]projectionFact[itemFacts], len(rows))
 	for id, r := range rows {
 		out[id] = projectionFact[itemFacts]{value: itemFacts{
-			id:           id,
-			exists:       true,
-			state:        r.State,
-			seat:         r.Seat,
-			waitingOn:    r.WaitingOn,
-			kind:         r.Kind,
-			intakeSource: r.IntakeSource,
-			eventSeq:     r.EventSeq,
+			id:               id,
+			exists:           true,
+			state:            r.State,
+			seat:             r.Seat,
+			waitingOn:        r.WaitingOn,
+			kind:             r.Kind,
+			intakeSource:     r.IntakeSource,
+			splitPartsLanded: r.SplitPartsLanded,
+			eventSeq:         r.EventSeq,
 		}}
 	}
 	return out, nil
@@ -378,6 +380,7 @@ type itemFacts struct {
 	id                                         string
 	exists                                     bool
 	state, seat, waitingOn, kind, intakeSource sql.NullString
+	splitPartsLanded                           bool
 	eventSeq                                   int64
 }
 
@@ -460,14 +463,15 @@ func (p *storeFacts) item(subject string) (itemFacts, error) {
 			fact.err = err
 		} else if exists {
 			fact.value = itemFacts{
-				id:           subject,
-				exists:       true,
-				state:        row.State,
-				seat:         row.Seat,
-				waitingOn:    row.WaitingOn,
-				kind:         row.Kind,
-				intakeSource: row.IntakeSource,
-				eventSeq:     row.EventSeq,
+				id:               subject,
+				exists:           true,
+				state:            row.State,
+				seat:             row.Seat,
+				waitingOn:        row.WaitingOn,
+				kind:             row.Kind,
+				intakeSource:     row.IntakeSource,
+				splitPartsLanded: row.SplitPartsLanded,
+				eventSeq:         row.EventSeq,
 			}
 		}
 		p.items[subject] = fact
@@ -756,6 +760,8 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 			column = item.waitingOn
 		case "item.kind":
 			column = item.kind
+		case "item.split_parts_landed":
+			return item.splitPartsLanded
 		case "item.intake_source":
 			column = item.intakeSource
 		case "item.fixer_proved":

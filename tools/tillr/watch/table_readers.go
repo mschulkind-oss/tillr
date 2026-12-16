@@ -12,14 +12,15 @@ import (
 // SQL NULL vs empty string via sql.NullString so watch expressions can
 // distinguish nil from "".
 type ItemRow struct {
-	ItemID       string
-	State        sql.NullString
-	Seat         sql.NullString
-	WaitingOn    sql.NullString
-	Kind         sql.NullString
-	IntakeSource sql.NullString
-	UpdatedAt    int64
-	EventSeq     int64
+	ItemID           string
+	State            sql.NullString
+	Seat             sql.NullString
+	WaitingOn        sql.NullString
+	Kind             sql.NullString
+	IntakeSource     sql.NullString
+	SplitPartsLanded bool
+	UpdatedAt        int64
+	EventSeq         int64
 }
 
 // ItemTableReader reads item rows for watch without tillr/watch embedding SQL

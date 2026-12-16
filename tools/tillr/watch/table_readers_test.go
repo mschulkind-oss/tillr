@@ -1,8 +1,11 @@
 package watch
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,6 +179,119 @@ func TestItemTableReaderPreservesSQLNullVsEmptyString(t *testing.T) {
 	}
 }
 
+func markSplitPartsLanded(rd StateQuerier, parents map[string]ItemRow, loadedStates map[string]sql.NullString, allSplitParents bool) error {
+	if len(parents) == 0 {
+		return nil
+	}
+	var exists bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_splits')`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	args := make([]any, 0, len(parents))
+	for id := range parents {
+		args = append(args, id)
+	}
+	query := `SELECT parent_id, statement FROM item_splits`
+	queryArgs := []any(nil)
+	if !allSplitParents {
+		query += ` WHERE parent_id IN (?` + strings.Repeat(",?", len(args)-1) + `)`
+		queryArgs = args
+	}
+	rows, err := rd.Query(query, queryArgs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	partsByParent := make(map[string][]string, len(parents))
+	partIDs := make(map[string]struct{})
+	for rows.Next() {
+		var parentID string
+		var statement []byte
+		if err := rows.Scan(&parentID, &statement); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, wanted := parents[parentID]; !wanted {
+			continue
+		}
+		var split struct {
+			Parts []struct {
+				Label      string   `json:"label"`
+				Required   *bool    `json:"required"`
+				ReplacedBy []string `json:"replaced_by"`
+			} `json:"parts"`
+		}
+		if err := json.Unmarshal(statement, &split); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, part := range split.Parts {
+			if part.Required == nil || !*part.Required || len(part.ReplacedBy) != 0 {
+				continue
+			}
+			id := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parentID+"\x00"+part.Label)))
+			partsByParent[parentID] = append(partsByParent[parentID], id)
+			partIDs[id] = struct{}{}
+		}
+	}
+	rowsErr := rows.Err()
+	closeErr := rows.Close()
+	if rowsErr != nil {
+		return rowsErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if loadedStates == nil && len(partIDs) != 0 {
+		ids := make([]string, 0, len(partIDs))
+		args := make([]any, 0, len(partIDs))
+		for id := range partIDs {
+			ids = append(ids, id)
+			args = append(args, id)
+		}
+		stateRows, err := rd.Query(`SELECT item_id, state FROM items WHERE item_id IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
+		if err != nil {
+			return err
+		}
+		defer stateRows.Close()
+		loadedStates = make(map[string]sql.NullString, len(ids))
+		for stateRows.Next() {
+			var id string
+			var state sql.NullString
+			if err := stateRows.Scan(&id, &state); err != nil {
+				stateRows.Close()
+				return err
+			}
+			loadedStates[id] = state
+		}
+		rowsErr := stateRows.Err()
+		closeErr := stateRows.Close()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	for parentID, partIDs := range partsByParent {
+		if len(partIDs) == 0 {
+			continue
+		}
+		allLanded := true
+		for _, id := range partIDs {
+			state, ok := loadedStates[id]
+			if !ok || !state.Valid || state.String != "landed" {
+				allLanded = false
+				break
+			}
+		}
+		row := parents[parentID]
+		row.SplitPartsLanded = allLanded
+		parents[parentID] = row
+	}
+	return nil
+}
+
 type testItemTableReader struct{}
 
 func (testItemTableReader) HasItemsTable(rd StateQuerier) (bool, error) {
@@ -261,7 +377,11 @@ func (testItemTableReader) GetItem(rd StateQuerier, itemID string) (ItemRow, boo
 	if err != nil {
 		return ItemRow{}, false, err
 	}
-	return row, true, nil
+	rows := map[string]ItemRow{itemID: row}
+	if err := markSplitPartsLanded(rd, rows, nil, false); err != nil {
+		return ItemRow{}, false, err
+	}
+	return rows[itemID], true, nil
 }
 
 func (testItemTableReader) GetItems(rd StateQuerier, itemIDs []string) (map[string]ItemRow, error) {
@@ -300,7 +420,6 @@ func (testItemTableReader) GetItems(rd StateQuerier, itemIDs []string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var r ItemRow
 		dest := []any{&r.ItemID, &r.State}
@@ -318,7 +437,17 @@ func (testItemTableReader) GetItems(rd StateQuerier, itemIDs []string) (map[stri
 		}
 		out[r.ItemID] = r
 	}
-	return out, rows.Err()
+	rowsErr, closeErr := rows.Err(), rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err := markSplitPartsLanded(rd, out, nil, false); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (testItemTableReader) ListAllItems(rd StateQuerier) (map[string]ItemRow, error) {
@@ -348,7 +477,6 @@ func (testItemTableReader) ListAllItems(rd StateQuerier) (map[string]ItemRow, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]ItemRow{}
 	for rows.Next() {
 		var r ItemRow
@@ -367,7 +495,21 @@ func (testItemTableReader) ListAllItems(rd StateQuerier) (map[string]ItemRow, er
 		}
 		out[r.ItemID] = r
 	}
-	return out, rows.Err()
+	rowsErr, closeErr := rows.Err(), rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	states := make(map[string]sql.NullString, len(out))
+	for id, row := range out {
+		states[id] = row.State
+	}
+	if err := markSplitPartsLanded(rd, out, states, true); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (testItemTableReader) ListFixerItems(rd StateQuerier, openOnly bool) ([]ItemRow, error) {
@@ -447,4 +589,34 @@ func (testWorkflowTableReader) ListAllWorkflows(rd StateQuerier) (map[string]str
 		}
 	}
 	return out, rows.Err()
+}
+
+func TestTestItemTableReaderSplitParentBatchesWithSingleConnection(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "split-reader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	parent := "split-parent"
+	partID := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00required")))
+	if _, err := db.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT, kind TEXT, updated_at INTEGER, event_seq INTEGER);
+CREATE TABLE item_splits(parent_id TEXT PRIMARY KEY, statement BLOB);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES (?, 'resolved-elsewhere'), (?, 'landed')`, parent, partID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO item_splits VALUES (?, ?)`, parent, `{"parts":[{"label":"required","required":true}]}`); err != nil {
+		t.Fatal(err)
+	}
+	rd := testItemTableReader{}
+	all, err := rd.ListAllItems(db)
+	if err != nil || !all[parent].SplitPartsLanded {
+		t.Fatalf("ListAllItems split parent = %+v, %v", all[parent], err)
+	}
+	byIDs, err := rd.GetItems(db, []string{parent, partID})
+	if err != nil || !byIDs[parent].SplitPartsLanded {
+		t.Fatalf("GetItems split parent = %+v, %v", byIDs[parent], err)
+	}
 }

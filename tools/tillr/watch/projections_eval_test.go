@@ -855,3 +855,59 @@ func TestItemIntakeSourceProjectionAndRuleEval(t *testing.T) {
 		t.Fatalf("old-store notices = %+v, err=%v, want item-old-1", noticesOld, err)
 	}
 }
+
+func TestItemSplitPartsLandedProjectionAndRuleEval(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	s := watchStore(t)
+	watchSQL(t, s, `CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT, kind TEXT, event_seq INTEGER)`)
+	watchSQL(t, s, `CREATE TABLE item_splits (parent_id TEXT PRIMARY KEY, statement BLOB)`)
+	partID := func(parent, label string) string {
+		return fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00"+label)))
+	}
+	watchSQL(t, s, `INSERT INTO items(item_id,state,event_seq) VALUES ('complete','resolved-elsewhere',1), (?, 'landed',2), ('missing','resolved-elsewhere',3), ('zero','resolved-elsewhere',4)`, partID("complete", "required"))
+	watchSQL(t, s, `INSERT INTO item_splits VALUES ('complete', ?), ('missing', ?), ('zero', ?)`,
+		`{"parts":[{"label":"required","required":true},{"label":"optional","required":false},{"label":"old","required":true,"replaced_by":["new"]}]}`,
+		`{"parts":[{"label":"absent","required":true}]}`,
+		`{"parts":[{"label":"optional","required":false}]}`)
+	register(t, "watch-test.fact")
+	rule := strings.NewReplacer(`scope = "workflow:*"`, `scope = "core"`, `"test.watch"`, `"watch-test.fact"`, "[rule.when]", "projections=['items']\n[rule.when]", `window = "90s"`, "window = '90s'\n"+`match = 'item.split_parts_landed == false'`).Replace(validRule)
+	rules := watchRules(t, rule) // strict rule-schema validation includes projection operands.
+	if len(rules) != 1 {
+		t.Fatalf("loaded rules = %d", len(rules))
+	}
+	// Lint the same operand in a real rule file; an empty finding set means it is accepted.
+	root := t.TempDir()
+	writeLintFile(t, root, "config/tillr/watch/split-parts.toml", rule)
+	findings, err := Lint(ctx, LintOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("lint findings for split operand: %+v", findings)
+	}
+
+	proj, err := NewTillrStoreSource(s).Project(ctx, []string{"items"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := proj["items"].(map[string]map[string]any)
+	if items["complete"]["item.split_parts_landed"] != true || items["missing"]["item.split_parts_landed"] != false || items["zero"]["item.split_parts_landed"] != false {
+		t.Fatalf("split projection = %+v", items)
+	}
+	e := Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"detail":{"item-id":"complete"}}`)
+	watchFact(t, s, now, `{"detail":{"item-id":"missing"}}`)
+	got, err := e.EvaluateRules(ctx)
+	if err != nil || len(got) != 1 || got[0].Diagnostic() != "" {
+		t.Fatalf("EvaluateRules = %+v, %v", got, err)
+	}
+	old := watchStore(t)
+	watchSQL(t, old, `CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT, event_seq INTEGER); INSERT INTO items(item_id,state) VALUES ('plain','resolved-elsewhere')`)
+	oldProjection, err := NewTillrStoreSource(old).Project(ctx, []string{"items"})
+	if err != nil || oldProjection["items"].(map[string]map[string]any)["plain"]["item.split_parts_landed"] != false {
+		t.Fatalf("absent item_splits projection = %+v, %v", oldProjection, err)
+	}
+}

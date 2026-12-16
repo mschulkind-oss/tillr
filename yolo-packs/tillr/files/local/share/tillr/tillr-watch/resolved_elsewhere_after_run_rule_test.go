@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
@@ -427,6 +429,45 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Fatalf("TILLR-187 alert subjects = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("completed split parents are exempt but incomplete parents still alert", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, partState string
+			want            int
+		}{{"completed", "landed", 0}, {"incomplete", "in-queue", 1}} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, st, e, now := newHarness(t, []watch.Rule{rule})
+				const parent = "item-request-split-rule"
+				partID := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00"+"part one")))
+				if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`CREATE TABLE item_splits(parent_id TEXT PRIMARY KEY, statement BLOB)`); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(`INSERT INTO item_splits(parent_id, statement) VALUES (?, ?)`, parent, `{"parts":[{"label":"part one","required":true}]}`); err != nil {
+						return err
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				seedItem(ctx, t, st, parent, "in-queue", t0)
+				seedItem(ctx, t, st, partID, tc.partState, t0)
+				appendRunAllocate(ctx, t, st, "run-split-parent-a1", parent, "lane-split", "build", t0.Add(time.Minute))
+				appendItemUpdate(ctx, t, st, parent, "resolved-elsewhere", "commit:3ed0291d91", "split completion", t0.Add(2*time.Minute))
+				*now = t0.Add(5 * time.Minute)
+				if _, err := e.EvaluateRules(ctx); err != nil {
+					t.Fatal(err)
+				}
+				notices, err := e.Pending(ctx, "foreground")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(notices) != tc.want {
+					t.Fatalf("alerts=%+v, want %d", notices, tc.want)
+				}
+			})
 		}
 	})
 

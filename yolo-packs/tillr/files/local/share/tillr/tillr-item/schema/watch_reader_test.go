@@ -1,7 +1,9 @@
 package schema
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -174,5 +176,62 @@ func TestItemTableReaderIntakeSourcePresentAndAbsent(t *testing.T) {
 	oldAll, err := rd.ListAllItems(dbOld)
 	if err != nil || oldAll["item-old"].IntakeSource.Valid {
 		t.Fatalf("ListAllItems(old) = (%+v, %v), want invalid IntakeSource", oldAll, err)
+	}
+}
+
+func TestItemTableReaderSplitParentProjection(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "split.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT, kind TEXT, updated_at INTEGER, event_seq INTEGER);
+CREATE TABLE item_splits(parent_id TEXT PRIMARY KEY, statement BLOB);`); err != nil {
+		t.Fatal(err)
+	}
+	partID := func(parent, label string) string {
+		return fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00"+label)))
+	}
+	statement := `{"parts":[{"label":"required","required":true},{"label":"optional","required":false},{"label":"superseded","required":true,"replaced_by":["new"]}]}`
+	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES (?, 'resolved-elsewhere'), (?, 'landed')`, "parent", partID("parent", "required")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO item_splits(parent_id,statement) VALUES ('parent', ?)`, statement); err != nil {
+		t.Fatal(err)
+	}
+	rd := itemTableReader{}
+	all, err := rd.ListAllItems(db)
+	if err != nil || !all["parent"].SplitPartsLanded {
+		t.Fatalf("ListAllItems(parent) = %+v, %v", all["parent"], err)
+	}
+	byIDs, err := rd.GetItems(db, []string{"parent", partID("parent", "required")})
+	if err != nil || !byIDs["parent"].SplitPartsLanded {
+		t.Fatalf("GetItems(parent) = %+v, %v", byIDs["parent"], err)
+	}
+	row, ok, err := rd.GetItem(db, "parent")
+	if err != nil || !ok || !row.SplitPartsLanded {
+		t.Fatalf("GetItem(parent) = %+v, %v, %v", row, ok, err)
+	}
+	// A missing required part row and a split with no active required parts are both false.
+	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES ('missing-parent','resolved-elsewhere'), ('zero-parent','resolved-elsewhere'); INSERT INTO item_splits VALUES ('missing-parent', '{"parts":[{"label":"missing","required":true}]}'), ('zero-parent', '{"parts":[{"label":"optional","required":false}]}');`); err != nil {
+		t.Fatal(err)
+	}
+	all, err = rd.ListAllItems(db)
+	if err != nil || all["missing-parent"].SplitPartsLanded || all["zero-parent"].SplitPartsLanded {
+		t.Fatalf("non-complete split parents: %+v, %v", all, err)
+	}
+
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY, state TEXT, seat TEXT, waiting_on TEXT); INSERT INTO items VALUES ('ordinary','resolved-elsewhere',NULL,NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, ok, err := rd.GetItem(old, "ordinary")
+	if err != nil || !ok || ordinary.SplitPartsLanded {
+		t.Fatalf("absent item_splits: %+v, %v, %v", ordinary, ok, err)
 	}
 }

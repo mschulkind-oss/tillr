@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/watch"
@@ -15,6 +18,119 @@ func init() {
 	if err := watch.RegisterWorkflowTableReader("tillr-watch", watchWorkflowTableReader{}); err != nil {
 		panic(err)
 	}
+}
+
+func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRow, loadedStates map[string]sql.NullString, allSplitParents bool) error {
+	if len(parents) == 0 {
+		return nil
+	}
+	var exists bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_splits')`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	args := make([]any, 0, len(parents))
+	for id := range parents {
+		args = append(args, id)
+	}
+	query := `SELECT parent_id, statement FROM item_splits`
+	queryArgs := []any(nil)
+	if !allSplitParents {
+		query += ` WHERE parent_id IN (?` + strings.Repeat(",?", len(args)-1) + `)`
+		queryArgs = args
+	}
+	rows, err := rd.Query(query, queryArgs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	partsByParent := make(map[string][]string, len(parents))
+	partIDs := make(map[string]struct{})
+	for rows.Next() {
+		var parentID string
+		var statement []byte
+		if err := rows.Scan(&parentID, &statement); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, wanted := parents[parentID]; !wanted {
+			continue
+		}
+		var split struct {
+			Parts []struct {
+				Label      string   `json:"label"`
+				Required   *bool    `json:"required"`
+				ReplacedBy []string `json:"replaced_by"`
+			} `json:"parts"`
+		}
+		if err := json.Unmarshal(statement, &split); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, part := range split.Parts {
+			if part.Required == nil || !*part.Required || len(part.ReplacedBy) != 0 {
+				continue
+			}
+			id := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parentID+"\x00"+part.Label)))
+			partsByParent[parentID] = append(partsByParent[parentID], id)
+			partIDs[id] = struct{}{}
+		}
+	}
+	rowsErr := rows.Err()
+	closeErr := rows.Close()
+	if rowsErr != nil {
+		return rowsErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if loadedStates == nil && len(partIDs) != 0 {
+		ids := make([]string, 0, len(partIDs))
+		args := make([]any, 0, len(partIDs))
+		for id := range partIDs {
+			ids = append(ids, id)
+			args = append(args, id)
+		}
+		stateRows, err := rd.Query(`SELECT item_id, state FROM items WHERE item_id IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
+		if err != nil {
+			return err
+		}
+		defer stateRows.Close()
+		loadedStates = make(map[string]sql.NullString, len(ids))
+		for stateRows.Next() {
+			var id string
+			var state sql.NullString
+			if err := stateRows.Scan(&id, &state); err != nil {
+				stateRows.Close()
+				return err
+			}
+			loadedStates[id] = state
+		}
+		rowsErr := stateRows.Err()
+		closeErr := stateRows.Close()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	for parentID, partIDs := range partsByParent {
+		if len(partIDs) == 0 {
+			continue
+		}
+		allLanded := true
+		for _, id := range partIDs {
+			state, ok := loadedStates[id]
+			if !ok || !state.Valid || state.String != "landed" {
+				allLanded = false
+				break
+			}
+		}
+		row := parents[parentID]
+		row.SplitPartsLanded = allLanded
+		parents[parentID] = row
+	}
+	return nil
 }
 
 type watchItemTableReader struct{}
@@ -107,7 +223,11 @@ func (watchItemTableReader) GetItem(rd watch.StateQuerier, itemID string) (watch
 	if err != nil {
 		return watch.ItemRow{}, false, err
 	}
-	return row, true, nil
+	rows := map[string]watch.ItemRow{itemID: row}
+	if err := markSplitPartsLanded(rd, rows, nil, false); err != nil {
+		return watch.ItemRow{}, false, err
+	}
+	return rows[itemID], true, nil
 }
 
 func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (map[string]watch.ItemRow, error) {
@@ -146,7 +266,6 @@ func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (m
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var r watch.ItemRow
 		dest := []any{&r.ItemID, &r.State}
@@ -164,7 +283,18 @@ func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (m
 		}
 		out[r.ItemID] = r
 	}
-	return out, rows.Err()
+	rowsErr := rows.Err()
+	closeErr := rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err := markSplitPartsLanded(rd, out, nil, false); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watch.ItemRow, error) {
@@ -194,7 +324,6 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]watch.ItemRow{}
 	for rows.Next() {
 		var r watch.ItemRow
@@ -213,7 +342,22 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 		}
 		out[r.ItemID] = r
 	}
-	return out, rows.Err()
+	rowsErr := rows.Err()
+	closeErr := rows.Close()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	states := make(map[string]sql.NullString, len(out))
+	for id, row := range out {
+		states[id] = row.State
+	}
+	if err := markSplitPartsLanded(rd, out, states, true); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (watchItemTableReader) ListFixerItems(rd watch.StateQuerier, openOnly bool) ([]watch.ItemRow, error) {
