@@ -85,6 +85,8 @@ func dispatch(args []string) int {
 		return claude.RunLanding(rest, os.Stdin, os.Stdout, os.Stderr)
 	case "claude-quota":
 		return claude.RunQuota(rest, os.Stdout, os.Stderr)
+	case "claude-design-guard":
+		return claude.RunDesignGuard(rest, os.Stdin, os.Stdout, os.Stderr)
 	case "pi-build-agent-dir":
 		return pihelper.RunBuildAgentDir(rest, os.Stdout, os.Stderr)
 	case "pi-stop-at-gap":

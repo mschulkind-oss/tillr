@@ -317,6 +317,11 @@ fi
 # route this adapter's own harness can use, the run proceeds under its ambient settings.
 subagent_policy=$(lane_path "$brief" subagent-policy.json)
 design_run=
+scout_fallback_file=$(lane_path "$brief" scout-fallback)
+rm -f -- "$scout_fallback_file" 2>/dev/null || true
+if [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+    rm -f -- "$YOLO_DURABLE_DIR/scout-fallback" 2>/dev/null || true
+fi
 if [ -r "$subagent_policy" ]; then
     [ "$(sed -n 's/^  "seat": "\(.*\)",$/\1/p' "$subagent_policy")" = design ] && design_run=1
     if command -v node >/dev/null 2>&1; then
@@ -363,6 +368,24 @@ if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify(doc, null,
 process.stdout.write(JSON.stringify(settings));
 ' "$subagent_policy" "${subagent_scratch:+$subagent_scratch/subagent-run-settings.json}"); then
             set -- "$@" --subagents-model-settings "$subagent_settings"
+        fi
+        if command -v node >/dev/null 2>&1; then
+            if stripped_tools=$(node -e '
+const fs = require("node:fs");
+const policy = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const limits = policy && policy.parent_limits;
+if (!limits) process.exit(3);
+const tools = Array.isArray(limits.stripped_tools) ? limits.stripped_tools.filter(Boolean) : [];
+process.stdout.write(tools.join(","));
+' "$subagent_policy"); then
+                TILLR_SUBAGENT_POLICY_FILE=$subagent_policy
+                TILLR_SCOUT_FALLBACK_FILE=$scout_fallback_file
+                export TILLR_SUBAGENT_POLICY_FILE TILLR_SCOUT_FALLBACK_FILE
+                if [ -n "$stripped_tools" ]; then
+                    set -- "$@" --exclude-tools "$stripped_tools"
+                fi
+                set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/design-guard.ts"
+            fi
         fi
     fi
 fi

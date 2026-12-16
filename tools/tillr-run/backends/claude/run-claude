@@ -358,7 +358,14 @@ fi
 # `--agents` definitions limited to read-only tools, each pinned to the policy's route for
 # this harness. Fail-open: no file or no node leaves the run's ambient agents.
 agents_json=
+disallowed_tools=
+guard_settings=
 subagent_policy=$(lane_path "$brief" subagent-policy.json)
+scout_fallback_file=$(lane_path "$brief" scout-fallback)
+rm -f -- "$scout_fallback_file" 2>/dev/null || true
+if [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+    rm -f -- "$YOLO_DURABLE_DIR/scout-fallback" 2>/dev/null || true
+fi
 if [ -r "$subagent_policy" ] && command -v node >/dev/null 2>&1; then
     agents_json=$(node -e '
 const fs = require("node:fs");
@@ -379,6 +386,55 @@ for (const role of policy.allowed_agents || []) {
 }
 process.stdout.write(JSON.stringify(agents));
 ' "$subagent_policy") || agents_json=
+    disallowed_tools=$(node -e '
+const fs = require("node:fs");
+const policy = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const limits = policy && policy.parent_limits;
+if (!limits) process.exit(3);
+const set = new Set();
+for (const t of limits.stripped_tools || []) {
+  if (!t) continue;
+  const lower = String(t).toLowerCase();
+  // The hook strips these for the parent while keeping them available to --agents.
+  if (lower === "grep" || lower === "find" || lower === "ls") continue;
+  set.add(t);
+}
+process.stdout.write([...set].join(","));
+' "$subagent_policy") || disallowed_tools=
+    has_parent_limits=$(node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(p.parent_limits ? "1" : "")' "$subagent_policy") || has_parent_limits=
+    if [ -n "$has_parent_limits" ] && command -v "${TILLR_RUN_BIN:-tillr-run}" >/dev/null 2>&1; then
+        guard_dir=${YOLO_DURABLE_DIR:-$(dirname -- "$subagent_policy")}
+        if [ -n "$landing_args" ]; then
+            "${TILLR_RUN_BIN:-tillr-run}" claude-design-guard prepare --policy "$subagent_policy" --durable "$guard_dir" --settings "$landing_dir/claude-settings.json" --scout-fallback "$scout_fallback_file" >/dev/null || true
+        else
+            guard_extra_settings=$guard_dir/claude-guard-extra-settings.bin
+            : > "$guard_extra_settings"
+            arg_count=$#
+            arg_index=0
+            while [ "$arg_index" -lt "$arg_count" ]; do
+                arg=$1
+                shift
+                arg_index=$((arg_index + 1))
+                case $arg in
+                    --settings)
+                        [ "$arg_index" -lt "$arg_count" ] || refuse "--settings in harness arguments needs a value"
+                        printf '%s\0' "$1" >> "$guard_extra_settings"
+                        shift
+                        arg_index=$((arg_index + 1))
+                        ;;
+                    --settings=*) printf '%s\0' "${arg#--settings=}" >> "$guard_extra_settings" ;;
+                    *) set -- "$@" "$arg" ;;
+                esac
+            done
+            if guard_settings_out=$("${TILLR_RUN_BIN:-tillr-run}" claude-design-guard prepare --policy "$subagent_policy" --durable "$guard_dir" \
+                ${subscription_settings:+--settings-json} ${subscription_settings:+"$subscription_settings"} \
+                --extra-settings-file "$guard_extra_settings" --scout-fallback "$scout_fallback_file"); then
+                guard_settings=$guard_settings_out
+                subscription_settings=
+            fi
+            rm -f -- "$guard_extra_settings" 2>/dev/null || true
+        fi
+    fi
 fi
 
 # The harness argv is built in front of the harness arguments still sitting in "$@", so
@@ -399,6 +455,8 @@ set -- claude -p --output-format stream-json --verbose \
     ${max_turns:+--max-turns} ${max_turns:+"$max_turns"} \
     ${session:+"$session_flag"} ${session:+"$session"} \
     ${subscription_settings:+--settings} ${subscription_settings:+"$subscription_settings"} \
+    ${guard_settings:+--settings} ${guard_settings:+"$guard_settings"} \
+    ${disallowed_tools:+--disallowedTools} ${disallowed_tools:+"$disallowed_tools"} \
     --strict-mcp-config --dangerously-skip-permissions \
     ${landing_args:+--mcp-config} ${landing_args:+"$landing_dir/claude-mcp.json"} \
     ${landing_args:+--settings} ${landing_args:+"$landing_dir/claude-settings.json"} \
