@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -39,7 +40,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind, PrePauseCompactKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind, PrePauseCompactKind, checkloop.EventPassKind, checkloop.EventFindingsKind, checkloop.EventInfraStalledKind, checkloop.EventConfigHoldKind, checkloop.EventJudgeUnreadableKind, checkloop.EventRepeatedFindingKind, checkloop.EventHardFailKind, checkloop.EventUnlaunchableKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
