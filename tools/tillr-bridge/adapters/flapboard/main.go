@@ -174,7 +174,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if e != nil {
 				return fail(stdout, stderr, e)
 			}
-			url, _ = readString(b, "url")
+			url, e = readString(b, "url")
+			if e != nil {
+				return fail(stdout, stderr, e)
+			}
 		}
 		cid := ""
 		deduplicated := false
@@ -188,14 +191,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if e != nil {
 				return fail(stdout, stderr, e)
 			}
-			cid, _ = readString(b, "comment_id")
+			cid, e = readString(b, "comment_id")
+			if e != nil {
+				return fail(stdout, stderr, e)
+			}
 			if cid == "" {
-				cid, _ = readString(b, "id")
+				cid, e = readString(b, "id")
+				if e != nil {
+					return fail(stdout, stderr, e)
+				}
 			}
-			if u, _ := readString(b, "url"); u != "" {
-				url = u
+			var commentURL string
+			commentURL, e = readString(b, "url")
+			if e != nil {
+				return fail(stdout, stderr, e)
 			}
-			deduplicated = readBool(b, "deduplicated")
+			if commentURL != "" {
+				url = commentURL
+			}
+			deduplicated, e = readBool(b, "deduplicated")
+			if e != nil {
+				return fail(stdout, stderr, e)
+			}
 		}
 		out, _ = contract.EncodeEnvelope(contract.KindUpdateResult, contract.UpdateResult{ExternalID: r.ExternalID, URL: url, CommentID: cid, UpdatedAt: time.Now().UTC(), Deduplicated: deduplicated}, contract.EnvelopeOptions{Utility: "tillr-bridge-flapboard", IdempotencyKey: r.IdempotencyKey})
 	case "file":
@@ -224,17 +241,36 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if e != nil {
 			return fail(stdout, stderr, e)
 		}
-		id, _ := readString(b, "external_id")
-		if id == "" {
-			id, _ = readString(b, "id")
+		id, e := readString(b, "external_id")
+		if e != nil {
+			return fail(stdout, stderr, e)
 		}
-		p, _ := readString(b, "project")
-		u, _ := readString(b, "url")
-		created, _ := readTime(b, "created_at")
+		if id == "" {
+			id, e = readString(b, "id")
+			if e != nil {
+				return fail(stdout, stderr, e)
+			}
+		}
+		p, e := readString(b, "project")
+		if e != nil {
+			return fail(stdout, stderr, e)
+		}
+		u, e := readString(b, "url")
+		if e != nil {
+			return fail(stdout, stderr, e)
+		}
+		created, e := readTime(b, "created_at")
+		if e != nil {
+			return fail(stdout, stderr, e)
+		}
 		if id == "" {
 			return fail(stdout, stderr, errors.New("flapboard file returned no id"))
 		}
-		out, _ = contract.EncodeEnvelope(contract.KindFileResult, contract.FileResult{ExternalID: id, Project: p, URL: u, CreatedAt: created, Deduplicated: readBool(b, "deduplicated")}, contract.EnvelopeOptions{Utility: "tillr-bridge-flapboard", IdempotencyKey: r.IdempotencyKey})
+		deduplicated, e := readBool(b, "deduplicated")
+		if e != nil {
+			return fail(stdout, stderr, e)
+		}
+		out, _ = contract.EncodeEnvelope(contract.KindFileResult, contract.FileResult{ExternalID: id, Project: p, URL: u, CreatedAt: created, Deduplicated: deduplicated}, contract.EnvelopeOptions{Utility: "tillr-bridge-flapboard", IdempotencyKey: r.IdempotencyKey})
 	}
 	if callErr != nil {
 		return fail(stdout, stderr, callErr)
@@ -281,13 +317,17 @@ func watch(payload map[string]json.RawMessage, cfg map[string]any, stdout, stder
 				_, _ = stdout.Write(append(b, '\n'))
 				return contract.ExitNegative
 			}
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintf(stderr, "invalid flapboard watch event: %v\n", err)
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 			return contract.ExitInternal
 		}
 		b, _ := contract.EncodeEnvelope(contract.KindEvent, evt, contract.EnvelopeOptions{Utility: "tillr-bridge-flapboard"})
-		_, _ = stdout.Write(append(b, '\n'))
+		if _, err := stdout.Write(append(b, '\n')); err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return fail(stdout, stderr, err)
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		_ = cmd.Process.Kill()
@@ -448,8 +488,11 @@ func parseCursor(cursor string) (int64, int64, bool) {
 
 func decodeTickets(b []byte, out *[]contract.ExternalTicket) error {
 	var raw json.RawMessage
+	if len(bytes.TrimSpace(b)) == 0 {
+		return errors.New("flapboard list response is empty")
+	}
 	if err := json.Unmarshal(b, &raw); err != nil {
-		return err
+		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	if len(raw) > 0 && raw[0] == '{' {
 		var obj map[string]json.RawMessage
@@ -458,12 +501,12 @@ func decodeTickets(b []byte, out *[]contract.ExternalTicket) error {
 		}
 		raw = obj["tickets"]
 	}
-	if len(raw) == 0 {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return errors.New("flapboard list response missing tickets")
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return err
+		return fmt.Errorf("tickets must be an array: %w", err)
 	}
 	for _, item := range items {
 		var t contract.ExternalTicket
@@ -477,7 +520,10 @@ func decodeTickets(b []byte, out *[]contract.ExternalTicket) error {
 func decodeTicket(raw []byte, t *contract.ExternalTicket) error {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return err
+		return fmt.Errorf("invalid ticket JSON: %w", err)
+	}
+	if m == nil {
+		return errors.New("flapboard ticket must be an object")
 	}
 	t.ExternalID = strVal(m, "external_id", "id")
 	t.Project = strVal(m, "project", "project_slug")
@@ -526,7 +572,13 @@ func normalizeEvent(raw []byte) (contract.WatchEvent, error) {
 	}
 	e := contract.WatchEvent{EventType: strVal(m, "event_type", "type"), Cursor: strVal(m, "cursor"), ExternalID: strVal(m, "external_id", "ticket_id"), CommentID: strVal(m, "comment_id"), ParentCommentID: strVal(m, "parent_comment_id"), ThreadRootID: strVal(m, "thread_root_id"), Actor: strVal(m, "actor"), Timestamp: timeVal(m, "timestamp", "created_at")}
 	if !contract.ValidEventType(e.EventType) || e.Cursor == "" {
-		return e, errors.New("invalid flapboard watch event")
+		return e, errors.New("event_type or cursor is missing or invalid")
+	}
+	if e.EventType != contract.EventHeartbeat && e.ExternalID == "" {
+		return e, errors.New("external_id is missing")
+	}
+	if e.EventType == contract.EventCommentAdded && e.CommentID == "" {
+		return e, errors.New("comment_id is missing")
 	}
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now().UTC()
@@ -550,19 +602,35 @@ func timeVal(m map[string]any, keys ...string) time.Time {
 	}
 	return time.Time{}
 }
-func readString(b []byte, k string) (string, error) {
+func readObject(b []byte) (map[string]any, error) {
 	var m map[string]any
-	err := json.Unmarshal(b, &m)
-	return strVal(m, k), err
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("invalid flapboard JSON response: %w", err)
+	}
+	if m == nil {
+		return nil, errors.New("invalid flapboard JSON response: expected an object")
+	}
+	return m, nil
+}
+func readString(b []byte, k string) (string, error) {
+	m, err := readObject(b)
+	if err != nil {
+		return "", err
+	}
+	return strVal(m, k), nil
 }
 func readTime(b []byte, k string) (time.Time, error) {
-	var m map[string]any
-	err := json.Unmarshal(b, &m)
-	return timeVal(m, k), err
+	m, err := readObject(b)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return timeVal(m, k), nil
 }
-func readBool(b []byte, k string) bool {
-	var m map[string]any
-	_ = json.Unmarshal(b, &m)
+func readBool(b []byte, k string) (bool, error) {
+	m, err := readObject(b)
+	if err != nil {
+		return false, err
+	}
 	v, _ := m[k].(bool)
-	return v
+	return v, nil
 }

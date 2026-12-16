@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,6 +127,198 @@ func TestWatchCursorExpiredAndSSEData(t *testing.T) {
 	}
 	if e, err := contract.DecodeError(out.Bytes()); err != nil || e.Code != "cursor_expired" {
 		t.Fatalf("error %#v %v", e, err)
+	}
+}
+
+func TestWatchStreamsValidatedEventsBeforeCLICompletes(t *testing.T) {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "flapboard")
+	gate := filepath.Join(dir, "gate")
+	if err := exec.Command("mkfifo", gate).Run(); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+printf '%s\n' 'data: {"event_type":"ticket.updated","cursor":"1:2","external_id":"FB-2"}'
+cat "$GATE" >/dev/null
+`
+	if err := os.WriteFile(stub, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GATE", gate)
+	req, _ := contract.EncodeEnvelope(contract.KindWatchRequest, contract.WatchRequest{Config: map[string]any{"project": "demo"}}, contract.EnvelopeOptions{})
+	written := make(chan []byte, 1)
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"watch"}, bytes.NewReader(req), watchSignalWriter{written: written}, io.Discard)
+	}()
+	select {
+	case line := <-written:
+		var evt contract.WatchEvent
+		if _, err := contract.DecodeEnvelope(bytes.TrimSpace(line), contract.KindEvent, &evt); err != nil || evt.Cursor != "1:2" {
+			t.Fatalf("streamed event %#v: %v", evt, err)
+		}
+	case <-time.After(5 * time.Minute):
+		t.Fatal("validated event was not written while flapboard was blocked")
+	}
+	// The child is blocked reading this FIFO, proving the event arrived before cmd.Wait.
+	fifo, err := os.OpenFile(gate, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fifo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != contract.ExitOK {
+			t.Fatalf("watch exit=%d, want success", code)
+		}
+	case <-time.After(5 * time.Minute):
+		t.Fatal("watch did not finish after releasing flapboard")
+	}
+}
+
+type watchSignalWriter struct{ written chan<- []byte }
+
+func (w watchSignalWriter) Write(p []byte) (int, error) {
+	w.written <- append([]byte(nil), p...)
+	return len(p), nil
+}
+
+func TestWatchFailuresReportDiagnosticsWithoutInvalidOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, diagnostic string
+		wantCode                 int
+	}{
+		{"malformed-event", "printf '%s\\n' 'data: {'\n", "invalid flapboard watch event", contract.ExitInternal},
+		{"nonzero-exit", "echo 'watch transport failed' >&2\nexit 4\n", "watch transport failed", contract.ExitExternal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "flapboard")
+			if err := os.WriteFile(stub, []byte("#!/bin/sh\n"+tc.script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			req, _ := contract.EncodeEnvelope(contract.KindWatchRequest, contract.WatchRequest{Config: map[string]any{"project": "demo"}}, contract.EnvelopeOptions{})
+			var out, stderr bytes.Buffer
+			if code := run([]string{"watch"}, bytes.NewReader(req), &out, &stderr); code != tc.wantCode {
+				t.Fatalf("watch exit=%d, want %d: %s", code, tc.wantCode, stderr.String())
+			}
+			if out.Len() != 0 {
+				t.Fatalf("failure emitted invalid output: %s", out.String())
+			}
+			if !strings.Contains(stderr.String(), tc.diagnostic) {
+				t.Fatalf("missing diagnostic %q: %q", tc.diagnostic, stderr.String())
+			}
+		})
+	}
+}
+
+func TestMalformedAndEmptyJSONResponsesFailListGetAndUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		operation, command, response string
+	}{
+		{"list", "list", "{"}, {"list", "list", ""},
+		{"get", "show", "{"}, {"get", "show", ""},
+		{"update", "update", "{"}, {"update", "update", ""},
+	} {
+		t.Run(tc.operation+"-"+map[string]string{"{": "malformed", "": "empty"}[tc.response], func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "flapboard")
+			script := "#!/bin/sh\ncase \"$1\" in " + tc.command + ") printf '%s' '" + tc.response + "' ;; esac\n"
+			if err := os.WriteFile(stub, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cfg := map[string]any{"project": "demo"}
+			var raw []byte
+			switch tc.operation {
+			case "list":
+				raw, _ = contract.EncodeEnvelope(contract.KindListRequest, contract.ListRequest{Config: cfg}, contract.EnvelopeOptions{})
+			case "get":
+				raw, _ = contract.EncodeEnvelope(contract.KindGetRequest, contract.GetRequest{Config: cfg, ExternalID: "FB-1"}, contract.EnvelopeOptions{})
+			case "update":
+				raw, _ = contract.EncodeEnvelope(contract.KindUpdateRequest, contract.UpdateRequest{Config: cfg, ExternalID: "FB-1", Status: "open"}, contract.EnvelopeOptions{})
+			}
+			var out, stderr bytes.Buffer
+			if code := run([]string{tc.operation}, bytes.NewReader(raw), &out, &stderr); code != contract.ExitExternal {
+				t.Fatalf("exit=%d, want external: %s", code, stderr.String())
+			}
+			if out.Len() != 0 || stderr.Len() == 0 {
+				t.Fatalf("expected stderr diagnostic and no result, stdout=%q stderr=%q", out.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestWatchMalformedAndIncompleteEventsFailWithoutOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+	}{
+		{"malformed-json", "data: {"},
+		{"missing-ticket-id", `data: {"event_type":"ticket.updated","cursor":"1:2"}`},
+		{"missing-comment-id", `data: {"event_type":"comment.added","cursor":"1:2","external_id":"FB-2"}`},
+		{"null-event", "data: null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "flapboard")
+			if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' '"+tc.line+"'\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			req, _ := contract.EncodeEnvelope(contract.KindWatchRequest, contract.WatchRequest{Config: map[string]any{"project": "demo"}}, contract.EnvelopeOptions{})
+			var out, stderr bytes.Buffer
+			if code := run([]string{"watch"}, bytes.NewReader(req), &out, &stderr); code != contract.ExitInternal {
+				t.Fatalf("watch exit=%d, want internal: %s", code, stderr.String())
+			}
+			if out.Len() != 0 {
+				t.Fatalf("invalid event was emitted: %s", out.String())
+			}
+			if !strings.Contains(stderr.String(), "invalid flapboard watch event") {
+				t.Fatalf("unclear event error: %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestDecodeTicketsRejectsEmptyMalformedAndMissingRequiredFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json []byte
+	}{
+		{"empty", nil},
+		{"malformed", []byte("{")},
+		{"missing-array", []byte(`{"unexpected":[]}`)},
+		{"null-array", []byte(`{"tickets":null}`)},
+		{"missing-ticket-id", []byte(`[ {"title":"no id"} ]`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tickets []contract.ExternalTicket
+			if err := decodeTickets(tc.json, &tickets); err == nil {
+				t.Fatalf("decodeTickets(%q) unexpectedly succeeded", tc.json)
+			}
+		})
+	}
+	var tickets []contract.ExternalTicket
+	if err := decodeTickets([]byte(`{"tickets":[{"id":"FB-1","labels":["bug"]}]}`), &tickets); err != nil {
+		t.Fatalf("valid wrapped ticket response: %v", err)
+	}
+	if len(tickets) != 1 || tickets[0].ExternalID != "FB-1" || len(tickets[0].Labels) != 1 {
+		t.Fatalf("decoded edge ticket = %#v", tickets)
+	}
+}
+
+func TestNormalizeEventAllowsHeartbeatAndRejectsBadPayloads(t *testing.T) {
+	if evt, err := normalizeEvent([]byte(`{"event_type":"heartbeat","cursor":"1:1"}`)); err != nil || evt.Cursor != "1:1" {
+		t.Fatalf("heartbeat = %#v, %v", evt, err)
+	}
+	for _, raw := range []string{"", "null", `{"event_type":"ticket.opened","cursor":"1:2"}`, `{"event_type":"comment.added","cursor":"1:2","external_id":"FB-1"}`} {
+		if _, err := normalizeEvent([]byte(raw)); err == nil {
+			t.Errorf("normalizeEvent(%q) unexpectedly succeeded", raw)
+		}
 	}
 }
 
