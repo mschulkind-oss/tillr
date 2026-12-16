@@ -739,16 +739,35 @@ func postGateStage(c Candidate) string {
 }
 
 // postGateReviewEnabled: a reader needs a seat to run on. Without an injected launcher the
-// review runs only when the backend policy names the compliance seat.
-func (l *Loop) postGateReviewEnabled() bool {
+// review runs only when the backend policy names the compliance seat. The git-lean charter
+// omits the post-gate loop, so its store never runs readers.
+func (l *Loop) postGateReviewEnabled(ctx context.Context) (bool, error) {
 	if l.nonLanding {
-		return false
-	}
-	if l.cfg.PostGateReaders != nil {
-		return true
+		return false, nil
 	}
 	pol := l.currentPolicy()
-	return pol != nil && len(pol.SeatList(reviewcheck.ReaderCompliance)) > 0
+	if l.cfg.PostGateReaders == nil && (pol == nil || len(pol.SeatList(reviewcheck.ReaderCompliance)) == 0) {
+		return false, nil
+	}
+	lean, err := l.storeCharterIs(ctx, definition.GitLeanName)
+	if err != nil {
+		return false, err
+	}
+	return !lean, nil
+}
+
+// storeCharterIs reports whether the store's recorded definition has the named charter.
+func (l *Loop) storeCharterIs(ctx context.Context, name string) (bool, error) {
+	var recorded definition.Record
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		recorded, err = definition.ForReader(r)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return recorded.Name == name, nil
 }
 
 // reviewRules answers the layered rulebooks and the [review] scope, loading the rulebooks
@@ -774,7 +793,14 @@ func (l *Loop) reviewRules() ([]reviewrules.Rulebook, settings.Review, error) {
 // advances to landing. Every other outcome has already been recorded when it returns false:
 // a returned repair turn, an owner stop, or an unreadable hold.
 func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResult) (bool, error) {
-	if !l.postGateReviewEnabled() || c.Worktree == "" || c.HeadSHA == "" || c.BaseSHA == "" {
+	if c.Worktree == "" || c.HeadSHA == "" || c.BaseSHA == "" {
+		return true, nil
+	}
+	enabled, err := l.postGateReviewEnabled(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !enabled {
 		return true, nil
 	}
 	// A lane released to waiting work during trunk replay no longer holds the candidate's
