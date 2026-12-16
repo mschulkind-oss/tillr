@@ -2,13 +2,13 @@
 title: "The item graph is the whole path, and one pure function decides what comes next — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-06
+updated: 2026-12-16
 planning-actions: none
 depends-on:
   - tillr-graph-is-the-path.md
   - tillr-storage-plan.md
   - tillr-early-design-landing-plan.md
-summary: "Surveyed at commit 05286fd8: ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), and docs/reference/tillr-landing-call.md (CURRENT) are on HEAD. Remaining unbuilt work is cut into 28 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8, gp9 + gp9a–gp9f (Section 13 Migration Step 9 split into policy rows 16–19, fog-node dispatcher cutover, and per-subsystem legacy deletions), gp10–gp11, gp12a–gp12e (Section 13 Migration Step 12 split into graphstore queue-graph/trunk facts, drain proof/bisect scheduling, revert/row-22/mechanic, waiting rule + red-cap deletion, and tillr-view trunk panel), and gp13–gp15, gp17; Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
+summary: "Surveyed at commit 05286fd8 (and updated against HEAD 694bbe91 on 2026-12-16): ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), docs/reference/tillr-landing-call.md (CURRENT), Step 1 single-worker@v1 defaulting (c69d73dc, 0bef1e71), open policy-declared seats and rung refusal, and legacy fixer red-trunk brief notices are on HEAD. The plan covers all graph-migration work in 39 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8, gp9 + gp9a–gp9f (Section 13 Migration Step 9 split into policy rows 16–19, fog-node dispatcher cutover, and per-subsystem legacy deletions), gp10–gp11, gp12a–gp12f (Section 13 Migration Step 12 split into graphstore queue-graph/trunk facts, drain proof/bisect scheduling, revert/row-22/mechanic, waiting rule + red-cap deletion, tillr-view trunk panel, and owner-release CLI + graphstore red-trunk worker brief notices), gp13–gp15, gp15b (Observatory queue page inter-item edges), gp17, and gp18–gp26 (policy rows 14–15 cross-item/tooling objections, Section 5.6 foreign definition policy hooks and purity checks, Section 6 nearest-to-done ready-node-kind scheduling and open-seat/rung-free enforcement, Section 7 repeated identical item-node exception defect filing, Section 3.5/D-IG6 when_outcome fog removal, policy row 20 ending replacement requests, policy row 28 KindJoin conflict routing and splice retirement, Section 5.7/D-DS10 tillr-drain plan face cutover, and Section 12.1/D-IG4 workflow depth/size cap removal); Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
 ---
 
 # The item graph is the whole path, and one pure function decides what comes next — implementation plan
@@ -30,13 +30,14 @@ In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./ti
 - **Section 12 drain-rule precursors are built:** `auto_revert` ([`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1)), `pass-inherited` / `trunk-already-red` waiting rule with no red cap ([`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7)), `repeatedEnding` comparison ([`D-GP11`](./tillr-graph-is-the-path.md#decision-ledger)), and gate refusal return to the producing session (R4).
 - **`tools/tillr/graphstore` is built ([`tillr-storage-plan.md`](./tillr-storage-plan.md) Task `t3`):** [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) implements the narrow Section 6 `Store` interface, pure [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) fog-of-war refusal checks, SQLite storage over `tools/tillr/store`, and the `storetest` conformance suite ready for Step 3 cutover.
 - **Landing call is built and graduated:** [`tillr-landing-call.md`](../reference/tillr-landing-call.md) is at `stage: CURRENT`.
+- **Additional precursors verified on HEAD (`694bbe91`, 2026-12-16):** Step 1 `single-worker@v1` ordinary-item defaulting (`c69d73dc`, `0bef1e71`), open policy-declared seats (`Policy.Seats` / `SeatCatalog` in [`tools/tillr-drain/internal/policy/policy.go`](../../tools/tillr-drain/internal/policy/policy.go) and [`tools/tillr-drain/internal/policy/seat_catalog.go`](../../tools/tillr-drain/internal/policy/seat_catalog.go), [`config/tillr/seats.json`](../../config/tillr/seats.json)), tiering-rung refusal (`CheckEscalate` in [`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go)), and legacy open-fixer red-trunk brief notices (`OpenTrunkRedNotice` in [`tools/tillr-drain/internal/trunkland/trunk.go`](../../tools/tillr-drain/internal/trunkland/trunk.go) wired in [`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go)) are landed on trunk.
 - **Owned by sibling companion plans (not duplicated here):**
   - **Section 13 Step 16** (storage backend swap S3/S4 behind `graphstore`) is owned by [`tillr-storage-plan.md`](./tillr-storage-plan.md) (`t5`–`t7`, waiting on [`tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) and [`tillr-storage.md#OQ-TS3`](./tillr-storage.md#OQ-TS3)).
   - **Pre-graph early design landing** (`document_paths`, `landings.kind`, `internal/earlycut`, conflict-design on the item branch, and pre-graph owner-question cuts) is owned by [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md) (`el1`–`el6`). Tasks `gp14` and `gp17` in this plan wire `cut` and `owner question` as graph nodes and policy-function rules (rows 13, 23–27) atop `internal/earlycut`.
 
 ## Standing architecture and mirror rules
 
-- **Drain architecture (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Every task touching `tools/tillr-drain` must run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before finishing. `drainAllowlist` freezes non-test domain `.go` files in `tools/tillr-drain/drain/` — place new domain packages under `tools/tillr-drain/internal/<pkg>/` with a valid `// tillr-arch: layer=<N> imports=<csv>` `doc.go`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and respect `struct Loop` ceilings (`maxLoopFields = 159`, `maxLoopMutexes = 26`).
+- **Drain architecture (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Every task touching `tools/tillr-drain` must run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before finishing. `drainAllowlist` freezes non-test domain `.go` files in `tools/tillr-drain/drain/` — place new domain packages under `tools/tillr-drain/internal/<pkg>/` with a valid `// tillr-arch: layer=<N> imports=<csv>` `doc.go`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and respect `struct Loop` ceilings (`maxLoopFields = 148`, `maxLoopMutexes = 22`).
 - **Formatting and pack mirror:** For every task touching `tools/tillr*` or `config/tillr/workflows/`, stage new files first, run `just format`, then run `just pack-sync` and include `yolo-packs/tillr/files/local/share/tillr/` in the same commit.
 - **No subprocess `uvx` under `go test`:** Any test touching sync or question state injects a stub `QuestionsCmd` or `vantage.ParseIndex`.
 
@@ -69,7 +70,14 @@ Implement the second slice of [`D-GP18`](./tillr-graph-is-the-path.md#D-GP18) in
 
 ### Task gp1: Run every item on the graph executor via one-node template and delete the single-run path
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 1: create `config/tillr/workflows/single-worker@v1.json` (a one-node `work` workflow template), default every item without an explicit workflow to `single-worker@v1` in [`tools/tillr-drain/`](../../tools/tillr-drain/), and delete the legacy single-run dispatch/settlement path beside the graph executor ([Section 12.5](./tillr-graph-is-the-path.md#125-what-is-reused)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 1 (designer scope clarification answering `conflict-run-item-tillr-graph-is-the-path-gp1-a1-n1`, 2026-12-16; the owner may overturn it — the heading stays unchanged to preserve the item's `body_ref` anchor):
+- **Scope of Step 1's single-run deletion:** track [`config/tillr/workflows/single-worker@v1.json`](../../config/tillr/workflows/single-worker@v1.json) (a one-node `work` agent workflow template), default every ordinary item without an explicit workflow (as well as generated repairs and rebase requests, split parts, comment items, and explicit `single-worker@v1` selections) to `single-worker@v1` via `LoadSingleWorkerWorkflow` ([`tools/tillr-drain/internal/flowgraph/workflow_defaults.go`](../../tools/tillr-drain/internal/flowgraph/workflow_defaults.go), bridged by `loadSingleWorkerWorkflow` in [`tools/tillr-drain/drain/flowgraph_bridge.go`](../../tools/tillr-drain/drain/flowgraph_bridge.go)) and `loadDefaultWorkflow` / `selectWorkflow` / `selectWorkflowFromStored` ([`tools/tillr-drain/drain/workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go)), and delete the implicit `Decision.Workflow == nil` single-worker admission path and plain-run `decision.Workflow == nil` unformatted-file continuation branch in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) ([Section 12.5](./tillr-graph-is-the-path.md#125-what-is-reused)).
+- **Explicitly kept intact (do NOT delete in `gp1`):**
+  - `loadSingleWorkerWorkflow` / `LoadSingleWorkerWorkflow` (`drain/flowgraph_bridge.go`, `internal/flowgraph/workflow_defaults.go`, called from `drain/workflow_defaults.go`) and `allowsSingleWorkerNoChange` (`drain/stage.go`) — these are the `single-worker@v1` graph-executor path itself, not the legacy single-run path.
+  - Legacy gate-refusal dispatch and non-workflow return compatibility (`gateBuildReturn`, `gateBuildSession`, `returnedBrief`, `handleUndeclaredAtTipGateRefusal`, and `d.Workflow == nil || IsSingleWorkerWorkflow(d.Workflow)` / `isSingleWorkerWorkflow(d.Workflow)` guards in `QuotaSingleRun` in `tools/tillr-drain/internal/planner/types.go` and `stageWorkerSession` in `tools/tillr-drain/drain/worker_session.go` via `isSingleWorkerWorkflow` in `tools/tillr-drain/drain/planner_bridge.go`), which Step 7 (`gp7`) keeps live until Step 9 (`gp9b`, `gp9d`–`gp9f`).
+  - Legacy design-conflict single-turn opt-out (`conflictDesignWorkflow` returning `nil, nil` in `drain/workflow_defaults.go`, plus `conflictDesignMarks` and `designRepeatOf`), which Step 8 (`gp8`) keeps live until Step 9 (`gp9c`).
+  - Internal special-call dispatches (`Decision.SplitCall`, `Decision.RewriteCall`, `Decision.FilingRead`, `Decision.RepeatedUnfixed` declared on `planner.Decision` in `tools/tillr-drain/internal/planner/types.go` and excluded from ordinary workflow attachment in `tools/tillr-drain/internal/planner/plan.go`), which are separate internal coordination dispatches rather than ordinary admitted items.
+- **Already delivered on trunk (`c69d73dc`, 2026-12-03, with comment items in `0bef1e71`):** `c69d73dc` landed `config/tillr/workflows/single-worker@v1.json`, `LoadSingleWorkerWorkflow` defaulting in `drain/workflow_defaults.go`, deletion of the plain-run `decision.Workflow == nil` unformatted-file check in `drain/loop.go`, and `tools/tillr-drain/drain/single_worker_graph_test.go` (`TestSingleWorkerGraphTemplateLintAndExpansion`, `TestSingleWorkerGraphDefaultExecution`). Verify `c1`–`c3` with the `Verify` command below; if every criterion already holds on HEAD with no remaining ordinary-item `Decision.Workflow == nil` admission path, close the run with `no_change` and a finding citing `c69d73dc` and the passing verification command. Otherwise fix only the missing ordinary-item `single-worker@v1` gap, respecting `TestArchitecture`, `just format`, and `just pack-sync`.
 
 - **After:** none
 - **Seat:** build
@@ -77,8 +85,8 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 1: cr
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./workflow/... && go -C tools/tillr-drain test ./drain -run 'TestSingleWorkerGraph|TestWorkflow'`
 - **Criteria:**
   - **c1:** `config/tillr/workflows/single-worker@v1.json` exists, passes workflow lint, and expands into a single `work` node for items that name no workflow and whose seat has no other default.
-  - **c2:** Every item admitted to `tillr-drain` executes through the graph executor (`single-worker@v1` or its explicit workflow), and the legacy single-run path beside the graph executor is deleted.
-  - **c3:** Existing workflow tests, new single-worker graph execution tests, `TestArchitecture`, and `just pack-sync` pass.
+  - **c2:** Every ordinary item admitted to `tillr-drain` (including generated repairs and rebase requests, split parts, comment items, and explicit `single-worker@v1` items) resolves through `selectWorkflow`/`selectWorkflowFromStored` to a non-nil `*Workflow` (`single-worker@v1` or its explicit workflow) rather than running on the deleted implicit `Decision.Workflow == nil` admission path, while `LoadSingleWorkerWorkflow`, `allowsSingleWorkerNoChange`, the Step 7/8 deferred legacy paths (`gateBuildReturn`, `conflictDesignWorkflow`, and companions retired in `gp9b`–`gp9f`), and internal special-call dispatches (`SplitCall`, `RewriteCall`, `FilingRead`, `RepeatedUnfixed`) remain intact.
+  - **c3:** Existing workflow tests, single-worker graph execution tests (`TestSingleWorkerGraphTemplateLintAndExpansion`, `TestSingleWorkerGraphDefaultExecution`), `TestArchitecture`, and `just pack-sync` pass (or, when all criteria already hold on HEAD from `c69d73dc`, the worker verifies them and closes with `no_change`).
 
 ### Task gp2: Record stated node endings and separate exception logging from endings
 
@@ -154,7 +162,7 @@ Instead, wire live gate refusals (`RefusalGate` in `drain/events.go` / `drain/lo
 - **Mapping [`D-GP18`](./tillr-graph-is-the-path.md#D-GP18) onto row 9:** When `handleUndeclaredAtTipGateRefusal` in `drain/trunk.go` handles a gate refusal with one or more failing checks absent from `tools/gate/checks/` at the trunk tip (`tip != base` with a readable tip check directory), the recorded `KindGateRun` node's `refused` `Evidence` carries the `D-GP18` formatted detail (`undeclaredAtTipDetail`, leading with the removed-check cause, naming still-declared checks apart in mixed cases, and keeping the check output below) with no trunk fixer filed, and `graphwire.Writer.Apply` runs with `graphpolicy.Facts{TrunkMoved: true}` so `scheduleTakeIns` (`R8`) splices a `KindTakeIn` fog node ahead of the row-9 `KindResume` node in the same transformation (while `handleUndeclaredAtTipGateRefusal` continues performing `moveLaneOntoTip` for the live legacy dispatcher until fog-node dispatch cuts over).
 - Ensure no gate-refusal-specific count limit caps row-9 returns in `graphpolicy` or `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp4
+- **After:** gp0b, gp4
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9'`
@@ -195,8 +203,8 @@ Execute the pure policy-table slice of [Section 13](./tillr-graph-is-the-path.md
 ### Task gp9a: Wire the graph-driven fog-node dispatcher beside legacy paths in `tools/tillr-drain/`
 
 Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (designer engineering decision, 2026-12-06; the owner may overturn it):
-- Add fog-node selection and claim/dispatch orchestration in a new `tools/tillr-drain/internal/fogdispatch/` package (with `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`) and any supporting claim/list helpers in `tools/tillr-drain/internal/graphwire/`, invoked statelessly from existing `tools/tillr-drain/drain/` files via `graphwire.Writer{Path: l.cfg.Store}`. Do **not** add fields or mutexes to `struct Loop` (currently at `maxLoopFields = 159`, `maxLoopMutexes = 26`) and do **not** add new non-test `.go` files to `drain/` (`drainAllowlist`).
-- Claim and execute ready fog nodes of kinds `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` performing trunk take-in).
+- Add fog-node selection and claim/dispatch orchestration in a new `tools/tillr-drain/internal/fogdispatch/` package (with `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`) and any supporting claim/list helpers in `tools/tillr-drain/internal/graphwire/`, invoked statelessly from existing `tools/tillr-drain/drain/` files via `graphwire.Writer{Path: l.cfg.Store}`. Do **not** add fields or mutexes to `struct Loop` (currently at `maxLoopFields = 148`, `maxLoopMutexes = 22`) and do **not** add new non-test `.go` files to `drain/` (`drainAllowlist`).
+- Claim and execute ready fog nodes of kinds `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
 - Wire the dispatcher **beside** the existing legacy paths without deleting any legacy path yet, so all existing `drain/` tests stay green until `gp9b`–`gp9f` retire each legacy subsystem one by one. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9
@@ -214,7 +222,7 @@ Execute the gate-refusal legacy-retirement slice of [Section 13](./tillr-graph-i
 - Delete the deferred Step 7 legacy gate-refusal dispatch path in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/): `gateBuildReturn` and `gateBuildSession` (`drain/worker_session.go`, `drain/events.go`, `drain/plan.go`, `drain/loop.go`), the gate-refusal branch of `returnedBrief` (`drain/returned.go`), and the `moveLaneOntoTip` rebase inside `handleUndeclaredAtTipGateRefusal` (`drain/trunk.go`, now handled by `KindTakeIn` fog-node dispatch while keeping `moveLaneOntoTip` only for non-gate callers still in use).
 - Migrate affected `drain/` gate-refusal tests onto the `gp9a` fog-node dispatcher (`KindGateRun` -> `KindTakeIn` / `KindResume`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp9a
+- **After:** gp0b, gp9a
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9|TestGateRefusalCheckRemovedAtTip|TestGateRefusalMixedTipChecks|TestFogNodeDispatcher'`
@@ -284,7 +292,7 @@ Execute the hold-vocabulary and failover-budget retirement slice of [Section 13]
 
 Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 10: implement policy rule rows 3 and 7 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) in `tools/tillr-drain/internal/graphpolicy/` and [`tools/tillr-drain/`](../../tools/tillr-drain/) so undeclared items start with a `triage` node before their template (committing the declaration on the item branch), `judge` runs as a read-only graph node before `gate run` when requested (`pass` -> `gate run`, `fail` -> `resume` producer with findings), and the legacy judge bracket that swaps the lane's brief and session is deleted. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp4
+- **After:** gp4, gp6
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestJudgeNode|TestTriageNode'`
@@ -297,10 +305,10 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 10: i
 
 Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 11 in [`tools/tillr-view/`](../../tools/tillr-view/): update the Observatory API and UI to render the whole-life item graph from [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) per [Section 11](./tillr-graph-is-the-path.md#11-the-view) — top-level "Needs you" (open owner questions only) and "Draining" (ordered by spend, largest first), causal node layout with `resumes` chains and parallel writers feeding `join`, per-node execution records, fog nodes with their adding rule, derived waits with movers, exception marks, graph revision history, and definition-in-force vs trunk diff. Run `just format` and `just pack-sync`.
 
-- **After:** gp4
+- **After:** gp4, gp6
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-view test ./...`
+- **Verify:** `go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
 - **Criteria:**
   - **c1:** Top-level Observatory lists split cleanly into "Needs you" (only items with unanswered `owner question` nodes) and "Draining" (all other unfinished items, ordered by spend descending), with single-node items rendered as a one-node graph.
   - **c2:** Item detail (`/api/v1/items/{id}` and `#/item/<id>`) renders causal nodes, `resumes` chains, parallel branches + `join`, per-node execution records, fog nodes with adding rules, derived waits with movers, exception counts/records, revision history, and branch-revised definition vs trunk definition.
@@ -374,23 +382,38 @@ Execute slice 5 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order)
 - Project queue-graph `proof`/revert nodes and `trunk-green` / `trunk-red` / `trunk-check-disabled` / `owner-release` facts from [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) into the Observatory API.
 - Update [`tools/tillr-view/web/src/components/TrunkView.tsx`](../../tools/tillr-view/web/src/components/TrunkView.tsx) and the queue/home view to render the always-present [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) trunk panel: green pointer and landings since it (marked unproven or red), running proof progress (commit, ended vs pending checks, logged exceptions), each red check's attribution (first red landing or "unattributed: wrong judge") and active remedy (revert node or mechanic item with its current node), waiting candidates with intersecting paths and bypassed (`pass-inherited` / `owner-release`) candidates, and red-duration history as a measurement (never a cap). Keep red trunk work under "draining" unless a remedy objects naming the owner. Run `just format` and `just pack-sync`.
 
-- **After:** gp12d
+- **After:** gp11, gp12d
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-view test ./...`
+- **Verify:** `go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
 - **Criteria:**
   - **c1:** `tools/tillr-view` API endpoints project `graphstore` queue-graph nodes (`proof`, revert `land-attempt`) and trunk facts (`trunk-green`, `trunk-red`, `trunk-check-disabled`, `owner-release`) including waiting/bypassed candidates and red-duration history.
   - **c2:** The always-present trunk panel in `tools/tillr-view/web/` renders all six [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) elements and keeps red trunk work under "draining" unless a remedy objects naming the owner.
   - **c3:** `tools/tillr-view` Go and frontend tests pass, and `just pack-sync` is clean.
 
+### Task gp12f: Add the `owner-release` CLI command and wire `graphstore` red-trunk worker brief notices
+
+Execute the operator-release and worker-brief slice of [Section 5.2](./tillr-graph-is-the-path.md#52-permitted-facts) and [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) (designer engineering decision, 2026-12-16; the owner may overturn it) in [`tools/tillr-drain/`](../../tools/tillr-drain/):
+- Add an owner CLI subcommand (e.g., `tillr-drain owner-release --item <item-id> --check <check-id> --reason <text> [--commit <sha>]`, documented in [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md)) and a matching `RecordOwnerRelease` helper on `graphwire.Writer` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) that validates required flags and records a typed `graphstore.FactOwnerRelease` (`OwnerReleaseFact` via `NewOwnerReleaseFactRequest` in [`tools/tillr/graphstore/trunk_facts.go`](../../tools/tillr/graphstore/trunk_facts.go)) in `gs_facts` so the named candidate lands past the named red check with the owner's reason on the record.
+- Extend `OpenTrunkRedNotice` ([`tools/tillr-drain/internal/trunkland/trunk.go`](../../tools/tillr-drain/internal/trunkland/trunk.go)) and `TrunkRedNotice` staging ([`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go)) — which already report legacy open `fixer-main-*` rows — to read active (non-disabled, non-cleared) `graphstore.FactTrunkRed` facts and inform every non-remedy worker started while the trunk is red of each failing check and its active remedy (model-free revert queue node or mechanic item), so the worker does not spend its run on a failure it did not cause. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp12d
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/trunkland/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestOwnerReleaseCLI|TestTrunkRedWorkerBriefNotice'`
+- **Criteria:**
+  - **c1:** Running the `tillr-drain owner-release` CLI command with an item id, check id, and reason records a typed `graphstore.FactOwnerRelease` fact in `gs_facts` via `graphwire.Writer.RecordOwnerRelease` (and refuses missing item/check/reason arguments), releasing that candidate past the named red check under `gp12d`'s waiting rule.
+  - **c2:** Any non-remedy worker staged while one or more `graphstore.FactTrunkRed` checks are active (and not disabled) receives a brief notice naming each failing check and its active remedy (revert node or mechanic item), while remedy runs (`IsTrunkFixer` / `TrunkRepair`) omit the non-remedy notice.
+  - **c3:** `TestOwnerReleaseCLI`, `TestTrunkRedWorkerBriefNotice`, `internal/trunkland` and `internal/graphwire` tests, `TestArchitecture`, and `just pack-sync` pass.
+
 ### Task gp13: Hoist subagents as observed (L1/L2) and dispatched (L3) nodes
 
 Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 13 ([Section 9](./tillr-graph-is-the-path.md#9-subagent-hoisting), [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP5`](./tillr-graph-is-the-path.md#OQ-GP5), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1)) across [`tools/tillr-run/`](../../tools/tillr-run/), [`tools/tillr-drain/`](../../tools/tillr-drain/), and [`tools/tillr-view/`](../../tools/tillr-view/): first implement L1/L2 observed child nodes (`within` edge, foreground tool-call records and async pi-subagents status/event files) shown on the item page without routing or `input` edges, then implement L3 dispatched child nodes (policy rule row 21) for `pi` `scout` and writer roles — staging parallel dispatched child writers in `NodePinRef` per-node checkouts reconverging at `join` ([Section 3.8](./tillr-graph-is-the-path.md#38-concurrent-writers-checkouts-and-the-join)) and forbidding write access on children of read-only parents ([Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) row 9). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp3
+- **After:** gp3, gp11
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestObservedChild|TestDispatchedChild|TestParallelChildWritersJoin' && go -C tools/tillr-view test ./...`
+- **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestObservedChild|TestDispatchedChild|TestParallelChildWritersJoin' && go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
 - **Criteria:**
   - **c1:** Foreground and async `pi` subagents record as L1/L2 observed `hoisted child` nodes with `within` edges (and harnesses without child reporting render "children: cannot be known" in `tools/tillr-view`), never acting as `input` producers or rule triggers.
   - **c2:** Dispatched `hoisted child` nodes (L3, rule row 21) are scheduled by tillr on `pi` for scouts and writers, enforcing read-only parent write refusal (Section 4.3 row 9) and staging parallel dispatched child writers in per-node checkouts reconverging at `join` before the parent resumes.
@@ -411,22 +434,37 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 14 at
 
 ### Task gp15: Add the queue planner (mechanical inter-item edges and `queue plan` node)
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 15 ([Section 8.1](./tillr-graph-is-the-path.md#81-the-queue-planner), [`D-GP13`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP4`](./tillr-graph-is-the-path.md#OQ-GP4)): create `tools/tillr-drain/internal/queueplan/` (with `doc.go` `// tillr-arch:` header) implementing the pure mechanical inter-item edge function (authored dependencies, cross-item objections, design-answer affected items, filed defect items) and the event-triggered `queue plan` node (cross-item conflict, item-naming objection, or owner request — never at intake or on a timer), enforcing read/write bounds (no node edits, no cancelling running work, no cycles, premise-checked edges) via [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 15 ([Section 8.1](./tillr-graph-is-the-path.md#81-the-queue-planner), [`D-GP13`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP4`](./tillr-graph-is-the-path.md#OQ-GP4)):
+- Extend `graphstore.QueueEdge` ([`tools/tillr/graphstore/requests.go`](../../tools/tillr/graphstore/requests.go), serialized in `gs_queue.edges` and returned by `ReadQueue`) with optional provenance fields `Reason string` (`json:"reason,omitempty"`), `Node NodeID` (`json:"node,omitempty"` — the `queue plan` or item node that added the edge), and `Author string` (`json:"author,omitempty"` — e.g., `"authored"` or `"mechanical"` when added outside a node), keeping the existing `From` -> `To` direction (`To` does not start until `From` is finished per `heldByEdge` in [`tools/tillr/graphstore/ready.go`](../../tools/tillr/graphstore/ready.go)). Update `CheckQueueChange` and `ApplyQueueChange` (`tools/tillr/graphstore/ready.go`) to match duplicates and removals by `(From, To)` pair and refuse removing authored edges (or edges not added by a `queue plan` node) from a `queue plan` proposal, updating `tools/tillr/graphstore/storetest/`.
+- Create `tools/tillr-drain/internal/queueplan/` (with `doc.go` `// tillr-arch:` header) implementing the pure mechanical inter-item edge function (authored dependencies, cross-item objections, design-answer affected items, filed defect items) and the event-triggered `queue plan` node (cross-item conflict, item-naming objection, or owner request — never at intake or on a timer), enforcing read/write bounds (no node edits, no cancelling running work, no cycles, premise-checked edges, written reason and node/author provenance on every edge) via [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp9f
+- **After:** gp9f, gp12a
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/queueplan/... && go -C tools/tillr-drain test ./drain -run 'TestQueuePlan'`
 - **Criteria:**
-  - **c1:** `tools/tillr-drain/internal/queueplan` derives mechanical inter-item `after` edges purely from definitions in force and queue facts without using path lists.
-  - **c2:** `queue plan` nodes trigger only on cross-item events (never at intake or on a timer), constrain only future claims, and `graphstore` refuses any proposal that touches item nodes, edits definitions, drops authored edges, or creates cycles.
-  - **c3:** Unit and drain tests verify mechanical edges, event triggers, and refusal of out-of-bounds proposals; `TestArchitecture` and `just pack-sync` pass.
+  - **c1:** `graphstore.QueueEdge` persists `Reason`, `Node`, and `Author` provenance in `gs_queue.edges` (returned by `ReadQueue`), and `tools/tillr-drain/internal/queueplan` derives mechanical inter-item `From` -> `To` edges purely from definitions in force and queue facts without using path lists.
+  - **c2:** `queue plan` nodes trigger only on cross-item events (never at intake or on a timer), constrain only future claims, and `graphstore` refuses any proposal that touches item nodes, edits definitions, drops authored edges (or edges not added by a `queue plan` node), or creates cycles.
+  - **c3:** `graphstore` conformance tests plus unit and drain tests verify edge provenance persistence, mechanical edges, event triggers, and refusal of out-of-bounds proposals; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp15b: Render inter-item edges with reason and provenance on the Observatory queue page
+
+Execute the queue-page inter-item edge slice of [Section 11](./tillr-graph-is-the-path.md#11-the-view) (designer engineering decision, 2026-12-16; the owner may overturn it) in [`tools/tillr-view/`](../../tools/tillr-view/): project `graphstore.Queue.Edges` (`QueueEdge` carrying `From`, `To`, and the `Reason`, `Node`, and `Author` provenance fields persisted by `gp15`, read via `ReadQueue`) into the Observatory queue API and render them on the Observatory queue page ([`tools/tillr-view/web/src/components/ItemsPasses.tsx`](../../tools/tillr-view/web/src/components/ItemsPasses.tsx) and [`tools/tillr-view/web/src/components/DependencyGraph.tsx`](../../tools/tillr-view/web/src/components/DependencyGraph.tsx)) beside the trunk panel. Run `just format` and `just pack-sync`.
+
+- **After:** gp12e, gp15
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
+- **Criteria:**
+  - **c1:** `tools/tillr-view` API endpoints project `graphstore.Queue.Edges` (`From`, `To`, `Reason`, `Node`, `Author` from `ReadQueue`) alongside authored dependencies.
+  - **c2:** The Observatory queue page renders inter-item edges showing each edge's `reason` and the adding `node` or `author` provenance.
+  - **c3:** `tools/tillr-view` Go and frontend tests pass, and `just pack-sync` is clean.
 
 ### Task gp17: Cut and early-land every design answer's changed documents via graph nodes
 
 Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 17 ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), R11): implement policy rule rows 26 and 27 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) in `tools/tillr-drain/internal/graphpolicy/` and [`tools/tillr-drain/`](../../tools/tillr-drain/) so every `design answer` node ending `answered` on a build item triggers an asynchronous `cut -> gate run -> land attempt` (`early`) chain for its changed documents without holding the objector's `resume` (row 12), serializing cuts per item, cancelling unstarted cuts on final submission, and routing cut repairs/reverts (row 22) without delaying active build work. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp14
+- **After:** gp12c, gp14
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestDesignAnswerEarlyCutGraph'`
@@ -434,3 +472,140 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 17 ([
   - **c1:** Policy rule rows 26 and 27 schedule `cut -> gate run -> land attempt` (`early`) when a `design answer` ends `answered` with changed `document_paths`, while releasing the objector's `resume` (row 12) immediately in parallel.
   - **c2:** At most one cut gates/lands per item at a time, unstarted cuts cancel when the deliverable submits, and gate refusals, conflicts, or reverts (row 22) on an early cut route back to the designer session without interrupting a running writer.
   - **c3:** Tests verify parallel objector resume + early cut, sequential cut serialization, and row 22 revert recovery; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp18: Implement policy rule rows 14 and 15 for cross-item and tooling objections
+
+Execute [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) policy rule rows 14 and 15 (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), `tools/tillr-drain/internal/queueplan/`, and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/):
+- **Rule row 14 (objection naming another item):** in `objection()` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)), when `<this-item>` objects naming `<named-item>`, emit a typed queue-edge request `graphstore.QueueEdge{From: <named-item>, To: <this-item>, Reason: ..., Node: n.ID}` (holding `To` until `From` finishes, matching `heldByEdge` in [`tools/tillr/graphstore/ready.go`](../../tools/tillr/graphstore/ready.go)) alongside `WaitItem` while `<named-item>` is absent from `Facts.ItemsLanded` (fact kind `"item-landed"` in `graphpolicy.FactKinds`), and once `<named-item>` appears in `Facts.ItemsLanded`, splice `KindTakeIn` (when `Facts.TrunkMoved` holds) followed by `KindResume` of the objector.
+- **Rule row 15 (objection naming `"tooling"`):** in `objection()` (`internal/graphpolicy/policy.go`), emit a defect-item intake request and a queue-edge request `graphstore.QueueEdge{From: <defect-item>, To: <this-item>, Reason: ..., Node: n.ID}` alongside `WaitTooling` naming `<defect-item>` while `<defect-item>` is absent from `Facts.ItemsLanded`, and once `<defect-item>` appears in `Facts.ItemsLanded`, splice `KindTakeIn` (when `Facts.TrunkMoved` holds) followed by `KindResume` of the objector.
+- Add queue-edge helper(s) on `graphwire.Writer` over `graphstore.Store.ChangeQueue` and wire deduplicated tooling defect-item filing via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) through intake in `internal/graphwire/`, `internal/queueplan/`, and `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp12b, gp15
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... ./internal/queueplan/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyRow14|TestPolicyRow15'`
+- **Criteria:**
+  - **c1:** Policy rule row 14 emits a `QueueEdge{From: <named-item>, To: <this-item>}` request (with `Reason` and `Node` provenance) for an objection naming another item, waits via `WaitItem` while `<named-item>` is absent from `Facts.ItemsLanded`, and adds `take-in` + `resume` of the objector once `<named-item>` appears in `Facts.ItemsLanded`.
+  - **c2:** Policy rule row 15 files a deduplicated defect item through intake via `Writer.CreateDefectItem` for an objection naming `"tooling"`, records `QueueEdge{From: <defect-item>, To: <this-item>}` in `graphstore`, waits via `WaitTooling` with the defect item as mover, and adds `take-in` + `resume` of the objector once `<defect-item>` appears in `Facts.ItemsLanded`.
+  - **c3:** Table fixtures in `internal/graphpolicy` plus drain integration tests (`TestPolicyRow14`, `TestPolicyRow15`), `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp19: Support foreign definition policy hooks and double-evaluation purity checks
+
+Execute [Section 5.6](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), [`tools/tillr/definition/`](../../tools/tillr/definition/), and the definition check surface:
+- Invoke an external policy program declared by a non-default definition in the extension-point hook shape ([`tillr-core-and-git-landing.md#5-the-extension-points`](./tillr-core-and-git-landing.md#5-the-extension-points)), passing the serialized item graph and permitted `Facts` JSON and reading back a `(Transformation, []Wait)` payload.
+- Apply every foreign policy transformation exclusively through [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) `Store.Transform` so all ten [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) fog-of-war checks refuse invalid foreign transformations without mutating the graph.
+- In the definition check, evaluate each declared fixture against the foreign policy program **twice** and refuse any program whose two responses differ, enforcing Section 5.6 purity verification. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp3
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... -run 'TestForeignPolicy'`
+- **Criteria:**
+  - **c1:** A definition declaring an external policy hook program is invoked in the definition hook shape with item graph + permitted `Facts` JSON and returns a `(Transformation, []Wait)` response that is validated and applied through `tools/tillr/graphstore` `Store.Transform` (enforcing all ten Section 4.3 refusal checks).
+  - **c2:** The definition check evaluates every fixture twice against the external policy program and refuses any non-deterministic program whose two answers differ.
+  - **c3:** `TestForeignPolicy` tests cover valid foreign transformations, store-refused foreign transformations, and non-deterministic double-evaluation refusal; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp20: Schedule ready graph nodes in Section 6 nearest-to-done order and enforce open-seat / rung-free policy
+
+Execute [Section 6](./tillr-graph-is-the-path.md#6-scheduling), [`D-GP6`](./tillr-graph-is-the-path.md#decision-ledger), `D-IG13` ([Section 12.1](./tillr-graph-is-the-path.md#121-the-item-graph-ledger)), and `D-PT1` / `D-PT3` / `D-PT6` ([Section 12.2](./tillr-graph-is-the-path.md#122-decisions-in-other-documents)) (designer engineering decision, 2026-12-16; the owner may overturn it) across `tools/tillr-drain/internal/fogdispatch/`, [`tools/tillr-drain/internal/dispatchorder/`](../../tools/tillr-drain/internal/dispatchorder/), [`tools/tillr-drain/internal/policy/`](../../tools/tillr-drain/internal/policy/), [`tools/tillr-drain/workflow/`](../../tools/tillr-drain/workflow/), and [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/):
+- Implement the [Section 6](./tillr-graph-is-the-path.md#6-scheduling) nearest-to-done scheduling order across ready graph node kinds when ready nodes exceed resources: owner-awaited (`express`) work first outside the ordinary running-agent limit (`D-IG10`), `proof` and mechanic nodes placed per [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), then `land attempt` > `gate run` > `join` and `judge` > `take-in` > `resume` and `backend move` > `design answer` > `rewrite` and `triage` > first nodes of items not yet started (by rank), with a deterministic stable tie-break.
+- Audit and enforce open policy-declared seats (`D-GP6`, `D-IG13`, `D-PT1`) end-to-end across `workflow/`, `graphstore.Policy.Seats`, and `fogdispatch/` (removing any residual hardcoded closed seat allowlist so any seat declared in the backend policy is accepted and any undeclared seat is refused at load/claim time), and preserve rung-free seat routing (`D-PT3`, `D-PT6`: keeping `CheckEscalate` refusal of non-empty `escalate` entries in `internal/policy/seat_escalation.go` and allowing a `design answer` diagnosis ending to name a stronger seat directly). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9a, gp12c
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/dispatchorder/... ./internal/policy/... ./internal/fogdispatch/... -run 'TestNearestToDone|TestOpenSeat|TestPolicyCheckRejectsNonEmptyEscalate'`
+- **Criteria:**
+  - **c1:** When ready graph nodes exceed resources, `internal/fogdispatch` / `internal/dispatchorder` schedules them in exact [Section 6](./tillr-graph-is-the-path.md#6-scheduling) nearest-to-done order (express outside ordinary limit, proof/mechanic per Section 8.2, then `land attempt` > `gate run` > `join`/`judge` > `take-in` > `resume`/`backend move` > `design answer` > `rewrite`/`triage` > unstarted first nodes by rank) with a deterministic stable tie-break.
+  - **c2:** Templates, rule tables, `graphstore` checks, and `fogdispatch` accept any seat declared in the backend policy and refuse undeclared seats with zero hardcoded closed seat allowlists (`D-GP6`, `D-IG13`, `D-PT1`), and tiering rungs stay removed (`D-PT3`, `D-PT6`) with diagnosis endings able to name a stronger seat directly.
+  - **c3:** `TestNearestToDone`, `TestOpenSeat`, `TestPolicyCheckRejectsNonEmptyEscalate`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp21: Detect repeated identical item-node exceptions, file a tooling defect item, and wait on it
+
+Execute the item-node repeated-exception rule of [Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/):
+- When a `fixed` (running/resumed) item node logs a `NoteException` whose normalized observation matches an earlier `NoteException` recorded on that same node, record no ending and add no new node; instead, file one deduplicated defect item through intake via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) carrying both exception records, record the filed defect item id on that running node via a `NoteRecord` in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) (respecting `ReasonEdgeConstrains`, which forbids adding an inter-item `QueueEdge` onto an item holding a `StateFixed` node), and derive a `WaitTooling` wait on that node naming the filed defect item as mover while every other item proceeds (`R6`).
+- While the filed defect item is absent from `Facts.ItemsLanded` (fact kind `"item-landed"` in `graphpolicy.FactKinds`), the dispatcher keeps that `fixed` node waiting instead of relaunching it; once the filed defect item appears in `Facts.ItemsLanded`, the derived wait clears and the same item node resumes under the same node identity. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9a, gp12b
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestRepeatedItemNodeException'`
+- **Criteria:**
+  - **c1:** A second `NoteException` with the same normalized observation on an item node files one deduplicated defect item through intake via `Writer.CreateDefectItem` carrying both exception records without writing an ending, creating a new node, or violating `graphstore.ReasonEdgeConstrains`.
+  - **c2:** The affected `fixed` item node waits via `WaitTooling` naming the filed defect item as mover while all other items continue draining, and resumes as the same node once that defect item appears in `Facts.ItemsLanded`.
+  - **c3:** Unit and drain tests (`TestRepeatedItemNodeException`), `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp22: Remove unreachable `when_outcome` shorthand fog nodes in `graphpolicy.Evaluate`
+
+Execute [Section 3.5](./tillr-graph-is-the-path.md#35-edges) and `D-IG6` ([Section 12.1](./tillr-graph-is-the-path.md#121-the-item-graph-ledger)) for template `when_outcome` shorthand (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/), [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), and [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/):
+- Carry each template edge's closed `WhenOutcome` shorthand (`""`, `"pass"`, `"fail"`, `"skip"` from `WorkflowEdge.WhenOutcome` in [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go)) when seeding fog nodes into [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) (without adding a general condition language on `graphstore.Edge`), preserving existing fog-of-war refusal checks in `CheckTransform` ([`tools/tillr/graphstore/fog.go`](../../tools/tillr/graphstore/fog.go)) and `storetest`.
+- In `graphpolicy.Evaluate` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)), when a done predecessor's stated `Ending.Cause` makes a fog node's required `when_outcome` impossible to satisfy, emit that fog node (and transitively any downstream fog nodes whose `EdgeAfter`/`EdgeInput` predecessors are all removed) in `Transformation.Remove` (with their fog edges in `Transformation.RemoveEdges`), applied atomically through `graphwire.Writer.Apply` / `graphstore.Store.Transform` so fixed nodes and recorded premises are never touched. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp3
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... -run 'TestWhenOutcome'`
+- **Criteria:**
+  - **c1:** Template `when_outcome` shorthand (`"pass"`, `"fail"`, `"skip"`) is preserved through `graphpolicy.Seed` / `graphstore` persistence for fog nodes without introducing a general edge condition language.
+  - **c2:** When a predecessor's ending makes a fog node's `when_outcome` impossible, `graphpolicy.Evaluate` removes that fog node and its unreachable fog dependents via `Transformation.Remove` / `RemoveEdges`, applied through `graphstore.Store.Transform` with idempotence and Section 4.3 premise protection preserved.
+  - **c3:** `graphstore` and `TestWhenOutcome` unit/integration tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp23: Implement policy rule row 20 for ending requests to replace a later node in fog
+
+Execute [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) policy rule row 20, [Section 4.5](./tillr-graph-is-the-path.md#45-relation-to-the-item-graph-rulings) (`D-IG5`), and [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) ([Section 12.1](./tillr-graph-is-the-path.md#121-the-item-graph-ledger)) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/), [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/):
+- Extend `graphstore.Node` ([`tools/tillr/graphstore/graph.go`](../../tools/tillr/graphstore/graph.go)) with optional `MayReplace map[string][]string` (fixed at claim, populated from `WorkflowStage.MayReplace` in [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go)) and `graphstore.Ending` with an optional structured replacement request naming the target later fog node and tracked replacement workflow/nodes, keeping all ten [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) checks (including promised outputs and tracked templates/commands) enforced in `CheckTransform`.
+- Extend `graphpolicy.Transformation` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)) with `Replace []graphstore.Node` (forwarded into `graphstore.TransformRequest.Replace` by `graphwire.Writer.Apply`), and implement policy rule row 20 in `route()`: when a done node's ending carries a replacement request for a later node in fog, apply the replacement when the requesting node's `MayReplace` allows `(target, workflow)` and the target is a later `StateFog` node; when disallowed or refused by `graphstore`, leave the graph unchanged and record the refusal reason on the node/graph history. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9a
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyRow20'`
+- **Criteria:**
+  - **c1:** `graphstore.Node.MayReplace` and structured replacement requests on `graphstore.Ending` round-trip through `tools/tillr/graphstore/`, and `graphpolicy.Transformation.Replace` forwards into `graphstore.TransformRequest.Replace`.
+  - **c2:** Policy rule row 20 applies a permitted replacement of a later `StateFog` node (validated through `Store.Transform` against all Section 4.3 checks) and records the refusal while leaving the graph unchanged whenever `MayReplace` forbids the request or `Store.Transform` refuses it.
+  - **c3:** Table fixtures in `internal/graphpolicy`, `graphstore` tests, `TestPolicyRow20`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp24: Implement policy rule row 28 for `KindJoin` conflicts and retire the `graph_revisions` reconcile splice
+
+Execute [Section 3.8](./tillr-graph-is-the-path.md#38-concurrent-writers-checkouts-and-the-join), [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) policy rule row 28, and [`D-GP17`](./tillr-graph-is-the-path.md#D-GP17) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), `tools/tillr-drain/internal/fogdispatch/`, [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/):
+- Implement policy rule row 28 in `route()` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)) for `graphstore.KindJoin`: when `KindJoin` ends `"joined"`, its downstream fog dependents (`verify`, `judge`, `gate run`, or dependent writers) become ready on the joined item-branch head; when `KindJoin` ends `"conflict"` (and row 19 identical-repeat diagnosis does not take precedence per `D-GP11`), add a conflict-reconcile `KindWork` node in fog (`Seat: "build"`, `Write: true`, `Rule: "row-28"`, `Premises: premiseOf(n.ID)`) wired after the conflicted `KindJoin` node and ahead of its downstream `EdgeAfter` fog dependents, carrying `<base>`, sibling node IDs and pinned commit SHAs on `refs/tillr/item-nodes/<item-id>/<node-key>`, and the conflicting non-mirror paths in its brief.
+- Wire `KindJoin` claiming and execution into `internal/fogdispatch/` (recording stated endings `"joined"` or `"conflict"` in `graphstore` and dispatching the row-28 conflict-reconcile `KindWork` node on the primary item worktree from `<base>`) and retire the pre-Step-3 direct `workflow.SpliceReconcileStage` / `graph_revisions` (`rule = "join-conflict-reconcile"`) splice in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9a
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/fogdispatch/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyRow28|TestJoinConflictReconcile'`
+- **Criteria:**
+  - **c1:** Policy rule row 28 handles `KindJoin` `"joined"` (leaving downstream fog nodes ready) and `"conflict"` (splicing a `KindWork` conflict-reconcile fog node carrying `<base>`, sibling commit SHAs on `refs/tillr/item-nodes/<item-id>/<node-key>`, and conflicting paths ahead of downstream fog nodes, with row 19 taking precedence on identical repeats).
+  - **c2:** `internal/fogdispatch/` claims and settles `KindJoin` nodes via stated `"joined"`/`"conflict"` endings and dispatches row-28 reconcile nodes on the primary item worktree, with the pre-Step-3 `workflow.SpliceReconcileStage` / `graph_revisions` splice retired from `drain/workflow.go`.
+  - **c3:** Table fixtures in `internal/graphpolicy`, `TestPolicyRow28`, `TestJoinConflictReconcile`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp25: Cut `tillr-drain plan` (`planFace`) over to `graphpolicy.Evaluate` and `fogdispatch`
+
+Execute [Section 5.1](./tillr-graph-is-the-path.md#51-signature-and-properties), [Section 5.7](./tillr-graph-is-the-path.md#57-relation-to-the-successor-function), and `D-DS10` ([Section 12.2](./tillr-graph-is-the-path.md#122-decisions-in-other-documents)) (designer engineering decision, 2026-12-16; the owner may overturn it) in [`tools/tillr-drain/`](../../tools/tillr-drain/):
+- Cut `planFace` ([`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)) over from legacy `drain.Plan` to a read-only graph planning pass that opens the store read-only (`store.OpenRead`), reads item graphs, queue state, and facts from [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/), evaluates `graphpolicy.Evaluate` per item to produce each item's `(Transformation, []Wait)`, and runs `internal/fogdispatch/` / `internal/dispatchorder/` to compute the Section 6 ready-node schedule that would follow — writing the result to `--output` without applying any transformation, claim, or store write.
+- Document the graph-policy `plan` face output in [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9f, gp20
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$|^TestPlan' && go -C tools/tillr-drain test ./internal/fogdispatch/...`
+- **Criteria:**
+  - **c1:** `tillr-drain plan` (`planFace` in `tools/tillr-drain/main.go`) evaluates `graphpolicy.Evaluate` and the `fogdispatch` Section 6 scheduler over a read-only store and emits each item's `(Transformation, []Wait)` and the resulting ready-node schedule.
+  - **c2:** Running `tillr-drain plan` performs zero store mutations, transformations, or claims (`D-DS10`).
+  - **c3:** `TestPlanFaceGraphPolicy` and existing `TestPlan*` tests in `tools/tillr-drain/main_test.go`, `internal/fogdispatch` tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp26: Remove workflow depth and size caps (`D-IG4`) while keeping path IDs and parent stages
+
+Execute `D-IG4` ([Section 12.1](./tillr-graph-is-the-path.md#121-the-item-graph-ledger)) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr/definition/`](../../tools/tillr/definition/) and [`tools/tillr-drain/`](../../tools/tillr-drain/):
+- Delete workflow size-budget cap enforcement: remove `ReasonWorkflowSizeBudget` enforcement against `GraphPolicy.MaxExpandedNodes` (`graph_policy.max_expanded_nodes`) in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go), remove `MaxExpandedNodes` from `definition.GraphPolicy` ([`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go), preserving `AllowDownstreamInsert` and `AllowAppendAfterFinished`), and remove `ReasonWorkflowSizeBudget` / `"workflow-size-budget"` from [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go), [`tools/tillr-drain/internal/docintake/definition.go`](../../tools/tillr-drain/internal/docintake/definition.go), [`tools/tillr-drain/drain/docintake_bridge.go`](../../tools/tillr-drain/drain/docintake_bridge.go), [`tools/tillr-drain/contract/holds/hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json), and [`tools/tillr-drain/contract/names/hold-reasons.txt`](../../tools/tillr-drain/contract/names/hold-reasons.txt).
+- Confirm zero workflow depth or size caps remain in `tools/tillr-drain/workflow/` or `tools/tillr/graphstore/`, while preserving path IDs, parent-stage tracking, and uncapped size/depth reporting (`WorkflowSize`, `ExpansionDepth` in `tools/tillr-drain/workflow/workflow_check.go`), and replace `TestWorkflowSizeBudgetHoldsPlannedItem` in [`tools/tillr-drain/drain/graph_policy_test.go`](../../tools/tillr-drain/drain/graph_policy_test.go) with a test verifying large/deep expanded workflows are admitted without a cap. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9f
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./definition/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./workflow/... ./internal/planner/... && go -C tools/tillr-drain test ./drain -run 'TestGraphPolicy|TestWorkflowSize'`
+- **Criteria:**
+  - **c1:** `ReasonWorkflowSizeBudget` / `"workflow-size-budget"` and `GraphPolicy.MaxExpandedNodes` (`max_expanded_nodes`) cap enforcement are removed from `tools/tillr/definition/` and `tools/tillr-drain/`, with no workflow depth or size cap remaining.
+  - **c2:** Expanded workflow path IDs, parent-stage tracking, and uncapped `WorkflowSize` / `ExpansionDepth` metrics remain intact (`D-IG4`).
+  - **c3:** Updated `TestGraphPolicy` / `TestWorkflowSize*` tests plus `tools/tillr/definition`, `workflow`, `internal/planner` tests, `TestArchitecture`, and `just pack-sync` pass.

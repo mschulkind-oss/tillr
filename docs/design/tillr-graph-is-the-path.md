@@ -2,7 +2,7 @@
 title: "The item graph is the whole path, and one pure function decides what comes next"
 status: accepted
 stage: DECIDED
-updated: 2026-12-06
+updated: 2026-12-16
 tags:
   - tillr
   - graphs
@@ -717,7 +717,7 @@ The drain applies several of this design's rules as rules of its single-run path
 - **The proof after a merge judges every check**, and a fixer that is closed releases the items behind it once a proof passes its checks.
 - **A worker's run ends with a commit or a named obstacle** ([`D-JL11`](../reference/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
 
-The drain is still a single-run path beside the graph executor: an item that names no workflow, and whose seat has no default, runs as one implicit worker.
+Step 1 (`c69d73dc`, 2026-12-03) eliminated the implicit `Decision.Workflow == nil` single-worker admission path for ordinary items: every item that names no workflow and whose seat has no other default (along with generated repairs and rebase requests, split parts, and comment items from `0bef1e71`) resolves to the tracked one-node template [`config/tillr/workflows/single-worker@v1.json`](../../config/tillr/workflows/single-worker@v1.json) via `LoadSingleWorkerWorkflow` ([`tools/tillr-drain/internal/flowgraph/workflow_defaults.go`](../../tools/tillr-drain/internal/flowgraph/workflow_defaults.go)) and `selectWorkflow` / `selectWorkflowFromStored` ([`tools/tillr-drain/drain/workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go)), rather than running with `Decision.Workflow == nil` (designer's scope clarification, 2026-12-16; the owner may overturn it). Remaining `Decision.Workflow == nil` dispatch/settlement checks in [`tools/tillr-drain/`](../../tools/tillr-drain/) belong to paths explicitly retained until later migration steps: legacy gate-refusal/return compatibility (Steps 7 and 9), the `conflictDesignWorkflow` single-turn opt-out (Steps 8 and 9), and internal special-call dispatches (`Decision.SplitCall`, `Decision.RewriteCall`, `Decision.FilingRead`, `Decision.RepeatedUnfixed` declared in [`tools/tillr-drain/internal/planner/types.go`](../../tools/tillr-drain/internal/planner/types.go) and excluded from ordinary workflow attachment in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go)).
 
 ### 12.1 The item graph ledger
 
@@ -827,7 +827,7 @@ From the built graph code:
 - **Kept as they are:** the template loader, expander and check; typed template arguments; the check and record of declared outputs; the command registry and command nodes; each node's own output directory; the group that lets read-only nodes share one checkout; the wiring of an evaluator node, which becomes the judge node.
 - **Kept and generalized:** the proposal transaction, which already applies one change to nodes that have not started, against the graph it read, in one write, and records refusals. It is the pattern every transformation follows. The append-only revision record is the graph's history.
 - **Kept as plumbing:** the session resume built for restarts and for comment runs; the record of each document's last designer session, which design answers fork; the refs that pin a node's head; the definition package's hook shape, which carries another definition's policy function.
-- **Removed when the model is built:** the single-run path beside the graph executor; the walk that runs nodes in a fixed order until an exit condition; the hand-off from the graph's exit to the old admission path; identity by attempt; the numbered lane pool (`AvailableLanes` / `freeLanes`) and the blanket serial-writer gate (`claimParallelWithShut`).
+- **Removed when the model is built:** the implicit `Decision.Workflow == nil` single-run admission path beside the graph executor (ordinary-item defaulting and the plain-run `decision.Workflow == nil` unformatted-file check in `drain/loop.go` were removed in Step 1, `c69d73dc`; `LoadSingleWorkerWorkflow` and `allowsSingleWorkerNoChange` are part of the `single-worker@v1` graph-executor path and stay, while residual `Decision.Workflow == nil` compatibility branches for legacy gate-refusal returns, `conflictDesignWorkflow`, and internal special-call dispatches retire in Step 9); the walk that runs nodes in a fixed order until an exit condition; the hand-off from the graph's exit to the old admission path; identity by attempt; the numbered lane pool (`AvailableLanes` / `freeLanes`) and the blanket serial-writer gate (`claimParallelWithShut`).
 
 ### 12.6 What this does not cover
 
@@ -860,7 +860,7 @@ The running drain keeps working at every step. Two principles order the work.
 
 | Step | What moves | Waits on |
 | :--- | :--- | :--- |
-| 1 | Every item runs on the graph executor as a one-node template; the single-run path is deleted | nothing |
+| 1 | Every ordinary item runs on the graph executor via the one-node `single-worker@v1` template (`LoadSingleWorkerWorkflow` in `internal/flowgraph/workflow_defaults.go`, `selectWorkflow`/`selectWorkflowFromStored` in `drain/workflow_defaults.go`), deleting the implicit `Decision.Workflow == nil` single-worker selection path and the plain-run `decision.Workflow == nil` unformatted-file check in `drain/loop.go` (built in `c69d73dc`; designer's scope clarification, 2026-12-16, which the owner may overturn: `LoadSingleWorkerWorkflow` and `allowsSingleWorkerNoChange` belong to the `single-worker@v1` graph path and stay, while residual `Decision.Workflow == nil` paths for legacy gate-refusal returns, `conflictDesignWorkflow`, and internal special-call dispatches stay intact until Step 9) | nothing |
 | 2 | Stated endings; exceptions logged apart from endings | step 1 |
 | 3 | The policy function and the store's checks, with a table that reproduces the drain's routing. The checks are pure functions behind [the storage design's interface](./tillr-storage.md#6-the-interface-the-rest-of-tillr-sees), and from here on graph state is written only through it | step 2 |
 | 4 | Take-in, gate run and land attempt recorded as nodes | step 3 |
