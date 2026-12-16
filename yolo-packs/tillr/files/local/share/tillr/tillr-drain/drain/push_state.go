@@ -214,7 +214,9 @@ func (l *Loop) flushPendingRemoteRoll(ctx context.Context, green string) {
 
 func (l *Loop) recordPushState(ctx context.Context, what, tip, kind string, state *pushStateError, failure error) (PushOutcome, error) {
 	out := PushOutcome{Action: "push", What: what, Kind: kind, Tip: tip, OK: kind == pushKindOK}
-	if failure != nil {
+	if state != nil && state.Detail != "" {
+		out.Detail = state.Detail
+	} else if failure != nil {
 		out.Detail = failure.Error()
 	}
 	payload := map[string]any{"action": out.Action, "what": out.What, "detail": out.Detail, "kind": out.Kind}

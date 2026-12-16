@@ -374,6 +374,47 @@ func TestPushClassificationAndStructuredState(t *testing.T) {
 	}
 }
 
+func TestRecordPushStatePersistsNFFDetailAndRawFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		wantNFF bool
+	}{
+		{
+			name:    "refused push NFF",
+			failure: &refusedPushError{Detail: "git: exit status 1: !\trefs/heads/main\t[rejected] (non-fast-forward)"},
+			wantNFF: true,
+		},
+		{
+			name:    "failed push with NFF stderr",
+			failure: &pushStateError{Kind: pushKindFailed, Detail: "error: failed to push some refs\n[rejected] (fetch first)"},
+			wantNFF: true,
+		},
+		{
+			name:    "non-NFF failure",
+			failure: errors.New("fatal: could not read Username for 'https://example.test': terminal prompts disabled"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPushFixture(t)
+			ctx := context.Background()
+			kind, state := p.l.classifyPushFailure(ctx, tc.failure)
+			if tc.wantNFF && (kind != pushKindNFF || state == nil || !strings.Contains(state.Detail, "Pull and rebase")) {
+				t.Fatalf("classifyPushFailure() = (%q, %+v), want NFF state with pull/rebase detail", kind, state)
+			}
+			p.l.recordPushState(ctx, settings.PushAfterPostGate, p.local[1], kind, state, tc.failure)
+			got := lastPushEvent(t, p.f)["detail"]
+			want := tc.failure.Error()
+			if tc.wantNFF {
+				want = state.Detail
+			}
+			if got != want {
+				t.Fatalf("persisted detail = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestClassifyPushFailureNFFAndDirtyWorktree(t *testing.T) {
 	l := &Loop{}
 	ctx := context.Background()
