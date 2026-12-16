@@ -4,7 +4,7 @@ status: accepted
 stage: DECIDED
 tags: [tillr, drain, gate, landing, lanes, design]
 summary: "Eight structural gaps stop the drain from running a night alone. Each gets one rule, a mechanism that enforces it, and a permanent scenario that fails if the gap returns."
-next: "Write the implementation plan; first in the build order are the revert that cannot be outrun and fault injection."
+next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms)."
 depends-on:
   - landing-principles.md
   - ../reference/gate.md
@@ -16,9 +16,19 @@ vantage:
 # Eight rules that let the drain run unattended
 
 **Status:** The owner ruled all four questions on 2026-11-21 ([the ledger](#14-decision-ledger)).
-Of the decisions here, the rewritten-blocker mapping (`D-UD11`) is built; the loop is still run by
-a lane count (`tillr-drain loop --lanes N`), so rule 4 is not. The other rows were not re-verified
-against the code and are stated as design.
+Audited against `main` on 2026-12-16: all eight rules' core mechanisms are built on `main` — Rule 1's
+`lane_gate_selects` plumbing ([`OQ-UD1`](#OQ-UD1), reconciled by the designer with the owner's later
+2026-12-03 `pre_gate_budget_ms` dividing-line ruling in
+[Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)
+and 2026-12-09 [Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)),
+Rule 2 (`D-UD1`), Rule 3's `outside_inputs`/`tier: live` schema and fork-package scoping (`D-UD2`,
+`D-UD3`; see ledger), Rule 4's `--max-agents` (`--lanes` alias) running-agent limit with
+`ItemWorktrees: true` and disk-only worktree budgeting ([`OQ-UD2`](#OQ-UD2)), Rule 5 (`D-UD4`),
+Rule 6's incident-class scenario suite and scenario-admitted binary rolling (`D-UD5`, `D-UD6`),
+Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`, `D-UD9`, `D-UD11`), and Rule 8's seven alert rules and three
+producers (`D-UD10`). `stage: DECIDED` is retained while
+[`unattended-drain-plan.md`](./unattended-drain-plan.md) cancels `t4` and until the unattended night
+of [Section 8](#8-what-done-looks-like) is verified.
 
 > **In short.** An unattended drain fails in eight ways, not in dozens. It lets a change to its own
 > code land before that code's tests run, and then depends on a repair path, an operator and a
@@ -33,8 +43,9 @@ thirty holds released by hand; and no proved-green trunk for nine hours.
 named scenario for every incident class. A drain build runs the live queue only after that suite
 passes.
 
-**Cost.** A change to the drain's own code waits for its own test suite before landing, which is
-minutes, not the seconds every other change gets. Lanes stop being a fixed count.
+**Cost.** A change to a within-budget `tools/tillr*` module or `tools/gate/` waits for its own test
+suite before landing (bounded by `pre_gate_budget_ms`), while over-budget whole-module suites defer
+to post-merge trunk proof under budget pressure. Lanes stop being a fixed count.
 
 **Start at [Section 5](#5-the-eight-gaps)**: the diagnosis. The rules fall out of it.
 
@@ -153,21 +164,59 @@ signal where it happens, else a written procedure.
 
 ### 6.1 Rule 1: the drain's code proves its own suites before it lands
 
-A candidate that changes a file inside a Go module under `tools/tillr*` runs that module's whole
-suite in its lane gate, and the gate's own self-tests when it changes `tools/gate/`. Changes outside
-those paths keep the short gate.
+Every Go module under `tools/tillr*` and `tools/gate/` declares `lane_gate_selects` on its
+`tools/gate/checks/go-test-*.json` check (built in `e328daa5`), so changing a file inside one of
+those paths selects that module's whole suite into the lane gate plan (`Registry.Plan` in
+[`tools/tillr-gate/registry.go`](../../tools/tillr-gate/registry.go) and `checksFace` in
+[`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go)), while changes outside those
+paths keep the short gate.
 
-- **Trigger.** The candidate's changed paths, read from the record the gate already writes.
-- **Cost.** The drain's suite measured 7 min 35 s in one proof replay. The gate runs outside the
-  landing lock ([principle 3](./landing-principles.md#3-gate-what-will-be-the-tip-once)), so one
-  candidate's suite does not hold another candidate's landing.
-- **Failure.** A red suite is a refusal like any other check and goes back to the worker.
-- **What it does not cover.** Two candidates that each pass alone and fail together. The trunk
-  proof stays for that, and rule 2 repairs it.
-- **Evidence.** The gate's plan lists the suite in the landing tier for such a candidate.
+**Refinement by the 2026-12-03 `pre_gate_budget_ms` dividing-line ruling** *(designer's
+reconciliation of the owner's 2026-11-21 [OQ-UD1](#OQ-UD1) ruling with the owner's later
+2026-12-03 [Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)
+and 2026-12-09 [Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)
+rulings; the owner may overturn it)*: under `checkExceedsPreGateBudget` in
+[`tools/tillr-gate/policy.go`](../../tools/tillr-gate/policy.go) (`4f32278e`), a
+`lane_gate_selects` module suite runs in the pre-merge lane gate only when its resolved
+`cpu_budget_ms` in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json) is at or
+below `test_budgets.pre_gate_budget_ms` (`120000` ms). Today that includes `go-test-gate`
+(`40000` ms) and the ten within-budget `tools/tillr*` modules (`go-test-tillr-bridge` via the `"*"`
+default `30000` ms, plus `go-test-tillr-cli`, `go-test-tillr-land`, `go-test-tillr-loop`,
+`go-test-tillr-roll`, `go-test-tillr-run`, `go-test-tillr-store`, `go-test-tillr-trace`,
+`go-test-tillr-view`, and `go-test-tillr-watch`). Over-budget whole-module suites — currently
+`go-test-tillr` (`2400000` ms), `go-test-tillr-drain` (`4500000` ms), `go-test-tillr-gate`
+(`600000` ms), and `go-test-tillr-item` (`150000` ms; moved over budget in `4f32278e`, `65ea2a24`,
+and `a7e35c3e`) — are excluded from pre-merge `lane_gate_selects` plans and run post-merge in
+`--heavy-tree`, while within-budget changed packages inside those modules still run pre-merge via
+`go-affected` (excluding configured `post_merge_packages` and `post_merge_tests`) and over-budget
+suites receive automatic budget-pressure profiling and `slow-check-*` speed-up items
+([Load-invariant test budgets and slowness profiling](../reference/load-invariant-test-budgets-and-slowness-profiling.md#pre-gate-budget-dividing-line-pre_gate_budget_ms))
+until they fit back under `pre_gate_budget_ms`.
 
-Owner ruling [OQ-UD1](#OQ-UD1): this sets aside the short-gate target for this one class of change
-and no other.
+- **Trigger.** The candidate's changed paths matched against `lane_gate_selects` when the check's
+  `cpu_budget_ms` does not exceed `test_budgets.pre_gate_budget_ms` in
+  [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json).
+- **Cost.** Bounded by `pre_gate_budget_ms` (`120000` ms CPU) in the pre-merge lane gate so slow
+  multi-minute suites do not stall pre-merge throughput; over-budget whole-module suites run
+  post-merge outside the landing lock
+  ([principle 3](./landing-principles.md#3-gate-what-will-be-the-tip-once)).
+- **Failure.** A red pre-merge suite refuses the candidate like any other check and goes back to
+  the worker; a red post-merge suite is repaired by rule 2.
+- **What it does not cover.** Two candidates that each pass alone and fail together, and
+  over-budget whole-module suites deferred above `pre_gate_budget_ms`. The trunk proof stays for
+  both, and rule 2 repairs them.
+- **Evidence.** `TestModuleSuiteSelectionInLaneGatePlan` and
+  `TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate` in
+  [`tools/tillr-gate/plan_test.go`](../../tools/tillr-gate/plan_test.go), plus
+  `TestCheckExceedsPreGateBudgetRepoPolicy` in
+  [`tools/tillr-gate/policy_test.go`](../../tools/tillr-gate/policy_test.go).
+
+Owner ruling [OQ-UD1](#OQ-UD1) (2026-11-21) set aside the short-gate target for this class of
+change; the owner's later 2026-12-03 ruling
+([Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable))
+and 2026-12-09 ruling
+([Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony))
+set `pre_gate_budget_ms` as the pre-merge / post-merge dividing line.
 
 ### 6.2 Rule 2: a red trunk is repaired by a step that cannot be outrun
 
@@ -290,7 +339,7 @@ sharing no history with `main` are skipped.
 **When no unique match exists, the owner moves.** An empty commit, a rewrite that changed the diff,
 a duplicated patch, or a dropped commit changes what counts as landed. The hold names the owner and
 the command: `tillr drain accept-rewrite` maps an unmapped landing onto an ancestor of `main`. The
-hold rule's mover is the quoted line "the owner; restore the named landing to main, or map its
+hold rule's mover is the quoted line "the owner; restore the named landing to the trunk, or map its
 replacement with tillr drain accept-rewrite" in
 [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go).
 
@@ -310,32 +359,45 @@ delivery.
 | Backend closed | A seat's backend refuses for quota or credentials | immediately |
 | Same class twice | A second incident is filed under a class that already has one this run | 2 incidents |
 
-**Rule 8 producer readiness (designer's split, which the owner may overturn).** Four of the seven
-rows are observable from events already in the store (`Trunk red, no repair in flight` via red
-`drain.heavy-progress` without a subsequent `drain.revert`, `item.add` for `fixer-main-*`, or green
-`drain.heavy-progress`; `Held on a person` via `drain-operator-hold.toml` and
-`drain-obstacle-hold.toml`; `Loop exit` via `drain-loop-fault.toml` and `drain-loop-no-pass.toml`;
-`Backend closed` via `drain-backend-closed.toml`). The other three require new producer fields or
-events before `tillr-watch` can observe them:
+**Rule 8 producer and rule readiness** *(designer's implementation split into watch-only and
+producer-backed rules, which the owner may overturn; all seven rows and all three producers are now
+built on `main`)*:
 
-- **Repair refused (per check):** `refusalPayload` in
-  [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) populates
-  `FailingChecks` only on trunk-already-red refusals, not on fixer or revert refusals (while
-  existing `drain-repeated-refusal.toml` groups all `drain.refusal` events by cause across distinct
-  items). Recording the repaired check ID on fixer and revert refusals is required before alerting
-  at 2 refusals for the same check.
-- **Slot idle with work ready:** `LoopPassFact` in
-  [`tools/tillr-drain/internal/storelog/loop_pass.go`](../../tools/tillr-drain/internal/storelog/loop_pass.go)
-  records only timing and `write_bytes`, and
-  [`tools/tillr/watch/rule_schema.go`](../../tools/tillr/watch/rule_schema.go) exposes no
-  worker-slot or ready-work projection. This alert depends on separating worker slots from
-  worktrees ([OQ-UD2](#OQ-UD2)) and emitting slot-idle-with-ready-work events from
-  `tools/tillr-drain`.
-- **Same class twice:** no event, item field, or watch projection in `tools/tillr-item`,
-  `tools/tillr-drain`, or `tools/tillr/watch` records an incident class (`rg -n
-  "incident_class|IncidentClass" tools/tillr-drain/ tools/tillr/ tools/tillr-watch/ --glob '*.go'`
-  returns nothing). Recording `incident_class` on item filing (`item.add`) is required before
-  alerting at 2 incidents of the same class.
+- **Trunk red, no repair in flight:**
+  [`tools/tillr-watch/rules/trunk-red-no-repair.toml`](../../tools/tillr-watch/rules/trunk-red-no-repair.toml)
+  (`0994e270`), observing red `drain.heavy-progress` without a subsequent `drain.revert`,
+  `fixer-main-*` `item.add`, or green `drain.heavy-progress`.
+- **Held on a person:**
+  [`tools/tillr-watch/rules/drain-operator-hold.toml`](../../tools/tillr-watch/rules/drain-operator-hold.toml)
+  and
+  [`tools/tillr-watch/rules/drain-obstacle-hold.toml`](../../tools/tillr-watch/rules/drain-obstacle-hold.toml).
+- **Loop exit:**
+  [`tools/tillr-watch/rules/drain-loop-fault.toml`](../../tools/tillr-watch/rules/drain-loop-fault.toml)
+  and
+  [`tools/tillr-watch/rules/drain-loop-no-pass.toml`](../../tools/tillr-watch/rules/drain-loop-no-pass.toml).
+- **Backend closed:**
+  [`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml).
+- **Repair refused (per check):** `attachRepairedChecks` in
+  [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) and `appendRevert`
+  in [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)
+  record `repaired_checks` on fixer and revert refusals (`c4106486`) without altering
+  `drain-repeated-refusal.toml`'s cross-item cause grouping, observed by
+  [`tools/tillr-watch/rules/drain-repair-refused.toml`](../../tools/tillr-watch/rules/drain-repair-refused.toml)
+  (`df42aea9`, refined in `d93b819c`).
+- **Slot idle with work ready:** `observeSlotIdle` in
+  [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) and `RecordSlotIdle`
+  in [`tools/tillr-drain/internal/storelog/slot_idle.go`](../../tools/tillr-drain/internal/storelog/slot_idle.go)
+  emit `drain.slot-idle` and `drain.slot-idle-cleared` using worker-slot accounting (`c4106486`),
+  observed by
+  [`tools/tillr-watch/rules/drain-slot-idle.toml`](../../tools/tillr-watch/rules/drain-slot-idle.toml)
+  (`df42aea9`, refined in `74afd0f5`).
+- **Same class twice:** `itemPayload.IncidentClass` (`json:"incident_class,omitempty"`) in
+  [`tools/tillr-item/item/apply.go`](../../tools/tillr-item/item/apply.go) records `incident_class`
+  on `item.add` when supplied (`c4106486`), observed by
+  [`tools/tillr-watch/rules/drain-same-class-twice.toml`](../../tools/tillr-watch/rules/drain-same-class-twice.toml)
+  (`df42aea9`, verified in
+  [`tools/tillr-watch/rule8_producer_rules_test.go`](../../tools/tillr-watch/rule8_producer_rules_test.go)
+  and [`tools/tillr-item/incident_class_test.go`](../../tools/tillr-item/incident_class_test.go)).
 
 **Delivery.** When a shared subscription reaches its limit the operator and the designers stop, and
 for now that stop is accepted ([OQ-UD3](#OQ-UD3)): no route to the owner outside the session is
@@ -354,7 +416,7 @@ for the operator. The ruling is revisited after the unattended night of
 
 | Class | Rule | Tier | Scenario or check that fails if it returns |
 | :--- | :--- | :--- | :--- |
-| A drain change lands red | 1 | structure | The gate plan for a drain change holds the drain suite in the landing tier |
+| A drain change lands red | 1 | structure | The lane gate plan includes every within-budget (`cpu_budget_ms <= pre_gate_budget_ms`) `lane_gate_selects` module suite for changed `tools/tillr*` / `tools/gate/` modules and defers over-budget whole-module suites to post-merge (`TestModuleSuiteSelectionInLaneGatePlan`, `TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate`) |
 | A repair refused for checks it cannot affect | 2, 3 | structure | A fixer lands its repair while a fork check is red |
 | A red verdict discarded by a later landing | 2 | structure | A landing arrives after a red verdict; the repair is still filed |
 | A revert abandoned because the trunk moved | 2 | structure | The trunk moves during a revert's check; the revert lands |
@@ -436,17 +498,17 @@ owner's to overturn. A dash in **Built** means not verified as built.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="OQ-UD1"></a>[OQ-UD1](#OQ-UD1) | Owner ruling: a change to the drain's own code waits for the drain's own suite before it lands | 2026-11-21 | [Rule 1](#61-rule-1-the-drains-code-proves-its-own-suites-before-it-lands) | — |
-| <a id="OQ-UD2"></a>[OQ-UD2](#OQ-UD2) | Owner ruling: the number the owner sets limits running workers; worktrees are not counted | 2026-11-21 | [Rule 4](#64-rule-4-workers-are-limited-worktrees-are-not) | No: the loop takes `--lanes N` |
-| <a id="OQ-UD3"></a>[OQ-UD3](#OQ-UD3) | Owner ruling: for now, accept that the operator and designers stop when the subscription runs out | 2026-11-21 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | — |
-| <a id="OQ-UD4"></a>[OQ-UD4](#OQ-UD4) | Withdrawn: the owner retired the fence on 2026-11-19, so nothing was left to rule. What is owed is that ruling's build | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | — |
-| D-UD1 | A revert is a landing and is never abandoned because the trunk moved | 2026-11-21 | [Rule 2](#62-rule-2-a-red-trunk-is-repaired-by-a-step-that-cannot-be-outrun) | — |
-| D-UD2 | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | — |
-| D-UD3 | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | — |
-| D-UD4 | The loop ends only on an operator stop or an unreadable store; fault injection at every effectful step enforces it | 2026-11-21 | [Rule 5](#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) | — |
-| D-UD5 | A drain build is admitted to the live queue by the scenario suite, and a roll holds no start | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | — |
-| D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | — |
-| D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | — |
-| D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | — |
-| D-UD10 | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, and the three rules lacking producer events ("Repair refused" per check, "Slot idle with work ready", "Same class twice") wait on their producer changes. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Partial: `drain-backend-closed`, `drain-loop-fault`, `drain-operator-hold`, `drain-obstacle-hold` exist |
+| <a id="OQ-UD1"></a>[OQ-UD1](#OQ-UD1) | Owner ruling (2026-11-21): a change to the drain's own code waits for the drain's own suite before it lands. Reconciled with the owner's later 2026-12-03 `pre_gate_budget_ms` dividing-line ruling ([Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)) and 2026-12-09 tight pre-merge gating ruling ([Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)) so within-budget `lane_gate_selects` module suites run pre-merge while over-budget suites (`go-test-tillr`, `go-test-tillr-drain`, `go-test-tillr-gate`, `go-test-tillr-item`) defer to post-merge `--heavy-tree` under budget pressure (designer's reconciliation; the owner may overturn it) | 2026-11-21 (refined 2026-12-03) | [Rule 1](#61-rule-1-the-drains-code-proves-its-own-suites-before-it-lands) | Yes: `lane_gate_selects` (`e328daa5`) and `checkExceedsPreGateBudget` (`4f32278e`, `65ea2a24`, `a7e35c3e`) in `tools/tillr-gate` and `tools/gate/checks/` |
+| <a id="OQ-UD2"></a>[OQ-UD2](#OQ-UD2) | Owner ruling: the number the owner sets limits running workers; worktrees are not counted | 2026-11-21 | [Rule 4](#64-rule-4-workers-are-limited-worktrees-are-not) | Yes: `--max-agents` (with `--lanes` alias), deprecated/ignored `--worktree-count`, `ItemWorktrees: true`, and disk-only worktree budget (`66f173c0`, `a75a50b6`, `7e5a0c4a`) in `tools/tillr-drain` |
+| <a id="OQ-UD3"></a>[OQ-UD3](#OQ-UD3) | Owner ruling: for now, accept that the operator and designers stop when the subscription runs out | 2026-11-21 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Accepted for now: no out-of-session delivery built |
+| <a id="OQ-UD4"></a>[OQ-UD4](#OQ-UD4) | Withdrawn: the owner retired the fence on 2026-11-19, so nothing was left to rule. What is owed is that ruling's build | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: active item path fences retired in favor of the shared-state deny-list (`5b84629d`, `dbccfb24`) in `tools/tillr-drain` |
+| D-UD1 | A revert is a landing and is never abandoned because the trunk moved | 2026-11-21 | [Rule 2](#62-rule-2-a-red-trunk-is-repaired-by-a-step-that-cannot-be-outrun) | Yes: moved-trunk revert replay, gate-tier recording on first-red landings, and guaranteed repair for finished red verdicts (`334f8f12`, `4e08b1eb`, `e5e0bfec`) in `tools/tillr/heavy` and `tools/tillr-drain` |
+| D-UD2 | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Partial: `outside_inputs` and `tier: live` schema and non-refusing runtime reporting built (`95833c6a`, `f17092df`) in `tools/tillr-gate`; `rg -n '"outside_inputs"\|"tier":\s*"live"' tools/gate/checks/ --glob '*.json'` currently finds 0 declarations on `main` |
+| D-UD3 | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Yes: `--upstream-base` fork-package scoping built in `tools/tillr-gate` (`f17092df`, `TestForkGateAndRebasePackageSelection`); the repository's fork-delivery subsystem was later removed in `bd2ffa38` |
+| D-UD4 | The loop ends only on an operator stop or an unreadable store; fault injection at every effectful step enforces it | 2026-11-21 | [Rule 5](#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) | Yes: `effectfulPassSteps` and `TestEffectfulStepFaultInjection` (`a7e6391d`, `ac8649a5`) in `tools/tillr-drain/drain/` |
+| D-UD5 | A drain build is admitted to the live queue by the scenario suite, and a roll holds no start | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: `RunScenarios` roll gating and `BuildStamp.ScenarioRun` without holding starts (`913545ff`) in `tools/tillr-roll` and `tools/tillr-drain` |
+| D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: deterministic incident-class scenario suite (`3bff258f`) in `tools/tillr/scenario/incident_scenarios_test.go` |
+| D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: `ReservedDecisionProblems` and `TestOperatorMovedRulesDeclareReservedDecision` (`5b84629d`) in `tools/tillr-drain/holdrules/` |
+| D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: report-only refusal handling and `TestReportOnlyFindingCannotRefuseCandidate` (`d48f7785`) in `tools/tillr-drain/drain/` |
+| D-UD10 | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Rule 8 alert rules (`trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
 | D-UD11 | Map a rewritten trunk landing to its unique patch-identical commit on `main` at pass start; with no unique match, hold `blocker-landing-not-on-trunk` on the owner and let `tillr drain accept-rewrite` map it. Designer's decision; the owner may overturn it | 2026-11-21 | [Rewritten blocker landings](#rewritten-blocker-landings) | Yes: `drain.trunk-rewrite-absorbed` and the hold rule in `tools/tillr-drain` |
