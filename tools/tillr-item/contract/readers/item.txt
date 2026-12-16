@@ -93,6 +93,7 @@ IsCommentItem
 IsDefectiveClose
 IsSubstantiveGitBlobDiff
 IsValidClaimClass
+ItemTopics
 JudgeEntry
 JudgeOptions
 JudgeOutput
@@ -120,6 +121,7 @@ NeedsDesignIndex
 NormalizeConditionKey
 NormalizeEntry
 NormalizeOutsideWorkTitle
+NormalizeTopics
 OutsideWorkBlockRefusedKind
 OutsideWorkBlockedSelfKind
 OutsideWorkDeduplicatedKind
@@ -175,6 +177,7 @@ RecordDocumentChangeNotice
 RecordFilingRead
 RecordFinding
 RecordHold
+RecordItemTopics
 RecordJudge
 RecordKind
 RecordLeftUndone
@@ -199,6 +202,7 @@ RequestFlaws
 RequestWords
 RequestWorkflowCheck
 ResolveWorkflowFile
+ResolveWorkflowsDir
 RetireItemBlock
 ReviewComment
 RewriteAnswerKind
@@ -263,6 +267,7 @@ SyncNote
 SyncRecordKind
 SyncReport
 SyncStoreState
+TopicSourceClassify
 UnacknowledgedNotices
 UnsharedOpenIDsForItems
 UpdateAllowedPaths

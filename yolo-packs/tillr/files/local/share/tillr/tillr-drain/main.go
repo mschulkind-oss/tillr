@@ -1756,7 +1756,7 @@ func loopFace(args []string) int {
 			return fail(err)
 		}
 	}
-	hooks, err := storeHooks(context.Background(), *path)
+	hooks, nonLanding, err := storeHooks(context.Background(), *path)
 	if err != nil {
 		return failStartup(err)
 	}
@@ -1932,8 +1932,9 @@ func loopFace(args []string) int {
 		},
 	}
 	// A --check run names the loop's shape and must not hold a lease a live drain needs.
+	// A non-landing definition skips Git unless the operator configures scope owns or --scope-lock-dir.
 	var scopeLock *scopelock.Lock
-	if !*check {
+	if !*check && (!nonLanding || *scopeLockDirFlag != "" || len(repositorySettings.Scope.Owns) > 0) {
 		lockDir, err := scopeLockDir(context.Background(), *root, *scopeLockDirFlag)
 		switch {
 		case err != nil && (len(repositorySettings.Scope.Owns) > 0 || *scopeLockDirFlag != ""):
@@ -2143,22 +2144,22 @@ func loopCheckVersion(ctx context.Context, path string) (int, error) {
 
 // storeHooks reads the declaration without migrating or creating a store. The
 // reader and its transaction are closed before any hook process is started.
-func storeHooks(ctx context.Context, path string) (*definition.Hooks, error) {
+func storeHooks(ctx context.Context, path string) (*definition.Hooks, bool, error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil, nil // An absent store uses the embedded, hook-free definition.
+		return nil, false, nil // An absent store uses the embedded, hook-free definition.
 	} else if err != nil {
-		return nil, openFailure(err)
+		return nil, false, openFailure(err)
 	}
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
-		return nil, openFailure(err)
+		return nil, false, openFailure(err)
 	}
 	defer s.Close()
 	declaration, err := definition.ForStore(ctx, s)
 	if err != nil {
-		return nil, drain.Usagef("store definition: %v", err)
+		return nil, false, drain.Usagef("store definition: %v", err)
 	}
-	return declaration.Parsed.Hooks, nil
+	return declaration.Parsed.Hooks, declaration.Parsed.Completes != "landing", nil
 }
 
 // spendLine reports the spend accumulated during the loop. It is a measurement and never a budget:
