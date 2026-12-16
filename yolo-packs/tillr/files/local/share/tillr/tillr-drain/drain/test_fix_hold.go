@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -753,6 +754,326 @@ func sentenceDirectlyFixesTest(sentence, testName string) bool {
 		}
 		if hasMakeBefore && (w == "passing" || w == "reliable" || w == "reliably") {
 			return true
+		}
+	}
+	return false
+}
+
+// resolveProvedTestFixes closes an open test-fix item once a whole green proof of a trunk
+// commit, recorded after its latest failure hold, passes the checks that held the candidate.
+// The close reason names that commit, which closedBlockerLandedFix reads, so releaseTrunkAcquittals
+// can release the candidate. A partial, stale, unrelated, disabled, or pre-base proof resolves nothing.
+func (l *Loop) resolveProvedTestFixes(ctx context.Context, proofs []checkProof) error {
+	if l.cfg.Root == "" || l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+
+	type openFix struct {
+		id      string
+		seen    int64
+		checks  []string
+		tests   []string
+		bases   []string
+		validAt bool
+	}
+	var open []openFix
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		pending, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT item_id FROM items WHERE state = ? ORDER BY item_id`, StateBlocked)
+		if err != nil {
+			return err
+		}
+		var holds []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			holds = append(holds, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		byFix := map[string]*openFix{}
+		for _, id := range holds {
+			waiting, _, err := item.ReadWaitingOn(r, id)
+			if err != nil {
+				return err
+			}
+			if waiting == nil || !testFixHeldWait(*waiting) {
+				continue
+			}
+			fixID := strings.TrimPrefix(waiting.Waiter, "item:")
+			if IsTrunkFixer(fixID) || IsDefectItem(fixID) {
+				continue
+			}
+			o := byFix[fixID]
+			if o == nil {
+				var state string
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, fixID).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+					continue
+				} else if err != nil {
+					return err
+				}
+				if finishedState(declared.Parsed, state) {
+					continue
+				}
+				keep, err := fixerKeepsLive(r, fixID)
+				if err != nil {
+					return err
+				}
+				if keep {
+					continue
+				}
+				o = &openFix{id: fixID}
+				byFix[fixID] = o
+				var seen sql.NullInt64
+				if err := r.QueryRow(`SELECT MAX(ts) FROM events WHERE object_id=? AND kind=?`, fixID, item.AddKind).Scan(&seen); err != nil {
+					return err
+				}
+				if seen.Valid && seen.Int64 > 0 {
+					o.seen, o.validAt = seen.Int64, true
+				}
+			}
+			o.tests = appendUniqueStrings(o.tests, testFixHoldTests(waiting.Reason)...)
+			var heldAt sql.NullInt64
+			if err := r.QueryRow(
+				`SELECT MAX(ts) FROM events WHERE kind=? AND object_id=? AND json_extract(payload, '$.waiting_on.waiter')=? AND json_extract(payload, '$.waiting_on.reason') LIKE ?`,
+				item.UpdateKind, id, "item:"+fixID, TestFixWaitPrefix+"%",
+			).Scan(&heldAt); err != nil {
+				return err
+			}
+			if heldAt.Valid && heldAt.Int64 > o.seen {
+				o.seen = heldAt.Int64
+			}
+			if work := pending[id]; work != nil {
+				base := work.BaseSHA
+				if work.Candidate != nil {
+					if work.Candidate.BaseSHA != "" {
+						base = work.Candidate.BaseSHA
+					}
+					if work.Candidate.RunID != "" {
+						for _, check := range gateFailingChecks(RunDir(l.cfg.Root, work.Candidate.RunID), work.Candidate.RunID) {
+							if check.CheckID != "" {
+								o.checks = appendUniqueStrings(o.checks, check.CheckID)
+							}
+						}
+					}
+				}
+				if base != "" {
+					o.bases = appendUniqueStrings(o.bases, base)
+				}
+			}
+		}
+		for _, o := range byFix {
+			if o.validAt && o.seen > 0 && (len(o.checks) > 0 || len(o.tests) > 0) {
+				sort.Strings(o.checks)
+				sort.Strings(o.tests)
+				sort.Strings(o.bases)
+				open = append(open, *o)
+			}
+		}
+		sort.Slice(open, func(i, j int) bool { return open[i].id < open[j].id })
+		return nil
+	}); err != nil || len(open) == 0 {
+		return err
+	}
+
+	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return err
+	}
+	if mainSHA == "" {
+		return nil
+	}
+	type resolvedFix struct {
+		id, commit string
+	}
+	var resolved []resolvedFix
+	disabledPath := l.disabledTestsPath()
+	disabledCache := map[string]disabledtests.List{}
+	for _, o := range open {
+		checks := o.checks
+		if len(checks) == 0 {
+			checks = o.tests
+		}
+		for _, proof := range proofs {
+			if !proof.Whole || len(proof.At) == 0 || !proof.Passed(checks, o.seen) {
+				continue
+			}
+			onTrunk, err := trunkAncestor(ctx, l.cfg.Root, proof.Commit, mainSHA)
+			if err != nil {
+				return err
+			}
+			if !onTrunk {
+				continue
+			}
+			pastBases := true
+			for _, base := range o.bases {
+				past, err := trunkAncestor(ctx, l.cfg.Root, base, proof.Commit)
+				if err != nil {
+					return err
+				}
+				if !past {
+					pastBases = false
+					break
+				}
+			}
+			if !pastBases || testFixProofDisabled(proof.Disabled, checks, o.tests) {
+				continue
+			}
+			list, ok := disabledCache[proof.Commit]
+			if !ok {
+				list, err = disabledListAt(ctx, l.cfg.Root, proof.Commit, disabledPath)
+				if err != nil {
+					return err
+				}
+				disabledCache[proof.Commit] = list
+			}
+			if disabledTestsMatch(list, checks, o.tests) {
+				continue
+			}
+			resolved = append(resolved, resolvedFix{id: o.id, commit: proof.Commit})
+			break
+		}
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	at := l.cfg.Now().UTC()
+	var closed []string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range resolved {
+			if IsTrunkFixer(f.id) || IsDefectItem(f.id) {
+				continue
+			}
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, f.id).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if finishedState(declared.Parsed, state) {
+				continue
+			}
+			keep, err := fixerKeepsLive(tx.Reader(), f.id)
+			if err != nil {
+				return err
+			}
+			if keep {
+				continue
+			}
+			reason := "test-fix-open item's named tests passed on trunk commit " + f.commit + " (whole green proof recorded after the latest hold)"
+			if _, err := item.Close(ctx, tx, f.id, reason, Utility, at); err != nil {
+				if _, rejected := item.RejectionOf(err); rejected {
+					l.reportf("loop: %s test-fix proof close skipped: %v\n", f.id, err)
+					continue
+				}
+				return err
+			}
+			closed = append(closed, f.id)
+			l.reportf("loop: %s resolved: %s\n", f.id, reason)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range closed {
+		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, id, "closed", "")
+	}
+	return nil
+}
+
+func testFixHoldTests(reason string) []string {
+	body, ok := strings.CutPrefix(reason, TestFixWaitPrefix)
+	if !ok {
+		return nil
+	}
+	if before, _, found := strings.Cut(body, " (fixed by "); found {
+		body = before
+	}
+	var tests []string
+	for _, name := range strings.Split(body, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			tests = appendUniqueStrings(tests, name)
+		}
+	}
+	return tests
+}
+
+func appendUniqueStrings(values []string, additions ...string) []string {
+	seen := make(map[string]bool, len(values)+len(additions))
+	for _, value := range values {
+		seen[value] = true
+	}
+	for _, value := range additions {
+		if value != "" && !seen[value] {
+			seen[value] = true
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+func testFixProofDisabled(disabled map[string]bool, checks, tests []string) bool {
+	for selector := range disabled {
+		if !disabled[selector] {
+			continue
+		}
+		for _, check := range checks {
+			if selector == check {
+				return true
+			}
+		}
+		if disabledTestNamesMatch(selector, tests) {
+			return true
+		}
+	}
+	return false
+}
+
+func disabledTestsMatch(list disabledtests.List, checks, tests []string) bool {
+	for _, entry := range list.Disabled {
+		for _, check := range checks {
+			if entry.Selector == check {
+				return true
+			}
+		}
+		if disabledTestNamesMatch(entry.Selector, tests) {
+			return true
+		}
+	}
+	return false
+}
+
+func disabledTestNamesMatch(selector string, tests []string) bool {
+	for _, test := range tests {
+		if selector == test {
+			return true
+		}
+		if parsed, ok := disabledtests.ParseGoSelector(selector); ok {
+			if parsed.Test == test || parsed.Top() == test {
+				return true
+			}
 		}
 	}
 	return false

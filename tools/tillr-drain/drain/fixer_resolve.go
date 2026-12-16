@@ -252,6 +252,9 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 	if err := l.resolveProvedDefects(ctx, proofs); err != nil {
 		return err
 	}
+	if err := l.resolveProvedTestFixes(ctx, proofs); err != nil {
+		return err
+	}
 	greenSHA, err := resolveCommit(ctx, l.cfg.Root, GreenRef)
 	if err != nil {
 		return err

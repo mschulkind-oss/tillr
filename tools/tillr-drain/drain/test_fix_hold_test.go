@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1116,4 +1117,193 @@ func TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding(t *testing.T) {
 	if got := fixerState(t, f, "item-a"); got != StateLanded {
 		t.Fatalf("after pass 3: item-a state = %s, want %s", got, StateLanded)
 	}
+}
+
+const testFixProofCheck = "go-tool/unit"
+const testFixProofTest = "TestOneAppliedPassSharesItsGenerationAcrossRequests"
+
+type testFixProofFixture struct {
+	f         refusalLoopFixture
+	l         *Loop
+	candidate string
+	fix       string
+	base      string
+	trunk     string
+	filedAt   time.Time
+	heldAt    time.Time
+	proofAt   time.Time
+}
+
+func newTestFixProofFixture(t *testing.T) testFixProofFixture {
+	t.Helper()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	candidate := fileFixtureRequestWith(t, f, "Implement feature change.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, true)
+	fix := fileFixtureRequestWith(t, f,
+		testFixProofTest+" fails under load in trigger_test.go; fix the race at its cause.\n",
+		"build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	filedAt := l.cfg.Now().UTC()
+	heldAt := filedAt.Add(2 * time.Minute)
+	proofAt := heldAt.Add(time.Minute)
+	runID := "run-" + candidate + "-a1"
+	decision := Decision{ItemID: candidate, Action: ActionDispatch, LaneID: "lane-1", RunRequest: &run.Request{ItemID: candidate, RunID: runID, LaneID: "lane-1", Backend: "fixture"}}
+	candidateRun := Candidate{ItemID: candidate, RunID: runID, LaneID: "lane-1", BaseSHA: base}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: decision, BaseSHA: base, Candidate: &candidateRun}, filedAt.Add(time.Minute)); err != nil {
+			return err
+		}
+		_, err := item.SetState(context.Background(), tx, candidate, StateBlocked, heldAt, item.WaitingOn{
+			Waiter: "item:" + fix,
+			Reason: TestFixWaitPrefix + testFixProofTest + " (fixed by " + fix + ")",
+		})
+		return err
+	})
+	runDir := RunDir(f.root, runID)
+	gateLog := filepath.Join(runDir, "logs", "unit.log")
+	writeReplayTestFile(t, gateLog, "--- FAIL: "+testFixProofTest+" (0.01s)\nFAIL\n")
+	writeTestRecordEnvelope(t, filepath.Join(runDir, GateVerdictRecord), "gate.verdict", "verdict-"+runID, map[string]any{
+		"checks": []map[string]any{{"check_id": testFixProofCheck, "result": "fail", "log_ref": gateLog}},
+	})
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "trunk moves on")
+	trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+	return testFixProofFixture{f: f, l: l, candidate: candidate, fix: fix, base: base, trunk: trunk, filedAt: filedAt, heldAt: heldAt, proofAt: proofAt}
+}
+
+func (x testFixProofFixture) proof(at time.Time, whole bool, passed string) checkProof {
+	proof := checkProof{Commit: x.trunk, Whole: whole, ProvedAt: at, At: map[string]time.Time{}}
+	if passed != "" {
+		proof.At[passed] = at
+	}
+	return proof
+}
+
+func assertTestFixOpen(t *testing.T, x testFixProofFixture) {
+	t.Helper()
+	if got := fixerState(t, x.f, x.fix); got != StateInQueue {
+		t.Fatalf("test-fix item state=%s, want %s", got, StateInQueue)
+	}
+}
+
+func TestTestFixItemClosesOnNewerTrunkGreenProofAndReleasesHeldCandidate(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("partial failing progress proof", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{x.proof(x.proofAt, false, testFixProofCheck)}); err != nil {
+			t.Fatal(err)
+		}
+		assertTestFixOpen(t, x)
+	})
+
+	t.Run("empty or unrelated check proof", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		for _, proof := range []checkProof{x.proof(x.proofAt, true, ""), x.proof(x.proofAt, true, "go-tool/other")} {
+			if err := x.l.resolveProvedTestFixes(ctx, []checkProof{proof}); err != nil {
+				t.Fatal(err)
+			}
+			assertTestFixOpen(t, x)
+		}
+	})
+
+	t.Run("quarantined or disabled test proof", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		proof := x.proof(x.proofAt, true, testFixProofCheck)
+		selector := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:" + testFixProofTest
+		proof.Disabled = map[string]bool{selector: true}
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{proof}); err != nil {
+			t.Fatal(err)
+		}
+		assertTestFixOpen(t, x)
+	})
+
+	t.Run("test disabled at proof commit", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		selector := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:" + testFixProofTest
+		path := filepath.Join(x.l.cfg.Root, x.l.disabledTestsPath())
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"version":1,"disabled":[{"selector":"` + selector + `","source":"hand"}]}` + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, x.l.cfg.Root, "add", x.l.disabledTestsPath())
+		runGit(t, x.l.cfg.Root, "commit", "-qm", "disable held test")
+		proof := x.proof(x.proofAt, true, testFixProofCheck)
+		proof.Commit = runGit(t, x.l.cfg.Root, "rev-parse", TrunkRef)
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{proof}); err != nil {
+			t.Fatal(err)
+		}
+		assertTestFixOpen(t, x)
+	})
+
+	t.Run("proof newer than filing but older than hold", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		proofAt := x.filedAt.Add(time.Minute)
+		if !(proofAt.After(x.filedAt) && proofAt.Before(x.heldAt)) {
+			t.Fatal("test clock does not place proof between filing and hold")
+		}
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{x.proof(proofAt, true, testFixProofCheck)}); err != nil {
+			t.Fatal(err)
+		}
+		assertTestFixOpen(t, x)
+	})
+
+	t.Run("proof older than held candidate base", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		fixtureWrite(t, x.f, func(tx *store.Tx) error {
+			runID := "run-" + x.candidate + "-a1"
+			c := Candidate{ItemID: x.candidate, RunID: runID, LaneID: "lane-1", BaseSHA: x.trunk}
+			decision := Decision{ItemID: x.candidate, Action: ActionDispatch, LaneID: "lane-1", RunRequest: &run.Request{ItemID: x.candidate, RunID: runID, LaneID: "lane-1", Backend: "fixture"}}
+			return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: decision, BaseSHA: x.trunk, Candidate: &c}, x.heldAt)
+		})
+		proof := x.proof(x.proofAt, true, testFixProofCheck)
+		proof.Commit = x.base
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{proof}); err != nil {
+			t.Fatal(err)
+		}
+		assertTestFixOpen(t, x)
+	})
+
+	t.Run("whole matching proof releases kept candidate", func(t *testing.T) {
+		x := newTestFixProofFixture(t)
+		proof := x.proof(x.proofAt, true, testFixProofCheck)
+		if err := x.l.resolveProvedTestFixes(ctx, []checkProof{proof}); err != nil {
+			t.Fatal(err)
+		}
+		if got := fixerState(t, x.f, x.fix); got != "closed" {
+			t.Fatalf("test-fix item state = %s, want closed", got)
+		}
+		fixtureRead(t, x.f, func(r *store.Reader) error {
+			var resolves string
+			if err := r.QueryRow(`SELECT COALESCE(close_reason, '') FROM items WHERE item_id=?`, x.fix).Scan(&resolves); err != nil {
+				return err
+			}
+			if !strings.Contains(resolves, x.trunk) {
+				t.Fatalf("close reason %q does not name proving trunk commit %s", resolves, x.trunk)
+			}
+			return nil
+		})
+		if err := x.l.releaseTrunkAcquittals(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fixtureRead(t, x.f, func(r *store.Reader) error {
+			var state string
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, x.candidate).Scan(&state); err != nil {
+				return err
+			}
+			waiting, _, err := item.ReadWaitingOn(r, x.candidate)
+			if err != nil {
+				return err
+			}
+			if state != StateInQueue || waiting != nil {
+				t.Fatalf("candidate state=%s waiting_on=%+v, want %s and nil", state, waiting, StateInQueue)
+			}
+			return nil
+		})
+	})
 }
