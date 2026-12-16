@@ -559,7 +559,12 @@ func projectControlRoomEfficiencySQL(
 	var fastGateCPU []efficiencyEventSample
 	var laneGateCPU []efficiencyEventSample
 	var contentionTS []int64
-	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.lane-cpu")
+	telemetryPath := filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db")
+	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.lane-cpu")
+	if err != nil {
+		return nil, err
+	}
+	fastGateSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.fast-gate-timing")
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +592,9 @@ func projectControlRoomEfficiencySQL(
 			}
 			switch kind {
 			case "drain.fast-gate-timing":
+				if len(fastGateSamples) > 0 {
+					continue
+				}
 				if fastCPU != nil && *fastCPU >= 0 {
 					fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*fastCPU)})
 				}
@@ -603,6 +611,14 @@ func projectControlRoomEfficiencySQL(
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+	}
+	for _, sample := range fastGateSamples {
+		var fact struct {
+			TotalCPUMS *int64 `json:"total_cpu_ms"`
+		}
+		if json.Unmarshal([]byte(sample.Payload), &fact) == nil && fact.TotalCPUMS != nil && *fact.TotalCPUMS >= 0 {
+			fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: sample.TSMillis, value: float64(*fact.TotalCPUMS)})
 		}
 	}
 	for _, sample := range laneCPUSamples {

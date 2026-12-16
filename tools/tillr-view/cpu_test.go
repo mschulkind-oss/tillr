@@ -76,7 +76,10 @@ func TestPerformanceCPUReadsLaneSamplesFromTelemetryDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.Append(context.Background(), db, []telemetry.Sample{{Kind: "drain.lane-cpu", TSMillis: at.UnixMilli(), Value: 700, Payload: `{"lane_id":"lane-live","category":"agent","cpu_time_ms":700}`}}); err != nil {
+	if err := telemetry.Append(context.Background(), db, []telemetry.Sample{
+		{Kind: "drain.lane-cpu", TSMillis: at.UnixMilli(), Value: 700, Payload: `{"lane_id":"lane-live","category":"agent","cpu_time_ms":700}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: at.UnixMilli(), Value: 900, Payload: `{"run_id":"run-live","total_cpu_ms":900}`},
+	}); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -88,6 +91,10 @@ func TestPerformanceCPUReadsLaneSamplesFromTelemetryDB(t *testing.T) {
 	lanes := data["lanes"].([]any)
 	if len(lanes) != 1 || lanes[0].(map[string]any)["lane_id"] != "lane-live" || lanes[0].(map[string]any)["agent_ms"] != float64(700) {
 		t.Fatalf("telemetry lanes = %+v", lanes)
+	}
+	gate := data["gate"].(map[string]any)
+	if gate["pre_gate_cpu_ms"] != float64(900) {
+		t.Fatalf("telemetry gate = %+v, want pre-gate CPU from telemetry.db", gate)
 	}
 }
 

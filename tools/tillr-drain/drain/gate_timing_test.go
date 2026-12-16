@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -40,29 +41,22 @@ func gateTimingStore(t *testing.T, root string) string {
 
 func readTimingEvents(t *testing.T, path string) []observedTimingEvent {
 	t.Helper()
-	s := openFixture(t, path)
-	defer s.Close()
-	var events []observedTimingEvent
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, fastGateTimingTestKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var e observedTimingEvent
-			if err := json.Unmarshal(raw, &e); err != nil {
-				return err
-			}
-			events = append(events, e)
-		}
-		return rows.Err()
-	}); err != nil {
+	r, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(path))
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer r.Close()
+	samples, err := r.ReadByKind(context.Background(), fastGateTimingTestKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []observedTimingEvent
+	for _, sample := range samples {
+		var e observedTimingEvent
+		if err := json.Unmarshal(sample.Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
 	}
 	return events
 }

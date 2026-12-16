@@ -48,7 +48,12 @@ func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool
 	if bounds.ToMS != nil {
 		until = time.UnixMilli(*bounds.ToMS)
 	}
-	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), since, until, "drain.lane-cpu")
+	telemetryPath := filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db")
+	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, since, until, "drain.lane-cpu")
+	if err != nil {
+		return nil, false, err
+	}
+	fastGateSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, since, until, "drain.fast-gate-timing")
 	if err != nil {
 		return nil, false, err
 	}
@@ -80,6 +85,9 @@ func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool
 		}
 		switch kind {
 		case "drain.fast-gate-timing":
+			if len(fastGateSamples) > 0 {
+				continue
+			}
 			var p struct {
 				TotalCPUMS *int64 `json:"total_cpu_ms"`
 			}
@@ -145,6 +153,16 @@ func readCPUSummary(r *store.Reader, bounds performanceRange) (*cpuSummary, bool
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, err
+	}
+	for _, sample := range fastGateSamples {
+		var p struct {
+			TotalCPUMS *int64 `json:"total_cpu_ms"`
+		}
+		if json.Unmarshal([]byte(sample.Payload), &p) == nil && p.TotalCPUMS != nil {
+			summary.Gate.PreGateCPUMS += *p.TotalCPUMS
+			summary.Gate.PreGateRuns++
+			hasData = true
+		}
 	}
 	for _, sample := range laneCPUSamples {
 		var fact struct {

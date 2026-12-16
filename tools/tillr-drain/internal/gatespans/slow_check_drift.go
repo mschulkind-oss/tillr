@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -161,7 +162,27 @@ func EvaluateSlowCheckDrift(ctx context.Context, root, storePath, runID string, 
 		runIDs = append(runIDs, runID)
 		seenRuns[runID] = true
 	}
-	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+	telemetryReader, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
+	if err != nil {
+		return nil, err
+	}
+	telemetrySamples, err := telemetryReader.ReadByKind(ctx, storelog.FastGateTimingKind)
+	_ = telemetryReader.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(telemetrySamples) > 0 {
+		for i := len(telemetrySamples) - 1; i >= 0 && len(runIDs) < scanLimit; i-- {
+			id := telemetrySamples[i].ObjectID
+			if id == "" {
+				id = telemetrySamples[i].SubjectKey
+			}
+			if id != "" && !seenRuns[id] {
+				seenRuns[id] = true
+				runIDs = append(runIDs, id)
+			}
+		}
+	} else if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		rows, qErr := r.Query(`SELECT object_id FROM events INDEXED BY events_by_kind
 			WHERE kind = ? AND object_id IS NOT NULL AND object_id != ''
 			ORDER BY seq DESC LIMIT ?`, storelog.FastGateTimingKind, scanLimit)

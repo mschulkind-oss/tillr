@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -38,32 +39,21 @@ func TestGateTimingRecordsQueueWaitMS(t *testing.T) {
 	}, StepSpan{StartedAtMS: 3000, FinishedAtMS: 3500, ExitCode: &exit})
 
 	var got []fastGateTimingPayload
-	db, err := store.OpenRead(ctx, storePath)
+	db, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq ASC`, FastGateTimingKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var p fastGateTimingPayload
-			if err := json.Unmarshal([]byte(raw), &p); err != nil {
-				return err
-			}
-			got = append(got, p)
-		}
-		return rows.Err()
-	})
+	samples, err := db.ReadByKind(ctx, FastGateTimingKind)
 	db.Close()
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, sample := range samples {
+		var p fastGateTimingPayload
+		if err := json.Unmarshal(sample.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p)
 	}
 	if len(got) != 2 {
 		t.Fatalf("want 2 fast-gate-timing events, got %d", len(got))
@@ -79,26 +69,20 @@ func TestGateTimingRecordsQueueWaitMS(t *testing.T) {
 func TestReadAIMDGateSignals(t *testing.T) {
 	ctx := context.Background()
 	storePath := gateTimingStore(t, t.TempDir())
-	db, err := store.Open(ctx, storePath, false)
+	db, err := telemetrydb.Open(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = db.WriteTx(ctx, func(tx *store.Tx) error {
-		for _, payload := range []string{
-			`{"total_cpu_ms":50,"wall_ms":30000,"queue_wait_ms":100}`,
-			`{"total_cpu_ms":2000,"wall_ms":8000,"queue_wait_ms":400}`,
-		} {
-			if _, err := tx.Exec(
-				`INSERT INTO events (ts, kind, object_type, payload) VALUES (?, ?, 'run', ?)`,
-				1000, FastGateTimingKind, payload,
-			); err != nil {
-				return err
-			}
+	for _, payload := range []string{
+		`{"total_cpu_ms":50,"wall_ms":30000,"queue_wait_ms":100}`,
+		`{"total_cpu_ms":2000,"wall_ms":8000,"queue_wait_ms":400}`,
+	} {
+		if _, err := db.Append(ctx, telemetrydb.Sample{TS: 1000, Kind: FastGateTimingKind, Payload: []byte(payload)}); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
 		}
-		return nil
-	})
-	db.Close()
-	if err != nil {
+	}
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 

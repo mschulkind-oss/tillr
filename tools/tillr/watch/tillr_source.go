@@ -91,7 +91,7 @@ func (s *TillrStoreSource) ReadWindow(ctx context.Context, sinceMillis int64, ki
 		if err != nil {
 			return nil, SourceCursor{}, 0, err
 		}
-		out = mergeObservationsByTime(out, telObs)
+		out = mergeObservationsByTime(excludeTelemetryCoveredState(out, telObs), telObs)
 	}
 	return out, SourceCursor{Epoch: 1, Seq: head}, 0, nil
 }
@@ -1096,13 +1096,20 @@ func (s *TillrStoreSource) syncKinds(rd *store.Reader, c *evalCache, rules []Rul
 			if kc == nil {
 				continue
 			}
-			var stateOnly []Observation
-			for _, ev := range kc.events {
-				if ev.Seq < telemetrySeqOffset {
-					stateOnly = append(stateOnly, ev)
+			if len(telObs) == 0 {
+				retained := kc.events[:0]
+				for _, ev := range kc.events {
+					if ev.Seq < telemetrySeqOffset {
+						retained = append(retained, ev)
+					}
 				}
+				if len(retained) != len(kc.events) {
+					kc.events = retained
+					kc.gen++
+				}
+				continue
 			}
-			merged := mergeObservationsByTime(stateOnly, telObs)
+			merged := telObs
 			if !sameObservationList(kc.events, merged) {
 				kc.events = merged
 				kc.gen++
@@ -1253,7 +1260,7 @@ func (s *TillrStoreSource) deriveRule(rd *store.Reader, r Rule, now time.Time, f
 		if err != nil {
 			return nil, 0, err
 		}
-		allObs = mergeObservationsByTime(allObs, telObs)
+		allObs = mergeObservationsByTime(excludeTelemetryCoveredState(allObs, telObs), telObs)
 	}
 	skipped := 0
 	nowMillis := now.UnixMilli()

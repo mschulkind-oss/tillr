@@ -64,6 +64,42 @@ func TestCPUReadsLaneSamplesFromTelemetryDB(t *testing.T) {
 	}
 }
 
+func TestCPUReadsFastGateSamplesFromTelemetryDB(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	db := createCPUStore(t, storePath)
+	if _, err := db.Exec(`INSERT INTO runs(run_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-old', 'lane-1', 'pi', 'exited', 1, 2), ('run-new', 'lane-1', 'pi', 'exited', 3, 4); INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES ('drain.fast-gate-timing', 1, 'run', 'run-new', '{"run_id":"run-new","total_cpu_ms":1000}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	telemetryDB, err := telemetry.Open(context.Background(), filepath.Join(filepath.Dir(storePath), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{
+		{Kind: "drain.fast-gate-timing", TSMillis: at.UnixMilli(), Payload: `{"run_id":"run-old","total_cpu_ms":900}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: at.UnixMilli(), Payload: `{"run_id":"run-new","total_cpu_ms":300}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: at.UnixMilli(), Payload: `{"run_id":"run-new","wall_ms":10}`},
+	}); err != nil {
+		_ = telemetryDB.Close()
+		t.Fatal(err)
+	}
+	if err := telemetryDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := qCPU(storePath, "", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.GateCPU.PreGateCPUMS != 300 || report.GateCPU.PreGateRuns != 1 {
+		t.Fatalf("telemetry gate CPU = %+v, want one measured run-new sample (300ms)", report.GateCPU)
+	}
+}
+
 func TestCPUStoreAggregationJSONAndTable(t *testing.T) {
 	tmp := t.TempDir()
 	storePath := filepath.Join(tmp, "state.db")

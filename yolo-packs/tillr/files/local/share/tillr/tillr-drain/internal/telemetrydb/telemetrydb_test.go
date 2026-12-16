@@ -187,6 +187,59 @@ VALUES (1700000000123, 'drain.capacity', 'session', 'sess-1', 'drain-loop', '{"l
 	}
 }
 
+func TestReaderHandlesSliceOneSchemaWithoutCompatColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), FileName)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE telemetry_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  subject_key TEXT NOT NULL DEFAULT '',
+  ts_ms INTEGER NOT NULL,
+  value REAL NOT NULL DEFAULT 0,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO telemetry_samples (kind, subject_key, ts_ms, payload)
+VALUES ('drain.fast-gate-timing', 'run-1', 1700000000123, '{"wall_ms":42}')`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenRead slice-one schema: %v", err)
+	}
+	defer r.Close()
+	for name, read := range map[string]func() ([]Sample, error){
+		"kind":   func() ([]Sample, error) { return r.ReadByKind(ctx, "drain.fast-gate-timing") },
+		"window": func() ([]Sample, error) { return r.ReadWindow(ctx, 1700000000000, 1700000001000) },
+		"latest": func() ([]Sample, error) {
+			s, ok, err := r.Latest(ctx, "drain.fast-gate-timing")
+			if !ok {
+				return nil, err
+			}
+			return []Sample{s}, err
+		},
+	} {
+		samples, err := read()
+		if err != nil || len(samples) != 1 {
+			t.Fatalf("%s = (%+v, %v), want one sample", name, samples, err)
+		}
+		if samples[0].Seq != 1 || samples[0].TS != 1700000000123 || samples[0].ObjectType != "" || samples[0].ObjectID != "" {
+			t.Fatalf("%s sample = %+v", name, samples[0])
+		}
+	}
+}
+
 func TestRollupPruningKeepsRawRowsUntilCovered(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

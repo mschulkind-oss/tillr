@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 const (
@@ -98,6 +101,22 @@ func readRunningThroughput(r *store.Reader, domain *storeDomain, verdicts map[st
 }
 
 func readRecentGateStretch(r *store.Reader, cutoffMS int64) (int64, float64, error) {
+	samples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), time.UnixMilli(cutoffMS), time.UnixMilli(1<<62), "drain.fast-gate-timing")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(samples) > 0 {
+		if len(samples) > runningThroughputEventLimit {
+			samples = samples[len(samples)-runningThroughputEventLimit:]
+		}
+		return recentGateStretchPayloads(func() [][]byte {
+			payloads := make([][]byte, 0, len(samples))
+			for _, sample := range samples {
+				payloads = append(payloads, []byte(sample.Payload))
+			}
+			return payloads
+		}())
+	}
 	rows, err := r.Query(
 		`SELECT payload FROM events WHERE kind = 'drain.fast-gate-timing' AND ts >= ? ORDER BY ts DESC LIMIT ?`,
 		cutoffMS, runningThroughputEventLimit,
@@ -110,19 +129,30 @@ func readRecentGateStretch(r *store.Reader, cutoffMS int64) (int64, float64, err
 	}
 	defer rows.Close()
 
-	var queueWaits []int64
-	var stretches []float64
+	var payloads [][]byte
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
 			return 0, 0, err
 		}
+		payloads = append(payloads, []byte(raw))
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+	return recentGateStretchPayloads(payloads)
+}
+
+func recentGateStretchPayloads(payloads [][]byte) (int64, float64, error) {
+	var queueWaits []int64
+	var stretches []float64
+	for _, raw := range payloads {
 		var p struct {
 			WallMS      *int64 `json:"wall_ms"`
 			TotalCPUMS  *int64 `json:"total_cpu_ms"`
 			QueueWaitMS *int64 `json:"queue_wait_ms"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil {
+		if json.Unmarshal(raw, &p) != nil {
 			continue
 		}
 		if p.QueueWaitMS != nil && *p.QueueWaitMS >= 0 {
@@ -131,9 +161,6 @@ func readRecentGateStretch(r *store.Reader, cutoffMS int64) (int64, float64, err
 		if p.WallMS != nil && *p.WallMS > 0 && p.TotalCPUMS != nil && *p.TotalCPUMS > 0 {
 			stretches = append(stretches, float64(*p.WallMS)/float64(*p.TotalCPUMS))
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return 0, 0, err
 	}
 	return medianInt64(queueWaits), medianFloat64(stretches), nil
 }

@@ -14,8 +14,8 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/checkresult"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
@@ -129,28 +129,90 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 }
 
 func AppendFastGateTiming(ctx context.Context, path string, p FastGateTimingPayload, at time.Time) error {
-	s, err := store.Open(ctx, path, false)
+	median, err := medianFastGateTiming(ctx, path, p.WallMS)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		// Serialize the read and append so the window ends at this event's
-		// position in the store, even when two gate attempts finish together.
-		median, err := MedianFastGateTiming(tx, p.WallMS)
-		if err != nil {
-			return err
-		}
-		p.Median20WallMS = median
-		body, err := json.Marshal(p)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Append(event.Event{
-			Kind: storelog.FastGateTimingKind, ObjectType: "run", ObjectID: &p.RunID, Payload: body, At: at,
-		})
+	p.Median20WallMS = median
+	body, err := json.Marshal(p)
+	if err != nil {
 		return err
+	}
+	_, err = telemetrydb.AppendSample(ctx, path, telemetrydb.Sample{
+		TS:         at.UnixMilli(),
+		Kind:       storelog.FastGateTimingKind,
+		ObjectType: "run",
+		ObjectID:   p.RunID,
+		SubjectKey: p.RunID,
+		Payload:    body,
 	})
+	return err
+}
+
+func medianFastGateTiming(ctx context.Context, path string, wallMS int64) (*int64, error) {
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(path))
+	if err != nil {
+		return nil, err
+	}
+	samples, err := r.ReadByKind(ctx, storelog.FastGateTimingKind)
+	_ = r.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(samples) > 0 {
+		return medianFastGateTimingWindow(wallMS, recentFastGateWalls(samples, 19)), nil
+	}
+
+	s, err := store.OpenRead(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var walls []int64
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT json_extract(payload, '$.wall_ms') FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 19`, storelog.FastGateTimingKind)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ms int64
+			if err := rows.Scan(&ms); err != nil {
+				return err
+			}
+			walls = append(walls, ms)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	return medianFastGateTimingWindow(wallMS, walls), nil
+}
+
+func recentFastGateWalls(samples []telemetrydb.Sample, limit int) []int64 {
+	if len(samples) > limit {
+		samples = samples[len(samples)-limit:]
+	}
+	walls := make([]int64, 0, len(samples))
+	for i := len(samples) - 1; i >= 0; i-- {
+		var p FastGateTimingPayload
+		if json.Unmarshal(samples[i].Payload, &p) == nil {
+			walls = append(walls, p.WallMS)
+		}
+	}
+	return walls
+}
+
+func medianFastGateTimingWindow(wallMS int64, previous []int64) *int64 {
+	window := make([]int64, 1, len(previous)+1)
+	window[0] = wallMS
+	window = append(window, previous...)
+	if len(window) < 20 {
+		return nil
+	}
+	slices.Sort(window)
+	median := window[9] + (window[10]-window[9])/2
+	return &median
 }
 
 func MedianFastGateTiming(tx *store.Tx, wallMS int64) (*int64, error) {

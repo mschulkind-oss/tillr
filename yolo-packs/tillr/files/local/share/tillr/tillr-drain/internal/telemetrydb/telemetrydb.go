@@ -336,9 +336,13 @@ func AppendSample(ctx context.Context, stateDBPath string, s Sample, opts ...Opt
 // When telemetry.db does not exist on disk, Reader returns empty results
 // without creating any files.
 type Reader struct {
-	db         *sql.DB
-	path       string
-	legacyKeys bool
+	db            *sql.DB
+	path          string
+	mainKeys      bool
+	hasSeq        bool
+	hasTS         bool
+	hasObjectType bool
+	hasObjectID   bool
 }
 
 // OpenRead opens telemetry.db in read-only mode (PRAGMA query_only = ON).
@@ -372,12 +376,37 @@ func OpenRead(ctx context.Context, path string, opts ...Option) (*Reader, error)
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetrydb: expected query_only=1 for %s, got %d", path, queryOnly)
 	}
-	var mainColumns int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('telemetry_samples') WHERE name IN ('id', 'ts_ms')`).Scan(&mainColumns); err != nil {
+	columnRows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info('telemetry_samples')`)
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("telemetrydb: inspecting telemetry_samples in %s: %w", path, err)
 	}
-	return &Reader{db: db, path: path, legacyKeys: mainColumns != 2}, nil
+	columns := make(map[string]bool)
+	for columnRows.Next() {
+		var name string
+		if err := columnRows.Scan(&name); err != nil {
+			_ = columnRows.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("telemetrydb: scanning telemetry_samples in %s: %w", path, err)
+		}
+		columns[name] = true
+	}
+	if err := columnRows.Close(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetrydb: closing telemetry_samples inspection in %s: %w", path, err)
+	}
+	if err := columnRows.Err(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetrydb: inspecting telemetry_samples in %s: %w", path, err)
+	}
+	return &Reader{
+		db: db, path: path,
+		mainKeys:      columns["id"] && columns["ts_ms"],
+		hasSeq:        columns["seq"],
+		hasTS:         columns["ts"],
+		hasObjectType: columns["object_type"],
+		hasObjectID:   columns["object_id"],
+	}, nil
 }
 
 // Close closes the underlying read-only SQLite handle.
@@ -392,11 +421,25 @@ func isMissingTableErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table: telemetry_samples")
 }
 
-func (r *Reader) sampleColumns() (seqColumn, tsColumn string) {
-	if r.legacyKeys {
-		return "seq", "ts"
+func (r *Reader) sampleColumns() (seqColumn, tsColumn, objectTypeColumn, objectIDColumn string) {
+	seqColumn, tsColumn = "seq", "ts"
+	if r.mainKeys {
+		seqColumn, tsColumn = "id", "ts_ms"
+		if r.hasSeq {
+			seqColumn = "COALESCE(NULLIF(seq, 0), id)"
+		}
+		if r.hasTS {
+			tsColumn = "COALESCE(NULLIF(ts, 0), ts_ms)"
+		}
 	}
-	return "COALESCE(NULLIF(seq, 0), id)", "COALESCE(NULLIF(ts, 0), ts_ms)"
+	objectTypeColumn, objectIDColumn = "''", "''"
+	if r.hasObjectType {
+		objectTypeColumn = "object_type"
+	}
+	if r.hasObjectID {
+		objectIDColumn = "object_id"
+	}
+	return seqColumn, tsColumn, objectTypeColumn, objectIDColumn
 }
 
 // ReadByKind returns all samples of kind ordered by ascending seq.
@@ -404,9 +447,9 @@ func (r *Reader) ReadByKind(ctx context.Context, kind string) ([]Sample, error) 
 	if r == nil || r.db == nil {
 		return nil, nil
 	}
-	seqColumn, tsColumn := r.sampleColumns()
+	seqColumn, tsColumn, objectTypeColumn, objectIDColumn := r.sampleColumns()
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+seqColumn+`, `+tsColumn+`, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` ASC`,
+		`SELECT `+seqColumn+`, `+tsColumn+`, kind, `+objectTypeColumn+`, `+objectIDColumn+`, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` ASC`,
 		kind,
 	)
 	if err != nil {
@@ -425,16 +468,16 @@ func (r *Reader) ReadWindow(ctx context.Context, sinceMS, untilMS int64, kinds .
 	if r == nil || r.db == nil {
 		return nil, nil
 	}
-	seqColumn, tsColumn := r.sampleColumns()
+	seqColumn, tsColumn, objectTypeColumn, objectIDColumn := r.sampleColumns()
 	var (
 		query string
 		args  []any
 	)
 	if len(kinds) == 0 {
-		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? ORDER BY ` + seqColumn + ` ASC`
+		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, ` + objectTypeColumn + `, ` + objectIDColumn + `, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? ORDER BY ` + seqColumn + ` ASC`
 		args = []any{sinceMS, untilMS}
 	} else {
-		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? AND kind IN (?` + strings.Repeat(",?", len(kinds)-1) + `) ORDER BY ` + seqColumn + ` ASC`
+		query = `SELECT ` + seqColumn + `, ` + tsColumn + `, kind, ` + objectTypeColumn + `, ` + objectIDColumn + `, subject_key, payload FROM telemetry_samples WHERE ` + tsColumn + ` >= ? AND ` + tsColumn + ` <= ? AND kind IN (?` + strings.Repeat(",?", len(kinds)-1) + `) ORDER BY ` + seqColumn + ` ASC`
 		args = make([]any, 0, 2+len(kinds))
 		args = append(args, sinceMS, untilMS)
 		for _, k := range kinds {
@@ -457,9 +500,9 @@ func (r *Reader) Latest(ctx context.Context, kind string) (Sample, bool, error) 
 	if r == nil || r.db == nil {
 		return Sample{}, false, nil
 	}
-	seqColumn, tsColumn := r.sampleColumns()
+	seqColumn, tsColumn, objectTypeColumn, objectIDColumn := r.sampleColumns()
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+seqColumn+`, `+tsColumn+`, kind, object_type, object_id, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` DESC LIMIT 1`,
+		`SELECT `+seqColumn+`, `+tsColumn+`, kind, `+objectTypeColumn+`, `+objectIDColumn+`, subject_key, payload FROM telemetry_samples WHERE kind = ? ORDER BY `+seqColumn+` DESC LIMIT 1`,
 		kind,
 	)
 	if err != nil {

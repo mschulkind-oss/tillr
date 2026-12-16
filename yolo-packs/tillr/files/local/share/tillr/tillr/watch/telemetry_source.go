@@ -38,7 +38,7 @@ func isTelemetryKind(kind string) bool {
 	switch kind {
 	case "drain.loop-pass", "drain.process-cpu", "drain.tmp-usage",
 		"drain.capacity", "drain.slot-idle", "drain.slot-idle-cleared", "drain.store-busy",
-		"drain.cgroup-pids", "drain.read-face-timing":
+		"drain.cgroup-pids", "drain.read-face-timing", "drain.fast-gate-timing":
 		return true
 	default:
 		return false
@@ -157,6 +157,23 @@ func readTelemetryObservations(ctx context.Context, stateDBPath string, sinceMil
 		return nil, fmt.Errorf("watch: iterating telemetry_samples: %w", err)
 	}
 	return out, nil
+}
+
+func excludeTelemetryCoveredState(state, telemetry []Observation) []Observation {
+	if len(telemetry) == 0 {
+		return state
+	}
+	covered := make(map[string]bool)
+	for _, obs := range telemetry {
+		covered[obs.Kind] = true
+	}
+	out := make([]Observation, 0, len(state))
+	for _, obs := range state {
+		if !covered[obs.Kind] {
+			out = append(out, obs)
+		}
+	}
+	return out
 }
 
 func mergeObservationsByTime(primary, secondary []Observation) []Observation {

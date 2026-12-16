@@ -148,10 +148,15 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 	if sinceMS != nil {
 		telemetrySince = time.UnixMilli(*sinceMS)
 	}
-	var laneCPUSamples []telemetry.Sample
+	var laneCPUSamples, fastGateSamples []telemetry.Sample
 	if storePath != "" {
 		var err error
-		laneCPUSamples, err = telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(storePath), "telemetry.db"), telemetrySince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "drain.lane-cpu")
+		telemetryPath := filepath.Join(filepath.Dir(storePath), "telemetry.db")
+		laneCPUSamples, err = telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, telemetrySince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "drain.lane-cpu")
+		if err != nil {
+			return report, err
+		}
+		fastGateSamples, err = telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, telemetrySince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "drain.fast-gate-timing")
 		if err != nil {
 			return report, err
 		}
@@ -205,6 +210,9 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 			}
 			switch kind {
 			case "drain.fast-gate-timing":
+				if len(fastGateSamples) > 0 {
+					continue
+				}
 				var p struct {
 					RunID      string `json:"run_id"`
 					TotalCPUMS *int64 `json:"total_cpu_ms"`
@@ -257,6 +265,23 @@ func qCPU(storePath, loopDir string, runsN int, since string) (CPUReport, error)
 		}
 		if err := rows.Err(); err != nil {
 			return report, err
+		}
+		for _, sample := range fastGateSamples {
+			var p struct {
+				RunID      string `json:"run_id"`
+				TotalCPUMS *int64 `json:"total_cpu_ms"`
+			}
+			if json.Unmarshal([]byte(sample.Payload), &p) != nil {
+				continue
+			}
+			if allowedRuns != nil && p.RunID != "" && !allowedRuns[p.RunID] {
+				continue
+			}
+			if p.TotalCPUMS != nil {
+				report.GateCPU.PreGateCPUMS += *p.TotalCPUMS
+				report.GateCPU.PreGateRuns++
+				usedStore = true
+			}
 		}
 		for _, sample := range laneCPUSamples {
 			var fact laneCPUFactRecord

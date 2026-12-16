@@ -9,6 +9,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -90,20 +91,17 @@ func TestRecordGateTimingPreservesCPUAndBudget(t *testing.T) {
 		t.Fatalf("not-run check altered or gained CPU/budget fields: %+v", lint)
 	}
 
-	s2, err := store.Open(ctx, storePath, false)
+	s2, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s2.Close()
+	sample, ok, err := s2.Latest(ctx, storelog.FastGateTimingKind)
+	if err != nil || !ok {
+		t.Fatalf("Latest = (%+v, %v, %v)", sample, ok, err)
+	}
 	var payload FastGateTimingPayload
-	if err := s2.ReadTx(ctx, func(r *store.Reader) error {
-		row := r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, storelog.FastGateTimingKind)
-		var b []byte
-		if err := row.Scan(&b); err != nil {
-			return err
-		}
-		return json.Unmarshal(b, &payload)
-	}); err != nil {
+	if err := json.Unmarshal(sample.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload.TotalCPUMS == nil || *payload.TotalCPUMS != 1100 {
@@ -146,20 +144,17 @@ func TestRecordGateTimingOmitsCPUWhenUnmeasured(t *testing.T) {
 		ExitCode:     &exitZero,
 	})
 
-	s2, err := store.Open(ctx, storePath, false)
+	s2, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s2.Close()
+	sample, ok, err := s2.Latest(ctx, storelog.FastGateTimingKind)
+	if err != nil || !ok {
+		t.Fatalf("Latest = (%+v, %v, %v)", sample, ok, err)
+	}
 	var payload FastGateTimingPayload
-	if err := s2.ReadTx(ctx, func(r *store.Reader) error {
-		row := r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, storelog.FastGateTimingKind)
-		var b []byte
-		if err := row.Scan(&b); err != nil {
-			return err
-		}
-		return json.Unmarshal(b, &payload)
-	}); err != nil {
+	if err := json.Unmarshal(sample.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload.TotalCPUMS != nil || payload.SlowestCPUCheck != "" || payload.SlowestCPUMS != nil {

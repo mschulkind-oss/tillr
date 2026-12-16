@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/reopenramp"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -270,6 +271,16 @@ func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
 }
 
 func readAIMDGateSignals(r *store.Reader, cutoffMS int64) (queueWaitP50MS int64, stretchP50 float64) {
+	if r != nil {
+		tr, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(r.StorePath()))
+		if err == nil {
+			samples, readErr := tr.ReadWindow(context.Background(), cutoffMS, 1<<62, FastGateTimingKind)
+			_ = tr.Close()
+			if readErr == nil && len(samples) > 0 {
+				return aimdGateSignalsFromPayloads(samplePayloads(samples))
+			}
+		}
+	}
 	rows, err := r.Query(
 		`SELECT payload FROM events WHERE kind = ? AND ts >= ? ORDER BY ts DESC LIMIT ?`,
 		FastGateTimingKind, cutoffMS, aimdTelemetryEventLimit,
@@ -278,19 +289,38 @@ func readAIMDGateSignals(r *store.Reader, cutoffMS int64) (queueWaitP50MS int64,
 		return 0, 0
 	}
 	defer rows.Close()
-	var waits []int64
-	var stretches []float64
+	var payloads [][]byte
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
 			break
 		}
+		payloads = append(payloads, []byte(raw))
+	}
+	return aimdGateSignalsFromPayloads(payloads)
+}
+
+func samplePayloads(samples []telemetrydb.Sample) [][]byte {
+	if len(samples) > aimdTelemetryEventLimit {
+		samples = samples[len(samples)-aimdTelemetryEventLimit:]
+	}
+	payloads := make([][]byte, 0, len(samples))
+	for _, sample := range samples {
+		payloads = append(payloads, sample.Payload)
+	}
+	return payloads
+}
+
+func aimdGateSignalsFromPayloads(payloads [][]byte) (queueWaitP50MS int64, stretchP50 float64) {
+	var waits []int64
+	var stretches []float64
+	for _, raw := range payloads {
 		var p struct {
 			WallMS      *int64 `json:"wall_ms"`
 			TotalCPUMS  *int64 `json:"total_cpu_ms"`
 			QueueWaitMS *int64 `json:"queue_wait_ms"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil {
+		if json.Unmarshal(raw, &p) != nil {
 			continue
 		}
 		if p.QueueWaitMS != nil && *p.QueueWaitMS >= 0 {

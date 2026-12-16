@@ -143,7 +143,12 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{{Kind: "drain.capacity", TSMillis: nowMS, Value: 7, Payload: `{"lane_cap":7,"active_ordinary":3,"active_express":1,"idle_reasons":{"owner_wait":2}}`}}); err != nil {
+	if err := telemetry.Append(context.Background(), telemetryDB, []telemetry.Sample{
+		{Kind: "drain.capacity", TSMillis: nowMS, Value: 7, Payload: `{"lane_cap":7,"active_ordinary":3,"active_express":1,"idle_reasons":{"owner_wait":2}}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: nowMS - 60_000, Value: 1200, Payload: `{"total_cpu_ms":1200}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: nowMS - 30_000, Value: 800, Payload: `{"total_cpu_ms":800}`},
+		{Kind: "drain.fast-gate-timing", TSMillis: nowMS - 15_000, Value: 0, Payload: `{"wall_ms":500}`},
+	}); err != nil {
 		_ = telemetryDB.Close()
 		t.Fatal(err)
 	}
