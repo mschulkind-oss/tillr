@@ -18,6 +18,130 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
+func TestDrainRepeatedItemConflictsRulePostGateExclusion(t *testing.T) {
+	const ruleID = "drain-repeated-item-conflicts"
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule", ruleID)
+	}
+	rule := rules[idx]
+
+	tests := []struct {
+		name             string
+		conflicts        [][2]string
+		wantAlertCount   int
+		wantEpisodeCount int
+	}{
+		{
+			name:             "worker obstacle plus post-gate design conflict stays quiet",
+			conflicts:        [][2]string{{"conflict-run-1", "design"}, {"post-gate-run-2-abc123", "design"}},
+			wantAlertCount:   0,
+			wantEpisodeCount: 0,
+		},
+		{
+			name:             "two post-gate design conflicts stay quiet",
+			conflicts:        [][2]string{{"post-gate-run-1-abc123", "design"}, {"post-gate-run-2-def456", "design"}},
+			wantAlertCount:   0,
+			wantEpisodeCount: 0,
+		},
+		{
+			name:             "post-gate owner conflict plus worker obstacle alerts",
+			conflicts:        [][2]string{{"post-gate-run-1-abc123", "owner"}, {"conflict-run-2", "design"}},
+			wantAlertCount:   1,
+			wantEpisodeCount: 1,
+		},
+		{
+			name:             "two worker obstacles alert",
+			conflicts:        [][2]string{{"conflict-run-1", "design"}, {"conflict-run-2", "design"}},
+			wantAlertCount:   1,
+			wantEpisodeCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+
+			now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+			itemID := "item-open"
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(
+					`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, ?, ?)`,
+					itemID, itemID, "in-queue", now.UnixMilli(),
+				)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now.Add(time.Hour) }}
+			if _, err := e.EvaluateRules(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				for i, conflict := range tt.conflicts {
+					payload, err := json.Marshal(map[string]any{
+						"conflict_id": conflict[0],
+						"item_id":     itemID,
+						"run_id":      fmt.Sprintf("run-%d", i+1),
+						"text":        "conflict",
+						"waiting_on":  conflict[1],
+						"status":      "raised",
+					})
+					if err != nil {
+						return err
+					}
+					if _, err := tx.Append(event.Event{
+						Kind:       "item.conflict",
+						ObjectType: "item",
+						ObjectID:   &itemID,
+						At:         now.Add(time.Duration(i) * time.Minute),
+						Payload:    payload,
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			results, err := e.EvaluateRules(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" {
+				t.Fatalf("unexpected evaluation results: %+v", results)
+			}
+			notices, err := e.Pending(ctx, "tillr-triage")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(notices) != tt.wantAlertCount {
+				t.Fatalf("want %d alerts, got %+v", tt.wantAlertCount, notices)
+			}
+			var episodeCount int
+			if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+				return rd.QueryRow(`SELECT COUNT(*) FROM alert_episodes`).Scan(&episodeCount)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if episodeCount != tt.wantEpisodeCount {
+				t.Fatalf("want %d alert episodes, got %d", tt.wantEpisodeCount, episodeCount)
+			}
+		})
+	}
+}
+
 func TestDrainRepeatedItemConflictsRule(t *testing.T) {
 	const ruleID = "drain-repeated-item-conflicts"
 	rules, err := watch.LoadRules("rules")

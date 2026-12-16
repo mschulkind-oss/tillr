@@ -6,7 +6,8 @@
 # on 2026-11-25, delivering a revised instruction with tillr drain retry
 # re-raised the same conflict_id (owner -> raised) and counted one conflict as
 # two. Count distinct raised conflict_id values on open items (via the items and
-# charter projections) and warn at two or more in 24 hours.
+# charter projections), excluding routine post-gate review objections routed to
+# design, and warn at two or more in 24 hours.
 [[rule]]
 id = "drain-repeated-item-conflicts"
 scope = "core"
@@ -19,7 +20,7 @@ projections = ["items", "charter"]
 [rule.when]
 group_by = "item_id"
 pattern = "count_in_window"
-match = 'event.status == "raised" and item.state != charter.closed and item.state not in charter.finished'
+match = 'event.status == "raised" and not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design") and item.state != charter.closed and item.state not in charter.finished'
 distinct_by = "conflict_id"
 threshold = 2
 window = "24h"
