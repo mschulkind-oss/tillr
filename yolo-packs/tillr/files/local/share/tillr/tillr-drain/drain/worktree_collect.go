@@ -177,6 +177,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 	inUse := map[string]bool{}
 	activeRunIDs := map[string]bool{}
+	activeSplitClosingLanes := map[string]bool{}
 	l.mu.Lock()
 	for lane, n := range l.stagingLanes {
 		if n > 0 {
@@ -235,6 +236,18 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			inUse[itemID] = true
 		}
 	}
+	for runID := range l.splitClosing.active {
+		activeRunIDs[runID] = true
+		laneID := splitclosing.LaneID(runID)
+		activeSplitClosingLanes[laneID] = true
+		inUse[laneID] = true
+	}
+	for runID := range l.splitClosing.results {
+		activeRunIDs[runID] = true
+		laneID := splitclosing.LaneID(runID)
+		activeSplitClosingLanes[laneID] = true
+		inUse[laneID] = true
+	}
 	l.mu.Unlock()
 
 	if entries, err := os.ReadDir(l.cfg.LaneRoot); err == nil {
@@ -258,6 +271,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		idleMeta = map[string]idleWorktreeCandidate{}
 		leasedRunIDs := map[string]bool{}
 		busyItems := map[string]bool{}
+		preservedLanes := map[string]bool{}
 		var works, byRun map[string]*pendingWork
 		var faults map[string]ItemFault
 		var declaredDef definition.Definition
@@ -308,11 +322,50 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 						continue
 					}
 					busyItems[itemID] = true
+					preservedLanes[itemID] = true
 					inUse[itemID] = true
 					if f.LaneID != "" {
+						preservedLanes[f.LaneID] = true
 						inUse[f.LaneID] = true
 					}
 				}
+			}
+
+			decisionRows, err := l.queryEndedLaneRows(r, `SELECT e.object_id, e.payload FROM events e WHERE e.kind = ? AND e.object_type = 'item' AND e.seq = (SELECT MAX(latest.seq) FROM events latest WHERE latest.kind = e.kind AND latest.object_type = e.object_type AND latest.object_id = e.object_id)`, DecisionKind)
+			if err != nil {
+				return err
+			}
+			for decisionRows.Next() {
+				var itemID string
+				var payload []byte
+				if err := decisionRows.Scan(&itemID, &payload); err != nil {
+					decisionRows.Close()
+					return err
+				}
+				var dec Decision
+				if err := json.Unmarshal(payload, &dec); err != nil || dec.Action != ActionHold || !lanepool.IsPreserveHoldReason(dec.Reason) {
+					continue
+				}
+				preservedLanes[itemID] = true
+				inUse[itemID] = true
+				if dec.LaneID != "" {
+					preservedLanes[dec.LaneID] = true
+					inUse[dec.LaneID] = true
+				}
+			}
+			if err := decisionRows.Err(); err != nil {
+				decisionRows.Close()
+				return err
+			}
+			decisionRows.Close()
+
+			runningSplitLanes, err := splitclosing.RunningLanes(r)
+			if err != nil {
+				return err
+			}
+			for laneID := range runningSplitLanes {
+				activeSplitClosingLanes[laneID] = true
+				inUse[laneID] = true
 			}
 
 			roRows, err := l.queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
@@ -437,6 +490,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					return nil
 				}
 				_ = runState
+				if preservedLanes[itemID] {
+					return nil
+				}
 				if itemID == "" {
 					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 						laneID:       ps.lane,
@@ -504,6 +560,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					}
 				}
 				if inUse[laneID] {
+					if activeSplitClosingLanes[laneID] || preservedLanes[laneID] || preservedLanes[itemID] {
+						return nil
+					}
 					var state string
 					itemErr := l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
 					if itemErr != nil && itemErr != sql.ErrNoRows {
@@ -536,7 +595,29 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 				}
 				if err == sql.ErrNoRows {
-					return nil // ended/removed item: handled by reclaimEndedItemLanes
+					for _, ps := range itemScratchByLane[laneID] {
+						collectable, orphaned, scratchItemID, _, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						if runErr != nil {
+							return runErr
+						}
+						if !collectable || preservedLanes[scratchItemID] {
+							continue
+						}
+						waitReason := ""
+						if orphaned {
+							waitReason = "orphaned-pool-scratch"
+						}
+						poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+							laneID:       ps.lane,
+							itemID:       scratchItemID,
+							itemState:    "removed",
+							latestRunID:  ps.runID,
+							poolSub:      ps.sub,
+							waitReason:   waitReason,
+							lastActiveAt: lastActive,
+						})
+					}
+					return nil
 				}
 				if err != nil {
 					return err
@@ -561,6 +642,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				if !terminal &&
 					l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
 					inUse[laneID] = true
+					if preservedLanes[laneID] || preservedLanes[itemID] {
+						return nil
+					}
 					for _, ps := range itemScratchByLane[laneID] {
 						collectable, _, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 						if psErr != nil {
@@ -688,6 +772,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return waitCands[i].latestRunID < waitCands[j].latestRunID
 		})
 		sort.Slice(lruCands, func(i, j int) bool {
+			if lruCands[i].bytes != lruCands[j].bytes {
+				return lruCands[i].bytes > lruCands[j].bytes
+			}
 			if lruCands[i].lastActiveAt != lruCands[j].lastActiveAt {
 				return lruCands[i].lastActiveAt < lruCands[j].lastActiveAt
 			}
@@ -716,34 +803,76 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 		}
 
-		// Phase 3: other idle items (including landed-unproven) and ended pool-lane
-		// scratch, LRU first, while over bound.
-		for _, c := range lruCands {
-			overDisk := diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes
-			if !overDisk {
-				break
+		remeasure := func() error {
+			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
+			measured, measureErr := worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
+			if measureErr != nil {
+				return measureErr
 			}
-			c.waitReason = "lru-bound"
-			if l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+			measured.CountLimit = countLimit
+			measured.DiskBudgetBytes = diskBudgetBytes
+			measured.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
+			snap = measured
+			return nil
+		}
+
+		// Phase 3: other idle items (including landed-unproven) and ended pool-lane
+		// scratch, largest first, with LRU ordering for equal sizes while over bound.
+		collectedLanes := map[string]bool{}
+		freedByLane := map[string]int64{}
+		nextCandidate := 0
+		sweep := func() bool {
+			passCollected := false
+			for nextCandidate < len(lruCands) {
+				if diskBudgetBytes <= 0 || snap.TotalBytes <= diskBudgetBytes {
+					break
+				}
+				c := lruCands[nextCandidate]
+				nextCandidate++
+				if c.poolSub != "" && collectedLanes[c.laneID] {
+					continue
+				}
+				c.waitReason = "lru-bound"
+				if !l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+					continue
+				}
+				passCollected = true
 				collectedAny = true
 				if c.hasWorktree {
 					snap.OnDisk--
 					snap.Idle--
 				}
-				snap.TotalBytes -= c.bytes
+				freed := c.bytes
+				if c.poolSub == "" {
+					collectedLanes[c.laneID] = true
+					freed -= freedByLane[c.laneID]
+					if freed < 0 {
+						freed = 0
+					}
+				} else {
+					freedByLane[c.laneID] += freed
+				}
+				snap.TotalBytes -= freed
 			}
+			return passCollected
 		}
 
-		// Re-measure after collections so returned snapshot is exact.
-		if collectedAny {
-			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
-			snap, err = worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
-			if err != nil {
+		phase3Started := diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes
+		sweep()
+		if phase3Started {
+			if err := remeasure(); err != nil {
 				return worktreebudget.Snapshot{}, err
 			}
-			snap.CountLimit = countLimit
-			snap.DiskBudgetBytes = diskBudgetBytes
-			snap.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
+			if snap.TotalBytes > diskBudgetBytes && nextCandidate < len(lruCands) {
+				sweep()
+				if err := remeasure(); err != nil {
+					return worktreebudget.Snapshot{}, err
+				}
+			}
+		} else if collectedAny {
+			if err := remeasure(); err != nil {
+				return worktreebudget.Snapshot{}, err
+			}
 		}
 	}
 
@@ -1194,6 +1323,17 @@ func (l *Loop) collectOnePoolRunScratchWithChecker(ctx context.Context, c idleWo
 	}
 	if hasLiveProcess(runScratchPath) {
 		return false
+	}
+	if !drainmodel.IsPoolLaneName(c.laneID) {
+		unlockStage, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(c.laneID))
+		if lockErr != nil {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, lockErr)
+			return false
+		}
+		if !acquired {
+			return false
+		}
+		defer unlockStage()
 	}
 	if c.latestRunID != "" {
 		if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: c.itemID, RunID: c.latestRunID, LaneID: c.laneID}); err != nil {

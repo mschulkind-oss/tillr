@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -129,9 +130,17 @@ func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	}
 
 	// Now tighten disk budget so the oldest and middle are collected by the disk bound.
+	oldBytes := snap.Items["item-1-oldest"].TotalBytes
+	newBytes := snap.Items["item-3-newest"].TotalBytes
+	if newBytes > oldBytes {
+		writeCollectFile(t, filepath.Join(scOldest, "size-pad.bin"), strings.Repeat("p", int(newBytes-oldBytes)))
+		oldBytes = newBytes
+	} else if oldBytes > newBytes {
+		writeCollectFile(t, filepath.Join(f.laneRoot, "item-3-newest", "scratch", "run-3", "size-pad.bin"), strings.Repeat("p", int(oldBytes-newBytes)))
+	}
 	writeCollectFile(t, filepath.Join(f.laneRoot, "item-2-middle", "scratch", "run-2", "big.bin"), strings.Repeat("x", 64*1024))
 	l.cfg.WorktreeCountOverride = 10
-	l.cfg.WorktreeDiskBudgetOverride = 32 * 1024 // 32 KiB
+	l.cfg.WorktreeDiskBudgetOverride = oldBytes + 1
 
 	snap, err = l.collectIdleWorktrees(ctx)
 	if err != nil {
@@ -141,7 +150,7 @@ func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 		t.Fatalf("expected middle worktree to be collected on disk bound, stat err=%v", err)
 	}
 	if _, err := os.Stat(wtOldest); !os.IsNotExist(err) {
-		t.Fatalf("expected oldest worktree to be collected on disk bound, stat err=%v", err)
+		t.Fatalf("expected oldest equal-sized worktree to be collected on disk bound, stat err=%v", err)
 	}
 	if _, err := os.Stat(scOldest); !os.IsNotExist(err) {
 		t.Fatalf("expected oldest scratch to be collected, stat err=%v", err)
@@ -154,6 +163,133 @@ func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	}
 	if snap.OnDisk != 1 {
 		t.Fatalf("snap.OnDisk after disk bound = %d, want 1", snap.OnDisk)
+	}
+}
+
+func TestWorktreeCollectEvictsLargestSettledScratchFirst(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
+
+	_, bigWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-large-idle", "run-large")
+	writeCollectFile(t, filepath.Join(bigWorktree, "large.bin"), strings.Repeat("l", 1*1024*1024))
+
+	parentDir, _, _, _, _ := stageFixtureItemDir(t, f, "item-split-parent", "run-split-settled")
+	settledLane := "lane_closing-item-split-parent-1"
+	settledDir := filepath.Join(f.laneRoot, settledLane)
+	if err := os.Rename(parentDir, settledDir); err != nil {
+		t.Fatal(err)
+	}
+	settledScratch := filepath.Join(settledDir, "scratch", "run-split-settled")
+	writeCollectFile(t, filepath.Join(settledScratch, "largest.bin"), strings.Repeat("s", 2*1024*1024))
+
+	var tinyScratch []string
+	for i := 0; i < 5; i++ {
+		runID := fmt.Sprintf("run-ended-tiny-%d", i)
+		p := filepath.Join(f.laneRoot, "lane-1", "scratch", runID)
+		writeCollectFile(t, filepath.Join(p, "tiny.bin"), strings.Repeat("t", 64*1024))
+		tinyScratch = append(tinyScratch, p)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,'item-large-idle','lane-1','fixture',?,?,?,?)`, runID, run.StateExited, 1, int64(i+2), i+2)
+			return err
+		})
+	}
+
+	initial, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (measure): %v", err)
+	}
+	l.cfg.WorktreeDiskBudgetOverride = initial.TotalBytes - 1536*1024
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (overshoot): %v", err)
+	}
+	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
+		t.Fatalf("single pass left %d bytes over budget %d", snap.TotalBytes, l.cfg.WorktreeDiskBudgetOverride)
+	}
+	if _, err := os.Stat(settledScratch); !os.IsNotExist(err) {
+		t.Fatalf("expected largest settled split-closing scratch to be evicted, stat err=%v", err)
+	}
+	if _, err := os.Stat(bigWorktree); err != nil {
+		t.Fatalf("expected smaller idle item worktree to remain after largest eviction: %v", err)
+	}
+	for _, p := range tinyScratch {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected older tiny scratch %s to remain: %v", p, err)
+		}
+	}
+}
+
+func TestWorktreeCollectDoesNotDoubleCountLaneScratch(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
+
+	_, worktree, _, _, _ := stageFixtureItemDir(t, f, "item-overlap", "run-new")
+	oldScratch := filepath.Join(f.laneRoot, "item-overlap", "scratch", "run-old")
+	writeCollectFile(t, filepath.Join(oldScratch, "old.bin"), strings.Repeat("o", 512*1024))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES('run-old','item-overlap','item-overlap','fixture',?,?,?,?)`, run.StateExited, 1, 2, 0)
+		return err
+	})
+
+	initial, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (measure): %v", err)
+	}
+	l.cfg.WorktreeDiskBudgetOverride = initial.TotalBytes - 256*1024
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (overshoot): %v", err)
+	}
+	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
+		t.Fatalf("overlapping lane and scratch accounting left overshoot: %d > %d", snap.TotalBytes, l.cfg.WorktreeDiskBudgetOverride)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("expected whole idle lane collection, stat err=%v", err)
+	}
+}
+
+func TestWorktreeCollectProtectsPreservedLockedAndActiveSplitClosing(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	_, preservedWorktree, preservedScratch, _, _ := stageFixtureItemDir(t, f, "item-preserved", "run-preserved")
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-preserved", RunID: "run-preserved", LaneID: "item-preserved"}, ReasonPreserveFailed, "keep for inspection"); err != nil {
+		t.Fatal(err)
+	}
+	_, lockedWorktree, lockedScratch, _, _ := stageFixtureItemDir(t, f, "item-locked", "run-locked")
+	unlock, acquired, err := stagelaunch.AcquireStageLock(l.lanePath("item-locked"))
+	if err != nil || !acquired {
+		t.Fatalf("AcquireStageLock: acquired=%v err=%v", acquired, err)
+	}
+	defer unlock()
+
+	activeSplitLane := "lane_run-split-active"
+	activeSplitDir := filepath.Join(f.laneRoot, activeSplitLane)
+	activeSplitScratch := filepath.Join(activeSplitDir, "scratch", "run-split-active")
+	writeCollectFile(t, filepath.Join(activeSplitScratch, "active.bin"), strings.Repeat("a", 4096))
+	l.mu.Lock()
+	l.splitClosing.active = map[string]bool{"run-split-active": true}
+	l.mu.Unlock()
+
+	_, eligibleWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-eligible", "run-eligible")
+	writeCollectFile(t, filepath.Join(eligibleWorktree, "eligible.bin"), strings.Repeat("e", 8192))
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	for _, p := range []string{preservedWorktree, preservedScratch, lockedWorktree, lockedScratch, activeSplitDir, activeSplitScratch} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("protected path %s was removed: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(eligibleWorktree); !os.IsNotExist(err) {
+		t.Fatalf("eligible idle worktree should be evicted around protected lanes, stat err=%v", err)
 	}
 }
 
