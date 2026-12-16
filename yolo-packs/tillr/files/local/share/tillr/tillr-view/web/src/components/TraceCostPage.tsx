@@ -1,0 +1,242 @@
+import { useEffect, useMemo, useState } from "react";
+import { navigate } from "../models/route";
+import {
+  useTraceItemQuery,
+  useTraceItemsQuery,
+  useTraceRunQuery,
+} from "../models/queries";
+import {
+  formatEstUSD,
+  type TraceSortKey,
+  type TraceSpan,
+} from "../models/traceTypes";
+import { TraceContextManifest } from "./TraceContextManifest";
+import { TraceCostCharts } from "./TraceCostCharts";
+import { TraceExecutionDag } from "./TraceExecutionDag";
+import { TraceItemPicker } from "./TraceItemPicker";
+import { TraceSpendStrip } from "./TraceSpendStrip";
+import { TraceSplitBanner } from "./TraceSplitBanner";
+import { TraceTranscriptPanel } from "./TraceTranscriptPanel";
+import { TraceWaterfall } from "./TraceWaterfall";
+
+export interface TraceCostPageProps {
+  itemId?: string;
+  live: boolean;
+  paused: boolean;
+}
+
+export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
+  const [sort, setSort] = useState<TraceSortKey>("cost");
+  const [query, setQuery] = useState("");
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedTurnIndex, setSelectedTurnIndex] = useState<number | null>(null);
+  const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+  const [selectedToolCallId, setSelectedToolCallId] = useState<string | null>(null);
+
+  const itemsQuery = useTraceItemsQuery(sort, query, live, paused, true);
+  const items = itemsQuery.data?.data.items ?? [];
+  const totalCount = itemsQuery.data?.data.total_count ?? 0;
+
+  const activeItemId = itemId || items[0]?.item_id || null;
+
+  const itemQuery = useTraceItemQuery(activeItemId, live, paused);
+  const detail = itemQuery.data?.data;
+
+  // Auto-select the highest-cost DAG node with a run_id when the item changes.
+  const defaultRunId = useMemo(() => {
+    const nodes = detail?.dag.nodes ?? [];
+    const withRun = nodes.filter((n) => Boolean(n.run_id));
+    if (withRun.length === 0) return null;
+    const sorted = [...withRun].sort((a, b) => b.est_cost_usd - a.est_cost_usd || b.wall_ms - a.wall_ms);
+    return sorted[0].run_id;
+  }, [detail]);
+
+  useEffect(() => {
+    setSelectedRunId(defaultRunId);
+    setSelectedTurnIndex(null);
+    setSelectedSpanId(null);
+    setSelectedToolCallId(null);
+  }, [activeItemId, defaultRunId]);
+
+  const effectiveRunId = selectedRunId ?? defaultRunId;
+  const runQuery = useTraceRunQuery(effectiveRunId, live, paused);
+  const runDetail = runQuery.data?.data;
+
+  const handleSelectItem = (nextId: string) => {
+    navigate(`/trace/${encodeURIComponent(nextId)}`);
+  };
+
+  const handleSelectRun = (runId: string) => {
+    setSelectedRunId(runId);
+    setSelectedTurnIndex(null);
+    setSelectedSpanId(null);
+    setSelectedToolCallId(null);
+  };
+
+  const handleSelectSpan = (span: TraceSpan) => {
+    setSelectedSpanId(span.id);
+    setSelectedTurnIndex(span.turn_index);
+    if (span.kind === "tool_call" && span.id.startsWith("tool-")) {
+      setSelectedToolCallId(span.id.slice("tool-".length));
+    } else {
+      setSelectedToolCallId(null);
+    }
+  };
+
+  const handleJumpToTurn = (turnIndex: number) => {
+    setSelectedTurnIndex(turnIndex);
+    setSelectedSpanId(`turn-${turnIndex}`);
+    setSelectedToolCallId(null);
+  };
+
+  return (
+    <main className="trace-page">
+      <TraceItemPicker
+        items={items}
+        totalCount={totalCount}
+        selectedItemId={activeItemId}
+        sort={sort}
+        query={query}
+        loading={itemsQuery.isPending}
+        error={itemsQuery.error}
+        onSelect={handleSelectItem}
+        onSortChange={setSort}
+        onQueryChange={setQuery}
+      />
+
+      <div className="trace-workspace">
+        {!activeItemId ? (
+          <section className="trace-panel">
+            <h1>Trace &amp; Cost</h1>
+            <p className="trace-empty">
+              {itemsQuery.isPending
+                ? "Loading items with recorded runs…"
+                : "No items with runs are recorded in this store yet."}
+            </p>
+          </section>
+        ) : itemQuery.error ? (
+          <section className="trace-panel">
+            <h1>Trace &amp; Cost</h1>
+            <p role="alert" className="trace-empty">
+              Could not load item {activeItemId}: {itemQuery.error.message}
+            </p>
+          </section>
+        ) : !detail ? (
+          <section className="trace-panel">
+            <h1>{activeItemId}</h1>
+            <p className="trace-empty">Loading item trace and spend breakdown…</p>
+          </section>
+        ) : (
+          <>
+            <TraceSpendStrip
+              item={detail.item}
+              models={detail.model_summary}
+              seats={detail.seat_summary}
+            />
+
+            <TraceSplitBanner
+              splitInfo={detail.split_info}
+              onSelectItem={handleSelectItem}
+            />
+
+            <TraceExecutionDag
+              dag={detail.dag}
+              selectedRunId={effectiveRunId}
+              onSelectRun={handleSelectRun}
+            />
+
+            {effectiveRunId ? (
+              <div className="trace-drilldown">
+                <div className="trace-drilldown__bar">
+                  <div className="trace-drilldown__run-id">
+                    <strong>Run drill-down:</strong>{" "}
+                    <a className="trace-mono" href={`/run/${encodeURIComponent(effectiveRunId)}`}>
+                      {effectiveRunId}
+                    </a>
+                    {runDetail ? (
+                      <>
+                        <span className="trace-badge" data-tone="neutral">{runDetail.stage}</span>
+                        {runDetail.model ? (
+                          <span
+                            className="trace-badge"
+                            data-tone={runDetail.expensive ? "expensive" : "cheap"}
+                          >
+                            {runDetail.model}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                  {detail.dag.nodes.filter((n) => Boolean(n.run_id)).length > 1 ? (
+                    <label className="trace-drilldown__select">
+                      <span>Node:</span>
+                      <select
+                        value={effectiveRunId}
+                        onChange={(e) => handleSelectRun(e.target.value)}
+                      >
+                        {detail.dag.nodes
+                          .filter((n) => Boolean(n.run_id))
+                          .map((n) => (
+                            <option key={n.id} value={n.run_id}>
+                              a{n.attempt} · {n.stage} ({n.model || n.backend}) · {formatEstUSD(n.est_cost_usd)} est.
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  ) : null}
+                </div>
+
+                {runQuery.error ? (
+                  <section className="trace-panel">
+                    <p role="alert" className="trace-empty">
+                      Could not load run trace: {runQuery.error.message}
+                    </p>
+                  </section>
+                ) : !runDetail ? (
+                  <section className="trace-panel">
+                    <p className="trace-empty">Parsing run log and turn waterfall…</p>
+                  </section>
+                ) : (
+                  <>
+                    {runDetail.log_status !== "present" ? (
+                      <div className="trace-log-notice" role="status">
+                        <strong>Log {runDetail.log_status}:</strong>{" "}
+                        {runDetail.log_note || "Detailed turn/tool spans are unavailable for this run."}
+                      </div>
+                    ) : null}
+
+                    <TraceWaterfall
+                      timeBreakdown={runDetail.time_breakdown}
+                      spans={runDetail.spans}
+                      selectedSpanId={selectedSpanId}
+                      selectedTurnIndex={selectedTurnIndex}
+                      onSelectSpan={handleSelectSpan}
+                    />
+
+                    <TraceCostCharts
+                      series={runDetail.series}
+                      selectedTurnIndex={selectedTurnIndex}
+                      onSelectTurn={handleJumpToTurn}
+                    />
+
+                    <TraceContextManifest
+                      reads={runDetail.context_reads}
+                      onJumpToTurn={handleJumpToTurn}
+                    />
+
+                    <TraceTranscriptPanel
+                      turns={runDetail.turns}
+                      selectedTurnIndex={selectedTurnIndex}
+                      selectedToolCallId={selectedToolCallId}
+                      onSelectTurn={handleJumpToTurn}
+                    />
+                  </>
+                )}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

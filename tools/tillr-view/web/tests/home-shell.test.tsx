@@ -56,11 +56,12 @@ test("Home shell reads snapshot, passes and control-room; nav and pause are real
   }
   expect((window.location.pathname + window.location.search)).toBe("/");
   const primaryLinks = screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a");
-  expect(primaryLinks).toHaveLength(3);
+  expect(primaryLinks).toHaveLength(4);
   expect([...primaryLinks].map(a => [a.textContent, a.getAttribute("href")])).toEqual([
     ["Pulse", "/"],
     ["Queue", "/queue"],
     ["Trunk", "/trunk"],
+    ["Trace & Cost", "/trace"],
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Internals ▾" }));
   expect(screen.getByRole("menuitem", { name: "Alerts" }).getAttribute("href")).toBe("/internals/alerts");

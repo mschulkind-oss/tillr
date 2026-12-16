@@ -303,3 +303,36 @@ export function fetchAudits(filter: AuditFilterParams = {}, signal?: AbortSignal
   const query = params.toString();
   return read<AuditLoopsData>(query ? `/api/v1/audits?${query}` : "/api/v1/audits", signal);
 }
+
+export function fetchTraceItems(
+  sort: import("./traceTypes").TraceSortKey = "cost",
+  q = "",
+  signal?: AbortSignal,
+): Promise<ApiEnvelope<import("./traceTypes").TraceItemsData>> {
+  const params = new URLSearchParams();
+  if (sort) params.set("sort", sort);
+  if (q.trim()) params.set("q", q.trim());
+  const query = params.toString();
+  return read<import("./traceTypes").TraceItemsData>(
+    query ? `/api/v1/trace/items?${query}` : "/api/v1/trace/items",
+    signal,
+  );
+}
+
+export const fetchTraceItem = (
+  itemId: string,
+  signal?: AbortSignal,
+): Promise<ApiEnvelope<import("./traceTypes").TraceItemDetailData>> =>
+  read<import("./traceTypes").TraceItemDetailData>(
+    `/api/v1/trace/items/${encodeURIComponent(itemId)}`,
+    signal,
+  );
+
+export const fetchTraceRun = (
+  runId: string,
+  signal?: AbortSignal,
+): Promise<ApiEnvelope<import("./traceTypes").TraceRunDetailData>> =>
+  read<import("./traceTypes").TraceRunDetailData>(
+    `/api/v1/trace/runs/${encodeURIComponent(runId)}`,
+    signal,
+  );

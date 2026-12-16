@@ -1,0 +1,321 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { TraceCostPage } from "../src/components/TraceCostPage";
+import type {
+  TraceItemDetailData,
+  TraceItemsData,
+  TraceRunDetailData,
+} from "../src/models/traceTypes";
+import { envelope } from "./fixtures";
+
+// Minimal ResizeObserver polyfill for ReactFlow & Recharts in jsdom.
+class MockResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", MockResizeObserver);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+const sampleItems: TraceItemsData = {
+  total_count: 2,
+  items: [
+    {
+      item_id: "item-expensive",
+      title: "Expensive neon build",
+      state: "working",
+      run_count: 2,
+      turns: 4,
+      wall_ms: 45000,
+      input_tokens: 500000,
+      output_tokens: 80000,
+      cache_read: 1500000,
+      cache_write: 0,
+      total_tokens: 2080000,
+      cache_hit_rate: 75,
+      est_cost_usd: 12.45,
+      expensive_cost_usd: 12.15,
+      expensive_cost_share: 97.6,
+      models: [
+        {
+          model: "gemini-4-neon",
+          expensive: true,
+          input_tokens: 450000,
+          output_tokens: 75000,
+          cache_read: 1400000,
+          cache_write: 0,
+          total_tokens: 1925000,
+          est_cost_usd: 12.15,
+          cost_share: 97.6,
+          turns: 3,
+          runs: 1,
+        },
+      ],
+      last_run_at_ms: 20000,
+      updated_at_ms: 20000,
+      is_split_parent: true,
+      is_split_child: false,
+      split_child_count: 1,
+      blocked_by_count: 1,
+      blocks_count: 0,
+    },
+    {
+      item_id: "item-cheap",
+      title: "Cheap flash build",
+      state: "landed",
+      run_count: 1,
+      turns: 2,
+      wall_ms: 12000,
+      input_tokens: 100000,
+      output_tokens: 10000,
+      cache_read: 300000,
+      cache_write: 0,
+      total_tokens: 410000,
+      cache_hit_rate: 75,
+      est_cost_usd: 0.04,
+      expensive_cost_usd: 0,
+      expensive_cost_share: 0,
+      models: [],
+      last_run_at_ms: 10000,
+      updated_at_ms: 10000,
+      is_split_parent: false,
+      is_split_child: false,
+      split_child_count: 0,
+      blocked_by_count: 0,
+      blocks_count: 0,
+    },
+  ],
+};
+
+const sampleDetail: TraceItemDetailData = {
+  item: sampleItems.items[0],
+  split_info: {
+    is_parent: true,
+    is_child: false,
+    children: [
+      { item_id: "item-part-a", title: "Part A", state: "queued", label: "part-a" },
+    ],
+    blocked_by: [
+      { item_id: "item-cheap", title: "Cheap flash build", state: "landed", kind: "blocked_by" },
+    ],
+    blocks: [],
+    note: "Multi-item split-graph view is not yet built in v1; click any linked item to inspect its trace and cost individually.",
+  },
+  model_summary: sampleItems.items[0].models,
+  seat_summary: [
+    { seat: "judge", runs: 1, turns: 3, wall_ms: 35000, total_tokens: 1925000, est_cost_usd: 12.15, cost_share: 97.6 },
+    { seat: "build", runs: 1, turns: 1, wall_ms: 10000, total_tokens: 155000, est_cost_usd: 0.30, cost_share: 2.4 },
+  ],
+  dag: {
+    nodes: [
+      {
+        id: "run-build-1",
+        run_id: "run-build-1",
+        attempt: 1,
+        stage: "work",
+        kind: "agent",
+        seat: "build",
+        backend: "pi",
+        model: "claude-haiku-5.5",
+        expensive: false,
+        status: "exited",
+        started_at_ms: 1000,
+        finished_at_ms: 11000,
+        wall_ms: 10000,
+        turns: 1,
+        input_tokens: 50000,
+        output_tokens: 5000,
+        cache_read: 100000,
+        cache_write: 0,
+        total_tokens: 155000,
+        est_cost_usd: 0.30,
+        cost_share: 2.4,
+        models: [],
+        log_present: true,
+      },
+      {
+        id: "run-judge-1",
+        run_id: "run-judge-1",
+        attempt: 1,
+        stage: "judge",
+        kind: "agent",
+        seat: "judge",
+        backend: "pi",
+        model: "gemini-4-neon",
+        expensive: true,
+        status: "exited",
+        started_at_ms: 12000,
+        finished_at_ms: 47000,
+        wall_ms: 35000,
+        turns: 3,
+        input_tokens: 450000,
+        output_tokens: 75000,
+        cache_read: 1400000,
+        cache_write: 0,
+        total_tokens: 1925000,
+        est_cost_usd: 12.15,
+        cost_share: 97.6,
+        models: [],
+        log_present: true,
+      },
+    ],
+    edges: [{ id: "e-1", source: "run-build-1", target: "run-judge-1", kind: "stage" }],
+  },
+};
+
+const sampleRun: TraceRunDetailData = {
+  run_id: "run-judge-1",
+  item_id: "item-expensive",
+  stage: "judge",
+  seat: "judge",
+  backend: "pi",
+  model: "gemini-4-neon",
+  expensive: true,
+  status: "exited",
+  started_at_ms: 12000,
+  finished_at_ms: 47000,
+  log_status: "present",
+  time_breakdown: {
+    total_wall_ms: 35000,
+    model_think_ms: 25000,
+    tool_wait_ms: 8000,
+    overhead_ms: 2000,
+  },
+  spans: [
+    {
+      id: "turn-1",
+      turn_index: 1,
+      kind: "llm_turn",
+      name: "Turn 1",
+      label: "Turn 1 · gemini-4-neon",
+      model: "gemini-4-neon",
+      expensive: true,
+      started_at_ms: 12000,
+      finished_at_ms: 22000,
+      duration_ms: 10000,
+      offset_ms: 0,
+      is_slowest: true,
+      est_cost_usd: 4.5,
+      input_tokens: 150000,
+      output_tokens: 25000,
+      cache_read: 400000,
+    },
+    {
+      id: "tool-tc-1",
+      parent_id: "turn-1",
+      turn_index: 1,
+      kind: "tool_call",
+      name: "read",
+      label: "read: tools/tillr-view/serve.go",
+      started_at_ms: 22000,
+      finished_at_ms: 30000,
+      duration_ms: 8000,
+      offset_ms: 10000,
+      is_slowest: true,
+      args_preview: '{"path":"tools/tillr-view/serve.go"}',
+    },
+  ],
+  context_reads: [
+    {
+      path: "tools/tillr-view/serve.go",
+      read_count: 3,
+      lines_read: 600,
+      bytes_read: 24576,
+      file_size_bytes: 12288,
+      pct_of_file: 200,
+      file_exists: true,
+      tools: ["read"],
+      turn_indices: [1, 2],
+    },
+  ],
+  series: [
+    {
+      turn_index: 1,
+      model: "gemini-4-neon",
+      expensive: true,
+      cache_read: 400000,
+      fresh_input: 150000,
+      output: 25000,
+      cache_write: 0,
+      total_tokens: 575000,
+      turn_cost_usd: 4.5,
+      cumulative_cost_usd: 4.5,
+      duration_ms: 10000,
+    },
+  ],
+  turns: [
+    {
+      turn_index: 1,
+      model: "gemini-4-neon",
+      expensive: true,
+      started_at_ms: 12000,
+      finished_at_ms: 22000,
+      duration_ms: 10000,
+      est_cost_usd: 4.5,
+      input_tokens: 150000,
+      output_tokens: 25000,
+      cache_read: 400000,
+      cache_write: 0,
+      thinking: "checking serve.go routes",
+      text: "Inspecting serve.go now.",
+      tool_calls: [
+        {
+          id: "tc-1",
+          name: "read",
+          arguments: '{"path":"tools/tillr-view/serve.go"}',
+          result: "package main\n// serve.go body",
+          result_bytes: 29,
+          duration_ms: 8000,
+        },
+      ],
+    },
+  ],
+};
+
+test("TraceCostPage renders spend strip, split banner, waterfall, context manifest, and transcript", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/v1/trace/items") {
+      return new Response(JSON.stringify(envelope(sampleItems)));
+    }
+    if (url.pathname === "/api/v1/trace/items/item-expensive") {
+      return new Response(JSON.stringify(envelope(sampleDetail)));
+    }
+    if (url.pathname === "/api/v1/trace/runs/run-judge-1") {
+      return new Response(JSON.stringify(envelope(sampleRun)));
+    }
+    throw new Error(`Unexpected fetch: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <TraceCostPage live={false} paused={false} />
+    </QueryClientProvider>,
+  );
+
+  // Spend strip & split banner
+  await screen.findByRole("heading", { name: "Expensive neon build", level: 1 });
+  expect(screen.getByText(/Multi-item split-graph view is not yet built in v1/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /item-part-a/ })).toBeTruthy();
+
+  // Waterfall, context manifest, and transcript
+  await screen.findByText("tools/tillr-view/serve.go");
+  expect(screen.getByText("3x")).toBeTruthy();
+  expect(screen.getByText("200%")).toBeTruthy();
+  expect(screen.getByText("Inspecting serve.go now.")).toBeTruthy();
+
+  // Clicking a waterfall bar focuses its tool call in transcript
+  fireEvent.click(screen.getByRole("button", { name: /read: tools\/tillr-view\/serve\.go/ }));
+  expect(screen.getByText(/serve\.go body/)).toBeTruthy();
+});

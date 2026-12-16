@@ -11,6 +11,7 @@ const PRIMARY_NAV: ReadonlyArray<readonly [string, string]> = [
   ["Pulse", "/"],
   ["Queue", "/queue"],
   ["Trunk", "/trunk"],
+  ["Trace & Cost", "/trace"],
 ];
 
 const INTERNALS_NAV: ReadonlyArray<readonly [string, string]> = [
@@ -27,6 +28,7 @@ function isPrimaryActive(url: string, path: string): boolean {
   if (url === "/") return path === "/";
   if (url === "/queue") return path === "/queue" || path === "/items" || path === "/questions";
   if (url === "/trunk") return path === "/trunk" || path.startsWith("/landing/");
+  if (url === "/trace") return path === "/trace" || path.startsWith("/trace/");
   return path === url;
 }
 

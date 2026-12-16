@@ -11,10 +11,13 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
     "@tanstack/react-query": "^5.62.0",
+    "@xyflow/react": "^13.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@testing-library/react": "^16.1.0",

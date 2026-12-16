@@ -21,6 +21,7 @@ import { RenderTimer, usePagePerf } from "./models/perfHooks";
 import { navigate, useLinkInterception, useScreenRoute } from "./models/route";
 
 const DependencyGraph = lazy(() => import("./components/DependencyGraph").then(module => ({ default: module.DependencyGraph })));
+const TraceCostPage = lazy(() => import("./components/TraceCostPage").then(module => ({ default: module.TraceCostPage })));
 
 /** Replace old inspection links, preserving their artifact/tab selection. The older
  * query-only item spelling is also accepted; it never opens a second board layout. */
@@ -39,6 +40,7 @@ export function App() {
   const auditsOpen = path === "/audits";
   const designsOpen = path === "/designs" || path.startsWith("/design/") || path === "/internals/designs" || path.startsWith("/internals/design/");
   const runsOpen = path === "/runs";
+  const traceOpen = path === "/trace" || path.startsWith("/trace/");
   const adminOpen = path === "/admin" || path.startsWith("/admin/") || path === "/internals/admin" || path.startsWith("/internals/admin/");
   const itemOpen = path.startsWith("/item/"), runOpen = path.startsWith("/run/");
   const kind = path.split("/")[1]; let id = path.split("/").slice(2).join("/");
@@ -89,6 +91,7 @@ export function App() {
   else if (kind === "lane" && id) screen = <LanePage key={id} id={id} lanes={lanes.data?.data} error={lanes.error} live={live} paused={paused} configured={snapshot.data?.data.drain_summary.session?.lanes} />;
   else if (adminOpen) screen = <AdminPage route={route} />;
   else if (runsOpen) screen = <RunsPage lanes={lanes.data?.data} lanesError={lanes.error} configured={snapshot.data?.data.drain_summary.session?.lanes} items={snapshot.data?.data.items} />;
+  else if (traceOpen) screen = <Suspense fallback={<main className="home"><h1>Trace &amp; Cost</h1><p>Loading trace workspace…</p></main>}><TraceCostPage itemId={path.startsWith("/trace/") ? id : undefined} live={live} paused={paused} /></Suspense>;
   else if (designsOpen) screen = <DesignsPage data={designs.data?.data} error={designs.error} pending={designs.isPending} onRetry={() => void designs.refetch()} path={designPath} />;
   else if (queueOpen) screen = <ItemsView vantageBaseUrl={vantageBaseUrl} onQuestionsChanged={() => void waiting.refetch()} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} snapshot={snapshot.data?.data} error={waiting.error ?? snapshot.error} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onMoved={() => Promise.all([waiting.refetch(), snapshot.refetch()])} milestoneBurndown={controlRoom.data?.data.milestone_burndown} parallelHeatmap={controlRoom.data?.data.parallel_heatmap} queueFront={controlRoom.data?.data.queue_front} landedVelocity={controlRoom.data?.data.landed_velocity} landings={landings.data?.data.rows} />;
   else if (graphOpen) screen = <Suspense fallback={<main className="entity-page"><h1>Dependency graph</h1><p>Loading graph…</p></main>}><DependencyGraph items={snapshot.data?.data.items} waiting={waiting.data?.data} selected={params.get("item") ?? undefined} error={waiting.error} /></Suspense>;

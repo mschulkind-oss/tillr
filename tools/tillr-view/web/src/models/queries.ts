@@ -8,6 +8,9 @@ import {
   fetchAlert,
   fetchAlerts,
   fetchAudits,
+  fetchTraceItem,
+  fetchTraceItems,
+  fetchTraceRun,
   fetchItem,
   fetchDesigns,
   fetchItemDetail,
@@ -376,6 +379,48 @@ export const useAuditsQuery = (
     live,
     paused,
     true,
+  );
+
+export const useTraceItemsQuery = (
+  sort: import("./traceTypes").TraceSortKey,
+  q: string,
+  live: boolean,
+  paused = false,
+  enabled = true,
+) =>
+  useRead<import("./traceTypes").TraceItemsData>(
+    ["trace-items", sort, q],
+    (signal) => fetchTraceItems(sort, q, signal),
+    enabled,
+    live,
+    paused,
+    true,
+  );
+
+export const useTraceItemQuery = (
+  itemId: string | null,
+  live: boolean,
+  paused = false,
+) =>
+  useRead<import("./traceTypes").TraceItemDetailData>(
+    ["trace-item", itemId ?? ""],
+    (signal) => fetchTraceItem(itemId as string, signal),
+    Boolean(itemId),
+    live,
+    paused,
+  );
+
+export const useTraceRunQuery = (
+  runId: string | null,
+  live: boolean,
+  paused = false,
+) =>
+  useRead<import("./traceTypes").TraceRunDetailData>(
+    ["trace-run", runId ?? ""],
+    (signal) => fetchTraceRun(runId as string, signal),
+    Boolean(runId),
+    live,
+    paused,
   );
 
 /** `[Refresh Snapshot]`: re-read every cached entry from the server. v1 refreshes by

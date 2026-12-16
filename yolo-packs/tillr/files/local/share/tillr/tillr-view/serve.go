@@ -493,6 +493,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/transcript", s.getPost(s.transcriptRead, s.transcriptPost))
 	mux.HandleFunc("GET /api/v1/runs/{id}/transcript/{seq}", s.getPost(s.transcriptEntryRead, s.transcriptEntryPost))
 	mux.HandleFunc("GET /api/v1/runs/{id}/artifacts/{kind}", s.getPost(s.artifactRead, s.artifactPost))
+	// Trace & Cost: standalone item/run cost attribution, execution DAG, and turn/tool waterfall.
+	mux.HandleFunc("GET /api/v1/trace/items", s.get(s.traceItemsPayload))
+	mux.HandleFunc("GET /api/v1/trace/items/{id}", s.get(s.traceItemPayload))
+	mux.HandleFunc("GET /api/v1/trace/runs/{runId}", s.getPost(s.traceRunRead, s.traceRunPost))
 	// The admin browser: a read-only, schema-validated view of the store's own tables
 	// (admin.go). It takes no SQL from the client.
 	mux.HandleFunc("GET /api/v1/admin/tables", s.get(s.adminTablesPayload))
