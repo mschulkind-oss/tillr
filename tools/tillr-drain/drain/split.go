@@ -1705,6 +1705,9 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 	if p.Tick.DisableFilingRead || !p.Lands() || row.State != readyState || depBlocked {
 		return false
 	}
+	if p.Definition != nil && p.Definition.Name == "git-lean" {
+		return false
+	}
 	if IsGeneratedRepair(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {
 		return false
 	}

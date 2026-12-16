@@ -757,3 +757,16 @@ func TestGitLeanCharterRejectsBrokenCopies(t *testing.T) {
 		})
 	}
 }
+
+func TestGitLeanCharterFiledRequestSkipsFilingRead(t *testing.T) {
+	f, l, steps := gitLeanWorkThenJudgeFixture(t, false)
+	l.cfg.Policy.Seats["scout"] = "fixture"
+	id := fileFixtureRequestWith(t, f, "Improve error handling across the queue.\n", "build", "work-then-judge@v1", nil, false)
+	d := planFor(t, l, id)
+	if d.Action != ActionDispatch || d.Seat != "build" || d.FilingRead || d.Reason == ReasonFilingRead {
+		t.Fatalf("git-lean filed request must skip filing-read and dispatch build directly, got %+v", d)
+	}
+	if len(steps.runs) != 0 {
+		t.Fatalf("unexpected runs during planFor: %+v", steps.runs)
+	}
+}
