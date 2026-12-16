@@ -495,7 +495,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		if err != nil || bNew == "" {
 			bNew = newTip
 		}
-		snapCommit, _, err := repo.SnapshotWorktreeOnto(ctx, wtDir, info.BaseSHA, bNew, info.RunID, info.ItemID)
+		snapCommit, _, err := repo.SnapshotWorktreeOnto(ctx, wtDir, info.BaseSHA, bNew, info.RunID, info.ItemID, info.LaneID)
 		if err != nil {
 			return res, fmt.Errorf("snapshotting worktree for %s: %w", info.RunID, err)
 		}

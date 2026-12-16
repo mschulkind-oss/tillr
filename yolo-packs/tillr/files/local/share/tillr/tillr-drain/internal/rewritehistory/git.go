@@ -3,6 +3,7 @@ package rewritehistory
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -211,8 +212,9 @@ func (r Repo) HasDirtyWorktree(ctx context.Context, dir string) (bool, error) {
 
 // SnapshotWorktreeOnto captures any committed delta above baseOld and any uncommitted tracked
 // or untracked changes in dir, replays them onto baseNew using a temporary index, and
-// returns a commit parented on baseNew without mutating dir or any ref.
-func (r Repo) SnapshotWorktreeOnto(ctx context.Context, dir, baseOld, baseNew, runID, itemID string) (string, preserved.UntrackedInventory, error) {
+// returns a commit parented on baseNew without mutating dir or any ref. The returned commit's
+// message is the JSON preserved.PreservedWork record lanepool reads back from the ref.
+func (r Repo) SnapshotWorktreeOnto(ctx context.Context, dir, baseOld, baseNew, runID, itemID, laneID string) (string, preserved.UntrackedInventory, error) {
 	wt := Repo{Dir: dir}
 	var inv preserved.UntrackedInventory
 	head, err := wt.must(ctx, "rev-parse", "HEAD")
@@ -271,16 +273,22 @@ func (r Repo) SnapshotWorktreeOnto(ctx context.Context, dir, baseOld, baseNew, r
 	if head == baseOld && snapTreeOID == headTree {
 		return "", inv, nil
 	}
-	snapCommitRes, err := wt.git(ctx, nil, fmt.Sprintf("preserved snapshot for %s (%s)\n", runID, itemID), "commit-tree", snapTreeOID, "-p", head, "-F", "-")
+	mergeBase := baseOld
+	if mergeBase == "" || !r.Exists(ctx, mergeBase) {
+		mergeBase = head
+	}
+	// The snapshot's delta is everything the lane holds above the base it was cut from,
+	// committed or not, so it is measured from mergeBase rather than from HEAD.
+	filesSnap, err := r.numstat(ctx, mergeBase, snapTreeOID)
+	if err != nil {
+		return "", inv, err
+	}
+	snapCommitRes, err := wt.git(ctx, nil, preservedBody(r.Dir, dir, runID, itemID, laneID, "preserved snapshot", filesSnap, inv), "commit-tree", snapTreeOID, "-p", head, "-F", "-")
 	if err != nil {
 		return "", inv, err
 	}
 	snapCommit := strings.TrimSpace(snapCommitRes.out)
 
-	mergeBase := baseOld
-	if mergeBase == "" || !r.Exists(ctx, mergeBase) {
-		mergeBase = head
-	}
 	res, err := r.git(ctx, nil, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base="+mergeBase, baseNew, snapCommit)
 	if err != nil {
 		if res.code == 1 {
@@ -291,12 +299,67 @@ func (r Repo) SnapshotWorktreeOnto(ctx context.Context, dir, baseOld, baseNew, r
 		return "", inv, err
 	}
 	replayedTree := strings.TrimSpace(strings.Split(res.out, "\n")[0])
-	msg := fmt.Sprintf("preserved work for %s (%s) carried across trunk rewrite\n", runID, itemID)
+	files, err := r.numstat(ctx, baseNew, replayedTree)
+	if err != nil {
+		return "", inv, err
+	}
+	msg := preservedBody(r.Dir, dir, runID, itemID, laneID, "carried across trunk rewrite", files, inv)
 	created, err := r.git(ctx, nil, msg, "commit-tree", replayedTree, "-p", baseNew, "-F", "-")
 	if err != nil {
 		return "", inv, err
 	}
 	return strings.TrimSpace(created.out), inv, nil
+}
+
+// preservedBody renders the JSON preserved.PreservedWork commit message for a snapshot commit.
+// repo is the main repository that owns the ref and lane is the worktree the work came from.
+func preservedBody(repo, dir, runID, itemID, laneID, reason string, files []preserved.PreservedFile, inv preserved.UntrackedInventory) string {
+	if repo == "" {
+		repo = dir
+	}
+	if files == nil {
+		files = []preserved.PreservedFile{}
+	}
+	p := preserved.PreservedWork{
+		ItemID:     itemID,
+		RunID:      runID,
+		LaneID:     laneID,
+		Ref:        preserved.Prefix + runID,
+		Repository: repo,
+		Reason:     reason,
+		Summary:    fmt.Sprintf("%d files preserved from %s", len(files), reason),
+		Files:      files,
+
+		UntrackedFiles:   inv.Files,
+		UntrackedBytes:   inv.Bytes,
+		TopUntrackedDirs: inv.TopDirs,
+		SkippedSpecial:   inv.Skipped,
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		panic(err) // a PreservedWork of strings and slices always marshals
+	}
+	return string(b) + "\n"
+}
+
+// numstat lists the text-line difference between two trees as preserved files.
+func (r Repo) numstat(ctx context.Context, a, b string) ([]preserved.PreservedFile, error) {
+	res, err := r.git(ctx, nil, "", "diff", "--numstat", "-z", "--no-renames", a, b)
+	if err != nil {
+		return nil, err
+	}
+	files := []preserved.PreservedFile{}
+	for _, entry := range strings.Split(strings.TrimSuffix(res.out, "\x00"), "\x00") {
+		if entry == "" {
+			continue
+		}
+		parts := strings.SplitN(entry, "\t", 3)
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("invalid numstat entry %q", entry)
+		}
+		files = append(files, preserved.PreservedFile{Path: parts[2], Added: parts[0], Deleted: parts[1]})
+	}
+	return files, nil
 }
 
 // ResolveDir resolves a possibly relative path against base if not already absolute.
