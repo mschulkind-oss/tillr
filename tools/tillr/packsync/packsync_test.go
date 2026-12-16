@@ -74,6 +74,40 @@ func TestCaseLaunchers(t *testing.T) {
 	}
 }
 
+func TestCaseProgramDeclarations(t *testing.T) {
+	root := findRepoRoot()
+	var out bytes.Buffer
+	if err := CaseProgramDeclarations(root, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `ok   the pack declares all 13 programs`) {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
+	expected := map[string]string{"tillr-drain": "tillr-drain", "tillr-view": "tillr-view"}
+	const good = `{"contributes": [
+  // a comment line is ignored
+  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+]}`
+	if err := CheckProgramDeclarations([]byte(good), expected); err != nil {
+		t.Fatalf("well-formed declarations refused: %v", err)
+	}
+	cases := map[string]string{
+		"tillr-view without observatory tag": strings.Replace(good, "-tags observatory ", "", 1),
+		"launcher source still declared":     strings.Replace(good, `"from": "files/local/share/tillr", "build"`, `"from": "programs/tillr-drain", "build"`, 1),
+		"run names the directory":            strings.Replace(good, `"run": ".bin/tillr-drain"`, `"run": "tillr-drain"`, 1),
+		"program missing":                    strings.Replace(good, `{"kind": "program", "bin": "tillr-view"`, `{"kind": "files", "bin": "tillr-view"`, 1),
+	}
+	for name, manifest := range cases {
+		if err := CheckProgramDeclarations([]byte(manifest), expected); err == nil {
+			t.Errorf("%s: drifted manifest accepted", name)
+		}
+	}
+}
+
 func TestCaseTreeBytesModesAndCandidate(t *testing.T) {
 	repo := t.TempDir()
 	runGit := func(args ...string) {

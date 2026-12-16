@@ -1140,6 +1140,92 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 	return nil
 }
 
+// packProgramDeclaration is the subset of a pack.json `program` contribution that CaseProgramDeclarations checks.
+type packProgramDeclaration struct {
+	Kind  string `json:"kind"`
+	Bin   string `json:"bin"`
+	Via   string `json:"via"`
+	From  string `json:"from"`
+	Build string `json:"build"`
+	Run   string `json:"run"`
+}
+
+// ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
+func ExpectedProgramBuild(bin, module string) string {
+	if module == "tillr-view" {
+		return fmt.Sprintf("go -C %s build -tags observatory -o ../.bin/%s .", module, bin)
+	}
+	if module == packmirror.StatemapModule {
+		return fmt.Sprintf("go -C %s build -o ../.bin/%s ./cmd/%s", module, bin, module)
+	}
+	return fmt.Sprintf("go -C %s build -o ../.bin/%s .", module, bin)
+}
+
+// CheckProgramDeclarations checks the `program` contributions of the tillr pack's manifest text: one per
+// program, each built by yolo from the shipped tree with `via: "pack"`, and run from `.bin/`.
+func CheckProgramDeclarations(manifest []byte, expected map[string]string) error {
+	var lines []string
+	for _, line := range strings.Split(string(manifest), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	var doc struct {
+		Contributes []packProgramDeclaration `json:"contributes"`
+	}
+	if err := json.Unmarshal([]byte(strings.Join(lines, "\n")), &doc); err != nil {
+		return fmt.Errorf("pack.json does not parse: %w", err)
+	}
+	seen := make(map[string]bool, len(expected))
+	for _, c := range doc.Contributes {
+		if c.Kind != "program" {
+			continue
+		}
+		module, ok := expected[c.Bin]
+		if !ok {
+			return fmt.Errorf("pack.json declares program %q, which no tillr module builds", c.Bin)
+		}
+		if seen[c.Bin] {
+			return fmt.Errorf("pack.json declares program %q more than once", c.Bin)
+		}
+		seen[c.Bin] = true
+		if c.Via != "pack" || c.From != "files/local/share/tillr" {
+			return fmt.Errorf("program %s must be via \"pack\" from \"files/local/share/tillr\", got via %q from %q", c.Bin, c.Via, c.From)
+		}
+		if want := ExpectedProgramBuild(c.Bin, module); c.Build != want {
+			return fmt.Errorf("program %s build is %q, want %q", c.Bin, c.Build, want)
+		}
+		if want := ".bin/" + c.Bin; c.Run != want {
+			return fmt.Errorf("program %s run is %q, want %q", c.Bin, c.Run, want)
+		}
+	}
+	for bin := range expected {
+		if !seen[bin] {
+			return fmt.Errorf("pack.json does not declare program %q", bin)
+		}
+	}
+	return nil
+}
+
+// CaseProgramDeclarations checks that every program in the tillr pack is declared with `via: "pack"`, built from the shipped tree.
+func CaseProgramDeclarations(root string, stdout io.Writer) error {
+	expected := make(map[string]string, len(ProgramModules)+1)
+	for bin, module := range ProgramModules {
+		expected[bin] = module
+	}
+	expected[packmirror.StatemapModule] = packmirror.StatemapModule
+	raw, err := os.ReadFile(filepath.Join(packDir(root), "pack.json"))
+	if err != nil {
+		return err
+	}
+	if err := CheckProgramDeclarations(raw, expected); err != nil {
+		return err
+	}
+	ok(stdout, fmt.Sprintf("the pack declares all %d programs with via \"pack\", each built from the shipped tree and run from .bin/", len(expected)))
+	return nil
+}
+
 // CaseDocsTransform exercises the documentation transform on a specimen covering every rule.
 func CaseDocsTransform(stdout io.Writer) error {
 	source := "docs/design/a.md"
@@ -1787,6 +1873,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			func(w io.Writer) error { return CaseBuildOutputs(w) },
 			func(w io.Writer) error { return CaseCopyBuildOutputs(w) },
 			func(w io.Writer) error { return CaseLaunchers(root, w) },
+			func(w io.Writer) error { return CaseProgramDeclarations(root, w) },
 			func(w io.Writer) error { return CaseDocsTransform(w) },
 			func(w io.Writer) error { return CaseDocsDeclaration(root, w) },
 			func(w io.Writer) error { return CaseDocsStaleRule(w) },
@@ -1805,6 +1892,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			func(w io.Writer) error { return CaseBuildOutputs(w) },
 			func(w io.Writer) error { return CaseCopyBuildOutputs(w) },
 			func(w io.Writer) error { return CaseLaunchers(root, w) },
+			func(w io.Writer) error { return CaseProgramDeclarations(root, w) },
 			func(w io.Writer) error { return CaseDocsTransform(w) },
 			func(w io.Writer) error { return CaseDocsDeclaration(root, w) },
 			func(w io.Writer) error { return CaseDocsStaleRule(w) },

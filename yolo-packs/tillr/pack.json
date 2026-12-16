@@ -1,12 +1,13 @@
 {
   "name": "tillr",
-  "description": "The tillr toolset: twelve `tillr*` binaries and `statemap` on PATH built lazily from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
+  "description": "The tillr toolset: twelve `tillr*` binaries and `statemap` on PATH built by yolo from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
   "contributes": [
     // The toolset's Go tree, delivered whole to ~/.local/share/tillr/<module>. It is a
     // GENERATED copy of tools/tillr* in this repository, produced by
     // `just pack-sync` and guarded against divergence by `just pack-sync-test`. The
-    // pack ships source and never a compiled artifact: each launcher below builds one
-    // binary from this tree, once per source digest.
+    // pack ships source and never a compiled artifact: each `program` below names the
+    // module it builds in this tree (`build`, run with the tree as its working directory)
+    // and the binary it runs (`run`, relative to the tree).
     //
     // The shared library module `tillr` is part of the tree because the twelve binaries
     // resolve it through relative `replace` paths in their go.mod files.
@@ -22,106 +23,118 @@
       "from": "files/extensions/tillr-status.ts",
       "into": ".pi/agent/extensions/tillr-status.ts"
     },
-    // The twelve names on PATH. yolo owns a name on PATH by declaration and refuses a
-    // `files` entry into ~/.local/bin, so each is a program whose run file is the
-    // launcher. Twelve declarations rather than one `tillr` dispatcher: the dispatcher
-    // resolves only the selected noun's binary, and an external agent composes
+    // The twelve names on PATH, and statemap. yolo owns a name on PATH by declaration and
+    // refuses a `files` entry into ~/.local/bin, so each is a program whose `run` is the
+    // binary `build` produced. Twelve declarations rather than one `tillr` dispatcher: the
+    // dispatcher resolves only the selected noun's binary, and an external agent composes
     // individual tools (`tillr-gate`, `tillr-view`, `tillr-watch`) without routing
     // through the drain loop.
     //
-    // The launchers exec the tree in the caller's working directory: a tillr store is
-    // discovered from the repository the caller is in, so a launcher that changed
-    // directory would collapse every repository onto one store.
+    // Each binary runs in the caller's working directory: a tillr store is discovered from
+    // the repository the caller is in, so nothing here may change directory.
     {
       "kind": "program",
       "bin": "tillr",
       "via": "pack",
-      "from": "programs/tillr",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-cli build -o ../.bin/tillr .",
+      "run": ".bin/tillr"
     },
     {
       "kind": "program",
       "bin": "tillr-bridge",
       "via": "pack",
-      "from": "programs/tillr-bridge",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-bridge build -o ../.bin/tillr-bridge .",
+      "run": ".bin/tillr-bridge"
     },
     {
       "kind": "program",
       "bin": "tillr-drain",
       "via": "pack",
-      "from": "programs/tillr-drain",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-drain build -o ../.bin/tillr-drain .",
+      "run": ".bin/tillr-drain"
     },
     {
       "kind": "program",
       "bin": "tillr-gate",
       "via": "pack",
-      "from": "programs/tillr-gate",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-gate build -o ../.bin/tillr-gate .",
+      "run": ".bin/tillr-gate"
     },
     {
       "kind": "program",
       "bin": "tillr-item",
       "via": "pack",
-      "from": "programs/tillr-item",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-item build -o ../.bin/tillr-item .",
+      "run": ".bin/tillr-item"
     },
     {
       "kind": "program",
       "bin": "tillr-land",
       "via": "pack",
-      "from": "programs/tillr-land",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-land build -o ../.bin/tillr-land .",
+      "run": ".bin/tillr-land"
     },
     {
       "kind": "program",
       "bin": "tillr-loop",
       "via": "pack",
-      "from": "programs/tillr-loop",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-loop build -o ../.bin/tillr-loop .",
+      "run": ".bin/tillr-loop"
     },
     {
       "kind": "program",
       "bin": "tillr-run",
       "via": "pack",
-      "from": "programs/tillr-run",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-run build -o ../.bin/tillr-run .",
+      "run": ".bin/tillr-run"
     },
     {
       "kind": "program",
       "bin": "tillr-store",
       "via": "pack",
-      "from": "programs/tillr-store",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-store build -o ../.bin/tillr-store .",
+      "run": ".bin/tillr-store"
     },
     {
       "kind": "program",
       "bin": "tillr-trace",
       "via": "pack",
-      "from": "programs/tillr-trace",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-trace build -o ../.bin/tillr-trace .",
+      "run": ".bin/tillr-trace"
     },
     {
       "kind": "program",
       "bin": "tillr-view",
       "via": "pack",
-      "from": "programs/tillr-view",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-view build -tags observatory -o ../.bin/tillr-view .",
+      "run": ".bin/tillr-view"
     },
     {
       "kind": "program",
       "bin": "tillr-watch",
       "via": "pack",
-      "from": "programs/tillr-watch",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C tillr-watch build -o ../.bin/tillr-watch .",
+      "run": ".bin/tillr-watch"
     },
     {
       "kind": "program",
       "bin": "statemap",
       "via": "pack",
-      "from": "programs/statemap",
-      "run": "run"
+      "from": "files/local/share/tillr",
+      "build": "go -C statemap build -o ../.bin/statemap ./cmd/statemap",
+      "run": ".bin/statemap"
     },
     // The loop's composition skill: how the eight binaries compose across the seven
     // steps, which exit code means what, and where a reader learns a face's flags. The
