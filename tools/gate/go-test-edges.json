@@ -1850,6 +1850,7 @@
     ],
     "read_tests": {
       "config/tillr/charters/": [
+        "TestDrainTrunkFixerProvedQueuedRule",
         "TestGitLeanCharterLintRejectsUnknownCharterOperand",
         "TestShippedRulesEvaluateCleanOnEmptyGitLeanStore",
         "TestShippedRulesLintCleanAgainstGitLeanCharter"
