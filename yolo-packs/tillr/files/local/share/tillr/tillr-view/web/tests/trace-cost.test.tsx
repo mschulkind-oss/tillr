@@ -583,7 +583,9 @@ test("TraceSpendBreakdown sorts by price, switches to seat × model, and toggles
   const rows = Array.from(document.querySelectorAll<HTMLButtonElement>(".trace-spend-row"));
   expect(rows[0].textContent).toContain("gemini-4-neon");
   expect(rows[1].textContent).toContain("claude-haiku-5.5");
-  expect(screen.getByText("% Price · % Tokens · % Work")).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "% Price" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "% Tokens" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "% Work" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: /claude-haiku-5\.5/ }));
   expect(onHighlight).toHaveBeenLastCalledWith({ seat: null, model: "claude-haiku-5.5" });

@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   formatEstUSD,
-  formatTokensCompact,
   formatTraceDuration,
   type TraceSpendHighlight,
   type TraceSpendRow,
@@ -94,41 +93,52 @@ export function TraceSpendBreakdown({
       {rows.length === 0 ? (
         <p className="trace-empty-inline">No model usage recorded.</p>
       ) : (
-        <>
-          <div className="trace-spend__columns trace-mono" aria-hidden="true">
-            <span>{tab === "model" ? "Model" : "Seat · Model"}</span>
-            <span>% Price · % Tokens · % Work</span>
-          </div>
-          <ul className="trace-spend__rows">
-            {rows.map((row) => {
-              const active = isActive(row);
-              const label = tab === "model" ? row.model : `${row.seat ?? "unrecorded"} · ${row.model}`;
-              return (
-                <li key={`${row.seat ?? ""}\u0000${row.model}`}>
-                  <button
-                    type="button"
+        <div className="trace-spend__scroll">
+          <table className="trace-spend-table">
+            <thead>
+              <tr>
+                <th scope="col">{tab === "model" ? "Model" : "Seat / Model"}</th>
+                <th scope="col" className="trace-spend-table__num">Cost</th>
+                <th scope="col" className="trace-spend-table__num">Runs</th>
+                <th scope="col" className="trace-spend-table__num">Wall</th>
+                <th scope="col">% Price</th>
+                <th scope="col">% Tokens</th>
+                <th scope="col">% Work</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const active = isActive(row);
+                const label = tab === "model" ? row.model : `${row.seat ?? "unrecorded"} · ${row.model}`;
+                return (
+                  <tr
+                    key={`${row.seat ?? ""}\u0000${row.model}`}
                     className="trace-spend-row"
-                    aria-pressed={active}
                     data-active={active ? "true" : undefined}
                     data-tone={row.expensive ? "expensive" : "cheap"}
                     onClick={() => toggleRow(row)}
-                    title={`${label}: ${formatEstUSD(row.est_cost_usd)} est. · ${formatTokensCompact(row.total_tokens)} tok · ${row.runs} ${row.runs === 1 ? "run" : "runs"} · ${formatTraceDuration(row.wall_ms)}`}
                   >
-                    <span className="trace-spend-row__label trace-mono">{label}</span>
-                    <span className="trace-spend-row__bars">
-                      <MiniBar kind="price" pct={row.price_pct} />
-                      <MiniBar kind="tokens" pct={row.tokens_pct} />
-                      <MiniBar kind="work" pct={row.work_pct} />
-                    </span>
-                    <span className="trace-spend-row__meta trace-mono trace-muted">
-                      {formatEstUSD(row.est_cost_usd)} · {row.runs} {row.runs === 1 ? "run" : "runs"} · {formatTraceDuration(row.wall_ms)}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+                    <td className="trace-spend-table__label">
+                      <button
+                        type="button"
+                        className="trace-spend-row__button trace-mono"
+                        aria-pressed={active}
+                      >
+                        {label}
+                      </button>
+                    </td>
+                    <td className="trace-spend-table__num trace-mono">{formatEstUSD(row.est_cost_usd)}</td>
+                    <td className="trace-spend-table__num trace-mono">{row.runs}</td>
+                    <td className="trace-spend-table__num trace-mono">{formatTraceDuration(row.wall_ms)}</td>
+                    <td><MiniBar kind="price" pct={row.price_pct} /></td>
+                    <td><MiniBar kind="tokens" pct={row.tokens_pct} /></td>
+                    <td><MiniBar kind="work" pct={row.work_pct} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

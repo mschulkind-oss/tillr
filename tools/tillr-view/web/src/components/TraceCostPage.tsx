@@ -161,17 +161,27 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
           <>
             <TraceSpendStrip item={detail.item} />
 
-            <TraceSpendBreakdown
-              modelRows={detail.model_summary}
-              seatModelRows={detail.seat_model_summary}
-              highlight={spendHighlight}
-              onHighlight={setSpendHighlight}
-            />
-
-            <TraceSplitBanner
-              splitInfo={detail.split_info}
-              onSelectItem={handleSelectItem}
-            />
+            <div className="trace-summary-band">
+              <TraceSpendBreakdown
+                modelRows={detail.model_summary}
+                seatModelRows={detail.seat_model_summary}
+                highlight={spendHighlight}
+                onHighlight={setSpendHighlight}
+              />
+              <div className="trace-summary-band__side">
+                {runDetail ? (
+                  <TraceTimeBreakdown
+                    run={runDetail}
+                    timeBreakdown={runDetail.time_breakdown}
+                    spans={runDetail.spans}
+                  />
+                ) : null}
+                <TraceSplitBanner
+                  splitInfo={detail.split_info}
+                  onSelectItem={handleSelectItem}
+                />
+              </div>
+            </div>
 
             <TraceExecutionDag
               dag={detail.dag}
@@ -243,12 +253,6 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
                         {runDetail.log_note || "Detailed turn/tool spans are unavailable for this run."}
                       </div>
                     ) : null}
-
-                    <TraceTimeBreakdown
-                      run={runDetail}
-                      timeBreakdown={runDetail.time_breakdown}
-                      spans={runDetail.spans}
-                    />
 
                     <TraceWaterfall
                       spans={runDetail.spans}
