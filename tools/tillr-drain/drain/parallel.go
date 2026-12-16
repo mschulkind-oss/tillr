@@ -22,14 +22,6 @@ func dispatchQuotaOpen(r *store.Reader, d Decision, shut map[string]bool, policy
 		if node.RunRequest == nil || node.RunRequest.Backend == "command" {
 			continue
 		}
-		if usesSeatShares(policy, node) {
-			// The proposed backend is only a preview; a previous draw is binding.
-			saved, err := waitingSeatBackend(r, node.RunRequest.RunID, node.Seat, policy.SeatList(node.Seat))
-			if err != nil || shut[saved] {
-				return false, err
-			}
-			continue
-		}
 		if len(d.Parallel) > 0 {
 			rec, err := terminalRecord(r, node.RunRequest.RunID)
 			if err != nil {
@@ -38,6 +30,14 @@ func dispatchQuotaOpen(r *store.Reader, d Decision, shut map[string]bool, policy
 			if rec != nil {
 				continue
 			}
+		}
+		if usesSeatShares(policy, node) {
+			// The proposed backend is only a preview; a previous draw is binding.
+			saved, err := waitingSeatBackend(r, node.RunRequest.RunID, node.Seat, policy.SeatList(node.Seat))
+			if err != nil || shut[saved] {
+				return false, err
+			}
+			continue
 		}
 		if shut[node.RunRequest.Backend] {
 			return false, nil

@@ -134,6 +134,37 @@ func SeatAllowsBackend(policy *Policy, itemID, seat, backend string) bool {
 	return policy.DefaultBackend == backend
 }
 
+// ResolveInterruptedBackend routes a fresh-session interruption restart as a
+// new attempt while preserving a recorded backend that the seat still allows.
+func ResolveInterruptedBackend(policy *Policy, itemID, seat, prevBackend string, shut map[string]bool) (backend string, move *BackendMove, ok bool) {
+	if policy == nil {
+		return "", nil, false
+	}
+	current, hasCurrent := SeatCurrentBackend(policy, itemID, seat)
+	if prevBackend == "" {
+		return current, nil, hasCurrent
+	}
+	if hasBackend(policy, prevBackend) && SeatAllowsBackend(policy, itemID, seat, prevBackend) {
+		return prevBackend, nil, true
+	}
+	if !hasCurrent {
+		return current, nil, false
+	}
+	reason := "profile-changed"
+	if !hasBackend(policy, prevBackend) {
+		reason = drainmodel.ReasonBackendMissing
+	} else if shut[prevBackend] {
+		reason = drainmodel.ReasonBackendWindow
+	}
+	return current, &BackendMove{
+		ItemID:      itemID,
+		Seat:        seat,
+		FromBackend: prevBackend,
+		ToBackend:   current,
+		Reason:      reason,
+	}, true
+}
+
 // ResolveStepBackend chooses the backend for a step that previously ran or was
 // planned on prevBackend, using the seat and the policy in force.
 //

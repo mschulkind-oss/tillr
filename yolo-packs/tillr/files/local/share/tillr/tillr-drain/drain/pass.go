@@ -374,7 +374,12 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 				if err != nil {
 					return Decision{}, err
 				}
-				if rec != nil || commandStage(node) {
+				if rec != nil {
+					node.SelectSeat = false
+					nodes[i] = node
+					continue
+				}
+				if commandStage(node) {
 					continue
 				}
 				if policy == nil {
@@ -385,7 +390,14 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 					identifyDecision(&d)
 					return d, nil
 				}
-				target, move, ok := resolveStepBackend(policy, node.ItemID, node.Seat, node.RunRequest.Backend, shut)
+				var target string
+				var move *BackendMove
+				var ok bool
+				if node.InfrastructureFrom == "" && node.RepeatedCall == nil {
+					target, move, ok = resolveInterruptedBackend(policy, node.ItemID, node.Seat, node.RunRequest.Backend, shut)
+				} else {
+					target, move, ok = resolveStepBackend(policy, node.ItemID, node.Seat, node.RunRequest.Backend, shut)
+				}
 				if !ok {
 					d.Seat = node.Seat
 					d.DeferredBy = node.RunRequest.Backend
@@ -394,7 +406,24 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 					identifyDecision(&d)
 					return d, nil
 				}
-				if shut[target] {
+				ok = !shut[target]
+				node.SelectSeat = move != nil
+				if move != nil {
+					ok = policy.SeatMayStart(node.ItemID, node.Seat, target, shut)
+					if usesSeatShares(policy, node) {
+						saved, err := waitingSeatBackend(r, node.RunRequest.RunID, node.Seat, policy.SeatList(node.Seat))
+						if err != nil {
+							return Decision{}, err
+						}
+						if saved != "" {
+							target, ok = saved, !shut[saved]
+							if target == node.RunRequest.Backend {
+								move = nil
+							}
+						}
+					}
+				}
+				if !ok {
 					d.Seat = node.Seat
 					d.DeferredBy = target
 					d.Action, d.Reason, d.To = ActionHold, ReasonBackendWindow, ""
@@ -403,6 +432,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 				}
 				if fresh, ok := refreshRestartRequestForBackend(policy, node, node.RunRequest, target); ok {
 					node.RunRequest = fresh
+					node.SelectSeat = move != nil
 					if move != nil {
 						move.NodeID = fresh.NodeID
 						move.RunID = fresh.RunID
@@ -497,7 +527,11 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		var move *BackendMove
 		var hasBackend bool
 		if d.WorkflowRestart {
-			backend, move, hasBackend = resolveStepBackend(policy, d.ItemID, d.Seat, prevBackend, shut)
+			if d.InfrastructureFrom == "" && d.RepeatedCall == nil {
+				backend, move, hasBackend = resolveInterruptedBackend(policy, d.ItemID, d.Seat, prevBackend, shut)
+			} else {
+				backend, move, hasBackend = resolveStepBackend(policy, d.ItemID, d.Seat, prevBackend, shut)
+			}
 		} else {
 			backend, hasBackend = seatCurrentBackend(policy, d.ItemID, d.Seat)
 			if hasBackend && prevBackend != "" && prevBackend != backend {
@@ -528,10 +562,13 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			identifyDecision(&d)
 			return d, nil
 		}
+		if move != nil {
+			d.SelectSeat = true
+		}
 		ok := !shut[backend]
 		if !d.WorkflowRestart || move != nil {
 			ok = policy.SeatMayStart(d.ItemID, d.Seat, backend, shut)
-			if !d.WorkflowRestart && usesSeatShares(policy, d) {
+			if usesSeatShares(policy, d) {
 				saved, err := waitingSeatBackend(r, d.RunRequest.RunID, d.Seat, policy.SeatList(d.Seat))
 				if err != nil {
 					return Decision{}, err
@@ -813,6 +850,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 				reason = ReasonRepeatingCallFresh
 			}
 			d.To, d.Action, d.Reason, d.WorkflowRestart = "running", ActionDispatch, reason, true
+			d.SelectSeat = false
 		}
 	}
 	if d.Action != ActionHold {

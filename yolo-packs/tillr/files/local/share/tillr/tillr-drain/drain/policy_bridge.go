@@ -295,6 +295,9 @@ func seatCurrentBackend(p *Policy, itemID, seat string) (string, bool) {
 func seatAllowsBackend(p *Policy, itemID, seat, backend string) bool {
 	return policy.SeatAllowsBackend(p, itemID, seat, backend)
 }
+func resolveInterruptedBackend(p *Policy, itemID, seat, prevBackend string, shut map[string]bool) (string, *BackendMove, bool) {
+	return policy.ResolveInterruptedBackend(p, itemID, seat, prevBackend, shut)
+}
 func resolveStepBackend(p *Policy, itemID, seat, prevBackend string, shut map[string]bool) (string, *BackendMove, bool) {
 	return policy.ResolveStepBackend(p, itemID, seat, prevBackend, shut)
 }

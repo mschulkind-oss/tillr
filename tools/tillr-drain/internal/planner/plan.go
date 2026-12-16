@@ -3248,13 +3248,24 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.ConflictID = conflict.ConflictID
 	}
 	windowShut := false
+	interruptedRoutingFailed := false
 	backendWaitStart := ""
 	if p.Policy != nil && item.Command == nil {
 		if retry != nil {
 			attempt.backend = p.firstBackend(item)
 		}
 		if attempt.backend != "" {
-			if target, move, ok := policyPkg.ResolveStepBackend(p.Policy, item.ItemID, item.Seat, attempt.backend, p.Shut); ok && move != nil {
+			var target string
+			var move *policyPkg.BackendMove
+			var ok bool
+			if interrupted {
+				target, move, ok = policyPkg.ResolveInterruptedBackend(p.Policy, item.ItemID, item.Seat, attempt.backend, p.Shut)
+			} else {
+				target, move, ok = policyPkg.ResolveStepBackend(p.Policy, item.ItemID, item.Seat, attempt.backend, p.Shut)
+			}
+			if !ok {
+				interruptedRoutingFailed = interrupted
+			} else if move != nil {
 				attempt.backend = target
 				decision.BackendMove = move
 			}
@@ -3263,7 +3274,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			if retry != nil && retry.Refusal == "" && !p.quotaShut[attempt.backend] {
 				shut = p.quotaShut
 			}
-			if attempt.infrastructureFailure || repeated != nil || interrupted {
+			if attempt.infrastructureFailure || repeated != nil || (interrupted && decision.BackendMove == nil) {
 				windowShut = shut[attempt.backend]
 			} else {
 				windowShut = !p.Policy.SeatMayStart(item.ItemID, item.Seat, attempt.backend, shut)
@@ -3346,6 +3357,8 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason, decision.DeferredBy = drainmodel.ActionHold, drainmodel.ReasonCharterSyncFailed, p.charterSyncError
 	case item.Command == nil && p.Policy == nil:
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoPolicy
+	case interruptedRoutingFailed:
+		decision.Action, decision.Reason, decision.DeferredBy = drainmodel.ActionHold, backendMissingReason(item.Seat, attempt.backend), attempt.backend
 	case item.Command == nil && attempt.backend != "" && !policyHasBackend(p.Policy, attempt.backend):
 		decision.Action, decision.Reason, decision.DeferredBy = drainmodel.ActionHold, backendMissingReason(item.Seat, attempt.backend), attempt.backend
 	case windowShut:
@@ -3615,7 +3628,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 	if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
 		decision.From, decision.To = "queued", "running"
-		decision.SelectSeat = !decision.RunRequest.SessionTurn && !interrupted && repeated == nil && (!attempt.infrastructureFailure || retry != nil || decision.ConflictID != "")
+		decision.SelectSeat = !decision.RunRequest.SessionTurn && (!interrupted || decision.BackendMove != nil) && repeated == nil && (!attempt.infrastructureFailure || retry != nil || decision.ConflictID != "")
 	}
 	if decision.DeskDocument != "" && decision.RunRequest != nil {
 		chosen := pickDesigner(item.Designer, item.Designers, decision.RunRequest)

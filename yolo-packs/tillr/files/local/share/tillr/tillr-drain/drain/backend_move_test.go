@@ -10,9 +10,270 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestInterruptedRunWithoutResumableSessionMovesToSeatCurrentBackendWhenOldBackendKeptUnmapped(t *testing.T) {
+	t.Run("whole item", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		planned := mustPlan(t, l)[0]
+		planned.decision.Workflow = nil
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		ok, _, err := l.applyPlan(context.Background(), planned, base, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("apply initial plan: %v %v", ok, err)
+		}
+		d := planned.decision
+		oldBackend := d.RunRequest.Backend
+		rec := run.Record{
+			RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: oldBackend,
+			State: run.StateExited, ExitCode: countPtr(-1), EndCause: run.EndSignal,
+			StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339),
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, rec); err != nil {
+				return err
+			}
+			return appendEffect(tx, loopOrphanedKind, rec.RunID, struct{}{}, l.cfg.Now())
+		})
+		outcome := l.settle(context.Background(), d, rec, "", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+		if outcome.err != nil || outcome.stop != "" {
+			t.Fatalf("settle interrupted run: %+v", outcome)
+		}
+		if err := l.releaseExamination(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+
+		newBackend := l.cfg.Policy.Backends[oldBackend]
+		newBackend.Model = "new-model"
+		l.cfg.Policy.Backends["current"] = newBackend
+		l.cfg.Policy.DefaultBackend = "current"
+		l.cfg.Policy.Backends["alternate"] = newBackend
+		if d.Seat != "" {
+			if l.cfg.Policy.Seats == nil {
+				l.cfg.Policy.Seats = map[string]string{}
+			}
+			l.cfg.Policy.Seats[d.Seat] = "current"
+			if l.cfg.Policy.SeatLists == nil {
+				l.cfg.Policy.SeatLists = map[string][]string{}
+			}
+			if l.cfg.Policy.SeatShares == nil {
+				l.cfg.Policy.SeatShares = map[string][]float64{}
+			}
+			l.cfg.Policy.SeatLists[d.Seat] = []string{"current", "alternate"}
+			l.cfg.Policy.SeatShares[d.Seat] = []float64{1, 1}
+		}
+
+		next := mustPlan(t, l)[0]
+		got := next.decision
+		if got.Action != ActionDispatch || got.RunRequest.Backend != "current" || !got.SelectSeat {
+			t.Fatalf("whole-item restart = %+v", got)
+		}
+		if got.RunRequest.Resume || got.RunRequest.SessionTurn {
+			t.Fatalf("whole-item restart resumed old session: %+v", got.RunRequest)
+		}
+		if got.BackendMove == nil || got.BackendMove.Reason != "profile-changed" {
+			t.Fatalf("whole-item backend move = %+v", got.BackendMove)
+		}
+		ok, _, err = l.applyPlan(context.Background(), next, base, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("apply moved restart: %v %v", ok, err)
+		}
+		moves := readBackendMoves(t, f, d.ItemID)
+		if len(moves) != 1 || moves[0].FromBackend != oldBackend || moves[0].ToBackend != "current" {
+			t.Fatalf("backend moves = %+v", moves)
+		}
+	})
+
+	t.Run("workflow restart", func(t *testing.T) {
+		f, l, steps := restartGraphFixture(t)
+		planned := mustPlan(t, l)[0]
+		oldBackend := planned.decision.RunRequest.Backend
+		deadOwnerClaim(t, f, l, planned)
+
+		newBackend := l.cfg.Policy.Backends[oldBackend]
+		newBackend.Model = "new-model"
+		l.cfg.Policy.Backends["current"] = newBackend
+		alternate := newBackend
+		alternate.Model = "alternate-model"
+		l.cfg.Policy.Backends["alternate"] = alternate
+		l.cfg.Policy.DefaultBackend = "current"
+		if l.cfg.Policy.Seats == nil {
+			l.cfg.Policy.Seats = map[string]string{}
+		}
+		l.cfg.Policy.Seats["build"] = "current"
+		l.cfg.Policy.SeatLists = map[string][]string{"build": {"current", "alternate"}}
+		l.cfg.Policy.SeatShares = map[string][]float64{"build": {1, 1}}
+		l.cfg.Policy.SeatPicks = map[string]string{"build": "random"}
+		l.cfg.Policy.SeatDraw = func() float64 { return .99 }
+
+		next := replaceGraphLoop(t, f, l, steps)
+		d := mustPlan(t, next)[0].decision
+		if d.Action != ActionDispatch || !d.WorkflowRestart || d.RunRequest.Backend != "current" {
+			t.Fatalf("workflow restart = %+v", d)
+		}
+		if !d.SelectSeat || d.BackendMove == nil || d.BackendMove.Reason != "profile-changed" {
+			t.Fatalf("workflow backend move = %+v select-seat=%v", d.BackendMove, d.SelectSeat)
+		}
+		graphPass(t, next, &LoopResult{})
+		if len(steps.runs) != 1 || steps.runs[0].Backend != "alternate" || steps.runs[0].Resume || steps.runs[0].SessionTurn {
+			t.Fatalf("workflow requests = %+v", steps.runs)
+		}
+		moves := readBackendMoves(t, f, d.ItemID)
+		if len(moves) != 1 || moves[0].FromBackend != oldBackend || moves[0].ToBackend != "alternate" {
+			t.Fatalf("backend moves = %+v", moves)
+		}
+	})
+
+	t.Run("resumable session keeps recorded backend", func(t *testing.T) {
+		f, l, steps, d, rec := quotaContinuationFixture(t, true)
+		fixtureWrite(t, f, func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE items SET body_ref = ''`); return err })
+		result := &LoopResult{}
+		out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, result, &PassTiming{}, nil, false)
+		if out.err != nil || out.stop != "" {
+			t.Fatalf("initial settle: %+v", out)
+		}
+		l.cfg.Policy.DefaultBackend = "beta"
+		if got := planFor(t, l, "item-a"); got.Action != ActionSettle || got.RunRequest.Backend != "alpha" {
+			t.Fatalf("paused continuation plan = %+v", got)
+		}
+	})
+}
+
+func TestBackendMoveParallelRestartWithFinishedSiblingAndSharedSeat(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	pol := &Policy{
+		Root:       f.root,
+		Backends:   map[string]Backend{"primary": {Adapter: "fixture"}, "secondary": {Adapter: "fixture"}, "old": {Adapter: "fixture"}},
+		Seats:      map[string]string{"build": "primary"},
+		SeatLists:  map[string][]string{"build": {"primary", "secondary"}},
+		SeatShares: map[string][]float64{"build": {1, 1}},
+		SeatPicks:  map[string]string{"build": "random"},
+		SeatDraw:   func() float64 { return .99 },
+	}
+	wf := &Workflow{Stages: []WorkflowStage{{ID: "finished", Seat: "build"}, {ID: "unfinished", Seat: "build"}}}
+	finished := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", Action: ActionDispatch, Workflow: wf, NodeIndex: 0, WorkflowRestart: true, SelectSeat: true, RunRequest: pol.Request("item-a", "lane-1", "finished", "primary")}
+	unfinished := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", Action: ActionDispatch, Workflow: wf, NodeIndex: 1, WorkflowRestart: true, SelectSeat: true, RunRequest: pol.Request("item-a", "lane-1", "unfinished", "old")}
+	finished.Parallel = []Decision{unfinished}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		zero := 0
+		at := l.cfg.Now().Format(time.RFC3339)
+		return applyTerminal(tx, run.Record{RunID: "finished", ItemID: "item-a", LaneID: "lane-1", Backend: "primary", State: run.StateExited, ExitCode: &zero, StartedAt: at, FinishedAt: at})
+	})
+	shut := map[string]bool{"primary": true}
+	var got Decision
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		got, err = pendingDecisionInternal(r, &pendingWork{Decision: finished, Ready: true}, l.cfg.Now(), &RunInputs{}, nil, pol, shut, 0, "", "", false, nil, nil)
+		return err
+	})
+	if got.Action != ActionDispatch || got.SelectSeat || got.RunRequest.Backend != "primary" {
+		t.Fatalf("finished primary = %+v", got)
+	}
+	if len(got.Parallel) != 1 {
+		t.Fatalf("parallel siblings = %+v", got.Parallel)
+	}
+	moved := got.Parallel[0]
+	if !moved.SelectSeat || moved.BackendMove == nil || moved.RunRequest.Backend != "primary" {
+		t.Fatalf("unfinished moved sibling = %+v", moved)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		ok, err := selectSeatDispatch(tx, &moved, pol, shut, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("select moved sibling: ok=%v err=%v", ok, err)
+		}
+		return nil
+	})
+	if moved.RunRequest.Backend != "secondary" {
+		t.Fatalf("shared-seat draw = %q, want secondary", moved.RunRequest.Backend)
+	}
+}
+
+func TestBackendMoveRestartWithTerminalRecordKeepsSharedSeatBackendAndRecordsNoDispatch(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	pol := &Policy{
+		Root:       f.root,
+		Backends:   map[string]Backend{"primary": {Adapter: "fixture"}, "secondary": {Adapter: "fixture"}},
+		Seats:      map[string]string{"build": "primary"},
+		SeatLists:  map[string][]string{"build": {"primary", "secondary"}},
+		SeatShares: map[string][]float64{"build": {1, 1}},
+		SeatPicks:  map[string]string{"build": "random"},
+		SeatDraw:   func() float64 { return .99 },
+	}
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", Action: ActionDispatch, WorkflowRestart: true, SelectSeat: true, RunRequest: pol.Request("item-a", "lane-1", "finished", "primary")}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		zero := 0
+		at := l.cfg.Now().Format(time.RFC3339)
+		return applyTerminal(tx, run.Record{RunID: "finished", ItemID: "item-a", LaneID: "lane-1", Backend: "primary", State: run.StateExited, ExitCode: &zero, StartedAt: at, FinishedAt: at})
+	})
+	shut := map[string]bool{"primary": true, "secondary": true}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		ok, err := selectSeatDispatch(tx, &d, pol, shut, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("select finished restart: ok=%v err=%v", ok, err)
+		}
+		return nil
+	})
+	if d.RunRequest.Backend != "primary" || d.BackendMove != nil {
+		t.Fatalf("finished restart decision = %+v, want backend primary and no move", d)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var n int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM seat_dispatches WHERE run_id='finished'`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Fatalf("seat_dispatches rows for finished run = %d, want 0", n)
+		}
+		return nil
+	})
+}
+
+func TestBackendMoveRestartResolverExclusions(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	pol := &Policy{Root: f.root, Backends: map[string]Backend{"recorded": {Adapter: "fixture"}, "current": {Adapter: "fixture"}}, Seats: map[string]string{"build": "current"}}
+	wf := &Workflow{Stages: []WorkflowStage{{ID: "build", Seat: "build"}}}
+	base := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", Workflow: wf, WorkflowRestart: true, RunRequest: pol.Request("item-a", "lane-1", "run-restart", "recorded")}
+	for _, tc := range []struct {
+		name string
+		edit func(*Decision)
+	}{
+		{"infrastructure continuation", func(d *Decision) { d.InfrastructureFrom = "earlier" }},
+		{"repeating call", func(d *Decision) { d.RepeatedCall = &runhistory.RepeatedCall{RunID: "earlier", Backend: "recorded"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := base
+			tc.edit(&d)
+			fixtureRead(t, f, func(r *store.Reader) error {
+				got, err := pendingDecisionInternal(r, &pendingWork{Decision: d, Ready: true}, l.cfg.Now(), &RunInputs{}, nil, pol, nil, 0, "", "", false, nil, nil)
+				if err != nil {
+					return err
+				}
+				if got.Action != ActionDispatch || got.RunRequest.Backend != "recorded" || got.BackendMove != nil || got.SelectSeat {
+					t.Fatalf("step-backed restart = %+v", got)
+				}
+				return nil
+			})
+		})
+	}
+
+	t.Run("resume after restart", func(t *testing.T) {
+		d := base
+		d.WorkflowRestart = false
+		fixtureRead(t, f, func(r *store.Reader) error {
+			got, err := pendingDecisionInternal(r, &pendingWork{Decision: d, Ready: false, Orphaned: true, ResumeAfterRestart: true}, l.cfg.Now(), &RunInputs{}, nil, pol, nil, 0, "", "", false, nil, nil)
+			if err != nil {
+				return err
+			}
+			if got.WorkflowRestart || got.Action == ActionDispatch {
+				t.Fatalf("resumable orphan was rerouted: %+v", got)
+			}
+			return nil
+		})
+	})
+}
 
 func TestProfileChangeBetweenBuildAndVerifyDispatchesVerifyOnCurrentBackend(t *testing.T) {
 	f, l := passFixture(t, "item-a")

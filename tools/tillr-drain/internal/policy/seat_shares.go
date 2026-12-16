@@ -83,8 +83,8 @@ func WaitingSeatBackend(r *store.Reader, runID, seat string, list []string) (str
 	return "", err
 }
 
-func (p *Policy) UsesSeatShares(itemID, seat string, selectSeat, workflowRestart bool) bool {
-	if p == nil || !selectSeat || workflowRestart || len(p.SeatShares[seat]) == 0 {
+func (p *Policy) UsesSeatShares(itemID, seat string, selectSeat bool, _ bool) bool {
+	if p == nil || !selectSeat || len(p.SeatShares[seat]) == 0 {
 		return false
 	}
 	_, override := p.Overrides[itemID]

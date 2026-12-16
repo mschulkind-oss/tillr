@@ -79,6 +79,7 @@ func (l *Loop) parallelInterrupted(node Decision, rec run.Record) (Decision, boo
 	node.UnreadFooter = ""
 	node.UnreadReportRestart = false
 	node.InfrastructureFrom = ""
+	node.SelectSeat = false
 	return node, true, nil
 }
 

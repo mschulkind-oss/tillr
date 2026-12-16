@@ -13,6 +13,8 @@ func restartParallel(r *store.Reader, d Decision) (Decision, bool, error) {
 	nodes := parallelNodes(d)
 	restarted := false
 	for i, node := range nodes {
+		node.SelectSeat = false
+		nodes[i] = node
 		rec, err := terminalRecord(r, node.RunRequest.RunID)
 		if err != nil {
 			return d, false, err

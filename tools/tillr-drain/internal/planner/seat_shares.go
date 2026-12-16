@@ -90,7 +90,12 @@ func SelectSeatDispatch(tx *store.Tx, d *Decision, p *policy.Policy, shut map[st
 		if err != nil {
 			return false, err
 		}
-		return rec != nil || !shut[d.RunRequest.Backend], nil
+		if rec != nil {
+			return true, nil
+		}
+		if !UsesSeatShares(p, *d) {
+			return !shut[d.RunRequest.Backend], nil
+		}
 	}
 	if !UsesSeatShares(p, *d) {
 		return true, nil
