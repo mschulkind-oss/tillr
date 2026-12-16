@@ -25,14 +25,34 @@ type ResolvedNode struct {
 // ResolvedGraph is the deterministic transitive resolution of a pack directory.
 type ResolvedGraph struct {
 	Root  ResolvedNode            `json:"root"`
-	Nodes map[string]ResolvedNode `json:"nodes"` // keyed by binding path
-	Order []string                `json:"order"` // deterministic pre-order traversal of binding paths
+	Nodes map[string]ResolvedNode `json:"nodes"`           // keyed by binding path
+	Order []string                `json:"order"`           // deterministic pre-order traversal of binding paths
+	Items []Item                  `json:"items,omitempty"` // qualified pack items with patches applied, sorted by kind then name
 }
 
 type config struct {
-	cacheRoot string
-	gitBin    string
-	builtins  map[string]fs.FS
+	cacheRoot   string
+	gitBin      string
+	builtins    map[string]fs.FS
+	userPatches *Patches
+	strict      bool
+}
+
+// WithUserPatches supplies the user-local seat-policy [[patches.*]] layer, the
+// highest precedence layer. Its targets are qualified names from the root pack.
+func WithUserPatches(p Patches) Option {
+	return func(c *config) {
+		cp := p
+		c.userPatches = &cp
+	}
+}
+
+// WithStrictAttestation enables --strict attestation mode: user-local
+// [[patches.check]] overrides may not disable required organization checks.
+func WithStrictAttestation() Option {
+	return func(c *config) {
+		c.strict = true
+	}
 }
 
 // Option configures Resolve, Check, Sync, and Lock.
@@ -184,10 +204,16 @@ func Resolve(rootDir string, opts ...Option) (*ResolvedGraph, error) {
 	}
 	rootNode.Imports = childBindings
 
+	items, err := st.collectItems(rootDir, rootManifest)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ResolvedGraph{
 		Root:  rootNode,
 		Nodes: st.nodes,
 		Order: st.order,
+		Items: items,
 	}, nil
 }
 
