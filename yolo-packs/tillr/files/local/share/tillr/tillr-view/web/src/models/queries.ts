@@ -21,6 +21,7 @@ import {
   fetchRunTranscript,
   fetchControlRoom,
   fetchSnapshot,
+  fetchLandings,
   fetchLanes,
   fetchRunningWork,
   fetchPasses,
@@ -188,6 +189,9 @@ export const useQuestionsQuery = (enabled: boolean, paused = false) =>
   });
 
 // Designer expiry is a clock change, so this read polls even with a live socket.
+export const useLandingsQuery = (enabled: boolean, paused = false) =>
+  useRead(queryKeys.landings(), signal => fetchLandings(signal), enabled, false, paused);
+
 export const useDesignsQuery = (enabled: boolean, paused = false) => useRead<DesignsData>(["designs"], signal => fetchDesigns(signal), enabled, false, paused);
 
 export const useItemQuery = (itemId: string | null, live: boolean, paused = false) =>

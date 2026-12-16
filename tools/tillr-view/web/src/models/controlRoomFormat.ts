@@ -60,8 +60,9 @@ export function formatDurationMS(ms?: number | null): string | null {
 }
 
 export function plainSkipReason(row: WaitingRow, itemsById: Map<string, ItemView>): string {
-  if (row.question_refs && row.question_refs.length > 0) {
-    const first = row.question_refs[0];
+  const questions = row.question_refs && row.question_refs.length > 0 ? row.question_refs : row.question_holds;
+  if (questions && questions.length > 0) {
+    const first = questions[0];
     const docName = first.title || first.ref || row.document || "linked design doc";
     return `Waiting on open question in ${docName}`;
   }

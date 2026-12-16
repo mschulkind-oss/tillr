@@ -72,5 +72,5 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   fireEvent.keyDown(window, { key: "j" });
   expect((window.location.pathname + window.location.search)).toBe(expectedRoute);
   expect(view.container.querySelector('[data-focused="true"]')).toBeTruthy();
-  expect(fetch.mock.calls.every(([path]) => ["/api/v1/snapshot", "/api/v1/why", "/api/v1/passes", "/api/v1/control-room"].includes(String(path)))).toBe(true);
+  expect(fetch.mock.calls.every(([path]) => ["/api/v1/snapshot", "/api/v1/why", "/api/v1/passes", "/api/v1/control-room", "/api/v1/landings"].includes(String(path)))).toBe(true);
 });

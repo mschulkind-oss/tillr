@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -112,11 +113,32 @@ func plannerWhyAt(ctx context.Context, program plannerProgram, self buildStamp, 
 			return nil, nil, err
 		}
 		for i := range rows {
+			rawReason, rawWhy := planRowReasons(rows[i])
 			why, err := json.Marshal(answer.Rows[i].Why)
 			if err != nil {
 				return nil, nil, err
 			}
 			rows[i]["why"] = why
+			// Planner rows carry raw hold codes; give each one its plain-English phrase
+			// from holdrules unless the planner already supplied one. Resolve from the
+			// raw reason (then the pre-history why) so history text appended above
+			// never masks a known code; omit the phrase when nothing is recognized.
+			if _, ok := rows[i]["human_phrase"]; !ok {
+				rule := holdrules.Unknown
+				if rawReason != "" {
+					rule = holdrules.For(rawReason)
+				}
+				if rule == holdrules.Unknown && rawWhy != "" {
+					rule = holdrules.For(rawWhy)
+				}
+				if rule != holdrules.Unknown && rule.HumanPhrase != "" {
+					phrase, err := json.Marshal(rule.HumanPhrase)
+					if err != nil {
+						return nil, nil, err
+					}
+					rows[i]["human_phrase"] = phrase
+				}
+			}
 		}
 		encoded, err := json.Marshal(rows)
 		if err != nil {
@@ -349,4 +371,12 @@ func whyHead(raw json.RawMessage) int64 {
 	}
 	_ = json.Unmarshal(raw, &answer)
 	return answer.Head
+}
+
+// planRowReasons returns the planner's raw reason and pre-history why strings
+// for one row. Missing or non-string values yield empty strings.
+func planRowReasons(row map[string]json.RawMessage) (reason, why string) {
+	_ = json.Unmarshal(row["reason"], &reason)
+	_ = json.Unmarshal(row["why"], &why)
+	return reason, why
 }

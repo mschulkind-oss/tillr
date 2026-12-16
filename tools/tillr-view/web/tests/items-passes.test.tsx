@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { foldPasses, ItemsView, PassesView } from "../src/components/ItemsPasses";
-import type { MilestoneBurndownSeries, PassRow, SnapshotData, WaitingRow } from "../src/models/types";
+import type { LandingRow, MilestoneBurndownSeries, PassRow, SnapshotData, WaitingRow } from "../src/models/types";
 import { snapshotData } from "./fixtures";
 
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
@@ -466,4 +466,93 @@ test("Queue & Priorities displays Top-25 Queue Front by milestone and selectable
  const frontPanel = within(section).getByLabelText("Top-25 Queue Front by Milestone");
  fireEvent.click(within(frontPanel).getByRole("button", { name: /M1/ }));
  expect(Array.from(container.querySelectorAll("tbody tr")).map(r => r.getAttribute("data-row-id"))).toEqual(["m1-a"]);
+});
+
+test("Milestone Burn-Down Strip takes 24h landed counts from landed velocity, including landing-only milestones", () => {
+ route("/queue");
+ const now = Date.now();
+ const snap = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "i1", title: "Build M1 feature", category: "feature", roadmap_milestone: "M1", place: 1, updated_at_ms: now, projected_state: { state: "running", raw_state: "in-queue" } },
+  ],
+ };
+ const landedVelocity = {
+  "24h": { window: "24h", total_landed: 3, partial: false, sample_size: 3, by_milestone: [
+   { milestone: "M1", count: 2, features: 2, fixes: 0, docs: 0, maintenance: 0 },
+   { milestone: "M2", count: 1, features: 0, fixes: 1, docs: 0, maintenance: 0 },
+  ] },
+ };
+ render(<ItemsView waiting={[{ ...rows[0], item_id: "i1", place: 1, class: "moving", human_phrase: "Running in lane" }]} snapshot={snap} landedVelocity={landedVelocity} />);
+ const strip = screen.getByRole("region", { name: "Milestone Burn-Down" });
+ const names = Array.from(strip.querySelectorAll(".queue-milestone__name")).map(el => el.textContent);
+ expect(names).toEqual(["M1", "M2"]);
+ expect(strip.textContent).toContain("2 landed (24h)");
+ expect(strip.textContent).toContain("1 landed (24h)");
+});
+
+test("Owner-Blocked tab and skip reasons accept planner question_holds", () => {
+ route("/queue?tab=owner-blocked");
+ const questionRow = { ...rows[0], item_id: "item-q", class: "ready", why: "held", question_holds: [{ ref: "OQ-9", title: "Design question" }] } as unknown as WaitingRow;
+ render(<ItemsView waiting={[questionRow]} snapshot={snapshotData} />);
+ expect(screen.getByText(/Waiting on open question in Design question/)).toBeTruthy();
+});
+
+test("Recently Landed renders from the landings feed when the snapshot holds only active items", () => {
+ route("/queue?tab=landed");
+ const now = Date.now();
+ const snap = { ...snapshotData, items: [{ ...snapshotData.items[0], item_id: "i1", title: "Active work", roadmap_milestone: "M1", place: 1, projected_state: { state: "running", raw_state: "in-queue" } }] };
+ const landings = [
+  { kind: "landing", item_id: "old-m1", item_title: "Older M1 landing", category: "doc", roadmap_milestone: "M1", result: "landed", at_ms: now - 5000, event_seq: 1, epistemic_state: "recorded" },
+  { kind: "landing", item_id: "new-m2", item_title: "Newest M2 landing", category: "fix", roadmap_milestone: "M2", result: "landed", at_ms: now, event_seq: 2, epistemic_state: "recorded" },
+  { kind: "landing", item_id: "refused-x", item_title: "Refused", category: "fix", roadmap_milestone: "M2", result: "refused", at_ms: now, event_seq: 3, epistemic_state: "recorded" },
+ ] as LandingRow[];
+ const { unmount } = render(<ItemsView waiting={[]} snapshot={snap} landings={landings} />);
+ const ids = Array.from(document.querySelectorAll("tr[data-row-id]")).map(el => el.getAttribute("data-row-id"));
+ expect(ids).toEqual(["new-m2", "old-m1"]);
+ expect(screen.getByText("Newest M2 landing")).toBeTruthy();
+ unmount();
+ route("/queue?tab=landed&milestone=M1");
+ render(<ItemsView waiting={[]} snapshot={snap} landings={landings} />);
+ expect(Array.from(document.querySelectorAll("tr[data-row-id]")).map(el => el.getAttribute("data-row-id"))).toEqual(["old-m1"]);
+});
+
+test("Milestone Burn-Down keeps operational buckets with 24h landings even when no active item sits in them", () => {
+ route("/queue");
+ const now = Date.now();
+ const snap = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "i1", title: "Build M1 feature", category: "feature", roadmap_milestone: "M1", place: 1, updated_at_ms: now, projected_state: { state: "running", raw_state: "in-queue" } },
+  ],
+ };
+ const landedVelocity = {
+  "24h": { window: "24h", total_landed: 3, partial: false, sample_size: 3, by_milestone: [
+   { milestone: "M1", count: 0, features: 0, fixes: 0, docs: 0, maintenance: 0 },
+   { milestone: "Fixers", count: 2, features: 0, fixes: 2, docs: 0, maintenance: 0 },
+   { milestone: "Unmilestoned", count: 1, features: 0, fixes: 0, docs: 1, maintenance: 0 },
+  ] },
+ };
+ render(<ItemsView waiting={[{ ...rows[0], item_id: "i1", place: 1, class: "moving", human_phrase: "Running in lane" }]} snapshot={snap} landedVelocity={landedVelocity} />);
+ const strip = screen.getByRole("region", { name: "Milestone Burn-Down" });
+ const names = Array.from(strip.querySelectorAll(".queue-milestone__name")).map(el => el.textContent);
+ expect(names).toEqual(["M1", "Fixers", "Unmilestoned"]);
+ expect(strip.textContent).toContain("2 landed (24h)");
+ expect(strip.textContent).toContain("1 landed (24h)");
+});
+
+test("Recently Landed rows show the muted secondary ID beside a plain-English landings title", () => {
+ route("/queue?tab=landed");
+ const now = Date.now();
+ const snap = { ...snapshotData, items: [{ ...snapshotData.items[0], item_id: "i1", title: "Active work", roadmap_milestone: "M1", place: 1, projected_state: { state: "running", raw_state: "in-queue" } }] };
+ const landings = [
+  { kind: "landing", item_id: "titled-a", item_title: "Plain title landing", category: "fix", roadmap_milestone: "M1", result: "landed", at_ms: now, event_seq: 1, epistemic_state: "recorded" },
+  { kind: "landing", item_id: "untitled-b", category: "fix", roadmap_milestone: "M1", result: "landed", at_ms: now - 1000, event_seq: 2, epistemic_state: "recorded" },
+ ] as LandingRow[];
+ render(<ItemsView waiting={[]} snapshot={snap} landings={landings} />);
+ const titled = document.querySelector('tr[data-row-id="titled-a"]') as HTMLElement;
+ const muted = titled.querySelector(".queue-item__id.muted");
+ expect(muted?.querySelector("code")?.textContent).toBe("titled-a");
+ const untitled = document.querySelector('tr[data-row-id="untitled-b"]') as HTMLElement;
+ expect(untitled.querySelectorAll("code").length === 0 || Array.from(untitled.querySelectorAll("code")).every(el => el.textContent !== "untitled-b")).toBe(true);
 });

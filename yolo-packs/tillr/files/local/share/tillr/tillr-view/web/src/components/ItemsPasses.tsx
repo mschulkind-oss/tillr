@@ -1,6 +1,7 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ItemView, LandedVelocitySeries, MilestoneBurndownSeries, NoOrderedWorkStatus, ParallelHeatmapCell, ParallelHeatmapSeries, PassRow, QueueFrontSummary, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type {
+  LandingRow, ItemView, LandedVelocitySeries, MilestoneBurndownSeries, NoOrderedWorkStatus, ParallelHeatmapCell, ParallelHeatmapSeries, PassRow, QueueFrontSummary, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
 import { EntityLink } from "./EntityLink";
@@ -126,6 +127,7 @@ interface MilestoneSummary {
 function isOwnerBlockedRow(row: WaitingRow): boolean {
   return row.class === "needs you" ||
     (row.question_refs?.length ?? 0) > 0 ||
+    (row.question_holds?.length ?? 0) > 0 ||
     row.why === "question-open" ||
     row.why === "owner-only-owed" ||
     row.mover.startsWith("owner");
@@ -490,7 +492,7 @@ function QueueFrontAndVelocity({
   </section>;
 }
 
-export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown, parallelHeatmap, queueFront, landedVelocity }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries>; parallelHeatmap?: Record<string, ParallelHeatmapSeries>; queueFront?: QueueFrontSummary; landedVelocity?: Record<string, LandedVelocitySeries> }) {
+export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown, parallelHeatmap, queueFront, landedVelocity, landings }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries>; parallelHeatmap?: Record<string, ParallelHeatmapSeries>; queueFront?: QueueFrontSummary; landedVelocity?: Record<string, LandedVelocitySeries>; landings?: LandingRow[] }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -522,7 +524,8 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
 
   const milestoneBurnDown = useMemo((): MilestoneSummary[] => {
     const items = snapshot?.items ?? [];
-    if (items.length === 0) return [];
+    const velocity24h = landedVelocity?.["24h"];
+    if (items.length === 0 && !velocity24h) return [];
     const now = Date.now();
     const order: string[] = [];
     const seen = new Set<string>();
@@ -539,8 +542,19 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
         order.push(bucket);
       }
     }
+    if (velocity24h) {
+      for (const row of velocity24h.by_milestone) {
+        const bucket = milestoneBucket(row.milestone);
+        if (!OPERATIONAL_MILESTONES.has(bucket) && !seen.has(bucket) && row.count > 0) {
+          seen.add(bucket);
+          order.push(bucket);
+        }
+      }
+    }
     for (const op of ["Fixers", "Requests", "Unmilestoned"]) {
-      if (items.some(item => milestoneBucket(item.roadmap_milestone) === op)) {
+      const hasActive = items.some(item => milestoneBucket(item.roadmap_milestone) === op);
+      const hasLanded = velocity24h?.by_milestone.some(row => milestoneBucket(row.milestone) === op && row.count > 0) ?? false;
+      if (hasActive || hasLanded) {
         order.push(op);
       }
     }
@@ -548,13 +562,20 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
     for (const m of order) {
       map.set(m, { milestone: m, queued: 0, running: 0, blocked: 0, landed24h: 0 });
     }
+    if (velocity24h) {
+      for (const row of velocity24h.by_milestone) {
+        const entry = map.get(milestoneBucket(row.milestone));
+        if (entry) entry.landed24h += row.count;
+      }
+    }
     for (const item of items) {
       const bucket = milestoneBucket(item.roadmap_milestone);
       const entry = map.get(bucket);
       if (!entry) continue;
       const state = item.projected_state.state;
       if (state === "landed") {
-        if (item.updated_at_ms >= now - MS_24H) entry.landed24h++;
+        // Terminal landings are absent from the snapshot; count them here only without 24h velocity data.
+        if (!velocity24h && item.updated_at_ms >= now - MS_24H) entry.landed24h++;
         continue;
       }
       if (state === "closed" || state === "resolved-elsewhere") continue;
@@ -565,11 +586,39 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
       else entry.queued++;
     }
     return order.map(m => map.get(m)!);
-  }, [snapshot?.items, waitingById]);
+  }, [snapshot?.items, waitingById, landedVelocity]);
+
+  // Landed items leave the snapshot once they land; the landings feed keeps them listed.
+  const landedFromLandings = useMemo(() => {
+    const meta = new Map<string, { title: string; category?: string; roadmap_milestone?: string }>();
+    const rows: WaitingRow[] = [];
+    if (!landings) return { meta, rows: null as WaitingRow[] | null };
+    const sorted = landings
+      .filter(row => row.kind === "landing" && row.result === "landed" && !!row.item_id)
+      .sort((a, b) => (b.at_ms ?? 0) - (a.at_ms ?? 0));
+    for (const row of sorted) {
+      const id = row.item_id!;
+      if (meta.has(id)) continue;
+      meta.set(id, { title: row.item_title ?? id, category: row.category, roadmap_milestone: row.roadmap_milestone });
+      rows.push({
+        item_id: id,
+        class: "landed",
+        where: "trunk",
+        why: row.reason || "landed",
+        human_phrase: "Landed on trunk",
+        mover: "—",
+        since: row.at_ms ? new Date(row.at_ms).toISOString() : "not recorded",
+        class_source: "state",
+      } as WaitingRow);
+    }
+    return { meta, rows };
+  }, [landings]);
 
   const rows = useMemo(() => {
-    const source: WaitingRow[] = tab === "landed"
-      ? (snapshot?.items ?? [])
+    const source: WaitingRow[] = tab === "landed" && landedFromLandings.rows !== null
+      ? landedFromLandings.rows
+      : tab === "landed"
+        ? (snapshot?.items ?? [])
           .filter(item => item.projected_state.state === "landed")
           .sort((a, b) => b.updated_at_ms - a.updated_at_ms)
           .map(item => ({
@@ -589,7 +638,8 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
       if (klassFilter && row.class !== klassFilter) return false;
       if (milestoneFilter) {
         const item = row.item_id ? itemsById.get(row.item_id) : undefined;
-        if (milestoneBucket(item?.roadmap_milestone) !== milestoneFilter) return false;
+        const landed = row.item_id ? landedFromLandings.meta.get(row.item_id) : undefined;
+        if (milestoneBucket(item?.roadmap_milestone ?? landed?.roadmap_milestone) !== milestoneFilter) return false;
       }
       if (tab === "owner-blocked") return isOwnerBlockedRow(row);
       if (tab === "blocked") return isBlockedOrStuckRow(row);
@@ -598,7 +648,7 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
 
     if (tab === "landed" && sort === "place") return filtered;
     return filtered.sort(sort === "place" ? waitingOrder : (a, b) => waitingIdentity(a).localeCompare(waitingIdentity(b)));
-  }, [waiting, snapshot, tab, milestoneFilter, klassFilter, sort, itemsById]);
+  }, [waiting, snapshot, tab, milestoneFilter, klassFilter, sort, itemsById, landedFromLandings]);
 
   const list = useStableList(rows, waitingIdentity, `${routePath}|${tab}|${milestoneFilter}|${klassFilter}|${sort}`);
   const canMove = (row: WaitingRow) => writesEnabled && !!row.item_id && !row.observation && !row.document && tab !== "landed" &&
@@ -707,8 +757,9 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
       <table><thead><tr>{["#", "Work item", "Category", "State", "Status / Skip reason", ...(writesEnabled ? ["Order"] : [])].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{list.visible.map(row => {
         const item = row.item_id ? itemsById.get(row.item_id) : undefined;
         const identity = waitingIdentity(row);
-        const title = item?.title || row.observation || row.document || row.item_id;
-        const category = formatCategoryBadge(item?.category);
+        const landedMeta = landedFromLandings.meta.get(row.item_id ?? "");
+        const title = item?.title || landedMeta?.title || row.observation || row.document || row.item_id;
+        const category = formatCategoryBadge(item?.category ?? landedMeta?.category);
         const stateBadge = plainItemState(row.class, item?.projected_state.state, row.why);
         const reasonText = tab === "landed" ? "Landed on trunk" : plainSkipReason(row, itemsById);
         return <tr key={identity} data-row-id={identity} tabIndex={0} data-focused={list.focused === identity} onFocus={() => list.focus(identity)}
@@ -728,7 +779,9 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
               {row.observation || row.document
                 ? <span className="queue-item__title">{title}</span>
                 : <a className="queue-item__title" href={`/item/${encodeURIComponent(row.item_id)}`}>{title}</a>}
-              {item?.title && row.item_id ? <span className="queue-item__id muted"><code>{row.item_id}</code>{item.kind === "idea" ? <> <span className="chip">idea</span></> : null}</span> : item?.kind === "idea" ? <span className="chip">idea</span> : null}
+              {(item?.title || (landedMeta?.title && landedMeta.title !== row.item_id)) && row.item_id
+                ? <span className="queue-item__id muted"><code>{row.item_id}</code>{item?.kind === "idea" ? <> <span className="chip">idea</span></> : null}</span>
+                : item?.kind === "idea" ? <span className="chip">idea</span> : null}
               {(row.split_part ?? item?.split_part) ? <span className="muted"> ({(row.split_part ?? item?.split_part)!.parent_title ? `${(row.split_part ?? item?.split_part)!.parent_title} · ` : ""}part {(row.split_part ?? item?.split_part)!.part_label})</span> : null}
               {item?.split_progress ? <span className="muted"> · {item.split_progress}</span> : null}
               {item?.latest_run ? <span className="muted"><EntityLink kind="run" id={item.latest_run.run_id} state={item.latest_run.state} />{item.latest_run.seat ? ` · ${item.latest_run.seat}` : ""}</span> : null}

@@ -15,7 +15,7 @@ import { TrunkView, useTrunkRoute } from "./components/TrunkView";
 import { RoadmapView } from "./components/RoadmapView";
 import { EntityLink, ENTITY_KINDS, type EntityKind } from "./components/EntityLink";
 import { RefusalState, refusalCode } from "./components/RefusalState";
-import { useControlRoomQuery, useLanesQuery, usePassesQuery, usePassHistoryQuery, useRoadmapQuery, useDesignsQuery, useRefreshAll, useSnapshotQuery, useWaitingQuery } from "./models/queries";
+import { useControlRoomQuery, useLandingsQuery, useLanesQuery, usePassesQuery, usePassHistoryQuery, useRoadmapQuery, useDesignsQuery, useRefreshAll, useSnapshotQuery, useWaitingQuery } from "./models/queries";
 import { useObservatorySocket } from "./models/socket";
 import { RenderTimer, usePagePerf } from "./models/perfHooks";
 import { navigate, useLinkInterception, useScreenRoute } from "./models/route";
@@ -73,6 +73,7 @@ export function App() {
   const roadmapOpen = path === "/roadmap", roadmap = useRoadmapQuery(roadmapOpen, paused);
   const vantageBaseUrl = snapshot.data?.snapshot.vantage_base_url ?? "";
   const designs = useDesignsQuery(designsOpen, paused);
+  const landings = useLandingsQuery(queueOpen, paused);
   const lanes = useLanesQuery(runsOpen || kind === "lane", paused, kind === "lane", kind === "lane" ? id : undefined);
   const trunk = useTrunkRoute();
   const { refresh } = useRefreshAll();
@@ -89,7 +90,7 @@ export function App() {
   else if (adminOpen) screen = <AdminPage route={route} />;
   else if (runsOpen) screen = <RunsPage lanes={lanes.data?.data} lanesError={lanes.error} configured={snapshot.data?.data.drain_summary.session?.lanes} items={snapshot.data?.data.items} />;
   else if (designsOpen) screen = <DesignsPage data={designs.data?.data} error={designs.error} pending={designs.isPending} onRetry={() => void designs.refetch()} path={designPath} />;
-  else if (queueOpen) screen = <ItemsView vantageBaseUrl={vantageBaseUrl} onQuestionsChanged={() => void waiting.refetch()} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} snapshot={snapshot.data?.data} error={waiting.error ?? snapshot.error} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onMoved={() => Promise.all([waiting.refetch(), snapshot.refetch()])} milestoneBurndown={controlRoom.data?.data.milestone_burndown} parallelHeatmap={controlRoom.data?.data.parallel_heatmap} queueFront={controlRoom.data?.data.queue_front} landedVelocity={controlRoom.data?.data.landed_velocity} />;
+  else if (queueOpen) screen = <ItemsView vantageBaseUrl={vantageBaseUrl} onQuestionsChanged={() => void waiting.refetch()} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} snapshot={snapshot.data?.data} error={waiting.error ?? snapshot.error} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onMoved={() => Promise.all([waiting.refetch(), snapshot.refetch()])} milestoneBurndown={controlRoom.data?.data.milestone_burndown} parallelHeatmap={controlRoom.data?.data.parallel_heatmap} queueFront={controlRoom.data?.data.queue_front} landedVelocity={controlRoom.data?.data.landed_velocity} landings={landings.data?.data.rows} />;
   else if (graphOpen) screen = <Suspense fallback={<main className="entity-page"><h1>Dependency graph</h1><p>Loading graph…</p></main>}><DependencyGraph items={snapshot.data?.data.items} waiting={waiting.data?.data} selected={params.get("item") ?? undefined} error={waiting.error} /></Suspense>;
   else if (passesOpen) screen = <PassesView passes={passHistory.data?.data.rows} error={passHistory.error} more={passHistory.data?.data.more} loadingOlder={passHistory.isFetching} onOlder={() => setHistoryPages(value => value + 1)} />;
   else if (itemOpen && id) screen = <ItemPage key={id} id={id} live={live} paused={paused} row={snapshot.data?.data.items.find(item => item.item_id === id)} baseURL={snapshot.data?.snapshot.vantage_base_url ?? ""} />;
