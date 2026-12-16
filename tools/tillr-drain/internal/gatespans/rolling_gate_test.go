@@ -286,3 +286,37 @@ printf '%%s\n' '%s'
 		t.Fatal(err)
 	}
 }
+
+func TestRollingGateAcquireLockBackoff(t *testing.T) {
+	laneRoot := t.TempDir()
+	slotsDir := filepath.Join(laneRoot, ".rolling", "slots")
+	if err := os.MkdirAll(slotsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checkID := "unit-backoff"
+	lockPath := filepath.Join(slotsDir, rollingSlotFileStem(checkID)+".lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lockFile.Close()
+		t.Fatal(err)
+	}
+
+	go func() {
+		timer := time.NewTimer(50 * time.Millisecond)
+		defer timer.Stop()
+		<-timer.C
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, release, err := acquireRollingGateSlot(ctx, laneRoot, filepath.Join(laneRoot, ".rolling", "wt"), checkID, "deadbeef", true)
+	if err != nil {
+		t.Fatalf("acquireRollingGateSlot: %v", err)
+	}
+	release()
+}

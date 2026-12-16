@@ -622,13 +622,28 @@ func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 	if len(ruleIDs) == 0 {
 		return false
 	}
+	hasSidecar := watch.HasSidecar(l.cfg.Store)
+	var dv int64
+	var hasDV bool
+	if !hasSidecar {
+		dv, hasDV = l.currentIdleDataVersion(ctx)
+		if hasDV {
+			l.idleWait.fpMu.Lock()
+			if l.idleWait.fpHasTriageDV && l.idleWait.fpTriageDV == dv {
+				cached := l.idleWait.fpHasTriage
+				l.idleWait.fpMu.Unlock()
+				return cached
+			}
+			l.idleWait.fpMu.Unlock()
+		}
+	}
 	rdStore, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return false
 	}
 	defer rdStore.Close()
 	var eligible []watch.EligibleTriageEpisode
-	if watch.HasSidecar(l.cfg.Store) {
+	if hasSidecar {
 		_ = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
 			eligible, err = watch.ReadEligibleTriageEpisodes(q, ruleIDs)
 			return err
@@ -638,6 +653,13 @@ func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 			eligible, err = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
 			return err
 		})
+		if err == nil && hasDV {
+			l.idleWait.fpMu.Lock()
+			l.idleWait.fpHasTriage = len(eligible) > 0
+			l.idleWait.fpTriageDV = dv
+			l.idleWait.fpHasTriageDV = true
+			l.idleWait.fpMu.Unlock()
+		}
 	}
 	return len(eligible) > 0
 }

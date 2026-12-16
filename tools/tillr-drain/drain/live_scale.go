@@ -1090,7 +1090,28 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 // refreshLaneCount applies the saved pool targets at a pass boundary: the ordinary lane
 // set, the express limit, any queued scale-pause request, and the acknowledgements a
 // waiting `scale --wait` reads.
-func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) error {
+func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) (err error) {
+	if !startup && l.idleState != nil && l.cfg.LiveScale {
+		if dv, hasDV := l.currentIdleDataVersion(ctx); hasDV {
+			l.idleWait.fpMu.Lock()
+			unchanged := l.idleWait.fpHasLaneScale && l.idleWait.fpLaneScaleDV == dv
+			l.idleWait.fpMu.Unlock()
+			if unchanged {
+				return nil
+			}
+			defer func() {
+				if err != nil {
+					return
+				}
+				// Cache the pre-read data_version rather than re-reading after refresh so a
+				// concurrent external scale write cannot be swallowed as already applied.
+				l.idleWait.fpMu.Lock()
+				l.idleWait.fpLaneScaleDV = dv
+				l.idleWait.fpHasLaneScale = true
+				l.idleWait.fpMu.Unlock()
+			}()
+		}
+	}
 	if err := l.refreshOrdinaryLaneCount(ctx, startup); err != nil {
 		return err
 	}

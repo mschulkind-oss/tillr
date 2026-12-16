@@ -298,3 +298,96 @@ func TestReleaseRacingDestroyIdleAndClaimNeverRepinsSlot(t *testing.T) {
 		}
 	}
 }
+
+func TestWarmPoolTrackedReferrersAvoidsRepeatedWalksAndSkipsDotDirs(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+	tier2 := t.TempDir()
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot:        repo,
+		LaneRoot:        laneRoot,
+		Tier2Dir:        tier2,
+		MaxSlots:        2,
+		ReclaimInterval: time.Second,
+	})
+	pool.nowFn = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	defer pool.DestroyIdle(context.Background())
+
+	ctx := context.Background()
+	slot0, _, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	link := filepath.Join(laneRoot, "item-a", "worktree")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, link); err != nil {
+		t.Fatal(err)
+	}
+	pool.NoteLinked(slot0)
+
+	// Dot-directories (other than .order-record) must be skipped by slotReferrers;
+	// point .dot-ignored/worktree at slot0 so any walk into it would show up in refs[slot0].
+	dotLink := filepath.Join(laneRoot, ".dot-ignored", "worktree")
+	if err := os.MkdirAll(filepath.Dir(dotLink), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slot0, dotLink); err != nil {
+		t.Fatal(err)
+	}
+
+	walksBefore := pool.WalkCount()
+	refs := pool.HeldSlotReferrers()
+	if len(refs[slot0]) != 1 || refs[slot0][0] != link {
+		t.Fatalf("HeldSlotReferrers[%s] = %v, want [%s]", slot0, refs[slot0], link)
+	}
+	if got := pool.WalkCount(); got != walksBefore+1 {
+		t.Fatalf("initial WalkCount = %d, want %d", got, walksBefore+1)
+	}
+
+	// Repeated ReclaimOrphaned / HeldSlotReferrers within reconcileInterval must not re-walk.
+	for i := 0; i < 5; i++ {
+		nowMu.Lock()
+		now = now.Add(time.Second)
+		nowMu.Unlock()
+		if n := pool.ReclaimOrphaned(); n != 0 {
+			t.Fatalf("tick %d: ReclaimOrphaned = %d, want 0", i, n)
+		}
+		refs = pool.HeldSlotReferrers()
+		if len(refs[slot0]) != 1 {
+			t.Fatalf("tick %d: HeldSlotReferrers[%s] = %v, want 1", i, slot0, refs[slot0])
+		}
+	}
+	if got := pool.WalkCount(); got != walksBefore+1 {
+		t.Fatalf("WalkCount after 5 ticks within reconcileInterval = %d, want %d", got, walksBefore+1)
+	}
+
+	// Removing the tracked symlink must be detected immediately on the next tick without a walk.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if n := pool.ReclaimOrphaned(); n != 1 {
+		t.Fatalf("ReclaimOrphaned after unlink = %d, want 1", n)
+	}
+	if got := pool.WalkCount(); got != walksBefore+1 {
+		t.Fatalf("WalkCount after tracked unlink reclaim = %d, want %d", got, walksBefore+1)
+	}
+
+	// Advancing past reconcileInterval triggers bounded periodic reconciliation.
+	nowMu.Lock()
+	now = now.Add(pool.reconcileInterval() + time.Second)
+	nowMu.Unlock()
+	pool.ReclaimOrphaned()
+	if got := pool.WalkCount(); got != walksBefore+2 {
+		t.Fatalf("WalkCount after reconcileInterval = %d, want %d", got, walksBefore+2)
+	}
+}

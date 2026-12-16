@@ -692,6 +692,24 @@ type Loop struct {
 		snapMu              sync.RWMutex
 		snap                *idlePlanState
 		lastPresenceSweepAt time.Time
+
+		fpMu             sync.Mutex
+		fpReader         *store.Store
+		fpStorePath      string
+		fpDataVersion    int64
+		fpHasDataVersion bool
+		fpRows           idleStoreRows
+		fpSeq            int64
+		fpHasTriage      bool
+		fpTriageDV       int64
+		fpHasTriageDV    bool
+		fpOutsideWork    bool
+		fpOutsideWorkDV  int64
+		fpHasOutsideWork bool
+		fpLaneScaleDV    int64
+		fpHasLaneScale   bool
+		fpQueries        atomic.Int64
+		fpCacheHits      atomic.Int64
 	}
 	idleState                *idlePlanState
 	hasAnswers               bool
@@ -733,8 +751,16 @@ type Loop struct {
 	stopQueryObs      func()
 	restartClock      func() heartbeatTicker
 	restartObservers
-	restartPollMu   sync.Mutex
-	lastRestartPoll time.Time
+	restartPollMu       sync.Mutex
+	lastRestartPoll     time.Time
+	restartCacheMu      sync.Mutex
+	restartCacheReader  *store.Store
+	restartCacheDV      int64
+	restartCacheHasDV   bool
+	restartCacheHeadSeq int64
+	restartCachePending bool
+	restartCacheQueries atomic.Int64
+	restartCacheHits    atomic.Int64
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
 	nonLanding       bool
 	syncedSHA        string
@@ -1164,7 +1190,10 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		return faultResult(result, err)
 	}
 	l.enablePollReader()
-	defer func() { l.disableAndClosePollReader() }()
+	defer func() {
+		l.disableAndClosePollReader()
+		l.closeIdleReader()
+	}()
 	if l.cfg.Root != "" {
 		if repoCfg, cfgErr := settings.Read(l.cfg.Root); cfgErr == nil && len(repoCfg.Tickets.Bridges) > 0 {
 			bridgeSup, supErr := ticketbridge.Start(ctx, ticketbridge.Options{

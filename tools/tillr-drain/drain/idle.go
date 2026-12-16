@@ -172,6 +172,64 @@ func (l *Loop) recordPlanStoreRows(r *store.Reader, docsGen int64) error {
 	return nil
 }
 
+func (l *Loop) currentIdleDataVersion(ctx context.Context) (int64, bool) {
+	if l.cfg.Store == "" {
+		return 0, false
+	}
+	l.idleWait.fpMu.Lock()
+	defer l.idleWait.fpMu.Unlock()
+	if l.idleWait.fpReader == nil || l.idleWait.fpStorePath != l.cfg.Store {
+		return 0, false
+	}
+	var dv int64
+	err := l.idleWait.fpReader.ReadTx(ctx, func(r *store.Reader) error {
+		var dvErr error
+		dv, dvErr = r.DataVersion()
+		return dvErr
+	})
+	if err != nil {
+		return 0, false
+	}
+	return dv, true
+}
+
+func (l *Loop) cachedPendingOutsideWorkTriage(ctx context.Context) (bool, error) {
+	dv, hasDV := l.currentIdleDataVersion(ctx)
+	if hasDV {
+		l.idleWait.fpMu.Lock()
+		if l.idleWait.fpHasOutsideWork && l.idleWait.fpOutsideWorkDV == dv {
+			cached := l.idleWait.fpOutsideWork
+			l.idleWait.fpMu.Unlock()
+			return cached, nil
+		}
+		l.idleWait.fpMu.Unlock()
+	}
+	pending, err := hasPendingOutsideWorkTriage(ctx, l.cfg.Store)
+	if err == nil && hasDV {
+		l.idleWait.fpMu.Lock()
+		l.idleWait.fpOutsideWork = pending
+		l.idleWait.fpOutsideWorkDV = dv
+		l.idleWait.fpHasOutsideWork = true
+		l.idleWait.fpMu.Unlock()
+	}
+	return pending, err
+}
+
+func (l *Loop) closeIdleReader() {
+	l.idleWait.fpMu.Lock()
+	r := l.idleWait.fpReader
+	l.idleWait.fpReader = nil
+	l.idleWait.fpStorePath = ""
+	l.idleWait.fpHasDataVersion = false
+	l.idleWait.fpHasTriageDV = false
+	l.idleWait.fpHasOutsideWork = false
+	l.idleWait.fpHasLaneScale = false
+	l.idleWait.fpMu.Unlock()
+	if r != nil {
+		_ = r.Close()
+	}
+}
+
 func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	latestSeq int64,
 	nonTelemetryEvent bool,
@@ -185,12 +243,43 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	rollingLastRunAt time.Time,
 	err error,
 ) {
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return 0, false, nil, 0, 0, 0, false, nil, "", time.Time{}, err
+	if l.cfg.Store == "" {
+		return 0, false, nil, 0, 0, 0, false, nil, "", time.Time{}, errors.New("store: a store path is required")
 	}
-	defer s.Close()
+	l.idleWait.fpMu.Lock()
+	defer l.idleWait.fpMu.Unlock()
+
+	if l.idleWait.fpReader != nil && l.idleWait.fpStorePath != l.cfg.Store {
+		_ = l.idleWait.fpReader.Close()
+		l.idleWait.fpReader = nil
+		l.idleWait.fpStorePath = ""
+		l.idleWait.fpHasDataVersion = false
+		l.idleWait.fpHasTriageDV = false
+		l.idleWait.fpHasOutsideWork = false
+		l.idleWait.fpHasLaneScale = false
+	}
+	if l.idleWait.fpReader == nil {
+		s, openErr := store.OpenRead(ctx, l.cfg.Store)
+		if openErr != nil {
+			return 0, false, nil, 0, 0, 0, false, nil, "", time.Time{}, openErr
+		}
+		l.idleWait.fpReader = s
+		l.idleWait.fpStorePath = l.cfg.Store
+		l.idleWait.fpHasDataVersion = false
+	}
+	s := l.idleWait.fpReader
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		dv, dvErr := r.DataVersion()
+		if afterSeq >= 0 && dvErr == nil && l.idleWait.fpHasDataVersion && dv == l.idleWait.fpDataVersion && l.idleWait.fpSeq >= afterSeq {
+			l.idleWait.fpCacheHits.Add(1)
+			latestSeq = l.idleWait.fpSeq
+			states = l.idleWait.fpRows.states
+			leasedLanes = l.idleWait.fpRows.leasedLanes
+			runCount = l.idleWait.fpRows.runCount
+			maxFinishedAt = l.idleWait.fpRows.maxFinishedAt
+			return nil
+		}
+		l.idleWait.fpQueries.Add(1)
 		if afterSeq < 0 {
 			head, qErr := r.EventHeadSeq()
 			if qErr != nil {
@@ -222,6 +311,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 				return rowsErr
 			}
 			if nonTelemetryEvent {
+				l.idleWait.fpHasDataVersion = false
 				return nil
 			}
 		}
@@ -248,8 +338,20 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 				rollingLastRunAt = time.UnixMilli(lastRunMS).UTC()
 			}
 		}
+		if dvErr == nil {
+			l.idleWait.fpDataVersion = dv
+			l.idleWait.fpHasDataVersion = true
+			l.idleWait.fpRows = storeRows
+			l.idleWait.fpSeq = latestSeq
+		}
 		return nil
 	})
+	if err != nil && ctx.Err() == nil {
+		_ = s.Close()
+		l.idleWait.fpReader = nil
+		l.idleWait.fpStorePath = ""
+		l.idleWait.fpHasDataVersion = false
+	}
 	return latestSeq, nonTelemetryEvent, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, rollingWatermark, rollingLastRunAt, err
 }
 
@@ -439,12 +541,6 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 		l.hasStageFaults() || l.completions.Len() > 0 {
 		return false
 	}
-	if l.hasTriageSeat() && l.hasEligibleTriageEpisodes(ctx) {
-		return false
-	}
-	if ok, _ := hasPendingOutsideWorkTriage(ctx, l.cfg.Store); ok {
-		return false
-	}
 	if !idle.nextExpiry.IsZero() && !at.Before(idle.nextExpiry) {
 		return false
 	}
@@ -471,6 +567,12 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 		return false
 	}
 	if !slices.Equal(states, idle.itemStates) {
+		return false
+	}
+	if l.hasTriageSeat() && l.hasEligibleTriageEpisodes(ctx) {
+		return false
+	}
+	if ok, _ := l.cachedPendingOutsideWorkTriage(ctx); ok {
 		return false
 	}
 	if latestSeq > eventSeq {

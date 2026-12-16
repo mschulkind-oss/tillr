@@ -148,8 +148,14 @@ func waitForExit(pid int, role string, opts WaitOpts, out io.Writer) bool {
 		return true
 	}
 	fmt.Fprintf(out, "restart: waiting for %s %d to exit\n", role, pid)
+	const maxPollInterval = 500 * time.Millisecond
 	started := clock()
 	lastReport := started
+	currentPoll := pollInterval
+	maxPoll := maxPollInterval
+	if currentPoll > maxPoll {
+		maxPoll = currentPoll
+	}
 	for {
 		current, ok := procFn(pid)
 		if !ok || current.State == "Z" || current.Comm != original.Comm || current.Start != original.Start {
@@ -163,7 +169,13 @@ func waitForExit(pid int, role string, opts WaitOpts, out io.Writer) bool {
 			fmt.Fprintf(out, "restart: still waiting for %s %d to exit\n", role, pid)
 			lastReport = now
 		}
-		sleep(pollInterval)
+		sleep(currentPoll)
+		if currentPoll < maxPoll {
+			currentPoll *= 2
+			if currentPoll > maxPoll {
+				currentPoll = maxPoll
+			}
+		}
 	}
 }
 
@@ -172,14 +184,27 @@ func WaitForKeeperExit(path string, timeout time.Duration) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	const (
+		initialKeeperPoll = 20 * time.Millisecond
+		maxKeeperPoll     = 500 * time.Millisecond
+	)
+	pollDelay := initialKeeperPoll
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
-			time.Sleep(50 * time.Millisecond)
+			sleepFor := min(pollDelay, remaining)
+			time.Sleep(sleepFor)
+			if pollDelay < maxKeeperPoll {
+				pollDelay = min(pollDelay*2, maxKeeperPoll)
+			}
 			continue
 		}
 		flockErr := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
@@ -188,7 +213,11 @@ func WaitForKeeperExit(path string, timeout time.Duration) error {
 			return nil
 		}
 		if errors.Is(flockErr, unix.EWOULDBLOCK) || errors.Is(flockErr, unix.EAGAIN) {
-			time.Sleep(50 * time.Millisecond)
+			sleepFor := min(pollDelay, remaining)
+			time.Sleep(sleepFor)
+			if pollDelay < maxKeeperPoll {
+				pollDelay = min(pollDelay*2, maxKeeperPoll)
+			}
 			continue
 		}
 		return flockErr

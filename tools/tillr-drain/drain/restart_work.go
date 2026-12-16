@@ -69,13 +69,21 @@ func (l *Loop) disableAndClosePollReader() bool {
 }
 
 func (l *Loop) withPollReader(ctx context.Context, scope *pollReaderScope, fn func(*store.Reader) error) error {
+	return l.withPollReaderMode(ctx, scope, func(r *store.Reader, _ *store.Store) error {
+		return fn(r)
+	})
+}
+
+func (l *Loop) withPollReaderMode(ctx context.Context, scope *pollReaderScope, fn func(r *store.Reader, persistentStore *store.Store) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	l.pollReaderMu.RLock()
 	if l.pollReaderEnabled && l.pollReader != nil {
 		r := l.pollReader
-		err := r.ReadTx(ctx, fn)
+		err := r.ReadTx(ctx, func(txr *store.Reader) error {
+			return fn(txr, r)
+		})
 		l.pollReaderMu.RUnlock()
 		if err != nil && ctx.Err() == nil {
 			l.dropMatchingPollReader(r)
@@ -100,7 +108,9 @@ func (l *Loop) withPollReader(ctx context.Context, scope *pollReaderScope, fn fu
 		l.pollReaderMu.RLock()
 		if l.pollReaderEnabled && l.pollReader != nil {
 			r := l.pollReader
-			err := r.ReadTx(ctx, fn)
+			err := r.ReadTx(ctx, func(txr *store.Reader) error {
+				return fn(txr, r)
+			})
 			l.pollReaderMu.RUnlock()
 			if err != nil && ctx.Err() == nil {
 				l.dropMatchingPollReader(r)
@@ -118,7 +128,9 @@ func (l *Loop) withPollReader(ctx context.Context, scope *pollReaderScope, fn fu
 			}
 			scope.reader = r
 		}
-		err := scope.reader.ReadTx(ctx, fn)
+		err := scope.reader.ReadTx(ctx, func(txr *store.Reader) error {
+			return fn(txr, nil)
+		})
 		if err != nil && ctx.Err() == nil {
 			scope.close()
 		}
@@ -130,12 +142,55 @@ func (l *Loop) withPollReader(ctx context.Context, scope *pollReaderScope, fn fu
 		return err
 	}
 	defer s.Close()
-	return s.ReadTx(ctx, fn)
+	return s.ReadTx(ctx, func(txr *store.Reader) error {
+		return fn(txr, nil)
+	})
 }
 
 func (l *Loop) restarterPendingWith(ctx context.Context, scope *pollReaderScope) (bool, error) {
 	pending := false
-	err := l.withPollReader(ctx, scope, func(r *store.Reader) error {
+	err := l.withPollReaderMode(ctx, scope, func(r *store.Reader, persistentReader *store.Store) error {
+		if persistentReader != nil {
+			dv, dvErr := r.DataVersion()
+			if dvErr == nil {
+				l.restartCacheMu.Lock()
+				if l.restartCacheHasDV && l.restartCacheReader == persistentReader && l.restartCacheDV == dv {
+					pending = l.restartCachePending
+					l.restartCacheMu.Unlock()
+					l.restartCacheHits.Add(1)
+					return nil
+				}
+				l.restartCacheMu.Unlock()
+
+				if headSeq, seqErr := r.EventHeadSeq(); seqErr == nil {
+					l.restartCacheMu.Lock()
+					if l.restartCacheHasDV && l.restartCacheReader == persistentReader && l.restartCacheHeadSeq == headSeq {
+						l.restartCacheDV = dv
+						pending = l.restartCachePending
+						l.restartCacheMu.Unlock()
+						l.restartCacheHits.Add(1)
+						return nil
+					}
+					l.restartCacheMu.Unlock()
+
+					l.restartCacheQueries.Add(1)
+					state, err := restart.ReadState(r, restart.RoleDrain)
+					if err != nil {
+						return err
+					}
+					pending = len(state.Pending) > 0
+					l.restartCacheMu.Lock()
+					l.restartCacheReader = persistentReader
+					l.restartCacheDV = dv
+					l.restartCacheHasDV = true
+					l.restartCacheHeadSeq = headSeq
+					l.restartCachePending = pending
+					l.restartCacheMu.Unlock()
+					return nil
+				}
+			}
+		}
+		l.restartCacheQueries.Add(1)
 		state, err := restart.ReadState(r, restart.RoleDrain)
 		pending = len(state.Pending) > 0
 		return err

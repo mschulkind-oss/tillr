@@ -188,6 +188,12 @@ func (c *rollingGateCoordinator) acquire(ctx context.Context, laneRoot, dir, che
 		return runCtx, releaseInProcess, nil
 	}
 
+	const (
+		initialPollDelay = 20 * time.Millisecond
+		maxPollDelay     = 500 * time.Millisecond
+	)
+	pollDelay := initialPollDelay
+	var lastTermPID int
 	for {
 		err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -198,14 +204,26 @@ func (c *rollingGateCoordinator) acquire(ctx context.Context, laneRoot, dir, che
 			return runCtx, releaseInProcess, nil
 		}
 		if meta, ok := readRollingSlotMeta(metaPath); ok && meta.Rev != "" && meta.Rev != rev && meta.PID != os.Getpid() {
+			if meta.PID != lastTermPID {
+				pollDelay = initialPollDelay
+				lastTermPID = meta.PID
+			}
 			heavyrun.TerminateHeavySupervisorGroup(meta.PID, meta.StartTicks, heavyrun.CheckGroupGrace)
 		}
+		timer := time.NewTimer(pollDelay)
 		select {
 		case <-runCtx.Done():
+			timer.Stop()
 			_ = lockFile.Close()
 			releaseInProcess()
 			return nil, nil, context.Cause(runCtx)
-		case <-time.After(20 * time.Millisecond):
+		case <-timer.C:
+		}
+		if pollDelay < maxPollDelay {
+			pollDelay *= 2
+			if pollDelay > maxPollDelay {
+				pollDelay = maxPollDelay
+			}
 		}
 	}
 
