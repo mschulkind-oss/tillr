@@ -277,6 +277,12 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
+		if tip != base {
+			if skip, serr := heavy.IsTrunkProofDisableCommit(ctx, r.Root, tip); serr == nil && skip {
+				out.PendingTip = ""
+				return out, nil
+			}
+		}
 		run := HeavyRun{BaseSHA: base, TipSHA: tip, Result: "unknown", Checks: []HeavyCheck{}}
 		unconfirmed, e := RecoverHeavyCleanupGuardsWithLock(ctx, r.Root, dir, r.WithWorktreeRegistryLock)
 		if e != nil {
@@ -542,6 +548,9 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			return out, e
 		}
 		if newest == tip {
+			return out, nil
+		}
+		if skip, serr := heavy.IsTrunkProofDisableCommit(ctx, r.Root, newest); serr == nil && skip {
 			return out, nil
 		}
 		// Landings while the lock is held owe one run, on the newest tip, not a run per landing.

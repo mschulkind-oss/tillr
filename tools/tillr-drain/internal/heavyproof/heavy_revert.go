@@ -75,7 +75,14 @@ type RequiredCheckStep interface {
 // DisableTrailer marks the commit that lists the tests a trunk proof disabled. The author
 // is the landing identity, so the commit is told apart by this trailer and by its
 // `disable-main-` landing, never by who wrote it (design D-TPF9).
-const DisableTrailer = "Tillr-Disabled-By"
+const DisableTrailer = heavy.DisableTrailer
+
+// IsTrunkProofDisableCommit reports whether sha carries the DisableTrailer
+// ("Tillr-Disabled-By") with a "trunk-proof" value, identifying an automated
+// trunk-proof quarantine commit.
+func IsTrunkProofDisableCommit(ctx context.Context, root, sha string) (bool, error) {
+	return heavy.IsTrunkProofDisableCommit(ctx, root, sha)
+}
 
 // DisableItemID is the landing id the disabling commit of the proof of tip is recorded under.
 func DisableItemID(tip string) string {

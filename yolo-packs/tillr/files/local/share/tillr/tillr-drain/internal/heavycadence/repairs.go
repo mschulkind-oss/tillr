@@ -216,6 +216,9 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	if root == "" {
 		return true, "no-root"
 	}
+	if skip, err := heavy.IsTrunkProofDisableCommit(ctx, root, tip); err == nil && skip {
+		return false, "trunk-proof-disable-commit"
+	}
 	if st, err := ReadReleaseMode(ctx, storePath); err == nil && st.Enabled {
 		return true, "release-mode"
 	}

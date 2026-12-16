@@ -1,7 +1,12 @@
 // Package heavy re-exports github.com/mschulkind-oss/tillr/heavy for existing tillr-drain callers.
 package heavy
 
-import "github.com/mschulkind-oss/tillr/heavy"
+import (
+	"context"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr/heavy"
+)
 
 const (
 	GreenRef               = heavy.GreenRef
@@ -126,3 +131,27 @@ var (
 	WatermarkStateForStatus       = heavy.WatermarkStateForStatus
 	WithGitEnv                    = heavy.WithGitEnv
 )
+
+// DisableTrailer marks the commit that lists the tests a trunk proof disabled.
+const DisableTrailer = "Tillr-Disabled-By"
+
+// IsTrunkProofDisableCommit reports whether sha carries the DisableTrailer
+// ("Tillr-Disabled-By") with a "trunk-proof" value, identifying an automated
+// trunk-proof quarantine commit.
+func IsTrunkProofDisableCommit(ctx context.Context, root, sha string) (bool, error) {
+	sha = strings.TrimSpace(sha)
+	if root == "" || sha == "" {
+		return false, nil
+	}
+	out, err := GitOutput(ctx, root, "log", "-1", "--format=%(trailers:key="+DisableTrailer+",valueonly)", sha)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "trunk-proof" || strings.HasPrefix(line, "trunk-proof ") {
+			return true, nil
+		}
+	}
+	return false, nil
+}

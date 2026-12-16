@@ -111,3 +111,70 @@ func TestShouldRunCadenceAndReleaseMode(t *testing.T) {
 		t.Fatalf("every-landing: due=%v reason=%q err=%v", due, reason, err)
 	}
 }
+
+func TestShouldRunAndCheckDueSkipTrunkProofDisableCommit(t *testing.T) {
+	t.Parallel()
+	root, shas := initTestRepo(t, 2)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+
+	// Quarantine commit carrying Tillr-Disabled-By: trunk-proof <sha>.
+	disabledPath := filepath.Join(root, "tools", "gate", "disabled-tests.json")
+	if err := os.MkdirAll(filepath.Dir(disabledPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disabledPath, []byte(`{"disabled":[{"selector":"go-test:m:TestFlaky"}]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/gate/disabled-tests.json")
+	git("commit", "-m", "chore(gate): disable tests that failed the trunk proof of "+shas[1][:7], "-m", "Tillr-Disabled-By: trunk-proof "+shas[1])
+	quarantineSHA := git("rev-parse", "HEAD")
+	quarantineSHA = quarantineSHA[:len(quarantineSHA)-1]
+
+	// Quarantine tip is skipped under every-landing and release-mode in both ShouldRun and CheckDue.
+	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{}, State{}, shas[1], quarantineSHA, false, now); err != nil || due || reason != "trunk-proof-disable-commit" {
+		t.Fatalf("ShouldRun(every-landing, quarantine): due=%v reason=%q err=%v", due, reason, err)
+	}
+	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{Present: true, IntervalMinutes: 60, DecoupleTrunk: true}, State{}, shas[1], quarantineSHA, true, now); err != nil || due || reason != "trunk-proof-disable-commit" {
+		t.Fatalf("ShouldRun(release-mode, quarantine): due=%v reason=%q err=%v", due, reason, err)
+	}
+	if due, reason := CheckDue(ctx, root, "", testbudgets.HeavyCadencePolicy{}, quarantineSHA, now); due || reason != "trunk-proof-disable-commit" {
+		t.Fatalf("CheckDue(every-landing, quarantine): due=%v reason=%q", due, reason)
+	}
+
+	// Negative case 1: prose mentioning Tillr-Disabled-By in a non-trailer paragraph is not skipped.
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "note.txt")
+	git("commit", "-m", "docs: mention trailer", "-m", "Tillr-Disabled-By: trunk-proof "+shas[1]+"\n\nBody continues after blank line.")
+	proseSHA := git("rev-parse", "HEAD")
+	proseSHA = proseSHA[:len(proseSHA)-1]
+	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{}, State{}, shas[1], proseSHA, false, now); err != nil || !due || reason != "every-landing" {
+		t.Fatalf("ShouldRun(prose-mention): due=%v reason=%q err=%v", due, reason, err)
+	}
+
+	// Negative case 2: manual edit to disabled-tests.json without the trailer is proved normally.
+	if err := os.WriteFile(disabledPath, []byte(`{"disabled":[]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/gate/disabled-tests.json")
+	git("commit", "-m", "chore(gate): re-enable TestFlaky")
+	manualSHA := git("rev-parse", "HEAD")
+	manualSHA = manualSHA[:len(manualSHA)-1]
+	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{}, State{}, shas[1], manualSHA, false, now); err != nil || !due || reason != "every-landing" {
+		t.Fatalf("ShouldRun(manual-edit): due=%v reason=%q err=%v", due, reason, err)
+	}
+	if due, reason := CheckDue(ctx, root, "", testbudgets.HeavyCadencePolicy{}, manualSHA, now); !due || reason != "every-landing" {
+		t.Fatalf("CheckDue(manual-edit): due=%v reason=%q", due, reason)
+	}
+}

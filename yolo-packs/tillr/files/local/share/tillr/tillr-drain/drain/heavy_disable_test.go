@@ -31,10 +31,11 @@ func TestTheTrunkProofListsAFailedTestInOneLandedCommit(t *testing.T) {
 	if tip == proved || heavyGit(t, h.root, "rev-parse", tip+"^") != proved {
 		t.Fatalf("trunk tip %s should be one commit past the proved %s", tip, proved)
 	}
-	// The pointer did not wait for the list commit: the proof of the landed commit
-	// came first, and the list commit is proved by the next proof like any landing.
-	if got := heavyGit(t, h.root, "rev-parse", GreenRef); got != tip {
-		t.Fatalf("green = %s, want the list commit %s proved by the following proof", got, tip)
+	// The pointer moved to the proved commit, and the quarantine commit carrying
+	// Tillr-Disabled-By: trunk-proof is skipped by heavy proof scheduling until a
+	// non-quarantine commit lands.
+	if got := heavyGit(t, h.root, "rev-parse", GreenRef); got != proved {
+		t.Fatalf("green = %s, want proved commit %s (quarantine commit %s should not self-trigger proof)", got, proved, tip)
 	}
 	message := heavyGit(t, h.root, "log", "-1", "--format=%B", tip)
 	for _, want := range []string{
@@ -393,5 +394,93 @@ func TestAnUnpinnableOnlyFailureListsTheLandingsSinceTheLastPass(t *testing.T) {
 	}
 	if strings.Contains(text, "feat: item-a") {
 		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", text)
+	}
+}
+
+// A trunk-proof quarantine commit carrying Tillr-Disabled-By: trunk-proof must not
+// self-trigger a follow-up heavy proof, file a cascading fixer-main-* item, or land a
+// second chore(gate): disable tests... commit when landDisabledTests is called directly.
+// A subsequent manual edit to disabled-tests.json without that trailer is proved normally.
+func TestTrunkProofDisableCommitDoesNotCascade(t *testing.T) {
+	const sel1 = "go-test:tools/m:example.com/m:TestFlakyOne"
+	const sel2 = "go-test:tools/m:example.com/m:TestFlakyTwo"
+	calls := 0
+	var returnDisabled []heavy.DisabledTest
+	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
+		calls++
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Disabled: returnDisabled}}, nil
+	}
+	h := newRevertHarness(t, judge)
+	returnDisabled = []heavy.DisabledTest{{Selector: sel1, FirstLine: "flaky1_test.go:1: broke"}}
+	proved := h.land("item-a", "a", "a")
+
+	// First proof lands the quarantine commit for proved, and RunAttempt must not loop onto it.
+	// Note: checksStillRedAtTip replays the check on proved, so judge runs for proved and its
+	// replay during the first h.proof(), then must not run again for quarantineTip.
+	h.proof()
+	callsAfterFirstProof := calls
+
+	// Switch judge to return a different failure on any subsequent call to detect cascades.
+	returnDisabled = []heavy.DisabledTest{{Selector: sel2, FirstLine: "flaky2_test.go:2: broke"}}
+
+	quarantineTip := heavyGit(t, h.root, "rev-parse", TrunkRef)
+	if quarantineTip == proved || heavyGit(t, h.root, "rev-parse", quarantineTip+"^") != proved {
+		t.Fatalf("trunk tip %s should be one quarantine commit past %s", quarantineTip, proved)
+	}
+	if got := heavyGit(t, h.root, "rev-parse", GreenRef); got != proved {
+		t.Fatalf("green = %s, want proved commit %s", got, proved)
+	}
+	if got := h.fixers(); len(got) != 1 || got[0] != TrunkFixerID(proved) {
+		t.Fatalf("expected only %s, got fixers %v", TrunkFixerID(proved), got)
+	}
+
+	// Scheduling a follow-up proof via cadence or RunAttempt must skip the quarantine tip.
+	if due, reason := h.loop.heavyCadenceDue(context.Background(), quarantineTip); due || reason != "trunk-proof-disable-commit" {
+		t.Fatalf("heavyCadenceDue(quarantineTip) = (%v, %q), want (false, trunk-proof-disable-commit)", due, reason)
+	}
+	h.proof()
+	if calls != callsAfterFirstProof {
+		t.Fatalf("follow-up RunAttempt on quarantine tip must not run judge; calls %d -> %d", callsAfterFirstProof, calls)
+	}
+	if got := h.fixers(); len(got) != 1 {
+		t.Fatalf("follow-up proof must not file cascading fixers: %v", got)
+	}
+
+	// Direct invocation of landDisabledTests on the quarantine commit must refuse to cascade.
+	err := h.loop.landDisabledTests(context.Background(), HeavyRun{
+		BaseSHA: proved,
+		TipSHA:  quarantineTip,
+		Result:  "green",
+		Checks: []HeavyCheck{{
+			CheckID:  "unit",
+			Result:   "pass",
+			Disabled: []heavy.DisabledTest{{Selector: sel2, FirstLine: "flaky2_test.go:2: broke"}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("landDisabledTests(quarantineTip): %v", err)
+	}
+	if again := heavyGit(t, h.root, "rev-parse", TrunkRef); again != quarantineTip {
+		t.Fatalf("direct landDisabledTests on quarantine tip landed %s -> %s", quarantineTip, again)
+	}
+	if got := h.fixers(); len(got) != 1 {
+		t.Fatalf("direct landDisabledTests on quarantine tip filed cascading fixer: %v", got)
+	}
+	if !strings.Contains(h.report.String(), "refusing cascading disable commit") {
+		t.Fatalf("expected refusal log in report:\n%s", h.report.String())
+	}
+
+	// Negative case: a manual commit editing disabled-tests.json without the trailer is proved normally.
+	returnDisabled = nil
+	manual := h.land("item-manual", settings.DefaultDisabledTests, "{\"disabled\":[]}\n")
+	if due, reason := h.loop.heavyCadenceDue(context.Background(), manual); !due {
+		t.Fatalf("heavyCadenceDue(manual) = (%v, %q), want due=true", due, reason)
+	}
+	h.proof()
+	if calls <= callsAfterFirstProof {
+		t.Fatalf("expected manual disabled-tests.json commit to trigger proof (calls %d -> %d)", callsAfterFirstProof, calls)
+	}
+	if got := heavyGit(t, h.root, "rev-parse", GreenRef); got != manual {
+		t.Fatalf("green = %s, want manual commit %s", got, manual)
 	}
 }

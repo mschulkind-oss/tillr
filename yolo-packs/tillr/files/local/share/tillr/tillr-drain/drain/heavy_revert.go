@@ -922,6 +922,10 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if len(disabledByRun(run)) == 0 {
 		return nil
 	}
+	if skip, err := isTrunkProofDisableCommit(ctx, l.cfg.Root, run.TipSHA); err == nil && skip {
+		l.reportf("loop: heavy %s is itself a trunk-proof disable commit; refusing cascading disable commit\n", shortSHA(run.TipSHA))
+		return nil
+	}
 	var withDisabled []HeavyCheck
 	for _, check := range run.Checks {
 		if len(check.Disabled) > 0 {

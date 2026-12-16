@@ -52,6 +52,10 @@ func tipChecksPass(ctx context.Context, sha string, ids []string, replay HeavyRe
 	return heavyproof.TipChecksPass(ctx, sha, ids, replay)
 }
 
+func isTrunkProofDisableCommit(ctx context.Context, root, sha string) (bool, error) {
+	return heavyproof.IsTrunkProofDisableCommit(ctx, root, sha)
+}
+
 func hasActiveQueueFullProof(ctx context.Context, storePath, trunkRef, tipSHA string) (bool, error) {
 	return heavyproof.HasActiveQueueFullProof(ctx, graphwire.Writer{Path: storePath}, trunkRef, tipSHA)
 }

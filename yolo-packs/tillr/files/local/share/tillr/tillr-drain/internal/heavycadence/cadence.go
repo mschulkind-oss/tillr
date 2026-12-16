@@ -85,6 +85,9 @@ func ShouldRun(
 	if tipSHA == "" || tipSHA == greenSHA {
 		return false, "at-green", nil
 	}
+	if skip, err := heavy.IsTrunkProofDisableCommit(ctx, root, tipSHA); err == nil && skip {
+		return false, "trunk-proof-disable-commit", nil
+	}
 	if releaseMode {
 		return true, "release-mode", nil
 	}
