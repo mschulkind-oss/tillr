@@ -51,15 +51,25 @@ where wider campaign coverage is still open.
   `304e168f` hardens the auto-close and `5edd858c` handles parent test disables and retry resets.
 - Exit-0 `agy` judge `verdict.json` files are accepted at `225637b6` even when `RESULT: done`
   is omitted, provided the envelope and status are healthy.
-- The blocking MCP landing-tool design is recorded at `43ef532a`.
+- The blocking MCP landing-tool design is recorded at `43ef532a`. The call-blocks
+  protocol helpers landed at `251365af`; MCP ending tools at `ab605b0b`; cooperative-pause
+  enforcement at `e3fdebb9`; Pi adapter support at `56256cf5`; and ending polish at `5abd4804`.
 - Pi session reuse across slots and `unread_report_restart` recovery landed in `61bf200d` and
   `1b7d6671`; `176e3c18` holds `report-missing` and gate refusals by their recorded step.
 - Junk shell and Git plumbing obstacles no longer create defects at `4e943da9`.
 - `mcp__tillr__obstacle` is accepted without `HEAD`, and `classify` no-decision alerts are
   classified at `fd717439`.
-- Dead-keeper PID liveness and non-fast-forward push classification landed at `242fe28d`.
-- `tillr-store compact --telemetry` and `--telemetry-only` landed at current `HEAD`
-  `fe881602`; their flags are implemented on the compact command.
+- Missing preserved refs now reconcile by lifecycle at `f9c21632`. Flapboard response handling
+  is hardened at `564c3edb`, and waiting rows distinguish `report-missing` and
+  `classify-no-decision` at `e6282cfa`.
+- Stated objections skip the gate at `5c4477ef`; `tillr-watch` excludes the two expected
+  waiting states from repair-refused alerts at `d93b819c`.
+- Doctor validates configured charter definitions at `8b24f90c` and their JSON workflows at
+  `722e9dbb`. The drain rejects broken copied `git-lean` charters at `1fcd25b1`.
+- Dead-keeper PID liveness and non-fast-forward push classification landed at `242fe28d`;
+  synthesized non-fast-forward push detail is preserved at `5d70ef36`.
+- `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`; their flags
+  are implemented on the compact command.
 
 ## A: Prepare
 

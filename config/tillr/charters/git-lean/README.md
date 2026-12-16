@@ -79,6 +79,19 @@ For background on what a charter declares, read the [charters guide](../../../..
 
 ## Verify the charter
 
+From a repository configured with this charter, validate the `[charter]` definition and its
+workflow definitions with the doctor command:
+
+```sh
+tillr doctor --root .
+```
+
+Verify the Pi footer projection from the same checkout:
+
+```sh
+tillr-view statusline --store .tillr/state.db --json
+```
+
 The charter's tests live in
 [`git_lean_charter_test.go`](../../../../tools/tillr-drain/drain/git_lean_charter_test.go).
 They load [`definition.json`](./definition.json), check both workflows, and run the single-worker and
