@@ -67,6 +67,78 @@ by itself establish that the product handles the case.
 | 5 · Operator commands | 10 | Exercise initialization, structured item input and output, reopening work, watch help, event limits, quiet output and recovery hints on a fresh checkout. |
 | 5 · Dependency review | 15 | Review the twelve Go module updates for SQLite, TOML and `x/sys` together for version consistency. Check the three web updates for Vite, Vitest and React Query against the bundled UI. Verify each proposed change is still applicable before merging. |
 
+## Consumer feedback: bottleneck recovery and spend
+
+Three consumer reports cover unattended drains. The first is bottleneck recovery: gates stalling,
+trunk repair waiting, and retries that repeat. The second and third are spend audits that found
+most recorded cost went to items that never landed, and that review seats repeated work. Each gap
+below is stated in engineering terms with what already covers it. "Not covered" means no design
+or queue entry names the behavior. The owner decides which gaps become work.
+
+### Bottleneck recovery
+
+- **Free-space pacing for gates.** Concurrent heavy gates can fill the shared temporary filesystem,
+  and the out-of-space failures then stall trunk repair across lanes. Partly covered by
+  [tiered scratch placement](../design/tiered-scratch-placement-and-worktree-gc.md) and the
+  [workspace tmpfs scratch layout](../reference/workspace-tmpfs-scratch.md). Not covered: a free-space
+  check before a heavy gate starts, pacing of concurrent gates below a free-space floor, and a
+  configurable gate temporary directory.
+
+- **Hung gate timeout and cleanup.** A test process that makes no CPU progress for tens of minutes
+  can hold gigabytes of temporary space and block the trunk proof until an operator intervenes.
+  Partly covered by [process slot bounds and run reaping](../design/process-slot-bounds-and-run-reaping.md)
+  and the 15-minute per-run wall timeout (`qb7` in the
+  [quota-burn controls](../design/drain-quota-burn-and-scope-controls.md)). Not covered: a gate-specific
+  zero-CPU-progress timeout, a stack dump written to the gate log before the kill, and cleanup of the
+  gate's temporary directory afterwards.
+
+- **Trunk-repair preemption while the green ref is red.** While the green trunk ref is red,
+  speculative heavy-tree runs compete with the repair for CPU and temporary space. Not covered: pausing
+  speculative runs while the ref is red. [Trunk repair on a moving trunk](../design/trunk-repair-on-moving-trunk.md)
+  defines repair semantics and does not cover this.
+
+- **Cost-weighted retry breaker for review and plan loops.** Review and plan attempts cost far more
+  than build attempts, and some items reach double-digit attempts without converging. Partly covered:
+  the per-item attempt and token breaker (`qb8`). Not covered: weighting attempts by cost, and parking
+  an item with a blocker summary after a set number of consecutive review rejections.
+
+### Spend
+
+- **Judge reuse for post-gate landing review.** A post-gate landing review re-reads a diff that the
+  judge already approved, with no change between them. The git-lean charter already skips the
+  post-gate loop. Not covered for other charters: reusing a fresh judge pass on the same tree. Decided
+  by [`OQ-PCV3`](#open-decisions-that-block-entries) (row 2), bounded by
+  [tillr review rules](../design/tillr-review-rules.md). Scope after `qb7` and `qb8` land.
+
+- **Partial usage on reclaimed or timed-out runs.** A run reclaimed at its lease limit records zero
+  cost, which hides provider spend already consumed. Not covered: recording the partial usage. Unknown
+  cost must stay distinct from zero, as the adapter and judge evidence rules already require.
+
+- **Judge blockers carried into a gate-cause rerun.** When a run returns with only a gate failure,
+  the next brief drops the judge's outstanding blockers, and the same objection repeats in the next
+  cycle. Not covered by any design. Scope: the brief carries both the gate output and the outstanding
+  judge blockers.
+
+- **Per-model and per-seat spend on the Observatory trace.** The trace page should show each model's
+  and each seat's share of price, tokens and work. Not covered: the pages show usage and no dollar
+  prices, per [usage without dollar prices](../reference/observatory-redesign.md#usage-without-dollar-prices).
+  Picking it up means settling price derivation, as the [Icebox](#icebox) entry describes.
+
+### Newly filed consumer requests
+
+Four requests were filed after the reports above. Their stored bodies are empty, so each entry
+states the request as its title gives it. The owner has not yet ruled on scope for any of them.
+
+- **Backend fallback for run backends when no install root is set.** Backend workflows should resolve
+  from the per-user share directory when the install-root setting is unset, rather than failing.
+- **Memoized base-replay verdicts and fast-fail for no-op and fence candidates.** Reuse a base-replay
+  verdict across lanes, and reject no-op or fence-only candidates before review spends a reviewer run.
+- **Bounded post-gate reviewer runs and output directory creation.** Cap post-gate reviewer runs in
+  time, and create the loop output directory before spawning reader processes.
+- **Land metadata, obstacle schema, and partial spend.** Normalize land metadata limits, make the
+  required fields of the obstacle schema explicit, and record partial spend for runs reclaimed on a
+  lease or silent on their stream instead of recording zero.
+
 ## Wave 1: Precomputed context and turn caps
 
 The [context graph](../design/precomputed-context-and-incremental-digests.md) links each briefing to the facts it needs. Tasks `pc1` through `pc7` landed, including brief injection and the evaluation harness. The [completion audit](../design/precomputed-context-and-incremental-digests-plan.md#completion-audit-2026-12-12) identifies eight remaining tasks. The [323-transcript study](../research/node-log-context-analysis.md) measured discovery work, not savings.
@@ -237,22 +309,32 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 
 ## Open decisions that block entries
 
-Each question is stated, with its options, in the document that owns it. This list says only
-which entry waits. A question that blocks nothing yet is reached through its design's link below.
+Each question is stated, with its options and leaning, in the design document that owns it. This
+list orders the open owner decisions by the [ordering basis](#ordering-basis): a decision that
+blocks a defect or a loop comes first, then decisions that block build work. Settled questions
+are not listed.
 
-| Decision | Owner of the question | Blocks |
-| :--- | :--- | :--- |
-| Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
-| How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
-| Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
-| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
-| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
-| Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
-| Whether in-envelope `fast` candidates skip LLM post-gate review (narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2)) or run one slim diff check (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09) | [`OQ-PCV3`](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Proportionate ceremony and drain velocity campaign (below) |
-| Attempt-based builder cascade (narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), health-aware per-seat failover (vs. [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and cache-warmth stickiness on quota reopen (vs. [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2)) (`D-AMR1`–`D-AMR5` settled 2026-12-09) | [`OQ-AMR1`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) to [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Adaptive model routing and cache preservation (Milestone: Token Efficiency & Spend Reduction) |
-| Whether `external-fix` alert settlements stay single-instance, gain a bounded `--until` window, or suppress only autonomous LLM triage re-dispatch on reopen | [`OQ-TWEFR1`](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | External-fix settlement behavior across new-instance reopens ([§8](#8-watching-and-alerts)) |
-| Whether `roadmap-sync` formats entries deterministically or via a cheap LLM pass, and whether push conflicts rebase-retry or wait | [`OQ-HRS1`](../design/headless-roadmap-sync.md#OQ-HRS1) to [`OQ-HRS2`](../design/headless-roadmap-sync.md#OQ-HRS2) | [Headless event-driven roadmap-sync mode](../design/headless-roadmap-sync.md) |
+| # | Open question (owner decides) | Options | Source design | Blocks |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | **How a fresh clone gets its first proved commit.** Which proved-commit source the build uses before the first full-suite pass. | A: accept an unproved commit when no proved one exists. B: the first full-suite pass creates the ref. C: publish the ref with the repository. | Unfiled; the [build-commit reference](../reference/tillr-build-commit.md) describes the ref | Substrate work (clone must build and test) |
+| 2 | **OQ-PCV3: What post-gate LLM review runs on an in-envelope `fast` candidate that passes pre-gate.** | A: none, narrowing [`OQ-RJ2`](../design/tillr-review-rules.md#OQ-RJ2). B: one slim diff check. | [Proportionate ceremony and drain velocity](../design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) | Post-gate review reuse and spend work in [consumer feedback](#consumer-feedback-bottleneck-recovery-and-spend) |
+| 3 | **Routing self-loops and terminal hijacks: which prevention mechanism.** Three incidents share one shape: state transitions in scattered if and switch statements, with no static progress witness and no terminal-immutability check. The owner brief is in the tillr store (`tillr-view audits`). | A: migrate routing state machines to declarative `.sm` specs, checked against the [liveness checks](../design/statemap-liveness.md). B: add a runtime progress-witness wrapper first. C: limit enforcement to SQLite terminal triggers. | Owner brief in the tillr store | Routing self-loop fixes, which have no design yet |
+| 4 | **OQ-PD2: Is `PROVISIONAL` a status-line marker under `stage: DESIGN`, or a new stage?** | A: status-line marker, added locally first. B: new stage in `.vantage.toml`, if the design-doc skill adopts provisional documents. | [Provisional design documents](../design/provisional-design-docs.md#OQ-PD2) | Provisional-design rollout ([`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) and [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) were settled 2026-12-07) |
+| 5 | **OQ-PD3: When does Step 2 of a provisional design run after Step 1 lands.** | A: auto-queue Step 2 at ordinary priority (default), with `--provisional-only` for B. B: hold Step 2 for the owner. | [Provisional design documents](../design/provisional-design-docs.md#OQ-PD3) | Provisional-design rollout |
+| 6 | **OQ-AMR1: Opt-in attempt-based cascade on `build` failures, narrowing [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5).** | A: yes, opt-in and bounded, triggered by the real gate verdict. B: no cascade. | [Adaptive model routing](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) | Attempt-based builder cascade in its [companion plan](../design/adaptive-model-routing-and-cache-preservation-plan.md) |
+| 7 | **OQ-AMR2: Should `seat_fallbacks` stay quota-only, or allow opt-in health-aware degradation.** | A: quota-only, per [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27). B: opt-in health-aware degradation on provider outages. | [Adaptive model routing](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR2) | Health-aware per-seat failover |
+| 8 | **OQ-AMR3: On quota reopen, should a warm returned worker session finish its revision turn before switching back.** | A: switch back at once, per [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2). B: finish the warm revision turn first. | [Adaptive model routing](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Cache-warmth stickiness on quota reopen |
+| 9 | **OQ-TWEFR1: Handling a new matching instance on an alert settled `external-fix`.** | A: keep settlement single-instance. B: add a bounded `--until` window. C: keep watch reopening intact and suppress only autonomous LLM triage re-dispatch. | [External-fix reopen](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | [§8 watching and alerts](#8-watching-and-alerts) external-fix behavior |
+| 10 | **OQ-PT7: Is a planned build's plan committed as a document, or kept with its run.** | A: the item's page only; the runtime piece proposal records one attempt. B: commit the plan as a document. | [Planning node and model tiering](../design/tillr-planning-node-model-tiering.md#OQ-PT7) | Stage `BUILT` and task `t2` of its companion plan; waits on a planned item with pieces landing and [`OQ-TS1`](../design/tillr-storage.md#OQ-TS1) |
+| 11 | **OQ-DSP1 and OQ-DSP2: Held subscription profile models and reserve behavior.** | See the questions in the source. | [Seat profiles](../design/tillr-seat-profiles.md#OQ-DSP1) | Held subscription profile |
+| 12 | **OQ-GW1 to OQ-GW3: Watcher command name, whether a rule may run a probe, and where episodes live.** | See the questions in the source. | [General agent watch](../design/general-agent-watch.md#OQ-GW1) | Later slices of the general agent watch |
+| 13 | **OQ-HI1 to OQ-HI3: Public release and Homebrew publication, `tillr-pi` prebuilt packages, and macOS bottles.** | See the questions in the source. | [Installing tillr outside yolo](../design/installing-tillr-outside-yolo.md#OQ-HI1) | Slices 2 to 5 of the install work |
+| 14 | **Which recorded designer decisions the owner keeps, overturns or reopens.** | Keep, overturn or reopen, per decision. | [Decision provenance review](./decision-provenance-review.md) | Nothing held; an overturned decision reopens the design that rests on it |
+| 15 | **OQ-HRS1 to OQ-HRS2: Deterministic or LLM formatting in `roadmap-sync`, and rebase-retry or wait on push conflicts.** | See the questions in the source. | [Headless roadmap sync](../design/headless-roadmap-sync.md#OQ-HRS1) | [Headless event-driven roadmap-sync mode](../design/headless-roadmap-sync.md) |
+| 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](../design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
+
+[`OQ-QB5`](../design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07) and is
+not listed. Its build tasks `qb7` and `qb8` wait on no owner question.
 
 ## Urgent: Drain quota-burn and scope controls
 
