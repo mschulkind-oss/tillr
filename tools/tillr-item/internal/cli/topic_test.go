@@ -72,7 +72,7 @@ func TestTopicRequestStoresSortedTags(t *testing.T) {
 	code, out := RunInProcessWithIO(
 		[]string{"request", "--store", dbPath, "--root", root, "--title", "Tagged request", "--topic", "zeta", "--topic", "alpha", "--topic", "zeta", "--now", "2026-11-18T10:01:00Z"},
 		"A request tagged from the command line.\n",
-		nil,
+		map[string]string{"TILLR_ITEM_ID": ""},
 		false,
 	)
 	if code != 0 {
@@ -88,7 +88,7 @@ func TestTopicRequestRefusesBadTagAtTheParsedClock(t *testing.T) {
 	code, out := RunInProcessWithIO(
 		[]string{"request", "--store", dbPath, "--root", root, "--title", "Bad tag", "--topic", "has space", "--now", "2026-11-18T10:02:00Z"},
 		"A request with a spaced topic.\n",
-		nil,
+		map[string]string{"TILLR_ITEM_ID": ""},
 		false,
 	)
 	if code == 0 {
