@@ -134,7 +134,9 @@ func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec
 	if d.InfrastructureFrom == "" || d.RunRequest.SessionTurn {
 		return nil
 	}
-	if d.UnreadReportRestart && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "read_only" {
+	// A restart for an unreadable report or a fresh session starts a new session for
+	// either access: the recovered backend's session is not reused.
+	if d.UnreadReportRestart || d.RunRequest.FreshSession {
 		return nil
 	}
 	var rec *run.Record

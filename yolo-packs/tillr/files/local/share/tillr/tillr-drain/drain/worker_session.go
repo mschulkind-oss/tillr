@@ -620,7 +620,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		return nil
 	}
 	s := d.Returned.WorkerSession
-	if d.WorkerSessionReason != "resumed-worker" || s == nil {
+	if d.WorkerSessionReason != "resumed-worker" || s == nil || d.UnreadReportRestart || d.RunRequest.FreshSession {
 		return nil
 	}
 	// Missing handles are selected fresh by the planner. If the handle changes

@@ -136,6 +136,11 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 	request.NodeID = d.Workflow.Stages[d.NodeIndex].ID
 	request.WorkingDir = d.RunRequest.WorkingDir
 	stampDecisionRequest(d, request)
+	if d.UnreadReportRestart || d.RunRequest.FreshSession {
+		// A fresh session keeps no earlier conversation or its resume prompt.
+		request.SessionTurn, request.ResumePrompt = false, ""
+		d.WorkerSessionReason = ""
+	}
 	d.RunRequest = request
 	d.WorkflowRestart = true
 	d.SelectSeat = false

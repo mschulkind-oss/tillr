@@ -334,3 +334,46 @@ func mustPlanItem(t *testing.T, l *Loop, itemID string) plannedApplication {
 	t.Fatalf("missing plan for %s", itemID)
 	return plannedApplication{}
 }
+
+// A node restarted for an unreadable report starts a new session even when its recovered
+// backend has a resumable one: a write node is staged with no session turn and no resume
+// prompt, and its session ID is minted anew rather than the prior run's.
+func TestUnreadReportRestartStagesFreshSessionForWriteNode(t *testing.T) {
+	t.Parallel()
+	f, l := passFixture(t, "item-a")
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
+	transcript := filepath.Join(adapterDir, "session.jsonl")
+	writeForkFile(t, transcript, "{}\n")
+	request := run.Request{RunID: "next", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+		Command: []string{filepath.Join(adapterDir, "run-fixture"), "--backend", "fixture", "--model", "test"}}
+	prior := run.Record{RunID: "unread", ItemID: request.ItemID, LaneID: request.LaneID, Backend: request.Backend, Route: request.Route(),
+		State: run.StateExited, ExitCode: code(0), StartedAt: "2026-11-18T00:00:00Z", FinishedAt: "2026-11-18T00:00:01Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "transcript", Ref: transcript}}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, prior) })
+	dir := RunDir(l.cfg.Root, prior.RunID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const session = "503f6d2a-32b9-48b6-a09a-fa476150913e"
+	writeForkFile(t, filepath.Join(dir, SessionIDFile), session+"\n")
+
+	req := request
+	req.SessionTurn = false
+	d := Decision{RunRequest: &req, InfrastructureFrom: prior.RunID, UnreadReportRestart: true}
+	var spec StageSpec
+	if err := l.stageInfrastructureSession(context.Background(), &d, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if req.SessionTurn || req.ResumePrompt != "" {
+		t.Fatalf("write node restart resumes: SessionTurn=%v ResumePrompt=%q", req.SessionTurn, req.ResumePrompt)
+	}
+	if spec.SessionID != "" {
+		t.Fatalf("write node restart pins session %q, want none", spec.SessionID)
+	}
+	minted, err := sessionIDFor(spec.SessionID)
+	if err != nil || minted == "" || minted == session {
+		t.Fatalf("minted session = %q, %v; want a new session ID", minted, err)
+	}
+}

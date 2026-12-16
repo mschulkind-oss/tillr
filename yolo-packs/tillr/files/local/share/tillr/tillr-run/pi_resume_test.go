@@ -51,7 +51,10 @@ func TestPiContinuationRequiresExistingSession(t *testing.T) {
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_ARGV="+argv, "STUB_INPUT="+input, "TILLR_SESSION_MODE="+mode, "TILLR_RESUME_PROMPT_FILE=")
 			expected := brief
 			if mode == "resume" {
-				cmd.Env = append(cmd.Env, "TILLR_RESUME_PROMPT_FILE="+prompt)
+				agentDir := filepath.Join(dir, "agent")
+				seedPiAgentDir(t, agentDir)
+				writeSessionTranscript(t, filepath.Join(agentDir, "sessions", piSessionDirName(worktree), "2026-12-01T09-00-00-000Z_"+session+".jsonl"), worktree, session)
+				cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+agentDir, "TILLR_DEPLOYED_PI_AGENT_DIR="+agentDir, "TILLR_RESUME_PROMPT_FILE="+prompt)
 				expected = notice
 			}
 			if out, err := cmd.CombinedOutput(); err != nil {

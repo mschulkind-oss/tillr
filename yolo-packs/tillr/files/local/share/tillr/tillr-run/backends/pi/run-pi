@@ -236,6 +236,44 @@ fi
 pi_prepare_harness_env
 apply_cache_retention
 landing_promptless=
+
+# Pi stores a session under the sessions directory of the cwd it ran in, named
+# `--<cwd without its leading slash, with / \ and : as ->--`. A resumed lane slot can have
+# been replaced since, which leaves the transcript in a prior slot's directory. Move it into
+# this worktree's directory and point its line-1 header "cwd" here, so `--session` finds it.
+relocate_pi_session() {
+    here_dir=$PI_CODING_AGENT_DIR/sessions/--$(printf '%s' "${PWD_PHYSICAL#/}" | tr '/\\:' '---')--
+    for found in "$here_dir"/*_"$session".jsonl; do
+        [ -e "$found" ] && return 0
+    done
+    moved=
+    for candidate in "$PI_CODING_AGENT_DIR"/sessions/*/*_"$session".jsonl; do
+        [ -e "$candidate" ] && moved=$candidate
+    done
+    # Nothing to move: pi itself refuses a --session id it cannot find, and it is never
+    # started as a cold session.
+    [ -n "$moved" ] || return 0
+    mkdir -p -- "$here_dir" || refuse "cannot create Pi session directory '$here_dir'"
+    relocated=$here_dir/${moved##*/}
+    mv -- "$moved" "$relocated" || refuse "cannot move Pi session '$moved' to '$relocated'"
+    node -e '
+const fs = require("node:fs");
+const file = process.argv[1], cwd = process.argv[2];
+const text = fs.readFileSync(file, "utf8");
+const nl = text.indexOf("\n");
+const header = JSON.parse(nl < 0 ? text : text.slice(0, nl));
+if (header.type !== "session") throw new Error("line 1 is not a session header");
+header.cwd = cwd;
+const tmp = file + ".cwd-tmp";
+fs.writeFileSync(tmp, JSON.stringify(header) + (nl < 0 ? "" : text.slice(nl)), "utf8");
+fs.renameSync(tmp, file);
+' "$relocated" "$PWD_PHYSICAL" || refuse "cannot rewrite the cwd of Pi session '$relocated'"
+    if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -r "$YOLO_DURABLE_DIR/landing-transcript" ] &&
+        [ "$(cat "$YOLO_DURABLE_DIR/landing-transcript")" = "$moved" ]; then
+        printf '%s\n' "$relocated" > "$YOLO_DURABLE_DIR/landing-transcript"
+    fi
+}
+
 set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort"
 if [ "${TILLR_SEAT:-}" = triage ] && [ "${TILLR_SESSION_MODE:-new}" != resume ]; then
     set -- "$@" --no-session
@@ -244,6 +282,8 @@ elif [ -n "$session" ]; then
         # --session-id creates a cold session when the id is gone. --session
         # requires an existing session, so the drain can record and replace a
         # failed continuation instead of mislabeling that cold start.
+        PWD_PHYSICAL=$(pwd -P)
+        relocate_pi_session
         set -- "$@" --session "$session"
     else
         set -- "$@" --session-id "$session"
