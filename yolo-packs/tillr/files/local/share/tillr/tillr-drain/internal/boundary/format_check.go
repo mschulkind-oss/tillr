@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +66,7 @@ func UnformattedRepoFilesInChecksDirEnv(ctx context.Context, worktree, checksDir
 	}
 	cmd := exec.CommandContext(ctx, decl.Command[0], decl.Command[1:]...)
 	cmd.Dir = worktree
-	cmd.Env = ensureTmpDirInEnv(env)
+	subprocenv.WorkerIsolated(ensureTmpDirInEnv(env)).Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

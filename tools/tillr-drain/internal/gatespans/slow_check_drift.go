@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"math"
 	"os"
 	"os/exec"
@@ -388,6 +389,7 @@ func withTraceSlowSnapshot(ctx context.Context, root, storePath, runID string, p
 	args := []string{"slow", "--store", storePath, "--json", runID}
 	cmd := exec.CommandContext(tctx, traceBin, args...)
 	cmd.Dir = root
+	subprocenv.Tool(nil).Apply(cmd)
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
 		return profileBytes

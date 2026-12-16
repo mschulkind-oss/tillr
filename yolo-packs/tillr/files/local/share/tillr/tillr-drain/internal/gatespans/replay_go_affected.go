@@ -3,6 +3,7 @@ package gatespans
 import (
 	"bytes"
 	"context"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io"
 	"os"
 	"os/exec"
@@ -55,9 +56,9 @@ func (cfg ReplayConfig) checkHooks(ctx context.Context) (func(int), func()) {
 
 func (cfg ReplayConfig) baseEnv() []string {
 	if cfg.CheckProcessEnv != nil {
-		return cfg.CheckProcessEnv(os.Environ())
+		return cfg.CheckProcessEnv(subprocenv.FromHost().Build())
 	}
-	return os.Environ()
+	return subprocenv.FromHost().Build()
 }
 
 // ReplayChildEnv builds the environment for every child process ProcessSteps.Replay
@@ -67,16 +68,11 @@ func (cfg ReplayConfig) baseEnv() []string {
 // is never mistaken for a surviving worker process), and disables background git gc and
 // maintenance on historical checkouts.
 func ReplayChildEnv(cfg ReplayConfig, extra ...string) []string {
-	env := procguard.WithoutProcessEnv(
-		cfg.baseEnv(),
-		"TILLR_RUN_ID",
-		"TILLR_ITEM_ID",
-		"TILLR_LANE_ID",
-		"TILLR_LOOP_STORE",
-	)
-	// TILLR_RUN_ID is deliberately not re-added: tillr-gate shards refuses any
-	// invocation that carries it without a worker suite grant, and a trusted
-	// replay is not a lane worker.
+	// WorkerIsolated strips TILLR_RUN_ID (tillr-gate shards refuses any invocation that
+	// carries it without a worker suite grant, and a trusted replay is not a lane worker),
+	// TILLR_ITEM_ID, TILLR_LANE_ID and TILLR_LOOP_STORE, plus shim hooks and trace handles;
+	// the Git repository overrides are stripped so replay never reuses the lane's index.
+	env := subprocenv.WorkerIsolated(cfg.baseEnv()).WithStrip(subprocenv.SensitiveGitKeys...).Build()
 	if cfg.ItemID != "" {
 		env = append(env, "TILLR_ITEM_ID="+cfg.ItemID)
 	}
@@ -417,12 +413,9 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 		// Clean base/culprit replays run outside any worker lane and consult/populate the
 		// shared content-keyed store under Landlock (OQ-GC1/OQ-GC3 Option A);
 		// tools/tillr-gate skips writes whenever TILLR_RUN_ID is set.
-		cmd.Env = procguard.WithoutProcessEnv(
-			ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1"),
-			"TILLR_RUN_ID",
-		)
+		subprocenv.FromBase(ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1")).Apply(cmd)
 	} else {
-		cmd.Env = ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1")
+		subprocenv.FromBase(ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1")).Apply(cmd)
 	}
 	replayClass := procguard.ProcessClassGate
 	if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
@@ -467,6 +460,7 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 
 func DiffChangedPaths(ctx context.Context, root, baseSHA, headSHA string) []string {
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "diff", "--name-only", baseSHA, headSHA)
+	subprocenv.Git(nil, "").Apply(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -522,10 +516,7 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 		}
 		cmd := exec.CommandContext(ctx, "go", args...)
 		cmd.Dir = dir
-		cmd.Env = procguard.WithoutProcessEnv(
-			ReplayChildEnv(cfg, "CGO_ENABLED=0", "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1"),
-			"TILLR_RUN_ID",
-		)
+		subprocenv.FromBase(ReplayChildEnv(cfg, "CGO_ENABLED=0", "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1")).Apply(cmd)
 		replayClass := procguard.ProcessClassGate
 		if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
 			replayClass = procguard.ProcessClassRepair
@@ -612,7 +603,7 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 		for _, pattern := range runPatterns {
 			cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-run", pattern, rel)
 			cmd.Dir = modDir
-			cmd.Env = ReplayChildEnv(cfg, "CGO_ENABLED=0", "TMPDIR="+scratch, "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config)
+			subprocenv.FromBase(ReplayChildEnv(cfg, "CGO_ENABLED=0", "TMPDIR="+scratch, "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config)).Apply(cmd)
 			replayClass := procguard.ProcessClassGate
 			if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
 				replayClass = procguard.ProcessClassRepair

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -514,9 +515,7 @@ func (p *Pool) withRegistryLock(ctx context.Context, fn func() error) error {
 
 func (p *Pool) gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	if len(p.cfg.GitEnv) > 0 {
-		cmd.Env = append(os.Environ(), p.cfg.GitEnv...)
-	}
+	subprocenv.Git(nil, "").WithMergeRaw(p.cfg.GitEnv...).Apply(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

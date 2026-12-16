@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,7 +98,7 @@ func (cfg HeavyJudgeConfig) baseEnv() []string {
 	if cfg.BaseEnv != nil {
 		return append([]string(nil), cfg.BaseEnv...)
 	}
-	return os.Environ()
+	return subprocenv.FromHost().Build()
 }
 
 func (cfg HeavyJudgeConfig) env(base []string, extra ...string) []string {
@@ -329,7 +330,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		defer releaseSlot()
 		cmd := exec.CommandContext(runCtx, bin, args...)
 		cmd.Dir = dir
-		cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
+		childEnv := cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
 		if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
 			artDest := ""
@@ -343,18 +344,11 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				}
 				_ = os.RemoveAll(stepTmp)
 			}()
-			cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
+			childEnv = withHeavyStepTmp(childEnv, stepTmp)
 			if artDest != "" {
-				cmd.Env = append(cmd.Env, HeavyStepArtifactsEnv+"="+artDest)
+				childEnv = append(childEnv, HeavyStepArtifactsEnv+"="+artDest)
 			}
 		}
-		if err := cfg.applyPriority(ctx, cmd); err != nil {
-			return nil, err
-		}
-		var stderr drainmodel.StderrTail
-		cmd.Stderr = &stderr
-		var stdout strings.Builder
-		cmd.Stdout = &stdout
 		disabledPath := ""
 		if HeavyDisabling(ctx) {
 			// The trunk proof disables a failed test at once: the gate writes each failed
@@ -367,8 +361,16 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				return nil, err
 			}
 			disabledPath = filepath.Join(rollingDir, "heavy-disabled-"+NextHeavyLegacyNonce()+".json")
-			cmd.Env = append(cmd.Env, DisableFailedOutEnv+"="+disabledPath)
+			childEnv = append(childEnv, DisableFailedOutEnv+"="+disabledPath)
 		}
+		subprocenv.WorkerIsolated(childEnv).Apply(cmd)
+		if err := cfg.applyPriority(ctx, cmd); err != nil {
+			return nil, err
+		}
+		var stderr drainmodel.StderrTail
+		cmd.Stderr = &stderr
+		var stdout strings.Builder
+		cmd.Stdout = &stdout
 		stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
 		stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
 		runErr := RunOwnedHeavy(runCtx, cmd, "declaration")
@@ -433,7 +435,9 @@ func HeavyChangedPaths(ctx context.Context, dir string) ([]string, error) {
 	if err != nil || green == "" {
 		return nil, err
 	}
-	raw, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--name-only", "--no-renames", "-z", green, "HEAD", "--").Output()
+	diff := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--name-only", "--no-renames", "-z", green, "HEAD", "--")
+	subprocenv.Git(nil, "").Apply(diff)
+	raw, err := diff.Output()
 	if err != nil {
 		return nil, drainmodel.Externalf("reading the paths changed since %s: %v", green, err)
 	}

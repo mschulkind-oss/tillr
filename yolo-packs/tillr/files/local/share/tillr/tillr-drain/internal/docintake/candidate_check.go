@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ func RunCandidateCheck(ctx context.Context, root, storePath, itemID, runID, work
 	if root != "" {
 		cmd.Dir = root
 	}
+	subprocenv.WorkerIsolated(nil).Apply(cmd)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return "", nil

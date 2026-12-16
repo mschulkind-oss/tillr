@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -435,15 +436,17 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-run", strings.Join(patterns, "/"), rel)
 	cmd.Dir = root
 	extraGoEnv := append([]string{"CGO_ENABLED=0", "YOLO_DURABLE_DIR=" + scratch, "GIT_CONFIG_GLOBAL=" + config}, FixerExtraEnv(ctx)...)
+	var goEnv []string
 	if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
 		defer func() {
 			_ = os.RemoveAll(stepTmp)
 			unlockTmp()
 		}()
-		cmd.Env = goflags.EnsureTrimpathSlice(withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp))
+		goEnv = withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp)
 	} else {
-		cmd.Env = goflags.EnsureTrimpathSlice(cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...))
+		goEnv = cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...)
 	}
+	subprocenv.WorkerIsolated(goflags.EnsureTrimpathSlice(goEnv)).Apply(cmd)
 	if err := cfg.applyPriority(ctx, cmd); err != nil {
 		return nil, err
 	}
@@ -521,7 +524,7 @@ func privateGoReplayGitConfig(ctx context.Context, env []string, dir, dest strin
 	}
 	cmd := exec.CommandContext(ctx, "git", "config", "--list", "--includes", "--show-scope", "--null")
 	cmd.Dir = dir
-	cmd.Env = env
+	subprocenv.Git(env, "").Apply(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("read Git config for focused replay: %w", err)
@@ -539,7 +542,9 @@ func privateGoReplayGitConfig(ctx context.Context, env []string, dir, dest strin
 		if !explicit {
 			value = "true"
 		}
-		if out, err := exec.CommandContext(ctx, "git", "config", "--file", dest, "--add", key, value).CombinedOutput(); err != nil {
+		add := exec.CommandContext(ctx, "git", "config", "--file", dest, "--add", key, value)
+		subprocenv.Git(nil, "").Apply(add)
+		if out, err := add.CombinedOutput(); err != nil {
 			return fmt.Errorf("prepare private Git config for focused replay: %w: %s", err, out)
 		}
 	}

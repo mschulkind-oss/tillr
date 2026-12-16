@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path"
@@ -290,6 +291,7 @@ func merge3(ctx context.Context, repo, prefix, base, head, tip string) (string, 
 		}
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "merge-file", "-p", files[0], files[1], files[2])
+	subprocenv.Git(nil, "").Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -334,7 +336,7 @@ func gitStdin(ctx context.Context, dir string, stdin []byte, args ...string) (st
 
 func run(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), env...)
+	subprocenv.Git(nil, "").WithMergeRaw(env...).Apply(cmd)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

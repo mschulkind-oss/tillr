@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -320,6 +321,7 @@ func (e Engine) invoke(ctx context.Context, stage string, r Reader) (*Verdict, i
 		}
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Dir = e.Hooks.Root
+		subprocenv.WorkerIsolated(nil).Apply(cmd)
 		var stdout, stderr strings.Builder
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()

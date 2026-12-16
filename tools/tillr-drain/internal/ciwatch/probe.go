@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -185,7 +187,11 @@ func runProbeCmd(ctx context.Context, root string, argv []string, timeoutSeconds
 		}
 		return nil
 	}
-	cmd.Env = mergeEnv(os.Environ(), envOverrides)
+	spec := subprocenv.WorkerIsolated(nil)
+	for _, k := range sortedKeys(envOverrides) {
+		spec = spec.WithSet(k, envOverrides[k])
+	}
+	spec.Apply(cmd)
 	stdout := &limitedBuffer{limit: maxStdout}
 	stderr := &limitedBuffer{limit: maxProbeStderrBytes}
 	cmd.Stdout = stdout
@@ -237,28 +243,15 @@ func runProbeCmd(ctx context.Context, root string, argv []string, timeoutSeconds
 	return stdout.buf.Bytes(), nil
 }
 
-func mergeEnv(base []string, overrides map[string]string) []string {
-	out := make([]string, 0, len(base)+len(overrides))
-	seen := make(map[string]bool, len(overrides))
-	for _, entry := range base {
-		k, _, ok := strings.Cut(entry, "=")
-		if ok {
-			if val, replaced := overrides[k]; replaced {
-				if !seen[k] {
-					out = append(out, k+"="+val)
-					seen[k] = true
-				}
-				continue
-			}
-		}
-		out = append(out, entry)
+// sortedKeys lists the override names in a fixed order so the child environment is
+// deterministic.
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	for k, v := range overrides {
-		if !seen[k] {
-			out = append(out, k+"="+v)
-		}
-	}
-	return out
+	sort.Strings(keys)
+	return keys
 }
 
 type limitedBuffer struct {

@@ -6,6 +6,7 @@ package effectivebase
 
 import (
 	"context"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,9 +73,7 @@ func lookPathGit(env []string) string {
 
 func isAncestor(ctx context.Context, repo string, env []string, ancestor, descendant string) (bool, error) {
 	cmd := exec.CommandContext(ctx, lookPathGit(env), "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	subprocenv.Git(nil, "").WithMergeRaw(env...).Apply(cmd)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -87,9 +86,7 @@ func isAncestor(ctx context.Context, repo string, env []string, ancestor, descen
 
 func gitOutput(ctx context.Context, repo string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, lookPathGit(env), append([]string{"-C", repo}, args...)...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	subprocenv.Git(nil, "").WithMergeRaw(env...).Apply(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err

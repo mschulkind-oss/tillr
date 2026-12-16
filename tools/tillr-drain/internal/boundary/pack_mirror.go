@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,7 +160,9 @@ func runCandidatePackMirrorSync(ctx context.Context, worktree, itemID string, se
 		return drainmodel.Externalf("candidate pack-sync for %s: resolve worktree %s: %v", itemID, worktree, err)
 	}
 	modDir := filepath.Join(absWorktree, "tools", "tillr")
-	runEnv := goflags.EnsureTrimpathSlice(BoundaryGitEnv())
+	runSpec := subprocenv.Tool(BoundaryGitEnv())
+	runSpec.EnsureTrimpath = true
+	runEnv := runSpec.Build()
 	args := make([]string, 0, 6+len(selectedModules))
 	args = append(args, "run", "-C", modDir)
 	if goflags.TrimpathEnabledSlice(runEnv) {
@@ -169,7 +172,7 @@ func runCandidatePackMirrorSync(ctx context.Context, worktree, itemID string, se
 	args = append(args, selectedModules...)
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = absWorktree
-	cmd.Env = runEnv
+	runSpec.Apply(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

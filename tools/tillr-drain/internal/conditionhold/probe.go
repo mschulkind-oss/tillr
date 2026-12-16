@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"sort"
@@ -388,6 +389,7 @@ func runConditionProbe(ctx context.Context, root string, argv []string, timeout 
 	if root != "" {
 		cmd.Dir = root
 	}
+	subprocenv.WorkerIsolated(nil).Apply(cmd)
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 200 * time.Millisecond

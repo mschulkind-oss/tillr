@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io"
 	"os/exec"
 	"slices"
@@ -83,6 +84,7 @@ func runHookArgv(ctx context.Context, argv []string, args ...string) ([]byte, er
 		return nil, errors.New("hook argv is empty")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], slices.Concat(argv[1:], args)...)
+	subprocenv.WorkerIsolated(nil).Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1095,7 +1096,7 @@ func BoundaryGit(ctx context.Context, dir string, args ...string) (string, error
 		return out, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = BoundaryGitEnv()
+	subprocenv.Git(nil, "").Apply(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -1107,14 +1108,7 @@ func BoundaryGit(ctx context.Context, dir string, args ...string) (string, error
 
 // BoundaryGitEnv is this process's environment without the repository variables.
 func BoundaryGitEnv() []string {
-	kept := make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, "GIT_DIR=") || strings.HasPrefix(entry, "GIT_WORK_TREE=") {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept
+	return subprocenv.Git(nil, "").Build()
 }
 
 // CanonicalDir answers a path as the one spelling two snapshots can compare: absolute and

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -1226,13 +1227,20 @@ func dirLatestModTime(dir string) time.Time {
 	return latest
 }
 
+// gitSpec is the Git profile for a dirgc child: gitEnv when given, otherwise this
+// process's environment, with the ambient repository overrides stripped either way.
+func gitSpec(gitEnv []string) subprocenv.SubprocessEnvSpec {
+	if len(gitEnv) == 0 {
+		return subprocenv.Git(nil, "")
+	}
+	return subprocenv.Git(gitEnv, "")
+}
+
 func isWorktreeDirty(ctx context.Context, wtPath string, gitEnv []string) (bool, error) {
 	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(gctx, "git", "-C", wtPath, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
-	if len(gitEnv) > 0 {
-		cmd.Env = gitEnv
-	}
+	gitSpec(gitEnv).Apply(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return true, err
@@ -1253,9 +1261,7 @@ func worktreeBranch(ctx context.Context, wtPath string, gitEnv []string) string 
 	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(gctx, "git", "-C", wtPath, "symbolic-ref", "-q", "HEAD")
-	if len(gitEnv) > 0 {
-		cmd.Env = gitEnv
-	}
+	gitSpec(gitEnv).Apply(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -1268,9 +1274,7 @@ func runGit(ctx context.Context, dir string, gitEnv []string, args ...string) er
 	defer cancel()
 	fullArgs := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(gctx, "git", fullArgs...)
-	if len(gitEnv) > 0 {
-		cmd.Env = gitEnv
-	}
+	gitSpec(gitEnv).Apply(cmd)
 	return cmd.Run()
 }
 
