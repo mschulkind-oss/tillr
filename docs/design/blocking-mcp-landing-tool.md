@@ -38,6 +38,20 @@ design-audit:
 
 ---
 
+## Implementation status
+
+Recorded 2026-12-16 from `git log --oneline -n 40` on the branch this section was committed to; each SHA below is an ancestor of `HEAD` (`git merge-base --is-ancestor <sha> HEAD`). The status line above predates these commits and is superseded by this section for implementation state. The decisions in [Section 9](#9-open-questions) and [Section 10](#10-decision-ledger) are unchanged.
+
+| Slice | Commit | Landed change |
+| :--- | :--- | :--- |
+| 1 | `251365af` | `call-blocks` ending capability and the `AwaitLandingResponse` / `IsBlockingCallPending` protocol helpers. |
+| 2 | `ab605b0b` | Opt-in `--blocking` MCP landing-tool handler. |
+| 3 | `e3fdebb9` | Worker timer pause (`pauseableWall` and `silenceWatchdog`) while a blocking landing call is pending. |
+| 5 | `56256cf5`, `5abd4804` | Pi adapter blocking mode, `preflight.sh`, and `keep-going.ts` endings. |
+| 6 | `3fe7bef3`, `28189d21` | Claude launcher opts into `call-blocks`, and `call-blocks` lanes refuse promptless resume. |
+
+Slice 4 is in final review and has no landed commit cited here. The open questions [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), and [`OQ-BMLT3`](#OQ-BMLT3) remain open for owner decision.
+
 ## 1. Problem and goal
 
 ### 1.1 Why parked calls exist
